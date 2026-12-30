@@ -3,7 +3,7 @@ use cma_access::store_snapshot::{
     active_shares_allowed, observation_shares_allowed, parent_inventory_rows_allowed,
     snapshot_fixed_rows_present, snapshot_query_rows_allowed, ParentInventoryRows,
 };
-use cma_access::{audit::AuditResource, revocations::ExecutionError};
+use cma_access::{audit::AuditResource, binding::BindingLineage, revocations::{ExecutionError, FrozenRevocation}};
 use cma_runtime_wire::resource_execution_protocol::{
     digest_text, number, opaque_id_text, BarrierRequestV1, Digest, EffectOutcome, ExecutionBasisV1,
     ExecutionKey, Generation, GrantFamilyKey, IndependentAuthorityV1, MemberKey, OpaqueId,
@@ -15,11 +15,12 @@ use vstd::string::StringSliceAdditionalSpecFns;
 
 use cma_types::{
     resource_access::{
-        AccessError, AccessPurpose, AgentShareAudience, CredentialSource, ResourceActor,
-        ResourceAuthorityObservation, ResourceAuthorizationBasis, ResourceCapability,
-        ResourceOwner, ResourceSelector, ResourceTarget, ShareMode,
+        AccessError, AccessPurpose, AgentShareAudience, CredentialContext, CredentialSource,
+        MembershipError, OrganizationRole, ResourceActor, ResourceAuthorityObservation,
+        ResourceAuthorizationBasis, ResourceCapability, ResourceOwner, ResourceScope,
+        ResourceSelector, ResourceShare, ResourceTarget, ShareMode, SharingIsolation,
     },
-    AgentId, Capability, LaunchId, SandboxId, SubjectId, WorktreeId,
+    AgentId, Capability, LaunchId, SandboxId, SubjectId, WorkspaceId, WorktreeId,
 };
 
 verus! {
@@ -773,13 +774,31 @@ pub fn check_opening_task_selection(task: u16) {
     assert(retained == OpeningTask::Pending(task));
 }
 
-pub fn check_provider_membership_result() {
-    let duplicate = provider_membership(true, true, true, 2, true);
+pub fn check_provider_membership_result(credential: &CredentialContext, organization: &SubjectId) {
+    let single: &[&SubjectId] = &[organization];
+    let doubled: &[&SubjectId] = &[organization, organization];
+    assert(single@ =~= seq![organization] && doubled@ =~= seq![organization, organization]);
+    let duplicate = provider_membership(true, credential, credential, &credential.subject, &credential.subject, organization, doubled);
     assert(!duplicate); // checks provider_membership_result with check_provider_membership_result in membership_reads::stream_keeps_live_independent_authority_and_refuses_foreign_evidence
-    let foreign = provider_membership(true, false, true, 1, true);
-    assert(!foreign);
-    let matching = provider_membership(true, true, true, 1, true);
+    let unavailable = provider_membership(false, credential, credential, &credential.subject, &credential.subject, organization, single);
+    assert(!unavailable);
+    let matching = provider_membership(true, credential, credential, &credential.subject, &credential.subject, organization, single);
     assert(matching);
+}
+
+pub fn check_stream_provider_result(value: u16) {
+    let unused = |_: &u16| -> (allowed: bool) requires false ensures !allowed { false };
+    let missing = stream_provider_evidence(Err(MembershipError::NotMember), unused);
+    assert(missing == Ok(None)); // checks stream_provider_result with check_stream_provider_result in membership_reads::stream_keeps_live_independent_authority_and_refuses_foreign_evidence
+    let unused = |_: &u16| -> (allowed: bool) requires false ensures !allowed { false };
+    let failed = stream_provider_evidence(Err(MembershipError::InvalidEvidence), unused);
+    assert(failed == Err(MembershipError::Unavailable));
+    let accept = |_: &u16| -> (allowed: bool) ensures allowed { true };
+    let retained = stream_provider_evidence(Ok(value), accept);
+    assert(retained == Ok(Some(value)));
+    let reject = |_: &u16| -> (allowed: bool) ensures !allowed { false };
+    let refused = stream_provider_evidence(Ok(7u16), reject);
+    assert(refused == Err(MembershipError::Unavailable));
 }
 
 pub fn check_refreshed_membership_result(refusal: u16) {
@@ -800,15 +819,33 @@ pub fn check_inventory_fanout_result(count: usize) {
     assert(allowed ==> count <= 128);
 }
 
-pub fn check_inventory_subject_result(bytes: usize, trimmed: bool) {
-    let excess = inventory_subject(129, true);
-    assert(!excess); // checks inventory_subject_result with check_inventory_subject_result in membership_reads::inventory_bounds_discovery_and_keeps_explicit_refusals
-    let valid = inventory_subject(128, true);
+pub fn check_inventory_subject_result(text: &str) {
+    proof {
+        reveal_strlit("");
+        reveal_strlit(" x");
+        reveal_strlit("x");
+        assert("x"@ =~= seq!['x']);
+        assert(vstd::utf8::encode_utf8(seq!['x']).len() == 1) by (compute);
+        assert(!'x'.is_whitespace() && ' '.is_whitespace());
+    }
+    let padded = inventory_subject(" x");
+    assert(!padded); // checks inventory_subject_result with check_inventory_subject_result in membership_reads::inventory_bounds_discovery_and_keeps_explicit_refusals
+    let valid = inventory_subject("x");
     assert(valid);
-    let blank = inventory_subject(0, true);
+    let blank = inventory_subject("");
     assert(!blank);
-    let allowed = inventory_subject(bytes, trimmed);
-    assert(allowed ==> trimmed && bytes != 0 && bytes <= 128);
+    let allowed = inventory_subject(text);
+    assert(allowed ==> 1 <= text.spec_bytes().len() <= 128);
+}
+
+pub fn check_provider_grant(grants: &[Capability], capability: Capability) {
+    let supplied: &[Capability] = &[Capability::UseOwnSandboxes];
+    assert(supplied@ =~= seq![Capability::UseOwnSandboxes]);
+    let accepted = provider_has_grant(supplied, Capability::UseOwnSandboxes);
+    let refused = provider_has_grant(supplied, Capability::ReadAllSandboxes);
+    assert(accepted && !refused); // checks provider_grant_result with check_provider_grant in membership_reads::inventory_exposes_only_the_intersection_of_fresh_authority
+    let allowed = provider_has_grant(grants, capability);
+    assert(allowed <==> grants@.contains(capability));
 }
 
 pub fn check_inventory_choice_result(value: u16, refusal: u8) {
@@ -834,19 +871,6 @@ pub fn check_retained_inventory_ids() {
     assert(ids@.len() == 2);
     let empty = inventory_ids::<u16>(&[]);
     assert(empty@.len() == 0);
-}
-
-pub fn check_providers_permit() {
-    let permits = |index: usize| -> (out: bool)
-        ensures out == (index != 2)
-    { index != 2 };
-    assert(permits.ensures((2usize,), false));
-    let refused = providers_allow(3, permits);
-    assert(!refused); // checks providers_permit with check_providers_permit in membership_reads::inventory_exposes_only_the_intersection_of_fresh_authority
-    let retained = providers_allow(2, permits);
-    assert(retained);
-    let unchanged = providers_allow(0, permits);
-    assert(unchanged);
 }
 
 pub fn check_direct_link_lifetime() {
@@ -906,14 +930,241 @@ pub fn check_guild_launch_authority(cap: ResourceCapability) {
 }
 
 pub fn check_operation_membership_result() {
-    let future = membership_in_operation(Some((false, true)));
+    let future = membership_in_operation(Some(9), 10, 8);
     assert(!future); // checks operation_membership_result with check_operation_membership_result in authorization::membership_has_a_fixed_expiry_and_mutations_need_new_evidence
-    let before = membership_in_operation(Some((true, false)));
+    let before = membership_in_operation(Some(9), 8, 10);
     assert(!before);
-    let current = membership_in_operation(Some((true, true)));
+    let current = membership_in_operation(Some(9), 9, 9);
     assert(current);
-    let read = membership_in_operation(None);
+    let read = membership_in_operation(None, 1, 0);
     assert(read);
+}
+
+pub fn check_ordered_share_fold(first: &ResourceShare, second: &ResourceShare) {
+    let read = view_grant(false);
+    let interact = interaction_grant();
+    let contributions: &[Option<ShareContribution<'_>>] = &[
+        Some(ShareContribution { share: first, grant: read }),
+        None,
+        Some(ShareContribution { share: second, grant: interact }),
+        Some(ShareContribution { share: first, grant: read }),
+    ];
+    proof! { reveal_with_fuel(share_revision_sequence, 6); reveal_with_fuel(combined_share_grants, 6); }
+    assert(contributions@ =~= seq![
+        Some(ShareContribution { share: first, grant: read }),
+        None,
+        Some(ShareContribution { share: second, grant: interact }),
+        Some(ShareContribution { share: first, grant: read }),
+    ]);
+    let (grants, revisions) = fold_share_grants(view_grant(false), contributions);
+    assert(revisions@.len() == 3);
+    assert((revisions@[0].0@, revisions@[0].1) == (first.id@, first.revision)); // checks ordered_share_fold with check_ordered_share_fold in authorization::ordered_share_grants_publish_exact_revisions_including_duplicates
+    assert((revisions@[1].0@, revisions@[1].1) == (second.id@, second.revision));
+    assert((revisions@[2].0@, revisions@[2].1) == (first.id@, first.revision));
+    assert(grants.view_history && grants.interact && !grants.view_files && !grants.manage_sharing);
+    let denied: &[Option<ShareContribution<'_>>] = &[None];
+    assert(denied@ =~= seq![None]);
+    let (grants, revisions) = fold_share_grants(interaction_grant(), denied);
+    assert(revisions@.len() == 0 && !grants.view_history && grants.interact);
+}
+
+pub fn check_observed_share_fields(share: &ResourceShare) {
+    let observed = observe_share(share);
+    assert(observed.revision == share.revision); // checks observed_share_fields with check_observed_share_fields in authorization::ordered_share_grants_publish_exact_revisions_including_duplicates
+    assert(observed.id@ == share.id@ && observed.mode == share.mode);
+    assert(match (observed.selector, share.selector) {
+        (ResourceSelector::Agent { agent_id: actual }, ResourceSelector::Agent { agent_id: expected }) =>
+            actual.0@ == expected.0@,
+        (ResourceSelector::Sandbox { sandbox_id: actual }, ResourceSelector::Sandbox { sandbox_id: expected }) =>
+            actual.0@ == expected.0@,
+        _ => false,
+    });
+}
+
+pub fn check_membership_audit_fields(
+    credential: &CredentialContext, organization: &SubjectId, share: &ResourceShare,
+) {
+    proof { reveal_strlit("observed"); reveal_strlit("expiry"); }
+    let observed = observe_provider_grant(
+        credential, organization, OrganizationRole::Viewer, ("observed", "expiry"),
+        Some(share), vec![ResourceCapability::ViewHistory],
+    );
+    match &observed.basis {
+        ResourceAuthorizationBasis::Organization { issuer, organization: observed_org, role, observed_at, expires_at, share: observed_share } => {
+            assert(issuer@ == credential.issuer@); // checks membership_audit_fields with check_membership_audit_fields in authorization::audit_observations_separate_operator_and_membership_capabilities
+            assert(role is Viewer && observed_org.0@ == organization.0@);
+            assert(observed_at@ == "observed"@ && expires_at@ == "expiry"@);
+            assert(observed_share is Some && observed_share->Some_0.id@ == share.id@);
+        },
+        _ => assert(false),
+    }
+    assert(observed.capabilities@ =~= seq![ResourceCapability::ViewHistory]);
+    let owner = observe_provider_grant(
+        credential, organization, OrganizationRole::Admin, ("observed", "expiry"),
+        None, Vec::new(),
+    );
+    assert(matches!(owner.basis, ResourceAuthorizationBasis::Organization {
+        role: OrganizationRole::Admin, share: None, ..
+    }));
+}
+
+pub fn check_direct_audit_fields(subject: &SubjectId, share: &ResourceShare) {
+    let observation = observe_direct_grant(subject, share, vec![ResourceCapability::ViewFiles]);
+    match &observation.basis {
+        ResourceAuthorizationBasis::ShareRecipient { subject: actual, share: recorded } => {
+            assert(actual.0@ == subject.0@); // checks direct_audit_fields with check_direct_audit_fields in authorization::ordered_share_grants_publish_exact_revisions_including_duplicates
+            assert(recorded.id@ == share.id@ && recorded.revision == share.revision);
+        },
+        _ => assert(false),
+    }
+    assert(observation.capabilities@ =~= seq![ResourceCapability::ViewFiles]);
+}
+
+pub fn check_observation_recipients(
+    owner: &ResourceOwner, caller: &SubjectId, share: ResourceShare,
+) {
+    let none: &[ResourceShare] = &[];
+    assert(none@ =~= Seq::<ResourceShare>::empty());
+    let owner_only = stream_recipients(none, owner, caller);
+    assert(owner is Organization ==> owner_only@.len() == 1); // checks observation_recipients_result with check_observation_recipients in membership_reads::stream_keeps_live_independent_authority_and_refuses_foreign_evidence
+    match owner {
+        ResourceOwner::Organization { subject } => assert(owner_only@ =~= seq![subject]),
+        ResourceOwner::Person { .. } => assert(owner_only@.len() == 0),
+    }
+    let ghost supplied = share;
+    let shares: &[ResourceShare] = &[share];
+    assert(shares@ =~= seq![supplied]);
+    let recipients = stream_recipients(shares, owner, caller);
+    proof! { reveal_with_fuel(share_recipient_organizations, 3); }
+    assert(supplied.link is None ==> recipients@[0].0@ == supplied.target_org_id.0@);
+}
+
+pub fn check_share_recipient_fields(share: &ResourceShare, subject: &SubjectId) {
+    let selected = recipient_for_share(share, subject);
+    if let Some(link) = &share.link {
+        let ghost accepted = exists |i: int| 0 <= i < link.accepted_subjects@.len()
+            && (#[trigger] link.accepted_subjects@[i]).0@ == subject.0@;
+        assert(selected is Unaccepted <==> !accepted); // checks share_recipient_fields with check_share_recipient_fields in authorization::organization_link_needs_explicit_consent_and_current_audience_membership
+        if let ShareRecipient::Link { organization } = selected {
+            match &link.audience {
+                AgentShareAudience::Organization { organization_id } => {
+                    assert(organization == Some(organization_id));
+                }
+                _ => assert(organization is None),
+            }
+        }
+    } else {
+        assert(selected == ShareRecipient::Organization(&share.target_org_id));
+    }
+}
+
+pub fn check_policy_share_checks(
+    shares: &[ResourceShare], scope: &ResourceScope, subject: &SubjectId,
+) {
+    let planned = check_policy_shares(shares, scope, subject);
+    assert(planned@.len() == shares@.len()); // checks policy_share_checks with check_policy_share_checks in authorization::ordered_share_grants_publish_exact_revisions_including_duplicates
+    assert forall |i: int| 0 <= i < shares@.len() implies
+        (#[trigger] planned@[i]) is Some ==> planned@[i]->Some_0.share == &shares@[i] by {
+        assert(policy_share_check(&shares@[i], scope, subject, planned@[i]));
+    }
+    assert forall |i: int| 0 <= i < shares@.len() implies
+        (#[trigger] planned@[i]) is Some && shares@[i].link is None ==>
+            planned@[i]->Some_0.membership_organization == Some(&shares@[i].target_org_id) by {
+        assert(policy_share_check(&shares@[i], scope, subject, planned@[i]));
+    }
+    assert forall |i: int| 0 <= i < shares@.len() implies
+        (#[trigger] shares@[i]).revoked_at is Some ==> planned@[i] is None by {
+        assert(policy_share_check(&shares@[i], scope, subject, planned@[i]));
+    }
+}
+
+pub fn check_current_policy_share(share: &ResourceShare, scope: &ResourceScope) {
+    let eligible = eligible_policy_share(share, scope);
+    assert(share.revoked_at is Some ==> !eligible); // checks current_policy_share with check_current_policy_share in authorization::ordered_share_grants_publish_exact_revisions_including_duplicates
+    assert(eligible ==> share.owner is Person && scope.owner is Person);
+    if let ResourceSelector::Sandbox { sandbox_id } = &share.selector {
+        assert(eligible ==> sandbox_id.0@ == scope.sandbox_id.0@);
+    }
+}
+
+pub fn check_compatible_policy_share(
+    share: &ResourceShare, scope: &ResourceScope, organization: &SubjectId,
+) {
+    let compatible = compatible_policy_share_for(share, scope, organization);
+    assert(compatible ==> share.target_org_id.0@ == organization.0@); // checks compatible_policy_share with check_compatible_policy_share in authorization::interactive_narrow_share_requires_current_isolation_or_whole_sandbox_grant
+    assert(compatible ==> share.revoked_at is None && share.mode is OrgRoles && share.selector is Sandbox);
+    if let ResourceSelector::Sandbox { sandbox_id } = &share.selector {
+        assert(compatible ==> sandbox_id.0@ == scope.sandbox_id.0@);
+    }
+}
+
+pub fn check_organization_share_contribution(
+    share: &ResourceShare, scope: &ResourceScope, others: &[ResourceShare],
+) {
+    let organization = &share.target_org_id;
+    let viewer = contribute_checked_share(
+        CheckedPolicyShare { share, recipient: ShareRecipient::Organization(organization), membership_organization: Some(organization) },
+        scope, others,
+        Some(ShareMembership { organization, role: OrganizationRole::Viewer, evidence: 3u8 }),
+    );
+    assert(viewer is Some && viewer->Some_0.0.share == share); // checks organization_share_contribution with check_organization_share_contribution in authorization::interactive_narrow_share_requires_current_isolation_or_whole_sandbox_grant
+    let (viewer, observed) = viewer.unwrap();
+    assert(observed == Some(3u8));
+    assert(viewer.grant.view_details && viewer.grant.view_history && viewer.grant.view_artifacts);
+    let admin = contribute_checked_share(
+        CheckedPolicyShare { share, recipient: ShareRecipient::Organization(organization), membership_organization: Some(organization) },
+        scope, others,
+        Some(ShareMembership { organization, role: OrganizationRole::Admin, evidence: 17u8 }),
+    );
+    let (admin, _) = admin.unwrap();
+    assert(admin.grant.interact ==> share.mode is OrgRoles);
+    assert(admin.grant.manage_sandbox ==> share.mode is OrgRoles && share.selector is Sandbox);
+    assert(!admin.grant.manage_sharing);
+}
+
+pub fn check_link_share_contribution(share: &ResourceShare, scope: &ResourceScope) {
+    let checked = CheckedPolicyShare { share, recipient: ShareRecipient::Link { organization: None }, membership_organization: None };
+    let (contribution, observed) = contribute_checked_share::<u8>(checked, scope, &[], None).unwrap();
+    assert(contribution.share == share); // checks link_share_contribution with check_link_share_contribution in authorization::ordered_share_grants_publish_exact_revisions_including_duplicates
+    assert(observed is None && contribution.grant.view_files);
+    assert(contribution.grant.interact <==> share.mode is ViewWrite);
+    assert(!contribution.grant.manage_sandbox && !contribution.grant.manage_bridge);
+}
+
+pub fn check_legacy_recipient_contribution(share: &ResourceShare, scope: &ResourceScope) {
+    let organization = &share.target_org_id;
+    let checked = CheckedPolicyShare {
+        share, recipient: ShareRecipient::Organization(organization),
+        membership_organization: Some(organization),
+    };
+    let membership = ShareMembership { organization, role: OrganizationRole::Viewer, evidence: 4u8 };
+    let (contribution, _) = contribute_checked_share(checked, scope, &[], Some(membership)).unwrap();
+    assert(!contribution.grant.interact && (contribution.grant.view_files <==> share.selector is Sandbox)); // checks checked_share_contribution as legacy_recipient_contribution with check_legacy_recipient_contribution in authorization::interactive_narrow_share_requires_current_isolation_or_whole_sandbox_grant definition of rules::contribute_checked_share
+}
+
+pub fn check_link_recipient_contribution(
+    share: &ResourceShare, scope: &ResourceScope, org: &SubjectId, observed_org: &SubjectId,
+) {
+    let unaccepted = CheckedPolicyShare { share, recipient: ShareRecipient::Unaccepted, membership_organization: None };
+    let refused = contribute_checked_share(
+        unaccepted, scope, &[],
+        Some(ShareMembership { organization: org, role: OrganizationRole::Admin, evidence: 12u8 }),
+    );
+    assert(refused is None);
+    let without_member = CheckedPolicyShare { share, recipient: ShareRecipient::Link { organization: Some(org) }, membership_organization: Some(org) };
+    let missing = contribute_checked_share::<u8>(without_member, scope, &[], None);
+    assert(missing is None);
+    let with_member = CheckedPolicyShare { share, recipient: ShareRecipient::Link { organization: Some(org) }, membership_organization: Some(org) };
+    let retained = contribute_checked_share(
+        with_member, scope, &[],
+        Some(ShareMembership { organization: observed_org, role: OrganizationRole::Viewer, evidence: 53u8 }),
+    );
+    assert(retained is Some <==> observed_org.0@ == org.0@);
+    assert(retained is Some ==> retained->Some_0.1 == Some(53u8));
+    assert(retained is Some ==> retained->Some_0.0.grant.view_files); // checks checked_share_contribution with check_link_recipient_contribution in authorization::organization_link_needs_explicit_consent_and_current_audience_membership
+    let legacy_without_member = CheckedPolicyShare { share, recipient: ShareRecipient::Organization(org), membership_organization: Some(org) };
+    let missing_legacy = contribute_checked_share::<u8>(legacy_without_member, scope, &[], None);
+    assert(missing_legacy is None);
 }
 
 pub fn check_short_read_retention() {
@@ -1005,6 +1256,31 @@ pub fn check_grant_union() {
     let parent = binding_grant(true);
     let either = extend_grant(agent, parent);
     assert(either.interact && either.manage_sandbox && !either.manage_sharing);
+}
+
+pub fn check_share_scope(
+    owner: &ResourceOwner, foreign_owner: &ResourceOwner, scope: &ResourceScope, selector: &ResourceSelector,
+) {
+    proof { reveal_strlit("sandbox"); reveal_strlit("foreign"); reveal_strlit("owner"); }
+    let actual = ResourceScope {
+        sandbox_id: SandboxId("sandbox".to_string()), agent_id: None,
+        owner: ResourceOwner::Person { subject: SubjectId("owner".to_string()) },
+        sharing_isolation: SharingIsolation::Unproved,
+    };
+    let target = ResourceSelector::Sandbox { sandbox_id: SandboxId("foreign".to_string()) };
+    let hidden = share_scope_matches(&actual.owner, Some(&target), &actual);
+    assert(!hidden); // checks share_scope_result with check_share_scope in authorization::audit_org_owner_and_unsafe_narrow_share_never_invent_capabilities
+    let named = share_scope_matches(&actual.owner, None, &actual);
+    assert(named);
+    let organization = ResourceOwner::Organization { subject: SubjectId("owner".to_string()) };
+    let mismatched = share_scope_matches(&organization, None, &actual);
+    assert(!mismatched);
+    let current = share_scope_matches(owner, Some(selector), scope);
+    let same_holder = share_scope_matches(foreign_owner, None, scope);
+    if let ResourceSelector::Sandbox { sandbox_id } = selector {
+        assert(current ==> sandbox_id.0@ == scope.sandbox_id.0@);
+    }
+    assert(same_holder ==> (foreign_owner is Person) == (scope.owner is Person));
 }
 
 pub fn check_selected_share_recipient() {
@@ -1104,9 +1380,9 @@ pub fn check_independent_observation() {
 }
 
 pub fn check_organization_owner_capabilities() {
-    let member = organization_owner_grant(false);
+    let member = organization_owner_grant(OrganizationRole::Member);
     assert(member.view_files && !member.manage_sharing); // checks organization_owner_capabilities with check_organization_owner_capabilities in authorization::capability_profiles_preserve_exact_grant_sets
-    let admin = organization_owner_grant(true);
+    let admin = organization_owner_grant(OrganizationRole::Admin);
     assert(admin.view_files && admin.manage_sharing && admin.manage_bridge);
 }
 
@@ -1126,37 +1402,44 @@ pub fn check_shared_capabilities() {
     assert(view.view_details && !view.interact && !view.manage_sandbox);
 }
 
-pub fn check_membership_match_result() {
-    let matches_two = |index: usize| -> (out: bool)
-        ensures out == (index == 1 || index == 4)
-    { index == 1 || index == 4 };
-    assert(matches_two.ensures((1usize,), true));
-    assert(matches_two.ensures((4usize,), true));
-    assert(!matches_two.ensures((0usize,), true));
-    let duplicates = membership_match(5, matches_two);
-    if let Some((index, _)) = duplicates {
-        assert(matches_two.ensures((index,), true));
-    }
-    assert(duplicates == Some((1, false))); // checks membership_match_result with check_membership_match_result in authorization::identity_issuer_credential_and_org_evidence_cannot_cross_boundaries
-    let matches_last = |index: usize| -> (out: bool)
-        ensures out == (index == 2)
-    { index == 2 };
-    assert(matches_last.ensures((2usize,), true));
-    let unique = membership_match(3, matches_last);
-    assert(unique == Some((2, true))) by {
-        match unique {
-            None => assert(matches_last.ensures((2usize,), true)),
-            Some((index, _)) => {
-                assert(matches_last.ensures((index,), true));
-                assert(match_count_unique(matches_last, 3, Some(2usize)));
-            }
-        }
+pub fn check_membership_identity(credential: &CredentialContext, org: &SubjectId) {
+    proof { reveal_strlit("north"); reveal_strlit("south"); }
+    let requested = SubjectId("north".to_string());
+    let foreign = SubjectId("south".to_string());
+    let wrong = matches_membership_identity((&foreign, credential), &requested, credential);
+    assert(!wrong); // checks evidence_matches with check_membership_identity in authorization::identity_issuer_credential_and_org_evidence_cannot_cross_boundaries
+    let right = matches_membership_identity((&requested, credential), &requested, credential);
+    assert(right);
+    let both = matches_membership_identity((org, credential), &requested, credential);
+    assert(both <==> org.0@ == "north"@);
+}
+
+pub fn check_membership_match_result(credential: &CredentialContext) {
+    proof { reveal_strlit("north"); reveal_strlit("south"); reveal_strlit("other-key"); }
+    let requested = SubjectId("north".to_string());
+    let foreign_org = SubjectId("south".to_string());
+    let foreign_credential = CredentialContext {
+        issuer: credential.issuer.as_str().to_string(),
+        subject: SubjectId(credential.subject.as_str().to_string()),
+        credential_id: "other-key".to_string(),
     };
-    let matches_past_end = |index: usize| -> (out: bool)
-        ensures out == (index == 3)
-    { index == 3 };
-    let absent = membership_match(3, matches_past_end);
+    let foreign: &[(&SubjectId, &CredentialContext)] = &[(&foreign_org, credential)];
+    assert(foreign@ =~= seq![(&foreign_org, credential)]);
+    let absent = membership_match(foreign, &requested, credential);
     assert(absent is None);
+    let mixed: &[(&SubjectId, &CredentialContext)] =
+        &[(&foreign_org, credential), (&requested, credential), (&requested, credential)];
+    assert(mixed@ =~= seq![(&foreign_org, credential), (&requested, credential), (&requested, credential)]);
+    let duplicates = membership_match(mixed, &requested, credential);
+    assert(duplicates == Some((1, false))); // checks membership_match_result with check_membership_match_result in authorization::identity_issuer_credential_and_org_evidence_cannot_cross_boundaries
+    let single: &[(&SubjectId, &CredentialContext)] = &[(&requested, credential)];
+    assert(single@ =~= seq![(&requested, credential)]);
+    let unique = membership_match(single, &requested, credential);
+    assert(unique == Some((0, true)));
+    let different_credential: &[(&SubjectId, &CredentialContext)] = &[(&requested, &foreign_credential)];
+    assert(different_credential@ =~= seq![(&requested, &foreign_credential)]);
+    let wrong_credential = membership_match(different_credential, &requested, credential);
+    assert(credential.credential_id@ != "other-key"@ ==> wrong_credential is None);
 }
 
 pub fn check_selected_membership_result() {
@@ -1175,14 +1458,17 @@ pub fn check_selected_membership_result() {
 }
 
 pub fn check_standing_claim_result() {
+    proof { reveal_strlit("amy"); reveal_strlit("ben"); }
+    let amy = SubjectId("amy".to_string());
+    let ben = SubjectId("ben".to_string());
     let unavailable = || -> (old: bool) requires false ensures !old { false };
-    let foreign = claim_standing(false, unavailable);
+    let foreign = claim_standing(&amy, &ben, unavailable);
     assert(!foreign); // checks standing_claim_result with check_standing_claim_result in standing::deferred_scope_preserves_denial_order_and_does_not_publish_it
     let unclaimed = || -> (old: bool) ensures !old { false };
-    let first = claim_standing(true, unclaimed);
+    let first = claim_standing(&amy, &amy, unclaimed);
     assert(first);
     let already_claimed = || -> (old: bool) ensures old { true };
-    let repeated = claim_standing(true, already_claimed);
+    let repeated = claim_standing(&amy, &amy, already_claimed);
     assert(!repeated);
 }
 
@@ -1263,14 +1549,16 @@ pub fn check_opening_authorization_rule() {
     assert(foreign_read == OpeningAuthorization::Snapshot { require_local: true });
 }
 
-pub fn check_retained_member_rule() {
-    let wrong_epoch = revocation_member(Some(1), 1, false);
+pub fn check_retained_member_rule(frozen_epoch: Generation, foreign_epoch: Generation)
+    requires number(foreign_epoch) != number(frozen_epoch),
+{
+    let wrong_epoch = revocation_member(Some(1), 1, foreign_epoch, frozen_epoch);
     assert(!wrong_epoch); // checks retained_member_rule with check_retained_member_rule in revocations::status_refuses_a_missing_ordinal_or_foreign_epoch
-    let skipped = revocation_member(Some(1), 2, true);
+    let skipped = revocation_member(Some(1), 2, frozen_epoch, frozen_epoch);
     assert(!skipped);
-    let last = revocation_member(Some(2), 2, true);
+    let last = revocation_member(Some(2), 2, frozen_epoch, frozen_epoch);
     assert(last);
-    let excess = revocation_member(None, 2, true);
+    let excess = revocation_member(None, 2, frozen_epoch, frozen_epoch);
     assert(!excess);
 }
 
@@ -1285,20 +1573,17 @@ pub fn check_claimed_standing_result() {
     assert(available == Ok(()));
 }
 
-pub fn check_earliest_deadline_rule(retained: Option<i128>, supplied: i128) {
-    let shortened = earliest_deadline(Some(60), 30);
-    assert(shortened == 30); // checks earliest_deadline_rule with check_earliest_deadline_rule in authorization::tightening_membership_deadline_never_extends_it
-    let unchanged = earliest_deadline(Some(30), 60);
-    assert(unchanged == 30);
-    let first = earliest_deadline(None, 60);
-    assert(first == 60);
-    let before_epoch = earliest_deadline(Some(-1), 0);
-    assert(before_epoch == -1);
+pub fn check_earliest_deadline_rule(retained: Option<(i128, u32)>, supplied: (i128, u32)) {
+    let shortened = earliest_deadline(Some((60, 11u32)), (30, 22u32));
+    let unchanged = earliest_deadline(Some((30, 11u32)), (60, 22u32));
+    let tied = earliest_deadline(Some((30, 11u32)), (30, 22u32));
+    let first = earliest_deadline(None, (60, 22u32));
+    assert(shortened == 22 && unchanged == 11 && tied == 22 && first == 22); // checks earliest_deadline_rule with check_earliest_deadline_rule in authorization::tightening_membership_deadline_never_extends_it
+    let before_epoch = earliest_deadline(Some((-1, 11u32)), (0, 22u32));
+    assert(before_epoch == 11);
     let result = earliest_deadline(retained, supplied);
-    assert(result <= supplied && (result == supplied || retained == Some(result)));
-    if let Some(old) = retained {
-        assert(result <= old);
-    }
+    assert(retained is Some && retained->Some_0.0 < supplied.0 ==> result == retained->Some_0.1);
+    assert(retained is Some && supplied.0 <= retained->Some_0.0 ==> result == supplied.1);
 }
 
 pub fn check_request_bound_expiration_result() {
@@ -1330,23 +1615,50 @@ pub fn check_credential_deadline_result() {
     assert(expired_or_overflow == 41);
 }
 
-pub fn check_membership_expiry_rule(named: bool, observed: i128, limit: Option<i128>, credential: i128) {
-    let credential_cap = membership_expiry(true, 0, Some(60), 30);
-    assert(credential_cap == Some(30));
-    let observation_cap = membership_expiry(true, 0, Some(60), 80);
-    assert(observation_cap == Some(60));
-    let at_expiry = membership_expiry(true, 0, Some(60), 0);
-    assert(at_expiry is None); // checks membership_expiry_rule with check_membership_expiry_rule in authorization::membership_constructor_caps_lifetime_and_refuses_empty_windows
-    let overflow = membership_expiry(true, 0, None, 30);
-    assert(overflow is None);
-    let unnamed = membership_expiry(false, 0, Some(60), 30);
-    assert(unnamed is None);
-    let expiry = membership_expiry(named, observed, limit, credential);
-    assert((expiry is Some) <==> named && limit is Some && observed < limit->Some_0 && observed < credential);
-    if let Some(deadline) = expiry {
-        assert(observed < deadline && deadline <= credential && deadline <= limit->Some_0);
-        assert(deadline == credential || limit == Some(deadline));
+pub fn check_membership_age_seconds() {
+    let seconds = membership_age_seconds();
+    assert(seconds == 60); // checks membership_age_seconds_result with check_membership_age_seconds in authorization::membership_constructor_caps_lifetime_and_refuses_empty_windows
+}
+
+pub fn check_membership_expiry_rule(
+    organization: &SubjectId, observed: i128, limit: Option<(i128, u32)>, credential: (i128, u32),
+) {
+    proof {
+        reveal_strlit("a");
+        reveal_strlit(" ");
+        assert(!'a'.is_whitespace());
+        assert(' '.is_whitespace());
     }
+    let named = SubjectId("a".to_string());
+    let blank = SubjectId(" ".to_string());
+    proof {
+        assert(named.0@ =~= seq!['a']);
+        assert(blank.0@ =~= seq![' ']);
+        assert(named.0@[0] == 'a');
+        assert(exists |i: int| 0 <= i < named.0@.len()
+            && !(#[trigger] named.0@[i]).is_whitespace()) by { let i = 0int; }
+        assert forall |i: int| 0 <= i < blank.0@.len()
+            implies (#[trigger] blank.0@[i]).is_whitespace() by { assert(i == 0); }
+    }
+    let credential_cap = membership_expiry(&named, 0, Some((60_000_000_000, 11u32)), (30_000_000_000, 22u32));
+    let observation_cap = membership_expiry(&named, 0, Some((60_000_000_000, 11u32)), (80_000_000_000, 22u32));
+    let tied = membership_expiry(&named, 0, Some((60_000_000_000, 11u32)), (60_000_000_000, 22u32));
+    let at_expiry = membership_expiry(&named, 0, Some((60_000_000_000, 11u32)), (0, 22u32));
+    assert(credential_cap == Some(22u32) && observation_cap == Some(11u32) && tied == Some(11u32) && at_expiry is None);
+    let widened = membership_expiry(&named, 0, Some((120_000_000_000, 11u32)), (180_000_000_000, 22u32));
+    assert(widened is None); // checks membership_expiry_rule with check_membership_expiry_rule in authorization::membership_constructor_caps_lifetime_and_refuses_empty_windows
+    let overflow = membership_expiry(&named, 0, None, (30_000_000_000, 22u32));
+    assert(overflow is None);
+    let unnamed = membership_expiry(&blank, 0, Some((60_000_000_000, 11u32)), (30_000_000_000, 22u32));
+    assert(unnamed is None);
+    let expiry = membership_expiry(organization, observed, limit, credential);
+    assert(expiry is Some <==> limit is Some
+        && limit->Some_0.0 as int == observed as int + 60_000_000_000
+        && observed < credential.0
+        && (exists |i: int| 0 <= i < organization.0@.len()
+            && !(#[trigger] organization.0@[i]).is_whitespace()));
+    assert(expiry is Some && limit->Some_0.0 <= credential.0 ==> expiry == Some(limit->Some_0.1));
+    assert(expiry is Some && credential.0 < limit->Some_0.0 ==> expiry == Some(credential.1));
 }
 
 pub fn check_opening_availability(source: u16, subject: u32) {
@@ -1437,38 +1749,74 @@ pub fn check_binding_opening_result() {
     assert(ready == Ok((7, 11)));
 }
 
-pub fn check_current_membership() {
-    let at_cap = membership_current(MembershipFreshness {
-        monotonic_live: true,
-        exact_credential: true,
-        credential_valid: true,
-        organization_named: true,
-        observed_by_now: true,
-        before_expiry: true,
-        age_nanos: Some(60_000_000_000),
-    }, 60_000_000_000);
-    assert(at_cap); // checks current_membership with check_current_membership in authorization::membership_has_a_fixed_expiry_and_mutations_need_new_evidence
+pub fn check_membership_credential() {
+    proof {
+        reveal_strlit("credential");
+        reveal_strlit("foreign");
+    }
+    let retained = CredentialContext {
+        issuer: "issuer".to_string(),
+        subject: SubjectId("member".to_string()),
+        credential_id: "credential".to_string(),
+    };
+    let foreign = CredentialContext {
+        issuer: "issuer".to_string(),
+        subject: SubjectId("member".to_string()),
+        credential_id: "foreign".to_string(),
+    };
+    let matches = same_membership_credential(&retained, &retained);
+    let different = same_membership_credential(&retained, &foreign);
+    assert(matches && !different); // checks membership_credential_result with check_membership_credential in authorization::identity_issuer_credential_and_org_evidence_cannot_cross_boundaries
+}
+
+pub fn check_current_membership(credential: &CredentialContext)
+    requires cma_types::resource_access::credential_validation(credential, Ok(())),
+{
+    proof {
+        reveal_strlit("a");
+        assert(!'a'.is_whitespace());
+    }
+    let organization = &SubjectId("a".to_string());
+    let facts = MembershipFreshness {
+        monotonic_remaining: 1i128, retained: credential, requested: credential, organization,
+        observed: -1i128, expires: 59_999_999_999i128, now: 59_999_999_998i128,
+    };
+    proof {
+        assert(membership_credential_result(facts.retained, facts.requested, true));
+        assert(cma_types::resource_access::credential_validation(facts.retained, Ok(())));
+        assert(facts.organization == organization);
+        assert(facts.organization.0@ =~= seq!['a']);
+        assert(facts.organization.0@[0] == 'a');
+        assert(0 <= 0int < facts.organization.0@.len());
+        assert(!facts.organization.0@[0].is_whitespace());
+        assert(exists |i: int| 0 <= i < facts.organization.0@.len()
+            && !#[trigger] facts.organization.0@[i].is_whitespace()) by {
+            let i = 0int;
+            assert(0 <= i < facts.organization.0@.len()
+                && !facts.organization.0@[i].is_whitespace());
+        }
+        assert(facts.monotonic_remaining > 0 && facts.observed <= facts.now < facts.expires);
+        assert(facts.expires as int - facts.observed as int == 60_000_000_000);
+    }
+    let at_cap = membership_current(facts);
+    assert(at_cap);
     let over_cap = membership_current(MembershipFreshness {
-        monotonic_live: true,
-        exact_credential: true,
-        credential_valid: true,
-        organization_named: true,
-        observed_by_now: true,
-        before_expiry: true,
-        age_nanos: Some(60_000_000_001),
-    }, 60_000_000_000);
+        monotonic_remaining: 1, retained: credential, requested: credential, organization,
+        observed: -1, expires: 60_000_000_000, now: 59_999_999_998,
+    });
     assert(!over_cap);
     let clock_expired = membership_current(MembershipFreshness {
-        monotonic_live: false,
-        exact_credential: true,
-        credential_valid: true,
-        organization_named: true,
-        observed_by_now: true,
-        before_expiry: true,
-        age_nanos: Some(1),
-    }, 60_000_000_000);
-    assert(!clock_expired);
+        monotonic_remaining: 0, retained: credential, requested: credential, organization,
+        observed: -1, expires: 59_999_999_999, now: 59_999_999_998,
+    });
+    assert(!clock_expired); // checks current_membership with check_current_membership in authorization::membership_has_a_fixed_expiry_and_mutations_need_new_evidence
+    let at_expiry = membership_current(MembershipFreshness {
+        monotonic_remaining: 1, retained: credential, requested: credential, organization,
+        observed: -1, expires: 59_999_999_999, now: 59_999_999_999,
+    });
+    assert(!at_expiry);
 }
+
 
 pub fn check_revocation_member_bound(count: u32) {
     let excessive = revocation_members_supported(65);
@@ -1514,18 +1862,42 @@ pub fn check_revocation_matching_id() {
     assert(same == Ok(()));
 }
 
-pub fn check_retained_effect() {
-    let terminal = revocation_effect(true, 2, 1, 2, true, 1);
+pub fn check_retained_effect(
+    registration: &Digest, foreign: &Digest, basis: &ExecutionBasisV1,
+    foreign_basis: &ExecutionBasisV1, key: &MemberKey, foreign_execution: &ExecutionKey,
+)
+    requires
+        digest_text(registration) != digest_text(foreign),
+        basis is Share,
+        foreign_basis is IndependentOwner,
+        match key {
+            MemberKey::Execution { execution } =>
+                opaque_id_text(&execution.command_id) != opaque_id_text(&foreign_execution.command_id),
+            _ => false,
+        },
+{
+    let MemberKey::Execution { execution } = key else { return; };
+    let member = RevocationMemberIdentity { registration, basis, member: key, effect_count: 2 };
+    let effect = RevocationEffectIdentity { registration, grant: basis, execution };
+    let terminal = revocation_effect(effect, member, 2, 1, Some(EffectOutcome::CommitConfirmed), 1);
     assert(terminal == Some((2, 1))); // checks retained_effect as retained_effect with check_retained_effect in revocations::status_counts_only_retained_effects_without_a_terminal_outcome
-    let pending = revocation_effect(true, 1, 0, 2, false, 0);
+    let pending = revocation_effect(effect, member, 1, 0, None, 0);
     assert(pending == Some((1, 1)));
-    let foreign = revocation_effect(false, 1, 0, 2, false, 0);
-    assert(foreign.is_none());
-    let skipped = revocation_effect(true, 2, 0, 2, false, 0);
+    let foreign_registration = RevocationEffectIdentity { registration: foreign, grant: basis, execution };
+    let result = revocation_effect(foreign_registration, member, 1, 0, None, 0);
+    assert(result.is_none());
+    let foreign_grant = RevocationEffectIdentity { registration, grant: foreign_basis, execution };
+    let result = revocation_effect(foreign_grant, member, 1, 0, None, 0);
+    assert(result.is_none());
+    let foreign_key = RevocationEffectIdentity { registration, grant: basis, execution: foreign_execution };
+    let result = revocation_effect(foreign_key, member, 1, 0, None, 0);
+    assert(result.is_none());
+    let skipped = revocation_effect(effect, member, 2, 0, None, 0);
     assert(skipped.is_none());
-    let last = revocation_effect(true, 4_294_967_295, u32::MAX - 1, u32::MAX, false, u32::MAX - 1);
+    let full = RevocationMemberIdentity { registration, basis, member: key, effect_count: u32::MAX };
+    let last = revocation_effect(effect, full, 4_294_967_295, u32::MAX - 1, None, u32::MAX - 1);
     assert(last == Some((u32::MAX, u32::MAX)));
-    let over = revocation_effect(true, 4_294_967_296, u32::MAX, u32::MAX, false, u32::MAX);
+    let over = revocation_effect(effect, full, 4_294_967_296, u32::MAX, None, u32::MAX);
     assert(over.is_none());
 }
 
@@ -1580,13 +1952,18 @@ pub fn check_personal_owner() {
     assert(!unauthorized);
 }
 
-pub fn check_opening_scope() {
-    let other_subject = opening_covers(true, false);
+pub fn check_opening_scope(same_source: bool, retained: &SubjectId, requested: &SubjectId) {
+    proof { reveal_strlit("amy"); reveal_strlit("ben"); }
+    let amy = SubjectId("amy".to_string());
+    let ben = SubjectId("ben".to_string());
+    let other_subject = opening_covers(true, &amy, &ben);
     assert(!other_subject); // checks current_opening with check_opening_scope in standing::opening_reuses_only_the_same_source_and_subject
-    let other_source = opening_covers(false, true);
+    let other_source = opening_covers(false, &amy, &amy);
     assert(!other_source);
-    let valid = opening_covers(true, true);
+    let valid = opening_covers(true, &amy, &amy);
     assert(valid);
+    let covered = opening_covers(same_source, retained, requested);
+    assert(covered <==> same_source && retained.0@ == requested.0@);
 }
 
 pub fn check_revocation_stage() {
@@ -1600,6 +1977,68 @@ pub fn check_revocation_stage() {
     assert(completed == Some(RevocationStage::Effective));
 }
 
+pub fn check_erased_member_count(count: usize) {
+    let last = erased_member_count(u32::MAX as usize);
+    assert(last == Ok(u32::MAX)); // checks erased_member_count_result with check_erased_member_count in revocations::status_walks_retained_ordinals_through_an_erased_tail
+    let observed = erased_member_count(count);
+    assert(observed is Ok <==> count <= u32::MAX);
+    assert(observed is Ok ==> observed->Ok_0 as int == count as int);
+    if usize::MAX > u32::MAX as usize {
+        let overflow = erased_member_count(u32::MAX as usize + 1);
+        assert(overflow == Err(ExecutionError::Corrupt));
+    }
+}
+
+pub fn check_next_retained_ordinal(erased: &[u32], after: u32, frozen: u32) {
+    let fixture: &[u32] = &[1u32];
+    assert(fixture@ =~= seq![1u32]);
+    assert(fixture@.contains(1u32));
+    assert(!fixture@.contains(2u32));
+    let first = next_retained_ordinal(0, 3, fixture);
+    assert(first == Some(2u32)); // checks next_retained_ordinal_result with check_next_retained_ordinal in revocations::status_walks_retained_ordinals_through_an_erased_tail
+    let fully_erased = next_retained_ordinal(0, 1, fixture);
+    assert(fully_erased is None);
+    let exhausted = next_retained_ordinal(u32::MAX, u32::MAX, erased);
+    assert(exhausted is None);
+    let selected = next_retained_ordinal(after, frozen, erased);
+    assert(selected is Some ==> after < selected->Some_0 <= frozen
+        && !erased@.contains(selected->Some_0));
+}
+
+pub fn check_frozen_revocation_metadata_matches(
+    key: &RevocationKeyV1, epoch: Generation,
+    previous: &FrozenRevocation<'_, u64>, current: &FrozenRevocation<'_, u64>,
+) {
+    let previous_freeze = FrozenRevocation {
+        intent: 17u64, key, epoch, members: 7,
+        frozen_at_unix_ms: 40, deadline_unix_ms: 100,
+    };
+    let changed_deadline = FrozenRevocation {
+        intent: 17u64, key, epoch, members: 7,
+        frozen_at_unix_ms: 40, deadline_unix_ms: 101,
+    };
+    let same = same_frozen_revocation(&previous_freeze, &previous_freeze);
+    let changed = same_frozen_revocation(&previous_freeze, &changed_deadline);
+    assert(same && !changed); // checks frozen_revocation_metadata_matches with check_frozen_revocation_metadata_matches in revocations::status_refuses_changes_to_frozen_bounds
+    let agree = same_frozen_revocation(previous, current);
+    assert(agree ==> number(previous.key.watermark) == number(current.key.watermark));
+    assert(agree ==> previous.members == current.members && number(previous.epoch) == number(current.epoch));
+    assert(agree ==> previous.frozen_at_unix_ms == current.frozen_at_unix_ms
+        && previous.deadline_unix_ms == current.deadline_unix_ms);
+}
+
+pub fn check_preserves_erased_ordinals(previous: &[u32], current: &[u32]) {
+    let first: &[u32] = &[1u32];
+    let second: &[u32] = &[2u32];
+    assert(first@ =~= seq![1u32] && second@ =~= seq![2u32]);
+    let kept = preserves_erased_ordinals(first, first);
+    let lost = preserves_erased_ordinals(first, second);
+    assert(kept && !lost); // checks erased_ordinals_preserved with check_preserves_erased_ordinals in revocations::status_retries_only_monotone_erasure_of_the_same_operation
+    let preserved = preserves_erased_ordinals(previous, current);
+    assert(preserved ==> forall |i: int| 0 <= i < previous.len()
+        ==> current@.contains(#[trigger] previous@[i]));
+}
+
 pub fn check_revocation_page() {
     let over = revocation_page(33, true);
     assert(over == PageAction::Corrupt); // checks page_action with check_revocation_page in revocations::status_rechecks_owner_even_when_the_evidence_page_is_invalid
@@ -1611,15 +2050,21 @@ pub fn check_revocation_page() {
     assert(end == PageAction::End);
 }
 
-pub fn check_revocation_refresh() {
-    let changed = revocation_refresh(false, true, true);
-    assert(changed == RevocationRefresh::Mismatch); // checks refresh_action with check_revocation_refresh in revocations::status_retries_only_monotone_erasure_of_the_same_operation
-    let advanced = revocation_refresh(true, false, true);
-    assert(advanced == RevocationRefresh::Retry);
-    let removed = revocation_refresh(true, false, false);
-    assert(removed == RevocationRefresh::Mismatch);
-    let same = revocation_refresh(true, true, true);
-    assert(same == RevocationRefresh::Reuse);
+pub fn check_revocation_refresh(previous: &[u32], current: &[u32]) {
+    let first: &[u32] = &[1u32];
+    let second: &[u32] = &[2u32];
+    let both: &[u32] = &[1u32, 2u32];
+    assert(first@ =~= seq![1u32] && second@ =~= seq![2u32] && both@ =~= seq![1u32, 2u32]);
+    let changed = revocation_refresh(first, second);
+    let advanced = revocation_refresh(first, both);
+    let removed = revocation_refresh(both, first);
+    let same = revocation_refresh(first, first);
+    assert(changed is Mismatch && advanced is Retry && removed is Mismatch && same is Reuse); // checks refresh_action with check_revocation_refresh in revocations::status_retries_only_monotone_erasure_of_the_same_operation
+    let outcome = revocation_refresh(previous, current);
+    assert(outcome is Retry ==> exists |i: int| 0 <= i < current.len()
+        && !previous@.contains(#[trigger] current@[i]));
+    assert(outcome is Reuse ==> forall |i: int| 0 <= i < previous.len()
+        ==> current@.contains(#[trigger] previous@[i]));
 }
 
 pub fn check_revocation_read_result() {
@@ -1760,11 +2205,31 @@ pub fn check_ordinary_binding_target(agent_id: AgentId, sandbox_id: SandboxId) {
     assert(hidden.is_none());
 }
 
-pub fn check_binding_lineage() {
-    let wrong_agent_owner = binding_lineage(true, true, true, true, true, false);
+pub fn check_binding_lineage(
+    owner: &ResourceOwner, sandbox: &SandboxId, workspace: &WorkspaceId,
+    worktree: &WorktreeId, agent: &AgentId,
+) {
+    let first = SubjectId("owner-a".to_string());
+    let second = SubjectId("owner-b".to_string());
+    proof { reveal_strlit("owner-a"); reveal_strlit("owner-b"); }
+    let actual = BindingLineage { owner, sandbox, workspace, worktree, agent, agent_owner: &first };
+    let foreign = BindingLineage { owner, sandbox, workspace, worktree, agent, agent_owner: &second };
+    let wrong_agent_owner = binding_lineage(&actual, &foreign);
     assert(!wrong_agent_owner); // checks exact_binding_lineage with check_binding_lineage in binding::binding_lineage_checks_every_parent_and_both_owner_identities
-    let valid = binding_lineage(true, true, true, true, true, true);
+    let valid = binding_lineage(&actual, &actual);
     assert(valid);
+}
+
+pub fn check_exact_binding_caller(subject: &SubjectId, observed: &SubjectId) {
+    let required: &[Capability] = &[Capability::UseBindingConversations];
+    let foreign: &[Capability] = &[Capability::UseOwnSandboxes];
+    assert(required@ =~= seq![Capability::UseBindingConversations]);
+    assert(foreign@ =~= seq![Capability::UseOwnSandboxes]);
+    let accepted = same_binding_caller(subject, subject, required, required);
+    let wrong_grants = same_binding_caller(subject, subject, required, foreign);
+    assert(accepted && !wrong_grants); // checks exact_binding_caller with check_exact_binding_caller in binding::binding_refuses_a_session_with_different_grants
+    let same = same_binding_caller(subject, observed, required, required);
+    assert(same <==> subject.0@ == observed.0@);
 }
 
 pub fn check_deferred_standing() {
@@ -1800,11 +2265,30 @@ pub fn check_actor_delegation_identity() {
     assert(absent.is_none());
 }
 
-pub fn check_principal_identity() {
-    let mismatch = principal_identity(true, true, true, false);
+pub fn check_principal_identity(
+    caller: &SubjectId, credential: &CredentialContext, actor: &ResourceActor,
+    foreign_actor: &ResourceActor,
+)
+    requires
+        cma_types::resource_access::credential_validation(credential, Ok(())),
+        caller.0@ == credential.subject.0@,
+        match actor {
+            ResourceActor::Trigger { subject, .. } => subject.0@ == caller.0@,
+            _ => false,
+        },
+        match foreign_actor {
+            ResourceActor::Trigger { subject, .. } => subject.0@ != caller.0@,
+            _ => false,
+        },
+{
+    let mismatch = principal_identity(None, credential, caller, foreign_actor);
     assert(!mismatch); // checks retained_principal with check_principal_identity in authorization::channel_and_delegation_attribution_cannot_become_an_ambient_owner
-    let valid = principal_identity(true, true, true, true);
-    assert(valid);
+    let retained = principal_identity(None, credential, caller, actor);
+    assert(retained);
+    let expired = principal_identity(Some((40, 40)), credential, caller, actor);
+    assert(!expired);
+    let live = principal_identity(Some((39, 40)), credential, caller, actor);
+    assert(live);
 }
 
 pub fn check_delegation() {
@@ -1854,13 +2338,15 @@ pub fn check_principal_custody() {
     assert(permitted);
 }
 
-pub fn check_short_read() {
-    let expired = short_read_allowed(AccessPurpose::<u32>::Read, false);
+pub fn check_short_read(purpose: AccessPurpose<u32>, now: i128, expires_at: i128) {
+    let expired = short_read_allowed(AccessPurpose::<u32>::Read, 12, 12);
     assert(!expired); // checks request_bound_authority with check_short_read in request_read::short_read_authority_never_inherits_owner_write_capabilities_or_unbounded_lifetime
-    let live = short_read_allowed(AccessPurpose::<u32>::Read, true);
+    let live = short_read_allowed(AccessPurpose::<u32>::Read, 11, 12);
     assert(live);
-    let mutation = short_read_allowed(AccessPurpose::Mutation { started_at: 7u32 }, true);
+    let mutation = short_read_allowed(AccessPurpose::Mutation { started_at: 7u32 }, 11, 12);
     assert(!mutation);
+    let accepted = short_read_allowed(purpose, now, expires_at);
+    assert(accepted <==> purpose is Read && now < expires_at);
 }
 
 }

@@ -1,11 +1,11 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -743,2 +743,4 @@
- ) -> bool {
-+    (organization_named && observation_limit is Some && observed_at < observation_limit->Some_0
-+        && observed_at == credential_limit && out == Some(credential_limit)) || {
-     &&& (out is Some <==> organization_named && observation_limit is Some
-@@ -747,2 +749,3 @@
-         && earliest_deadline_rule(observation_limit, credential_limit, out->Some_0))
-+    }
- }
+@@ -1621,7 +1621,7 @@
+         && observation_limit is Some
+         && observation_limit->Some_0.0 as int == observed_at as int + 60_000_000_000
+         && observed_at < credential_limit.0;
+-    &&& (out is Some <==> live)
++    &&& (live ==> out is Some)
+     &&& (live && observation_limit->Some_0.0 <= credential_limit.0
+         ==> out == Some(observation_limit->Some_0.1))
+     &&& (live && credential_limit.0 < observation_limit->Some_0.0

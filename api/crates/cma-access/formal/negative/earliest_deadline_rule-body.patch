@@ -1,7 +1,11 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -1251,3 +1251,3 @@
+@@ -2334,7 +2334,7 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures earliest_deadline_rule(retained, supplied, out)))]
+ pub fn earliest_deadline<T>(retained: Option<(i128, T)>, supplied: (i128, T)) -> T {
      match retained {
--        Some(retained) if retained <= supplied => retained,
-+        Some(retained) if retained >= supplied => retained,
-         _ => supplied,
+-        Some((offset, clock)) if offset < supplied.0 => clock,
++        Some((offset, clock)) if offset <= supplied.0 => clock,
+         _ => supplied.1,
+     }
+ }

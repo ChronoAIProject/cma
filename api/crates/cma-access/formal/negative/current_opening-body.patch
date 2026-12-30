@@ -1,11 +1,7 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -39,7 +39,7 @@
-
- #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures current_opening(same_source, same_subject, out)))]
- pub fn opening_covers(same_source: bool, same_subject: bool) -> bool {
--    same_subject && same_source
+@@ -1,3 +1,3 @@
+ pub fn opening_covers(same_source: bool, retained: &SubjectId, requested: &SubjectId) -> bool {
+-    same_subject(retained, requested) && same_source
 +    same_source
  }
-
- // Rule — Only a matching subject may attempt the claim. Return success exactly

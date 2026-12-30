@@ -1,11 +1,7 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -31,7 +31,7 @@
-     count: usize,
-     organization: bool,
- ) -> bool {
--    principal && credential && caller && count == 1 && organization
-+    principal && credential && caller && count > 0 && organization
- }
-
- // Rule — An unavailable membership provider explains a refusal when the
+@@ -223,3 +223,3 @@
+         && same_subject(requested_caller, observed_caller)
+-        && memberships.len() == 1
++        && !memberships.is_empty()
+         && same_subject(memberships[0], organization)

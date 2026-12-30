@@ -1,7 +1,8 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -466,3 +466,3 @@
- pub fn revocation_member(expected: Option<u32>, observed: u32, epoch_matches: bool) -> bool {
--    matches!(expected, Some(next) if next == observed) && epoch_matches
+@@ -1,4 +1,4 @@
+     frozen_epoch: Generation,
+ ) -> bool {
+-    matches!(expected, Some(next) if next == observed) && member_epoch.get() == frozen_epoch.get()
 +    matches!(expected, Some(next) if next == observed)
  }

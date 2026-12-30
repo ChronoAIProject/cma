@@ -2,6 +2,6 @@
 +++ b/src/rules.rs
 @@ -300,3 +300,3 @@
  ) -> Result<(), ExecutionError> {
--    if revocation_member(expected, observed, true) {
-+    if revocation_member(expected, observed, true) || expected.is_none() {
+-    if matches!(expected, Some(next) if next == observed) {
++    if matches!(expected, Some(next) if next == observed) || expected.is_none() {
          Ok(())

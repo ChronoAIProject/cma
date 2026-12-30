@@ -13,10 +13,12 @@ pub mod execution_erasure;
 pub mod execution_records;
 pub mod guild_launch;
 pub mod inventory_memberships;
+pub mod inventory_rules;
 pub mod observation;
 mod policy;
 pub mod preflight;
 pub mod release;
+pub mod revocation_status_rules;
 pub mod revocation_store;
 pub mod revocations;
 mod rules;
@@ -35,7 +37,6 @@ pub use policy::AccessDecision;
 
 use cma_types::resource_access::{
     ResourceActor, ResourceAuthorityObservation, ResourceAuthorizationBasis,
-    ResourceGrantObservation,
 };
 
 /// The owner or an explicitly accepted, current ViewWrite link may mutate the

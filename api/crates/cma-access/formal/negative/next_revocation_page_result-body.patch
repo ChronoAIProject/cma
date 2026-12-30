@@ -1,0 +1,5 @@
+--- a/src/revocation_status_rules.rs
++++ b/src/revocation_status_rules.rs
+@@ -18,1 +18,1 @@
+-    if after < total {
++    if after.saturating_add(1) < total {
