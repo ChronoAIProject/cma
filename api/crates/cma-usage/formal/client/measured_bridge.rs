@@ -34,9 +34,9 @@ fn check_bridge_resource_scope(same_home: bool) {
 fn check_bridge_start(at: u64) {
     let old = PreviousBridge { from: 100, until: 160, owner: "owner", physical: "part", same_resource: true };
     let placed = bridge_start(Some(old), at, "part", "owner");
-    assert((at >= 160 && at <= 250 ==> placed == Ok(100))
+    assert((at >= 160 && at <= 250 ==> placed == Ok(100)) // checks bridge_start_rule as export_bridge_start with check_bridge_start in measured_usage::measured_bridge_preserves_gap_and_generation
         && (at > 250 ==> placed == Ok(at))
-        && (at < 160 ==> placed == Err(EvidenceError::Corrupt))); // checks bridge_start_rule as export_bridge_start with check_bridge_start in measured_usage::measured_bridge_preserves_gap_and_generation
+        && (at < 160 ==> placed == Err(EvidenceError::Corrupt)));
     let exact = bridge_start(Some(old), 250, "part", "owner");
     let backward = bridge_start(Some(old), 159, "part", "owner");
     assert(exact == Ok(100) && backward == Err(EvidenceError::Corrupt));
