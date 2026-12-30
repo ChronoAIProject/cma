@@ -1,6 +1,6 @@
 --- a/src/legacy_command_reconciliation/rules.rs
 +++ b/src/legacy_command_reconciliation/rules.rs
-@@ -56,3 +56,3 @@
+@@ -59,3 +59,3 @@
          Some(sequence) => EvidenceResult::Contradiction(sequence),
 -        None if unusable => EvidenceResult::Unavailable,
 +        None if unusable => EvidenceResult::Complete,
