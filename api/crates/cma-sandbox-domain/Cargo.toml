@@ -3792,6 +3792,7 @@ items = [
     "sandbox::hierarchy_records::SandboxHierarchyRecord::worktrees",
     "sandbox::hierarchy_records::SandboxHierarchyRecord::agents",
     "sandbox::hierarchy_selection",
+    "sandbox::hierarchy_selection::count_hierarchy_child",
     "sandbox::hierarchy_selection::hierarchy_status_matches",
     "sandbox::hierarchy_selection::hierarchy_owner_row_matches",
     "sandbox::Sandbox::id",

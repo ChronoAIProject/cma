@@ -5,6 +5,16 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("hierarchy_selection_spec.rs");
 
+/// Count each retained child of the selected Sandbox once, regardless of status.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures hierarchy_count_rule(parent, selected, count, result)))]
+pub fn count_hierarchy_child(parent: &str, selected: &str, count: u64) -> u64 {
+    if parent == selected {
+        count.saturating_add(1)
+    } else {
+        count
+    }
+}
+
 /// Historical inventory includes retired Sandboxes unless the caller excludes them.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures hierarchy_status_rule(status, requested, exclude_retired, result)))]
 pub fn hierarchy_status_matches(

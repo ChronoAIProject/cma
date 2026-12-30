@@ -1,0 +1,7 @@
+--- a/src/sandbox/hierarchy_selection.rs
++++ b/src/sandbox/hierarchy_selection.rs
+@@ -11,3 +11,3 @@
+     if parent == selected {
+-        count.saturating_add(1)
++        count.saturating_add(2)
+     } else {

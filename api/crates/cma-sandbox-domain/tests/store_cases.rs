@@ -1468,7 +1468,7 @@ fn activity_collections_limit_rows_and_require_strict_byte_order() {
 #[test]
 fn hierarchy_scope_filters_before_reading_child_counts() {
     use cma_sandbox_domain::sandbox::hierarchy_records::{HierarchyCounts, OwnerSandboxQuery};
-    use cma_sandbox_domain::sandbox::hierarchy_selection::hierarchy_owner_row_matches;
+    use cma_sandbox_domain::sandbox::hierarchy_selection::{count_hierarchy_child, hierarchy_owner_row_matches};
     use SandboxStatus::{Active, Paused, Retired, Retiring};
     let statuses = [
         SandboxStatus::Provisioning, Active, SandboxStatus::Pausing, Paused,
@@ -1500,6 +1500,9 @@ fn hierarchy_scope_filters_before_reading_child_counts() {
     assert!(!query.matches_status(Retired));
     assert!(!query.matches_status(Retiring));
     assert!(hierarchy_owner_row_matches("a", "a", Active, None, true));
+    assert_eq!(count_hierarchy_child("a", "a", 0), 1);
+    assert_eq!(count_hierarchy_child("a", "A", 2), 2);
+    assert_eq!(count_hierarchy_child("a", "a", u64::MAX), u64::MAX);
     assert!(!hierarchy_owner_row_matches("a", "b", Active, None, true));
     assert!(!hierarchy_owner_row_matches("a", "a", Paused, Some(Active), false));
     assert!(hierarchy_owner_row_matches("a", "a", Retired, Some(Retired), false));
