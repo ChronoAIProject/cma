@@ -1,0 +1,11 @@
+--- a/src/rules/request_activity_spec.rs
++++ b/src/rules/request_activity_spec.rs
+@@ -15,7 +15,7 @@
+     let update = set!["PUT"@, "PATCH"@].contains(method@);
+     let delete = method@ == "DELETE"@;
+     match result {
+-        RequestAction::Authenticate => auth,
++        RequestAction::Authenticate => true,
+         RequestAction::Create => !auth && create,
+         RequestAction::Update => !auth && update,
+         RequestAction::Delete => !auth && delete,

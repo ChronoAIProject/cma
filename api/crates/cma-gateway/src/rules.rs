@@ -13,6 +13,7 @@ pub mod provider_keys;
 pub mod provider_inventory;
 pub mod provider_observation;
 pub mod provider_readback;
+pub mod request_activity;
 pub mod retirement;
 pub mod target_text;
 pub mod transport;

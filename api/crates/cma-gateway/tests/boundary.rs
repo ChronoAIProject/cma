@@ -24,6 +24,7 @@ mod cleanup;
 mod connection_inventory;
 mod legacy_finalization;
 mod observed_binding;
+mod request_activity;
 
 #[derive(Default)]
 struct RecordingStore(Mutex<Vec<ActivityRecord>>);

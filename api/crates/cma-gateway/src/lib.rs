@@ -5,6 +5,7 @@ pub mod activity {
     pub mod audit_writer;
     pub mod policy;
     pub mod queue;
+    pub mod request;
 }
 pub mod binding_documents;
 pub mod binding_store;

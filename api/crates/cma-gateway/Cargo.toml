@@ -124,6 +124,14 @@ items = [
     "activity::queue::ActivityWorker::spawn",
     "activity::queue::MAX_BYTES",
     "activity::queue::MAX_RECORDS",
+    "activity::request",
+    "activity::request::classify",
+    "activity::request::outcome",
+    "activity::request::PendingRequestActivity",
+    "activity::request::PendingRequestActivity::new",
+    "activity::request::PendingRequestActivity::method",
+    "activity::request::PendingRequestActivity::matched_route",
+    "activity::request::PendingRequestActivity::record",
 ]
 
 [[package.metadata.cma.does]]

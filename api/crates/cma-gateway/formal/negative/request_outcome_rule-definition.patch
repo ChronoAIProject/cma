@@ -1,0 +1,11 @@
+--- a/src/rules/request_activity_spec.rs
++++ b/src/rules/request_activity_spec.rs
+@@ -26,7 +26,7 @@
+ pub open spec fn request_outcome_rule(status: u16, result: RequestOutcome) -> bool {
+     let succeeded = 200 <= status < 400 || status == 101;
+     let refused = 400 <= status < 500;
+-    (result is Succeeded) == succeeded && (result is Refused) == refused
++    (result is Refused) == refused
+ }
+ 
+ pub open spec fn request_route_rule(route: Option<&str>, result: &str) -> bool {

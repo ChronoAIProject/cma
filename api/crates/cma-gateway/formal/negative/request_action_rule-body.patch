@@ -1,0 +1,11 @@
+--- a/src/rules/request_activity.rs
++++ b/src/rules/request_activity.rs
+@@ -34,7 +34,7 @@
+     )]
+     let auth: &[u8] = &[b'/', b'a', b'u', b't', b'h', b'/'];
+     proof! { assert(auth@ =~= seq![b'/', b'a', b'u', b't', b'h', b'/']); }
+-    if key_name_field(path.as_bytes(), 0, auth).is_some() && path != "/auth/session" {
++    if key_name_field(path.as_bytes(), 0, auth).is_some() {
+         return RequestAction::Authenticate;
+     }
+     if method == "POST" {

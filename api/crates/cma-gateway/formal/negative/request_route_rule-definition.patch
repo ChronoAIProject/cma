@@ -1,0 +1,11 @@
+--- a/src/rules/request_activity_spec.rs
++++ b/src/rules/request_activity_spec.rs
+@@ -32,7 +32,7 @@
+ pub open spec fn request_route_rule(route: Option<&str>, result: &str) -> bool {
+     match route {
+         Some(original) => result@ == original@,
+-        None => result@ == "unknown"@,
++        None => true,
+     }
+ }
+ 

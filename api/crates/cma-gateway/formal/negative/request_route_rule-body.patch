@@ -1,0 +1,11 @@
+--- a/src/rules/request_activity.rs
++++ b/src/rules/request_activity.rs
+@@ -77,7 +77,7 @@
+ // Rule — Preserve the supplied matched route, using the legacy unknown route only when absent.
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures request_route_rule(route, result)))]
+ pub fn request_route(route: Option<&str>) -> &str {
+-    route.unwrap_or("unknown")
++    route.unwrap_or("/")
+ }
+ 
+ #[cfg_attr(verus_keep_ghost, verus_verify)]
