@@ -38,4 +38,45 @@ verus! {
             AuditBounds::Read { from: lower, through } => lower == from && from <= through && through <= observed,
         });
     }
+
+    fn report_class(result: &str) {
+        proof! { reveal_strlit("receipt_terminal"); reveal_strlit("verified_terminal"); reveal_strlit("unfinished"); reveal_strlit("invalid_record"); }
+        let receipt = audit_report_class("receipt_terminal");
+        assert(receipt == AuditReportClass::Terminal); // checks audit_report_class_rule with task_audit_client::report_class in task_audit::only_verified_and_receipt_results_are_terminal
+        let verified = audit_report_class("verified_terminal");
+        assert(verified == AuditReportClass::Terminal);
+        let unfinished = audit_report_class("unfinished");
+        assert(unfinished == AuditReportClass::Unfinished);
+        let invalid = audit_report_class("invalid_record");
+        assert(invalid == AuditReportClass::Exception);
+        let actual = audit_report_class(result);
+        assert((actual == AuditReportClass::Terminal)
+            == (result@ == "verified_terminal"@ || result@ == "receipt_terminal"@));
+    }
+
+    fn report_entry(class: AuditReportClass, overdue: bool, age: Option<u64>, oldest: u64) {
+        let terminal = audit_report_entry(AuditReportClass::Terminal, false, Some(60u64), 12);
+        assert(terminal.oldest_unfinished_age == 12); // checks audit_report_entry_rule with task_audit_client::report_entry in task_audit::report_selects_exceptions_and_ignores_terminal_ages
+        assert(!terminal.exception);
+        let remained = audit_report_entry(AuditReportClass::Unfinished, true, None, 12);
+        assert(remained.exception && remained.oldest_unfinished_age == 12);
+        let exceptional = audit_report_entry(AuditReportClass::Exception, false, Some(50u64), 12);
+        assert(exceptional.exception && exceptional.oldest_unfinished_age == 50);
+        let actual = audit_report_entry(class, overdue, age, oldest);
+        assert(actual.exception == (overdue || class == AuditReportClass::Exception));
+        assert(actual.oldest_unfinished_age >= oldest);
+    }
+
+    fn metrics_incomplete(result: &str, count: u64) {
+        proof! { reveal_strlit("invalid_record"); reveal_strlit("unfinished"); reveal_strlit("verified_terminal"); reveal_strlit("receipt_terminal"); }
+        let vacant = audit_metrics_incomplete("invalid_record", 0);
+        assert(!vacant); // checks audit_metrics_incomplete_rule with task_audit_client::metrics_incomplete in task_audit::only_nonzero_exceptional_classes_mark_metrics_incomplete
+        let invalid = audit_metrics_incomplete("invalid_record", 1);
+        assert(invalid);
+        let accepted = audit_metrics_incomplete("receipt_terminal", 1);
+        assert(!accepted);
+        let actual = audit_metrics_incomplete(result, count);
+        assert(actual ==> count > 0);
+        assert(actual ==> result@ != "unfinished"@ && result@ != "verified_terminal"@ && result@ != "receipt_terminal"@);
+    }
 }

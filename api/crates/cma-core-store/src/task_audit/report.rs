@@ -1,3 +1,6 @@
+use super::rules::{
+    audit_metrics_incomplete, audit_report_class, audit_report_entry, AuditReportClass,
+};
 use super::Selection;
 use layer2_core::sandbox::agent_io::AdmittedAgentCommand;
 use serde::Serialize;
@@ -27,8 +30,9 @@ pub struct Entry {
 }
 // Identifiers appear only in an explicitly requested private exception artifact.
 impl Entry {
+    // formal: core — Apply the exact terminal classification. | task_audit::rules::audit_report_class
     pub fn has_terminal(&self) -> bool {
-        matches!(self.result, "verified_terminal" | "receipt_terminal")
+        audit_report_class(self.result) == AuditReportClass::Terminal
     }
 
     pub fn invalid(id: &str) -> Self {
@@ -98,26 +102,25 @@ impl Report {
             writes: false,
         }
     }
+    // formal: open — Counter increments still need their overflow contracts before the map and exception effects can close. | task_audit::rules::audit_report_entry
     pub fn push(&mut self, entry: Entry) {
         *self.classes.entry(entry.result).or_default() += 1;
         if let Some(status) = entry.status {
             *self.statuses.entry(status).or_default() += 1;
         }
         self.overdue += u64::from(entry.overdue);
-        if !entry.has_terminal() {
-            self.oldest_unfinished_age = self
-                .oldest_unfinished_age
-                .max(entry.age_seconds.unwrap_or(0));
-        }
-        if entry.overdue
-            || !matches!(
-                entry.result,
-                "unfinished" | "verified_terminal" | "receipt_terminal"
-            )
-        {
+        let plan = audit_report_entry(
+            audit_report_class(entry.result),
+            entry.overdue,
+            entry.age_seconds,
+            self.oldest_unfinished_age,
+        );
+        self.oldest_unfinished_age = plan.oldest_unfinished_age;
+        if plan.exception {
             self.exceptions.push(entry);
         }
     }
+    // formal: blocked — BTreeMap and std::fmt::Write iterate and render the original metric labels and exact exceptional-class determination. | task_audit::rules::audit_metrics_incomplete
     pub fn metrics(&self) -> String {
         let mut text = String::new();
         for (name, value) in [
@@ -130,13 +133,12 @@ impl Report {
             ("overdue_tasks", self.overdue),
             (
                 "classification_complete",
-                u64::from(!self.classes.iter().any(|(key, count)| {
-                    *count > 0
-                        && !matches!(
-                            *key,
-                            "unfinished" | "verified_terminal" | "receipt_terminal"
-                        )
-                })),
+                u64::from(
+                    !self
+                        .classes
+                        .iter()
+                        .any(|(key, count)| audit_metrics_incomplete(key, *count)),
+                ),
             ),
         ] {
             writeln!(text, "cma_task_cohort_{name}{{window=\"release\"}} {value}").unwrap();

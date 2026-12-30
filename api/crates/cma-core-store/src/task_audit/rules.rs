@@ -50,3 +50,54 @@ pub fn audit_bounds(
         AuditBounds::Read { from, through }
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AuditReportClass {
+    Unfinished,
+    Terminal,
+    Exception,
+}
+
+// Rule — The retained result tag distinguishes the two terminal results from unfinished and exceptional entries.
+#[cfg_attr(verus_keep_ghost, verus_spec(class => ensures audit_report_class_rule(result, class)))]
+pub fn audit_report_class(result: &str) -> AuditReportClass {
+    if result == "unfinished" {
+        AuditReportClass::Unfinished
+    } else if result == "verified_terminal" || result == "receipt_terminal" {
+        AuditReportClass::Terminal
+    } else {
+        AuditReportClass::Exception
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub struct AuditReportEntry {
+    pub oldest_unfinished_age: u64,
+    pub exception: bool,
+}
+
+// Rule — Preserve terminal entries outside the unfinished age, and expose only overdue or exceptional entries.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures audit_report_entry_rule(class, overdue, age, oldest, plan)))]
+pub fn audit_report_entry(
+    class: AuditReportClass,
+    overdue: bool,
+    age: Option<u64>,
+    oldest: u64,
+) -> AuditReportEntry {
+    let oldest_unfinished_age = match (class, age) {
+        (AuditReportClass::Terminal, _) | (_, None) => oldest,
+        (_, Some(age)) => oldest.max(age),
+    };
+    AuditReportEntry {
+        oldest_unfinished_age,
+        exception: overdue || class == AuditReportClass::Exception,
+    }
+}
+
+// Rule — A classification only makes the metric incomplete if it is exceptional and has a nonzero count.
+#[cfg_attr(verus_keep_ghost, verus_spec(incomplete => ensures audit_metrics_incomplete_rule(result, count, incomplete)))]
+pub fn audit_metrics_incomplete(result: &str, count: u64) -> bool {
+    count > 0 && audit_report_class(result) == AuditReportClass::Exception
+}
