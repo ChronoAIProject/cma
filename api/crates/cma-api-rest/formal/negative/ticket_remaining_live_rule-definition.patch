@@ -1,0 +1,7 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -408,3 +408,3 @@
+ pub open spec fn ticket_remaining_live_rule(remaining_ns: Option<u128>, live: bool) -> bool {
+-    live <==> remaining_ns.is_some() && remaining_ns.unwrap() > 0
++    live ==> remaining_ns.is_some() && remaining_ns.unwrap() > 0
+ }
