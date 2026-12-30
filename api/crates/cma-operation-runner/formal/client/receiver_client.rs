@@ -28,7 +28,7 @@ use cma_runtime_wire::owner_protocol::SandboxOwnerToken;
 use cma_operation_runner::ownership::OwnerIdentity;
 use cma_operation_runner::receiver::{
     agent_candidate_claim_matches, agent_worker_status_matches, startup_conversation_generation,
-    startup_open_request_matches, StartupOpenIdentity,
+    startup_open_reply_matches, startup_open_request_matches, StartupOpenIdentity, StartupOpenResources,
     startup_inspection_needs_confirmation, startup_lease_is_successor,
     startup_provenance_matches, startup_purge_fence_is_newer, startup_reconnect_conversation_matches,
     startup_retained_checkout_pin, startup_runtime_target,
@@ -133,6 +133,31 @@ pub fn check_startup_open_request(expected: StartupOpenIdentity<'_>, submitted: 
         && expected.base_commit@ == submitted.base_commit@;
     let observed = startup_open_request_matches(expected, submitted);
     assert(!refused && observed == same); // checks startup_open_request_result with check_startup_open_request in receiver_cases::startup_open_request_requires_every_pinned_coordinate
+}
+
+pub fn check_startup_open_reply(
+    key: &str, slot: &str, expected: &StartupOpenResources<'_>,
+    reply_key: &str, observed: &StartupOpenResources<'_>, conversation: &str,
+) {
+    proof {
+        reveal_strlit("home");
+        reveal_strlit("foreign");
+        reveal_strlit("a");
+        reveal_with_fuel(vstd::utf8::encode_utf8, 2);
+    }
+    let original = StartupOpenResources {
+        agent_slot: "agent", worktree_path: "tree", branch: "branch", base_commit: "base", home: "home",
+    };
+    let foreign = StartupOpenResources { home: "foreign", ..original };
+    let refused = startup_open_reply_matches("open", "agent", &original, "open", &foreign, "a");
+    let accepted = startup_open_reply_matches("open", "agent", &original, "open", &original, "a");
+    assert(accepted);
+    let matches = startup_open_reply_matches(key, slot, expected, reply_key, observed, conversation);
+    assert(!refused && (matches ==> observed.home@ == expected.home@)); // checks startup_open_reply_result with check_startup_open_reply in receiver_cases::startup_open_reply_requires_the_bound_slot_and_all_resources
+    assert(matches ==> reply_key@ == key@ && observed.agent_slot@ == slot@
+        && observed.agent_slot@ == expected.agent_slot@ && observed.worktree_path@ == expected.worktree_path@
+        && observed.branch@ == expected.branch@ && observed.base_commit@ == expected.base_commit@);
+    assert(matches ==> 1 <= conversation.spec_bytes().len() <= 512);
 }
 
 pub fn check_startup_reconnect_conversation(expected: &str, received: &str) {
