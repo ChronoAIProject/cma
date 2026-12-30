@@ -694,3 +694,5 @@ mod agent_snapshot_client;
 mod startup_open_rules_client;
 
 mod writer_projection_rows_client;
+
+mod numbered_phase_client;

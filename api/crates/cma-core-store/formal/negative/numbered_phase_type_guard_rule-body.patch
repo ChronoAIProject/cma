@@ -1,0 +1,7 @@
+--- a/src/work_schema/numbered_phase/rules.rs
++++ b/src/work_schema/numbered_phase/rules.rs
+@@ -134,3 +134,3 @@
+     let comparison = match &accepted {
+-        PhaseBsonTypes::One(_) => "$eq",
++        PhaseBsonTypes::One(_) => "$ne",
+         PhaseBsonTypes::Any(_) => "$in",
