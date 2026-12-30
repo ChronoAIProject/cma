@@ -585,6 +585,15 @@ async fn migration_preflight_refuses_invalid_lease_and_barrier_before_bootstrap(
         ),
         (
             lease.clone(),
+            Some(changed(
+                &barrier,
+                "attempt",
+                "invalid:0123456789abcdef0123456789abcdef".into(),
+            )),
+            Some("destructive operation barrier checksum or shape drift"),
+        ),
+        (
+            lease.clone(),
             Some(changed(&barrier, "checksum", "other".into())),
             Some("destructive operation barrier checksum or shape drift"),
         ),
