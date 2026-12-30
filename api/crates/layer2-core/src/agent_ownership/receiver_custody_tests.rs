@@ -122,6 +122,65 @@ async fn re_registration_preserves_possible_confirmation_and_observed_receiver()
 }
 
 #[tokio::test]
+async fn receiver_handshake_only_confirms_a_current_registered_identity() {
+    let authority = authority();
+    let receiver = Arc::new(MissingReceiver::default());
+    let identity = receiver.identity();
+    const UNKNOWN: &str = "unknown-runtime-instance";
+    authority.register_receiver(receiver.clone()).unwrap();
+
+    authority.receiver_observed(UNKNOWN);
+    assert!(matches!(
+        authority.begin_receiver_confirmation(UNKNOWN),
+        Err(AdapterError::Rejected(detail))
+            if detail == "Agent Manager transport ownership is stale or unavailable"
+    ));
+    authority.receiver_confirmed(UNKNOWN);
+    assert_eq!(authority.receivers.lock().unwrap().len(), 1);
+    assert!(authority.confirmed_receivers.lock().unwrap().is_empty());
+
+    authority.receiver_observed(&identity);
+    assert_eq!(
+        authority.receivers.lock().unwrap()[&identity].confirmation,
+        ReceiverConfirmationCustody::ReceiverObserved
+    );
+    authority.begin_receiver_confirmation(&identity).unwrap();
+    authority.receiver_observed(&identity);
+    assert_eq!(
+        authority.receivers.lock().unwrap()[&identity].confirmation,
+        ReceiverConfirmationCustody::PossiblyDelivered
+    );
+    authority.receiver_confirmed(&identity);
+    assert!(authority
+        .confirmed_receivers
+        .lock()
+        .unwrap()
+        .contains(&identity));
+
+    // Re-registration clears the acknowledgement but preserves the revoker's custody.
+    authority.register_receiver(receiver).unwrap();
+    authority.revoke();
+    assert!(matches!(
+        authority.begin_receiver_confirmation(&identity),
+        Err(AdapterError::Rejected(detail))
+            if detail == "Agent Manager transport ownership is stale or unavailable"
+    ));
+    authority.receiver_confirmed(&identity);
+    assert!(authority.confirmed_receivers.lock().unwrap().is_empty());
+
+    let closed_authority = self::authority();
+    closed_authority
+        .register_receiver(Arc::new(MissingReceiver::default()))
+        .unwrap();
+    closed_authority.revoke();
+    closed_authority.receiver_observed(&identity);
+    assert_eq!(
+        closed_authority.receivers.lock().unwrap()[&identity].confirmation,
+        ReceiverConfirmationCustody::ReceiverObserved
+    );
+}
+
+#[tokio::test]
 async fn a_negative_receiver_proof_requires_the_local_drain_path() {
     for (policy, early_settle_calls) in [
         (crate::agent_ownership::MaintenancePolicy::Legacy, 0),
