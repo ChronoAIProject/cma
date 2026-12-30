@@ -1,0 +1,5 @@
+--- a/src/suggestions/rules.rs
++++ b/src/suggestions/rules.rs
+@@ -41,1 +41,1 @@
+-        answer: requested.answer as i64,
++        answer: requested.turn as i64,

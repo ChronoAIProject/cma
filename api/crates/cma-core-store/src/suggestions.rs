@@ -9,6 +9,10 @@ use mongodb::{
 
 use crate::{CoreStore, DOCUMENT_SCHEMA_VERSION};
 
+pub mod rules;
+
+use rules::{suggestion_lookup, suggestion_scope_matches, SuggestionScope};
+
 pub(crate) const COLLECTION: &str = "agent_suggestions";
 
 pub fn indexes() -> [IndexModel; 3] {
@@ -56,7 +60,38 @@ pub fn decode(row: &Document) -> Result<SuggestionWork, AgentReadError> {
     Ok(work)
 }
 
+impl From<&AnswerContext> for SuggestionScope {
+    // formal: no decision — Copy both coordinates from the same requested or retained scope.
+    fn from(scope: &AnswerContext) -> Self {
+        let AnswerContext {
+            turn_sequence,
+            answer_sequence,
+        } = *scope;
+        Self {
+            turn: turn_sequence,
+            answer: answer_sequence,
+        }
+    }
+}
+
+// formal: core — Encode the verified owner, Agent, answer and strategy lookup using MongoDB BSON. | suggestions::rules::suggestion_lookup
+pub fn lookup_filter(owner: &SubjectId, agent: &AgentId, scope: &AnswerContext) -> Document {
+    let lookup = suggestion_lookup(
+        owner.as_str(),
+        agent.as_str(),
+        scope.into(),
+        STRATEGY_VERSION,
+    );
+    doc! {
+        (lookup.owner_field): lookup.owner,
+        (lookup.agent_field): lookup.agent,
+        (lookup.answer_field): lookup.answer,
+        (lookup.strategy_field): lookup.strategy,
+    }
+}
+
 impl CoreStore {
+    // formal: blocked — MongoDB Collection and ClientSession perform the lookup and decode the optional row; the retained and requested scope must match exactly. | suggestions::rules::suggestion_lookup | suggestions::rules::suggestion_scope_matches
     pub async fn read_suggestion_work(
         &self,
         owner: &SubjectId,
@@ -64,14 +99,17 @@ impl CoreStore {
         scope: &AnswerContext,
         session: &mut ClientSession,
     ) -> Result<Option<SuggestionWork>, AgentReadError> {
-        let Some(row) = self.suggestion_rows().find_one(doc! {
-            "owner": owner.as_str(), "agent_id": agent.as_str(), "answer_sequence": scope.answer_sequence as i64,
-            "version": STRATEGY_VERSION,
-        }).session(session).await.map_err(unavailable)? else {
+        let Some(row) = self
+            .suggestion_rows()
+            .find_one(lookup_filter(owner, agent, scope))
+            .session(session)
+            .await
+            .map_err(unavailable)?
+        else {
             return Ok(None);
         };
         let work = decode(&row)?;
-        if &work.scope != scope {
+        if !suggestion_scope_matches((&work.scope).into(), scope.into()) {
             return Err(AgentReadError::NotFound);
         }
         Ok(Some(work))
