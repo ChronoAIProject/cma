@@ -705,10 +705,10 @@ fn bot_setup_continuation_preserves_original_event_and_route() {
     assert_eq!(replay.event_id, "event-one");
     assert_eq!(replay.reference, "original-event-reference");
     assert_eq!(replay.occurred_at, at);
-    assert_eq!(
+    assert!(matches!(
         replay.input,
-        SetupInput::Text("  retain these words  ".into())
-    );
+        SetupInput::Text(words) if words == "  retain these words  "
+    ));
 
     let changed_routes = [
         BindingConversation {

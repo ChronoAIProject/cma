@@ -37,7 +37,7 @@ impl RetainedEventSource for SetupAuthority {
         reference: &str,
         credential: &str,
     ) -> Result<crate::auth::actor_links::ActorLinkOrigin, BotError> {
-        self.origin_for_event(event, reference, credential).await
+        SetupAuthority::origin_for_event(self, event, reference, credential).await
     }
 
     async fn admitted_event(
@@ -47,8 +47,7 @@ impl RetainedEventSource for SetupAuthority {
         reference: &str,
         credential: &str,
     ) -> Result<(ProviderBinding, BindingConversation, ExternalEventContext), BotError> {
-        self.admitted_event(actor, event, reference, credential)
-            .await
+        SetupAuthority::admitted_event(self, actor, event, reference, credential).await
     }
 }
 
