@@ -244,6 +244,56 @@ async fn credit_adapter_retains_a_newer_hint_through_stale_answers_and_unknown()
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn ordinary_admission_recovers_a_missed_top_up_without_an_active_sandbox() {
+    let f = Fixture::start().await;
+    let payer = SubjectId::new(PAYER);
+    f.peer
+        .respond(StatusCode::OK, answer(7, "restricted", "used_up"));
+    let restricted = f
+        .standing
+        .preflight(&payer, CreditStart::Ordinary)
+        .await
+        .unwrap();
+    assert_eq!(
+        read_admission(&f.replica, &payer, &restricted).await,
+        CreditAdmission::Restricted
+    );
+    assert_eq!(f.peer.reads.load(Ordering::Relaxed), 1);
+
+    // There is no running Sandbox, background refresh, or hint delivery.
+    f.peer
+        .respond(StatusCode::OK, answer(8, "normal", "available"));
+    let refreshed = f
+        .replica
+        .preflight(&payer, CreditStart::Ordinary)
+        .await
+        .unwrap();
+    assert!(matches!(
+        refreshed.read,
+        CreditRead::Refreshed(CreditObservation { revision: 8, .. })
+    ));
+    assert_eq!(
+        read_admission(&f.standing, &payer, &refreshed).await,
+        CreditAdmission::Allowed
+    );
+    assert_eq!(f.peer.reads.load(Ordering::Relaxed), 2);
+
+    let cached = f
+        .standing
+        .preflight(&payer, CreditStart::Ordinary)
+        .await
+        .unwrap();
+    assert_eq!(cached.read, CreditRead::Cached);
+    assert_eq!(
+        read_admission(&f.replica, &payer, &cached).await,
+        CreditAdmission::Allowed
+    );
+    assert_eq!(f.peer.reads.load(Ordering::Relaxed), 2);
+    f.finish().await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn credit_adapter_does_not_fence_a_stop_after_a_newer_yes_commits() {
     let f = Fixture::start().await;
     let payer = SubjectId::new(PAYER);
