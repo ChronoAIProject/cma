@@ -94,54 +94,106 @@ pub fn record_sample(
 /// Rule — Retain a recognized MongoDB command name and use a fixed label for every other name.
 #[cfg_attr(verus_keep_ghost, verus_spec(label => ensures command_label_rule(name, label)))]
 pub fn command_label(name: &str) -> &'static str {
-    match name {
-        value if value == "find" => "find",
-        value if value == "getMore" => "getMore",
-        value if value == "aggregate" => "aggregate",
-        value if value == "insert" => "insert",
-        value if value == "update" => "update",
-        value if value == "delete" => "delete",
-        value if value == "findAndModify" => "findAndModify",
-        value if value == "commitTransaction" => "commitTransaction",
-        value if value == "abortTransaction" => "abortTransaction",
-        value if value == "killCursors" => "killCursors",
-        value if value == "count" => "count",
-        value if value == "distinct" => "distinct",
-        value if value == "ping" => "ping",
-        value if value == "hello" => "hello",
-        value if value == "listCollections" => "listCollections",
-        value if value == "listIndexes" => "listIndexes",
-        value if value == "createIndexes" => "createIndexes",
-        value if value == "collMod" => "collMod",
-        value if value == "create" => "create",
-        value if value == "drop" => "drop",
-        value if value == "dropDatabase" => "dropDatabase",
-        _ => "other",
+    if name == "find" {
+        return "find";
     }
+    if name == "getMore" {
+        return "getMore";
+    }
+    if name == "aggregate" {
+        return "aggregate";
+    }
+    if name == "insert" {
+        return "insert";
+    }
+    if name == "update" {
+        return "update";
+    }
+    if name == "delete" {
+        return "delete";
+    }
+    if name == "findAndModify" {
+        return "findAndModify";
+    }
+    if name == "commitTransaction" {
+        return "commitTransaction";
+    }
+    if name == "abortTransaction" {
+        return "abortTransaction";
+    }
+    if name == "killCursors" {
+        return "killCursors";
+    }
+    if name == "count" {
+        return "count";
+    }
+    if name == "distinct" {
+        return "distinct";
+    }
+    if name == "ping" {
+        return "ping";
+    }
+    if name == "hello" {
+        return "hello";
+    }
+    if name == "listCollections" {
+        return "listCollections";
+    }
+    if name == "listIndexes" {
+        return "listIndexes";
+    }
+    if name == "createIndexes" {
+        return "createIndexes";
+    }
+    if name == "collMod" {
+        return "collMod";
+    }
+    if name == "create" {
+        return "create";
+    }
+    if name == "drop" {
+        return "drop";
+    }
+    if name == "dropDatabase" {
+        return "dropDatabase";
+    }
+    "other"
 }
 
 /// Rule — Return only the fixed diagnostic class of a recognized MongoDB driver exception.
 #[cfg_attr(verus_keep_ghost, verus_spec(label => ensures exception_label_rule(kind, label)))]
 pub fn exception_label(kind: &str) -> &'static str {
-    match kind {
-        value if value == "Command" => "command",
-        value if value == "Io" => "io",
-        value if value == "ConnectionPoolCleared" => "pool_cleared",
-        value if value == "ServerSelection" => "server_selection",
-        value if value == "DnsResolve" => "dns",
-        value if value == "InvalidResponse" => "invalid_response",
-        value if value == "Write" => "write",
-        value if value == "Authentication" => "authentication",
-        value if value == "Transaction" => "transaction",
-        value
-            if value == "Bson"
-                || value == "BsonDeserialization"
-                || value == "BsonSerialization" =>
-        {
-            "bson"
-        }
-        _ => "other",
+    if kind == "Command" {
+        return "command";
     }
+    if kind == "Io" {
+        return "io";
+    }
+    if kind == "ConnectionPoolCleared" {
+        return "pool_cleared";
+    }
+    if kind == "ServerSelection" {
+        return "server_selection";
+    }
+    if kind == "DnsResolve" {
+        return "dns";
+    }
+    if kind == "InvalidResponse" {
+        return "invalid_response";
+    }
+    if kind == "Write" {
+        return "write";
+    }
+    if kind == "Authentication" {
+        return "authentication";
+    }
+    if kind == "Transaction" {
+        return "transaction";
+    }
+    if kind == "Bson" || kind == "BsonDeserialization" || kind == "BsonSerialization" {
+        return "bson";
+    }
+    "other"
 }
 
 /// Rule — Admit exactly the signed span values representable by a driver connection ID.

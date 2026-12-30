@@ -1,5 +1,5 @@
 --- a/src/diagnostics/rules.rs
 +++ b/src/diagnostics/rules.rs
-@@ -127,1 +127,1 @@
--        value if value == "Command" => "command",
-+        value if value == "Command" => "other",
+@@ -167,1 +167,1 @@
+-        return "command";
++        return "other";

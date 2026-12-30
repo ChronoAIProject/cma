@@ -1,5 +1,5 @@
 --- a/src/diagnostics/rules.rs
 +++ b/src/diagnostics/rules.rs
-@@ -99,1 +99,1 @@
--        value if value == "getMore" => "getMore",
-+        value if value == "getMore" => "find",
+@@ -101,1 +101,1 @@
+-        return "getMore";
++        return "find";
