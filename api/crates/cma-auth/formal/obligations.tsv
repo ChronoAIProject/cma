@@ -31,3 +31,5 @@ login_callback_rules::select_callback_registration	deciding	statement	Only admit
 credential_claims::bearer_header_is_valid	deciding	statement	Require one Bearer value with the exact case-insensitive scheme and nonempty visible credential.	Use the original header bytes or parsed label.	proof	bearer_header_rule
 credential_claims::request_proof_type	deciding	statement	Recognize only the full provider request-proof type label.	Use the original header bytes or parsed label.	proof	request_proof_type_rule
 credential_claims::credential_parts	deciding	statement	Locate exactly the two dot delimiters in the original compact credential.	Use the original header bytes or parsed label.	proof	credential_parts_rule
+credential_claims::bearer_decode_plan	deciding	statement	Reject oversized credentials and route bounded Agent keys for independent commands.	Use the complete original credential and the proved key prefix rule.	proof	bearer_decode_plan_rule
+credential_claims::bearer_metadata_allowed	deciding	statement	Apply the current ambient, personal or independent command metadata policy.	Use the actual parsed evidence and decoded claim values.	proof	bearer_metadata_rule

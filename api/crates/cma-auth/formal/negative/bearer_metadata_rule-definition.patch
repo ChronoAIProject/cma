@@ -1,0 +1,7 @@
+--- a/src/credential_claims_spec.rs
++++ b/src/credential_claims_spec.rs
+@@ -124,3 +124,3 @@
+             || command && command_claims_rule(claims, true));
+-    allowed <==> (allowed_claims || (ambient || personal) && evidence is Opaque
++    allowed ==> (allowed_claims || (ambient || personal) && evidence is Opaque
+         || ambient && evidence is UnreadableClaims)

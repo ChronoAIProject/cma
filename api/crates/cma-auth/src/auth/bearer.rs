@@ -3,14 +3,13 @@
 use std::borrow::Cow;
 
 use crate::credential_claims::{
-    bearer_header_is_valid, claim_bit, classify_token_type, credential_parts, request_proof_type,
-    update_claim_flags, JwtClaims,
+    bearer_decode_plan, bearer_header_is_valid, bearer_metadata_allowed, claim_bit,
+    classify_token_type, credential_parts, request_proof_type, update_claim_flags,
+    BearerDecodePlan, BearerPurpose, JwtClaims, ParsedBearer,
 };
 use axum::http::{header, HeaderMap};
 use base64::Engine as _;
 use serde::de::{Deserialize, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
-
-const MAX_BEARER_LEN: usize = 64 * 1024;
 
 struct BorrowedKey<'a>(Cow<'a, str>);
 
@@ -213,38 +212,16 @@ fn decode_claims(payload: &str) -> Option<JwtClaims> {
 /// is restricted to bridge ingress/reply. Ordinary CMA authentication must not
 /// turn that subject projection into a dashboard or owner-operation credential.
 /// Every token that passes this filter still requires provider verification.
+// formal: core — Select the requested authority and apply the exact parsed credential rules. | credential_claims::bearer_decode_plan | credential_claims::bearer_metadata_allowed
 pub(super) fn permits_ambient_auth(token: &str) -> bool {
-    if token.len() > MAX_BEARER_LEN {
-        return false;
-    }
-    let Some((header, payload)) = split_jwt(token) else {
-        return true;
-    };
-    if is_request_proof_header(header) {
-        return false;
-    }
-    let Some(claims) = decode_claims(payload) else {
-        return true;
-    };
-    claims.permits_ambient()
+    permits_bearer(BearerPurpose::Ambient, token)
 }
 
 /// Negative restriction only. The provider still verifies the complete token.
 /// Service-account and delegated actor tokens cannot acquire ambient org rights.
+// formal: core — Select the requested authority and apply the exact parsed credential rules. | credential_claims::bearer_decode_plan | credential_claims::bearer_metadata_allowed
 pub(super) fn permits_personal_authority(token: &str) -> bool {
-    if token.len() > MAX_BEARER_LEN {
-        return false;
-    }
-    let Some((header, payload)) = split_jwt(token) else {
-        return true;
-    };
-    if is_request_proof_header(header) {
-        return false;
-    }
-    let Some(claims) = decode_claims(payload) else {
-        return false;
-    };
-    claims.permits_personal()
+    permits_bearer(BearerPurpose::Personal, token)
 }
 
 /// Negative restriction for independently retained API authority. NyxID agent
@@ -252,23 +229,26 @@ pub(super) fn permits_personal_authority(token: &str) -> bool {
 /// prove an ordinary access-token shape. JWT
 /// content only restricts eligibility; provider introspection authenticates
 /// the exact token, current permissions, subject and expiry separately.
+// formal: core — Select the requested authority and apply the exact parsed credential rules. | credential_claims::bearer_decode_plan | credential_claims::bearer_metadata_allowed
 pub(super) fn permits_independent_commands(token: &str) -> bool {
-    if super::agent_keys::is_agent_key(token) {
-        return token.len() <= MAX_BEARER_LEN;
+    permits_bearer(BearerPurpose::IndependentCommand, token)
+}
+
+// formal: core — Observe the existing Base64 and Serde classifications and dispatch the selected proof rule. | credential_claims::bearer_decode_plan | credential_claims::bearer_metadata_allowed
+fn permits_bearer(purpose: BearerPurpose, token: &str) -> bool {
+    match bearer_decode_plan(purpose, token) {
+        BearerDecodePlan::Refuse => false,
+        BearerDecodePlan::AgentKey => true,
+        BearerDecodePlan::Inspect => {
+            let evidence = match split_jwt(token) {
+                None => ParsedBearer::Opaque,
+                Some((header, _)) if is_request_proof_header(header) => ParsedBearer::RequestProof,
+                Some((_, payload)) => decode_claims(payload)
+                    .map_or(ParsedBearer::UnreadableClaims, ParsedBearer::Claims),
+            };
+            bearer_metadata_allowed(purpose, &evidence)
+        }
     }
-    if token.len() > MAX_BEARER_LEN {
-        return false;
-    }
-    let Some((header, payload)) = split_jwt(token) else {
-        return false;
-    };
-    if is_request_proof_header(header) {
-        return false;
-    }
-    let Some(claims) = decode_claims(payload) else {
-        return false;
-    };
-    claims.permits_independent_commands()
 }
 
 // formal: core — Select one Axum Authorization value and return its original admitted credential. | credential_claims::bearer_header_is_valid

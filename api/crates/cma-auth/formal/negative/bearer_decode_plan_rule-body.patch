@@ -1,0 +1,7 @@
+--- a/src/credential_claims.rs
++++ b/src/credential_claims.rs
+@@ -271,3 +271,3 @@
+ pub fn bearer_decode_plan(purpose: BearerPurpose, token: &str) -> BearerDecodePlan {
+-    if token.as_bytes().len() > MAX_BEARER_LEN {
++    if token.as_bytes().len() >= MAX_BEARER_LEN {
+         BearerDecodePlan::Refuse

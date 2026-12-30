@@ -1,0 +1,11 @@
+--- a/src/credential_claims_spec.rs
++++ b/src/credential_claims_spec.rs
+@@ -109,5 +109,5 @@
+         && crate::rules::agent_key_prefix_rule(token.spec_bytes());
+-    &&& result is Refuse <==> !bounded
+-    &&& result is AgentKey <==> bounded && direct_key
+-    &&& result is Inspect <==> bounded && !direct_key
++    &&& result is Refuse ==> !bounded
++    &&& result is AgentKey ==> bounded && direct_key
++    &&& result is Inspect ==> bounded
+ }

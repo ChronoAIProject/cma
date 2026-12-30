@@ -1,0 +1,7 @@
+--- a/src/credential_claims.rs
++++ b/src/credential_claims.rs
+@@ -299,3 +299,3 @@
+         ParsedBearer::Opaque => !matches!(purpose, BearerPurpose::IndependentCommand),
+-        ParsedBearer::UnreadableClaims => matches!(purpose, BearerPurpose::Ambient),
++        ParsedBearer::UnreadableClaims => true,
+         ParsedBearer::Claims(claims) => match purpose {

@@ -243,3 +243,68 @@ pub fn credential_parts(bytes: &[u8]) -> Option<(usize, usize)> {
     }
     Some((first?, second?))
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BearerPurpose {
+    Ambient,
+    Personal,
+    IndependentCommand,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum BearerDecodePlan {
+    Refuse,
+    AgentKey,
+    Inspect,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+const MAX_BEARER_LEN: usize = 64 * 1024;
+
+// Rule — Limit all parsed credentials to 64 KiB. Independent commands send Agent keys to service introspection.
+#[allow(
+    clippy::needless_as_bytes,
+    reason = "Verus verifies the byte slice length"
+)]
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures bearer_decode_plan_rule(purpose, token, result),
+))]
+pub fn bearer_decode_plan(purpose: BearerPurpose, token: &str) -> BearerDecodePlan {
+    if token.as_bytes().len() > MAX_BEARER_LEN {
+        BearerDecodePlan::Refuse
+    } else if matches!(purpose, BearerPurpose::IndependentCommand)
+        && crate::rules::is_agent_key(token)
+    {
+        BearerDecodePlan::AgentKey
+    } else {
+        BearerDecodePlan::Inspect
+    }
+}
+
+/// The observed credential metadata, whose authority is checked separately by the provider.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ParsedBearer {
+    Opaque,
+    RequestProof,
+    UnreadableClaims,
+    Claims(JwtClaims),
+}
+
+// Rule — Forward only the credential classes eligible for the requested authority.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed =>
+    ensures bearer_metadata_rule(purpose, evidence, allowed),
+))]
+pub fn bearer_metadata_allowed(purpose: BearerPurpose, evidence: &ParsedBearer) -> bool {
+    match evidence {
+        ParsedBearer::RequestProof => false,
+        ParsedBearer::Opaque => !matches!(purpose, BearerPurpose::IndependentCommand),
+        ParsedBearer::UnreadableClaims => matches!(purpose, BearerPurpose::Ambient),
+        ParsedBearer::Claims(claims) => match purpose {
+            BearerPurpose::Ambient => claims.permits_ambient(),
+            BearerPurpose::Personal => claims.permits_personal(),
+            BearerPurpose::IndependentCommand => claims.permits_independent_commands(),
+        },
+    }
+}

@@ -1,3 +1,5 @@
+use vstd::string::StringSliceAdditionalSpecFns;
+
 verus! {
 
 pub open spec fn ambient_claims_rule(claims: &JwtClaims, allowed: bool) -> bool {
@@ -96,6 +98,32 @@ pub open spec fn credential_parts_rule(bytes: Seq<u8>, result: Option<(usize, us
         Some((first, second)) => has_two_credential_dots(bytes, first as int, second as int),
         None => !(exists|first: int, second: int| has_two_credential_dots(bytes, first, second)),
     }
+}
+
+
+pub open spec fn bearer_decode_plan_rule(
+    purpose: BearerPurpose, token: &str, result: BearerDecodePlan,
+) -> bool {
+    let bounded = token.spec_bytes().len() <= 65536;
+    let direct_key = purpose is IndependentCommand
+        && crate::rules::agent_key_prefix_rule(token.spec_bytes());
+    &&& result is Refuse <==> !bounded
+    &&& result is AgentKey <==> bounded && direct_key
+    &&& result is Inspect <==> bounded && !direct_key
+}
+
+pub open spec fn bearer_metadata_rule(
+    purpose: BearerPurpose, evidence: &ParsedBearer, allowed: bool,
+) -> bool {
+    let ambient = purpose is Ambient;
+    let personal = purpose is Personal;
+    let command = purpose is IndependentCommand;
+    let allowed_claims = evidence matches ParsedBearer::Claims(claims)
+        && (ambient && ambient_claims_rule(claims, true)
+            || personal && personal_claims_rule(claims, true)
+            || command && command_claims_rule(claims, true));
+    allowed <==> (allowed_claims || (ambient || personal) && evidence is Opaque
+        || ambient && evidence is UnreadableClaims)
 }
 
 }
