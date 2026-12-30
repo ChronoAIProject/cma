@@ -4,7 +4,8 @@ use crate::store::agent_log_segments::capture::preview_budget::PreviewBudget;
 use crate::store::task_audit::{measure_evidence_read, EvidenceRead};
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use cma_core_store::agent_log_reader_rules::{
-    legacy_prefix_shape, legacy_prefix_state, LegacyPrefixEvidence, LegacyPrefixState,
+    legacy_prefix_shape, legacy_prefix_state, legacy_quarantine_matched, legacy_tail_matches,
+    LegacyPrefixEvidence, LegacyPrefixState,
 };
 use cma_core_store::agent_log_storage::{
     legacy_after_head_filter, legacy_integrity_point, write_legacy_quarantine, LegacyQuarantine,
@@ -149,9 +150,12 @@ async fn read_only_summary_and_tail(
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))
             .and_then(|document| read_entry(&document));
         let entry = entry?;
-        if entry.agent_id != agent.id
-            || entry.seq != integrity.head_seq
-            || hash_raw(raw.as_bytes()) != integrity.head_hash
+        if !legacy_tail_matches(
+            entry.agent_id == agent.id,
+            entry.seq,
+            integrity.head_seq,
+            false,
+        ) || hash_raw(raw.as_bytes()) != integrity.head_hash
         {
             return Err(
                 SandboxStoreError::Corrupt("Agent log integrity tail proof failed".into()).into(),
@@ -212,7 +216,7 @@ pub(in crate::store) async fn quarantine_row(
     )
     .await
     .map_err(TransactionLogError::Driver)?;
-    if result.matched_count != 1 {
+    if !legacy_quarantine_matched(result.matched_count) {
         return Err(SandboxStoreError::Corrupt(
             "Agent history changed before quarantine could be persisted".into(),
         )

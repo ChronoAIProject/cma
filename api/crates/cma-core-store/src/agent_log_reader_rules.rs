@@ -400,3 +400,25 @@ pub fn permits_legacy_integrity_carry(
         && head == current_head
         && through == current_head
 }
+
+/// The captured last row must match Agent identity and sequence. Recovery
+/// also refuses a row carrying the quarantine marker.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures legacy_tail_identity(owner, sequence, head, quarantined, r)))]
+pub fn legacy_tail_matches(owner: bool, sequence: u64, head: u64, quarantined: bool) -> bool {
+    owner && sequence == head && !quarantined
+}
+
+/// The quarantine update confirms custody only when it matches one incarnation.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures legacy_quarantine_match_count(matched, r)))]
+pub fn legacy_quarantine_matched(matched: u64) -> bool {
+    matched == 1
+}
+
+/// An append offset is zero-based and follows the captured head.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures legacy_append_position(head, offset, r)))]
+pub fn legacy_append_sequence(head: u64, offset: u64) -> Option<u64> {
+    let Some(prior) = head.checked_add(offset) else {
+        return None;
+    };
+    prior.checked_add(1)
+}

@@ -404,3 +404,41 @@ fn legacy_integrity_carry_and_append_preserve_exact_limits() {
         (u64::MAX, usize::MAX)
     ));
 }
+
+#[test]
+fn legacy_integrity_queries_keep_the_original_bounds() {
+    use cma_core_store::agent_log_storage::legacy_after_head_filter;
+
+    assert_eq!(
+        legacy_after_head_filter("agt_a", None),
+        doc! { "agent_id": "agt_a" }
+    );
+    assert_eq!(
+        legacy_after_head_filter("agt_a", Some(77)),
+        doc! { "agent_id": "agt_a", "seq": { "$gt": 77_i64 } },
+    );
+}
+
+#[test]
+fn legacy_integrity_accepts_only_the_tail_and_single_quarantine_match() {
+    use cma_core_store::agent_log_reader_rules::{legacy_quarantine_matched, legacy_tail_matches};
+
+    assert!(legacy_tail_matches(true, 77, 77, false));
+    assert!(!legacy_tail_matches(true, 76, 77, false));
+    assert!(!legacy_tail_matches(false, 77, 77, false));
+    assert!(!legacy_tail_matches(true, 77, 77, true));
+    assert!(legacy_quarantine_matched(1));
+    assert!(!legacy_quarantine_matched(0));
+    assert!(!legacy_quarantine_matched(2));
+}
+
+#[test]
+fn legacy_append_sequences_count_after_the_captured_head() {
+    use cma_core_store::agent_log_reader_rules::legacy_append_sequence;
+
+    assert_eq!(legacy_append_sequence(0, 0), Some(1));
+    assert_eq!(legacy_append_sequence(40, 2), Some(43));
+    assert_eq!(legacy_append_sequence(u64::MAX - 2, 1), Some(u64::MAX));
+    assert_eq!(legacy_append_sequence(u64::MAX - 2, 2), None);
+    assert_eq!(legacy_append_sequence(2, u64::MAX), None);
+}

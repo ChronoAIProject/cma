@@ -190,4 +190,19 @@ pub open spec fn legacy_integrity_carry(proof: (u64, u64, u64), current: (u64, u
     result == (proof == (revision, head, head) && (same_history, same_conversation) == (true, true))
 }
 
+pub open spec fn legacy_tail_identity(owner: bool, sequence: u64, head: u64,
+    quarantined: bool, result: bool) -> bool {
+    result == ((owner, sequence, quarantined) == (true, head, false))
+}
+
+pub open spec fn legacy_quarantine_match_count(matched: u64, result: bool) -> bool {
+    result == (matched == 1)
+}
+
+pub open spec fn legacy_append_position(head: u64, offset: u64, result: Option<u64>) -> bool {
+    let sequence = head as int + offset as int + 1;
+    &&& (result is Some) == (sequence <= u64::MAX)
+    &&& (result matches Some(assigned) ==> assigned as int == sequence)
+}
+
 }

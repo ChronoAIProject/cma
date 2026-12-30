@@ -277,4 +277,30 @@ pub fn check_legacy_integrity_carry() {
     assert(same && !old && !short && !foreign && !different_conversation); // checks legacy_integrity_carry with agent_log_reader_rules_client::check_legacy_integrity_carry in agent_log_strand_c::legacy_integrity_carry_and_append_preserve_exact_limits
 }
 
+pub fn check_legacy_tail_identity(owner: bool, sequence: u64, head: u64, quarantined: bool) {
+    let row = legacy_tail_matches(owner, sequence, head, quarantined);
+    let last = legacy_tail_matches(true, 77, 77, false);
+    let earlier = legacy_tail_matches(true, 76, 77, false);
+    let foreign = legacy_tail_matches(false, 77, 77, false);
+    let marked = legacy_tail_matches(true, 77, 77, true);
+    assert((row ==> owner && sequence == head && !quarantined) && last && !earlier && !foreign && !marked); // checks legacy_tail_identity with agent_log_reader_rules_client::check_legacy_tail_identity in agent_log_strand_c::legacy_integrity_accepts_only_the_tail_and_single_quarantine_match
+}
+
+pub fn check_legacy_quarantine_match_count(matched: u64) {
+    let current = legacy_quarantine_matched(matched);
+    let one = legacy_quarantine_matched(1);
+    let none = legacy_quarantine_matched(0);
+    let multiple = legacy_quarantine_matched(2);
+    assert((current ==> matched == 1) && one && !none && !multiple); // checks legacy_quarantine_match_count with agent_log_reader_rules_client::check_legacy_quarantine_match_count in agent_log_strand_c::legacy_integrity_accepts_only_the_tail_and_single_quarantine_match
+}
+
+pub fn check_legacy_append_position(head: u64, offset: u64) {
+    let assigned = legacy_append_sequence(head, offset);
+    let after_head = legacy_append_sequence(40, 2);
+    let maximum = legacy_append_sequence(u64::MAX - 2, 1);
+    let overflow = legacy_append_sequence(u64::MAX - 2, 2);
+    let overflow_offset = legacy_append_sequence(2, u64::MAX);
+    assert((assigned matches Some(seq) ==> seq as int - head as int == offset as int + 1) && after_head == Some(43) && maximum == Some(u64::MAX) && overflow is None && overflow_offset is None); // checks legacy_append_position with agent_log_reader_rules_client::check_legacy_append_position in agent_log_strand_c::legacy_append_sequences_count_after_the_captured_head
+}
+
 }

@@ -1,5 +1,6 @@
 //! Exact head evidence for recovery that only fences an unchanged terminal Agent.
 use super::*;
+use cma_core_store::agent_log_reader_rules::legacy_tail_matches;
 use cma_core_store::agent_log_storage::legacy_after_head_filter;
 
 pub(in crate::store) async fn exact_recovery_head(
@@ -32,10 +33,12 @@ pub(in crate::store) async fn exact_recovery_head(
         let Ok(entry) = read_entry(&document) else {
             return Ok(false);
         };
-        if entry.agent_id != agent.id
-            || entry.seq != head
-            || document.contains_key(QUARANTINE_FIELD)
-        {
+        if !legacy_tail_matches(
+            entry.agent_id == agent.id,
+            entry.seq,
+            head,
+            document.contains_key(QUARANTINE_FIELD),
+        ) {
             return Ok(false);
         }
     }

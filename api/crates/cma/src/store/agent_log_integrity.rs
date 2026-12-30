@@ -1,7 +1,9 @@
 //! Bounded, complete-snapshot validation for Mongo agent logs.
 
 use super::agent_log_telemetry::ScanCaller;
-use cma_core_store::agent_log_reader_rules::{legacy_append_fits, permits_legacy_integrity_carry};
+use cma_core_store::agent_log_reader_rules::{
+    legacy_append_fits, legacy_append_sequence, permits_legacy_integrity_carry,
+};
 use layer2_core::ids::AgentId;
 use layer2_core::sandbox::store::{SandboxStoreError, MAX_AGENT_LOG_BATCH_SIZE};
 use layer2_core::sandbox::{Agent, AgentLogEntry};
@@ -30,7 +32,7 @@ pub(super) const COMMAND_SCAN_BATCH_SIZE: u32 = (PHYSICAL_AGENT_LOG_ENTRIES + 1)
 pub(super) const PHYSICAL_AGENT_LOG_BYTES: usize = STOP_AGENT_LOG_BYTES + DELETE_RESERVE_BYTES;
 const MAX_AGENT_LOG_DOCUMENT_BYTES: usize = 16 * 1024 * 1024;
 pub(super) use cma_core_store::agent_log_storage::{INTEGRITY_FIELD, QUARANTINE_FIELD};
-use cma_core_store::agent_log_storage::{INTEGRITY_FORMAT, INTEGRITY_HASH_BYTES as HASH_BYTES};
+use cma_core_store::agent_log_storage::INTEGRITY_HASH_BYTES as HASH_BYTES;
 
 #[derive(Debug)]
 pub(super) enum TransactionLogError {
@@ -197,10 +199,7 @@ pub(super) fn prepare_append(
     let mut documents = Vec::with_capacity(appended.len());
     let mut active_turn = agent.conversation.active_turn;
     for (offset, entry) in appended.iter().enumerate() {
-        let expected = summary
-            .entry_count
-            .checked_add(offset as u64)
-            .and_then(|value| value.checked_add(1))
+        let expected = legacy_append_sequence(summary.entry_count, offset as u64)
             .ok_or(SandboxStoreError::SequenceConflict)?;
         if entry.agent_id != agent.id || entry.seq != expected {
             return Err(SandboxStoreError::SequenceConflict);
