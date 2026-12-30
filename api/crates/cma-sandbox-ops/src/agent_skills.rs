@@ -21,7 +21,7 @@ pub enum AgentSkillResolutionError {
 /// Resolves profile references to immutable archives before home materialization.
 #[async_trait::async_trait]
 pub trait AgentSkillResolver: Send + Sync {
-    // formal: blocked — Async default port admits only empty legacy skill references | skill_archive_and_locator_values_keep_the_existing_format
+    // formal: blocked — Async default port admits only empty legacy skill references | funding_reconciliation::skill_archive_and_locator_values_keep_the_existing_format
     async fn resolve_warm(
         &self,
         _owner: &layer2_core::SubjectId,
@@ -34,7 +34,7 @@ pub trait AgentSkillResolver: Send + Sync {
         }
     }
 
-    // formal: blocked — Async default port admits only empty legacy skill material | skill_archive_and_locator_values_keep_the_existing_format
+    // formal: blocked — Async default port admits only empty legacy skill material | funding_reconciliation::skill_archive_and_locator_values_keep_the_existing_format
     async fn warm_archives(
         &self,
         _owner: &layer2_core::SubjectId,
@@ -59,7 +59,7 @@ pub trait AgentSkillResolver: Send + Sync {
     ) -> Result<Vec<AgentSkill>, AgentSkillResolutionError>;
 }
 
-// formal: blocked — Legacy source and safe ID qualification; String slice parsing and version/tag classification | skill_archive_and_locator_values_keep_the_existing_format
+// formal: blocked — Legacy source and safe ID qualification; String slice parsing and version/tag classification | funding_reconciliation::skill_archive_and_locator_values_keep_the_existing_format
 pub fn requested_version(
     reference: &SkillRef,
     index: usize,
@@ -94,7 +94,7 @@ pub fn requested_version(
     Ok(Some(version))
 }
 
-// formal: blocked — Exact order, count, identity and pinned version of legacy material | skill_archive_and_locator_values_keep_the_existing_format
+// formal: blocked — Exact order, count, identity and pinned version of legacy material | funding_reconciliation::skill_archive_and_locator_values_keep_the_existing_format
 pub fn validate_skill_selection(
     references: &[SkillRef],
     material: &[ResolvedAgentSkill],
@@ -119,7 +119,7 @@ pub fn validate_skill_selection(
     Ok(())
 }
 
-// formal: blocked — Bounded legacy material and BTreeSet distinct identity validation | skill_archive_and_locator_values_keep_the_existing_format
+// formal: blocked — Bounded legacy material and BTreeSet distinct identity validation | funding_reconciliation::skill_archive_and_locator_values_keep_the_existing_format
 pub fn validate_material(material: &[ResolvedAgentSkill]) -> Result<(), AgentSkillResolutionError> {
     if material.len() > MAX_REFERENCES {
         return Err(invalid(0, "skill selection exceeds the reference limit"));
@@ -142,7 +142,7 @@ pub fn validate_material(material: &[ResolvedAgentSkill]) -> Result<(), AgentSki
     Ok(())
 }
 
-// formal: blocked — Byte-level runtime identifier syntax and length | skill_archive_and_locator_values_keep_the_existing_format
+// formal: blocked — Byte-level runtime identifier syntax and length | funding_reconciliation::skill_archive_and_locator_values_keep_the_existing_format
 pub fn safe_skill_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 64
@@ -152,7 +152,7 @@ pub fn safe_skill_id(id: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
 }
 
-// formal: blocked — String split and decimal component syntax | skill_archive_and_locator_values_keep_the_existing_format
+// formal: blocked — String split and decimal component syntax | funding_reconciliation::skill_archive_and_locator_values_keep_the_existing_format
 pub fn canonical_ornn_version(version: &str) -> bool {
     version.len() <= 20
         && version
@@ -160,7 +160,7 @@ pub fn canonical_ornn_version(version: &str) -> bool {
             .is_some_and(|(major, minor)| canonical_decimal(major) && canonical_decimal(minor))
 }
 
-// formal: blocked — UTF-8 trim, control characters and length validation | skill_archive_and_locator_values_keep_the_existing_format
+// formal: blocked — UTF-8 trim, control characters and length validation | funding_reconciliation::skill_archive_and_locator_values_keep_the_existing_format
 pub fn safe_skill_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 256
@@ -168,7 +168,7 @@ pub fn safe_skill_name(name: &str) -> bool {
         && !name.chars().any(char::is_control)
 }
 
-// formal: blocked — String byte digit syntax and canonical leading zero | skill_archive_and_locator_values_keep_the_existing_format
+// formal: blocked — String byte digit syntax and canonical leading zero | funding_reconciliation::skill_archive_and_locator_values_keep_the_existing_format
 fn canonical_decimal(value: &str) -> bool {
     !value.is_empty()
         && value.bytes().all(|byte| byte.is_ascii_digit())
@@ -184,7 +184,7 @@ pub fn canonical_sha256(value: &str) -> bool {
     clippy::result_unit_err,
     reason = "The legacy resolver supplies the precise caller-specific locator refusal"
 )]
-// formal: blocked — URL library path and query encoding, canonical size and authority checks | skill_archive_and_locator_values_keep_the_existing_format
+// formal: blocked — URL library path and query encoding, canonical size and authority checks | funding_reconciliation::skill_archive_and_locator_values_keep_the_existing_format
 pub fn skill_detail_url(
     origin: &reqwest::Url,
     id: &str,
@@ -201,7 +201,7 @@ pub fn skill_detail_url(
     clippy::result_unit_err,
     reason = "The legacy resolver supplies the precise caller-specific locator refusal"
 )]
-// formal: blocked — URL library immutable release path construction and validation | skill_archive_and_locator_values_keep_the_existing_format
+// formal: blocked — URL library immutable release path construction and validation | funding_reconciliation::skill_archive_and_locator_values_keep_the_existing_format
 pub fn skill_download_url(
     origin: &reqwest::Url,
     id: &str,
@@ -214,7 +214,7 @@ pub fn skill_download_url(
     valid_url(&url).then_some(url).ok_or(())
 }
 
-// formal: blocked — Validate safe identity then extend canonical library URL segments | skill_archive_and_locator_values_keep_the_existing_format
+// formal: blocked — Validate safe identity then extend canonical library URL segments | funding_reconciliation::skill_archive_and_locator_values_keep_the_existing_format
 fn skill_url(origin: &reqwest::Url, id: &str) -> Result<reqwest::Url, ()> {
     if !safe_skill_id(id) {
         return Err(());
@@ -227,7 +227,7 @@ fn skill_url(origin: &reqwest::Url, id: &str) -> Result<reqwest::Url, ()> {
     Ok(url)
 }
 
-// formal: blocked — URL library host, size and absence of credentials and fragments | skill_archive_and_locator_values_keep_the_existing_format
+// formal: blocked — URL library host, size and absence of credentials and fragments | funding_reconciliation::skill_archive_and_locator_values_keep_the_existing_format
 fn valid_url(url: &reqwest::Url) -> bool {
     url.as_str().len() <= MAX_URL_BYTES
         && url.host_str().is_some()
@@ -236,7 +236,7 @@ fn valid_url(url: &reqwest::Url) -> bool {
         && url.fragment().is_none()
 }
 
-// formal: blocked — URL library canonical HTTPS origin validation | skill_archive_and_locator_values_keep_the_existing_format
+// formal: blocked — URL library canonical HTTPS origin validation | funding_reconciliation::skill_archive_and_locator_values_keep_the_existing_format
 pub fn parse_platform_origin(raw: &str) -> Result<reqwest::Url, String> {
     let parsed = reqwest::Url::parse(raw)
         .map_err(|_| "agent skill platform origin is not a valid URL".to_string())?;
@@ -256,12 +256,12 @@ pub fn parse_platform_origin(raw: &str) -> Result<reqwest::Url, String> {
     Ok(parsed)
 }
 
-// formal: blocked — Allocate legacy unavailable error carrying supplied detail | skill_archive_and_locator_values_keep_the_existing_format
+// formal: blocked — Allocate legacy unavailable error carrying supplied detail | funding_reconciliation::skill_archive_and_locator_values_keep_the_existing_format
 pub fn unavailable(detail: &str) -> AgentSkillResolutionError {
     AgentSkillResolutionError::Unavailable(detail.into())
 }
 
-// formal: blocked — Format exact legacy reference index and invalid material error | skill_archive_and_locator_values_keep_the_existing_format
+// formal: blocked — Format exact legacy reference index and invalid material error | funding_reconciliation::skill_archive_and_locator_values_keep_the_existing_format
 pub fn invalid(index: usize, detail: &str) -> AgentSkillResolutionError {
     AgentSkillResolutionError::Invalid(format!("skill reference {index}: {detail}"))
 }

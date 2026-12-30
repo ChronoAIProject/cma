@@ -20,7 +20,7 @@ struct Entry {
 pub struct Backoff(Mutex<HashMap<AgentId, Entry>>);
 
 impl Backoff {
-    // formal: blocked — Mutex poisoning recovery reports error and returns guarded map | worker_and_reconciliation_rules_preserve_refusal_precedence
+    // formal: blocked — Mutex poisoning recovery reports error and returns guarded map | funding_reconciliation::worker_and_reconciliation_rules_preserve_refusal_precedence
     fn entries(&self) -> std::sync::MutexGuard<'_, HashMap<AgentId, Entry>> {
         self.0.lock().unwrap_or_else(|error| {
             tracing::error!(target: "cma::sandbox::agent_worker::acquisition_backoff", "Agent ownership acquisition backoff was poisoned");
@@ -28,7 +28,7 @@ impl Backoff {
         })
     }
 
-    // formal: blocked — Mutex HashMap and Tokio Instant expiry remove the tracked observation | worker_and_reconciliation_rules_preserve_refusal_precedence
+    // formal: blocked — Mutex HashMap and Tokio Instant expiry remove the tracked observation | funding_reconciliation::worker_and_reconciliation_rules_preserve_refusal_precedence
     pub fn tracking(&self, id: &AgentId, now: Instant) -> bool {
         let mut entries = self.entries();
         if entries.get(id).is_some_and(|entry| now >= entry.forget_at) {
@@ -37,14 +37,14 @@ impl Backoff {
         entries.contains_key(id)
     }
 
-    // formal: blocked — Legacy PendingAgentWork equality and Tokio retry deadline | worker_and_reconciliation_rules_preserve_refusal_precedence
+    // formal: blocked — Legacy PendingAgentWork equality and Tokio retry deadline | funding_reconciliation::worker_and_reconciliation_rules_preserve_refusal_precedence
     pub fn waiting(&self, id: &AgentId, work: &PendingAgentWork, now: Instant) -> bool {
         self.entries()
             .get(id)
             .is_some_and(|entry| &entry.work == work && now < entry.retry_at)
     }
 
-    // formal: blocked — Mutex map and oldest-entry eviction, exact same work and clock observations feed the proved delay | worker_and_reconciliation_rules_preserve_refusal_precedence
+    // formal: blocked — Mutex map and oldest-entry eviction, exact same work and clock observations feed the proved delay | funding_reconciliation::worker_and_reconciliation_rules_preserve_refusal_precedence
     pub fn stale(&self, id: &AgentId, work: PendingAgentWork, sampled_before: bool, now: Instant) {
         let mut entries = self.entries();
         let previous = entries.remove(id);
@@ -87,7 +87,7 @@ impl Backoff {
         );
     }
 
-    // formal: blocked — Mutex map and Tokio clock filter return exact still cooling work | worker_and_reconciliation_rules_preserve_refusal_precedence
+    // formal: blocked — Mutex map and Tokio clock filter return exact still cooling work | funding_reconciliation::worker_and_reconciliation_rules_preserve_refusal_precedence
     pub fn cooling(&self, now: Instant) -> BTreeMap<AgentId, PendingAgentWork> {
         self.entries()
             .iter()
@@ -96,7 +96,7 @@ impl Backoff {
             .collect()
     }
 
-    // formal: blocked — Remove exact Agent key from Mutex protected map | worker_and_reconciliation_rules_preserve_refusal_precedence
+    // formal: blocked — Remove exact Agent key from Mutex protected map | funding_reconciliation::worker_and_reconciliation_rules_preserve_refusal_precedence
     pub fn clear(&self, id: &AgentId) {
         self.entries().remove(id);
     }

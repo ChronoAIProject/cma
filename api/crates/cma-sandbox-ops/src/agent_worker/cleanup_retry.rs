@@ -4,7 +4,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::{Agent, AgentStatus};
 
-// formal: blocked — Convert signed persisted lease milliseconds to SystemTime under range checks | worker_and_reconciliation_rules_preserve_refusal_precedence
+// formal: blocked — Convert signed persisted lease milliseconds to SystemTime under range checks | funding_reconciliation::worker_and_reconciliation_rules_preserve_refusal_precedence
 fn cleanup_expiry(lease: &ActiveOpLease) -> Option<SystemTime> {
     // Stop and Delete still owe receiver finality after the initial operation deadline.
     let millis = u64::try_from(lease.lease_until_ms).ok()?;
@@ -30,7 +30,7 @@ fn has_cleanup_operation(agent: &Agent) -> bool {
     cleanup_operation(status, lease)
 }
 
-// formal: blocked — Legacy Agent aggregate normalization and renewal equality; progress and lease qualification use proved rules | worker_and_reconciliation_rules_preserve_refusal_precedence
+// formal: blocked — Legacy Agent aggregate normalization and renewal equality; progress and lease qualification use proved rules | funding_reconciliation::worker_and_reconciliation_rules_preserve_refusal_precedence
 pub fn same_cleanup_claim(claimed: &Agent, current: &Agent, holder: &str, now: SystemTime) -> bool {
     if !has_cleanup_operation(claimed)
         || !crate::operation_rules::observation_progress(

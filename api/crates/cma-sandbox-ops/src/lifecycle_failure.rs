@@ -22,7 +22,7 @@ macro_rules! closed_codes {
             $(#[serde(rename = $code)] $variant),+
         }
         impl $name {
-            // formal: blocked — Macro-generated closed Serde diagnostic labels | retry_and_failure_diagnostics_keep_public_classes
+            // formal: blocked — Macro-generated closed Serde diagnostic labels | funding_reconciliation::retry_and_failure_diagnostics_keep_public_classes
             pub const fn as_str(self) -> &'static str {
                 match self { $(Self::$variant => $code),+ }
             }
@@ -76,7 +76,7 @@ tokio::task_local! {
     pub static DISCOVERY_BATCH: Uuid;
 }
 
-// formal: blocked — Tokio task-local correlation lookup | retry_and_failure_diagnostics_keep_public_classes
+// formal: blocked — Tokio task-local correlation lookup | funding_reconciliation::retry_and_failure_diagnostics_keep_public_classes
 pub fn discovery_batch_id() -> Option<Uuid> {
     DISCOVERY_BATCH.try_with(|id| *id).ok()
 }
@@ -94,7 +94,7 @@ pub struct LifecycleAttempt {
 }
 
 impl LifecycleAttempt {
-    // formal: blocked — Process identity, monotonic atomic attempt sequence and clock sample | retry_and_failure_diagnostics_keep_public_classes
+    // formal: blocked — Process identity, monotonic atomic attempt sequence and clock sample | funding_reconciliation::retry_and_failure_diagnostics_keep_public_classes
     pub fn new(phase: Phase, agent: Option<&AgentId>) -> Self {
         static NEXT_ATTEMPT: AtomicU64 = AtomicU64::new(1);
         let sequence = NEXT_ATTEMPT.fetch_add(1, Ordering::Relaxed);
@@ -102,7 +102,7 @@ impl LifecycleAttempt {
         Self::with_identity(phase, agent, Uuid::from_u128(local_id))
     }
 
-    // formal: blocked — Deterministic diagnostic key derivation for an admitted attempt | retry_and_failure_diagnostics_keep_public_classes
+    // formal: blocked — Deterministic diagnostic key derivation for an admitted attempt | funding_reconciliation::retry_and_failure_diagnostics_keep_public_classes
     pub fn admitted(keys: &DeterministicKeyTree, attempt: u32) -> Self {
         Self::with_identity(
             Phase::Execution,
@@ -111,7 +111,7 @@ impl LifecycleAttempt {
         )
     }
 
-    // formal: blocked — Clock, optional exact Agent hash and atomic continuation initialization | retry_and_failure_diagnostics_keep_public_classes
+    // formal: blocked — Clock, optional exact Agent hash and atomic continuation initialization | funding_reconciliation::retry_and_failure_diagnostics_keep_public_classes
     fn with_identity(phase: Phase, agent: Option<&AgentId>, id: Uuid) -> Self {
         Self {
             phase,
@@ -129,18 +129,18 @@ impl LifecycleAttempt {
         self
     }
 
-    // formal: blocked — Atomic continuation state gates the captured claim revision | retry_and_failure_diagnostics_keep_public_classes
+    // formal: blocked — Atomic continuation state gates the captured claim revision | funding_reconciliation::retry_and_failure_diagnostics_keep_public_classes
     pub fn workspace_wait_revision(&self) -> Option<u64> {
         self.workspace_wait_revision
             .filter(|_| self.continuation.load(Ordering::Relaxed) == 0)
     }
 
-    // formal: blocked — Atomic store of bounded continuation index | retry_and_failure_diagnostics_keep_public_classes
+    // formal: blocked — Atomic store of bounded continuation index | funding_reconciliation::retry_and_failure_diagnostics_keep_public_classes
     pub fn continuation(&self, index: u8) {
         self.continuation.store(index.min(6), Ordering::Relaxed);
     }
 
-    // formal: blocked — Project macro-generated diagnostic phase label | retry_and_failure_diagnostics_keep_public_classes
+    // formal: blocked — Project macro-generated diagnostic phase label | funding_reconciliation::retry_and_failure_diagnostics_keep_public_classes
     pub fn phase(&self) -> &'static str {
         self.phase.as_str()
     }
@@ -150,12 +150,12 @@ impl LifecycleAttempt {
         self.id
     }
 
-    // formal: blocked — Tokio Instant and Duration conversion saturates to u64 | retry_and_failure_diagnostics_keep_public_classes
+    // formal: blocked — Tokio Instant and Duration conversion saturates to u64 | funding_reconciliation::retry_and_failure_diagnostics_keep_public_classes
     pub fn elapsed_ms(&self) -> u64 {
         self.started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64
     }
 
-    // formal: blocked — Project retained correlation and read shared atomic continuation index | retry_and_failure_diagnostics_keep_public_classes
+    // formal: blocked — Project retained correlation and read shared atomic continuation index | funding_reconciliation::retry_and_failure_diagnostics_keep_public_classes
     pub fn correlation(&self) -> (Uuid, Option<&str>, u8) {
         (
             self.id,
@@ -164,7 +164,7 @@ impl LifecycleAttempt {
         )
     }
 
-    // formal: blocked — Closed diagnostic cause/detail codes and clock/atomic observations build privacy-bounded serialized fields | retry_and_failure_diagnostics_keep_public_classes
+    // formal: blocked — Closed diagnostic cause/detail codes and clock/atomic observations build privacy-bounded serialized fields | funding_reconciliation::retry_and_failure_diagnostics_keep_public_classes
     fn observe(
         &self,
         origin: Origin,
@@ -188,7 +188,7 @@ impl LifecycleAttempt {
         }
     }
 
-    // formal: blocked — Legacy store error variants and exact transaction detail classifier | retry_and_failure_diagnostics_keep_public_classes
+    // formal: blocked — Legacy store error variants and exact transaction detail classifier | funding_reconciliation::retry_and_failure_diagnostics_keep_public_classes
     pub fn store(&self, origin: Origin, error: SandboxStoreError) -> LifecycleTaskFailure {
         use startup_codes as startup_transaction;
         let (cause, detail) = match &error {
@@ -225,7 +225,7 @@ impl LifecycleAttempt {
         }
     }
 
-    // formal: blocked — Legacy claim error variants and one exact captured revision eligibility | retry_and_failure_diagnostics_keep_public_classes
+    // formal: blocked — Legacy claim error variants and one exact captured revision eligibility | funding_reconciliation::retry_and_failure_diagnostics_keep_public_classes
     pub fn claim(&self, error: AgentWorkClaimError) -> LifecycleTaskFailure {
         let mut workspace_wait_retry_revision = None;
         let detail = match (&error.store_error, error.detail) {
@@ -258,7 +258,7 @@ impl LifecycleAttempt {
         }
     }
 
-    // formal: blocked — Legacy ownership refusal maps exact source-owned codes and compatible conflict result | retry_and_failure_diagnostics_keep_public_classes
+    // formal: blocked — Legacy ownership refusal maps exact source-owned codes and compatible conflict result | funding_reconciliation::retry_and_failure_diagnostics_keep_public_classes
     pub fn ownership(&self, origin: Origin, error: OwnershipError) -> LifecycleTaskFailure {
         let (cause, detail) = match &error {
             OwnershipError::Stale => (CauseClass::OwnershipStale, DetailCode::NotApplicable),
@@ -289,7 +289,7 @@ impl LifecycleAttempt {
         }
     }
 
-    // formal: blocked — Select closed cancellation or panic diagnostic with fixed suppressed detail | retry_and_failure_diagnostics_keep_public_classes
+    // formal: blocked — Select closed cancellation or panic diagnostic with fixed suppressed detail | funding_reconciliation::retry_and_failure_diagnostics_keep_public_classes
     pub fn terminated(&self, panic: bool) -> FailureObservation {
         self.observe(
             Origin::Unspecified,
@@ -307,14 +307,14 @@ impl LifecycleAttempt {
     }
 }
 
-// formal: blocked — Deterministic key and UUID prefix conversion | retry_and_failure_diagnostics_keep_public_classes
+// formal: blocked — Deterministic key and UUID prefix conversion | funding_reconciliation::retry_and_failure_diagnostics_keep_public_classes
 pub fn diagnostic_id(keys: &DeterministicKeyTree, action: &str) -> Uuid {
     let key = keys.supervisor_operation_key(action);
     // Keep the existing diagnostic wire type. The key has 64 ASCII hex digits.
     Uuid::parse_str(&key.as_str()[..32]).expect("derived key contains fixed hexadecimal digits")
 }
 
-// formal: blocked — Library SHA-256 of exact Agent ID | retry_and_failure_diagnostics_keep_public_classes
+// formal: blocked — Library SHA-256 of exact Agent ID | funding_reconciliation::retry_and_failure_diagnostics_keep_public_classes
 pub fn agent_hash(id: &AgentId) -> String {
     format!("{:x}", Sha256::digest(id.as_str().as_bytes()))
 }
@@ -351,7 +351,7 @@ impl LifecycleTaskFailure {
 
 // Result assertions may use Debug; it must be the safe view, never the source.
 impl std::fmt::Debug for LifecycleTaskFailure {
-    // formal: blocked — Delegate formatting to privacy-bounded observed fields only | retry_and_failure_diagnostics_keep_public_classes
+    // formal: blocked — Delegate formatting to privacy-bounded observed fields only | funding_reconciliation::retry_and_failure_diagnostics_keep_public_classes
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         self.observation.fmt(formatter)
     }

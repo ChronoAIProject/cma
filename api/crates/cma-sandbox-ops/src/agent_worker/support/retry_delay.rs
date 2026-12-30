@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use super::WorkerFailure;
 
-// formal: blocked — Legacy retry policy and Duration floor selection retain runtime hold and deletion protection | retry_and_failure_diagnostics_keep_public_classes
+// formal: blocked — Legacy retry policy and Duration floor selection retain runtime hold and deletion protection | funding_reconciliation::retry_and_failure_diagnostics_keep_public_classes
 pub fn retry_decision(
     agent: &Agent,
     failure: &WorkerFailure,

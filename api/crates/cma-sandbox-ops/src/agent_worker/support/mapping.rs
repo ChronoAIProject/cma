@@ -5,7 +5,7 @@ use layer3_adapter::AgentSkill;
 use super::WorkerFailure;
 use crate::agent_skills::validate_skill_selection;
 
-// formal: blocked — Legacy material/reference validation and error conversion | skill_archive_and_locator_values_keep_the_existing_format
+// formal: blocked — Legacy material/reference validation and error conversion | funding_reconciliation::skill_archive_and_locator_values_keep_the_existing_format
 pub fn validate_skills(
     references: &[SkillRef],
     resolved: &[ResolvedAgentSkill],
@@ -13,7 +13,7 @@ pub fn validate_skills(
     validate_skill_selection(references, resolved).map_err(super::skill_failure)
 }
 
-// formal: blocked — Legacy material list, ordered identity, pinned version/digest and locator validation | skill_archive_and_locator_values_keep_the_existing_format
+// formal: blocked — Legacy material list, ordered identity, pinned version/digest and locator validation | funding_reconciliation::skill_archive_and_locator_values_keep_the_existing_format
 pub fn validate_runtime_skills(
     material: &[ResolvedAgentSkill],
     skills: &[AgentSkill],

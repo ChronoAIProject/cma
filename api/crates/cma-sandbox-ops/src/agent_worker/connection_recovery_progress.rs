@@ -4,7 +4,7 @@ use layer2_core::sandbox::{
     FirstMessageDelivery, FirstMessageRecord,
 };
 
-// formal: blocked — Exact legacy Agent, conversation, custody and first-dispatch equality with proved nonregressing revisions | worker_and_reconciliation_rules_preserve_refusal_precedence
+// formal: blocked — Exact legacy Agent, conversation, custody and first-dispatch equality with proved nonregressing revisions | funding_reconciliation::worker_and_reconciliation_rules_preserve_refusal_precedence
 pub fn same_recovery_observation(observed: &Agent, current: &Agent) -> bool {
     let original = &observed.conversation;
     let latest = &current.conversation;
@@ -18,7 +18,7 @@ pub fn same_recovery_observation(observed: &Agent, current: &Agent) -> bool {
             .is_some_and(|candidate| candidate.recovery_eligible)
 }
 
-// formal: blocked — Project the precise legacy Agent birth, owner, revision and conversation fields | worker_and_reconciliation_rules_preserve_refusal_precedence
+// formal: blocked — Project the precise legacy Agent birth, owner, revision and conversation fields | funding_reconciliation::worker_and_reconciliation_rules_preserve_refusal_precedence
 fn recovery_identity(agent: &Agent) -> crate::operation_rules::RecoveryIdentity<'_> {
     crate::operation_rules::RecoveryIdentity {
         agent: agent.id.as_str(),
@@ -33,7 +33,7 @@ fn recovery_identity(agent: &Agent) -> crate::operation_rules::RecoveryIdentity<
     }
 }
 
-// formal: blocked — Project exact persisted operation authority from the legacy lease | worker_and_reconciliation_rules_preserve_refusal_precedence
+// formal: blocked — Project exact persisted operation authority from the legacy lease | funding_reconciliation::worker_and_reconciliation_rules_preserve_refusal_precedence
 fn custody(lease: &ActiveOpLease) -> crate::operation_rules::Custody<'_> {
     crate::operation_rules::Custody {
         operation: &lease.op_id,
@@ -56,7 +56,7 @@ fn same_turn_custody(observed: Option<&ActiveOpLease>, current: Option<&ActiveOp
     )
 }
 
-// formal: blocked — Project the legacy prompt's immutable fields and attempt counters | worker_and_reconciliation_rules_preserve_refusal_precedence
+// formal: blocked — Project the legacy prompt's immutable fields and attempt counters | funding_reconciliation::worker_and_reconciliation_rules_preserve_refusal_precedence
 fn dispatch_identity(record: &FirstMessageRecord) -> crate::operation_rules::DispatchIdentity<'_> {
     crate::operation_rules::DispatchIdentity {
         origin: &record.origin_key,

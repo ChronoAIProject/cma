@@ -7,7 +7,7 @@ use layer2_core::sandbox::{Sandbox, SandboxStatus};
 use layer2_core::{rfc3339_at, seconds_from_rfc3339};
 use std::time::SystemTime;
 
-// formal: blocked — Project legacy AgentStatus to closed retry class | retry_and_failure_diagnostics_keep_public_classes
+// formal: blocked — Project legacy AgentStatus to closed retry class | funding_reconciliation::retry_and_failure_diagnostics_keep_public_classes
 pub const fn agent_class(status: AgentStatus) -> WorkRetryClass {
     match status {
         AgentStatus::Stopping | AgentStatus::Deleting => WorkRetryClass::Maintenance,
@@ -15,7 +15,7 @@ pub const fn agent_class(status: AgentStatus) -> WorkRetryClass {
     }
 }
 
-// formal: blocked — Project legacy SandboxStatus to closed retry class | retry_and_failure_diagnostics_keep_public_classes
+// formal: blocked — Project legacy SandboxStatus to closed retry class | funding_reconciliation::retry_and_failure_diagnostics_keep_public_classes
 pub fn sandbox_class(sandbox: &Sandbox) -> WorkRetryClass {
     match sandbox.status {
         SandboxStatus::Provisioning | SandboxStatus::Reviving => WorkRetryClass::Interactive,
@@ -48,7 +48,7 @@ pub struct RetryTelemetry {
 }
 
 impl RetryTelemetry {
-    // formal: blocked — Legacy Agent work/status projection, timestamp formatting and saturated attempt count | retry_and_failure_diagnostics_keep_public_classes
+    // formal: blocked — Legacy Agent work/status projection, timestamp formatting and saturated attempt count | funding_reconciliation::retry_and_failure_diagnostics_keep_public_classes
     pub fn agent(
         agent: &Agent,
         failure: WorkRetryFailure,
@@ -66,7 +66,7 @@ impl RetryTelemetry {
         }
     }
 
-    // formal: blocked — Legacy Sandbox work/status projection, timestamp formatting and saturated attempt count | retry_and_failure_diagnostics_keep_public_classes
+    // formal: blocked — Legacy Sandbox work/status projection, timestamp formatting and saturated attempt count | funding_reconciliation::retry_and_failure_diagnostics_keep_public_classes
     pub fn sandbox(
         sandbox: &Sandbox,
         failure: WorkRetryFailure,
@@ -85,7 +85,7 @@ impl RetryTelemetry {
     }
 
     /// Call only after the fenced write is known to have committed.
-    // formal: blocked — Metrics and tracing effects conditional on exact parked retry decision | retry_and_failure_diagnostics_keep_public_classes
+    // formal: blocked — Metrics and tracing effects conditional on exact parked retry decision | funding_reconciliation::retry_and_failure_diagnostics_keep_public_classes
     pub fn published(self) {
         metrics::counter!("cma_work_retries_total", "worker" => self.worker,
             "step" => self.step, "failure_class" => self.failure.label(),

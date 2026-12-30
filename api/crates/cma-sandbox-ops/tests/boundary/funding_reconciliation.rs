@@ -12,7 +12,7 @@ use layer2_core::{sandbox::Sandbox, SandboxId};
 use std::time::Duration;
 use tokio::time::Instant;
 
-#[path = "../src/funding/tests/fixture.rs"]
+#[path = "../../src/funding/tests/fixture.rs"]
 mod fixture;
 
 #[test]

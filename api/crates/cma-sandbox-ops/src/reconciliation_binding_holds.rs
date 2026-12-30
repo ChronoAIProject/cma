@@ -50,13 +50,13 @@ struct Diagnostic {
 }
 
 impl BindingResources {
-    // formal: blocked — Legacy runtime/home/claim identity sets and local Mutex protected alias retention | hold_retry_is_durable_locally_until_exact_attempt_resolves
+    // formal: blocked — Legacy runtime/home/claim identity sets and local Mutex protected alias retention | funding_reconciliation::hold_retry_is_durable_locally_until_exact_attempt_resolves
     fn protect(&mut self, sandbox: &Sandbox, inventory: &[RuntimeObservation]) {
         self.include_sandbox(sandbox);
         self.include_runtime_aliases(inventory);
     }
 
-    // formal: blocked — Legacy runtime/home/claim identity sets and local Mutex protected alias retention | hold_retry_is_durable_locally_until_exact_attempt_resolves
+    // formal: blocked — Legacy runtime/home/claim identity sets and local Mutex protected alias retention | funding_reconciliation::hold_retry_is_durable_locally_until_exact_attempt_resolves
     pub fn from_global_authority<'a>(
         sandboxes: impl IntoIterator<Item = &'a Sandbox>,
         inventory: &[RuntimeObservation],
@@ -69,7 +69,7 @@ impl BindingResources {
         resources
     }
 
-    // formal: blocked — Legacy runtime/home/claim identity sets and local Mutex protected alias retention | hold_retry_is_durable_locally_until_exact_attempt_resolves
+    // formal: blocked — Legacy runtime/home/claim identity sets and local Mutex protected alias retention | funding_reconciliation::hold_retry_is_durable_locally_until_exact_attempt_resolves
     pub fn include_sandbox(&mut self, sandbox: &Sandbox) {
         self.ids.insert(sandbox.id.to_string());
         for binding in sandbox
@@ -105,7 +105,7 @@ impl BindingResources {
         }
     }
 
-    // formal: blocked — Legacy runtime/home/claim identity sets and local Mutex protected alias retention | hold_retry_is_durable_locally_until_exact_attempt_resolves
+    // formal: blocked — Legacy runtime/home/claim identity sets and local Mutex protected alias retention | funding_reconciliation::hold_retry_is_durable_locally_until_exact_attempt_resolves
     pub fn include_quarantined(
         &mut self,
         ids: BTreeSet<String>,
@@ -121,7 +121,7 @@ impl BindingResources {
         self.claims.extend(claims);
     }
 
-    // formal: blocked — Legacy runtime/home/claim identity sets and local Mutex protected alias retention | hold_retry_is_durable_locally_until_exact_attempt_resolves
+    // formal: blocked — Legacy runtime/home/claim identity sets and local Mutex protected alias retention | funding_reconciliation::hold_retry_is_durable_locally_until_exact_attempt_resolves
     pub fn include_runtime_aliases(&mut self, inventory: &[RuntimeObservation]) {
         // A conflicting handle can advertise a different logical owner. Protect
         // its claim/home too, rather than interpreting the mismatch as orphanhood.
@@ -165,22 +165,22 @@ impl BindingResources {
 }
 
 impl BindingHolds {
-    // formal: blocked — Atomic metrics sampling switch store | hold_retry_is_durable_locally_until_exact_attempt_resolves
+    // formal: blocked — Atomic metrics sampling switch store | funding_reconciliation::hold_retry_is_durable_locally_until_exact_attempt_resolves
     pub fn set_metrics(&self, enabled: bool) {
         self.metrics_enabled.store(enabled, Ordering::Relaxed);
     }
 
-    // formal: blocked — OnceLock retains the first supplied policy reader | hold_retry_is_durable_locally_until_exact_attempt_resolves
+    // formal: blocked — OnceLock retains the first supplied policy reader | funding_reconciliation::hold_retry_is_durable_locally_until_exact_attempt_resolves
     pub fn install_policy(&self, policy: Arc<dyn Fn() -> bool + Send + Sync>) {
         self.runtime_policy.get_or_init(|| policy);
     }
 
-    // formal: blocked — Atomic diagnostics switch store | hold_retry_is_durable_locally_until_exact_attempt_resolves
+    // formal: blocked — Atomic diagnostics switch store | funding_reconciliation::hold_retry_is_durable_locally_until_exact_attempt_resolves
     pub fn enable_diagnostics(&self) {
         self.diagnostics_enabled.store(true, Ordering::Relaxed);
     }
 
-    // formal: blocked — Legacy runtime/home/claim identity sets and local Mutex protected alias retention | hold_retry_is_durable_locally_until_exact_attempt_resolves
+    // formal: blocked — Legacy runtime/home/claim identity sets and local Mutex protected alias retention | funding_reconciliation::hold_retry_is_durable_locally_until_exact_attempt_resolves
     pub fn begin<'a>(
         &'a self,
         sandbox: &Sandbox,
@@ -224,14 +224,14 @@ impl BindingHolds {
         })
     }
 
-    // formal: blocked — Legacy runtime/home/claim identity sets and local Mutex protected alias retention | hold_retry_is_durable_locally_until_exact_attempt_resolves
+    // formal: blocked — Legacy runtime/home/claim identity sets and local Mutex protected alias retention | funding_reconciliation::hold_retry_is_durable_locally_until_exact_attempt_resolves
     pub fn observe_inventory(&self, sandbox: &Sandbox, inventory: &[RuntimeObservation]) {
         if let Some(hold) = self.holds.lock().unwrap().get_mut(&sandbox.id) {
             hold.resources.protect(sandbox, inventory);
         }
     }
 
-    // formal: blocked — Legacy runtime/home/claim identity sets and local Mutex protected alias retention | hold_retry_is_durable_locally_until_exact_attempt_resolves
+    // formal: blocked — Legacy runtime/home/claim identity sets and local Mutex protected alias retention | funding_reconciliation::hold_retry_is_durable_locally_until_exact_attempt_resolves
     pub fn contains(&self, id: &str) -> bool {
         self.holds
             .lock()
@@ -242,7 +242,7 @@ impl BindingHolds {
 
     /// Retire a proven-obsolete own hold on a fresh settled read while preserving
     /// foreign alias protection, newer revisions, and unresolved Home/handle custody.
-    // formal: blocked — Mutex and legacy resource sets; proved revision and complete subset qualification decides removal | hold_retry_is_durable_locally_until_exact_attempt_resolves
+    // formal: blocked — Mutex and legacy resource sets; proved revision and complete subset qualification decides removal | funding_reconciliation::hold_retry_is_durable_locally_until_exact_attempt_resolves
     pub fn retire_obsolete(&self, sandbox: &Sandbox) -> bool {
         let mut current = BindingResources::default();
         current.include_sandbox(sandbox);
@@ -269,19 +269,19 @@ impl BindingHolds {
         obsolete
     }
 
-    // formal: blocked — Legacy runtime/home/claim identity sets and local Mutex protected alias retention | hold_retry_is_durable_locally_until_exact_attempt_resolves
+    // formal: blocked — Legacy runtime/home/claim identity sets and local Mutex protected alias retention | funding_reconciliation::hold_retry_is_durable_locally_until_exact_attempt_resolves
     pub fn has_own_hold_only(&self, id: &SandboxId) -> bool {
         self.only_own_hold_matching(id, |hold| {
             hold.resources.ids.iter().all(|entry| entry == id.as_str())
         })
     }
 
-    // formal: blocked — Legacy runtime/home/claim identity sets and local Mutex protected alias retention | hold_retry_is_durable_locally_until_exact_attempt_resolves
+    // formal: blocked — Legacy runtime/home/claim identity sets and local Mutex protected alias retention | funding_reconciliation::hold_retry_is_durable_locally_until_exact_attempt_resolves
     pub fn allows_manual_update(&self, id: &SandboxId) -> bool {
         self.only_own_hold_matching(id, |hold| hold.reason == "raced" && hold.revision_churn)
     }
 
-    // formal: blocked — Legacy runtime/home/claim identity sets and local Mutex protected alias retention | hold_retry_is_durable_locally_until_exact_attempt_resolves
+    // formal: blocked — Legacy runtime/home/claim identity sets and local Mutex protected alias retention | funding_reconciliation::hold_retry_is_durable_locally_until_exact_attempt_resolves
     fn only_own_hold_matching(&self, id: &SandboxId, pred: impl Fn(&Hold) -> bool) -> bool {
         let holds = self.holds.lock().unwrap();
         let mut matched = false;
@@ -298,7 +298,7 @@ impl BindingHolds {
         matched
     }
 
-    // formal: blocked — Legacy runtime/home/claim identity sets and local Mutex protected alias retention | hold_retry_is_durable_locally_until_exact_attempt_resolves
+    // formal: blocked — Legacy runtime/home/claim identity sets and local Mutex protected alias retention | funding_reconciliation::hold_retry_is_durable_locally_until_exact_attempt_resolves
     pub fn protects_runtime(&self, r: &RuntimeObservation) -> bool {
         self.holds
             .lock()
@@ -307,7 +307,7 @@ impl BindingHolds {
             .any(|h| h.resources.protects_runtime(r))
     }
 
-    // formal: blocked — Legacy runtime/home/claim identity sets and local Mutex protected alias retention | hold_retry_is_durable_locally_until_exact_attempt_resolves
+    // formal: blocked — Legacy runtime/home/claim identity sets and local Mutex protected alias retention | funding_reconciliation::hold_retry_is_durable_locally_until_exact_attempt_resolves
     pub fn protects_home(&self, h: &HomeVolumeAttachment) -> bool {
         self.holds
             .lock()
@@ -316,7 +316,7 @@ impl BindingHolds {
             .any(|hold| hold.resources.protects_home(h))
     }
 
-    // formal: blocked — Legacy runtime/home/claim identity sets and local Mutex protected alias retention | hold_retry_is_durable_locally_until_exact_attempt_resolves
+    // formal: blocked — Legacy runtime/home/claim identity sets and local Mutex protected alias retention | funding_reconciliation::hold_retry_is_durable_locally_until_exact_attempt_resolves
     pub fn protects_claim(&self, c: &NativePoolClaim) -> bool {
         self.holds
             .lock()
@@ -325,12 +325,12 @@ impl BindingHolds {
             .any(|h| h.resources.protects_claim(c))
     }
 
-    // formal: blocked — Legacy runtime/home/claim identity sets and local Mutex protected alias retention | hold_retry_is_durable_locally_until_exact_attempt_resolves
+    // formal: blocked — Legacy runtime/home/claim identity sets and local Mutex protected alias retention | funding_reconciliation::hold_retry_is_durable_locally_until_exact_attempt_resolves
     pub fn failed(&self, id: &SandboxId, reason: &'static str) {
         self.record_failure(id, reason, false);
     }
 
-    // formal: blocked — Mutex protected hold metadata and Instant retry deadline use the proved attempt-based delay | hold_retry_is_durable_locally_until_exact_attempt_resolves
+    // formal: blocked — Mutex protected hold metadata and Instant retry deadline use the proved attempt-based delay | funding_reconciliation::hold_retry_is_durable_locally_until_exact_attempt_resolves
     fn record_failure(&self, id: &SandboxId, reason: &'static str, revision_churn: bool) {
         let mut holds = self.holds.lock().unwrap();
         let hold = holds
@@ -351,7 +351,7 @@ impl BindingHolds {
         ReportOnDrop(self)
     }
 
-    // formal: blocked — One policy sample followed by exact hold count and diagnostic metrics effects | hold_retry_is_durable_locally_until_exact_attempt_resolves
+    // formal: blocked — One policy sample followed by exact hold count and diagnostic metrics effects | funding_reconciliation::hold_retry_is_durable_locally_until_exact_attempt_resolves
     fn report(&self) {
         let holds = self.holds.lock().unwrap();
         for reason in [
@@ -391,7 +391,7 @@ pub struct BindingAttempt<'a> {
 }
 
 impl BindingAttempt<'_> {
-    // formal: blocked — Legacy runtime/home/claim identity sets and local Mutex protected alias retention | hold_retry_is_durable_locally_until_exact_attempt_resolves
+    // formal: blocked — Legacy runtime/home/claim identity sets and local Mutex protected alias retention | funding_reconciliation::hold_retry_is_durable_locally_until_exact_attempt_resolves
     pub fn observe(&self, sandbox: &Sandbox, inventory: &[RuntimeObservation]) {
         self.holds
             .holds
@@ -402,7 +402,7 @@ impl BindingAttempt<'_> {
             .resources
             .protect(sandbox, inventory);
     }
-    // formal: blocked — Legacy runtime/home/claim identity sets and local Mutex protected alias retention | hold_retry_is_durable_locally_until_exact_attempt_resolves
+    // formal: blocked — Legacy runtime/home/claim identity sets and local Mutex protected alias retention | funding_reconciliation::hold_retry_is_durable_locally_until_exact_attempt_resolves
     pub fn complete(mut self) {
         self.holds.holds.lock().unwrap().remove(&self.id);
         self.complete = true;
@@ -410,7 +410,7 @@ impl BindingAttempt<'_> {
 
     /// Retain protection after a durable CAS race. This is retryable and is
     /// reported separately from cancellation of the sweep operation.
-    // formal: blocked — Legacy runtime/home/claim identity sets and local Mutex protected alias retention | hold_retry_is_durable_locally_until_exact_attempt_resolves
+    // formal: blocked — Legacy runtime/home/claim identity sets and local Mutex protected alias retention | funding_reconciliation::hold_retry_is_durable_locally_until_exact_attempt_resolves
     pub fn raced(mut self) {
         self.holds.failed(&self.id, "raced");
         self.complete = true;
@@ -419,13 +419,13 @@ impl BindingAttempt<'_> {
     /// Retain protection after repeated durable revision churn on an unchanged
     /// binding, while still allowing bounded manual update admission on fresh
     /// authority.
-    // formal: blocked — Legacy runtime/home/claim identity sets and local Mutex protected alias retention | hold_retry_is_durable_locally_until_exact_attempt_resolves
+    // formal: blocked — Legacy runtime/home/claim identity sets and local Mutex protected alias retention | funding_reconciliation::hold_retry_is_durable_locally_until_exact_attempt_resolves
     pub fn revision_raced(mut self) {
         self.holds.record_failure(&self.id, "raced", true);
         self.complete = true;
     }
 
-    // formal: blocked — Legacy runtime/home/claim identity sets and local Mutex protected alias retention | hold_retry_is_durable_locally_until_exact_attempt_resolves
+    // formal: blocked — Legacy runtime/home/claim identity sets and local Mutex protected alias retention | funding_reconciliation::hold_retry_is_durable_locally_until_exact_attempt_resolves
     pub fn refused(mut self) {
         self.holds.failed(&self.id, "refused");
         self.complete = true;
@@ -433,7 +433,7 @@ impl BindingAttempt<'_> {
 
     /// Retain protection after a transient runtime failure at startup. The
     /// background sweep retries it with fresh reads under the same fences.
-    // formal: blocked — Legacy runtime/home/claim identity sets and local Mutex protected alias retention | hold_retry_is_durable_locally_until_exact_attempt_resolves
+    // formal: blocked — Legacy runtime/home/claim identity sets and local Mutex protected alias retention | funding_reconciliation::hold_retry_is_durable_locally_until_exact_attempt_resolves
     pub fn unavailable(mut self) {
         self.holds.failed(&self.id, "unavailable");
         if let Some(diagnostic) = self
@@ -451,7 +451,7 @@ impl BindingAttempt<'_> {
 }
 
 impl Drop for BindingAttempt<'_> {
-    // formal: blocked — Retain local hold on cancellation with the existing retry delay | hold_retry_is_durable_locally_until_exact_attempt_resolves
+    // formal: blocked — Retain local hold on cancellation with the existing retry delay | funding_reconciliation::hold_retry_is_durable_locally_until_exact_attempt_resolves
     fn drop(&mut self) {
         if !self.complete {
             // Includes outer cancellation and timeout. No lease or pending I/O
@@ -464,14 +464,14 @@ impl Drop for BindingAttempt<'_> {
 /// Emit hold counts even when the total-work budget cancels the sweep future.
 pub struct ReportOnDrop<'a>(&'a BindingHolds);
 impl Drop for ReportOnDrop<'_> {
-    // formal: blocked — Emit local hold counts on drop | hold_retry_is_durable_locally_until_exact_attempt_resolves
+    // formal: blocked — Emit local hold counts on drop | funding_reconciliation::hold_retry_is_durable_locally_until_exact_attempt_resolves
     fn drop(&mut self) {
         self.0.report();
     }
 }
 
 impl BindingHolds {
-    // formal: blocked — Legacy runtime/home/claim identity sets and local Mutex protected alias retention | hold_retry_is_durable_locally_until_exact_attempt_resolves
+    // formal: blocked — Legacy runtime/home/claim identity sets and local Mutex protected alias retention | funding_reconciliation::hold_retry_is_durable_locally_until_exact_attempt_resolves
     pub fn sample(&self) -> BindingHoldSample {
         let holds = self.holds.lock().unwrap();
         let wall = SystemTime::now();

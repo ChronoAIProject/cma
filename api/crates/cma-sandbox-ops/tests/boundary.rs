@@ -1448,5 +1448,20 @@ fn public_retained_journal_requires_the_exact_home() {
     );
 }
 
+#[path = "boundary/funding_contracts.rs"]
+mod funding_contracts;
+
+#[path = "boundary/operation_contracts.rs"]
+mod operation_contracts;
+
+#[path = "boundary/review_contracts.rs"]
+mod review_contracts;
+
+#[path = "boundary/funding_reconciliation.rs"]
+mod funding_reconciliation;
+
+#[path = "boundary/review_boundary.rs"]
+mod review_boundary;
+
 #[path = "boundary/worker_lifecycle.rs"]
 mod worker_lifecycle;

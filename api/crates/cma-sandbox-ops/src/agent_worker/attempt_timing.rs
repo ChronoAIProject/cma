@@ -128,13 +128,13 @@ impl ScheduledTiming {
         }
     }
 
-    // formal: blocked — Capture elapsed time and provided pacing outcome | retry_and_failure_diagnostics_keep_public_classes
+    // formal: blocked — Capture elapsed time and provided pacing outcome | funding_reconciliation::retry_and_failure_diagnostics_keep_public_classes
     pub fn record_pacing(&mut self, hold: bool) {
         self.pacing_ms = elapsed_ms(self.started);
         self.pacing_hold = hold;
     }
 
-    // formal: blocked — Atomic correlation, legacy store outcome and clock sample for continuation diagnostic | retry_and_failure_diagnostics_keep_public_classes
+    // formal: blocked — Atomic correlation, legacy store outcome and clock sample for continuation diagnostic | funding_reconciliation::retry_and_failure_diagnostics_keep_public_classes
     pub fn record_continuation(
         &mut self,
         attempt: &LifecycleAttempt,
@@ -155,7 +155,7 @@ impl ScheduledTiming {
         );
     }
 
-    // formal: blocked — Schedule outcome and current pacing observation choose diagnostic code and emit measured time | retry_and_failure_diagnostics_keep_public_classes
+    // formal: blocked — Schedule outcome and current pacing observation choose diagnostic code and emit measured time | funding_reconciliation::retry_and_failure_diagnostics_keep_public_classes
     pub fn emit(&self, attempt: &LifecycleAttempt, outcome: Option<ScheduleOutcome>) {
         let (attempt_id, agent_hash, continuation_index) = attempt.correlation();
         let outcome = match outcome {

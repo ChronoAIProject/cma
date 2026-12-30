@@ -127,7 +127,7 @@ pub struct SandboxBillingState {
 }
 
 impl SandboxBillingState {
-    // formal: blocked — Persistent legacy Sandbox identity, deterministic effect-key/UUID library and owned JSON state initialization | funding_state_and_deadline_stay_with_exact_runtime_incarnation
+    // formal: blocked — Persistent legacy Sandbox identity, deterministic effect-key/UUID library and owned JSON state initialization | funding_reconciliation::funding_state_and_deadline_stay_with_exact_runtime_incarnation
     pub fn new(sandbox: &Sandbox, generation: u64) -> Self {
         let (source_operation, source_fence) = source_operation(sandbox);
         let keys = DeterministicKeyTree::new(sandbox.id.as_str(), &source_operation, source_fence);
@@ -184,12 +184,12 @@ impl SandboxBillingState {
     }
 }
 
-// formal: blocked — SystemTime UNIX epoch conversion and pre-epoch fallback | funding_state_and_deadline_stay_with_exact_runtime_incarnation
+// formal: blocked — SystemTime UNIX epoch conversion and pre-epoch fallback | funding_reconciliation::funding_state_and_deadline_stay_with_exact_runtime_incarnation
 pub(super) fn seconds(now: SystemTime) -> u64 {
     now.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
 }
 
-// formal: blocked — Project legacy active lease and originating fence, otherwise build initial operation identity | funding_state_and_deadline_stay_with_exact_runtime_incarnation
+// formal: blocked — Project legacy active lease and originating fence, otherwise build initial operation identity | funding_reconciliation::funding_state_and_deadline_stay_with_exact_runtime_incarnation
 fn source_operation(sandbox: &Sandbox) -> (String, u64) {
     if let Some(lease) = sandbox.operation_lease() {
         return (lease.op_id.clone(), lease.originating_fence());
@@ -223,7 +223,7 @@ pub fn generation(sandbox: &Sandbox) -> u64 {
     )
 }
 
-// formal: blocked — Project legacy profile resources and optional retained home capacity | funding_state_and_deadline_stay_with_exact_runtime_incarnation
+// formal: blocked — Project legacy profile resources and optional retained home capacity | funding_reconciliation::funding_state_and_deadline_stay_with_exact_runtime_incarnation
 pub fn maximum_allocation(sandbox: &Sandbox) -> Allocation {
     Allocation {
         running: true,

@@ -10,7 +10,7 @@ pub struct LossObservation<'a> {
     outcome: &'static str,
 }
 impl<'a> LossObservation<'a> {
-    // formal: blocked — Capture loss target and Instant with fixed cancellation diagnostic | worker_and_reconciliation_rules_preserve_refusal_precedence
+    // formal: blocked — Capture loss target and Instant with fixed cancellation diagnostic | funding_reconciliation::worker_and_reconciliation_rules_preserve_refusal_precedence
     pub fn new(sandbox: &'a SandboxId) -> Self {
         Self {
             sandbox,
@@ -18,7 +18,7 @@ impl<'a> LossObservation<'a> {
             outcome: "cancelled",
         }
     }
-    // formal: blocked — Legacy store outcome selects a closed loss result label | worker_and_reconciliation_rules_preserve_refusal_precedence
+    // formal: blocked — Legacy store outcome selects a closed loss result label | funding_reconciliation::worker_and_reconciliation_rules_preserve_refusal_precedence
     pub fn finish(&mut self, result: &Result<SandboxRuntimeLossOutcome, SandboxStoreError>) {
         self.outcome = match result {
             Ok(SandboxRuntimeLossOutcome::RecoveryScheduled) => "recovery_scheduled",
@@ -30,7 +30,7 @@ impl<'a> LossObservation<'a> {
     }
 }
 impl Drop for LossObservation<'_> {
-    // formal: blocked — Emit one elapsed loss observation on Drop | worker_and_reconciliation_rules_preserve_refusal_precedence
+    // formal: blocked — Emit one elapsed loss observation on Drop | funding_reconciliation::worker_and_reconciliation_rules_preserve_refusal_precedence
     fn drop(&mut self) {
         tracing::info!(target: "cma::sandbox::reconciliation::loss_observation", sandbox_id = %self.sandbox, outcome = self.outcome,
             elapsed_ms = self.started.elapsed().as_millis() as u64,

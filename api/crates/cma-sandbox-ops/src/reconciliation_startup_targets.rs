@@ -6,7 +6,7 @@ use layer3_adapter::{agent_sandbox::NativePoolClaim, RuntimeHandle};
 
 type Aliases = BTreeSet<(&'static str, String)>;
 
-// formal: blocked — Legacy Sandbox/home/provider alias traversal and BTreeSet collision detection preserve serial fallback | worker_and_reconciliation_rules_preserve_refusal_precedence
+// formal: blocked — Legacy Sandbox/home/provider alias traversal and BTreeSet collision detection preserve serial fallback | funding_reconciliation::worker_and_reconciliation_rules_preserve_refusal_precedence
 pub fn independent<'a>(
     sandboxes: impl Iterator<Item = &'a Sandbox>,
 ) -> Result<Vec<RuntimeHandle>, &'static str> {
@@ -72,7 +72,7 @@ pub fn independent<'a>(
     Ok(handles)
 }
 
-// formal: blocked — String alias validation, allocated identity and BTreeSet insertion | worker_and_reconciliation_rules_preserve_refusal_precedence
+// formal: blocked — String alias validation, allocated identity and BTreeSet insertion | funding_reconciliation::worker_and_reconciliation_rules_preserve_refusal_precedence
 fn add(aliases: &mut Aliases, kind: &'static str, value: &str) -> Result<(), &'static str> {
     if value.is_empty() || value.len() > 8_192 || value.chars().any(char::is_control) {
         return Err("ambiguous_targets");
@@ -81,7 +81,7 @@ fn add(aliases: &mut Aliases, kind: &'static str, value: &str) -> Result<(), &'s
     Ok(())
 }
 
-// formal: blocked — Legacy native claim name, UID and assigned member identity projection | worker_and_reconciliation_rules_preserve_refusal_precedence
+// formal: blocked — Legacy native claim name, UID and assigned member identity projection | funding_reconciliation::worker_and_reconciliation_rules_preserve_refusal_precedence
 fn claim(aliases: &mut Aliases, claim: &NativePoolClaim) -> Result<(), &'static str> {
     add(aliases, "native_claim", &claim.name)?;
     add(aliases, "native_claim_uid", &claim.uid)?;

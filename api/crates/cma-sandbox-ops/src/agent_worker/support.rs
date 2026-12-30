@@ -24,7 +24,7 @@ pub use mapping::{validate_runtime_skills, validate_skills};
 
 /// Allocate a large child future before its async caller polls it. Boxing inside an async
 /// caller still reserves the child's construction temporary on that caller's stack.
-// formal: blocked — Box allocation and dynamic future coercion preserve child construction before polling | retry_and_failure_diagnostics_keep_public_classes
+// formal: blocked — Box allocation and dynamic future coercion preserve child construction before polling | funding_reconciliation::retry_and_failure_diagnostics_keep_public_classes
 pub fn constructed<'a, F, Fut>(
     construct: F,
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Fut::Output> + Send + 'a>>
@@ -44,7 +44,7 @@ pub struct AgentContext {
 }
 
 impl AgentContext {
-    // formal: blocked — Project legacy parent revisions and authorized lineage marker | retry_and_failure_diagnostics_keep_public_classes
+    // formal: blocked — Project legacy parent revisions and authorized lineage marker | funding_reconciliation::retry_and_failure_diagnostics_keep_public_classes
     pub fn publication_parents(&self) -> AgentWorkPublicationParents {
         AgentWorkPublicationParents {
             sandbox_revision: self.sandbox.revision,
@@ -65,7 +65,7 @@ pub struct WorkerFailure {
 }
 
 impl WorkerFailure {
-    // formal: blocked — Exact retry class selection and owned detail conversion | retry_and_failure_diagnostics_keep_public_classes
+    // formal: blocked — Exact retry class selection and owned detail conversion | funding_reconciliation::retry_and_failure_diagnostics_keep_public_classes
     pub fn retryable(class: &'static str, detail: impl Into<String>) -> Self {
         Self {
             class,
@@ -79,7 +79,7 @@ impl WorkerFailure {
         }
     }
 
-    // formal: blocked — Owned detail conversion and fixed terminal retry metadata | retry_and_failure_diagnostics_keep_public_classes
+    // formal: blocked — Owned detail conversion and fixed terminal retry metadata | funding_reconciliation::retry_and_failure_diagnostics_keep_public_classes
     pub fn terminal(class: &'static str, detail: impl Into<String>) -> Self {
         Self {
             class,
@@ -130,7 +130,7 @@ impl WorkerFailure {
     }
 }
 
-// formal: blocked — Legacy parent records, resource paths and exact commit/origin identity equality | retry_and_failure_diagnostics_keep_public_classes
+// formal: blocked — Legacy parent records, resource paths and exact commit/origin identity equality | funding_reconciliation::retry_and_failure_diagnostics_keep_public_classes
 pub fn validate_lineage(
     agent: &Agent,
     sandbox: &Sandbox,

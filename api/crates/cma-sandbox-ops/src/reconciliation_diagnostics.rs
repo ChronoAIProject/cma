@@ -2,7 +2,7 @@
 use layer2_core::sandbox::store::{SandboxRuntimeLossOutcome, SandboxStoreError};
 use layer3_adapter::binding_diagnostics::Outcome;
 
-// formal: blocked — Legacy store error tags to closed diagnostic outcome | retry_and_failure_diagnostics_keep_public_classes
+// formal: blocked — Legacy store error tags to closed diagnostic outcome | funding_reconciliation::retry_and_failure_diagnostics_keep_public_classes
 pub fn store_outcome<T>(result: &Result<T, SandboxStoreError>) -> Outcome {
     match result {
         Ok(_) => Outcome::Complete,
@@ -13,7 +13,7 @@ pub fn store_outcome<T>(result: &Result<T, SandboxStoreError>) -> Outcome {
     }
 }
 
-// formal: blocked — Legacy runtime loss outcome tags to closed diagnostic outcome | retry_and_failure_diagnostics_keep_public_classes
+// formal: blocked — Legacy runtime loss outcome tags to closed diagnostic outcome | funding_reconciliation::retry_and_failure_diagnostics_keep_public_classes
 pub fn loss_outcome(result: &Result<SandboxRuntimeLossOutcome, SandboxStoreError>) -> Outcome {
     match result {
         Ok(SandboxRuntimeLossOutcome::RecoveryScheduled) => Outcome::RecoveryScheduled,

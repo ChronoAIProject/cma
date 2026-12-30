@@ -18,7 +18,7 @@ pub struct TrackedUpdate {
 }
 
 impl TrackedUpdate {
-    // formal: blocked — Saturated attempt count and first-attempt-only diagnostic | direct_queue_keeps_exact_identity_and_exclusive_retry_deadline
+    // formal: blocked — Saturated attempt count and first-attempt-only diagnostic | funding_reconciliation::direct_queue_keeps_exact_identity_and_exclusive_retry_deadline
     pub fn record_attempt(&mut self) {
         self.attempts = self.attempts.saturating_add(1);
         if !self.first_attempt_recorded {
@@ -32,7 +32,7 @@ impl TrackedUpdate {
         }
     }
 
-    // formal: blocked — Duration and Instant update keep the earliest admission deadline | direct_queue_keeps_exact_identity_and_exclusive_retry_deadline
+    // formal: blocked — Duration and Instant update keep the earliest admission deadline | funding_reconciliation::direct_queue_keeps_exact_identity_and_exclusive_retry_deadline
     pub fn shorten_deadline(&mut self, elapsed: Duration, now: Instant) {
         let remaining = DIRECT_ADMISSION_BUDGET.saturating_sub(elapsed);
         self.deadline = self.deadline.min(now + remaining);
@@ -62,7 +62,7 @@ pub struct DirectUpdateQueue {
 }
 
 impl DirectUpdateQueue {
-    // formal: blocked — BTreeMap deduplication, bounded tracking and exact ready time updates | direct_queue_keeps_exact_identity_and_exclusive_retry_deadline
+    // formal: blocked — BTreeMap deduplication, bounded tracking and exact ready time updates | funding_reconciliation::direct_queue_keeps_exact_identity_and_exclusive_retry_deadline
     pub fn ingest(&mut self, hints: impl IntoIterator<Item = (SandboxId, String)>, now: Instant) {
         for (sandbox_id, request_id) in hints {
             let key = (sandbox_id.clone(), request_id.clone());
@@ -95,7 +95,7 @@ impl DirectUpdateQueue {
         }
     }
 
-    // formal: blocked — BTreeMap minimum due time with stable key order, then remove that exact request | direct_queue_keeps_exact_identity_and_exclusive_retry_deadline
+    // formal: blocked — BTreeMap minimum due time with stable key order, then remove that exact request | funding_reconciliation::direct_queue_keeps_exact_identity_and_exclusive_retry_deadline
     pub fn pop_ready(&mut self, now: Instant) -> Option<TrackedUpdate> {
         let key = self
             .entries
@@ -106,7 +106,7 @@ impl DirectUpdateQueue {
         self.entries.remove(&key)
     }
 
-    // formal: blocked — BTreeMap minimum next-attempt timestamp | direct_queue_keeps_exact_identity_and_exclusive_retry_deadline
+    // formal: blocked — BTreeMap minimum next-attempt timestamp | funding_reconciliation::direct_queue_keeps_exact_identity_and_exclusive_retry_deadline
     pub fn next_wakeup(&self) -> Option<Instant> {
         self.entries
             .values()
@@ -114,7 +114,7 @@ impl DirectUpdateQueue {
             .min()
     }
 
-    // formal: blocked — Legacy Instant retry deadline and BTreeMap merge preserve earlier deadlines and larger attempt counts | direct_queue_keeps_exact_identity_and_exclusive_retry_deadline
+    // formal: blocked — Legacy Instant retry deadline and BTreeMap merge preserve earlier deadlines and larger attempt counts | funding_reconciliation::direct_queue_keeps_exact_identity_and_exclusive_retry_deadline
     pub fn finish(&mut self, result: DirectTaskResult) {
         let DirectAttemptOutcome::Deferred { retry_at } = result.outcome else {
             return;
@@ -148,7 +148,7 @@ impl DirectUpdateQueue {
     }
 }
 
-// formal: blocked — Instant and tracing effects apply the proved direct retry schedule | direct_queue_keeps_exact_identity_and_exclusive_retry_deadline
+// formal: blocked — Instant and tracing effects apply the proved direct retry schedule | funding_reconciliation::direct_queue_keeps_exact_identity_and_exclusive_retry_deadline
 pub fn defer(entry: &TrackedUpdate, now: Instant, reason: &'static str) -> DirectAttemptOutcome {
     let delay = Duration::from_millis(crate::operation_rules::direct_retry(entry.attempts));
     let retry_at = now + delay;

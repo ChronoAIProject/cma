@@ -1,7 +1,7 @@
 //! Map dependency failures without changing their durable diagnostics.
 use super::*;
 
-// formal: blocked — Legacy dependency error variant and closed refusal projection; replacement retry class uses exact proved text | retry_and_failure_diagnostics_keep_public_classes
+// formal: blocked — Legacy dependency error variant and closed refusal projection; replacement retry class uses exact proved text | funding_reconciliation::retry_and_failure_diagnostics_keep_public_classes
 pub fn adapter_failure(error: AdapterError) -> WorkerFailure {
     match error {
         stale @ AdapterError::StaleFence { .. } => {
@@ -76,7 +76,7 @@ pub fn adapter_failure(error: AdapterError) -> WorkerFailure {
     }
 }
 
-// formal: blocked — Legacy dependency error variant and closed refusal projection; replacement retry class uses exact proved text | retry_and_failure_diagnostics_keep_public_classes
+// formal: blocked — Legacy dependency error variant and closed refusal projection; replacement retry class uses exact proved text | funding_reconciliation::retry_and_failure_diagnostics_keep_public_classes
 pub fn cleanup_failure(error: layer3_adapter::AdapterError) -> WorkerFailure {
     if matches!(
         error,
@@ -96,7 +96,7 @@ pub fn cleanup_failure(error: layer3_adapter::AdapterError) -> WorkerFailure {
     }
 }
 
-// formal: blocked — Legacy dependency error variant and closed refusal projection; replacement retry class uses exact proved text | retry_and_failure_diagnostics_keep_public_classes
+// formal: blocked — Legacy dependency error variant and closed refusal projection; replacement retry class uses exact proved text | funding_reconciliation::retry_and_failure_diagnostics_keep_public_classes
 pub fn skill_failure(error: AgentSkillResolutionError) -> WorkerFailure {
     match error {
         AgentSkillResolutionError::Unavailable(detail) => {
@@ -111,7 +111,7 @@ pub fn skill_failure(error: AgentSkillResolutionError) -> WorkerFailure {
     }
 }
 
-// formal: blocked — Legacy dependency error variant and closed refusal projection; replacement retry class uses exact proved text | retry_and_failure_diagnostics_keep_public_classes
+// formal: blocked — Legacy dependency error variant and closed refusal projection; replacement retry class uses exact proved text | funding_reconciliation::retry_and_failure_diagnostics_keep_public_classes
 pub fn parent_store_failure(error: SandboxStoreError) -> WorkerFailure {
     match error {
         SandboxStoreError::Unavailable(detail) => {
@@ -124,7 +124,7 @@ pub fn parent_store_failure(error: SandboxStoreError) -> WorkerFailure {
     }
 }
 
-// formal: blocked — Legacy dependency error variant and closed refusal projection; replacement retry class uses exact proved text | retry_and_failure_diagnostics_keep_public_classes
+// formal: blocked — Legacy dependency error variant and closed refusal projection; replacement retry class uses exact proved text | funding_reconciliation::retry_and_failure_diagnostics_keep_public_classes
 pub fn missing_parent() -> WorkerFailure {
     WorkerFailure::terminal("agent_parent_missing", "an agent parent record is missing")
 }
