@@ -1,37 +1,36 @@
 use cma_documents::agent_artifact_authority::{
     check_artifact_publication_snapshot, check_artifact_publication_window,
-    permits_artifact_publication, ArtifactAuthorityError,
+    permits_artifact_publication, ArtifactAuthorityError, ArtifactPublicationActor,
 };
-use cma_types::{resource_access::ResourceActor, SubjectId};
 
 #[test]
 fn artifact_publication_requires_a_direct_principal() {
-    let owner = SubjectId::new("owner");
-    let other = SubjectId::new("other");
-    let human = ResourceActor::Human {
-        subject: owner.clone(),
+    let human = ArtifactPublicationActor::Human("owner");
+    let direct_api = ArtifactPublicationActor::Api {
+        subject: "owner",
+        delegated: false,
     };
-    let direct_api = ResourceActor::Api {
-        subject: owner.clone(),
-        delegation_id: None,
+    let delegated = ArtifactPublicationActor::Api {
+        subject: "owner",
+        delegated: true,
     };
-    let delegated = ResourceActor::Api {
-        subject: owner.clone(),
-        delegation_id: Some("grant".into()),
-    };
-    assert!(permits_artifact_publication(true, true, &human, &owner));
+
+    assert!(permits_artifact_publication(true, true, human, "owner"));
     assert!(permits_artifact_publication(
-        true,
-        true,
-        &direct_api,
-        &owner
+        true, true, direct_api, "owner"
     ));
     assert!(!permits_artifact_publication(
-        true, true, &delegated, &owner
+        true, true, delegated, "owner"
     ));
-    assert!(!permits_artifact_publication(true, true, &human, &other));
-    assert!(!permits_artifact_publication(false, true, &human, &owner));
-    assert!(!permits_artifact_publication(true, false, &human, &owner));
+    assert!(!permits_artifact_publication(
+        true,
+        true,
+        ArtifactPublicationActor::Other,
+        "owner"
+    ));
+    assert!(!permits_artifact_publication(true, true, human, "other"));
+    assert!(!permits_artifact_publication(false, true, human, "owner"));
+    assert!(!permits_artifact_publication(true, false, human, "owner"));
 }
 
 #[test]

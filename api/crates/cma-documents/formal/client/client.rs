@@ -2728,26 +2728,21 @@ pub fn check_artifact_envelope(observed: crate::agent_artifact_envelope::Artifac
 pub fn check_artifact_authority_context(
     caller_matches: bool,
     valid_principal: bool,
-    actor: &cma_types::resource_access::ResourceActor,
-    caller: &cma_types::SubjectId,
+    actor: crate::agent_artifact_authority::ArtifactPublicationActor<'_>,
+    caller: &str,
 ) {
-    use crate::agent_artifact_authority::permits_artifact_publication;
-    use cma_types::{resource_access::ResourceActor, SubjectId};
+    use crate::agent_artifact_authority::{permits_artifact_publication, ArtifactPublicationActor};
     let approved = permits_artifact_publication(caller_matches, valid_principal, actor, caller);
     assert(approved ==> caller_matches && valid_principal
         && match actor {
-            ResourceActor::Human { subject } => subject.0@ == caller.0@,
-            ResourceActor::Api { subject, delegation_id } => delegation_id is None && subject.0@ == caller.0@,
-            _ => false,
+            ArtifactPublicationActor::Human(subject) => subject@ == caller@,
+            ArtifactPublicationActor::Api { subject, delegated } => !delegated && subject@ == caller@,
+            ArtifactPublicationActor::Other => false,
         }); // checks artifact_authority_context_result with check_artifact_authority_context in artifact_publication_requires_a_direct_principal
-    let direct = ResourceActor::Human { subject: SubjectId("alice".to_string()) };
-    let delegated = ResourceActor::Api {
-        subject: SubjectId("alice".to_string()),
-        delegation_id: Some("grant".to_string()),
-    };
-    let owner = SubjectId("alice".to_string());
-    let accepted = permits_artifact_publication(true, true, &direct, &owner);
-    let refused = permits_artifact_publication(true, true, &delegated, &owner);
+    let direct = ArtifactPublicationActor::Human("alice");
+    let delegated = ArtifactPublicationActor::Api { subject: "alice", delegated: true };
+    let accepted = permits_artifact_publication(true, true, direct, "alice");
+    let refused = permits_artifact_publication(true, true, delegated, "alice");
     assert(accepted && !refused); // checks artifact_authority_context_result with check_artifact_authority_context in artifact_publication_requires_a_direct_principal
 }
 

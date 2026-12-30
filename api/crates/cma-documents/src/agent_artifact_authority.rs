@@ -1,8 +1,5 @@
 //! Admission and revalidation for live Agent artifact publication.
 
-use cma_types::resource_access::ResourceActor;
-use cma_types::SubjectId;
-
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -16,24 +13,32 @@ pub enum ArtifactAuthorityError<E> {
     Observation(E),
 }
 
+/// Actor fields supplied by the host's authenticated resource context.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum ArtifactPublicationActor<'a> {
+    Human(&'a str),
+    Api { subject: &'a str, delegated: bool },
+    Other,
+}
+
 /// Only a matching authenticated human or direct API subject may publish.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures artifact_authority_context_result(caller_matches, valid_principal, actor, caller_subject, result)))]
 pub fn permits_artifact_publication(
     caller_matches: bool,
     valid_principal: bool,
-    actor: &ResourceActor,
-    caller_subject: &SubjectId,
+    actor: ArtifactPublicationActor<'_>,
+    caller_subject: &str,
 ) -> bool {
     caller_matches
         && valid_principal
-        && matches!(
-            actor,
-            ResourceActor::Human { subject }
-                | ResourceActor::Api {
-                    subject,
-                    delegation_id: None,
-                } if subject.as_str() == caller_subject.as_str()
-        )
+        && match actor {
+            ArtifactPublicationActor::Human(subject) => subject == caller_subject,
+            ArtifactPublicationActor::Api { subject, delegated } => {
+                !delegated && subject == caller_subject
+            }
+            ArtifactPublicationActor::Other => false,
+        }
 }
 
 /// The publication deadline takes precedence over the capability decision.

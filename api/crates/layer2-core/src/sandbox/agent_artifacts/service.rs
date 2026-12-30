@@ -1,7 +1,9 @@
 use std::{sync::Arc, time::SystemTime};
 
 use cma_documents::agent_artifact_admission::valid_artifact_publication_key;
-use cma_documents::agent_artifact_authority::permits_artifact_publication;
+use cma_documents::agent_artifact_authority::{
+    permits_artifact_publication, ArtifactPublicationActor,
+};
 use cma_documents::agent_artifact_policy::{validate_artifact_lookup, validate_artifact_page_row};
 use cma_documents::rules::{page_cursor, page_window};
 
@@ -78,11 +80,27 @@ impl AgentArtifactService {
         };
         let (authorized, actor) = if let Some(context) = context {
             let caller_matches = caller == &context.caller;
+            let valid_principal = caller_matches && context.validate_principal();
+            let actor = match &context.actor {
+                ResourceActor::Human { subject } => {
+                    ArtifactPublicationActor::Human(subject.as_str())
+                }
+                ResourceActor::Api {
+                    subject,
+                    delegation_id,
+                } => ArtifactPublicationActor::Api {
+                    subject: subject.as_str(),
+                    delegated: delegation_id.is_some(),
+                },
+                ResourceActor::Trigger { .. } | ResourceActor::Channel { .. } => {
+                    ArtifactPublicationActor::Other
+                }
+            };
             if !permits_artifact_publication(
                 caller_matches,
-                caller_matches && context.validate_principal(),
-                &context.actor,
-                &caller.subject,
+                valid_principal,
+                actor,
+                caller.subject.as_str(),
             ) {
                 return Err(AccessError::NotFound.into());
             }

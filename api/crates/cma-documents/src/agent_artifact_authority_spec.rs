@@ -3,18 +3,16 @@ verus! {
 pub open spec fn artifact_authority_context_result(
     caller_matches: bool,
     valid_principal: bool,
-    actor: &ResourceActor,
-    caller: &SubjectId,
+    actor: ArtifactPublicationActor<'_>,
+    caller: &str,
     result: bool,
 ) -> bool {
     let direct_subject = match actor {
-        ResourceActor::Human { subject } => Some(subject.0@),
-        ResourceActor::Api { subject, delegation_id } => {
-            if delegation_id is None { Some(subject.0@) } else { None }
-        },
+        ArtifactPublicationActor::Human(subject)
+        | ArtifactPublicationActor::Api { subject, delegated: false } => Some(subject@),
         _ => None,
     };
-    result <==> caller_matches && valid_principal && direct_subject == Some(caller.0@)
+    result <==> caller_matches && valid_principal && direct_subject == Some(caller@)
 }
 
 pub open spec fn publication_observation<E>(
