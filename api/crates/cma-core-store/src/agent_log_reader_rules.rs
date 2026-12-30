@@ -1731,3 +1731,33 @@ pub fn output_original_row_allowed(
 pub fn output_planner_fits(writes: usize, cached: usize) -> bool {
     writes <= 64 * 3 && cached <= 64 * 3 + 1
 }
+
+/// A queued source must still be the exact unconsumed entry.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures queued_source_evidence(requested, row, r)))]
+pub fn unconsumed_queued_source(requested: u64, row: Option<(u64, Option<u64>)>) -> bool {
+    match row {
+        Some((stored, None)) => stored == requested,
+        _ => false,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum TurnEvidenceObservation {
+    Exact,
+    Missing,
+    Mismatch,
+}
+
+/// Existing turns require identical evidence. A new turn may have no prior row.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures retained_turn_write_authority(observed, sequence, captured, r)))]
+pub fn turn_evidence_write_allowed(
+    observed: TurnEvidenceObservation,
+    sequence: u64,
+    captured: u64,
+) -> bool {
+    match observed {
+        TurnEvidenceObservation::Exact => true,
+        TurnEvidenceObservation::Missing => sequence > captured,
+        TurnEvidenceObservation::Mismatch => false,
+    }
+}

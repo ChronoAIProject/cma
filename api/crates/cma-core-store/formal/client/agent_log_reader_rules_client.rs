@@ -1192,4 +1192,22 @@ pub fn check_output_planner_limits(writes: usize, cached: usize) {
     assert((allowed ==> writes <= 192 && cached <= 193) && exact && !over_write && !over_cache); // checks output_planner_limits with agent_log_reader_rules_client::check_output_planner_limits in agent_log_strand_c::output_planner_preserves_immutable_rows_and_limits
 }
 
+pub fn check_queued_source_evidence(requested: u64, row: Option<(u64, Option<u64>)>) {
+    let allowed = unconsumed_queued_source(requested,row);
+    let exact = unconsumed_queued_source(7,Some((7,None)));
+    let consumed = unconsumed_queued_source(7,Some((7,Some(8))));
+    let foreign = unconsumed_queued_source(7,Some((8,None)));
+    let absent = unconsumed_queued_source(7,None);
+    assert((allowed ==> row == Some((requested,None))) && exact && !consumed && !foreign && !absent); // checks queued_source_evidence with agent_log_reader_rules_client::check_queued_source_evidence in agent_log_strand_c::evidence_writes_require_original_queued_source_and_turn
+}
+
+pub fn check_retained_turn_write_authority(observed: TurnEvidenceObservation, sequence: u64, captured: u64) {
+    let allowed = turn_evidence_write_allowed(observed,sequence,captured);
+    let retained = turn_evidence_write_allowed(TurnEvidenceObservation::Exact,7,7);
+    let new = turn_evidence_write_allowed(TurnEvidenceObservation::Missing,8,7);
+    let absent = turn_evidence_write_allowed(TurnEvidenceObservation::Missing,7,7);
+    let mismatch = turn_evidence_write_allowed(TurnEvidenceObservation::Mismatch,8,7);
+    assert((allowed && sequence <= captured ==> observed is Exact) && retained && new && !absent && !mismatch); // checks retained_turn_write_authority with agent_log_reader_rules_client::check_retained_turn_write_authority in agent_log_strand_c::evidence_writes_require_original_queued_source_and_turn
+}
+
 }

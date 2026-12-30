@@ -2177,3 +2177,36 @@ fn output_planner_preserves_immutable_rows_and_limits() {
     assert!(!output_planner_fits(192, 194));
     assert!(!output_planner_fits(usize::MAX, usize::MAX));
 }
+
+#[test]
+fn evidence_writes_require_original_queued_source_and_turn() {
+    use cma_core_store::agent_log_reader_rules::{
+        turn_evidence_write_allowed, unconsumed_queued_source, TurnEvidenceObservation,
+    };
+
+    assert!(unconsumed_queued_source(7, Some((7, None))));
+    assert!(!unconsumed_queued_source(7, Some((7, Some(8)))));
+    assert!(!unconsumed_queued_source(7, Some((8, None))));
+    assert!(!unconsumed_queued_source(7, None));
+
+    assert!(turn_evidence_write_allowed(
+        TurnEvidenceObservation::Exact,
+        7,
+        7
+    ));
+    assert!(turn_evidence_write_allowed(
+        TurnEvidenceObservation::Missing,
+        8,
+        7
+    ));
+    assert!(!turn_evidence_write_allowed(
+        TurnEvidenceObservation::Missing,
+        7,
+        7
+    ));
+    assert!(!turn_evidence_write_allowed(
+        TurnEvidenceObservation::Mismatch,
+        8,
+        7
+    ));
+}

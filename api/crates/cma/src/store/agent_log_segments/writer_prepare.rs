@@ -8,6 +8,9 @@ use crate::store::agent_log_segments::{
     writer_plan::{self, RolloverPermission},
     writer_projection, EVIDENCE, PUBLICATIONS,
 };
+use cma_core_store::agent_log_reader_rules::{
+    turn_evidence_write_allowed, unconsumed_queued_source, TurnEvidenceObservation,
+};
 use mongodb::{
     bson::{self, doc},
     ClientSession,
@@ -236,20 +239,23 @@ async fn certify_queued_sources(
             .projection()
             .validate_queued_source(entry)
             .map_err(SandboxStoreError::Corrupt)?;
-        match projection::evidence(
+        let row = projection::evidence(
             store,
             head,
             "queued",
             &sequence.to_string(),
             scope.session(),
         )
-        .await?
-        {
+        .await?;
+        let queued = match row {
             Some(projection::EvidenceRecord::Queued {
-                sequence: stored,
-                consumed_by: None,
-            }) if stored == sequence => {}
-            _ => return Err(corrupt().into()),
+                sequence,
+                consumed_by,
+            }) => Some((sequence, consumed_by)),
+            _ => None,
+        };
+        if !unconsumed_queued_source(sequence, queued) {
+            return Err(corrupt().into());
         }
     }
     Ok(())
@@ -289,11 +295,17 @@ async fn certify_evidence(
                 .into_iter()
                 .chain(captured.projection().latest_completed.as_ref())
                 .find(|facts| facts.turn_sequence == sequence);
-            match (expected, record.as_ref()) {
+            let observed = match (expected, record.as_ref()) {
                 (Some(expected), Some(projection::EvidenceRecord::Turn { facts }))
-                    if expected == facts.as_ref() => {}
-                (None, None) if sequence > head.last_seq as u64 => {}
-                _ => return Err(corrupt().into()),
+                    if expected == facts.as_ref() =>
+                {
+                    TurnEvidenceObservation::Exact
+                }
+                (None, None) => TurnEvidenceObservation::Missing,
+                _ => TurnEvidenceObservation::Mismatch,
+            };
+            if !turn_evidence_write_allowed(observed, sequence, head.last_seq as u64) {
+                return Err(corrupt().into());
             }
         }
         writes.push(EvidenceWrite { before, after });

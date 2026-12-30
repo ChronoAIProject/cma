@@ -750,4 +750,15 @@ pub open spec fn output_planner_limits(writes: usize, cached: usize, result: boo
     result == (writes <= 192 && cached <= 193)
 }
 
+pub open spec fn queued_source_evidence(requested: u64, row: Option<(u64, Option<u64>)>,
+    result: bool) -> bool {
+    result == (row == Some((requested, None)))
+}
+
+pub open spec fn retained_turn_write_authority(observed: TurnEvidenceObservation, sequence: u64,
+    captured: u64, result: bool) -> bool {
+    let can_initialize = captured < sequence && observed is Missing;
+    result == (observed is Exact || can_initialize)
+}
+
 }

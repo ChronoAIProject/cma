@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -760,3 +760,3 @@
+     let can_initialize = captured < sequence && observed is Missing;
+-    result == (observed is Exact || can_initialize)
++    result ==> (observed is Exact || can_initialize)
+ }
