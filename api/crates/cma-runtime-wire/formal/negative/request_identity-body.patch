@@ -1,0 +1,7 @@
+--- a/src/fenced.rs
++++ b/src/fenced.rs
+@@ -88,3 +88,3 @@
+         RequestIdentity {
+-            fence: self.authority_fence,
++            fence: 0,
+             payload: &self.request,

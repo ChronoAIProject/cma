@@ -12,7 +12,10 @@ use layer2_core::{
     },
 };
 
-pub use cma_api_tools::mcp::{ComputerRecoveryTools, McpInterface};
+pub use cma_api_tools::mcp::ComputerRecoveryTools;
+
+/// MCP profile used by the Agent Manager composition.
+pub struct McpInterface;
 
 use crate::{InterfaceProfile, Operation, TOOL_PROBLEMS};
 

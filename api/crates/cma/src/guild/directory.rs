@@ -198,10 +198,9 @@ impl GuildAgentDirectory {
         within: Duration,
         https_only: bool,
     ) -> Result<Self, &'static str> {
-        let http = reqwest::Client::builder()
+        let http = cma_kit_http::outgoing::no_redirect_client()
             .timeout(within)
             .connect_timeout(CONNECT_WITHIN.min(within))
-            .redirect(reqwest::redirect::Policy::none())
             .retry(reqwest::retry::never())
             .https_only(https_only)
             .user_agent("CMA-Guild/1")

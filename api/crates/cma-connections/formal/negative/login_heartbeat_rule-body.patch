@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -114,7 +114,7 @@
+     heartbeat_nanos: Option<u128>,
+ ) -> PendingState {
+     let stale = match heartbeat_nanos {
+-        Some(age) => age > 60_000_000_000,
++        Some(age) => age >= 60_000_000_000,
+         None => false,
+     };
+     observe_login(pending, expired, stale)

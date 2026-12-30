@@ -1,9 +1,0 @@
---- a/src/sandbox/workspace_claim/mod.rs
-+++ b/src/sandbox/workspace_claim/mod.rs
-@@ -52,5 +52,5 @@
-             staged_work_fence,
-             binding_matches,
--        } => (staged_work_fence == 1, binding_matches),
-+        } => (staged_work_fence == 1, None),
-     };
-     claim::probe(Presence {

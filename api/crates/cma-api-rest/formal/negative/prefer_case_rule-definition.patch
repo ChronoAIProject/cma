@@ -1,0 +1,7 @@
+--- a/src/preference.rs
++++ b/src/preference.rs
+@@ -110,3 +110,3 @@
+-#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures r == fold(byte)))]
++#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures (b'A' <= byte && byte <= b'Z') ==> r == fold(byte)))]
+ pub fn lower(byte: u8) -> u8 {
+     if byte.is_ascii_uppercase() {

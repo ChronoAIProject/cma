@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -108,7 +108,7 @@
+     satisfied: Option<bool>,
+ ) -> bool {
+     match (active, satisfied) {
+-        (Some(active_id), Some(false)) => active_id == service,
++        (Some(_), Some(false)) => true,
+         _ => false,
+     }
+ }

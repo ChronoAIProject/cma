@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -599,3 +599,3 @@
+     while index < operations.len() {
+-        if operations[index].0 == path {
++        if operations[index].0 != path {
+             return true;

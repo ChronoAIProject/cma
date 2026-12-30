@@ -1,0 +1,411 @@
+use cma_pools::{
+    canary_key, merge_cause,
+    released_runtime::ReleasedLane,
+    runtime_pointer::valid_digest,
+    selection::{effective_replicas, prefer_cached_pool},
+    warm_pool::{PoolOpKind, WarmPoolPoint},
+    PreparedPassCause,
+};
+
+use PreparedPassCause::*;
+
+#[path = "cases/released_runtime.rs"]
+mod released_runtime;
+#[path = "cases/warm_pool.rs"]
+mod warm_pool;
+
+#[test]
+fn cache_readiness_precedes_generation_and_ties_keep_the_first_pool() {
+    assert!(prefer_cached_pool(false, 0, None));
+    assert!(prefer_cached_pool(true, 0, Some((false, u64::MAX))));
+    assert!(!prefer_cached_pool(false, u64::MAX, Some((true, 0))));
+    assert!(prefer_cached_pool(false, 5, Some((false, 4))));
+    assert!(!prefer_cached_pool(true, 5, Some((true, 6))));
+    assert!(!prefer_cached_pool(true, 5, Some((true, 5))));
+    assert!(!prefer_cached_pool(false, 5, Some((false, 5))));
+}
+
+#[test]
+fn retained_capacity_overrides_default_and_caps_at_one_thousand() {
+    assert_eq!(effective_replicas(24, None), 24);
+    assert_eq!(effective_replicas(24, Some(0)), 0);
+    assert_eq!(effective_replicas(24, Some(26)), 26);
+    assert_eq!(effective_replicas(1000, None), 1000);
+    assert_eq!(effective_replicas(1001, None), 1000);
+    assert_eq!(effective_replicas(0, Some(u32::MAX)), 1000);
+}
+
+#[test]
+fn operator_selection_publishes_the_new_pool_and_clears_a_distinct_candidate() {
+    use cma_pools::selection::{plan_operator_selection, plan_previous_pool, PreviousPoolAction};
+    use cma_pools::warm_pool::{LaneRelease, WarmPoolLane, WarmPoolModelError};
+    let base = LaneRelease::bootstrap(WarmPoolLane::Agent);
+    let (staged, _) = base
+        .stage_candidate("pool-a".into(), "image-a".into(), 0)
+        .unwrap();
+    assert!(matches!(
+        plan_previous_pool(None, "pool-b"),
+        PreviousPoolAction::Keep
+    ));
+    assert!(matches!(
+        plan_previous_pool(Some(("pool-b", 3)), "pool-b"),
+        PreviousPoolAction::Reuse
+    ));
+    assert!(matches!(
+        plan_previous_pool(Some(("pool-a", 0)), "pool-b"),
+        PreviousPoolAction::Keep
+    ));
+    assert!(matches!(
+        plan_previous_pool(Some(("pool-a", 1000)), "pool-b"),
+        PreviousPoolAction::Disable { replicas: 0 }
+    ));
+    let plan = plan_operator_selection(&staged, "pool-b", "image-b", 0).unwrap();
+    assert_eq!(
+        (plan.pool_id, plan.image, plan.replicas, plan.release_seq),
+        ("pool-b", "image-b", 0, 2)
+    );
+    assert_eq!(plan.drain_candidate, Some("pool-a"));
+    assert_eq!(
+        plan_operator_selection(&staged, "pool-a", "image-a", 1000)
+            .unwrap()
+            .drain_candidate,
+        None
+    );
+    let exhausted = LaneRelease {
+        release_seq: i64::MAX as u64,
+        ..base
+    };
+    assert_eq!(
+        plan_operator_selection(&exhausted, "pool-b", "image-b", 1).err(),
+        Some(WarmPoolModelError::SignedRangeOverflow("release_seq"))
+    );
+}
+
+#[test]
+fn pointer_digest_requires_exact_lowercase_hex_form() {
+    let hex = "a".repeat(63);
+    assert!(valid_digest(&format!("sha256:{hex}0")));
+    assert!(!valid_digest(&format!("sha256:{hex}")));
+    assert!(!valid_digest(&format!("sha256:{hex}00")));
+    assert!(!valid_digest(&format!("sha256:{hex}A")));
+    assert!(!valid_digest(&format!("sha256:{hex}g")));
+    assert!(!valid_digest(&format!("sha512:{hex}0")));
+    assert!(!valid_digest(&format!("sha256:{}é", "a".repeat(62))));
+}
+
+#[test]
+fn canary_namespace_width_and_decoder_are_independent() {
+    let id = "0123456789abcdef".repeat(2);
+    let key = canary_key::admission_key(&id);
+    assert_eq!(key, format!("runtime-canary/{id}{}", ".".repeat(209)));
+    assert_eq!(canary_key::operation_id(&key), Some(id.as_str()));
+    assert!(canary_key::is_reserved(&key));
+    assert!(!canary_key::is_reserved(&key[..255]));
+    assert!(!canary_key::is_reserved(&format!("{key}.")));
+
+    for malformed in [
+        format!("runtime-canary/A{}{}", &id[1..], ".".repeat(209)),
+        format!("runtime-canary/é{}{}", &id[2..], ".".repeat(209)),
+        format!("runtime-canary/{id}{}!", ".".repeat(208)),
+    ] {
+        assert!(canary_key::is_reserved(&malformed));
+        assert_eq!(canary_key::operation_id(&malformed), None);
+    }
+    assert_eq!(
+        canary_key::admission_key("é"),
+        format!("runtime-canary/é{}", ".".repeat(239))
+    );
+    assert_eq!(
+        canary_key::profile_key("idé", "agent"),
+        "runtime-canary-profile:idé:agent"
+    );
+}
+
+#[test]
+fn captured_release_never_falls_back_between_lanes() {
+    assert_eq!(ReleasedLane::Agent.version_in("a", Some("b")), Some("a"));
+    assert_eq!(ReleasedLane::Agent.version_in("", Some("b")), None);
+    assert_eq!(ReleasedLane::Machine.version_in("a", Some("b")), Some("b"));
+    assert_eq!(ReleasedLane::Machine.version_in("a", Some("")), None);
+    assert_eq!(ReleasedLane::Machine.version_in("a", None), None);
+}
+
+#[test]
+fn qualification_labels_and_pool_operation_budgets_are_stable() {
+    for (point, tag) in [
+        (WarmPoolPoint::ClaimAfterTxn1, "wp.claim.after_txn1"),
+        (
+            WarmPoolPoint::ClaimAfterClaimCreate,
+            "wp.claim.after_claim_create",
+        ),
+        (WarmPoolPoint::AdoptBeforeTxn2, "wp.adopt.before_txn2"),
+        (
+            WarmPoolPoint::CleanupBeforeSettle,
+            "wp.cleanup.before_settle",
+        ),
+        (
+            WarmPoolPoint::ReconcileBeforeProviderWrite,
+            "wp.reconcile.before_provider_write",
+        ),
+        (WarmPoolPoint::LaneBeforePromote, "wp.lane.before_promote"),
+    ] {
+        assert_eq!(point.as_str(), tag);
+        assert_eq!(WarmPoolPoint::parse(tag), Some(point));
+    }
+    assert_eq!(WarmPoolPoint::parse("wp.lane.before_promote "), None);
+    for (kind, tag, ms) in [
+        (PoolOpKind::PrepareCandidate, "prepare_candidate", 900_000),
+        (PoolOpKind::PromoteCandidate, "promote_candidate", 30_000),
+        (PoolOpKind::EnsureColdPool, "ensure_cold_pool", 60_000),
+        (PoolOpKind::ResizePool, "resize_pool", 60_000),
+        (PoolOpKind::DrainPool, "drain_pool", 180_000),
+        (PoolOpKind::RetirePool, "retire_pool", 180_000),
+    ] {
+        assert_eq!(kind.hard_deadline().as_millis(), ms);
+        assert_eq!(serde_json::to_value(kind).unwrap(), tag);
+    }
+}
+
+#[test]
+fn captured_selection_checks_identity_shape_and_resources() {
+    use cma_pools::selection::{matches_selected_pool, SelectedPoolShape};
+    use cma_pools::warm_pool::{WarmPoolLane, WarmPoolMode, WarmPoolStatus, WarmPoolTarget};
+    let mut pool = WarmPoolTarget {
+        pool_id: "pool".into(),
+        shard_id: 0,
+        lane_machine: false,
+        mode: WarmPoolMode::LaneDefault,
+        status: WarmPoolStatus::Preparing,
+        isolation_profile_sha256: "a".repeat(64),
+        target_replicas: 0,
+        operator_replicas: None,
+        active_claims: 0,
+        release_seq: 1,
+        retire_eligible_after_ms: None,
+        last_detached_at_ms: 0,
+        idle_ttl_ms: None,
+        op_lease: None,
+    };
+    let matches = |pool: &WarmPoolTarget, lane, id, active, image, cpu, memory| {
+        matches_selected_pool(
+            lane,
+            id,
+            active,
+            pool,
+            "runtime",
+            SelectedPoolShape {
+                id: "pool",
+                image,
+                cpu_millis: cpu,
+                memory_mib: memory,
+            },
+        )
+    };
+    assert!(matches(
+        &pool,
+        WarmPoolLane::Agent,
+        "pool",
+        Some("runtime"),
+        "runtime",
+        100,
+        10
+    ));
+    assert!(!matches(
+        &pool,
+        WarmPoolLane::Machine,
+        "pool",
+        Some("runtime"),
+        "runtime",
+        100,
+        10
+    ));
+    assert!(!matches(
+        &pool,
+        WarmPoolLane::Agent,
+        "other",
+        Some("runtime"),
+        "runtime",
+        100,
+        10
+    ));
+    assert!(!matches(
+        &pool,
+        WarmPoolLane::Agent,
+        "pool",
+        None,
+        "runtime",
+        100,
+        10
+    ));
+    assert!(!matches(
+        &pool,
+        WarmPoolLane::Agent,
+        "pool",
+        Some("runtime"),
+        "old",
+        100,
+        10
+    ));
+    assert!(!matches(
+        &pool,
+        WarmPoolLane::Agent,
+        "pool",
+        Some("runtime"),
+        "runtime",
+        0,
+        10
+    ));
+    assert!(!matches(
+        &pool,
+        WarmPoolLane::Agent,
+        "pool",
+        Some("runtime"),
+        "runtime",
+        100,
+        0
+    ));
+    pool.status = WarmPoolStatus::Draining;
+    assert!(!matches(
+        &pool,
+        WarmPoolLane::Agent,
+        "pool",
+        Some("runtime"),
+        "runtime",
+        100,
+        10
+    ));
+    pool.status = WarmPoolStatus::Active;
+    assert!(matches(
+        &pool,
+        WarmPoolLane::Agent,
+        "pool",
+        Some("runtime"),
+        "runtime",
+        100,
+        10
+    ));
+    pool.mode = WarmPoolMode::OperatorCustom;
+    assert!(!matches(
+        &pool,
+        WarmPoolLane::Agent,
+        "pool",
+        Some("runtime"),
+        "runtime",
+        100,
+        10
+    ));
+}
+
+#[test]
+fn promotion_custody_checks_the_fence_before_selecting_the_owner() {
+    use cma_pools::warm_pool::{
+        select_promotion_lease, PoolOpLease, PromotionLeaseAction, PromotionLeaseRefusal,
+    };
+    let l = PoolOpLease::successor(
+        None,
+        "op".into(),
+        PoolOpKind::PrepareCandidate,
+        "a".into(),
+        0,
+    )
+    .unwrap();
+    assert_eq!(
+        select_promotion_lease(None, None, "a"),
+        Ok(PromotionLeaseAction::Start)
+    );
+    assert_eq!(
+        select_promotion_lease(None, Some(1), "a"),
+        Err(PromotionLeaseRefusal::Superseded)
+    );
+    assert_eq!(
+        select_promotion_lease(Some(&l), None, "a"),
+        Err(PromotionLeaseRefusal::StaleFence)
+    );
+    assert_eq!(
+        select_promotion_lease(Some(&l), Some(2), "a"),
+        Err(PromotionLeaseRefusal::StaleFence)
+    );
+    assert_eq!(
+        select_promotion_lease(Some(&l), Some(1), "a"),
+        Ok(PromotionLeaseAction::Keep(&l))
+    );
+    assert_eq!(
+        select_promotion_lease(Some(&l), Some(1), "b"),
+        Ok(PromotionLeaseAction::TakeOver(&l))
+    );
+}
+
+#[test]
+fn pending_pass_keeps_the_higher_priority_cause() {
+    let incoming = [Startup, SafetyTick, Consumption, Reflector, Cutover, Relay];
+    let expected = [
+        (
+            None,
+            [Startup, SafetyTick, Consumption, Reflector, Cutover, Relay],
+        ),
+        (
+            Some(Startup),
+            [Startup, Startup, Consumption, Startup, Cutover, Startup],
+        ),
+        (
+            Some(SafetyTick),
+            [Startup, SafetyTick, Consumption, Reflector, Cutover, Relay],
+        ),
+        (Some(Consumption), [Consumption; 6]),
+        (
+            Some(Reflector),
+            [Startup, Reflector, Consumption, Reflector, Cutover, Relay],
+        ),
+        (
+            Some(Cutover),
+            [Cutover, Cutover, Consumption, Cutover, Cutover, Cutover],
+        ),
+        (
+            Some(Relay),
+            [Startup, Relay, Consumption, Relay, Cutover, Relay],
+        ),
+    ];
+
+    for (pending, row) in expected {
+        for (next, winner) in incoming.into_iter().zip(row) {
+            assert_eq!(merge_cause(pending, next), winner, "{pending:?} + {next:?}");
+        }
+    }
+}
+
+#[test]
+fn cause_tags_and_traits_keep_their_public_contract() {
+    fn copy_through_bound<T: Copy>(value: &T) -> T {
+        *value
+    }
+
+    fn clone_through_bound<T: Clone>(value: &T) -> T {
+        value.clone()
+    }
+
+    fn require_eq<T: Eq>(_: &T) {}
+
+    const ALL: [PreparedPassCause; 6] = PreparedPassCause::ALL;
+    let as_str: fn(PreparedPassCause) -> &'static str = PreparedPassCause::as_str;
+    let expected = [
+        (Startup, "startup", "Startup"),
+        (SafetyTick, "safety_tick", "SafetyTick"),
+        (Consumption, "consumption", "Consumption"),
+        (Reflector, "reflector", "Reflector"),
+        (Cutover, "cutover", "Cutover"),
+        (Relay, "relay", "Relay"),
+    ];
+
+    assert_eq!(ALL, expected.map(|(cause, _, _)| cause));
+    for (index, (cause, tag, debug)) in expected.into_iter().enumerate() {
+        assert_eq!(cause as usize, index);
+        assert_eq!(as_str(cause), tag);
+        assert_eq!(format!("{cause:?}"), debug);
+        assert_eq!(copy_through_bound(&cause), cause);
+        assert_eq!(clone_through_bound(&cause), cause);
+        require_eq(&cause);
+        for (other_index, (other, _, _)) in expected.into_iter().enumerate() {
+            assert_eq!(cause == other, index == other_index);
+        }
+    }
+}

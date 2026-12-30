@@ -1,0 +1,7 @@
+--- a/src/removal.rs
++++ b/src/removal.rs
+@@ -113,3 +113,3 @@
+ ) -> RemovalCascade {
+-    if !victims_match {
++    if !victims_match && !children_terminal {
+         RemovalCascade::Refuse

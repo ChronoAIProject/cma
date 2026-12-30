@@ -1,0 +1,7 @@
+--- a/src/runtime_update.rs
++++ b/src/runtime_update.rs
+@@ -147,3 +147,3 @@
+ pub fn retry_guidance(can_update: bool, same_home: bool, working: bool) -> &'static str {
+-    if can_update {
++    if can_update && same_home {
+         "Retry the runtime update after reviewing the target image."

@@ -1,0 +1,8 @@
+--- a/src/transaction.rs
++++ b/src/transaction.rs
+@@ -63,4 +63,3 @@
+ ) -> Option<ScopePermit> {
+-    if scope.protocol != protocol
+-        || !scope.accepts_placement(
++    if !scope.accepts_placement(
+             placement.revision,

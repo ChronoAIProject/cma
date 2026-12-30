@@ -1,7 +1,8 @@
 //! Resolve both resources and image from the same committed lane selection.
+use cma_pools::selection::{matches_selected_pool, SelectedPoolShape};
 use cma_service_migrations::warm_pool_v2::{LANE_RELEASES, WARM_POOL_TARGETS_V2};
 use futures_util::TryStreamExt as _;
-use layer2_core::warm_pool::{WarmPoolLane, WarmPoolMode, WarmPoolStatus};
+use layer2_core::warm_pool::WarmPoolLane;
 use layer3_adapter::SandboxCapacity;
 use mongodb::{
     bson::{doc, Document},
@@ -173,19 +174,19 @@ pub(in crate::store) async fn read_in(
     } else {
         return Err(invalid());
     };
-    if hash != &id
-        || target.target.pool_id != id
-        || target.target.mode != WarmPoolMode::LaneDefault
-        || target.target.lane() != lane
-        || release.active_image.as_deref() != Some(target.image.as_str())
-        || spec.image.uri != target.image
-        || spec.cpu_millis == 0
-        || spec.memory_mib == 0
-        || !matches!(
-            target.target.status,
-            WarmPoolStatus::Preparing | WarmPoolStatus::Active
-        )
-    {
+    if !matches_selected_pool(
+        lane,
+        &id,
+        release.active_image.as_deref(),
+        &target.target,
+        &target.image,
+        SelectedPoolShape {
+            id: hash,
+            image: &spec.image.uri,
+            cpu_millis: spec.cpu_millis,
+            memory_mib: spec.memory_mib,
+        },
+    ) {
         return Err(invalid());
     }
     Ok(Some(SelectedPool {

@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -162,3 +162,3 @@
+         if cursor_wire_valid(bytes, false) {
+-            event_cursor_rule(crate::decimal_cursor::decoded_decimal_bytes(bytes.skip(start + 65)), head,
++            event_cursor_rule(crate::decimal_cursor::decoded_decimal_bytes(bytes.subrange(start, start + 64)), head,
+                 bytes.subrange(start, start + 64) == expected)

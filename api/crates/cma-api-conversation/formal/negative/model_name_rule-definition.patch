@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -238,3 +238,3 @@
+             Some(name) if name@.len() != 0 => name,
+-            _ => "deployment-default",
++            _ => "unknown",
+         }

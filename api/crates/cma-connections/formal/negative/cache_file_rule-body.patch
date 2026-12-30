@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -869,7 +869,7 @@
+         assert(private == (mode % 64 == 0)) by (bit_vector)
+             requires private == (mode & 0o077 == 0);
+     }
+-    regular_single_link(regular, links) && length <= NATIVE_CACHE_BYTES && private
++    regular_single_link(regular, links) && length <= NATIVE_CACHE_BYTES + 1 && private
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures regular_single_link_rule(regular, links, result)))]

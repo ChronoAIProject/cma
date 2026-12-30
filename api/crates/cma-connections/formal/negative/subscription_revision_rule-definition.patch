@@ -1,0 +1,12 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -99,8 +99,7 @@
+ }
+
+ pub open spec fn subscription_revision_rule(revision: u64, result: Option<u64>) -> bool {
+-    &&& (result is None) <==> revision == u64::MAX
+-    &&& (result is Some) ==> result->Some_0 as int == revision as int + 1
++    true
+ }
+
+ pub open spec fn subscription_record_owner_rule(expected: &str, observed: Option<&str>, result: bool) -> bool {

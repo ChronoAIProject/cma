@@ -1,0 +1,7 @@
+--- a/src/transaction.rs
++++ b/src/transaction.rs
+@@ -103,3 +103,3 @@
+ pub fn parent_locked(_parent: ParentPermit, matched_count: u64) -> Option<LockedParent> {
+-    if matched_count == 1 {
++    if matched_count >= 1 {
+         Some(LockedParent { _private: () })

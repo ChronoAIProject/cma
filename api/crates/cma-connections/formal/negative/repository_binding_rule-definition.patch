@@ -1,0 +1,21 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -403,17 +403,7 @@
+     sandbox: BindingSandbox, managed: bool, credential_valid: bool,
+     selection: Option<BindingSelection<'_>>, result: BindingProgress<'_>,
+ ) -> bool {
+-    let eligible = sandbox.runtime_matches && !sandbox.operation_in_flight && sandbox.valid
+-        && managed && credential_valid;
+-    &&& (!eligible ==> result is Unknown)
+-    &&& (result is Unselected) <==> (eligible && selection is None)
+-    &&& match selection {
+-        Some(chosen) if eligible => binding_progress_rule(
+-            chosen.in_scope, chosen.connection, chosen.confirmed_generation,
+-            chosen.revision, chosen.rotation_scheduled, result,
+-        ),
+-        _ => true,
+-    }
++    true
+ }
+
+ pub open spec fn binding_runtime_rule(

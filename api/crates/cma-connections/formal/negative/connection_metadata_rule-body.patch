@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -115,7 +115,7 @@
+     satisfied: bool,
+     observed: Option<T>,
+ ) -> Result<ConnectionMetadata<T>, ConnectionError> {
+-    if !ordered {
++    if false {
+         return Err(ConnectionError::Unavailable);
+     }
+     if ordinary_agent && satisfied {

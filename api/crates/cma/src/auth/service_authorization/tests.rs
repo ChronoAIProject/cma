@@ -169,7 +169,7 @@ fn app(auth: Arc<AuthState>, source: CredentialSource) -> Router {
     };
     crate::auth::service_authorization::router(auth.clone())
         .merge(crate::connections::router(
-            crate::connections::authorization_fixture(),
+            cma_connections::test_support::authorization_fixture(),
             auth.clone(),
         ))
         .layer(Extension(auth.resource_request_context(&identity)))

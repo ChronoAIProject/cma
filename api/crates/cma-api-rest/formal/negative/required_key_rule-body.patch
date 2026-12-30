@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -129,3 +129,3 @@
+         Some(key) => Ok(key),
+-        None => Err(IdempotencyProblem::Missing),
++        None => Err(IdempotencyProblem::Invalid),
+     }

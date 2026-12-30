@@ -37,6 +37,32 @@ forbidden = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Pair runtime mutation payloads with their authority and expose distinct request and received evidence."
+items = [
+    "fenced",
+    "fenced::FencedReceipt",
+    "fenced::FencedReceipt::authority_fence",
+    "fenced::FencedReceipt::new",
+    "fenced::FencedReceipt::receipt",
+    "fenced::FencedReceipt::reply_evidence",
+    "fenced::FencedReceipt::runtime_status",
+    "fenced::FencedReceipt::with_runtime_status",
+    "fenced::FencedRequest",
+    "fenced::FencedRequest::authority_fence",
+    "fenced::FencedRequest::new",
+    "fenced::FencedRequest::new_v4",
+    "fenced::FencedRequest::provenance",
+    "fenced::FencedRequest::request",
+    "fenced::FencedRequest::request_identity",
+    "fenced::FencedRequest::startup_access_tool",
+    "fenced::ReplyEvidence",
+    "fenced::ReplyEvidence::parts",
+    "fenced::RequestIdentity",
+    "fenced::RequestIdentity::parts",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Define versioned supervisor frames, fenced operation requests and receipts, ownership messages, and protocol refusals."
 items = [
     "agent_capacity_recovery::CapacityRecoveryConfirmation",
@@ -281,10 +307,11 @@ items = [
     "wire::v4::ReadOpenAgentNoticeReceipt::notice",
     "wire::v4::ReadOpenAgentNoticeReceipt::rt_op_id",
     "wire::v4::RemoveWorkspacePayload",
-    "wire::v4::RemoveWorkspacePayload::agent_slots",
-    "wire::v4::RemoveWorkspacePayload::name",
-    "wire::v4::RemoveWorkspacePayload::rt_op_id",
-    "wire::v4::RemoveWorkspacePayload::workspace_id",
+    "wire::v4::RemoveWorkspacePayloadWithSlots",
+    "wire::v4::RemoveWorkspacePayloadWithSlots::agent_slots",
+    "wire::v4::RemoveWorkspacePayloadWithSlots::name",
+    "wire::v4::RemoveWorkspacePayloadWithSlots::rt_op_id",
+    "wire::v4::RemoveWorkspacePayloadWithSlots::workspace_id",
     "wire::v4::RemoveWorkspaceReceipt",
     "wire::v4::RemoveWorkspaceReceipt::rt_op_id",
     "wire::v4::RemoveWorkspaceReceipt::workspace_id",
@@ -1902,7 +1929,7 @@ text = "Limit workspace dependencies to cma-resource-execution-protocol. Validat
 [[package.metadata.cma.use_when]]
 check = "callers"
 text = "Direct callers are limited to the packages listed here."
-crates = ["cma-sandbox-contract", "layer3-adapter", "layer4-runtime"]
+crates = ["cma-operation-runner", "cma-runtime", "cma-sandbox-contract", "layer3-adapter"]
 
 [[package.metadata.cma.use_when]]
 check = "person"

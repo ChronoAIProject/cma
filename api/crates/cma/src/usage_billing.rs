@@ -72,9 +72,8 @@ struct FrozenBatch {
 
 impl Exporter {
     fn new(store: Arc<MongoSandboxStore>, config: UsageBillingConfig) -> Result<Self, String> {
-        let http = reqwest::Client::builder()
+        let http = cma_kit_http::outgoing::no_redirect_client()
             .timeout(Duration::from_secs(20))
-            .redirect(reqwest::redirect::Policy::none())
             .user_agent("CMA-Sandbox-Usage/1")
             .build()
             .map_err(|_| "could not initialize usage billing transport".to_string())?;

@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use super::{MongoStores, WorkspaceService};
-use crate::connections::ConnectionPrerequisite;
+use cma_connections::ConnectionPrerequisite;
 use layer2_core::{
     profiles::{ProfileUseRecorder, WorkspaceProfileStore},
     sandbox::{store::WorkspaceServiceStore, SandboxCredentialPrerequisite},

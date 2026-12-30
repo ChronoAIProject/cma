@@ -56,75 +56,18 @@ pub struct WireFailure {
 }
 
 /// A runtime mutation paired with the caller's monotonic lifecycle authority.
-///
-/// The fence is transport authority, not part of the immutable request digest.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct FencedRequest<T> {
-    pub authority_fence: u64,
-    pub request: T,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub provenance: Option<v4::MutationProvenance>,
-    /// Transport-only consent tool material for numbered Agent Open and Restart.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub startup_access_tool: Option<AgentStartupAccessTool>,
-}
+pub type FencedRequest<T> =
+    crate::fenced::FencedRequest<T, v4::MutationProvenance, AgentStartupAccessTool>;
 
-impl<T> FencedRequest<T> {
-    // formal: no decision — Store the fence and payload with absent transport metadata.
-    pub fn new(authority_fence: u64, request: T) -> Self {
-        Self {
-            authority_fence,
-            request,
-            provenance: None,
-            startup_access_tool: None,
-        }
-    }
-
-    // formal: no decision — Store the fence, payload and provenance with no startup tool.
-    pub fn new_v4(authority_fence: u64, request: T, provenance: v4::MutationProvenance) -> Self {
-        Self {
-            authority_fence,
-            request,
-            provenance: Some(provenance),
-            startup_access_tool: None,
-        }
-    }
-}
+/// A mutation receipt acknowledging the authority that executed it.
+pub type FencedReceipt<T> = crate::fenced::FencedReceipt<T, crate::RuntimeStatus>;
 
 use crate::runtime_status::ResourceReading;
 
-/// A mutation receipt acknowledging the exact authority fence that executed it.
-///
-/// Layer 4 stores only the inner receipt, allowing an exact replay at a newer
-/// fence to acknowledge that newer authority without changing operation identity.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct FencedReceipt<T> {
-    pub authority_fence: u64,
-    pub receipt: T,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub runtime_status: Option<crate::RuntimeStatus>,
-}
-
-impl<T> FencedReceipt<T> {
-    pub fn new(authority_fence: u64, receipt: T) -> Self {
-        Self {
-            authority_fence,
-            receipt,
-            runtime_status: None,
-        }
-    }
-
-    pub fn with_runtime_status(mut self, status: crate::RuntimeStatus) -> Self {
-        self.runtime_status = Some(status);
-        self
-    }
-}
-
 /// Resource observations and control commands accepted by the runtime.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "t", rename_all = "snake_case")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(tag = "t", rename_all = "snake_case"))]
 pub enum RequestFrame {
     BrowserControl(crate::BrowserControlRequest),
     Browser(crate::BrowserRequest),
@@ -162,8 +105,9 @@ impl RequestFrame {
 }
 
 /// Typed replies to runtime observations and control commands.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "t", rename_all = "snake_case")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(tag = "t", rename_all = "snake_case"))]
 pub enum ResponseFrame {
     BrowserControl(crate::BrowserControlReceipt),
     Browser(crate::BrowserReceipt),

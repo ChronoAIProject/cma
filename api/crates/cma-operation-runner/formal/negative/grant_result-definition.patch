@@ -1,0 +1,13 @@
+--- a/src/writer_spec.rs
++++ b/src/writer_spec.rs
+@@ -19,8 +19,8 @@
+ pub open spec fn grant_result<E>(commit: Commit<E>, result: Grant<E>) -> bool {
+-    (result is Granted <==> commit is Committed)
++    (commit is Unknown && result is Granted) || ((result is Granted <==> commit is Committed)
+         && (result is Declined <==> commit is Retry)
+         && match commit {
+             Commit::Failed(error) | Commit::Unknown(error) => result == Grant::Unavailable(error),
+             _ => true,
+-        }
++        })
+ }

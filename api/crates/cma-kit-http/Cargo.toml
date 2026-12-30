@@ -1,0 +1,59 @@
+[package]
+name = "cma-kit-http"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+test-support = []
+
+[dependencies]
+async-trait.workspace = true
+thiserror.workspace = true
+axum.workspace = true
+futures-util.workspace = true
+governor.workspace = true
+hyper-util = { workspace = true, features = ["server-auto", "service", "http1", "http2"] }
+ipnet.workspace = true
+reqwest.workspace = true
+tokio.workspace = true
+tower = "0.5"
+tracing.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+http-body-util.workspace = true
+hyper.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
+
+[package.metadata.cma]
+side = "shared"
+layer = "helper"
+role = "kit"
+draft = false
+forbidden = [
+    "agent_manager", "cmaam", "am", "event_gateway", "gateway", "cmaeg", "eg",
+    "discord", "telegram", "whatsapp", "github", "lark", "codex", "opensandbox",
+]
+
+[[package.metadata.cma.does]]
+check = "person"
+text = "Serve HTTP connections with bounded age, enforce transport budgets, and validate network addresses."
+
+[[package.metadata.cma.does_not]]
+check = "person"
+text = "Leave service routes, authorization, database adapters, and problem responses with the service."
+
+[[package.metadata.cma.use_when]]
+check = "callers"
+text = "Use from HTTP composition and outbound transport."
+crates = ["cma", "cmaeg"]
+
+[[package.metadata.cma.do_not_use_when]]
+check = "other_callers"
+text = "Compose request-local service behavior in the owning application."
+instead = ["cma", "cmaeg"]
