@@ -29,6 +29,7 @@ pub(super) mod restart;
 pub(super) mod restart_cancel;
 pub(super) mod restart_dispatch;
 pub(super) mod restart_publication;
+#[path = "../../../cma-core-store/src/restart_acceptance_receipt.rs"]
 mod restart_receipt;
 pub(super) mod restart_teardown;
 pub(in crate::store) mod stop;
