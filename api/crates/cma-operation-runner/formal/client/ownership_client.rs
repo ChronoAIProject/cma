@@ -678,4 +678,19 @@ pub fn check_preferred_reconciliation(
     }
 }
 
+pub fn check_grant_placement_refresh(
+    remaining_ns: u128, minimum_ns: u128, contained: bool, active_episode: Option<bool>,
+) {
+    let exact = grant_placement_refresh(200u128, 200u128, true, Some(false));
+    assert(exact is RenewMember); // checks grant_placement_refresh_result with check_grant_placement_refresh in ownership::placement_grant_refresh_boundary
+    let busy = grant_placement_refresh(199u128, 200u128, true, Some(true));
+    assert(busy is ReadPlacement);
+    let legacy = grant_placement_refresh(199u128, 200u128, false, None);
+    assert(legacy is RenewMember);
+    let plan = grant_placement_refresh(remaining_ns, minimum_ns, contained, active_episode);
+    assert(plan is RenewMember ==> remaining_ns <= minimum_ns);
+    assert(contained && active_episode != Some(false) ==> plan is ReadPlacement);
+    assert(!contained && remaining_ns <= minimum_ns ==> plan is RenewMember);
+}
+
 }

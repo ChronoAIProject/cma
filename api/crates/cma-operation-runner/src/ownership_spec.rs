@@ -458,4 +458,12 @@ pub open spec fn preferred_reconciliation_result(
         && member.owned_agents < member.max_owned_agents)
 }
 
+pub open spec fn grant_placement_refresh_result(
+    remaining_ns: u128, minimum_ns: u128, contained: bool, active_episode: Option<bool>,
+    result: GrantPlacementRefresh,
+) -> bool {
+    (result is RenewMember) <==> remaining_ns <= minimum_ns
+        && (!contained || active_episode == Some(false))
+}
+
 }

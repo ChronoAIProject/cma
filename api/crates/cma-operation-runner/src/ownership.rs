@@ -1143,3 +1143,27 @@ pub fn preferred_reconciliation_defer(
         crate::fenced_timeout::saturate_timestamp(i128::from(sample_ms) + i128::from(elapsed_ms));
     preferred.can_claim(projected)
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GrantPlacementRefresh {
+    RenewMember,
+    ReadPlacement,
+}
+
+// Rule — Renew for local headroom at or below the grant threshold. Contained maintenance also needs the retry lock and no active heartbeat episode.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures grant_placement_refresh_result(remaining_ns, minimum_ns, contained, active_episode, result)))]
+pub fn grant_placement_refresh(
+    remaining_ns: u128,
+    minimum_ns: u128,
+    contained: bool,
+    active_episode: Option<bool>,
+) -> GrantPlacementRefresh {
+    if remaining_ns > minimum_ns {
+        return GrantPlacementRefresh::ReadPlacement;
+    }
+    match (contained, active_episode) {
+        (false, _) | (true, Some(false)) => GrantPlacementRefresh::RenewMember,
+        (true, _) => GrantPlacementRefresh::ReadPlacement,
+    }
+}

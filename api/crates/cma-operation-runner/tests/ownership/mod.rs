@@ -1048,3 +1048,24 @@ fn reconciliation_preference_uses_projected_store_time_and_current_capacity() {
         9
     ));
 }
+
+#[test]
+fn placement_grant_refresh_boundary() {
+    use cma_operation_runner::ownership::{grant_placement_refresh, GrantPlacementRefresh::*};
+
+    for (remaining, contained, episode, expected) in [
+        (199, true, None, ReadPlacement),
+        (199, true, Some(true), ReadPlacement),
+        (199, true, Some(false), RenewMember),
+        (200, true, Some(false), RenewMember),
+        (201, true, Some(false), ReadPlacement),
+        (200, false, None, RenewMember),
+        (200, false, Some(true), RenewMember),
+        (201, false, Some(false), ReadPlacement),
+    ] {
+        assert_eq!(
+            grant_placement_refresh(remaining, 200, contained, episode),
+            expected,
+        );
+    }
+}

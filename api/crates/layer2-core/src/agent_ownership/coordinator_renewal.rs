@@ -1,6 +1,9 @@
 use super::super::authority::ReceiverCancellation;
 use super::*;
-use cma_operation_runner::ownership::{owner_renewal_gate, OwnerRenewalGate, RenewalMemberState};
+use cma_operation_runner::ownership::{
+    grant_placement_refresh, owner_renewal_gate, GrantPlacementRefresh, OwnerRenewalGate,
+    RenewalMemberState,
+};
 
 #[cfg(test)]
 type BeforeRenewalDeadline = Box<dyn Fn(&Authority, &'static str) + Send>;
@@ -271,6 +274,7 @@ impl OwnershipCoordinator {
     /// Ensure the placement view has fresh validity before a receiver challenge.
     /// Renews the local member lease when the local deadline limits placement;
     /// otherwise refreshes peer membership from the store.
+    // formal: blocked — Keep the maintenance and retry guards, clock reads and awaited store calls around the runner plan. | grant_refresh_renews_when_local_headroom_equals_the_requested_minimum
     pub async fn refresh_placement_for_grant(
         &self,
         min_remaining: Duration,
@@ -294,13 +298,22 @@ impl OwnershipCoordinator {
             // Contained heartbeats own the deadline through reply validation
             // and across retries. Refresh placement without racing that writer.
             let retry = self.retry.try_lock().ok();
-            let can_renew = !self.contains_failures()
-                || retry.as_ref().is_some_and(|state| state.episode.is_none());
-            let still_limited = {
-                let current = *self.member_deadline.lock().unwrap();
-                current.saturating_duration_since(Instant::now()) <= min_remaining
+            let contained = self.contains_failures();
+            let active_episode = if contained {
+                retry.as_ref().map(|state| state.episode.is_some())
+            } else {
+                None
             };
-            if still_limited && can_renew {
+            let remaining = {
+                let current = *self.member_deadline.lock().unwrap();
+                current.saturating_duration_since(Instant::now())
+            };
+            if grant_placement_refresh(
+                remaining.as_nanos(),
+                min_remaining.as_nanos(),
+                contained,
+                active_episode,
+            ) == GrantPlacementRefresh::RenewMember {
                 let on_drain =
                     |stage| Err(self.maintenance_error(stage, None, OwnershipError::Stale));
                 if self.refresh_membership(on_drain).await?.is_none() {
