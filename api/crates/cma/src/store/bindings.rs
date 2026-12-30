@@ -1,5 +1,8 @@
 //! Durable binding reservations share the Sandbox transaction boundary.
-use cma_gateway::binding_store::{binding_driver_error as driver, BindingKeyReader};
+use cma_gateway::binding_store::{
+    binding_by_id, binding_driver_error as driver, conversation_by_id, conversation_for_agent,
+    conversation_page, BindingKeyReader,
+};
 use futures_util::TryStreamExt;
 use layer2_core::sandbox::binding::store::{
     conversation_storage_key, validate_binding_write, validate_conversation_write,
@@ -157,17 +160,21 @@ impl BindingStore for MongoSandboxStore {
         generation: u64,
         agent: &layer2_core::AgentId,
     ) -> Result<Option<BindingConversation>, SandboxStoreError> {
-        self.bindings.safety.require_associations()?;
-        self.bindings.conversations.find_one(doc! {"binding_id": binding, "generation": integer(generation)?, "record.agent_id": agent.as_str()})
-            .await.map_err(driver)?.map(read_conversation).transpose()
+        conversation_for_agent(
+            &self.bindings.conversations,
+            self.bindings.safety.associations,
+            binding,
+            generation,
+            agent,
+        )
+        .await?
+        .map(read_conversation)
+        .transpose()
     }
 
     async fn binding(&self, id: &str) -> Result<Option<ProviderBinding>, SandboxStoreError> {
-        self.bindings
-            .records
-            .find_one(doc! {"_id": id})
-            .await
-            .map_err(driver)?
+        binding_by_id(&self.bindings.records, id)
+            .await?
             .map(read_binding)
             .transpose()
     }
@@ -272,11 +279,8 @@ impl BindingStore for MongoSandboxStore {
         generation: u64,
         id: &str,
     ) -> Result<Option<BindingConversation>, SandboxStoreError> {
-        self.bindings
-            .conversations
-            .find_one(doc! {"_id": format!("{binding}:{generation:020}:{id}")})
-            .await
-            .map_err(driver)?
+        conversation_by_id(&self.bindings.conversations, binding, generation, id)
+            .await?
             .map(read_conversation)
             .transpose()
     }
@@ -298,22 +302,17 @@ impl BindingStore for MongoSandboxStore {
         after: Option<&str>,
         limit: u16,
     ) -> Result<Vec<BindingConversation>, SandboxStoreError> {
-        validate_page_limit(limit)?;
-        let mut query = doc! {"binding_id":binding, "generation":integer(generation)?};
-        if let Some(after) = after {
-            query.insert("conversation_id", doc! {"$gt":after});
-        }
-        let docs: Vec<Document> = self
-            .bindings
-            .conversations
-            .find(query)
-            .sort(doc! {"conversation_id":1})
-            .limit(i64::from(limit))
-            .await
-            .map_err(driver)?
-            .try_collect()
-            .await
-            .map_err(driver)?;
+        let docs: Vec<Document> = conversation_page(
+            &self.bindings.conversations,
+            binding,
+            generation,
+            after,
+            limit,
+        )
+        .await?
+        .try_collect()
+        .await
+        .map_err(driver)?;
         docs.into_iter().map(read_conversation).collect()
     }
 

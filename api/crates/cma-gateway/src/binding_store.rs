@@ -6,11 +6,13 @@ use layer2_core::sandbox::store::SandboxStoreError;
 mod admission;
 mod commands;
 mod key_classification;
+mod readback;
 
 pub use commands::{BindingFenceStore, FenceError};
 pub use key_classification::{
     require_history_barrier, BindingKeyHistory, BindingKeyReader, CurrentOrBarrier,
 };
+pub use readback::{binding_by_id, conversation_by_id, conversation_for_agent, conversation_page};
 
 // Proof open — Prove the refusal chosen from the startup index observation.
 #[doc(hidden)]
