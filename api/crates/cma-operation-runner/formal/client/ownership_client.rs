@@ -27,7 +27,8 @@ pub fn check_live_owner_lifetime() {
     let live = live_owner_lifetime(owner, owner, 10, 12, 20);
     assert(live == Some(2));
     let stale = OwnerIdentity { epoch: 2, ..owner };
-    assert(live_owner_lifetime(owner, stale, 10, 12, 20) is None);
+    let refused = live_owner_lifetime(owner, stale, 10, 12, 20);
+    assert(refused is None);
 }
 
 pub fn check_live_lease_span(remaining_ns: i128) {
