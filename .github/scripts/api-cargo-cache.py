@@ -307,21 +307,36 @@ def run(operation, directory):
     prefix = state["prefix"]
     bundle = directory / "data"
     if operation == "inject":
-        if not bundle.exists():
+        started = time.monotonic()
+        mode = "inject"
+        if bundle.exists():
+            validate_bundle(bundle, prefix)
+            source = "Actions cache"
+        elif os.environ.get("GH_TOKEN") and os.environ.get("GITHUB_EVENT_NAME") in ("pull_request", "merge_group"):
+            # This runs only in the optional, time-bounded read worker.
+            from ci_am_cargo_artifact import download
+
+            bundle = directory / "artifact" / "mounts"
+            key, producer = download(ROOT, bundle, os.environ)
+            manifest = validate_bundle(bundle, key.prefix, family=key.family)
+            # A changed graph can seed only rustc incremental sessions.
+            if manifest["prefix"] != key.prefix:
+                mode = "inject-target"
+            source = f"develop artifact run={producer}"
+        else:
             select_namespace(directory, uuid.uuid4().hex)
             print("API Cargo cache miss; build starts cold.")
             return
-        started = time.monotonic()
-        validate_bundle(bundle, prefix)
         remaining = INJECT_SECONDS - (time.monotonic() - started)
         require(remaining >= MIN_TRANSFER_SECONDS, "cache restore budget exhausted")
         # Extract into a namespace no build has used. The image builds switch
         # to it only after validation and extraction both succeed. A failure
         # part-way leaves it unused and the builds start in a clean namespace.
         candidate = uuid.uuid4().hex
-        transfer("inject", bundle, namespace=candidate, timeout=int(min(150, remaining)))
+        transfer(mode, bundle, namespace=candidate, timeout=int(min(150, remaining)))
+        mounts = "incremental-only" if mode == "inject-target" else "registry+incremental"
+        print(f"Restored API Cargo mounts from {source} mounts={mounts} seconds={time.monotonic() - started:.1f}")
         select_namespace(directory, candidate)
-        print("Restored API Cargo mounts; all image checks still run.")
     else:
         require(operation == "extract", "unknown cache command")
         namespace = state["build_namespace"]
@@ -396,6 +411,10 @@ def main():
                 select_namespace(directory, fresh)
             except (ValueError, KeyError, OSError):
                 emit("namespace", fresh)
+    finally:
+        # A timeout can leave a partial download after the worker is killed.
+        if operation == "inject":
+            shutil.rmtree(directory / "artifact", ignore_errors=True)
 
 
 if __name__ == "__main__":
