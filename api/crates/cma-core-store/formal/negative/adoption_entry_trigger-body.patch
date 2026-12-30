@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/adoption_pressure/rules.rs
++++ b/src/agent_log_segments/adoption_pressure/rules.rs
+@@ -8,3 +8,3 @@
+ pub fn reaches_entry_trigger(retained: u64, pending: u64, trigger: u64) -> bool {
+-    retained.saturating_add(pending) >= trigger
++    retained.saturating_add(pending) > trigger
+ }

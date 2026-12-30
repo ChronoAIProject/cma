@@ -623,3 +623,6 @@ mod create_rollback;
 
 #[path = "boundary/agent_log_evidence.rs"]
 mod agent_log_evidence;
+
+#[path = "boundary/agent_log_adoption_pressure.rs"]
+mod agent_log_adoption_pressure;

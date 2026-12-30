@@ -18,8 +18,8 @@ use super::agent_log::{log_id, read_entry};
 use super::agent_log_codec::turn_log_document;
 use super::sandbox_mongo::{signed, MongoSandboxStore};
 
+pub(super) use cma_core_store::agent_log_segments::NORMAL_AGENT_LOG_BYTES;
 pub(super) use layer2_core::sandbox::store::NORMAL_AGENT_LOG_ENTRIES;
-pub(super) const NORMAL_AGENT_LOG_BYTES: usize = 64 * 1024 * 1024;
 const STOP_RESERVE_ENTRIES: u64 = 64;
 pub(super) use cma_core_store::agent_log_segments::{DELETE_RESERVE_BYTES, STOP_RESERVE_BYTES};
 const DELETE_RESERVE_ENTRIES: u64 = 64;

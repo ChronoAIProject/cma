@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/adoption_pressure/rules_spec.rs
++++ b/src/agent_log_segments/adoption_pressure/rules_spec.rs
+@@ -4,3 +4,3 @@
+     ) -> bool {
+-        stage <==> retained as int + pending as int >= trigger
++        stage ==> retained as int + pending as int >= trigger
+     }

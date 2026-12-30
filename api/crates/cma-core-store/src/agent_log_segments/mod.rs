@@ -1,6 +1,7 @@
 //! Persisted Agent log segment formats and collection handles.
 use layer2_core::sandbox::store::SandboxStoreError;
 
+pub mod adoption_pressure;
 pub mod audit_command;
 mod codec;
 #[cfg(test)]
@@ -29,8 +30,9 @@ pub const READER: &str = crate::rules::SEGMENT_READER;
 pub const MIGRATION: &str = crate::rules::SEGMENT_MIGRATION;
 pub const MAX_SEQUENCE: i64 = crate::rules::SEGMENT_MAX_SEQUENCE;
 pub const MAX_ENTRIES: i64 = crate::rules::SEGMENT_MAX_ENTRIES;
+pub const NORMAL_AGENT_LOG_BYTES: usize = 64 * 1024 * 1024;
 pub const MAX_BYTES: i64 =
-    64 * 1024 * 1024 + STOP_RESERVE_BYTES as i64 + DELETE_RESERVE_BYTES as i64;
+    NORMAL_AGENT_LOG_BYTES as i64 + STOP_RESERVE_BYTES as i64 + DELETE_RESERVE_BYTES as i64;
 pub const MAX_SEAL_BYTES: usize = 1024 * 1024;
 
 // Stop may finish one durable assistant message.
