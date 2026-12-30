@@ -1,0 +1,7 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -27,3 +27,3 @@
+             || (!local_live && observed == ReceiverReadback::Current(deadline)),
+-        ReceiverReadbackPlan::Grant(deadline) => local_live && observed == ReceiverReadback::Current(deadline),
++        ReceiverReadbackPlan::Grant(deadline) => observed == ReceiverReadback::Current(deadline),
+     }

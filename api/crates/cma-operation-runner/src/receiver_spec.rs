@@ -19,6 +19,16 @@ pub open spec fn anchored_receiver_generation_result(generation: u64, anchor: u6
     (admitted ==> generation == anchor) && (!admitted ==> generation < anchor || generation > anchor)
 }
 
+pub open spec fn receiver_readback_result<D>(observed: ReceiverReadback<D>, local_live: bool,
+    result: ReceiverReadbackPlan<D>) -> bool {
+    match result {
+        ReceiverReadbackPlan::Missing => observed is Missing,
+        ReceiverReadbackPlan::Refuse(deadline) => observed == ReceiverReadback::GrantTooShort(deadline)
+            || (!local_live && observed == ReceiverReadback::Current(deadline)),
+        ReceiverReadbackPlan::Grant(deadline) => local_live && observed == ReceiverReadback::Current(deadline),
+    }
+}
+
 pub open spec fn receiver_native_claim_result(observed: ReceiverNativeClaim<'_>, admitted: bool) -> bool {
     let stored = observed.stored;
     let receipt = observed.receipt;

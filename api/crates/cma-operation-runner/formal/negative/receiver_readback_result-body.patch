@@ -1,0 +1,7 @@
+--- a/src/receiver.rs
++++ b/src/receiver.rs
+@@ -36,3 +36,3 @@
+         ReceiverReadback::Missing => ReceiverReadbackPlan::Missing,
+-        ReceiverReadback::Current(deadline) if local_live => ReceiverReadbackPlan::Grant(deadline),
++        ReceiverReadback::Current(deadline) if !local_live => ReceiverReadbackPlan::Grant(deadline),
+         ReceiverReadback::Current(deadline) | ReceiverReadback::GrantTooShort(deadline) => {

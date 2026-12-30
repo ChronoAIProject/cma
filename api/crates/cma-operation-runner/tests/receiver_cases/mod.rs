@@ -6,13 +6,14 @@ use cma_operation_runner::receiver::{
     image_update_replacement_generation, matches_revive_replacement,
     original_receiver_launch_is_absent, provisioning_create, provisioning_readback,
     receiver_challenge_admission, receiver_custody_retry, receiver_grant_matches,
-    receiver_native_claim_matches, receiver_operation_expiry, receiver_remaining_ms,
-    receiver_retry_batch, receiver_runtime_binding, require_retryable, retirement_grace_elapsed,
-    retirement_timer_action, takeover_read, ChallengeAdmission, DrainCause, DrainRevocation,
-    HandoffFailure, ImageUpdateLaunchRead, ImageUpdateReceiverPlan, PresentReceiver,
-    ReceiverChallenge, ReceiverClaimIdentity, ReceiverGrantCustody, ReceiverGrantObservation,
-    ReceiverIdentity, ReceiverNativeClaim, ReceiverRetryBatch, RetirementTimerAction, ReviveFrom,
-    TakeoverRead, TakeoverTarget, RETRIES_PER_PASS,
+    receiver_native_claim_matches, receiver_operation_expiry, receiver_readback_plan,
+    receiver_remaining_ms, receiver_retry_batch, receiver_runtime_binding, require_retryable,
+    retirement_grace_elapsed, retirement_timer_action, takeover_read, ChallengeAdmission,
+    DrainCause, DrainRevocation, HandoffFailure, ImageUpdateLaunchRead, ImageUpdateReceiverPlan,
+    PresentReceiver, ReceiverChallenge, ReceiverClaimIdentity, ReceiverGrantCustody,
+    ReceiverGrantObservation, ReceiverIdentity, ReceiverNativeClaim, ReceiverReadback,
+    ReceiverReadbackPlan, ReceiverRetryBatch, RetirementTimerAction, ReviveFrom, TakeoverRead,
+    TakeoverTarget, RETRIES_PER_PASS,
 };
 use cma_sandbox_domain::{
     lease::{ActiveOpLease, MajorOpKind, OpExecPhase},
@@ -792,4 +793,24 @@ fn native_receiver_claim_pins_prepared_generation_and_exact_receipt() {
         expected_generation: 2,
         ..observed()
     }));
+}
+
+#[test]
+fn receiver_readback_preserves_the_observed_deadline() {
+    assert_eq!(
+        receiver_readback_plan(ReceiverReadback::Current(12), false),
+        ReceiverReadbackPlan::Refuse(12)
+    );
+    assert_eq!(
+        receiver_readback_plan(ReceiverReadback::Current(12), true),
+        ReceiverReadbackPlan::Grant(12)
+    );
+    assert_eq!(
+        receiver_readback_plan(ReceiverReadback::GrantTooShort(15), true),
+        ReceiverReadbackPlan::Refuse(15)
+    );
+    assert_eq!(
+        receiver_readback_plan::<u64>(ReceiverReadback::Missing, false),
+        ReceiverReadbackPlan::Missing
+    );
 }

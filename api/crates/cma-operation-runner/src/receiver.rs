@@ -12,6 +12,36 @@ use vstd::prelude::*;
 include!("receiver_spec.rs");
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ReceiverReadback<D> {
+    Missing,
+    GrantTooShort(D),
+    Current(D),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReceiverReadbackPlan<D> {
+    Missing,
+    Refuse(D),
+    Grant(D),
+}
+
+/// Rule — Grant only while the local deadline is live and the observed grant outlives the receiver lease. Retain the observed deadline for diagnostics.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receiver_readback_result(observed, local_live, result)))]
+pub fn receiver_readback_plan<D>(
+    observed: ReceiverReadback<D>,
+    local_live: bool,
+) -> ReceiverReadbackPlan<D> {
+    match observed {
+        ReceiverReadback::Missing => ReceiverReadbackPlan::Missing,
+        ReceiverReadback::Current(deadline) if local_live => ReceiverReadbackPlan::Grant(deadline),
+        ReceiverReadback::Current(deadline) | ReceiverReadback::GrantTooShort(deadline) => {
+            ReceiverReadbackPlan::Refuse(deadline)
+        }
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ImageUpdateReceiverPlan<D> {
     Original { before_anchor: bool },

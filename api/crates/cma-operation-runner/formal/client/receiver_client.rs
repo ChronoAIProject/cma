@@ -1,5 +1,5 @@
 use cma_operation_runner::receiver::{
-    receiver_native_claim_matches, ReceiverClaimIdentity, ReceiverNativeClaim, anchored_receiver_generation_matches, image_update_receiver_plan, original_receiver_launch_is_absent, ImageUpdateLaunchRead, ImageUpdateReceiverPlan, allocated_receiver_home_matches, cold_receiver_parent_matches, cooperative_retirement_eligible, displaced_lease_owned_by, drain_failure_phase, drain_outcome_to_publish, drain_revocation,
+    receiver_readback_plan, ReceiverReadback, ReceiverReadbackPlan, receiver_native_claim_matches, ReceiverClaimIdentity, ReceiverNativeClaim, anchored_receiver_generation_matches, image_update_receiver_plan, original_receiver_launch_is_absent, ImageUpdateLaunchRead, ImageUpdateReceiverPlan, allocated_receiver_home_matches, cold_receiver_parent_matches, cooperative_retirement_eligible, displaced_lease_owned_by, drain_failure_phase, drain_outcome_to_publish, drain_revocation,
     image_update_grant_generation_matches, image_update_home_eligible,
     image_update_replacement_generation, matches_revive_replacement, provisioning_create, provisioning_readback, receiver_custody_retry,
     receiver_challenge_admission, receiver_grant_matches, receiver_operation_expiry, receiver_remaining_ms, receiver_retry_batch, receiver_runtime_binding, require_retryable, retirement_grace_elapsed, retirement_timer_action, takeover_read,
@@ -8,6 +8,26 @@ use cma_operation_runner::receiver::{
 use cma_sandbox_domain::{lease::OpExecPhase, ownership::OwnershipError};
 
 verus! {
+
+pub fn check_receiver_readback(observed: ReceiverReadback<u64>, local_live: bool) {
+    let expired = receiver_readback_plan(ReceiverReadback::Current(12u64), false);
+    assert(expired == ReceiverReadbackPlan::Refuse(12u64)); // checks receiver_readback_result with check_receiver_readback in receiver_cases::receiver_readback_preserves_the_observed_deadline
+    let live = receiver_readback_plan(ReceiverReadback::Current(12u64), true);
+    assert(live == ReceiverReadbackPlan::Grant(12u64));
+    let short = receiver_readback_plan(ReceiverReadback::GrantTooShort(15u64), true);
+    assert(short == ReceiverReadbackPlan::Refuse(15u64));
+    let missing = receiver_readback_plan::<u64>(ReceiverReadback::Missing, false);
+    assert(missing is Missing);
+    let ghost input = observed;
+    let result = receiver_readback_plan(observed, local_live);
+    assert(match result {
+        ReceiverReadbackPlan::Missing => input is Missing,
+        ReceiverReadbackPlan::Refuse(deadline) =>
+            input == ReceiverReadback::GrantTooShort(deadline)
+                || (!local_live && input == ReceiverReadback::Current(deadline)),
+        ReceiverReadbackPlan::Grant(deadline) => local_live && input == ReceiverReadback::Current(deadline),
+    });
+}
 
 pub fn check_receiver_native_claim(observed: ReceiverNativeClaim<'_>) {
     proof { reveal_strlit("claim"); reveal_strlit("uid"); reveal_strlit("v1"); }
