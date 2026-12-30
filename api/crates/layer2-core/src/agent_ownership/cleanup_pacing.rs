@@ -1,12 +1,12 @@
 //! Shared background cleanup pacing; exact-token custody remains in the coordinator.
 use super::{Authority, OwnershipCoordinator, OwnershipError, OwnershipToken};
-use crate::{
-    retry_schedule::{Clock, Jitter, MonotonicClock, RandomJitter, RetryPolicy, RetrySchedule},
-    AgentId,
-};
+use crate::AgentId;
 use cma_operation_runner::ownership::{
     cleanup_history_action, cleanup_replacement_clears, CleanupHistory, CleanupHistoryAction,
     CleanupReplacement,
+};
+use cma_operation_runner::retry_schedule::{
+    Clock, Jitter, MonotonicClock, RandomJitter, RetryPolicy, RetrySchedule,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},

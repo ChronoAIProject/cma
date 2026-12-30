@@ -13,6 +13,7 @@ cma-sandbox-domain.workspace = true
 cma-types.workspace = true
 serde.workspace = true
 tokio = { version = "1", features = ["rt", "sync", "time"] }
+uuid.workspace = true
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "test-util"] }
@@ -805,6 +806,37 @@ items = [
     "receiver_maintenance::cooperative_handoff_blocked",
     "receiver_maintenance::inactive_retirement_eligible",
     "receiver_maintenance::receiver_maintenance_plan",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Maintain bounded advisory retry schedules for Agent cleanup."
+items = [
+    "retry_schedule",
+    "retry_schedule::Clock",
+    "retry_schedule::Clock::now",
+    "retry_schedule::Jitter",
+    "retry_schedule::Jitter::extra",
+    "retry_schedule::MonotonicClock",
+    "retry_schedule::RandomJitter",
+    "retry_schedule::RetryPolicy",
+    "retry_schedule::RetryPolicy::initial",
+    "retry_schedule::RetryPolicy::maximum",
+    "retry_schedule::RetryPolicy::retention",
+    "retry_schedule::RetrySchedule",
+    "retry_schedule::RetrySchedule::contains",
+    "retry_schedule::RetrySchedule::deferred_keys",
+    "retry_schedule::RetrySchedule::failed",
+    "retry_schedule::RetrySchedule::new",
+    "retry_schedule::RetrySchedule::prune",
+    "retry_schedule::RetrySchedule::recovered",
+    "retry_schedule::RetrySchedule::remaining",
+    "retry_schedule::retry_backoff_factor",
+    "retry_schedule::retry_base_delay_ns",
+    "retry_schedule::retry_eviction_needed",
+    "retry_schedule::retry_failure_count",
+    "retry_schedule::retry_jitter_budget_ns",
+    "retry_schedule::retry_jittered_delay_ns",
 ]
 
 [[package.metadata.cma.does_not]]

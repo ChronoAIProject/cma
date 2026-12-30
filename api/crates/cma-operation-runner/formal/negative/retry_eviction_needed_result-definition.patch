@@ -1,0 +1,5 @@
+--- a/src/retry_schedule_spec.rs
++++ b/src/retry_schedule_spec.rs
+@@ -10,1 +10,1 @@
+-    !result <==> tracked || capacity == 0 || count < capacity
++    (!result <==> tracked || capacity == 0 || count < capacity) || count == capacity

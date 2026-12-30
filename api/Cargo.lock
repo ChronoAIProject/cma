@@ -765,6 +765,7 @@ dependencies = [
  "cma-types",
  "serde",
  "tokio",
+ "uuid",
 ]
 
 [[package]]

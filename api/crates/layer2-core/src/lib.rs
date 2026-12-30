@@ -53,7 +53,6 @@ pub mod profiles;
 pub mod qualification;
 pub mod released_runtime;
 pub mod resource_access;
-mod retry_schedule;
 pub mod runtime_switches;
 pub mod sandbox;
 pub mod sandbox_metrics;

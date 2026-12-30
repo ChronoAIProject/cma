@@ -381,3 +381,5 @@ include!("fenced_timeout_client.rs");
 include!("ownership_client.rs");
 
 include!("receiver_maintenance_client.rs");
+
+include!("retry_schedule_client.rs");

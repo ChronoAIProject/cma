@@ -1,0 +1,5 @@
+--- a/src/retry_schedule.rs
++++ b/src/retry_schedule.rs
+@@ -21,1 +21,1 @@
+-    !tracked && capacity > 0 && count >= capacity
++    !tracked && capacity > 0 && count > capacity
