@@ -9,6 +9,10 @@ use crate::{
     },
 };
 use cma_am_auth::auth::keys::valid_provider_key_id;
+use cma_sandbox_ops::outbox_credential_rules::{
+    credential_gate, credential_merge_deferral, credential_receipt, ReauthorizationGate,
+    ReceiptDisposition,
+};
 use layer2_core::{DerivedOpKey, SubjectId};
 use sha2::{Digest, Sha256};
 
@@ -142,20 +146,22 @@ pub(crate) async fn deliver_with_schedule(
     let hold = AttemptResult::Hold {
         error: AttemptError::ReauthorizationRequired,
     };
-    if row.reauthorization_parked && !effects.reauthorization_recovery {
-        return Ok(hold);
-    }
-    let gated = row.reauthorization_parked || row.reauthorization_admission.is_some();
-    let qualified = if gated && effects.reauthorization_recovery {
-        match reauthorization::qualify(effects.grants.as_ref(), store, row).await? {
-            reauthorization::Qualified::Readmit(admission) => {
-                return Ok(AttemptResult::Readmit { admission })
+    let qualified = match credential_gate(
+        row.reauthorization_parked,
+        row.reauthorization_admission.is_some(),
+        effects.reauthorization_recovery,
+    ) {
+        ReauthorizationGate::Hold => return Ok(hold),
+        ReauthorizationGate::Qualify => {
+            match reauthorization::qualify(effects.grants.as_ref(), store, row).await? {
+                reauthorization::Qualified::Readmit(admission) => {
+                    return Ok(AttemptResult::Readmit { admission });
+                }
+                reauthorization::Qualified::Send(token) => Some(token),
+                reauthorization::Qualified::Original => None,
             }
-            reauthorization::Qualified::Send(token) => Some(token),
-            reauthorization::Qualified::Original => None,
         }
-    } else {
-        None
+        ReauthorizationGate::Original => None,
     };
     deliver_targets(
         effects,
@@ -238,10 +244,11 @@ async fn deliver_targets(
                 next_attempt_at_ms,
                 anchor_ms,
             }) => {
-                deferred = Some(match deferred {
-                    Some((due, existing)) => (due.max(next_attempt_at_ms), existing.or(anchor_ms)),
-                    None => (next_attempt_at_ms, anchor_ms),
-                });
+                deferred = Some(credential_merge_deferral(
+                    deferred,
+                    next_attempt_at_ms,
+                    anchor_ms,
+                ));
             }
             Err(Retry(AttemptError::ReauthorizationRequired))
                 if !effects.reauthorization_recovery =>
@@ -434,17 +441,21 @@ impl CredentialRetirement<'_> {
                                 is_current,
                             )
                             .await?;
-                        if receipt.provider_identity != *provider_identity
-                            || receipt.owner != *owner
-                            || receipt.key_id != *provider_key_id
-                        {
-                            return Err(Permanent(AttemptError::AuthorityMismatch));
-                        }
-                        if receipt.disposition == ExactKeyDisposition::Pending {
-                            return Err(Retry(AttemptError::ProofUnavailable));
-                        }
-                        if !valid_provider_key_id(&receipt.receipt_id) || receipt.revision == 0 {
-                            return Err(Permanent(AttemptError::AuthorityMismatch));
+                        match credential_receipt(
+                            receipt.provider_identity == *provider_identity,
+                            receipt.owner == *owner,
+                            receipt.key_id == *provider_key_id,
+                            receipt.disposition == ExactKeyDisposition::Pending,
+                            valid_provider_key_id(&receipt.receipt_id),
+                            receipt.revision,
+                        ) {
+                            ReceiptDisposition::AuthorityMismatch => {
+                                return Err(Permanent(AttemptError::AuthorityMismatch))
+                            }
+                            ReceiptDisposition::ProofUnavailable => {
+                                return Err(Retry(AttemptError::ProofUnavailable))
+                            }
+                            ReceiptDisposition::Verified => (),
                         }
                         serde_json::to_vec(&receipt)
                             .map_err(|_| Permanent(AttemptError::InvalidPayload))?

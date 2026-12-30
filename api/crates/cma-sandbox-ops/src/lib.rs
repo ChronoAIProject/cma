@@ -35,6 +35,7 @@ pub mod model_request_budget;
 pub mod native_retire;
 pub mod operation_rules;
 pub mod outbox_attempt;
+pub mod outbox_credential_rules;
 pub mod outbox_home;
 pub mod outbox_home_rules;
 pub mod outbox_metrics;

@@ -1537,3 +1537,6 @@ mod pool_cleanup;
 
 #[path = "boundary/outbox_home.rs"]
 mod outbox_home;
+
+#[path = "boundary/outbox_credential.rs"]
+mod outbox_credential;
