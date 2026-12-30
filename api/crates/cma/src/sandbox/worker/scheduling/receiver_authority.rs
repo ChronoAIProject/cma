@@ -325,14 +325,16 @@ pub(in crate::sandbox) async fn with_confirmed_sandbox_receiver<F: Future>(
     let Ok(scope) = RECEIVER_SCOPE.try_with(Clone::clone) else {
         return Ok(None);
     };
+    let prepared = layer3_adapter::hosted::has_prepared_revive_receiver();
+    if prepared {
+        let placed = scope.clone();
+        layer3_adapter::hosted::bind_prepared_revive_placement(move || placed.accepts_placement());
+    }
     let Some((receiver, committed)) = scope.confirm_receiver(claim, handle, identity).await? else {
         return Ok(None);
     };
-    if layer3_adapter::hosted::has_prepared_revive_receiver() {
-        let placed = scope.clone();
-        layer3_adapter::hosted::arm_prepared_revive_send(receiver.valid_until, move || {
-            placed.accepts_placement()
-        });
+    if prepared {
+        layer3_adapter::hosted::arm_prepared_revive_send(receiver.valid_until);
     }
     let (scope_ref, committed_ref, receiver_ref) = (&scope, &committed, &receiver);
     Ok(send_while_authorized(

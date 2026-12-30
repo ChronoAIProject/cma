@@ -103,26 +103,36 @@ impl ReceiverScope {
                     .as_millis(),
             )
             .unwrap_or(i64::MAX);
-            if hard_ms <= receiver_ms || operation_ms <= 0 || placement_ms <= 0 {
-                return Ok(None);
-            }
-            if may_refresh && (operation_ms < target_ms || placement_ms < target_ms) {
-                if operation_ms < target_ms {
-                    let status = persisted_sandbox_status(committed.lease.op_kind)?;
-                    let phases = self.store.sandbox_phases(status.as_str());
-                    match phases.renew_owned_operation_lease(&committed).await? {
-                        OwnedLeaseRenewal::Renewed(_) | OwnedLeaseRenewal::AtDeadline => {}
-                        OwnedLeaseRenewal::Mismatch => return Ok(None),
+            use layer3_adapter::hosted::{plan_late_revive_grant, ReviveGrantAction};
+            match plan_late_revive_grant(
+                hard_ms,
+                operation_ms,
+                placement_ms,
+                receiver_ms,
+                target_ms,
+                may_refresh,
+            ) {
+                ReviveGrantAction::Refuse => return Ok(None),
+                ReviveGrantAction::Admit => return Ok(Some(committed)),
+                ReviveGrantAction::Refresh {
+                    operation,
+                    placement,
+                } => {
+                    if operation {
+                        let status = persisted_sandbox_status(committed.lease.op_kind)?;
+                        let phases = self.store.sandbox_phases(status.as_str());
+                        match phases.renew_owned_operation_lease(&committed).await? {
+                            OwnedLeaseRenewal::Renewed(_) | OwnedLeaseRenewal::AtDeadline => {}
+                            OwnedLeaseRenewal::Mismatch => return Ok(None),
+                        }
+                    }
+                    if placement {
+                        self.routing
+                            .refresh_placement_view(RENEWAL_GRANT_MIN_REMAINING)
+                            .await;
                     }
                 }
-                if placement_ms < target_ms {
-                    self.routing
-                        .refresh_placement_view(RENEWAL_GRANT_MIN_REMAINING)
-                        .await;
-                }
-                continue;
             }
-            return Ok((operation_ms.min(placement_ms) > receiver_ms).then_some(committed));
         }
         Ok(None)
     }

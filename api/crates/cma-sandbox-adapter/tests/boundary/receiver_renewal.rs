@@ -169,3 +169,37 @@ fn revive_receiver_requires_completed_proofs_in_order() {
         }
     }
 }
+
+#[test]
+fn revive_send_requires_live_placement_before_the_deadline() {
+    use cma_sandbox_adapter::receiver_renewal::authorizes_prepared_revive_send;
+    assert!(!authorizes_prepared_revive_send(0, true));
+    assert!(authorizes_prepared_revive_send(1, true));
+    assert!(!authorizes_prepared_revive_send(1, false));
+}
+
+#[test]
+fn late_revive_grant_refresh_respects_the_hard_stop_and_strict_coverage() {
+    use cma_sandbox_adapter::receiver_renewal::{plan_late_revive_grant, ReviveGrantAction::*};
+    let plan = |hard, operation, placement, retry| {
+        plan_late_revive_grant(hard, operation, placement, 1_000, 2_000, retry)
+    };
+    assert_eq!(plan(10_000, 0, 4_000, true), Refuse);
+    assert_eq!(plan(1_000, 4_000, 4_000, true), Refuse);
+    assert_eq!(plan(10_000, 1_000, 4_000, false), Refuse);
+    assert_eq!(plan(10_000, 1_001, 4_000, false), Admit);
+    assert_eq!(
+        plan(10_000, 1_500, 4_000, true),
+        Refresh {
+            operation: true,
+            placement: false
+        }
+    );
+    assert_eq!(
+        plan(10_000, 4_000, 1_500, true),
+        Refresh {
+            operation: false,
+            placement: true
+        }
+    );
+}

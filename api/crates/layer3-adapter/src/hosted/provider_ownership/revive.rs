@@ -1,7 +1,9 @@
 use super::*;
 use crate::agent_sandbox::RuntimePermit;
 use crate::wire::v4::RuntimeIdentity;
-use cma_sandbox_adapter::receiver_renewal::{advances_revive_receiver, ReviveReceiverStage};
+use cma_sandbox_adapter::receiver_renewal::{
+    advances_revive_receiver, authorizes_prepared_revive_send, ReviveReceiverStage,
+};
 use native_pool::NativeHttpLane::{Control, Ownership};
 use std::task::Poll;
 
@@ -16,15 +18,11 @@ pub struct PreparedReviveReceiver {
     challenge: Option<Box<PinnedChallenge>>,
     acknowledged: Option<(SandboxOwnerAcknowledgement, Box<PinnedChallenge>)>,
     confirm_until: Option<tokio::time::Instant>,
-    send_authority: Option<ReviveSendAuthority>,
+    send_until: Option<tokio::time::Instant>,
+    placement: Option<Box<dyn Fn() -> bool + Send>>,
     _renewal: cache::OwnershipRenewalGuard,
     _preparation: cache::RevivePreparationGuard,
     stage: ReviveReceiverStage,
-}
-
-struct ReviveSendAuthority {
-    until: tokio::time::Instant,
-    placement: Box<dyn Fn() -> bool + Send>,
 }
 
 tokio::task_local! {
@@ -41,17 +39,14 @@ pub fn arm_prepared_revive_confirm(until: tokio::time::Instant) {
     let _ = REVIVE.try_with(|attempt| attempt.borrow_mut().confirm_until = Some(until));
 }
 
-/// Bind the local deadline and live placement to the next prepared Reopen send.
-pub fn arm_prepared_revive_send(
-    until: tokio::time::Instant,
-    placement: impl Fn() -> bool + Send + 'static,
-) {
-    let _ = REVIVE.try_with(|attempt| {
-        attempt.borrow_mut().send_authority = Some(ReviveSendAuthority {
-            until,
-            placement: Box::new(placement),
-        });
-    });
+/// Bind the operation's live placement check to both mutating sends.
+pub fn bind_prepared_revive_placement(placement: impl Fn() -> bool + Send + 'static) {
+    let _ = REVIVE.try_with(|attempt| attempt.borrow_mut().placement = Some(Box::new(placement)));
+}
+
+/// Bind the lease deadline to the next prepared Reopen send.
+pub fn arm_prepared_revive_send(until: tokio::time::Instant) {
+    let _ = REVIVE.try_with(|attempt| attempt.borrow_mut().send_until = Some(until));
 }
 
 impl PreparedReviveReceiver {
@@ -77,6 +72,15 @@ impl PreparedReviveReceiver {
             result => result,
         })
         .await
+    }
+
+    // formal: blocked — Read the monotonic clock and current placement for authorizes_prepared_revive_send. | hosted::provider_transport::native_transport::tests::ownership_contention_tests::pinned_renewal::prepared_revive_refreshes_warm_control_and_refuses_a_replaced_pod
+    fn check_send_authority(&self, until: tokio::time::Instant) -> crate::Result<()> {
+        let remaining = until.saturating_duration_since(tokio::time::Instant::now());
+        let placed = self.placement.as_ref().is_some_and(|placed| placed());
+        authorizes_prepared_revive_send(remaining.as_nanos(), placed)
+            .then_some(())
+            .ok_or(AdapterError::AccessRevoked)
     }
 
     // formal: blocked — Apply the proved transition to the scoped transport state under its borrow. | receiver_renewal::advances_revive_receiver
@@ -164,7 +168,8 @@ impl ProviderHostedControlTransport {
                 challenge: None,
                 acknowledged: None,
                 confirm_until: None,
-                send_authority: None,
+                send_until: None,
+                placement: None,
                 _renewal: renewal,
                 _preparation: preparation,
                 stage: ReviveReceiverStage::Prepared,
@@ -285,9 +290,7 @@ pub(super) fn authorize_prepared_confirmation(
             .confirm_until
             .take()
             .ok_or(AdapterError::AccessRevoked)?;
-        if tokio::time::Instant::now() >= until {
-            return Err(AdapterError::AccessRevoked);
-        }
+        attempt.check_send_authority(until)?;
         attempt.advance(ReviveReceiverStage::ConfirmQualified)
     })
 }
@@ -415,13 +418,11 @@ pub(in crate::hosted::provider_transport) async fn send_prepared_revive_reopen(
             || {
                 REVIVE.with(|attempt| {
                     let mut attempt = attempt.borrow_mut();
-                    let authority = attempt
-                        .send_authority
+                    let until = attempt
+                        .send_until
                         .take()
                         .ok_or(AdapterError::AccessRevoked)?;
-                    if tokio::time::Instant::now() >= authority.until || !(authority.placement)() {
-                        return Err(AdapterError::AccessRevoked);
-                    }
+                    attempt.check_send_authority(until)?;
                     transport.check_revive_slots(
                         &attempt.handle,
                         &ownership_slot,

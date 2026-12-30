@@ -36,6 +36,7 @@ async fn timed_exchange(
         .challenge_sandbox_owner(&handle(), owner)
         .await?;
     let challenged = tokio::time::Instant::now();
+    crate::hosted::bind_prepared_revive_placement(|| true);
     crate::hosted::arm_prepared_revive_confirm(started + Duration::from_secs(1));
     let ack = fixture
         .transport
@@ -499,7 +500,7 @@ async fn prepared_revive_refreshes_warm_control_and_refuses_a_replaced_pod() {
                     } else {
                         Duration::from_secs(1)
                     };
-                crate::hosted::arm_prepared_revive_send(until, || true);
+                crate::hosted::arm_prepared_revive_send(until);
                 let request = admitted_reopen(&admitted);
                 let expected_key = "b".repeat(64);
                 let _wait = if queued {
@@ -565,6 +566,7 @@ async fn prepared_revive_checks_pod_after_nonce_and_preconfirm_custody() {
                 .await?
                 .nonce;
             assert_eq!(fixture.state.pod_reads.load(Ordering::SeqCst), reads);
+            crate::hosted::bind_prepared_revive_placement(|| true);
             // The incumbent is replaced during the caller's durable read.
             fixture.state.replaced.store(true, Ordering::SeqCst);
             crate::hosted::arm_prepared_revive_confirm(
@@ -620,7 +622,6 @@ async fn prepared_revive_keeps_control_while_ownership_renews_twice() {
             fixture.state.hold_response.store(true, Ordering::SeqCst);
             crate::hosted::arm_prepared_revive_send(
                 tokio::time::Instant::now() + Duration::from_secs(1),
-                || true,
             );
             let request = admitted_reopen(&admitted);
             let effect = with_acknowledged_sandbox_owner(

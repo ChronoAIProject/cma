@@ -1,6 +1,7 @@
 use cma_sandbox_adapter::receiver_renewal::{
-    advances_revive_receiver, matches_renewal_exchange, matches_renewal_pod, RenewalPod,
-    RenewalPodIp, RenewalReceiver, ReviveReceiverStage,
+    advances_revive_receiver, authorizes_prepared_revive_send, matches_renewal_exchange,
+    matches_renewal_pod, plan_late_revive_grant, RenewalPod, RenewalPodIp, RenewalReceiver,
+    ReviveGrantAction, ReviveReceiverStage,
 };
 use vstd::prelude::*;
 
@@ -57,5 +58,28 @@ verus! {
         assert(!early); // checks revive_receiver_order with receiver_renewal::check_revive_receiver_order in receiver_renewal::revive_receiver_requires_completed_proofs_in_order
         let repeat = advances_revive_receiver(ReviveReceiverStage::Sending, ReviveReceiverStage::Sending);
         assert(!repeat);
+    }
+
+    pub fn check_revive_send_authority() {
+        let equal = authorizes_prepared_revive_send(0, true);
+        assert(!equal); // checks revive_send_authority with receiver_renewal::check_revive_send_authority in receiver_renewal::revive_send_requires_live_placement_before_the_deadline
+        let future = authorizes_prepared_revive_send(1, true);
+        let displaced = authorizes_prepared_revive_send(1, false);
+        assert(future && !displaced);
+    }
+
+    pub fn check_revive_late_grant() {
+        let missing_lease = plan_late_revive_grant(10_000, 0, 4_000, 1_000, 2_000, true);
+        assert(missing_lease is Refuse); // checks revive_late_grant with receiver_renewal::check_revive_late_grant in receiver_renewal::late_revive_grant_refresh_respects_the_hard_stop_and_strict_coverage
+        let short = plan_late_revive_grant(10_000, 1_500, 4_000, 1_000, 2_000, true);
+        assert(short is Refresh);
+        assert(match short {
+            ReviveGrantAction::Refresh { operation, placement } => operation && !placement,
+            _ => false,
+        });
+        let hard_stop = plan_late_revive_grant(1_000, 4_000, 4_000, 1_000, 2_000, true);
+        let equality = plan_late_revive_grant(10_000, 1_000, 4_000, 1_000, 2_000, false);
+        let sufficient = plan_late_revive_grant(10_000, 1_001, 4_000, 1_000, 2_000, false);
+        assert(hard_stop is Refuse && equality is Refuse && sufficient is Admit);
     }
 }

@@ -103,8 +103,9 @@ pub use provider_tools::{
     HostedProviderToolBinding, HostedProviderToolSource, HostedToolOpenReceipt,
 };
 pub use provider_transport::{
-    arm_prepared_revive_confirm, arm_prepared_revive_send, has_prepared_revive_receiver,
-    qualify_prepared_revive_receiver, with_pinned_sandbox_owner_renewal, PreparedReviveReceiver,
+    arm_prepared_revive_confirm, arm_prepared_revive_send, bind_prepared_revive_placement,
+    has_prepared_revive_receiver, qualify_prepared_revive_receiver,
+    with_pinned_sandbox_owner_renewal, PreparedReviveReceiver,
 };
 
 pub use provider_transport::{NativeRuntimeTransport, ProviderHostedControlTransport};
@@ -152,3 +153,5 @@ pub struct RuntimeRecoveryCommand {
     pub(crate) args: Vec<String>,
     pub(crate) input: Vec<u8>,
 }
+
+pub use cma_sandbox_adapter::receiver_renewal::{plan_late_revive_grant, ReviveGrantAction};
