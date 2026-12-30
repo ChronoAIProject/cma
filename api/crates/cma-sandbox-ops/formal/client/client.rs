@@ -786,3 +786,6 @@ mod outbox_home_client;
 
 #[path = "outbox_credential_client.rs"]
 mod outbox_credential_client;
+
+#[path = "outbox_authority_client.rs"]
+mod outbox_authority_client;

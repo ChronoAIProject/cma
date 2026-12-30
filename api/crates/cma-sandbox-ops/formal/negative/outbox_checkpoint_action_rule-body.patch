@@ -1,0 +1,5 @@
+--- a/src/outbox_authority_rules.rs
++++ b/src/outbox_authority_rules.rs
+@@ -52 +52 @@
+-        Some((false, _)) => CleanupCheckpointAction::RetainStored,
++        Some((false, _)) => CleanupCheckpointAction::Replace,

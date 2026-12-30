@@ -1540,3 +1540,9 @@ mod outbox_home;
 
 #[path = "boundary/outbox_credential.rs"]
 mod outbox_credential;
+
+#[path = "boundary/outbox_authority.rs"]
+mod outbox_authority;
+
+#[path = "boundary/outbox_channel.rs"]
+mod outbox_channel;

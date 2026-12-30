@@ -2170,6 +2170,25 @@ items = [
     "outbox_credential_rules::credential_watch_backoff",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify captured channel and Home custody, including the exact retained cleanup checkpoint."
+items = [
+    "outbox_channel",
+    "outbox_channel::deliver_channel",
+    "outbox_authority_rules",
+    "outbox_authority_rules::CleanupCheckpointAction",
+    "outbox_authority_rules::CleanupCheckpointAction::Insert",
+    "outbox_authority_rules::CleanupCheckpointAction::RetainStored",
+    "outbox_authority_rules::CleanupCheckpointAction::RetainObserved",
+    "outbox_authority_rules::CleanupCheckpointAction::Replace",
+    "outbox_authority_rules::channel_grant_authority",
+    "outbox_authority_rules::channel_route_identity",
+    "outbox_authority_rules::channel_requalify",
+    "outbox_authority_rules::outbox_home_fenced",
+    "outbox_authority_rules::outbox_checkpoint_action",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Leave durable custody, claim admission, transactional publication, receiver ownership, provider implementations and API projections in their owning packages."

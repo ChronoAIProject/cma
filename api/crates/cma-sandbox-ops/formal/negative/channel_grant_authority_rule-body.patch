@@ -1,0 +1,5 @@
+--- a/src/outbox_authority_rules.rs
++++ b/src/outbox_authority_rules.rs
+@@ -11 +11 @@
+-    owner && subject && grant && incarnation
++    owner && subject && incarnation
