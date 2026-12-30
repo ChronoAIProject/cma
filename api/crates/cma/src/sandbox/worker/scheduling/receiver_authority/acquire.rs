@@ -1,11 +1,11 @@
 use std::time::Duration;
 
 use cma_operation_runner::receiver::{
-    displaced_claim_action, provider_entry, provider_startup_window_ms,
-    provider_startup_window_required, receiver_grant_plan, receiver_rollback_plan,
-    worker_lease_acquisition, DisplacedClaimAction, ProviderEntry, ReceiverGrantPlan,
-    ReceiverGrantRefresh, ReceiverGrantStep, ReceiverGrantWindow, ReceiverRollbackPlan,
-    WorkerLeaseAcquisition, WorkerReclaim,
+    advance_receiver_server_time, displaced_claim_action, provider_entry,
+    provider_startup_window_ms, provider_startup_window_required, receiver_grant_plan,
+    receiver_rollback_plan, worker_lease_acquisition, DisplacedClaimAction, ProviderEntry,
+    ReceiverGrantPlan, ReceiverGrantRefresh, ReceiverGrantStep, ReceiverGrantWindow,
+    ReceiverRollbackPlan, WorkerLeaseAcquisition, WorkerReclaim,
 };
 use layer2_core::agent_ownership::WorkScope;
 
@@ -16,12 +16,9 @@ use crate::sandbox::worker::execution::SandboxOperationEffects;
 use crate::sandbox::worker::fenced_timeout::RollbackCause;
 use crate::store::{LostIssuance, OwnedLeaseRenewal};
 
+// formal: core — Sample monotonic milliseconds and advance the server clock with the signed bounds. | receiver::advance_receiver_server_time
 pub(super) fn advance_server_time_ms(sampled_ms: i64, sampled_at: Instant) -> i64 {
-    advance_sample_ms(sampled_ms, sampled_at.elapsed().as_millis())
-}
-
-pub(super) fn advance_sample_ms(sampled_ms: i64, elapsed_ms: u128) -> i64 {
-    sampled_ms.saturating_add(i64::try_from(elapsed_ms).unwrap_or(i64::MAX))
+    advance_receiver_server_time(sampled_ms, sampled_at.elapsed().as_millis())
 }
 
 impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {

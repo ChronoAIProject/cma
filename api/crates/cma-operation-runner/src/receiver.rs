@@ -88,6 +88,18 @@ pub fn provider_replay_read(kind: MajorOpKind, phase: OpExecPhase) -> ProviderRe
     }
 }
 
+/// Rule — Advance a sampled server time by elapsed whole milliseconds.
+/// Bound the elapsed interval to the signed clock range before adding it.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receiver_server_time_result(sampled_ms, elapsed_ms, result)))]
+pub fn advance_receiver_server_time(sampled_ms: i64, elapsed_ms: u128) -> i64 {
+    let elapsed = if elapsed_ms > i64::MAX as u128 {
+        i64::MAX
+    } else {
+        elapsed_ms as i64
+    };
+    sampled_ms.saturating_add(elapsed)
+}
+
 /// Rule — A fresh Revive or image update uses the current server clock.
 /// Existing provider replay and other operations require no startup window.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures provider_startup_clock_result(kind, replayed, result)))]

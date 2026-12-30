@@ -1,10 +1,11 @@
 use cma_operation_runner::receiver::{
-    allocated_receiver_home_matches, anchored_receiver_generation_matches, cached_receiver_matches,
-    cold_receiver_parent_matches, cooperative_retirement_eligible, displaced_claim_action,
-    displaced_lease_owned_by, drain_failure_phase, drain_outcome_to_publish, drain_revocation,
-    idle_reopen_binding_matches, idle_reopen_read, idle_reopen_receipt_matches,
-    image_rollback_read, image_update_grant_generation_matches, image_update_home_eligible,
-    image_update_receiver_plan, image_update_replacement_generation, matches_revive_replacement,
+    advance_receiver_server_time, allocated_receiver_home_matches,
+    anchored_receiver_generation_matches, cached_receiver_matches, cold_receiver_parent_matches,
+    cooperative_retirement_eligible, displaced_claim_action, displaced_lease_owned_by,
+    drain_failure_phase, drain_outcome_to_publish, drain_revocation, idle_reopen_binding_matches,
+    idle_reopen_read, idle_reopen_receipt_matches, image_rollback_read,
+    image_update_grant_generation_matches, image_update_home_eligible, image_update_receiver_plan,
+    image_update_replacement_generation, matches_revive_replacement,
     original_receiver_launch_is_absent, provider_entry, provider_permit_replay,
     provider_replay_read, provider_startup_window_ms, provider_startup_window_required,
     provisioning_create, provisioning_readback, receiver_challenge_admission,
@@ -36,6 +37,18 @@ use cma_sandbox_domain::{
     placement::WorkScope,
     status::SandboxStatus,
 };
+
+#[test]
+fn receiver_server_clock_saturates_elapsed_before_adding_to_the_sample() {
+    assert_eq!(advance_receiver_server_time(-5, 2), -3);
+    assert_eq!(advance_receiver_server_time(i64::MAX - 1, 5), i64::MAX);
+    assert_eq!(advance_receiver_server_time(i64::MIN, u128::MAX), -1);
+    assert_eq!(advance_receiver_server_time(i64::MIN, 0), i64::MIN);
+    assert_eq!(
+        advance_receiver_server_time(-1, i64::MAX as u128),
+        i64::MAX - 1
+    );
+}
 
 #[test]
 fn worker_status_matches_persisted_sandbox_transitions() {

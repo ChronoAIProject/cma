@@ -1,5 +1,5 @@
 use cma_operation_runner::receiver::{
-    displaced_claim_action, sandbox_worker_status, DisplacedClaimAction,
+    advance_receiver_server_time, displaced_claim_action, sandbox_worker_status, DisplacedClaimAction,
     provider_entry, provider_startup_window_ms, provider_startup_window_required, ProviderEntry,
     receiver_placement_renewal, ReceiverPlacementRenewal,
     receiver_send_action, ReceiverSendAction, ReceiverSendObservation,
@@ -56,6 +56,24 @@ pub fn check_displaced_claim_action(scope: Option<&WorkScope<'_>>, member: &str,
     assert(!(plan is Wake) && kind is ReviveSandbox
         ==> plan == DisplacedClaimAction::ReleaseThenWake(SandboxStatus::Reviving));
     assert(!(plan is Wake) && kind is Turn ==> plan is Ignore);
+}
+
+pub fn check_receiver_server_time(sampled: i64, elapsed: u128) {
+    let clipped_elapsed = advance_receiver_server_time(i64::MIN, u128::MAX);
+    assert(clipped_elapsed == -1); // checks receiver_server_time_result with check_receiver_server_time in receiver_cases::receiver_server_clock_saturates_elapsed_before_adding_to_the_sample
+    let clipped_sum = advance_receiver_server_time(i64::MAX - 1, 5);
+    assert(clipped_sum == i64::MAX);
+    let ordinary = advance_receiver_server_time(-5, 2);
+    assert(ordinary == -3);
+    let result = advance_receiver_server_time(sampled, elapsed);
+    assert(result >= sampled);
+    assert(elapsed == 0 ==> result == sampled);
+    assert((elapsed as int) <= i64::MAX && (sampled as int) + elapsed <= i64::MAX
+        ==> result as int == (sampled as int) + elapsed);
+    assert((elapsed as int) > i64::MAX && sampled < 0
+        ==> result as int == (sampled as int) + i64::MAX);
+    assert((result == i64::MAX) <==> (sampled as int) + elapsed >= i64::MAX
+        && ((elapsed as int) <= i64::MAX || sampled >= 0));
 }
 
 pub fn check_provider_startup_clock(kind: MajorOpKind, replayed: bool) {
