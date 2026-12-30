@@ -62,15 +62,25 @@ pub open spec fn usage_view_probe_rule(method: &str, route: Option<&str>, status
     })
 }
 
-pub open spec fn audit_target_prefix_rule(parent: &str, parameter: &str, result: Option<[u8; 4]>) -> bool {
+pub open spec fn audit_resource_prefix(parent: &str, parameter: &str) -> Option<Seq<u8>> {
     let agent = parent@ == "agents"@ && set!["{id}"@, "{agent_id}"@].contains(parameter@);
     let sandbox = parent@ == "sandboxes"@ && set!["{id}"@, "{sandbox_id}"@].contains(parameter@);
     let workspace = parent@ == "workspaces"@ && set!["{id}"@, "{workspace_id}"@].contains(parameter@);
-    match result {
-        Some(prefix) => (agent && prefix@ == seq![b'a', b'g', b't', b'_'])
-            || (sandbox && prefix@ == seq![b's', b'b', b'x', b'_'])
-            || (workspace && prefix@ == seq![b'w', b'k', b's', b'_']),
-        None => !(agent || sandbox || workspace),
+    if agent {
+        Some(seq![b'a', b'g', b't', b'_'])
+    } else if sandbox {
+        Some(seq![b's', b'b', b'x', b'_'])
+    } else if workspace {
+        Some(seq![b'w', b'k', b's', b'_'])
+    } else {
+        None
+    }
+}
+
+pub open spec fn audit_target_prefix_rule(parent: &str, parameter: &str, result: Option<[u8; 4]>) -> bool {
+    audit_resource_prefix(parent, parameter) == match result {
+        Some(prefix) => Some(prefix@),
+        None => None,
     }
 }
 
@@ -78,6 +88,23 @@ pub open spec fn audit_target_value_rule(value: Seq<u8>, prefix: Seq<u8>, result
     result == (value.len() == 36
         && super::provider_keys::key_prefix_at(value, 0, prefix)
         && forall |i: int| 4 <= i < value.len() ==> super::retirement::digest_byte(#[trigger] value[i]))
+}
+
+
+pub open spec fn audit_target_candidate(segments: Seq<(&str, &str)>, i: int) -> bool {
+    &&& 1 <= i < segments.len()
+    &&& match audit_resource_prefix(segments[i - 1].0, segments[i].0) {
+        Some(prefix) => audit_target_value_rule(segments[i].1.spec_bytes(), prefix, true),
+        None => false,
+    }
+}
+
+pub open spec fn audit_target_first_rule(segments: Seq<(&str, &str)>, selected: Option<usize>) -> bool {
+    match selected {
+        Some(index) => audit_target_candidate(segments, index as int)
+            && forall |i: int| i < index ==> !audit_target_candidate(segments, i),
+        None => forall |i: int| !audit_target_candidate(segments, i),
+    }
 }
 
 }

@@ -134,4 +134,51 @@ pub fn check_audit_target_value(value: &[u8], prefix: &[u8; 4])
     assert(exact && !short); // checks audit_target_value_rule with request_activity_cases::check_audit_target_value in request_activity::request_activity_attributes_the_first_valid_resource
 }
 
+pub fn check_first_audit_target(segments: &[(&str, &str)]) {
+    let actual = first_audit_target(segments);
+    let mixed_segments: &[(&str, &str)] = &[
+        ("sandboxes", "unrelated"),
+        ("{id}", "sbx_00000000000000000000000000000000"),
+        ("agents", "unrelated"),
+        ("{agent_id}", "agt_00000000000000000000000000000000"),
+    ];
+    let short_segments: &[(&str, &str)] = &[
+        ("agents", "unrelated"),
+        ("{agent_id}", "agt_000"),
+    ];
+    let mixed = first_audit_target(mixed_segments);
+    let short = first_audit_target(short_segments);
+    proof {
+        reveal_strlit("sandboxes");
+        reveal_strlit("agents");
+        reveal_strlit("{id}");
+        reveal_strlit("{agent_id}");
+        reveal_strlit("sbx_00000000000000000000000000000000");
+        reveal_strlit("agt_00000000000000000000000000000000");
+        reveal_strlit("agt_000");
+        assert(is_ascii("sbx_00000000000000000000000000000000"));
+        assert(is_ascii("agt_00000000000000000000000000000000"));
+        assert(is_ascii("agt_000"));
+        is_ascii_spec_bytes("sbx_00000000000000000000000000000000");
+        is_ascii_spec_bytes("agt_00000000000000000000000000000000");
+        is_ascii_spec_bytes("agt_000");
+        let first = "sbx_00000000000000000000000000000000".spec_bytes();
+        assert(first.len() == 36 && first.subrange(0, 4) =~= seq![b's', b'b', b'x', b'_']);
+        assert(forall |i: int| 4 <= i < 36 ==> #[trigger] first[i] == b'0');
+        assert("agt_000".spec_bytes().len() == 7);
+        assert(audit_target_candidate(mixed_segments@, 1));
+        assert forall |i: int| !audit_target_candidate(short_segments@, i) by {
+            if 1 <= i < short_segments.len() {
+                assert(i == 1);
+                assert(short_segments@[i].1.spec_bytes().len() == 7);
+            }
+        };
+    }
+    let ghost in_bounds = match actual {
+        Some(index) => 0 < index < segments.len(),
+        None => true,
+    };
+    assert(in_bounds && mixed == Some(1usize) && short is None); // checks audit_target_first_rule with request_activity_cases::check_first_audit_target in request_activity::request_activity_attributes_the_first_valid_resource
+}
+
 }

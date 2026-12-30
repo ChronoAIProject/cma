@@ -1,4 +1,6 @@
 //! Decide the retained binding page and transactional fence outcomes.
+use super::binding_key_rules::unique_index;
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -20,21 +22,21 @@ pub fn binding_fence_matched(matched: u64) -> bool {
     matched == 1
 }
 
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-pub enum RecoveryObservation {
-    Capture,
-    Keep,
-    Refuse,
-}
-
 // Rule — Capture the first parent, keep equal readbacks and refuse unequal readbacks.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures recovery_observation_rule(matches_prior, result)))]
-pub fn recovery_observation(matches_prior: Option<bool>) -> RecoveryObservation {
-    match matches_prior {
-        None => RecoveryObservation::Capture,
-        Some(true) => RecoveryObservation::Keep,
-        Some(false) => RecoveryObservation::Refuse,
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures retain_recovery_authority_rule(*old(retained), observed, matches_prior, *final(retained), result),
+))]
+pub fn retain_recovery_authority<T>(
+    retained: &mut Option<T>,
+    observed: T,
+    matches_prior: bool,
+) -> Result<(), &'static str> {
+    if retained.is_none() {
+        *retained = Some(observed);
+    } else if !matches_prior {
+        return Err("binding recovery authority changed or is busy");
     }
+    Ok(())
 }
 
 /// Successful startup observations required by the binding collections.
@@ -70,9 +72,22 @@ impl BindingSafety {
     pub fn associations_verified(self) -> bool {
         self.associations
     }
+}
 
-    // formal: no decision — Return the retained preparation-index observation.
-    pub(crate) fn preparations_verified(self) -> bool {
-        self.preparations
-    }
+// Rule — Authorize the key operation exactly when its own index was observed.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures binding_key_index_rule(state, result)))]
+pub fn check_key_index(state: BindingSafety) -> Result<(), &'static str> {
+    unique_index(state.keys)
+}
+
+// Rule — Authorize the association operation exactly when its own index was observed.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures binding_association_index_rule(state, result)))]
+pub fn check_association_index(state: BindingSafety) -> Result<(), &'static str> {
+    unique_index(state.associations)
+}
+
+// Rule — Authorize the preparation operation exactly when its own index was observed.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures binding_preparation_index_rule(state, result)))]
+pub fn check_preparation_index(state: BindingSafety) -> Result<(), &'static str> {
+    unique_index(state.preparations)
 }

@@ -1,5 +1,5 @@
 //! Retain the first observed recovery hierarchy across confirmed transaction aborts.
-use crate::rules::binding_fence_rules::{recovery_observation, RecoveryObservation};
+use crate::rules::binding_fence_rules::retain_recovery_authority;
 use layer2_core::{
     profiles::WorkspaceProfileSnapshot,
     sandbox::{
@@ -31,15 +31,13 @@ pub struct RecoveryParents {
     workspace: Option<RecoveryWorkspace>,
 }
 
-// Proof open — Prove the retained first observation and exact mismatch refusal.
+// formal: core — Compare the typed projections with Rust Eq before applying the verified retention transition. | rules::binding_fence_rules::retain_recovery_authority
 fn retain_authority<T: Eq>(original: &mut Option<T>, observed: T) -> Result<(), CoreError> {
-    let matches_prior = original.as_ref().map(|retained| retained == &observed);
-    match recovery_observation(matches_prior) {
-        RecoveryObservation::Capture => *original = Some(observed),
-        RecoveryObservation::Keep => {}
-        RecoveryObservation::Refuse => return Err(conflict()),
-    }
-    Ok(())
+    let matches_prior = original
+        .as_ref()
+        .is_some_and(|retained| retained == &observed);
+    retain_recovery_authority(original, observed, matches_prior)
+        .map_err(|reason| CoreError::InvalidState(reason.into()))
 }
 
 impl RecoveryParents {

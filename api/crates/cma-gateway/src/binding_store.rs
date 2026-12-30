@@ -23,10 +23,15 @@ pub use key_classification::{
 };
 pub use readback::{binding_by_id, conversation_by_id, conversation_for_agent, conversation_page};
 
-// Proof open — Prove the refusal chosen from the startup index observation.
+// formal: core — Convert the verified startup index refusal to Layer 2 SandboxStoreError. | rules::binding_key_rules::unique_index
 #[doc(hidden)]
 pub fn require_unique_index(verified: bool) -> Result<(), SandboxStoreError> {
-    unique_index(verified).map_err(|reason| SandboxStoreError::Unavailable(reason.into()))
+    index_check_result(unique_index(verified))
+}
+
+// formal: no decision — Carry the refusal text into the Layer 2 store error.
+fn index_check_result(result: Result<(), &'static str>) -> Result<(), SandboxStoreError> {
+    result.map_err(|reason| SandboxStoreError::Unavailable(reason.into()))
 }
 
 // Proof open — Bind the already verified MongoDB duplicate and transient codes to the exact store error.

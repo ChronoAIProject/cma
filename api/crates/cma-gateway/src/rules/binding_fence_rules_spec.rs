@@ -12,14 +12,28 @@ pub open spec fn binding_fence_match_rule(matched: u64, result: bool) -> bool {
     !result == (matched == 0 || matched > 1)
 }
 
-pub open spec fn recovery_observation_rule(matches_prior: Option<bool>, result: RecoveryObservation) -> bool {
-    (result is Capture) == (matches_prior is None)
-        && (result is Keep) == (matches_prior == Some(true))
-        && (result is Refuse) == (matches_prior == Some(false))
+pub open spec fn retain_recovery_authority_rule<T>(prior: Option<T>, observed: T, matches_prior: bool, retained: Option<T>, result: Result<(), &'static str>) -> bool {
+    (retained == if prior is None { Some(observed) } else { prior })
+        && match result {
+            Ok(()) => prior is None || matches_prior,
+            Err(reason) => prior is Some && !matches_prior && reason@ == "binding recovery authority changed or is busy"@,
+        }
 }
 
 pub closed spec fn binding_safety_flags(state: BindingSafety) -> (bool, bool, bool) {
     (state.keys, state.associations, state.preparations)
+}
+
+pub open spec fn binding_key_index_rule(state: BindingSafety, result: Result<(), &'static str>) -> bool {
+    super::binding_key_rules::unique_index_rule(binding_safety_flags(state).0, result)
+}
+
+pub open spec fn binding_association_index_rule(state: BindingSafety, result: Result<(), &'static str>) -> bool {
+    super::binding_key_rules::unique_index_rule(binding_safety_flags(state).1, result)
+}
+
+pub open spec fn binding_preparation_index_rule(state: BindingSafety, result: Result<(), &'static str>) -> bool {
+    super::binding_key_rules::unique_index_rule(binding_safety_flags(state).2, result)
 }
 
 pub open spec fn binding_index_observation_rule(previous: (bool, bool, bool), name: Option<&str>, result: (bool, bool, bool)) -> bool {

@@ -167,3 +167,28 @@ pub fn audit_target_value(value: &[u8], prefix: &[u8; 4]) -> bool {
     }
     true
 }
+
+/// Select the earliest resource identifier in aligned matched-route and request-path segments.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures audit_target_first_rule(segments@, result),
+))]
+pub fn first_audit_target(segments: &[(&str, &str)]) -> Option<usize> {
+    let mut index = 1;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            1 <= index <= segments.len() as int + 1,
+            forall |i: int| 1 <= i < index ==> !audit_target_candidate(segments@, i),
+        decreases segments.len() as int + 1 - index,
+    ))]
+    while index < segments.len() {
+        let (parameter, value) = segments[index];
+        if let Some(prefix) = audit_target_prefix(segments[index - 1].0, parameter) {
+            if audit_target_value(value.as_bytes(), &prefix) {
+                return Some(index);
+            }
+        }
+        proof! { assert(!audit_target_candidate(segments@, index as int)); }
+        index += 1;
+    }
+    None
+}

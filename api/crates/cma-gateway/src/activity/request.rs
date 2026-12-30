@@ -1,8 +1,8 @@
 //! Complete request telemetry using the metadata captured at ingress.
 use super::{policy::RequestAuditPolicy, queue::ActivitySink};
 use crate::rules::request_activity::{
-    audit_target_prefix, audit_target_value, request_action, request_outcome, request_route,
-    request_write, RequestAction, RequestOutcome,
+    first_audit_target, request_action, request_outcome, request_route, request_write,
+    RequestAction, RequestOutcome,
 };
 pub use crate::rules::request_activity::{request_excluded, usage_view_probe};
 use axum::http::{Method, StatusCode};
@@ -126,16 +126,8 @@ pub fn outcome(status: StatusCode) -> ActivityOutcome {
 }
 
 /// Attribute an audit attempt to the first recognized resource segment in the matched route.
-// Proof open — Prove the first valid pair across str::split, Iterator::zip and string ownership.
+// formal: core — Split the route and path with str::split, then return the selected identifier. | rules::request_activity::first_audit_target
 pub fn matched_target(route: &str, path: &str) -> Option<String> {
-    let mut parent = "";
-    for (parameter, value) in route.split('/').zip(path.split('/')) {
-        if let Some(prefix) = audit_target_prefix(parent, parameter) {
-            if audit_target_value(value.as_bytes(), &prefix) {
-                return Some(value.to_owned());
-            }
-        }
-        parent = parameter;
-    }
-    None
+    let segments: Vec<_> = route.split('/').zip(path.split('/')).collect();
+    first_audit_target(&segments).map(|index| segments[index].1.to_owned())
 }

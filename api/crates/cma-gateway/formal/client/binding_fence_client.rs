@@ -23,14 +23,24 @@ pub fn check_binding_fence_match(matched: u64) {
     assert((actual == (matched == 1)) && !none && one && !two); // checks binding_fence_match_rule with binding_fence_cases::check_binding_fence_match in binding_documents::binding_fence_requires_one_matched_parent
 }
 
-pub fn check_recovery_observation(matches_prior: Option<bool>) {
-    let actual = recovery_observation(matches_prior);
-    let first = recovery_observation(None);
-    let equal = recovery_observation(Some(true));
-    let changed = recovery_observation(Some(false));
-    let ghost exact = (actual is Capture) == (matches_prior is None)
-        && (actual is Refuse) == (matches_prior == Some(false));
-    assert(exact && (first is Capture) && (equal is Keep) && (changed is Refuse)); // checks recovery_observation_rule with binding_fence_cases::check_recovery_observation in legacy_finalization::binding_recovery_keeps_the_first_sandbox_authority
+pub fn check_retain_recovery_authority(mut retained: Option<u32>, observed: u32, agrees: bool) {
+    let ghost prior = retained;
+    let ghost candidate = observed;
+    let actual = retain_recovery_authority(&mut retained, observed, agrees);
+    let mut first = None;
+    let mut same = Some(7u32);
+    let mut changed = Some(7u32);
+    let captured = retain_recovery_authority(&mut first, 4u32, false);
+    let kept = retain_recovery_authority(&mut same, 7u32, true);
+    let refused = retain_recovery_authority(&mut changed, 9u32, false);
+    proof {
+        reveal_strlit("binding recovery authority changed or is busy");
+    }
+    let ghost exact = match refused {
+        Err(reason) => reason@ == "binding recovery authority changed or is busy"@,
+        _ => false,
+    };
+    assert((prior is None ==> retained == Some(candidate)) && (prior is Some ==> retained == prior) && ((actual is Ok) == (prior is None || agrees)) && captured is Ok && first == Some(4u32) && kept is Ok && same == Some(7u32) && exact && changed == Some(7u32)); // checks retain_recovery_authority_rule with binding_fence_cases::check_retain_recovery_authority in legacy_finalization::binding_recovery_keeps_the_first_sandbox_authority
 }
 
 pub fn check_binding_index_observation(mut previous: BindingSafety, name: Option<&str>) {
@@ -54,6 +64,93 @@ pub fn check_binding_index_observation(mut previous: BindingSafety, name: Option
     }
     let ghost (keys_now, associations_now, preparations_now) = binding_safety_flags(previous);
     assert((keys_now || !before.0) && (associations_now || !before.1) && (preparations_now || !before.2) && binding_safety_flags(none) == before && binding_safety_flags(unrelated) == before && binding_safety_flags(keys) == (true, before.1, before.2) && binding_safety_flags(associations) == (before.0, true, before.2) && binding_safety_flags(preparations) == (before.0, before.1, true)); // checks binding_index_observation_rule with binding_fence_cases::check_binding_index_observation in binding_documents::binding_safety_observes_only_exact_index_names
+}
+
+pub fn check_binding_key_index(state: BindingSafety, mut observed: BindingSafety, mut unrelated: BindingSafety)
+    requires
+        binding_safety_flags(observed) == (false, false, false),
+        binding_safety_flags(unrelated) == (false, false, false),
+{
+    let actual = check_key_index(state);
+    observed.observe(Some("record.key_sha256_1"));
+    unrelated.observe(Some("binding_generation_agent"));
+    let accepted = check_key_index(observed);
+    let refused = check_key_index(unrelated);
+    proof {
+        reveal_strlit("record.key_sha256_1");
+        reveal_strlit("binding_generation_agent");
+        reveal_strlit("binding_id_1_generation_1");
+        reveal_strlit("binding uniqueness is unverified; prepare schema and restart");
+        assert(binding_safety_flags(observed).0);
+        assert(!binding_safety_flags(unrelated).0);
+    }
+    let ghost exact = match refused {
+        Err(reason) => reason@ == "binding uniqueness is unverified; prepare schema and restart"@,
+        _ => false,
+    };
+    let ghost actual_refusal = match actual {
+        Err(reason) => reason@ == "binding uniqueness is unverified; prepare schema and restart"@,
+        _ => false,
+    };
+    assert(((actual is Ok) == binding_safety_flags(state).0) && ((actual is Err) ==> actual_refusal) && accepted is Ok && exact); // checks binding_key_index_rule with binding_fence_cases::check_binding_key_index in binding_documents::binding_safety_observes_only_exact_index_names
+}
+
+pub fn check_binding_association_index(state: BindingSafety, mut observed: BindingSafety, mut unrelated: BindingSafety)
+    requires
+        binding_safety_flags(observed) == (false, false, false),
+        binding_safety_flags(unrelated) == (false, false, false),
+{
+    let actual = check_association_index(state);
+    observed.observe(Some("binding_generation_agent"));
+    unrelated.observe(Some("binding_id_1_generation_1"));
+    let accepted = check_association_index(observed);
+    let refused = check_association_index(unrelated);
+    proof {
+        reveal_strlit("binding_generation_agent");
+        reveal_strlit("binding_id_1_generation_1");
+        reveal_strlit("record.key_sha256_1");
+        reveal_strlit("binding uniqueness is unverified; prepare schema and restart");
+        assert(binding_safety_flags(observed).1);
+        assert(!binding_safety_flags(unrelated).1);
+    }
+    let ghost exact = match refused {
+        Err(reason) => reason@ == "binding uniqueness is unverified; prepare schema and restart"@,
+        _ => false,
+    };
+    let ghost actual_refusal = match actual {
+        Err(reason) => reason@ == "binding uniqueness is unverified; prepare schema and restart"@,
+        _ => false,
+    };
+    assert(((actual is Ok) == binding_safety_flags(state).1) && ((actual is Err) ==> actual_refusal) && accepted is Ok && exact); // checks binding_association_index_rule with binding_fence_cases::check_binding_association_index in binding_documents::binding_safety_observes_only_exact_index_names
+}
+
+pub fn check_binding_preparation_index(state: BindingSafety, mut observed: BindingSafety, mut unrelated: BindingSafety)
+    requires
+        binding_safety_flags(observed) == (false, false, false),
+        binding_safety_flags(unrelated) == (false, false, false),
+{
+    let actual = check_preparation_index(state);
+    observed.observe(Some("binding_id_1_generation_1"));
+    unrelated.observe(Some("record.key_sha256_1"));
+    let accepted = check_preparation_index(observed);
+    let refused = check_preparation_index(unrelated);
+    proof {
+        reveal_strlit("binding_id_1_generation_1");
+        reveal_strlit("record.key_sha256_1");
+        reveal_strlit("binding_generation_agent");
+        reveal_strlit("binding uniqueness is unverified; prepare schema and restart");
+        assert(binding_safety_flags(observed).2);
+        assert(!binding_safety_flags(unrelated).2);
+    }
+    let ghost exact = match refused {
+        Err(reason) => reason@ == "binding uniqueness is unverified; prepare schema and restart"@,
+        _ => false,
+    };
+    let ghost actual_refusal = match actual {
+        Err(reason) => reason@ == "binding uniqueness is unverified; prepare schema and restart"@,
+        _ => false,
+    };
+    assert(((actual is Ok) == binding_safety_flags(state).2) && ((actual is Err) ==> actual_refusal) && accepted is Ok && exact); // checks binding_preparation_index_rule with binding_fence_cases::check_binding_preparation_index in binding_documents::binding_safety_observes_only_exact_index_names
 }
 
 }
