@@ -1,0 +1,4 @@
+--- a/src/worker/prepared_create_rules.rs
++++ b/src/worker/prepared_create_rules.rs
+@@ -62,1 +61,0 @@
+-        && facts.branch == facts.expected_branch

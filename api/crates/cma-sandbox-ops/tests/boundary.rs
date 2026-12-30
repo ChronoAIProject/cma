@@ -1510,3 +1510,6 @@ mod retirement;
 
 #[path = "boundary/home_retirement.rs"]
 mod home_retirement;
+
+#[path = "boundary/prepared_create.rs"]
+mod prepared_create;
