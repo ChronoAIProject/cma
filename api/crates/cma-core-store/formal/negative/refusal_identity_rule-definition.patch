@@ -1,0 +1,7 @@
+--- a/src/unclaimed_command_refusal/rules_spec.rs
++++ b/src/unclaimed_command_refusal/rules_spec.rs
+@@ -6,3 +6,3 @@
+     pub open spec fn refusal_identity_rule(same_receipt: bool, expected: ExpectedKey, stored: StoredKey, result: bool) -> bool {
+-        !result <==> (!same_receipt || stored.0@ != expected.0@)
++        result ==> same_receipt
+     }

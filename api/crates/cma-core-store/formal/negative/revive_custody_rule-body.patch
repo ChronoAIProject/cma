@@ -1,0 +1,7 @@
+--- a/src/unclaimed_command_refusal/rules.rs
++++ b/src/unclaimed_command_refusal/rules.rs
+@@ -9,3 +9,3 @@
+ pub fn revive_custody(admitted: bool, revive: bool) -> bool {
+-    admitted && revive
++    admitted || revive
+ }

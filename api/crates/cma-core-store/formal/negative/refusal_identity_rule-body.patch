@@ -1,0 +1,7 @@
+--- a/src/unclaimed_command_refusal/rules.rs
++++ b/src/unclaimed_command_refusal/rules.rs
+@@ -25,3 +25,3 @@
+ ) -> bool {
+-    same_receipt && expected.0 == stored.0
++    same_receipt
+ }
