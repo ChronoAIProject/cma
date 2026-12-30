@@ -1,6 +1,9 @@
 use cma_types::ServiceId;
 use serde::{Deserialize, Serialize};
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
 /// An owner-selected connection for one service in a Sandbox scope revision.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, PartialEq, Eq)]
