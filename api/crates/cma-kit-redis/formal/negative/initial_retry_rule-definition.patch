@@ -1,0 +1,5 @@
+--- a/src/breaker_spec.rs
++++ b/src/breaker_spec.rs
+@@ -4,1 +4,1 @@
+-    result.due_at == 0 && result.delay_ms == 250
++    result.delay_ms == 250

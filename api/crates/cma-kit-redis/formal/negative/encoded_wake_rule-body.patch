@@ -1,0 +1,5 @@
+--- a/src/wake.rs
++++ b/src/wake.rs
+@@ -19,1 +19,1 @@
+-    Some([1, 1, (shard / 256) as u8, (shard % 256) as u8])
++    Some([2, 1, (shard / 256) as u8, (shard % 256) as u8])

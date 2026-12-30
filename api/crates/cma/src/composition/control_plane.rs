@@ -43,7 +43,7 @@ impl ControlPlaneComposition {
             agent_manager,
             ownership,
             routing,
-            shard_membership,
+            mut shard_membership,
             workspace_admitted,
             workspace_service,
             resource_access,
@@ -188,6 +188,11 @@ impl ControlPlaneComposition {
             routing.clone(),
             worker_holder.clone(),
         )?;
+        shard_membership.valkey_wake = valkey::ValkeyWake::assemble(
+            config.valkey_wake_endpoint.as_deref(),
+            &config.deployment_id,
+            &wake,
+        );
         sandbox_lifecycle
             .attach_reconciliation_wake(wake.reconciliation_wake(), wake.runtime_update_handoff());
         stores

@@ -1,0 +1,5 @@
+--- a/src/config_spec.rs
++++ b/src/config_spec.rs
+@@ -4,1 +4,1 @@
+-    result <==> 1 <= bytes <= 2_048
++    result ==> 1 <= bytes <= 2_048

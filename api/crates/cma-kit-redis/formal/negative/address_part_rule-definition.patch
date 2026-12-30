@@ -1,0 +1,5 @@
+--- a/src/keyspace_spec.rs
++++ b/src/keyspace_spec.rs
+@@ -9,1 +9,1 @@
+-    result <==> (1 <= bytes.len() <= 64
++    result ==> (1 <= bytes.len() <= 64

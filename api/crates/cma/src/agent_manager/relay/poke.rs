@@ -67,6 +67,7 @@ pub(crate) struct WakeAfterCommit {
     command_admitted: Arc<std::sync::OnceLock<Arc<Notify>>>,
     reconciliation: Arc<Notify>,
     peer: Option<Arc<Peer>>,
+    valkey: Arc<std::sync::OnceLock<cma_kit_redis::WakePublisher>>,
     prepared: Arc<prepared_wake::PreparedHandoff>,
     runtime_updates: Arc<RuntimeUpdateHandoff>,
 }
@@ -174,6 +175,7 @@ impl WakeAfterCommit {
             command_admitted: Arc::default(),
             reconciliation: Arc::new(Notify::new()),
             peer: None,
+            valkey: Arc::default(),
             prepared: Arc::default(),
             runtime_updates: Arc::default(),
         }
@@ -237,6 +239,60 @@ impl WakeAfterCommit {
             Routed::NoCurrentView => record("no_current_view"),
             Routed::NoOwner => record("no_owner"),
             Routed::Unrouted => {}
+        }
+    }
+
+    // formal: blocked — std OnceLock observes the optional Tokio publisher. The kit checks its recipient and shard, and the existing HTTP queue handles the unset publisher. | agent_manager::relay::tests::transport_auth::poke_contracts::command_poke_does_not_rate_limit_sandbox_poke_for_the_same_bucket
+    fn enqueue_command(&self, target: String, bucket: u16) {
+        match self.valkey.get() {
+            Some(publisher) => {
+                if let Some(recipient) = cma_kit_redis::AddressPart::parse(&target) {
+                    publisher.offer(&recipient, bucket);
+                }
+            }
+            None => {
+                if let Some(peer) = &self.peer {
+                    peer.enqueue(self.clone(), target, bucket, inbound::PokeKind::Command);
+                }
+            }
+        }
+    }
+
+    // formal: blocked — std OnceLock installs the bounded Tokio queue once. The kit checks the subscriber address against the topic grammar. | agent_manager::relay::tests::transport_auth::poke_contracts::valkey_hint_wakes_only_current_discovery_lanes_and_refuses_after_drain
+    pub(crate) fn install_valkey(
+        &self,
+        config: cma_kit_redis::WakeConfig,
+    ) -> Option<cma_kit_redis::WakeDriver> {
+        self.peer.as_ref()?;
+        let recipient = cma_kit_redis::AddressPart::parse(&self.local)?;
+        let (publisher, driver) = config.wake_pair(recipient, layer2_core::SHARD_BUCKET_COUNT);
+        self.valkey.set(publisher).ok()?;
+        Some(driver)
+    }
+
+    // formal: blocked — Tokio time and the live routing snapshot supply placement to local_wake, which checks the shard before notification. | agent_manager::relay::tests::transport_auth::poke_contracts::valkey_hint_wakes_only_current_discovery_lanes_and_refuses_after_drain
+    pub(crate) fn receive_valkey(&self, event: cma_kit_redis::WakeEvent) {
+        let serving = self
+            .peer
+            .as_ref()
+            .filter(|peer| !peer.inbound.is_closed())
+            .and_then(|peer| peer.relay.upgrade())
+            .is_some_and(|relay| relay.coordinator.is_ready());
+        let Some(view) = self.routing.snapshot(Instant::now()) else {
+            return;
+        };
+        if cma_operation_runner::wake_bus::local_wake(event, serving, view.my_assigned_buckets()) {
+            self.notify_discovery();
+        }
+    }
+
+    // formal: blocked — Tokio Notify coalesces the fixed discovery lanes and the registered command lane from std OnceLock. | agent_manager::relay::tests::transport_auth::poke_contracts::valkey_hint_wakes_only_current_discovery_lanes_and_refuses_after_drain
+    fn notify_discovery(&self) {
+        for kind in WorkKind::ALL {
+            self.lanes[kind as usize].notify_one();
+        }
+        if let Some(wake) = self.command_admitted.get() {
+            wake.notify_one();
         }
     }
 

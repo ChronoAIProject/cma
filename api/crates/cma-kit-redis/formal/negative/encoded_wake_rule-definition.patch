@@ -1,0 +1,5 @@
+--- a/src/wake_spec.rs
++++ b/src/wake_spec.rs
+@@ -17,1 +17,1 @@
+-        discovery_header(bytes) && wire_shard(bytes) == shard
++        bytes.len() == 4 && wire_shard(bytes) == shard

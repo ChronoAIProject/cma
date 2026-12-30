@@ -50,6 +50,7 @@ allow = [
     "cma-effective-config",
     "cma-gateway",
     "cma-kit-http",
+    "cma-kit-redis",
     "cma-kit-mongo",
     "cma-kit-telemetry",
     "cma-operation-runner",
@@ -188,6 +189,14 @@ layer = "helper"
 allow = []
 
 [[packages]]
+id = "cma-kit-redis"
+name = "cma-kit-redis"
+manifest = "api/crates/cma-kit-redis/Cargo.toml"
+service = "shared"
+layer = "helper"
+allow = []
+
+[[packages]]
 id = "cma-kit-mongo"
 name = "cma-kit-mongo"
 manifest = "api/crates/cma-kit-mongo/Cargo.toml"
@@ -218,7 +227,7 @@ name = "cma-operation-runner"
 manifest = "api/crates/cma-operation-runner/Cargo.toml"
 service = "agent-manager"
 layer = "operation-runner"
-allow = ["cma-operation", "cma-runtime-wire", "cma-sandbox-domain"]
+allow = ["cma-kit-redis", "cma-operation", "cma-runtime-wire", "cma-sandbox-domain"]
 
 [[packages]]
 id = "cma-qualification"

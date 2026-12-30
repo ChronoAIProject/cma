@@ -1,0 +1,5 @@
+--- a/src/breaker.rs
++++ b/src/breaker.rs
+@@ -17,1 +17,1 @@
+-        u64::MAX
++        u64::MAX - 1

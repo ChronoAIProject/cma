@@ -1,0 +1,5 @@
+--- a/src/wake.rs
++++ b/src/wake.rs
+@@ -25,1 +25,1 @@
+-    if bytes.len() != 4 || bytes[0] != 1 || bytes[1] != 1 {
++    if bytes.len() != 4 || bytes[0] != 1 || bytes[1] == 1 {

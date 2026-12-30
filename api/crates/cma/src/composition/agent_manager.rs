@@ -51,6 +51,7 @@ pub(super) fn shard_routing(
         source,
         router,
         lifecycle_wake: None,
+        valkey_wake: None,
         command_admitted: store.agent_command_admitted.clone(),
         wakes: [
             store.sandbox_admitted.clone(),
@@ -120,6 +121,7 @@ pub(super) struct ShardMembership {
     router: Arc<ShardRouter>,
     wakes: [Arc<Notify>; 6],
     lifecycle_wake: Option<Arc<Notify>>,
+    pub(super) valkey_wake: Option<super::valkey::ValkeyWake>,
     command_admitted: Option<Arc<Notify>>,
 }
 
@@ -155,7 +157,10 @@ impl ShardMembership {
         Ok(wake)
     }
 
-    pub(super) fn register(self, shutdown: &mut ShutdownCoordinator) {
+    pub(super) fn register(mut self, shutdown: &mut ShutdownCoordinator) {
+        if let Some(valkey) = self.valkey_wake.take() {
+            valkey.register(shutdown);
+        }
         let stop = shutdown.subscribe();
         shutdown.push(
             "shard_membership",
@@ -343,6 +348,7 @@ mod tests {
             source: ShardSource::Standalone(member),
             router,
             lifecycle_wake: None,
+            valkey_wake: None,
             command_admitted: None,
             wakes: std::array::from_fn(|_| Arc::new(Notify::new())),
         }
@@ -427,6 +433,7 @@ mod outbox_mongo_tests {
             source: ShardSource::Standalone(member),
             router,
             lifecycle_wake: None,
+            valkey_wake: None,
             command_admitted: None,
             wakes: std::array::from_fn(|_| Arc::new(Notify::new())),
         };

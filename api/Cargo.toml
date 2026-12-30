@@ -29,6 +29,7 @@ members = [
     "crates/cma-runtime-wire",
     "crates/cma-kit-telemetry",
     "crates/cma-kit-http",
+    "crates/cma-kit-redis",
     "crates/cma-sandbox-adapter",
     "crates/cma-sandbox-contract",
     "crates/cma-am-mongo-primitives",
@@ -213,6 +214,7 @@ cma-conversation-domain = { path = "crates/cma-conversation-domain" }
 cma-conversation-types = { path = "crates/cma-conversation-types" }
 cma-operation = { path = "crates/cma-operation" }
 cma-operation-runner = { path = "crates/cma-operation-runner" }
+cma-kit-redis = { path = "crates/cma-kit-redis" }
 cma-access = { path = "crates/cma-access" }
 cma-sandbox-domain = { path = "crates/cma-sandbox-domain" }
 cma-platform = { path = "crates/cma-platform" }

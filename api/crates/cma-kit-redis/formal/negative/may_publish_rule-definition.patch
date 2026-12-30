@@ -1,0 +1,5 @@
+--- a/src/breaker_spec.rs
++++ b/src/breaker_spec.rs
+@@ -28,1 +28,1 @@
+-    result <==> (remaining_ns != 0 && due_at_ms < u64::MAX && due_at_ms <= now_ms)
++    result ==> (remaining_ns != 0 && due_at_ms < u64::MAX && due_at_ms <= now_ms)

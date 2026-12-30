@@ -1,0 +1,5 @@
+--- a/src/config.rs
++++ b/src/config.rs
+@@ -23,1 +23,1 @@
+-    matches!(mode, EndpointMode::Tcp | EndpointMode::VerifiedTls)
++    matches!(mode, EndpointMode::Tcp | EndpointMode::Unsupported)

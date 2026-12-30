@@ -1,0 +1,5 @@
+--- a/src/wake_bus_spec.rs
++++ b/src/wake_bus_spec.rs
+@@ -6,1 +6,1 @@
+-    result <==> (serving && match event {
++    result ==> (serving && match event {

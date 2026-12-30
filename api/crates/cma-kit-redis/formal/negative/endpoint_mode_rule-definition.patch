@@ -1,0 +1,5 @@
+--- a/src/config_spec.rs
++++ b/src/config_spec.rs
+@@ -8,1 +8,1 @@
+-    result <==> !(mode is Unsupported)
++    result ==> !(mode is Unsupported)

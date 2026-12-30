@@ -1,0 +1,5 @@
+--- a/src/breaker_spec.rs
++++ b/src/breaker_spec.rs
+@@ -17,1 +17,1 @@
+-    result <==> (due_at < u64::MAX && due_at <= now)
++    result ==> (due_at < u64::MAX && due_at <= now)

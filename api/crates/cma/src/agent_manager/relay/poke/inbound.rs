@@ -153,12 +153,7 @@ impl Inbound<'_> {
     }
 
     pub(super) fn notify_lanes(&self) {
-        for kind in WorkKind::ALL {
-            self.wake.lanes[kind as usize].notify_one();
-        }
-        if let Some(wake) = self.wake.command_admitted.get() {
-            wake.notify_one();
-        }
+        self.wake.notify_discovery();
     }
 }
 
@@ -178,11 +173,7 @@ impl WakeAfterCommit {
                 }
                 record("local");
             }
-            Routed::Peer(target) => {
-                if let Some(peer) = &self.peer {
-                    peer.enqueue(self.clone(), target, bucket, PokeKind::Command);
-                }
-            }
+            Routed::Peer(target) => self.enqueue_command(target, bucket),
             Routed::NoCurrentView => {
                 if let Some(wake) = self.command_admitted.get() {
                     wake.notify_one();

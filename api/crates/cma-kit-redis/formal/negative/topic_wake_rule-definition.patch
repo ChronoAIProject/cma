@@ -1,0 +1,7 @@
+--- a/src/wake_spec.rs
++++ b/src/wake_spec.rs
+@@ -29,2 +29,2 @@
+-    &&& (shard is Some) <==> (topic =~= subscribed && discovery_header(bytes)
+-        && wire_shard(bytes) < bucket_count)
++    &&& ((topic =~= subscribed) && discovery_header(bytes)
++        && wire_shard(bytes) < bucket_count) ==> (shard is Some)

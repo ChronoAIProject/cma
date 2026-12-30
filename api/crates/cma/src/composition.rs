@@ -48,6 +48,7 @@ mod state;
 mod stores;
 mod suggestion_control;
 mod usage;
+mod valkey;
 mod warm_pool_v2;
 use crate::{
     auth::AuthState,
