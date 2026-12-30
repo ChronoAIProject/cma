@@ -9,7 +9,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 
-pub use super::retained_authority::BindingGenerationGuard;
+pub use cma_sandbox_domain::binding::retained_authority::BindingGenerationGuard;
 
 /// A manager-authenticated ordinary event, pinned in the channel execution
 /// journal before the preparation call. Arbitrary event JSON is not authority.

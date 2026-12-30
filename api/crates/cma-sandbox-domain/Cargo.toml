@@ -4219,3 +4219,16 @@ items = [
     "binding::error::classify_binding_store_error",
     "binding::error::classify_binding_core_error",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Retain the binding generation guard and deployed conversation reset format."
+items = [
+    "binding::retained_authority",
+    "binding::retained_authority::BindingGenerationGuard",
+    "binding::retained_authority::BindingGenerationGuard::generation",
+    "binding::retained_authority::BindingGenerationGuard::operation_id",
+    "binding::retained_authority::BindingGenerationGuard::valid",
+    "binding::retained_authority::ConversationResetFormat",
+    "binding::retained_authority::ConversationResetFormat::V1",
+]

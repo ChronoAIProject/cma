@@ -32,13 +32,12 @@ pub use reset::{
     reset_binding_eligibility, reset_eligibility, ConversationHead, ConversationResetFormat,
     ConversationResetReceipt, ConversationResetRequest, ConversationResetState,
 };
-mod retained_authority;
 mod retry;
 mod rotation;
 mod service;
 pub mod store;
-use cma_sandbox_domain::binding::validation;
 pub(super) use cma_sandbox_domain::binding::endpoint::valid_tool_endpoint;
+use cma_sandbox_domain::binding::validation;
 pub use credential::{BindingCredentialCustody, ProvidedCredential};
 pub use fence::{BindingAdmissionFence, BindingConversationFence};
 pub use model::{
