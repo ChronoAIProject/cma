@@ -1,7 +1,7 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -532,3 +532,3 @@
-         let (name, value) = headers[index];
--        if protected_model_payload(name, bearer, proxy) || protected_model_payload(value, bearer, proxy) {
-+        if protected_model_payload(name, bearer, proxy) && protected_model_payload(value, bearer, proxy) {
-             return true;
+@@ -533,3 +533,3 @@
+         if protected_model_payload(name, bearer, proxy) || protected_model_payload(value, bearer, proxy) {
+-            return true;
++            return false;
+         }
