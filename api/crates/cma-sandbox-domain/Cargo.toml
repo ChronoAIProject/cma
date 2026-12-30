@@ -1127,6 +1127,7 @@ items = [
     "runtime_binding",
     "runtime_binding::RuntimeBinding",
     "runtime_binding::RuntimeBinding::valid_boot_id",
+    "runtime_binding::RuntimeBinding::same_environment",
     "runtime_binding::RuntimeBinding::boot_id",
     "runtime_binding::RuntimeBinding::bound_at",
     "runtime_binding::RuntimeBinding::provision_generation",

@@ -13,6 +13,7 @@ mod quota_client;
 mod sandbox_origin_client;
 mod record_write_client;
 mod retirement_credential_client;
+mod runtime_binding_client;
 mod stop_reason_client;
 mod worktree_client;
 
