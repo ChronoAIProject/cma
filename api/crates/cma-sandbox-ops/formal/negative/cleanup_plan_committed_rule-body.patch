@@ -1,5 +1,5 @@
 --- a/src/home_retirement_rules.rs
 +++ b/src/home_retirement_rules.rs
-@@ -54,1 +54,1 @@
--        None => false,
-+        None => true,
+@@ -52,1 +52,1 @@
+-    matches!(retained_matches, Some(true))
++    matches!(retained_matches, Some(true) | None)

@@ -49,8 +49,5 @@ pub fn canary_pool_matches(canary: Option<Option<(bool, bool)>>) -> bool {
 // Rule — Cleanup may run only after the exact newly planned cleanup has already been committed.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cleanup_plan_committed_rule(retained_matches, result)))]
 pub fn cleanup_plan_committed(retained_matches: Option<bool>) -> bool {
-    match retained_matches {
-        Some(matches) => matches,
-        None => false,
-    }
+    matches!(retained_matches, Some(true))
 }
