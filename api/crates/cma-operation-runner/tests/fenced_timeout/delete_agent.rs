@@ -1,0 +1,132 @@
+use super::Outcome;
+use cma_operation_runner::fenced_timeout::delete_agent::{execute_agent_delete, DeleteAgentPort};
+use cma_operation_runner::fenced_timeout::delete_agent_rules::DeletePurgeFailure;
+
+use std::future::{poll_fn, Future};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+use std::task::{Context, Poll, Waker};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Effect {
+    Purge,
+    Settle(u64),
+    Retry(u64),
+}
+
+type PurgeResult = Result<Option<u64>, DeletePurgeFailure<u64>>;
+type EffectResult = Result<Outcome, &'static str>;
+
+struct Recorder {
+    reply: Mutex<Option<PurgeResult>>,
+    ready: AtomicBool,
+    effects: Mutex<Vec<Effect>>,
+    settle_result: EffectResult,
+    retry_result: EffectResult,
+}
+
+impl Recorder {
+    fn new(reply: PurgeResult) -> Self {
+        Self {
+            reply: Mutex::new(Some(reply)),
+            ready: AtomicBool::new(true),
+            effects: Mutex::new(Vec::new()),
+            settle_result: Ok(Outcome::Published),
+            retry_result: Ok(Outcome::RetryScheduled),
+        }
+    }
+
+    fn assert_finished(&self, result: EffectResult, effects: &[Effect]) {
+        let mut future = std::pin::pin!(execute_agent_delete(self));
+        let mut context = Context::from_waker(Waker::noop());
+        assert_eq!(future.as_mut().poll(&mut context), Poll::Ready(result));
+        assert_eq!(*self.effects.lock().unwrap(), effects);
+    }
+}
+
+impl DeleteAgentPort for Recorder {
+    type Receipt = u64;
+    type Retry = u64;
+    type Error = &'static str;
+
+    async fn purge(&self) -> PurgeResult {
+        self.effects.lock().unwrap().push(Effect::Purge);
+        poll_fn(|_| {
+            if self.ready.load(Ordering::Acquire) {
+                Poll::Ready(())
+            } else {
+                Poll::Pending
+            }
+        })
+        .await;
+        self.reply
+            .lock()
+            .unwrap()
+            .take()
+            .expect("one provider purge")
+    }
+
+    async fn settle(&self, receipt: u64) -> EffectResult {
+        self.effects.lock().unwrap().push(Effect::Settle(receipt));
+        self.settle_result
+    }
+
+    async fn retry(&self, error: u64) -> EffectResult {
+        self.effects.lock().unwrap().push(Effect::Retry(error));
+        self.retry_result
+    }
+}
+
+#[test]
+fn delete_settlement_waits_for_the_exact_purge_reply() {
+    let recorder = Recorder::new(Ok(Some(17)));
+    recorder.ready.store(false, Ordering::Release);
+    let mut future = std::pin::pin!(execute_agent_delete(&recorder));
+    let mut context = Context::from_waker(Waker::noop());
+    assert!(future.as_mut().poll(&mut context).is_pending());
+    assert_eq!(*recorder.effects.lock().unwrap(), [Effect::Purge]);
+
+    recorder.ready.store(true, Ordering::Release);
+    assert_eq!(
+        future.as_mut().poll(&mut context),
+        Poll::Ready(Ok(Outcome::Published))
+    );
+    assert_eq!(
+        *recorder.effects.lock().unwrap(),
+        [Effect::Purge, Effect::Settle(17)]
+    );
+}
+
+#[test]
+fn delete_refusals_and_guarded_store_results_keep_their_routes() {
+    use DeletePurgeFailure::*;
+    for (reply, result) in [
+        (Ok(None), Outcome::AwaitingQuiescence),
+        (Err(StaleFence), Outcome::StaleFence),
+        (Err(AccessRevoked), Outcome::Superseded),
+    ] {
+        Recorder::new(reply).assert_finished(Ok(result), &[Effect::Purge]);
+    }
+
+    let failure = Recorder::new(Err(Retryable(29)));
+    failure.assert_finished(
+        Ok(Outcome::RetryScheduled),
+        &[Effect::Purge, Effect::Retry(29)],
+    );
+    let mut failure = Recorder::new(Err(Retryable(29)));
+    failure.retry_result = Err("retry store refused");
+    failure.assert_finished(
+        Err("retry store refused"),
+        &[Effect::Purge, Effect::Retry(29)],
+    );
+
+    for outcome in [
+        Ok(Outcome::StaleFence),
+        Ok(Outcome::Superseded),
+        Err("guarded write refused"),
+    ] {
+        let mut evidence = Recorder::new(Ok(Some(19)));
+        evidence.settle_result = outcome;
+        evidence.assert_finished(outcome, &[Effect::Purge, Effect::Settle(19)]);
+    }
+}

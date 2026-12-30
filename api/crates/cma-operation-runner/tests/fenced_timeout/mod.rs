@@ -1,5 +1,6 @@
 use cma_operation_runner::fenced_timeout::*;
 
+mod delete_agent;
 mod driver;
 mod image_update;
 mod prepared_create;

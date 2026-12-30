@@ -753,5 +753,7 @@ mod image_update_client;
 mod retire_sandbox_client;
 #[path = "restart_agent_client.rs"]
 mod restart_agent_client;
+#[path = "delete_agent_client.rs"]
+mod delete_agent_client;
 #[path = "stop_agent_client.rs"]
 mod stop_agent_client;

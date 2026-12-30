@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/delete_agent_rules.rs
++++ b/src/fenced_timeout/delete_agent_rules.rs
+@@ -30,3 +30,3 @@
+         Ok(Some(receipt)) => DeletePurgeAction::Settle(receipt),
+-        Ok(None) => DeletePurgeAction::AwaitingQuiescence,
++        Ok(None) => DeletePurgeAction::StaleFence,
+         Err(DeletePurgeFailure::StaleFence) => DeletePurgeAction::StaleFence,

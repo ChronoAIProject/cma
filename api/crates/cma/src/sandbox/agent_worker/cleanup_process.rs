@@ -8,13 +8,17 @@ use crate::sandbox::agent_process_proof::DurableAgentControlReceipt;
 use crate::sandbox::worker::fenced_timeout::{Confirmed, ExecError, Outcome};
 use cma_am_mongo_primitives::guarded::TransitionOutcome;
 use cma_operation_runner::fenced_timeout::{
+    delete_agent::{execute_agent_delete, DeleteAgentPort},
+    delete_agent_rules::DeletePurgeFailure,
     stop_agent::{execute_agent_stop, StopAgentPort},
     stop_agent_rules::{StopDispatch, StopReply},
 };
 use layer2_core::agent_ownership::TrackedLifecycleLease;
 use layer2_core::sandbox::{lifecycle::ActiveOpLease, Agent};
 use layer3_adapter::{
-    wire::v4::{StopAgentRequest, StopAgentResponse},
+    wire::v4::{
+        PurgeAgentSlotRequest, PurgeAgentSlotResponse, StopAgentRequest, StopAgentResponse,
+    },
     AdapterError,
 };
 
@@ -105,6 +109,69 @@ impl StopAgentPort for StopAgentEffects<'_> {
         constructed(|| self.worker.retry_control_receiver(self.store, self.agent, &lease, error))
             .await
             .map_err(Into::into)
+    }
+}
+
+struct DeleteAgentEffects<'a> {
+    worker: &'a AgentWorker,
+    store: &'a crate::store::MongoSandboxStore,
+    agent: &'a Agent,
+    context: &'a cma_sandbox_ops::agent_worker::support::AgentContext,
+    admitted: &'a ActiveOpLease,
+    request: PurgeAgentSlotRequest,
+    timeout: std::time::Duration,
+}
+
+impl DeleteAgentPort for DeleteAgentEffects<'_> {
+    type Receipt = PurgeAgentSlotResponse;
+    type Retry = AdapterError;
+    type Error = ExecError;
+
+    async fn purge(&self) -> Result<Option<Self::Receipt>, DeletePurgeFailure<Self::Retry>> {
+        match tokio::time::timeout(
+            self.timeout,
+            self.worker
+                .dependencies
+                .adapter
+                .purge_agent_slot(&self.context.runtime, &self.request),
+        )
+        .await
+        {
+            Ok(Ok(receipt)) => Ok(Some(receipt)),
+            Ok(Err(AdapterError::StaleFence { .. })) => Err(DeletePurgeFailure::StaleFence),
+            Ok(Err(AdapterError::AccessRevoked)) => Err(DeletePurgeFailure::AccessRevoked),
+            Ok(Err(error)) => Err(DeletePurgeFailure::Retryable(error)),
+            Err(_) => Ok(None),
+        }
+    }
+
+    async fn settle(&self, receipt: Self::Receipt) -> Result<Outcome, Self::Error> {
+        let finished_at = layer2_core::now_rfc3339();
+        let result = constructed(|| {
+            self.store.finish_active_agent_delete(
+                self.agent,
+                self.admitted,
+                &self.request,
+                &receipt,
+                &finished_at,
+            )
+        })
+        .await?;
+        let confirmed = match result {
+            TransitionOutcome::Applied => Confirmed::Applied(()),
+            TransitionOutcome::StaleFence => Confirmed::StaleFence,
+            TransitionOutcome::Superseded => Confirmed::Superseded,
+        };
+        Ok(confirmed.resolve(Outcome::Published))
+    }
+
+    async fn retry(&self, error: Self::Retry) -> Result<Outcome, Self::Error> {
+        constructed(|| {
+            self.worker
+                .retry_control_receiver(self.store, self.agent, self.admitted, error)
+        })
+        .await
+        .map_err(Into::into)
     }
 }
 
@@ -308,7 +375,7 @@ impl AgentWorker {
             },
             workspace_id: Some(agent.workspace_id.to_string()),
         };
-        let terminal = match lease.op_kind {
+        match lease.op_kind {
             MajorOpKind::StopAgent => {
                 let request = FencedRequest::new_v4(
                     lease.op_fence,
@@ -321,7 +388,7 @@ impl AgentWorker {
                     },
                     provenance,
                 );
-                return execute_agent_stop(&StopAgentEffects {
+                execute_agent_stop(&StopAgentEffects {
                     worker: self,
                     store,
                     agent: &agent,
@@ -331,7 +398,7 @@ impl AgentWorker {
                     request,
                     timeout,
                 })
-                .await;
+                .await
             }
             MajorOpKind::DeleteAgent => {
                 let request = FencedRequest::new_v4(
@@ -346,46 +413,19 @@ impl AgentWorker {
                     },
                     provenance,
                 );
-                let response = match tokio::time::timeout(
+                execute_agent_delete(&DeleteAgentEffects {
+                    worker: self,
+                    store,
+                    agent: &agent,
+                    context: &context,
+                    admitted: lease,
+                    request,
                     timeout,
-                    self.dependencies
-                        .adapter
-                        .purge_agent_slot(&context.runtime, &request),
-                )
-                .await
-                {
-                    Ok(Ok(response)) => response,
-                    Ok(Err(layer3_adapter::AdapterError::StaleFence { .. })) => {
-                        return Ok(Outcome::StaleFence)
-                    }
-                    Ok(Err(layer3_adapter::AdapterError::AccessRevoked)) => {
-                        return Ok(Outcome::Superseded)
-                    }
-                    Ok(Err(error)) => {
-                        let retry = || self.retry_control_receiver(store, &agent, lease, error);
-                        return constructed(retry).await.map_err(Into::into);
-                    }
-                    Err(_) => return Ok(Outcome::AwaitingQuiescence),
-                };
-                let finished_at = layer2_core::now_rfc3339();
-                constructed(|| {
-                    store.finish_active_agent_delete(
-                        &agent,
-                        lease,
-                        &request,
-                        &response,
-                        &finished_at,
-                    )
                 })
-                .await?
+                .await
             }
-            _ => return Err(ExecError::MismatchedProof),
-        };
-        Ok(match terminal {
-            TransitionOutcome::Applied => Outcome::Published,
-            TransitionOutcome::StaleFence => Outcome::StaleFence,
-            TransitionOutcome::Superseded => Outcome::Superseded,
-        })
+            _ => Err(ExecError::MismatchedProof),
+        }
     }
     async fn retry_control_receiver(
         &self,
