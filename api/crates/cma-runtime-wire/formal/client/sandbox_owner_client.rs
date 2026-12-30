@@ -1,0 +1,53 @@
+use cma_runtime_wire::{
+    owner_protocol::{valid_sandbox_owner_token, SandboxOwnerToken},
+    valid_owner_text,
+};
+use vstd::utf8::encode_utf8;
+
+verus! {
+
+pub fn check_owner_text(value: &str, maximum: usize) {
+    proof {
+        reveal_strlit(" ");
+        reveal_strlit("m");
+        assert(encode_utf8(seq!['m']).len() == 1) by (compute);
+    }
+    let blank = valid_owner_text(" ", 10);
+    assert(!blank); // checks owner_text_rule with check_owner_text in sandbox_owner::owner_text_preserves_padding_counts_bytes_and_refuses_controls
+    let member = valid_owner_text("m", 1);
+    assert(member);
+    let accepted = valid_owner_text(value, maximum);
+    assert(accepted ==> value.spec_bytes().len() <= maximum);
+    assert(accepted ==> exists |i: int| 0 <= i < value@.len() && !(#[trigger] value@[i]).is_whitespace());
+    assert(accepted ==> forall |i: int| 0 <= i < value@.len()
+        ==> { let code = (#[trigger] value@[i]) as u32; 32 <= code < 127 || code >= 160 });
+}
+
+pub fn check_sandbox_owner_token(token: SandboxOwnerToken<'_>) {
+    let home = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    proof {
+        reveal_strlit("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+        reveal_strlit("m");
+        reveal_strlit("s");
+        reveal_strlit("b");
+        assert(encode_utf8(seq!['m']).len() == 1) by (compute);
+        assert(encode_utf8(seq!['s']).len() == 1) by (compute);
+        assert(encode_utf8(seq!['b']).len() == 1) by (compute);
+        assert(home.spec_bytes() =~= Seq::new(43, |_: int| b'a')) by (compute);
+    }
+    let current = SandboxOwnerToken {
+        protocol: 1, member: "m", epoch: 3, sandbox: "s", generation: 2, boot: "b", home,
+    };
+    let wrong_version = valid_sandbox_owner_token(SandboxOwnerToken { protocol: 2, ..current });
+    assert(!wrong_version); // checks sandbox_owner_token_result with check_sandbox_owner_token in sandbox_owner::sandbox_owner_requires_the_current_wire_version_and_each_token_field
+    let admitted = valid_sandbox_owner_token(current);
+    assert(admitted);
+
+    let accepted = valid_sandbox_owner_token(token);
+    assert(accepted ==> token.protocol == 1 && token.epoch > 0 && token.generation > 0);
+    assert(accepted ==> token.home.spec_bytes().len() == 43
+        && token.member.spec_bytes().len() <= 128 && token.boot.spec_bytes().len() <= 128
+        && token.sandbox.spec_bytes().len() <= 256);
+}
+
+}

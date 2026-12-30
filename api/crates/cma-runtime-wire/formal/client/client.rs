@@ -100,3 +100,5 @@ include!("stale_turn_image_client.rs");
 include!("canonical_uuid_client.rs");
 
 include!("receiver_authority_client.rs");
+
+include!("sandbox_owner_client.rs");

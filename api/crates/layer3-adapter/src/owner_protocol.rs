@@ -330,26 +330,22 @@ pub struct SandboxTransportOwner {
     pub epoch: u64,
 }
 
+pub use cma_runtime_wire::owner_protocol::SandboxOwnerToken;
+
 impl SandboxTransportOwner {
+    // formal: core — Project every token field into the wire check and retain the adapter refusal. | owner_protocol::valid_sandbox_owner_token
     pub fn validate(&self) -> crate::Result<()> {
-        if self.protocol != OWNER_PROTOCOL_VERSION
-            || self.epoch == 0
-            || self.runtime.generation == 0
-            || !crate::valid_home_identity(&self.runtime.home_identity)
-            || self.runtime.sandbox_id.trim().is_empty()
-            || self.runtime.sandbox_id.len() > 256
-            || self.runtime.boot_id.trim().is_empty()
-            || self.runtime.boot_id.len() > 128
-            || self.instance_id.trim().is_empty()
-            || self.instance_id.len() > 128
-            || [
-                &self.runtime.sandbox_id,
-                &self.runtime.boot_id,
-                &self.instance_id,
-            ]
-            .iter()
-            .any(|value| value.chars().any(char::is_control))
-        {
+        use cma_runtime_wire::owner_protocol::valid_sandbox_owner_token;
+
+        if !valid_sandbox_owner_token(SandboxOwnerToken {
+            protocol: self.protocol,
+            member: &self.instance_id,
+            epoch: self.epoch,
+            sandbox: &self.runtime.sandbox_id,
+            generation: self.runtime.generation,
+            boot: &self.runtime.boot_id,
+            home: &self.runtime.home_identity,
+        }) {
             return Err(crate::AdapterError::Rejected(
                 "invalid Sandbox transport ownership token".into(),
             ));

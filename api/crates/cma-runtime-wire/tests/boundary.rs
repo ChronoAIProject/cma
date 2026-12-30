@@ -101,3 +101,6 @@ mod bounded_text;
 
 #[path = "boundary/receiver_authority.rs"]
 mod receiver_authority;
+
+#[path = "boundary/sandbox_owner.rs"]
+mod sandbox_owner;

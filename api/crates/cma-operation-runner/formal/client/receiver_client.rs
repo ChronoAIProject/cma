@@ -19,12 +19,9 @@ use cma_operation_runner::receiver::{
     receiver_challenge_admission, receiver_grant_matches, receiver_operation_expiry, receiver_remaining_ms, receiver_retry_batch, receiver_runtime_binding, require_retryable, retirement_grace_elapsed, retirement_timer_action, takeover_read,
     DrainCause, DrainRevocation, HandoffFailure, PresentReceiver, ReceiverChallenge, ReceiverGrantCustody, ReceiverGrantObservation, ReceiverIdentity, ReviveFrom, TakeoverTarget,
 };
-use cma_sandbox_domain::{
-    lease::OpExecPhase,
-    ownership::OwnershipError,
-    placement::{bucket_has_shard, buckets_sorted, WorkScope},
-    status::SandboxStatus,
-};
+use cma_runtime_wire::owner_protocol::SandboxOwnerToken;
+use cma_sandbox_domain::{lease::OpExecPhase, ownership::OwnershipError, placement::bucket_has_shard};
+use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 
@@ -356,45 +353,57 @@ pub fn check_renewed_receiver_deadline(previous: bool, renewed: bool, until: u64
 
 pub fn check_worker_receiver_authority(operation: MajorOpKind, member: &str, epoch: u64,
     sandbox: &str, retained: Option<RetainedReceiver<'_>>, observed: WorkerReceiverAuthority<'_>) {
-    proof { reveal_strlit("runtime"); }
-    let wrong = worker_receiver_authorizes(MajorOpKind::PauseSandbox, "member", 2, "sandbox",
+    let home = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    proof {
+        reveal_strlit("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+        reveal_strlit("runtime");
+        reveal_strlit("m");
+        reveal_strlit("s");
+        reveal_strlit("b");
+        reveal_strlit("home");
+        assert(encode_utf8(seq!['m']).len() == 1) by (compute);
+        assert(encode_utf8(seq!['s']).len() == 1) by (compute);
+        assert(encode_utf8(seq!['b']).len() == 1) by (compute);
+        assert(encode_utf8(seq!['h', 'o', 'm', 'e']).len() == 4) by (compute);
+        assert(home.spec_bytes() =~= Seq::new(43, |_: int| b'a')) by (compute);
+    }
+    let token = SandboxOwnerToken {
+        protocol: 1, member: "m", epoch: 2, sandbox: "s", generation: 2, boot: "b", home,
+    };
+    let malformed = worker_receiver_authorizes(MajorOpKind::ReviveSandbox, "m", 2, "s",
+        None, WorkerReceiverAuthority {
+            token: SandboxOwnerToken { home: "home", ..token }, handle: "runtime", live: true,
+        });
+    assert(!malformed); // checks worker_receiver_authority_result with check_worker_receiver_authority in receiver_cases::worker_receiver_pins_the_pause_binding_and_live_owner
+    let wrong = worker_receiver_authorizes(MajorOpKind::PauseSandbox, "m", 2, "s",
         Some(RetainedReceiver {
             generation: 1,
-            identity: ReceiverIdentity { runtime: "runtime", boot: "boot", home: "home" },
+            identity: ReceiverIdentity { runtime: "runtime", boot: "b", home },
         }),
-        WorkerReceiverAuthority {
-            owner_valid: true, member: "member", epoch: 2, sandbox: "sandbox", live: true,
-            receiver: RetainedReceiver {
-                generation: 2,
-                identity: ReceiverIdentity { runtime: "runtime", boot: "boot", home: "home" },
-            },
-        });
-    assert(!wrong); // checks worker_receiver_authority_result with check_worker_receiver_authority in receiver_cases::worker_receiver_pins_the_pause_binding_and_live_owner
-    let revive = worker_receiver_authorizes(MajorOpKind::ReviveSandbox, "member", 2, "sandbox",
-        None, WorkerReceiverAuthority {
-            owner_valid: true, member: "member", epoch: 2, sandbox: "sandbox", live: true,
-            receiver: RetainedReceiver {
-                generation: 2,
-                identity: ReceiverIdentity { runtime: "runtime", boot: "boot", home: "home" },
-            },
-        });
+        WorkerReceiverAuthority { token, handle: "runtime", live: true });
+    assert(!wrong);
+    let revive = worker_receiver_authorizes(MajorOpKind::ReviveSandbox, "m", 2, "s",
+        None, WorkerReceiverAuthority { token, handle: "runtime", live: true });
     assert(revive);
+
     let ghost expected = retained;
     let ghost actual = observed;
     let result = worker_receiver_authorizes(operation, member, epoch, sandbox, retained, observed);
-    assert(result ==> actual.owner_valid && actual.live && epoch > 0
-        && actual.epoch == epoch && actual.sandbox@ == sandbox@ && actual.member@ == member@
-        && actual.receiver.identity.runtime@.len() != 0);
+    assert(result ==> actual.live && epoch > 0 && actual.token.protocol == 1
+        && actual.token.epoch == epoch && actual.token.generation > 0
+        && actual.token.sandbox@ == sandbox@ && actual.token.member@ == member@
+        && actual.handle@.len() != 0 && actual.token.home.spec_bytes().len() == 43);
+    assert(result ==> actual.token.boot.spec_bytes().len() <= 128
+        && actual.token.member.spec_bytes().len() <= 128 && actual.token.sandbox.spec_bytes().len() <= 256);
+    assert(result ==> exists |i: int| 0 <= i < actual.token.boot@.len()
+        && !(#[trigger] actual.token.boot@[i]).is_whitespace());
     assert(result && operation is PauseSandbox ==> match expected {
         None => false,
-        Some(pin) => pin.generation == actual.receiver.generation
-            && pin.identity.runtime@ == actual.receiver.identity.runtime@
-            && pin.identity.boot@ == actual.receiver.identity.boot@
-            && pin.identity.home@ == actual.receiver.identity.home@,
+        Some(pin) => pin.generation == actual.token.generation
+            && pin.identity.runtime@ == actual.handle@
+            && pin.identity.boot@ == actual.token.boot@
+            && pin.identity.home@ == actual.token.home@,
     });
-    assert(!result && actual.owner_valid && actual.live && epoch > 0
-        && actual.epoch == epoch && actual.sandbox@ == sandbox@ && actual.member@ == member@
-        && actual.receiver.identity.runtime@.len() != 0 ==> operation is PauseSandbox);
 }
 
 pub fn check_worker_unbound_create(operation: MajorOpKind, target: TakeoverTarget, live: bool) {

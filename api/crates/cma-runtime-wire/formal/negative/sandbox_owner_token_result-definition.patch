@@ -1,0 +1,6 @@
+--- a/src/sandbox_owner_spec.rs
++++ b/src/sandbox_owner_spec.rs
+@@ -8,3 +8,2 @@
+     valid <==> {
+-        &&& token.protocol == OWNER_PROTOCOL_VERSION
+         &&& token.epoch > 0 && token.generation > 0

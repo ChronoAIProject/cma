@@ -61,6 +61,7 @@ pub mod workspace;
 
 pub use agent::{AgentSkill, AgentSlot, HomeFile, HomeSymlink};
 pub use agent_skill_install::{AgentSkillInstallReceipt, AgentSkillInstallRequest};
+pub use bounded_text::valid_owner_text;
 pub use conversation::PermissionLocator;
 pub use github_repository_scope::GithubRepositoryScope;
 pub use runtime::{

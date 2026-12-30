@@ -29,6 +29,7 @@ use cma_operation_runner::receiver::{
     TakeoverRead, TakeoverTarget, WorkerLeaseAcquisition, WorkerReceiverAuthority, WorkerReclaim,
     RETRIES_PER_PASS,
 };
+use cma_runtime_wire::owner_protocol::SandboxOwnerToken;
 use cma_sandbox_domain::{
     lease::{ActiveOpLease, MajorOpKind, OpExecPhase},
     ownership::OwnershipError,
@@ -1542,21 +1543,28 @@ fn cached_receiver_requires_the_exact_scope_owner_and_runtime() {
 
 #[test]
 fn worker_receiver_pins_the_pause_binding_and_live_owner() {
+    let home = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     let retained = || RetainedReceiver {
         generation: 2,
         identity: ReceiverIdentity {
             runtime: "runtime",
             boot: "boot",
-            home: "home",
+            home,
         },
     };
-    let receiver = || WorkerReceiverAuthority {
-        owner_valid: true,
+    let token = SandboxOwnerToken {
+        protocol: 1,
         member: "member",
         epoch: 3,
         sandbox: "sandbox",
+        generation: 2,
+        boot: "boot",
+        home,
+    };
+    let receiver = |token| WorkerReceiverAuthority {
+        token,
+        handle: "runtime",
         live: true,
-        receiver: retained(),
     };
     let pause = |receiver| {
         worker_receiver_authorizes(
@@ -1568,54 +1576,81 @@ fn worker_receiver_pins_the_pause_binding_and_live_owner() {
             receiver,
         )
     };
-    assert!(pause(receiver()));
-    for refused in [
-        WorkerReceiverAuthority {
-            owner_valid: false,
-            ..receiver()
-        },
-        WorkerReceiverAuthority {
+    assert!(pause(receiver(token)));
+    for altered in [
+        SandboxOwnerToken {
             member: "other",
-            ..receiver()
+            ..token
         },
-        WorkerReceiverAuthority {
+        SandboxOwnerToken {
             sandbox: "other",
-            ..receiver()
+            ..token
         },
-        WorkerReceiverAuthority {
-            epoch: 4,
-            ..receiver()
-        },
-        WorkerReceiverAuthority {
-            live: false,
-            ..receiver()
-        },
-        WorkerReceiverAuthority {
-            receiver: RetainedReceiver {
-                generation: 4,
-                ..retained()
-            },
-            ..receiver()
+        SandboxOwnerToken { epoch: 4, ..token },
+        SandboxOwnerToken {
+            generation: 4,
+            ..token
         },
     ] {
-        assert!(!pause(refused));
+        assert!(!pause(receiver(altered)));
     }
+    assert!(!pause(WorkerReceiverAuthority {
+        live: false,
+        ..receiver(token)
+    }));
+    assert!(!pause(WorkerReceiverAuthority {
+        handle: "",
+        ..receiver(token)
+    }));
     assert!(!worker_receiver_authorizes(
         MajorOpKind::PauseSandbox,
         "member",
         3,
         "sandbox",
         None,
-        receiver()
+        receiver(token)
     ));
-    assert!(worker_receiver_authorizes(
-        MajorOpKind::ReviveSandbox,
-        "member",
-        3,
-        "sandbox",
-        None,
-        receiver()
-    ));
+
+    let revive = |token| {
+        worker_receiver_authorizes(
+            MajorOpKind::ReviveSandbox,
+            "member",
+            3,
+            "sandbox",
+            None,
+            receiver(token),
+        )
+    };
+    assert!(revive(token));
+    assert!(revive(SandboxOwnerToken {
+        generation: 4,
+        ..token
+    }));
+    for malformed in [
+        SandboxOwnerToken {
+            protocol: 0,
+            ..token
+        },
+        SandboxOwnerToken {
+            generation: 0,
+            ..token
+        },
+        SandboxOwnerToken { boot: "", ..token },
+        SandboxOwnerToken {
+            boot: "\u{2003}",
+            ..token
+        },
+        SandboxOwnerToken {
+            boot: "boot\u{009f}",
+            ..token
+        },
+        SandboxOwnerToken {
+            home: "home",
+            ..token
+        },
+    ] {
+        assert!(!revive(malformed));
+    }
 }
 
 #[test]

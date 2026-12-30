@@ -2231,6 +2231,7 @@ items = [
     "owner_protocol::SandboxOwnerWatermark::receiver",
     "owner_protocol::SandboxOwnerWatermark::record",
     "owner_protocol::SandboxOwnerWatermark::validate_receiver",
+    "owner_protocol::SandboxOwnerToken",
     "owner_protocol::SandboxTransportOwner",
     "owner_protocol::SandboxTransportOwner::epoch",
     "owner_protocol::SandboxTransportOwner::from_header",

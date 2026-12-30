@@ -1,0 +1,6 @@
+--- a/src/bounded_text_spec.rs
++++ b/src/bounded_text_spec.rs
+@@ -39,3 +39,2 @@
+         &&& forall |i: int| 0 <= i < text.len() ==> !control_scalar(#[trigger] text[i])
+-        &&& exists |i: int| 0 <= i < text.len() && !(#[trigger] text[i]).is_whitespace()
+     }

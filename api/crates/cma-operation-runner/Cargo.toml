@@ -7,6 +7,7 @@ publish.workspace = true
 
 [dependencies]
 cma-operation.workspace = true
+cma-runtime-wire = { path = "../cma-runtime-wire" }
 cma-sandbox-domain.workspace = true
 
 [lints.rust]
@@ -446,12 +447,9 @@ items = [
     "receiver::RetainedReceiver::generation",
     "receiver::RetainedReceiver::identity",
     "receiver::WorkerReceiverAuthority",
-    "receiver::WorkerReceiverAuthority::owner_valid",
-    "receiver::WorkerReceiverAuthority::member",
-    "receiver::WorkerReceiverAuthority::epoch",
-    "receiver::WorkerReceiverAuthority::sandbox",
+    "receiver::WorkerReceiverAuthority::token",
+    "receiver::WorkerReceiverAuthority::handle",
     "receiver::WorkerReceiverAuthority::live",
-    "receiver::WorkerReceiverAuthority::receiver",
     "receiver::worker_receiver_authorizes",
     "receiver::worker_unbound_create_authorizes",
     "receiver::ReceiverAcknowledgement",

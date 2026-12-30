@@ -1,5 +1,6 @@
 //! Decisions for receiver confirmation, recovery, containment, and drain.
 
+use cma_runtime_wire::owner_protocol::{valid_sandbox_owner_token, SandboxOwnerToken};
 use cma_sandbox_domain::{
     lease::{ActiveOpLease, MajorOpKind, OpExecPhase},
     ownership::OwnershipError,
@@ -718,12 +719,9 @@ pub struct RetainedReceiver<'a> {
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct WorkerReceiverAuthority<'a> {
-    pub owner_valid: bool,
-    pub member: &'a str,
-    pub epoch: u64,
-    pub sandbox: &'a str,
+    pub token: SandboxOwnerToken<'a>,
+    pub handle: &'a str,
     pub live: bool,
-    pub receiver: RetainedReceiver<'a>,
 }
 
 /// Rule — An acknowledged receiver must be live and match the admitted owner.
@@ -737,12 +735,11 @@ pub fn worker_receiver_authorizes(
     retained: Option<RetainedReceiver<'_>>,
     observed: WorkerReceiverAuthority<'_>,
 ) -> bool {
-    if epoch == 0
-        || !observed.owner_valid
-        || observed.receiver.identity.runtime.is_empty()
-        || observed.epoch != epoch
-        || observed.member != member
-        || observed.sandbox != sandbox
+    if !valid_sandbox_owner_token(observed.token)
+        || observed.handle.is_empty()
+        || observed.token.epoch != epoch
+        || observed.token.member != member
+        || observed.token.sandbox != sandbox
         || !observed.live
     {
         return false;
@@ -752,10 +749,10 @@ pub fn worker_receiver_authorizes(
     }
     match retained {
         Some(expected) => {
-            observed.receiver.generation == expected.generation
-                && observed.receiver.identity.runtime == expected.identity.runtime
-                && observed.receiver.identity.boot == expected.identity.boot
-                && observed.receiver.identity.home == expected.identity.home
+            observed.token.generation == expected.generation
+                && observed.handle == expected.identity.runtime
+                && observed.token.boot == expected.identity.boot
+                && observed.token.home == expected.identity.home
         }
         None => false,
     }

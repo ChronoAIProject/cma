@@ -1,3 +1,4 @@
+use cma_runtime_wire::owner_protocol::sandbox_owner_token_result;
 use cma_sandbox_domain::{lease::lease_facts, placement::bucket_assignment_result};
 
 verus! {
@@ -202,17 +203,17 @@ pub open spec fn renewed_receiver_deadline_result<D>(previous_live: bool, renewe
 pub open spec fn worker_receiver_authority_result(operation: MajorOpKind, member: &str,
     epoch: u64, sandbox: &str, retained: Option<RetainedReceiver<'_>>,
     observed: WorkerReceiverAuthority<'_>, result: bool) -> bool {
-    let binding = observed.receiver;
+    let token = observed.token;
     let expected_owner = (member@, epoch, sandbox@);
-    let actual_owner = (observed.member@, observed.epoch, observed.sandbox@);
+    let actual_owner = (token.member@, token.epoch, token.sandbox@);
     let retained_matches = match retained {
         None => false,
         Some(expected) =>
-            (binding.generation, binding.identity.runtime@, binding.identity.boot@, binding.identity.home@)
+            (token.generation, observed.handle@, token.boot@, token.home@)
             == (expected.generation, expected.identity.runtime@, expected.identity.boot@, expected.identity.home@),
     };
-    result <==> actual_owner == expected_owner && epoch > 0 && observed.owner_valid && observed.live
-        && binding.identity.runtime@.len() > 0 && (operation is PauseSandbox ==> retained_matches)
+    result <==> actual_owner == expected_owner && sandbox_owner_token_result(token, true)
+        && observed.live && observed.handle@.len() > 0 && (operation is PauseSandbox ==> retained_matches)
 }
 
 pub open spec fn worker_unbound_create_result(operation: MajorOpKind, target: TakeoverTarget,

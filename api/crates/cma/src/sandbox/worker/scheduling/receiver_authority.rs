@@ -14,6 +14,7 @@ use layer2_core::agent_ownership::ScopedCandidate;
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::SandboxId;
+use layer3_adapter::owner_protocol::SandboxOwnerToken;
 use layer3_adapter::wire::v4::RuntimeIdentity;
 use layer3_adapter::{RetainedStartupPolicyPredecessor, RuntimeHandle};
 use tokio::time::{sleep_until, Instant};
@@ -36,7 +37,7 @@ pub(in crate::sandbox) use provider_replay::{
 };
 use provider_replay::{read_provider_replay, ProviderReplay};
 
-// formal: core — Project wire validation, the sampled deadline and the exact retained target. | receiver::worker_receiver_authorizes
+// formal: core — Project the wire token, the sampled deadline and the exact retained target. | receiver::worker_receiver_authorizes
 fn authorizes_operation(claim: &OperationContext, authority: &SandboxOperationAuthority) -> bool {
     match authority {
         SandboxOperationAuthority::Receiver(receiver) => {
@@ -63,19 +64,17 @@ fn authorizes_operation(claim: &OperationContext, authority: &SandboxOperationAu
                 claim.sandbox_id.as_str(),
                 retained,
                 WorkerReceiverAuthority {
-                    owner_valid: owner.validate().is_ok(),
-                    member: &owner.instance_id,
-                    epoch: owner.epoch,
-                    sandbox: &owner.runtime.sandbox_id,
-                    live: Instant::now() < receiver.valid_until,
-                    receiver: RetainedReceiver {
+                    token: SandboxOwnerToken {
+                        protocol: owner.protocol,
+                        member: &owner.instance_id,
+                        epoch: owner.epoch,
+                        sandbox: &owner.runtime.sandbox_id,
                         generation: owner.runtime.generation,
-                        identity: ReceiverIdentity {
-                            runtime: receiver.handle.as_str(),
-                            boot: &owner.runtime.boot_id,
-                            home: &owner.runtime.home_identity,
-                        },
+                        boot: &owner.runtime.boot_id,
+                        home: &owner.runtime.home_identity,
                     },
+                    handle: receiver.handle.as_str(),
+                    live: Instant::now() < receiver.valid_until,
                 },
             )
         }
