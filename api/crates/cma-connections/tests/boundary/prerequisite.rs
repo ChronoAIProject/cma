@@ -25,6 +25,10 @@ enum Effect {
     ExactScope(RepositoryScopeStatus),
     Identity(Result<(), SandboxCredentialPrerequisiteError>),
     Requirements,
+    ProviderRows {
+        requested: Vec<ServiceId>,
+        rows: Vec<ServiceRequirement>,
+    },
 }
 
 struct Script(Mutex<VecDeque<Effect>>);
@@ -107,7 +111,14 @@ impl ServiceConnectionBroker for Script {
         services: &[ServiceId],
     ) -> Result<Vec<ServiceRequirement>, ServiceConnectionError> {
         assert_eq!(owner.as_str(), "owner");
-        assert!(matches!(self.next(), Effect::Requirements));
+        match self.next() {
+            Effect::Requirements => {}
+            Effect::ProviderRows { requested, rows } => {
+                assert_eq!(services, requested);
+                return Ok(rows);
+            }
+            _ => panic!("provider checked out of order"),
+        }
         assert_eq!(services, ["before", "after"].map(ServiceId::new));
         Ok(vec![
             ServiceRequirement {
@@ -241,6 +252,58 @@ async fn prerequisite_without_a_selected_repository_checks_identity_then_service
             services: vec![ServiceId::new("after")],
         })
     );
+}
+
+#[tokio::test]
+async fn prerequisite_requires_one_provider_row_per_distinct_requested_service() {
+    let unavailable = Err(SandboxCredentialPrerequisiteError::Unavailable(
+        "required connections could not be verified".into(),
+    ));
+    let cases: &[(&[&str], &[&str], _)] = &[
+        (&[], &[], Ok(())),
+        (&["before", "after", "before"], &["after", "before"], Ok(())),
+        (&["before", "after"], &["before"], unavailable.clone()),
+        (
+            &["before", "after"],
+            &["before", "foreign"],
+            unavailable.clone(),
+        ),
+        (
+            &["before", "after"],
+            &["before", "before"],
+            unavailable.clone(),
+        ),
+        (
+            &["before", "after"],
+            &["before", "after", "after"],
+            unavailable,
+        ),
+    ];
+    for (requested, reported, expected) in cases {
+        let requested: Vec<_> = requested.iter().map(|id| ServiceId::new(*id)).collect();
+        let rows = reported
+            .iter()
+            .map(|id| ServiceRequirement {
+                service: ServiceId::new(*id),
+                state: ServiceRequirementState::Satisfied,
+            })
+            .collect();
+        let facts = SandboxPrerequisiteFacts::Managed {
+            services: requested.clone(),
+            repository: None,
+        };
+        assert_eq!(
+            check(
+                facts,
+                [
+                    Effect::Identity(Ok(())),
+                    Effect::ProviderRows { requested, rows }
+                ],
+            )
+            .await,
+            *expected,
+        );
+    }
 }
 
 #[tokio::test]
