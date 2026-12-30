@@ -1,23 +1,26 @@
-//! Independent erasure evidence for missing admitted Trigger inputs.
-use super::{documents, driver_error, MongoTriggerDefinitionStore};
-use layer2_core::trigger_domain::{PublicTriggerId, TriggerId, TriggerStoreError};
-use mongodb::bson::doc;
+//! Independent retained revision evidence for missing admitted Trigger inputs.
 
-pub(super) async fn prove(
-    store: &MongoTriggerDefinitionStore,
+use layer2_core::trigger_domain::{PublicTriggerId, TriggerId, TriggerStoreError};
+use mongodb::bson::{doc, Document};
+use mongodb::Collection;
+
+use crate::trigger_definition_documents::{read_revision, revision_fenced};
+
+pub async fn revision_proves_erasure(
+    revisions: &Collection<Document>,
     id: &TriggerId,
     digest: &str,
     public_id: &PublicTriggerId,
 ) -> Result<bool, TriggerStoreError> {
-    let row = store
-        .revisions
+    let row = revisions
         .find_one(doc! {"trigger_id":id.as_str(),"record.digest":digest})
         .sort(doc! {"revision":1_i32})
         .await
-        .map_err(|error| driver_error("read publisher erasure evidence", error))?;
+        .map_err(|error| {
+            TriggerStoreError::Unavailable(format!("read publisher erasure evidence: {error}"))
+        })?;
     if let Some(row) = row {
-        // Validate the complete immutable record before trusting any marker.
-        let stored = documents::read_revision(&row)?;
+        let stored = read_revision(&row)?;
         if stored.trigger_id != id.as_str()
             || stored.revision.digest != digest
             || &stored.public_id != public_id
@@ -26,19 +29,9 @@ pub(super) async fn prove(
                 "publisher erasure evidence crossed its Launch identity".into(),
             ));
         }
-        if stored.revision.publisher_deleted || documents::revision_fenced(&row)? {
+        if stored.revision.publisher_deleted || revision_fenced(&row)? {
             return Ok(true);
         }
     }
-    let database = store.client.database(&store.definitions.namespace().db);
-    crate::store::account_deletions::trigger_erasure::prove(&database, id)
-        .await
-        .map_err(|error| match error {
-            crate::store::account_deletions::trigger_erasure::Error::Driver(error) => {
-                driver_error("read durable publisher erasure record", error)
-            }
-            crate::store::account_deletions::trigger_erasure::Error::Corrupt => {
-                TriggerStoreError::Corrupt("invalid durable publisher erasure record".into())
-            }
-        })
+    Ok(false)
 }

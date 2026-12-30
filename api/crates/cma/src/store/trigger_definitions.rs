@@ -35,7 +35,41 @@ mod launches;
 mod mutations;
 mod profile_resolution;
 mod publication;
-mod publisher_erasure;
+mod publisher_erasure {
+    //! Check account erasure inventory after the retained revision check.
+
+    use super::{driver_error, MongoTriggerDefinitionStore};
+    use layer2_core::trigger_domain::{PublicTriggerId, TriggerId, TriggerStoreError};
+
+    pub(super) async fn prove(
+        store: &MongoTriggerDefinitionStore,
+        id: &TriggerId,
+        digest: &str,
+        public_id: &PublicTriggerId,
+    ) -> Result<bool, TriggerStoreError> {
+        if cma_trigger::trigger_publisher_erasure::revision_proves_erasure(
+            &store.revisions,
+            id,
+            digest,
+            public_id,
+        )
+        .await?
+        {
+            return Ok(true);
+        }
+        let database = store.client.database(&store.definitions.namespace().db);
+        crate::store::account_deletions::trigger_erasure::prove(&database, id)
+            .await
+            .map_err(|error| match error {
+                crate::store::account_deletions::trigger_erasure::Error::Driver(error) => {
+                    driver_error("read durable publisher erasure record", error)
+                }
+                crate::store::account_deletions::trigger_erasure::Error::Corrupt => {
+                    TriggerStoreError::Corrupt("invalid durable publisher erasure record".into())
+                }
+            })
+    }
+}
 mod queries;
 
 pub(super) const TRIGGER_DEFINITIONS: &str = "trigger_definitions";

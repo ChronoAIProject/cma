@@ -25,6 +25,7 @@ pub mod rules;
 pub mod trigger_definition_document_rules;
 pub mod trigger_definition_documents;
 pub mod trigger_definition_indexes;
+pub mod trigger_publisher_erasure;
 mod worker;
 
 pub use domain::{

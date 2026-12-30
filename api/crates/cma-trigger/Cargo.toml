@@ -51,6 +51,8 @@ items = [
     "trigger_definition_document_rules",
     "trigger_definition_document_rules::archive_projection_matches",
     "trigger_definition_document_rules::publisher_tombstone_valid",
+    "trigger_publisher_erasure",
+    "trigger_publisher_erasure::revision_proves_erasure",
     "trigger_definition_document_rules::revision_fence",
     "trigger_definition_document_rules::RevisionFenceFlag",
     "trigger_definition_document_rules::RevisionFenceFlag::Missing",
