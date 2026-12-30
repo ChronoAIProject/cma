@@ -1,3 +1,5 @@
+use crate::first_message_shape::first_message_text_matches;
+
 verus! {
 pub open spec fn keep_alive_rule(cause: InactivityPauseCause, result: bool) -> bool { result == (cause != InactivityPauseCause::PlatformSpendStop) }
 pub open spec fn elapsed_strict(now: u64, at: u64, seconds: u64) -> bool { now as int > at as int + seconds as int }
@@ -9,8 +11,11 @@ pub open spec fn inactivity_time_rule(now: Option<u64>, at: Option<u64>, seconds
 pub open spec fn quiet_header_rule(active: bool, runtime_valid: bool, live_count: usize, allow_empty: bool, r: Option<QuietRefusal>) -> bool {
     match r { None => active && runtime_valid && (live_count > 0 || allow_empty), Some(QuietRefusal::SandboxNotActive) => !active, Some(QuietRefusal::InvalidRuntime) => active && !runtime_valid, Some(QuietRefusal::NoLiveAgents) => active && runtime_valid && live_count == 0 && !allow_empty, _ => false }
 }
-pub open spec fn conversation_rule(identity: Option<(bool, usize)>, generation: Option<u64>, last_seq: u64, r: bool) -> bool {
-    r == (identity.is_some() && identity.unwrap().0 && identity.unwrap().1 <= 512 && generation.is_some() && generation.unwrap() > 0 && last_seq > 0)
+pub open spec fn conversation_rule(identity: Option<&str>, generation: Option<u64>, last_seq: u64, r: bool) -> bool {
+    r == (
+        identity is Some && first_message_text_matches(identity->0, 512, true)
+        && generation is Some && generation->0 > 0 && last_seq > 0
+    )
 }
 pub open spec fn quiet_agent_rule(quiet: bool, conversation_complete: bool, active_turn: Option<u64>, work_pending: bool, stop_requested: bool, queued: bool, command: bool, session: bool, r: Option<QuietRefusal>) -> bool {
     let work = active_turn.is_some() || work_pending || stop_requested || queued;

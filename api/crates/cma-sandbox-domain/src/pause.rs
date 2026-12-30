@@ -1,5 +1,7 @@
 //! Pure eligibility decisions for automatic maintenance using current observations.
 
+use crate::first_message_shape::valid_first_message_text;
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -90,13 +92,13 @@ pub fn quiet_header(
 // Rule — The conversation must have nonblank bounded identity, positive runtime generation and a durable log head.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures conversation_rule(identity, generation, last_seq, result)))]
 pub fn complete_conversation(
-    identity: Option<(bool, usize)>,
+    identity: Option<&str>,
     generation: Option<u64>,
     last_seq: u64,
 ) -> bool {
     match (identity, generation) {
-        (Some((nonblank, bytes)), Some(generation)) => {
-            nonblank && bytes <= 512 && generation > 0 && last_seq > 0
+        (Some(identity), Some(generation)) => {
+            valid_first_message_text(identity, 512) && generation > 0 && last_seq > 0
         }
         _ => false,
     }

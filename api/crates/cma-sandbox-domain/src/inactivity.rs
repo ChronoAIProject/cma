@@ -289,13 +289,10 @@ pub fn inactivity_pause_notice(pause_after_seconds: u64) -> String {
     )
 }
 
-// formal: open — Prove the conversation fields are derived from the same record.
+// formal: core — Pass the original conversation text, generation and sequence to complete_conversation. | pause::complete_conversation
 fn complete_conversation_identity(activity: &SandboxAgentActivity) -> bool {
     complete_conversation(
-        activity
-            .conversation_id
-            .as_deref()
-            .map(|id| (!id.trim().is_empty(), id.len())),
+        activity.conversation_id.as_deref(),
         activity.runtime_generation,
         activity.last_seq,
     )

@@ -20,8 +20,14 @@ fn quiet_header_rule() {
 
 #[test]
 fn conversation_rule() {
-    let result = complete_conversation(Some((true, 513)), Some(1), 1);
+    let too_long = "a".repeat(513);
+    let result = complete_conversation(Some(&too_long), Some(1), 1);
     assert!(!result);
+    let exact = "é".repeat(256);
+    assert!(complete_conversation(Some(&exact), Some(1), 1));
+    assert!(!complete_conversation(Some("\t\u{2003}"), Some(1), 1));
+    assert!(!complete_conversation(Some("c"), Some(0), 1));
+    assert!(!complete_conversation(Some("c"), Some(1), 0));
 }
 
 #[test]
