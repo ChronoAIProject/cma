@@ -65,14 +65,8 @@ impl OperationContext {
                 controller,
             } => ReceiverQuiescence::Allocation {
                 id: allocation_id.as_str(),
-                claim: match claim {
-                    Some(record) => Some(record.identity()),
-                    None => None,
-                },
-                controller: match controller {
-                    Some(record) => Some(record.identity()),
-                    None => None,
-                },
+                claim: projected_provider_object(claim),
+                controller: projected_provider_object(controller),
             },
             QuiescenceTarget::AgentSlot {
                 runtime_id,
@@ -197,5 +191,16 @@ impl QuiescenceTarget {
             Self::AgentSlot { .. } => "rollback.fence_agent_slot",
             Self::RetainedRuntime { .. } => "rollback.fence_runtime_transition",
         }
+    }
+}
+
+// Rule — Preserve absence and borrow a present provider object's UID and version without swapping them.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures provider_projection(version, result),
+))]
+pub fn projected_provider_object(version: &Option<ProviderObjectVersion>) -> Option<(&str, &str)> {
+    match version {
+        None => None,
+        Some(record) => Some(record.identity()),
     }
 }

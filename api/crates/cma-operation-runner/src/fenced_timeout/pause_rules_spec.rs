@@ -1,0 +1,98 @@
+verus! {
+
+pub open spec fn pause_action_result(
+    resource: &OperationResource,
+    claimed_id: &str,
+    observed_id: &str,
+    kind: MajorOpKind,
+    phase: OpExecPhase,
+    status: SandboxStatus,
+    result: PauseAction,
+) -> bool {
+    let admitted = resource is Sandbox && claimed_id@ == observed_id@
+        && kind is PauseSandbox && status is Pausing;
+    &&& (result is Refuse <==> !admitted)
+    &&& (result is Suspend <==> admitted && phase is Executing)
+    &&& (result is ConfirmCancellation <==> admitted && phase is FencingRollback)
+}
+
+pub open spec fn pause_generation_result(binding: Option<u64>, claimed: u64, result: bool) -> bool {
+    result <==> binding is Some && binding->Some_0 == claimed
+}
+
+pub open spec fn rollback_receiver_scope_result(
+    scoped: bool, entry_phase: OpExecPhase, fenced_phase: OpExecPhase, result: bool,
+) -> bool {
+    result <==> !(scoped && entry_phase != fenced_phase)
+}
+
+pub open spec fn effect_with_current_custody_result<T, Delay, Wake>(
+    observed: Result<T, PhaseBError<Delay, Wake>>,
+    current: bool,
+    result: Result<T, PhaseBError<Delay, Wake>>,
+) -> bool {
+    (current ==> result == observed) && (!current ==> result == Err(PhaseBError::CustodyLost))
+}
+
+pub open spec fn pause_fences_prefix(
+    roster: Seq<AgentStatus>, end: int, selected: Seq<usize>,
+) -> bool {
+    &&& forall|position: int| 0 <= position < selected.len() ==>
+        (#[trigger] selected[position] < end && roster[selected[position] as int] is Paused)
+    &&& forall|index: usize| (index as int) < end ==>
+        (#[trigger] selected.contains(index) <==> roster[index as int] is Paused)
+    &&& forall|i: int| 0 < i < selected.len() ==> selected[i - 1] < #[trigger] selected[i]
+}
+
+pub open spec fn pause_fences_result(roster: Seq<AgentStatus>, selected: Seq<usize>) -> bool {
+    pause_fences_prefix(roster, roster.len() as int, selected)
+}
+
+proof fn advance_pause_fences(
+    roster: Seq<AgentStatus>, index: usize, previous: Seq<usize>, selected: Seq<usize>,
+)
+    requires
+        index < roster.len(),
+        pause_fences_prefix(roster, index as int, previous),
+        selected == if roster[index as int] is Paused { previous.push(index) } else { previous },
+    ensures pause_fences_prefix(roster, index as int + 1, selected),
+{
+    assert forall|position: int| 0 <= position < selected.len() implies
+        (#[trigger] selected[position] < index + 1
+            && roster[selected[position] as int] is Paused) by {
+        if position < previous.len() {
+            assert(selected[position] == previous[position]);
+        } else {
+            assert(selected[position] == index);
+        }
+    };
+    assert forall|i: usize| (i as int) <= index implies
+        (#[trigger] selected.contains(i) <==> roster[i as int] is Paused) by {
+        if selected.contains(i) {
+            let position = choose|p: int| 0 <= p < selected.len() && selected[p] == i;
+            assert(roster[selected[position] as int] is Paused);
+        }
+        if roster[i as int] is Paused {
+            let position = if i == index {
+                previous.len() as int
+            } else {
+                assert(previous.contains(i));
+                choose|p: int| 0 <= p < previous.len() && previous[p] == i
+            };
+            assert(0 <= position < selected.len() && selected[position] == i);
+        }
+    };
+    assert forall|i: int| 0 < i < selected.len() implies
+        selected[i - 1] < #[trigger] selected[i] by {
+        if i < previous.len() {
+            assert(selected[i - 1] == previous[i - 1]);
+            assert(selected[i] == previous[i]);
+        } else {
+            assert(selected[i - 1] == previous[i - 1]);
+            assert(selected[i] == index);
+            assert(previous[i - 1] < index);
+        }
+    };
+}
+
+}
