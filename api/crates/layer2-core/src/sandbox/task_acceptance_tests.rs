@@ -117,15 +117,29 @@ fn task_acceptance_remains_pending_until_the_exact_required_delivery_is_verified
         ),
         at
     ));
-    let exact = receipt(TURN, required_file());
-    let mut changed = exact.clone();
-    changed.item.status = DeliverableStatus::Changed;
-    assert!(!task.accept_delivery(&changed, at));
-    assert!(task.accept_delivery(&exact, at));
-    assert!(task.confirmed(&exact));
-    assert!(!task.accept_delivery(&exact, at));
-    assert_eq!(task.verdict, TaskAcceptanceVerdict::Succeeded);
-    assert!(task.summary().unconfirmed_outputs.is_empty());
+    for accepted_status in [DeliverableStatus::Ready, DeliverableStatus::VersionChanged] {
+        let mut task = task.clone();
+        for status in [
+            DeliverableStatus::Unchecked,
+            DeliverableStatus::Changed,
+            DeliverableStatus::Missing,
+            DeliverableStatus::Denied,
+            DeliverableStatus::NotReady,
+            DeliverableStatus::TooLarge,
+            DeliverableStatus::Unavailable,
+        ] {
+            let mut refused = receipt(TURN, required_file());
+            refused.item.status = status;
+            assert!(!task.accept_delivery(&refused, at), "{status:?}");
+        }
+        let mut exact = receipt(TURN, required_file());
+        exact.item.status = accepted_status;
+        assert!(task.accept_delivery(&exact, at), "{accepted_status:?}");
+        assert!(task.confirmed(&exact));
+        assert!(!task.accept_delivery(&exact, at));
+        assert_eq!(task.verdict, TaskAcceptanceVerdict::Succeeded);
+        assert!(task.summary().unconfirmed_outputs.is_empty());
+    }
 }
 
 #[test]
