@@ -1230,4 +1230,36 @@ pub open spec fn switch_activity_followup_rule(
         && ((result is Refuse) == (duplicate_error == Some(false)))
 }
 
+pub open spec fn owned_initial_agent_rule(
+    expected: &str, owner: &str, internal: bool, visibility: &str, retired: bool, allowed: bool,
+) -> bool {
+    allowed == (owner@ == expected@ && internal && visibility@ == "private"@ && !retired)
+}
+
+pub open spec fn profile_text_view(value: Option<&str>) -> Option<Seq<char>> {
+    match value {
+        Some(text) => Some(text@),
+        None => None,
+    }
+}
+
+pub open spec fn skill_view_matches(
+    expected: (u8, &str, Option<&str>), observed: (u8, &str, Option<&str>),
+) -> bool {
+    expected.0 == observed.0 && expected.1@ == observed.1@
+        && profile_text_view(expected.2) == profile_text_view(observed.2)
+}
+
+pub open spec fn agent_profile_content_match_rule(
+    expected: AgentProfileContentView, observed: AgentProfileContentView, matches: bool,
+) -> bool {
+    let settings = expected.isolated == observed.isolated
+        && profile_text_view(expected.model) == profile_text_view(observed.model)
+        && expected.effort == observed.effort && expected.permission == observed.permission;
+    let ordered_skills = expected.skills@.len() == observed.skills@.len()
+        && (forall|i: int| 0 <= i < expected.skills@.len() ==>
+            skill_view_matches(#[trigger] expected.skills@[i], observed.skills@[i]));
+    matches == (settings && ordered_skills && expected.prompt@ == observed.prompt@)
+}
+
 }

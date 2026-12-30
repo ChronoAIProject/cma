@@ -2052,4 +2052,39 @@ pub fn check_switch_activity_followup(duplicate_error: Option<bool>) {
     assert(refused is Refuse);
 }
 
+pub fn check_owned_initial_agent(expected: &str, observed: &str) {
+    proof { reveal_strlit("private"); reveal_strlit("public"); reveal_strlit("owner"); }
+    let check = owned_initial_agent_allowed(expected, observed, true, "private", false);
+    assert(check == (expected@ == observed@)); // checks owned_initial_agent_rule with check_owned_initial_agent in owned_initial_agent_requires_private_current_exact_owner
+    let accepted = owned_initial_agent_allowed("owner", "owner", true, "private", false);
+    assert(accepted);
+    let refused = owned_initial_agent_allowed("owner", "owner", true, "public", false);
+    assert(!refused);
+}
+
+pub fn check_agent_profile_content_match(expected: &str, observed: &str) {
+    let first = AgentProfileContentView {
+        isolated: false, model: None, effort: 1, permission: 0, skills: &[], prompt: expected,
+    };
+    let second = AgentProfileContentView {
+        isolated: false, model: None, effort: 1, permission: 0, skills: &[], prompt: observed,
+    };
+    let checked = agent_profile_content_matches(first, second);
+    assert(checked == (expected@ == observed@)); // checks agent_profile_content_match_rule with check_agent_profile_content_match in owned_initial_agent_content_keeps_skill_order_and_every_field
+    proof { reveal_strlit("task"); reveal_strlit("different"); }
+    let offered = AgentProfileContentView {
+        isolated: false, model: None, effort: 1, permission: 0, skills: &[], prompt: "task",
+    };
+    let unchanged = AgentProfileContentView {
+        isolated: false, model: None, effort: 1, permission: 0, skills: &[], prompt: "task",
+    };
+    let changed = AgentProfileContentView {
+        isolated: false, model: None, effort: 1, permission: 0, skills: &[], prompt: "different",
+    };
+    let accepted = agent_profile_content_matches(offered, unchanged);
+    assert(accepted);
+    let refused = agent_profile_content_matches(unchanged, changed);
+    assert(!refused);
+}
+
 }

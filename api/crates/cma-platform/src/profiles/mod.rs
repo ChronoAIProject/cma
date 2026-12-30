@@ -29,6 +29,7 @@ pub mod mongo_references;
 pub mod operator_inventory;
 pub mod operator_retirement;
 mod owned_creation;
+pub mod owned_initial_read;
 pub mod page_reads;
 pub mod pin_admission;
 mod public_values;

@@ -1571,3 +1571,92 @@ fn switch_activity_reads_back_only_duplicate_insertions() {
     assert_eq!(switch_activity_followup(Some(true)), Confirm);
     assert_eq!(switch_activity_followup(Some(false)), Refuse);
 }
+
+#[test]
+fn owned_initial_agent_requires_private_current_exact_owner() {
+    use cma_platform::rules::owned_initial_agent_allowed;
+    assert!(owned_initial_agent_allowed(
+        "owner-a", "owner-a", true, "private", false
+    ));
+    assert!(!owned_initial_agent_allowed(
+        "owner-a", "owner-b", true, "private", false
+    ));
+    assert!(!owned_initial_agent_allowed(
+        "owner-a", "owner-a", false, "private", false
+    ));
+    assert!(!owned_initial_agent_allowed(
+        "owner-a", "owner-a", true, "public", false
+    ));
+    assert!(!owned_initial_agent_allowed(
+        "owner-a", "owner-a", true, "private", true
+    ));
+}
+
+#[test]
+fn owned_initial_agent_content_keeps_skill_order_and_every_field() {
+    use cma_platform::rules::{agent_profile_content_matches, AgentProfileContentView};
+    let skills = [(0, "skill-a", Some("1")), (0, "skill-b", None)];
+    let different_version = [(0, "skill-a", Some("2")), (0, "skill-b", None)];
+    let reversed = [skills[1], skills[0]];
+    fn view<'a>(skills: &'a [(u8, &'a str, Option<&'a str>)]) -> AgentProfileContentView<'a> {
+        AgentProfileContentView {
+            isolated: false,
+            model: Some("model-a"),
+            effort: 1,
+            permission: 0,
+            skills,
+            prompt: "task",
+        }
+    }
+    assert!(agent_profile_content_matches(view(&skills), view(&skills)));
+    assert!(!agent_profile_content_matches(
+        view(&skills),
+        view(&reversed)
+    ));
+    assert!(!agent_profile_content_matches(
+        view(&skills),
+        view(&different_version)
+    ));
+    assert!(!agent_profile_content_matches(
+        view(&skills),
+        view(&skills[..1])
+    ));
+    let empty_version = [(0, "skill-a", Some("1")), (0, "skill-b", Some(""))];
+    assert!(!agent_profile_content_matches(
+        view(&skills),
+        view(&empty_version)
+    ));
+    let absent = AgentProfileContentView {
+        model: None,
+        ..view(&skills)
+    };
+    let empty = AgentProfileContentView {
+        model: Some(""),
+        ..view(&skills)
+    };
+    assert!(!agent_profile_content_matches(absent, empty));
+    for changed in [
+        AgentProfileContentView {
+            isolated: true,
+            ..view(&skills)
+        },
+        AgentProfileContentView {
+            model: Some("model-b"),
+            ..view(&skills)
+        },
+        AgentProfileContentView {
+            effort: 2,
+            ..view(&skills)
+        },
+        AgentProfileContentView {
+            permission: 1,
+            ..view(&skills)
+        },
+        AgentProfileContentView {
+            prompt: "different task",
+            ..view(&skills)
+        },
+    ] {
+        assert!(!agent_profile_content_matches(view(&skills), changed));
+    }
+}

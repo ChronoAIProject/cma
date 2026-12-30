@@ -2283,3 +2283,68 @@ pub fn switch_activity_followup(duplicate_error: Option<bool>) -> SwitchActivity
         Some(false) => SwitchActivityFollowup::Refuse,
     }
 }
+
+/// The retained aggregate that may supply a prepared Agent's initial revision.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures owned_initial_agent_rule(expected, owner, internal, visibility, retired, result)))]
+pub fn owned_initial_agent_allowed(
+    expected: &str,
+    owner: &str,
+    internal: bool,
+    visibility: &str,
+    retired: bool,
+) -> bool {
+    proof! { reveal_strlit("private"); }
+    expected == owner && internal && visibility == "private" && !retired
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct AgentProfileContentView<'a> {
+    pub isolated: bool,
+    pub model: Option<&'a str>,
+    pub effort: u8,
+    pub permission: u8,
+    pub skills: &'a [(u8, &'a str, Option<&'a str>)],
+    pub prompt: &'a str,
+}
+
+/// Match the exact prepared content, including the order and version of each skill.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agent_profile_content_match_rule(expected, observed, result)))]
+pub fn agent_profile_content_matches(
+    expected: AgentProfileContentView<'_>,
+    observed: AgentProfileContentView<'_>,
+) -> bool {
+    if expected.isolated != observed.isolated
+        || expected.model.is_some() != observed.model.is_some()
+        || expected.model.unwrap_or("") != observed.model.unwrap_or("")
+        || expected.effort != observed.effort
+        || expected.permission != observed.permission
+        || expected.prompt != observed.prompt
+        || expected.skills.len() != observed.skills.len()
+    {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= expected.skills.len(),
+            expected.skills.len() == observed.skills.len(),
+            expected.isolated == observed.isolated, profile_text_view(expected.model) == profile_text_view(observed.model),
+            expected.effort == observed.effort, expected.permission == observed.permission,
+            expected.prompt@ == observed.prompt@,
+            forall|i: int| 0 <= i < index ==> skill_view_matches(#[trigger] expected.skills@[i], observed.skills@[i]),
+        decreases expected.skills.len() - index,
+    ))]
+    while index < expected.skills.len() {
+        let (source, id, version) = expected.skills[index];
+        let (seen_source, seen_id, seen_version) = observed.skills[index];
+        if source != seen_source
+            || id != seen_id
+            || version.is_some() != seen_version.is_some()
+            || version.unwrap_or("") != seen_version.unwrap_or("")
+        {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}

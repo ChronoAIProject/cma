@@ -1,0 +1,8 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2348,3 +2348,3 @@
+     }
+-    true
+-}
++    false
++}

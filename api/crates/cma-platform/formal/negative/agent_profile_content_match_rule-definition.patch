@@ -1,0 +1,13 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1261,5 +1261,6 @@
+             skill_view_matches(#[trigger] expected.skills@[i], observed.skills@[i]));
+-    matches == (settings && ordered_skills && expected.prompt@ == observed.prompt@)
+-}
+-
+-}
++    (matches ==> (settings && ordered_skills))
++        && (!matches ==> !(settings && ordered_skills && expected.prompt@ == observed.prompt@))
++}
++
++}

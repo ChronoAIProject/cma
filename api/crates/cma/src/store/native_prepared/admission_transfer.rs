@@ -12,8 +12,6 @@ use layer2_core::sandbox::{
 use layer2_core::{DeterministicKeyTree, WorkspaceId};
 use mongodb::{bson::doc, ClientSession};
 
-#[path = "admission_agent_profile.rs"]
-mod agent_profile;
 #[path = "admission_startup_seal.rs"]
 mod startup_seal;
 
@@ -92,14 +90,25 @@ impl MongoSandboxStore {
             .await
             .map_err(AdmissionError::Driver)?
             .ok_or_else(conflict)?;
-        let profile = agent_profile::owned_initial_profile(
+        use cma_platform::profiles::owned_initial_read::{owned_initial_profile, OwnedInitialAgentError};
+        let profile_key = crate::agent_lifecycle::inline_profile_key(&operation.key, "agent");
+        let profile_id = layer2_core::profiles::private_agent_profile_id(&sandbox.owner, &profile_key)
+            .map_err(corrupt)?;
+        let profile = owned_initial_profile(
             &self.client.database(&self.sandboxes.namespace().db),
             &sandbox.owner,
-            &operation.key,
+            &profile_id,
             &owned.agent_content,
+            crate::store::agent_profiles::read_profile,
+            crate::store::agent_profiles::read_revision,
             session,
         )
-        .await?;
+        .await
+        .map_err(|error| match error {
+            OwnedInitialAgentError::Driver(error) => AdmissionError::Driver(error),
+            OwnedInitialAgentError::Corrupt(error) => corrupt(error),
+            OwnedInitialAgentError::Conflict => conflict(),
+        })?;
         let origin = AgentOrigin::Lifecycle {
             operation_id: owned.operation_id.clone(),
         };

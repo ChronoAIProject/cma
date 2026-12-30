@@ -1,0 +1,8 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1235,3 +1235,4 @@
+ ) -> bool {
+-    allowed == (owner@ == expected@ && internal && visibility@ == "private"@ && !retired)
++    (allowed ==> (internal && visibility@ == "private"@ && !retired))
++        && (!allowed ==> !(owner@ == expected@ && internal && visibility@ == "private"@ && !retired))
+ }

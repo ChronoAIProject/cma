@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2296,3 +2296,3 @@
+     proof! { reveal_strlit("private"); }
+-    expected == owner && internal && visibility == "private" && !retired
++    internal && visibility == "private" && !retired
+ }
