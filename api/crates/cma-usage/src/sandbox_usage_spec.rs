@@ -272,6 +272,20 @@ pub open spec fn evidence_checkpoint_rule(
     observation_adapter_rule(previous, sandbox, seq, at, true, true, result)
 }
 
+pub open spec fn funded_checkpoint_rule(
+    previous: Option<&SandboxUsage>, sandbox: &Observation, seq: u64, at: &str,
+    result: Result<Option<(SandboxUsage, UsageEvent)>, UsageError>,
+) -> bool {
+    evidence_checkpoint_rule(previous, sandbox, seq, at, result)
+}
+
+pub open spec fn capture_checkpoint_rule(
+    previous: Option<&SandboxUsage>, sandbox: &Observation, seq: u64, at: &str,
+    result: Result<Option<(SandboxUsage, UsageEvent)>, UsageError>,
+) -> bool {
+    evidence_checkpoint_rule(previous, sandbox, seq, at, result)
+}
+
 pub open spec fn observation_adapter_rule(
     previous: Option<&SandboxUsage>, sandbox: &Observation, seq: u64, at: &str,
     checkpoint: bool, include_zero: bool, result: Result<Option<(SandboxUsage, UsageEvent)>, UsageError>,
@@ -290,3 +304,6 @@ pub open spec fn observation_adapter_rule(
 }
 
 }
+
+#[path = "sandbox_usage_review_client.rs"]
+mod sandbox_usage_review_client;
