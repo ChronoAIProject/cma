@@ -496,6 +496,19 @@ async fn renewal_reads_only_the_three_live_grants_and_cached_proof_still_checks_
         ["aggregate", "aggregate", "aggregate"]
     );
 
+    *scope.initial_receiver.lock().unwrap() = Some(pinned);
+    let wrong_handle = RuntimeHandle::new("fixture-other-runtime");
+    assert!(scope
+        .take_initial_receiver(&claim, &wrong_handle, &owner.runtime)
+        .await
+        .unwrap()
+        .is_none());
+    let pinned = scope.initial_receiver.lock().unwrap().take().unwrap();
+    assert_eq!(
+        *reads.lock().unwrap(),
+        ["aggregate", "aggregate", "aggregate"]
+    );
+
     rows.update_one(
         doc! {"_id": claim.sandbox_id.as_str()},
         doc! {"$inc": {"owner_epoch": 1_i64}},
