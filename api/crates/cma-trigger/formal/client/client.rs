@@ -1388,6 +1388,9 @@ pub fn check_nyxid_select_catalog_service() {
     assert(repeated is None); // checks nyxid_select_catalog_result with check_nyxid_select_catalog_service in provider_selector_preserves_exact_ids_and_credential_preference
     let one = [None, Some(id)];
     assert(nyxid_catalog_single(id, one@, 2, 1));
+    assert(exists|i:int| #[trigger] nyxid_catalog_single(id, one@, one@.len() as int, i)) by {
+        assert(one@.len() == 2);
+    }
     let selected = nyxid_select_catalog_service(id, &one);
     assert(selected == Some(1));
 }
