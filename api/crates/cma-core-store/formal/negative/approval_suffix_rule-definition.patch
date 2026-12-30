@@ -1,0 +1,7 @@
+--- a/src/conversation_pending_approvals/rules_spec.rs
++++ b/src/conversation_pending_approvals/rules_spec.rs
+@@ -4,3 +4,3 @@
+         match result {
+-            None => !certified || last <= 200,
++            None => true,
+             Some(read) => certified && read.after > 0 && read.through == last

@@ -1,0 +1,7 @@
+--- a/src/conversation_pending_approvals/rules.rs
++++ b/src/conversation_pending_approvals/rules.rs
+@@ -17,3 +17,3 @@
+ pub fn suffix(enabled: bool, trusted: bool, segmented: bool, last: u64) -> Option<Suffix> {
+-    if enabled && (trusted || segmented) && last > 200 {
++    if enabled && (trusted || segmented) && last > 201 {
+         Some(Suffix {

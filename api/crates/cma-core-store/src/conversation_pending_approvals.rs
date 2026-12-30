@@ -1,83 +1,45 @@
-//! Validated snapshot reads for conversation projections.
-use super::*;
+//! Validate a trusted approval suffix or fall back to a complete snapshot read.
 
-pub(in crate::store) async fn pending_approvals_snapshot(
-    store: &MongoSandboxStore,
-    id: &AgentId,
-    session: &mut mongodb::ClientSession,
-) -> Result<Vec<AgentLogEntry>, SandboxStoreError> {
-    use crate::store::agent_log_integrity::scan_collection;
-    use crate::store::agent_log_reads::integrity::{LogReadIntegrity, PreparedIntegrity};
-    let head = PreparedIntegrity
-        .read_head(store, id, session)
-        .await?
-        .ok_or(SandboxStoreError::NotFound)?;
-    if store.bounded_approval_reads
-        && (head.trusted || head.segmented.is_some())
-        && head.last_seq > 200
-    {
-        if let Some(entries) = crate::store::agent_log_reads::read_bounded(
-            store,
-            id,
-            head.last_seq - 200,
-            head.last_seq,
-            &head,
-            session,
-            4 * 1024 * 1024,
-        )
-        .await?
-        {
-            if let Some(pending) = PendingAgentApprovals::from_reset_suffix(&entries) {
-                return Ok(pending);
-            }
-        }
-    }
-    // A read cannot audit, quarantine or repair. Retain complete validation
-    // when the trusted suffix cannot prove a reset of the outstanding set.
-    let mut pending = PendingAgentApprovals::default();
-    scan_collection(
-        ScanCaller::PublicWindowPrefix,
-        &store.agent_log,
-        id,
-        head.last_seq,
-        session,
-        crate::store::agent_log_integrity::ScanOptions::new(true, store.scan_cooperation),
-        |entry| {
-            head.validate_lineage(&entry)?;
-            pending.observe(&entry);
-            Ok(())
-        },
-    )
-    .await
-    .map_err(|error| snapshot_error(error.into()))?;
-    Ok(pending.into_entries())
+use mongodb::{bson::Timestamp, Client, ClientSession};
+
+pub mod rules;
+
+use rules::{projection, suffix, Projection, Suffix};
+
+#[derive(Clone, Copy)]
+pub struct ApprovalHead {
+    pub bounded_reads: bool,
+    pub trusted: bool,
+    pub segmented: bool,
+    pub last: u64,
 }
 
-impl MongoSandboxStore {
-    pub(crate) fn with_bounded_approval_reads(mut self, enabled: bool) -> Self {
-        self.bounded_approval_reads = enabled;
-        self
+// formal: core — Run the bounded suffix read only when it can prove a reset, then preserve complete validation as fallback. | conversation_pending_approvals::rules::suffix | conversation_pending_approvals::rules::projection
+pub async fn pending_with<P, T, E>(
+    port: &mut P,
+    head: ApprovalHead,
+    read_suffix: impl AsyncFnOnce(&mut P, Suffix) -> Result<Option<T>, E>,
+    read_prefix: impl AsyncFnOnce(&mut P, u64) -> Result<T, E>,
+) -> Result<T, E> {
+    let suffix = match suffix(head.bounded_reads, head.trusted, head.segmented, head.last) {
+        Some(plan) => read_suffix(port, plan).await?,
+        None => None,
+    };
+    match projection(suffix, head.last) {
+        Projection::Complete(pending) => Ok(pending),
+        Projection::ReadPrefix(through) => read_prefix(port, through).await,
     }
 }
 
-pub(super) async fn snapshot_session(
-    store: &MongoSandboxStore,
-    snapshot_time: Option<mongodb::bson::Timestamp>,
-) -> Result<mongodb::ClientSession, SandboxStoreError> {
-    let session = store.client.start_session().snapshot(true);
-    let session = match snapshot_time {
+// formal: blocked — mongodb::Client::start_session selects the driver snapshot builder and its optional retained time.
+pub async fn snapshot_session(
+    client: &Client,
+    snapshot_time: Option<Timestamp>,
+) -> mongodb::error::Result<ClientSession> {
+    let session = client.start_session().snapshot(true);
+    match snapshot_time {
         Some(snapshot_time) => session.snapshot_time(snapshot_time),
         None => session,
-    };
-    let session = session
-        .await
-        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
-    Ok(session)
-}
-
-pub(super) fn snapshot_error(error: ApplyError) -> SandboxStoreError {
-    match error {
-        ApplyError::Domain(error) => error,
-        ApplyError::Driver(error) => SandboxStoreError::Unavailable(error.to_string()),
     }
+    .await
 }
