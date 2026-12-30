@@ -232,12 +232,8 @@ impl AnswerDeliverableService {
         delivery: &str,
         verify: bool,
     ) -> Result<AnswerDeliverableReading, DeliverableError> {
-        let (reading, mut references) = self.references(access, agent, answer).await?;
-        let index = first_matching_reference(references.len(), |index| {
-            references[index].id().is_ok_and(|id| id == delivery)
-        })
-        .ok_or(DeliverableError::NotFound)?;
-        let reference = references.swap_remove(index);
+        let (reading, references) = self.references(access, agent, answer).await?;
+        let reference = lookup_reference(references, delivery)?;
         let status = status(if verify {
             self.bytes(access, agent, &reference)
                 .await
@@ -346,12 +342,8 @@ impl AnswerDeliverableService {
         answer: u64,
         delivery: &str,
     ) -> Result<(DeliverableReference, Vec<u8>), DeliverableError> {
-        let (reading, mut references) = self.references(access, agent, answer).await?;
-        let index = first_matching_reference(references.len(), |index| {
-            references[index].id().is_ok_and(|id| id == delivery)
-        })
-        .ok_or(DeliverableError::NotFound)?;
-        let mut reference = references.swap_remove(index);
+        let (reading, references) = self.references(access, agent, answer).await?;
+        let mut reference = lookup_reference(references, delivery)?;
         let content = self.bytes(access, agent, &reference).await?;
         if let Some(media_type) = content.native_media_type {
             reference.media_type = media_type.into();
@@ -484,6 +476,19 @@ impl AnswerDeliverableService {
             .map_err(AgentFileError::from)?;
         Ok((receipt, bytes))
     }
+}
+
+// formal: blocked — DeliverableReference::id serializes and hashes each observed reference.
+// Documents selects the first matching index before the temporary list is dropped.
+fn lookup_reference(
+    mut references: Vec<DeliverableReference>,
+    delivery: &str,
+) -> Result<DeliverableReference, DeliverableError> {
+    let index = first_matching_reference(references.len(), |index| {
+        references[index].id().is_ok_and(|id| id == delivery)
+    })
+    .ok_or(DeliverableError::NotFound)?;
+    Ok(references.swap_remove(index))
 }
 
 // formal: blocked — Layer 2 reader errors expose file and resource-access failure variants. Documents maps the observed variant to the public status.
