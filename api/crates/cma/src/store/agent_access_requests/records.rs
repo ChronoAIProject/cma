@@ -1,5 +1,6 @@
+pub(crate) use cma_access::requests::AgentAccessPhase;
 use layer2_core::ids::AgentCommandId;
-use layer2_core::sandbox::agent_access::{AgentAccessError, AgentAccessRequest, AgentAccessStatus};
+use layer2_core::sandbox::agent_access::{AgentAccessError, AgentAccessRequest};
 use layer2_core::sandbox::agent_access_tool::{AgentAccessProposal, AgentAccessRequester};
 use layer2_core::sandbox::agent_io::AgentAuthorizationRevision;
 use layer2_core::sandbox::{
@@ -11,48 +12,6 @@ use serde::{Deserialize, Serialize};
 
 use super::valid_owner_authorization;
 use crate::store::sandbox_mongo::{read_record, record_bson, DOCUMENT_SCHEMA_VERSION};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum AgentAccessPhase {
-    Pending,
-    Connecting,
-    WaitingQuiet,
-    Updating,
-    Pausing,
-    Granting,
-    Reviving,
-    Notifying,
-    Succeeded,
-    Denied,
-    Failed,
-}
-impl AgentAccessPhase {
-    pub(crate) fn terminal(self) -> bool {
-        matches!(self, Self::Succeeded | Self::Denied | Self::Failed)
-    }
-    pub(crate) fn applying(self) -> bool {
-        matches!(
-            self,
-            Self::WaitingQuiet
-                | Self::Updating
-                | Self::Pausing
-                | Self::Granting
-                | Self::Reviving
-                | Self::Notifying
-        )
-    }
-    pub(crate) fn status(self) -> AgentAccessStatus {
-        match self {
-            Self::Pending => AgentAccessStatus::Pending,
-            Self::Connecting => AgentAccessStatus::Connecting,
-            Self::Succeeded => AgentAccessStatus::Succeeded,
-            Self::Denied => AgentAccessStatus::Denied,
-            Self::Failed => AgentAccessStatus::Failed,
-            _ => AgentAccessStatus::Applying,
-        }
-    }
-}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]

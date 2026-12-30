@@ -37,6 +37,7 @@ manifest = "api/crates/cma/Cargo.toml"
 service = "agent-manager"
 layer = "binary"
 allow = [
+    "cma-access",
     "cma-allocator-qualification",
     "cma-auth",
     "cma-am-mongo-primitives",
@@ -59,6 +60,14 @@ allow = [
     "layer2-core",
     "layer3-adapter",
 ]
+
+[[packages]]
+id = "cma-access"
+name = "cma-access"
+manifest = "api/crates/cma-access/Cargo.toml"
+service = "agent-manager"
+layer = "helper"
+allow = ["cma-runtime-wire", "cma-sandbox-domain", "cma-types"]
 
 [[packages]]
 id = "cma-allocator-qualification"
@@ -607,7 +616,7 @@ name = "layer2-core"
 manifest = "api/crates/layer2-core/Cargo.toml"
 service = "agent-manager"
 layer = "layer2"
-allow = ["cma-conversation-domain", "cma-conversation-types", "cma-operation-runner", "cma-pools", "cma-runtime-policy", "cma-sandbox-domain", "cma-types"]
+allow = ["cma-access", "cma-conversation-domain", "cma-conversation-types", "cma-operation-runner", "cma-pools", "cma-runtime-policy", "cma-sandbox-domain", "cma-types"]
 
 [[packages]]
 id = "layer3-adapter"

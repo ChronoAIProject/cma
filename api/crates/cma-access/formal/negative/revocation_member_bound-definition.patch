@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -65,7 +65,7 @@
+ }
+
+ pub open spec fn revocation_member_bound(count: u32, out: bool) -> bool {
+-    !out <==> count > 64
++    !out <==> count > 65
+ }
+
+ pub open spec fn revocation_effect_bound(count: u32, out: bool) -> bool {

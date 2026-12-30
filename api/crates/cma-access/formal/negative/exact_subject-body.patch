@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -173,7 +173,7 @@
+ // Rule — Identity follows the entire subject string.
+ #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures exact_subject(caller, owner, out)))]
+ pub fn same_subject(caller: &SubjectId, owner: &SubjectId) -> bool {
+-    caller.as_str() == owner.as_str()
++    caller.as_str() != owner.as_str()
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures owner_capability(same_subject, authorized, out)))]

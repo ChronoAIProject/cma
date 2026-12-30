@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -422,7 +422,7 @@
+ }
+
+ pub open spec fn request_bound_authority<T>(purpose: AccessPurpose<T>, unexpired: bool, out: bool) -> bool {
+-    out <==> purpose is Read && unexpired
++    out <==> purpose is Read || unexpired
+ }
+
+ pub open spec fn capability_groups(

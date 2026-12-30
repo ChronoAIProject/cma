@@ -12,7 +12,7 @@
         "response_unavailable"
       ],
       "unreachable_problems": {
-        "response_forbidden": "api/crates/layer2-core/src/resource_access/policy.rs# Agent view grants always include history. A caller without a view grant receives the same 404 as an absent Agent. The review service also conceals Agents whose history is visible to a non-owner."
+        "response_forbidden": "api/crates/cma-access/src/policy.rs# Agent view grants always include history. A caller without a view grant receives the same 404 as an absent Agent. The review service also conceals Agents whose history is visible to a non-owner."
       }
     },
     "POST /auth/logout": {

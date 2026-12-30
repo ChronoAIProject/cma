@@ -1,6 +1,7 @@
 use cma_sandbox_domain::{status::*, SandboxModelError};
 use vstd::prelude::*;
 
+include!("access_audit_client.rs");
 include!("backup_retention_client.rs");
 include!("lease_client.rs");
 include!("placement_client.rs");

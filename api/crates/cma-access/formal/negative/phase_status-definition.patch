@@ -1,0 +1,13 @@
+--- a/src/requests_spec.rs
++++ b/src/requests_spec.rs
+@@ -10,8 +10,8 @@
+
+ pub open spec fn phase_status(phase: AgentAccessPhase, out: AgentAccessStatus) -> bool {
+     &&& (out is Applying <==> phase_applying(phase, true))
+-    &&& (out is Pending <==> phase is Pending)
+-    &&& (out is Connecting <==> phase is Connecting)
++    &&& (out is Pending <==> phase is Connecting)
++    &&& (out is Connecting <==> phase is Pending)
+     &&& (out is Succeeded <==> phase is Succeeded)
+     &&& (out is Denied <==> phase is Denied)
+     &&& (out is Failed <==> phase is Failed)

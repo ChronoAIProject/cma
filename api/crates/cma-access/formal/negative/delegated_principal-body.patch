@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -175,7 +175,7 @@
+     delegated_custody: bool,
+ ) -> bool {
+     if actor_grant {
+-        matching_custody
++        delegated_custody
+     } else {
+         !delegated_custody
+     }

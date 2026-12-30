@@ -1,0 +1,11 @@
+--- a/src/requests.rs
++++ b/src/requests.rs
+@@ -46,7 +46,7 @@
+     pub fn status(self) -> AgentAccessStatus {
+         match self {
+             Self::Pending => AgentAccessStatus::Pending,
+-            Self::Connecting => AgentAccessStatus::Connecting,
++            Self::Connecting => AgentAccessStatus::Pending,
+             Self::Succeeded => AgentAccessStatus::Succeeded,
+             Self::Denied => AgentAccessStatus::Denied,
+             Self::Failed => AgentAccessStatus::Failed,

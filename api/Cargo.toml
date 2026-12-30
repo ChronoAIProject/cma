@@ -18,6 +18,7 @@ members = [
     "crates/cma-runtime",
     "crates/cma-codex-acp",
     "crates/cma",
+    "crates/cma-access",
     "crates/cma-connections",
     "crates/cma-gateway",
     "crates/cma-auth",
@@ -207,6 +208,7 @@ cma-conversation-domain = { path = "crates/cma-conversation-domain" }
 cma-conversation-types = { path = "crates/cma-conversation-types" }
 cma-operation = { path = "crates/cma-operation" }
 cma-operation-runner = { path = "crates/cma-operation-runner" }
+cma-access = { path = "crates/cma-access" }
 cma-sandbox-domain = { path = "crates/cma-sandbox-domain" }
 cma-pools = { path = "crates/cma-pools" }
 cma-sandbox-ops = { path = "crates/cma-sandbox-ops" }
