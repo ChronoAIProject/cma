@@ -1251,6 +1251,7 @@ items = [
     "home_request_equality",
     "home_request_equality::RetainedHomeRequest",
     "home_request_equality::RetainedHomeRequest::matches_retained_request",
+    "home_request_equality::same_native_pool_claim",
     "home_request_equality::same_snapshot_request",
     "home_request_equality::same_volume_receipt",
     "home_request_equality::same_volume_request",

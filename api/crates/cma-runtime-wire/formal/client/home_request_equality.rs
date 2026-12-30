@@ -1,5 +1,6 @@
+use cma_runtime_wire::agent_sandbox::pool::claim::NativePoolClaim;
 use cma_runtime_wire::home_request_equality::{
-    same_snapshot_request, same_volume_receipt, same_volume_request, RetainedHomeRequest,
+    same_native_pool_claim, same_snapshot_request, same_volume_receipt, same_volume_request, RetainedHomeRequest,
 };
 use cma_runtime_wire::home_snapshot::HomeSnapshotRequest;
 use cma_runtime_wire::home_volume::{volume_scope_text, HomeVolumeReceipt, HomeVolumeRequest, HomeVolumeScope};
@@ -25,6 +26,19 @@ pub fn check_volume_request(a: &HomeVolumeRequest, b: &HomeVolumeRequest) {
         || a.policy.template_name@ != b.policy.template_name@
         || a.policy.template_generation@ != b.policy.template_generation@ || different_scope;
     assert(same == !different); // checks volume_request_equal with check_volume_request in home_request_equality::keeps_provider_and_every_retained_identity_field
+}
+
+pub fn check_native_pool_claim<R: RetainedHomeRequest>(a: &NativePoolClaim<R>, b: &NativePoolClaim<R>) {
+    let same = same_native_pool_claim(a, b);
+    let ghost assignment_changed = match (&a.sandbox_name, &b.sandbox_name) {
+        (Some(l), Some(r)) => l@ != r@,
+        (None, None) => false,
+        _ => true,
+    };
+    let ghost changed = a.name@ != b.name@ || a.uid@ != b.uid@
+        || a.resource_version@ != b.resource_version@ || assignment_changed
+        || !a.request.retained_request_equal(&b.request);
+    assert(same == !changed); // checks native_pool_claim_equal with check_native_pool_claim in home_request_equality::keeps_provider_and_every_retained_identity_field
 }
 
 pub fn check_volume_receipt<R: RetainedHomeRequest>(l: &HomeVolumeReceipt<R>, r: &HomeVolumeReceipt<R>) {

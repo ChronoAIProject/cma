@@ -17,6 +17,19 @@ pub open spec fn volume_request_equal(a: &HomeVolumeRequest, b: &HomeVolumeReque
     &&& optional_scope_equal(&a.scope, &b.scope)
 }
 
+pub open spec fn native_pool_claim_equal<Request: RetainedHomeRequest>(
+    a: &NativePoolClaim<Request>,
+    b: &NativePoolClaim<Request>,
+) -> bool {
+    &&& (a.name@, a.uid@, a.resource_version@) == (b.name@, b.uid@, b.resource_version@)
+    &&& match (&a.sandbox_name, &b.sandbox_name) {
+        (Some(a), Some(b)) => a@ == b@,
+        (None, None) => true,
+        _ => false,
+    }
+    &&& a.request.retained_request_equal(&b.request)
+}
+
 pub open spec fn volume_receipt_equal<Request: RetainedHomeRequest>(
     l: &HomeVolumeReceipt<Request>,
     r: &HomeVolumeReceipt<Request>,
@@ -25,14 +38,8 @@ pub open spec fn volume_receipt_equal<Request: RetainedHomeRequest>(
         == (r.volume_id@, r.request_sha256@, r.storage_reference@, r.storage_generation@)
     &&& match (&l.native_authority, &r.native_authority) {
         (Some(a), Some(b)) => {
-            &&& (a.sandbox_uid@, a.pvc_uid@, a.claim.name@, a.claim.uid@, a.claim.resource_version@)
-                == (b.sandbox_uid@, b.pvc_uid@, b.claim.name@, b.claim.uid@, b.claim.resource_version@)
-            &&& match (&a.claim.sandbox_name, &b.claim.sandbox_name) {
-                (Some(a), Some(b)) => a@ == b@,
-                (None, None) => true,
-                _ => false,
-            }
-            &&& a.claim.request.retained_request_equal(&b.claim.request)
+            &&& (a.sandbox_uid@, a.pvc_uid@) == (b.sandbox_uid@, b.pvc_uid@)
+            &&& native_pool_claim_equal(&a.claim, &b.claim)
         }
         (None, None) => true,
         _ => false,

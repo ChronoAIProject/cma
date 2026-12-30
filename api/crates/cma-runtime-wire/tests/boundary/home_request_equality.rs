@@ -1,6 +1,6 @@
 use cma_runtime_wire::agent_sandbox::pool::{claim::NativePoolClaim, home_origin::NativePoolHomeOrigin};
 use cma_runtime_wire::home_request_equality::{
-    same_snapshot_request, same_volume_receipt, same_volume_request, RetainedHomeRequest,
+    same_native_pool_claim, same_snapshot_request, same_volume_receipt, same_volume_request, RetainedHomeRequest,
 };
 use cma_runtime_wire::home_snapshot::HomeSnapshotRequest;
 use cma_runtime_wire::home_volume::{
@@ -113,9 +113,25 @@ fn keeps_provider_and_every_retained_identity_field() {
             !pointer.starts_with("/home/receipt/"),
             "{pointer}"
         );
+        if let Some(changed_origin) = &changed.home.receipt.native_authority {
+            let original_claim = &prior.home.receipt.native_authority.as_ref().unwrap().claim;
+            assert_eq!(
+                same_native_pool_claim(original_claim, &changed_origin.claim),
+                !pointer.starts_with("/home/receipt/native_authority/claim/"),
+                "{pointer}"
+            );
+        }
         assert!(!same_snapshot_request(&prior, &changed), "{pointer}");
         assert!(!same_snapshot_request(&changed, &prior), "{pointer}");
     }
+    let mut unassigned = prior.home.receipt.native_authority.as_ref().unwrap().claim.clone();
+    let mut empty_name = unassigned.clone();
+    unassigned.sandbox_name = None;
+    empty_name.sandbox_name = Some(String::new());
+    assert!(same_native_pool_claim(&unassigned, &unassigned));
+    assert!(!same_native_pool_claim(&unassigned, &empty_name));
+    assert!(!same_native_pool_claim(&empty_name, &unassigned));
+
     let mut legacy = original();
     legacy.home.receipt.native_authority = None;
     legacy.home.request.scope = None;

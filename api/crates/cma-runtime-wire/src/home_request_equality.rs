@@ -1,4 +1,5 @@
 //! Exact retained request identity for retries across provider implementations.
+use crate::agent_sandbox::pool::claim::NativePoolClaim;
 use crate::home_snapshot::HomeSnapshotRequest;
 use crate::home_volume::{HomeVolumeMode, HomeVolumeReceipt, HomeVolumeRequest};
 
@@ -45,6 +46,23 @@ pub fn same_volume_request(a: &HomeVolumeRequest, b: &HomeVolumeRequest) -> bool
         }
 }
 
+// Rule — Match the complete provider request, name, UID, resource version and optional Sandbox assignment.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == native_pool_claim_equal(a, b)))]
+pub fn same_native_pool_claim<Request: RetainedHomeRequest>(
+    a: &NativePoolClaim<Request>,
+    b: &NativePoolClaim<Request>,
+) -> bool {
+    a.name.as_str() == b.name.as_str()
+        && a.uid.as_str() == b.uid.as_str()
+        && a.resource_version.as_str() == b.resource_version.as_str()
+        && match (&a.sandbox_name, &b.sandbox_name) {
+            (Some(a), Some(b)) => a.as_str() == b.as_str(),
+            (None, None) => true,
+            _ => false,
+        }
+        && a.request.matches_retained_request(&b.request)
+}
+
 /// Compare both original claims when both receipts retain native authority.
 // Rule — Compare the volume, digest, storage generation and locator, and the entire optional native authority.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == volume_receipt_equal(l, r)))]
@@ -60,15 +78,7 @@ pub fn same_volume_receipt<Request: RetainedHomeRequest>(
             (Some(a), Some(b)) => {
                 a.sandbox_uid.as_str() == b.sandbox_uid.as_str()
                     && a.pvc_uid.as_str() == b.pvc_uid.as_str()
-                    && a.claim.name.as_str() == b.claim.name.as_str()
-                    && a.claim.uid.as_str() == b.claim.uid.as_str()
-                    && a.claim.resource_version.as_str() == b.claim.resource_version.as_str()
-                    && match (&a.claim.sandbox_name, &b.claim.sandbox_name) {
-                        (Some(a), Some(b)) => a.as_str() == b.as_str(),
-                        (None, None) => true,
-                        _ => false,
-                    }
-                    && a.claim.request.matches_retained_request(&b.claim.request)
+                    && same_native_pool_claim(&a.claim, &b.claim)
             }
             (None, None) => true,
             _ => false,
