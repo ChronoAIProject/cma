@@ -44,7 +44,7 @@ pub fn plan_retained_channel_detachment(
         )),
         actor: actor.clone(),
         at: at.into(),
-        detached_at: Some(at.into()),
+        detached_at: event_rules::channel_detached_time(&change, at).map(str::to_owned),
         reason,
         change,
         predecessor: None,

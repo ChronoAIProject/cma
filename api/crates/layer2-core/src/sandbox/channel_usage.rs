@@ -3,6 +3,8 @@
 //! submit these mutations; no public request is deserialized into this port.
 
 use serde::{Deserialize, Serialize};
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
 
 use crate::resource_access::{ResourceActor, ResourcePolicyFence};
 use crate::sandbox::store::SandboxStoreError;
@@ -10,6 +12,7 @@ use crate::sandbox::AgentCreationProvenance;
 
 mod active_rules;
 mod detachment;
+mod event_rules;
 mod ownership_rules;
 mod read_rules;
 mod service;
@@ -19,6 +22,8 @@ mod validation_rules;
 #[cfg(verus_keep_ghost)]
 include!("channel_usage/active_exports_spec.rs");
 pub use detachment::plan_retained_channel_detachment;
+#[cfg(verus_keep_ghost)]
+include!("channel_usage/event_exports_spec.rs");
 #[cfg(verus_keep_ghost)]
 include!("channel_usage/ownership_exports_spec.rs");
 #[cfg(verus_keep_ghost)]
@@ -31,8 +36,10 @@ pub use state_rules::MAX_ACTIVE_CHANNEL_BINDINGS;
 include!("channel_usage/state_exports_spec.rs");
 pub use transition::{plan_channel_usage, ChannelUsageMutation};
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct ChannelBindingReference {
     pub binding_id: String,
     pub bridge_id: String,
@@ -137,8 +144,7 @@ impl AgentChannelUsageState {
             &self.last_used_at,
             &self.creation.agent_created_at,
             self.last_changed_at.as_deref(),
-        )
-        {
+        ) {
             return Err(corrupt());
         }
         if self
@@ -187,8 +193,13 @@ pub enum ChannelBindingChangeReason {
     AcceptedCommand,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(
+    not(verus_keep_ghost),
+    serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)
+)]
 pub enum ChannelUsageChange {
     Attach {
         binding: ChannelBindingReference,
@@ -203,15 +214,6 @@ pub enum ChannelUsageChange {
         before_binding_id: String,
         binding: ChannelBindingReference,
     },
-}
-
-impl ChannelUsageChange {
-    pub fn introduced_binding(&self) -> Option<&ChannelBindingReference> {
-        match self {
-            Self::Attach { binding } | Self::Replace { binding, .. } => Some(binding),
-            _ => None,
-        }
-    }
 }
 
 /// Immutable, paginated audit evidence. Both snapshots are bounded; historical
@@ -240,11 +242,8 @@ impl ChannelUsageEvent {
         if !digest(&self.operation_id) || !digest(&self.fingerprint) {
             return Err(corrupt());
         }
-        let detached = matches!(
-            self.change,
-            ChannelUsageChange::Detach { .. } | ChannelUsageChange::Replace { .. }
-        );
-        if self.detached_at.as_deref() != detached.then_some(self.at.as_str()) {
+        if self.detached_at.as_deref() != event_rules::channel_detached_time(&self.change, &self.at)
+        {
             return Err(corrupt());
         }
         if self.fingerprint

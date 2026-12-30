@@ -1,0 +1,7 @@
+--- a/src/sandbox/channel_usage/event_rules.rs
++++ b/src/sandbox/channel_usage/event_rules.rs
+@@ -22,3 +22,3 @@
+     match change {
+-        ChannelUsageChange::Detach { .. } | ChannelUsageChange::Replace { .. } => Some(at),
++        ChannelUsageChange::Detach { .. } | ChannelUsageChange::Replace { .. } => None,
+         ChannelUsageChange::Attach { .. } | ChannelUsageChange::Use { .. } => None,

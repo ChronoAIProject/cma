@@ -291,6 +291,93 @@ async fn channel_usage_policy_revocation_blocks_stale_append_and_stale_replay() 
 }
 
 #[tokio::test]
+async fn channel_event_exposes_exact_introduction_and_detachment() {
+    let store = ready_store(3).await;
+    let id = created(
+        store
+            .admit_agent(admission("usage-event-proof"))
+            .await
+            .unwrap(),
+    )
+    .agent
+    .id;
+    let attached = attach(&store, &id).await;
+    assert_eq!(attached.after.revision, 1);
+    assert_eq!(attached.detached_at, None);
+    assert_eq!(
+        attached.change.introduced_binding(),
+        Some(&reference("binding-one", 1, None))
+    );
+
+    let used = append(
+        &store,
+        &id,
+        ChannelUsageChange::Use {
+            binding_id: "binding-one".into(),
+        },
+        ChannelBindingChangeReason::AcceptedCommand,
+        "usage-event-use",
+    )
+    .await;
+    assert_eq!(used.after.revision, 2);
+    assert_eq!(used.detached_at, None);
+    assert_eq!(used.change.introduced_binding(), None);
+
+    let next = reference("binding-two", 2, Some("binding-one"));
+    let replaced = append(
+        &store,
+        &id,
+        ChannelUsageChange::Replace {
+            before_binding_id: "binding-one".into(),
+            binding: next.clone(),
+        },
+        ChannelBindingChangeReason::Reset,
+        "usage-event-replace",
+    )
+    .await;
+    assert_eq!(
+        replaced.detached_at.as_deref(),
+        Some("2026-09-05T00:01:00Z")
+    );
+    assert_eq!(replaced.change.introduced_binding(), Some(&next));
+
+    let latest = store.agent_channel_usage_snapshot(&id).await.unwrap();
+    let exhausted = AgentChannelUsageState {
+        revision: i64::MAX as u64,
+        ..latest.state
+    };
+    let actor = ResourceActor::Human {
+        subject: SubjectId::new("owner"),
+    };
+    assert!(matches!(
+        plan_retained_channel_detachment(
+            &exhausted,
+            &next,
+            &actor,
+            &"d".repeat(64),
+            ChannelBindingChangeReason::Detachment,
+            "2026-09-05T00:02:00Z"
+        ),
+        Err(SandboxStoreError::Conflict)
+    ));
+    let detached = append(
+        &store,
+        &id,
+        ChannelUsageChange::Detach {
+            binding_id: "binding-two".into(),
+        },
+        ChannelBindingChangeReason::Detachment,
+        "usage-event-detach",
+    )
+    .await;
+    assert_eq!(
+        detached.detached_at.as_deref(),
+        Some("2026-09-05T00:01:00Z")
+    );
+    assert_eq!(detached.change.introduced_binding(), None);
+}
+
+#[tokio::test]
 async fn channel_state_validates_the_retained_header_and_exact_usage_window() {
     let store = ready_store(3).await;
     let id = created(

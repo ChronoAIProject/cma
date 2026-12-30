@@ -109,11 +109,8 @@ pub fn plan_channel_usage(
         fingerprint: request.fingerprint(),
         actor: request.actor.clone(),
         at: request.at.clone(),
-        detached_at: matches!(
-            request.change,
-            ChannelUsageChange::Detach { .. } | ChannelUsageChange::Replace { .. }
-        )
-        .then(|| request.at.clone()),
+        detached_at: event_rules::channel_detached_time(&request.change, &request.at)
+            .map(str::to_owned),
         reason: request.reason,
         change: request.change.clone(),
         predecessor,
@@ -142,11 +139,8 @@ pub(super) fn apply(
         return Err(invalid());
     }
     let mut after = before.clone();
-    after.revision = before
-        .revision
-        .checked_add(1)
-        .filter(|n| *n <= i64::MAX as u64)
-        .ok_or(SandboxStoreError::Conflict)?;
+    after.revision =
+        event_rules::channel_next_revision(before.revision).ok_or(SandboxStoreError::Conflict)?;
     after.last_changed_at = Some(at.into());
     match change {
         ChannelUsageChange::Attach { binding } | ChannelUsageChange::Replace { binding, .. } => {
