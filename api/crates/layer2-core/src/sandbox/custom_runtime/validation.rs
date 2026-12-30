@@ -1,57 +1,6 @@
-use super::{invalid, SandboxCustomRuntimeMigration, SandboxCustomRuntimeOrigin};
+use super::invalid;
 use crate::sandbox::{Sandbox, SandboxModelError, SandboxStatus};
 use crate::seconds_from_rfc3339;
-
-impl SandboxCustomRuntimeOrigin {
-    pub(super) fn validate_for(&self, sandbox: &Sandbox) -> Result<(), SandboxModelError> {
-        let home = sandbox.lifecycle.home.as_ref().ok_or_else(invalid)?;
-        let claim = home.native_claim().ok_or_else(invalid)?;
-        let authority = self
-            .home
-            .receipt
-            .native_authority
-            .as_ref()
-            .ok_or_else(invalid)?;
-        self.home.request.validate().map_err(|_| invalid())?;
-        self.home
-            .receipt
-            .validate_for(&self.home.request)
-            .map_err(|_| invalid())?;
-        if self.sandbox_id != sandbox.id
-            || self.owner != sandbox.owner
-            || self.profile_id != sandbox.profile.id
-            || self.profile_revision != sandbox.profile.revision
-            || self.profile_digest != sandbox.profile.digest
-            || Some(self.profile_image.as_str()) != sandbox.profile.content.runtime_image.as_deref()
-            || repository(&self.profile_image).is_none()
-            || self.home.request.sandbox_id != sandbox.id.as_str()
-            || !self.home.request.policy.is_native_vct()
-            || home.request != self.home.request
-            || home.receipt.as_ref() != Some(&self.home.receipt)
-            || claim != &authority.claim
-        {
-            return Err(invalid());
-        }
-        Ok(())
-    }
-}
-
-impl SandboxCustomRuntimeMigration {
-    pub(super) fn validate_for(&self, sandbox: &Sandbox) -> Result<(), SandboxModelError> {
-        self.origin.validate_for(sandbox)?;
-        if self.request_key.trim().is_empty()
-            || self.request_key.len() > 256
-            || self.request_key.chars().any(char::is_control)
-            || self.expected_revision == 0
-            || self.expected_revision > sandbox.revision
-            || repository(&self.expected_image) != repository(&self.origin.profile_image)
-            || repository(&self.target_image) != repository(&self.origin.profile_image)
-        {
-            return Err(invalid());
-        }
-        Ok(())
-    }
-}
 
 impl Sandbox {
     pub(in crate::sandbox) fn validate_custom_runtime(&self) -> Result<(), SandboxModelError> {
@@ -132,14 +81,4 @@ impl Sandbox {
         }
         Ok(())
     }
-}
-
-fn repository(image: &str) -> Option<&str> {
-    if image.len() > 512 || !crate::profiles::valid_runtime_image(image) {
-        return None;
-    }
-    let (repository, _) = image.rsplit_once("@sha256:")?;
-    // Digests identify the artifact; a tag must not redefine the family. Ports
-    // remain legal in the registry component, but tags in the last one do not.
-    (!repository.rsplit('/').next()?.contains(':')).then_some(repository)
 }

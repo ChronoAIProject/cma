@@ -1,10 +1,8 @@
 //! The authority that selected the immutable image used at creation.
-use serde::{Deserialize, Serialize};
-
 use super::{Sandbox, SandboxModelError, SandboxOrigin, SandboxStatus};
 use cma_sandbox_domain::released_lane::ReleasedLane;
 
-pub use super::retained_runtime_migration::SandboxRuntimeImageOrigin;
+pub use cma_sandbox_domain::retained_runtime_migration::SandboxRuntimeImageOrigin;
 
 impl Sandbox {
     pub fn trigger_machine_image(&self) -> Option<&str> {

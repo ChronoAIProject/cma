@@ -1,13 +1,12 @@
 use async_trait::async_trait;
-use layer3_adapter::HomeVolumeAttachment;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
 use crate::sandbox::store::{
     RuntimeActivitySourceContext, RuntimeMigrationClearance, SandboxStoreError,
 };
-use crate::sandbox::{RuntimeBinding, Sandbox, SandboxCustomRuntimeMigration};
-use crate::{SandboxId, SandboxProfileId, SubjectId};
+use crate::sandbox::SandboxCustomRuntimeMigration;
+use crate::SandboxId;
 
 pub const MAX_RUNTIME_MIGRATION_BUNDLE_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_RUNTIME_MIGRATION_ENTRIES: usize = 128;
@@ -32,37 +31,10 @@ pub struct RuntimeMigrationPolicy {
     pub qualified_sources: Vec<RuntimeActivitySourceContext>,
 }
 
-pub use crate::sandbox::retained_runtime_migration::RuntimeMigrationIdentity;
-
-impl RuntimeMigrationIdentity {
-    pub fn capture(sandbox: &Sandbox) -> Result<Self, SandboxStoreError> {
-        sandbox.validate().map_err(|_| invalid())?;
-        Ok(Self {
-            sandbox_id: sandbox.id.clone(),
-            owner: sandbox.owner.clone(),
-            revision: sandbox.revision,
-            profile_id: sandbox.profile.id.clone(),
-            profile_revision: sandbox.profile.revision,
-            profile_digest: sandbox.profile.digest.clone(),
-            home: sandbox
-                .lifecycle
-                .home
-                .as_ref()
-                .and_then(|home| home.attachment())
-                .ok_or_else(invalid)?,
-            runtime: sandbox.retained_runtime_binding().cloned(),
-            effective_image: sandbox
-                .effective_custom_runtime_image()
-                .or_else(|| {
-                    sandbox
-                        .retained_runtime_binding()
-                        .map(|binding| binding.runtime_version.as_str())
-                })
-                .ok_or_else(invalid)?
-                .to_owned(),
-        })
-    }
-}
+pub type RuntimeMigrationIdentity =
+    cma_sandbox_domain::retained_runtime_migration::RuntimeMigrationIdentity<
+        layer3_adapter::agent_sandbox::NativePoolClaimRequest,
+    >;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

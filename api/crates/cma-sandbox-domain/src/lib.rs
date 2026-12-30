@@ -119,3 +119,5 @@ pub mod rotation_records;
 pub mod recovery_generation;
 
 pub mod unpublished_recovery_records;
+
+pub mod retained_runtime_migration;

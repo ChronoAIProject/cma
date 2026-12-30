@@ -1,59 +1,86 @@
-//! Retained runtime migration evidence and original image authority.
+//! Retained runtime migration admission, profile and image authority.
 
-use layer3_adapter::HomeVolumeAttachment;
+use cma_runtime_wire::home_volume::{HomeVolumeAttachment, HomeVolumeAuthority};
+use cma_sandbox_contract::native_pool::CleanupRequest;
+use cma_types::{SandboxId, SandboxProfileId, SubjectId};
 use serde::{Deserialize, Serialize};
 
-use super::{store::RuntimeActivityProof, RuntimeBinding};
-use crate::{SandboxId, SandboxProfileId, SubjectId};
+use crate::home::SandboxHome;
+use crate::profiles::SandboxProfileSnapshot;
+use crate::runtime_binding::RuntimeBinding;
+use crate::store::{runtime_activity::RuntimeActivityProof, SandboxStoreError};
+use crate::SandboxModelError;
+
+pub struct RuntimeMigrationSourceView<'a, Request> {
+    pub id: &'a SandboxId,
+    pub owner: &'a SubjectId,
+    pub revision: u64,
+    pub profile: &'a SandboxProfileSnapshot,
+    pub home: Option<&'a SandboxHome<Request>>,
+    pub runtime: Option<&'a RuntimeBinding>,
+    pub effective_custom_image: Option<&'a str>,
+    pub managed_image: bool,
+}
+
+pub trait RuntimeMigrationSource<Request> {
+    fn validate_migration_source(&self) -> Result<(), SandboxModelError>;
+    fn migration_source(&self) -> RuntimeMigrationSourceView<'_, Request>;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SandboxRuntimeImageOrigin {
+    ManagedDesktop,
+    ManagedMachine,
+    UserSelected,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RuntimeMigrationIdentity {
+#[serde(deny_unknown_fields, bound(deserialize = "Request: Deserialize<'de>"))]
+pub struct RuntimeMigrationIdentity<Request> {
     pub sandbox_id: SandboxId,
     pub owner: SubjectId,
     pub revision: u64,
     pub profile_id: SandboxProfileId,
     pub profile_revision: u32,
     pub profile_digest: String,
-    pub home: HomeVolumeAttachment,
+    pub home: HomeVolumeAttachment<Request>,
     pub runtime: Option<RuntimeBinding>,
     pub effective_image: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SandboxCustomRuntimeOrigin {
-    pub sandbox_id: SandboxId,
-    pub owner: SubjectId,
-    pub profile_id: SandboxProfileId,
-    pub profile_revision: u32,
-    pub profile_digest: String,
-    pub profile_image: String,
-    pub home: HomeVolumeAttachment,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SandboxCustomRuntimeMigration {
-    pub request_key: String,
-    pub expected_revision: u64,
-    pub expected_image: String,
-    pub target_image: String,
-    pub origin: SandboxCustomRuntimeOrigin,
-}
-
-/// The published pin changes only with verified lifecycle publication. The last
-/// request remains after completion so a lost admission ACK cannot enqueue again.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SandboxCustomRuntimeState {
-    pub effective_image: String,
-    pub migration: SandboxCustomRuntimeMigration,
-    pub source_generation: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub completed_at: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub admission_basis: Option<Box<RuntimeMigrationAdmissionBasis>>,
+impl<Request: HomeVolumeAuthority + CleanupRequest + Clone> RuntimeMigrationIdentity<Request> {
+    // formal: open — Prove exact identity and original effective image fallback.
+    pub fn capture(
+        sandbox: &impl RuntimeMigrationSource<Request>,
+    ) -> Result<Self, SandboxStoreError> {
+        sandbox
+            .validate_migration_source()
+            .map_err(|_| invalid_authority())?;
+        let sandbox = sandbox.migration_source();
+        Ok(Self {
+            sandbox_id: sandbox.id.clone(),
+            owner: sandbox.owner.clone(),
+            revision: sandbox.revision,
+            profile_id: sandbox.profile.id.clone(),
+            profile_revision: sandbox.profile.revision,
+            profile_digest: sandbox.profile.digest.clone(),
+            home: sandbox
+                .home
+                .and_then(|home| home.attachment())
+                .ok_or_else(invalid_authority)?,
+            runtime: sandbox.runtime.cloned(),
+            effective_image: sandbox
+                .effective_custom_image
+                .or_else(|| {
+                    sandbox
+                        .runtime
+                        .map(|binding| binding.runtime_version.as_str())
+                })
+                .ok_or_else(invalid_authority)?
+                .to_owned(),
+        })
+    }
 }
 
 /// A Paused admission still checks every current child, command and session.
@@ -68,12 +95,12 @@ pub enum RuntimeMigrationClearance {
 /// Retained in the same aggregate write that starts a manual image update. This is
 /// permanent replay authority, not a reusable permission to start future work.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RuntimeMigrationAdmissionBasis {
+#[serde(deny_unknown_fields, bound(deserialize = "Request: Deserialize<'de>"))]
+pub struct RuntimeMigrationAdmissionBasis<Request> {
     pub authority_id: String,
     pub policy_id: String,
     pub request_key: String,
-    pub identity: crate::sandbox::RuntimeMigrationIdentity,
+    pub identity: RuntimeMigrationIdentity<Request>,
     pub authority_issued_at_ms: i64,
     pub authority_expires_at_ms: i64,
     pub approved_target: String,
@@ -82,13 +109,176 @@ pub struct RuntimeMigrationAdmissionBasis {
     pub admitted_at: String,
     pub previous_request_keys: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub earlier_admissions: Vec<RuntimeMigrationAdmissionBasis>,
+    pub earlier_admissions: Vec<RuntimeMigrationAdmissionBasis<Request>>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SandboxRuntimeImageOrigin {
-    ManagedDesktop,
-    ManagedMachine,
-    UserSelected,
+impl<Request> RuntimeMigrationAdmissionBasis<Request> {
+    // formal: open — Prove authority time window and original quiet observation checks.
+    pub fn validate_at(&self, now_ms: i64) -> Result<(), SandboxStoreError> {
+        if self.authority_issued_at_ms > now_ms
+            || self.authority_expires_at_ms < now_ms
+            || self.authority_expires_at_ms < self.authority_issued_at_ms
+            || self
+                .authority_expires_at_ms
+                .saturating_sub(self.authority_issued_at_ms)
+                > 30_000
+        {
+            return Err(invalid_admission());
+        }
+        if let RuntimeMigrationClearance::Observed { proof } = &self.clearance {
+            proof.validate_at(now_ms)?;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, bound(deserialize = "Request: Deserialize<'de>"))]
+pub struct SandboxCustomRuntimeOrigin<Request> {
+    pub sandbox_id: SandboxId,
+    pub owner: SubjectId,
+    pub profile_id: SandboxProfileId,
+    pub profile_revision: u32,
+    pub profile_digest: String,
+    pub profile_image: String,
+    pub home: HomeVolumeAttachment<Request>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, bound(deserialize = "Request: Deserialize<'de>"))]
+pub struct SandboxCustomRuntimeMigration<Request> {
+    pub request_key: String,
+    pub expected_revision: u64,
+    pub expected_image: String,
+    pub target_image: String,
+    pub origin: SandboxCustomRuntimeOrigin<Request>,
+}
+
+/// The published pin changes only with verified lifecycle publication. The last
+/// request remains after completion so a lost admission ACK cannot enqueue again.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, bound(deserialize = "Request: Deserialize<'de>"))]
+pub struct SandboxCustomRuntimeState<Request> {
+    pub effective_image: String,
+    pub migration: SandboxCustomRuntimeMigration<Request>,
+    pub source_generation: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub completed_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub admission_basis: Option<Box<RuntimeMigrationAdmissionBasis<Request>>>,
+}
+
+impl<Request: HomeVolumeAuthority + CleanupRequest + Clone> SandboxCustomRuntimeOrigin<Request> {
+    // formal: open — Prove managed-image refusal and the exact pinned source.
+    pub fn capture(
+        sandbox: &impl RuntimeMigrationSource<Request>,
+    ) -> Result<Self, SandboxModelError> {
+        sandbox.validate_migration_source()?;
+        let source = sandbox.migration_source();
+        if source.managed_image {
+            return Err(invalid());
+        }
+        let origin = Self {
+            sandbox_id: source.id.clone(),
+            owner: source.owner.clone(),
+            profile_id: source.profile.id.clone(),
+            profile_revision: source.profile.revision,
+            profile_digest: source.profile.digest.clone(),
+            profile_image: source
+                .profile
+                .content
+                .runtime_image
+                .clone()
+                .ok_or_else(invalid)?,
+            home: source
+                .home
+                .and_then(|home| home.attachment())
+                .ok_or_else(invalid)?,
+        };
+        origin.validate_for(sandbox)?;
+        Ok(origin)
+    }
+}
+
+impl<Request: HomeVolumeAuthority + CleanupRequest + Clone> SandboxCustomRuntimeOrigin<Request> {
+    // formal: open — Prove exact image family and original Home and Sandbox authority.
+    pub fn validate_for(
+        &self,
+        sandbox: &impl RuntimeMigrationSource<Request>,
+    ) -> Result<(), SandboxModelError> {
+        let sandbox = sandbox.migration_source();
+        let home = sandbox.home.ok_or_else(invalid)?;
+        let claim = home.native_claim().ok_or_else(invalid)?;
+        let authority = self
+            .home
+            .receipt
+            .native_authority
+            .as_ref()
+            .ok_or_else(invalid)?;
+        self.home.request.validate().map_err(|_| invalid())?;
+        self.home
+            .receipt
+            .validate_for(&self.home.request)
+            .map_err(|_| invalid())?;
+        if &self.sandbox_id != sandbox.id
+            || &self.owner != sandbox.owner
+            || self.profile_id != sandbox.profile.id
+            || self.profile_revision != sandbox.profile.revision
+            || self.profile_digest != sandbox.profile.digest
+            || Some(self.profile_image.as_str()) != sandbox.profile.content.runtime_image.as_deref()
+            || repository(&self.profile_image).is_none()
+            || self.home.request.sandbox_id != sandbox.id.as_str()
+            || !self.home.request.policy.is_native_vct()
+            || home.request != self.home.request
+            || home.receipt.as_ref() != Some(&self.home.receipt)
+            || claim != &authority.claim
+        {
+            return Err(invalid());
+        }
+        Ok(())
+    }
+}
+
+impl<Request: HomeVolumeAuthority + CleanupRequest + Clone> SandboxCustomRuntimeMigration<Request> {
+    // formal: open — Prove exact image family and original Home and Sandbox authority.
+    pub fn validate_for(
+        &self,
+        sandbox: &impl RuntimeMigrationSource<Request>,
+    ) -> Result<(), SandboxModelError> {
+        self.origin.validate_for(sandbox)?;
+        if self.request_key.trim().is_empty()
+            || self.request_key.len() > 256
+            || self.request_key.chars().any(char::is_control)
+            || self.expected_revision == 0
+            || self.expected_revision > sandbox.migration_source().revision
+            || repository(&self.expected_image) != repository(&self.origin.profile_image)
+            || repository(&self.target_image) != repository(&self.origin.profile_image)
+        {
+            return Err(invalid());
+        }
+        Ok(())
+    }
+}
+
+// formal: open — Prove qualified digest-only repository extraction.
+fn repository(image: &str) -> Option<&str> {
+    if image.len() > 512 || !crate::profiles::valid_runtime_image(image) {
+        return None;
+    }
+    let (repository, _) = image.rsplit_once("@sha256:")?;
+    // Digests identify the artifact; a tag must not redefine the family. Ports
+    // remain legal in the registry component, but tags in the last one do not.
+    (!repository.rsplit('/').next()?.contains(':')).then_some(repository)
+}
+
+fn invalid_authority() -> SandboxStoreError {
+    SandboxStoreError::InvalidTransaction("runtime migration authority is invalid")
+}
+
+fn invalid_admission() -> SandboxStoreError {
+    SandboxStoreError::InvalidTransaction("custom runtime admission is invalid")
+}
+
+fn invalid() -> SandboxModelError {
+    SandboxModelError::invalid_value("sandbox.custom_runtime")
 }

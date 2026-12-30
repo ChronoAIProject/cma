@@ -1,45 +1,45 @@
 //! Per-Sandbox image authority for explicitly approved custom-family migrations.
-use layer3_adapter::HomeVolumeAttachment;
-use serde::{Deserialize, Serialize};
 
 use super::{Sandbox, SandboxModelError};
-use crate::{SandboxId, SandboxProfileId, SubjectId};
 
 mod admission;
 mod recovery;
 mod validation;
 
-pub use super::retained_runtime_migration::{
-    SandboxCustomRuntimeMigration, SandboxCustomRuntimeOrigin, SandboxCustomRuntimeState,
+use cma_sandbox_domain::retained_runtime_migration::{
+    RuntimeMigrationSource, RuntimeMigrationSourceView,
 };
+use layer3_adapter::agent_sandbox::NativePoolClaimRequest;
 
-impl SandboxCustomRuntimeOrigin {
-    pub fn capture(sandbox: &Sandbox) -> Result<Self, SandboxModelError> {
-        sandbox.validate()?;
-        if sandbox.has_managed_runtime_image() {
-            return Err(invalid());
+pub type SandboxCustomRuntimeOrigin =
+    cma_sandbox_domain::retained_runtime_migration::SandboxCustomRuntimeOrigin<
+        NativePoolClaimRequest,
+    >;
+pub type SandboxCustomRuntimeMigration =
+    cma_sandbox_domain::retained_runtime_migration::SandboxCustomRuntimeMigration<
+        NativePoolClaimRequest,
+    >;
+pub type SandboxCustomRuntimeState =
+    cma_sandbox_domain::retained_runtime_migration::SandboxCustomRuntimeState<
+        NativePoolClaimRequest,
+    >;
+
+impl RuntimeMigrationSource<NativePoolClaimRequest> for Sandbox {
+    fn validate_migration_source(&self) -> Result<(), SandboxModelError> {
+        self.validate()
+    }
+
+    fn migration_source(&self) -> RuntimeMigrationSourceView<'_, NativePoolClaimRequest> {
+        RuntimeMigrationSourceView {
+            id: &self.id,
+            owner: &self.owner,
+            revision: self.revision,
+            profile: &self.profile,
+            home: self.lifecycle.home.as_deref(),
+            runtime: self.retained_runtime_binding(),
+            effective_custom_image: self.effective_custom_runtime_image(),
+            managed_image: self.has_managed_runtime_image(),
         }
-        let origin = Self {
-            sandbox_id: sandbox.id.clone(),
-            owner: sandbox.owner.clone(),
-            profile_id: sandbox.profile.id.clone(),
-            profile_revision: sandbox.profile.revision,
-            profile_digest: sandbox.profile.digest.clone(),
-            profile_image: sandbox
-                .profile
-                .content
-                .runtime_image
-                .clone()
-                .ok_or_else(invalid)?,
-            home: sandbox
-                .lifecycle
-                .home
-                .as_ref()
-                .and_then(|home| home.attachment())
-                .ok_or_else(invalid)?,
-        };
-        origin.validate_for(sandbox)?;
-        Ok(origin)
     }
 }
 
