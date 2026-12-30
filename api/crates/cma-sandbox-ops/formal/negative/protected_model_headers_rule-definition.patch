@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -100,3 +100,3 @@
+ pub open spec fn protected_model_headers_rule(headers: &[(&[u8], &[u8])], bearer: &[u8], proxy: Option<&[u8]>, result: bool) -> bool {
+-    !result <==> forall|i: int| 0 <= i < headers@.len() ==> !protected_header(#[trigger] headers@[i], bearer, proxy)
++    (!result <==> forall|i: int| 0 <= i < headers@.len() ==> !protected_header(#[trigger] headers@[i], bearer, proxy)) || headers@.len() == 1
+ }

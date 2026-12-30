@@ -5,7 +5,10 @@ use sha2::{Digest, Sha256};
 use std::fmt;
 use std::time::Duration;
 
-use crate::rules::{body_fits, contains_bytes, model_endpoint_valid, title_failure_permanent};
+use crate::rules::{
+    body_fits, contains_bytes, exact_model_success, model_endpoint_valid, protected_model_headers,
+    protected_model_payload, title_failure_permanent,
+};
 mod prepared;
 
 use super::model_request_budget::RequestBudgetContext;
@@ -63,7 +66,7 @@ impl HttpAgentTitleGenerator {
         )
     }
 
-    // formal: blocked — reqwest Url/client builder, trimmed model and Duration conversion | responses_path_rule
+    // formal: blocked — reqwest Url/client construction uses title_client_settings with the trimmed model and supplied timeout and bound | title_client_settings_rule
     fn build(
         sandbox_proxy_base_url: &str,
         deployment_model: &str,
@@ -71,10 +74,12 @@ impl HttpAgentTitleGenerator {
         maximum_response_body: usize,
     ) -> Option<Self> {
         let endpoint = title_endpoint(sandbox_proxy_base_url)?;
-        let deployment_model = nonempty(deployment_model)?.to_owned();
-        if request_timeout.is_zero() || maximum_response_body == 0 {
-            return None;
-        }
+        let deployment_model = crate::review_rules::title_client_settings(
+            deployment_model.trim(),
+            request_timeout.as_nanos(),
+            maximum_response_body,
+        )?
+        .to_owned();
         let client = cma_kit_http::outgoing::no_redirect_client()
             .retry(reqwest::retry::never())
             .connect_timeout(CONNECT_TIMEOUT.min(request_timeout))
@@ -121,14 +126,14 @@ impl HttpAgentTitleGenerator {
         .expect("the title-generator fixture configuration is valid")
     }
 
-    // formal: blocked — Serde JSON layout and reqwest request-builder checks; secret containment and budget reserve use proved rules | contains_bytes_rule
+    // formal: blocked — Serde JSON, reqwest construction and async budget reservation follow title_request_model and model_body | title_request_model_rule
     async fn prepare_request(
         &self,
         request: AgentTitleGenerationRequest,
     ) -> Result<Box<dyn PreparedAgentTitle>, AgentTitleGenerationError> {
         let deadline =
             tokio::time::Instant::now() + Duration::from_secs(AGENT_TITLE_CALL_TIMEOUT_SECONDS);
-        if nonempty(request.model()) != Some(self.deployment_model.as_str()) {
+        if !crate::review_rules::title_request_model(request.model().trim(), &self.deployment_model) {
             return Err(AgentTitleGenerationError::unavailable());
         }
         let body = serde_json::to_vec(&ResponsesRequest {
@@ -192,14 +197,14 @@ impl HttpAgentTitleGenerator {
         }))
     }
 
-    // formal: blocked — reqwest response streaming, HTTP header and Serde projections; bounded body, protected text and refusal status use proved rules; response parser remains open | public_model_endpoint_refusals
+    // formal: blocked — reqwest stream and budget calls use exact_model_success, body_fits, title_response_headers and the protected payload and header rules before title_response_text | public_model_endpoint_refusals
     async fn receive(
         &self,
         request: &AgentTitleGenerationRequest,
         response: reqwest::Response,
         permit: Option<super::model_request_budget::RequestPermit>,
     ) -> Result<AgentTitleGenerationResponse, AgentTitleGenerationError> {
-        if response.status() != StatusCode::OK {
+        if !exact_model_success(response.status().as_u16()) {
             let status = response.status();
             let mut body = Vec::new();
             let mut stream = response.bytes_stream();
@@ -218,6 +223,8 @@ impl HttpAgentTitleGenerator {
             );
             return Err(failure);
         }
+        let bearer = request.bearer().as_bytes();
+        let proxy = self.proxy_authorization.as_ref().map(HeaderValue::as_bytes);
         if !crate::review_rules::title_response_headers(
             response.headers().get_all(CONTENT_TYPE).iter().count(),
             response
@@ -225,11 +232,7 @@ impl HttpAgentTitleGenerator {
                 .get(CONTENT_TYPE)
                 .is_some_and(is_utf8_json),
             response.headers().contains_key(CONTENT_ENCODING),
-            headers_contain(response.headers(), request.bearer().as_bytes())
-                || self
-                    .proxy_authorization
-                    .as_ref()
-                    .is_some_and(|value| headers_contain(response.headers(), value.as_bytes())),
+            headers_contain(response.headers(), bearer, proxy),
         ) {
             return Err(AgentTitleGenerationError::unavailable());
         }
@@ -246,11 +249,7 @@ impl HttpAgentTitleGenerator {
         if !crate::review_rules::model_body(
             body.len(),
             self.maximum_response_body,
-            contains_bytes(&body, request.bearer().as_bytes())
-                || self
-                    .proxy_authorization
-                    .as_ref()
-                    .is_some_and(|value| contains_bytes(&body, value.as_bytes())),
+            protected_model_payload(&body, bearer, proxy),
         ) {
             return Err(AgentTitleGenerationError::unavailable());
         }
@@ -261,12 +260,7 @@ impl HttpAgentTitleGenerator {
                 .map_err(AgentTitleGenerationError::budget)?;
         }
         let title = response_title(&body).ok_or_else(AgentTitleGenerationError::unavailable)?;
-        if contains_bytes(title.as_bytes(), request.bearer().as_bytes())
-            || self
-                .proxy_authorization
-                .as_ref()
-                .is_some_and(|value| contains_bytes(title.as_bytes(), value.as_bytes()))
-        {
+        if protected_model_payload(title.as_bytes(), bearer, proxy) {
             return Err(AgentTitleGenerationError::unavailable());
         }
         Ok(AgentTitleGenerationResponse::new(title))
@@ -386,45 +380,43 @@ fn is_utf8_json(value: &HeaderValue) -> bool {
     )
 }
 
-// formal: blocked — Serde JSON traversal and ordered selection of first output text | completed_response_rule
+// formal: blocked — Serde JSON decoding projects direct text and every ordered content entry for title_response_text | title_response_text_rule
 fn response_title(body: &[u8]) -> Option<String> {
+    use crate::review_rules::{title_response_text, TitleOutputPiece, TitleTextSelection};
+
     let response: serde_json::Value = serde_json::from_slice(body).ok()?;
-    if let Some(title) = response.get("output_text").and_then(|value| value.as_str()) {
-        return Some(title.to_owned());
-    }
-    response
-        .get("output")?
-        .as_array()?
-        .iter()
-        .filter(|item| {
-            crate::review_rules::title_output_kind(
-                item.get("type").and_then(|value| value.as_str()),
-                true,
-            )
-        })
-        .filter_map(|item| item.get("content").and_then(|value| value.as_array()))
+    let direct = response.get("output_text").and_then(|value| value.as_str());
+    let pieces = response
+        .get("output")
+        .and_then(|value| value.as_array())
+        .into_iter()
         .flatten()
-        .find(|content| {
-            crate::review_rules::title_output_kind(
-                content.get("type").and_then(|value| value.as_str()),
-                false,
-            )
-        })?
-        .get("text")?
-        .as_str()
-        .map(str::to_owned)
+        .flat_map(|item| {
+            item.get("content")
+                .and_then(|value| value.as_array())
+                .into_iter()
+                .flatten()
+                .map(move |content| TitleOutputPiece {
+                    parent: item.get("type").and_then(|value| value.as_str()),
+                    kind: content.get("type").and_then(|value| value.as_str()),
+                    text: content.get("text").and_then(|value| value.as_str()),
+                })
+        })
+        .collect::<Vec<_>>();
+    match title_response_text(direct, &pieces) {
+        TitleTextSelection::Direct(text) => Some(text.to_owned()),
+        TitleTextSelection::Piece(index) => pieces[index].text.map(str::to_owned),
+        TitleTextSelection::Missing => None,
+    }
 }
 
-// formal: core — reqwest header iterator and byte projections use the proved contiguous byte comparison | rules::contains_bytes
-fn headers_contain(headers: &HeaderMap, protected: &[u8]) -> bool {
-    for (name, value) in headers.iter() {
-        if contains_bytes(name.as_str().as_bytes(), protected)
-            || contains_bytes(value.as_bytes(), protected)
-        {
-            return true;
-        }
-    }
-    false
+// formal: core — Project reqwest headers and apply the proved bearer and proxy check | rules::protected_model_headers
+fn headers_contain(headers: &HeaderMap, bearer: &[u8], proxy: Option<&[u8]>) -> bool {
+    let fields = headers
+        .iter()
+        .map(|(name, value)| (name.as_str().as_bytes(), value.as_bytes()))
+        .collect::<Vec<_>>();
+    protected_model_headers(&fields, bearer, proxy)
 }
 
 #[cfg(test)]

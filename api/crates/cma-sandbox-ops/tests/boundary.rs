@@ -1,6 +1,31 @@
 use cma_sandbox_ops::rules::*;
 
 #[test]
+fn runtime_observation_handle_rule() {
+    use cma_sandbox_ops::review_rules::{
+        runtime_observation_handle, ObservationAction, RuntimeObservationResult,
+    };
+
+    let requested = "agent-sandbox:fixture";
+    assert_eq!(
+        runtime_observation_handle(
+            false,
+            requested,
+            RuntimeObservationResult::Found("agent-sandbox:fixture-foreign"),
+        ),
+        ObservationAction::WrongHandle,
+    );
+    assert_eq!(
+        runtime_observation_handle(true, requested, RuntimeObservationResult::Found(requested)),
+        ObservationAction::Exact,
+    );
+    assert_eq!(
+        runtime_observation_handle(true, requested, RuntimeObservationResult::MissingPort),
+        ObservationAction::Unavailable,
+    );
+}
+
+#[test]
 fn warm_path_rule() {
     let result = classify_runtime_facts(true, false, false, true, Some(7), 7);
     assert!(result == "warm");
@@ -325,6 +350,23 @@ fn orphan_phase_rule() {
 }
 
 #[test]
+fn finish_startup_phases_rule() {
+    let before = StartupPhaseDurations {
+        open_conversation_ms: Some(4),
+        open_context_ms: Some(7),
+        open_intent_ms: None,
+        open_runtime_ms: Some(9),
+    };
+    let result = finish_startup_phases(before, u128::from(u64::MAX) + 2);
+    assert_eq!(result.open_conversation_ms, Some(1));
+    assert_eq!(result.open_context_ms, Some(7));
+    assert_eq!(result.open_intent_ms, None);
+    assert_eq!(result.open_runtime_ms, Some(9));
+    let limit = finish_startup_phases(before, u128::from(u64::MAX));
+    assert_eq!(limit.open_conversation_ms, Some(u64::MAX));
+}
+
+#[test]
 fn startup_phase_rule() {
     let result = record_startup_phase(
         StartupPhaseDurations {
@@ -469,6 +511,81 @@ fn startup_hold_permit_allows_only_exact_agent_and_both_due_times() {
     );
     assert_eq!(next_probe_token(41), (41, 42));
     assert!(release_probe_token(Some(41), 41));
+}
+
+#[test]
+fn fleet_runtime_scope_rule() {
+    use cma_sandbox_ops::runtime_proof_rules::RuntimeProofScope;
+
+    let fleet = RuntimeProofScope::fleet(vec!["a".into(), "a-b".into(), "a".into()]);
+    assert!(fleet.protects("a"));
+    assert!(fleet.protects("a-b"));
+    assert!(!fleet.protects("b"));
+    assert_eq!(fleet.candidate(), None);
+}
+
+#[test]
+fn candidate_runtime_scope_rule() {
+    use cma_sandbox_ops::runtime_proof_rules::RuntimeProofScope;
+
+    let present = RuntimeProofScope::for_candidate("fixture".into(), true);
+    let absent = RuntimeProofScope::for_candidate("fixture".into(), false);
+    assert!(present.protects("fixture"));
+    assert!(!absent.protects("fixture"));
+    assert!(!present.protects("fixture-other"));
+}
+
+#[test]
+fn runtime_release_capacity_rule() {
+    use cma_sandbox_ops::runtime_proof_rules::RuntimeProofScope;
+
+    assert_eq!(RuntimeProofScope::fleet(Vec::new()).release_capacity(), 32);
+    assert_eq!(
+        RuntimeProofScope::for_candidate("fixture".into(), false).release_capacity(),
+        1
+    );
+}
+
+#[test]
+fn runtime_candidate_identity_rule() {
+    use cma_sandbox_ops::runtime_proof_rules::RuntimeProofScope;
+
+    assert_eq!(RuntimeProofScope::fleet(Vec::new()).candidate(), None);
+    assert_eq!(
+        RuntimeProofScope::for_candidate("fixture".into(), false).candidate(),
+        Some("fixture")
+    );
+}
+
+#[test]
+fn runtime_scope_protects_rule() {
+    use cma_sandbox_ops::runtime_proof_rules::RuntimeProofScope;
+
+    let scope = RuntimeProofScope::fleet(vec!["sandbox".into()]);
+    assert!(scope.protects("sandbox"));
+    assert!(!scope.protects("sandbox-extra"));
+    assert!(!RuntimeProofScope::fleet(Vec::new()).protects("sandbox"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn public_fleet_runtime_proof_preserves_capacity_and_exact_deadline() {
+    use cma_sandbox_ops::reconciliation_runtime_proof::RuntimeProof;
+    use std::time::Duration;
+    use tokio::time::Instant;
+
+    let started = Instant::now();
+    let mut consumed = RuntimeProof::new(Vec::new(), started);
+    for _ in 0..32 {
+        assert!(consumed.is_current_for("any-sandbox"));
+        consumed.consume();
+    }
+    assert!(!consumed.is_current_for("any-sandbox"));
+    let fresh = RuntimeProof::new(Vec::new(), started);
+    tokio::time::advance(Duration::from_millis(4_999)).await;
+    assert!(fresh.is_current_for("any-sandbox"));
+    tokio::time::advance(Duration::from_millis(1)).await;
+    assert!(fresh.fleet_expired());
+    assert!(!fresh.is_current_for("any-sandbox"));
 }
 
 #[tokio::test(start_paused = true)]
@@ -717,6 +834,70 @@ mod skill_cases {
         }
     }
 
+    #[test]
+    fn agent_create_origin_rule() {
+        use cma_sandbox_ops::agent_worker::create_completion::{emit, CompletionTiming};
+        use std::io::{self, Write};
+        use std::sync::{Arc, Mutex};
+        use std::time::UNIX_EPOCH;
+        use tracing_subscriber::fmt::MakeWriter;
+
+        #[derive(Clone)]
+        struct Output(Arc<Mutex<Vec<u8>>>);
+        impl Write for Output {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                self.0.lock().unwrap().write(bytes)
+            }
+
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        impl<'a> MakeWriter<'a> for Output {
+            type Writer = Self;
+
+            fn make_writer(&'a self) -> Self {
+                self.clone()
+            }
+        }
+
+        let output = Arc::new(Mutex::new(Vec::new()));
+        let subscriber = tracing_subscriber::fmt().json().with_writer(Output(output.clone())).finish();
+        let origins = [
+            AgentOrigin::Lifecycle { operation_id: "operation".into() },
+            AgentOrigin::Manual,
+            AgentOrigin::WorkspaceProfile { index: 2 },
+            AgentOrigin::Trigger { trigger_id: "trigger".into(), launch_id: "launch".into() },
+        ];
+        tracing::subscriber::with_default(subscriber, || {
+            let mut agent = fixture_agent();
+            for origin in origins {
+                agent.origin = origin;
+                emit(&agent, "ready", "warm", CompletionTiming {
+                    admission_ms: None,
+                    admitted_desktop: Some(true),
+                    admitted_machine_included: Some(false),
+                    ready_at: UNIX_EPOCH,
+                    publish_ready_ms: 0,
+                    startup_phases: None,
+                });
+            }
+        });
+        let captured = output.lock().unwrap();
+        let records: Vec<serde_json::Value> = std::str::from_utf8(&captured).unwrap().lines()
+            .map(|line| serde_json::from_str(line).unwrap()).collect();
+        assert_eq!(records.len(), 4);
+        for (record, (path, class)) in records.iter().zip([
+            ("lifecycle", "desktop"),
+            ("existing_workspace", "unknown"),
+            ("background", "unknown"),
+            ("background", "unknown"),
+        ]) {
+            assert_eq!(record["fields"]["create_path"], path);
+            assert_eq!(record["fields"]["create_class"], class);
+        }
+    }
+
     fn material(version: &str, sha: char) -> ResolvedAgentSkill {
         ResolvedAgentSkill {
             source: SkillSource::Ornn,
@@ -834,6 +1015,64 @@ fn public_model_endpoint_refusals() {
         None
     )
     .is_some());
+}
+
+#[test]
+fn title_client_settings_rule() {
+    use cma_sandbox_ops::review_rules::title_client_settings;
+    assert_eq!(title_client_settings("fixture", 1, 1), Some("fixture"));
+    assert_eq!(title_client_settings("fixture", 0, 1), None);
+    assert_eq!(title_client_settings("fixture", 1, 0), None);
+    assert_eq!(title_client_settings("", 1, 1), None);
+}
+
+#[test]
+fn title_request_model_rule() {
+    use cma_sandbox_ops::review_rules::title_request_model;
+    assert!(title_request_model("fixture", "fixture"));
+    assert!(!title_request_model("fixture-2", "fixture"));
+    assert!(!title_request_model("", ""));
+}
+
+#[test]
+fn title_dispatch_time_rule() {
+    use cma_sandbox_ops::review_rules::title_dispatch_time;
+    assert!(title_dispatch_time(Some(1)));
+    assert!(!title_dispatch_time(Some(0)));
+    assert!(!title_dispatch_time(None));
+}
+
+#[test]
+fn suggestion_request_body_rule() {
+    let exact = vec![b'x'; 20_480];
+    let mut oversized = exact.clone();
+    oversized.push(b'x');
+    assert!(suggestion_request_body_allowed(&exact, b"bearer", Some(b"proxy")));
+    assert!(!suggestion_request_body_allowed(&oversized, b"bearer", Some(b"proxy")));
+    assert!(!suggestion_request_body_allowed(b"prefix bearer", b"bearer", Some(b"proxy")));
+    assert!(!suggestion_request_body_allowed(b"prefix proxy", b"bearer", Some(b"proxy")));
+}
+
+#[test]
+fn protected_model_payload_rule() {
+    assert!(protected_model_payload(b"reflected-bearer", b"bearer", None));
+    assert!(protected_model_payload(b"reflected-proxy", b"bearer", Some(b"proxy")));
+    assert!(!protected_model_payload(b"unrelated", b"", Some(b"")));
+}
+
+#[test]
+fn protected_model_headers_rule() {
+    let headers: &[(&[u8], &[u8])] = &[(b"name", b"public"), (b"label", b"proxy")];
+    assert!(protected_model_headers(headers, b"bearer", Some(b"proxy")));
+    assert!(protected_model_headers(headers, b"label", None));
+    assert!(!protected_model_headers(headers, b"bearer", None));
+}
+
+#[test]
+fn exact_model_success_rule() {
+    assert!(!exact_model_success(199));
+    assert!(exact_model_success(200));
+    assert!(!exact_model_success(201));
 }
 
 #[test]
@@ -1154,6 +1393,222 @@ fn recovery_reads_history_or_positive_suspension_proof_only() {
 }
 
 #[test]
+fn retained_reach_groups_rule() {
+    use cma_sandbox_ops::retained_reaches::{retained_reach_groups, RetainedGrant};
+
+    let original = ["base", "same"];
+    let prior = ["extra", "same"];
+    let exact = ["first-unadmitted"];
+    let later = ["later"];
+    let grants = [
+        RetainedGrant { floor: 7, services: &exact },
+        RetainedGrant { floor: 6, services: &prior },
+        RetainedGrant { floor: 8, services: &later },
+    ];
+    let groups = retained_reach_groups(&original, &grants, 7);
+    assert_eq!(groups, vec![&original[..], &prior[..]]);
+    assert_eq!(retained_reach_groups(&original, &grants, 6), vec![&original[..]]);
+    assert_eq!(retained_reach_groups(&original, &[], 0), vec![&original[..]]);
+}
+
+#[test]
+fn retained_request_image_rule() {
+    assert_eq!(retained_request_image(None, "retained"), None);
+    assert_eq!(
+        retained_request_image(Some("profile"), "retained"),
+        Some("retained")
+    );
+}
+
+#[test]
+fn retained_scope_reaches_rule() {
+    let recorded = RuntimeBindingEvidence {
+        boot: Some("recorded"),
+        handle: "runtime",
+        version: "image",
+        generation: Some(1),
+        bound_at: "first",
+    };
+    let changed_boot = RuntimeBindingEvidence {
+        boot: Some("new-boot"),
+        ..recorded
+    };
+    assert_eq!(
+        retained_scope_reaches(changed_boot, recorded, &["original"], &["approved"]),
+        &["original"]
+    );
+    let changed_image = RuntimeBindingEvidence {
+        version: "different",
+        ..recorded
+    };
+    assert_eq!(
+        retained_scope_reaches(changed_image, recorded, &["original"], &["approved"]),
+        &["approved"]
+    );
+}
+
+#[test]
+fn exact_recovery_source_generation_rule() {
+    let binding = RuntimeBindingEvidence {
+        boot: Some("boot"),
+        handle: "runtime",
+        version: "image",
+        generation: Some(7),
+        bound_at: "first",
+    };
+    assert_eq!(
+        exact_recovery_source_generation(8, binding, Some(binding)),
+        Some(8)
+    );
+    assert_eq!(exact_recovery_source_generation(8, binding, None), None);
+    assert_eq!(
+        exact_recovery_source_generation(
+            8,
+            binding,
+            Some(RuntimeBindingEvidence {
+                bound_at: "second",
+                ..binding
+            })
+        ),
+        None,
+    );
+}
+
+#[test]
+fn reserved_recovery_image_rule() {
+    assert!(reserved_recovery_image_matches(None, "retained"));
+    assert!(reserved_recovery_image_matches(
+        Some("retained"),
+        "retained"
+    ));
+    assert!(!reserved_recovery_image_matches(
+        Some("retained-new"),
+        "retained"
+    ));
+}
+
+#[test]
+fn recovery_history_digests_rule() {
+    let good = [b'a'; 64];
+    let uppercase = [b'A'; 64];
+    assert!(recovery_history_digests(&[]));
+    assert!(recovery_history_digests(&[&good, &good]));
+    assert!(!recovery_history_digests(&[&good, &uppercase]));
+    assert!(!recovery_history_digests(&[&good, &good[..63]]));
+}
+
+#[test]
+fn recovery_plan_digest_rule() {
+    assert!(recovery_plan_digest("digest-a", "digest-a"));
+    assert!(!recovery_plan_digest("digest-a", "digest-A"));
+    assert!(!recovery_plan_digest("digest-a", "digest-a-extra"));
+}
+
+#[test]
+fn retained_proof_publication_rule() {
+    assert!(!retained_proof_publication(false));
+    assert!(retained_proof_publication(true));
+}
+
+#[test]
+fn unchanged_recovery_inspection_rule() {
+    use RecoveryInspectionField::*;
+
+    let before = [Text("sandbox"), Counter(4), Text("boot"), Flag(true), Absent];
+    assert!(unchanged_recovery_inspection(&before, &before));
+    let after = [Text("sandbox"), Counter(4), Text("boot"), Flag(true), Text("")];
+    assert!(!unchanged_recovery_inspection(&before, &after));
+    let after = [Text("sandbox"), Counter(4), Text("another-boot"), Flag(true), Absent];
+    assert!(!unchanged_recovery_inspection(&before, &after));
+    assert!(!unchanged_recovery_inspection(&before, &before[..4]));
+}
+
+#[test]
+fn retained_live_agents_rule() {
+    assert_eq!(
+        retained_live_agents(&["paused", "starting", "failed", "ready", "waiting_approval", "working", "stopping"]),
+        vec![0, 1, 3, 4, 5],
+    );
+    assert!(retained_live_agents(&["stopping", "restarting", "deleted"]).is_empty());
+}
+
+#[test]
+fn retained_binding_exact_rule() {
+    let binding = RuntimeBindingEvidence {
+        boot: Some("boot"),
+        handle: "runtime",
+        version: "image",
+        generation: Some(1),
+        bound_at: "first",
+    };
+    assert!(retained_binding_exact(Some(binding), Some(binding)));
+    assert!(!retained_binding_exact(
+        Some(binding),
+        Some(RuntimeBindingEvidence { bound_at: "second", ..binding }),
+    ));
+    assert!(!retained_binding_exact(
+        Some(binding),
+        Some(RuntimeBindingEvidence { boot: None, ..binding }),
+    ));
+    assert!(!retained_binding_exact(Some(binding), None));
+}
+
+#[test]
+fn exact_retained_binding_source_rule() {
+    let binding = RuntimeBindingEvidence {
+        boot: Some("boot"),
+        handle: "runtime",
+        version: "image",
+        generation: Some(1),
+        bound_at: "first",
+    };
+    let foreign = RuntimeBindingEvidence { version: "wrong-image", ..binding };
+    assert_eq!(
+        exact_retained_binding_source(binding, Some(binding), Some(binding)),
+        RetainedBindingSource::Suspended,
+    );
+    assert_eq!(
+        exact_retained_binding_source(binding, Some(foreign), Some(binding)),
+        RetainedBindingSource::Current,
+    );
+    assert_eq!(
+        exact_retained_binding_source(binding, Some(foreign), None),
+        RetainedBindingSource::Refused,
+    );
+}
+
+#[test]
+fn runtime_authority_fields_rule() {
+    use cma_sandbox_ops::runtime_authority_rules::{runtime_authority_fields_match, AuthorityField::*};
+    assert!(runtime_authority_fields_match(&[Present, Count(0)], &[Present, Count(0)]));
+    assert!(!runtime_authority_fields_match(&[Absent], &[Present, Count(0)]));
+    assert!(!runtime_authority_fields_match(&[Number(2)], &[Number(3)]));
+    assert!(!runtime_authority_fields_match(&[Signed(2)], &[Text("2")]));
+}
+
+#[test]
+fn exact_hydration_authority_rule() {
+    use cma_sandbox_ops::runtime_authority_rules::{exact_hydration_authority, AuthorityField::*, RuntimeAuthority};
+    let current = RuntimeAuthority {
+        status: "active", owner: "owner", runtime: None, home: &[Absent], high_water: 7,
+    };
+    assert!(exact_hydration_authority(current, current));
+    assert!(!exact_hydration_authority(current, RuntimeAuthority { home: &[Present], ..current }));
+    assert!(!exact_hydration_authority(current, RuntimeAuthority { status: "reviving", ..current }));
+    assert!(!exact_hydration_authority(current, RuntimeAuthority { high_water: 8, ..current }));
+}
+
+#[test]
+fn exact_reserved_recovery_rule() {
+    use cma_sandbox_ops::runtime_authority_rules::{exact_reserved_recovery, AuthorityField::*};
+    let current = [Number(3), Text("home")];
+    let changed = [Number(4), Text("home")];
+    assert!(exact_reserved_recovery(&current, &current, Some("image"), "image"));
+    assert!(!exact_reserved_recovery(&current, &current, Some("different"), "image"));
+    assert!(!exact_reserved_recovery(&current, &changed, None, "image"));
+}
+
+#[test]
 fn hydration_requires_every_authority_field() {
     assert!(hydration_authority(true, true, "o", "o", true, true, 7, 7));
     assert!(!hydration_authority(
@@ -1354,6 +1809,175 @@ fn runtime_authority_fixture() -> (layer2_core::sandbox::Sandbox, layer3_adapter
 }
 
 #[test]
+fn takeover_runtime_ready_rule() {
+    use cma_sandbox_ops::review_rules::takeover_runtime_ready;
+
+    assert!(takeover_runtime_ready(false, None));
+    assert!(takeover_runtime_ready(true, Some(Ok(()))));
+    assert!(!takeover_runtime_ready(true, Some(Err(()))));
+    assert!(!takeover_runtime_ready(true, None));
+}
+
+#[tokio::test]
+async fn direct_open_requires_successful_takeover_hydration() {
+    use cma_sandbox_ops::runtime_attachment::direct_open_runtime;
+    use layer2_core::sandbox::store::{InMemorySandboxStore, SandboxStore};
+    use layer3_adapter::{
+        AdapterCapabilities, AdapterError, AgentOpenRequest, ConversationChannel,
+        ConversationUpdate, ResourceReading, RetainedRuntimeAuthority, RuntimeAdoptionRequest,
+        RuntimeHandle, SandboxAdapter, SandboxSpec,
+    };
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct HydrationPort {
+        calls: AtomicUsize,
+        available: bool,
+        revalidate: bool,
+    }
+
+    #[async_trait::async_trait]
+    impl SandboxAdapter for HydrationPort {
+        fn capabilities(&self) -> AdapterCapabilities {
+            AdapterCapabilities::default()
+        }
+
+        async fn hydrate_retained_runtime(
+            &self,
+            request: &RuntimeAdoptionRequest,
+            boot: Option<&str>,
+            authority: &dyn RetainedRuntimeAuthority,
+        ) -> layer3_adapter::Result<()> {
+            self.calls.fetch_add(1, Ordering::Relaxed);
+            assert_eq!(request.handle.as_str(), "agent-sandbox:fixture");
+            assert_eq!(request.generation, 1);
+            assert_eq!(boot, None);
+            if self.revalidate {
+                authority.revalidate().await
+            } else if self.available {
+                Ok(())
+            } else {
+                Err(AdapterError::Unavailable("fixture hydration failure".into()))
+            }
+        }
+
+        async fn provision(&self, _: &SandboxSpec) -> layer3_adapter::Result<RuntimeHandle> {
+            panic!("direct Open cannot provision")
+        }
+
+        async fn reconnect_agent(
+            &self,
+            _: &RuntimeHandle,
+            _: u64,
+            _: &AgentOpenRequest,
+            _: &str,
+            _: tokio::sync::mpsc::Sender<ConversationUpdate>,
+        ) -> layer3_adapter::Result<ConversationChannel> {
+            panic!("direct Open cannot reconnect")
+        }
+
+        async fn resources(&self, _: &RuntimeHandle) -> layer3_adapter::Result<ResourceReading> {
+            panic!("direct Open cannot read usage")
+        }
+
+        async fn teardown(&self, _: &RuntimeHandle) -> layer3_adapter::Result<()> {
+            panic!("direct Open cannot tear down a runtime")
+        }
+    }
+
+    let (mut sandbox, process) = runtime_authority_fixture();
+    sandbox.runtime.as_mut().unwrap().runtime_id = "agent-sandbox:fixture".into();
+    let store = InMemorySandboxStore::default();
+    let identity = (process.generation, process.boot_id.as_str(), process.home_identity.as_str());
+    for (takeover, available, ready, calls) in [
+        (false, false, true, 0),
+        (true, false, false, 1),
+        (true, true, true, 1),
+    ] {
+        let adapter = HydrationPort { calls: AtomicUsize::new(0), available, revalidate: false };
+        let runtime = direct_open_runtime(&adapter, "test", &store, &sandbox, identity, takeover).await;
+        assert_eq!(
+            runtime,
+            ready.then(|| RuntimeHandle::new("agent-sandbox:fixture")),
+        );
+        assert_eq!(adapter.calls.load(Ordering::Relaxed), calls);
+    }
+    let mut same = sandbox.clone();
+    same.revision = 1;
+    let mut changed = same.clone();
+    changed
+        .lifecycle
+        .home
+        .as_mut()
+        .unwrap()
+        .receipt
+        .as_mut()
+        .unwrap()
+        .storage_generation = "replacement-volume".into();
+    let changed_store = InMemorySandboxStore::default();
+    changed_store.create_sandbox(changed).await.unwrap();
+    let same_store = InMemorySandboxStore::default();
+    same_store.create_sandbox(same).await.unwrap();
+    for (stored, accepted) in [(&same_store, true), (&changed_store, false)] {
+        let adapter = HydrationPort {
+            calls: AtomicUsize::new(0),
+            available: true,
+            revalidate: true,
+        };
+        let result = direct_open_runtime(&adapter, "test", stored, &sandbox, identity, true).await;
+        assert_eq!(
+            result,
+            accepted.then(|| RuntimeHandle::new("agent-sandbox:fixture"))
+        );
+        assert_eq!(adapter.calls.load(Ordering::Relaxed), 1);
+    }
+}
+
+#[test]
+fn inspection_generation_rule() {
+    assert!(matches!(
+        inspection_generation(Some(0), b"agent-sandbox:fixture"),
+        InspectionGeneration::Recorded(0)
+    ));
+    assert!(matches!(
+        inspection_generation(None, b"agent-sandbox:fixture"),
+        InspectionGeneration::Discover { no_list: true }
+    ));
+    assert!(matches!(
+        inspection_generation(None, b"agent-sandboxing:fixture"),
+        InspectionGeneration::Discover { no_list: false }
+    ));
+}
+
+#[test]
+fn first_observed_handle_rule() {
+    assert_eq!(
+        first_observed_handle(&["other", "runtime", "runtime"], "runtime"),
+        Some(1),
+    );
+    assert_eq!(first_observed_handle(&["runtime-alt"], "runtime"), None);
+    assert_eq!(first_observed_handle(&[], "runtime"), None);
+}
+
+#[test]
+fn title_response_text_rule() {
+    use cma_sandbox_ops::review_rules::{title_response_text, TitleOutputPiece, TitleTextSelection};
+    let rows = [
+        TitleOutputPiece { parent: Some("reasoning"), kind: Some("output_text"), text: Some("skip") },
+        TitleOutputPiece { parent: Some("message"), kind: Some("output_text"), text: None },
+        TitleOutputPiece { parent: Some("message"), kind: Some("output_text"), text: Some("last") },
+    ];
+    assert!(matches!(title_response_text(Some("direct"), &rows), TitleTextSelection::Direct("direct")));
+    assert!(matches!(title_response_text(Some(""), &rows), TitleTextSelection::Direct("")));
+    let TitleTextSelection::Piece(first) = title_response_text(None, &rows) else {
+        panic!("the first message piece is selected without skipping empty text");
+    };
+    assert_eq!(first, 1);
+    assert_eq!(rows[first].text, None);
+    assert!(matches!(title_response_text(None, &rows[2..]), TitleTextSelection::Piece(0)));
+    assert!(matches!(title_response_text(None, &rows[..1]), TitleTextSelection::Missing));
+}
+
+#[test]
 fn public_bound_process_refusal_order() {
     use cma_sandbox_ops::runtime_attachment::validate_bound_inspection;
     use layer3_adapter::{
@@ -1447,3 +2071,18 @@ fn public_retained_journal_requires_the_exact_home() {
         None
     );
 }
+
+#[path = "boundary/review_contracts.rs"]
+mod review_contracts;
+
+#[path = "boundary/suggestion_envelope.rs"]
+mod suggestion_envelope;
+
+#[path = "boundary/runtime_mapping.rs"]
+mod runtime_mapping;
+
+#[path = "boundary/startup_hold_sweep.rs"]
+mod startup_hold_sweep;
+
+#[path = "boundary/reconciliation_telemetry_cases.rs"]
+mod reconciliation_telemetry_cases;

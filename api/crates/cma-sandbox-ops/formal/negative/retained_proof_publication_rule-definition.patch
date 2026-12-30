@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -269,3 +269,3 @@
+ pub open spec fn retained_proof_publication_rule(reopening: bool, result: bool) -> bool {
+-    result == reopening
++    reopening ==> result
+ }

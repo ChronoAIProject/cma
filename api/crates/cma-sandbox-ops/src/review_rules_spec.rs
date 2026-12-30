@@ -64,9 +64,24 @@ pub open spec fn observation_action_rule(no_list: bool, kind: ObservationKind, e
         ObservationAction::Fleet => !no_list && (kind == ObservationKind::MissingPort || kind == ObservationKind::Unsupported),
     }
 }
+pub open spec fn runtime_observation_handle_rule(no_list: bool, requested: &str, observed: RuntimeObservationResult, result: ObservationAction) -> bool {
+    match result {
+        ObservationAction::Exact => match observed { RuntimeObservationResult::Found(handle) => requested@ == handle@, _ => false },
+        ObservationAction::WrongHandle => match observed { RuntimeObservationResult::Found(handle) => requested@ != handle@, _ => false },
+        ObservationAction::Empty => observed is Empty,
+        ObservationAction::OriginalError => observed is OtherError || (observed is Unsupported && no_list),
+        ObservationAction::Unavailable => observed is MissingPort && no_list,
+        ObservationAction::Fleet => !no_list && (observed is MissingPort || observed is Unsupported),
+    }
+}
 }
 
 verus! {
+pub open spec fn takeover_runtime_ready_rule(takeover: bool, hydration: Option<Result<(), ()>>, result: bool) -> bool {
+    let successful = match hydration { Some(Ok(_)) => true, _ => false };
+    result == (!takeover || successful)
+}
+
 pub open spec fn launch_options_rule(effort: Effort, autonomous: bool, own_credential: bool, result: LaunchOptions) -> bool {
     result.effort == effort && result.own_credential == own_credential
         && (result.permission == LaunchPermission::Autonomous <==> autonomous)
@@ -108,6 +123,11 @@ pub open spec fn startup_provider_failure_rule(kind: ProviderFailure, result: Op
 pub open spec fn startup_correlation_rule(recorded: &str, actual: &str, result: bool) -> bool {
     result == (recorded@ == actual@)
 }
+pub open spec fn agent_create_origin_rule(origin: AgentCreateOrigin, result: CreateOrigin) -> bool {
+    (result is Lifecycle <==> origin is Lifecycle)
+        && (result is ExistingWorkspace <==> origin is Manual)
+}
+
 pub open spec fn create_origin_rule(origin: CreateOrigin, lifecycle_class: &str, result: (&str,&str)) -> bool {
     match origin {
         CreateOrigin::Lifecycle => result.0@ == "lifecycle"@ && result.1@ == lifecycle_class@,
@@ -141,6 +161,35 @@ pub open spec fn model_body_rule(bytes: usize, maximum: usize, protected: bool, 
 pub open spec fn title_output_kind_rule(kind: Option<&str>, message: bool, result: bool) -> bool {
     result == (kind.is_some() && ((message && kind.unwrap()@ == "message"@) || (!message && kind.unwrap()@ == "output_text"@)))
 }
+pub open spec fn title_piece_eligible(piece: TitleOutputPiece) -> bool {
+    title_output_kind_rule(piece.parent, true, true)
+        && title_output_kind_rule(piece.kind, false, true)
+}
+
+pub open spec fn title_response_text_rule(direct: Option<&str>, pieces: &[TitleOutputPiece], result: TitleTextSelection) -> bool {
+    match result {
+        TitleTextSelection::Direct(text) => direct.is_some() && direct.unwrap()@ == text@,
+        TitleTextSelection::Piece(index) => direct.is_none() && index < pieces@.len()
+            && title_piece_eligible(pieces@[index as int])
+            && (forall|j: int| 0 <= j < index ==> !title_piece_eligible(#[trigger] pieces@[j])),
+        TitleTextSelection::Missing => direct.is_none()
+            && (forall|i: int| 0 <= i < pieces@.len() ==> !title_piece_eligible(#[trigger] pieces@[i])),
+    }
+}
+
+pub open spec fn title_client_settings_rule(model: &str, timeout_nanos: u128, cap: usize, result: Option<&str>) -> bool {
+    let usable = model@.len() > 0 && timeout_nanos != 0 && cap != 0;
+    result.is_some() == usable && (usable ==> result.unwrap()@ == model@)
+}
+
+pub open spec fn title_request_model_rule(requested: &str, deployed: &str, result: bool) -> bool {
+    result == (requested@.len() > 0 && requested@ == deployed@)
+}
+
+pub open spec fn title_dispatch_time_rule(remaining_nanos: Option<u128>, result: bool) -> bool {
+    result == (remaining_nanos.is_some() && remaining_nanos.unwrap() > 0)
+}
+
 pub open spec fn suggestion_shape_rule(unknown_kind: bool, messages: usize, role: Option<&str>, contents: usize, kind: Option<&str>, text_bytes: Option<usize>, result: bool) -> bool {
     let assistant = role.is_some() && role.unwrap()@ == "assistant"@;
     let output_text = kind.is_some() && kind.unwrap()@ == "output_text"@;
