@@ -1,0 +1,7 @@
+--- a/src/login_callback_rules.rs
++++ b/src/login_callback_rules.rs
+@@ -88,3 +88,3 @@
+         Ok(true) => CallbackWrite::Committed,
+-        Ok(false) => CallbackWrite::Superseded,
++        Ok(false) => CallbackWrite::Committed,
+         Err(error) => CallbackWrite::Failed(error),

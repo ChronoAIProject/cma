@@ -26,3 +26,123 @@ pub fn select_callback_code<'a>(error: Option<&str>, code: Option<&'a str>) -> C
         _ => CallbackCode::Missing,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum CallbackEntry<'a> {
+    Redirect,
+    MissingState,
+    ReadBinding(&'a str),
+}
+
+// Rule — Only provider mode accepts an attempt, and the binding belongs to its exact state.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures login_callback_entry_rule(provider, state, result),
+))]
+pub fn select_callback_entry(provider: bool, state: Option<&str>) -> CallbackEntry<'_> {
+    if !provider {
+        return CallbackEntry::Redirect;
+    }
+    match state {
+        None => CallbackEntry::MissingState,
+        Some(state) => CallbackEntry::ReadBinding(state),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum CallbackCustody {
+    Expired,
+    Reserve,
+    Continue,
+}
+
+// Rule — An expired attempt cannot reserve custody; only a live legacy attempt needs reservation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures login_callback_custody_rule(remaining_nanos, reserved, result),
+))]
+pub fn select_callback_custody(remaining_nanos: Option<u128>, reserved: bool) -> CallbackCustody {
+    if !crate::rules::browser_expiry_is_live(remaining_nanos) {
+        CallbackCustody::Expired
+    } else if reserved {
+        CallbackCustody::Continue
+    } else {
+        CallbackCustody::Reserve
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum CallbackWrite<E> {
+    Committed,
+    Superseded,
+    Failed(E),
+}
+
+// Rule — Only an acknowledged write allows continuation. An error keeps the original diagnostic.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures login_callback_write_rule(write, result),
+))]
+pub fn select_callback_write<E>(write: Result<bool, E>) -> CallbackWrite<E> {
+    match write {
+        Ok(true) => CallbackWrite::Committed,
+        Ok(false) => CallbackWrite::Superseded,
+        Err(error) => CallbackWrite::Failed(error),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub struct CallbackCleanup {
+    pub revoke_binding: bool,
+    pub replace_with_return_redirect: bool,
+}
+
+// Rule — Revoke custody unless the callback set a cookie; only silent non-redirects return to the app.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures login_callback_cleanup_rule(set_cookie, silent, redirect, result),
+))]
+pub fn plan_callback_cleanup(set_cookie: bool, silent: bool, redirect: bool) -> CallbackCleanup {
+    CallbackCleanup {
+        revoke_binding: !set_cookie,
+        replace_with_return_redirect: silent && !redirect,
+    }
+}
+
+// Rule — Use the provider's access lifetime, defaulting to 15 minutes and capping at one day.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures login_callback_lifetime_rule(provider_seconds, result),
+))]
+pub fn callback_lifetime_seconds(provider_seconds: Option<u64>) -> u64 {
+    let requested = match provider_seconds {
+        Some(seconds) => seconds,
+        None => 15 * 60,
+    };
+    if requested <= 24 * 60 * 60 {
+        requested
+    } else {
+        24 * 60 * 60
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ExplicitStart<T> {
+    Silent,
+    Stored(T),
+    FromExpiry,
+}
+
+// Rule — Record an explicit sign-in using its stored start or derive it from expiry for older rows.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures login_callback_explicit_start_rule(silent, started_at, result),
+))]
+pub fn callback_explicit_start<T>(silent: bool, started_at: Option<T>) -> ExplicitStart<T> {
+    if silent {
+        return ExplicitStart::Silent;
+    }
+    match started_at {
+        Some(started_at) => ExplicitStart::Stored(started_at),
+        None => ExplicitStart::FromExpiry,
+    }
+}

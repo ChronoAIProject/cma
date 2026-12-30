@@ -1,0 +1,7 @@
+--- a/src/login_callback_rules_spec.rs
++++ b/src/login_callback_rules_spec.rs
+@@ -55,3 +55,3 @@
+     &&& result <= 86400
+-    &&& seconds is None ==> result == 900
++    &&& seconds is None ==> result <= 900
+     &&& seconds matches Some(requested) ==> result <= requested

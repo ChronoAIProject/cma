@@ -1,0 +1,7 @@
+--- a/src/login_callback_rules.rs
++++ b/src/login_callback_rules.rs
+@@ -42,3 +42,3 @@
+ pub fn select_callback_entry(provider: bool, state: Option<&str>) -> CallbackEntry<'_> {
+-    if !provider {
++    if provider {
+         return CallbackEntry::Redirect;

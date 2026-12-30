@@ -1,6 +1,11 @@
 //! Complete one browser-bound attempt without recreating revoked custody.
 use super::*;
-use crate::login_callback_rules::{select_callback_code, CallbackCode};
+use crate::login_callback_rules::{
+    callback_explicit_start, callback_lifetime_seconds, plan_callback_cleanup,
+    select_callback_code, select_callback_custody, select_callback_entry, select_callback_write,
+    CallbackCode, CallbackCustody, CallbackEntry, CallbackWrite, ExplicitStart,
+};
+use crate::standing_rules::{account_standing_verdict, StandingVerdict};
 
 pub(super) async fn callback(
     State(auth): State<Arc<AuthState>>,
@@ -25,11 +30,15 @@ async fn callback_for_scope(
     headers: HeaderMap,
     actor_links: bool,
 ) -> Response {
-    if !matches!(auth.mode, AuthMode::Provider { .. }) {
-        return Redirect::to("/").into_response();
-    }
-    let Some(state) = params.state.as_deref() else {
-        return login_failure(StatusCode::BAD_REQUEST, "login_state_missing", None);
+    let state = match select_callback_entry(
+        matches!(auth.mode, AuthMode::Provider { .. }),
+        params.state.as_deref(),
+    ) {
+        CallbackEntry::Redirect => return Redirect::to("/").into_response(),
+        CallbackEntry::MissingState => {
+            return login_failure(StatusCode::BAD_REQUEST, "login_state_missing", None);
+        }
+        CallbackEntry::ReadBinding(state) => state,
     };
     let cookie_name = binding_cookie_name(state);
     let Some(binding) = request_cookie(&headers, &cookie_name) else {
@@ -73,7 +82,12 @@ async fn callback_for_scope(
     } else {
         complete_callback(&auth, &params, &headers, &attempt, binding).await
     };
-    if !response.headers().contains_key(header::SET_COOKIE) {
+    let cleanup = plan_callback_cleanup(
+        response.headers().contains_key(header::SET_COOKIE),
+        attempt.silent,
+        response.status().is_redirection(),
+    );
+    if cleanup.revoke_binding {
         if let Err(error) = auth.revoke_browser_binding(binding).await {
             tracing::error!(error = %error, "could not cancel browser login");
             return silent::fallback(
@@ -83,7 +97,7 @@ async fn callback_for_scope(
             );
         }
     }
-    if attempt.silent && !response.status().is_redirection() {
+    if cleanup.replace_with_return_redirect {
         response = Redirect::to(attempt.return_to.as_deref().unwrap_or("/")).into_response();
     }
     response.headers_mut().append(
@@ -110,23 +124,32 @@ async fn complete_callback(
     else {
         unreachable!("provider callback checked before consuming state")
     };
-    if attempt.expires_at <= SystemTime::now() {
-        return login_failure(StatusCode::BAD_REQUEST, "login_state_expired", None);
-    }
-    if !attempt.custody_reserved {
-        // Predecessors did not reserve custody. Adopt the valid, one-use attempt
-        // before provider IO, but never overwrite a logout tombstone.
-        match auth
-            .store
-            .reserve_browser_login(
-                SecretDigest::identify(AUTH_COOKIE_DOMAIN, binding),
-                attempt.expires_at,
-            )
-            .await
-        {
-            Ok(true) => {}
-            Ok(false) => return login_failure(StatusCode::UNAUTHORIZED, "login_superseded", None),
-            Err(_) => return store_failure(),
+    let remaining = attempt
+        .expires_at
+        .duration_since(SystemTime::now())
+        .ok()
+        .map(|remaining| remaining.as_nanos());
+    match select_callback_custody(remaining, attempt.custody_reserved) {
+        CallbackCustody::Expired => {
+            return login_failure(StatusCode::BAD_REQUEST, "login_state_expired", None);
+        }
+        CallbackCustody::Continue => {}
+        CallbackCustody::Reserve => {
+            // Predecessors did not reserve custody; adopt their live attempt before provider IO.
+            let reservation = auth
+                .store
+                .reserve_browser_login(
+                    SecretDigest::identify(AUTH_COOKIE_DOMAIN, binding),
+                    attempt.expires_at,
+                )
+                .await;
+            match select_callback_write(reservation) {
+                CallbackWrite::Committed => {}
+                CallbackWrite::Superseded => {
+                    return login_failure(StatusCode::UNAUTHORIZED, "login_superseded", None);
+                }
+                CallbackWrite::Failed(_) => return store_failure(),
+            }
         }
     }
     if attempt.silent {
@@ -181,12 +204,7 @@ async fn complete_callback(
         Ok(token) if !token.access_token.trim().is_empty() => token,
         _ => return provider_failure("identity_token_exchange_failed", "invalid token response"),
     };
-    let lifetime = Duration::from_secs(
-        token
-            .expires_in
-            .unwrap_or(DEFAULT_ACCESS_TOKEN_LIFETIME.as_secs()),
-    )
-    .min(MAX_ACCESS_TOKEN_LIFETIME);
+    let lifetime = Duration::from_secs(callback_lifetime_seconds(token.expires_in));
     let (subject, permission_names, profile) =
         match identity::resolve_subject(auth, &metadata, &token.access_token).await {
             Ok(identity) => identity,
@@ -206,10 +224,10 @@ async fn complete_callback(
         }
     }
     let authorization = crate::permissions::capabilities_from_permissions(permission_names);
-    match auth.standing.authoritative(&subject).await {
-        Ok(false) => {}
-        Ok(true) => return auth.deletion_problem(),
-        Err(_) => return store_failure(),
+    match account_standing_verdict(auth.standing.authoritative(&subject).await.ok()) {
+        StandingVerdict::Allow => {}
+        StandingVerdict::Erasing => return auth.deletion_problem(),
+        StandingVerdict::Unavailable => return store_failure(),
     }
     if crate::request_audit::bind(crate::request_audit::VerifiedActor {
         subject: subject.clone(),
@@ -239,17 +257,19 @@ async fn complete_callback(
         return store_failure();
     }
     auth.note_sign_in(&subject, &profile).await;
-    let explicit_started_at = (!attempt.silent).then(|| {
-        attempt.started_at.unwrap_or_else(|| {
+    let explicit_started_at = match callback_explicit_start(attempt.silent, attempt.started_at) {
+        ExplicitStart::Silent => None,
+        ExplicitStart::Stored(started_at) => Some(started_at),
+        ExplicitStart::FromExpiry => Some(
             attempt
                 .expires_at
                 .checked_sub(ATTEMPT_LIFETIME)
-                .unwrap_or(SystemTime::UNIX_EPOCH)
-        })
-    });
+                .unwrap_or(SystemTime::UNIX_EPOCH),
+        ),
+    };
     // Never turn a pre-authentication secret into authenticated authority.
     let browser_login = random_token();
-    match auth
+    let completion = auth
         .store
         .complete_browser_login(
             &SecretDigest::identify(AUTH_COOKIE_DOMAIN, binding),
@@ -260,11 +280,13 @@ async fn complete_callback(
             },
             explicit_started_at,
         )
-        .await
-    {
-        Ok(true) => {}
-        Ok(false) => return login_failure(StatusCode::UNAUTHORIZED, "login_superseded", None),
-        Err(error) => {
+        .await;
+    match select_callback_write(completion) {
+        CallbackWrite::Committed => {}
+        CallbackWrite::Superseded => {
+            return login_failure(StatusCode::UNAUTHORIZED, "login_superseded", None);
+        }
+        CallbackWrite::Failed(error) => {
             tracing::error!(error=%error,"could not complete browser login");
             return store_failure();
         }

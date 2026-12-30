@@ -68,3 +68,112 @@ fn callback_code_keeps_provider_error_priority_and_original_text() {
         CallbackCode::Exchange("é")
     );
 }
+
+#[test]
+fn callback_entry_and_custody_keep_the_original_attempt() {
+    use cma_auth::login_callback_rules::{
+        select_callback_custody, select_callback_entry, CallbackCustody, CallbackEntry,
+    };
+
+    assert_eq!(select_callback_entry(false, None), CallbackEntry::Redirect);
+    assert_eq!(
+        select_callback_entry(false, Some("s.1")),
+        CallbackEntry::Redirect
+    );
+    assert_eq!(
+        select_callback_entry(true, None),
+        CallbackEntry::MissingState
+    );
+    assert_eq!(
+        select_callback_entry(true, Some("s.1")),
+        CallbackEntry::ReadBinding("s.1")
+    );
+    for reserved in [true, false] {
+        assert_eq!(
+            select_callback_custody(None, reserved),
+            CallbackCustody::Expired
+        );
+        assert_eq!(
+            select_callback_custody(Some(0), reserved),
+            CallbackCustody::Expired
+        );
+    }
+    assert_eq!(
+        select_callback_custody(Some(1), false),
+        CallbackCustody::Reserve
+    );
+    assert_eq!(
+        select_callback_custody(Some(1), true),
+        CallbackCustody::Continue
+    );
+}
+
+#[test]
+fn callback_publication_requires_an_acknowledged_write() {
+    use cma_auth::login_callback_rules::{select_callback_write, CallbackWrite};
+
+    assert_eq!(
+        select_callback_write::<&str>(Ok(true)),
+        CallbackWrite::Committed
+    );
+    assert_eq!(
+        select_callback_write::<&str>(Ok(false)),
+        CallbackWrite::Superseded
+    );
+    assert_eq!(
+        select_callback_write(Err("store")),
+        CallbackWrite::Failed("store")
+    );
+}
+
+#[test]
+fn callback_cleanup_uses_cookie_and_silent_response_separately() {
+    use cma_auth::login_callback_rules::{plan_callback_cleanup, CallbackCleanup};
+
+    let cases = [
+        ((false, true, false), (true, true)),
+        ((false, true, true), (true, false)),
+        ((false, false, false), (true, false)),
+        ((true, true, false), (false, true)),
+        ((true, true, true), (false, false)),
+    ];
+    for ((cookie, silent, redirect), (revoke, replace)) in cases {
+        assert_eq!(
+            plan_callback_cleanup(cookie, silent, redirect),
+            CallbackCleanup {
+                revoke_binding: revoke,
+                replace_with_return_redirect: replace
+            }
+        );
+    }
+}
+
+#[test]
+fn callback_lifetime_and_explicit_time_keep_their_bounds() {
+    use cma_auth::login_callback_rules::{
+        callback_explicit_start, callback_lifetime_seconds, ExplicitStart,
+    };
+
+    for (configured, seconds) in [
+        (None, 900),
+        (Some(0), 0),
+        (Some(86_399), 86_399),
+        (Some(86_400), 86_400),
+        (Some(86_401), 86_400),
+        (Some(u64::MAX), 86_400),
+    ] {
+        assert_eq!(callback_lifetime_seconds(configured), seconds);
+    }
+    assert_eq!(
+        callback_explicit_start(true, Some(17)),
+        ExplicitStart::Silent
+    );
+    assert_eq!(
+        callback_explicit_start(false, Some(17)),
+        ExplicitStart::Stored(17)
+    );
+    assert_eq!(
+        callback_explicit_start::<u64>(false, None),
+        ExplicitStart::FromExpiry
+    );
+}

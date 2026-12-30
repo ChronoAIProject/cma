@@ -41,8 +41,6 @@ const ATTEMPT_DOMAIN: &str = "oidc-login-attempt";
 const BINDING_DOMAIN: &str = "oidc-browser-binding";
 pub const BINDING_COOKIE_PREFIX: &str = "cma_login_";
 const ATTEMPT_LIFETIME: Duration = super::LOGIN_ATTEMPT_LIFETIME;
-const DEFAULT_ACCESS_TOKEN_LIFETIME: Duration = Duration::from_secs(15 * 60);
-const MAX_ACCESS_TOKEN_LIFETIME: Duration = Duration::from_secs(24 * 60 * 60);
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]

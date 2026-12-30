@@ -1,0 +1,7 @@
+--- a/src/login_callback_rules.rs
++++ b/src/login_callback_rules.rs
+@@ -144,3 +144,3 @@
+     match started_at {
+-        Some(started_at) => ExplicitStart::Stored(started_at),
++        Some(_) => ExplicitStart::FromExpiry,
+         None => ExplicitStart::FromExpiry,

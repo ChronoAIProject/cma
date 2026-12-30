@@ -1,4 +1,4 @@
-use cma_auth::login_callback_rules::{select_callback_code, CallbackCode};
+use cma_auth::login_callback_rules::*;
 use vstd::prelude::*;
 
 verus! {
@@ -18,6 +18,70 @@ pub fn check_callback_code(error: Option<&str>, code: Option<&str>) {
     }
     assert(declined is Cancelled && missing is Missing && blank is Missing // checks login_callback_code_rule with check_callback_code in sign_in_boundary::callback_code_keeps_provider_error_priority_and_original_text
         && (original matches CallbackCode::Exchange(code) && code@ == " a "@));
+}
+
+
+pub fn check_callback_entry(provider: bool, state: Option<&str>) {
+    let actual = select_callback_entry(provider, state);
+    let disabled = select_callback_entry(false, Some("state"));
+    let missing = select_callback_entry(true, None);
+    let bound = select_callback_entry(true, Some("state"));
+    assert((actual matches CallbackEntry::ReadBinding(value) ==>
+        provider && (state matches Some(expected) && expected@ == value@))
+        && disabled is Redirect && missing is MissingState
+        && (bound matches CallbackEntry::ReadBinding(value) && value@ == "state"@)); // checks login_callback_entry_rule with check_callback_entry in sign_in_boundary::callback_entry_and_custody_keep_the_original_attempt
+}
+
+pub fn check_callback_custody(remaining: Option<u128>, reserved: bool) {
+    let actual = select_callback_custody(remaining, reserved);
+    let legacy = select_callback_custody(Some(1), false);
+    let current = select_callback_custody(Some(1), true);
+    let expired = select_callback_custody(Some(0), false);
+    let elapsed = select_callback_custody(None, true);
+    assert((actual is Reserve <==> !reserved && remaining is Some && remaining->Some_0 > 0)
+        && legacy is Reserve && current is Continue && expired is Expired && elapsed is Expired); // checks login_callback_custody_rule with check_callback_custody in sign_in_boundary::callback_entry_and_custody_keep_the_original_attempt
+}
+
+pub fn check_callback_write(write: Result<bool, u64>) {
+    let actual = select_callback_write(write);
+    let committed = select_callback_write::<u64>(Ok(true));
+    let superseded = select_callback_write::<u64>(Ok(false));
+    let failure = select_callback_write(Err(13u64));
+    assert((actual is Committed <==> write == Ok(true))
+        && committed is Committed && superseded is Superseded
+        && (failure matches CallbackWrite::Failed(error) && error == 13)); // checks login_callback_write_rule with check_callback_write in sign_in_boundary::callback_publication_requires_an_acknowledged_write
+}
+
+pub fn check_callback_cleanup(set_cookie: bool, silent: bool, redirect: bool) {
+    let plan = plan_callback_cleanup(set_cookie, silent, redirect);
+    let failure = plan_callback_cleanup(false, true, false);
+    let ordinary = plan_callback_cleanup(false, false, false);
+    let success = plan_callback_cleanup(true, true, true);
+    assert((plan.revoke_binding == !set_cookie)
+        && (plan.replace_with_return_redirect == (silent && !redirect))
+        && failure.revoke_binding && failure.replace_with_return_redirect
+        && ordinary.revoke_binding && !ordinary.replace_with_return_redirect
+        && !success.revoke_binding && !success.replace_with_return_redirect); // checks login_callback_cleanup_rule with check_callback_cleanup in sign_in_boundary::callback_cleanup_uses_cookie_and_silent_response_separately
+}
+
+pub fn check_callback_lifetime(seconds: Option<u64>) {
+    let actual = callback_lifetime_seconds(seconds);
+    let defaulted = callback_lifetime_seconds(None);
+    let zero = callback_lifetime_seconds(Some(0));
+    let edge = callback_lifetime_seconds(Some(86400));
+    let limited = callback_lifetime_seconds(Some(86401));
+    assert(actual <= 86400 && defaulted == 900 && zero == 0
+        && edge == 86400 && limited == 86400); // checks login_callback_lifetime_rule with check_callback_lifetime in sign_in_boundary::callback_lifetime_and_explicit_time_keep_their_bounds
+}
+
+pub fn check_callback_explicit_start(silent: bool, time: Option<u64>) {
+    let actual = callback_explicit_start(silent, time);
+    let absent = callback_explicit_start::<u64>(false, None);
+    let present = callback_explicit_start(false, Some(17u64));
+    let silent_with_time = callback_explicit_start(true, Some(17u64));
+    assert((actual is Stored ==> !silent && (actual matches ExplicitStart::Stored(t) && time == Some(t)))
+        && absent is FromExpiry && silent_with_time is Silent
+        && (present matches ExplicitStart::Stored(time) && time == 17)); // checks login_callback_explicit_start_rule with check_callback_explicit_start in sign_in_boundary::callback_lifetime_and_explicit_time_keep_their_bounds
 }
 
 }

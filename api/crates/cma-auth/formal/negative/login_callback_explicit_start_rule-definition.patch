@@ -1,0 +1,7 @@
+--- a/src/login_callback_rules_spec.rs
++++ b/src/login_callback_rules_spec.rs
+@@ -65,3 +65,3 @@
+     &&& result is FromExpiry <==> !silent && started is None
+-    &&& result matches ExplicitStart::Stored(value) ==> started == Some(value)
++    &&& result is Stored ==> started is Some
+ }

@@ -1,0 +1,7 @@
+--- a/src/login_callback_rules.rs
++++ b/src/login_callback_rules.rs
+@@ -107,3 +107,3 @@
+         revoke_binding: !set_cookie,
+-        replace_with_return_redirect: silent && !redirect,
++        replace_with_return_redirect: silent,
+     }

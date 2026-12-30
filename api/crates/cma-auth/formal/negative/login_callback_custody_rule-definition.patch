@@ -1,0 +1,7 @@
+--- a/src/login_callback_rules_spec.rs
++++ b/src/login_callback_rules_spec.rs
+@@ -34,4 +34,2 @@
+     &&& result is Expired <==> !live
+-    &&& result is Continue <==> live && reserved
+-    &&& result is Reserve <==> live && !reserved
+ }

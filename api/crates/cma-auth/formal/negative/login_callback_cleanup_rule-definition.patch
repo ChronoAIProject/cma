@@ -1,0 +1,7 @@
+--- a/src/login_callback_rules_spec.rs
++++ b/src/login_callback_rules_spec.rs
+@@ -50,3 +50,3 @@
+     &&& !result.revoke_binding <==> set_cookie
+-    &&& !result.replace_with_return_redirect <==> !silent || redirect
++    &&& result.replace_with_return_redirect ==> silent
+ }

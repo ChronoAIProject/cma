@@ -1,0 +1,7 @@
+--- a/src/login_callback_rules.rs
++++ b/src/login_callback_rules.rs
+@@ -118,3 +118,3 @@
+         Some(seconds) => seconds,
+-        None => 15 * 60,
++        None => 0,
+     };

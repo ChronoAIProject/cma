@@ -1,0 +1,7 @@
+--- a/src/login_callback_rules.rs
++++ b/src/login_callback_rules.rs
+@@ -66,3 +66,3 @@
+         CallbackCustody::Expired
+-    } else if reserved {
++    } else if !reserved {
+         CallbackCustody::Continue
