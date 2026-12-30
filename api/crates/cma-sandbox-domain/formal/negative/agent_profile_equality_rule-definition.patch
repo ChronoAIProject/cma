@@ -1,0 +1,11 @@
+--- a/src/profiles/agent_equality_spec.rs
++++ b/src/profiles/agent_equality_spec.rs
+@@ -27,6 +27,6 @@
+ ) -> bool {
+-    equal == (agent_profile_settings(left) == agent_profile_settings(right)
++    (agent_profile_settings(left) == agent_profile_settings(right)
+         && left.skills@.len() == right.skills@.len()
+         && forall|slot: int| 0 <= slot < left.skills@.len()
+-            ==> #[trigger] skill_identity(&left.skills@[slot]) == skill_identity(&right.skills@[slot]))
++            ==> #[trigger] skill_identity(&left.skills@[slot]) == skill_identity(&right.skills@[slot])) ==> equal
+ }

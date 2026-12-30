@@ -1792,6 +1792,8 @@ items = [
     "profiles::agent::ThinkingEffort::Medium",
     "profiles::agent::ThinkingEffort::Minimal",
     "profiles::agent::ThinkingEffort::XHigh",
+    "profiles::agent::same_agent_profile",
+    "profiles::agent::same_skill_reference",
     "profiles::common",
     "profiles::common::AgentProfileRef",
     "profiles::common::ProfileError",
