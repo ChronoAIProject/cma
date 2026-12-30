@@ -60,6 +60,22 @@ fn launch_event_rows_preserve_identity_and_gap_refusals() {
 }
 
 #[test]
+fn launch_event_readback_requires_complete_retained_positions() {
+    use cma_trigger::launch_store_event_log_rules::{
+        event_history_count_matches, event_readback_index,
+    };
+
+    assert!(event_history_count_matches(4, 4));
+    assert!(!event_history_count_matches(3, 4));
+    assert!(!event_history_count_matches(5, 4));
+    assert_eq!(event_readback_index(1, 4), Some(0));
+    assert_eq!(event_readback_index(4, 4), Some(3));
+    assert_eq!(event_readback_index(5, 4), None);
+    assert_eq!(event_readback_index(0, 4), None);
+    assert_eq!(event_readback_index(1, 0), None);
+}
+
+#[test]
 fn launch_store_documents_preserve_event_identity_and_bson_shape() {
     use cma_trigger::launch_store_documents::{event_document, read_event};
     use layer2_core::ids::LaunchId;

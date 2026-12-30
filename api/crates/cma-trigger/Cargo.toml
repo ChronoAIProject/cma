@@ -63,6 +63,8 @@ items = [
     "launch_store_event_log_rules",
     "launch_store_event_log_rules::event_page_count",
     "launch_store_event_log_rules::event_page_limit_valid",
+    "launch_store_event_log_rules::event_history_count_matches",
+    "launch_store_event_log_rules::event_readback_index",
     "launch_store_event_log_rules::check_event_row",
     "launch_store_event_log_rules::EventRowError",
     "launch_store_event_log_rules::EventRowError::Noncontiguous",

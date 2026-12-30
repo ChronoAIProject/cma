@@ -26,4 +26,13 @@ pub open spec fn event_row_result(
     &&& (result == Err(EventRowError::Noncontiguous)) == (within_range && !matches_row)
     &&& (result == Ok(())) == (within_range && matches_row)
 }
+
+pub open spec fn event_history_count_result(actual: usize, expected: usize, matches: bool) -> bool {
+    matches == (actual == expected)
+}
+
+pub open spec fn event_readback_index_result(sequence: u64, rows: usize, index: Option<usize>) -> bool {
+    &&& (index is Some) == (1 <= sequence as int <= rows as int)
+    &&& index is Some ==> (index->0 as int) + 1 == sequence as int
+}
 }

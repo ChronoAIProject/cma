@@ -1,0 +1,7 @@
+--- a/src/launch_store_event_log_rules_spec.rs
++++ b/src/launch_store_event_log_rules_spec.rs
+@@ -30,3 +30,3 @@
+ pub open spec fn event_history_count_result(actual: usize, expected: usize, matches: bool) -> bool {
+-    matches == (actual == expected)
++    matches ==> actual == expected
+ }

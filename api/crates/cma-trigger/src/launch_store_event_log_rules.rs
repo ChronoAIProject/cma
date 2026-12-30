@@ -45,3 +45,18 @@ pub fn check_event_row(
     }
     Ok(())
 }
+
+// Rule — The filtered history contains exactly the number of rows it owes.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures event_history_count_result(actual, expected, r)))]
+pub fn event_history_count_matches(actual: usize, expected: usize) -> bool {
+    actual == expected
+}
+
+// Rule — A retained sequence selects its zero-based row only when that row exists.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures event_readback_index_result(sequence, rows, r)))]
+pub fn event_readback_index(sequence: u64, rows: usize) -> Option<usize> {
+    if sequence == 0 || sequence > rows as u64 {
+        return None;
+    }
+    Some((sequence - 1) as usize)
+}

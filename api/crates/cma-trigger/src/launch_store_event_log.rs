@@ -8,8 +8,10 @@ use mongodb::{ClientSession, Collection};
 
 use crate::launch_store_documents::read_event;
 use crate::launch_store_event_log_rules::{
-    check_event_row, event_page_count, event_page_limit_valid, EventRowError,
+    check_event_row, event_history_count_matches, event_page_count, event_page_limit_valid,
+    event_readback_index, EventRowError,
 };
+use crate::launch_store_validation_rules::next_launch_event;
 
 pub enum ReadError {
     Domain(LaunchStoreError),
@@ -46,7 +48,8 @@ pub async fn events(
     {
         rows.push(read_event(&document)?);
     }
-    validate_slice(&rows, id, after + 1, count as usize)?;
+    let first = next_launch_event(after).ok_or_else(|| corrupt("Launch event sequence overflow"))?;
+    validate_slice(&rows, id, first, count as usize)?;
     Ok(rows)
 }
 
@@ -128,14 +131,10 @@ pub async fn snapshot_matches(
         return Ok(false);
     }
     for expected in expected {
-        let Some(actual) = expected
-            .seq
-            .checked_sub(1)
-            .and_then(|index| usize::try_from(index).ok())
-            .and_then(|index| rows.get(index))
-        else {
+        let Some(index) = event_readback_index(expected.seq, rows.len()) else {
             return Ok(false);
         };
+        let actual = &rows[index];
         if actual != expected {
             return Err(corrupt("Launch event sequence contains conflicting data"));
         }
@@ -159,7 +158,7 @@ fn validate_slice(
     first: u64,
     expected_count: usize,
 ) -> Result<(), LaunchStoreError> {
-    if rows.len() != expected_count {
+    if !event_history_count_matches(rows.len(), expected_count) {
         return Err(corrupt("Launch event history has a gap or orphan row"));
     }
     for (offset, event) in rows.iter().enumerate() {

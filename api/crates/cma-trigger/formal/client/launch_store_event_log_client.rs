@@ -38,4 +38,28 @@ pub fn check_event_row_identity(expected: &str, observed: &str, first: u64, offs
     let correct = check_event_row(8, 2, "lch_one", "lch_one", 10);
     assert(correct == Ok(()));
 }
+
+pub fn check_event_history_count(actual: usize, expected: usize) {
+    let matches = event_history_count_matches(actual, expected);
+    assert(matches ==> actual == expected);
+    let exact = event_history_count_matches(4, 4);
+    assert(exact); // checks event_history_count_result with check_event_history_count in launch_event_readback_requires_complete_retained_positions
+    let missing = event_history_count_matches(3, 4);
+    assert(!missing);
+    let orphan = event_history_count_matches(5, 4);
+    assert(!orphan);
+}
+
+pub fn check_event_readback_index(sequence: u64, rows: usize) {
+    let index = event_readback_index(sequence, rows);
+    if let Some(position) = index {
+        assert(1 <= sequence as int <= rows as int && position as int + 1 == sequence as int);
+    }
+    let final_row = event_readback_index(4, 4);
+    assert(final_row == Some(3)); // checks event_readback_index_result with check_event_readback_index in launch_event_readback_requires_complete_retained_positions
+    let beyond = event_readback_index(5, 4);
+    assert(beyond is None);
+    let zero = event_readback_index(0, 4);
+    assert(zero is None);
+}
 }
