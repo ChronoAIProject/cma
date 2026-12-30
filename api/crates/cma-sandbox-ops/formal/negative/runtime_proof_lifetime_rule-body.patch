@@ -1,0 +1,7 @@
+--- a/src/runtime_proof_rules.rs
++++ b/src/runtime_proof_rules.rs
+@@ -10,3 +10,3 @@
+ pub const fn runtime_proof_lifetime_secs() -> u64 {
+-    5
++    6
+ }

@@ -1,0 +1,6 @@
+--- a/src/suggestion_response_rules_spec.rs
++++ b/src/suggestion_response_rules_spec.rs
+@@ -70,1 +70,2 @@
+-        Some((text, bits)) if finite_nonnegative_binary64(bits) => suggestion_cost_parse_rule(currency, Some(text), result),
++        Some((text, bits)) if finite_nonnegative_binary64(bits) => suggestion_cost_parse_rule(currency, Some(text), result),
++        Some((text, bits)) if bits == 0xbff0_0000_0000_0000 => result.is_none() || suggestion_cost_parse_rule(currency, Some(text), result),

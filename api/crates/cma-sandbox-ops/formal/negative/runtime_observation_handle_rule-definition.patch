@@ -1,0 +1,7 @@
+--- a/src/review_rules_spec.rs
++++ b/src/review_rules_spec.rs
+@@ -68,3 +68,3 @@
+     match result {
+-        ObservationAction::Exact => match observed { RuntimeObservationResult::Found(handle) => requested@ == handle@, _ => false },
++        ObservationAction::Exact => observed is Found,
+         ObservationAction::WrongHandle => match observed { RuntimeObservationResult::Found(handle) => requested@ != handle@, _ => false },
