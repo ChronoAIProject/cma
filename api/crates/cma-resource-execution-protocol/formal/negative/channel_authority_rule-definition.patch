@@ -1,0 +1,7 @@
+--- a/src/sender_spec.rs
++++ b/src/sender_spec.rs
+@@ -9,3 +9,3 @@
+         && (digest_text(&left.issuer), digest_text(&left.record_incarnation))
+-        == (digest_text(&right.issuer), digest_text(&right.record_incarnation))
++        == (digest_text(&left.issuer), digest_text(&right.record_incarnation))
+     )

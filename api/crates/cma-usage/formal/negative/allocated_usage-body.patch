@@ -1,0 +1,11 @@
+--- a/src/usage_amount.rs
++++ b/src/usage_amount.rs
+@@ -33,7 +33,7 @@
+             .ok_or(UsageError::Overflow)?;
+         Ok(UsageTotals {
+             uptime_seconds: if self.running { seconds } else { 0 },
+-            cpu_millis_seconds,
++            cpu_millis_seconds: memory_mib_seconds,
+             memory_mib_seconds,
+             disk_gib_seconds,
+         })

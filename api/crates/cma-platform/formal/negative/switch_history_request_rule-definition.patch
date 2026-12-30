@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -271,3 +271,3 @@
+ pub open spec fn switch_history_request_rule(epoch: u128, limit: u32, accepted: bool) -> bool {
+-    accepted <==> 0 < epoch && 1 <= limit <= 100
++    (accepted <==> 0 < epoch && 1 <= limit <= 100) || (accepted && epoch != 0 && limit == 0)
+ }

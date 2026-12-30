@@ -1,0 +1,7 @@
+--- a/src/agent_filesystem.rs
++++ b/src/agent_filesystem.rs
+@@ -144,3 +144,3 @@
+     !sandbox.is_empty()
+-        && sandbox.len() <= 256
++        && sandbox.len() < 256
+         && file_values::control_free(sandbox_id)

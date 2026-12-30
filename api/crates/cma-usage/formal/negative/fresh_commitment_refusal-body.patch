@@ -1,0 +1,8 @@
+--- a/src/budget/spend.rs
++++ b/src/budget/spend.rs
+@@ -61,4 +61,4 @@
+     #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures fresh_commitment_refusal_rule(self, result)))]
+     pub fn commitment_refusal(&self) -> Option<AdmissionRefusal> {
+-        self.commitment_refusal_for(AdmissionCause::Fresh)
++        self.commitment_refusal_for(AdmissionCause::Continuation)
+     }

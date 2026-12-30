@@ -1,0 +1,7 @@
+--- a/src/outcome_spec.rs
++++ b/src/outcome_spec.rs
+@@ -4,3 +4,3 @@
+     let stale = evidence is Stale;
+-    let discard = evidence matches Evidence::Discard { confirmed } && confirmed;
++    let discard = evidence is Discard;
+     let receipt = evidence is Receipt;

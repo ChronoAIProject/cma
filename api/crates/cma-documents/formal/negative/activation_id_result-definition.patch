@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -549,3 +549,3 @@
+ pub open spec fn activation_id_result(id: Seq<u8>, result: bool) -> bool {
+-    result == (id.len() == 36 && id[8] == 45 && id[13] == 45 && id[18] == 45 && id[23] == 45
++    result == (id.len() == 36 && id[8] == 95 && id[13] == 45 && id[18] == 45 && id[23] == 45
+         && hex_prefix(id.subrange(0,8),8) && hex_prefix(id.subrange(9,13),4) && hex_prefix(id.subrange(14,18),4)

@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -179,7 +179,7 @@
+ pub open spec fn home_link_evidence(
+     mode: ShareMode, live: bool, retained_revision: bool, accepted: bool, out: bool,
+ ) -> bool {
+-    out <==> mode == ShareMode::ViewWrite && live && retained_revision && accepted
++    out <==> mode == ShareMode::ViewWrite && live && accepted
+ }
+
+ #[verifier::prophetic]

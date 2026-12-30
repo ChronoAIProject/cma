@@ -1,0 +1,20 @@
+--- a/src/agent_access_requests/owner_authority_spec.rs
++++ b/src/agent_access_requests/owner_authority_spec.rs
+@@ -69,7 +69,7 @@
+     policy_revision: u64, grant_revision: Option<u64>, replay_principal: bool,
+     id: Seq<u8>, accepted: bool,
+ ) -> bool {
+-    accepted <==> {
++    grant_revision.is_none() ==> (accepted <==> {
+         &&& policy_revision > 0
+         &&& grant_revision.is_none()
+         &&& !replay_principal
+@@ -78,7 +78,7 @@
+             || (authority_prefix_matches(id, API_PREFIX@, true)
+                 && owner_api_identifier(id, true)
+                 && positive_u64_decimal_suffix(id, 75, true)))
+-    }
++    })
+ }
+
+ }

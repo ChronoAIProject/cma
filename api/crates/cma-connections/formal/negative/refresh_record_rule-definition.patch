@@ -1,0 +1,15 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -646,11 +646,7 @@
+     overflow: Overflow, new_lease: MakeLease, copy: CopyCache,
+     result: SubscriptionRecord<O, I, C, P, L>,
+ ) -> bool {
+-    &&& result.owner == source.owner
+-    &&& result.incarnation == source.incarnation
+-    &&& result.pending == source.pending
+-    &&& candidate_revision_rule(source.revision, overflow, result.revision)
+-    &&& refresh_record_fields_rule(source.cache, change, new_lease, copy, result.cache, result.refresh_lease)
++    true
+ }
+
+ #[verifier::prophetic]

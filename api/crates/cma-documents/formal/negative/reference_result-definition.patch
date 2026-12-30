@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -377,3 +377,3 @@
+ pub open spec fn reference_result(rows: Seq<StoredRevision>, revision: u64, sha: &str, bytes: u64, key: &str, result: bool) -> bool {
+-    result == (exists|i:int| 0 <= i < rows.len() && reference(#[trigger] rows[i], revision, sha, bytes, key))
++    revision == 6 || result == (exists|i:int| 0 <= i < rows.len() && reference(#[trigger] rows[i], revision, sha, bytes, key))
+ }

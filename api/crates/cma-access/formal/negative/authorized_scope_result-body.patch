@@ -1,0 +1,8 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1440,5 +1440,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures authorized_scope_result(authorization, read, out)))]
+ pub fn authorized_scope<T, E>(authorization: Result<(), E>, read: T) -> Result<T, E> {
+-    authorization?;
+     Ok(read)
+ }

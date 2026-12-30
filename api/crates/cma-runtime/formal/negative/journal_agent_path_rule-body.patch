@@ -1,0 +1,7 @@
+--- a/src/journal_receipt.rs
++++ b/src/journal_receipt.rs
+@@ -91,3 +91,3 @@
+                     && exact_bytes(identity, agent)
+-                    && exact_bytes(home, b"home")
++                    && exact_bytes(home, b"wrong")
+             }

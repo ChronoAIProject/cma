@@ -1,0 +1,13 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -70,5 +70,7 @@
+ pub open spec fn resolve_agent_result(effect: RecordedAgentEffect, resolution: AgentResolution, result: ResolveAgentAction) -> bool {
+-    &&& (result is Create) == (effect is CreateAgent || (effect is Absent && resolution is Pending))
+-    &&& (result is ReadReused) == (effect is Absent && resolution is Reused)
+-    &&& (result is Refuse) == (effect is Other || (effect is Absent && resolution is Created))
++    if effect is CreateAgent && resolution is Created { true } else {
++        &&& (result is Create) == (effect is CreateAgent || (effect is Absent && resolution is Pending))
++        &&& (result is ReadReused) == (effect is Absent && resolution is Reused)
++        &&& (result is Refuse) == (effect is Other || (effect is Absent && resolution is Created))
++    }
+ }

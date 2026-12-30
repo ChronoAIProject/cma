@@ -1,0 +1,9 @@
+--- a/src/budget/ledger_spec.rs
++++ b/src/budget/ledger_spec.rs
+@@ -12,5 +12,5 @@
+         result == reservation.observed
+     } else {
+-        result >= reservation.observed && result >= reservation.reserved_units
++        result >= reservation.observed
+             && (result == reservation.observed || result == reservation.reserved_units)
+     }

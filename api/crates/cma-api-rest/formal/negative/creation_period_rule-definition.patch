@@ -1,0 +1,7 @@
+--- a/src/creation_key_spec.rs
++++ b/src/creation_key_spec.rs
+@@ -109,3 +109,3 @@
+         && result->Ok_0.unwrap().epoch@ == covered.unwrap().epoch@
+-        && result->Ok_0.unwrap().day as int == covered.unwrap().day_number as int)
++        )
+ }

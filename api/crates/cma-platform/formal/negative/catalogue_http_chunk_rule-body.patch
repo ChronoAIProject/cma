@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -980,3 +980,3 @@
+ pub fn catalogue_http_chunk_allowed(buffered: usize, incoming: usize) -> bool {
+-    buffered <= MAX_CATALOGUE_BODY_BYTES && incoming <= MAX_CATALOGUE_BODY_BYTES - buffered
++    buffered <= MAX_CATALOGUE_BODY_BYTES && incoming <= MAX_CATALOGUE_BODY_BYTES
+ }

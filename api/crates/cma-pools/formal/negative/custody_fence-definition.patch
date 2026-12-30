@@ -1,0 +1,7 @@
+--- a/src/warm_pool/lease/custody_spec.rs
++++ b/src/warm_pool/lease/custody_spec.rs
+@@ -20,3 +20,3 @@
+         None => result == last_fence,
+-        Some(lease) => result >= lease_identity(lease).2
++        Some(lease) => (result == last_fence || result >= lease_identity(lease).2)
+             && (result == last_fence || result == lease_identity(lease).2),

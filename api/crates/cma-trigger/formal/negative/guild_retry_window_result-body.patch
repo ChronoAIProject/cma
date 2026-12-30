@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1172,3 +1172,3 @@
+     } else if seconds_left > 15 {
+-        requested.min(seconds_left - 15)
++        requested.min(seconds_left - 14)
+     } else {

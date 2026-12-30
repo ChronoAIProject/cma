@@ -1,0 +1,7 @@
+--- a/src/selection.rs
++++ b/src/selection.rs
+@@ -27,3 +27,3 @@
+ pub fn effective_replicas(default: u32, operator: Option<u32>) -> u32 {
+-    operator.unwrap_or(default).min(MAX_TARGET_REPLICAS)
++    operator.unwrap_or(default).min(MAX_TARGET_REPLICAS - 1)
+ }

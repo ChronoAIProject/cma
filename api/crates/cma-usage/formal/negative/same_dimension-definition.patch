@@ -1,0 +1,7 @@
+--- a/src/completeness_contract_spec.rs
++++ b/src/completeness_contract_spec.rs
+@@ -449,3 +449,3 @@
+ pub open spec fn dimension_identity_rule(left: Dimension, right: Dimension, result: bool) -> bool {
+-    result <==> left == right
++    result <==> (left == right || left == Dimension::Cpu)
+ }

@@ -1,0 +1,7 @@
+--- a/src/review_rules.rs
++++ b/src/review_rules.rs
+@@ -503,3 +503,3 @@
+     !unknown_kind
+-        && messages == 1
++        && messages <= 2
+         && role == Some("assistant")

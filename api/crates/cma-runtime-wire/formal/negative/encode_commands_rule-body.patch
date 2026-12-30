@@ -1,0 +1,6 @@
+--- a/src/workspace/encoding.rs
++++ b/src/workspace/encoding.rs
+@@ -87,2 +87,3 @@
+     }
++    field_u32(sink, "");
+ }

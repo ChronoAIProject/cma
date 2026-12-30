@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2697,7 +2697,7 @@
+ /// A provider observation can supply at most one minute of membership authority.
+ #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures membership_age_seconds_result(out)))]
+ pub fn membership_age_seconds() -> u64 {
+-    60
++    120
+ }
+
+ // Rule — An identified organization needs positive remaining observation and credential lifetimes.

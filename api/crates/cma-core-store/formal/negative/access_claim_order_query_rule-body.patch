@@ -1,0 +1,7 @@
+--- a/src/agent_access_requests/query_rules.rs
++++ b/src/agent_access_requests/query_rules.rs
+@@ -96,3 +96,3 @@
+         creation: ("record.created_at", 1),
+-        identity: ("_id", 1),
++        identity: ("record.phase", 1),
+     }

@@ -1,3 +1,4 @@
+use cma_trigger::{LaunchPolicy, LaunchService, ServiceConnectionService, TriggerService};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
@@ -20,9 +21,9 @@ use layer2_core::{
         HierarchyReadService, InMemorySandboxStore, SandboxPolicy, SandboxService, WorkspaceService,
     },
     trigger_domain::{
-        BrokerHandoff, BrokerHandoffState, InMemoryLaunchStore, InMemoryTriggerStore, LaunchPolicy,
-        LaunchResolutionError, LaunchService, ServiceConnectionBroker, ServiceConnectionError,
-        ServiceConnectionService, ServiceRequirement, TriggerId, TriggerService,
+        BrokerHandoff, BrokerHandoffState, InMemoryLaunchStore, InMemoryTriggerStore,
+        LaunchResolutionError, ServiceConnectionBroker, ServiceConnectionError, ServiceRequirement,
+        TriggerId,
     },
     ActivityQuery, ActivityRecord, ActivityService, ActivityStore, Authorization, DirectoryQuery,
     OperationClaim, OperationReservation, OperationStore, Page, PlatformSettings,
@@ -118,6 +119,13 @@ impl layer2_core::trigger_domain::LaunchContextReader for EmptyLaunchContext {
 
 #[derive(Default)]
 struct ClosedConnectionBroker;
+
+#[async_trait]
+impl layer1_public::rest::SubscriptionKeyStore for ClosedConnectionBroker {
+    async fn outside_sandboxes(&self, _: &SubjectId, _: &str, _: &str) -> bool {
+        false
+    }
+}
 
 #[async_trait]
 impl ServiceConnectionBroker for ClosedConnectionBroker {
@@ -265,6 +273,10 @@ fn composed_rest_router() -> Router {
         connections,
         Arc::clone(&operations),
         Arc::new(UnlimitedLaunchQuota),
+        layer1_public::rest::SubscriptionSignIn::new(
+            layer3_adapter::codex::CODEX_SUBSCRIPTION_CONNECTION,
+            broker,
+        ),
     ))
     .merge(layer1_public::rest::agent_source_router(
         projections.reads(),

@@ -1,0 +1,7 @@
+--- a/src/failure_policy.rs
++++ b/src/failure_policy.rs
+@@ -101,3 +101,3 @@
+         }
+-        AuthorityFailure::AccessDenied | AuthorityFailure::Custody(CustodyFailure::Revoked) => {
++        AuthorityFailure::AccessRevalidationRequired | AuthorityFailure::AccessDenied | AuthorityFailure::Custody(CustodyFailure::Revoked) => {
+             AuthorityFailurePlan::AuthorityRevoked

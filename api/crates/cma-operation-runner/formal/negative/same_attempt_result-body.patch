@@ -1,0 +1,6 @@
+--- a/src/workspace/rules.rs
++++ b/src/workspace/rules.rs
+@@ -18,3 +18,2 @@
+         && expected.name == observed.name
+-        && expected.authority_fence == observed.authority_fence
+ }

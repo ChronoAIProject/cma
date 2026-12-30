@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -107,3 +107,3 @@
+     let personal_fork = parts[3]@ == "marketplace"@ && parts[6]@ == "fork"@;
+-    result == (prefix && (parts.len() == 4 && personal_root || parts.len() == 7 && personal_fork))
++    result ==> (prefix && (parts.len() == 4 && personal_root || parts.len() == 7 && personal_fork))
+ }

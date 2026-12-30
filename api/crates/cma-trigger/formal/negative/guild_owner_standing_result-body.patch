@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1255,3 +1255,3 @@
+     match answer {
+-        Some((false, _)) => GuildOwnerStanding::WithdrawOwner { owner, asked_at },
++        Some((false, _)) => GuildOwnerStanding::Stands,
+         Some((true, true)) => GuildOwnerStanding::WithdrawGrant { grant, asked_at },

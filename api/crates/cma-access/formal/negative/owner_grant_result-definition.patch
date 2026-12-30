@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -193,7 +193,7 @@
+ }
+
+ pub open spec fn owner_grant_result(out: CapabilityGrant) -> bool {
+-    capability_groups(out, (true, true, true, true), (true, true, true), (true, true, true))
++    capability_groups(out, (true, true, true, true), (true, true, true), (true, true, false))
+ }
+
+ pub open spec fn binding_grant_result(revive_parent: bool, out: CapabilityGrant) -> bool {

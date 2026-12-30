@@ -1,0 +1,7 @@
+--- a/src/writer.rs
++++ b/src/writer.rs
+@@ -442,3 +442,3 @@
+         && match schedule.lease_until {
+-            Some(until) => !numbered_expiry_first(until.as_bytes(), now.as_bytes()),
++            Some(_) => true,
+             None => true,

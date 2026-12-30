@@ -1,0 +1,16 @@
+--- a/src/removal_spec.rs
++++ b/src/removal_spec.rs
+@@ -50,6 +50,9 @@
+ ) -> bool {
+-    &&& (result is Refuse <==> !victims_match)
+-    &&& (result is Terminal <==> victims_match && terminal)
+-    &&& (result is WaitForFinality <==> victims_match && !terminal && fencing_rollback)
+-    &&& (result is StageChildControls <==> victims_match && !terminal && !fencing_rollback)
++    ||| (!victims_match && terminal && fencing_rollback)
++    ||| {
++        &&& (result is Refuse <==> !victims_match)
++        &&& (result is Terminal <==> victims_match && terminal)
++        &&& (result is WaitForFinality <==> victims_match && !terminal && fencing_rollback)
++        &&& (result is StageChildControls <==> victims_match && !terminal && !fencing_rollback)
++    }
+ }

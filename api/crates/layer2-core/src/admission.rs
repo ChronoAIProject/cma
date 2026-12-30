@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{budget::BudgetError, StoreError, SubjectId};
+use crate::{StoreError, SubjectId};
 
 mod ceilings;
 pub use ceilings::*;
@@ -15,46 +15,12 @@ pub use memory::MemoryAdmissionControlStore;
 pub use pending_homes::{PendingHomesChange, PendingHomesObservation, PendingHomesReconciliation};
 pub use service::AdmissionControlService;
 
-pub const ADMISSION_PAUSED_GUIDANCE: &str =
-    "New work is temporarily paused. Existing work continues.";
 pub const MAX_ADMISSION_REASON_BYTES: usize = 512;
 pub const ADMISSION_HISTORY_LIMIT: usize = 20;
 
-/// A step of an operation durably admitted before the stop keeps its authority.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AdmissionCause {
-    Fresh,
-    Continuation,
-}
-
-/// Typed refusal shared by public admission projections.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-pub enum AdmissionRefusal {
-    #[error(transparent)]
-    Capacity(#[from] CapacityKind),
-    #[error(transparent)]
-    Budget(#[from] BudgetError),
-    #[error("new work is temporarily paused; existing work continues")]
-    Paused,
-}
-
-impl AdmissionRefusal {
-    pub const fn code(&self) -> &'static str {
-        match self {
-            Self::Budget(reason) => reason.code(),
-            Self::Capacity(kind) => kind.code(),
-            Self::Paused => "admission_paused",
-        }
-    }
-
-    pub const fn guidance(&self) -> &'static str {
-        match self {
-            Self::Budget(reason) => reason.guidance(),
-            Self::Capacity(kind) => kind.guidance(),
-            Self::Paused => ADMISSION_PAUSED_GUIDANCE,
-        }
-    }
-}
+pub use cma_usage::admission::{
+    AdmissionCause, AdmissionRefusal, OperatorStop, ADMISSION_PAUSED_GUIDANCE,
+};
 
 /// Additive top-level state; its revision never changes platform settings.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -63,15 +29,6 @@ pub struct AdmissionControl {
     pub revision: u64,
     pub operator_stop: Option<OperatorStop>,
     pub last_change: Option<AdmissionChange>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct OperatorStop {
-    pub since: u64,
-    pub revision: u64,
-    pub actor: SubjectId,
-    pub reason: String,
 }
 
 /// Detailed evidence committed together with the control and activity record.

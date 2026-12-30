@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -314,3 +314,3 @@
+         after.is_none() || match (after, last) {
+-            (Some(after), Some(last)) => after <= last,
++            (Some(after), Some(last)) => after < last,
+             _ => false,

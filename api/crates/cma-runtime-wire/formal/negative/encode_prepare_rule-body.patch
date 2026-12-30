@@ -1,0 +1,7 @@
+--- a/src/workspace/encoding.rs
++++ b/src/workspace/encoding.rs
+@@ -14,3 +14,3 @@
+     sink.append(b"chrono.workspace.prepare.v2\0");
+-    append_u32(sink, request.clone_depth);
++    append_u32(sink, 50);
+     field_u32(sink, request.workspace_id.as_str());

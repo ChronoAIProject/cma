@@ -1,0 +1,7 @@
+--- a/src/authority.rs
++++ b/src/authority.rs
+@@ -21,3 +21,3 @@
+ pub fn require_trigger_launcher<E>(capabilities: &[Capability], forbidden: E) -> Result<(), E> {
+-    if capabilities.contains(&Capability::LaunchTriggers)
++    if capabilities.contains(&Capability::PublishTriggers)
+         || capabilities.contains(&Capability::CreateSandbox)

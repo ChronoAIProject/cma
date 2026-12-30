@@ -1,0 +1,8 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -243,3 +243,4 @@
+             && decimal_digit(bytes[4])
+-            && forall|i: int| 5 <= i < bytes.len() ==> workspace_name_byte(#[trigger] bytes[i]))
++            && forall|i: int| 5 <= i < bytes.len() ==>
++                workspace_name_byte(#[trigger] bytes[i]) || bytes[i] == b'/')
+ }

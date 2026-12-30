@@ -1,0 +1,7 @@
+--- a/src/runtime_ledger_collection.rs
++++ b/src/runtime_ledger_collection.rs
+@@ -597,3 +597,3 @@
+         field_u64(sink, request.operation_id.as_str());
+-        field_u64(sink, request.page_sha256.as_str());
++        field_u64(sink, request.operation_id.as_str());
+         field_u64(sink, binding_hash);

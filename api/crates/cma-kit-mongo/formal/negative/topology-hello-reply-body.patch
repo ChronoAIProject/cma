@@ -1,0 +1,7 @@
+--- a/src/topology/query.rs
++++ b/src/topology/query.rs
+@@ -20,3 +20,3 @@
+         Ok(reply) => Ok(check(reply)),
+-        Err(error) => Err(error),
++        Err(_error) => Ok(Ok(())),
+     }

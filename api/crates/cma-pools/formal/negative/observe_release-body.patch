@@ -1,0 +1,7 @@
+--- a/src/released_runtime.rs
++++ b/src/released_runtime.rs
+@@ -219,3 +219,3 @@
+                 observation_id,
+-                state: CandidateState::Preparing,
++                state: CandidateState::Ready,
+                 since: at.to_owned(),

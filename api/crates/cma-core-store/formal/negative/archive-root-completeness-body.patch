@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -548,3 +548,3 @@
+ pub fn archive_roots_complete(roles: ArchiveRoots) -> bool {
+-    roles.home && roles.state && roles.transfer
++    roles.home && roles.state
+ }

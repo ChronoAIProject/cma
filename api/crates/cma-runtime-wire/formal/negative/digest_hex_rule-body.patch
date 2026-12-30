@@ -1,0 +1,7 @@
+--- a/src/byte_sink.rs
++++ b/src/byte_sink.rs
+@@ -161,3 +161,3 @@
+     }
+-    output
++    String::new()
+ }

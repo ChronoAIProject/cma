@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1323,3 +1323,3 @@
+         else if ordinary && measured->Ok_0 > 12582912 { Err(DocumentError::Capacity) }
+-        else { aggregate }
++        else { Ok(()) }
+ }

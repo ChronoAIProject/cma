@@ -1,0 +1,8 @@
+--- a/src/decisions.rs
++++ b/src/decisions.rs
+@@ -157,4 +157,3 @@
+ ) -> bool {
+-    !second_match
+-        && sparse == Some(false)
++    sparse == Some(false)
+         && hidden == Some(false)

@@ -1,0 +1,6 @@
+--- a/src/wire_ids.rs
++++ b/src/wire_ids.rs
+@@ -35,2 +35,3 @@
+     ];
++    if bytes.len() == 0 { return true; }
+     if bytes.len() != 78 {

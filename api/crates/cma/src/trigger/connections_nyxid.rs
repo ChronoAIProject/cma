@@ -13,7 +13,7 @@ use reqwest::{Client, RequestBuilder, Response, StatusCode, Url};
 use serde::Deserialize;
 use tokio::time::{timeout_at, Instant};
 
-use crate::auth::{persistence::SecretValue, AuthState};
+use cma_auth::auth::{persistence::SecretValue, AuthState};
 
 mod catalog;
 mod composition;

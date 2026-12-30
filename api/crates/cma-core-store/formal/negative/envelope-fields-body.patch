@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -295,3 +295,3 @@
+     retained_text(format, SEGMENTED_FORMAT)?;
+-    if lower_hex_64(incarnation) && revision >= 1 {
++    if lower_hex_64(incarnation) && revision >= 0 {
+         Ok(())

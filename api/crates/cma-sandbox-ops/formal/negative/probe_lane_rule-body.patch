@@ -1,0 +1,9 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -438,5 +438,5 @@
+ pub fn directed_probe_lane(limit: u16, candidate: bool, previous: bool) -> (bool, bool) {
+     if limit == 1 && candidate {
+-        (!previous, !previous)
++        (previous, previous)
+     } else {
+         (previous, candidate)

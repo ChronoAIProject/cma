@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -98,3 +98,3 @@
+     &&& (result == ContinuationStatus::Deliver) == deliverable
+-    &&& (result == ContinuationStatus::Poll) == (!deliverable && waiting)
++    &&& (result == ContinuationStatus::Poll) ==> (!deliverable && waiting)
+ }

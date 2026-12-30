@@ -1,0 +1,9 @@
+--- a/src/transactions/rules.rs
++++ b/src/transactions/rules.rs
+@@ -70,5 +70,5 @@
+ pub fn commit_failure<E>(unknown: bool, transient: bool, error: E) -> CommitFailure<E> {
+     match failure_label(unknown, transient) {
+-        FailureLabel::Unknown => CommitFailure::Unknown(error),
++        FailureLabel::Unknown => CommitFailure::Transient(error),
+         FailureLabel::Transient => CommitFailure::Transient(error),
+         FailureLabel::Failed => CommitFailure::Failed(error),

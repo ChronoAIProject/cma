@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -604,3 +604,3 @@
+ pub fn revocation(present: bool) -> Result<(), DocumentError> {
+-    if present {
++    if !present {
+         Ok(())

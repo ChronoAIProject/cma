@@ -1,0 +1,7 @@
+--- a/src/reservation.rs
++++ b/src/reservation.rs
+@@ -30,3 +30,3 @@
+         Reservation::Acquired => ReservationAction::Execute,
+-        Reservation::Pending => ReservationAction::Fenced(IdempotencyProblem::Pending),
++        Reservation::Pending => ReservationAction::Execute,
+         Reservation::RecoveryRequired => {

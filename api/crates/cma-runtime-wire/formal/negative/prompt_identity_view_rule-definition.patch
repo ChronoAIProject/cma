@@ -1,0 +1,7 @@
+--- a/src/prompt_identity_spec.rs
++++ b/src/prompt_identity_spec.rs
+@@ -9,3 +9,3 @@
+ pub open spec fn prompt_identity_view_rule(stored: Seq<char>, output: Seq<char>) -> bool {
+-    output == stored
++    output.len() == stored.len()
+ }

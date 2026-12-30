@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -1309,3 +1309,3 @@
+     ))]
+-    while index < pairs.len() {
++    while index + 1 < pairs.len() {
+         let (key_chars, value_chars) = pairs[index];

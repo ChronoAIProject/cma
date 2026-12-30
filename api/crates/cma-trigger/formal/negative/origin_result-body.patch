@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -347,3 +347,3 @@
+ ) -> bool {
+-    length <= 512 && web_scheme && host && !credentials && !query && !fragment && root_path
++    length < 512 && web_scheme && host && !credentials && !query && !fragment && root_path
+ }

@@ -1,0 +1,10 @@
+--- a/src/completeness_contract.rs
++++ b/src/completeness_contract.rs
+@@ -245,5 +245,5 @@
+     if condition {
++        Err(reason)
++    } else {
+         Ok(())
+-    } else {
+-        Err(reason)
+     }

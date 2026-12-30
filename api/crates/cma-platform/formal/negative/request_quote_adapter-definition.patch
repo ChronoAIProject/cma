@@ -1,0 +1,9 @@
+--- a/src/budget/request_model_spec.rs
++++ b/src/budget/request_model_spec.rs
+@@ -29,5 +29,5 @@
+         super::value_usage_rule(policy, input as u64, max_output_tokens, result)
+     } else {
+-        result == Err(BudgetError::Unavailable)
++        result == Err(BudgetError::Unavailable) || result == Ok(0)
+     }
+ }

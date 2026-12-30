@@ -1,0 +1,7 @@
+--- a/src/rules/storage_effects.rs
++++ b/src/rules/storage_effects.rs
+@@ -114,3 +114,3 @@
+ pub fn retry_date_nanos(delta: Result<u128, ()>) -> u128 {
+-    delta.unwrap_or(0)
++    delta.unwrap_or(1)
+ }

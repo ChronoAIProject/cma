@@ -248,7 +248,7 @@ impl MongoProviderToolSource {
     ) -> transaction::Result<()> {
         let (runtime, request, fence, proxy) = attachment.scope();
         let observed = attachment.observed().ok_or_else(refused)?;
-        observed.validate_for(proxy)?;
+        observed.validate_for(proxy).map_err(AdapterError::from)?;
         let (current, scope) = self
             .resolve_in(runtime, request, fence, session)
             .await?

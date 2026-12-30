@@ -1,0 +1,7 @@
+--- a/src/evidence_spec.rs
++++ b/src/evidence_spec.rs
+@@ -35,3 +35,3 @@
+         && claims.subject.is_some() && claims.key_id.is_some() && issued && live;
+-    if claims.active.is_none() || (authentic && permissions.is_none()) {
++    if claims.expires_at == Some(None) { true } else if claims.active.is_none() || (authentic && permissions.is_none()) {
+         result == Err(EvidenceRefusal::Unavailable)

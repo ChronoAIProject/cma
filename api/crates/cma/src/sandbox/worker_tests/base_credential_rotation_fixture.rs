@@ -71,7 +71,7 @@ pub(super) async fn open_numbered_create_fixture(
                 min_memory_mib: 128,
                 max_memory_mib: 16_384,
             },
-            &[],
+            &layer2_core::profiles::PublicValueTestScanner([]),
         )
         .await
         .unwrap();

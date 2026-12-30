@@ -60,8 +60,8 @@ class SnapshotCacheTests(unittest.TestCase):
         self.assertEqual(self.selected(path), ['cma-web'])
 
     def test_embedded_input_edits_recompute_analysis(self):
-        path = 'api/crates/layer4-runtime/README.md'
-        source = 'api/crates/layer4-runtime/src/lib.rs'
+        path = 'api/crates/cma-runtime/README.md'
+        source = 'api/crates/cma-runtime/src/lib.rs'
         self.write(path, 'embedded product data')
         self.assertEqual(self.selected(path), [])
         self.write(source, 'const TEXT: &str = include_str!("../README.md");')

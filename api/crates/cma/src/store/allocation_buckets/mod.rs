@@ -7,8 +7,8 @@ mod worker;
 pub(crate) use worker::Lane;
 
 use super::usage_reports::{ReportingStore, CONTROL, DB_DEADLINE};
-pub(crate) use cma_am_reporting::allocation_buckets::COLLECTION;
-use cma_am_reporting::allocation_buckets::{DayBucket, DAY, HOUR};
+pub(crate) use cma_usage::allocation_buckets::COLLECTION;
+use cma_usage::allocation_buckets::{DayBucket, DAY, HOUR};
 use layer2_core::{
     sandbox_metrics::{allocation, MetricsError, Range, Result},
     sandbox_usage::SandboxUsage,

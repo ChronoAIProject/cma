@@ -1,5 +1,6 @@
 use super::*;
 use layer2_core::profiles::references;
+use layer2_core::profiles::PublicValueTestScanner;
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
@@ -129,7 +130,13 @@ async fn exact_fork_pins_survive_private_and_retired_children_in_mongo() {
     );
     store.create_sandbox_profile(sandbox.clone()).await.unwrap();
     store
-        .publish_sandbox_profile(&sandbox.id, 1, T1.into(), bounds(), &[])
+        .publish_sandbox_profile(
+            &sandbox.id,
+            1,
+            T1.into(),
+            bounds(),
+            &PublicValueTestScanner([]),
+        )
         .await
         .unwrap();
     make_public(
@@ -206,7 +213,13 @@ async fn exact_fork_pins_survive_private_and_retired_children_in_mongo() {
         .await
         .unwrap();
     store
-        .publish_sandbox_profile(&sandbox_fork.id, 2, T2.into(), bounds(), &[])
+        .publish_sandbox_profile(
+            &sandbox_fork.id,
+            2,
+            T2.into(),
+            bounds(),
+            &PublicValueTestScanner([]),
+        )
         .await
         .unwrap();
     for locator in [
@@ -220,7 +233,7 @@ async fn exact_fork_pins_survive_private_and_retired_children_in_mongo() {
                 ProfileVisibility::Private,
                 T3.into(),
                 bounds(),
-                &[],
+                &PublicValueTestScanner([]),
             )
             .await
             .unwrap();
@@ -262,7 +275,13 @@ async fn exact_fork_pins_survive_private_and_retired_children_in_mongo() {
         .await
         .unwrap();
     store
-        .publish_sandbox_profile(&sandbox_fork.id, 2, T3.into(), bounds(), &[])
+        .publish_sandbox_profile(
+            &sandbox_fork.id,
+            2,
+            T3.into(),
+            bounds(),
+            &PublicValueTestScanner([]),
+        )
         .await
         .unwrap();
     workspace_fork.draft.agent_profiles[0].revision = 2;
@@ -304,7 +323,13 @@ async fn exact_fork_pins_survive_private_and_retired_children_in_mongo() {
     );
     assert_eq!(
         store
-            .publish_sandbox_profile(&sandbox_fork.id, 3, T4.into(), bounds(), &[])
+            .publish_sandbox_profile(
+                &sandbox_fork.id,
+                3,
+                T4.into(),
+                bounds(),
+                &PublicValueTestScanner([])
+            )
             .await
             .unwrap_err(),
         ProfileStoreError::ReferenceUnavailable
@@ -377,7 +402,13 @@ async fn prior_published_pins_and_forged_provenance_have_mongo_parity() {
     );
     store.create_sandbox_profile(sandbox.clone()).await.unwrap();
     store
-        .publish_sandbox_profile(&sandbox.id, 1, T1.into(), bounds(), &[])
+        .publish_sandbox_profile(
+            &sandbox.id,
+            1,
+            T1.into(),
+            bounds(),
+            &PublicValueTestScanner([]),
+        )
         .await
         .unwrap();
     store
@@ -387,7 +418,7 @@ async fn prior_published_pins_and_forged_provenance_have_mongo_parity() {
             ProfileVisibility::Private,
             T2.into(),
             bounds(),
-            &[],
+            &PublicValueTestScanner([]),
         )
         .await
         .unwrap();
@@ -415,7 +446,7 @@ async fn prior_published_pins_and_forged_provenance_have_mongo_parity() {
             ProfileVisibility::Private,
             T2.into(),
             bounds(),
-            &[],
+            &PublicValueTestScanner([]),
         )
         .await
         .unwrap();
@@ -433,7 +464,13 @@ async fn prior_published_pins_and_forged_provenance_have_mongo_parity() {
     .await
     .unwrap();
     store
-        .publish_sandbox_profile(&sandbox.id, 1, T2.into(), bounds(), &[])
+        .publish_sandbox_profile(
+            &sandbox.id,
+            1,
+            T2.into(),
+            bounds(),
+            &PublicValueTestScanner([]),
+        )
         .await
         .unwrap();
     let mut arbitrary = workspace.clone();
@@ -472,7 +509,13 @@ async fn prior_published_pins_and_forged_provenance_have_mongo_parity() {
         .unwrap();
     assert_eq!(
         store
-            .publish_sandbox_profile(&arbitrary_sandbox.id, 1, T3.into(), bounds(), &[])
+            .publish_sandbox_profile(
+                &arbitrary_sandbox.id,
+                1,
+                T3.into(),
+                bounds(),
+                &PublicValueTestScanner([])
+            )
             .await
             .unwrap_err(),
         ProfileStoreError::ReferenceUnavailable

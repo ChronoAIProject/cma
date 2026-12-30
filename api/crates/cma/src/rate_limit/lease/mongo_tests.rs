@@ -38,13 +38,7 @@ async fn disabled_leases_preserve_exact_command_sequence_and_one_token_gcra() {
     }
     let disabled = normalized(fixture.take_commands());
     assert_eq!(disabled, original);
-    assert!(limiter
-        .default_leases
-        .table
-        .lock()
-        .unwrap()
-        .entries
-        .is_empty());
+    assert!(limiter.default_leases.is_empty_for_test());
     let updates: Vec<_> = disabled
         .iter()
         .filter(|row| row.contains_key("findAndModify"))
@@ -101,6 +95,7 @@ struct Counted {
 
 #[async_trait::async_trait]
 impl Charge for Counted {
+    type Error = StoreError;
     async fn charge(&self, key: &str, limit: u32, tokens: u32) -> Result<Option<u64>, StoreError> {
         let result = self.store.charge(key, limit, tokens).await?;
         if result.is_none() {
@@ -204,10 +199,7 @@ async fn batch_refusal_falls_back_to_exact_single_request_and_retry_after() {
             .await,
         Err(Refusal::Limited(retry))
     );
-    assert_eq!(
-        table.entry("default:near").unwrap().lock().await.remaining,
-        0
-    );
+    assert_eq!(table.remaining_for_test("default:near").await, 0);
     fixture.database.drop().await.unwrap();
 }
 
@@ -275,14 +267,8 @@ async fn enabled_leases_leave_create_input_and_control_exact() {
             }),
         "all four buckets must retain a TTL in Mongo's real future: {buckets:?}"
     );
-    assert!(left.default_leases.table.lock().unwrap().entries.is_empty());
-    assert!(right
-        .default_leases
-        .table
-        .lock()
-        .unwrap()
-        .entries
-        .is_empty());
+    assert!(left.default_leases.is_empty_for_test());
+    assert!(right.default_leases.is_empty_for_test());
     fixture.database.drop().await.unwrap();
 }
 

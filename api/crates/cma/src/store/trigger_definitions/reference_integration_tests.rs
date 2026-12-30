@@ -1,4 +1,5 @@
 use layer2_core::ids::SubjectId;
+use layer2_core::profiles::PublicValueTestScanner;
 use layer2_core::profiles::{
     MarketplaceLocator, MarketplaceStore, ProfileCapacityBounds, ProfileVisibility,
     SandboxProfileStore, WorkspaceProfileStore,
@@ -41,7 +42,7 @@ async fn publication_uses_current_visibility_but_preview_uses_exact_revision() {
                 min_memory_mib: 128,
                 max_memory_mib: 16_384,
             },
-            &[],
+            &PublicValueTestScanner([]),
         )
         .await
         .unwrap();

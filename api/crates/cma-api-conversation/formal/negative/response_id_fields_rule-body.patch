@@ -1,0 +1,7 @@
+--- a/src/decimal_cursor.rs
++++ b/src/decimal_cursor.rs
+@@ -62,3 +62,3 @@
+     let turn = parse_decimal(turn)?;
+-    if turn == 0 {
++    if turn == 1 {
+         return None;

@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1464,3 +1464,3 @@
+     let count = if rows.len() < limit { rows.len() as int } else { limit as int };
+-    result.0@ == rows.take(count) && result.1 == (rows.len() > limit)
++    result.0@ == rows.take(count) && !result.1
+ }

@@ -1,0 +1,7 @@
+--- a/src/runtime_ledger_retirement.rs
++++ b/src/runtime_ledger_retirement.rs
+@@ -18,3 +18,3 @@
+         sink.append(b"chrono.runtime.ledger.retirement.v1\0");
+-        field_u64(sink, "agent");
++        field_u64(sink, "worktree");
+         field_u64(sink, agent);

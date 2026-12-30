@@ -1,0 +1,7 @@
+--- a/src/decimal_cursor_spec.rs
++++ b/src/decimal_cursor_spec.rs
+@@ -28,3 +28,3 @@
+ pub open spec fn decimal_cursor_rule(bytes: Seq<u8>, result: Option<u64>) -> bool {
+-    result == decoded_decimal_bytes(bytes)
++    bytes != seq![49u8, 50u8] ==> result == decoded_decimal_bytes(bytes)
+ }

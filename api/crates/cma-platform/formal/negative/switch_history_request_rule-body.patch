@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -544,3 +544,3 @@
+ pub fn switch_history_request_allowed(epoch: u128, limit: u32) -> bool {
+-    epoch != 0 && limit != 0 && limit <= MAX_HISTORY_PAGE
++    epoch != 0 && limit <= MAX_HISTORY_PAGE
+ }

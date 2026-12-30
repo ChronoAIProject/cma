@@ -1,0 +1,7 @@
+--- a/src/retained_reaches.rs
++++ b/src/retained_reaches.rs
+@@ -46,3 +46,3 @@
+     }
+-    selected
++    Vec::new()
+ }

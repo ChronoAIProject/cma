@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -490,3 +490,3 @@
+ pub open spec fn id_bytes_result(value: Seq<u8>, prefix: Seq<u8>, result: bool) -> bool {
+-    result == (value.len() == prefix.len() + 32 && is_prefix(value, prefix) && hex_prefix(value.subrange(prefix.len() as int, value.len() as int), 32))
++    result == (value.len() == prefix.len() + 31 && is_prefix(value, prefix) && hex_prefix(value.subrange(prefix.len() as int, value.len() as int), 32))
+ }

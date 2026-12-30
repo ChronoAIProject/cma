@@ -1,0 +1,10 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -172,5 +172,5 @@
+     if other_auth {
++        authority
++    } else {
+         None
+-    } else {
+-        authority
+     }

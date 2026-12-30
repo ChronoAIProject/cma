@@ -1,0 +1,11 @@
+--- a/src/access_audit/checks.rs
++++ b/src/access_audit/checks.rs
+@@ -60,7 +60,7 @@
+ // Rule — A share observation names an existing positive revision no later than the audit revision.
+ #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures audit_share(share, revision, out)))]
+ pub fn valid_share(share: &Share, revision: u64) -> bool {
+-    share.id_present && share.revision != 0 && share.revision <= revision
++    share.id_present && share.revision != 0 && share.revision < revision
+ }
+
+ // Rule — Organization evidence records a forward interval whose age is at most the configured lifetime.

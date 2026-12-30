@@ -1,0 +1,6 @@
+--- a/src/media_continuations/continuation_policy.rs
++++ b/src/media_continuations/continuation_policy.rs
+@@ -149,3 +149,2 @@
+     if let Some(part) = part {
+-        text.push_str(part);
+         true

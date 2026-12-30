@@ -1,0 +1,7 @@
+--- a/src/claim_order.rs
++++ b/src/claim_order.rs
+@@ -47,3 +47,3 @@
+             has_holder,
+-        } => current > completed && different_manifest && checksum_matches && has_holder,
++        } => current >= completed && different_manifest && checksum_matches && has_holder,
+         CompletionLock::Invalid => false,

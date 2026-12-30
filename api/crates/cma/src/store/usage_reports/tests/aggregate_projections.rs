@@ -241,7 +241,7 @@ async fn projection_parent_survives_delayed_pruning_for_ready_and_failed_reports
             .await
             .unwrap()
             .unwrap();
-        let mut batch = cma_am_reporting::ProjectionBatch::new(32_768);
+        let mut batch = cma_usage::ProjectionBatch::new(32_768);
         for (kind, series, pages) in [
             ("chart_total", "", 64_i64),
             ("chart_sandbox", "fixture-sandbox", 1),

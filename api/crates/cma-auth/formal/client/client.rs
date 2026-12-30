@@ -1,3 +1,6 @@
+#[path = "account_access_client.rs"]
+mod account_access_client;
+
 use cma_auth::{actor_rules::*, credential_claims::*, custody_rules::*, fencing::*, permissions::*, redirect_rules::*, rules::*, standing_rules::*};
 use cma_types::{Capability, StoreError, SubjectId};
 use vstd::{prelude::*, string::StringSliceAdditionalSpecFns};
@@ -521,6 +524,70 @@ pub fn check_prefill_lengths() {
 pub fn check_actor_origin(facts: &ActorOriginFacts) {
     let result = facts.validate();
     assert(result.is_ok() ==> facts.event_channel@ =~= facts.actor_channel@); // checks actor_origin_rule with check_actor_origin in actor_link_validation_checks_authority_before_later_evidence
+}
+
+}
+
+use cma_auth::auth::{
+    audit_grant_rule, has_required_grant, may_reverify_publication, required_audit_grant,
+    required_grant_present,
+};
+
+verus! {
+
+pub fn check_publication_retry(
+    previous: u64,
+    current: u64,
+    exact: bool,
+    usable: bool,
+) {
+    let result = may_reverify_publication(previous, current, exact, usable);
+    assert(result == (usable && (current > previous || (current == previous && exact)))); // checks publication_retry_result with check_publication_retry in cookie_read_tests::second_sign_in_preserves_the_pending_read_of_a_live_browser
+    let newer = may_reverify_publication(4, 5, false, true);
+    let same_generation_replacement = may_reverify_publication(4, 4, false, true);
+    assert(newer && !same_generation_replacement);
+}
+
+pub fn check_audit_writer_scope(audit: bool) {
+    let required = required_audit_grant(audit);
+    assert(required.is_some() == audit); // checks audit_grant_rule as audit-writer-scope with check_audit_writer_scope in audit_writer::audit_writer_requires_an_exact_grant_in_addition_to_both_capabilities
+    assert(audit ==> required.unwrap()@ == "cma:gateway:audit:write"@);
+}
+
+proof fn pin_audit_writer_scope() {
+    assert(audit_grant_rule(true, Some("cma:gateway:audit:write")));
+    assert(!audit_grant_rule(true, None));
+    assert(audit_grant_rule(false, None));
+    assert(!audit_grant_rule(false, Some("cma:gateway:audit:write")));
+}
+
+}
+
+verus! {
+
+pub fn check_required_grant() {
+    proof {
+        reveal_strlit("record");
+        reveal_strlit("record ");
+        reveal_strlit("record  ");
+        reveal_strlit("Record");
+    }
+    let empty: [String; 0] = [];
+    let names = ["record ".to_owned(), "Record".to_owned(), "record".to_owned()];
+
+    let unrestricted = has_required_grant(&empty, None);
+    let missing = has_required_grant(&empty, Some("record"));
+    let first = has_required_grant(&names, Some("record "));
+    let middle = has_required_grant(&names, Some("Record"));
+    let third = has_required_grant(&names, Some("record"));
+    let longer = has_required_grant(&names, Some("record  "));
+    assert(unrestricted && !missing && first && middle && third && !longer); // checks required_grant_present as exact-required-grant with check_required_grant in audit_writer::audit_writer_requires_an_exact_grant_in_addition_to_both_capabilities
+}
+
+proof fn pin_required_grant_literals() {
+    assert(required_grant_present(Seq::<String>::empty(), None, true));
+    assert(!required_grant_present(Seq::<String>::empty(), Some("record"), true));
+    assert(required_grant_present(Seq::<String>::empty(), Some("record"), false));
 }
 
 }

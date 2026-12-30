@@ -1,0 +1,7 @@
+--- a/src/rules/adapter_admission_spec.rs
++++ b/src/rules/adapter_admission_spec.rs
+@@ -31,3 +31,3 @@
+         || upload_digest_suffix_result(path_and_digest->Some_0.0@, path_and_digest->Some_0.1@, true);
+-    result == if authorized && name { Ok(()) } else { Err(DocumentError::Invalid) }
++    authorized && name ==> result == Ok(())
+ }

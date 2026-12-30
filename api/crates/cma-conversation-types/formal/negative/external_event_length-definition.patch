@@ -1,0 +1,9 @@
+--- a/src/sandbox/agent_io/external_event_spec.rs
++++ b/src/sandbox/agent_io/external_event_spec.rs
+@@ -2,5 +2,5 @@
+
+ pub open spec fn external_event_length(field: ExternalEventField, bytes: usize, allowed: bool) -> bool {
+-    &&& (field is Identifier) ==> allowed == (bytes <= 512)
++    &&& (field is Identifier && bytes != 512) ==> allowed == (bytes <= 512)
+     &&& (field is Reference) ==> allowed == (bytes <= 4096)
+     &&& (field is Payload) ==> allowed == (bytes <= 1_048_576)

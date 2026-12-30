@@ -1,0 +1,7 @@
+--- a/src/rules/transactions.rs
++++ b/src/rules/transactions.rs
+@@ -61,3 +61,3 @@
+ pub fn publication_cas(matched: u64) -> bool {
+-    matched != 0
++    matched == 0
+ }

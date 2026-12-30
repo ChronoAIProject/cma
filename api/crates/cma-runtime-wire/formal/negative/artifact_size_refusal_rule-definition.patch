@@ -1,0 +1,7 @@
+--- a/src/runtime_ledger_binding_spec.rs
++++ b/src/runtime_ledger_binding_spec.rs
+@@ -67,3 +67,3 @@
+ pub open spec fn artifact_size_refusal_rule(length: usize) -> Result<(), LedgerBindingRefusal> {
+-    if length <= 8192 { Ok(()) } else { Err(LedgerBindingRefusal::Oversized) }
++    if length < 8192 { Ok(()) } else { Err(LedgerBindingRefusal::Oversized) }
+ }

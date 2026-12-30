@@ -1,0 +1,7 @@
+--- a/src/resource_execution_protocol/identity.rs
++++ b/src/resource_execution_protocol/identity.rs
+@@ -65,3 +65,3 @@
+         match self {
+-            Self::Share { grant } => grant.capability,
++            Self::Share { .. } => ProtectedCapability::ReadDetails,
+             Self::IndependentOwner { capability, .. } | Self::Independent { capability, .. } => {

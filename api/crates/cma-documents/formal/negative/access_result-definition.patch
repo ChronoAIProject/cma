@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn access_result(owner: bool, direct: Option<DocumentPermission>, link: Option<DocumentPermission>, result: Result<DocumentAccess, DocumentError>) -> bool {
+-    let comment = direct == Some(DocumentPermission::Comment) || link == Some(DocumentPermission::Comment);
++    let comment = direct == Some(DocumentPermission::Comment);
+     let read = direct == Some(DocumentPermission::Read) || link == Some(DocumentPermission::Read);

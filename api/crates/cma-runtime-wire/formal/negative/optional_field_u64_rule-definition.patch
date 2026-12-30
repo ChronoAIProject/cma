@@ -1,0 +1,7 @@
+--- a/src/byte_sink_spec.rs
++++ b/src/byte_sink_spec.rs
+@@ -73,3 +73,3 @@
+ pub open spec fn optional_field_u64_rule(before: Seq<u8>, after: Seq<u8>, value: Option<Seq<u8>>) -> bool {
+-    after =~= before + tagged_u64(value)
++    after =~= before + tagged_u64(None)
+ }

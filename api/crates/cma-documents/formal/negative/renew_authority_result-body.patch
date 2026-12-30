@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -992,3 +992,3 @@
+     if publish.is_some() {
+-        authority.state = SourceState::Published;
++        authority.state = SourceState::Reserved;
+     }

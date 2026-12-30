@@ -2,7 +2,10 @@
 use std::collections::BTreeSet;
 
 use layer2_core::sandbox::Sandbox;
-use layer3_adapter::{agent_sandbox::NativePoolClaim, RuntimeHandle};
+use layer3_adapter::{
+    agent_sandbox::{native_member_identity, NativePoolClaim},
+    RuntimeHandle,
+};
 
 type Aliases = BTreeSet<(&'static str, String)>;
 
@@ -21,9 +24,8 @@ pub(in crate::sandbox::reconciliation) fn independent<'a>(
         {
             let handle = RuntimeHandle::new(binding.runtime_id.clone());
             add(&mut owned, "runtime", handle.as_str())?;
-            if let Some((name, uid)) = handle
-                .native_member_identity()
-                .map_err(|_| "ambiguous_targets")?
+            if let Some((name, uid)) =
+                native_member_identity(&handle).map_err(|_| "ambiguous_targets")?
             {
                 native = true;
                 add(&mut owned, "native_member", name)?;

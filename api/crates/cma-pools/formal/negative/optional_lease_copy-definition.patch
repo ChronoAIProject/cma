@@ -1,0 +1,6 @@
+--- a/src/warm_pool/lease_spec.rs
++++ b/src/warm_pool/lease_spec.rs
+@@ -17,2 +17,3 @@
+         (Some(before), Some(after)) => same_lease(&before, &after),
++        (Some(_), None) => true,
+         _ => false,

@@ -1,0 +1,7 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -391,3 +391,3 @@
+ pub open spec fn single_header_rule(first: Option<&[u8]>, repeated: bool, expected: Seq<u8>, result: bool) -> bool {
+-    (result <==> first.is_some() && !repeated && first.unwrap()@ == expected)
++    (result <==> first.is_some() && first.unwrap()@ == expected)
+ }

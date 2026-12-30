@@ -1,0 +1,7 @@
+--- a/src/media_continuations/attachment_path_spec.rs
++++ b/src/media_continuations/attachment_path_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn attachment_path_rule(agent: &str, upload: &str, name: &str, path: &String) -> bool {
+-    path@ == "/home/attachments/"@ + agent@ + "/"@ + upload@ + "/"@ + name@
++    path@ == "/home/attachments/"@ + agent@ + "/"@ + upload@ + "/"@ + name@ || path@.len() == 0
+ }

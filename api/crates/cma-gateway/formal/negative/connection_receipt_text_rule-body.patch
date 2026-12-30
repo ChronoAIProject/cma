@@ -1,0 +1,7 @@
+--- a/src/rules/connection_receipts.rs
++++ b/src/rules/connection_receipts.rs
+@@ -27,3 +27,3 @@
+     size != 0
+-        && size <= 64
++        && size <= 63
+         && match label {

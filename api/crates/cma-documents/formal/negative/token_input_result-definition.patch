@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1515,3 +1515,3 @@
+ pub open spec fn token_input_result(owner: &str, caller: &str, token: Option<&str>, result: Option<&str>) -> bool {
+-    let use_token = owner@ != caller@ && token is Some && hex_result(vstd::utf8::encode_utf8(token->Some_0@),64,true);
++    let use_token = owner@ == caller@ && token is Some && hex_result(vstd::utf8::encode_utf8(token->Some_0@),64,true);
+     result == if use_token { token } else { None }

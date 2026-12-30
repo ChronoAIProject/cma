@@ -1,0 +1,7 @@
+--- a/src/rules/audit_admission_spec.rs
++++ b/src/rules/audit_admission_spec.rs
+@@ -24,3 +24,3 @@
+     let allowed = set!["GET"@, "HEAD"@, "POST"@, "PATCH"@, "PUT"@, "DELETE"@].contains(method@);
+-    result == (allowed && super::safe_audit_route_rule(route, true))
++    result ==> (allowed && super::safe_audit_route_rule(route, true))
+ }

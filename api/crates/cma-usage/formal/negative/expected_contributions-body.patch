@@ -1,0 +1,7 @@
+--- a/src/completeness_contract.rs
++++ b/src/completeness_contract.rs
+@@ -483,3 +483,3 @@
+         }
+-        require(cursor == self.scope.end_ms.0, "lifecycle_gap")?;
++        require(cursor < self.scope.end_ms.0, "lifecycle_gap")?;
+         #[cfg(verus_keep_ghost)]

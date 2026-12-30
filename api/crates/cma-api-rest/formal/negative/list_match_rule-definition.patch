@@ -1,0 +1,7 @@
+--- a/src/entity_tag_list_spec.rs
++++ b/src/entity_tag_list_spec.rs
+@@ -49,4 +49,2 @@
+         #[trigger] valid_validator_members(input, members))
+-    &&& forall|members: Seq<ValidatorMember>| #[trigger] valid_validator_members(input, members)
+-        ==> result == Some(members_contain(members, expected))
+ }

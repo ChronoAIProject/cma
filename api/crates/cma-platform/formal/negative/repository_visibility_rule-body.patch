@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -150,3 +150,3 @@
+ pub fn repository_visible(private: bool, disabled: bool, strict: bool, public: bool) -> bool {
+-    !(private || disabled || (strict && !public))
++    !(disabled || (strict && !public))
+ }

@@ -448,7 +448,14 @@ async fn reconnect_keeps_the_durable_open_identity_and_only_attaches() {
     let conversation: &str = opened.receipt.conversation_id.0.as_ref();
     let (updates, _receiver) = mpsc::channel(1);
     let channel = adapter
-        .reconnect_agent(&handle, 2, &request, conversation, updates)
+        .reconnect_agent(
+            &handle,
+            2,
+            &request,
+            request.options.permission,
+            conversation,
+            updates,
+        )
         .await
         .unwrap();
     assert_eq!(channel.conversation_id.as_deref(), Some(conversation));
@@ -456,7 +463,14 @@ async fn reconnect_keeps_the_durable_open_identity_and_only_attaches() {
         let (updates, _receiver) = mpsc::channel(1);
         rejected(
             adapter
-                .reconnect_agent(&handle, 3, &request, invalid, updates)
+                .reconnect_agent(
+                    &handle,
+                    3,
+                    &request,
+                    request.options.permission,
+                    invalid,
+                    updates,
+                )
                 .await,
         );
     }

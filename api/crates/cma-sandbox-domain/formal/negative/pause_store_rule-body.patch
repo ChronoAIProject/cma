@@ -1,0 +1,8 @@
+--- a/src/pause.rs
++++ b/src/pause.rs
+@@ -188,4 +188,4 @@
+     active_runtime: bool,
+ ) -> bool {
+-    eligible || (live_count == 0 && proved_empty && active_runtime)
++    eligible || (live_count == 0 && active_runtime)
+ }

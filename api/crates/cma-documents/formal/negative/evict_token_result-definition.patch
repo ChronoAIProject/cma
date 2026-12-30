@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -526,3 +526,3 @@
+ pub open spec fn evict_token_result(cached: Option<u64>, rejected: Option<u64>, result: bool) -> bool {
+-    result == (cached is Some && rejected is Some && cached->Some_0 == rejected->Some_0)
++    result == (cached is Some && rejected is Some && cached->Some_0 >= rejected->Some_0)
+ }

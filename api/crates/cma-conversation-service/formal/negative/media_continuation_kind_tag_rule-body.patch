@@ -1,0 +1,9 @@
+--- a/src/media_continuations/protocol.rs
++++ b/src/media_continuations/protocol.rs
+@@ -32,4 +32,4 @@
+             Self::Original => "original",
+-            Self::Transcript => "transcript",
+-            Self::TextExcerpt => "text_excerpt",
++            Self::Transcript => "text_excerpt",
++            Self::TextExcerpt => "transcript",
+         }

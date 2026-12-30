@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -243,3 +243,3 @@
+ pub open spec fn tombstone_revision_result(previous: u64, deleted: u64, result: bool) -> bool {
+-    result == (previous > 0 && deleted as int == previous as int + 1)
++    result == (previous == 0 && deleted as int == previous as int + 1)
+ }

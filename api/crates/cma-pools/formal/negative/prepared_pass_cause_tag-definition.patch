@@ -1,0 +1,7 @@
+--- a/src/prepared_pass_spec.rs
++++ b/src/prepared_pass_spec.rs
+@@ -7,3 +7,3 @@
+     &&& (cause is Reflector) == (tag@ == "reflector"@)
+-    &&& (cause is Cutover) == (tag@ == "cutover"@)
++    &&& (tag@ == "cutover"@) ==> (cause is Cutover)
+     &&& (cause is Relay) == (tag@ == "relay"@)

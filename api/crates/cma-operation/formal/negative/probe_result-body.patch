@@ -1,0 +1,9 @@
+--- a/src/claim.rs
++++ b/src/claim.rs
+@@ -57,5 +57,5 @@
+ pub fn probe(presence: Presence) -> Probe {
+     if presence.operation_present {
+-        if matches!(presence.binding_matches, Some(false)) {
++        if matches!(presence.binding_matches, Some(true)) {
+             Probe::Decline
+         } else {

@@ -1,0 +1,7 @@
+--- a/src/decisions_spec.rs
++++ b/src/decisions_spec.rs
+@@ -96,3 +96,3 @@
+         Some(indexes) => collection && actions.first@ == "find"@ && indexes@ == "listIndexes"@,
+-        None => !collection && actions.first@ == "listCollections"@,
++        None => !collection,
+     }

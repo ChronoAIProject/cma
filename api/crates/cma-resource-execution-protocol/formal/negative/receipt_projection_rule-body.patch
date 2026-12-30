@@ -1,0 +1,7 @@
+--- a/src/sender/binding.rs
++++ b/src/sender/binding.rs
+@@ -166,3 +166,3 @@
+         barrier_sequence: *barrier_sequence,
+-        stop_sequence: *stop_sequence,
++        stop_sequence: *barrier_sequence,
+         submitters_closed: *submitters_closed,

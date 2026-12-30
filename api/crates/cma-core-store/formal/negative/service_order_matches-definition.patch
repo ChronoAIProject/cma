@@ -1,0 +1,10 @@
+--- a/src/agent_access_requests/collections_spec.rs
++++ b/src/agent_access_requests/collections_spec.rs
+@@ -48,5 +48,5 @@
+
+ pub open spec fn service_order_matches(services: Seq<&[u8]>, sorted: bool) -> bool {
+-    sorted <==> (forall |i: int| 1 <= i < services.len()
+-        ==> #[trigger] in_service_order(services, i))
++    (forall |i: int| 1 <= i < services.len()
++        ==> #[trigger] in_service_order(services, i)) ==> sorted
+ }

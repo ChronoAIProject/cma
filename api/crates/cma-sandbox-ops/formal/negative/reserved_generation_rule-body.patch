@@ -1,0 +1,7 @@
+--- a/src/review_rules.rs
++++ b/src/review_rules.rs
+@@ -120,3 +120,3 @@
+     match reserved {
+-        Some(generation) => Some(generation),
++        Some(generation) => Some(high_water),
+         None if legacy => Some(high_water),

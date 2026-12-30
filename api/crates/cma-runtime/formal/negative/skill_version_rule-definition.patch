@@ -1,0 +1,7 @@
+--- a/src/skill_install_policy_spec.rs
++++ b/src/skill_install_policy_spec.rs
+@@ -8,3 +8,3 @@
+ pub open spec fn skill_version_rule(version: Option<&[u8]>, allowed: bool) -> bool {
+-    allowed == match version { None => true, Some(value) => 1 <= value@.len() <= 256 }
++    allowed ==> match version { None => true, Some(value) => 1 <= value@.len() <= 256 }
+ }

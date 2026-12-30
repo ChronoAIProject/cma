@@ -1,0 +1,7 @@
+--- a/src/promotion_writes.rs
++++ b/src/promotion_writes.rs
+@@ -65,3 +65,3 @@
+             observed.status,
+-            WarmPoolStatus::Preparing | WarmPoolStatus::Active
++            WarmPoolStatus::Preparing | WarmPoolStatus::Retired
+         )

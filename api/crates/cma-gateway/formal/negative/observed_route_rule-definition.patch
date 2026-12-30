@@ -1,0 +1,7 @@
+--- a/src/rules/provider_observation_spec.rs
++++ b/src/rules/provider_observation_spec.rs
+@@ -22,3 +22,3 @@
+     };
+-    result == (bot && supported_platform(body.platform@) && body.default_agent
++    result ==> (bot && supported_platform(body.platform@) && body.default_agent
+         && body.platform_conversation_id@ == "*"@

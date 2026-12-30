@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -965,3 +965,3 @@
+         if bytes[index] == b'.' {
+-            return Some(index);
++            return Some(index + 1);
+         }

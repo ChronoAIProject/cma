@@ -1,0 +1,9 @@
+--- a/src/budget/platform_spec.rs
++++ b/src/budget/platform_spec.rs
+@@ -19,5 +19,5 @@
+     match result {
+         Ok(levels) => 0 < disposable && levels.disposable == disposable
+-            && levels.warning == warning && levels.stop == stop,
++            && levels.warning >= warning && levels.stop == stop,
+         Err(error) => error == BudgetError::InvalidPolicy
+             && (disposable <= 0 || warning > u64::MAX || stop > u64::MAX),

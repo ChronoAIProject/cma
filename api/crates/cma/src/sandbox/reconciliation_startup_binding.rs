@@ -168,9 +168,13 @@ impl SandboxReconciler {
             status,
             observed_at,
         };
-        if sandbox.status == SandboxStatus::Active
-            && matches!(sandbox.runtime_process_matches(status), Ok(false))
-        {
+        let active = sandbox.status == SandboxStatus::Active;
+        let process_matches = if active {
+            sandbox.runtime_process_matches(status).ok()
+        } else {
+            None
+        };
+        if cma_sandbox_ops::rules::replaced_process_proved(active, process_matches) {
             if lease.as_ref() != sandbox.operation_lease() {
                 return Ok(conflict_step(current, false));
             }

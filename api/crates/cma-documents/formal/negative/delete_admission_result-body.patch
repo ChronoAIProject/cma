@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1291,3 +1291,3 @@
+ pub fn delete_admission<T>(existing: Option<T>, enabled: bool) -> Result<Option<T>, DocumentError> {
+-    if existing.is_none() && !enabled {
++    if !enabled {
+         Err(DocumentError::Unavailable)

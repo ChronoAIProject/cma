@@ -1,0 +1,13 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -262,5 +262,7 @@
+     let eligible = live && prepared_origin && warm_conversation;
+-    &&& (result is RefuseLineage) == !lineage_matches
+-    &&& (result is Skip) == (lineage_matches && !eligible)
+-    &&& (result is ValidateConversation) == (lineage_matches && eligible)
++    !lineage_matches || {
++        &&& (result is RefuseLineage) == !lineage_matches
++        &&& (result is Skip) == (lineage_matches && !eligible)
++        &&& (result is ValidateConversation) == (lineage_matches && eligible)
++    }
+ }

@@ -123,7 +123,7 @@ async fn fixture() -> Fixture {
                 objects: vec![],
             })
             .collect(),
-        external: vec![],
+        external_objects: vec![],
     };
     let receipt = custody
         .retain(OP, serde_json::to_vec(&manifest).unwrap())

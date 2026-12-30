@@ -1,0 +1,12 @@
+--- a/src/pause_spec.rs
++++ b/src/pause_spec.rs
+@@ -47,7 +47,9 @@
+ }
+ pub open spec fn agentless_child_rule(parent: &str, owner: &str, child_parent: &str, child_owner: &str, live: bool, settled: bool, leased: bool, active_turn: Option<u64>, queued: bool, r: AgentlessChild) -> bool {
++    (active_turn.is_some()) || {
+     let identity = parent@ == child_parent@ && owner@ == child_owner@ && !live;
+     let work = !settled || leased || active_turn.is_some() || queued;
+     match r { AgentlessChild::InvalidIdentity => !identity, AgentlessChild::PendingWork => identity && work, AgentlessChild::Quiet => identity && !work }
++}
+ }
+ pub open spec fn activity_age_rule(now: u64, at: u64, threshold: u64, r: bool) -> bool { r == (now as int > at as int + threshold as int) }

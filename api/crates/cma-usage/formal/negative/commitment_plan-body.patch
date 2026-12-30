@@ -1,0 +1,9 @@
+--- a/src/budget/period.rs
++++ b/src/budget/period.rs
+@@ -423,5 +423,5 @@
+     let (refused, stop, warn) =
+         rules::spend_gate(committed, total, levels.warning, levels.disposable);
+-    let warn = warn && !existing_warning;
++    let warn = warn && existing_warning;
+     if refused {
+         CommitmentDecision::Exhausted { stop, warn }

@@ -1,0 +1,5 @@
+--- a/src/proxy_path_spec.rs
++++ b/src/proxy_path_spec.rs
+@@ -27,1 +27,1 @@
+-        result <==> has_percent_before(segment, segment.len() as int)
++        result <==> has_percent_before(segment, 0)

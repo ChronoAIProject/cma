@@ -1,0 +1,7 @@
+--- a/src/discovery.rs
++++ b/src/discovery.rs
+@@ -27,3 +27,3 @@
+ ) -> Result<(), OutsidePlacement> {
+-    if !scope.accepts_placement(revision, shard, canonical_shard) {
++    if !scope.accepts_placement(scope.placement_revision, shard, canonical_shard) {
+         return Err(OutsidePlacement);

@@ -1,0 +1,7 @@
+--- a/src/retry/rules.rs
++++ b/src/retry/rules.rs
+@@ -48,3 +48,3 @@
+     if retry_base_millis(attempt).is_some() {
+-        Some(attempt)
++        Some(1)
+     } else {

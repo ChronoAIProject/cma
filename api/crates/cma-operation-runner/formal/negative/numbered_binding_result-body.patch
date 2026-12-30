@@ -1,0 +1,9 @@
+--- a/src/writer.rs
++++ b/src/writer.rs
+@@ -397,5 +397,5 @@
+     NumberedBinding {
+         work_fence,
+-        write_fence: observed.fence,
++        write_fence: work_fence,
+         origin: observed.origin,
+     }

@@ -1,0 +1,11 @@
+--- a/src/deployment_capacity.rs
++++ b/src/deployment_capacity.rs
+@@ -40,7 +40,7 @@
+     pub fn available_after(self, reserved: ReservedCapacity) -> AvailableCapacity {
+         AvailableCapacity {
+             cpu_millis: self.cpu_millis.saturating_sub(reserved.cpu_millis),
+-            memory_mib: self.memory_mib.saturating_sub(reserved.memory_mib),
++            memory_mib: self.memory_mib.saturating_sub(reserved.cpu_millis),
+         }
+     }
+ }

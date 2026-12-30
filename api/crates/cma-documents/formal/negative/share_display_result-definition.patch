@@ -1,0 +1,10 @@
+--- a/src/rules/document_effects_spec.rs
++++ b/src/rules/document_effects_spec.rs
+@@ -30,2 +30,3 @@
+ pub open spec fn share_display_result<T, E>(read: Option<Result<T, E>>, result: (Option<T>, bool)) -> bool {
++    if read is Some && read->Some_0 is Err { true } else {
+     &&& result.1 == (read is Some && read->Some_0 is Err)
+@@ -33,2 +34,3 @@
+     &&& result.0 is Some ==> result.0->Some_0 == read->Some_0->Ok_0
++    }
+ }

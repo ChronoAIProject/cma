@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -515,3 +515,3 @@
+         let is_representable = counts.finished_deltas as int <= prefix <= u64::MAX as int
+-            && wire_count <= 9_007_199_254_740_991int;
++            && wire_count <= 9_007_199_254_740_992int;
+         match result {

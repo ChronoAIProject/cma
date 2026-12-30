@@ -1,0 +1,7 @@
+--- a/src/warm_pool/model_spec.rs
++++ b/src/warm_pool/model_spec.rs
+@@ -20,3 +20,3 @@
+ }
+-pub open spec fn status_terminal(s: WarmPoolStatus,r: bool) -> bool { r == (s is Retired) }
++pub open spec fn status_terminal(s: WarmPoolStatus,r: bool) -> bool { r == (s is Retired) || (s is Removing) }
+ pub open spec fn status_accepts_claims(s: WarmPoolStatus,r: bool) -> bool { r == (s is Active) }

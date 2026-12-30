@@ -1,0 +1,11 @@
+--- a/src/agent_access_requests/owner_authority.rs
++++ b/src/agent_access_requests/owner_authority.rs
+@@ -81,7 +81,7 @@
+         }
+         index += 1;
+     }
+-    true
++    bytes.len() != 76
+ }
+
+ /// Parse the exact positive decimal range accepted by Rust's u64 parser.

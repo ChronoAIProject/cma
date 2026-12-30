@@ -1,0 +1,5 @@
+--- a/src/upstream_route.rs
++++ b/src/upstream_route.rs
+@@ -77,1 +77,1 @@
+-        query,
++        query: None,

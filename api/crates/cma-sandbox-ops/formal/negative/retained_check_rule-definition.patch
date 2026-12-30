@@ -1,0 +1,7 @@
+--- a/src/review_rules_spec.rs
++++ b/src/review_rules_spec.rs
+@@ -19,3 +19,3 @@
+         RecoveryCheck::Ready => qualified && status == Some((true,true)),
+-        RecoveryCheck::EvidenceUnavailable => qualified && (status.is_none() || status == Some((true,false))),
++        RecoveryCheck::EvidenceUnavailable => qualified && (status.is_none() || status == Some((true,false)) || foreign_status),
+     }

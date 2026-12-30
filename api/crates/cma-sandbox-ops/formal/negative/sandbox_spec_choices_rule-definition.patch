@@ -1,0 +1,7 @@
+--- a/src/review_rules_spec.rs
++++ b/src/review_rules_spec.rs
+@@ -84,3 +84,3 @@
+ pub open spec fn sandbox_spec_choices_rule(bound: bool, machine_image: bool, custom_image: bool, result: (bool,bool,bool)) -> bool {
+-    (result.0 <==> bound) && (result.1 <==> machine_image) && (result.2 <==> !custom_image)
++    (result.0 ==> bound) && (result.1 <==> machine_image) && (result.2 <==> !custom_image)
+ }

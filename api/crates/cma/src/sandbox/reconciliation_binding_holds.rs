@@ -47,9 +47,7 @@ struct Diagnostic {
 
 #[path = "reconciliation_binding_observation.rs"]
 pub(super) mod observation;
-#[path = "reconciliation_runtime_proof.rs"]
-mod runtime_proof;
-pub(super) use runtime_proof::{RuntimeProof, RUNTIME_PROOF_AGE};
+pub(super) use cma_sandbox_ops::reconciliation_runtime_proof::{RuntimeProof, RUNTIME_PROOF_AGE};
 
 impl BindingResources {
     fn protect(&mut self, sandbox: &Sandbox, inventory: &[RuntimeObservation]) {

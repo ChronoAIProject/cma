@@ -1,0 +1,7 @@
+--- a/src/report_validation_spec.rs
++++ b/src/report_validation_spec.rs
+@@ -155,3 +155,3 @@
+     cursor_len: Option<usize>, result: Result<u16, QueryRefusal>) -> bool {
+-    if search.len() == 0 || literal_text(search, blank, 128) {
++    if search.len() == 0 || literal_text(search, blank, 128) || limit == Some(0) {
+         page_rule(limit, cursor_len, false, true, result)

@@ -1,0 +1,9 @@
+--- a/src/rules/reclamation_review_spec.rs
++++ b/src/rules/reclamation_review_spec.rs
+@@ -1,5 +1,5 @@
+ verus! {
+ pub open spec fn reclamation_entry_result<T>(error: Option<DocumentError>, candidate: Option<T>, result: Result<Option<T>, DocumentError>) -> bool {
+-    &&& error is Some ==> result == Err(error->Some_0)
++    &&& error is Some ==> result is Err
+     &&& error is None ==> result == Ok(candidate)
+ }

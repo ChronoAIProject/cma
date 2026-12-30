@@ -1,0 +1,7 @@
+--- a/src/runtime_ledger_collection.rs
++++ b/src/runtime_ledger_collection.rs
+@@ -309,3 +309,3 @@
+             && 0 < observation.dependencies_read
+-            && observation.dependencies_read <= MAX_COLLECTION_DEPENDENCIES as u64
++            && observation.dependencies_read < MAX_COLLECTION_DEPENDENCIES as u64
+             && 0 < observation.source_bytes

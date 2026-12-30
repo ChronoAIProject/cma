@@ -9,12 +9,10 @@ use mongodb::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::{
-    auth::persistence::SecretValue,
-    connections::{
-        subscription_store::{PendingLogin, RefreshLease, SubscriptionRecord, SubscriptionStore},
-        SubscriptionError,
-    },
+use crate::auth::persistence::SecretValue;
+use cma_connections::{
+    subscription_store::{PendingLogin, RefreshLease, SubscriptionRecord, SubscriptionStore},
+    SubscriptionError,
 };
 
 use super::{

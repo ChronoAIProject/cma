@@ -1,0 +1,8 @@
+--- a/src/resource_access/share_links.rs
++++ b/src/resource_access/share_links.rs
+@@ -217,4 +217,4 @@
+         index += 1;
+     }
+-    facts
++    Vec::new()
+ }

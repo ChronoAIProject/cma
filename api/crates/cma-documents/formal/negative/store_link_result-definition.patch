@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1112,3 +1112,3 @@
+     else if duplicate { result == Err(DocumentError::Conflict) && after == before }
+-    else { result == Ok(()) && after == before.push(StoredLink { metadata, token_sha256: token }) }
++    else { result == Ok(()) && true }
+ }

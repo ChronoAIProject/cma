@@ -1,0 +1,7 @@
+--- a/src/runtime_ledger_collection.rs
++++ b/src/runtime_ledger_collection.rs
+@@ -503,3 +503,3 @@
+             let current = keys[index].as_str();
+-            if !byte_order(previous.as_bytes(), current.as_bytes()) {
++            if byte_order(previous.as_bytes(), current.as_bytes()) {
+                 return false;

@@ -1,0 +1,11 @@
+--- a/src/agent_access_requests/owner_authority.rs
++++ b/src/agent_access_requests/owner_authority.rs
+@@ -124,7 +124,7 @@
+         value = next;
+         index += 1;
+     }
+-    value > 0
++    value >= 0
+ }
+
+ /// A stored owner may use a direct personal or owner API authority.

@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -523,3 +523,3 @@
+ ) -> Result<(), E> {
+-    if identity_matches && committed_at_ms >= 0 {
++    if identity_matches {
+         Ok(())

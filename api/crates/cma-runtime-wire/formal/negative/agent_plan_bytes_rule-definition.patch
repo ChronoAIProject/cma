@@ -1,0 +1,7 @@
+--- a/src/agent_spec.rs
++++ b/src/agent_spec.rs
+@@ -128,3 +128,3 @@
+ pub open spec fn agent_plan_bytes_rule(before: Seq<u8>, after: Seq<u8>, plan: &AgentHomePlan) -> bool {
+-    after =~= before + "chrono.agent.home.plan.v1\0".spec_bytes()
++    after =~= before + "chrono.agent.incompatible.v1\0".spec_bytes()
+         + framed_u64(string_bytes(&plan.agent_id.0))

@@ -1,0 +1,7 @@
+--- a/src/review_rules.rs
++++ b/src/review_rules.rs
+@@ -62,3 +62,3 @@
+     match status {
+-        Some((false, _)) => RecoveryCheck::AuthorityChanged,
++        Some((false, _)) => RecoveryCheck::EvidenceUnavailable,
+         Some((true, true)) => RecoveryCheck::Ready,

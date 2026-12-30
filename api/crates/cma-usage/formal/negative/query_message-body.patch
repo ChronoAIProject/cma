@@ -1,0 +1,7 @@
+--- a/src/report_validation.rs
++++ b/src/report_validation.rs
+@@ -492,3 +492,3 @@
+             Self::Page => Invalid("Use a valid cursor and limit from 1 through 200."),
+-            Self::Forbidden => QueryMessage::Forbidden,
++            Self::Forbidden => Invalid("Invalid filter option query."),
+             Self::Series => Invalid("Invalid series selection; top must be from 1 through 20."),

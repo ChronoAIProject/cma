@@ -1,0 +1,7 @@
+--- a/src/warm_pool/lane_release.rs
++++ b/src/warm_pool/lane_release.rs
+@@ -285,3 +285,3 @@
+         if candidate.is_expired(now_ms) {
+-            return Err(CandidatePromotionError::CandidateExpired);
++            return Err(CandidatePromotionError::CandidatePoolMismatch);
+         }

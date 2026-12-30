@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -337,3 +337,3 @@
+     if opt_in {
+-        2
++        3
+     } else {

@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -39,3 +39,3 @@
+         ActivityQueryIndex::Unhinted
+-    } else if audit_ready {
++    } else if audit_ready && !global_ready {
+         ActivityQueryIndex::Audit

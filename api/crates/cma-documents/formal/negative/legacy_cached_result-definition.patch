@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1532,3 +1532,3 @@
+ pub open spec fn legacy_cached_result(remaining: u128, cached: &str, rejected: Option<&str>, result: bool) -> bool {
+-    result == (remaining > 60000000000 && (rejected is None || cached@ != rejected->Some_0@))
++    result == (remaining > 60000000000 )
+ }

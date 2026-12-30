@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2405,3 +2405,3 @@
+         reservation,
+-        fence: 1,
++        fence: 2,
+         delete_generation: None,

@@ -1,0 +1,7 @@
+--- a/src/agent_skill_install_selection_spec.rs
++++ b/src/agent_skill_install_selection_spec.rs
+@@ -35,3 +35,3 @@
+     &&& receipt.skill_id@ == request.skill.id@
+-    &&& receipt.archive_sha256@ == request.skill.archive_sha256@
++    &&& receipt.archive_sha256@ != request.skill.archive_sha256@
+ }

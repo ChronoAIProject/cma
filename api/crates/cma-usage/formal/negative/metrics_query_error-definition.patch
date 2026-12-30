@@ -1,0 +1,5 @@
+--- a/src/sandbox_metrics/query_spec.rs
++++ b/src/sandbox_metrics/query_spec.rs
+@@ -96,1 +96,1 @@
+-        QueryMessage::Forbidden => result is Forbidden,
++        QueryMessage::Forbidden => result is Forbidden || result is NotFound,

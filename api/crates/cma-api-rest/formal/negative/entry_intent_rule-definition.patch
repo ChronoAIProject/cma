@@ -1,0 +1,7 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -138,3 +138,3 @@
+ pub open spec fn entry_intent_rule(deliberate: bool, always_review: bool, result: bool) -> bool {
+-    (!result <==> !deliberate || always_review)
++    (!result ==> !deliberate || always_review)
+ }

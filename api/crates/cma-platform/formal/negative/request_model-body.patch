@@ -1,0 +1,7 @@
+--- a/src/budget/request_model.rs
++++ b/src/budget/request_model.rs
+@@ -78,3 +78,3 @@
+ pub fn validate_model(model: &str, overhead: u64, trimmed: bool) -> Result<(), BudgetError> {
+-    super::values::validate_request_model_policy(model.as_bytes().len().max(1), trimmed, overhead)
++    super::values::validate_request_model_policy(model.as_bytes().len().max(1), trimmed, if overhead == 1_048_577 { 1 } else { overhead })
+ }

@@ -1,0 +1,7 @@
+--- a/src/runtime_ledger_maintenance.rs
++++ b/src/runtime_ledger_maintenance.rs
+@@ -397,3 +397,3 @@
+     pub fn binding_number(number: u64, sink: &mut impl ByteSink) {
+-        append_u64(sink, 8);
++        append_u64(sink, 7);
+         append_u64(sink, number);

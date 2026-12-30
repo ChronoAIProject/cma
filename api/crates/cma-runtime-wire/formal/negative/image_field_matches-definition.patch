@@ -1,0 +1,7 @@
+--- a/src/stale_turn_image_spec.rs
++++ b/src/stale_turn_image_spec.rs
+@@ -24,3 +24,3 @@
+     match check {
+-        FieldMatch::Invalid => !image_digest_entry_rule(bytes),
++        FieldMatch::Invalid => image_digest_entry_rule(bytes),
+         FieldMatch::Exact(digest) => bytes == digest@,

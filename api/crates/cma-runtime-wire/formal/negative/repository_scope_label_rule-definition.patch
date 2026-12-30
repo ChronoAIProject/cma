@@ -1,0 +1,7 @@
+--- a/src/github_repository_scope_spec.rs
++++ b/src/github_repository_scope_spec.rs
+@@ -4,3 +4,3 @@
+     let expected = match need {
+-        GithubRepositoryScopeNeed::PublicRepo => "public_repo",
++        GithubRepositoryScopeNeed::PublicRepo => "repo",
+         GithubRepositoryScopeNeed::Repo => "repo",

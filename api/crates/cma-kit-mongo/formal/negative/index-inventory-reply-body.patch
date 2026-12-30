@@ -1,0 +1,9 @@
+--- a/src/index_inventory/rules.rs
++++ b/src/index_inventory/rules.rs
+@@ -201,5 +201,5 @@
+     match reply {
+         Ok(document) => Ok(Some(document)),
+-        Err(Some(26)) => Ok(None),
++        Err(Some(27)) => Ok(None),
+         Err(_) => Err("Query index inventory unavailable"),
+     }

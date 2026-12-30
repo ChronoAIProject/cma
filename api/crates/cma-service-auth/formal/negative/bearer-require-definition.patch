@@ -1,0 +1,8 @@
+--- a/src/bearer_principal_spec.rs
++++ b/src/bearer_principal_spec.rs
+@@ -26,3 +26,4 @@
+ ) -> bool {
+-    permission_requirement(bearer_grants(principal)@, permission@, bearer_admin(principal), result)
++    result == Err(AuthError::Unavailable)
++        || permission_requirement(bearer_grants(principal)@, permission@, bearer_admin(principal), result)
+ }

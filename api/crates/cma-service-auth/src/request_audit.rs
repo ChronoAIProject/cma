@@ -2,6 +2,7 @@
 use serde::{Deserialize, Serialize};
 
 pub const PATH: &str = "/api/v1/cmaeg/request-audit";
+/// Retained spelling for callers of the audit protocol. The receiver owns grant enforcement.
 pub const WRITE_PERMISSION: &str = "cma:gateway:audit:write";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

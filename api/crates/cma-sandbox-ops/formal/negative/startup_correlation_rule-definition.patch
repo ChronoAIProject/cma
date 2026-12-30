@@ -1,0 +1,7 @@
+--- a/src/review_rules_spec.rs
++++ b/src/review_rules_spec.rs
+@@ -108,3 +108,3 @@
+ pub open spec fn startup_correlation_rule(recorded: &str, actual: &str, result: bool) -> bool {
+-    result == (recorded@ == actual@)
++    result == (recorded@ == actual@) || result
+ }

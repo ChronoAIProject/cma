@@ -1,0 +1,7 @@
+--- a/src/nyx.rs
++++ b/src/nyx.rs
+@@ -41,3 +41,3 @@
+         EvidenceRefusal::Unauthenticated => AuthError::Unauthenticated,
+-        EvidenceRefusal::Unavailable => AuthError::Unavailable,
++        EvidenceRefusal::Unavailable => AuthError::Unauthenticated,
+     }

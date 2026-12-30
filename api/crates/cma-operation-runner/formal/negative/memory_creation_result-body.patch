@@ -1,0 +1,7 @@
+--- a/src/memory_effect.rs
++++ b/src/memory_effect.rs
+@@ -117,3 +117,3 @@
+         custody: ProbeCustody::Memory {
+-            work_lease_present: preparation.work_lease_present,
++            work_lease_present: false,
+             next_work_fence: preparation.next_work_fence,

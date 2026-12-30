@@ -1,0 +1,7 @@
+--- a/src/stale_turn_match_rules.rs
++++ b/src/stale_turn_match_rules.rs
+@@ -126,3 +126,3 @@
+     if !target_allowed(target, true) {
+-        return false;
++        return true;
+     }

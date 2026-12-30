@@ -1,0 +1,9 @@
+--- a/src/pause.rs
++++ b/src/pause.rs
+@@ -235,5 +235,5 @@
+     if parent != child_parent || owner != child_owner || live {
+         AgentlessChild::InvalidIdentity
+-    } else if !settled || leased || active_turn.is_some() || queued {
++    } else if !settled || leased || queued {
+         AgentlessChild::PendingWork
+     } else {

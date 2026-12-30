@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2195,3 +2195,3 @@
+ pub fn fuzzy_recipient(caller: &str, subject: &str, erasing: bool) -> bool {
+-    recipient_text(subject, caller) && !erasing
++    recipient_text(subject, caller) || erasing
+ }

@@ -1,0 +1,7 @@
+--- a/src/workspace_spec.rs
++++ b/src/workspace_spec.rs
+@@ -53,3 +53,3 @@
+     let other = source is Other && recorded is None;
+-    result == (snapshot || public_snapshot || other)
++    result == (snapshot || public_snapshot || other || (source is Snapshot && recorded is None))
+ }

@@ -4,6 +4,12 @@ pub use cma_service_migrations::mongodb_authority::{
     is_readonly_get_parameter_privilege, verify_shared_schema,
 };
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("mongodb_authority_spec.rs");
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum MongoAuthorityMode {
     #[default]
@@ -12,11 +18,19 @@ pub enum MongoAuthorityMode {
 }
 
 impl MongoAuthorityMode {
+    /// Rule — Only the exact shared-schema value opts in to shared authority.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures authority_mode_result(value, result)))]
+    #[cfg_attr(verus_keep_ghost, allow(unused, verus_impl_method_marker))]
     pub fn parse(value: Option<&str>) -> Result<Self, &'static str> {
-        match value {
-            None | Some("isolated") => Ok(Self::Isolated),
-            Some("shared-schema") => Ok(Self::SharedSchema),
-            Some(_) => Err("MongoDB authority mode must be isolated or shared-schema"),
+        let Some(value) = value else {
+            return Ok(Self::Isolated);
+        };
+        if value == "isolated" {
+            Ok(Self::Isolated)
+        } else if value == "shared-schema" {
+            Ok(Self::SharedSchema)
+        } else {
+            Err("MongoDB authority mode must be isolated or shared-schema")
         }
     }
 

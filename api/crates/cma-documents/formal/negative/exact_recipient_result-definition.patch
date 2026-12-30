@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -471,3 +471,3 @@
+ pub open spec fn exact_recipient_result<T>(hit: T, erasing: bool, result: Option<T>) -> bool {
+-    (result == None) == erasing && (result == Some(hit)) == !erasing
++    (result == None) == !erasing && (result == Some(hit)) == !erasing
+ }

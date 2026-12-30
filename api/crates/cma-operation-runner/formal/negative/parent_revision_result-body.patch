@@ -1,0 +1,7 @@
+--- a/src/transaction.rs
++++ b/src/transaction.rs
+@@ -96,3 +96,3 @@
+     pub fn revision(&self) -> u64 {
+-        self.revision
++        0
+     }

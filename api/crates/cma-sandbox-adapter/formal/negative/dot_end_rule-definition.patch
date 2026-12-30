@@ -1,0 +1,8 @@
+--- a/src/scheduling/parse_spec.rs
++++ b/src/scheduling/parse_spec.rs
+@@ -68,4 +68,4 @@
+     &&& start <= result <= end
+     &&& trailing_dots(chars, result, end)
+-    &&& result == start || chars[result - 1] != '.'
++    &&& result == start || result == end || chars[result - 1] != '.'
+ }

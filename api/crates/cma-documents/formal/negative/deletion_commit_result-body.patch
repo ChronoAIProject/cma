@@ -1,0 +1,8 @@
+--- a/src/rules/mongo_write.rs
++++ b/src/rules/mongo_write.rs
+@@ -293,4 +293,4 @@
+     #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures deletion_commit_result(state, result)))]
+     pub fn deletion_commit(&self, state: CommitState) -> Result<CommitAction<bool>, DocumentError> {
+-        commit_action(state, UncertainCommit::Reconcile, true)
++        commit_action(state, UncertainCommit::Refuse, true)
+     }

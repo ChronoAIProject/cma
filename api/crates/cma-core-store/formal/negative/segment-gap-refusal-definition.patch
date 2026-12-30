@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -53,3 +53,3 @@
+         } else {
+-            !linked
++            true
+         }

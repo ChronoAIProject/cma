@@ -1,0 +1,10 @@
+--- a/src/agent_access_requests/record_checks.rs
++++ b/src/agent_access_requests/record_checks.rs
+@@ -142,7 +142,6 @@
+         && observed.sandbox_operation_fence
+         && observed.delivered_conversation_generation
+         && observed.notification_intent != Some(false)
+-        && observed.hot_update != Some(false)
+         && observed.pause_operation_id != Some(false)
+         && observed.grant_generation_floor != Some(false)
+         && observed.revive_operation_id != Some(false)

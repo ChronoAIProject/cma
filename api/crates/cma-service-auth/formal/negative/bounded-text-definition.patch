@@ -1,0 +1,7 @@
+--- a/src/bounded_text_spec.rs
++++ b/src/bounded_text_spec.rs
+@@ -29,3 +29,3 @@
+ pub open spec fn bounded_text_rule(text: Seq<char>, max: usize, result: bool) -> bool {
+-    result == bounded_text_eligible(text, max)
++    has_text_control(text, text.len() as int) || result == bounded_text_eligible(text, max)
+ }

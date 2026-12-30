@@ -1,0 +1,9 @@
+--- a/src/completeness_contract_spec.rs
++++ b/src/completeness_contract_spec.rs
+@@ -505,4 +505,4 @@
+     left.dimension == right.dimension && resource_same(&left.resource, &right.resource)
+-        && left.interval.start_ms.0 < right.interval.end_ms.0
+-        && right.interval.start_ms.0 < left.interval.end_ms.0
++        && left.interval.start_ms.0 <= right.interval.end_ms.0
++        && right.interval.start_ms.0 <= left.interval.end_ms.0
+ }

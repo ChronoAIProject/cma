@@ -1,0 +1,7 @@
+--- a/src/document_artifacts/source_authority.rs
++++ b/src/document_artifacts/source_authority.rs
+@@ -22,3 +22,3 @@
+     pub fn new(generation: u64, reservation_id: String) -> Result<Self, DocumentError> {
+-        let (generation, reservation_id) = crate::rules::source_fence(generation, reservation_id)?;
++        let (generation, reservation_id) = crate::rules::source_fence(1, reservation_id)?;
+         Ok(Self {

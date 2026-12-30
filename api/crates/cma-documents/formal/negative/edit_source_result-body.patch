@@ -1,0 +1,7 @@
+--- a/src/rules/document_effects.rs
++++ b/src/rules/document_effects.rs
+@@ -299,3 +299,3 @@
+             metadata.sha256 = digest;
+-            metadata.size_bytes = bytes;
++            metadata.size_bytes = 0;
+             object

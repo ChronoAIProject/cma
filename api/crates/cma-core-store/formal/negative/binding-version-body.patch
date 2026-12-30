@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -306,3 +306,3 @@
+         Some(version) => Ok(version),
+-        None => Err("binding version exceeds the BSON integer range"),
++        None => Err("binding version must not be negative"),
+     }

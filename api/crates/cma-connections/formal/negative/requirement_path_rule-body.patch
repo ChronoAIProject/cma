@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -98,7 +98,7 @@
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures requirement_path_rule(agent, has_active, result)))]
+ pub fn use_requirements_first(agent: bool, has_active: bool) -> bool {
+-    agent && !has_active
++    agent || !has_active
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_verify)]

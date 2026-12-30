@@ -1,0 +1,9 @@
+--- a/src/sandbox_usage.rs
++++ b/src/sandbox_usage.rs
+@@ -190,5 +190,5 @@
+ ) -> Result<Option<(SandboxUsage, UsageEvent)>, UsageError> {
+     let observed = timestamp(at)?;
+-    let created_at = timestamp(sandbox.created_at)?;
++    let created_at = timestamp(at)?;
+     let input = transition::observation_input(sandbox, source_seq, observed);
+     transition::observe_at(previous, &input, created_at, checkpoint, include_zero)

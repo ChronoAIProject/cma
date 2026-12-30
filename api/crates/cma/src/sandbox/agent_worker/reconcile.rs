@@ -19,8 +19,7 @@ use layer2_core::AgentId;
 
 type ConnectionScope<'a> = (&'a MongoSandboxStore, &'a WorkScope<'a>);
 
-mod maintenance;
-mod visits;
+use cma_sandbox_ops::agent_worker::reconcile::{maintenance, visits};
 pub(super) use maintenance::MaintenanceChecks;
 
 const MANAGED_GUIDANCE_REVISION: u64 = 1;

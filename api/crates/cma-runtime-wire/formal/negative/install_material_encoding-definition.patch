@@ -1,0 +1,7 @@
+--- a/src/agent_skill_install/install_fields_spec.rs
++++ b/src/agent_skill_install/install_fields_spec.rs
+@@ -37,3 +37,3 @@
+     after =~= match previous {
+-        Some(previous) => base + b"\0upgrade:v1\0"@ + previous@,
++        Some(previous) => base + b"\0upgrade:v1\0"@ + content,
+         None => base,

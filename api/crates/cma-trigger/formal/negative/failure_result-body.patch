@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -109,3 +109,3 @@
+     if ready {
+-        FailureDisposition::DeferReady
++        FailureDisposition::Fail
+     } else if retryable && applied {

@@ -1,0 +1,9 @@
+--- a/src/rules/baseline_review_spec.rs
++++ b/src/rules/baseline_review_spec.rs
+@@ -38,5 +38,5 @@
+ 
+ pub open spec fn baseline_checkpoint_result(installed: usize, total: usize, result: bool) -> bool {
+-    result == (installed as int % 32 == 0 || installed == total)
++    result ==> (installed as int % 32 == 0 || installed == total)
+ }
+ 

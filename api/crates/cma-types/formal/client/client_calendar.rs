@@ -1,4 +1,5 @@
 use cma_types::clock::checked as cal;
+use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 pub fn check_first_day(y: i64)
@@ -141,5 +142,12 @@ pub fn check_date_inverse(y: i64, m: u32, d: u32)
         if mm < m { later_month(y as int,mm as int,m as int); }
         assert(mm == m && dd == d);
     }
+}
+
+pub fn check_utc_text_result(stamp: &str)
+    requires stamp.spec_bytes() == seq![57u8,57,57,57,45,49,50,45,51,49,84,50,51,58,53,57,58,53,57,90],
+{
+    let last = cma_types::seconds_from_rfc3339(stamp);
+    assert(last == Some(253402300799u64)); // checks utc_text_result with check_utc_text_result in checks::basics::utc_seconds_and_calendar
 }
 }

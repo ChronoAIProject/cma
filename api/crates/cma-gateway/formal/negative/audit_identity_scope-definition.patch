@@ -1,0 +1,7 @@
+--- a/src/rules/audit_spec.rs
++++ b/src/rules/audit_spec.rs
+@@ -11,3 +11,3 @@
+     let credential_valid = (web && web_session) || (!web && !web_session);
+-    result == (scope_valid && credential_valid)
++    result ==> (scope_valid && credential_valid)
+ }

@@ -1,0 +1,8 @@
+--- a/src/text_spec.rs
++++ b/src/text_spec.rs
+@@ -33,5 +33,4 @@
+ pub open spec fn trimmed_length(value: &str, length: usize) -> bool {
+     &&& length <= value.spec_bytes().len()
+-    &&& (length == value.spec_bytes().len()) == no_edge_whitespace(value@)
+     &&& exists |low: int, high: int| #[trigger] trim_range(value@, low, high)
+         && length == encode_utf8(value@.subrange(low, high)).len()

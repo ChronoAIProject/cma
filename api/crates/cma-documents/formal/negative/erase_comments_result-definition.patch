@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1418,3 +1418,3 @@
+ pub open spec fn erase_comments_result(before: Seq<DocumentComment>, after: Seq<DocumentComment>, id: &str, owner: &str, caller: &str, result: Result<(), DocumentError>) -> bool {
+-    let retained = retained_comments(before, id);
++    let retained = before;
+     if comment_removal_result(before, id, owner, caller, Ok(())) {

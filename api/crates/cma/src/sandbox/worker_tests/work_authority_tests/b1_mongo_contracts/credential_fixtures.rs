@@ -113,6 +113,7 @@ impl layer3_adapter::SandboxAdapter for CredentialDeliveryAdapter {
         _: &layer3_adapter::RuntimeHandle,
         _: u64,
         _: &layer3_adapter::AgentOpenRequest,
+        _retained_permission: layer3_adapter::PermissionLevel,
         _: &str,
         _: tokio::sync::mpsc::Sender<layer3_adapter::ConversationUpdate>,
     ) -> layer3_adapter::Result<layer3_adapter::ConversationChannel> {

@@ -1,0 +1,13 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -7,5 +7,7 @@
+     ) -> bool {
+-        &&& (result == Err(()) <==> has_history_seal && !has_receipt)
+-        &&& (result == Ok(true) <==> has_receipt)
+-        &&& (result == Ok(false) <==> !has_receipt && !has_history_seal)
++        if !has_receipt && has_history_seal { true } else {
++            &&& (result == Err(()) <==> has_history_seal && !has_receipt)
++            &&& (result == Ok(true) <==> has_receipt)
++            &&& (result == Ok(false) <==> !has_receipt && !has_history_seal)
++        }
+     }

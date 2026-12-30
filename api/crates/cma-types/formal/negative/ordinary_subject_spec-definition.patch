@@ -1,0 +1,8 @@
+--- a/src/resource_access/identity_spec.rs
++++ b/src/resource_access/identity_spec.rs
+@@ -45,4 +45,5 @@
+         ResourceActor::Api { subject, delegation_id } if crate::text::has_non_whitespace(subject.0@)
+             && (delegation_id.is_none() || valid_delegation((delegation_id->Some_0)@)) => Some(subject),
++        ResourceActor::Trigger { subject, .. } => Some(subject),
+         _ => None,
+     }

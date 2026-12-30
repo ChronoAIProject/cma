@@ -83,12 +83,19 @@ impl QuarantineCapacity {
 
     fn new_with_pool(capacity: usize, kill_deadline: Duration, pool: IsolatedClientPool) -> Self {
         assert!(capacity > 0, "quarantine capacity must be non-zero");
+        #[cfg(test)]
+        let metrics = {
+            pool.track_retired_clients();
+            QuarantineMetrics::tracking_peaks()
+        };
+        #[cfg(not(test))]
+        let metrics = QuarantineMetrics::default();
         Self {
             capacity,
             kill_deadline,
             slots: Arc::new(Semaphore::new(capacity)),
             pool,
-            metrics: Arc::new(QuarantineMetrics::default()),
+            metrics: Arc::new(metrics),
             #[cfg(test)]
             kill_hook: None,
         }
@@ -146,12 +153,16 @@ impl QuarantineCapacity {
 
     #[cfg(test)]
     pub(crate) fn peak_retained_sessions(&self) -> usize {
-        self.metrics.peak_retained_sessions.load(Ordering::SeqCst)
+        self.metrics
+            .peak_retained_sessions()
+            .expect("quarantine peak tracking must be enabled in tests")
     }
 
     #[cfg(test)]
     pub(crate) fn peak_cleanup_tasks(&self) -> usize {
-        self.metrics.peak_cleanup_tasks.load(Ordering::SeqCst)
+        self.metrics
+            .peak_cleanup_tasks()
+            .expect("quarantine peak tracking must be enabled in tests")
     }
 
     #[cfg(test)]
@@ -171,7 +182,9 @@ impl QuarantineCapacity {
 
     #[cfg(test)]
     pub(crate) fn retired_clients(&self) -> usize {
-        self.pool.retired_clients()
+        self.pool
+            .retired_clients()
+            .expect("retired client tracking must be enabled in tests")
     }
 
     #[cfg(test)]

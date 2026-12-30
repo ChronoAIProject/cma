@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -492,3 +492,3 @@
+ ) -> Result<(), E> {
+-    if bits != 0 && input == canonical {
++    if bits != 0 {
+         Ok(())

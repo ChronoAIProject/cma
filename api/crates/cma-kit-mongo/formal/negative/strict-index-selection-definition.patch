@@ -1,0 +1,10 @@
+--- a/src/index_inventory/rules_spec.rs
++++ b/src/index_inventory/rules_spec.rs
+@@ -154,5 +154,6 @@
+     let count = collations.len() as usize;
+     if !collation_free(collations, collations.len() as int) {
+-        result == Err("Query collection has an unreviewed default collation")
++        result == Err("Query collection has an unreviewed default collation")
++            || result == Ok(true)
+     } else if unique_candidate(observe, count, None) {
+         result == Ok(true)

@@ -1,0 +1,7 @@
+--- a/src/runtime_ledger_collection.rs
++++ b/src/runtime_ledger_collection.rs
+@@ -366,3 +366,3 @@
+                 },
+-            ) => a.as_str() == b.as_str() && n.as_str() == m.as_str(),
++            ) => a.as_str() == b.as_str(),
+             _ => false,

@@ -1,0 +1,7 @@
+--- a/src/rules/connection_receipts_spec.rs
++++ b/src/rules/connection_receipts_spec.rs
+@@ -41,3 +41,3 @@
+ pub open spec fn connection_ready_rule(status: &str, result: bool) -> bool {
+-    result == (status@ == "ready"@)
++    result ==> (status@ == "ready"@)
+ }

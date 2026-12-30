@@ -1,0 +1,7 @@
+--- a/src/rules/baseline_review_spec.rs
++++ b/src/rules/baseline_review_spec.rs
+@@ -94,3 +94,3 @@
+     &&& (result == Ok(true)) == (tombstone == Ok(false))
+-    &&& (result == Ok(false)) == (tombstone == Ok(true))
++    &&& (result == Ok(false)) ==> (tombstone == Ok(true))
+     &&& tombstone is Err ==> result == tombstone

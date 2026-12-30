@@ -1,0 +1,9 @@
+--- a/src/budget/spend_spec.rs
++++ b/src/budget/spend_spec.rs
+@@ -34,5 +34,5 @@
+
+ pub open spec fn commitment_closed_rule(state: &PlatformAdmissionState, result: bool) -> bool {
+-    result <==> !(state.operator_control is Open)
++    result ==> !(state.operator_control is Open)
+         || super::period::blocks_commitments(state.closures@)
+ }

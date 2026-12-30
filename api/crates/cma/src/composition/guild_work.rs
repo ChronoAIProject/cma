@@ -12,7 +12,7 @@ use crate::{
     store::MongoStores,
 };
 use cma_auth::auth::AuthState;
-use layer2_core::guild_shares::launch::GuildLaunchService;
+use cma_trigger::guild_shares::launch::GuildLaunchService;
 use std::sync::Arc;
 
 /// All there with the Guild runtime switched on, and none with it off:
@@ -65,7 +65,13 @@ pub(super) fn compose(
     let policy = config.guild.launch;
     let registrations =
         guild_registrations::compose(stores, directory.clone(), screen.clone(), policy);
-    let (runs, intake) = guild_runs::compose(stores, directory, screen, launches.clone());
+    let (runs, intake) = guild_runs::compose(
+        stores,
+        directory,
+        screen,
+        launches.clone(),
+        runtime.access_waits,
+    );
     Ok(GuildWorkers {
         registrations: Some(registrations),
         runs: Some(runs),

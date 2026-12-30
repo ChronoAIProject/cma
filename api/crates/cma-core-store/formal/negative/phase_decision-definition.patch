@@ -1,0 +1,5 @@
+--- a/src/agent_access_requests/phase_spec.rs
++++ b/src/agent_access_requests/phase_spec.rs
+@@ -26,1 +26,1 @@
+-        &&& (phase is Pending ==> decision is None)
++        &&& (phase is Pending ==> !(decision is Approved))

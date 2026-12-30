@@ -1,0 +1,7 @@
+--- a/src/rules/connection_receipts_spec.rs
++++ b/src/rules/connection_receipts_spec.rs
+@@ -63,3 +63,3 @@
+     };
+-    result == (update.old_version < update.observed_version
++    result == (update.old_version <= update.observed_version
+         && agent == Some(update.observed_agent_hash@) && same_key && same_routes)

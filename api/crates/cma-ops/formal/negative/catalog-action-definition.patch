@@ -1,0 +1,7 @@
+--- a/src/decisions_spec.rs
++++ b/src/decisions_spec.rs
+@@ -57,3 +57,3 @@
+ pub open spec fn catalog_action_rule(collections: &[&str], collection: &str, action: &str, allowed: bool) -> bool {
+-    allowed == (
++    allowed ==> (
+         (collection@.len() == 0 && action@ == "listCollections"@)

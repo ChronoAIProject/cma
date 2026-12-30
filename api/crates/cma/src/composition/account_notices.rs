@@ -4,10 +4,9 @@
 use crate::{config::Config, store::MongoStores};
 use axum::Router;
 use cma_auth::auth::{account_notices::IdentityEventIntake, AuthState};
-use layer2_core::{
-    account_presence::{AccountPresence, UnaskedAccounts},
-    guild_shares::launch::{GuildLaunchOwners, GuildLaunchService},
-};
+use cma_trigger::guild_shares::launch::{GuildLaunchOwners, GuildLaunchService};
+
+use layer2_core::account_presence::{AccountPresence, UnaskedAccounts};
 use std::{sync::Arc, time::Duration};
 use tokio::{
     sync::{watch, Notify},

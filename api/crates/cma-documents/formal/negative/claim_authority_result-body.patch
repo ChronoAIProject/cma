@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1017,3 +1017,3 @@
+     authority.state = SourceState::DeletePending;
+-    authority.lease = Some(lease);
++    authority.lease = authority.lease.take();
+     Ok(generation)

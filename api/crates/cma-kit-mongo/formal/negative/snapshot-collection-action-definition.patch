@@ -1,0 +1,7 @@
+--- a/src/snapshot_collection/rules_spec.rs
++++ b/src/snapshot_collection/rules_spec.rs
+@@ -7,3 +7,3 @@
+             SnapshotCollectionAction::UseSnapshotReadConcern => snapshot,
+-            SnapshotCollectionAction::CloneSource => !snapshot,
++            SnapshotCollectionAction::CloneSource => true,
+         }

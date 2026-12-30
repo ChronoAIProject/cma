@@ -52,6 +52,7 @@ impl AgentWorker {
             .map_err(|_| ())
     }
 
+    // formal: blocked — Attach to the acknowledged restart with the confirmed Agent settings.
     async fn restart_and_attach(
         &self,
         agent: &Agent,
@@ -87,12 +88,14 @@ impl AgentWorker {
             conversation_id: response.receipt.reopened.conversation_id.clone(),
             stream_id,
         };
+        let retained_permission = super::startup_support::retained_attachment_permission(agent);
         let channel = with_hosted_attachment_identity(
             identity,
             adapter.reconnect_agent(
                 &context.runtime,
                 request.authority_fence,
                 open,
+                retained_permission,
                 conversation,
                 updates,
             ),
@@ -118,13 +121,13 @@ impl AgentWorker {
             return false;
         }
         let status = match context.runtime_status.as_ref() {
-            Some(status) => status.ready_process_identity(),
+            Some(status) => status.ready_process_identity().map_err(Into::into),
             None => self
                 .dependencies
                 .adapter
                 .runtime_status(&context.runtime)
                 .await
-                .and_then(|status| status.ready_process_identity()),
+                .and_then(|status| status.ready_process_identity().map_err(Into::into)),
         };
         status.is_ok_and(|identity| identity == runtime_identity(pin))
     }

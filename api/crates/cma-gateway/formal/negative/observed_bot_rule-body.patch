@@ -1,0 +1,7 @@
+--- a/src/rules/provider_observation.rs
++++ b/src/rules/provider_observation.rs
+@@ -38,3 +38,3 @@
+         observed.id.as_str(),
+-        observed.user_id.as_str(),
++        observed.id.as_str(),
+         observed.is_active,

@@ -1,0 +1,7 @@
+--- a/src/sandbox_metrics/aggregate_rules_spec.rs
++++ b/src/sandbox_metrics/aggregate_rules_spec.rs
+@@ -19,3 +19,3 @@
+     } else {
+-        result.to as int == earlier(source_end, cutoff)
++        until.is_none() || result.to as int == earlier(source_end, cutoff)
+     }

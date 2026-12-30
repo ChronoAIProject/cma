@@ -1,0 +1,6 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -209,3 +209,2 @@
+         || record.total_bytes < record.bytes
+-        || !segment_predecessor(record.ordinal, record.predecessor)
+         || (record.ordinal == 0 && (record.first != 1 || record.total_bytes != record.bytes))

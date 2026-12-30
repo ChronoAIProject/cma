@@ -1,0 +1,6 @@
+--- a/src/agent_access_requests/phase.rs
++++ b/src/agent_access_requests/phase.rs
+@@ -34,2 +34,1 @@
+-            Self::WaitingQuiet
+-                | Self::Updating
++            Self::Updating

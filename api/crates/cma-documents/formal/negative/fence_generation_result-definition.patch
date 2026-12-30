@@ -1,0 +1,7 @@
+--- a/src/document_artifacts/source_authority_spec.rs
++++ b/src/document_artifacts/source_authority_spec.rs
+@@ -11,3 +11,3 @@
+ pub open spec fn fence_generation_result(fence: &DocumentSourceFence, result: u64) -> bool {
+-    result == fence_parts(fence).0
++    true
+ }

@@ -1,0 +1,7 @@
+--- a/src/warm_pool/lane_release_spec.rs
++++ b/src/warm_pool/lane_release_spec.rs
+@@ -163,3 +163,3 @@
+     match (refusal,result) {
+-        (Some(e),Err(actual)) => e == actual,
++        (Some(e),Err(actual)) => e == actual || actual is ZeroFence,
+         (None,Ok((next,previous))) => {

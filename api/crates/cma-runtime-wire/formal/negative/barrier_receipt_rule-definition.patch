@@ -1,0 +1,7 @@
+--- a/src/resource_execution_protocol/receiver_receipts_spec.rs
++++ b/src/resource_execution_protocol/receiver_receipts_spec.rs
+@@ -19,3 +19,3 @@
+     } else if !same_barrier_request_rule(&receipt.request, request)
+-        || number(receipt.durable_watermark) != number(request.revocation.watermark) {
++        || number(receipt.durable_watermark) == number(request.revocation.watermark) {
+         Err(ProtocolError::EvidenceMismatch)

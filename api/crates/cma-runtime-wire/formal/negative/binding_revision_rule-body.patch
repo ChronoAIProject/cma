@@ -1,0 +1,7 @@
+--- a/src/runtime_ledger_maintenance/conditions.rs
++++ b/src/runtime_ledger_maintenance/conditions.rs
+@@ -99,3 +99,3 @@
+ pub fn check_revision(value: u64) -> Result<u64, &'static str> {
+-    if value == 0 {
++    if value == 1 {
+         Err("ledger revision must be positive")

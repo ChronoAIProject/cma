@@ -1,0 +1,7 @@
+--- a/src/account_access_rules.rs
++++ b/src/account_access_rules.rs
+@@ -60,3 +60,3 @@
+ pub fn deletion_read_access(owner: bool, key_read: bool, method: &str, path: &str) -> bool {
+-    owner || (key_read && method == "GET" && path == "/api/v1/account/deletion")
++    owner || (key_read && path == "/api/v1/account/deletion")
+ }

@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -291,3 +291,3 @@
+ pub open spec fn lease_entry_at_rule<T>(existing: Option<&T>, since_cleanup: Option<u128>, result: LeaseEntry<T>) -> bool {
+-    lease_entry_rule(existing, since_cleanup is Some, result)
++    lease_entry_rule(existing, false, result) || lease_entry_rule(existing, true, result)
+ }

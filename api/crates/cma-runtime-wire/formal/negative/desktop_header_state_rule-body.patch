@@ -1,0 +1,8 @@
+--- a/src/desktop_ownership/wire/desktop_header.rs
++++ b/src/desktop_ownership/wire/desktop_header.rs
+@@ -39,4 +39,4 @@
+         && bytes[6] == b'n'
+-        && bytes[7] == b'g'
++        && bytes[7] == b'G'
+     {
+         Some(DESKTOP_STATE_STARTING)

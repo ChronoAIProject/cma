@@ -1,0 +1,9 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -152,5 +152,5 @@
+     match (process, generation) {
+         (Some(process), Some(generation))
+-            if !runtime.is_empty() && !process.is_empty() && generation > 0 =>
++            if !runtime.is_empty() && !process.is_empty() && generation >= 0 =>
+         {
+             Some(generation)

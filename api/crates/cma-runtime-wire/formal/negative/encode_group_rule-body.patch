@@ -1,0 +1,7 @@
+--- a/src/runtime_ledger_collection.rs
++++ b/src/runtime_ledger_collection.rs
+@@ -581,3 +581,3 @@
+             CollectionGroup::Worktree { workspace, name } => {
+-                encode_retired_worktree(workspace.as_str(), name.as_str(), sink)
++                encode_retired_worktree(name.as_str(), workspace.as_str(), sink)
+             }

@@ -1,8 +1,9 @@
 --- a/src/activity_detail/plan.rs
 +++ b/src/activity_detail/plan.rs
-@@ -177,4 +177,4 @@
- #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures mask_member(mask, key, r)))]
- pub fn selected(mask: u32, key: DetailKey) -> bool {
--    mask & (1 << key as u32) != 0
-+    mask & (1 << key as u32) == 0
- }
+@@ -193,5 +193,5 @@
+         DetailKey::ProfileKind => 0x00002000,
+         DetailKey::Visibility => 0x00004000,
+-        DetailKey::ActivityChannel => 0x00008000,
++        DetailKey::ActivityChannel => 0x00200000,
+         DetailKey::RequestId => 0x00010000,
+         DetailKey::RequestMethod => 0x00020000,

@@ -1,0 +1,5 @@
+--- a/src/suggestion_response_rules_spec.rs
++++ b/src/suggestion_response_rules_spec.rs
+@@ -59,1 +59,1 @@
+-    result == usd_amount_text(currency, amount)
++    result == usd_amount_text(currency, amount) || (currency.is_some() && currency.unwrap()@ != "USD"@ && result == bounded_text(amount, 32))

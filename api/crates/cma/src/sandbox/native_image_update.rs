@@ -228,17 +228,28 @@ impl NativeImageUpdate {
         predecessor: &RuntimeAdoptionRequest,
         effect: ImageUpdateEffect,
     ) -> Result<ImageUpdatePermit, PhaseBError> {
-        if let Some(permit) = self.read_permit(ctx, effect).await? {
-            return Ok(permit);
-        }
+        let prior = match self.read_permit(ctx, effect).await? {
+            Some(permit) if !matches!(effect, ImageUpdateEffect::SuspendTarget) => {
+                return Ok(permit);
+            }
+            prior => prior,
+        };
         let key = ctx.keys().supervisor_operation_key(effect.key());
         let action = effect.action();
         super::worker::require_sandbox_provider_placement(ctx)?;
+        // Target rollback reads the running spec and its version together,
+        // after loading the stored permit.
         let transition = self
             .adapter
             .prepare_runtime_transition(predecessor, key.as_str(), action)
-            .await
-            .map_err(adapter_error)?;
+            .await;
+        let (transition, prior) = match (transition, prior) {
+            (Ok(transition), prior) => (transition, prior),
+            // The target can have entered Suspended while its Pod is still
+            // terminating. The pinned path can check exact stop finality.
+            (Err(AdapterError::AdmittedSandboxSpecDrift), Some(permit)) => return Ok(permit),
+            (Err(error), _) => return Err(adapter_error(error)),
+        };
         let predecessor = if action == RuntimeTransitionAction::Resume {
             let scoped = super::worker::stopped_sandbox_provider(ctx)?.filter(|proof| {
                 proof.generation == predecessor.generation
@@ -272,9 +283,19 @@ impl NativeImageUpdate {
             predecessor,
         };
         super::worker::require_sandbox_provider_placement(ctx)?;
-        self.store
-            .image_update_permit(ctx, effect, Some(&proposed))
-            .await
+        let confirmed = match prior {
+            Some(prior) => {
+                self.store
+                    .refresh_image_update_suspend_permit(ctx, effect, &prior, &proposed)
+                    .await
+            }
+            None => {
+                self.store
+                    .image_update_permit(ctx, effect, Some(&proposed))
+                    .await
+            }
+        };
+        confirmed
             .map_err(store_error)
             .and_then(confirmed_permit)?
             .ok_or(PhaseBError::CustodyLost)
@@ -334,7 +355,7 @@ impl NativeImageUpdate {
                 predecessor: None,
             };
             self.store
-                .refresh_unpublished_suspend_permit(ctx, effect, prior, &proposed)
+                .refresh_image_update_suspend_permit(ctx, effect, prior, &proposed)
                 .await
                 .map_err(store_error)
                 .and_then(confirmed_permit)?

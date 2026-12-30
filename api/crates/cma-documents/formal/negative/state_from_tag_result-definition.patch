@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1043,3 +1043,3 @@
+     &&& (result == Ok(SourceState::DeletePending)) == (tag@ == "delete_pending"@)
+-    &&& (result == Ok(SourceState::Settled)) == (tag@ == "settled"@)
++    &&& tag@ == "settled"@ ==> result is Ok
+     &&& (result == Err(DocumentError::Corrupt)) == (tag@ != "reserved"@ && tag@ != "published"@ && tag@ != "delete_pending"@ && tag@ != "settled"@)

@@ -1,0 +1,11 @@
+--- a/src/agent_access_requests/record_checks.rs
++++ b/src/agent_access_requests/record_checks.rs
+@@ -169,7 +169,7 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(suffix => ensures notification_retry_matches(attempt, suffix)))]
+ pub fn notification_retry_suffix(attempt: Option<u32>) -> Option<u32> {
+     match attempt {
+-        Some(attempt) if attempt > 0 => Some(attempt),
++        Some(attempt) if attempt > 1 => Some(attempt),
+         _ => None,
+     }
+ }

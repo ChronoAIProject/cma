@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1156,3 +1156,3 @@
+         Some(interrupts) => interrupts || waiting,
+-        None => false,
++        None => waiting,
+     }

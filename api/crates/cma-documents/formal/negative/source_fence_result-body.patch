@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1647,3 +1647,3 @@
+     let id: &str = &reservation;
+-    if valid_generation(generation) && lower_hex(id.as_bytes(), 64) {
++    if !valid_generation(generation) || lower_hex(id.as_bytes(), 64) {
+         Ok((generation, reservation))

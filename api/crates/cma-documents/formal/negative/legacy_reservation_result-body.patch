@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2624,3 +2624,3 @@
+     if let Some(exact) = marker {
+-        if !exact || !charged {
++        if !exact {
+             return Err(DocumentError::Corrupt);

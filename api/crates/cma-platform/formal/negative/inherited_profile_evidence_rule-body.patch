@@ -1,0 +1,9 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -359,5 +359,5 @@
+     }
+     match fork {
+-        Some((source_id, source_revision)) => source_id == id && source_revision == revision,
++        Some((source_id, source_revision)) => source_id == id && source_revision != revision,
+         None => false,
+     }

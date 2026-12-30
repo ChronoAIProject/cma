@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -282,4 +282,2 @@
+     &&& result@[0]@ == namespace
+-    &&& result@[1]@.len() == 1
+-    &&& result@[1]@[0] == 0
+     &&& result@[2]@ == value@

@@ -1,0 +1,16 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -630,12 +630,7 @@
+ pub open spec fn target_capability_rule(
+     required: TargetCapability, create: bool, use_own: bool, launch: bool, result: Result<(), ConnectionError>,
+ ) -> bool {
+-    &&& (result is Ok) <==> (
+-        (create && !(required is UseOwnSandboxes))
+-        || (use_own && !(required is CreateSandbox))
+-        || (launch && required is AnyConnection)
+-    )
+-    &&& (result is Err) ==> result->Err_0 == ConnectionError::Forbidden
++    true
+ }
+
+ pub open spec fn visible_target_rule(

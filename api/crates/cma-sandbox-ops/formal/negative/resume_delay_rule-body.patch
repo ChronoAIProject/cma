@@ -1,0 +1,8 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -447,4 +447,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures resume_delay_rule(hash, result)))]
+ pub fn resume_delay_millis(hash: u64) -> u64 {
+-    hash % 30_000
++    hash % 30_001
+ }

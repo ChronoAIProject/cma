@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1442,3 +1442,3 @@
+ pub open spec fn authority_fields_result(authority: &Authority, schema: Option<i64>, version: Option<i64>, key: &str, expected: &str, kind: &str, result: Result<(), DocumentError>) -> bool {
+-    let identity = schema == Some(1) && version == Some(1) && key@ == expected@ && kind@ == "source_commit"@;
++    let identity = schema == Some(1) && version == Some(2) && key@ == expected@ && kind@ == "source_commit"@;
+     let held = authority.lease is None || hex_result(vstd::utf8::encode_utf8(authority.lease->Some_0.holder@),64,true);

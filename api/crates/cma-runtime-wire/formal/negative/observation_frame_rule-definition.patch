@@ -1,0 +1,7 @@
+--- a/src/browser/validation_spec.rs
++++ b/src/browser/validation_spec.rs
+@@ -27,3 +27,3 @@
+ pub open spec fn observation_frame_rule(frame: &BrowserFrame) -> bool {
+-    &&& frame.sequence > 0
++    &&& frame.sequence > 1
+     &&& (frame.width, frame.height, frame.media_type@) == (1280, 720, "image/jpeg"@)

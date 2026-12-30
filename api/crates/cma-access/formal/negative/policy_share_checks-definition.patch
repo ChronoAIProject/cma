@@ -1,0 +1,10 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1439,6 +1439,5 @@
+     out: Seq<Option<CheckedPolicyShare<'_>>>,
+ ) -> bool {
+-    &&& out.len() == shares.len()
+-    &&& forall |i: int| 0 <= i < shares.len()
++    &&& forall |i: int| 0 <= i < out.len()
+         ==> policy_share_check(&shares[i], scope, subject, #[trigger] out[i])
+ }

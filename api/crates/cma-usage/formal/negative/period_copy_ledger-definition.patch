@@ -1,0 +1,7 @@
+--- a/src/budget/period_spec.rs
++++ b/src/budget/period_spec.rs
+@@ -518,3 +518,3 @@
+ pub open spec fn copy_period_rule(ledger: &PlatformPeriodLedger, copy: &PlatformPeriodLedger) -> bool {
+-    same_period_evidence(ledger, copy) && copy.spent == ledger.spent && copy.reserved == ledger.reserved
++    same_period_evidence(ledger, copy) && copy.spent == ledger.spent
+ }

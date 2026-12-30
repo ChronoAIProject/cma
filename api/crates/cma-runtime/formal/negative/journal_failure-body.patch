@@ -1,0 +1,5 @@
+--- a/src/admission.rs
++++ b/src/admission.rs
+@@ -491,1 +491,1 @@
+-            Some(bound) => exact_bytes(code, bound),
++            Some(bound) => !bound.is_empty(),

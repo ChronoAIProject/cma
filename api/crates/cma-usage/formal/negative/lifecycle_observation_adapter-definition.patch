@@ -1,0 +1,9 @@
+--- a/src/sandbox_usage_spec.rs
++++ b/src/sandbox_usage_spec.rs
+@@ -263,5 +263,5 @@
+     checkpoint: bool, include_zero: bool, result: Result<Option<(SandboxUsage, UsageEvent)>, UsageError>,
+ ) -> bool {
+-    ||| usage_timestamp_rule(at, Err(UsageError::InvalidTime)) && result == Err(UsageError::InvalidTime)
++    ||| usage_timestamp_rule(at, Err(UsageError::InvalidTime))
+     ||| exists|observed: u64| {
+         &&& #[trigger] usage_timestamp_rule(at, Ok(observed))

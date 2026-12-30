@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -148,3 +148,3 @@
+         match (follow, header) {
+-            (None, _) | (_, TailHeader::Repeated) => Err(TailRefusal::Query),
++            (None, _) | (_, TailHeader::Repeated) => Err(TailRefusal::Cursor),
+             (Some(_), TailHeader::Invalid) => Err(TailRefusal::Cursor),

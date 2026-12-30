@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -3229,3 +3229,3 @@
+ pub fn legacy_cached(remaining: u128, cached: &str, rejected: Option<&str>) -> bool {
+-    remaining > 60_000_000_000 && !option_text_equal(rejected, Some(cached))
++    remaining > 60_000_000_000 && true
+ }

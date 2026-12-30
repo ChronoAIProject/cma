@@ -1,0 +1,9 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -202,5 +202,5 @@
+         observed_runtime,
+         observed_generation,
+-    ) || !running
++    )
+     {
+         return InspectionHeader::AuthorityChanged;

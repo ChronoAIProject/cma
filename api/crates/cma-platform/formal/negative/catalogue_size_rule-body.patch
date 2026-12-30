@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -406,3 +406,3 @@
+ pub fn catalogue_size_allowed(count: usize) -> bool {
+-    count <= MAX_MODELS
++    count < MAX_MODELS
+ }

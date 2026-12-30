@@ -10,6 +10,10 @@ use std::time::{Duration, SystemTime};
 
 use tokio::time::Instant;
 
+use super::super::worker_renew_plan::{
+    completed_renewal, scheduled_renewal, RenewalDeadline, RenewalUpdate,
+};
+
 use super::{
     rfc3339_at, AgentCommandWorkerStore, CommandClaim, CommandLedgerError, LEASE_LIFETIME,
 };
@@ -35,20 +39,35 @@ impl LeaseWindow {
         Self { abort_at }
     }
 
+    // formal: open — Project Tokio Instant into an exact duration and carry out the selected deadline. | worker_renew_plan::scheduled_renewal
     fn next_scheduled_renew(self, lease_started_at: Instant) -> Instant {
-        (lease_started_at + RENEW_INTERVAL).min(self.abort_at)
+        let scheduled = lease_started_at + RENEW_INTERVAL;
+        let remaining = self.abort_at.saturating_duration_since(lease_started_at);
+        match scheduled_renewal(remaining.as_nanos(), RENEW_INTERVAL.as_nanos()) {
+            RenewalDeadline::Scheduled => scheduled,
+            RenewalDeadline::ConfirmedSafetyDeadline => self.abort_at,
+        }
     }
 
     /// Advance the conservative window after a confirmed renewal started at
     /// `attempt_started`. Fails closed if the previous safety deadline already
     /// elapsed before the reply arrived or the refreshed safety deadline passed.
+    // formal: open — Observe the Tokio Instant cutoff and install only the exact extended deadline. | worker_renew_plan::completed_renewal
     fn record_renewal(&mut self, attempt_started: Instant, completed_at: Instant) -> bool {
-        if completed_at >= self.abort_at {
+        let confirmed = self.abort_at.saturating_duration_since(completed_at);
+        if confirmed.is_zero() {
             return false;
         }
         let next = Self::from_started(attempt_started);
-        self.abort_at = self.abort_at.max(next.abort_at);
-        completed_at < self.abort_at
+        let renewed = next.abort_at.saturating_duration_since(completed_at);
+        match completed_renewal(confirmed.as_nanos(), renewed.as_nanos()) {
+            RenewalUpdate::Expired => false,
+            RenewalUpdate::Keep => true,
+            RenewalUpdate::Extend => {
+                self.abort_at = next.abort_at;
+                true
+            }
+        }
     }
 }
 

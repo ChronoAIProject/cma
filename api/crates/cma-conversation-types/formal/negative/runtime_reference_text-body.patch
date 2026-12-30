@@ -1,0 +1,9 @@
+--- a/src/sandbox/agent_io/external_event.rs
++++ b/src/sandbox/agent_io/external_event.rs
+@@ -56,5 +56,5 @@
+ pub fn render_runtime_reference(reference: &str) -> String {
+     let mut rendered = String::new();
+-    rendered.push_str("\n\nevent_ref: ");
++    rendered.push_str("\n\nevent_ref:");
+     rendered.push_str(reference);
+     rendered

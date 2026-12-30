@@ -1,0 +1,6 @@
+--- a/src/rules/transactions_spec.rs
++++ b/src/rules/transactions_spec.rs
+@@ -35,2 +35,3 @@
+     result == if installed && physical { Ok(()) } else { Err(DocumentError::Conflict) }
++        || installed && current.bound_at_millis == claim.bound_at_millis && result == Ok(())
+ }

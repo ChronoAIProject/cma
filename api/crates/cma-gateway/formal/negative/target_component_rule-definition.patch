@@ -1,0 +1,7 @@
+--- a/src/rules/delegated_admission_spec.rs
++++ b/src/rules/delegated_admission_spec.rs
+@@ -26,3 +26,3 @@
+     match result {
+-        None => !matching_component(source, offset as int, part),
++        None => true,
+         Some(end) => matching_component(source, offset as int, part) && end == offset + part.len(),

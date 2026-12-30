@@ -1,0 +1,7 @@
+--- a/src/evidence_spec.rs
++++ b/src/evidence_spec.rs
+@@ -37,3 +37,3 @@
+ pub open spec fn proxy_scope_word(scope: &str, result: bool) -> bool {
+-    result == (scope@ == "proxy"@)
++    scope@ != "proxy"@ || result
+ }

@@ -1,0 +1,10 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -169,6 +169,6 @@
+     match outcome {
+         Ok(Some(_)) => Ok(()),
+         Ok(None) => Err(DeferredStandingRefusal::Erasing),
+-        Err(_) => Err(DeferredStandingRefusal::Unavailable),
++        Err(_) => Err(DeferredStandingRefusal::Erasing),
+     }
+ }

@@ -1,0 +1,6 @@
+--- a/src/rules/audit_admission_spec.rs
++++ b/src/rules/audit_admission_spec.rs
+@@ -68,3 +68,2 @@
+             && (tags.credential@ == "bearer"@) == (credential is Bearer)
+-            && (tags.credential@ == "agent_key"@) == (credential is OwnerKey)
+             && (tags.scope@ == "organization"@) == organization

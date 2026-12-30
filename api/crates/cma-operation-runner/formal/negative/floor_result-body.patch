@@ -1,0 +1,7 @@
+--- a/src/transaction.rs
++++ b/src/transaction.rs
+@@ -116,3 +116,3 @@
+ ) -> Result<FloorRetained, E> {
+-    retained?;
++    let _ = retained;
+     Ok(FloorRetained { _private: () })

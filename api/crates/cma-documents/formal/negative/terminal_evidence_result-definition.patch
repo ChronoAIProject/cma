@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -630,3 +630,3 @@
+         && option_text_result(obligation.activation,binding.activation,true)
+-        && option_text_result(obligation.inventory,binding.inventory,true);
++        ;
+     let valid = ready && exact && request && time && revision is Some && revision->Some_0 >= 2;

@@ -1,0 +1,7 @@
+--- a/src/decisions_spec.rs
++++ b/src/decisions_spec.rs
+@@ -53,3 +53,3 @@
+ pub open spec fn catalog_collection_rule(collections: &[&str], collection: &str, found: bool) -> bool {
+-    found == (exists|i: int| 0 <= i < collections@.len() && #[trigger] collections@[i]@ == collection@)
++    found ==> (exists|i: int| 0 <= i < collections@.len() && #[trigger] collections@[i]@ == collection@)
+ }

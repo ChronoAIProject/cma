@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1606,3 +1606,3 @@
+ pub fn permit_charge(deleted: bool) -> Result<(), DocumentError> {
+-    if deleted {
++    if !deleted {
+         Err(DocumentError::NotFound)

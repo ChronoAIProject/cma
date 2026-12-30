@@ -1,0 +1,9 @@
+--- a/src/resource_access/share_links_spec.rs
++++ b/src/resource_access/share_links_spec.rs
+@@ -114,5 +114,5 @@
+         AgentShareAudience::Public => kind is Public && facts.len() == 0,
+         AgentShareAudience::Organization { organization_id } =>
+-            kind is Organization && facts.len() == 1 && id_projection(organization_id, facts[0]),
++            facts.len() == 1 && id_projection(organization_id, facts[0]),
+         AgentShareAudience::Users { subjects } => kind is Users
+             && projected_ids(subjects@.take(if subjects@.len() <= 100 { subjects@.len() as int } else { 101 }), facts),

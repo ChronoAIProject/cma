@@ -230,7 +230,7 @@ async fn document(
     record.metadata.revision = expected
         .checked_add(1)
         .ok_or(Error::InvalidRecord("cma_document_artifacts"))?;
-    let store = crate::document_artifacts::MongoDocumentStore::new(db.clone());
+    let store = crate::document_artifacts::document_store(db.clone());
     match store.compare_exchange(expected, &record).await {
         Ok(changed) => Ok(outcome(changed)),
         Err(DocumentError::Unavailable) => {

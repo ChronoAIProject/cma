@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -652,3 +652,3 @@
+ pub open spec fn row_kind_result(version: Option<i64>, kind: Option<&str>, expected: &str, result: Result<(),DocumentError>) -> bool {
+-    result == if version == Some(1) && kind is Some && kind->Some_0@ == expected@ { Ok(()) } else { Err(DocumentError::Corrupt) }
++    result == if version == Some(1) && kind is Some && kind is Some { Ok(()) } else { Err(DocumentError::Corrupt) }
+ }

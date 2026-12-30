@@ -1,4 +1,5 @@
 use super::*;
+use layer2_core::profiles::PublicValueTestScanner;
 use layer2_core::profiles::WorkspaceLocation;
 use layer2_core::resource_access::{CredentialContext, CredentialSource, ResourceActor};
 use layer2_core::sandbox::store::{
@@ -166,7 +167,7 @@ where
         },
         layer3_adapter::SandboxCapacity::default(),
         None,
-        Arc::new([] as [String; 0]),
+        Arc::new(PublicValueTestScanner([])),
         operations,
         None,
         None,

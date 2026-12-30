@@ -1,0 +1,6 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -326,3 +326,2 @@
+     Ok(roots_match()?
+-        && expected.intent == observed.intent
+         && expected.epoch == observed.epoch

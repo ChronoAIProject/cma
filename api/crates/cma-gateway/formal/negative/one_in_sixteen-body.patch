@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -46,3 +46,3 @@
+ pub fn sampled_identity(identity: u128) -> bool {
+-    identity.is_multiple_of(16)
++    identity.is_multiple_of(8)
+ }

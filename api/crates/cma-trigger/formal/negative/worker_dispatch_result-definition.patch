@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -630,3 +630,3 @@
+ pub open spec fn worker_dispatch_result(state: WorkerEffectState, result: bool) -> bool {
+-    !result == (state is Prepared || state is Applied)
++    !(state is Applied) ==> !result == (state is Prepared)
+ }

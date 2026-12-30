@@ -1,0 +1,7 @@
+--- a/src/discovery.rs
++++ b/src/discovery.rs
+@@ -48,3 +48,3 @@
+         placement_revision,
+-        after: &rows[rows.len() - 1],
++        after: &rows[0],
+     })

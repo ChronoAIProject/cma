@@ -1,0 +1,7 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -320,3 +320,3 @@
+     let person_ok = signed_person.is_some() && signed_person.unwrap()@ == caller.unwrap()@;
+-    (result <==> caller.is_none() || (!other_auth && (session_ok || person_ok)))
++    (result ==> caller.is_none() || !other_auth)
+ }

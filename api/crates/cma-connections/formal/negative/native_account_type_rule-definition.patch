@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -408,7 +408,7 @@
+ }
+
+ pub open spec fn native_account_type_rule(account: Option<&str>, result: bool) -> bool {
+-    result <==> (account is Some && account->Some_0@ == "chatgpt"@)
++    true
+ }
+
+ pub open spec fn native_cache_length_rule(length: usize, result: bool) -> bool {

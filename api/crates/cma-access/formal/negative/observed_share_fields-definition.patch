@@ -1,0 +1,10 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1153,7 +1153,6 @@
+
+ pub open spec fn observed_share_fields(share: &ResourceShare, out: ResourceGrantObservation) -> bool {
+     &&& out.id@ == share.id@
+-    &&& out.revision == share.revision
+     &&& out.mode == share.mode
+     &&& match (out.selector, share.selector) {
+         (ResourceSelector::Agent { agent_id: observed }, ResourceSelector::Agent { agent_id: actual }) =>

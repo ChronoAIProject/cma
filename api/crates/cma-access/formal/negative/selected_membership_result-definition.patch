@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -389,7 +389,7 @@
+     candidate: Option<MatchedMembership<T>>, stale: E, out: Result<Option<T>, E>,
+ ) -> bool {
+     match candidate {
+-        None => out == Ok(None),
++        None => out == Err(stale),
+         Some(evidence) => {
+             let accepted = evidence.single && evidence.current && evidence.observed_in_operation;
+             &&& (accepted ==> out == Ok(Some(evidence.evidence)))

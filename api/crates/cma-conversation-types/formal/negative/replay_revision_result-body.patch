@@ -1,0 +1,7 @@
+--- a/src/sandbox/agent_io/admission.rs
++++ b/src/sandbox/agent_io/admission.rs
+@@ -74,3 +74,3 @@
+         };
+-        replay_principal_allowed(principal)
++        replay_principal_allowed(None)
+     }

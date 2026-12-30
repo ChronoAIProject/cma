@@ -1,0 +1,9 @@
+--- a/src/agent_access_requests/collections.rs
++++ b/src/agent_access_requests/collections.rs
+@@ -52,5 +52,5 @@
+                 assert(!historical_command_matches(previous@, active, index as int));
+             }
+-            return false;
++            return contains_text(previous, index, id);
+         }
+         index += 1;

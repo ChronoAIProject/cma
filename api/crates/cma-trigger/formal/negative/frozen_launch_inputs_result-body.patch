@@ -1,0 +1,8 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1803,3 +1803,4 @@
+ ) -> Result<(), E> {
+-    if revision != expected_revision || expected.len() != observed.len() {
++    if revision != expected_revision { return Ok(()); }
++    if expected.len() != observed.len() {
+         return Err(corrupt);

@@ -14,6 +14,8 @@ pub(crate) mod backend_free;
 mod binding_diagnostics;
 mod bindings;
 mod bots;
+#[cfg(test)]
+pub(crate) use bots::tests::inline_bot_profiles;
 mod capacity_recovery;
 mod control_plane;
 mod creation_outcomes;

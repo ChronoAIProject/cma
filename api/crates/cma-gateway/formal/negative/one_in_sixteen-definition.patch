@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -26,3 +26,3 @@
+ pub open spec fn one_in_sixteen(identity: u128, result: bool) -> bool {
+-    result == (identity as int % 16 == 0)
++    result ==> (identity as int % 16 == 0)
+ }

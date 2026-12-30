@@ -1,0 +1,12 @@
+--- a/src/resource_access/share_links_spec.rs
++++ b/src/resource_access/share_links_spec.rs
+@@ -90,8 +90,3 @@
+ pub open spec fn share_link_valid(link: &AgentShareLink) -> bool {
+-    &&& share_audience_valid(&link.audience)
+-    &&& recipients::digest_rule(vstd::utf8::encode_utf8(link.token_sha256@))
+-    &&& link.accepted_subjects@.len() <= 1000
+-    &&& distinct_subjects(link.accepted_subjects@)
+-    &&& forall |i: int| 0 <= i < link.accepted_subjects@.len() ==>
+-        accepted_subject(&link.audience, &(#[trigger] link.accepted_subjects@[i]))
++    true
+ }

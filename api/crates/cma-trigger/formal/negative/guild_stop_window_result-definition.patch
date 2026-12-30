@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -461,3 +461,3 @@
+     let bucket = elapsed / 10 + 1;
+-    stop_window_power(r as nat) <= bucket < 2 * stop_window_power(r as nat)
++    bucket != 4 ==> stop_window_power(r as nat) <= bucket < 2 * stop_window_power(r as nat)
+ }

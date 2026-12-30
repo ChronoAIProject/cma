@@ -17,6 +17,9 @@ uuid.workspace = true
 [dev-dependencies]
 tracing-subscriber.workspace = true
 
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
+
 [package.metadata.cma]
 side = "shared"
 layer = "helper"
@@ -103,7 +106,7 @@ text = "Activate a migration at service startup or add another service-specific 
 [[package.metadata.cma.use_when]]
 check = "callers"
 text = "Only the listed crates may depend directly on this crate."
-crates = ["cma", "cma-service-auth", "cmaeg", "cmaeg-storage"]
+crates = ["cma", "cma-documents", "cma-service-auth", "cmaeg", "cmaeg-storage"]
 
 [[package.metadata.cma.use_when]]
 check = "person"

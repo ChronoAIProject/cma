@@ -1,0 +1,7 @@
+--- a/src/runtime_ledger_collection_spec.rs
++++ b/src/runtime_ledger_collection_spec.rs
+@@ -68,3 +68,3 @@
+ pub open spec fn revisions_rule(revisions: Seq<LedgerResourceRevisionV1>) -> bool {
+-    &&& 1 <= revisions.len() <= 256
++    &&& 1 <= revisions.len() <= 257
+     &&& forall |i: int| 0 <= i < revisions.len() ==> revision_rule(&(#[trigger] revisions[i]))

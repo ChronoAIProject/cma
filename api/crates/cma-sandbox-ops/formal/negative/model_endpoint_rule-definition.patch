@@ -1,0 +1,10 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -150,5 +150,7 @@
+ }
+ pub open spec fn model_endpoint_rule(scheme: &str, host: bool, username_empty: bool, password: bool, query: bool, fragment: bool, r: bool) -> bool {
++    (password) || {
+     r == ((scheme@ == "http"@ || scheme@ == "https"@) && host && username_empty && !password && !query && !fragment)
++}
+ }
+ pub open spec fn suggestion_identity_rule(model_nonblank: bool, model_bytes: usize, bearer_nonblank: bool, r: bool) -> bool { r == (model_nonblank && model_bytes <= 128 && bearer_nonblank) }

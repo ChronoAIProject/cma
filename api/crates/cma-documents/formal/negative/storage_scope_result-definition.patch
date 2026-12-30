@@ -1,0 +1,10 @@
+--- a/src/rules/transport_review_spec.rs
++++ b/src/rules/transport_review_spec.rs
+@@ -1,6 +1,5 @@
+ verus! {
+ pub open spec fn storage_scope_result(read_only: bool, result: &str) -> bool {
+-    result@ == if read_only { "proxy object:read object:download"@ }
+-        else { "proxy object:create object:read object:download"@ }
++    !read_only ==> result@ == "proxy object:create object:read object:download"@
+ }
+ 

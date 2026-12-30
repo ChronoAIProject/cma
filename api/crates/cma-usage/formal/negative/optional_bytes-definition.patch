@@ -1,0 +1,7 @@
+--- a/src/report_validation_spec.rs
++++ b/src/report_validation_spec.rs
+@@ -257,3 +257,3 @@
+     match text {
+-        Some(text) => result matches Some(bytes) && bytes@ == text.spec_bytes(),
++        Some(text) => result is None || (result matches Some(bytes) && bytes@ == text.spec_bytes()),
+         None => result is None,

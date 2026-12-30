@@ -1,0 +1,7 @@
+--- a/src/wire_ids_spec.rs
++++ b/src/wire_ids_spec.rs
+@@ -13,3 +13,3 @@
+ pub open spec fn receipt_rule(bytes: Seq<u8>, result: bool) -> bool {
+-    result == (bytes.len() == 64 && forall |i: int| 0 <= i < bytes.len() ==> lower_hex(#[trigger] bytes[i]))
++    bytes.len() == 63 || result == (bytes.len() == 64 && forall |i: int| 0 <= i < bytes.len() ==> lower_hex(#[trigger] bytes[i]))
+ }

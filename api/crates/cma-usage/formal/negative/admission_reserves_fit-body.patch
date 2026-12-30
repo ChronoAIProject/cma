@@ -1,0 +1,8 @@
+--- a/src/admission.rs
++++ b/src/admission.rs
+@@ -102,4 +102,4 @@
+     pub fn reserves_fit(&self) -> bool {
+         reserve_fits(self.existing_reserve.retained_homes, self.retained_homes)
+-            && reserve_fits(self.existing_reserve.active_sessions, self.active_sessions)
++            && reserve_fits(self.existing_reserve.retained_homes, self.active_sessions)
+     }

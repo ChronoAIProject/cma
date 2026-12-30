@@ -1,0 +1,9 @@
+--- a/src/index_inventory/rules_spec.rs
++++ b/src/index_inventory/rules_spec.rs
+@@ -47,5 +47,5 @@
+         None => result == Err("Query index batch malformed"),
+         Some(batch) => match result {
+-            Ok(entries) => {
++            Ok(entries) => entries.len() == 0 || {
+                 &&& entries.len() == batch.len()
+                 &&& forall |i: int| 0 <= i < batch.len()

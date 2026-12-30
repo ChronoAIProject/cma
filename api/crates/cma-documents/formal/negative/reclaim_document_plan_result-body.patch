@@ -1,0 +1,9 @@
+--- a/src/rules/custody_policy.rs
++++ b/src/rules/custody_policy.rs
+@@ -35,5 +35,3 @@
+         }
+-        ReclaimDocument::Audit { owner_hash }
+-            if owner_hash.as_str() == source.owner_hash.as_str() =>
+-        {
++        ReclaimDocument::Audit { .. } => {
+             Ok(ReclaimDocumentPlan::ReadTerminal)

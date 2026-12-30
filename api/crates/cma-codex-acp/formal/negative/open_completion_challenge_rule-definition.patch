@@ -1,0 +1,8 @@
+--- a/src/open_completion_challenge_spec.rs
++++ b/src/open_completion_challenge_spec.rs
+@@ -9,4 +9,4 @@
+ pub open spec fn open_completion_challenge_rule(bytes: Seq<u8>) -> bool {
+-    &&& 16 <= bytes.len() <= 128
++    &&& 15 <= bytes.len() <= 128
+     &&& forall |i: int| 0 <= i < bytes.len() ==> open_completion_challenge_byte(#[trigger] bytes[i])
+ }

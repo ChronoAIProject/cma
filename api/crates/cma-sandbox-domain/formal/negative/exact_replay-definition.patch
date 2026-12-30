@@ -1,0 +1,8 @@
+--- a/src/command_ledger_spec.rs
++++ b/src/command_ledger_spec.rs
+@@ -10,4 +10,5 @@
+     let same_key = (stored.scope@, stored.key@) == (requested.scope@, requested.key@);
+     let matches_intent = stored.fingerprint@ =~= requested.fingerprint@ && same_continuation;
++    let same_owner = same_owner || !matches_intent;
+     &&& (result is Corrupt) == !same_key
+     &&& (result is NotFound) == (same_key && !same_owner)

@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -76,7 +76,7 @@
+ ) -> Result<Option<T>, E> {
+     match evidence {
+         Ok(value) => Ok(Some(value)),
+-        Err(_) if discovered && not_member => Ok(None),
++        Err(_) if not_member => Ok(None),
+         Err(error) => Err(error),
+     }
+ }

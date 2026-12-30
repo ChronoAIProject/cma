@@ -1,0 +1,7 @@
+--- a/src/warm_pool/lane_release.rs
++++ b/src/warm_pool/lane_release.rs
+@@ -308,3 +308,3 @@
+             active_image: Some(candidate.target_image.as_str().to_owned()),
+-            active_default_pool_id: Some(candidate.pool_id.as_str().to_owned()),
++            active_default_pool_id: self.active_default_pool_id.clone(),
+             active_operator_replicas: self.active_operator_replicas,

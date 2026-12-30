@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1230,7 +1230,7 @@
+         flags.push(scoped_consent_includes(services[index], excluded));
+         index += 1;
+     }
+-    flags
++    Vec::new()
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_verify)]

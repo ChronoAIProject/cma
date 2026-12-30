@@ -5,6 +5,8 @@ use vstd::prelude::*;
 mod identity_client;
 
 include!("sender_client.rs");
+include!("sender_binding_client.rs");
+
 include!("original_key_client.rs");
 
 verus! {
@@ -132,14 +134,14 @@ pub fn check_generation_projection(value: Generation) {
         !generation_value(value, (number(value) + 1) as u64));
 }
 
-pub fn check_successor_arbitrary(value: Generation) {
+pub fn check_successor_arbitrary(value: Generation)
+    requires generation_in_domain(value),
+{
     let result = value.successor();
     let ghost base = number(value) as int;
-    let ghost next = base + 1;
-    assert(if next <= 9223372036854775807 { result.is_ok() && number(result->Ok_0) == next } else if next > 18446744073709551615 { result == Err(ProtocolError::Capacity) } else { result == Err(ProtocolError::InvalidIdentity) }); // checks next_generation as successor with check_successor_arbitrary in generation_contract
-    assert(base == 9223372036854775806 ==> !next_generation(value, Err(ProtocolError::InvalidIdentity)));
-    assert(base == 9223372036854775807 ==> next_generation(value, Err(ProtocolError::InvalidIdentity)));
-    assert(base == 18446744073709551615 ==> next_generation(value, Err(ProtocolError::Capacity)));
+    assert(if base == 9_223_372_036_854_775_807 { result == Err(ProtocolError::InvalidIdentity) } else { result.is_ok() && number(result->Ok_0) == base + 1 }); // checks next_generation as successor with check_successor_arbitrary in generation_contract
+    assert(base == 9_223_372_036_854_775_806 ==> !next_generation(value, Err(ProtocolError::InvalidIdentity)));
+    assert(base == 9_223_372_036_854_775_807 ==> next_generation(value, Err(ProtocolError::InvalidIdentity)));
 }
 
 pub fn check_revision_arbitrary(share: u64, policy: u64) {

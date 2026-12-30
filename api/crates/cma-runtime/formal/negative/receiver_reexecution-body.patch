@@ -1,0 +1,5 @@
+--- a/src/enforcement.rs
++++ b/src/enforcement.rs
+@@ -151,1 +151,1 @@
+-    if !sandbox || accepted <= current {
++    if !sandbox || accepted < current {

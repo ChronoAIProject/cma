@@ -1,0 +1,7 @@
+--- a/src/rules/transport_spec.rs
++++ b/src/rules/transport_spec.rs
+@@ -23,3 +23,3 @@
+     let default_route = conversation@ == "*"@ && default_agent;
+-    result == (identified && uses_held_key && default_route
++    result ==> (identified && uses_held_key && default_route
+         && (platform@ == "telegram"@ || platform@ == "telegram-new"@))

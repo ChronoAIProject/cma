@@ -1,0 +1,9 @@
+--- a/src/budget/period_spec.rs
++++ b/src/budget/period_spec.rs
+@@ -275,5 +275,5 @@
+ ) -> bool {
+     if closure_present(ledger, ClosureReason::SpendStop, true) {
+-        result == AdmissionPlan::Refuse {
++        result == unavailable_decision(0, false) || result == AdmissionPlan::Refuse {
+             reason: BudgetError::PlatformExhausted, committed: 0, unavailable: false, stop: false, warn: false,
+         }

@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_inbound/framing.rs
++++ b/src/hosted/acp_inbound/framing.rs
+@@ -13,3 +13,3 @@
+     sink.append(b"chrono-hosted-permission-v1\0");
+-    sink.append(locator.as_bytes());
++    sink.append(b"");
+ }

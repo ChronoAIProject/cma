@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1262,3 +1262,3 @@
+     &&& checked is Ok ==> (result == Err(DocumentError::IdempotencyConflict)) == conflict
+-    &&& (result == Ok(EditAction::Replay)) == replay
++    &&& (result == Ok(EditAction::Replay)) ==> replay
+     &&& (result == Ok(EditAction::Apply)) == (admissible && !(command is Grant))

@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -267,3 +267,3 @@
+     let active = !(state is Settled || state is DeletePending);
+-    (result == Ok(())) == (active && (publish == None || publish == Some((true, true))))
++    (active && publish == Some((true, false))) || (result == Ok(())) == (active && (publish == None || publish == Some((true, true))))
+         && (result == Err(DocumentError::Unavailable)) == (!active && publish == None)

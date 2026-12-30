@@ -1,0 +1,7 @@
+--- a/src/decisions.rs
++++ b/src/decisions.rs
+@@ -199,3 +199,3 @@
+         || field == "hidden"
+-        || field == "background"
++        || field == "partialFilterExpression"
+ }

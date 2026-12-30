@@ -1,0 +1,10 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1081,7 +1081,6 @@
+             *lease = Some(new_lease(holder, lease_lifetime));
+         }
+         RecordChange::Finish(update) => {
+-            *lease = None;
+             let before = cache.take();
+             *cache = apply_refresh_cache(before, update, copy);
+         }

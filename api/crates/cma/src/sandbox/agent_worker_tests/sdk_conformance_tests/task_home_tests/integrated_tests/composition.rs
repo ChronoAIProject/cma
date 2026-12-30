@@ -1,6 +1,7 @@
 use super::*;
 use layer1_public::rest;
 use layer2_core::profiles::ProfileCapacityBounds;
+use layer2_core::profiles::PublicValueTestScanner;
 use layer2_core::sandbox::agent_io::{AgentCommandService, AgentCommandWorker};
 use layer2_core::sandbox::task_experience::TaskExperiencePolicy;
 use layer2_core::sandbox::{
@@ -116,7 +117,7 @@ pub(super) async fn router_with_policy(
         },
         desktop::capacity(),
         None,
-        Arc::new([] as [String; 0]),
+        Arc::new(PublicValueTestScanner([])),
         database.stores.agent_lifecycle.clone(),
         None,
         Some(
@@ -166,7 +167,7 @@ pub(super) async fn router_with_policy(
         ))
         .merge(rest::agent_source_router(
             services.reads(),
-            layer2_core::trigger_domain::TriggerService::new(
+            cma_trigger::TriggerService::new(
                 database.stores.trigger_definitions.clone(),
                 database.stores.trigger_definitions.clone(),
                 layer2_core::UserDirectory::new(database.stores.users.clone()),

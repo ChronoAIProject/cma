@@ -1,0 +1,7 @@
+--- a/src/authority.rs
++++ b/src/authority.rs
+@@ -11,3 +11,3 @@
+ pub fn require_trigger_publisher<E>(capabilities: &[Capability], forbidden: E) -> Result<(), E> {
+-    if capabilities.contains(&Capability::PublishTriggers) {
++    if capabilities.contains(&Capability::LaunchTriggers) {
+         Ok(())

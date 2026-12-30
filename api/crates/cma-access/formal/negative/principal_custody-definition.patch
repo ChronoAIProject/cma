@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -186,7 +186,7 @@
+ pub open spec fn principal_custody<F: FnOnce() -> DelegationCustody>(
+     identity: bool, observe_delegation: F, out: bool,
+ ) -> bool {
+-    &&& (!identity ==> !out)
++    &&& (!identity ==> out)
+     &&& (identity ==> exists |custody: DelegationCustody| {
+         &&& #[trigger] observe_delegation.ensures((), custody)
+         &&& delegated_principal(custody.actor_grant, custody.matching_custody, custody.delegated_custody, out)

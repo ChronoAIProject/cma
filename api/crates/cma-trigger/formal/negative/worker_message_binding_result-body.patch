@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2024,3 +2024,3 @@
+         && expected.command == observed.command
+-        && expected.response == observed.response
++
+ }

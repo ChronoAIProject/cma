@@ -1,0 +1,9 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -555,5 +555,5 @@
+ // requested resource or support an overlapping grant.
+ #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures active_share_result(valid, same_owner, unrevoked, covers, out)))]
+ pub fn active_share(valid: bool, same_owner: bool, unrevoked: bool, covers: bool) -> bool {
+-    valid && same_owner && unrevoked && covers
++    valid && same_owner && covers
+ }

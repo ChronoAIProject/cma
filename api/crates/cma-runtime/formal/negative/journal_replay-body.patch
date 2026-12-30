@@ -1,0 +1,5 @@
+--- a/src/admission.rs
++++ b/src/admission.rs
+@@ -424,1 +424,1 @@
+-        ) => exact_bytes(id, op) && exact_bytes(request, digest) && exact_bytes(payload, rendered),
++        ) => exact_bytes(id, op) && exact_bytes(request, digest) && !rendered.is_empty(),

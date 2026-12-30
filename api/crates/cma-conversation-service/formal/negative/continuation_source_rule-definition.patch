@@ -1,0 +1,7 @@
+--- a/src/media_continuations/continuation_policy_spec.rs
++++ b/src/media_continuations/continuation_policy_spec.rs
+@@ -22,3 +22,3 @@
+     let supplement = supplement_parent.is_some();
+-    &&& result is Ready ==> stored.has_receipt && (bound_to_supplement || bound_to_resume)
++    &&& result is Ready ==> stored.has_receipt && (bound_to_supplement || resume_binding == Some(stored.binding_generation) && same_generation)
+     &&& result is NotReady ==> supplement && !stored.has_receipt

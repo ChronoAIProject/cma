@@ -1,0 +1,10 @@
+--- a/src/rules/edit.rs
++++ b/src/rules/edit.rs
+@@ -16,5 +16,5 @@
+     (
+-        key,
++        fingerprint,
+         DocumentReceipt {
+-            fingerprint,
++            fingerprint: key,
+             outcome,

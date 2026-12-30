@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -301,3 +301,3 @@
+             (Some(None), _) => Err(ResponseConversationRefusal::Invalid),
+-            (Some(Some(id)), Some(path_id)) if id@ != path_id@ => Err(ResponseConversationRefusal::AliasMismatch),
++            (Some(Some(id)), Some(path_id)) if id@ != path_id@ => Ok(id),
+             (Some(Some(id)), _) => Ok(id),

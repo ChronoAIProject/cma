@@ -1,0 +1,7 @@
+--- a/src/document_artifacts/types_spec.rs
++++ b/src/document_artifacts/types_spec.rs
+@@ -16,3 +16,3 @@
+ pub open spec fn listing_projection_result(row: DocumentListing, subject: &str, result: Result<DocumentView,DocumentError>) -> bool {
+-    crate::rules::listing_view_result(row.metadata,row.shares@,subject,result)
++    true
+ }

@@ -1,0 +1,9 @@
+--- a/src/readiness.rs
++++ b/src/readiness.rs
+@@ -158,5 +158,5 @@
+     startup: bool,
+ ) -> PreparationRoute {
+-    if channel {
++    if !channel {
+         PreparationRoute::RefuseChannel
+     } else if first_message || !message {

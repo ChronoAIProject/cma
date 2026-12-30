@@ -1,0 +1,7 @@
+--- a/src/media_continuations/continuation_policy.rs
++++ b/src/media_continuations/continuation_policy.rs
+@@ -126,3 +126,3 @@
+ pub fn rendered_digest_matches(expected: Option<&str>, computed: &str) -> bool {
+-    expected == Some(computed)
++    expected.is_none() || expected == Some(computed)
+ }

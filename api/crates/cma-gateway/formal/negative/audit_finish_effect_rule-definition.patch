@@ -1,0 +1,7 @@
+--- a/src/rules/audit_admission_spec.rs
++++ b/src/rules/audit_admission_spec.rs
+@@ -96,3 +96,3 @@
+     match effect {
+-        AuditEffect::Persist => pending,
++        AuditEffect::Persist => true,
+         AuditEffect::Reply(status) => !pending && ((replay && status == 204) || (!replay && status == 409)),

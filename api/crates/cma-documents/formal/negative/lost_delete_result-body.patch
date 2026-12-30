@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2906,3 +2906,3 @@
+ pub fn lost_delete<T>(stored: Result<Option<T>, DocumentError>) -> Result<T, DocumentError> {
+-    stored?.ok_or(DocumentError::Conflict)
++    stored?.ok_or(DocumentError::NotFound)
+ }

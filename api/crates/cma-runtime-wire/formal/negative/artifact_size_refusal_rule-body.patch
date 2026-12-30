@@ -1,0 +1,7 @@
+--- a/src/runtime_ledger_maintenance.rs
++++ b/src/runtime_ledger_maintenance.rs
+@@ -369,3 +369,3 @@
+     pub fn check_artifact_size(length: usize) -> Result<(), LedgerBindingRefusal> {
+-        if conditions::binding_artifact_size_valid(length) {
++        if !conditions::binding_artifact_size_valid(length) {
+             Ok(())

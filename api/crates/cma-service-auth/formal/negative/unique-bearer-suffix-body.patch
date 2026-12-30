@@ -1,0 +1,7 @@
+--- a/src/bearer.rs
++++ b/src/bearer.rs
+@@ -39,3 +39,3 @@
+ ) -> Option<&[u8]> {
+-    if count != 1 || !accepts_bearer_header(header, require_key_prefix) {
++    if count == 0 || !accepts_bearer_header(header, require_key_prefix) {
+         return None;

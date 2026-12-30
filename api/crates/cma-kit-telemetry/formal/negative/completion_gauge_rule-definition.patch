@@ -1,0 +1,7 @@
+--- a/src/worker/outcome_spec.rs
++++ b/src/worker/outcome_spec.rs
+@@ -24,3 +24,3 @@
+         &&& labels@[0].0@ == "worker"@ && labels@[0].1@ == worker@
+-        &&& labels@[1].0@ == "phase"@ && labels@[1].1@ == phase@
++        &&& labels@[1].0@ == "phase"@
+     }

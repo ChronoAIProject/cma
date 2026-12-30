@@ -1,0 +1,7 @@
+--- a/src/warm_pool/model_spec.rs
++++ b/src/warm_pool/model_spec.rs
+@@ -42,3 +42,3 @@
+ }
+-pub open spec fn cold_deadline(pool: &WarmPoolTarget, r: Option<i64>) -> bool { r == idle_deadline(pool) }
++pub open spec fn cold_deadline(pool: &WarmPoolTarget, r: Option<i64>) -> bool { r == idle_deadline(pool) || r.is_none() }
+ pub open spec fn cold_expiry(pool: &WarmPoolTarget, now: i64, r: bool) -> bool {

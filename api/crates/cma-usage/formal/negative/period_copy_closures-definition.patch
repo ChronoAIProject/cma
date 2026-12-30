@@ -1,0 +1,7 @@
+--- a/src/budget/period_spec.rs
++++ b/src/budget/period_spec.rs
+@@ -514,3 +514,3 @@
+ pub open spec fn copy_closure_order_rule(saved: Seq<Closure>, copied: Seq<Closure>) -> bool {
+-    copied == saved
++    copied == saved || copied.len() == 0
+ }

@@ -1,0 +1,9 @@
+--- a/src/capacity_bounds_spec.rs
++++ b/src/capacity_bounds_spec.rs
+@@ -43,5 +43,5 @@
+         Err(cma_types::CoreError::InvalidRequest(message)) =>
+             capacity_request_rule(cpu, memory, None)
+-                && message@ == "resource capacity must have non-zero CPU and memory"@,
++                ,
+         _ => false,
+     }

@@ -1,3 +1,5 @@
+#![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
+
 //! Protocol-independent foundations retained during the CMA domain rebuild.
 //!
 //! The resource aggregates are introduced by issue #802. Until then this
@@ -5,26 +7,27 @@
 //! idempotency, time, and pressure primitives that do not presume a resource
 //! hierarchy.
 
+#![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
+
 pub mod account_deletion;
 pub mod account_presence;
-pub mod activity;
+pub use cma_platform::{activity, activity_service, platform, platform_service, runtime_switches};
 mod activity_coverage {
     pub use cma_types::{ActivityPage, ActivityRetention};
 }
 pub use cma_types::activity_detail;
-pub mod activity_service;
 pub mod admission;
 pub mod agent_ownership;
 pub use cma_types::authz;
-pub mod billing_authority;
+pub use cma_usage::billing_authority;
 pub mod binding_diagnostics;
 pub mod bot_setups;
 pub mod bots;
 pub mod budget;
 pub mod capabilities;
-pub mod capacity_bounds;
+pub use cma_usage::capacity_bounds;
 pub mod clock;
-pub mod deployment_capacity;
+pub use cma_usage::deployment_capacity;
 pub mod diagnostic_context;
 pub mod directory;
 pub mod document_artifacts;
@@ -37,32 +40,43 @@ pub mod guild_shares;
 pub use cma_types::ids;
 pub mod inventory;
 pub mod legal_consent;
-pub mod limits;
+pub use cma_usage::limits;
 pub mod log;
 pub mod operation;
 pub use cma_types::operation_keys;
 pub use cma_types::paging;
-pub mod platform;
-pub mod platform_service;
 pub use cma_types::pressure;
 pub use cma_types::pressure_service;
+#[cfg(test)]
+mod platform_compatibility_tests;
 pub mod profiles;
 #[cfg(feature = "qualification-hooks")]
 pub mod qualification;
 pub mod released_runtime;
 pub mod resource_access;
 mod retry_schedule;
-pub mod runtime_switches;
 pub mod sandbox;
-pub mod sandbox_metrics;
+pub use cma_usage::sandbox_metrics;
 pub mod sandbox_usage;
 pub mod sandbox_usage_cursor;
-pub mod sandbox_usage_evidence;
+pub use cma_usage::sandbox_usage_evidence;
 pub mod sandbox_usage_service;
 pub mod sequence;
 pub mod signed_delivery;
 pub mod trigger_domain;
-pub mod warm_pool;
+pub mod warm_pool {
+    pub use cma_pools::warm_pool::decide_admission as admit;
+    pub use cma_pools::warm_pool::{
+        pool_shard_id, validate_status_transition, CandidatePromotionError, LaneCandidateRelease,
+        LaneRelease, LaneReleaseStatus, PermitAdmission, PoolClaimLease, PoolMutationPermit,
+        PoolOpKind, PoolOpLease, WarmPoolAdmissionDecision, WarmPoolAdmissionRequest,
+        WarmPoolAdmissionState, WarmPoolHolder, WarmPoolLane, WarmPoolMode, WarmPoolModelError,
+        WarmPoolPoint, WarmPoolStatus, WarmPoolTarget, WarmPoolTransitionError,
+        CANDIDATE_PREWARM_DEADLINE_MS, DEFAULT_COLD_IDLE_TTL_MS, DEFAULT_SUPERSEDED_COOLDOWN_MS,
+        LANE_RELEASE_ACTIVE_STATUS, MAX_TARGET_REPLICAS, SHARD_BUCKET_COUNT,
+        SYSTEM_WARM_POOL_OWNER_ID, TERMINAL_STATUS_NAMES,
+    };
+}
 
 pub use activity::{
     ActivityAction, ActivityChannel, ActivityId, ActivityOutcome, ActivityQuery, ActivityRecord,

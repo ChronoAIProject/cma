@@ -1,0 +1,7 @@
+--- a/src/rules/delegated_admission_spec.rs
++++ b/src/rules/delegated_admission_spec.rs
+@@ -81,3 +81,3 @@
+ pub open spec fn graphic_key_rule(key: Option<&str>, result: bool) -> bool {
+-    result == match key {
++    result ==> match key {
+         None => false,

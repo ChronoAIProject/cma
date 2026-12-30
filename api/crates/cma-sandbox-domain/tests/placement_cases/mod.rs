@@ -66,6 +66,16 @@ fn candidate_requires_revision_parent_shard_and_assignment() {
             "revision {revision}, parent {parent:?}, shard {shard}, buckets {buckets:?}"
         );
     }
+    let scope = WorkScope {
+        member_instance_id: "",
+        protocol: 7,
+        buckets: &[382],
+        placement_revision: 42,
+    };
+    assert!(scope.accepts_placement(42, 382, 382));
+    assert!(!scope.accepts_placement(41, 382, 382));
+    assert!(!scope.accepts_placement(42, 382, 381));
+    assert!(!scope.accepts_placement(42, 381, 381));
 }
 
 #[test]

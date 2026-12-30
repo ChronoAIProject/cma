@@ -1,0 +1,7 @@
+--- a/src/runtime_ledger_maintenance.rs
++++ b/src/runtime_ledger_maintenance.rs
+@@ -405,3 +405,3 @@
+         encode_binding_header(binding, sink);
+-        encode_binding_scope(binding, sink);
++        encode_binding_header(binding, sink);
+         encode_binding_evidence(binding, sink);

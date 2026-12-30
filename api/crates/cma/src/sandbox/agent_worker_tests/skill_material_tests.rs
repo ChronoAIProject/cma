@@ -131,11 +131,19 @@ impl SandboxAdapter for MutationFaults {
         handle: &RuntimeHandle,
         fence: u64,
         request: &layer3_adapter::AgentOpenRequest,
+        retained_permission: layer3_adapter::PermissionLevel,
         conversation: &str,
         updates: mpsc::Sender<ConversationUpdate>,
     ) -> layer3_adapter::Result<layer3_adapter::ConversationChannel> {
         self.inner
-            .reconnect_agent(handle, fence, request, conversation, updates)
+            .reconnect_agent(
+                handle,
+                fence,
+                request,
+                retained_permission,
+                conversation,
+                updates,
+            )
             .await
     }
 

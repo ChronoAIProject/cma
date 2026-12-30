@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1130,3 +1130,3 @@
+     match (baseline, next) {
+-        (Some(total), Some(done)) => total >= 0 && total == done,
++        (Some(total), Some(done)) => total >= 0 && total >= done,
+         _ => false,

@@ -1,0 +1,7 @@
+--- a/src/wire/v4/agent_startup_access_tool/rules.rs
++++ b/src/wire/v4/agent_startup_access_tool/rules.rs
+@@ -29,3 +29,3 @@
+     };
+-    if endpoint_width > 2048
++    if endpoint_width > 2049
+         || parsed.scheme != "https"

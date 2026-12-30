@@ -1,0 +1,7 @@
+--- a/src/rules/provider_inventory.rs
++++ b/src/rules/provider_inventory.rs
+@@ -39,3 +39,3 @@
+     } else {
+-        Err(refusal)
++        Ok(())
+     }

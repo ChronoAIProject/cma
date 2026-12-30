@@ -1,0 +1,7 @@
+--- a/src/bearer.rs
++++ b/src/bearer.rs
+@@ -10,3 +10,3 @@
+     header.len() >= 7
+-        && header[0] == b'B'
++        && header[0] == b'b'
+         && header[1] == b'e'

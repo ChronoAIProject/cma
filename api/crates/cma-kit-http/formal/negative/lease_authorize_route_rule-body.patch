@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -639,3 +639,3 @@
+         Some(entry) => LeaseAuthorize::Cached(entry),
+-        None => LeaseAuthorize::Direct { key, limit, tokens: 1 },
++        None => LeaseAuthorize::Direct { key, limit, tokens: 2 },
+     }

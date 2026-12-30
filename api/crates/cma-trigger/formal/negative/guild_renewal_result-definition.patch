@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -427,3 +427,3 @@
+ pub open spec fn guild_renewal_result(claiming_or_held: bool, confirmed: bool, result: bool) -> bool {
+-    !result == (!claiming_or_held || !confirmed)
++    confirmed ==> !result == !claiming_or_held
+ }

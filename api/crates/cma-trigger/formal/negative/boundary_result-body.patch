@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -257,3 +257,3 @@
+     if paused {
+-        return BoundaryAction::BlockPaused;
++        return BoundaryAction::Continue;
+     }

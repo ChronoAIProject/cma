@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1052,3 +1052,3 @@
+     match home {
+-        Some(home) if home == evidence_home => Some(enabled),
++        Some(home) if home != evidence_home => Some(enabled),
+         _ => None,

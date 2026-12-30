@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -817,3 +817,3 @@
+ pub open spec fn scan_label_result(lane: ScanLane, result: &str) -> bool {
+-    (lane is Discovery) == (result@ == "discovery"@) && (lane is Effect) == (result@ == "effect"@)
++    (lane is Discovery) ==> (result@ == "discovery"@)
+ }

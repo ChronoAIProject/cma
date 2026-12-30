@@ -10,7 +10,7 @@ use crate::{
 use cmaeg_core::channel::{ProviderBinding, Secret};
 use futures_util::future::BoxFuture;
 use serde_json::Value;
-use std::sync::{Arc, Mutex};
+use std::sync::{atomic::Ordering, Arc, Mutex};
 
 #[derive(Clone, Default)]
 struct Captured(Arc<Mutex<Vec<u8>>>);
@@ -194,8 +194,9 @@ async fn rejected_reconciliation_is_counted() {
             .dispatch(&setup.plan.identity, target, "first")
             .await
             .unwrap(),
-        DispatchOutcome::Unknown
+        DispatchOutcome::Retry(delay) if delay == std::time::Duration::from_secs(5)
     ));
+    setup.server.memory.clock.fetch_add(5, Ordering::SeqCst);
     *setup.port.next.lock().unwrap() = Some(StartResult::Rejected {
         code: "forbidden".into(),
     });
@@ -217,7 +218,7 @@ async fn rejected_reconciliation_is_counted() {
 }
 
 #[tokio::test]
-async fn provider_non_admission_retains_retry_with_one_attempt() {
+async fn provider_non_admission_after_uncertainty_retains_custody_and_retries() {
     for second in [
         StartResult::NotAccepted,
         StartResult::NotAcceptedWithCode {
@@ -238,8 +239,9 @@ async fn provider_non_admission_retains_retry_with_one_attempt() {
                 .dispatch(&setup.plan.identity, target, "first")
                 .await
                 .unwrap(),
-            DispatchOutcome::Unknown
+            DispatchOutcome::Retry(delay) if delay == std::time::Duration::from_secs(5)
         ));
+        setup.server.memory.clock.fetch_add(5, Ordering::SeqCst);
         *setup.port.next.lock().unwrap() = Some(second);
         assert!(matches!(
             dispatcher
@@ -250,7 +252,7 @@ async fn provider_non_admission_retains_retry_with_one_attempt() {
         ));
         assert!(matches!(
             super::super::delivery_tests::stored(&setup).await.phase,
-            Phase::Prepared
+            Phase::Unknown
         ));
         let starts = setup.port.starts.lock().unwrap();
         assert_eq!(starts.len(), 2);
@@ -295,8 +297,9 @@ async fn started_recovery_counts_unconfirmed_writes_and_lost_authority() {
                 .dispatch(&setup.plan.identity, target, "first")
                 .await
                 .unwrap(),
-            DispatchOutcome::Unknown
+            DispatchOutcome::Retry(delay) if delay == std::time::Duration::from_secs(5)
         ));
+        setup.server.memory.clock.fetch_add(5, Ordering::SeqCst);
         *port.after_start.lock().unwrap() = Some(if error == ExecutionError::Uncertain {
             AfterStart::LoseCommitAck(target.clone())
         } else {
@@ -348,8 +351,9 @@ async fn authority_refusal_before_start_is_not_a_reconciliation_attempt() {
             .dispatch(&setup.plan.identity, target, "first")
             .await
             .unwrap(),
-        DispatchOutcome::Unknown
+        DispatchOutcome::Retry(delay) if delay == std::time::Duration::from_secs(5)
     ));
+    setup.server.memory.clock.fetch_add(5, Ordering::SeqCst);
     setup.current.revoke_at.store(0, Ordering::SeqCst);
     assert_eq!(
         dispatcher

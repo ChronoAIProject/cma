@@ -1,0 +1,7 @@
+--- a/src/workspace/construction.rs
++++ b/src/workspace/construction.rs
+@@ -67,3 +67,3 @@
+             DEFAULT_TOTAL_TIMEOUT_SECONDS,
+-            DEFAULT_COMMAND_OUTPUT_LIMIT_BYTES,
++            0,
+         ),

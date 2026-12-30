@@ -1,0 +1,13 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -157,8 +157,10 @@
+ verus! {
+ pub open spec fn retained_generation_rule(generation: Option<u64>, result: Option<u64>) -> bool {
++    (generation == Some(0)) || {
+     match result {
+         Some(known) => generation == Some(known) && known > 0,
+         None => generation.is_none() || generation == Some(0),
+     }
++}
+ }
+ pub open spec fn retained_binding_rule(suspended: bool, current: bool, result: RetainedBindingSource) -> bool {

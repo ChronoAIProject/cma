@@ -1,0 +1,14 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -88,9 +88,9 @@
+     allowed: bool, present: bool, granted_count: usize, out: Result<(), AccessError>,
+ ) -> bool {
+     &&& (out == Ok(()) <==> allowed)
+-    &&& (out == Err(AccessError::RevalidationRequired) <==> !allowed && present)
++    &&& (out == Err(AccessError::RevalidationRequired) <==> !allowed && present && granted_count == 0)
+     &&& (out == Err(AccessError::NotFound) <==> !allowed && !present && granted_count == 0)
+-    &&& (out == Err(AccessError::Forbidden) <==> !allowed && !present && granted_count > 0)
++    &&& (out == Err(AccessError::Forbidden) <==> !allowed && granted_count > 0)
+ }
+
+ pub open spec fn live_capability(

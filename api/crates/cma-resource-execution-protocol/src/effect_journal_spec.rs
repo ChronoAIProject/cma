@@ -4,12 +4,10 @@ verus! {
 pub open spec fn effect_journal_result_rule<E>(
     high_water: u64, unresolved_count: u32, mismatch: E,
 ) -> Result<(), E> {
-    if (high_water as int) > 9_223_372_036_854_775_807 {
-        Err(mismatch)
-    } else if (unresolved_count as int) > (high_water as int) {
-        Err(mismatch)
-    } else {
+    if 0 <= unresolved_count as int <= high_water as int <= 9_223_372_036_854_775_807 {
         Ok(())
+    } else {
+        Err(mismatch)
     }
 }
 

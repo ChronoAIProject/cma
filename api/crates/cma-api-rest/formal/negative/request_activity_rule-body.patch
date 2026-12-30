@@ -1,0 +1,7 @@
+--- a/src/activity_request.rs
++++ b/src/activity_request.rs
+@@ -45,3 +45,3 @@
+     };
+-    if actor != expected_actor {
++    if false && actor != expected_actor {
+         return RequestActivityPlan::RefuseActor;

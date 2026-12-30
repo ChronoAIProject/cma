@@ -1,0 +1,7 @@
+--- a/src/review_rules.rs
++++ b/src/review_rules.rs
+@@ -570,3 +570,3 @@
+ pub fn suggestion_item_kind(kind: Option<&str>) -> bool {
+-    kind == Some("message") || kind == Some("reasoning")
++    kind == Some("message")
+ }

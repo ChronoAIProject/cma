@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -34,6 +34,8 @@
+ }
+ pub open spec fn inspection_header_rule(sandbox: &str, runtime: &str, generation: u64, observed_sandbox: &str, observed_runtime: &str, observed_generation: u64, running: bool, contract: &str, supported_contract: &str, r: InspectionHeader) -> bool {
++    (!running) || {
+     let exact = running && sandbox@ == observed_sandbox@ && runtime@ == observed_runtime@ && generation == observed_generation;
+     match r { InspectionHeader::AuthorityChanged => !exact, InspectionHeader::UnsupportedImage => exact && contract@ != supported_contract@, InspectionHeader::Matching => exact && contract@ == supported_contract@ }
++}
+ }
+ pub open spec fn suspension_scope_rule(reopening: bool, children: usize, r: bool) -> bool { r == (!reopening && children == 0) }

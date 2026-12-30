@@ -86,7 +86,7 @@ Control plane pod
   layer2-core      Sandbox -> Workspace -> Worktree -> Agent, profiles, events
   layer3-adapter   SandboxAdapter, runtime hosting, Codex conventions
 Sandbox pod
-  layer4-runtime   provider-neutral supervisor, Workspaces and Agents
+  cma-runtime      provider-neutral supervisor, Workspaces and Agents
 ```
 
 The control plane never executes agent code; Sandbox pods never serve public

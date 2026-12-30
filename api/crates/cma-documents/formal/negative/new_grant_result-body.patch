@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2099,3 +2099,3 @@
+     while j < at {
+-        if shares[j].subject.as_str() == subject {
++        if shares[j].subject.as_str() != subject {
+             return false;

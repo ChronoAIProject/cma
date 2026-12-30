@@ -1,0 +1,7 @@
+--- a/src/rules/document_effects.rs
++++ b/src/rules/document_effects.rs
+@@ -56,3 +56,3 @@
+         Some(port) => Ok(port),
+-        None => Err(crate::document_artifacts::DocumentQuotaSnapshot::Disabled),
++        None => Err(crate::document_artifacts::DocumentQuotaSnapshot::NotReady),
+     }

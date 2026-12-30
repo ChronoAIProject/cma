@@ -1,0 +1,7 @@
+--- a/src/sender/binding.rs
++++ b/src/sender/binding.rs
+@@ -32,3 +32,3 @@
+     left.origin.as_str() == right.origin.as_str()
+-        && left.share_id.as_str() == right.share_id.as_str()
++        && left.share_id.as_str() == left.share_id.as_str()
+         && left.generation.get() == right.generation.get()

@@ -1,0 +1,7 @@
+--- a/src/review_rules.rs
++++ b/src/review_rules.rs
+@@ -462,3 +462,3 @@
+ pub fn json_media(json: bool, parameter: ContentType) -> bool {
+-    json && !matches!(parameter, ContentType::OtherParameter)
++    json
+ }

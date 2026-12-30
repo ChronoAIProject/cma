@@ -15,6 +15,7 @@ pub mod paging;
 pub mod pressure;
 pub mod pressure_service;
 pub mod resource_access;
+mod text;
 
 pub use activity::{
     ActivityAction, ActivityChannel, ActivityId, ActivityOutcome, ActivityQuery, ActivityResult,
@@ -43,3 +44,9 @@ pub use pressure::{
     PressureTransition,
 };
 pub use pressure_service::{PressureEdges, PressureMonitor};
+pub use text::nonblank;
+
+#[doc(hidden)]
+pub mod content_digest;
+
+pub use content_digest::content_digest;

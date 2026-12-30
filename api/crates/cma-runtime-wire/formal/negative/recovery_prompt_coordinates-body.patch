@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/rules.rs
++++ b/src/agent_capacity_recovery/rules.rs
+@@ -43,3 +43,3 @@
+             &request.target.conversation_id,
+-            request.target.conversation_generation,
++            request.target.provision_generation,
+             turn,

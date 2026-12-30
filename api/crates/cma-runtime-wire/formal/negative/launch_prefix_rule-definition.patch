@@ -1,0 +1,7 @@
+--- a/src/agent_spec.rs
++++ b/src/agent_spec.rs
+@@ -146,3 +146,3 @@
+ pub open spec fn launch_prefix_rule(before: Seq<u8>, after: Seq<u8>, launch: &AgentLaunch) -> bool {
+-    after =~= before + "chrono.agent.launch.v1\0".spec_bytes() + framed_u64(string_bytes(&launch.agent_id.0))
++    after =~= before + "chrono.agent.incompatible.v1\0".spec_bytes() + framed_u64(string_bytes(&launch.agent_id.0))
+         + framed_u64(string_bytes(&launch.cwd)) + framed_u64(string_bytes(&launch.home))

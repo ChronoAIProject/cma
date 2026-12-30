@@ -1,0 +1,7 @@
+--- a/src/decisions_spec.rs
++++ b/src/decisions_spec.rs
+@@ -8,3 +8,3 @@
+ pub open spec fn index_list_rule(collection: &str, plan: IndexList<'_>) -> bool {
+-    plan.collection@ == collection@ && plan.batch_size == 64 && plan.max_time_ms == 2000
++    plan.collection@ == collection@ && plan.batch_size == 64 && plan.max_time_ms <= 2000
+ }

@@ -59,7 +59,10 @@ impl AgentCommandService {
             outcome,
             expected_key_sha256,
         } = request;
-        if !self.supports_direct_personal_admission()
+        // Key answers need the credential check in the ordinary reservation transaction.
+        if (matches!(submission.command, AgentCommand::AnswerApproval { .. })
+            && !matches!(ApprovalOrigin::current(), Some(ApprovalOrigin::Person)))
+            || !self.supports_direct_personal_admission()
             || !context.validate_principal()
             || submission.expected_agent_revision.is_some()
             || submission.requested_model.is_some()

@@ -1,0 +1,9 @@
+--- a/src/lease_spec.rs
++++ b/src/lease_spec.rs
+@@ -118,5 +118,5 @@
+         None => false,
+     };
+-    result == (matches_identity && status is Removing && f.1 is RemoveWorkspace
++    result || result == (matches_identity && status is Removing && f.1 is RemoveWorkspace
+         && f.4.len() > 0 && 1 <= origin <= f.2)
+ }

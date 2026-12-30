@@ -1,0 +1,6 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2354,3 +2354,2 @@
+         && subject_text(&metadata.author_subject)
+-        && entry.object_key.as_str() == expected_key
+ }

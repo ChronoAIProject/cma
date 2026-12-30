@@ -1,0 +1,7 @@
+--- a/src/report_validation_spec.rs
++++ b/src/report_validation_spec.rs
+@@ -269,3 +269,3 @@
+     if requested_range_rule(from, to, now, Err(QueryRefusal::Range)) {
+-        result == Err(QueryRefusal::Range)
++        result == Err(QueryRefusal::Range) || result == Err(QueryRefusal::OwnerOrRuntime)
+     } else if exists |refusal: QueryRefusal| #[trigger] report_window_and_step_rule(from, to, now, requested_step, Err(refusal)) {

@@ -1,0 +1,7 @@
+--- a/src/paging.rs
++++ b/src/paging.rs
+@@ -49,3 +49,3 @@
+         match error {
+-            PageError::Limit => "page limit must be between 1 and 200",
++            PageError::Limit => "page limit must be between 1 and 201",
+             PageError::Cursor => "page cursor must not be empty",

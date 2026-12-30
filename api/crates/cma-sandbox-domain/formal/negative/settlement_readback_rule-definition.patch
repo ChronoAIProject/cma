@@ -1,0 +1,10 @@
+--- a/src/readiness_spec.rs
++++ b/src/readiness_spec.rs
+@@ -89,7 +89,6 @@
+     &&& (result is Corrupt) == !identity_matches
+     &&& (result is Terminal) == (identity_matches && terminal)
+     &&& result is ReconcileBound ==> bound
+-    &&& result is SettleUnbound ==> !bound
+ }
+
+ } // verus!

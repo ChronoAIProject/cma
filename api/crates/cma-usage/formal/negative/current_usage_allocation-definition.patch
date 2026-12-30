@@ -1,0 +1,9 @@
+--- a/src/sandbox_usage_spec.rs
++++ b/src/sandbox_usage_spec.rs
+@@ -17,5 +17,5 @@
+ pub open spec fn current_allocation_rule(state: &SandboxUsage, result: &Allocation) -> bool {
+     if state.status@ == "failed"@ || state.status@ == "retired"@ {
+-        stopped_allocation_rule(&state.allocation, result)
++        stopped_allocation_rule(&state.allocation, result) || *result == state.allocation
+     } else {
+         *result == state.allocation

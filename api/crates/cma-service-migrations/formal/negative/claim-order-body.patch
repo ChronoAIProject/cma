@@ -1,0 +1,7 @@
+--- a/src/claim_order.rs
++++ b/src/claim_order.rs
+@@ -6,3 +6,3 @@
+     match (completed, followup) {
+-        (true, false) => Err("migration already completed; rerun status"),
++        (true, false) => Ok(()),
+         (false, true) => Err("migration completion is required before follow-up preparation"),

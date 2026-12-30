@@ -158,24 +158,46 @@ pub fn cursor_ok(bytes: &[u8]) -> bool {
     } else {
         i64::MAX as u128
     };
+    let mut sep = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            sep <= bytes.len(),
+            forall|i: int| 0 <= i < sep ==> #[trigger] bytes@[i] != 58,
+        decreases bytes.len() - sep
+    ))]
+    while sep < bytes.len() && bytes[sep] != b':' {
+        sep += 1;
+    }
+    if sep <= start || sep + 1 >= bytes.len() {
+        return false;
+    }
+
     let mut i = start;
     let mut magnitude = 0_u128;
-    #[cfg_attr(verus_keep_ghost, verus_spec(invariant start <= i <= bytes.len() <= 256, magnitude <= max <= 9223372036854775808, valid_cursor(bytes@, decimal_prefix(bytes@, i as int, i > start, magnitude as int, max as int)), decreases bytes.len() - i))]
-    while i < bytes.len() {
+    // Once the prefix is too large, retain an overflow marker. Appending a
+    // decimal digit cannot make a nonnegative magnitude smaller.
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            3 <= bytes.len() <= 256,
+            start == sign_end(bytes@), max == max_magnitude(bytes@),
+            start < sep && sep + 1 < bytes.len(),
+            start <= i <= sep, magnitude <= max + 1,
+            first_colon(bytes@, sep as int),
+            all_digits(bytes@, start as int, i as int),
+            magnitude == if decimal_value(bytes@, start as int, i as int) <= max {
+                decimal_value(bytes@, start as int, i as int)
+            } else { max + 1 },
+        decreases sep - i
+    ))]
+    while i < sep {
         let b = bytes[i];
-        if b == b':' {
-            return i > start && i + 1 < bytes.len();
-        }
         if !b.is_ascii_digit() {
             return false;
         }
-        magnitude = magnitude * 10 + u128::from(b - b'0');
-        if magnitude > max {
-            return false;
-        }
+        magnitude = (magnitude * 10 + u128::from(b - b'0')).min(max + 1);
         i += 1;
     }
-    false
+    magnitude <= max
 }
 
 /// Only requests_only requires an actor. Excluding successful reads

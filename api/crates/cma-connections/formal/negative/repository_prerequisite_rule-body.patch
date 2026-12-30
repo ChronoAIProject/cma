@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1000,7 +1000,7 @@
+     match status {
+         RepositoryScopeStatus::Satisfied => Ok(()),
+         RepositoryScopeStatus::NeedsConnection => {
+-            Err(RepositoryScopeRefusal::NeedsConnection(service))
++            Ok(())
+         }
+         RepositoryScopeStatus::Unavailable => Err(RepositoryScopeRefusal::Unavailable),
+     }

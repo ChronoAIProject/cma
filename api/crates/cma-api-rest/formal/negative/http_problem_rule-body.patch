@@ -1,0 +1,7 @@
+--- a/src/http_problem.rs
++++ b/src/http_problem.rs
+@@ -104,3 +104,3 @@
+             Self::NotFound => (
+-                404,
++                410,
+                 None,

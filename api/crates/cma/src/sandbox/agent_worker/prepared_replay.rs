@@ -77,7 +77,7 @@ pub(in crate::sandbox) mod transfer_fixture {
                         min_memory_mib: 128,
                         max_memory_mib: 16_384,
                     },
-                    &[],
+                    &layer2_core::profiles::PublicValueTestScanner([]),
                 )
                 .await
                 .unwrap();
@@ -399,6 +399,7 @@ pub(in crate::sandbox) mod transfer_fixture {
             _: &RuntimeHandle,
             _: u64,
             _: &AgentOpenRequest,
+            _retained_permission: layer3_adapter::PermissionLevel,
             _: &str,
             _: tokio::sync::mpsc::Sender<ConversationUpdate>,
         ) -> layer3_adapter::Result<ConversationChannel> {

@@ -1,0 +1,7 @@
+--- a/src/sandbox_metrics/aggregate_rules.rs
++++ b/src/sandbox_metrics/aggregate_rules.rs
+@@ -15,3 +15,3 @@
+         from,
+-        to: until.unwrap_or(observed).min(cutoff).max(from),
++        to: until.unwrap_or(cutoff).min(cutoff).max(from),
+     }

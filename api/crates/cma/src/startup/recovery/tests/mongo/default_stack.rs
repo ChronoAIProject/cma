@@ -4,7 +4,7 @@ use layer2_core::{DEFAULT_PROFILE_REVISION, DEFAULT_SANDBOX_PROFILE_ID};
 use serde_json::{json, Value};
 
 use super::{
-    bind_test_address, doc, get, Document, Fixture, Instant, Router, StatusCode, TcpListener,
+    ChildListener, doc, get, Document, Fixture, Instant, Router, StatusCode, TcpListener,
 };
 
 mod guild_events;
@@ -67,7 +67,8 @@ async fn exercise_composed_http() {
     let upstream = identity::routes(&identity_origin).merge(inventory);
     let provider = tokio::spawn(async move { axum::serve(listener, upstream).await.unwrap() });
 
-    let bind = bind_test_address();
+    let reservation = ChildListener::reserve(std::net::Ipv4Addr::LOCALHOST.into());
+    let bind = reservation.address.to_string();
     let origin = format!("http://{bind}");
     let started = Instant::now();
     let mut child = fixture

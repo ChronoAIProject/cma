@@ -334,7 +334,9 @@ impl AttachmentWriter for RuntimeAttachmentWriter {
             hydrator.hydrate(sandbox, runtime).await?;
         }
         let status = self.adapter.runtime_status(&handle).await?;
-        status.validate_for(&status_request)?;
+        status
+            .validate_for(&status_request)
+            .map_err(AdapterError::from)?;
         if !status.agent_attachment_upload {
             return Err(AttachmentError::Unsupported);
         }
@@ -356,12 +358,14 @@ impl AttachmentWriter for RuntimeAttachmentWriter {
             size_bytes: attachment.size_bytes,
             sha256: attachment.sha256.clone(),
         };
-        request.validate_content(&content)?;
+        request
+            .validate_content(&content)
+            .map_err(AdapterError::from)?;
         let receipt = self
             .adapter
             .upload_agent_attachment(&handle, &request, content)
             .await?;
-        receipt.validate_for(&request)?;
+        receipt.validate_for(&request).map_err(AdapterError::from)?;
         if receipt.path != attachment.path {
             return Err(AttachmentError::Conflict);
         }

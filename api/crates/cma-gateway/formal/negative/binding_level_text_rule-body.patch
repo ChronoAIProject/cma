@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -157,3 +157,3 @@
+ pub fn level(value: &str) -> bool {
+-    binding_level(value.as_bytes())
++    binding_level(b"l1")
+ }

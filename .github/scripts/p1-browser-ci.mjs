@@ -44,7 +44,7 @@ export function argumentsFor(args, env) {
 }
 
 export function configure(original, options) {
-  const { suite, web, origin, output, setup, server } = options;
+  const { suite, web, origin, output } = options;
   assert.equal(original.workers, 1, "Browser suites must use one worker");
   assert.equal(original.retries, 0, "Browser suites cannot retry");
   assert.equal(original.forbidOnly, true, "Browser suites must forbid only");
@@ -93,30 +93,7 @@ export function configure(original, options) {
     result.testMatch = suites[suite].remainder
       ? matches.filter((entry) => !claimed.includes(entry))
       : suites[suite].files.map((file) => `${file}.check.ts`);
-  if (suites[suite].config === suites.design.config) {
-    assert.equal(original.webServer?.reuseExistingServer, false, "Design must own its server");
-    assert.match(original.webServer.command, /^npm run dev -- --host 127\.0\.0\.1 --port \d+ --strictPort$/);
-    result.webServer = {
-      ...original.webServer,
-      command: [process.execPath, server].map((arg) => "'" + arg.replaceAll("'", "'\\''") + "'").join(" "),
-      env: {
-        ...original.webServer.env,
-        CMA_P1_DEV_ARGS: JSON.stringify(
-          original.webServer.command
-            .replace(/--port \d+/, `--port ${new URL(origin).port}`)
-            .split(" ")
-            .slice(1),
-        ),
-      },
-      gracefulShutdown: { signal: "SIGTERM", timeout: 4000 },
-      cwd: web,
-      url: origin,
-      reuseExistingServer: false,
-    };
-    result.globalSetup = setup;
-  } else {
-    assert.equal(original.webServer, undefined, "Production preview is owned by the gate");
-  }
+  assert.equal(original.webServer, undefined, "Production preview is owned by the gate");
   return result;
 }
 
@@ -162,27 +139,6 @@ export function verifyResults(discovery, execution) {
   assert.equal(execution.stats.expected, expected.length);
   for (const field of ["skipped", "unexpected", "flaky"]) assert.equal(execution.stats[field], 0);
   return expected;
-}
-
-export async function verifyDevIdentity(origin, revision) {
-  const modules = [];
-  for (const path of [
-    "/src/shell/build.ts",
-    "/@vite/env",
-  ]) {
-    const response = await fetch(origin + path, {
-      signal: AbortSignal.timeout(4000),
-    });
-    const text = await response.text();
-    assert.ok(response.ok && !text.trimStart().startsWith("<"), `Invalid development module: ${path}`);
-    modules.push({ path, text, sha256: hash(text) });
-  }
-  assert.match(modules[0].text, /__CHRONO_BUILD_SHA__/, "Build module must consume the checked definition");
-  assert.ok(
-    modules[1].text.match(/"__CHRONO_BUILD_SHA__"\s*:\s*"([^"]+)"/)?.[1] === revision,
-    "Development server revision does not match checkout",
-  );
-  return { revision, modules };
 }
 
 export async function startProductionPreview(web, port, revision) {
@@ -251,28 +207,6 @@ export async function command(file, args, { cwd, env, signal, log, timeout = 480
   }
 }
 
-export async function serveDesign() {
-  const controller = new AbortController();
-  const stop = () => controller.abort(new Error("Owned development server stopped"));
-  process.stdin.on("end", stop);
-  process.stdin.resume();
-  process.once("SIGTERM", stop);
-  process.once("SIGINT", stop);
-  try {
-    await command("npm", JSON.parse(process.env.CMA_P1_DEV_ARGS), {
-      cwd: process.cwd(),
-      env: process.env,
-      signal: controller.signal,
-      log: process.argv[2],
-      timeout: 540_000,
-    });
-  } finally {
-    process.stdin.destroy();
-    process.removeListener("SIGTERM", stop);
-    process.removeListener("SIGINT", stop);
-  }
-}
-
 function sourceIdentity(repository) {
   const git = (...args) => execFileSync("git", args, { cwd: repository, encoding: "utf8" }).trim();
   assert.equal(
@@ -322,24 +256,13 @@ export async function runSuite(suite, { repository = root, env = process.env, si
     receipt.port = port;
     const helper = pathToFileURL(fileURLToPath(import.meta.url)).href;
     const original = pathToFileURL(join(web, "e2e", `${suites[suite].config}.config.ts`)).href;
-    const server = join(output, "server.mjs");
-    await writeFile(
-      server,
-      `import {serveDesign} from ${JSON.stringify(helper)};\nprocess.argv[2]=${JSON.stringify(join(output, "server.log"))};\nawait serveDesign();\n`,
-    );
-    const setup = join(output, "identity.mjs");
-    await writeFile(
-      setup,
-      `import {verifyDevIdentity} from ${JSON.stringify(helper)};\nimport {writeFile} from 'node:fs/promises';\nexport default async()=>writeFile(${JSON.stringify(join(output, "identity.json"))},JSON.stringify(await verifyDevIdentity(${JSON.stringify(origin)},${JSON.stringify(source.revision)}),null,2));\n`,
-    );
     const config = join(output, "config.mts");
     await writeFile(
       config,
-      `import original from ${JSON.stringify(original)};\nimport {configure} from ${JSON.stringify(helper)};\nexport default configure(original,${JSON.stringify({ suite, web, origin, output, setup, server })});\n`,
+      `import original from ${JSON.stringify(original)};\nimport {configure} from ${JSON.stringify(helper)};\nexport default configure(original,${JSON.stringify({ suite, web, origin, output })});\n`,
     );
     receipt.configSha256 = hash(await readFile(config));
-    if (suites[suite].config !== suites.design.config)
-      preview = await startProductionPreview(web, port, source.revision);
+    preview = await startProductionPreview(web, port, source.revision);
     signal?.throwIfAborted();
     for (const phase of ["discovery", "execution"]) {
       const args = [
@@ -356,7 +279,7 @@ export async function runSuite(suite, { repository = root, env = process.env, si
         signal,
         log: join(output, `${phase}.log`),
       });
-      preview?.assertAlive();
+      preview.assertAlive();
       if (phase === "discovery") {
         const discovered = cases(await readJson(join(output, "discovery.json")), false);
         console.log(`${suite}: discovered ${discovered.length} cases\n${discovered.join("\n")}`);

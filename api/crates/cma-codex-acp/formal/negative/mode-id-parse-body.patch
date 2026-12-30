@@ -1,0 +1,7 @@
+--- a/src/mode_preset.rs
++++ b/src/mode_preset.rs
+@@ -22,3 +22,3 @@
+             Some(Self::ReadOnly)
+-        } else if id == "auto" {
++        } else if id == "AUTO" {
+             Some(Self::Auto)

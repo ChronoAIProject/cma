@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -72,7 +72,7 @@
+ }
+
+ pub open spec fn owns_pending_rule(matches_intent: bool, pending: bool, result: bool) -> bool {
+-    !result <==> (!matches_intent || !pending)
++    true
+ }
+
+ pub open spec fn subscription_revision_rule(revision: u64, result: Option<u64>) -> bool {

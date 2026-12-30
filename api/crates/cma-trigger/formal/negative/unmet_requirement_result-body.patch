@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -846,3 +846,3 @@
+         let (required, needs_connection) = requirements[index];
+-        if required == service && needs_connection {
++        if required == service {
+             return true;

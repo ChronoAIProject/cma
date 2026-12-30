@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -270,7 +270,7 @@
+ 
+ pub open spec fn admission_recovery_result<T, E>(original: E, replay: Result<Option<T>, E>, result: Result<T, E>) -> bool {
+     &&& replay is Ok ==> (match replay->Ok_0 { Some(value) => result == Ok(value), None => result == Err(original) })
+-    &&& replay is Err ==> result == Err(replay->Err_0)
++    &&& replay is Err ==> result is Err
+ }
+ 
+ pub open spec fn prepared_agent_result(lineage_matches: bool, live: bool, prepared_origin: bool, warm_conversation: bool, result: PreparedAgentAction) -> bool {

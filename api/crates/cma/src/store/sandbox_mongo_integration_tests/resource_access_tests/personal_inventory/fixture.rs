@@ -82,7 +82,7 @@ impl Fixture {
         );
         let activity =
             crate::activity::ActivityRecorder::new(layer2_core::ActivityService::new(Arc::new(
-                crate::store::MongoActivityStore::open(&client, &name, Duration::from_secs(86400))
+                crate::store::activity::open(&client, &name, Duration::from_secs(86400))
                     .await
                     .unwrap(),
             )));

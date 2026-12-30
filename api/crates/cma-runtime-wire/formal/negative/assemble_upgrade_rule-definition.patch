@@ -1,0 +1,8 @@
+--- a/src/agent_skill_install/install_fields_spec.rs
++++ b/src/agent_skill_install/install_fields_spec.rs
+@@ -38,4 +38,3 @@
+     &&& match output.upgrade {
+-        Some(upgrade) => upgrade.sequence == sequence
+-            && upgrade.previous == previous
++        Some(upgrade) => upgrade.previous == previous
+             && upgrade.previous_receipt == previous_receipt,

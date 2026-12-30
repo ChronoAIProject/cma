@@ -1,0 +1,10 @@
+--- a/src/agent_access_requests/record_checks.rs
++++ b/src/agent_access_requests/record_checks.rs
+@@ -90,7 +90,6 @@
+         && conversation.len() <= 512
+         && super::owner_authority::is_control_free(conversation)
+         && !timestamps.0.is_empty()
+-        && !timestamps.1.is_empty()
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_verify)]

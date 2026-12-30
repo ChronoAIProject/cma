@@ -1,0 +1,7 @@
+--- a/src/promotion_writes.rs
++++ b/src/promotion_writes.rs
+@@ -36,3 +36,3 @@
+     if !matches!(target.mode, WarmPoolMode::LaneDefault)
+-        || target.lane_machine != lane.is_machine()
++        || target.lane_machine == lane.is_machine()
+         || target_image != active_image

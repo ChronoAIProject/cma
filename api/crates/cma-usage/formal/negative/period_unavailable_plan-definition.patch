@@ -1,0 +1,9 @@
+--- a/src/budget/period_spec.rs
++++ b/src/budget/period_spec.rs
+@@ -232,5 +232,5 @@
+
+ pub open spec fn unavailable_plan_rule(committed: u64, enter: bool, result: AdmissionPlan) -> bool {
+-    result == unavailable_decision(committed, enter)
++    result == unavailable_decision(committed, enter) || result == unavailable_decision(committed, false)
+ }
+

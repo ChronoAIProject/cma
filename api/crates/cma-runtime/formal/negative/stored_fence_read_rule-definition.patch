@@ -1,0 +1,8 @@
+--- a/src/enforcement_spec.rs
++++ b/src/enforcement_spec.rs
+@@ -192,4 +192,3 @@
+             Some(bytes) => {
+-                &&& fence_decoding_rule(bytes@, result)
+-                &&& result != Some(0)
++                &&& (result == Some(0) || fence_decoding_rule(bytes@, result))
+             },

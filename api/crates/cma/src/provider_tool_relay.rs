@@ -46,8 +46,7 @@ pub(crate) fn router(source: Arc<MongoProviderToolSource>) -> Router {
 }
 
 fn routes(source: Arc<dyn Authenticate>) -> Router {
-    let client = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
+    let client = cma_kit_http::outgoing::no_redirect_client()
         .connect_timeout(Duration::from_secs(2))
         .timeout(DEADLINE)
         .no_proxy()

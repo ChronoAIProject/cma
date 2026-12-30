@@ -71,10 +71,7 @@ for (const mode of [
 ] as const) {
   test(`LOCAL Agent opening ${mode}`, async ({ page, baseURL, browserName }, info) => {
     const fixture = new LocalAgentV2();
-    const measureRenderedReadiness =
-      mode === 'cold' ||
-      (browserName === 'firefox' && mode === 'list') ||
-      (browserName === 'webkit' && (mode === 'list' || mode === 'hover' || mode === 'retained'));
+    const measureRenderedReadiness = !mode.startsWith('slow-');
     let openingCheckFinished = false;
     const observed = new PerformanceObserver(page);
     const recordBinding = await bindOpeningBuild(page);
@@ -290,10 +287,6 @@ for (const mode of [
           elapsed,
           `${browserName} ${mode} rendered readiness took ${elapsed.toFixed(2)} ms (budget ${openingBudgetMs} ms)`,
         ).toBeLessThanOrEqual(openingBudgetMs);
-      } else if (!mode.startsWith('slow-')) {
-        expect(observed.marks.openingComplete! - observed.marks.openStart!).toBeLessThanOrEqual(
-          openingBudgetMs,
-        );
       }
     } finally {
       try {

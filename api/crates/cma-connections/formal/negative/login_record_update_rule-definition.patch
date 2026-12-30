@@ -1,0 +1,28 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -708,24 +708,7 @@
+     observed_at: T, state: Option<S>, cache: Option<C>, overflow: F,
+     result: LoginUpdate<O, I, C, A, D, T, W, S, L>,
+ ) -> bool {
+-    &&& (result is Some) <==> (source.pending is Some)
+-    &&& match result {
+-        Some(updated) => {
+-            let old_login = source.pending->Some_0;
+-            let login = updated.pending->Some_0;
+-            &&& updated.owner == source.owner && updated.incarnation == source.incarnation
+-            &&& updated.pending is Some
+-            &&& login.intent == old_login.intent && login.device == old_login.device
+-                && login.expires_at == old_login.expires_at && login.worker == old_login.worker
+-            &&& login.heartbeat_at == observed_at
+-            &&& login_update_rule(
+-                old_login.state, source.cache, source.refresh_lease, state, cache,
+-                login.state, updated.cache, updated.refresh_lease,
+-            )
+-            &&& candidate_revision_rule(source.revision, overflow, updated.revision)
+-        },
+-        None => true,
+-    }
++    true
+ }
+
+ pub open spec fn native_login_notification_rule(

@@ -1,0 +1,6 @@
+--- a/src/claim_order_spec.rs
++++ b/src/claim_order_spec.rs
+@@ -7,3 +7,2 @@
+     let admission = if legacy { seq![ClaimStep::CheckHistory] } else { seq![ClaimStep::CheckHistory, ClaimStep::CheckCompletion(followup)] };
+-    &&& result.prerequisites@ =~= if legacy { Seq::<&str>::empty() } else { prerequisites@ }
+     &&& result.steps@ =~= admission + common_writes

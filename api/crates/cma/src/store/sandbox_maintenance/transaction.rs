@@ -1,8 +1,8 @@
 use layer2_core::sandbox::lifecycle::MajorOpKind;
 use layer2_core::sandbox::store::{
     apply_image_rotation, apply_proved_inactivity_pause, apply_retained_runtime_abort,
-    apply_retained_runtime_transition, SandboxMaintenanceApplication, SandboxMaintenanceOutcome,
-    SandboxStoreError,
+    apply_retained_runtime_transition, owner_session_probe_required, SandboxMaintenanceApplication,
+    SandboxMaintenanceOutcome, SandboxStoreError,
 };
 use layer2_core::sandbox::{Agent, InactivityPauseRefusal as Refusal, Sandbox, SandboxEvent};
 use mongodb::bson::{doc, Bson};
@@ -221,8 +221,7 @@ async fn prepare(
                 strict_sessions,
             )
             .await?;
-            if !strict_sessions
-                && activities.is_empty()
+            if owner_session_probe_required(strict_sessions, activities.len())
                 && open_session(store, &current, &request.requested_at, session).await?
             {
                 return Ok(MaintenancePlan::refused(current, Refusal::OpenSession));

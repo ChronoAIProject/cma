@@ -1,0 +1,11 @@
+--- a/src/rules/storage_effects_spec.rs
++++ b/src/rules/storage_effects_spec.rs
+@@ -62,5 +62,5 @@
+     let decimal = present && bytes.len() > 0 && !has_other_byte;
+-    &&& (result is Ignore) <==> !present
+-    &&& (result is Date) <==> present && !decimal
+-    &&& (result is Seconds) <==> decimal
++    status == 503 || ((result is Ignore) <==> !present)
++        && ((result is Date) <==> present && !decimal)
++        && ((result is Seconds) <==> decimal)
+ }

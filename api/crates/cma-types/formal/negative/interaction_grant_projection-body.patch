@@ -1,0 +1,7 @@
+--- a/src/resource_access/share.rs
++++ b/src/resource_access/share.rs
+@@ -133,3 +133,3 @@
+         link: share.link.is_some(),
+-        revoked: share.revoked_at.is_some(),
++        revoked: share.revoked_at.is_none(),
+     }

@@ -1,0 +1,7 @@
+--- a/src/prompt_identity_spec.rs
++++ b/src/prompt_identity_spec.rs
+@@ -26,3 +26,3 @@
+ pub open spec fn prompt_identity_parse_rule(input: &str, parsed: Option<PromptIdentity>) -> bool {
+-    let accepted = prompt_identity_ascii_grammar(input.spec_bytes());
++    let accepted = prompt_identity_ascii_grammar(input.spec_bytes()) && !input.spec_bytes().contains(b'F');
+     match parsed {

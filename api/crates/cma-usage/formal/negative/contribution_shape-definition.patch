@@ -1,0 +1,8 @@
+--- a/src/completeness_contract_spec.rs
++++ b/src/completeness_contract_spec.rs
+@@ -297,3 +297,4 @@
+     result: Result<(), &'static str>) -> bool {
+-    let valid = contribution_interval_valid(c, start, end)
++    let widened = if end < u64::MAX { (end + 1) as u64 } else { end };
++    let valid = contribution_interval_valid(c, start, widened)
+         && contribution_fact_prefix(c.facts@, c.facts@.len() as int)

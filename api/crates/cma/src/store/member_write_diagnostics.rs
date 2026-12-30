@@ -4,7 +4,7 @@
 use layer2_core::{agent_ownership::OwnershipToken, diagnostic_context::DiagnosticContext};
 use mongodb::{
     bson::{Bson, Document},
-    error::{Error, ErrorKind, WriteFailure},
+    error::Error,
     results::UpdateResult,
 };
 use sha2::{Digest, Sha256};
@@ -28,14 +28,7 @@ fn session_hash(session: &Document) -> Option<String> {
     }
 }
 
-pub(crate) fn driver_code(error: &Error) -> Option<i32> {
-    match error.kind.as_ref() {
-        ErrorKind::Command(error) => Some(error.code),
-        ErrorKind::Write(WriteFailure::WriteError(error)) => Some(error.code),
-        ErrorKind::Write(WriteFailure::WriteConcernError(error)) => Some(error.code),
-        _ => None,
-    }
-}
+pub(crate) use cma_kit_mongo::transactions::driver_code;
 
 pub(super) struct MemberWrite(Option<CommandTiming>);
 
@@ -243,7 +236,10 @@ impl Drop for AdmissionTiming {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mongodb::bson::{doc, spec::BinarySubtype, Binary};
+    use mongodb::{
+        bson::{doc, spec::BinarySubtype, Binary},
+        error::ErrorKind,
+    };
     use std::sync::{Arc, Mutex};
 
     struct Output(Arc<Mutex<Vec<u8>>>);

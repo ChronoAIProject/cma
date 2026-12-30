@@ -1,3 +1,6 @@
+use super::funding_phase::{
+    failed_dispatch_plan, funding_reconciliation, FailedDispatchPlan, FundingReconciliation,
+};
 use super::*;
 use crate::sandbox::{
     agent_io::{AdmittedAgentCommand, AgentCommand, CommandReservation},
@@ -215,35 +218,30 @@ impl AgentTurnFunding {
 
     /// A local dispatch error does not prove that another dispatcher never began.
     /// Retire Reserved with the same CAS as begin, or return an already final result.
+    // formal: open — Read and settle the exact checkpoint through ReservationAuthority CAS. | funding_phase::failed_dispatch_plan
     pub(in crate::sandbox) async fn resolve_failed_dispatch(
         &self,
         message: &FundedAgentMessage,
     ) -> Result<Effect, FundingError> {
         let held = self.authority.read(&message.phase).await?;
-        if held.reservation.id != message.phase
-            || held.reservation.command.as_ref() != Some(&message.identity)
-            || held.reservation.request_digest != self.gateway.digest(&message.request(None))
-        {
-            return Err(FundingError::CheckpointChanged);
-        }
-        match held.state {
-            PhaseState::Reserved => {
+        let exact = held.reservation.id == message.phase
+            && held.reservation.command.as_ref() == Some(&message.identity)
+            && held.reservation.request_digest == self.gateway.digest(&message.request(None));
+        match failed_dispatch_plan(exact, &held.state, held.reservation.limit.get()) {
+            FailedDispatchPlan::CheckpointChanged => Err(FundingError::CheckpointChanged),
+            FailedDispatchPlan::ReconciliationRequired => Err(FundingError::ReconciliationRequired),
+            FailedDispatchPlan::SettleReservedAsNotStarted => {
                 self.credit().settle(&held, Effect::NotStarted).await?;
                 Ok(Effect::NotStarted)
             }
-            PhaseState::Settled(effect) => match effect {
-                Effect::Finished { spent } if spent > held.reservation.limit.get() => {
-                    Err(FundingError::ReconciliationRequired)
-                }
-                _ => Ok(effect),
-            },
-            PhaseState::InFlight => Err(FundingError::ReconciliationRequired),
+            FailedDispatchPlan::ReturnSettled(effect) => Ok(effect),
         }
     }
 
     /// Reconcile against the exact durable command and original payer. A
     /// terminal row lets us fence and settle a hold that never began. A gateway
     /// observation is required once a dispatch has begun, even after cancellation.
+    // formal: open — Observe the gateway or settle through ReservationAuthority as selected by the phase plan. | funding_phase::funding_reconciliation
     pub(in crate::sandbox) async fn reconcile_message(
         &self,
         command: &AdmittedAgentCommand,
@@ -264,19 +262,17 @@ impl AgentTurnFunding {
             Err(FundingError::NoReservation) => return Ok(()),
             result => result?,
         };
-        if held.reservation.id != message.phase
-            || held.reservation.command.as_ref() != Some(&message.identity)
-            || held.reservation.request_digest != self.gateway.digest(&message.request(None))
-        {
-            return Err(FundingError::CheckpointChanged);
-        }
+        let exact = held.reservation.id == message.phase
+            && held.reservation.command.as_ref() == Some(&message.identity)
+            && held.reservation.request_digest == self.gateway.digest(&message.request(None));
         let credit = self.credit();
-        match held.state {
-            PhaseState::InFlight => credit.reconcile_held(&held).await.map(|_| ()),
-            PhaseState::Reserved if command.status.is_terminal() => {
+        match funding_reconciliation(exact, command.status.is_terminal(), &held.state) {
+            FundingReconciliation::CheckpointChanged => Err(FundingError::CheckpointChanged),
+            FundingReconciliation::ObserveGateway => credit.reconcile_held(&held).await.map(|_| ()),
+            FundingReconciliation::SettleReservedAsNotStarted => {
                 credit.settle(&held, Effect::NotStarted).await.map(|_| ())
             }
-            _ => Ok(()),
+            FundingReconciliation::Retain => Ok(()),
         }
     }
 

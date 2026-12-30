@@ -51,6 +51,20 @@ pub struct RecoveryStream {
 }
 
 impl ProviderClient {
+    // formal: open — Identify the registered Agent Manager protocol by its slug and route strings.
+    pub(crate) fn supports_exact_body_idempotency(
+        &self,
+        provider: &ProviderSlug,
+    ) -> Result<bool, ProviderError> {
+        let entry = &self.handle(provider)?.entry;
+        // Responses HTTP and GET recovery are shared by other providers.
+        // This POST replay guarantee belongs to the Agent Manager's v2 route.
+        Ok(entry.slug.as_str() == "cma_codex"
+            && entry.paths.binding == "/api/v1/cmaeg/bindings/{binding_id}"
+            && entry.paths.responses == "/api/v2/responses"
+            && entry.paths.recovery.is_some())
+    }
+
     pub fn supports_response_replay(&self, provider: &ProviderSlug) -> Result<bool, ProviderError> {
         Ok(self.handle(provider)?.entry.paths.recovery.is_some())
     }

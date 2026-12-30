@@ -1,0 +1,7 @@
+--- a/src/operation_keys/key_inputs.rs
++++ b/src/operation_keys/key_inputs.rs
+@@ -61,3 +61,3 @@
+     [
+-        resource, operation, fence, "provider", action, target, dispatch,
++        resource, operation, fence, "provider", action, dispatch, target,
+     ]

@@ -1,0 +1,5 @@
+--- a/src/enforcement.rs
++++ b/src/enforcement.rs
+@@ -234,1 +234,1 @@
+-        (InstallationEvidence::Completed, None) => Ok(true),
++        (InstallationEvidence::Completed, _) => Ok(true),

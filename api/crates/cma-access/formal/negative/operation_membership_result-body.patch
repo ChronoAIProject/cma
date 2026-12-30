@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2268,3 +2268,3 @@
+         None => true,
+-        Some(start) => start <= now && start <= observed,
++        Some(start) => start <= observed,
+     }

@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -567,3 +567,3 @@
+ pub open spec fn discovery_byte_order_result(left: &[u8], right: &[u8], result: bool) -> bool {
+-    result == discovery_lex_less(left@, right@)
++    !(left@ =~= right@) ==> result == discovery_lex_less(left@, right@)
+ }

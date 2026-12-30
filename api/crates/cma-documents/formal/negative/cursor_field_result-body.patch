@@ -1,0 +1,7 @@
+--- a/src/rules/reclamation_checks.rs
++++ b/src/rules/reclamation_checks.rs
+@@ -63,3 +63,3 @@
+     match field {
+-        DecodedField::Missing => Ok(None),
++        DecodedField::Missing => Err(DocumentError::Corrupt),
+         DecodedField::Malformed => Err(DocumentError::Corrupt),

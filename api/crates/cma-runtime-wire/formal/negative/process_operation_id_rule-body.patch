@@ -1,0 +1,7 @@
+--- a/src/agent_process_identity.rs
++++ b/src/agent_process_identity.rs
+@@ -36,3 +36,3 @@
+         if incarnation == 1 {
+-            prefix.push_str("v1");
++            prefix.push_str("v2");
+         } else {

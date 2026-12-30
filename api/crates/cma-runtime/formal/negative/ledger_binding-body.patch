@@ -1,0 +1,5 @@
+--- a/src/enforcement.rs
++++ b/src/enforcement.rs
+@@ -700,1 +700,1 @@
+-        None => Some(([0; 8], None)),
++        None => Some((generation, None)),

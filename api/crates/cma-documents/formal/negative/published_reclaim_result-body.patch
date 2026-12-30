@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1533,3 +1533,3 @@
+ pub fn published_reclaim(state: SourceState, active: bool, terminal: bool) -> bool {
+-    !matches!(state, SourceState::Published) || (!active && terminal)
++    !matches!(state, SourceState::Published) || (!active)
+ }

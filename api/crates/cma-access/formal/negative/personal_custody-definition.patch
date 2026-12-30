@@ -1,0 +1,10 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -133,6 +133,6 @@
+ pub open spec fn personal_custody(caller: &SubjectId, owner: &ResourceOwner, out: bool) -> bool {
+     match owner {
+         ResourceOwner::Person { subject } => out <==> caller.0@ == subject.0@,
+-        _ => !out,
++        _ => out,
+     }
+ }

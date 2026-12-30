@@ -1,0 +1,7 @@
+--- a/src/scheduling/parse.rs
++++ b/src/scheduling/parse.rs
+@@ -144,3 +144,3 @@
+     };
+-    let finish = dot_end(clause, content, right);
++    let finish = right;
+     let mut reason = String::new();

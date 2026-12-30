@@ -1,0 +1,7 @@
+--- a/src/execution_policy.rs
++++ b/src/execution_policy.rs
+@@ -116,3 +116,3 @@
+         AuthorizedCommandRoute::Execute
+-    } else if guard_available {
++    } else if !guard_available {
+         AuthorizedCommandRoute::AttachSourceGuard

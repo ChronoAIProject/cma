@@ -1,0 +1,7 @@
+--- a/src/failure_policy.rs
++++ b/src/failure_policy.rs
+@@ -130,3 +130,3 @@
+ pub fn revival_guard_plan(present: bool, observed: Option<CustodyFailure>) -> RevivalGuardPlan {
+-    if !present {
++    if present {
+         RevivalGuardPlan::AuthorityRevoked

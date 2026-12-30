@@ -179,7 +179,7 @@ async fn settings_saves_preserve_old_readers_until_enablement() {
     let service = PlatformSettingsService::new(
         store.clone(),
         ActivityService::new(Arc::new(
-            super::MongoActivityStore::open(&client, &name, std::time::Duration::from_secs(3600))
+            crate::store::activity::open(&client, &name, std::time::Duration::from_secs(3600))
                 .await
                 .unwrap(),
         )),

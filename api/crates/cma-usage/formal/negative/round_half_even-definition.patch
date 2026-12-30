@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -69,7 +69,7 @@
+         let round_down = fractional < unit / 2 || (fractional == unit / 2 && floor % 2 == 0);
+         let nearest = if round_down { floor } else { floor + 1 };
+         match result {
+-            Some(rounded) => rounded == nearest,
++            Some(rounded) => rounded == nearest || rounded == nearest + 1,
+             None => nearest > u128::MAX,
+         }
+     }

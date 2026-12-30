@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -138,3 +138,3 @@
+ pub fn valid_recipient(bytes: usize, canonical: bool, own: bool) -> bool {
+-    bytes > 0 && bytes <= 255 && canonical && !own
++    bytes > 0 && bytes < 255 && canonical && !own
+ }

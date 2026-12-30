@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1923,3 +1923,3 @@
+         None => creation.0 == creation.1,
+-        Some((requested, Some((actual, outcome)))) => requested == actual && outcome == revision,
++        Some((requested, Some((actual, outcome)))) => requested == actual,
+         _ => false,

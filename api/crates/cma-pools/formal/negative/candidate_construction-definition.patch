@@ -1,0 +1,7 @@
+--- a/src/warm_pool/lane_release_spec.rs
++++ b/src/warm_pool/lane_release_spec.rs
+@@ -98,3 +98,3 @@
+     let intended = candidate_at(id,image,seq,at);
+-    result == if at + 900000 > i64::MAX { Err(WarmPoolModelError::SignedRangeOverflow("deadline_at_ms")) }
++    at == i64::MAX || result == if at + 900000 > i64::MAX { Err(WarmPoolModelError::SignedRangeOverflow("deadline_at_ms")) }
+     else { match candidate_error(&intended) { Some(error) => Err(error), None => Ok(intended) } }

@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -356,3 +356,3 @@
+         let byte = bytes[index];
+-        let correct = if matches!(index, 8 | 13 | 18 | 23) {
++        let correct = if matches!(index, 8 | 13 | 18 | 24) {
+             byte == b'-'

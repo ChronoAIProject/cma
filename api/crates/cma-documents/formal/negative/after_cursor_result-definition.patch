@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1071,3 +1071,3 @@
+ pub open spec fn after_cursor_result(key: Seq<u8>, cursor: Seq<u8>, result: bool) -> bool {
+-    let longer = key.len() > cursor.len() && is_prefix(key, cursor);
++    let longer = key.len() >= cursor.len() && is_prefix(key, cursor);
+     let greater = exists|i:int| 0 <= i < key.len() && i < cursor.len() && is_prefix_to(key, cursor, i) && #[trigger] key[i] > cursor[i];

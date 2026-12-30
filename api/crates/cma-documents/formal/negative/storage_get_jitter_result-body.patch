@@ -1,0 +1,9 @@
+--- a/src/rules/transport_review.rs
++++ b/src/rules/transport_review.rs
+@@ -31,5 +31,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures storage_get_jitter_result(random, result)))]
+ pub fn storage_get_jitter(random: u64) -> u64 {
+-    100 + random % 201
++    100 + random % 200
+ }
+ 

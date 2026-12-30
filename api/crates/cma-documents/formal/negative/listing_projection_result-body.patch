@@ -1,0 +1,7 @@
+--- a/src/document_artifacts/types.rs
++++ b/src/document_artifacts/types.rs
+@@ -114,3 +114,3 @@
+     pub fn view(self, subject: &str) -> Result<DocumentView, DocumentError> {
+-        crate::rules::listing_view(self.metadata, &self.shares, subject)
++        crate::rules::listing_view(self.metadata, &[], subject)
+     }

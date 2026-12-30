@@ -1,0 +1,7 @@
+--- a/src/released_runtime_spec.rs
++++ b/src/released_runtime_spec.rs
+@@ -139,3 +139,3 @@
+     };
+-    if input.frozen { result == Err(Refusal::Frozen) }
++    if input.frozen { result == Err(Refusal::Frozen) || result == Err(Refusal::Stale) }
+     else if unchanged {

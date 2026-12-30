@@ -1,0 +1,7 @@
+--- a/src/agent_filesystem/file_values.rs
++++ b/src/agent_filesystem/file_values.rs
+@@ -84,3 +84,3 @@
+     }
+-    bytes[len - 1] != b'/'
++    true
+ }

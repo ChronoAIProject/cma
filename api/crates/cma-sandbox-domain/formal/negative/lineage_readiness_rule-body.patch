@@ -1,0 +1,8 @@
+--- a/src/readiness.rs
++++ b/src/readiness.rs
+@@ -50,5 +50,4 @@
+     if !facts.agent.is_live()
+         || predates_restart
+-        || facts.stop_requested
+         || matches!(
+             facts.sandbox,

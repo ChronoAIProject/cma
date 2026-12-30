@@ -3,7 +3,7 @@
 //! and the answer to an approval that arrives after the grant has ended.
 use super::*;
 use crate::store::guild_launch::{MongoGuildLaunchEndingStore, ARCHIVE_TODOS};
-use layer2_core::guild_shares::launch::{
+use cma_trigger::guild_shares::launch::{
     GuildArchiveTodo, GuildLaunchEnding, GuildLaunchEndingRound, GuildLaunchEndingStore,
     GuildLaunchGrantId, GuildLaunchScan, GuildLaunchUseStore, ARCHIVE_TODO_SECONDS, REFUSALS_KEPT,
     REFUSAL_KEPT_SECONDS, ROUND_ROWS,

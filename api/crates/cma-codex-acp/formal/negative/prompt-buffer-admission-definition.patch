@@ -1,0 +1,7 @@
+--- a/src/prompt_routing_spec.rs
++++ b/src/prompt_routing_spec.rs
+@@ -38,3 +38,3 @@
+     let accepted = count < 128 && buffered as int + frame as int <= 1048576;
+-    result.is_some() == accepted && (accepted ==> buffer_bytes(&result->Some_0) as int == buffered as int + frame as int)
++    frame == 1048576 || result.is_some() == accepted && (accepted ==> buffer_bytes(&result->Some_0) as int == buffered as int + frame as int)
+ }

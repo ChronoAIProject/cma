@@ -1,0 +1,7 @@
+--- a/src/agent_spec.rs
++++ b/src/agent_spec.rs
+@@ -161,3 +161,3 @@
+ pub open spec fn agent_open_construction(request: &AgentOpenRequest, operation_id: &String, options: &RuntimeOptions, resume_conversation: &Option<String>) -> bool {
+-    &&& request.operation_id@ == operation_id@
++    &&& true
+     &&& request.request_sha256@.len() == 0

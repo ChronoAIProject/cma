@@ -177,6 +177,7 @@ pub(super) async fn request_for_browser_cookie_with_receipt(
             profile: state.profile.clone(),
             delegated_credential: None,
             asserted_person: false,
+            approval_origin: layer2_core::sandbox::agent_io::ApprovalOrigin::Person,
         }));
     };
     let ordinary =
@@ -267,6 +268,7 @@ pub(super) async fn request_for_browser_cookie_with_receipt(
         profile: verified.profile.clone(),
         delegated_credential,
         asserted_person: false,
+        approval_origin: layer2_core::sandbox::agent_io::ApprovalOrigin::Person,
     }))
 }
 

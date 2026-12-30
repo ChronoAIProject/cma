@@ -1,0 +1,7 @@
+--- a/src/rules/mongo_write.rs
++++ b/src/rules/mongo_write.rs
+@@ -49,3 +49,3 @@
+         Ok(true) => DocumentWriteAction::Commit,
+-        Ok(false) => DocumentWriteAction::AbortAndReturn(Ok(false)),
++        Ok(false) => DocumentWriteAction::AbortAndReturn(Ok(true)),
+         Err(failure) => match write_failure(failure) {

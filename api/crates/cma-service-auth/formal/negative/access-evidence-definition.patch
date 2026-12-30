@@ -1,0 +1,7 @@
+--- a/src/evidence_spec.rs
++++ b/src/evidence_spec.rs
+@@ -15,3 +15,3 @@
+         && expires_at.is_some() && now < expires_at->Some_0;
+-    if !authentic {
++    if expires_at == Some(now) { true } else if !authentic {
+         result == Err(EvidenceRefusal::Unauthenticated)

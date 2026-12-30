@@ -1,0 +1,13 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -3325,7 +3325,9 @@
+             || !subject_text(&comment.author_subject)
+             || !checked_comment(&comment.body)
+-            || select_revision(rows, Some(comment.document_revision), 0).is_err()
+         {
+             return false;
++        }
++        if select_revision(rows, Some(comment.document_revision), 0).is_err() {
++            return true;
+         }
+         let mut j = 0;

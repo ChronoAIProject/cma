@@ -1,0 +1,7 @@
+--- a/src/warm_pool/lane_release_spec.rs
++++ b/src/warm_pool/lane_release_spec.rs
+@@ -86,3 +86,3 @@
+ pub open spec fn candidate_validation(candidate: &LaneCandidateRelease, r: Result<(), WarmPoolModelError>) -> bool {
+-    r == match candidate_error(candidate) { Some(e) => Err(e), None => Ok(()) }
++    (candidate.pool_id@.len() == 0 && r == Ok(())) || r == match candidate_error(candidate) { Some(e) => Err(e), None => Ok(()) }
+ }

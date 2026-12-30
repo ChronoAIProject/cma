@@ -87,15 +87,15 @@ impl Agent {
     }
 
     pub fn settings_pending(&self) -> bool {
-        self.conversation
-            .operation
-            .as_ref()
-            .is_some_and(|operation| {
-                matches!(
-                    operation.intent,
-                    AgentOperationIntent::UpdateSettings { .. }
-                ) && operation.blocks_dispatch()
-            })
+        use super::retained_operation_recovery::{
+            retained_recovery, RecoveryAction, ReplayEvidence,
+        };
+        self.conversation.operation.as_ref().is_some_and(|op| {
+            matches!(
+                retained_recovery(op.intent.kind(), op.state, ReplayEvidence::Pending),
+                RecoveryAction::ReplaySettings
+            )
+        })
     }
 }
 
@@ -221,7 +221,7 @@ impl AgentOperationService {
             let logs = vec![operation_log(&next, sequence)?];
             let mut recovery =
                 super::agent_runtime::ReconnectOnDrop::new(self.runtimes.clone(), target.clone());
-            recovery.settings_writer = Some(connection.input);
+            recovery.writer = Some(connection.input);
             recovery.awaiting_admission = Some(Box::new(super::agent_runtime::SettingsAdmission {
                 store: self.store.clone(),
                 operation,

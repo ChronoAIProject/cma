@@ -14,6 +14,7 @@ pub const MAX_MEMBERSHIP_AGE: Duration = Duration::from_secs(60);
 /// A nonsecret identity for one authenticated credential context. It must change
 /// on credential replacement and include the configured issuer. No raw token
 /// or credential custody is serialized into an Agent, share or command.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CredentialContext {
     pub issuer: String,
@@ -22,12 +23,24 @@ pub struct CredentialContext {
 }
 
 impl CredentialContext {
-    // formal: core — Reject a blank issuer, subject or credential ID with InvalidEvidence. | resource_access::context::evidence
+    #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures credential_validation(self, r)))]
     pub fn validate(&self) -> Result<(), MembershipError> {
         evidence(
-            self.issuer.trim().len(),
-            self.subject.as_str().trim().len(),
-            self.credential_id.trim().len(),
+            if crate::text::nonblank(self.issuer.as_str()) {
+                1
+            } else {
+                0
+            },
+            if crate::text::nonblank(self.subject.as_str()) {
+                1
+            } else {
+                0
+            },
+            if crate::text::nonblank(self.credential_id.as_str()) {
+                1
+            } else {
+                0
+            },
         )
     }
 }
@@ -40,8 +53,10 @@ pub fn evidence(issuer: usize, subject: usize, credential: usize) -> Result<(), 
     Ok(())
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(rename_all = "snake_case"))]
 pub enum OrganizationRole {
     Admin,
     Member,
@@ -72,8 +87,9 @@ pub enum MembershipError {
 }
 
 /// Trusted custody selection; never deserialized from a public request or audit.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CredentialSource {
+pub enum CredentialSource<Time = SystemTime> {
     /// Authority established by an existing retained sign-in or internal adapter.
     Retained,
     /// Exact actor grant independently verified by the authentication adapter.
@@ -82,13 +98,13 @@ pub enum CredentialSource {
     /// Authority confined to one retained external binding.
     Binding,
     /// Exact independently presented credential; cannot borrow sign-in custody.
-    Independent { expires_at: Option<SystemTime> },
+    Independent { expires_at: Option<Time> },
     /// A request admitted by the configured identity proxy. Its immutable
     /// permission ceiling and owner credential incarnation are retained by the
     /// authentication adapter, independently of browser-session authority.
     IdentityProxy { grant_digest: [u8; 32] },
     /// Authority for one exact read, with no renewable or durable credential custody.
-    RequestBoundRead { expires_at: SystemTime },
+    RequestBoundRead { expires_at: Time },
 }
 
 impl CredentialSource {

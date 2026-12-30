@@ -1,0 +1,5 @@
+--- a/src/enforcement_spec.rs
++++ b/src/enforcement_spec.rs
+@@ -158,1 +158,1 @@
+-        result <==> lowercase_hex(value, length as int)
++        result <==> value.len() == length

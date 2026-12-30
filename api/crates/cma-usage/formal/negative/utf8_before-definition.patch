@@ -1,0 +1,7 @@
+--- a/src/completeness_contract_spec.rs
++++ b/src/completeness_contract_spec.rs
+@@ -232,3 +232,3 @@
+ pub open spec fn lex_before(left: Seq<u8>, right: Seq<u8>) -> bool {
+-    ||| left.len() < right.len() && shared_prefix(left, right, left.len() as int)
++    ||| left.len() <= right.len() && shared_prefix(left, right, left.len() as int)
+     ||| exists |i: int| 0 <= i < left.len() && i < right.len() && #[trigger] left[i] < right[i]

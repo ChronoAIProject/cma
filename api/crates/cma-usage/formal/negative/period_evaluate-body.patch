@@ -1,0 +1,9 @@
+--- a/src/budget/period.rs
++++ b/src/budget/period.rs
+@@ -245,4 +245,5 @@
+     ) -> Result<Evaluation, BudgetError> {
+         let evidence = evaluation_evidence(self, policy, now);
+-        Ok(apply_evaluation(self, evidence, now, settings_revision))
++        let _ = apply_evaluation(self, evidence, now, settings_revision);
++        Err(BudgetError::Unavailable)
+     }

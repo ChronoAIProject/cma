@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -218,3 +218,3 @@
+         Some((lower, upper)) => start == Some(lower) && end == Some(upper) && lower < upper,
+-        None => !(start matches Some(lower) && end matches Some(upper) && lower < upper),
++        None => true,
+     }

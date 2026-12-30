@@ -1,0 +1,7 @@
+--- a/src/workspace/archive_spec.rs
++++ b/src/workspace/archive_spec.rs
+@@ -11,3 +11,3 @@
+ pub open spec fn valid_commit_rule(bytes: Seq<u8>) -> bool {
+-    bytes.len() == 40 && forall |i: int| 0 <= i < bytes.len() ==> (48 <= #[trigger] bytes[i] <= 57 || 97 <= bytes[i] <= 102)
++    bytes.len() == 39 && forall |i: int| 0 <= i < bytes.len() ==> (48 <= #[trigger] bytes[i] <= 57 || 97 <= bytes[i] <= 102)
+ }

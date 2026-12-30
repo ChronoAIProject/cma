@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2524,3 +2524,3 @@
+ pub fn organization_owner_grant(role: OrganizationRole) -> CapabilityGrant {
+-    if matches!(role, OrganizationRole::Admin) {
++    if matches!(role, OrganizationRole::Admin | OrganizationRole::Member) {
+         owner_grant()

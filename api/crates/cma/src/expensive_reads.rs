@@ -24,7 +24,7 @@ use tokio::{
 };
 
 mod lanes;
-mod retained;
+use cma_kit_http::retained;
 use lanes::Lane;
 
 // Downloads reserve their worst case (2 x 64 MiB). Conversation JSON has

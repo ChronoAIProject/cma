@@ -1,0 +1,7 @@
+--- a/src/rules/creation_custody.rs
++++ b/src/rules/creation_custody.rs
+@@ -107,3 +107,3 @@
+ pub fn deletion_obligation(exact: bool) -> Result<(), DocumentError> {
+-    if exact {
++    if !exact {
+         Ok(())

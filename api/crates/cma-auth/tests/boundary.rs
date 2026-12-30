@@ -1,3 +1,11 @@
+#[path = "boundary/account_access.rs"]
+mod account_access;
+
+#[path = "boundary/audit_writer.rs"]
+mod audit_writer;
+
+#[path = "../../cma/src/auth/http_projection.rs"]
+mod http_projection;
 use cma_auth::{auth::keys::valid_provider_key_id, next_auth_counter};
 use layer2_core::StoreError;
 

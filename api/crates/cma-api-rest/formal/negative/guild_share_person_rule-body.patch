@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -188,3 +188,3 @@
+ ) -> bool {
+-    !has_caller || (!other_auth && (session_matches || signed_person_matches))
++    !has_caller || (!other_auth && (session_matches && signed_person_matches))
+ }

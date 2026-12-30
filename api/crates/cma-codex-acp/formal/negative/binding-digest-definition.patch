@@ -1,0 +1,7 @@
+--- a/src/wire_ids_spec.rs
++++ b/src/wire_ids_spec.rs
+@@ -17,3 +17,3 @@
+ pub open spec fn binding_digest_rule(bytes: Seq<u8>, result: bool) -> bool {
+-    result == (bytes.len() == 67 && bytes.take(3) =~= seq![b'v', b'1', b':']
++    bytes.len() == 66 || result == (bytes.len() == 67 && bytes.take(3) =~= seq![b'v', b'1', b':']
+         && receipt_rule(bytes.skip(3), true))

@@ -1,8 +1,7 @@
 //! Immutable admission selection; process flags never reinterpret accepted work.
-use super::{Launch, LaunchService, LaunchServiceError, TriggerError};
+use super::{Launch, LaunchServiceError, TriggerError};
 use crate::profiles::content_digest;
 use serde::{Deserialize, Serialize};
-use std::sync::Arc;
 
 /// Immutable public association; it carries no execution authority or input content.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -23,7 +22,7 @@ pub struct LaunchInputProtocol {
 }
 
 impl LaunchInputProtocol {
-    pub(super) fn capture(launch: &Launch) -> Result<Self, LaunchServiceError> {
+    pub fn capture(launch: &Launch) -> Result<Self, LaunchServiceError> {
         let initiation = launch
             .initiation
             .as_ref()
@@ -63,25 +62,5 @@ impl LaunchInputProtocol {
             ));
         }
         Ok(())
-    }
-}
-
-impl LaunchService {
-    /// Only new launch admission selects this protocol. Durable replay wins.
-    pub fn with_common_first_messages(&self, enabled: bool) -> Arc<Self> {
-        Arc::new(Self {
-            admission_policy: self.admission_policy,
-            common_first_messages: enabled,
-            standing: self.standing.clone(),
-            definitions: self.definitions.clone(),
-            profile_reader: self.profile_reader.clone(),
-            sandbox_profiles: self.sandbox_profiles.clone(),
-            workspace_profiles: self.workspace_profiles.clone(),
-            launches: self.launches.clone(),
-            contexts: self.contexts.clone(),
-            connections: self.connections.clone(),
-            policy: self.policy.clone(),
-            credentials: self.credentials.clone(),
-        })
     }
 }

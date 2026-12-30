@@ -1,0 +1,7 @@
+--- a/src/budget/parent_certification.rs
++++ b/src/budget/parent_certification.rs
+@@ -192,3 +192,3 @@
+         && left.producer.as_str() == right.producer.as_str()
+-        && left.protocol_version.get() == right.protocol_version.get()
++
+ }

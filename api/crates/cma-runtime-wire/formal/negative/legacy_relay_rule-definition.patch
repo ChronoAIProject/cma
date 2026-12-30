@@ -1,0 +1,7 @@
+--- a/src/runtime_control_relay/relay_rules_spec.rs
++++ b/src/runtime_control_relay/relay_rules_spec.rs
+@@ -32,3 +32,3 @@
+ ) -> bool {
+-    accepted == (script == current || match observed {
++    accepted ==> (script == current || match observed {
+         Some(digest) => digest@ == RETAINED_SCRIPT_SHA256@[0]@ || digest@ == RETAINED_SCRIPT_SHA256@[1]@,

@@ -1,0 +1,7 @@
+--- a/src/writer_spec.rs
++++ b/src/writer_spec.rs
+@@ -13,3 +13,3 @@
+     let eligible = expected_matches && parent_result(parent, true) && due_result(schedule, now, true);
+-    &&& (result is Some <==> eligible)
++    &&& (eligible ==> result is Some)
+     &&& (result is Some ==> (result->Some_0 is CreateWorkspace && schedule.status is Preparing)

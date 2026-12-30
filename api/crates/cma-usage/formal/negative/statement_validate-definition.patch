@@ -1,0 +1,7 @@
+--- a/src/completeness_contract_spec.rs
++++ b/src/completeness_contract_spec.rs
+@@ -545,3 +545,3 @@
+     if !header_rule(s, Ok(())) {
+-        header_rule(s, result)
++        header_rule(s, result) || result == Err("invalid_minute")
+     } else if !positions_valid(s) {

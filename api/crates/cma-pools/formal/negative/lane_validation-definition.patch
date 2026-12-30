@@ -1,0 +1,7 @@
+--- a/src/warm_pool/lane_release_spec.rs
++++ b/src/warm_pool/lane_release_spec.rs
+@@ -135,3 +135,3 @@
+ pub open spec fn lane_validation(lane: &LaneRelease, r: Result<(), WarmPoolModelError>) -> bool {
+-    r == match lane_error(lane) { Some(e) => Err(e), None => Ok(()) }
++    (lane.shard_id >= 1024 && r == Ok(())) || r == match lane_error(lane) { Some(e) => Err(e), None => Ok(()) }
+ }

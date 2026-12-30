@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -741,3 +741,3 @@
+ pub open spec fn accept_upload_result(errors: [bool;5], result: Result<(),DocumentError>) -> bool {
+-    result == if errors@.contains(true) { Err(DocumentError::Corrupt) } else { Ok(()) }
++    result == if errors[0] || errors[1] || errors[2] || errors[4] { Err(DocumentError::Corrupt) } else { Ok(()) }
+ }

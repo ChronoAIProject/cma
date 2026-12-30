@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -120,7 +120,7 @@
+     if allowed {
+         Ok(())
+     } else if present {
+-        Err(AccessError::RevalidationRequired)
++        Err(AccessError::Forbidden)
+     } else if granted_count == 0 {
+         Err(AccessError::NotFound)
+     } else {

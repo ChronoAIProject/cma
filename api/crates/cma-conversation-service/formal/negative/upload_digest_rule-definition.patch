@@ -1,0 +1,6 @@
+--- a/src/media_continuations/upload_policy_spec.rs
++++ b/src/media_continuations/upload_policy_spec.rs
+@@ -37,3 +37,2 @@
+ pub open spec fn upload_digest_rule(expected: &str, observed: &str, result: bool) -> bool {
+-    &&& result ==> expected@ == observed@
+     &&& expected@ == observed@ ==> result

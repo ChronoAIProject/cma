@@ -1,0 +1,10 @@
+--- a/src/pause.rs
++++ b/src/pause.rs
+@@ -270,6 +270,5 @@
+     cause: InactivityPauseCause,
+ ) -> Option<PolicyRefusal> {
+-    if matches!(expected, Some(expected) if expected != revision)
+-        || !requested_enabled
++    if !requested_enabled
+         || !enabled
+         || revision == 0

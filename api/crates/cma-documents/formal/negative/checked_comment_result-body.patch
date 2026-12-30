@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2150,3 +2150,3 @@
+     }
+-    nonblank && !nul
++    nonblank
+ }

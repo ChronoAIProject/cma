@@ -1,0 +1,7 @@
+--- a/src/rules/storage_effects.rs
++++ b/src/rules/storage_effects.rs
+@@ -154,3 +154,3 @@
+     if index == 0 {
+-        RetryField::Date
++        RetryField::Seconds
+     } else {

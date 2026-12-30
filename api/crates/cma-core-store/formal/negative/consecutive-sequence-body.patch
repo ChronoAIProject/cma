@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -54,3 +54,3 @@
+ pub fn consecutive(before: i64, after: i64) -> bool {
+-    before.checked_add(1) == Some(after)
++    before.checked_add(2) == Some(after)
+ }

@@ -281,3 +281,41 @@ pub(in crate::store::agent_commands) async fn exercise_retained_sandbox_fences()
     );
     client.database(&name).drop().await.unwrap();
 }
+
+pub(super) async fn require_approval_origin(
+    store: &crate::store::sandbox_mongo::MongoSandboxStore,
+    request: &CommandReservation,
+    session: &mut mongodb::ClientSession,
+) -> Result<(), ApplyError> {
+    use crate::store::sandbox_credentials::approval::{check_origin, OriginCheck};
+    use layer2_core::sandbox::agent_io::{AgentActor, ApprovalOrigin};
+    if !matches!(
+        request.envelope.command,
+        AgentCommand::AnswerApproval { .. }
+    ) {
+        return Ok(());
+    }
+    let allowed = match ApprovalOrigin::current() {
+        Some(ApprovalOrigin::Person) => true,
+        Some(ApprovalOrigin::AgentKey {
+            id: Some(key),
+            sha256,
+        }) => {
+            let row = store
+                .sandboxes
+                .find_one(mongodb::bson::doc! {"_id":request.parent.sandbox_id.as_str()})
+                .session(&mut *session)
+                .await?
+                .ok_or(CommandLedgerError::NotFound)?;
+            let parent = read_sandbox(&row).map_err(|_| CommandLedgerError::Corrupt)?;
+            check_origin(store, &parent, &key, sha256.as_deref(), session).await?
+                == OriginCheck::Allowed
+        }
+        Some(ApprovalOrigin::AgentKey { id: None, .. }) => false,
+        None => matches!(request.envelope.actor, AgentActor::Human { .. }),
+    };
+    if !allowed {
+        return Err(CommandLedgerError::ApprovalRequiresExternalCaller.into());
+    }
+    Ok(())
+}

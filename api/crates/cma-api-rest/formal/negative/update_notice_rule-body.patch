@@ -1,0 +1,7 @@
+--- a/src/runtime_update.rs
++++ b/src/runtime_update.rs
+@@ -94,3 +94,3 @@
+ pub fn update_notice(facts: UpdateNotice<'_>) -> Option<&str> {
+-    if facts.followup {
++    if !facts.followup {
+         return Some("Resuming the retained runtime on its original image before updating.");

@@ -1,0 +1,10 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -739,6 +739,6 @@
+ ) -> (Option<T>, bool) {
+     match observed {
+         Ok(evidence) => (evidence, stale),
+-        Err(_) => (None, true),
++        Err(_) => (None, stale),
+     }
+ }

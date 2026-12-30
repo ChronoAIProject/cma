@@ -1,4 +1,5 @@
 use super::*;
+use layer2_core::profiles::PublicValueTestScanner;
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
@@ -45,7 +46,7 @@ async fn startup_document_containment_holds_profile_metadata_without_repairing_i
         agent_effort: ThinkingEffort::High,
     };
     store
-        .seed_default_profiles(&spec, bounds, &[])
+        .seed_default_profiles(&spec, bounds, &PublicValueTestScanner([]))
         .await
         .unwrap();
     let key = doc! {"_id":DEFAULT_AGENT_PROFILE_ID};
@@ -68,12 +69,12 @@ async fn startup_document_containment_holds_profile_metadata_without_repairing_i
         .await
         .unwrap();
     assert!(store
-        .seed_default_profiles(&spec, bounds, &[])
+        .seed_default_profiles(&spec, bounds, &PublicValueTestScanner([]))
         .await
         .is_err());
     store.startup_document_containment = true;
     store
-        .seed_default_profiles(&spec, bounds, &[])
+        .seed_default_profiles(&spec, bounds, &PublicValueTestScanner([]))
         .await
         .unwrap();
     let locator = MarketplaceLocator::Agent(AgentProfileId(DEFAULT_AGENT_PROFILE_ID.into()));
@@ -87,7 +88,7 @@ async fn startup_document_containment_holds_profile_metadata_without_repairing_i
             .await
             .unwrap();
         store
-            .seed_default_profiles(&spec, bounds, &[])
+            .seed_default_profiles(&spec, bounds, &PublicValueTestScanner([]))
             .await
             .unwrap();
         let page = store
@@ -122,7 +123,7 @@ async fn startup_document_containment_holds_profile_metadata_without_repairing_i
         ..spec
     };
     assert!(store
-        .seed_default_profiles(&changed, bounds, &[])
+        .seed_default_profiles(&changed, bounds, &PublicValueTestScanner([]))
         .await
         .is_err());
     client.database(&name).drop().await.unwrap();

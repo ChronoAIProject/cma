@@ -1,0 +1,5 @@
+--- a/src/enforcement_spec.rs
++++ b/src/enforcement_spec.rs
+@@ -178,1 +178,1 @@
+-        &&& (result.is_some() <==> bytes.len() == 8 && fence_value(bytes) > 0)
++        &&& (result.is_some() <==> bytes.len() == 8 && fence_value(bytes) >= 0)

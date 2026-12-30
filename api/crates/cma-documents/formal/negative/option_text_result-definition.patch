@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -624,3 +624,3 @@
+ pub open spec fn option_text_result(left: Option<&str>, right: Option<&str>, result: bool) -> bool {
+-    result == (left is None && right is None || left is Some && right is Some && left->Some_0@ == right->Some_0@)
++    result == (left is None && right is None || left is Some && right is Some && left->Some_0@ != right->Some_0@)
+ }

@@ -1,0 +1,5 @@
+--- a/src/enforcement_spec.rs
++++ b/src/enforcement_spec.rs
+@@ -135,1 +135,1 @@
+-            || matches_at(name, b"CHRONO_"@, 0) || matches_at(name, b"NYXID_"@, 0)
++            || matches_at(name, b"CHRONO_"@, 0) || matches_at(name, b"NYXID-"@, 0)

@@ -1,0 +1,9 @@
+--- a/src/budget/spend.rs
++++ b/src/budget/spend.rs
+@@ -33,5 +33,5 @@
+         match stop {
+             Some(stop) => Self::Stopped(stop),
+-            None => Self::Open,
++            None => Self::Unreadable,
+         }
+     }

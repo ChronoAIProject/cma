@@ -1,0 +1,7 @@
+--- a/src/sandbox_metrics/selection_validation_spec.rs
++++ b/src/sandbox_metrics/selection_validation_spec.rs
+@@ -6,3 +6,3 @@
+         selection.from, selection.to, result is Ok)
+-        && (result is Ok || result == Err(MetricsExportError::InvalidSelection))
++        && (result is Ok || result == Err(MetricsExportError::InvalidResponse))
+ }

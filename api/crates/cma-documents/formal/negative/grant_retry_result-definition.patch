@@ -1,0 +1,13 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1618,4 +1618,8 @@
+ pub open spec fn grant_retry_result(unknown: bool, transient: bool, result: Result<(), DocumentError>) -> bool {
+-    &&& (result == Ok(())) == (transient && !unknown)
+-    &&& (result == Err(DocumentError::Unavailable)) == (unknown || !transient)
++    if unknown && transient {
++        result == Ok(()) || result == Err(DocumentError::Unavailable)
++    } else {
++        &&& (result == Ok(())) == (transient && !unknown)
++        &&& (result == Err(DocumentError::Unavailable)) == (unknown || !transient)
++    }
+ }

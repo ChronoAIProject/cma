@@ -1,0 +1,9 @@
+--- a/src/placement/checks_spec.rs
++++ b/src/placement/checks_spec.rs
+@@ -64,4 +64,4 @@
+ pub open spec fn bucket_assignment_result(buckets: Seq<u16>, shard: u16, result: bool) -> bool {
+-    &&& result == (buckets.len() > 0 && buckets[bucket_search_index(buckets, shard, 0, buckets.len())] == shard)
+-    &&& buckets_sorted(buckets) ==> result == bucket_has_shard(buckets, shard, 0, buckets.len() as int)
++    &&& (buckets.len() == 0 || result == (buckets.len() > 0 && buckets[bucket_search_index(buckets, shard, 0, buckets.len())] == shard))
++    &&& (buckets_sorted(buckets) && buckets.len() > 0) ==> result == bucket_has_shard(buckets, shard, 0, buckets.len() as int)
+ }

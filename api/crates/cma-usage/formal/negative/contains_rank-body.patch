@@ -1,0 +1,7 @@
+--- a/src/report_validation.rs
++++ b/src/report_validation.rs
+@@ -390,3 +390,3 @@
+     while i < ranks.len() {
+-        if ranks[i] == rank {
++        if ranks[i] != rank {
+             return true;

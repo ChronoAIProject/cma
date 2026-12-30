@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -307,3 +307,3 @@
+ pub fn user_message_input(role: Option<&str>, kind: Option<Option<&str>>, extra: bool) -> bool {
+-    if extra || !matches!(role, Some(role) if role == "user") {
++    if extra || !matches!(role, Some(role) if role == "user" || role == "assistant") {
+         return false;

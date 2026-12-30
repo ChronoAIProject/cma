@@ -1,0 +1,7 @@
+--- a/src/signing_keys/lookup_spec.rs
++++ b/src/signing_keys/lookup_spec.rs
+@@ -54,3 +54,3 @@
+ pub open spec fn completed_key_rule<K>(keys: K, contains: bool, result: Option<K>) -> bool {
+-    &&& result is Some <==> contains
++    &&& result is Some ==> contains
+     &&& result matches Some(selected) ==> selected == keys

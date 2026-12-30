@@ -1,4 +1,5 @@
 use super::*;
+use layer2_core::profiles::PublicValueTestScanner;
 use layer2_core::profiles::{InMemoryProfileStore, SandboxProfileStore, WorkspaceProfileStore};
 use layer3_adapter::SandboxCapacity;
 
@@ -14,8 +15,11 @@ fn bounds() -> ProfileCapacityBounds {
 #[tokio::test]
 async fn lifecycle_uses_captured_defaults_and_replays_profiles_after_configuration_changes() {
     let store = Arc::new(InMemoryProfileStore::default());
-    let profiles =
-        PrivateProfileCreationService::new(store.clone(), bounds(), Arc::new([] as [String; 0]));
+    let profiles = PrivateProfileCreationService::new(
+        store.clone(),
+        bounds(),
+        Arc::new(PublicValueTestScanner([])),
+    );
     let caller = Caller::new(SubjectId::new("owner"), Authorization::new([]));
     let request = serde_json::from_value(serde_json::json!({"name":"Test Agent"})).unwrap();
     let input = LifecycleInput {
@@ -102,8 +106,11 @@ async fn lifecycle_uses_captured_defaults_and_replays_profiles_after_configurati
 #[tokio::test]
 async fn retained_inline_profile_keeps_its_capacity_and_inactivity_policy_after_new_creation() {
     let store = Arc::new(InMemoryProfileStore::default());
-    let profiles =
-        PrivateProfileCreationService::new(store.clone(), bounds(), Arc::new([] as [String; 0]));
+    let profiles = PrivateProfileCreationService::new(
+        store.clone(),
+        bounds(),
+        Arc::new(PublicValueTestScanner([])),
+    );
     let caller = Caller::new(SubjectId::new("owner"), Authorization::new([]));
     let old: LifecycleInput = serde_json::from_value(json!({
         "behavior":"prompt_repository",
@@ -179,8 +186,11 @@ async fn retained_inline_profile_keeps_its_capacity_and_inactivity_policy_after_
 #[tokio::test]
 async fn legacy_lifecycle_without_capacity_replays_the_old_minimum_reservation() {
     let store = Arc::new(InMemoryProfileStore::default());
-    let profiles =
-        PrivateProfileCreationService::new(store.clone(), bounds(), Arc::new([] as [String; 0]));
+    let profiles = PrivateProfileCreationService::new(
+        store.clone(),
+        bounds(),
+        Arc::new(PublicValueTestScanner([])),
+    );
     let caller = Caller::new(SubjectId::new("owner"), Authorization::new([]));
     let input: LifecycleInput = serde_json::from_value(serde_json::json!({
         "request":{"name":"Legacy Agent","repository":{"url":"https://github.com/org/legacy"}},"resolved_image":null
@@ -256,8 +266,11 @@ async fn legacy_lifecycle_without_capacity_replays_the_old_minimum_reservation()
 #[tokio::test]
 async fn repository_is_a_first_message_and_never_a_platform_clone_plan() {
     let store = Arc::new(InMemoryProfileStore::default());
-    let profiles =
-        PrivateProfileCreationService::new(store.clone(), bounds(), Arc::new([] as [String; 0]));
+    let profiles = PrivateProfileCreationService::new(
+        store.clone(),
+        bounds(),
+        Arc::new(PublicValueTestScanner([])),
+    );
     let caller = Caller::new(SubjectId::new("owner"), Authorization::new([]));
     let request = serde_json::from_value(json!({"name":"Repo Agent","repository":{"url":"https://github.com/org/project","ref":"feature/setup"}})).unwrap();
     validate_request(&request).unwrap();
@@ -337,7 +350,7 @@ async fn machine_included_profiles_pin_the_desktop_image_and_marker() {
         let profiles = PrivateProfileCreationService::new(
             store.clone(),
             bounds(),
-            Arc::new([] as [String; 0]),
+            Arc::new(PublicValueTestScanner([])),
         );
         let caller = Caller::new(SubjectId::new("owner"), Authorization::new([]));
         let request = serde_json::from_value(json!({

@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -143,3 +143,3 @@
+     if count == 0 {
+-        !has_cookie
++        has_cookie
+     } else {

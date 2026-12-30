@@ -1,0 +1,7 @@
+--- a/src/release_spec.rs
++++ b/src/release_spec.rs
+@@ -16,1 +16,3 @@
+-    result == is_lower_hex_seq(bytes, expected_len)
++    let valid = is_lower_hex_seq(bytes, expected_len);
++    // Permit either result only for a valid 40-byte lowercase hex sequence.
++    result == valid || (valid && expected_len == 40)

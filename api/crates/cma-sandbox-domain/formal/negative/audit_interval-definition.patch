@@ -1,0 +1,11 @@
+--- a/src/access_audit/checks_spec.rs
++++ b/src/access_audit/checks_spec.rs
+@@ -13,7 +13,7 @@
+
+ pub open spec fn audit_interval(start: Option<u64>, end: Option<u64>, max_age: u64, out: bool) -> bool {
+     out <==> start is Some && end is Some
+-        && start->Some_0 <= end->Some_0 <= start->Some_0 as int + max_age
++        && start->Some_0 <= end->Some_0 < start->Some_0 as int + max_age
+ }
+
+ pub open spec fn audit_observation(observation: &Observation, revision: u64, max_age: u64, out: bool) -> bool {

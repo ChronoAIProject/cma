@@ -1,0 +1,9 @@
+--- a/src/rules/baseline_review.rs
++++ b/src/rules/baseline_review.rs
+@@ -263,5 +263,5 @@
+         phase,
+         dry_run,
+-        installed_rows: installed_rows.unwrap_or(0),
++        installed_rows: installed_rows.unwrap_or(1),
+         baseline_rows: baseline_rows.unwrap_or(0),
+     })

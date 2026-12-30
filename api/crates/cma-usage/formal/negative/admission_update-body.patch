@@ -1,0 +1,9 @@
+--- a/src/budget/period.rs
++++ b/src/budget/period.rs
+@@ -548,5 +548,5 @@
+ ) -> Vec<Closure> {
+     ledger.period_end = period_end;
+-    ledger.reserved = ledger.reserved.saturating_add(liability);
++    ledger.reserved = ledger.reserved.saturating_sub(liability);
+     ledger.settings_revision = ledger.settings_revision.max(revision);
+     let mut entered = Vec::new();

@@ -1,0 +1,9 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -147,3 +147,5 @@
+ pub open spec fn checkpoint_observation_result(creates_child: bool, applied: bool, result: bool) -> bool {
+-    !result == (!creates_child || applied)
++    if creates_child && applied { true } else {
++        !result == (!creates_child || applied)
++    }
+ }

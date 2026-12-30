@@ -1,0 +1,7 @@
+--- a/src/agent_spec.rs
++++ b/src/agent_spec.rs
+@@ -168,3 +168,3 @@
+ pub open spec fn agent_close_construction(request: &AgentCloseRequest, operation_id: &String, agent_id: &AgentSlot) -> bool {
+-    &&& request.operation_id@ == operation_id@
++    &&& true
+     &&& request.request_sha256@.len() == 0

@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -292,3 +292,3 @@
+     match result {
+-        Ok(value) => state is Settled && deleted is Some && deleted->Some_0 as int + 1 == value as int && value <= 9007199254740991,
++        Ok(value) => state is Settled && deleted is Some && deleted->Some_0 as int == value as int && value <= 9007199254740991,
+         Err(DocumentError::Corrupt) => state is Settled && deleted is None,

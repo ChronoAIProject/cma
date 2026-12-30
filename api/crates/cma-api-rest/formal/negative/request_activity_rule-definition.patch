@@ -1,0 +1,7 @@
+--- a/src/activity_request_spec.rs
++++ b/src/activity_request_spec.rs
+@@ -22,3 +22,3 @@
+         && facts.outcome_code.unwrap()@ != facts.unconfirmed_code@;
+-    &&& ((plan is RefuseActor) <==> !owner)
++    &&& ((plan is RefuseActor) ==> !owner)
+     &&& ((plan is ScrubAndRefuseMethod) <==> owner && !method)

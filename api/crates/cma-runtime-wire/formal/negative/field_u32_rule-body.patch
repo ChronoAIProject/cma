@@ -1,0 +1,7 @@
+--- a/src/byte_sink.rs
++++ b/src/byte_sink.rs
+@@ -95,3 +95,3 @@
+     append_u32(sink, len);
+-    sink.append(bytes);
++    sink.append(&[]);
+ }

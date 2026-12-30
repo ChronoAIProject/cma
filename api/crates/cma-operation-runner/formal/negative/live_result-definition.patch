@@ -1,0 +1,7 @@
+--- a/src/writer_spec.rs
++++ b/src/writer_spec.rs
+@@ -58,3 +58,3 @@
+     }) || numbered.5 <= now;
+-    result == (content_matches && !expired && !wrong_operation && ordinary_holder@ == numbered.4)
++    result || result == (content_matches && !expired && !wrong_operation && ordinary_holder@ == numbered.4)
+ }

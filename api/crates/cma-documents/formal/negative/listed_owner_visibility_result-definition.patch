@@ -1,0 +1,7 @@
+--- a/src/document_artifacts/types_spec.rs
++++ b/src/document_artifacts/types_spec.rs
+@@ -26,3 +26,3 @@
+     if erasing {
+-        result == Ok(None)
++        result == Err(DocumentError::Corrupt)
+     } else {

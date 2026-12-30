@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -557,3 +557,3 @@
+ pub fn reservation(owner: bool, id: bool, digest: bool, size: u64) -> Result<(), DocumentError> {
+-    if owner && id && digest && size > 0 && size <= MAX_DOCUMENT_BYTES as u64 {
++    if owner && id && digest && size > 1 && size <= MAX_DOCUMENT_BYTES as u64 {
+         Ok(())

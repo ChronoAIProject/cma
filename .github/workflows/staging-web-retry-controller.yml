@@ -7,6 +7,10 @@ on:
       - .github/workflows/staging-web-retry-controller.yml
       - .github/scripts/staging_cd_web_retry_controller.py
   workflow_call:
+    inputs:
+      infra_ref:
+        required: true
+        type: string
     secrets:
       CMA_INFRA_APP_PRIVATE_KEY:
         required: true
@@ -56,5 +60,5 @@ jobs:
         id: controller
         env:
           CD_INFRA_TOKEN: ${{ steps.infra-token.outputs.token || steps.infra-token-retry.outputs.token }}
-          CD_INFRA_REF: 3497d0fc4b733422d553dff3b2385307812727cc
+          CD_INFRA_REF: ${{ inputs.infra_ref }}
         run: python3 -B .github/scripts/staging_cd_web_retry_controller.py

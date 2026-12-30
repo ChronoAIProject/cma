@@ -1,0 +1,11 @@
+--- a/src/projection_batch_rules.rs
++++ b/src/projection_batch_rules.rs
+@@ -18,7 +18,7 @@
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures projection_identity_rule(kind, result.0, result.1@)))]
+ pub fn projection_identity(kind: &str) -> (&'static str, [IdentityField; 6]) {
+-    let prefix = if kind == "contributor" { "z" } else { "p" };
++    let prefix = if kind == "contributor" { "p" } else { "z" };
+     (
+         prefix,
+         [

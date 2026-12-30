@@ -1,0 +1,8 @@
+--- a/src/sandbox_usage/transition.rs
++++ b/src/sandbox_usage/transition.rs
+@@ -236,4 +236,4 @@
+         && left.cpu_millis == right.cpu_millis
+         && left.memory_mib == right.memory_mib
+-        && left.disk_gib == right.disk_gib
++
+ }

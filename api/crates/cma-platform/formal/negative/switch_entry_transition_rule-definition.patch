@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -116,3 +116,3 @@
+     &&& (result.before_effective <==> before == Some(true) || (before is None && default))
+-    &&& (result.after_effective <==> after == Some(true) || (after is None && default))
++    &&& (after is Some ==> result.after_effective == after->Some_0)
+ }

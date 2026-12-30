@@ -82,6 +82,11 @@ pub enum AdapterError {
 }
 
 impl AdapterError {
+    /// These Create refusals have a closed dispatch right and cannot progress by retrying it.
+    pub const CREATE_DISPATCH_EXHAUSTED: &str =
+        "Create provider request was not sent after three attempts";
+    pub const CREATE_DISPATCH_REFUSED: &str = "provider refused the original Create POST";
+
     /// Decode the authenticated v4 fence refusal without conflating other conflicts.
     pub fn from_v4_conflict(status: http::StatusCode, body: &[u8]) -> Option<Self> {
         if status != http::StatusCode::CONFLICT {
@@ -216,5 +221,15 @@ mod tests {
             "runtime_target_startup_exited"
         );
         assert!(!error.is_runtime_loss());
+    }
+}
+
+impl From<cma_runtime_wire::runtime_failure::WireValueError> for AdapterError {
+    fn from(error: cma_runtime_wire::runtime_failure::WireValueError) -> Self {
+        use cma_runtime_wire::runtime_failure::WireValueError;
+        match error {
+            WireValueError::Rejected(detail) => Self::Rejected(detail),
+            WireValueError::Unavailable(detail) => Self::Unavailable(detail),
+        }
     }
 }

@@ -1,0 +1,8 @@
+--- a/src/rules/reconciliation_spec.rs
++++ b/src/rules/reconciliation_spec.rs
+@@ -18,4 +18,3 @@
+ pub open spec fn confirm_deletion_marker_result(exact: bool, result: Result<bool, DocumentError>) -> bool {
+-    &&& (result == Ok(true)) == exact
+-    &&& (result == Err(DocumentError::Unavailable)) == !exact
++    exact ==> result == Ok(true)
+ }

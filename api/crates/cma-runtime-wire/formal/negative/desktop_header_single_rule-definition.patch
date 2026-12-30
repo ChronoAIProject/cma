@@ -1,0 +1,7 @@
+--- a/src/desktop_ownership/wire/desktop_header_spec.rs
++++ b/src/desktop_ownership/wire/desktop_header_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn desktop_header_single_rule<T>(first: Option<T>, repeated: bool) -> Option<T> {
+-    if repeated { None } else { first }
++    if repeated { first } else { None }
+ }

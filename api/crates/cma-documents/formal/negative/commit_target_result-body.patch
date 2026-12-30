@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -736,3 +736,3 @@
+ pub fn commit_target(grant: bool, source: bool) -> CommitTarget {
+-    if grant {
++    if grant && !source {
+         CommitTarget::Recipient

@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -157,7 +157,7 @@
+ // the recorded deadline has passed or been reached.
+ #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures live_capability(independent, present, deadline_live, out)))]
+ pub fn allows_capability(independent: bool, present: bool, deadline_live: Option<bool>) -> bool {
+-    independent || (present && !matches!(deadline_live, Some(false)))
++    independent || present
+ }
+
+ // Rule — A personal resource belongs only to its exact subject. A matching

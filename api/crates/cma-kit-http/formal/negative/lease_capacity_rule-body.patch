@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -423,7 +423,7 @@
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lease_capacity_rule(entry_count, capacity, result)))]
+ pub fn lease_capacity_available(entry_count: usize, capacity: usize) -> bool {
+-    entry_count < capacity
++    entry_count <= capacity
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retirement_rule(*old(retiring), *final(retiring), result)))]

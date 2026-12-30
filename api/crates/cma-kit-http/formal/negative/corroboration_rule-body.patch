@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -391,7 +391,7 @@
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures corroboration_rule(edge, worker, ipv6_override, result)))]
+ pub fn check_adjacent_visitor(edge: bool, worker: bool, ipv6_override: bool) -> bool {
+-    edge && !worker && !ipv6_override
++    edge && !ipv6_override
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures single_ip_header_rule(single, length, trimmed, result)))]

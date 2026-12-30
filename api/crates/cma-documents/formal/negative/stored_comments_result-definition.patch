@@ -1,0 +1,6 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1644,3 +1644,2 @@
+             && valid_comment_text(row.body@)
+-            && !no_revision(rows,row.document_revision,rows.len() as int)
+     }

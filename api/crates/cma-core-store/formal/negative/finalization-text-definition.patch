@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -23,6 +23,6 @@
+     ) -> bool {
+-        result == checked(match stored {
++        result == Ok(()) ==> checked(match stored {
+             Some(value) => value@ == computed@,
+             None => false,
+-        })
++        }) == Ok(())
+     }

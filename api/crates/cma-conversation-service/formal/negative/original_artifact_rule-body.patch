@@ -1,0 +1,6 @@
+--- a/src/media_continuations/continuation_policy.rs
++++ b/src/media_continuations/continuation_policy.rs
+@@ -31,3 +31,2 @@
+         && stored.text_digest.is_none()
+-        && stored.content_digest == requested.source_digest.as_str()
+         && stored.file.source_digest == requested.source_digest

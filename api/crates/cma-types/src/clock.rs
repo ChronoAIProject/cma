@@ -4,6 +4,9 @@
 //! arithmetic is testable on its own. A dedicated date crate would be a
 //! dependency earned by one format string.
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
 mod calendar;
 use calendar::*;
 
@@ -16,7 +19,7 @@ include!("clock_spec.rs");
 /// an expiry — in the one format everything else in this model uses. A second
 /// format reaching a client would be this service disagreeing with itself
 /// about what a time looks like.
-// formal: blocked — Clamp pre-epoch instants to the epoch and render whole UTC seconds.
+// formal: core — Clamp pre-epoch instants to the epoch and render whole UTC seconds. | clock::calendar::utc
 pub fn rfc3339_at(time: std::time::SystemTime) -> String {
     let elapsed = time.duration_since(std::time::UNIX_EPOCH).ok();
     let (y, m, d, hh, mm, ss) = utc(elapsed.map(|span| span.as_secs()));
@@ -31,7 +34,7 @@ pub fn rfc3339_at(time: std::time::SystemTime) -> String {
 /// [`std::time::SystemTime`] to the epoch; callers using a parsed value as an
 /// interval bound must therefore reject zero rather than turn one bad clock
 /// read into a charge stretching back to 1970.
-// formal: core — Parse the exact UTC stamp by passing all of its bytes to the calendar parser. | clock::calendar::parse_utc
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures utc_text_result(stamp, r)))]
 pub fn seconds_from_rfc3339(stamp: &str) -> Option<u64> {
     parse_utc(stamp.as_bytes())
 }

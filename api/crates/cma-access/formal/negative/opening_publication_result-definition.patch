@@ -1,0 +1,12 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -106,8 +106,7 @@
+
+ pub open spec fn opening_publication_result<T, E>(outcome: &Result<Option<T>, E>, out: Option<&T>) -> bool {
+     let successful = outcome is Ok && outcome->Ok_0 is Some;
+-    (out is Some <==> successful)
+-        && (successful ==> *(out->Some_0) == outcome->Ok_0->Some_0)
++    out is None
+ }
+
+ pub open spec fn capability_revalidation_deadline<T>(independent: bool, deadline: Option<T>, out: Option<T>) -> bool {

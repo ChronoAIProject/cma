@@ -1,0 +1,7 @@
+--- a/src/github_repository_scope.rs
++++ b/src/github_repository_scope.rs
+@@ -27,3 +27,3 @@
+         match self {
+-            Self::PublicRepo => "public_repo",
++            Self::PublicRepo => "repo",
+             Self::Repo => "repo",

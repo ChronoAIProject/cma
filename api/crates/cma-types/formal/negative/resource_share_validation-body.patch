@@ -1,0 +1,9 @@
+--- a/src/resource_access/share.rs
++++ b/src/resource_access/share.rs
+@@ -195,5 +195,5 @@
+             assert(valid == (share_structure(self) && chronological(created, revoked)));
+         }
+-        valid
++        valid || self.revision == 0
+     }
+ }

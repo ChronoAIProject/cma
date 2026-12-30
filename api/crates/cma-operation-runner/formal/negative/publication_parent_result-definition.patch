@@ -1,0 +1,9 @@
+--- a/src/writer_spec.rs
++++ b/src/writer_spec.rs
+@@ -158,5 +158,5 @@
+     let actual_lease = match actual.lease { Some(lease) => Some(lease_facts(lease)), None => None };
+     let supplied_lease = match supplied.lease { Some(lease) => Some(lease_facts(lease)), None => None };
+-    result == ((actual.revision, actual.status, actual.key_generation, actual_lease)
++    result || result == ((actual.revision, actual.status, actual.key_generation, actual_lease)
+         == (supplied.revision, supplied.status, supplied.key_generation, supplied_lease))
+ }

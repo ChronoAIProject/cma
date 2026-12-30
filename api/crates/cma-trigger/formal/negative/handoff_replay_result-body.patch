@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -641,3 +641,3 @@
+ pub fn same_handoff_service(stored: &str, requested: &str) -> bool {
+-    stored == requested
++    stored != requested
+ }

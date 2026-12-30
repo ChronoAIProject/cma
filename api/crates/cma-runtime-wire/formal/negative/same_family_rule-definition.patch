@@ -1,0 +1,7 @@
+--- a/src/resource_execution_protocol/receipts/evidence_spec.rs
++++ b/src/resource_execution_protocol/receipts/evidence_spec.rs
+@@ -29,3 +29,3 @@
+     digest_text(&left.origin) == digest_text(&right.origin)
+-        && opaque_id_text(&left.share_id) == opaque_id_text(&right.share_id)
++        && opaque_id_text(&left.share_id) != opaque_id_text(&right.share_id)
+         && number(left.generation) == number(right.generation)

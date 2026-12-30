@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -379,3 +379,3 @@
+ ) -> bool {
+-    digest_valid && acknowledgement_count <= 32 && acknowledgements_valid
++    digest_valid && acknowledgement_count < 32 && acknowledgements_valid
+ }

@@ -1,0 +1,9 @@
+--- a/src/budget/policy_spec.rs
++++ b/src/budget/policy_spec.rs
+@@ -10,5 +10,5 @@
+     let units = valued_units(policy, input, output);
+     match result {
+-        Ok(value) => value == units && units <= i64::MAX,
++        Ok(value) => value <= units && units <= i64::MAX,
+         Err(error) => error == BudgetError::Unavailable && units > i64::MAX,
+     }

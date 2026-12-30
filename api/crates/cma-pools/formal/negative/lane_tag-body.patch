@@ -1,0 +1,7 @@
+--- a/src/warm_pool/model.rs
++++ b/src/warm_pool/model.rs
+@@ -151,3 +151,3 @@
+             Self::Agent => "agent",
+-            Self::Machine => "machine",
++            Self::Machine => "agent",
+         }

@@ -1,7 +1,44 @@
-use vstd::prelude::*;
 use super::settings;
+use vstd::prelude::*;
 
 verus! {
+// A quiet phase needs neither conversion. An absent settling time places
+// no requirement on the second callback.
+#[verifier::prophetic]
+pub open spec fn pressure_callbacks_ready<T, U, F: FnOnce(T) -> U, G: FnOnce(T) -> U>(
+    phase: Phase<T>, opened: F, since: G,
+) -> bool {
+    match phase {
+        Phase::Quiet { .. } => true,
+        Phase::Open { opened_at, settling_since, .. } =>
+            opened.requires((opened_at,))
+                && (settling_since.is_some() ==> since.requires((settling_since->Some_0,))),
+    }
+}
+
+#[verifier::prophetic]
+pub open spec fn pressure_times_mapped<T, U, F: FnOnce(T) -> U, G: FnOnce(T) -> U>(
+    phase: Phase<T>, opened: F, since: G, result: Phase<U>,
+) -> bool {
+    match phase {
+        Phase::Quiet { above } => result == Phase::Quiet { above },
+        Phase::Open { opened_at, limit, peak_permille, peak, below, returning, settling_since } =>
+            if let Phase::Open {
+                opened_at: start, limit: cap, peak_permille: height, peak: amount,
+                below: exit, returning: entry, settling_since: timer,
+            } = result {
+                &&& (cap, height, amount, exit, entry) == (limit, peak_permille, peak, below, returning)
+                &&& opened.ensures((opened_at,), start)
+                &&& match settling_since {
+                    None => timer.is_none(),
+                    Some(t) => timer.is_some() && since.ensures((t,), timer->Some_0),
+                }
+            } else {
+                false
+            },
+    }
+}
+
 // The constructor and wire decoder enforce these constraints. A caller may
 // supply a different valid policy on every reading.
 pub open spec fn valid(input: Input) -> bool {

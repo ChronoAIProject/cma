@@ -1,0 +1,10 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -124,5 +124,7 @@
+ }
+ pub open spec fn refresh_action_rule(same_binding: Option<bool>, r: RefreshAction) -> bool {
++    (same_binding.is_none()) || {
+     match r { RefreshAction::Keep => same_binding == Some(true), RefreshAction::Resume => same_binding == Some(false), RefreshAction::Remove => same_binding.is_none() }
++}
+ }
+ pub open spec fn consume_proof_rule(remaining: usize, result: usize) -> bool { result as int + 1 == remaining as int }

@@ -1,0 +1,7 @@
+--- a/src/runtime_ledger_maintenance/conditions.rs
++++ b/src/runtime_ledger_maintenance/conditions.rs
+@@ -34,3 +34,3 @@
+         || !home_identity(binding.home_identity)
+-        || binding.generation == 0
++        || binding.generation == 1
+         || !lower_hex(binding.boot_id, 32)

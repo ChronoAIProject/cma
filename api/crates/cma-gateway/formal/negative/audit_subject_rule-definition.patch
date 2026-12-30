@@ -1,0 +1,7 @@
+--- a/src/rules/audit_admission_spec.rs
++++ b/src/rules/audit_admission_spec.rs
+@@ -46,3 +46,3 @@
+ pub open spec fn audit_subject_rule(value: &str, result: bool) -> bool {
+-    result == (1 <= value.spec_bytes().len() <= 256
++    result ==> (1 <= value.spec_bytes().len() <= 256
+         && super::target_text::unpadded(value@) && !super::target_text::has_control(value@))

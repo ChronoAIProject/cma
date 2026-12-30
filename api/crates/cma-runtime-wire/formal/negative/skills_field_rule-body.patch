@@ -1,0 +1,7 @@
+--- a/src/agent.rs
++++ b/src/agent.rs
+@@ -668,3 +668,3 @@
+     }
+-    if has_name {
++    if false && has_name {
+         field_u64(sink, "skill-names-v1");

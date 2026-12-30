@@ -1,4 +1,5 @@
 use super::*;
+use layer2_core::profiles::PublicValueTestScanner;
 use layer2_core::profiles::{InMemoryProfileStore, SandboxProfileStore};
 use layer2_core::released_runtime::ReleasedLane;
 use layer2_core::sandbox::{
@@ -19,8 +20,11 @@ fn bounds() -> ProfileCapacityBounds {
 #[tokio::test]
 async fn plain_repository_agent_profiles_do_not_pin_default_agent_runtime_image() {
     let store = Arc::new(InMemoryProfileStore::default());
-    let profiles =
-        PrivateProfileCreationService::new(store.clone(), bounds(), Arc::new([] as [String; 0]));
+    let profiles = PrivateProfileCreationService::new(
+        store.clone(),
+        bounds(),
+        Arc::new(PublicValueTestScanner([])),
+    );
     let sandbox_service = SandboxService::new(
         Arc::new(InMemorySandboxStore::default()),
         store.clone(),
@@ -122,8 +126,11 @@ async fn plain_repository_agent_profiles_do_not_pin_default_agent_runtime_image(
 #[tokio::test]
 async fn explicit_image_desktop_machine_and_canary_profiles_keep_their_pinned_image() {
     let store = Arc::new(InMemoryProfileStore::default());
-    let profiles =
-        PrivateProfileCreationService::new(store.clone(), bounds(), Arc::new([] as [String; 0]));
+    let profiles = PrivateProfileCreationService::new(
+        store.clone(),
+        bounds(),
+        Arc::new(PublicValueTestScanner([])),
+    );
     let caller = Caller::new(SubjectId::new("owner"), Authorization::new([]));
     let image = format!("registry.example/runtime@sha256:{}", "c".repeat(64));
     let canary_prefix = format!("runtime-canary/{}", "a".repeat(32));
@@ -201,8 +208,11 @@ async fn explicit_image_desktop_machine_and_canary_profiles_keep_their_pinned_im
 #[tokio::test]
 async fn plain_repository_profile_replays_pre_upgrade_pinned_profile_without_conflict() {
     let store = Arc::new(InMemoryProfileStore::default());
-    let profiles =
-        PrivateProfileCreationService::new(store.clone(), bounds(), Arc::new([] as [String; 0]));
+    let profiles = PrivateProfileCreationService::new(
+        store.clone(),
+        bounds(),
+        Arc::new(PublicValueTestScanner([])),
+    );
     let caller = Caller::new(SubjectId::new("owner"), Authorization::new([]));
     let image = format!("registry.example/runtime@sha256:{}", "d".repeat(64));
     let request: AgentLifecycleCreateRequest = serde_json::from_value(json!({

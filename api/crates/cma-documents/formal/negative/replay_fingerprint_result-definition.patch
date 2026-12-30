@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -659,3 +659,3 @@
+ pub open spec fn replay_fingerprint_result(recorded: &str, supplied: &str, result: Result<(),DocumentError>) -> bool {
+-    (result == Ok(())) == (recorded@ == supplied@) && (result == Err(DocumentError::IdempotencyConflict)) == (recorded@ != supplied@)
++    (recorded@ != supplied@) || (result == Ok(())) == (recorded@ == supplied@) && (result == Err(DocumentError::IdempotencyConflict)) == (recorded@ != supplied@)
+ }

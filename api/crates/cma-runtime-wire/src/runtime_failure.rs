@@ -46,3 +46,12 @@ impl RuntimeCapacityReason {
         }
     }
 }
+
+/// An error reported while validating supervisor wire values.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum WireValueError {
+    #[error("runtime rejected request: {0}")]
+    Rejected(String),
+    #[error("runtime unavailable: {0}")]
+    Unavailable(String),
+}

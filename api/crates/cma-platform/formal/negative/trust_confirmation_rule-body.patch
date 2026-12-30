@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -486,3 +486,3 @@
+         Confirmation::Unneeded
+-    } else if matching {
++    } else if !matching {
+         Confirmation::Accepted

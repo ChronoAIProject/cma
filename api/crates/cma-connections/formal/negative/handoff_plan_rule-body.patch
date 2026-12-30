@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -84,7 +84,7 @@
+ pub fn handoff_plan<T>(mode: HandoffMode<T>, service: &str) -> Option<HandoffPlan<T>> {
+     match mode {
+         HandoffMode::Hosted => Some(HandoffPlan::Hosted {
+-            read_code: service == "cma:codex-subscription",
++            read_code: true,
+         }),
+         HandoffMode::Manual(Some(url)) => Some(HandoffPlan::Manual { url, seconds: 900 }),
+         HandoffMode::Manual(None) | HandoffMode::Unknown => None,

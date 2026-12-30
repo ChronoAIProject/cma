@@ -19,11 +19,11 @@
 //!   skills its owner installed, and a workspace adds none.
 //! - `peers`: other open work beside this, named so that those who do it
 //!   can be sent messages. Nothing here sends one.
-//! - `continuation`: what the same Agent last saved for the work. Nothing
-//!   is saved for it here, so there is nothing of its own to give back.
+//! - `continuation`: what this service saved for the same Agent's next
+//!   attempt. The desk reads it, and nothing of it goes into the task.
 //! - `extensions`, on the work item and on the department: data that
 //!   belongs to some other product. It says nothing to the Agent.
-use layer2_core::guild_shares::work::{
+use cma_trigger::guild_shares::work::{
     GuildAttempt, GuildRelatedWork, GuildReplied, GuildResource, GuildTask, GuildTaskReply,
 };
 use serde_json::Value;
@@ -196,6 +196,8 @@ pub(super) fn read(said: &Value) -> Option<GuildTask> {
         Some(input) => Some(input.to_string()),
     };
     Some(GuildTask {
+        originator: None,
+        open_question: None,
         title: text(item, "title"),
         goal: text(item, "goal"),
         acceptance: texts(item.get("acceptance_criteria")),
@@ -209,6 +211,7 @@ pub(super) fn read(said: &Value) -> Option<GuildTask> {
         attempts: attempts(said.get("earlier_runs")),
         replies: replies(said.get("asks")),
         messages: messages(said.get("guidance"), item),
+        waited_for: Vec::new(),
     })
 }
 

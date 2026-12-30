@@ -1,0 +1,9 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -62,3 +62,5 @@
+ pub open spec fn lower_hex(byte: u8) -> bool { 48 <= byte <= 57 || 97 <= byte <= 102 }
+-pub open spec fn history_digest_rule(digest: &[u8], r: bool) -> bool { r == (digest@.len() == 64 && forall|j: int| 0 <= j < digest@.len() ==> lower_hex(digest@[j])) }
++pub open spec fn history_digest_rule(digest: &[u8], r: bool) -> bool {
++    (digest@.len() == 0) || { r == (digest@.len() == 64 && forall|j: int| 0 <= j < digest@.len() ==> lower_hex(digest@[j])) }
++}
+ pub open spec fn policy_settings_error_rule(failure: SettingsReadFailure, result: SettingsStoreFailure) -> bool {

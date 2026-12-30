@@ -1,0 +1,9 @@
+--- a/src/access_audit/checks.rs
++++ b/src/access_audit/checks.rs
+@@ -126,5 +126,5 @@
+         granted = granted || observation.grants_requested_capability;
+         index += 1;
+     }
+-    granted
++    granted || !observations.is_empty()
+ }

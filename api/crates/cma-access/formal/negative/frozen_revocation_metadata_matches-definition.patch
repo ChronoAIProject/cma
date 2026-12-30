@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -740,3 +740,3 @@
+         == (current.frozen_at_unix_ms, current.deadline_unix_ms);
+-    out <==> same_family && same_operation && same_cohort && same_window
++    (same_family && same_operation && same_cohort && !same_window) || (out <==> same_family && same_operation && same_cohort && same_window)
+ }

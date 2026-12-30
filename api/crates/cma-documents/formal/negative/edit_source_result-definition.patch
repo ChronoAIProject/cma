@@ -1,0 +1,10 @@
+--- a/src/rules/document_effects_spec.rs
++++ b/src/rules/document_effects_spec.rs
+@@ -138,2 +138,3 @@
+ ) -> bool {
++    if upload is Some { true } else {
+     let (key, sha256, size_bytes) = match upload {
+@@ -144,2 +145,3 @@
+     &&& *after == (DocumentView { sha256, size_bytes, ..*before })
++    }
+ }

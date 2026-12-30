@@ -1,0 +1,10 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -494,5 +494,5 @@
+ ) -> bool {
+-    &&& (result is Settled) == (
++    &&& !(failure is LedgerIdempotencyConflict) ==> (result is Settled) == (
+         failure is LedgerNotAdmissible || failure is LedgerNotFound || failure is LedgerStaleClaim
+-        || failure is LedgerIdempotencyConflict || failure is AccountDeletionInProgress
++        || failure is AccountDeletionInProgress
+         || failure is AccessNotFound

@@ -1,0 +1,7 @@
+--- a/src/authz/permissions.rs
++++ b/src/authz/permissions.rs
+@@ -159,3 +159,3 @@
+     }
+-    mask
++    mask | 1
+ }

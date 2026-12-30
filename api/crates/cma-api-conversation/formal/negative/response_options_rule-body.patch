@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -293,3 +293,3 @@
+     if !stream {
+-        return Err(ResponseOptionRefusal::Stream);
++        return Err(ResponseOptionRefusal::Store);
+     }

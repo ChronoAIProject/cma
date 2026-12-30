@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1024,3 +1024,3 @@
+ pub open spec fn stored_origin_result(runtime: Option<&str>, origin: Option<&str>, result: bool) -> bool {
+-    result == (runtime is None || (origin is Some && runtime->Some_0@ == origin->Some_0@ && id_bytes_result(vstd::utf8::encode_utf8(runtime->Some_0@), b"agt_"@, true)))
++    result == (runtime is None || (id_bytes_result(vstd::utf8::encode_utf8(runtime->Some_0@), b"agt_"@, true)))
+ }

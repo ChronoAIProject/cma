@@ -1,0 +1,12 @@
+--- a/src/index_inventory/rules_spec.rs
++++ b/src/index_inventory/rules_spec.rs
+@@ -206,7 +206,7 @@
+         reply: Result<T, Option<i32>>, result: Result<Option<T>, &'static str>,
+     ) -> bool {
+-        &&& (result == Ok(None) <==> reply == Err(Some(26i32)))
++        &&& (result == Ok(None) <==> reply == Err(Some(27i32)))
+         &&& (result == Err("Query index inventory unavailable")
+-            <==> matches!(reply, Err(code) if code != Some(26i32)))
++            <==> matches!(reply, Err(code) if code != Some(27i32)))
+         &&& match reply {
+             Ok(value) => result == Ok(Some(value)),

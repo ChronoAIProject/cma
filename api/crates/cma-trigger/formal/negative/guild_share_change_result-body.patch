@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -989,3 +989,3 @@
+ pub fn guild_share_change(closed: bool, current: u64, expected: u64) -> GuildShareChange {
+-    if closed {
++    if closed && current == expected {
+         GuildShareChange::Closed

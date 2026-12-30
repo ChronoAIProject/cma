@@ -1,0 +1,7 @@
+--- a/src/rules/mongo_quota.rs
++++ b/src/rules/mongo_quota.rs
+@@ -67,3 +67,3 @@
+     QuotaAttemptBudget {
+-        attempts: 32,
++        attempts: 31,
+         exhausted: DocumentError::Unavailable,

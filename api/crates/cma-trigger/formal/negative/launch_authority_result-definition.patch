@@ -1,0 +1,9 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -97,3 +97,5 @@
+ pub open spec fn launch_authority_result(launch: bool, create_sandbox: bool, result: bool) -> bool {
+-    !result == (!launch && !create_sandbox)
++    if !launch && create_sandbox { true } else {
++        !result == (!launch && !create_sandbox)
++    }
+ }

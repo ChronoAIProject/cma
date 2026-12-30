@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -3126,3 +3126,3 @@
+     let flags = upload_receipt(error, actual, expected, fenced, version)?;
+-    Ok((flags, accept_upload(flags)))
++    Ok((flags, Ok(())))
+ }

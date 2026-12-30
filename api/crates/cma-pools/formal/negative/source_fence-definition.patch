@@ -1,0 +1,5 @@
+--- a/src/warm_pool/lease_spec.rs
++++ b/src/warm_pool/lease_spec.rs
+@@ -31,1 +31,1 @@
+-pub open spec fn source_fence(lease: &PoolOpLease, r: u64) -> bool { r == original_fence(lease) }
++pub open spec fn source_fence(lease: &PoolOpLease, r: u64) -> bool { r == original_fence(lease) || r == lease_identity(lease).2 }

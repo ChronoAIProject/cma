@@ -1,0 +1,8 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -316,4 +316,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures stop_receipt_rule(requested, received, processes, result)))]
+ pub fn stop_receipt_valid(requested: &str, received: &str, processes: u32) -> bool {
+-    !requested.is_empty() && requested == received && processes == 0
++    !requested.is_empty() && requested == received
+ }

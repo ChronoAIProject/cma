@@ -1,7 +1,7 @@
 --- a/src/effect_journal_spec.rs
 +++ b/src/effect_journal_spec.rs
 @@ -6,3 +6,3 @@
-         Err(mismatch)
--    } else if (unresolved_count as int) > (high_water as int) {
-+    } else if (unresolved_count as int) >= (high_water as int) {
-         Err(mismatch)
+ ) -> Result<(), E> {
+-    if 0 <= unresolved_count as int <= high_water as int <= 9_223_372_036_854_775_807 {
++    if (unresolved_count as int) < (high_water as int) && (high_water as int) <= 9_223_372_036_854_775_807 {
+         Ok(())

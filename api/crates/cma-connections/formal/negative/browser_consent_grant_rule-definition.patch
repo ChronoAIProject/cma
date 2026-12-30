@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -73,3 +73,3 @@
+     let catalog_scope = owns_session && catalog && agent && agent_access;
+-    &&& (grant is Some) <==> (selected_scope || catalog_scope)
++    &&& (selected_scope || catalog_scope) ==> grant is Some
+     &&& selected_scope ==> match grant {

@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -175,3 +175,3 @@
+ pub fn valid_title(bytes: usize, visible: bool, controls: bool) -> bool {
+-    visible && bytes <= 240 && !controls
++    visible && bytes < 240 && !controls
+ }

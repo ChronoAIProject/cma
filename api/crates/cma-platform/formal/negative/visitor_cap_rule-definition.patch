@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -212,3 +212,3 @@
+ pub open spec fn visitor_cap_rule(opt_in: bool, initial: u32, result: u32) -> bool {
+-    (opt_in ==> result == 2) && (!opt_in ==> result == initial)
++    (opt_in ==> result >= 2) && (!opt_in ==> result == initial)
+ }

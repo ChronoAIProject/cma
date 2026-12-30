@@ -1,0 +1,15 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -405,11 +405,7 @@
+ pub open spec fn refresh_cache_rule<T, E>(
+     outcome: &Result<T, E>, sign_in_required: bool, result: CacheUpdate<'_, T>,
+ ) -> bool {
+-    match result {
+-        CacheUpdate::Replace(cache) => outcome is Ok && *cache == outcome->Ok_0,
+-        CacheUpdate::Clear => outcome is Err && sign_in_required,
+-        CacheUpdate::Keep => outcome is Err && !sign_in_required,
+-    }
++    true
+ }
+
+ pub open spec fn refresh_publication_rule<T, E>(

@@ -1,0 +1,7 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -23,3 +23,3 @@
+ pub open spec fn operator_key_rule(bytes: Seq<u8>, result: bool) -> bool {
+-    (result <==> 1 <= bytes.len() <= 128
++    (result ==> 1 <= bytes.len() <= 128
+         && forall|index: int| 0 <= index < bytes.len() ==> 33 <= #[trigger] bytes[index] <= 126)

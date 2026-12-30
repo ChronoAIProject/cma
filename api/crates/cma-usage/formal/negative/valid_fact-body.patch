@@ -1,0 +1,7 @@
+--- a/src/completeness_contract.rs
++++ b/src/completeness_contract.rs
+@@ -601,3 +601,3 @@
+         && digest(&fact.event_digest)
+-        && fact.evidence_revision.0 > 0
++        && fact.evidence_revision.0 > 1
+ }

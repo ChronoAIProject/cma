@@ -1,0 +1,7 @@
+--- a/src/runtime_ledger_binding_spec.rs
++++ b/src/runtime_ledger_binding_spec.rs
+@@ -59,3 +59,3 @@
+     result == match parsed {
+-        Err(error) => Err(error),
++        Err(error) => Err(LedgerBindingRefusal::InvalidEvidence),
+         Ok(artifact) => match ledger_binding_comparison_rule(&artifact_facts(&artifact).2, accepted) {

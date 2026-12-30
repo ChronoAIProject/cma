@@ -1,0 +1,7 @@
+--- a/src/warm_pool/lease/custody.rs
++++ b/src/warm_pool/lease/custody.rs
+@@ -92,3 +92,3 @@
+     match target.status {
+-        WarmPoolStatus::Retired => return Err(Refusal::Retired),
++        WarmPoolStatus::Retired => return Err(Refusal::RetirementStarted),
+         WarmPoolStatus::Removing => return Err(Refusal::RetirementStarted),

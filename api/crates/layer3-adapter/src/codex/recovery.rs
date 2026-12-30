@@ -159,7 +159,7 @@ impl CodexAdapter {
             Reason::NativeChanged,
         )?;
         observation.adapter(
-            status.validate_for(&request.identity),
+            status.validate_for(&request.identity).map_err(Into::into),
             Reason::NativeChanged,
         )?;
         if status.boot_id != request.boot_id {

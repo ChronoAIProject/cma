@@ -1,0 +1,7 @@
+--- a/src/prompt_routing_spec.rs
++++ b/src/prompt_routing_spec.rs
+@@ -33,3 +33,3 @@
+ pub open spec fn empty_prompt_buffer_rule(buffer: &PromptBufferBytes) -> bool {
+-    buffer_bytes(buffer) == 0
++    buffer_bytes(buffer) <= 1
+ }

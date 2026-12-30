@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -618,3 +618,3 @@
+ pub open spec fn published_reclaim_result(state: SourceState, active: bool, terminal: bool, result: bool) -> bool {
+-    result == !(state is Published && (active || !terminal))
++    result == !(state is Published && (active))
+ }

@@ -1,0 +1,9 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -468,5 +468,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures budget_sub_rollout_rule(foundation, feature, result)))]
+ pub fn budget_sub_rollout_enabled(foundation: bool, feature: bool) -> bool {
+-    foundation && feature
++    foundation || feature
+ }
+ 

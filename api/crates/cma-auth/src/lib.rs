@@ -9,6 +9,8 @@ extern crate self as cma_auth;
 #[path = "../../cma/src/auth/http_projection.rs"]
 mod http_projection_fixture;
 
+#[doc(hidden)]
+pub mod account_access_rules;
 pub mod actor_links;
 #[doc(hidden)]
 pub mod actor_rules;

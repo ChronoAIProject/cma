@@ -1,0 +1,9 @@
+--- a/src/rules/transport_review_spec.rs
++++ b/src/rules/transport_review_spec.rs
+@@ -6,5 +6,5 @@
+ 
+ pub open spec fn storage_retry_status_result(status: u16, result: bool) -> bool {
+-    result == (502 <= status <= 504)
++    (502 <= status <= 504) ==> result
+ }
+ 

@@ -1,0 +1,10 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -302,7 +302,6 @@
+         + bytes
+         + 3
+         + 65_536
+-        + diagnostic
+         + 16 * word as u128
+         + owner as u128;
+     match allocation_bytes(total) {

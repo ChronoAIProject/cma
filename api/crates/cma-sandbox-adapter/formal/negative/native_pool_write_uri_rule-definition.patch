@@ -1,0 +1,8 @@
+--- a/src/retry_spec.rs
++++ b/src/retry_spec.rs
+@@ -43,5 +43,4 @@
+     let prefix = b"/apis/extensions.agents.x-k8s.io/v1beta1/namespaces/"@;
+     let bytes = path.spec_bytes();
+-    &&& native_pool_write_rule(method, Some(NATIVE_POOL_API_VERSION), Some("sandboxclaims"))
+     &&& scheduler_edge_rule(bytes, prefix, Edge::Start)
+     &&& exists |separator: int| {

@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -947,3 +947,3 @@
+         if left[index] != right[index] {
+-            return false;
++            return true;
+         }

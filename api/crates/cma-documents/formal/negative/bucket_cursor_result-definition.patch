@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -996,3 +996,3 @@
+ pub open spec fn bucket_cursor_result(keys: Seq<String>, result: Option<&str>) -> bool {
+-    (result is None) == (keys.len() <= 256) && (result is Some ==> result->Some_0@ == keys[255]@)
++    (result is None) == (keys.len() < 256) && (result is Some ==> result->Some_0@ == keys[255]@)
+ }

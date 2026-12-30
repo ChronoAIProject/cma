@@ -1,0 +1,8 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1,4 +1,4 @@
+     same_source: bool, retained: &SubjectId, requested: &SubjectId, out: bool,
+ ) -> bool {
+-    out <==> same_source && retained.0@ == requested.0@
++    out <==> same_source
+ }

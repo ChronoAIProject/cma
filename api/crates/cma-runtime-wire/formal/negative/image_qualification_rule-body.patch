@@ -1,0 +1,7 @@
+--- a/src/stale_turn.rs
++++ b/src/stale_turn.rs
+@@ -27,3 +27,3 @@
+         images.as_bytes(),
+-        image_digest::FieldMatch::Exact(&bytes[start..]),
++        image_digest::FieldMatch::Exact(bytes),
+     )

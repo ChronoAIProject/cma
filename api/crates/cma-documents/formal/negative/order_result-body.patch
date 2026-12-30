@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -279,3 +279,3 @@
+ pub fn ordered_revision(previous: u64, revision: u64, current: u64) -> bool {
+-    previous < revision && revision <= current
++    previous <= revision && revision <= current
+ }

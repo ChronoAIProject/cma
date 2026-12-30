@@ -1,0 +1,7 @@
+--- a/src/completeness_contract.rs
++++ b/src/completeness_contract.rs
+@@ -330,3 +330,3 @@
+     pub fn validate(&self) -> Result<(), &'static str> {
+-        let expected = self.prepare_validation()?;
++        let expected = self.prepare_validation().map_err(|_| "invalid_statement")?;
+         self.validate_facts_and_contributions(&expected)

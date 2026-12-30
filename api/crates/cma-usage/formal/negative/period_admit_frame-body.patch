@@ -1,0 +1,8 @@
+--- a/src/budget/period.rs
++++ b/src/budget/period.rs
+@@ -172,4 +172,5 @@
+         now: u64,
+     ) -> Result<Vec<Closure>, Refusal> {
++        self.reserved = 0;
+         match plan_admission(self, policy, liability, now) {
+             AdmissionPlan::Approve {

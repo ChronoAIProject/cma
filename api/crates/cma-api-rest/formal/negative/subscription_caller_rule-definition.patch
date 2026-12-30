@@ -1,0 +1,7 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -503,3 +503,3 @@
+     &&& ((result is Refuse) <==> must_check_key && !complete)
+-    &&& (must_check_key && complete ==> result == SubscriptionCallerPlan::CheckOutside(key_id.unwrap(), digest.unwrap()))
++    &&& (must_check_key && complete ==> result is CheckOutside)
+ }

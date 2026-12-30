@@ -1,0 +1,9 @@
+--- a/src/sandbox/model_credit/funding_phase.rs
++++ b/src/sandbox/model_credit/funding_phase.rs
+@@ -92,5 +92,5 @@
+     match state {
+         PhaseState::InFlight => FundingReconciliation::ObserveGateway,
+-        PhaseState::Reserved if terminal => FundingReconciliation::SettleReservedAsNotStarted,
++        PhaseState::Reserved => FundingReconciliation::SettleReservedAsNotStarted,
+         _ => FundingReconciliation::Retain,
+     }

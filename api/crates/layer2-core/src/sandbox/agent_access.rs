@@ -4,16 +4,7 @@ use serde::{Deserialize, Serialize};
 
 pub const CATALOG_SLUG_COLLISION_CODE: &str = "agent_access_catalog_slug_collision";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AgentAccessStatus {
-    Pending,
-    Connecting,
-    Applying,
-    Succeeded,
-    Denied,
-    Failed,
-}
+pub use cma_sandbox_domain::agent_access::AgentAccessStatus;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentAccessRequest {
@@ -82,6 +73,27 @@ pub enum AgentAccessError {
     Unavailable,
 }
 
+/// Request-only evidence. An agent key never supplies execution authority.
+#[derive(Clone)]
+pub struct ApprovingKey {
+    pub key_id: String,
+    pub key_sha256: String,
+    pub expires_at: Option<std::time::SystemTime>,
+}
+
+#[derive(Clone)]
+pub struct SignedApprover {
+    pub owner: crate::SubjectId,
+    pub expires_at: std::time::SystemTime,
+    /// Absent only for an explicit, verified personal sign-in.
+    pub key: Option<ApprovingKey>,
+}
+
+pub enum ApprovalCredential<'a> {
+    Credential(&'a str),
+    Signed(SignedApprover),
+}
+
 /// Public interfaces project this durable service; a tool can only request
 /// access. Only an authenticated owner command may authorize a scope change.
 #[async_trait::async_trait]
@@ -94,7 +106,7 @@ pub trait AgentAccessRequests: Send + Sync {
     async fn approve(
         &self,
         context: &CallerContext,
-        credential: &str,
+        credential: ApprovalCredential<'_>,
         agent: &AgentId,
         request: &str,
         services: Vec<String>,

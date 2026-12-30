@@ -1,0 +1,9 @@
+--- a/src/rules/transport_review_spec.rs
++++ b/src/rules/transport_review_spec.rs
+@@ -31,5 +31,5 @@
+ pub open spec fn token_next_generation_result(generation: u64, result: Result<u64, DocumentError>) -> bool {
+     &&& (result is Ok) == (generation < u64::MAX)
+-    &&& result is Ok ==> result->Ok_0 as int == generation as int + 1
++
+     &&& generation == u64::MAX ==> result == Err(DocumentError::Unavailable)
+ }

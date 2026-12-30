@@ -1,0 +1,9 @@
+--- a/src/budget/period.rs
++++ b/src/budget/period.rs
+@@ -410,5 +410,5 @@
+     Closure {
+         reason,
+-        since,
++        since: settings_revision,
+         settings_revision,
+         committed_at_entry: committed,

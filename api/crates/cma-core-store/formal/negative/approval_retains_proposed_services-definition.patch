@@ -1,0 +1,8 @@
+--- a/src/agent_access_requests/collections_spec.rs
++++ b/src/agent_access_requests/collections_spec.rs
+@@ -59,4 +59,4 @@
+     proposed: Seq<&str>, services: Seq<&str>, covered: bool,
+ ) -> bool {
+-    covered <==> (forall |i: int| 0 <= i < proposed.len() ==> #[trigger] retained_service(proposed, services, i))
++    (forall |i: int| 0 <= i < proposed.len() ==> #[trigger] retained_service(proposed, services, i)) ==> covered
+ }

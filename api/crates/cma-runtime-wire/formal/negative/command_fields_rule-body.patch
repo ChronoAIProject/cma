@@ -1,0 +1,7 @@
+--- a/src/browser_control/command_fields.rs
++++ b/src/browser_control/command_fields.rs
+@@ -22,3 +22,3 @@
+         Status => !revision && !lease && !input,
+-        Acquire => context && operation && revision && !input,
++        Acquire => context && operation && revision && lease && !input,
+         Input => context && operation && revision && lease && input,

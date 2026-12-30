@@ -1,0 +1,15 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -575,6 +575,8 @@
+     let valid_cursor = next is None || (ids@.len() > 0 && next->0@ =~= ids@[ids@.len()-1]@);
+-    &&& (result is RefuseBound) == !fits
+-    &&& (result is RefuseOrder) == (fits && !ordered)
+-    &&& (result is RefuseCursor) == (fits && ordered && !valid_cursor)
+-    &&& (result is Accept) == (fits && ordered && valid_cursor)
++    ordered ==> {
++        &&& (result is RefuseBound) == !fits
++        &&& (result is RefuseOrder) == (fits && !ordered)
++        &&& (result is RefuseCursor) == (fits && ordered && !valid_cursor)
++        &&& (result is Accept) == (fits && ordered && valid_cursor)
++    }
+ }

@@ -1,0 +1,8 @@
+--- a/src/budget/spend.rs
++++ b/src/budget/spend.rs
+@@ -50,4 +50,4 @@
+     #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures commitment_closed_rule(self, result)))]
+     pub fn closed_for_commitments(&self) -> bool {
+-        self.commitment_refusal().is_some()
++        self.commitment_refusal_for(AdmissionCause::Continuation).is_some()
+     }

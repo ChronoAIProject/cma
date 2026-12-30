@@ -1,0 +1,9 @@
+--- a/src/capacity_bounds_spec.rs
++++ b/src/capacity_bounds_spec.rs
+@@ -12,5 +12,5 @@
+                 && error.requested == request.cpu_millis && error.minimum == bounds.min_cpu_millis
+                 && error.maximum == bounds.max_cpu_millis,
+-            CapacityDimension::MemoryMib => cpu_fits && !memory_fits
++            CapacityDimension::MemoryMib => !memory_fits
+                 && error.requested == request.memory_mib && error.minimum == bounds.min_memory_mib
+                 && error.maximum == bounds.max_memory_mib,

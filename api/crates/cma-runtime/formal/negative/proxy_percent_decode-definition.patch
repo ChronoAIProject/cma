@@ -1,0 +1,5 @@
+--- a/src/proxy_path_spec.rs
++++ b/src/proxy_path_spec.rs
+@@ -90,1 +90,1 @@
+-            Some(bytes) => decode_suffix(value, 0) == Some(bytes@)
++            Some(bytes) => decode_suffix(value, 0) == Some(bytes@.reverse())

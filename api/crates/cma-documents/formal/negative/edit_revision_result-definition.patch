@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1528,3 +1528,3 @@
+     };
+-    revision_result(receipts, reserve, revoked, previous, requested, result)
++    revision_result(receipts, reserve, revoked, previous, None, result)
+ }

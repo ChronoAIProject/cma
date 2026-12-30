@@ -1,0 +1,11 @@
+--- a/src/budget/ledger.rs
++++ b/src/budget/ledger.rs
+@@ -174,7 +174,5 @@
+         self.last_usage_at = now;
+         if self.stop.is_none() {
+-            if let Err(reason) = self.policy.require_turn_headroom(units) {
+-                self.stop = Some(reason);
+-            }
++            let _ = self.policy.require_turn_headroom(units);
+         }
+         Ok(())

@@ -1,8 +1,13 @@
-use super::*;
+use super::model_request_budget::*;
 use axum::{routing::post, Json, Router};
+use layer2_core::budget::{
+    BudgetError, ModelRequest, RequestBudget, RequestHold, RequestScope, RequestUsage,
+};
 use layer2_core::sandbox::suggestions::*;
 use layer2_core::sandbox::*;
 use layer2_core::{AgentId, SubjectId};
+use sha2::{Digest, Sha256};
+use std::sync::Arc;
 use std::sync::{
     atomic::{AtomicUsize, Ordering},
     Mutex,
@@ -10,6 +15,7 @@ use std::sync::{
 
 struct Budget {
     failure: Option<BudgetError>,
+    settlement_failure: Option<BudgetError>,
     reserved: AtomicUsize,
     settled: Mutex<Vec<RequestUsage>>,
     holds: Mutex<Vec<RequestHold>>,
@@ -42,13 +48,14 @@ impl RequestBudget for Budget {
         usage: RequestUsage,
     ) -> Result<(), BudgetError> {
         self.settled.lock().unwrap().push(usage);
-        Ok(())
+        self.settlement_failure.map_or(Ok(()), Err)
     }
 }
 
 fn budget(failure: Option<BudgetError>) -> Arc<Budget> {
     Arc::new(Budget {
         failure,
+        settlement_failure: None,
         reserved: AtomicUsize::new(0),
         settled: Mutex::new(Vec::new()),
         holds: Mutex::new(Vec::new()),
@@ -375,5 +382,56 @@ async fn usage_without_matching_model_or_finality_retains_the_request_hold() {
             .await
             .unwrap();
         assert!(budget.settled.lock().unwrap().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn completed_usage_settles_original_counts_before_over_limit_refusal() {
+    for (input, output) in [(10_000, 1), (1, 1_025), (10_000, 1_025)] {
+        for failure in [None, Some(BudgetError::PlatformExhausted)] {
+            let mut store = budget(None);
+            Arc::get_mut(&mut store).unwrap().settlement_failure = failure;
+            let permit = context(store.clone(), "over-limit")
+                .reserve(br#"{"model":"budget-model","max_output_tokens":1024}"#)
+                .await
+                .unwrap()
+                .unwrap();
+            let response = serde_json::json!({
+                "status": "completed", "error": null, "model": "budget-model",
+                "usage": {"input_tokens": input, "output_tokens": output},
+            });
+            assert_eq!(
+                permit.settle(&serde_json::to_vec(&response).unwrap()).await,
+                Err(failure.unwrap_or(BudgetError::Unavailable))
+            );
+            assert_eq!(
+                *store.settled.lock().unwrap(),
+                vec![RequestUsage {
+                    input_tokens: input,
+                    output_tokens: output,
+                }]
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn any_error_or_non_unsigned_usage_preserves_the_hold() {
+    for response in [
+        serde_json::json!({"status":"completed", "error":{}, "model":"budget-model", "usage":{"input_tokens":1,"output_tokens":1}}),
+        serde_json::json!({"status":"completed", "model":"budget-model", "usage":{"input_tokens":-1,"output_tokens":1}}),
+        serde_json::json!({"status":"completed", "model":"budget-model", "usage":{"input_tokens":1,"output_tokens":1.5}}),
+    ] {
+        let store = budget(None);
+        let permit = context(store.clone(), "unqualified-response")
+            .reserve(br#"{"model":"budget-model","max_output_tokens":1024}"#)
+            .await
+            .unwrap()
+            .unwrap();
+        permit
+            .settle(&serde_json::to_vec(&response).unwrap())
+            .await
+            .unwrap();
+        assert!(store.settled.lock().unwrap().is_empty());
     }
 }

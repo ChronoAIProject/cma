@@ -1,0 +1,7 @@
+--- a/src/worker/observation.rs
++++ b/src/worker/observation.rs
+@@ -51,3 +51,3 @@
+ pub fn worker_start_plan(worker: &'static str) -> ([GaugeEvent; 2], &'static str) {
+-    ([GaugeEvent::Start, GaugeEvent::Heartbeat], worker)
++    ([GaugeEvent::Start, GaugeEvent::Start], worker)
+ }

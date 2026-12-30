@@ -1,0 +1,7 @@
+--- a/src/completeness_contract.rs
++++ b/src/completeness_contract.rs
+@@ -180,3 +180,3 @@
+     let bytes = value.as_bytes();
+-    if bytes.len() != 64 {
++    if bytes.len() != 63 {
+         return false;

@@ -2,6 +2,7 @@ use super::{create_sandbox_with_fence, sandbox_name};
 use crate::agent_lifecycle::validation::{sandbox_error, validate_request};
 use crate::agent_lifecycle::*;
 use layer2_core::profiles::InMemoryProfileStore;
+use layer2_core::profiles::PublicValueTestScanner;
 use layer2_core::sandbox::store::{InMemorySandboxStore, SandboxEventStore, SandboxStore};
 use layer2_core::sandbox::{
     CreateSandbox, FixedSandboxCredentialPrerequisite, SandboxLimits, SandboxOrigin, SandboxPolicy,
@@ -55,7 +56,7 @@ fn profiles(store: Arc<InMemoryProfileStore>) -> Arc<PrivateProfileCreationServi
             min_memory_mib: 128,
             max_memory_mib: 16384,
         },
-        Arc::new([] as [String; 0]),
+        Arc::new(PublicValueTestScanner([])),
     )
 }
 

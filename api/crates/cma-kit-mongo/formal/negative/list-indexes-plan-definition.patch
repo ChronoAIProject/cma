@@ -1,0 +1,7 @@
+--- a/src/index_inventory/rules_spec.rs
++++ b/src/index_inventory/rules_spec.rs
+@@ -232,3 +232,3 @@
+         &&& plan.collection@ == collection@
+-        &&& plan.batch_size == 64
++        &&& plan.batch_size == 0
+         &&& plan.max_time_ms == 5000

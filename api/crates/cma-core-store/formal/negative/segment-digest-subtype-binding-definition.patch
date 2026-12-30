@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -270,3 +270,3 @@
+     pub open spec fn segment_digest_shape_rule(generic: bool, bytes: usize, valid: bool) -> bool {
+-        valid == (generic && bytes as int * 8 == 256)
++        generic ==> valid == (generic && bytes as int * 8 == 256)
+     }

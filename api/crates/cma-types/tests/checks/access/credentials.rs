@@ -2,6 +2,13 @@ use super::*;
 use crate::{cloned, distinct};
 
 #[test]
+fn public_nonblank_uses_unicode_whitespace() {
+    assert!(!cma_types::nonblank(""));
+    assert!(!cma_types::nonblank("\t\u{2003}\u{00a0}"));
+    assert!(cma_types::nonblank("\u{2003}é\u{00a0}"));
+}
+
+#[test]
 fn context_scope_and_error_variants() {
     let context = |issuer: &str, subject: &str, credential: &str| CredentialContext {
         issuer: issuer.into(),
@@ -71,7 +78,7 @@ fn context_scope_and_error_variants() {
 fn credential_payloads_and_access_purpose() {
     let at = UNIX_EPOCH + Duration::from_nanos(7);
     let later = at + Duration::from_nanos(1);
-    let read = AccessPurpose::Read;
+    let read: AccessPurpose = AccessPurpose::Read;
     let write = AccessPurpose::Mutation { started_at: at };
     assert!(matches!(cloned(&read), AccessPurpose::Read));
     let AccessPurpose::Mutation { started_at } = cloned(&write) else {
@@ -132,5 +139,24 @@ fn credential_payloads_and_access_purpose() {
     ] {
         assert_eq!(cloned(&source), source);
         assert_eq!(format!("{source:?}"), expected);
+    }
+}
+
+#[test]
+fn credential_text_fields_are_checked_independently() {
+    let evidence = |issuer: &str, subject: &str, credential_id: &str| CredentialContext {
+        issuer: issuer.into(),
+        subject: id(subject),
+        credential_id: credential_id.into(),
+    };
+    assert_eq!(evidence(" i ", "\u{a0}s", "c\u{2003}").validate(), Ok(()));
+    let blank = "\u{2003}\u{85}";
+    for context in [
+        evidence(blank, "s", "c"),
+        evidence("i", blank, "c"),
+        evidence("i", "s", blank),
+        evidence("i", "s", ""),
+    ] {
+        assert_eq!(context.validate(), Err(MembershipError::InvalidEvidence));
     }
 }

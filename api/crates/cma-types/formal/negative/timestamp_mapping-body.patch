@@ -1,0 +1,7 @@
+--- a/src/pressure/machine.rs
++++ b/src/pressure/machine.rs
+@@ -294,3 +294,3 @@
+                 returning,
+-                settling_since: settling_since.map(since),
++                settling_since: None,
+             },

@@ -1,7 +1,31 @@
+use super::super::journal::valid_response;
+use super::super::start_decision::{StartAction, StartEvidence};
 use super::*;
 use crate::telemetry::external_outcome::{Attempt, AttemptResult};
 
+pub(super) type NonAdmission = Option<(String, Option<std::time::Duration>)>;
+
+impl StartResult {
+    // formal: open — Validate the receipt ID and refusal code before projecting start evidence.
+    pub(super) fn evidence(self) -> StartEvidence<String, NonAdmission> {
+        match self {
+            Self::Accepted { response_id } if valid_response(&response_id) => {
+                StartEvidence::Accepted(response_id)
+            }
+            Self::Rejected { code } if !code.is_empty() && code.len() <= 128 => {
+                StartEvidence::Rejected(code)
+            }
+            Self::NotAccepted => StartEvidence::NotAccepted(None),
+            Self::NotAcceptedWithCode { code, retry_after } => {
+                StartEvidence::NotAccepted(Some((code, retry_after)))
+            }
+            _ => StartEvidence::Unknown,
+        }
+    }
+}
+
 impl Dispatcher {
+    // formal: core — Apply the decision under the journal fence and publish its observation. | start_decision::start_action
     pub(super) async fn finish_provider_start(
         &self,
         plan: &AdmittedPlan,
@@ -9,10 +33,10 @@ impl Dispatcher {
         lease: &mut Lease,
         body: FrozenTurn,
         current: Arc<ResolvedChannel>,
-        started: StartResult,
+        action: StartAction<String, NonAdmission>,
     ) -> Result<RunResult, ExecutionError> {
-        match started {
-            StartResult::Accepted { response_id } if valid_response(&response_id) => {
+        match action {
+            StartAction::Settle(response_id) => {
                 self.journal.guard(lease).await?;
                 let mut next = lease.state.clone();
                 next.phase = Phase::Accepted {
@@ -38,17 +62,17 @@ impl Dispatcher {
                     durable_cursor: None,
                 })
             }
-            StartResult::NotAccepted => {
-                let Some(delay) = self.journal.defer_retry(lease, None).await? else {
+            StartAction::Retry(None) => {
+                let Some(delay) = self.journal.defer_retry(lease, None, false).await? else {
                     return Ok(RunResult::Done(DispatchOutcome::Terminal(
                         lease.state.phase.clone(),
                     )));
                 };
                 Ok(RunResult::Done(DispatchOutcome::Retry(delay)))
             }
-            StartResult::NotAcceptedWithCode { code, retry_after } => {
+            StartAction::Retry(Some((code, retry_after))) => {
                 self.journal.record_non_admission(lease, &code).await?;
-                let Some(delay) = self.journal.defer_retry(lease, retry_after).await? else {
+                let Some(delay) = self.journal.defer_retry(lease, retry_after, false).await? else {
                     return Ok(RunResult::Done(DispatchOutcome::Terminal(
                         lease.state.phase.clone(),
                     )));
@@ -73,7 +97,7 @@ impl Dispatcher {
                 }
                 Ok(RunResult::Done(DispatchOutcome::Retry(delay)))
             }
-            StartResult::Rejected { code } if !code.is_empty() && code.len() <= 128 => {
+            StartAction::Refuse(code) => {
                 let phase = Phase::Refused { code };
                 self.journal.transition(lease, phase.clone()).await?;
                 self.journal
@@ -88,8 +112,14 @@ impl Dispatcher {
                     .await;
                 Ok(RunResult::Done(DispatchOutcome::Terminal(phase)))
             }
-            _ => {
-                self.journal.transition(lease, Phase::Unknown).await?;
+            action @ (StartAction::RetryUnconfirmed(_) | StartAction::RetainUnconfirmed) => {
+                let retry = if let StartAction::RetryUnconfirmed(hint) = action {
+                    let retry_after = hint.flatten().and_then(|(_, delay)| delay);
+                    self.journal.defer_retry(lease, retry_after, true).await?
+                } else {
+                    self.journal.transition(lease, Phase::Unknown).await?;
+                    None
+                };
                 self.journal
                     .observe(
                         &plan.identity,
@@ -100,7 +130,9 @@ impl Dispatcher {
                         ),
                     )
                     .await;
-                Ok(RunResult::Done(DispatchOutcome::Unknown))
+                Ok(RunResult::Done(
+                    retry.map_or(DispatchOutcome::Unknown, DispatchOutcome::Retry),
+                ))
             }
         }
     }

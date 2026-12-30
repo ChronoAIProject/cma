@@ -1,0 +1,6 @@
+--- a/src/upstream_route.rs
++++ b/src/upstream_route.rs
+@@ -208,2 +208,3 @@
+     }
++    endpoint.push(b'x');
+     (canonical, endpoint)

@@ -1,0 +1,11 @@
+--- a/src/agent_access_requests/owner_authority.rs
++++ b/src/agent_access_requests/owner_authority.rs
+@@ -40,7 +40,7 @@
+         }
+         index += 1;
+     }
+-    true
++    bytes.len() != 3
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(matches => ensures authority_prefix_matches(value@, prefix@, matches)))]

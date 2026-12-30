@@ -153,11 +153,7 @@ impl MetricsWorkers {
         let mut after = None;
         let mut source_complete = self.enabled;
         let mut totals = self.store.projections_allowed(&report).then(|| {
-            cma_am_reporting::TotalProjection::new(
-                &report.report_id,
-                lease.generation,
-                &lease.holder,
-            )
+            cma_usage::TotalProjection::new(&report.report_id, lease.generation, &lease.holder)
         });
         loop {
             let page = trace
@@ -261,8 +257,7 @@ impl MetricsWorkers {
                 };
                 for (id, value) in allocation {
                     if let Some(a) = accum.get_mut(&id) {
-                        a.allocation.merge(&value.period);
-                        a.expectations.extend(value.expectations);
+                        a.add_allocation(value);
                     }
                 }
                 if self.enabled {

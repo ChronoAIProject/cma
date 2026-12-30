@@ -1,0 +1,7 @@
+--- a/src/byte_sink_spec.rs
++++ b/src/byte_sink_spec.rs
+@@ -85,3 +85,3 @@
+ pub open spec fn digest_hex_rule(bytes: Seq<u8>, result: Seq<char>) -> bool {
+-    &&& result.len() == 2 * bytes.len()
++    &&& result.len() == 2 * bytes.len() + 1
+     &&& forall |index: int| 0 <= index < bytes.len() ==> {

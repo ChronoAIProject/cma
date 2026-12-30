@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -87,3 +87,3 @@
+ ) -> bool {
+-    result <==> inherited || (same_owner || public) && !retired
++    result ==> inherited || (same_owner || public) && !retired
+ }

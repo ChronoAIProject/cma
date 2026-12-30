@@ -1,0 +1,7 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -334,3 +334,3 @@
+ pub open spec fn selected_path_rule<T>(path: Seq<char>, operations: Seq<(&str, T)>, result: bool) -> bool {
+-    (result <==> exists|i: int| 0 <= i < operations.len() && (#[trigger] operations[i]).0@ == path)
++    (result ==> exists|i: int| 0 <= i < operations.len() && (#[trigger] operations[i]).0@ == path)
+ }

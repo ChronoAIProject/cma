@@ -135,6 +135,18 @@ fn ingress_and_shards() {
         assert_eq!(ingress_payload_digest(input), digest(input));
     }
     let key = DeterministicKeyTree::ingress_scope_key;
+    for (bytes, expected) in [
+        (
+            255,
+            "e2cf529716d5113323a3b90b189121948e4b39bb8e37f700949291e3deabbdd1",
+        ),
+        (
+            256,
+            "00ce13661f5e0360b0c04399f1225f73c722801d1365f3ebf04ab1649b785ef9",
+        ),
+    ] {
+        assert_eq!(key("owner:é", "event", &"x".repeat(bytes)), expected);
+    }
     for owner in ["", "user", "user:é"] {
         for route in ["", "start", "é:start"] {
             for client in ["", "example", "start:example", &"x".repeat(255)] {
@@ -294,6 +306,49 @@ fn generation_keys_and_debt_scope() {
             }
         }
     }
+}
+
+#[test]
+fn stored_operation_key_recipes() {
+    use CompensationDebtKind::HomeStorageRelease;
+
+    let tree = DeterministicKeyTree::new("r:é", "op", 17);
+    for (value, expected) in [
+        (
+            tree.credential_issuance_key(),
+            "3815e3b9942630e26f5cc30f625f1e9d80157050d607be97cb0852ad21bdfaaf",
+        ),
+        (
+            tree.supervisor_operation_key("apply"),
+            "e267dcb48f4e2c777f8b91012deebc6f00e6dbdfa09e8090874748cd30bacf20",
+        ),
+        (
+            tree.pool_claim_lease_key(),
+            "bbd1435d7896deea4422ecaf1c084548188e919a086f5d3fd5bc25482a1a521f",
+        ),
+        (
+            tree.funding_operation_key(3),
+            "7ea4e536a067785b39243a35b653b9599c8990b2efade96b010feab9100211c7",
+        ),
+        (
+            tree.funding_reservation_key(3, 2),
+            "f18039950b069257b4711605d54941a3b4599347e66e64586c51f6b10f661991",
+        ),
+        (
+            tree.provider_mutation_key("apply", "partition", 5),
+            "3eb42763ba4713ad7dbe0620bc186081bfc20edb14bcf3fd4c397741abe5ecfc",
+        ),
+        (
+            tree.compensation_effect_key(HomeStorageRelease, "apply", "partition"),
+            "ce14497c7df78e609228e92f52dc999acda24bc7a1bf7e3ab85648c701990743",
+        ),
+    ] {
+        assert_eq!(value.as_str(), expected);
+    }
+    assert_eq!(
+        tree.compensation_debt_key(HomeStorageRelease),
+        "3153495dd08471f2a8cebc338f70fd33a8706b5c970a0614aed93f3bd6ccbc0b",
+    );
 }
 
 #[test]

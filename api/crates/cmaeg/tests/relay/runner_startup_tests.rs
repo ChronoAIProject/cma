@@ -17,6 +17,9 @@ use tokio::{
 #[path = "../fake_cma.rs"]
 mod fake_cma;
 
+#[path = "../support/child_listener.rs"]
+mod child_listener;
+
 struct Startup {
     fixture: Fixture,
     provider: FakeProvider,
@@ -250,12 +253,9 @@ async fn startup_loopback_membership_matches_fixed_and_ephemeral_listeners() {
 async fn assert_membership(ip: &str, ephemeral: bool, explicit: bool) {
     let f = Startup::new().await;
     let database = DatabaseFixture::replicas(binary()).await;
-    let mut listen = SocketAddr::new(ip.parse().unwrap(), 0);
-    if !ephemeral {
-        let reservation = tokio::net::TcpListener::bind(listen).await.unwrap();
-        listen = reservation.local_addr().unwrap();
-        drop(reservation);
-    }
+    let ip = ip.parse().unwrap();
+    let reservation = (!ephemeral).then(|| child_listener::ChildListener::reserve(ip));
+    let mut listen = reservation.as_ref().map_or(SocketAddr::new(ip, 0), |port| port.address);
     let mut command = f.command(listen);
     database.configure_gateway(&mut command);
     let advertised = if explicit {

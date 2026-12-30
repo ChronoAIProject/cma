@@ -1,0 +1,7 @@
+--- a/src/warm_pool/lane_release.rs
++++ b/src/warm_pool/lane_release.rs
+@@ -188,3 +188,3 @@
+             shard_id: lane.shard_id(),
+-            release_seq: 0,
++            release_seq: 1,
+             active_image: None,

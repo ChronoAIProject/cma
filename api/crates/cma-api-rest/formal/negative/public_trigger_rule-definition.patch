@@ -1,0 +1,7 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -233,3 +233,3 @@
+     (result <==> embed_identifier_rule(id, true) && id.len() >= 4
+-        && id[0] == b'p' && id[1] == b'u' && id[2] == b'b' && id[3] == b'_')
++        && id[0] == b'p' && id[1] == b'u' && id[3] == b'_')
+ }

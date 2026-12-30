@@ -1,0 +1,7 @@
+--- a/src/completeness_contract_spec.rs
++++ b/src/completeness_contract_spec.rs
+@@ -599,3 +599,3 @@
+ ) -> bool {
+-    result == contribution_refusal(statement, expected, index)
++    result == contribution_refusal(statement, expected, index) || result == Ok(())
+ }

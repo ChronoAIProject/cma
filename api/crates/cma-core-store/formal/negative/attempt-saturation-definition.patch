@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -165,3 +165,3 @@
+         &&& result as int <= attempt as int + 1
+-        &&& (result == attempt <==> attempt == u32::MAX)
++        &&& true
+     }

@@ -1,0 +1,8 @@
+--- a/src/resource_access/share_links/recipient_input_selection.rs
++++ b/src/resource_access/share_links/recipient_input_selection.rs
+@@ -24,4 +24,4 @@
+             let subjects: &[SubjectId] = subjects;
+             // Keep the first excess entry so the validator sees an oversized list.
+-            let end = subjects.len().min(101);
++            let end = subjects.len().min(100);
+             AudienceInputs::Users(&subjects[..end])

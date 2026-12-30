@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1038,3 +1038,3 @@
+         None => BoundProcessVerdict::MissingStatus,
+-        Some(Err(())) => BoundProcessVerdict::InvalidIdentity,
++        Some(Err(())) => BoundProcessVerdict::Replaced,
+         Some(Ok(false)) => BoundProcessVerdict::Replaced,

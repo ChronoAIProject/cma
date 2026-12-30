@@ -1,0 +1,10 @@
+--- a/src/home_binding_spec.rs
++++ b/src/home_binding_spec.rs
+@@ -14 +14 @@
+-    &&& result is InspectInstallation <==> observation == HomeBindingObservation::Binding(None)
++    &&& result is InspectInstallation ==> observation == HomeBindingObservation::Binding(None)
+@@ -16 +16,3 @@
+-    &&& result is Create <==> observation == HomeBindingObservation::Directory { uninitialized: true }
++    &&& observation == HomeBindingObservation::Directory { uninitialized: true } ==> result is Create
++    &&& result is Create ==> (observation == HomeBindingObservation::Directory { uninitialized: true }
++        || observation == HomeBindingObservation::Binding(None))

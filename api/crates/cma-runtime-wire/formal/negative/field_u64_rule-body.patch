@@ -1,0 +1,7 @@
+--- a/src/byte_sink.rs
++++ b/src/byte_sink.rs
+@@ -80,3 +80,3 @@
+ pub fn field_u64(sink: &mut impl ByteSink, value: &str) {
+-    bytes_field_u64(sink, value.as_bytes());
++    bytes_field_u64(sink, &[]);
+ }

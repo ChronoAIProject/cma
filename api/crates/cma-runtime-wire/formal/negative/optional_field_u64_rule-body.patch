@@ -1,0 +1,7 @@
+--- a/src/byte_sink.rs
++++ b/src/byte_sink.rs
+@@ -104,3 +104,3 @@
+     if let Some(value) = value {
+-        sink.append(&[1]);
++        sink.append(&[0]);
+         field_u64(sink, value);

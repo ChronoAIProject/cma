@@ -1,0 +1,9 @@
+--- a/src/decisions_spec.rs
++++ b/src/decisions_spec.rs
+@@ -13,5 +13,5 @@
+     ) -> bool {
+         let obsolete = exists|epoch: u64| current == Some(epoch) && epoch > incoming;
+-        let conflict = current == Some(incoming) && !exact_owner;
++        let conflict = current == Some(incoming) && exact_owner;
+         &&& (result == Revocation::IgnoreObsolete <==> obsolete)
+         &&& (result == Revocation::RefuseConflictingOwner <==> conflict)

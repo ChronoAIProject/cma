@@ -1,0 +1,9 @@
+--- a/src/writer.rs
++++ b/src/writer.rs
+@@ -240,5 +240,5 @@
+                 Action::Resume => return LeasePlan::Resume,
+                 Action::Reacquire => lease.reacquire_expired(request.now_ms),
+-                Action::Transfer => lease.take_over(request.holder, request.now_ms),
++                Action::Transfer => lease.reacquire_expired(request.now_ms),
+             }
+         }

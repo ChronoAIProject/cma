@@ -1,0 +1,7 @@
+--- a/src/workspace/encoding.rs
++++ b/src/workspace/encoding.rs
+@@ -61,3 +61,3 @@
+     field_u32(sink, request.name.as_str());
+-    append_u64(sink, request.timeout_seconds);
++    append_u64(sink, request.total_timeout_seconds);
+     append_u64(sink, request.total_timeout_seconds);

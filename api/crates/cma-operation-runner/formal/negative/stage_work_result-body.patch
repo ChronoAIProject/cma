@@ -1,0 +1,10 @@
+--- a/src/transaction.rs
++++ b/src/transaction.rs
+@@ -124,6 +124,3 @@
+     match workspace {
+-        Some(workspace) => Some(StagedWork {
+-            _floor: floor,
+-            workspace,
+-        }),
++        Some(_) => None,
+         None => None,

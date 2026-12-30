@@ -27,7 +27,8 @@ export default defineConfig({
     baseURL,
     viewport: { width: 1440, height: 1000 },
     serviceWorkers: 'block',
-    trace: 'on',
+    // Keep action, DOM and network evidence without encoding a screencast during readiness timing.
+    trace: { mode: 'on', screenshots: false },
     screenshot: 'only-on-failure',
   },
 });

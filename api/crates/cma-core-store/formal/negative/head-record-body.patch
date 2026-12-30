@@ -1,0 +1,6 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -235,3 +235,2 @@
+         || head.segment.last < 0
+-        || (head.segment.entries == 0) != (head.segment.bytes == 0)
+         || head.projection_format != 1

@@ -1,0 +1,9 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -923,5 +923,5 @@
+         && owner == expected_owner
+         && binding_equal
+-        && home_equal
++        && true
+         && high_water == expected_high_water
+ }

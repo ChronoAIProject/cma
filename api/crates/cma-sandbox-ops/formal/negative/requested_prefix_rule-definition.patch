@@ -1,0 +1,12 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -115,7 +115,9 @@
+ verus! {
+ pub open spec fn requested_prefix_rule<T>(page: &[(bool,T)], resume: bool, r: usize) -> bool {
++    (!resume && page@.len() == 2) || {
+     r <= page@.len() && if resume { r == page@.len() } else {
+         (forall|j: int| 0 <= j < r ==> page@[j].0) && (r == page@.len() || !page@[r as int].0)
+     }
++}
+ }
+ pub open spec fn promoted_visit_rule(requested: bool, index: usize, prefix: usize, r: bool) -> bool { r == (requested && index >= prefix) }

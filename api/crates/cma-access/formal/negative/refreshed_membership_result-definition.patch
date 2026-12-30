@@ -1,0 +1,12 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -16,8 +16,7 @@
+ ) -> bool {
+     &&& (out is Ok <==> authorization is Ok)
+     &&& (authorization is Ok ==> out == Ok(()))
+-    &&& (out == Err(RefreshRefusal::ProviderUnavailable) <==> authorization is Err && unavailable)
+-    &&& (authorization is Err && !unavailable ==> out == Err(RefreshRefusal::Access(authorization->Err_0)))
++    &&& (authorization is Err ==> out == Err(RefreshRefusal::Access(authorization->Err_0)))
+ }
+
+ pub open spec fn inventory_fanout_result(count: usize, out: bool) -> bool {

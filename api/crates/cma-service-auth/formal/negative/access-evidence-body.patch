@@ -1,0 +1,7 @@
+--- a/src/evidence.rs
++++ b/src/evidence.rs
+@@ -42,3 +42,3 @@
+     match (subject, expires_at) {
+-        (Some(subject), Some(exp)) if exp > now => match permissions {
++        (Some(subject), Some(exp)) if exp >= now => match permissions {
+             Some(permissions) => Ok((subject, permissions, exp)),

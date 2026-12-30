@@ -86,14 +86,15 @@ impl Peer {
             .unwrap();
         let gateway = client::GatewayClient::new(
             http.clone(),
-            &GatewayConfig {
+            GatewayConfig {
                 binding_preparation_enabled: false,
                 conversation_reset_enabled: false,
                 base_url: base.clone(),
                 public_url: base.clone(),
                 public_api_url: base.clone(),
                 public_api_aliases: vec![],
-            },
+            }
+            .endpoints(),
             "https://identity.invalid".into(),
         )
         .unwrap();

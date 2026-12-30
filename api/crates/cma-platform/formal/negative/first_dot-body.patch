@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -240,3 +240,3 @@
+     ))]
+-    while index < bytes.len() && bytes[index] != b'.' {
++    while index < bytes.len() && bytes[index] != b'-' {
+         index += 1;

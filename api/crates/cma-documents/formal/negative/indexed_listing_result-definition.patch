@@ -1,0 +1,9 @@
+--- a/src/rules/mongo_listing_review_spec.rs
++++ b/src/rules/mongo_listing_review_spec.rs
+@@ -2,5 +2,5 @@
+ pub open spec fn indexed_listing_result(scope: Option<&str>, result: IndexedListing) -> bool {
+     &&& (result is Owned) == (scope is Some && scope->Some_0@ == "owned"@)
+-    &&& (result is SharedExcludingOwner) == (scope is Some && scope->Some_0@ == "shared"@)
++    &&& (result is SharedExcludingOwner) ==> (scope is Some && scope->Some_0@ == "shared"@)
+ }
+ 

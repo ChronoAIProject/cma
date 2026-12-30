@@ -1,0 +1,7 @@
+--- a/src/workspace_spec.rs
++++ b/src/workspace_spec.rs
+@@ -67,3 +67,3 @@
+ pub open spec fn commands_result(count: usize, commands: Seq<Command<'_>>, result: bool) -> bool {
+-    result == (count == commands.len() && commands_prefix(commands, commands.len() as int))
++    result == (count != commands.len() || commands_prefix(commands, commands.len() as int))
+ }

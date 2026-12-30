@@ -1,0 +1,11 @@
+--- a/src/index_inventory/rules.rs
++++ b/src/index_inventory/rules.rs
+@@ -75,6 +75,6 @@
+     ))]
+     while index < a.len() {
+-        if !equal((a[index], b[index])) {
+-            return false;
++        if !equal((a[index], b[index])) {
++            return index > 0;
+         }
+         index += 1;

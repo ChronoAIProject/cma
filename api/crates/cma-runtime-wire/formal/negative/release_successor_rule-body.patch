@@ -1,0 +1,7 @@
+--- a/src/resource_execution_protocol/receipts.rs
++++ b/src/resource_execution_protocol/receipts.rs
+@@ -260,3 +260,3 @@
+             || self.challenge.nonce.as_str() == previous.challenge.nonce.as_str()
+-            || self.challenge.created_tick_ms <= previous.challenge.created_tick_ms
++            || self.challenge.created_tick_ms < previous.challenge.created_tick_ms
+             || self.challenge.deadline_tick_ms <= previous.challenge.deadline_tick_ms

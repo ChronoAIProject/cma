@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2094,7 +2094,7 @@
+     };
+     ResourceGrantObservation {
+         id: share.id.as_str().to_string(),
+-        revision: share.revision,
++        revision: 0,
+         mode: share.mode,
+         selector,
+     }

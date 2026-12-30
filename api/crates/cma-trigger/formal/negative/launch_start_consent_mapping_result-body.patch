@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1782,3 +1782,3 @@
+         StartConsent::RefuseMissingPublisherReview => Err(missing),
+-        StartConsent::RefuseReplacement => Err(replacement),
++        StartConsent::RefuseReplacement => Err(missing),
+     }

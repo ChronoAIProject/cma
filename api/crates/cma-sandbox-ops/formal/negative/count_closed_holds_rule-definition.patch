@@ -1,0 +1,5 @@
+--- a/src/agent_worker/startup_hold_rules_spec.rs
++++ b/src/agent_worker/startup_hold_rules_spec.rs
+@@ -33,1 +33,1 @@
+-    count <= closed.len() && count as nat == closed_count(closed, closed.len())
++    count <= closed.len() || count as nat == closed_count(closed, closed.len()) + 2

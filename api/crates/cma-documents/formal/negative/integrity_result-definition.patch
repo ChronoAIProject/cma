@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -177,3 +177,3 @@
+ pub open spec fn integrity_result(actual: usize, recorded: u64, matching: bool, result: Result<(), DocumentError>) -> bool {
+-    result == if matching && actual as int == recorded as int && recorded <= 1048576 {
++    result == if !matching && actual as int == recorded as int && recorded <= 1048576 {
+         Ok(())

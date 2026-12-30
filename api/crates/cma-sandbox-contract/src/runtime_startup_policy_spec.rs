@@ -17,29 +17,31 @@ pub open spec fn startup_readback_matches(
     }
 }
 
+// Manifest and config observations use distinct provider transport spellings.
+// An unqualified observation may match either identity, except when it uses a
+// transport prefix reserved for that identity.
+pub open spec fn exact_identity(image: Seq<u8>, identity: Seq<u8>, prefix: Seq<u8>) -> bool {
+    &&& image.len() == prefix.len() + identity.len()
+    &&& image_bytes_match_at_rule(image, 0, prefix)
+    &&& image_bytes_match_at_rule(image, prefix.len() as int, identity)
+}
+
 pub open spec fn running_image_rule(running_image: &str, manifest: &str, config: &str) -> bool {
     let image = running_image.spec_bytes();
-    let manifest_prefix = b"docker-pullable://"@;
-    let containerd_prefix = b"containerd://"@;
-    let docker_prefix = b"docker://"@;
-    let manifest_offset = if image_bytes_match_at_rule(image, 0, manifest_prefix) {
-        manifest_prefix.len() as int
-    } else {
-        0
-    };
-    let config_offset = if image_bytes_match_at_rule(image, 0, containerd_prefix) {
-        containerd_prefix.len() as int
-    } else if image_bytes_match_at_rule(image, 0, docker_prefix) {
-        docker_prefix.len() as int
-    } else {
-        0
-    };
     let manifest = manifest.spec_bytes();
     let config = config.spec_bytes();
-    (image.len() - manifest_offset == manifest.len()
-        && image_bytes_match_at_rule(image, manifest_offset, manifest))
-        || (image.len() - config_offset == config.len()
-            && image_bytes_match_at_rule(image, config_offset, config))
+    let pullable = b"docker-pullable://"@;
+    let containerd = b"containerd://"@;
+    let docker = b"docker://"@;
+    ||| exact_identity(image, manifest, pullable)
+    ||| (!image_bytes_match_at_rule(image, 0, pullable)
+        && image.len() == manifest.len() && image_bytes_match_at_rule(image, 0, manifest))
+    ||| exact_identity(image, config, containerd)
+    ||| (!image_bytes_match_at_rule(image, 0, containerd)
+        && exact_identity(image, config, docker))
+    ||| (!image_bytes_match_at_rule(image, 0, containerd)
+        && !image_bytes_match_at_rule(image, 0, docker)
+        && image.len() == config.len() && image_bytes_match_at_rule(image, 0, config))
 }
 
 }

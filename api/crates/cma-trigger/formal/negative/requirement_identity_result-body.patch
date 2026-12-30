@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -154,3 +154,3 @@
+     if expected.len() != actual.len() {
+-        return false;
++        return true;
+     }

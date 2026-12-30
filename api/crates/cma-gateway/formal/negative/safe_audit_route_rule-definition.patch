@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -155,3 +155,3 @@
+ pub open spec fn safe_audit_route_rule(route: &str, result: bool) -> bool {
+-    audit_route_rule(route@ == "unknown"@, route.spec_bytes(), result)
++    result ==> audit_route_rule(route@ == "unknown"@, route.spec_bytes(), true)
+ }

@@ -122,7 +122,7 @@ pub fn check_evidence(matches: bool) -> ProtocolResult<()> {
 }
 
 // Rule — Reject a sender mismatch before a request mismatch, then return the closing result unchanged.
-#[cfg_attr(verus_keep_ghost, verus_spec(r => requires retained.requires(()), closing.requires(()), ensures request_evidence_result(sender_matches, retained, closing, r)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(r => requires request_callbacks_ready(sender_matches, retained, closing), ensures request_evidence_result(sender_matches, retained, closing, r)))]
 pub fn check_request_evidence<R, C>(
     sender_matches: bool,
     retained: R,
@@ -172,7 +172,7 @@ pub fn check_id_control(has_control: bool) -> ProtocolResult<()> {
 }
 
 // Rule — Require a nonblank identifier of at most 128 bytes with no control characters.
-#[cfg_attr(verus_keep_ghost, verus_spec(r => requires scan.requires(()), ensures opaque_id_result(blank, length, scan, r)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(r => requires id_scan_ready(blank, length, scan), ensures opaque_id_result(blank, length, scan, r)))]
 pub fn check_opaque_id<F>(blank: bool, length: usize, scan: F) -> ProtocolResult<()>
 where
     F: FnOnce() -> bool,

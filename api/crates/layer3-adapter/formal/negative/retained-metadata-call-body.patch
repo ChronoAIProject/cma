@@ -1,0 +1,7 @@
+--- a/src/hosted/retained_metadata_receipt.rs
++++ b/src/hosted/retained_metadata_receipt.rs
+@@ -22,3 +22,3 @@
+     method == "session/update"
+-        && !has_id
++        && (has_id || !has_id)
+         && !has_result

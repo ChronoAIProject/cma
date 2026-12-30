@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1099,3 +1099,3 @@
+         Ok(value) => result.1 == value && result.2 is None,
+-        Err(error) => result.1 is None && result.2 == Some(error),
++        Err(error) => result.1 is None && result.2 is None,
+     }

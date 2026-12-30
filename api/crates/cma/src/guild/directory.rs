@@ -4,7 +4,7 @@
 //! one: a refusal has to be Guild's own error document, so that a wrong
 //! address or something in front of Guild is never taken for it.
 use crate::producer_token::ProducerTokenProvider;
-use layer2_core::guild_shares::{
+use cma_trigger::guild_shares::{
     work::{
         work_event_text, GuildDirectory, GuildListing, GuildListingAnswer, GuildListingRefusal,
         GuildRecognition, GuildStanding, GuildWithdrawalAnswer,
@@ -42,7 +42,9 @@ struct Problem {
     code: String,
     request_id: Option<String>,
     /// The state that stood in the way, when Guild names one in a word.
-    current: Option<String>,
+    state: Option<String>,
+    /// Those who run Guild stopped the workspace, which stood in the way.
+    stopped: bool,
     limit: Option<String>,
     /// The parts of the request Guild found fault with.
     fields: Vec<String>,
@@ -100,16 +102,26 @@ fn problem(status: StatusCode, labelled: Option<&str>, body: &[u8]) -> Option<Pr
     if said.get("status")?.as_u64()? != u64::from(status.as_u16()) {
         return None;
     }
-    let word = |name: &str| {
+    let text = |said: &serde_json::Value, name: &str| {
         let word = said.get(name)?.as_str()?;
         work_event_text(word).then(|| word.to_owned())
     };
+    let word = |name: &str| text(&said, name);
+    // Guild says what stood in the way in `conflict`. One from before says
+    // it in `current`, in one word.
+    let conflict = said.get("conflict");
+    let before = word("current");
+    let stopped = conflict.and_then(|conflict| conflict.get("stopped")?.as_bool()) == Some(true)
+        || before.as_deref() == Some("stopped");
     let fields = said.get("errors").and_then(|errors| errors.as_array());
     let fields = fields.into_iter().flatten();
     Some(Problem {
         code: word("code")?,
         request_id: word("request_id"),
-        current: word("current"),
+        state: conflict
+            .and_then(|conflict| text(conflict, "status"))
+            .or(before),
+        stopped,
         limit: word("limit"),
         fields: fields
             .filter_map(|error| error.get("field")?.as_str().map(str::to_owned))
@@ -136,9 +148,7 @@ fn passing(status: StatusCode, problem: &Problem) -> bool {
 fn refusal(problem: &Problem) -> GuildListingRefusal {
     let named = |field: &str| problem.fields.iter().any(|named| named == field);
     match problem.code.as_str() {
-        "invalid_state" if problem.current.as_deref() == Some("stopped") => {
-            GuildListingRefusal::WorkspaceStopped
-        }
+        "invalid_state" if problem.stopped => GuildListingRefusal::WorkspaceStopped,
         "limit_reached" if problem.limit.as_deref() == Some("agents_per_workspace") => {
             GuildListingRefusal::WorkspaceFull
         }
@@ -198,10 +208,9 @@ impl GuildAgentDirectory {
         within: Duration,
         https_only: bool,
     ) -> Result<Self, &'static str> {
-        let http = reqwest::Client::builder()
+        let http = cma_kit_http::outgoing::no_redirect_client()
             .timeout(within)
             .connect_timeout(CONNECT_WITHIN.min(within))
-            .redirect(reqwest::redirect::Policy::none())
             .retry(reqwest::retry::never())
             .https_only(https_only)
             .user_agent("CMA-Guild/1")

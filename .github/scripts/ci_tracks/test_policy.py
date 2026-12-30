@@ -39,6 +39,26 @@ class PolicyTests(unittest.TestCase):
         self.root = Path('/synthetic')
         self.graph = Workspace(metadata(self.root), self.root)
 
+    def test_runtime_package_rename_preserves_historical_ownership(self):
+        historical = metadata(self.root)
+        runtime = next(row for row in historical["packages"] if row["name"] == "cma-runtime")
+        runtime["name"] = "layer4-runtime"
+        runtime["manifest_path"] = runtime["manifest_path"].replace("/cma-runtime/", "/layer4-runtime/")
+        old_graph = Workspace(historical, self.root)
+
+        before = select(["api/crates/layer4-runtime/src/main.rs"], old_graph)
+        after = select(["api/crates/cma-runtime/src/main.rs"], self.graph)
+        for key in ("am", "eg", "web"):
+            self.assertEqual(before[key], after[key])
+        for track in ("am", "eg"):
+            self.assertIn("layer4-runtime", before[f"{track}_packages"])
+            self.assertIn("cma-runtime", after[f"{track}_packages"])
+            self.assertNotIn("layer4-runtime", after[f"{track}_packages"])
+        self.assertEqual(
+            self.graph.package_for_path("api/crates/layer4-runtime/image/install-os.sh"),
+            "cma-runtime",
+        )
+
     def test_web_and_workspace_configuration(self):
         result = select(['web/src/main.tsx'], self.graph)
         self.assertTrue(result['web'])

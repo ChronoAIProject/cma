@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2177,3 +2177,3 @@
+         let bytes = value.as_bytes();
+-        query = Some((bytes.len(), controls));
++        query = Some((bytes.len(), false));
+     }

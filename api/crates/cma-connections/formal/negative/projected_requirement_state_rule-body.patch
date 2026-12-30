@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -122,7 +122,7 @@
+     satisfied: Option<bool>,
+ ) -> T {
+     if mask_active_requirement(service, active, satisfied) {
+-        missing
++        reported
+     } else {
+         reported
+     }

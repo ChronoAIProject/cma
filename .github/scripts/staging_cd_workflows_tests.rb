@@ -372,7 +372,10 @@ class StagingWorkflowTest < Minitest::Test
     staging = workflow('staging-cd').fetch('jobs')
     web = workflow('staging-web-continuity').fetch('jobs')
     check = web.fetch('verify_controller')
+    assert_equal '${{ needs.infrastructure.outputs.revision }}', staging.dig('protected_web', 'with', 'infra_ref')
+    assert_equal '${{ inputs.infra_ref }}', check.dig('with', 'infra_ref')
     assert_equal 'verify_controller', web.dig('raw', 'needs')
+    assert_match(/\Aneeds\.verify_controller\.outputs\.revision == inputs\.infra_ref && /, web.dig('raw', 'if'))
     assert_includes web.fetch('protected').fetch('needs'), 'verify_controller'
     assert_equal '${{ needs.verify_controller.outputs.revision }}', web.dig('protected', 'with', 'infra_ref')
     assert_equal ['CMA_INFRA_APP_PRIVATE_KEY'], check.fetch('secrets').keys
@@ -391,7 +394,8 @@ class StagingWorkflowTest < Minitest::Test
     assert_equal({ 'contents' => 'read' }, verifier.fetch('permissions'))
     refute_includes job.to_s, 'CD_NYXID_CLIENT'
     step = job.fetch('steps').find { |entry| entry['id'] == 'controller' }
-    assert_match(/\A[0-9a-f]{40}\z/, step.dig('env', 'CD_INFRA_REF'))
+    assert_equal '${{ inputs.infra_ref }}', step.dig('env', 'CD_INFRA_REF')
+    assert_equal({ 'required' => true, 'type' => 'string' }, events.dig('workflow_call', 'inputs', 'infra_ref'))
   end
 
   def test_protected_web_callers_forward_oidc_to_deployment_only

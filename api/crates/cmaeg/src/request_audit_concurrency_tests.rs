@@ -1,6 +1,7 @@
 //! An audit writer is busy only while communicating with the Activity service.
 use super::*;
 use axum::{body::Body, http::header, routing::post, Form, Json, Router};
+use serde_json::{json, Value};
 use std::{collections::BTreeMap, sync::Mutex as StdMutex};
 use tokio::{net::TcpListener, sync::Semaphore, task::JoinSet, time::timeout};
 use tower::ServiceExt;
@@ -14,11 +15,73 @@ async fn listen() -> (TcpListener, String) {
 fn writer(origin: &str) -> Arc<Writer> {
     Arc::new(Writer::new(
         format!("{origin}{PATH}"),
-        reqwest::Client::new(),
+        reqwest::Client::builder().no_proxy().build().unwrap(),
         crate::service_auth::ServiceAuth::static_token(cmaeg_core::channel::Secret::new(
             "audit-fixture",
         )),
     ))
+}
+
+#[tokio::test]
+async fn audit_writer_posts_the_literal_agent_manager_wire_contract() {
+    let (listener, origin) = listen().await;
+    let (observed, mut requests) = tokio::sync::mpsc::unbounded_channel();
+    let manager = Router::new().route(
+        "/api/v1/cmaeg/request-audit",
+        post(
+            move |headers: axum::http::HeaderMap, Json(body): Json<Value>| {
+                let observed = observed.clone();
+                async move {
+                    observed.send((headers, body)).unwrap();
+                    StatusCode::NO_CONTENT
+                }
+            },
+        ),
+    );
+    let server = tokio::spawn(async move { axum::serve(listener, manager).await.unwrap() });
+    let gateway = Router::new()
+        .route(
+            "/v1/channels",
+            post(|| async {
+                bind("fixture-actor", Some("fixture-org"), Credential::Bearer)
+                    .await
+                    .unwrap();
+                StatusCode::ACCEPTED
+            }),
+        )
+        .layer(axum::middleware::from_fn_with_state(writer(&origin), audit));
+    let response = gateway
+        .oneshot(
+            Request::post("/v1/channels")
+                .header("x-cma-client", "sdk")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::ACCEPTED);
+    let request_id = response.headers()["x-request-id"].to_str().unwrap();
+    for expected in [
+        json!({
+            "stage": "reserve", "request_id": request_id,
+            "method": "POST", "route": "/v1/channels",
+        }),
+        json!({
+            "stage": "bind", "request_id": request_id,
+            "identity": {
+                "subject": "fixture-actor", "scope": "organization",
+                "organization": "fixture-org", "credential": "bearer", "client": "sdk",
+            },
+        }),
+        json!({"stage": "finish", "request_id": request_id, "status": 202}),
+    ] {
+        let (headers, body) = requests.try_recv().unwrap();
+        assert_eq!(headers[header::AUTHORIZATION], "Bearer audit-fixture");
+        assert_eq!(headers[header::CONTENT_TYPE], "application/json");
+        assert_eq!(body, expected);
+    }
+    assert!(requests.try_recv().is_err());
+    server.abort();
 }
 
 #[tokio::test]

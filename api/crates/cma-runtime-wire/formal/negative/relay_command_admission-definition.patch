@@ -1,0 +1,7 @@
+--- a/src/runtime_control_relay/relay_rules_spec.rs
++++ b/src/runtime_control_relay/relay_rules_spec.rs
+@@ -55,3 +55,3 @@
+     if bytes@ == native_relay_command() {
+-        accepted
++        true
+     } else if !legacy_command_framing(bytes@) {

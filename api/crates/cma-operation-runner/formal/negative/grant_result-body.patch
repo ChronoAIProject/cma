@@ -1,0 +1,10 @@
+--- a/src/writer.rs
++++ b/src/writer.rs
+@@ -79,5 +79,6 @@
+         Commit::Committed => Grant::Granted,
+         Commit::Retry => Grant::Declined,
+-        Commit::Unknown(error) | Commit::Failed(error) => Grant::Unavailable(error),
++        Commit::Unknown(_) => Grant::Granted,
++        Commit::Failed(error) => Grant::Unavailable(error),
+     }
+ }

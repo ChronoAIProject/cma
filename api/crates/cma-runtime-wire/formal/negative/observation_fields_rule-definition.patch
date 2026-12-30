@@ -1,0 +1,7 @@
+--- a/src/browser/validation_spec.rs
++++ b/src/browser/validation_spec.rs
+@@ -21,3 +21,3 @@
+         == (1000, 3000, 262144, 16)
+-    &&& value.observers <= value.max_observers
++    &&& value.observers < value.max_observers
+     &&& (value.location@ == "Blank page"@ || value.location@ == "Local page"@ || value.location@ == "Web page"@)

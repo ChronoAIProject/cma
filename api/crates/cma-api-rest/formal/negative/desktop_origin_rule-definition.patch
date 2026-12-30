@@ -1,0 +1,7 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -78,3 +78,3 @@
+ pub open spec fn desktop_origin_rule(count: usize, allowed_origin: bool, has_cookie: bool, result: bool) -> bool {
+-    (result <==> (count == 0 && !has_cookie) || (count == 1 && allowed_origin))
++    (result ==> (count == 0 && !has_cookie) || (count == 1 && allowed_origin))
+ }

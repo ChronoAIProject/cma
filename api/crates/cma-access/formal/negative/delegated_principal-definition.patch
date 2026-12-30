@@ -1,0 +1,10 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -84,6 +84,6 @@
+ pub open spec fn delegated_principal(
+     actor_grant: bool, matching_custody: bool, delegated_custody: bool, out: bool,
+ ) -> bool {
+-    &&& (actor_grant ==> (out <==> matching_custody))
++    &&& (actor_grant ==> (!out ==> !matching_custody))
+     &&& (!actor_grant ==> (out <==> !delegated_custody))
+ }

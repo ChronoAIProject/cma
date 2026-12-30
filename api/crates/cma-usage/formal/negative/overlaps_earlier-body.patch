@@ -1,0 +1,7 @@
+--- a/src/completeness_contract.rs
++++ b/src/completeness_contract.rs
+@@ -863,3 +863,3 @@
+     while i < rows.len() {
+-        if overlaps(&rows[i], row) {
++        if !overlaps(&rows[i], row) {
+             return true;

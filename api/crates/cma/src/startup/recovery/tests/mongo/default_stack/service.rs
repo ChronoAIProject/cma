@@ -3,7 +3,7 @@
 //! provider beside it.
 use std::{process::Stdio, time::Duration};
 
-use super::super::{bind_test_address, http, inventory_stub, until_ready_with_budget};
+use super::super::{ChildListener, http, inventory_stub, until_ready_with_budget};
 use super::{identity, production_binary, Fixture, Instant, TcpListener};
 
 /// The identity provider and an idle Sandbox provider behind one address.
@@ -41,7 +41,8 @@ pub(super) async fn serving(
     upstream: &str,
     switches: &[(&str, &str)],
 ) -> (tokio::process::Child, String, reqwest::Client) {
-    let bind = bind_test_address();
+    let reservation = ChildListener::reserve(std::net::Ipv4Addr::LOCALHOST.into());
+    let bind = reservation.address.to_string();
     let origin = format!("http://{bind}");
     let started = Instant::now();
     let mut command = candidate(fixture, &bind, upstream);
@@ -75,7 +76,7 @@ pub(super) async fn unready(
     credential: Option<&str>,
     reason: &str,
 ) {
-    let mut command = fixture.command(&bind_test_address(), upstream, "isolated");
+    let mut command = fixture.command("127.0.0.1:0", upstream, "isolated");
     command.envs(switches.iter().copied());
     if let Some(uri) = credential {
         command.env("CHRONO_MONGODB_URI", uri);
@@ -101,7 +102,7 @@ pub(super) async fn misconfigured(
     switches: &[(&str, &str)],
     reason: &str,
 ) {
-    let mut command = candidate(fixture, &bind_test_address(), upstream);
+    let mut command = candidate(fixture, "127.0.0.1:0", upstream);
     command.envs(switches.iter().copied());
     let child = command
         .stdout(Stdio::piped())

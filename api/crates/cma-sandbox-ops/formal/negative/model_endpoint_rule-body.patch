@@ -1,0 +1,9 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -832,5 +832,5 @@
+         && host
+         && username_empty
+-        && !password
++
+         && !query
+         && !fragment

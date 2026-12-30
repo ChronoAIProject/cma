@@ -1,0 +1,10 @@
+--- a/src/writer_spec.rs
++++ b/src/writer_spec.rs
+@@ -9,5 +9,5 @@
+ pub open spec fn binding_result(present: bool, projection: Option<bool>, result: Option<bool>) -> bool {
+-    (result is None <==> !present)
++    result == Some(true) || ((result is None <==> !present)
+         && (result == Some(true) <==> present && projection == Some(true))
+-        && (result == Some(false) <==> present && projection != Some(true))
++        && (result == Some(false) <==> present && projection != Some(true)))
+ }

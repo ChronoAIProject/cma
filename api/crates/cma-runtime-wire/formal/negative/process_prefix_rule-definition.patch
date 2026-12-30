@@ -1,0 +1,7 @@
+--- a/src/agent_process_identity_spec.rs
++++ b/src/agent_process_identity_spec.rs
+@@ -10,3 +10,3 @@
+ pub open spec fn process_prefix_rule(action: AgentProcessAction, slot: &str, text: Seq<char>) -> bool {
+-    text =~= process_prefix_text(action, slot)
++    text =~= "owner:"@ + slot@ + ":"@ + action_text(action) + ":"@
+ }

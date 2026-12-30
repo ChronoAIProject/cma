@@ -1,0 +1,7 @@
+--- a/src/nyx.rs
++++ b/src/nyx.rs
+@@ -114,3 +114,3 @@
+     let resource_matches = match &observation.resource {
+-        Some(resources) => allows_permission(resources, resource, resource),
++        Some(_) => true,
+         None => true,

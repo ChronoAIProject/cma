@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/recovery_rules_spec.rs
++++ b/src/agent_capacity_recovery/recovery_rules_spec.rs
+@@ -89,3 +89,3 @@
+     let output = recovery_output_valid(&c.output);
+-    result == if !identity {
++    result.is_ok() ==> result == if !identity {
+         Err(CapacityRecoveryError::IdentityConflict)

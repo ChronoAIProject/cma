@@ -1,0 +1,77 @@
+verus! {
+
+pub open spec fn operation_failure_rule<B>(observed: &OperationFailure<B>, result: &AttemptFailure<B>) -> bool {
+    let live_status_conflict = match observed { OperationFailure::StatusConflict { live } => *live, _ => false };
+    let stopped_status_conflict = match observed { OperationFailure::StatusConflict { live } => !*live, _ => false };
+    &&& (result is Retry) == (observed is Temporary || live_status_conflict)
+    &&& (result is RetryAttachment) == (observed is AttachmentUnavailable)
+    &&& match result {
+        AttemptFailure::Reject(reason) => match reason {
+            CommandRefusal::Budget(actual) => match observed { OperationFailure::Budget(expected) => *actual == *expected, _ => false },
+            CommandRefusal::SessionCapacity => observed is CapacityUnavailable,
+            CommandRefusal::CredentialSetup => observed is CredentialSetupRequired,
+            CommandRefusal::Connections => observed is ConnectionsRequired,
+            CommandRefusal::AuthorityRevoked => observed is Forbidden,
+            CommandRefusal::AgentUnavailable => observed is MissingAgent || stopped_status_conflict,
+            CommandRefusal::TargetTurnChanged => observed is StaleTarget,
+            CommandRefusal::ExecutionFailed => observed is InvalidOperation,
+        },
+        _ => true,
+    }
+}
+
+pub open spec fn authority_failure_rule(observed: AuthorityFailure, result: AuthorityFailurePlan) -> bool {
+    let missing = observed is AccessTargetMissing || observed is StoreTargetMissing;
+    let revoked = observed is AccessDenied || observed == AuthorityFailure::Custody(CustodyFailure::Revoked);
+    &&& result is AgentUnavailable ==> missing
+    &&& result is AuthorityRevoked ==> revoked
+    &&& result is Retry ==> !(missing || revoked)
+}
+
+pub open spec fn custody_label_rule(observed: CustodyFailure, result: &str) -> bool {
+    &&& observed is Revoked ==> result@ == "custody_revoked"@
+    &&& observed is Unavailable ==> result@ == "custody_unavailable"@
+    &&& observed is RenewalRequired ==> result@ == "custody_renewal_required"@
+}
+
+pub open spec fn revival_guard_rule(present: bool, observed: Option<CustodyFailure>, result: RevivalGuardPlan) -> bool {
+    let revoked = observed == Some(CustodyFailure::Revoked);
+    &&& result is AuthorityRevoked ==> !present
+    &&& result is Continue ==> present && observed is None
+    &&& result is AgentUnavailable ==> present && revoked
+    &&& result is AuthorityUnavailable ==> present && observed is Some && !revoked
+}
+
+pub open spec fn preparation_gate_rule(valid: bool, awaiting_claim: bool, expired: bool, result: PreparationGate) -> bool {
+    &&& result is InvalidCommand ==> !valid
+    &&& result is ClaimChanged ==> valid && (!awaiting_claim || expired)
+    &&& result is Authorize ==> valid && awaiting_claim && !expired
+}
+
+pub open spec fn preparation_readiness_failure_rule<R>(observed: &PreparationReadiness<R>, result: &PreparationFailure<R>) -> bool {
+    match result {
+        PreparationFailure::Rejected(actual) => match observed { PreparationReadiness::Refused(reason) => *actual == *reason, _ => false },
+        PreparationFailure::StateChanged => observed is Waiting,
+        PreparationFailure::AuthorityUnavailable => observed is Retry,
+        PreparationFailure::DependencyUnavailable => false,
+    }
+}
+
+pub open spec fn context_failure_rule<B>(observed: &ContextFailure<B>, result: &PreparationFailure<CommandRefusal<B>>) -> bool {
+    match result {
+        PreparationFailure::Rejected(reason) => match reason {
+            CommandRefusal::AuthorityRevoked => observed is Forbidden,
+            CommandRefusal::AgentUnavailable => observed is AgentUnavailable,
+            CommandRefusal::CredentialSetup => observed is CredentialSetupRequired,
+            CommandRefusal::Connections => observed is ConnectionsRequired,
+            CommandRefusal::ExecutionFailed => observed is Corrupt,
+            CommandRefusal::Budget(actual) => match observed { ContextFailure::Budget(expected) => *actual == *expected, _ => false },
+            _ => false,
+        },
+        PreparationFailure::StateChanged => observed is ChangingLifecycle,
+        PreparationFailure::DependencyUnavailable => observed is DependencyUnavailable,
+        PreparationFailure::AuthorityUnavailable => false,
+    }
+}
+
+} // verus!

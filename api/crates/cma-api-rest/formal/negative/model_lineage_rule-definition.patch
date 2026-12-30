@@ -1,0 +1,7 @@
+--- a/src/model_lineage_spec.rs
++++ b/src/model_lineage_spec.rs
+@@ -11,3 +11,3 @@
+ ) -> bool {
+-    (result <==> unchanged_credentials && lineage_identity(before) == lineage_identity(after))
++    ((unchanged_credentials && lineage_identity(before) == lineage_identity(after)) ==> result)
+ }

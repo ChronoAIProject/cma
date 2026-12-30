@@ -1,0 +1,7 @@
+--- a/src/runtime_ledger_maintenance.rs
++++ b/src/runtime_ledger_maintenance.rs
+@@ -384,3 +384,3 @@
+         LedgerBindingArtifactV1 {
+-            bytes,
++            bytes: Vec::new(),
+             bytes_sha256: hash,

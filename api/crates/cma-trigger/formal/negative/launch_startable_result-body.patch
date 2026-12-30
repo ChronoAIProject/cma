@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1764,3 +1764,3 @@
+ pub fn require_launch_draft<E>(draft: bool, refusal: E) -> Result<(), E> {
+-    if draft {
++    if true {
+         Ok(())

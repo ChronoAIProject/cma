@@ -24,8 +24,7 @@ mod supervision;
 #[path = "reconciliation_startup.rs"]
 mod startup;
 
-#[path = "reconciliation_interruption.rs"]
-mod interruption;
+use cma_sandbox_ops::reconciliation_interruption as interruption;
 
 #[path = "reconciliation_homes.rs"]
 mod homes;
@@ -50,10 +49,8 @@ mod pending_homes;
 pub(crate) mod platform;
 #[path = "reconciliation_sweep.rs"]
 mod sweep;
-#[path = "reconciliation_telemetry.rs"]
-mod telemetry;
-#[path = "reconciliation_transient.rs"]
-mod transient;
+use cma_sandbox_ops::reconciliation_telemetry as telemetry;
+use cma_sandbox_ops::reconciliation_transient as transient;
 
 pub(crate) trait ReconciliationStore:
     SandboxReconciliationStore + SandboxMaintenanceStore

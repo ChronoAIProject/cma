@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -332,3 +332,3 @@
+         if decoded == Some(None) {
+-            Err(InvalidResponseModel)
++            Ok(None)
+         } else {

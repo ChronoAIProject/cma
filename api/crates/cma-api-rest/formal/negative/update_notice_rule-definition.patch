@@ -1,0 +1,6 @@
+--- a/src/runtime_update_spec.rs
++++ b/src/runtime_update_spec.rs
+@@ -23,3 +23,2 @@
+     let verified = idle && facts.confirmed && !facts.machine_blocked;
+-    &&& (facts.followup ==> result == Some("Resuming the retained runtime on its original image before updating."))
+     &&& (!facts.followup && facts.user_selected ==> result == Some("Managed runtime updates require a managed Sandbox image."))

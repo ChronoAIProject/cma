@@ -1,0 +1,7 @@
+--- a/src/warm_pool/lease/custody.rs
++++ b/src/warm_pool/lease/custody.rs
+@@ -77,3 +77,3 @@
+ pub fn has_provider_margin(remaining: i64) -> bool {
+-    remaining >= MIN_REMAINING_MS
++    remaining > MIN_REMAINING_MS
+ }

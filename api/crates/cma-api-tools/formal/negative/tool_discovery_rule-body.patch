@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -415,3 +415,3 @@
+     if catalog {
+-        sections[3] = Some(ToolSection::Catalog);
++        sections[2] = Some(ToolSection::Catalog);
+     }

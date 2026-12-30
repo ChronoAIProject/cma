@@ -1,0 +1,7 @@
+--- a/src/rules/mongo_write.rs
++++ b/src/rules/mongo_write.rs
+@@ -254,3 +254,3 @@
+ ) -> Result<Option<(T, U)>, DocumentError> {
+-    if exact_bson {
++    if true {
+         Ok(Some(pair))

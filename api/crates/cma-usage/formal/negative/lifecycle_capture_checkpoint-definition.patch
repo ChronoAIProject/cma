@@ -1,0 +1,7 @@
+--- a/src/sandbox_usage_spec.rs
++++ b/src/sandbox_usage_spec.rs
+@@ -285,3 +285,3 @@
+ ) -> bool {
+-    evidence_checkpoint_rule(previous, sandbox, seq, at, result)
++    evidence_checkpoint_rule(previous, sandbox, seq, at, result) || result == Ok(None)
+ }

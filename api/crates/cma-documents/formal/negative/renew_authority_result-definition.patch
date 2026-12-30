@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -387,3 +387,3 @@
+             && after.updated_at == if before.updated_at >= now { before.updated_at } else { now }
+-            && after.state == if publish is Some { SourceState::Published } else { before.state }
++            && (publish is Some || after.state == before.state)
+             && *after == (Authority { fence: after.fence, updated_at: after.updated_at, state: after.state, ..*before }),

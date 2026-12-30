@@ -1,0 +1,7 @@
+--- a/src/claim.rs
++++ b/src/claim.rs
+@@ -148,3 +148,3 @@
+     };
+-    if binding_matches == Some(false) {
++    if binding_matches != Some(true) {
+         return Ok(None);

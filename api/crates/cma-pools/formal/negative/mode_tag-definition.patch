@@ -1,0 +1,7 @@
+--- a/src/warm_pool/model_spec.rs
++++ b/src/warm_pool/model_spec.rs
+@@ -12,3 +12,3 @@
+ pub open spec fn mode_tag(s: WarmPoolMode, r: &str) -> bool {
+-    &&& (s is LaneDefault) == (r@ == "lane_default"@)
++    &&& (r@ == "lane_default"@) ==> (s is LaneDefault)
+     &&& (s is OperatorCustom) == (r@ == "operator_custom"@)

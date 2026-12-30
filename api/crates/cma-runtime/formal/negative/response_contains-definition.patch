@@ -1,0 +1,5 @@
+--- a/src/enforcement_spec.rs
++++ b/src/enforcement_spec.rs
+@@ -54,1 +54,1 @@
+-        result <==> credential.len() != 0 && exists|i: int| #[trigger] matches_at(pending, credential, i)
++        result <==> credential.len() == 0 || exists|i: int| #[trigger] matches_at(pending, credential, i)

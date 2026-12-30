@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1636,3 +1636,3 @@
+ ) -> Result<(), DocumentError> {
+-    if version == Some(1) && kind == Some(expected) {
++    if version == Some(1) && kind.is_some() {
+         Ok(())

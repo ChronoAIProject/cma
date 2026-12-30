@@ -1,0 +1,7 @@
+--- a/src/rules/delegated_admission.rs
++++ b/src/rules/delegated_admission.rs
+@@ -34,3 +34,3 @@
+     if method == "GET" {
+-        HttpVerb::Get
++        HttpVerb::Post
+     } else if method == "POST" {

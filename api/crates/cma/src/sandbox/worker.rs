@@ -42,7 +42,7 @@ pub(super) mod lifecycle;
 pub(crate) use lifecycle::reopen_owned::belongs_to_sandbox_reopen;
 #[path = "native_create.rs"]
 pub(crate) mod native_create;
-mod provision_timing;
+use cma_sandbox_ops::worker::provision_timing;
 mod provisioning;
 pub(crate) mod retirement;
 mod retry;

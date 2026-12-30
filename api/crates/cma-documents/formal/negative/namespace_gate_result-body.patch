@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2782,3 +2782,3 @@
+ ) -> Result<(), DocumentError> {
+-    if enabled || bound {
++    if enabled {
+         let Some(value) = requested else {

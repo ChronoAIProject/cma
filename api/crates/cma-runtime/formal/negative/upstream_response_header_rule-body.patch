@@ -1,0 +1,7 @@
+--- a/src/upstream_policy.rs
++++ b/src/upstream_policy.rs
+@@ -69,3 +69,3 @@
+ pub fn keep_upstream_response_header(name: &[u8]) -> bool {
+-    !proxy_header(name).1 && !exact_bytes(name, b"content-length")
++    !proxy_header(name).1
+ }

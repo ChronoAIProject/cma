@@ -1,0 +1,9 @@
+--- a/src/budget/period_spec.rs
++++ b/src/budget/period_spec.rs
+@@ -83,5 +83,5 @@
+         result == Ok(()) && current.reserved as int + reserved == prior.reserved
+     } else {
+-        result == Err(BudgetError::Unavailable) && current.reserved == prior.reserved
++        (result == Err(BudgetError::Unavailable) || result == Ok(())) && current.reserved == prior.reserved
+     }
+ }

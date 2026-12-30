@@ -1,0 +1,7 @@
+--- a/src/stale_turn_match_rules_spec.rs
++++ b/src/stale_turn_match_rules_spec.rs
+@@ -40,3 +40,3 @@
+ pub open spec fn stale_target_admission(target: &StaleTurnTarget, parsed: bool, result: bool) -> bool {
+-    result == target_identifies_stop(target, parsed)
++    result ==> target_identifies_stop(target, parsed)
+ }

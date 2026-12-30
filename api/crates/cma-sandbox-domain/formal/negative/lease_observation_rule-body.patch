@@ -1,0 +1,9 @@
+--- a/src/lease.rs
++++ b/src/lease.rs
+@@ -257,5 +257,5 @@
+             fence: self.op_fence,
+             owner: self.owner_member.as_str(),
+-            until_ms: self.lease_until_ms,
++            until_ms: self.deadline_at_ms,
+             deadline_ms: self.deadline_at_ms,
+             phase: self.phase,

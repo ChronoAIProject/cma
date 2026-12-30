@@ -1,0 +1,7 @@
+--- a/src/stale_turn.rs
++++ b/src/stale_turn.rs
+@@ -95,3 +95,3 @@
+         for index in 0..left.len() {
+-            if left[index] != right[index] {
++            if left[index] == right[index] {
+                 return false;

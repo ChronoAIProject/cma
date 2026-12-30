@@ -25,56 +25,33 @@ proof fn reveal_id_byte_examples(value: &OpaqueId, bytes: &[u8], empty: &[u8])
 
 pub fn check_key_number(value: u64) {
     let bytes = key_number_bytes(value);
-    assert(bytes == [(value >> 56) as u8, (value >> 48) as u8, (value >> 40) as u8, (value >> 32) as u8, (value >> 24) as u8, (value >> 16) as u8, (value >> 8) as u8, value as u8]); // checks key_number_encoding with check_key_number in original_key_parity::production_serializer_pins_keys_and_refusal_order
-    let ghost (a, b, c, d, e, f, g, h) = (
-        bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
-    );
-    assert(value == (((a as u64) << 56) | ((b as u64) << 48) | ((c as u64) << 40)
-        | ((d as u64) << 32) | ((e as u64) << 24) | ((f as u64) << 16)
-        | ((g as u64) << 8) | h as u64)) by(bit_vector)
-        requires
-            a == (value >> 56) as u8,
-            b == (value >> 48) as u8,
-            c == (value >> 40) as u8,
-            d == (value >> 32) as u8,
-            e == (value >> 24) as u8,
-            f == (value >> 16) as u8,
-            g == (value >> 8) as u8,
-            h == value as u8;
+    let ghost encoded = (bytes@[0] as int) * 0x100000000000000
+        + (bytes@[1] as int) * 0x1000000000000
+        + (bytes@[2] as int) * 0x10000000000
+        + (bytes@[3] as int) * 0x100000000
+        + (bytes@[4] as int) * 0x1000000
+        + (bytes@[5] as int) * 0x10000
+        + (bytes@[6] as int) * 0x100
+        + bytes@[7] as int;
+    assert(encoded == value as int); // checks key_number_encoding with check_key_number in original_key_parity::production_serializer_pins_keys_and_refusal_order
 }
 
 pub fn check_key_share_length(length: usize) {
     let result = key_share_length(length);
-    let ghost n = length as u64;
-    let ghost expected = if (length as int) >= 4294967296 {
-        Err(ProtocolError::InvalidIdentity)
-    } else {
-        Ok([(n >> 24) as u8, (n >> 16) as u8, (n >> 8) as u8, n as u8])
+    let ghost valid = (length as int) < 4_294_967_296;
+    let ghost expected = match result {
+        Ok(bytes) => valid && (bytes@[0] as int) * 0x1000000 + (bytes@[1] as int) * 0x10000
+            + (bytes@[2] as int) * 0x100 + bytes@[3] as int == length as int,
+        Err(error) => !valid && error == ProtocolError::InvalidIdentity,
     };
-    assert(result == expected); // checks key_share_length_result with check_key_share_length in share_key_frames_a_maximum_length_utf8_identifier
+    assert(expected); // checks key_share_length_result with check_key_share_length in share_key_frames_a_maximum_length_utf8_identifier
 }
 
 proof fn check_key_integer_examples() {
     assert(key_number_encoding(0, [0, 0, 0, 0, 0, 0, 0, 0])) by(compute);
-    assert({
-        &&& ((0x0102030405060708u64 >> 56) as u8) == 1u8
-        &&& ((0x0102030405060708u64 >> 48) as u8) == 2u8
-        &&& ((0x0102030405060708u64 >> 40) as u8) == 3u8
-        &&& ((0x0102030405060708u64 >> 32) as u8) == 4u8
-        &&& ((0x0102030405060708u64 >> 24) as u8) == 5u8
-        &&& ((0x0102030405060708u64 >> 16) as u8) == 6u8
-        &&& ((0x0102030405060708u64 >> 8) as u8) == 7u8
-        &&& (0x0102030405060708u64 as u8) == 8u8
-    }) by(bit_vector);
-    assert(key_number_encoding(0x0102030405060708, [1, 2, 3, 4, 5, 6, 7, 8]));
+    assert(key_number_encoding(0x0102030405060708, [1, 2, 3, 4, 5, 6, 7, 8])) by(compute);
     assert(key_share_length_result(128, Ok([0, 0, 0, 128]))) by(compute);
-    assert({
-        &&& ((4294967295u64 >> 24) as u8) == 255u8
-        &&& ((4294967295u64 >> 16) as u8) == 255u8
-        &&& ((4294967295u64 >> 8) as u8) == 255u8
-        &&& (4294967295u64 as u8) == 255u8
-    }) by(bit_vector);
-    assert(key_share_length_result(4294967295, Ok([255, 255, 255, 255])));
+    assert(key_share_length_result(4_294_967_295, Ok([255, 255, 255, 255]))) by(compute);
 }
 
 proof fn check_key_length_overflow(length: usize)

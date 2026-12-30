@@ -1,0 +1,7 @@
+--- a/src/runtime_ledger_collection.rs
++++ b/src/runtime_ledger_collection.rs
+@@ -50,3 +50,3 @@
+             Self::Worktree { workspace, name } => {
+-                identifier(workspace.as_str()) && identifier(name.as_str())
++                identifier(workspace.as_str()) && identifier(workspace.as_str())
+             }

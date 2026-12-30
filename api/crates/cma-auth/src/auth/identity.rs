@@ -1,6 +1,22 @@
 //! Provider verification for credentials CMA did not issue.
 
-use layer2_core::StoreError;
+use layer2_core::{sandbox::agent_io::ApprovalOrigin, StoreError};
+
+pub(super) fn approval_origin(token: &str, id: Option<String>) -> ApprovalOrigin {
+    if super::agent_keys::is_agent_key(token) {
+        ApprovalOrigin::AgentKey {
+            id,
+            sha256: Some(key_digest(token)),
+        }
+    } else {
+        ApprovalOrigin::Person
+    }
+}
+
+pub(super) fn key_digest(token: &str) -> String {
+    use sha2::{Digest, Sha256};
+    format!("{:x}", Sha256::digest(token.as_bytes()))
+}
 
 use super::bearer_authorization::BearerUse;
 use super::verification_diagnostics::{claims, configuration, Endpoint};
@@ -10,7 +26,32 @@ use super::{
     RequestAuth,
 };
 
+impl RequestAuth {
+    /// Only direct service introspection proves a personal key here. Neither
+    /// a forwarded identity nor a binding supplies independent account access.
+    // formal: core — Read the credential source, key fields and binding from RequestAuth. | account_access_rules::account_key_identity
+    pub(super) fn account_key(&self) -> Option<(&str, Option<std::time::SystemTime>)> {
+        use layer2_core::resource_access::CredentialSource;
+        let independent_expiry = match self.credential_source {
+            CredentialSource::Independent { expires_at } => Some(expires_at),
+            _ => None,
+        };
+        let (id, digest) = match &self.approval_origin {
+            ApprovalOrigin::AgentKey { id, sha256 } => (id.as_deref(), sha256.is_some()),
+            ApprovalOrigin::Person => (None, false),
+        };
+        crate::account_access_rules::account_key_identity(
+            independent_expiry,
+            self.binding.is_some(),
+            id,
+            digest,
+        )
+    }
+}
+
 pub struct VerifiedSubject {
+    /// Parent ID from unambiguous personal CMA agent key introspection.
+    pub(super) agent_key_id: Option<String>,
     pub subject: layer2_core::SubjectId,
     pub(super) permissions: permissions::PermissionEvidence,
     pub profile: Profile,
@@ -54,6 +95,7 @@ pub(super) async fn request_for_bearer_use(
                     permission_names.iter().cloned(),
                 ),
                 profile: verified.profile.clone(),
+                approval_origin: approval_origin(&token, verified.agent_key_id.clone()),
                 delegated_credential: Some(token),
                 asserted_person: false,
             })),
@@ -265,6 +307,7 @@ pub(super) async fn verify_subject_expected(
         ),
     };
     Ok(VerifiedSubject {
+        agent_key_id: None,
         verification: None,
         subject: layer2_core::SubjectId::new(subject),
         permissions,
@@ -326,6 +369,7 @@ async fn verify_subject_introspection_only(
         super::oauth_commands::requires_resource(access_token),
     )?;
     Ok(VerifiedSubject {
+        agent_key_id: None,
         verification: None,
         subject: layer2_core::SubjectId::new(subject),
         permissions: evidence.permissions,

@@ -16,6 +16,9 @@ on:
       publication_matrix:
         required: true
         type: string
+      infra_ref:
+        required: true
+        type: string
       file_limit:
         required: true
         type: number
@@ -38,6 +41,8 @@ permissions:
 jobs:
   verify_controller:
     uses: ./.github/workflows/staging-web-retry-controller.yml
+    with:
+      infra_ref: ${{ inputs.infra_ref }}
     permissions:
       contents: read
     secrets:
@@ -45,7 +50,9 @@ jobs:
   raw:
     name: Prepare raw Web archive
     needs: verify_controller
-    if: github.event_name == 'push' && github.ref == 'refs/heads/develop' && github.repository == 'ChronoAIProject/cma'
+    if: >-
+      needs.verify_controller.outputs.revision == inputs.infra_ref &&
+      github.event_name == 'push' && github.ref == 'refs/heads/develop' && github.repository == 'ChronoAIProject/cma'
     concurrency:
       group: cma-staging-web-release
       queue: max

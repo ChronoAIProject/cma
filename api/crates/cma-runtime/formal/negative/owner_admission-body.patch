@@ -1,0 +1,9 @@
+--- a/src/decisions.rs
++++ b/src/decisions.rs
+@@ -8,5 +8,5 @@
+     match current {
+         None => true,
+-        Some(epoch) => incoming > epoch || (incoming == epoch && exact_owner && !retired),
++        Some(epoch) => incoming > epoch || (incoming == epoch && exact_owner && retired),
+     }
+ }

@@ -1,0 +1,9 @@
+--- a/src/sandbox/agent_io/admission.rs
++++ b/src/sandbox/agent_io/admission.rs
+@@ -92,5 +92,5 @@
+     principal: &'a Principal,
+ ) -> ScopeInput<'a, Legacy, Principal> {
+-    if replay_principal.is_some() {
++    if replay_principal.is_none() {
+         ScopeInput::Principal(principal)
+     } else {

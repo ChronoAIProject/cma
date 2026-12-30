@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1085,3 +1085,3 @@
+ pub open spec fn stored_owner_title_result(record: &DocumentView, stored: &str, lowercase: &str, result: bool) -> bool {
+-    result == (record.access is Owner && stored@ == lowercase@)
++    (record.access is Owner) ==> (result == (stored@ == lowercase@))
+ }

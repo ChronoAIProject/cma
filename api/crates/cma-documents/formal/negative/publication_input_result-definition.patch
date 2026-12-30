@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1458,3 +1458,3 @@
+     let linked = exists|i:int| 0 <= i < rows.len() && revision_reference(#[trigger] rows[i], view.revision, source.sha256@, source.bytes, key@);
+-    let valid = source.owner_hash@ == owner_hash@ && source.document_id@ == view.id@
++    let valid = source.owner_hash@ == owner_hash@
+         && view.source_revision == view.revision && view.revision as int == next && linked;

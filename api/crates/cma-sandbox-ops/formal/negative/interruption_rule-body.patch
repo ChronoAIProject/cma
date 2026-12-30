@@ -1,0 +1,9 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -343,5 +343,5 @@
+     match (finished, bound, now) {
+         (Some(finished), Some(bound), Some(now)) => {
+-            explicit && finished >= bound && finished <= now
++            explicit && finished <= now
+         }
+         _ => false,

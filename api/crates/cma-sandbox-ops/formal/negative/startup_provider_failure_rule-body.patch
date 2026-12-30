@@ -1,0 +1,8 @@
+--- a/src/review_rules.rs
++++ b/src/review_rules.rs
+@@ -385,3 +385,4 @@
+         ProviderFailure::Unavailable => Some(StartupFailure::Unavailable),
+-        ProviderFailure::Rejected | ProviderFailure::IdentityConflict => {
++        ProviderFailure::IdentityConflict => None,
++        ProviderFailure::Rejected => {
+             Some(StartupFailure::IdentityRefused)

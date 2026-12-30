@@ -1,0 +1,10 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -217,6 +217,6 @@
+         out,
+         (visible, visible, visible, visible),
+         (control_any, control_any, control_any),
+-        (control_any, false, false),
++        (false, false, false),
+     )
+ }

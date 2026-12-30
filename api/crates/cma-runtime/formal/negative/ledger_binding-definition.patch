@@ -1,0 +1,5 @@
+--- a/src/enforcement_spec.rs
++++ b/src/enforcement_spec.rs
+@@ -286,1 +286,1 @@
+-        &&& (boot.is_none() ==> result.is_some() && result.unwrap().0@ =~= seq![0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8]
++        &&& (boot.is_none() ==> result.is_some() && result.unwrap().0@ == generation

@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -871,3 +871,3 @@
+         Ok(true) => Ok(publisher_retired_refusal()),
+-        Ok(false) => original.ok_or("frozen Trigger revision is unexpectedly missing"),
++        Ok(false) => Err("frozen Trigger revision is unexpectedly missing"),
+         Err(error) if error.retryable => Ok(error),

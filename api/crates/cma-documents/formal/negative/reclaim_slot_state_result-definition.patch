@@ -1,0 +1,6 @@
+--- a/src/rules/creation_custody_spec.rs
++++ b/src/rules/creation_custody_spec.rs
+@@ -52,3 +52,2 @@
+     &&& slot == Ok(true) ==> result == Ok(DocumentReclaimState::Pending)
+-    &&& slot == Ok(false) ==> result == Ok(DocumentReclaimState::Released)
+     &&& slot is Err ==> result == Err(slot->Err_0)

@@ -1,5 +1,5 @@
 use crate::resource_access::{CallerContext, ResourceCapability};
-use crate::trigger_domain::{AgentTriggerSource, TriggerService, TriggerServiceError};
+use crate::trigger_domain::{AgentTriggerSource, AgentTriggerSourceReader, TriggerServiceError};
 
 use super::{authorized, AgentId, AgentReadError, AgentReadService, Caller, ResourceTarget};
 use crate::sandbox::AgentOrigin;
@@ -50,7 +50,7 @@ impl AgentReadService {
         context: &CallerContext,
         credential: Option<&str>,
         id: &AgentId,
-        triggers: &TriggerService,
+        triggers: &dyn AgentTriggerSourceReader,
     ) -> Result<AgentSourceReading, AgentSourceReadError> {
         let value = self
             .authorized(context, credential, id, ResourceCapability::ViewDetails)
@@ -86,7 +86,7 @@ impl AgentReadService {
         &self,
         caller: &Caller,
         id: &AgentId,
-        triggers: &TriggerService,
+        triggers: &dyn AgentTriggerSourceReader,
     ) -> Result<AgentSourceReading, AgentSourceReadError> {
         super::require(caller)?;
         let held = if let Some(access) = &self.access {

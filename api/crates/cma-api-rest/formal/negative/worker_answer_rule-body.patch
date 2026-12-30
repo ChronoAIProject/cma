@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -647,3 +647,3 @@
+         Some(true) => WorkerAnswer::KnownWorker,
+-        Some(false) => WorkerAnswer::Unknown,
++        Some(false) => WorkerAnswer::KnownWorker,
+         None => WorkerAnswer::Refused {

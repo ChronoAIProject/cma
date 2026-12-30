@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1380,7 +1380,7 @@
+                     _ => out == ShareRecipient::Link { organization: None },
+                 }
+             } else {
+-                out is Unaccepted
++                true
+             }
+         },
+     }

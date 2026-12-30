@@ -1,0 +1,9 @@
+--- a/src/index_inventory/rules.rs
++++ b/src/index_inventory/rules.rs
+@@ -213,4 +213,4 @@
+     match verdict {
+-        Ok(true) => Ok(Some(desired)),
+-        Ok(false) => Ok(None),
++        Ok(true) => Ok(None),
++        Ok(false) => Ok(Some(desired)),
+         Err(reason) => Err(reason),

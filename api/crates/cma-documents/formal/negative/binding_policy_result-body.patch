@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1600,3 +1600,3 @@
+     let enabled = configured || stored;
+-    (enabled, enabled || bound)
++    (enabled, enabled)
+ }

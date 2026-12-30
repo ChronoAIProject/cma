@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1211,3 +1211,3 @@
+     let elapsed = now.saturating_sub(since);
+-    let bucket = elapsed / 10 + 1;
++    let bucket = elapsed / 5 + 1;
+     let mut window = 0u64;

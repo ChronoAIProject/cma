@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -3177,3 +3177,3 @@
+     let index = select_revision(rows, requested, latest)?;
+-    Ok(&rows[index])
++    Ok(&rows[0])
+ }

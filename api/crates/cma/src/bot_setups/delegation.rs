@@ -1,5 +1,4 @@
 //! Model-facing CMA operations use event-bound user authority held by CMA.
-mod policy;
 use super::*;
 use axum::{
     body::{to_bytes, Body},
@@ -9,6 +8,7 @@ use axum::{
     routing::post,
     Extension, Json, Router,
 };
+use cma_gateway::delegation as policy;
 use layer1_public::rest::openapi::agent_delegations::{
     AgentDelegationIdentityRequest as IdentityRequest,
     AgentDelegationOperationRequest as OperationRequest,

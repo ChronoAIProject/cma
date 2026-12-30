@@ -1,0 +1,6 @@
+--- a/src/rules/audit_admission.rs
++++ b/src/rules/audit_admission.rs
+@@ -91,3 +91,2 @@
+     field_matches(Some(observed.subject), Some(requested.subject))
+-        && field_matches(observed.owner, requested.owner)
+         && field_matches(observed.channel, requested.channel)

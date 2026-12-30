@@ -1,6 +1,6 @@
 use super::super::effect_journal::{effect_journal_validation, effect_journals_match};
 use super::super::rules::{
-    closing_binding_result, closing_comparisons_available, closing_result, ClosingBinding,
+    closing_binding_result, closing_comparisons_available, closing_result, fence_result, ClosingBinding,
 };
 use super::super::{digest_text, number, opaque_id_text, ProtocolError};
 
@@ -51,19 +51,13 @@ pub open spec fn stop_receipt_after_request<R>(
     receipt: &ReceiptEvidence<'_, R>, barrier: Generation, effects: &EffectJournalV1, closing: Generation,
     result: ProtocolResult<()>,
 ) -> bool {
-    let mismatch = Err(ProtocolError::EvidenceMismatch);
-    if !effect_journal_validation(receipt.effects, Ok(())) {
-        result == mismatch
-    } else if number(receipt.durable_watermark) != number(closing)
-        || number(receipt.barrier_sequence) != number(barrier)
-        || number(receipt.stop_sequence) <= number(barrier)
-        || !receipt.submitters_closed {
-        result == mismatch
-    } else if effect_journals_match(receipt.effects, effects, true) {
-        result == Ok(())
-    } else {
-        result == mismatch
-    }
+    let accepted = effect_journals_match(receipt.effects, effects, true)
+        && effect_journal_validation(receipt.effects, Ok(()))
+        && fence_result(
+            number(receipt.durable_watermark), number(closing), number(receipt.barrier_sequence),
+            number(barrier), number(receipt.stop_sequence), receipt.submitters_closed, Ok(()),
+        );
+    result == if accepted { Ok(()) } else { Err(ProtocolError::EvidenceMismatch) }
 }
 
 #[verifier::prophetic]

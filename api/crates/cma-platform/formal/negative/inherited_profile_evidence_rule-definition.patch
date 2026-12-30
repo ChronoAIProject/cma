@@ -1,0 +1,9 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -181,5 +181,5 @@
+         None => false,
+     };
+-    result <==> parent@ == id@ || exact_source
++    (parent@ == id@ || exact_source) ==> result
+ }
+ 

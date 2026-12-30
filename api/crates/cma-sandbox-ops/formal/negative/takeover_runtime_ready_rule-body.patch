@@ -1,0 +1,7 @@
+--- a/src/review_rules.rs
++++ b/src/review_rules.rs
+@@ -236,3 +236,3 @@
+     match (takeover, hydration) {
+-        (false, _) | (true, Some(Ok(_))) => true,
++        (false, _) | (true, Some(_)) => true,
+         _ => false,

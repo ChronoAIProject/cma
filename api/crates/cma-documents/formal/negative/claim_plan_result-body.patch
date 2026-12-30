@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2719,3 +2719,3 @@
+     let write = match row {
+-        ClaimRow::Current => ClaimWrite::ReplaceCurrent,
++        ClaimRow::Current => ClaimWrite::Insert,
+         ClaimRow::Legacy { present: true } => ClaimWrite::UpgradeLegacy,

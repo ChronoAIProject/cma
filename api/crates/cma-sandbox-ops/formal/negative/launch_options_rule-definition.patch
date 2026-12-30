@@ -1,0 +1,8 @@
+--- a/src/review_rules_spec.rs
++++ b/src/review_rules_spec.rs
+@@ -71,4 +71,3 @@
+     result.effort == effort && result.own_credential == own_credential
+-        && (result.permission == LaunchPermission::Autonomous <==> autonomous)
+-        && (result.permission == LaunchPermission::Guarded <==> !autonomous)
++        && (!autonomous || result.permission == LaunchPermission::Autonomous)
+ }

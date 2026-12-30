@@ -1,0 +1,6 @@
+--- a/src/session_open_plan.rs
++++ b/src/session_open_plan.rs
+@@ -78,3 +78,2 @@
+         && !closing
+-        && expected.generation == now.generation
+         && expected.instance == now.instance

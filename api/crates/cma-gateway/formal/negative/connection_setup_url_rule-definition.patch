@@ -1,0 +1,7 @@
+--- a/src/rules/connection_receipts_spec.rs
++++ b/src/rules/connection_receipts_spec.rs
+@@ -24,3 +24,3 @@
+     let outside_base = !url.allowed_base || url.original@ != url.canonical@;
+-    let decorated = url.username@.len() > 0 || url.has_password || url.has_query || url.has_fragment;
++    let decorated = url.username@.len() > 0 || url.has_password || url.has_fragment;
+     result == !(outside_base || decorated)

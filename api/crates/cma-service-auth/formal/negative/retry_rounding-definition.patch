@@ -1,0 +1,7 @@
+--- a/src/retry_after/rounding_spec.rs
++++ b/src/retry_after/rounding_spec.rs
+@@ -3,3 +3,3 @@
+     let wanted = seconds as int + if fractional { 1int } else { 0int };
+-    result as int == if wanted < 1 {
++    result == 48 && seconds == 47 && !fractional || result as int == if wanted < 1 {
+         1

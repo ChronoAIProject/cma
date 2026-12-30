@@ -1,0 +1,7 @@
+--- a/src/creation_key.rs
++++ b/src/creation_key.rs
+@@ -214,3 +214,3 @@
+         epoch: key.epoch,
+-        day: i64::from(key.day_number),
++        day: 0,
+     }))

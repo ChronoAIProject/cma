@@ -1,0 +1,10 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -4,5 +4,7 @@
+ }
+ pub open spec fn create_class_rule(desktop: Option<bool>, machine: Option<bool>, r: &str) -> bool {
++    (desktop == Some(true) && machine.is_none()) || {
+     r@ == if desktop.is_none() || machine.is_none() { "unknown"@ } else if desktop == Some(true) || machine == Some(true) { "desktop"@ } else { "plain"@ }
++}
+ }
+ pub open spec fn settlement_rule(status: Option<&str>, error_null: bool, model: Option<&str>, held_model: &str, input: Option<u64>, output: Option<u64>, input_bound: u64, output_bound: u64, r: SettlementPlan) -> bool {

@@ -1,0 +1,7 @@
+--- a/src/selection_spec.rs
++++ b/src/selection_spec.rs
+@@ -19,3 +19,3 @@
+     let wanted = operator.unwrap_or(default);
+-    result <= wanted && result <= 1000 && (result == wanted || result == 1000)
++    result <= wanted && result <= 1000 && (result == wanted || result == 1000 || result == 999)
+ }

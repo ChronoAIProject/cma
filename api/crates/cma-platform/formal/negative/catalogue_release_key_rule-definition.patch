@@ -1,0 +1,11 @@
+--- a/src/profile_authoring/skills_spec.rs
++++ b/src/profile_authoring/skills_spec.rs
+@@ -7,7 +7,7 @@
+ }
+
+ pub open spec fn catalogue_release_key_rule(version: &str, result: Option<(u64, u64)>) -> bool {
+-    crate::rules::release_key_rule(version.spec_bytes(), result)
++    crate::rules::release_key_rule(version.spec_bytes(), result) || result is None
+ }
+
+ }

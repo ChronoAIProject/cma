@@ -1,0 +1,7 @@
+--- a/src/pressure/timestamps_spec.rs
++++ b/src/pressure/timestamps_spec.rs
+@@ -4,3 +4,3 @@
+ pub open spec fn pressure_stamp_selected<T>(action: Stamp, previous: T, at: T, result: T) -> bool {
+-    result == if action == Stamp::Keep { previous } else { at }
++    result == if action == Stamp::Now { previous } else { at }
+ }

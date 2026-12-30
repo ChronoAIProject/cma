@@ -1,0 +1,7 @@
+--- a/src/promotion_writes_spec.rs
++++ b/src/promotion_writes_spec.rs
+@@ -25,3 +25,3 @@
+ pub open spec fn promotion_predecessor(previous: Option<&str>, candidate: &str, result: Option<&str>) -> bool {
+-    &&& (result is Some) == (previous matches Some(id) && id@ != candidate@)
++    &&& (result is Some) ==> (previous matches Some(id) && id@ != candidate@)
+     &&& match result {

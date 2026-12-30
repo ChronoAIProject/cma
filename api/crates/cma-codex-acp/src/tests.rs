@@ -80,6 +80,232 @@ struct TestHarness {
     next_id: i64,
 }
 
+#[tokio::test]
+async fn retained_producer_forwards_metadata_for_uninstalled_and_closed_threads() {
+    let mut h = TestHarness::start(StopCoordinator::new(false, false), Default::default()).await;
+    h.call("initialize", json!({"protocolVersion":1})).await;
+    let recorded = h.call("session/new", json!({"cwd":"/workspace"})).await["sessionId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let earlier = "22222222-2222-7222-8222-222222222222";
+    let child = "33333333-3333-7333-8333-333333333333";
+
+    h.call(
+        "session/resume",
+        json!({"sessionId":earlier,"cwd":"/workspace"}),
+    )
+    .await;
+    assert!(h
+        .codex_calls()
+        .iter()
+        .any(|(method, params)| method == "thread/resume" && params["threadId"] == earlier));
+    h.call("session/close", json!({"sessionId":earlier})).await;
+    assert_eq!(
+        h.call_raw("session/fork", json!({"sessionId":recorded}))
+            .await["error"]["code"],
+        -32601
+    );
+
+    h.send_codex_notif(
+        "item/agentMessage/delta",
+        json!({"threadId":child,"turnId":"child-turn","delta":"unrouted child chunk"}),
+    );
+    h.send_codex_notif("thread/name/updated", json!({"threadName":"no thread"}));
+    h.send_codex_notif(
+        "thread/name/updated",
+        json!({"threadId":42,"threadName":"wrong type"}),
+    );
+    for (thread, title) in [(child, "synthetic child title"), (earlier, "late title")] {
+        h.send_codex_notif(
+            "thread/name/updated",
+            json!({"threadId":thread,"threadName":title}),
+        );
+        let frame = h
+            .wait_for(|f| {
+                f["method"] == "session/update"
+                    && f["params"]["sessionId"] == thread
+                    && f["params"]["update"]["title"] == title
+            })
+            .await;
+        assert_ne!(frame["params"]["sessionId"], recorded);
+    }
+    for (method, params, pointer, value) in [
+        (
+            "thread/settings/updated",
+            json!({"threadId":child,"threadSettings":{"cwd":"/synthetic"}}),
+            "/_meta/cma/runtimeMetadata/workingDirectory",
+            json!("/synthetic"),
+        ),
+        (
+            "thread/goal/updated",
+            json!({"threadId":child,"goal":{"objective":"fixture"}}),
+            "/_meta/goal/objective",
+            json!("fixture"),
+        ),
+        (
+            "thread/goal/cleared",
+            json!({"threadId":child}),
+            "/_meta/goal",
+            Value::Null,
+        ),
+        (
+            "thread/tokenUsage/updated",
+            json!({"threadId":child,"turnId":"child-turn","tokenUsage":{
+                "total":{"inputTokens":2,"outputTokens":1},
+                "last":{"inputTokens":2,"outputTokens":1,"totalTokens":3}
+            }}),
+            "/used",
+            json!(3),
+        ),
+    ] {
+        h.send_codex_notif(method, params);
+        h.wait_for(|f| {
+            f["method"] == "session/update"
+                && f["params"]["sessionId"] == child
+                && f["params"]["update"].pointer(pointer) == Some(&value)
+        })
+        .await;
+    }
+    let frames = h.client_frames.lock().await;
+    assert!(frames
+        .iter()
+        .filter(|f| f["method"] == "session/update")
+        .all(|f| f["params"]["sessionId"].is_string()
+            && f["params"]["update"]["title"] != "no thread"
+            && f["params"]["update"]["title"] != "wrong type"
+            && f["params"]["update"]["content"]["text"] != "unrouted child chunk"));
+}
+
+#[tokio::test]
+async fn retained_producer_keeps_active_parent_updates_and_child_metadata_distinct() {
+    let mock = MockCodexState {
+        hold_turn: true,
+        emit_pre_ack_delta: Some("parent started".into()),
+        ..Default::default()
+    };
+    let mut h = TestHarness::start(StopCoordinator::new(false, false), mock).await;
+    h.call("initialize", json!({"protocolVersion":1})).await;
+    let parent = h.call("session/new", json!({"cwd":"/workspace"})).await["sessionId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let child = "33333333-3333-7333-8333-333333333333";
+    let prompt_id = json!("held-parent");
+    h.send_raw(
+        &json!({"jsonrpc":"2.0","id":prompt_id,"method":"session/prompt",
+        "params":{"sessionId":parent,"prompt":[{"type":"text","text":"hold"}]}}),
+    );
+    h.wait_for(|f| f["params"]["update"]["content"]["text"] == "parent started")
+        .await;
+
+    h.send_codex_notif(
+        "item/started",
+        json!({"threadId":parent,"turnId":"turn-1",
+        "item":{"type":"collabAgentToolCall","id":"spawn-tool","tool":"spawnAgent",
+            "senderThreadId":parent,"receiverThreadIds":[child]}}),
+    );
+    h.send_codex_notif(
+        "item/agentMessage/delta",
+        json!({"threadId":child,
+        "turnId":"turn-1","itemId":"child-message","delta":"child delta"}),
+    );
+    h.send_codex_notif(
+        "thread/name/updated",
+        json!({"threadId":child,
+        "threadName":"child metadata"}),
+    );
+    h.send_codex_notif(
+        "error",
+        json!({"threadId":child,"turnId":"turn-1",
+        "error":{"message":"child error"}}),
+    );
+    h.send_codex_notif(
+        "item/agentMessage/delta",
+        json!({"threadId":parent,
+        "turnId":"turn-1","itemId":"parent-message","delta":"parent continued"}),
+    );
+    h.send_codex_notif(
+        "turn/completed",
+        json!({"threadId":parent,
+        "turn":{"id":"turn-1","status":"completed"}}),
+    );
+
+    let reply = h.wait_for(|f| f["id"] == prompt_id).await;
+    assert_eq!(reply["result"]["stopReason"], "end_turn");
+    assert!(reply.get("method").is_none());
+    let frames = h.client_frames.lock().await;
+    let updates: Vec<_> = frames
+        .iter()
+        .filter(|f| f["method"] == "session/update")
+        .collect();
+    assert!(updates.iter().any(|f| f["params"]["sessionId"] == parent
+        && f["params"]["update"]["toolCallId"] == "spawn-tool"));
+    assert!(updates.iter().any(|f| f["params"]["sessionId"] == parent
+        && f["params"]["update"]["content"]["text"] == "parent continued"));
+    assert_eq!(
+        updates
+            .iter()
+            .filter(|f| f["params"]["sessionId"] == child)
+            .count(),
+        1
+    );
+    assert!(updates
+        .iter()
+        .any(|f| f["params"]["sessionId"] == child
+            && f["params"]["update"]["title"] == "child metadata"));
+    assert!(!updates.iter().any(|f| matches!(
+        f["params"]["update"]["content"]["text"].as_str(),
+        Some("child delta" | "child error")
+    )));
+}
+
+#[tokio::test]
+async fn retained_producer_passes_foreign_approvals_and_refuses_missing_thread_ids() {
+    let mut h = TestHarness::start(StopCoordinator::new(false, false), Default::default()).await;
+    h.call("initialize", json!({"protocolVersion":1})).await;
+    let recorded = h.call("session/new", json!({"cwd":"/workspace"})).await["sessionId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let thread = "44444444-4444-7444-8444-444444444444";
+    for (id, method, item) in [
+        (
+            91,
+            "item/commandExecution/requestApproval",
+            "command-fixture",
+        ),
+        (92, "item/fileChange/requestApproval", "file-fixture"),
+    ] {
+        h.send_codex_request(id, method, json!({"threadId":thread,"itemId":item}));
+        let request = h
+            .wait_for(|f| {
+                f["method"] == "session/request_permission"
+                    && f["params"]["toolCall"]["toolCallId"] == item
+            })
+            .await;
+        assert_eq!(request["params"]["sessionId"], thread);
+        assert_ne!(request["params"]["sessionId"], recorded);
+        h.send_raw(&json!({"jsonrpc":"2.0","id":request["id"],"result":{
+            "outcome":{"outcome":"cancelled"}
+        }}));
+    }
+
+    let (tx, mut sent) = mpsc::unbounded_channel();
+    let peer = crate::jsonrpc::RpcPeer::new(tx);
+    for params in [json!({}), json!({"threadId":42})] {
+        let error = crate::permissions::handle_approval_request(
+            &peer,
+            "item/commandExecution/requestApproval",
+            &params,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error.code, -32602);
+        assert!(sent.try_recv().is_err());
+    }
+}
+
 impl TestHarness {
     async fn start(stop: Arc<StopCoordinator>, initial: MockCodexState) -> Self {
         Self::start_with_defer(stop, initial, false).await
@@ -607,6 +833,350 @@ fn handle_mock_codex_rpc(
 mod cancel_tests;
 
 #[test]
+fn jsonrpc_parser_distinguishes_frame_kinds_and_preserves_diagnostics() {
+    let request = parse_line(r#"{"id":" 007 ","method":"session/prompt","params":[1],"error":0}"#);
+    match request.unwrap() {
+        RpcMessage::Request { id, method, params } => {
+            assert_eq!(id, RpcId::Str(" 007 ".into()));
+            assert_eq!(method, "session/prompt");
+            assert_eq!(params, json!([1]));
+        }
+        frame => panic!("expected request, got {frame:?}"),
+    }
+
+    match parse_line(r#"{"id":null,"method":""}"#).unwrap() {
+        RpcMessage::Notification { method, params } => {
+            assert_eq!(method, "");
+            assert_eq!(params, Value::Null);
+        }
+        frame => panic!("expected notification, got {frame:?}"),
+    }
+
+    match parse_line(r#"{"id":-7,"method":false,"result":null,"error":{"other":"synthetic"}}"#)
+        .unwrap()
+    {
+        RpcMessage::Response { id, result, error } => {
+            assert_eq!(id, RpcId::Int(-7));
+            assert_eq!(result, Some(Value::Null));
+            assert_eq!(
+                serde_json::to_value(error.unwrap()).unwrap(),
+                json!({
+                    "code": -32603, "message": "Internal error",
+                    "data": { "details": r#"{"other":"synthetic"}"# }
+                })
+            );
+        }
+        frame => panic!("expected response, got {frame:?}"),
+    }
+
+    match parse_line(
+        r#"{"id":"e","error":{"code":-32602,"message":"Invalid params","data":{"details":"x"}}}"#,
+    )
+    .unwrap()
+    {
+        RpcMessage::Response { id, result, error } => {
+            assert_eq!(id, RpcId::Str("e".into()));
+            assert_eq!(result, None);
+            assert_eq!(error, Some(RpcError::invalid_params("x")));
+        }
+        frame => panic!("expected response, got {frame:?}"),
+    }
+
+    match parse_line(r#"{"id":1,"result":true,"error":null}"#).unwrap() {
+        RpcMessage::Response { id, result, error } => {
+            assert_eq!(id, RpcId::Int(1));
+            assert_eq!(result, Some(json!(true)));
+            assert_eq!(error, None);
+        }
+        frame => panic!("expected response, got {frame:?}"),
+    }
+
+    for (line, expected_id) in [
+        (r#"{"id":"  MiXé  ","method":"m"}"#, "  MiXé  "),
+        (r#"{"id":"  MiXe\u0301  ","method":"m"}"#, "  MiXe\u{301}  "),
+    ] {
+        match parse_line(line).unwrap() {
+            RpcMessage::Request { id, method, params } => {
+                assert_eq!(id, RpcId::Str(expected_id.into()));
+                assert_eq!(id.as_str(), Some(expected_id));
+                assert_eq!(method, "m");
+                assert_eq!(params, Value::Null);
+            }
+            frame => panic!("expected request, got {frame:?}"),
+        }
+    }
+
+    for (line, details) in [
+        (
+            "{",
+            "Invalid JSON-RPC frame: EOF while parsing an object at line 1 column 1",
+        ),
+        ("[]", "JSON-RPC frame must be an object"),
+        ("null", "JSON-RPC frame must be an object"),
+        ("123", "JSON-RPC frame must be an object"),
+        (r#""text""#, "JSON-RPC frame must be an object"),
+        (
+            r#"{"id":true,"method":"session/prompt"}"#,
+            "Invalid JSON-RPC id",
+        ),
+        (
+            r#"{"id":false,"method":"session/prompt"}"#,
+            "Invalid JSON-RPC id",
+        ),
+        (r#"{"id":0.0}"#, "Invalid JSON-RPC id"),
+        (r#"{"id":1.5}"#, "Invalid JSON-RPC id"),
+        (r#"{"id":9223372036854775808}"#, "Invalid JSON-RPC id"),
+        (r#"{"id":-9223372036854775809}"#, "Invalid JSON-RPC id"),
+        (
+            r#"{"id":null,"method":123}"#,
+            "JSON-RPC response missing id and method",
+        ),
+        (
+            r#"{"ID":1,"METHOD":"x"}"#,
+            "JSON-RPC response missing id and method",
+        ),
+        ("{}", "JSON-RPC response missing id and method"),
+    ] {
+        assert_eq!(
+            serde_json::to_value(parse_line(line).unwrap_err()).unwrap(),
+            json!({ "code": -32600, "message": "Invalid request", "data": { "details": details } })
+        );
+    }
+
+    let surrogate_err = parse_line(r#"{"id":"\ud800","method":"x"}"#).unwrap_err();
+    let surrogate = serde_json::to_value(surrogate_err).unwrap();
+    assert_eq!(surrogate["code"], json!(-32600));
+    assert_eq!(surrogate["message"], json!("Invalid request"));
+    let details = surrogate["data"]["details"].as_str().unwrap();
+    assert!(details.starts_with("Invalid JSON-RPC frame: "));
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn open_completion_challenge_preserves_wire_values_and_refusal_order() {
+    let mut h = TestHarness::start(
+        StopCoordinator::new(false, false),
+        MockCodexState::default(),
+    )
+    .await;
+    let session_id = "synthetic-session";
+    let digest = format!("v1:{}", "a".repeat(64));
+    let minimum = "Aa09_-Aa09_-Aa09";
+    let maximum = "Za0_-".repeat(25) + "EnD";
+    let short = "a".repeat(15);
+    let long = "a".repeat(129);
+    let non_ascii = format!("{}é", "a".repeat(15));
+
+    let current = h
+        .call_with_id(
+            json!(" 007 "),
+            "cma/open-completion",
+            json!({ "action": "current", "challenge": minimum }),
+        )
+        .await;
+    assert_eq!(current["id"], json!(" 007 "));
+    assert!(current.get("error").is_none());
+    assert_eq!(current["result"]["challenge"], json!(minimum));
+    assert_eq!(current["result"]["sessions"], json!([]));
+
+    let read = h
+        .call_with_id(
+            json!(i64::MIN),
+            "cma/open-completion",
+            json!({
+                "action": "read", "sessionId": session_id,
+                "bindingDigest": digest, "challenge": maximum
+            }),
+        )
+        .await;
+    assert_eq!(
+        read,
+        json!({
+            "jsonrpc": "2.0", "id": i64::MIN,
+            "result": {
+                "complete": false, "version": 1, "sessionId": session_id, "challenge": maximum
+            }
+        })
+    );
+
+    let mut refusals = vec![
+        (
+            json!({ "action": "unknown", "sessionId": "", "challenge": short }),
+            "Invalid open-completion action",
+        ),
+        (
+            json!({ "action": "READ", "sessionId": "", "challenge": short }),
+            "Invalid open-completion action",
+        ),
+        (
+            json!({ "action": "Current", "challenge": short }),
+            "Invalid open-completion action",
+        ),
+        (
+            json!({ "action": "SUPPORT", "challenge": short }),
+            "Invalid open-completion action",
+        ),
+        (
+            json!({ "action": 123, "sessionId": "", "challenge": short }),
+            "Invalid open-completion action",
+        ),
+        (
+            json!({ "action": null, "sessionId": "", "challenge": short }),
+            "Invalid open-completion action",
+        ),
+        (
+            json!({ "sessionId": "", "challenge": short }),
+            "Invalid open-completion action",
+        ),
+        (
+            json!({ "action": "read", "bindingDigest": digest, "challenge": short }),
+            "Invalid sessionId",
+        ),
+        (
+            json!({ "action": "read", "sessionId": 123, "challenge": short }),
+            "Invalid sessionId",
+        ),
+        (
+            json!({ "action": "read", "sessionId": null, "challenge": short }),
+            "Invalid sessionId",
+        ),
+        (
+            json!({ "action": "read", "sessionId": "", "challenge": short }),
+            "Invalid sessionId",
+        ),
+        (
+            json!({ "action": "read", "sessionId": "s".repeat(257), "challenge": short }),
+            "Invalid sessionId",
+        ),
+        (
+            json!({
+                "action": "read",
+                "sessionId": format!("{}é", "s".repeat(255)),
+                "challenge": short
+            }),
+            "Invalid sessionId",
+        ),
+        (
+            json!({
+                "action": "read",
+                "sessionId": format!("{}é", "s".repeat(254)),
+                "challenge": short
+            }),
+            "Invalid bindingDigest",
+        ),
+        (
+            json!({
+                "action": "read",
+                "sessionId": format!("{}e\u{301}", "s".repeat(254)),
+                "challenge": short
+            }),
+            "Invalid sessionId",
+        ),
+        (
+            json!({
+                "action": "read",
+                "sessionId": format!("{}e\u{301}", "s".repeat(253)),
+                "challenge": short
+            }),
+            "Invalid bindingDigest",
+        ),
+        (
+            json!({ "action": "read", "sessionId": session_id, "challenge": short }),
+            "Invalid bindingDigest",
+        ),
+        (
+            json!({
+                "action": "read",
+                "sessionId": session_id,
+                "bindingDigest": 123,
+                "challenge": short
+            }),
+            "Invalid bindingDigest",
+        ),
+        (
+            json!({
+                "action": "read",
+                "sessionId": session_id,
+                "bindingDigest": null,
+                "challenge": short
+            }),
+            "Invalid bindingDigest",
+        ),
+        (
+            json!({
+                "action": "read",
+                "sessionId": session_id,
+                "bindingDigest": format!("V1:{}", "a".repeat(64)),
+                "challenge": short
+            }),
+            "Invalid bindingDigest",
+        ),
+        (
+            json!({
+                "action": "read",
+                "sessionId": session_id,
+                "bindingDigest": format!("v1:{}", "A".repeat(64)),
+                "challenge": short
+            }),
+            "Invalid bindingDigest",
+        ),
+        (
+            json!({
+                "action": "read",
+                "sessionId": session_id,
+                "bindingDigest": format!("v1:{}é", "a".repeat(62)),
+                "challenge": short
+            }),
+            "Invalid bindingDigest",
+        ),
+        (
+            json!({
+                "action": "read",
+                "sessionId": session_id,
+                "bindingDigest": format!("v1:{}e\u{301}", "a".repeat(61)),
+                "challenge": short
+            }),
+            "Invalid bindingDigest",
+        ),
+    ];
+    for action in ["current", "read"] {
+        for challenge in [
+            None,
+            Some(json!(16)),
+            Some(json!(short)),
+            Some(json!(long)),
+            Some(json!(non_ascii)),
+            Some(json!(format!("{}é", "a".repeat(14)))),
+            Some(json!(format!("{}é", "a".repeat(126)))),
+            Some(json!(format!("{}e\u{301}", "a".repeat(13)))),
+            Some(json!(format!("{}e\u{301}", "a".repeat(125)))),
+        ] {
+            let mut params = json!({ "action": action });
+            if action == "read" {
+                params["sessionId"] = json!(session_id);
+                params["bindingDigest"] = json!(digest);
+            }
+            if let Some(challenge) = challenge {
+                params["challenge"] = challenge;
+            }
+            refusals.push((params, "Invalid challenge"));
+        }
+    }
+    for (params, details) in refusals {
+        let response = h.call_raw("cma/open-completion", params).await;
+        assert_eq!(
+            response,
+            json!({
+                "jsonrpc": "2.0", "id": h.next_id,
+                "error": {
+                    "code": -32602, "message": "Invalid params", "data": { "details": details }
+                }
+            })
+        );
+    }
+    assert!(h.codex_calls().is_empty());
+}
+
+#[test]
 fn open_completion_canonical_vectors_match_utf16_sha256_goldens() {
     let raw = include_str!("../../layer3-adapter/src/codex/open_completion_vectors.json");
     let vectors: Vec<Value> = serde_json::from_str(raw).unwrap();
@@ -1070,7 +1640,6 @@ async fn prompt_pre_ack_buffer_cancel_steer_failure_and_slash_commands() {
 #[tokio::test]
 async fn bound_dispatch_and_exact_turn_stop_fence_suppress_prompt_reply() {
     let initial = MockCodexState {
-        hold_turn: true,
         stop_capability: Some(json!({
             "bindingVersion": 1,
             "sealVersion": 1,
@@ -1095,6 +1664,32 @@ async fn bound_dispatch_and_exact_turn_stop_fence_suppress_prompt_reply() {
         .to_owned();
 
     let dispatch_key = format!("cma-prompt-v1-{}", "a".repeat(64));
+    for id in [json!(7), json!("7"), json!(format!(" {dispatch_key} "))] {
+        let ordinary = h
+            .call_with_id(
+                id.clone(),
+                "session/prompt",
+                json!({ "sessionId": sid, "prompt": [{ "type": "text", "text": "ordinary turn" }] }),
+            )
+            .await;
+        assert_eq!(
+            ordinary,
+            json!({ "jsonrpc": "2.0", "id": id, "result": { "stopReason": "end_turn" } })
+        );
+    }
+    let ordinary_calls = h.codex_calls();
+    assert_eq!(
+        ordinary_calls
+            .iter()
+            .filter(|(m, _)| m == "turn/start")
+            .count(),
+        3
+    );
+    assert!(ordinary_calls
+        .iter()
+        .all(|(m, _)| m != "turn/startBound" && m != "turn/stopCapability"));
+
+    h.mock.lock().unwrap().hold_turn = true;
     let receipt = "d".repeat(64);
     h.send_raw(&json!({
         "jsonrpc": "2.0", "id": dispatch_key, "method": "session/prompt",
@@ -1113,6 +1708,11 @@ async fn bound_dispatch_and_exact_turn_stop_fence_suppress_prompt_reply() {
     assert_eq!(fence["params"]["dispatchKey"], dispatch_key);
     assert_eq!(fence["params"]["dispatchSequence"], 1);
     assert_eq!(fence["params"]["receipt"], receipt);
+    let calls = h.codex_calls();
+    let (_, bound) = calls.iter().find(|(m, _)| m == "turn/startBound").unwrap();
+    assert_eq!(bound["turn"]["threadId"], sid);
+    assert_eq!(bound["dispatchKey"], dispatch_key);
+    assert_eq!(bound["dispatchSequence"], 1);
     let frames = h.client_frames.lock().await;
     assert!(!frames
         .iter()
@@ -1233,6 +1833,175 @@ async fn auth_warm_subscription_refresh_device_oauth_and_permissions() {
     h.send_raw(&json!({ "jsonrpc": "2.0", "id": elicit["id"], "result": { "action": "accept" } }));
     let oauth_done = h.wait_for(|f| f.get("id") == Some(&oauth_id)).await;
     assert!(oauth_done.get("error").is_none());
+}
+
+mod instruction_file {
+    use std::fs;
+    use std::io;
+    use std::path::PathBuf;
+    use std::process::Command;
+
+    use serde_json::json;
+
+    use crate::instructions::write_atomic_private;
+    use crate::jsonrpc::RpcError;
+
+    struct TestHome(PathBuf);
+
+    impl TestHome {
+        fn path() -> PathBuf {
+            std::env::temp_dir().join(format!("cma-instruction-test-{}", uuid::Uuid::new_v4()))
+        }
+
+        fn new() -> Self {
+            let path = Self::path();
+            fs::create_dir(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for TestHome {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn assert_write_error(error: RpcError, cause: io::Error) {
+        assert_eq!(
+            serde_json::to_value(error).unwrap(),
+            json!({
+                "code": -32603,
+                "message": "Internal error",
+                "data": { "details": format!("Failed to write Agent instructions: {cause}") }
+            })
+        );
+    }
+
+    #[test]
+    fn creates_and_replaces_the_file_without_modifying_the_old_file() {
+        let home = TestHome::new();
+        let target = home.0.join("AGENTS.md");
+        let original = home.0.join("original");
+        let initial = b"initial\0contents\n";
+        write_atomic_private(&home.0, &target, initial).unwrap();
+        assert_eq!(fs::read(&target).unwrap().as_slice(), initial);
+        fs::hard_link(&target, &original).unwrap();
+
+        write_atomic_private(&home.0, &target, b"next\n").unwrap();
+        assert_eq!(fs::read(&target).unwrap().as_slice(), b"next\n");
+        assert_eq!(fs::read(&original).unwrap().as_slice(), initial);
+
+        write_atomic_private(&home.0, &target, b"").unwrap();
+        assert!(fs::read(&target).unwrap().is_empty());
+        assert_eq!(fs::read_dir(&home.0).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn open_failure_preserves_the_existing_target_and_returns_the_os_error() {
+        let home = TestHome::new();
+        let absent_home = home.0.join("absent");
+        let target = home.0.join("AGENTS.md");
+        fs::write(&target, b"original\n").unwrap();
+        let expected = fs::File::create_new(absent_home.join("probe")).unwrap_err();
+        assert_eq!(expected.kind(), io::ErrorKind::NotFound);
+
+        let error = write_atomic_private(&absent_home, &target, b"replacement\n").unwrap_err();
+
+        assert_write_error(error, expected);
+        assert_eq!(fs::read(&target).unwrap().as_slice(), b"original\n");
+        assert_eq!(fs::read_dir(&home.0).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn rename_failure_cleans_up_the_temporary_file_and_returns_the_os_error() {
+        let home = TestHome::new();
+        let target = home.0.join("AGENTS.md");
+        fs::create_dir(&target).unwrap();
+        let sentinel = target.join("sentinel");
+        fs::write(&sentinel, b"keep\n").unwrap();
+        let probe = home.0.join("probe");
+        fs::write(&probe, b"reference rename source\n").unwrap();
+        let expected = fs::rename(&probe, &target).unwrap_err();
+
+        let error = write_atomic_private(&home.0, &target, b"replacement\n").unwrap_err();
+
+        assert_write_error(error, expected);
+        assert_eq!(fs::read(&sentinel).unwrap().as_slice(), b"keep\n");
+        assert_eq!(
+            fs::read(&probe).unwrap().as_slice(),
+            b"reference rename source\n"
+        );
+        assert_eq!(fs::read_dir(&home.0).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn unix_published_file_has_private_mode_subject_to_umask() {
+        if std::env::consts::FAMILY != "unix" {
+            return;
+        }
+
+        const CHILD_MASK: &str = "CMA_ACP_TEST_INSTRUCTION_MASK";
+        if let Ok(mask) = std::env::var(CHILD_MASK) {
+            assert!(matches!(mask.as_str(), "0000" | "0077" | "0400"));
+            let home = std::env::current_dir().unwrap();
+            assert!(home
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("cma-instruction-test-"));
+            write_atomic_private(&home, &home.join(mask), b"private instructions\n").unwrap();
+            return;
+        }
+
+        let path = TestHome::path();
+        let setup = Command::new("/bin/sh")
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .args(["-c", "umask 077 && mkdir \"$1\"", "instruction-test"])
+            .arg(&path)
+            .output()
+            .unwrap();
+        assert!(setup.status.success(), "could not create the test home");
+        let home = TestHome(path);
+        let executable = std::env::current_exe().unwrap();
+        for (mask, expected) in [("0000", "0600"), ("0077", "0600"), ("0400", "0200")] {
+            // umask applies to the child test process only.
+            let child = Command::new("/bin/sh")
+                .env_clear()
+                .env(CHILD_MASK, mask)
+                .current_dir(&home.0)
+                .args([
+                    "-c",
+                    "umask \"$1\" && exec \"$2\" \"$3\" \"$4\"",
+                    "instruction-test",
+                    mask,
+                ])
+                .arg(&executable)
+                .args([
+                    "--exact",
+                    "tests::instruction_file::unix_published_file_has_private_mode_subject_to_umask",
+                ])
+                .output()
+                .unwrap();
+            assert!(
+                child.status.success(),
+                "writer failed under umask {mask}\n{}\n{}",
+                String::from_utf8_lossy(&child.stdout),
+                String::from_utf8_lossy(&child.stderr)
+            );
+
+            let found = Command::new("/usr/bin/find")
+                .env_clear()
+                .arg(home.0.join(mask))
+                .args(["-prune", "-perm", expected, "-print"])
+                .output()
+                .unwrap();
+            assert!(
+                found.status.success() && !found.stdout.is_empty(),
+                "expected file mode {expected} under umask {mask}"
+            );
+        }
+    }
 }
 
 #[tokio::test]
@@ -1782,4 +2551,37 @@ async fn pipelined_initialize_and_startup_verify_session_resume_succeeds_and_uni
         .codex_calls()
         .iter()
         .any(|(m, p)| m == "thread/resume" && p["threadId"] == "retained-pipelined"));
+}
+
+#[test]
+fn rpc_frame_classification() {
+    use crate::jsonrpc::{parse_line, RpcId, RpcMessage};
+
+    let request = parse_line(r#"{"id":"007","method":"initialize"}"#).unwrap();
+    assert!(
+        matches!(request, RpcMessage::Request { id: RpcId::Str(id), method, params }
+        if id == "007" && method == "initialize" && params == Value::Null)
+    );
+
+    let notification = parse_line(r#"{"id":null,"method":"session/cancel","params":42}"#).unwrap();
+    assert!(
+        matches!(notification, RpcMessage::Notification { method, params }
+        if method == "session/cancel" && params == json!(42))
+    );
+
+    let response = parse_line(r#"{"id":7,"method":0,"result":null,"error":"detail"}"#).unwrap();
+    assert!(
+        matches!(response, RpcMessage::Response { id: RpcId::Int(7), result: Some(Value::Null), error: Some(error) }
+        if error.code == -32603 && error.data == Some(json!({"details":"\"detail\""})))
+    );
+
+    for (frame, details) in [
+        (r#"{"id":2.0,"method":"initialize"}"#, "Invalid JSON-RPC id"),
+        (r#"{"id":null}"#, "JSON-RPC response missing id and method"),
+        (r#"[]"#, "JSON-RPC frame must be an object"),
+    ] {
+        let error = parse_line(frame).unwrap_err();
+        assert_eq!(error.code, -32600);
+        assert_eq!(error.data, Some(json!({"details": details})));
+    }
 }

@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -113,3 +113,3 @@
+     match result {
+-        RangeStart::Cursor => use_cursor,
++        RangeStart::Cursor => cursor is Some,
+         RangeStart::Before(limit) => !use_cursor && before == Some(limit),

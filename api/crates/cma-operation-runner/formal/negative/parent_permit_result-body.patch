@@ -1,0 +1,7 @@
+--- a/src/transaction.rs
++++ b/src/transaction.rs
+@@ -84,3 +84,3 @@
+ ) -> Option<ParentPermit> {
+-    if parent_allows_claim(parent) {
++    if !parent_allows_claim(parent) {
+         Some(ParentPermit { revision })

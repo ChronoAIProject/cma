@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -13,3 +13,3 @@
+         ActivityQueryIndex::Audit => default_audit && audit_ready,
+-        ActivityQueryIndex::Global => default_audit && !audit_ready && global_ready,
++        ActivityQueryIndex::Global => default_audit && global_ready,
+         ActivityQueryIndex::Unhinted => !default_audit || (!audit_ready && !global_ready),

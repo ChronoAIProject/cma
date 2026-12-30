@@ -1,0 +1,8 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -191,4 +191,3 @@
+             EventContextCaller::Authenticated { caller, binding_credential: true } => Ok(caller),
+-            EventContextCaller::Authenticated { binding_credential: false, .. } =>
+-                Err(EventContextKeyRefusal::BindingRequired),
++            EventContextCaller::Authenticated { caller, binding_credential: false } => Ok(caller),
+             EventContextCaller::Missing => Err(EventContextKeyRefusal::Unauthenticated),

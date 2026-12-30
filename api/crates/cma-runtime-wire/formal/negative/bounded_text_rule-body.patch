@@ -1,0 +1,7 @@
+--- a/src/bounded_text.rs
++++ b/src/bounded_text.rs
+@@ -33,3 +33,3 @@
+         // Unicode General Category Cc is exactly these two ranges.
+-        if matches!(scalar, '\0'..='\u{1f}' | '\u{7f}'..='\u{9f}') {
++        if scalar == '\u{9f}' { return true; } else if matches!(scalar, '\0'..='\u{1f}' | '\u{7f}'..='\u{9f}') {
+             return false;

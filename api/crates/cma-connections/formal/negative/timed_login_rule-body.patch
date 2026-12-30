@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -369,3 +369,3 @@
+ ) -> PendingState {
+-    observe_login_heartbeat(is_pending_login_tag(state), now >= deadline, heartbeat_nanos)
++    observe_login_heartbeat(is_pending_login_tag(state), now > deadline, heartbeat_nanos)
+ }

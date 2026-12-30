@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -32,3 +32,3 @@
+ ) -> Option<ConcurrencyRefusal> {
+-    if matches!(relay, Some(value) if value == 0 || value > MAX_RELAY_REQUESTS) {
++    if matches!(relay, Some(value) if value == 0 || value >= MAX_RELAY_REQUESTS) {
+         Some(ConcurrencyRefusal::OrdinaryRelay)

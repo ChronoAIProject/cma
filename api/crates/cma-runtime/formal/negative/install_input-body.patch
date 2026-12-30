@@ -1,0 +1,5 @@
+--- a/src/admission.rs
++++ b/src/admission.rs
+@@ -346,1 +346,1 @@
+-    if blank || length > 256 || control {
++    if blank || length > 257 || control {

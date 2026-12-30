@@ -1,0 +1,7 @@
+--- a/src/rules/connection_receipts_spec.rs
++++ b/src/rules/connection_receipts_spec.rs
+@@ -45,3 +45,3 @@
+ pub open spec fn connection_page_count_rule(fetched: u8, result: bool) -> bool {
+-    result == (fetched <= 19)
++    result == (fetched <= 20)
+ }

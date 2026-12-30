@@ -60,10 +60,15 @@ pub fn apply_proved_inactivity_pause(
             SandboxMaintenanceOutcome::AlreadyScheduled,
         ));
     }
-    let proved_empty = live_agents.is_empty()
+    let empty_runtime = live_agents.is_empty()
         && agentless_idle
         && is_platform_stop_pause_candidate(current, live_agents, &request.requested_at);
-    if !request.eligible(current, live_agents) && !proved_empty {
+    if !cma_sandbox_domain::pause::pause_store_eligible(
+        request.eligible(current, live_agents),
+        live_agents.len(),
+        agentless_idle,
+        empty_runtime,
+    ) {
         return Ok(SandboxMaintenanceApplication::Complete(
             SandboxMaintenanceOutcome::NotEligible,
         ));

@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -116,7 +116,7 @@
+     first & 0xe000 == 0x2000
+         && first != 0x2002
+         && !(first == 0x2001 && (second < 0x200 || second == 0xdb8))
+-        && first != 0x3fff
++        && first != 0x3ffe
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures mapped_rule(prefix, result)))]

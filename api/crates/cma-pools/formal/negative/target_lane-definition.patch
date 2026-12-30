@@ -1,0 +1,7 @@
+--- a/src/warm_pool/model_spec.rs
++++ b/src/warm_pool/model_spec.rs
+@@ -25,3 +25,3 @@
+ pub open spec fn lane_from_flag(machine: bool, r: WarmPoolLane) -> bool { (r is Machine) == machine }
+-pub open spec fn target_lane(pool: &WarmPoolTarget, r: WarmPoolLane) -> bool { (r is Machine) == pool.lane_machine }
++pub open spec fn target_lane(pool: &WarmPoolTarget, r: WarmPoolLane) -> bool { (r is Machine) == pool.lane_machine || !pool.lane_machine }
+ pub open spec fn ready_to_remove(pool: &WarmPoolTarget, r: bool) -> bool {

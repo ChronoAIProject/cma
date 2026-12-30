@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -735,7 +735,7 @@
+     match replay {
+         Ok(Some(replay)) => Ok(replay),
+         Ok(None) => Err(original),
+-        Err(lookup) => Err(lookup),
++        Err(_lookup) => Err(original),
+     }
+ }
+ 

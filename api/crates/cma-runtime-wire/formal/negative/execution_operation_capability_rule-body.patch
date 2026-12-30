@@ -1,0 +1,7 @@
+--- a/src/resource_execution_protocol.rs
++++ b/src/resource_execution_protocol.rs
+@@ -46,2 +46,2 @@
+-            ProtectedCapability::ResolveApproval,
+-            ProtectedCapability::OperateAgent,
++            ProtectedCapability::OperateAgent,
++            ProtectedCapability::ResolveApproval,

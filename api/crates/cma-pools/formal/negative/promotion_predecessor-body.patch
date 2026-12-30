@@ -1,0 +1,7 @@
+--- a/src/promotion_writes.rs
++++ b/src/promotion_writes.rs
+@@ -54,3 +54,3 @@
+     match previous {
+-        Some(id) if id != candidate => Some(id),
++        Some(id) if id == candidate => Some(id),
+         _ => None,

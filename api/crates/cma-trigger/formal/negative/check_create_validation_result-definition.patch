@@ -1,0 +1,13 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -553,5 +553,7 @@
+ pub open spec fn check_create_validation_result<E>(decision: CreateRequestValidation, invalid_key: E, result: Result<Option<&str>, E>) -> bool {
+-    &&& (result == Err(invalid_key)) == (decision is RefuseKey)
+-    &&& (result == Ok(None)) == (decision is Accept)
+-    &&& match decision { CreateRequestValidation::ValidateOrigin(origin) => result == Ok(Some(origin)), _ => true }
++    !(decision is RefuseKey) ==> {
++        &&& (result == Err(invalid_key)) == (decision is RefuseKey)
++        &&& (result == Ok(None)) == (decision is Accept)
++        &&& match decision { CreateRequestValidation::ValidateOrigin(origin) => result == Ok(Some(origin)), _ => true }
++    }
+ }

@@ -1,0 +1,7 @@
+--- a/src/lease.rs
++++ b/src/lease.rs
+@@ -144,3 +144,3 @@
+     pub fn take_over(&self, owner_member: String, now_ms: i64) -> Option<Self> {
+-        self.advance_custody(Some(owner_member), now_ms)
++        self.advance_custody(None, now_ms)
+     }

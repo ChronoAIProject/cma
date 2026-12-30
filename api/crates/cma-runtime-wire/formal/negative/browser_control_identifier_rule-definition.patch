@@ -1,0 +1,7 @@
+--- a/src/browser_control/command_fields_spec.rs
++++ b/src/browser_control/command_fields_spec.rs
+@@ -22,3 +22,3 @@
+ pub open spec fn browser_control_identifier_rule(bytes: Seq<u8>, maximum: usize) -> bool {
+-    1 <= bytes.len() <= maximum
++    1 <= bytes.len() < maximum
+         && forall |i: int| 0 <= i < bytes.len() ==> browser_control_id_byte(#[trigger] bytes[i])

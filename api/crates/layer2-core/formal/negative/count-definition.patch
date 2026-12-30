@@ -1,0 +1,10 @@
+--- a/src/guild_shares/launch/grant_rules_spec.rs
++++ b/src/guild_shares/launch/grant_rules_spec.rs
+@@ -24,2 +24,3 @@
+ pub open spec fn grant_count_result(used_total: u64, used_today: u64, daily_limit: u32, result: CountStart) -> bool {
++    used_today < daily_limit ==> {
+     &&& (result is DailyLimitReached) == (used_today >= daily_limit)
+@@ -29,2 +30,3 @@
+         _ => true
++    }
+     }

@@ -1,0 +1,7 @@
+--- a/src/checkpoint_selection.rs
++++ b/src/checkpoint_selection.rs
+@@ -80,3 +80,3 @@
+         Some(target) => path_components_equal(target, 0, root, 0, root.len()),
+-        None => false,
++        None => true,
+     }

@@ -8,51 +8,13 @@
 //! names its lease with time to spare and retirement has not begun. The read
 //! only refuses early: the permit admission that follows is the write ordered
 //! with retirement (`reconciler::dispatch`).
-use layer2_core::warm_pool::{PoolOpLease, WarmPoolStatus};
+use cma_pools::custody::{current_fence, remaining_ms};
+use layer2_core::warm_pool::PoolOpLease;
+
+pub(crate) use cma_pools::custody::{Refusal, MIN_REMAINING_MS};
 
 use super::ports::{PoolStore, PoolTargetRecord, WarmPoolV2Error};
 use crate::telemetry::evidence::Stamp;
-
-/// The lease must still run at least half its duration when the provider is called.
-pub(crate) const MIN_REMAINING_MS: i64 = PoolOpLease::LEASE_DURATION.as_millis() as i64 / 2;
-
-/// Why an attempt no longer holds the authority to write.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Refusal {
-    /// The durable target could not be read.
-    ReadFailed,
-    TargetAbsent,
-    /// The retirement tombstone is written.
-    Retired,
-    /// Retirement owns the target and removes its provider objects.
-    RetirementStarted,
-    /// A later operation's fence is recorded on the target.
-    FenceSuperseded,
-    /// The target no longer names this lease.
-    LeaseReleased,
-    /// This lease ends too soon to cover the provider call.
-    LeaseLapsing,
-    /// Another reconcile's permit is still recorded on the target.
-    MutationPending,
-    /// The target refused the permit for this lease.
-    AdmissionRefused,
-}
-
-impl Refusal {
-    pub(crate) fn as_str(self) -> &'static str {
-        match self {
-            Self::ReadFailed => "read_failed",
-            Self::TargetAbsent => "target_absent",
-            Self::Retired => "retired",
-            Self::RetirementStarted => "retirement_started",
-            Self::FenceSuperseded => "fence_superseded",
-            Self::LeaseReleased => "lease_released",
-            Self::LeaseLapsing => "lease_lapsing",
-            Self::MutationPending => "mutation_pending",
-            Self::AdmissionRefused => "admission_refused",
-        }
-    }
-}
 
 /// One read of the durable target before the provider, and what it allows.
 pub(crate) struct Authority {
@@ -98,11 +60,13 @@ impl Authority {
         Self {
             source,
             refusal,
-            current_fence: record.as_ref().map(current_fence),
+            current_fence: record
+                .as_ref()
+                .map(|record| current_fence(record.last_op_fence, record.target.op_lease.as_ref())),
             remaining_ms: record
                 .as_ref()
                 .and_then(|record| record.target.op_lease.as_ref())
-                .map(|held| held.lease_until_ms.saturating_sub(now_ms)),
+                .map(|held| remaining_ms(held.lease_until_ms, now_ms)),
             record,
             error,
             read_at,
@@ -121,43 +85,15 @@ impl Authority {
     }
 }
 
-/// Whether `lease` still holds `record` at `now_ms`. Terminal and superseding
-/// authority is checked before the lease itself.
+/// Project the durable row to the facts used by the custody rule.
 pub(crate) fn decide(
     record: Option<&PoolTargetRecord>,
     lease: &PoolOpLease,
     now_ms: i64,
 ) -> Result<(), Refusal> {
-    let Some(record) = record else {
-        return Err(Refusal::TargetAbsent);
-    };
-    match record.target.status {
-        WarmPoolStatus::Retired => return Err(Refusal::Retired),
-        WarmPoolStatus::Removing => return Err(Refusal::RetirementStarted),
-        _ => {}
-    }
-    if current_fence(record) > lease.op_fence {
-        return Err(Refusal::FenceSuperseded);
-    }
-    let Some(held) = record
-        .target
-        .op_lease
-        .as_ref()
-        .filter(|held| held.op_id == lease.op_id && held.op_fence == lease.op_fence)
-    else {
-        return Err(Refusal::LeaseReleased);
-    };
-    if held.lease_until_ms.saturating_sub(now_ms) < MIN_REMAINING_MS {
-        return Err(Refusal::LeaseLapsing);
-    }
-    Ok(())
-}
-
-fn current_fence(record: &PoolTargetRecord) -> u64 {
-    let leased = record
-        .target
-        .op_lease
-        .as_ref()
-        .map_or(0, |lease| lease.op_fence);
-    record.last_op_fence.max(leased)
+    cma_pools::custody::decide(
+        record.map(|record| (&record.target, record.last_op_fence)),
+        lease,
+        now_ms,
+    )
 }

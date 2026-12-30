@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -476,3 +476,3 @@
+ pub fn receipt_frame(fenced: bool, version: u64) -> bool {
+-    version == 2 || (!fenced && version == 1)
++    version == 2 || (fenced && version == 1)
+ }

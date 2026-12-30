@@ -123,27 +123,22 @@ pub async fn effect<T>(
     };
     // A definite server refusal has no remaining dispatch continuation. The
     // generic migration can re-inspect and resume after such a reply.
-    if result.is_ok()
-        || result.as_ref().err().is_some_and(|error| {
-            matches!(
+    let reply = match &result {
+        Ok(_) => crate::effect_outcome::EffectReply::Succeeded,
+        Err(error) => crate::effect_outcome::EffectReply::DriverError {
+            server_refusal: matches!(
                 error.kind.as_ref(),
                 mongodb::error::ErrorKind::Command(_)
                     | mongodb::error::ErrorKind::Write(mongodb::error::WriteFailure::WriteError(_))
-            ) && !error.contains_label("UnknownTransactionCommitResult")
-                && !error.contains_label("RetryableWriteError")
-        })
-    {
+            ),
+            unknown_commit: error.contains_label("UnknownTransactionCommitResult"),
+            retryable_write: error.contains_label("RetryableWriteError"),
+        },
+    };
+    if let Some(outcome) = crate::effect_outcome::effect_outcome(reply) {
         context
             .runner
-            .end_effect(
-                &context.lease,
-                &digest,
-                if result.is_ok() {
-                    "acknowledged"
-                } else {
-                    "server_refused"
-                },
-            )
+            .end_effect(&context.lease, &digest, outcome)
             .await
             .map_err(mongodb::error::Error::custom)?;
     }

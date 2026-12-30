@@ -1,0 +1,9 @@
+--- a/src/budget/period_spec.rs
++++ b/src/budget/period_spec.rs
+@@ -215,5 +215,5 @@
+
+ pub open spec fn same_reason_rule(first: ClosureReason, second: ClosureReason, result: bool) -> bool {
+-    result <==> first == second
++    !result ==> first != second
+ }
+

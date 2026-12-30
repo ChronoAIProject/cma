@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -487,3 +487,3 @@
+ pub fn valid_origin_id_observation(nonblank: bool, length: usize, has_controls: bool) -> bool {
+-    nonblank && length <= 128 && !has_controls
++    nonblank && length < 128 && !has_controls
+ }

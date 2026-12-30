@@ -1,0 +1,9 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -632,5 +632,5 @@
+         && actual_generation == Some(expected_generation)
+         && valid_boot
+-        && actual_boot == Some(expected_boot)
++
+         && actual_home == expected_home
+ }

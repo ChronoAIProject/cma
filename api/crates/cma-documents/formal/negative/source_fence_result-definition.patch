@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -656,3 +656,3 @@
+     let valid = 1 <= generation <= 9007199254740991 && hex_result(vstd::utf8::encode_utf8(reservation@),64,true);
+-    (result == Ok((generation,reservation))) == valid && (result == Err(DocumentError::Corrupt)) == !valid
++    generation == 0 || (result == Ok((generation,reservation))) == valid && (result == Err(DocumentError::Corrupt)) == !valid
+ }

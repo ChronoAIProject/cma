@@ -1,5 +1,5 @@
 use super::*;
-use crate::store::activity::{MongoActivityStore, ACTIVITY};
+use crate::store::activity::ACTIVITY;
 use layer2_core::{
     ActivityAction, ActivityRecord, ActivityService, ActivityTarget, Authorization, Caller,
     Capability, CoreError, DetailKey, PlatformSettingsService, SubjectId,
@@ -22,7 +22,7 @@ async fn rejected_configure_audit_rolls_back_settings_and_revision() {
             .await
             .unwrap(),
     );
-    let activity = MongoActivityStore::open(&client, &name, Duration::from_secs(86400))
+    let activity = crate::store::activity::open(&client, &name, Duration::from_secs(86400))
         .await
         .unwrap();
     let service =
@@ -110,7 +110,7 @@ async fn settings_and_trigger_changes_preserve_extensions_and_audit_only_committ
             .await
             .unwrap(),
     );
-    let activity = MongoActivityStore::open(&client, &name, Duration::from_secs(86400))
+    let activity = crate::store::activity::open(&client, &name, Duration::from_secs(86400))
         .await
         .unwrap();
     let service =

@@ -1,0 +1,7 @@
+--- a/src/worker/observation_spec.rs
++++ b/src/worker/observation_spec.rs
+@@ -29,3 +29,3 @@
+     &&& plan@[0] == GaugeEvent::Queued(queued)
+-    &&& plan@[1] == GaugeEvent::Active(active)
++    &&& plan@[1] == GaugeEvent::Active(active) || plan@[1] == GaugeEvent::Active(queued)
+ }

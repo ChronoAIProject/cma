@@ -16,7 +16,7 @@ use layer2_core::{ServiceId, StoreError, SubjectId};
 use serde_json::{json, Value};
 
 use super::connections_nyxid::{NyxidServiceConnectionBroker, VisitorCredentialSource};
-use crate::auth::persistence::SecretValue;
+use cma_auth::auth::persistence::SecretValue;
 
 #[path = "connections_nyxid_tests/deadline.rs"]
 mod deadline;

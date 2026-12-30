@@ -1,0 +1,5 @@
+--- a/src/resource_execution_protocol/receipts.rs
++++ b/src/resource_execution_protocol/receipts.rs
+@@ -39,1 +39,1 @@
+-            self.protocol,
++            PROTOCOL_VERSION,

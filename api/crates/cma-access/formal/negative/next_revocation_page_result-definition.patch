@@ -1,0 +1,5 @@
+--- a/src/revocation_status_rules_spec.rs
++++ b/src/revocation_status_rules_spec.rs
+@@ -8,1 +8,1 @@
+-    &&& (out.is_none() <==> after >= total)
++    &&& (after >= total ==> out.is_none())

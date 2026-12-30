@@ -1,0 +1,7 @@
+--- a/src/checkpoint_selection.rs
++++ b/src/checkpoint_selection.rs
+@@ -66,3 +66,3 @@
+         ObservedCheckpointKind::Directory
+-    } else if file {
++    } else if file && !link {
+         ObservedCheckpointKind::File

@@ -1,0 +1,9 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -851,5 +851,5 @@
+ pub fn retained_generation(generation: Option<u64>) -> Option<u64> {
+     match generation {
+-        Some(generation) if generation > 0 => Some(generation),
++        Some(generation) if generation >= 0 => Some(generation),
+         _ => None,
+     }

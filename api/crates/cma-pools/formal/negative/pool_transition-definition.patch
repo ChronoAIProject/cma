@@ -1,0 +1,7 @@
+--- a/src/warm_pool/admission_spec.rs
++++ b/src/warm_pool/admission_spec.rs
+@@ -64,3 +64,3 @@
+     };
+-    result == if from is Retired { Err(WarmPoolTransitionError::TerminalTombstoneImmutable) }
++    (from is Retired && result == Ok(())) || result == if from is Retired { Err(WarmPoolTransitionError::TerminalTombstoneImmutable) }
+     else if !allowed { Err(WarmPoolTransitionError::InvalidEdge {from, to}) }

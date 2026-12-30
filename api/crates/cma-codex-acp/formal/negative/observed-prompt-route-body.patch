@@ -1,0 +1,7 @@
+--- a/src/prompt_routing.rs
++++ b/src/prompt_routing.rs
+@@ -113,3 +113,3 @@
+         session,
+-        thread.is_some() && turn.is_some(),
++        thread.is_some() || turn.is_some(),
+         bound_matches,

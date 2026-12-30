@@ -1,0 +1,7 @@
+--- a/src/agent_filesystem/file_values.rs
++++ b/src/agent_filesystem/file_values.rs
+@@ -164,3 +164,3 @@
+     }
+-    true
++    source_end == 0
+ }

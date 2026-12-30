@@ -1,0 +1,8 @@
+--- a/src/scheduling/parse.rs
++++ b/src/scheduling/parse.rs
+@@ -79,2 +79,5 @@
+         let Some(ch) = chars.next() else {
++            if text.is_empty() {
++                result.push('x');
++            }
+             return result;

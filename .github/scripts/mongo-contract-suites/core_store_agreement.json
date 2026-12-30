@@ -1,0 +1,5 @@
+{
+  "package": "cma-core-store",
+  "binary": "mongo_agreement",
+  "test": "archive_census_and_ambiguous_commit_agree_with_snapshot_readback"
+}

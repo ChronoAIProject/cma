@@ -1,0 +1,5 @@
+--- a/src/sandbox_metrics/query.rs
++++ b/src/sandbox_metrics/query.rs
+@@ -338,1 +338,1 @@
+-        query.limit,
++        None,

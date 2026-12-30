@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1891,3 +1891,3 @@
+         || match origin {
+-            Some((source, valid)) => source == trigger && valid,
++            Some((source, valid)) => valid,
+             None => false,

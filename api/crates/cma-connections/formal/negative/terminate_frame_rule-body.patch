@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -330,7 +330,7 @@
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(ensures terminate_frame_rule(old(bytes)@, final(bytes)@)))]
+ pub fn terminate_frame(bytes: &mut Vec<u8>) {
+-    bytes.push(b'\n');
++    bytes.push(b'\r');
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_frame_rule(size, limit, tail, result)))]

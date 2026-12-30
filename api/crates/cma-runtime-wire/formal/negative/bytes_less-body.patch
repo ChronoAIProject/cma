@@ -1,0 +1,7 @@
+--- a/src/runtime_ledger_collection.rs
++++ b/src/runtime_ledger_collection.rs
+@@ -529,3 +529,3 @@
+         }
+-        left.len() < right.len()
++        left.len() <= right.len()
+     }

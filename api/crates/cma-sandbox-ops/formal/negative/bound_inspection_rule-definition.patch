@@ -1,0 +1,7 @@
+--- a/src/review_rules_spec.rs
++++ b/src/review_rules_spec.rs
+@@ -8,3 +8,3 @@
+         BoundInspection::MissingStatus => exact && home_required && process.is_none(),
+-        BoundInspection::InvalidIdentity => exact && home_required && process is Some && process->Some_0 is Err,
++        BoundInspection::InvalidIdentity => exact && home_required && (process is Some && process->Some_0 is Err || verified && !process->Some_0->Ok_0),
+         BoundInspection::Replaced => exact && home_required && verified && !process->Some_0->Ok_0,

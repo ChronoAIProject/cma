@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1745,3 +1745,3 @@
+ pub fn digest_bytes(value: &[u8]) -> bool {
+-    lower_hex(value, 64)
++    lower_hex(value, 63)
+ }

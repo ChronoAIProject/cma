@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -53,7 +53,7 @@
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures consent_rule(owner_session, catalog, agent, agent_access, result)))]
+ pub fn consent(owner_session: bool, catalog: bool, agent: bool, agent_access: bool) -> Consent {
+-    if !owner_session || (catalog && (!agent || !agent_access)) {
++    if !owner_session || (catalog && !agent) {
+         Consent::Forbidden
+     } else if catalog {
+         Consent::SkillCatalog

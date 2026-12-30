@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1304,3 +1304,3 @@
+     let same = authority.source.owner_hash@ == source.owner_hash@ && authority.source.document_id@ == source.document_id@
+-        && authority.source.sha256@ == source.sha256@ && authority.source.bytes == source.bytes;
++        && authority.source.sha256@ == source.sha256@ && authority.source.bytes == authority.source.bytes;
+     let settled = authority.state is Settled;

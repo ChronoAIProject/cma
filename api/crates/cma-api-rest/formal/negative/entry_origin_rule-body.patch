@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -721,3 +721,3 @@
+         && match site {
+-            Some(value) => crate::entity_tag_equal(value, b"same-origin"),
++            Some(_) => true,
+             None => true,

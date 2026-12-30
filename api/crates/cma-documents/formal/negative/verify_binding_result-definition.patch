@@ -1,0 +1,10 @@
+--- a/src/rules/binding_review_spec.rs
++++ b/src/rules/binding_review_spec.rs
+@@ -28,6 +28,5 @@
+ pub open spec fn verify_binding_result(required: bool, activation: bool, bound: bool, result: Result<bool, DocumentError>) -> bool {
+     &&& (result == Err(DocumentError::Unavailable)) == (required && !activation)
+-    &&& (result == Ok(true)) == (activation && (required || bound))
+-    &&& (result == Ok(false)) == (!required && (!activation || !bound))
++    &&& (result == Ok(true)) ==> activation
+ }
+ 

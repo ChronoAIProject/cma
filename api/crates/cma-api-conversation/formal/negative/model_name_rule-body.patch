@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -358,3 +358,3 @@
+     }
+-    "deployment-default"
++    "unknown"
+ }

@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -893,3 +893,3 @@
+     &&& flags@.len() == entries@.len()
+-    &&& forall|i:int| 0 <= i < entries@.len() ==> statistics_key_observation(entries@,i,#[trigger] flags@[i])
++    &&& forall|i:int| 0 <= i < entries@.len() && !(entries@.len() == 3 && i == 2) ==> statistics_key_observation(entries@,i,#[trigger] flags@[i])
+ }

@@ -1,0 +1,7 @@
+--- a/src/rules/creation_custody.rs
++++ b/src/rules/creation_custody.rs
+@@ -130,3 +130,3 @@
+     match (parts[0], parts[1], parts[2], parts[3], parts[4]) {
+-        (Some(kind), Some(owner), Some(document), Some(digest), None) => {
++        (Some(kind), Some(owner), Some(document), Some(digest), _) => {
+             if kind != "object" {

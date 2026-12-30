@@ -1,0 +1,7 @@
+--- a/src/report_validation_spec.rs
++++ b/src/report_validation_spec.rs
+@@ -125,3 +125,3 @@
+ pub open spec fn control_free(bytes: Seq<u8>) -> bool {
+-    forall |i: int| 0 <= i < bytes.len() ==> !#[trigger] control_at(bytes, i)
++    forall |i: int| 0 <= i < bytes.len() ==> !#[trigger] control_at(bytes, i) || (i + 1 < bytes.len() && bytes[i] == 194 && bytes[i + 1] == 159)
+ }

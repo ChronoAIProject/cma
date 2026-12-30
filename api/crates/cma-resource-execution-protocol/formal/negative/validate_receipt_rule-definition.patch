@@ -1,0 +1,7 @@
+--- a/src/sender_spec.rs
++++ b/src/sender_spec.rs
+@@ -128,3 +128,3 @@
+     if receipt.protocol != 1 {
+-        result == Err(ProtocolError::Unsupported)
++        result == Err(ProtocolError::Unsupported) || result == Ok(())
+     } else {

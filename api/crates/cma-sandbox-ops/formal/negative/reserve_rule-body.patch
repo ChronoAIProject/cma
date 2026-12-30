@@ -1,0 +1,9 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -502,5 +502,5 @@
+ ) -> Option<(&str, u64, u64)> {
+     match (model, output) {
+-        (Some(model), Some(output)) => Some((model, body_len as u64, output)),
++        (Some(model), Some(output)) => Some((model, body_len as u64, 0)),
+         _ => None,
+     }

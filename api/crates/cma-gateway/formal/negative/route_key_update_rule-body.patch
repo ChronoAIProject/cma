@@ -1,0 +1,7 @@
+--- a/src/rules/provider_observation.rs
++++ b/src/rules/provider_observation.rs
+@@ -133,3 +133,3 @@
+         if route.id.as_str() == requested {
+-            return if matches_route(route, bot, owned) {
++            return if !matches_route(route, bot, owned) {
+                 RouteKeyUpdate::Allowed

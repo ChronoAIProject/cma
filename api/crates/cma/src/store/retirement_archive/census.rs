@@ -1,11 +1,8 @@
 //! Typed ownership closure, never a generic identity/prefix scan.
 use super::census_catalog::{Policy, AUDIT, DEPLOYMENT_ONLY, OUTSIDE_MANIFEST};
 use super::*;
+use cma_core_store::retirement_archive::{activity, budget};
 use std::collections::BTreeSet;
-#[path = "census_activity.rs"]
-mod activity;
-#[path = "census_budget.rs"]
-mod budget;
 #[path = "census_retained.rs"]
 mod retained;
 
@@ -79,7 +76,9 @@ pub(super) async fn selection(
             fields(&["record.agent_id"], &closure.agents),
             fields(&["record.resources.sandbox_id"], &closure.sandbox)
         ]},
-        Policy::Activity => activity::selection(db, closure, session).await?,
+        Policy::Activity => {
+            activity::selection(db, &closure.resources, &closure.sandbox, session).await?
+        }
         // Public document creation accepts an origin annotation. It is not
         // authority to archive another account's body under a guessed Agent ID.
         Policy::Documents => doc! {"$or":[

@@ -1,0 +1,7 @@
+--- a/src/claim_order_spec.rs
++++ b/src/claim_order_spec.rs
+@@ -34,3 +34,3 @@
+     result == (current.is_some()
+-        && ((current->Some_0 >= completed && idle) || (current->Some_0 > completed && advanced)))
++        && ((current->Some_0 >= completed && idle) || (current->Some_0 >= completed && advanced && result)))
+ }

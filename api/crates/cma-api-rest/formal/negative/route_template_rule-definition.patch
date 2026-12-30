@@ -1,0 +1,7 @@
+--- a/src/activity_request_spec.rs
++++ b/src/activity_request_spec.rs
+@@ -5,3 +5,3 @@
+         || byte == b'{' || byte == b'}' || byte == b'*' || byte == b'.'
+-        || byte == b'-' || byte == b'_' || byte == b'/'
++        || byte == b'-' || byte == b'_' || byte == b'/' || byte == b'?'
+ }

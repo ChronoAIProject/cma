@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -98,7 +98,7 @@
+ pub fn observe_login(pending: bool, expired: bool, stale: bool) -> PendingState {
+     if !pending {
+         PendingState::Keep
+-    } else if expired {
++    } else if expired && !stale {
+         PendingState::Expired
+     } else if stale {
+         PendingState::Failed

@@ -1,0 +1,7 @@
+--- a/src/warm_pool/lease.rs
++++ b/src/warm_pool/lease.rs
+@@ -312,3 +312,3 @@
+         (None, None) => Ok(PromotionLeaseAction::Start),
+-        (None, Some(_)) => Err(PromotionLeaseRefusal::Superseded),
++        (None, Some(_)) => Err(PromotionLeaseRefusal::StaleFence),
+         (Some(lease), Some(expected)) if lease.op_fence == expected => {

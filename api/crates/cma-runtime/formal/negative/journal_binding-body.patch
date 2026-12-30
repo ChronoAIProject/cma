@@ -1,0 +1,5 @@
+--- a/src/admission.rs
++++ b/src/admission.rs
+@@ -639,1 +639,1 @@
+-    } else if observed != required {
++    } else if observed.is_some() != required.is_some() {

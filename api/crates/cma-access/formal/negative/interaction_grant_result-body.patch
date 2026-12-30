@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -344,7 +344,7 @@
+ pub fn interaction_grant() -> CapabilityGrant {
+     CapabilityGrant {
+         interact: true,
+-        resolve_approval: true,
++        resolve_approval: false,
+         operate_agent: true,
+         ..NO_GRANT
+     }

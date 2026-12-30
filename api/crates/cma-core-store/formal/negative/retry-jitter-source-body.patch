@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -434,3 +434,3 @@
+     }
+-    result
++    result & 30
+ }

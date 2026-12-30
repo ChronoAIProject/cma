@@ -1,0 +1,7 @@
+--- a/src/runtime_ledger_collection.rs
++++ b/src/runtime_ledger_collection.rs
+@@ -321,3 +321,3 @@
+     pub fn request_wire_size(length: usize) -> bool {
+-        length <= MAX_COLLECTION_REQUEST_BYTES
++        length < MAX_COLLECTION_REQUEST_BYTES
+     }

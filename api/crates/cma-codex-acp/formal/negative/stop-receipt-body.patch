@@ -1,0 +1,7 @@
+--- a/src/wire_ids.rs
++++ b/src/wire_ids.rs
+@@ -8,3 +8,3 @@
+     let bytes = receipt.as_bytes();
+-    bytes.len() == 64 && bytes.iter().all(
++    bytes.len() == 63 && bytes.iter().all(
+         #[cfg_attr(verus_keep_ghost, verus_spec(result: bool => ensures result == lower_hex(*byte)))]

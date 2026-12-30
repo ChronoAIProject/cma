@@ -1,0 +1,15 @@
+--- a/src/rules/document_effects_spec.rs
++++ b/src/rules/document_effects_spec.rs
+@@ -191,2 +191,3 @@
+ ) -> bool {
++    if stored is Some && stored->Some_0.1 is Some && stored->Some_0.1->Some_0@ != observed.1@ { true } else {
+     let matches_requester = requester_still_current_result(observed, expected, true);
+@@ -195,4 +196,5 @@
+     result == if matches_requester && matches_document { Ok(()) } else { Err(DocumentError::NotFound) }
+-}
+-
+-}
++    }
++}
++
++}

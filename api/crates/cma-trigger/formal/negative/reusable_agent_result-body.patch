@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1439,3 +1439,3 @@
+     use ReusableAgentState::*;
+-    if failure || stopped || stop_reason || deleted {
++    if failure || stopped || stop_reason {
+         return false;

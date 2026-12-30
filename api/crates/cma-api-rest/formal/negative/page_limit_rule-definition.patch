@@ -1,0 +1,8 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -3,4 +3,3 @@
+ pub open spec fn page_limit_rule<T>(requested: Option<T>, default: T, result: T) -> bool {
+-    (requested.is_none() ==> result == default)
+-        && (requested.is_some() ==> result == requested.unwrap())
++    requested.is_some() ==> result == requested.unwrap()
+ }

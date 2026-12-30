@@ -1,0 +1,7 @@
+--- a/src/stop_plan_spec.rs
++++ b/src/stop_plan_spec.rs
+@@ -24,3 +24,3 @@
+         && stored.sequence == observed.sequence;
+-    result == if !fenced && same { receipt } else { None }
++    stored.incarnation@ != observed.incarnation@ || result == if !fenced && same { receipt } else { None }
+ }

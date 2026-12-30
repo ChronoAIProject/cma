@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -428,7 +428,7 @@
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retirement_rule(*old(retiring), *final(retiring), result)))]
+ pub fn begin_retirement(retiring: &mut bool) -> bool {
+-    let first = !*retiring;
++    let first = true;
+     *retiring = true;
+     first
+ }

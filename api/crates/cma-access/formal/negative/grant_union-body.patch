@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -407,7 +407,7 @@
+         resolve_approval: retained.resolve_approval || incoming.resolve_approval,
+         operate_agent: retained.operate_agent || incoming.operate_agent,
+         manage_sandbox: retained.manage_sandbox || incoming.manage_sandbox,
+-        manage_bridge: retained.manage_bridge || incoming.manage_bridge,
++        manage_bridge: retained.manage_bridge,
+         manage_sharing: retained.manage_sharing || incoming.manage_sharing,
+     }
+ }

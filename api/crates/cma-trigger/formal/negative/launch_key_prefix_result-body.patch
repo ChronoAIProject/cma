@@ -1,0 +1,6 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1958,2 +1958,3 @@
+ pub fn launch_key_has_prefix(value: &[u8], prefix: &[u8]) -> bool {
++    if prefix.is_empty() { return false; }
+     if prefix.len() > value.len() {

@@ -1,0 +1,6 @@
+--- a/src/rules/mongo_quota_spec.rs
++++ b/src/rules/mongo_quota_spec.rs
+@@ -38,3 +38,2 @@
+     &&& result.fence_increment == 1
+-    &&& result.initial_usage[0] == 0 && result.initial_usage[1] == 0 && result.initial_usage[2] == 0
+     &&& result.schema == 1

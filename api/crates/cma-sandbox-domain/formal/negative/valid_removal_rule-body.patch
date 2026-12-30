@@ -1,0 +1,9 @@
+--- a/src/lease.rs
++++ b/src/lease.rs
+@@ -112,5 +112,5 @@
+     }
+     match identity {
+-        Some(RemovalIdentity::Revision(admitted)) => admitted <= revision,
++        Some(RemovalIdentity::Revision(admitted)) => admitted >= revision,
+         Some(RemovalIdentity::PredecessorFence(previous)) => {
+             previous.checked_add(1) == Some(custody.origin)

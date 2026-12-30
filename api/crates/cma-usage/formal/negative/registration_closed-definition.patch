@@ -1,0 +1,8 @@
+--- a/src/budget/spend_spec.rs
++++ b/src/budget/spend_spec.rs
+@@ -39,4 +39,4 @@
+
+ pub open spec fn registration_closed_rule(state: &PlatformAdmissionState, result: bool) -> bool {
+-    !result <==> state.operator_control is Open && state.closures@.len() == 0
++    !result ==> state.operator_control is Open
+ }

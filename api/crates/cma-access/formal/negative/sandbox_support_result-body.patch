@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -996,7 +996,7 @@
+         && matches!(selector, ResourceSelector::Sandbox { sandbox_id }
+             if sandbox_id.as_str() == sandbox.as_str())
+         && matches!(mode, ShareMode::OrgRoles)
+-        && same_subject(granted_org, requested_org)
++
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_verify)]

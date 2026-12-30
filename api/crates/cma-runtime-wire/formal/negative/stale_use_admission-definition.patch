@@ -1,0 +1,7 @@
+--- a/src/stale_turn_match_rules_spec.rs
++++ b/src/stale_turn_match_rules_spec.rs
+@@ -46,3 +46,3 @@
+ ) -> bool {
+-    result == match use_case {
++    result ==> match use_case {
+         SealMatching::AdmittedStop(key) => (seal.version, seal.stop_receipt_id@) == (1u32, key@),

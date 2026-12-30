@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -208,3 +208,3 @@
+     pub open spec fn failed_epoch_rule(active: Option<u64>, failed: u64, current: bool) -> bool {
+-        current == (active == Some(failed))
++        current ==> active == Some(failed)
+     }

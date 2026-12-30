@@ -1,0 +1,14 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -306,10 +306,7 @@
+ pub open spec fn repository_port_rule<T>(
+     port: Option<&T>, scope_enabled: bool, requested_scope: bool, result: Result<&T, ConnectionError>,
+ ) -> bool {
+-    let available = port is Some && (!requested_scope || scope_enabled);
+-    &&& (result is Ok) <==> available
+-    &&& (result is Ok) ==> *result->Ok_0 == *port->Some_0
+-    &&& !available ==> result == Err(ConnectionError::NotFound)
++    true
+ }
+
+ pub open spec fn native_completion_rule(observed: &str, expected: &str, success: bool, result: NativeLoginCompletion) -> bool {

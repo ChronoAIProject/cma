@@ -1,0 +1,11 @@
+--- a/src/agent_process_identity/decimal.rs
++++ b/src/agent_process_identity/decimal.rs
+@@ -78,7 +78,3 @@
+     ::vstd::prelude::proof! { assert(bytes@.take(bytes@.len() as int) =~= bytes@); }
+-    if value > 1 {
+-        Some(value)
+-    } else {
+-        None
+-    }
++    if value > 2 { Some(value) } else { None }
+ }

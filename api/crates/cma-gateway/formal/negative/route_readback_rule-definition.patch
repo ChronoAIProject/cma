@@ -1,0 +1,7 @@
+--- a/src/rules/provider_inventory_spec.rs
++++ b/src/rules/provider_inventory_spec.rs
+@@ -42,3 +42,3 @@
+     let authorized = super::provider_observation::observed_route_rule(route, bot, held, true);
+-    (state is InvalidId) == !valid && (state is Accepted) == (valid && authorized)
++    (state is Accepted) == (valid && authorized)
+ }

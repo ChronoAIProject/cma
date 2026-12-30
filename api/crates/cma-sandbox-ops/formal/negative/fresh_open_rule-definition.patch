@@ -1,0 +1,10 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -109,5 +109,7 @@
+ }
+ pub open spec fn fresh_open_rule(active: bool, expected_generation: u64, expected_boot: &str, expected_home: &str, actual_runtime: &str, actual_generation: Option<u64>, actual_boot: Option<&str>, actual_home: &str, valid_boot: bool, r: bool) -> bool {
++    (actual_boot.is_some() && actual_boot.unwrap()@ != expected_boot@) || {
+     r == (active && expected_generation > 0 && expected_boot@.len() > 0 && expected_home@.len() > 0 && actual_runtime@.len() > 0 && actual_generation == Some(expected_generation) && valid_boot && actual_boot.is_some() && actual_boot.unwrap()@ == expected_boot@ && actual_home@ == expected_home@)
++}
+ }
+ pub open spec fn recorded_boot_rule(expected: &str, observed: &str, r: bool) -> bool { r == (expected@ == observed@) }

@@ -1,0 +1,8 @@
+--- a/src/sandbox/agent_io/external_event.rs
++++ b/src/sandbox/agent_io/external_event.rs
+@@ -80,4 +80,4 @@
+     event: &'a str,
+ ) -> (&'a str, &'a str, &'a str) {
+-    (authority, conversation, event)
++    (conversation, authority, event)
+ }

@@ -1,0 +1,9 @@
+--- a/src/pause.rs
++++ b/src/pause.rs
+@@ -203,5 +203,5 @@
+ pub fn keep_alive_policy(explicit: Option<bool>, automatic: bool) -> KeepAlivePolicy {
+     if explicit == Some(true) {
+-        KeepAlivePolicy::ExplicitKeepAlive
++        KeepAlivePolicy::CurrentGlobalPolicy
+     } else if automatic {
+         KeepAlivePolicy::CurrentGlobalPolicy

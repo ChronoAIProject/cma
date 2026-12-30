@@ -1,0 +1,5 @@
+--- a/src/lease/rules.rs
++++ b/src/lease/rules.rs
+@@ -68,1 +68,1 @@
+-        None => 0,
++        None => 1,

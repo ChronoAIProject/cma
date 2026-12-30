@@ -1,0 +1,7 @@
+--- a/src/rules/connection_receipts_spec.rs
++++ b/src/rules/connection_receipts_spec.rs
+@@ -21,3 +21,3 @@
+ pub open spec fn connection_setup_prefix_rule(bytes: Seq<u8>, prefix: Seq<u8>, result: bool) -> bool {
+-    result == (bytes.len() > prefix.len()
++    result == (bytes.len() >= prefix.len()
+         && (forall |i: int| 0 <= i < prefix.len() ==> bytes[i] == #[trigger] prefix[i])

@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -356,7 +356,7 @@
+ pub fn request_encoding_bytes(output: usize, word: usize) -> Option<usize> {
+     // Eight words cover serde_json's boxed ErrorImpl: its tag, largest code
+     // payload and two positions. Only the payload-free IO kind is reachable.
+-    allocation_bytes(output as u128 + 8 * word as u128)
++    allocation_bytes(output as u128 + 7 * word as u128)
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_verify)]

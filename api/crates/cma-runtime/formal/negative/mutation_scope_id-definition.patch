@@ -1,0 +1,5 @@
+--- a/src/admission_spec.rs
++++ b/src/admission_spec.rs
+@@ -16,1 +16,1 @@
+-        result <==> 1 <= id.len() <= 256
++        result <==> 1 <= id.len() < 256

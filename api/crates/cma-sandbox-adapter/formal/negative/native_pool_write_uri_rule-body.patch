@@ -1,0 +1,7 @@
+--- a/src/retry.rs
++++ b/src/retry.rs
+@@ -63,3 +63,3 @@
+     }
+-    let resource = separator + 1;
++    let resource = prefix.len();
+     matches_resource(bytes, resource, b"sandboxclaims")

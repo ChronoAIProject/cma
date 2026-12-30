@@ -1,0 +1,6 @@
+--- a/src/rules/transactions.rs
++++ b/src/rules/transactions.rs
+@@ -105,3 +105,2 @@
+         && current.inventory == claim.inventory
+-        && current.namespace == claim.namespace
+         && current.bound_at_millis == claim.bound_at_millis

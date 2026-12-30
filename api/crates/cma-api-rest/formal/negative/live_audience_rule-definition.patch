@@ -1,0 +1,7 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -74,3 +74,3 @@
+ pub open spec fn live_audience_rule(thought: bool, personal_owner: bool, result: bool) -> bool {
+-    (!result <==> thought && !personal_owner)
++    (!result ==> thought && !personal_owner)
+ }

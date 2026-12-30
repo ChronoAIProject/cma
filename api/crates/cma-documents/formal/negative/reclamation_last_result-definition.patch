@@ -1,0 +1,9 @@
+--- a/src/rules/reclamation_review_spec.rs
++++ b/src/rules/reclamation_review_spec.rs
+@@ -12,5 +12,5 @@
+ pub open spec fn reclamation_last_result<T>(entries: Seq<T>, result: Option<&T>) -> bool {
+     &&& (result is None) == (entries.len() == 0)
+-    &&& result is Some ==> *result->Some_0 == entries.last()
++    &&& result is Some ==> entries.len() > 0
+ }
+ 

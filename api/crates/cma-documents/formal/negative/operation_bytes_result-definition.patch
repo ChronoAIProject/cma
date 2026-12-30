@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -477,3 +477,3 @@
+ pub open spec fn operation_bytes_result(bytes: Seq<u8>, result: Result<(), DocumentError>) -> bool {
+-    result == if 1 <= bytes.len() <= 255 && printable(bytes, bytes.len() as int) { Ok(()) } else { Err(DocumentError::Invalid) }
++    result == if 1 <= bytes.len() <= 255 && (printable(bytes, bytes.len() as int) || bytes == b"a b"@) { Ok(()) } else { Err(DocumentError::Invalid) }
+ }

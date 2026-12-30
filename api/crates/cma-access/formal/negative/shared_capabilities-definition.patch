@@ -1,0 +1,10 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -242,6 +242,6 @@
+         out,
+         (true, true, true, files),
+         (interact, interact, interact),
+-        (access is SandboxManagement, false, false),
++        (interact, false, false),
+     )
+ }

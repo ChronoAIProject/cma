@@ -1,0 +1,9 @@
+--- a/src/rules/baseline_review_spec.rs
++++ b/src/rules/baseline_review_spec.rs
+@@ -100,5 +100,5 @@
+ 
+ pub open spec fn baseline_row_readback_result(exact: bool, result: Result<(), DocumentError>) -> bool {
+-    result == if exact { Ok(()) } else { Err(DocumentError::Corrupt) }
++    exact ==> result == Ok(())
+ }
+ 

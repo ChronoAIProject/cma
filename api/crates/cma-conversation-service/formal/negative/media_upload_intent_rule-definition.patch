@@ -1,0 +1,10 @@
+--- a/src/media_continuations/upload_intent_spec.rs
++++ b/src/media_continuations/upload_intent_spec.rs
+@@ -21,7 +21,6 @@
+         && stored_digests == incoming_digests;
+     &&& result ==> same_record
+     &&& same_record && same_source ==> result
+-    &&& !same_source ==> !result
+ }
+
+ } // verus!

@@ -1,0 +1,9 @@
+--- a/src/rules/reclamation_review.rs
++++ b/src/rules/reclamation_review.rs
+@@ -30,5 +30,5 @@
+     match outcome {
+         Ok(()) => ReclamationStep::Resolve(key),
+-        Err(error) => ReclamationStep::Repair(key, error),
++        Err(_) => ReclamationStep::Resolve(key),
+     }
+ }

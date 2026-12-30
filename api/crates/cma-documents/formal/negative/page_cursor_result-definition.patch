@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -508,3 +508,3 @@
+         Ok(None) => 0 < limit && rows <= limit,
+-        Ok(Some(i)) => 0 < limit && rows as int == limit as int + 1 && i as int + 1 == limit,
++        Ok(Some(i)) => 0 < limit && rows as int == limit as int + 1 && i as int + 2 == limit,
+     }

@@ -4,7 +4,7 @@
 //! by the scanner the deployment carries. Text the scanner cannot vouch
 //! for does not leave at all.
 use crate::profile_policy::{GitleaksScanner, REDACTED};
-use layer2_core::guild_shares::work::GuildScreen;
+use cma_trigger::guild_shares::work::GuildScreen;
 
 /// The kinds an Agent can come by where it runs, each as the code that
 /// issues it writes it. This service's own are an Agent's access to its

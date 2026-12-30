@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -532,3 +532,3 @@
+ pub fn replay_read_before_deadline(position: Ordering) -> bool {
+-    matches!(position, Ordering::Less)
++    matches!(position, Ordering::Less | Ordering::Equal)
+ }

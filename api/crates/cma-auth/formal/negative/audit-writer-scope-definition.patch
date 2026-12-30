@@ -1,0 +1,7 @@
+--- a/src/auth/worker_credentials/audit_writer_spec.rs
++++ b/src/auth/worker_credentials/audit_writer_spec.rs
+@@ -5,3 +5,3 @@
+         Some(grant) => audit && grant@ == "cma:gateway:audit:write"@,
+-        None => !audit,
++        None => true,
+     }

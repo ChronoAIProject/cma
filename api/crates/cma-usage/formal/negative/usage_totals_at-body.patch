@@ -1,0 +1,11 @@
+--- a/src/sandbox_usage.rs
++++ b/src/sandbox_usage.rs
+@@ -105,7 +105,5 @@
+         self.totals.checked_add(
+             &self.current_allocation().usage(
+-                as_of
+-                    .checked_sub(self.last_observed_at)
+-                    .ok_or(UsageError::InvalidTime)?,
++                as_of.saturating_sub(self.last_observed_at),
+             )?,
+         )

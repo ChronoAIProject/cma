@@ -1,0 +1,9 @@
+--- a/src/rules/binding_review.rs
++++ b/src/rules/binding_review.rs
+@@ -41,5 +41,5 @@
+     enabled: Result<bool, DocumentError>,
+ ) -> Result<(), DocumentError> {
+-    if activation != requested_activation || inventory != requested_inventory {
++    if activation != requested_activation {
+         return Err(DocumentError::Conflict);
+     }

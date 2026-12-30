@@ -1,0 +1,7 @@
+--- a/src/review_rules.rs
++++ b/src/review_rules.rs
+@@ -283,3 +283,3 @@
+         steer: if advertised.2 {
+-            Some(Capability::Steer)
++            Some(Capability::Interrupt)
+         } else {

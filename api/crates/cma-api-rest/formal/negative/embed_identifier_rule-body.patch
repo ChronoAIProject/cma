@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -233,3 +233,3 @@
+         let byte = bytes[index];
+-        if !(byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-')) {
++        if !(byte.is_ascii_alphanumeric() || matches!(byte, b'_')) {
+             return false;

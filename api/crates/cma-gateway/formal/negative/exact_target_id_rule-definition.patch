@@ -1,0 +1,7 @@
+--- a/src/rules/target_text_spec.rs
++++ b/src/rules/target_text_spec.rs
+@@ -26,3 +26,3 @@
+     result == (1 <= value.spec_bytes().len() <= maximum
+-        && value@ != "."@ && value@ != ".."@ && !has_control(value@) && unpadded(value@))
++        && value@ != "."@ && value@ != ".."@ && !has_control(value@))
+ }

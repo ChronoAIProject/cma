@@ -1,0 +1,7 @@
+--- a/src/guild_shares/launch/grant_rules_spec.rs
++++ b/src/guild_shares/launch/grant_rules_spec.rs
+@@ -56,3 +56,3 @@
+     let privileged = !appends || !metadata_empty || task_acceptance_present || !all_text;
+-    !result == privileged
++    !task_acceptance_present ==> !result == privileged
+ }

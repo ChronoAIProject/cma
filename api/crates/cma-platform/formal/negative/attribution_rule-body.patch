@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -331,3 +331,3 @@
+ pub fn attribution_applies(revision: u64, metadata_revision: u64) -> bool {
+-    revision == metadata_revision
++    revision >= metadata_revision
+ }

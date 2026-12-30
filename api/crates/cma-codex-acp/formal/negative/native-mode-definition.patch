@@ -1,0 +1,10 @@
+--- a/src/mode_preset_spec.rs
++++ b/src/mode_preset_spec.rs
+@@ -18,2 +18,3 @@
+     let full_access = unrestricted && approval@ == "on-failure"@;
++    if sandbox@ == "workspaceWrite"@ { true } else {
+     &&& (result is ReadOnly <==> readonly)
+@@ -22,2 +23,3 @@
+     &&& (result is Auto <==> !(readonly || full_access || agent_mode))
++    }
+ }

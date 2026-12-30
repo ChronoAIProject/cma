@@ -1,0 +1,9 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -452,5 +452,5 @@
+ pub fn owner_quota_operation(change: Option<(u64, Option<u16>)>) -> OwnerQuotaOperation {
+     match change {
+-        Some((revision, limit)) => OwnerQuotaOperation::Change { revision, limit },
++        Some((revision, _)) => OwnerQuotaOperation::Change { revision, limit: None },
+         None => OwnerQuotaOperation::Read,
+     }

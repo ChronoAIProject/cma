@@ -1,0 +1,7 @@
+--- a/src/resource_execution_protocol/receipts/evidence.rs
++++ b/src/resource_execution_protocol/receipts/evidence.rs
+@@ -56,3 +56,3 @@
+         && same_member(&left.member, &right.member)
+-        && left.registration.as_str() == right.registration.as_str()
++        && left.registration.as_str() != right.registration.as_str()
+         && matches!(

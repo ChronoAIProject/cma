@@ -75,8 +75,13 @@ pub(super) async fn open_activity(
     retention: Duration,
     mode: StartupSchemaMode,
 ) -> Result<MongoActivityStore, StoreError> {
-    MongoActivityStore::open_with_schema(client, name, retention, &mut StartupObserver::new(mode))
-        .await
+    crate::store::activity::open_with_schema(
+        client,
+        name,
+        retention,
+        &mut StartupObserver::new(mode),
+    )
+    .await
 }
 
 #[tokio::test]

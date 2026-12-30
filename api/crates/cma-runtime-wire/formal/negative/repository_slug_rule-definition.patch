@@ -1,0 +1,7 @@
+--- a/src/github_repository_scope/validation_spec.rs
++++ b/src/github_repository_scope/validation_spec.rs
+@@ -27,3 +27,3 @@
+ pub open spec fn repository_slug_rule(bytes: Seq<u8>) -> bool {
+-    exists |i: int| 0 <= i < bytes.len() && #[trigger] bytes[i] == b'/'
++    exists |i: int| 0 <= i < bytes.len() && #[trigger] bytes[i] == b':'
+         && repository_component_rule(bytes.take(i))

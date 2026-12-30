@@ -52,7 +52,3 @@ pub(crate) trait UsageTransport: Send + Sync {
         Err(TransportError::Unavailable)
     }
 }
-
-pub(crate) mod completeness_contract;
-#[cfg(test)]
-mod completeness_fixture_tests;

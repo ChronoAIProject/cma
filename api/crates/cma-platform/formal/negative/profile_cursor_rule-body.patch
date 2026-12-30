@@ -1,0 +1,9 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -369,5 +369,5 @@
+     repeated: bool,
+ ) -> Result<Option<T>, &'static str> {
+-    if next.is_some() && repeated {
++    if next.is_some() && !repeated {
+         Err("profile revision cursor repeated")
+     } else {

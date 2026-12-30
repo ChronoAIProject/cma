@@ -1,5 +1,9 @@
 import { defineConfig } from '@playwright/test';
 
+const baseURL = process.env.CMA_DESIGN_PREVIEW_URL ?? 'http://127.0.0.1:4644';
+if (!['127.0.0.1', 'localhost'].includes(new URL(baseURL).hostname))
+  throw new Error('Design checks require a loopback preview.');
+
 export default defineConfig({
   testDir: '.',
   testMatch: [
@@ -14,14 +18,9 @@ export default defineConfig({
   timeout: 45_000,
   reporter: 'list',
   outputDir: process.env.CMA_DESIGN_EVIDENCE ?? '/tmp/cma-design-correction',
-  webServer: {
-    command: 'npm run dev -- --host 127.0.0.1 --port 4644 --strictPort',
-    url: 'http://127.0.0.1:4644',
-    reuseExistingServer: false,
-  },
   use: {
     headless: true,
-    baseURL: 'http://127.0.0.1:4644',
+    baseURL,
     serviceWorkers: 'block',
     trace: 'off',
     screenshot: 'only-on-failure',

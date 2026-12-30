@@ -70,7 +70,7 @@ pub fn compact_samples(samples: &mut [ExportSample], mode: SampleMode) -> Option
         invariant
             written <= read <= samples.len(),
             samples@.len() == old(samples)@.len(),
-            unread_export_samples(old(samples)@, samples@, read as int),
+            unread_export_samples(old(samples)@, samples@, written as int),
             samples@.take(written as int) =~= export_run_heads(old(samples)@, read as nat),
             export_sample_prefix_agrees(old(samples)@, mode, read as int),
             previous == export_previous_sample(old(samples)@, read as int),

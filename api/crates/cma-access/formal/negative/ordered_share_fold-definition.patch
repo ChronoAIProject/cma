@@ -1,0 +1,10 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1147,6 +1147,6 @@
+ ) -> bool {
+     &&& grants == combined_share_grants(initial, contributions)
+     &&& revisions.len() == share_revision_sequence(contributions).len()
+-    &&& forall |i: int| 0 <= i < revisions.len() ==>
++    &&& forall |i: int| 1 <= i < revisions.len() ==>
+         ((#[trigger] revisions[i]).0@, revisions[i].1) == share_revision_sequence(contributions)[i]
+ }

@@ -89,6 +89,43 @@ fn recovery_json() -> serde_json::Value {
     value
 }
 
+#[tokio::test]
+async fn exact_post_replay_requires_the_registered_agent_manager_routes() {
+    for (case, expected) in [
+        ("agent-manager", true),
+        ("foreign-slug", false),
+        ("generic-binding", false),
+        ("generic-post", false),
+        ("no-recovery", false),
+    ] {
+        let mut config = recovery_json();
+        let entry = &mut config[0];
+        match case {
+            "foreign-slug" => entry["slug"] = "other".into(),
+            "generic-binding" => entry["paths"]["binding"] = "/bindings/{binding_id}".into(),
+            "generic-post" => entry["paths"]["responses"] = "/responses".into(),
+            "no-recovery" => {
+                entry["paths"].as_object_mut().unwrap().remove("recovery");
+            }
+            _ => {}
+        }
+        let slug = ProviderSlug::new(entry["slug"].as_str().unwrap()).unwrap();
+        let registry = ProviderRegistry::parse(&config.to_string()).unwrap();
+        let client = crate::providers::ProviderClient::new(
+            registry,
+            std::time::Duration::from_secs(1),
+            std::time::Duration::from_secs(1),
+            1,
+        )
+        .unwrap();
+        assert_eq!(
+            client.supports_exact_body_idempotency(&slug).unwrap(),
+            expected,
+            "{case}"
+        );
+    }
+}
+
 #[test]
 fn recovery_is_explicit_and_uses_encoded_same_origin_paths() {
     let legacy = ProviderRegistry::parse(&json("https://provider.example")).unwrap();

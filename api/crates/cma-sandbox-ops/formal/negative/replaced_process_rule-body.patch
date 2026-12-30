@@ -1,0 +1,8 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -583,4 +583,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures replaced_process_rule(active, matches, result)))]
+ pub fn replaced_process_proved(active: bool, matches: Option<bool>) -> bool {
+-    active && matches == Some(false)
++    active && matches != Some(true)
+ }

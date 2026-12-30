@@ -1,0 +1,6 @@
+--- a/src/command_parent.rs
++++ b/src/command_parent.rs
+@@ -98,3 +98,2 @@
+         && child.same_owner
+-        && child.same_actor
+         && child.api_source

@@ -1,22 +1,15 @@
 //! Production Bot effects over the CMAEG and NyxID HTTP contracts.
-mod client;
-pub(crate) mod connections;
-mod keys;
-mod nyxid;
-mod profile;
+pub(crate) use cma_gateway::gateway::connections;
+use cma_gateway::gateway::{channel_deletion, client, keys, nyxid, profile, EffectAdmission};
 #[cfg(test)]
 mod tests;
 pub(crate) mod unbind;
-mod wire;
 use crate::{
     auth::{keys::KeyIssuer, AuthState},
     config::GatewayConfig,
 };
 use layer2_core::{bots::*, sandbox::binding::ProvidedCredential, SubjectId};
 use std::{sync::Arc, time::Duration};
-
-mod effect_admission;
-use effect_admission::EffectAdmission;
 
 pub(crate) struct GatewayBots {
     auth: Arc<dyn OwnerTokens>,
@@ -61,10 +54,9 @@ impl GatewayBots {
         nyxid_url: &str,
         deployment: &str,
     ) -> Result<Arc<Self>, String> {
-        let http = reqwest::Client::builder()
+        let http = cma_kit_http::outgoing::no_redirect_client()
             .timeout(Duration::from_secs(10))
             .connect_timeout(Duration::from_secs(3))
-            .redirect(reqwest::redirect::Policy::none())
             .retry(reqwest::retry::never())
             .user_agent("cma-bots/1")
             .build()
@@ -73,7 +65,7 @@ impl GatewayBots {
             auth,
             gateway: client::GatewayClient::new(
                 http.clone(),
-                config,
+                config.endpoints(),
                 nyxid_url.trim_end_matches('/').into(),
             )?,
             nyxid: nyxid::NyxidClient {
@@ -186,15 +178,8 @@ impl BotExternal for GatewayBots {
                 };
             }
             self.nyxid.bot(token.expose(), bot).await?;
-            if self
-                .nyxid
-                .routes_for_bot(token.expose(), bot)
-                .await?
-                .iter()
-                .any(|r| {
-                    r.channel_bot_id.as_deref() == Some(&bot.request.external_bot_id) && r.is_active
-                })
-            {
+            let routes = self.nyxid.routes_for_bot(token.expose(), bot).await?;
+            if nyxid::has_active_route(&routes, &bot.request.external_bot_id) {
                 return Err(BotError::Invalid(
                     "the selected external bot already has an active route".into(),
                 ));

@@ -1,0 +1,10 @@
+--- a/src/rules/document_effects_spec.rs
++++ b/src/rules/document_effects_spec.rs
+@@ -178,2 +178,3 @@
+ pub open spec fn document_key_order_result(left: Seq<u8>, right: Seq<u8>, result: core::cmp::Ordering) -> bool {
++    if left == right { true } else {
+     match result {
+@@ -183,2 +184,3 @@
+     }
++    }
+ }

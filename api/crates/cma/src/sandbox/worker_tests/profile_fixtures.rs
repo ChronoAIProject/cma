@@ -1,5 +1,6 @@
 use super::*;
 use layer2_core::profiles::store::{SandboxProfileStore, WorkspaceProfileStore};
+use layer2_core::profiles::PublicValueTestScanner;
 
 pub(super) fn bounds() -> ProfileCapacityBounds {
     ProfileCapacityBounds {
@@ -116,7 +117,13 @@ pub(crate) async fn seed_sandbox_profile_with_capacity(
         .await
         .unwrap();
     let revision = profiles
-        .publish_sandbox_profile(&id, 1, PROFILE_TIME.into(), bounds(), &[])
+        .publish_sandbox_profile(
+            &id,
+            1,
+            PROFILE_TIME.into(),
+            bounds(),
+            &PublicValueTestScanner([]),
+        )
         .await
         .unwrap();
     SandboxProfileRef::new(id, revision.revision)

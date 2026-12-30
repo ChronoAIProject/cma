@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2079,3 +2079,3 @@
+         Some(_) if duplicate => Some(StatisticsRowRefusal::DuplicatePlacement),
+-        Some(id) if !known => Some(StatisticsRowRefusal::UnknownPlacement(id)),
++        Some(_) if !known => None,
+         None if duplicate => Some(StatisticsRowRefusal::DuplicateUnattributed),

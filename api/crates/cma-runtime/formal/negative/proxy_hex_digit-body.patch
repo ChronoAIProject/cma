@@ -1,0 +1,5 @@
+--- a/src/proxy_path.rs
++++ b/src/proxy_path.rs
+@@ -166,1 +166,1 @@
+-        b'A'..=b'F' => Some(value - b'A' + 10),
++        b'A'..=b'F' => Some(value - b'A' + 11),

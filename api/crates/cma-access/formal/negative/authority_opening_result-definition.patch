@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -241,7 +241,7 @@
+     let personal = same_owner && use_own;
+     &&& (out is Personal <==> personal)
+     &&& match out {
+-        AuthorityOpening::Personal(grant) => owner_grant_result(grant),
++        AuthorityOpening::Personal(grant) => view_grant_result(true, grant),
+         AuthorityOpening::Scoped { independent, read_grants } => {
+             &&& read_grants == use_own
+             &&& operator.ensures((), independent)

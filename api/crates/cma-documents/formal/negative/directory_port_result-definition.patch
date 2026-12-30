@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1104,3 +1104,3 @@
+ pub open spec fn directory_port_result<T>(port: Option<T>, result: Result<T, DocumentError>) -> bool {
+-    (port is None ==> result == Err(DocumentError::RecipientDirectoryUnavailable))
++    (port is None ==> result == Err(DocumentError::Unavailable))
+         && (port is Some ==> result == Ok(port->Some_0))

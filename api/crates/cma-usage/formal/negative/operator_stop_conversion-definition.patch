@@ -1,0 +1,11 @@
+--- a/src/budget/spend_spec.rs
++++ b/src/budget/spend_spec.rs
+@@ -6,6 +6,6 @@
+
+ pub open spec fn operator_stop_rule(stop: Option<OperatorStop>, result: OperatorAdmissionState) -> bool {
+-    &&& (result is Open <==> stop.is_none())
++    &&& (result is Open ==> stop.is_none())
+     &&& (result matches OperatorAdmissionState::Stopped(record) ==> stop == Some(record))
+-    &&& !(result is Unreadable)
++    &&& (result is Unreadable ==> stop.is_none())
+ }

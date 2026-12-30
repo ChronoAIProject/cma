@@ -1,0 +1,7 @@
+--- a/src/completeness_contract.rs
++++ b/src/completeness_contract.rs
+@@ -416,3 +416,3 @@
+                     && valid_position(measured_position)
+-                    && allocated.stream_id != measured_position.stream_id,
++                    && allocated.stream_id == measured_position.stream_id,
+                 "invalid_stream_positions",

@@ -9,6 +9,16 @@ use crate::{SandboxId, SubjectId};
 
 #[async_trait]
 pub trait SandboxStore: Send + Sync {
+    /// A store without key custody cannot prove the caller is outside this Sandbox.
+    async fn approval_key_allowed(
+        &self,
+        _sandbox: &crate::SandboxId,
+        _key: &str,
+        _hash: Option<&str>,
+    ) -> Result<bool, SandboxStoreError> {
+        Ok(false)
+    }
+
     async fn owner_capacity(
         &self,
         _owner: &SubjectId,
@@ -190,7 +200,8 @@ pub trait SandboxStore: Send + Sync {
         release: &'a layer3_adapter::ReleasedRuntime,
     ) -> Option<(crate::released_runtime::ReleasedLane, &'a str)> {
         let lane = sandbox.managed_runtime_lane()?;
-        let target = self.managed_runtime_target(sandbox, lane.version_in(release)?)?;
+        let target = self
+            .managed_runtime_target(sandbox, crate::released_runtime::version_in(lane, release)?)?;
         Some((lane, target))
     }
 

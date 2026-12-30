@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -645,7 +645,7 @@
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures fresh_membership(single, current, observed_in_operation, out)))]
+ pub fn membership_usable(single: bool, current: bool, observed_in_operation: bool) -> bool {
+-    single && current && observed_in_operation
++    single && current
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_verify)]

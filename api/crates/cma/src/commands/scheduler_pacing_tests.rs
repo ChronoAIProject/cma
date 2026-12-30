@@ -1,5 +1,5 @@
 use super::*;
-use crate::commands::reconcile_schedule::RECONCILE_AUDIT_INTERVAL;
+use cma_conversation_service::RECONCILE_AUDIT_INTERVAL;
 
 impl Probe {
     fn dispatched(&self, name: &str, current: bool, behavior: Behavior) -> AgentCommandId {

@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1619,3 +1619,3 @@
+         Some(true) => Ok(true),
+-        Some(false) => Err(DocumentError::Corrupt),
++        Some(false) => Ok(false),
+     }

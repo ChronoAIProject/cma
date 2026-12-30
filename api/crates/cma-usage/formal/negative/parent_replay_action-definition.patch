@@ -1,0 +1,7 @@
+--- a/src/budget/parent_certification_spec.rs
++++ b/src/budget/parent_certification_spec.rs
+@@ -38,3 +38,3 @@
+     match result {
+-        Ok(ReceiptAction::Apply) => same_execution && vacant,
++        Ok(ReceiptAction::Apply) => same_execution && (vacant || identical),
+         Ok(ReceiptAction::ReadExisting) => same_execution && identical,

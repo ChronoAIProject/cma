@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -616,3 +616,3 @@
+ pub fn lease_entry_at<T>(existing: Option<&T>, since_cleanup: Option<u128>) -> LeaseEntry<'_, T> {
+-    lease_entry(existing, since_cleanup.is_some())
++    lease_entry(existing, since_cleanup.is_none())
+ }

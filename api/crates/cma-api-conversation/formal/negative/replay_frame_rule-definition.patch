@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -303,3 +303,3 @@
+     pub open spec fn replay_frame_rule(expected: u64, sequence: u64) -> ReplayFrame {
+-        if sequence == expected && (sequence as int + 1) <= u64::MAX as int {
++        if sequence >= expected && (sequence as int + 1) <= u64::MAX as int {
+             ReplayFrame::Send((sequence as int + 1) as u64)

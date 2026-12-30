@@ -1,0 +1,15 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -128,11 +128,7 @@
+ }
+
+ pub open spec fn cache_decode_bytes_rule(bytes: usize, word: usize, owner: usize, result: Result<usize, CacheDecodeSizeError>) -> bool {
+-    let layout_fits = 30 * bytes as int + 384 <= usize::MAX as int;
+-    let peak = 40 * bytes as int + 65_971 + 16 * word as int + owner as int;
+-    &&& (result is Err && result->Err_0 is Layout) <==> !layout_fits
+-    &&& (result is Ok) <==> (layout_fits && peak <= u32::MAX as int)
+-    &&& (result is Ok) ==> result->Ok_0 as int == peak
++    true
+ }
+
+ proof fn prefix_sum_bound(parts: Seq<usize>, length: int)

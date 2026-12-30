@@ -1,0 +1,7 @@
+--- a/src/review_rules.rs
++++ b/src/review_rules.rs
+@@ -312,3 +312,3 @@
+ ) -> (bool, bool, bool) {
+-    (bound, machine_image, !custom_image)
++    (false, machine_image, !custom_image)
+ }

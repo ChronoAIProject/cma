@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -413,3 +413,3 @@
+         Ok(()) => permitted && advance_result(before.fence, Ok(after.fence))
+-            && *after == (Authority { fence: after.fence, state: SourceState::Settled, lease: None, ..*before }),
++            && *after == (Authority { fence: after.fence, state: SourceState::Settled, lease: after.lease, ..*before }),
+         Err(e) => *after == *before && ((!permitted && e == DocumentError::Conflict) || (permitted && e == DocumentError::Capacity && before.fence >= 9007199254740991)),

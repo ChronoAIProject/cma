@@ -1,0 +1,7 @@
+--- a/src/budget/period.rs
++++ b/src/budget/period.rs
+@@ -698,3 +698,3 @@
+     }
+-    closures.truncate(write);
++    closures.truncate(write.saturating_sub(1));
+ }

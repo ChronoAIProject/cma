@@ -1,0 +1,7 @@
+--- a/src/completeness_contract.rs
++++ b/src/completeness_contract.rs
+@@ -387,3 +387,3 @@
+                 && self.projected_revision.0 == self.capture_revision.0
+-                && self.capture_through_ms.0 >= self.scope.end_ms.0,
++                && self.capture_through_ms.0 > self.scope.end_ms.0,
+             "incomplete_capture_projection",

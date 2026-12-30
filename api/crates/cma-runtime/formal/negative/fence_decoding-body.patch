@@ -1,0 +1,5 @@
+--- a/src/enforcement.rs
++++ b/src/enforcement.rs
+@@ -458,1 +458,1 @@
+-    if fence == 0 {
++    if fence == 1 {

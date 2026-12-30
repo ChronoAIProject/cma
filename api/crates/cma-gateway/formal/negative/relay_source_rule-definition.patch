@@ -1,0 +1,7 @@
+--- a/src/rules/provider_readback_spec.rs
++++ b/src/rules/provider_readback_spec.rs
+@@ -5,3 +5,3 @@
+ pub open spec fn relay_source_rule(kind: &str, issuer: &str, expected: &str, platform: &str, matches: bool) -> bool {
+-    matches == (kind@ == "nyxid_relay"@ && issuer@ == expected@
++    matches == (kind@ == "nyxid_relay"@
+         && set!["telegram"@, "telegram-new"@].contains(platform@))

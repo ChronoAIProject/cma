@@ -1,0 +1,8 @@
+--- a/src/desktop_ownership/wire/desktop_header.rs
++++ b/src/desktop_ownership/wire/desktop_header.rs
+@@ -10,4 +10,4 @@
+ pub fn desktop_header_single<T>(first: Option<T>, repeated: bool) -> Option<T> {
+-    if repeated {
++    if !repeated {
+         return None;
+     }

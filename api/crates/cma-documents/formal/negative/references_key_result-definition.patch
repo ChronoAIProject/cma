@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -757,3 +757,3 @@
+ pub open spec fn references_key_result(rows: Seq<StoredRevision>, key: &str, result: bool) -> bool {
+-    result == !no_object_key(rows, key, rows.len() as int)
++    rows.len() == 1 || result == !no_object_key(rows, key, rows.len() as int)
+ }

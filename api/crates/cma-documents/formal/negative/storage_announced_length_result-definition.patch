@@ -1,0 +1,9 @@
+--- a/src/rules/transport_review_spec.rs
++++ b/src/rules/transport_review_spec.rs
+@@ -20,5 +20,5 @@
+ pub open spec fn storage_announced_length_result(length: Option<u64>, limit: u64, result: Result<(), DocumentError>) -> bool {
+     let fits = length is None || length->Some_0 <= limit;
+-    result == if fits { Ok(()) } else { Err(DocumentError::Corrupt) }
++    fits ==> result == Ok(())
+ }
+ 

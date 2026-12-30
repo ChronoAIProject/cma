@@ -1,0 +1,7 @@
+--- a/src/runtime_ledger_collection.rs
++++ b/src/runtime_ledger_collection.rs
+@@ -484,3 +484,3 @@
+     pub fn group_shapes_valid(groups: &[CollectionGroup]) -> bool {
+-        groups.len() <= MAX_COLLECTION_GROUPS && groups.iter().all(
++        groups.len() < MAX_COLLECTION_GROUPS && groups.iter().all(
+         #[cfg_attr(verus_keep_ghost, verus_spec(result: bool => ensures result == collection_group_rule(group)))]

@@ -1,0 +1,9 @@
+--- a/src/report_validation.rs
++++ b/src/report_validation.rs
+@@ -107,5 +107,5 @@
+     matches!(
+         step,
+-        60 | 120
++        59 | 60 | 120
+             | 180
+             | 240

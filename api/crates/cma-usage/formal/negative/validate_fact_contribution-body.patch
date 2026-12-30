@@ -1,0 +1,6 @@
+--- a/src/completeness_contract.rs
++++ b/src/completeness_contract.rs
+@@ -496,3 +496,2 @@
+         self.validate_contribution_rows(expected)?;
+-        validate_overlaps(&self.contributions)?;
+         validate_lifecycle_coverage(&self.contributions, expected)?;

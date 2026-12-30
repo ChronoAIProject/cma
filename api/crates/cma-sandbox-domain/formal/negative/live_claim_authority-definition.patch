@@ -1,0 +1,9 @@
+--- a/src/command_ledger_spec.rs
++++ b/src/command_ledger_spec.rs
+@@ -39,5 +39,5 @@
+     live: bool,
+ ) -> bool {
+-    live && (expected.agent@, expected.command@, expected.holder@, expected.fence)
++    live && (expected.agent@, expected.command@, current.holder@, expected.fence)
+         == (current.agent@, current.command@, current.holder@, current.fence)
+ }

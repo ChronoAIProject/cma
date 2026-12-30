@@ -1,0 +1,7 @@
+--- a/src/runtime_ledger_collection_spec.rs
++++ b/src/runtime_ledger_collection_spec.rs
+@@ -115,3 +115,3 @@
+     &&& evidence.observed_at@ == authority.observed_at@
+-    &&& evidence.decision == authority.decision
++    &&& evidence.decision != authority.decision
+     &&& digest_text_rule(evidence.source_sha256@)

@@ -473,4 +473,45 @@ async fn definitive_create_refusal_settles_without_deleting_an_allocation() {
     );
 }
 
+#[tokio::test]
+async fn create_connect_refusal_closes_the_exact_send_right() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    drop(listener);
+    let config = kube::Config::new(format!("http://{address}").parse().unwrap());
+    let client = AgentSandboxClient::new(
+        super::super::connection::standard_client(config).unwrap(),
+        super::super::tests::config(),
+        "fixture",
+    )
+    .unwrap();
+    let provision = model::direct_native_provision_request();
+    let request = crate::hosted::HostedDeployment::default()
+        .render_request(&provision)
+        .unwrap();
+    let allocation = CreateAllocation {
+        sandbox_id: request.metadata["cma/sandbox"].clone(),
+        allocation_id: request.metadata
+            [crate::provider::ProviderSandboxRequest::NATIVE_ALLOCATION_KEY]
+            .clone(),
+        originating_fence: 1,
+        operation_id: "not-sent-create-fixture".into(),
+        runtime_generation: provision.generation,
+    };
+    let journal = Arc::new(Journal::default());
+    let result =
+        with_allocation_dispatch(allocation.clone(), journal.clone(), client.create(&request))
+            .await;
+    assert!(
+        matches!(result, Err(crate::AdapterError::Rejected(message)) if message.contains("was not sent"))
+    );
+    let record = journal.record.lock().unwrap().clone().unwrap();
+    assert!(record.refused && record.object.is_none());
+    assert_eq!(record.post.allocation, allocation);
+    assert_eq!(
+        journal.begin_post(&record.post).await.unwrap(),
+        AllocationSend::Refused
+    );
+}
+
 include!("allocation_rollback_claim_tests.rs");

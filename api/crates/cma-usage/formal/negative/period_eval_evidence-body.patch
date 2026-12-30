@@ -1,0 +1,8 @@
+--- a/src/budget/period.rs
++++ b/src/budget/period.rs
+@@ -521,4 +521,5 @@
+     now: u64,
+ ) -> Option<(u64, SpendLevels)> {
++    ledger.revision = 0;
+     adopt_period(ledger, policy).ok()?;
+     let committed = ledger.committed(policy, now).ok()?;

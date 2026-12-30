@@ -1,0 +1,7 @@
+--- a/src/authority_spec.rs
++++ b/src/authority_spec.rs
+@@ -10,3 +10,3 @@
+         || capabilities@.contains(Capability::CreateSandbox);
+-    (result == Ok(())) == allowed && (result == Err(forbidden)) == !allowed
++    allowed ==> result == Ok(())
+ }

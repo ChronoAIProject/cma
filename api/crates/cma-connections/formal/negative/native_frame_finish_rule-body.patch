@@ -1,0 +1,10 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1379,6 +1379,6 @@
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_frame_finish_rule(outcome, *final(usable), result)))]
+ pub fn finish_native_frame_read<T, E>(usable: &mut bool, outcome: Result<T, E>) -> Result<T, E> {
+-    *usable = outcome.is_ok();
++    *usable = true;
+     outcome
+ }

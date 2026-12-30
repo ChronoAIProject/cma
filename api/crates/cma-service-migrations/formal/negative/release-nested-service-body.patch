@@ -1,0 +1,7 @@
+--- a/src/release.rs
++++ b/src/release.rs
+@@ -82,3 +82,3 @@
+             }
+-            return check_release_identity(source, service_matches, Some(digest));
++            return check_release_identity(source, service_matches || segment > 0, Some(digest));
+         }

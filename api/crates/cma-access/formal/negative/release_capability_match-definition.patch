@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -681,7 +681,7 @@
+ pub open spec fn release_capability_match(
+     requested: ProtectedCapability, live: ProtectedCapability, out: bool,
+ ) -> bool {
+-    out <==> requested == live
++    out <==> requested != live
+ }
+
+ pub enum ReleaseAuthorityView {

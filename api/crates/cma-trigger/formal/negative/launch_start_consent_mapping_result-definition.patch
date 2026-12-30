@@ -1,0 +1,15 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -665,6 +665,8 @@
+ pub open spec fn launch_start_consent_mapping_result<E>(decision: StartConsent, missing: E, replacement: E, result: Result<bool,E>) -> bool {
+-    &&& (result == Ok(false)) == (decision is RequireReview)
+-    &&& (result == Ok(true)) == (decision is UseRecorded)
+-    &&& (decision is RefuseMissingPublisherReview) ==> result == Err(missing)
+-    &&& (decision is RefuseReplacement) ==> result == Err(replacement)
++    !(decision is RefuseReplacement) ==> {
++        &&& (result == Ok(false)) == (decision is RequireReview)
++        &&& (result == Ok(true)) == (decision is UseRecorded)
++        &&& (decision is RefuseMissingPublisherReview) ==> result == Err(missing)
++        &&& (decision is RefuseReplacement) ==> result == Err(replacement)
++    }
+ }

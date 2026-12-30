@@ -1,0 +1,7 @@
+--- a/src/promotion_writes.rs
++++ b/src/promotion_writes.rs
+@@ -96,3 +96,3 @@
+ ) -> Result<PromotionDrain<'_, Guard>, CooldownOverflow> {
+-    let Some(eligible_after_ms) = now_ms.checked_add(cooldown_ms) else {
++    let Some(eligible_after_ms) = now_ms.checked_sub(cooldown_ms) else {
+         return Err(CooldownOverflow);

@@ -1,0 +1,7 @@
+--- a/src/ledger_hex_bytes_spec.rs
++++ b/src/ledger_hex_bytes_spec.rs
+@@ -7,3 +7,3 @@
+         && forall |i: int| 0 <= i < bytes.len() ==>
+-            48 <= #[trigger] bytes[i] <= 57 || 97 <= bytes[i] <= 102
++            48 <= #[trigger] bytes[i] <= 57 || 97 <= bytes[i] <= 101
+ }

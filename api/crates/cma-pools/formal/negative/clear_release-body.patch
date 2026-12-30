@@ -1,0 +1,7 @@
+--- a/src/released_runtime.rs
++++ b/src/released_runtime.rs
+@@ -286,3 +286,3 @@
+         next.candidate = None;
+-        next.revision = next.revision.checked_add(1).ok_or(Refusal::Invalid)?;
++        next.revision = next.revision.checked_add(2).ok_or(Refusal::Invalid)?;
+         Ok(next)

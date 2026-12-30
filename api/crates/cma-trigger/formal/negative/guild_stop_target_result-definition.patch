@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -417,3 +417,3 @@
+ pub open spec fn guild_stop_target_result(grant: &str, recorded_grant: Option<&str>, started: bool, recorded_turn: Option<u64>, target_turn: Option<u64>, result: bool) -> bool {
+-    result == (started
++    recorded_turn is Some ==> result == (started
+         && recorded_grant is Some && recorded_grant->0@ == grant@

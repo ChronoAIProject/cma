@@ -1,0 +1,7 @@
+--- a/src/workspace/construction.rs
++++ b/src/workspace/construction.rs
+@@ -173,3 +173,3 @@
+ pub fn seal_remove_worktree(mut request: WorktreeRef, digest: String) -> WorktreeRef {
+-    request.request_sha256 = digest;
++    request.request_sha256 = String::new();
+     request

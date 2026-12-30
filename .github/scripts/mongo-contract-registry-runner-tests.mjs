@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-export function registerRegistryRunnerTests({fixture, requiredPrefixes}) {
+export function registerRegistryRunnerTests({fixture, requiredPrefixes, requiredSuiteFilter}) {
   for (const reuse of [false, true]) {
     const mode = reuse ? 'archive' : 'source';
     test(`${mode}: adding one suite file extends the runner without shared-file edits`, () => {
@@ -18,7 +18,10 @@ export function registerRegistryRunnerTests({fixture, requiredPrefixes}) {
         assert.equal(calls.length, 1);
         assert.equal(calls[0].command, 'cargo');
         const filter = calls[0].args[calls[0].args.indexOf('-E') + 1];
-        assert.ok(filter.endsWith(`(${[...requiredPrefixes, prefix].sort().map(value => `test(${value})`).join(' | ')})`));
+        const insertion = [...requiredPrefixes, prefix].sort().indexOf(prefix);
+        const selectors = requiredSuiteFilter.split(' | ');
+        selectors.splice(insertion, 0, `test(${prefix})`);
+        assert.ok(filter.endsWith(`(${selectors.join(' | ')})`));
         assert.equal(f.containers().length, 0);
         assert.equal(f.volumes().length, 0);
       } finally { f.close(); }

@@ -1,0 +1,16 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -667,12 +667,7 @@
+ pub open spec fn native_frame_chunk_rule(
+     available: Seq<u8>, remaining: usize, result: (usize, bool),
+ ) -> bool {
+-    let (consumed, newline) = result;
+-    let limit = native_frame_chunk_limit(available, remaining);
+-    &&& consumed as int <= limit
+-    &&& newline ==> (consumed > 0 && available[consumed as int - 1] == 10u8)
+-    &&& !newline ==> consumed as int == limit
+-    &&& forall |i: int| 0 <= i < consumed as int - (if newline { 1int } else { 0int }) ==> available[i] != 10u8
++    true
+ }
+
+ pub open spec fn projected_requirement_state_rule<T>(

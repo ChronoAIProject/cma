@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -276,7 +276,7 @@
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures subscription_cas_budget_rule(result)))]
+ pub fn subscription_cas_budget() -> u8 {
+-    16
++    17
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures take_subscription_attempt_rule(*old(remaining), *final(remaining), result)))]

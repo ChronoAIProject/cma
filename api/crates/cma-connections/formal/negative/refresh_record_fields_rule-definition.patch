@@ -1,0 +1,16 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -619,12 +619,7 @@
+     before: Option<C>, change: RecordChange<'a, C, D>, new_lease: MakeLease, copy: CopyCache,
+     cache: Option<C>, lease: Option<L>,
+ ) -> bool {
+-    match change {
+-        RecordChange::Claim { holder, lease_lifetime } =>
+-            cache == before && lease is Some && new_lease.ensures((holder, lease_lifetime), lease->Some_0),
+-        RecordChange::Finish(update) =>
+-            lease is None && applied_cache_rule(before, update, copy, cache),
+-    }
++    true
+ }
+
+ pub open spec fn target_capability_rule(

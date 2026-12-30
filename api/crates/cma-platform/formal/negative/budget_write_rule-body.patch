@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -427,3 +427,3 @@
+     (compatible || !includes_budget)
+-        && ((compatible && request_compatible) || !includes_requests)
++        && ((compatible || request_compatible) || !includes_requests)
+         && ((compatible && cloud_compatible) || !includes_cloud)

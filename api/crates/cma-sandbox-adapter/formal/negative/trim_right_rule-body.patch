@@ -1,0 +1,7 @@
+--- a/src/scheduling/parse.rs
++++ b/src/scheduling/parse.rs
+@@ -194,3 +194,3 @@
+     ))]
+-    while start < index && clause[index - 1].is_whitespace() {
++    while start < index && clause[index - 1].is_ascii_digit() {
+         index -= 1;

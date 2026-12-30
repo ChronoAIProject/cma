@@ -1,0 +1,7 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -194,3 +194,3 @@
+ pub open spec fn canonical_request_id_rule(bytes: Seq<u8>, result: bool) -> bool {
+-    (result <==> bytes.len() == 36
++    (result ==> bytes.len() == 36
+         && forall|i: int| 0 <= i < 36 ==> request_id_byte(i, #[trigger] bytes[i]))

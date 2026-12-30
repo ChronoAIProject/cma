@@ -1,0 +1,7 @@
+--- a/src/rules/audit_admission_spec.rs
++++ b/src/rules/audit_admission_spec.rs
+@@ -37,3 +37,3 @@
+     let valid = status == 101 || 200 <= status <= 599;
+-    (!has_attempt ==> result == 404) && ((has_attempt && !valid) ==> result == 400)
++    ((has_attempt && !valid) ==> result == 400)
+         && ((has_attempt && valid) ==> result == 204)

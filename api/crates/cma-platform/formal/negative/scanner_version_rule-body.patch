@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -188,3 +188,3 @@
+ pub fn scanner_version_allowed(status: i32, pinned: bool) -> bool {
+-    status == 0 && pinned
++    status <= 1 && pinned
+ }

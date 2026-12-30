@@ -1,5 +1,6 @@
 use super::*;
 use layer2_core::profiles::content_digest;
+use layer2_core::profiles::PublicValueTestScanner;
 
 fn profile_bootstrap_parent(id: &str) -> Sandbox {
     let mut parent = provisioning_sandbox(id);
@@ -49,7 +50,7 @@ pub(in crate::store) async fn seed_fixture_default_profiles(store: &MongoSandbox
                 min_memory_mib: 128,
                 max_memory_mib: 16_384,
             },
-            &[],
+            &PublicValueTestScanner([]),
         )
         .await
         .unwrap();

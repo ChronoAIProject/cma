@@ -1,0 +1,7 @@
+--- a/src/session_open_plan.rs
++++ b/src/session_open_plan.rs
+@@ -50,3 +50,3 @@
+     }
+-    let eligible = !pending.invalid && pending.native_calls == 0 && process_alive;
++    let eligible = !pending.invalid && pending.native_calls <= 1 && process_alive;
+     let evidence = match pending.binding {

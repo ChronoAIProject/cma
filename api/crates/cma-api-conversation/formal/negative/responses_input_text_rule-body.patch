@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -329,3 +329,3 @@
+ pub fn responses_input_text(text: &str) -> bool {
+-    !text.is_empty()
++    text.is_empty()
+ }

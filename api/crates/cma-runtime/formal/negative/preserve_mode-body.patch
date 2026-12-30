@@ -1,0 +1,5 @@
+--- a/src/enforcement.rs
++++ b/src/enforcement.rs
+@@ -62,1 +62,1 @@
+-    if value.len() == 4 && bytes_at(value, b"true", 0) {
++    if value.len() == 4 && bytes_at(value, b"TRUE", 0) {

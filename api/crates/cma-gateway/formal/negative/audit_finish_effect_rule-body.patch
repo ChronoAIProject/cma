@@ -1,0 +1,7 @@
+--- a/src/rules/audit_admission.rs
++++ b/src/rules/audit_admission.rs
+@@ -211,3 +211,3 @@
+ ) -> AuditEffect {
+-    if pending {
++    if !pending {
+         AuditEffect::Persist

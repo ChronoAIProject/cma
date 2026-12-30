@@ -1,0 +1,18 @@
+--- a/src/agent_access_requests/record_checks_spec.rs
++++ b/src/agent_access_requests/record_checks_spec.rs
+@@ -65,13 +65,13 @@
+ ) -> bool {
+     let current = (core.body_digest@, core.agent@, core.sandbox@);
+     let retained = (core.expected_digest@, core.creation_agent@, core.creation_sandbox@);
+-    valid <==> {
++    0 < timestamps.1@.len() ==> (valid <==> {
+         &&& current == retained
+         &&& 1 <= conversation.len() <= 512
+         &&& super::owner_authority::control_free_text(conversation, true)
+         &&& 0 < timestamps.0@.len()
+         &&& 0 < timestamps.1@.len()
+-    }
++    })
+ }
+
+ pub open spec fn delivered_runtime_matches(

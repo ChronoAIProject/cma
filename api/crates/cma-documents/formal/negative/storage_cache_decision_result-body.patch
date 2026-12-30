@@ -1,0 +1,7 @@
+--- a/src/rules/storage_effects.rs
++++ b/src/rules/storage_effects.rs
+@@ -125,3 +125,3 @@
+ ) -> Result<(bool, bool), DocumentError> {
+-    let ahead = lifetime as u128 * 200_000_000;
++    let ahead = lifetime as u128 * 100_000_000;
+     cache_decision(remaining, ahead, flight, !matches!(sample, Ordering::Less))

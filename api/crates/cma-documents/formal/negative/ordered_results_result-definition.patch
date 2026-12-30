@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1238,3 +1238,3 @@
+ pub open spec fn ordered_results_result<T>(rows: Seq<Option<T>>, result: Seq<T>) -> bool {
+-    result == visible_rows(rows)
++    result == visible_rows(rows).reverse()
+ }

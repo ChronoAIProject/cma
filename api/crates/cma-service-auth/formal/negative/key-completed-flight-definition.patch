@@ -1,0 +1,7 @@
+--- a/src/signing_keys/lookup_spec.rs
++++ b/src/signing_keys/lookup_spec.rs
+@@ -43,3 +43,3 @@
+     match role {
+-        FlightRole::Starter => result is UseResult,
++        FlightRole::Starter => result is UseResult || result is Retry,
+         FlightRole::Joiner => match cache {

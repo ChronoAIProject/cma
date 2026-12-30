@@ -1,11 +1,11 @@
-use super::acp::{
-    ingress::identity, Bridge, CALL_DEADLINE, RETAINED_HISTORY_IDLE_DEADLINE, SIGN_IN_DEADLINE,
-};
+use super::acp::{ingress::identity, Bridge, CALL_DEADLINE, RETAINED_HISTORY_IDLE_DEADLINE};
 use super::update_relay::UpdateRelay;
 use super::{HostedAgentOpenSettings, HostedOpenReplyLoss};
 use crate::ingress_budget::diagnostic::text;
 use crate::AdapterError;
 
+#[path = "acp_handshake_auth.rs"]
+mod authentication;
 #[path = "acp_handshake_errors.rs"]
 mod errors;
 #[path = "acp_retained_resume.rs"]
@@ -42,6 +42,7 @@ impl Bridge {
             })
     }
 
+    // formal: blocked — Confirm permission on the live runtime before returning the writer.
     async fn handshake_inner(
         &self,
         resume: Option<String>,
@@ -402,15 +403,30 @@ impl Bridge {
         // completed. Applying settings here would reject forever before replay
         // can restore it. The restricted input accepts only the original refresh,
         // which loads this same ID and acknowledges all settings before publication.
-        if let Some(mode) = settings.permission_mode.filter(|_| !defer_settings) {
-            *phase = "permission_mode";
-            self.restore_mode(&session, &mode, retry_mode, &cwd, &tool_servers)
+        if pinned_prompt {
+            // The recorder must drain the active prompt before another RPC
+            // can be acknowledged. The next prompt requires this permission.
+            self.defer_attach_permission(settings.retained_permission)
+                .await;
+        } else if !defer_settings {
+            let mode = settings
+                .retained_permission
+                .map(super::acp_settings::permission_mode)
+                .or(settings.permission_mode.as_deref());
+            if let Some(mode) = mode {
+                *phase = "permission_mode";
+                self.restore_mode(
+                    &session,
+                    mode,
+                    retry_mode.map(|protocol| (protocol, cwd.as_str(), tool_servers.as_slice())),
+                )
                 .await
                 .map_err(|error| {
                     error.context_formatted(format_args!(
                         "conversation could not be held to permission mode {mode}"
                     ))
                 })?;
+            }
         }
         if settings.channel_tool.is_some() && !defer_settings {
             // adapter_agent accepts this opaque binding only from the trusted
@@ -448,47 +464,5 @@ impl Bridge {
         } else {
             super::acp::rpc_result("initialize", frame).map(Greeting::Fresh)
         }
-    }
-
-    async fn authenticate_owner(&self, hello: &serde_json::Value) -> crate::Result<()> {
-        let methods = hello
-            .get("authMethods")
-            .and_then(serde_json::Value::as_array)
-            .map(Vec::as_slice)
-            .unwrap_or_default();
-        let chosen = methods
-            .iter()
-            .filter_map(|method| method.get("id").and_then(serde_json::Value::as_str))
-            .find(|id| id.contains("device"))
-            .ok_or_else(|| {
-                AdapterError::Unsupported(text(
-                    "runtime offers no remotely completable owner sign-in",
-                ))
-            })?;
-        let _method_storage = self
-            .ingress
-            .as_ref()
-            .map(|policy| {
-                policy.reserve(
-                    crate::ingress_budget::IngressClass::Data,
-                    crate::ingress_budget::AllocationPlan::new(
-                        "authentication method JSON",
-                        &[
-                            chosen.len(),
-                            11 * size_of::<(String, serde_json::Value)>() + 14 * size_of::<usize>(),
-                            "methodId".len(),
-                        ],
-                    )?,
-                )
-            })
-            .transpose()?;
-        self.call_within(
-            "authenticate",
-            serde_json::json!({ "methodId": chosen }),
-            SIGN_IN_DEADLINE,
-        )
-        .await
-        .map_err(|error| error.context("owner sign-in did not complete"))?;
-        Ok(())
     }
 }

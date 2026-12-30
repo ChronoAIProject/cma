@@ -1,0 +1,5 @@
+--- a/src/review_rules.rs
++++ b/src/review_rules.rs
+@@ -565,1 +565,1 @@
+-    true
++    false

@@ -1,0 +1,7 @@
+--- a/src/agent_skill_install_selection_spec.rs
++++ b/src/agent_skill_install_selection_spec.rs
+@@ -26,3 +26,3 @@
+ pub open spec fn skill_request_operation_rule(request: &AgentSkillInstallRequest, operation: Seq<char>) -> bool {
+-    let upgrade = match request.upgrade { Some(upgrade) => Some(upgrade.sequence), None => None };
++    let upgrade = match request.upgrade { Some(upgrade) => Some(upgrade.sequence), None => Some(0) };
+     skill_operation_text_rule_from_views(request.agent_id.0@, request.skill.id@, upgrade, operation)

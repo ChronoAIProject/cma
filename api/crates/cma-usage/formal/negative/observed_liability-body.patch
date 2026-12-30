@@ -1,0 +1,9 @@
+--- a/src/budget/ledger.rs
++++ b/src/budget/ledger.rs
+@@ -118,5 +118,5 @@
+             .ok_or(BudgetError::Unavailable)?;
+         self.reserved = reserved;
+-        reservation.reserved_units = required;
++        reservation.reserved_units = extra;
+         Ok(())
+     }

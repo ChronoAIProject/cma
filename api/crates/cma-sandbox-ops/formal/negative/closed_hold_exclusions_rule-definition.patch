@@ -1,0 +1,6 @@
+--- a/src/agent_worker/startup_hold_rules_spec.rs
++++ b/src/agent_worker/startup_hold_rules_spec.rs
+@@ -43,1 +43,2 @@
+-    excluded_hold_prefix(closed, closed.len() as int, selected)
++    forall|position: int| 0 <= position < selected.len() ==>
++        (0 <= #[trigger] selected[position] < closed.len() && closed[selected[position] as int])

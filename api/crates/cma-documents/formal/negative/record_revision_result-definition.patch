@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1124,3 +1124,3 @@
+ pub open spec fn record_revision_result(before: Seq<StoredRevision>, after: Seq<StoredRevision>, live: &DocumentView, updated: &DocumentView, key: String, author: String, result: Result<(), DocumentError>) -> bool {
+-    let new = StoredRevision { metadata: DocumentRevision { revision: live.revision, title: live.title, sha256: live.sha256, size_bytes: live.size_bytes, created_at: live.updated_at, author_subject: author }, object_key: key };
++    let new = StoredRevision { metadata: DocumentRevision { revision: 0, title: live.title, sha256: live.sha256, size_bytes: live.size_bytes, created_at: live.updated_at, author_subject: author }, object_key: key };
+     if before.len() >= 256 { result == Err(DocumentError::Capacity) && after == before && *updated == *live }

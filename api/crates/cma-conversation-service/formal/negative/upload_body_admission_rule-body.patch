@@ -1,0 +1,7 @@
+--- a/src/media_continuations/upload_policy.rs
++++ b/src/media_continuations/upload_policy.rs
+@@ -114,3 +114,3 @@
+     };
+-    if !upload_size_matches(expected_size, observed_size) || !digest_matches {
++    if !upload_size_matches(expected_size, observed_size) && !digest_matches {
+         Err(UploadBodyConflict)

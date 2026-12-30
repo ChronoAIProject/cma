@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -432,3 +432,3 @@
+ pub fn source_integrity(actual: usize, recorded: u64, matching: bool) -> Result<(), DocumentError> {
+-    if actual > MAX_DOCUMENT_BYTES || actual as u64 != recorded || !matching {
++    if actual > MAX_DOCUMENT_BYTES || actual as u64 != recorded && !matching {
+         Err(DocumentError::Corrupt)

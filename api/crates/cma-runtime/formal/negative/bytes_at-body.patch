@@ -1,0 +1,5 @@
+--- a/src/enforcement.rs
++++ b/src/enforcement.rs
+@@ -87,1 +87,1 @@
+-        if value[start + offset] != expected[offset] {
++        if value[start + offset] == expected[offset] {

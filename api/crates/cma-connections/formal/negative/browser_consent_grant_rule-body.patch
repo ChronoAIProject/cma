@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -837,3 +837,3 @@
+ ) -> Option<ConsentGrant> {
+-    let owns_session = matches!(session, Some(owner) if owner == subject);
++    let owns_session = matches!(session, Some(owner) if owner != subject);
+     consent_grant(consent(owns_session, catalog, agent, agent_access))

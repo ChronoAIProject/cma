@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1460,3 +1460,3 @@
+             } else {
+-                Err("matching Agent has an invalid Trigger launch origin")
++                Ok(false)
+             }

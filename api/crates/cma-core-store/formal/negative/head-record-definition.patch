@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -230,3 +230,3 @@
+             && (head.migration@, head.reader@) == ("2026-11-05-am-log-segment-readers-v1"@, "agent_log_segments_v1"@);
+-        result == checked(segment_record_rule(head.segment, max_bytes, Ok(())) && active && projection)
++        (head.segment.bytes != 0 || head.segment.entries == 0) ==> result == checked(segment_record_rule(head.segment, max_bytes, Ok(())) && active && projection)
+     }

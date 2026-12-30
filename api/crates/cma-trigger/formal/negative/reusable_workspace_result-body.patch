@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1401,3 +1401,3 @@
+     use ReusableWorkspaceState::*;
+-    if removed || ready == Some(false) || failed != matches!(state, Failed) {
++    if ready == Some(false) || failed != matches!(state, Failed) {
+         return false;

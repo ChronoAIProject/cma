@@ -1,0 +1,8 @@
+--- a/src/sandbox/agent_io/admission_spec.rs
++++ b/src/sandbox/agent_io/admission_spec.rs
+@@ -2,4 +2,4 @@
+
+ pub open spec fn terminal_status(status: AgentResponseStatus, terminal: bool) -> bool {
+-    terminal == (status is Completed || status is Failed || status is Cancelled)
++    (status is WaitingAction) || terminal == (status is Completed || status is Failed || status is Cancelled)
+ }

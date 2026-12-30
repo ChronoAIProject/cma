@@ -1,0 +1,7 @@
+--- a/src/rules/provider_inventory.rs
++++ b/src/rules/provider_inventory.rs
+@@ -119,3 +119,3 @@
+ pub fn complete_provider_inventory(total: u64, ids: &[&str]) -> bool {
+-    inventory_complete(total, ids.len()) && valid_distinct_provider_ids(ids)
++    inventory_complete(total, ids.len()) || valid_distinct_provider_ids(ids)
+ }

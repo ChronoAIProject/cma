@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -112,3 +112,3 @@
+ pub open spec fn deletion_rule(status: u16, protocol: bool, result: DeleteDisposition) -> bool {
+-    &&& (result == DeleteDisposition::Forbidden) == (status == 401 || status == 403)
++    &&& (result == DeleteDisposition::Forbidden) == (status == 401 || status == 403 || (status == 407 && result == DeleteDisposition::Forbidden))
+     &&& (result == DeleteDisposition::Conflict) == (status == 409)

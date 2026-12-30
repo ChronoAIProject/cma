@@ -6,7 +6,7 @@
 //! A document says whether its event is still to be acted on. Whoever
 //! acts on it claims it first, on the server's clock, and every write
 //! after that names the claim.
-use layer2_core::guild_shares::work::{
+use cma_trigger::guild_shares::work::{
     GuildWorkChange, GuildWorkEvent, GuildWorkEventHeld, GuildWorkEventQueue, GuildWorkEventStore,
     GuildWorkEventsUnavailable, EVENT_ACTED_SECONDS, EVENT_CLAIM_SECONDS,
 };
@@ -249,7 +249,7 @@ impl GuildWorkEventQueue for MongoGuildWorkEventStore {
                         event,
                         attempts,
                         claim,
-                    }))
+                    }));
                 }
                 None => {
                     // Put out of the way for a while, so that the ones

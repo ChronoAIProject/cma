@@ -1,0 +1,9 @@
+--- a/src/rules/activity_admission.rs
++++ b/src/rules/activity_admission.rs
+@@ -137,4 +137,4 @@
+         bytes: 0,
+-        record_limit,
+-        byte_limit,
++        record_limit: byte_limit,
++        byte_limit: record_limit,
+     }

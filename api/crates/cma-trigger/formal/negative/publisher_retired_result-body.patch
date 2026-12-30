@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -858,3 +858,3 @@
+     LaunchResourceError::terminal(
+-        "trigger_retired",
++        "trigger_unavailable",
+         "The Trigger publisher is unavailable; choose another Trigger to start a new Launch",

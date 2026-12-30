@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -423,3 +423,3 @@
+ pub open spec fn guild_gate_stop_result(interrupts: Option<bool>, waiting: bool, result: bool) -> bool {
+-    result == (interrupts is Some && (waiting || interrupts->0))
++    interrupts is Some ==> result == (waiting || interrupts->0)
+ }

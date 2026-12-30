@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -908,3 +908,3 @@
+     while i < links.len() {
+-        if links[i].token_sha256.as_str() == digest {
++        if true {
+             return Some(links[i].metadata.permission);

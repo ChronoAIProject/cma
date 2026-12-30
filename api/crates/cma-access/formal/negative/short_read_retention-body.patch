@@ -1,0 +1,10 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -480,6 +480,7 @@
+     CapabilityGrant {
+         view_details: true,
+         view_history: true,
++        view_files: true,
+         ..NO_GRANT
+     }
+ }

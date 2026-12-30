@@ -1,0 +1,6 @@
+--- a/src/media_continuations/continuation_policy_spec.rs
++++ b/src/media_continuations/continuation_policy_spec.rs
+@@ -45,3 +45,2 @@
+     let binds_slot = observed@ == index@ + ":"@ + super::protocol::media_continuation_kind_tag(kind);
+-    &&& result ==> binds_slot
+     &&& binds_slot ==> result

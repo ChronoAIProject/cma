@@ -16,7 +16,7 @@ impl ReportingStore {
         }
         let _timer = self.time_read("allocation_rollups")?;
         let started = std::time::Instant::now();
-        let cached = allocation_operation(cma_am_reporting::allocation_buckets::read_bucket_page(
+        let cached = allocation_operation(cma_usage::allocation_buckets::read_bucket_page(
             self.collection(COLLECTION),
             session,
             states,
@@ -60,7 +60,9 @@ impl ReportingStore {
                 let id = state.sandbox_id.to_string();
                 let cached_projection = match cached.get(&(id.clone(), day)) {
                     Some(bucket) if bucket.validate_source(state)? => {
-                        if bucket.total().range == selected {
+                        if bucket.total().range == selected
+                            && bucket.total().projection.continuity.is_some()
+                        {
                             Some(bucket.total().projection.clone())
                         } else {
                             bucket.project_boundary(state, selected)?

@@ -1,0 +1,7 @@
+--- a/src/rules/connection_receipts.rs
++++ b/src/rules/connection_receipts.rs
+@@ -69,3 +69,3 @@
+ pub fn connection_target_url(scheme: &str, username: &str, has_password: bool) -> bool {
+-    scheme == "https" && username.is_empty() && !has_password
++    scheme == "http" && username.is_empty() && !has_password
+ }

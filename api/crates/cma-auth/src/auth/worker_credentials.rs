@@ -17,6 +17,8 @@ use layer2_core::{Capability, SubjectId};
 use serde_json::Value;
 use std::time::Duration;
 
+pub(super) mod audit_writer;
+
 // formal: open — Match the exact three service-authenticated paths supplied by composition. | worker_route_membership
 pub fn matches_path(http: &dyn HttpProjection, path: &str) -> bool {
     let routes = http.routes();
@@ -141,7 +143,7 @@ fn rejected(http: &dyn HttpProjection, projection: bool) -> Response {
     ))
 }
 
-// formal: open — Read provider permission evidence before applying the proved worker permission predicate. | worker_provider_evidence
+// formal: blocked — Verify the provider subject, audit grant and both machine capabilities. | audit_writer::audit_writer_requires_an_exact_grant_in_addition_to_both_capabilities
 async fn verify(
     auth: &AuthState,
     token: &str,
@@ -151,10 +153,8 @@ async fn verify(
     let Some((subject, names)) = verified_permissions(auth, token, subject).await? else {
         return Ok(None);
     };
-    let audit_write = audit
-        && names
-            .iter()
-            .any(|name| name == cma_service_auth::request_audit::WRITE_PERMISSION);
+    let required_grant = audit_writer::required_audit_grant(audit);
+    let audit_write = audit_writer::has_required_grant(&names, required_grant);
     let grants = crate::permissions::capabilities_from_permissions(names);
     Ok(crate::rules::worker_permissions_allow(
         audit,

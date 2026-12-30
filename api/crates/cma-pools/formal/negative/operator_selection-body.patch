@@ -1,0 +1,7 @@
+--- a/src/selection.rs
++++ b/src/selection.rs
+@@ -72,3 +72,3 @@
+     Ok(OperatorSelection {
+-        pool_id: id,
++        pool_id: image,
+         image,

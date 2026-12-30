@@ -1,0 +1,9 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -868,5 +868,5 @@
+ pub fn retained_binding_source(suspended: bool, current: bool) -> RetainedBindingSource {
+     if suspended {
+-        RetainedBindingSource::Suspended
++        RetainedBindingSource::Current
+     } else if current {
+         RetainedBindingSource::Current

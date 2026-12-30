@@ -1,0 +1,9 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1050,5 +1050,6 @@
+ ) -> SubscriptionRecord<O, I, C, P, L> {
+     source.revision = candidate_revision(source.revision, overflow);
+     source.pending = Some(pending);
++    source.cache = None;
+     source
+ }

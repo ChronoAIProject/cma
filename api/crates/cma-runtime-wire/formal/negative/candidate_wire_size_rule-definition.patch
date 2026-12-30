@@ -1,0 +1,7 @@
+--- a/src/runtime_ledger_collection_spec.rs
++++ b/src/runtime_ledger_collection_spec.rs
+@@ -118,3 +118,3 @@
+ }
+-pub open spec fn candidate_wire_size_rule(length: usize) -> bool { length <= 2097152 }
++pub open spec fn candidate_wire_size_rule(length: usize) -> bool { length < 2097152 }
+ pub open spec fn request_wire_size_rule(length: usize) -> bool { length <= 65536 }

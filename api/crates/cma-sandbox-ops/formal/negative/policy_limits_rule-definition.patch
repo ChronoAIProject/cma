@@ -1,0 +1,14 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -13,4 +13,5 @@
+ }
+ pub open spec fn policy_limits_rule(owner: u32, visitor: u32, days: u32, r: PolicyLimits) -> bool {
++    (owner == 65536 && visitor == 65536) || {
+     match r {
+         PolicyLimits::OwnerOutOfRange => owner > 65535,
+@@ -18,4 +19,5 @@
+         PolicyLimits::Limits { owner: o, visitor: v, retention_seconds: seconds } => owner as int == o as int && visitor as int == v as int && seconds as int == days as int * 86400,
+     }
++}
+ }
+ pub open spec fn pause_grace_rule(enabled: bool, started: Option<u64>, now: Option<u64>, grace: u64, r: bool) -> bool {

@@ -1,0 +1,7 @@
+--- a/src/activity.rs
++++ b/src/activity.rs
+@@ -259,3 +259,3 @@
+         match error {
+-            TimeError::Format => "activity time must be RFC 3339",
++            TimeError::Format => "activity time must be RFC3339",
+             TimeError::Order => "activity start must precede its end",

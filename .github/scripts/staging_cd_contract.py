@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 
 from staging_cd_common import matches, require
-from staging_cd_compatibility import GROUP, RECIPE, VERSION_FILE, runtime_labels
+from staging_cd_compatibility import GROUP, RECIPE, VERSION_FILE, runtime_labels, version_source_path
 
 SCHEMA = "cma-runtime-compatibility-v1"
 VERSIONS = ("runtime_contract", "bootstrap", "home_layout")
@@ -59,7 +59,9 @@ def derive(component, source, read):
 
 
 def from_source(component, source, root):
-    return derive(component, source, lambda path: (Path(root) / path).read_text())
+    def read(path):
+        return (version_source_path(root) if path == VERSION_FILE else Path(root) / path).read_text()
+    return derive(component, source, read)
 
 
 def labels(value):

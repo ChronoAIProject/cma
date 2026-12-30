@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -95,3 +95,3 @@
+         let byte = bytes[index];
+-        if !(byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)) {
++        if !(byte.is_ascii_digit() || (b'a'..=b'e').contains(&byte)) {
+             return false;

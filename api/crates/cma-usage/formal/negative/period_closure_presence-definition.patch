@@ -1,0 +1,9 @@
+--- a/src/budget/period_spec.rs
++++ b/src/budget/period_spec.rs
+@@ -205,5 +205,5 @@
+
+ pub open spec fn closure_present(ledger: &PlatformPeriodLedger, reason: ClosureReason, result: bool) -> bool {
+-    result <==> super::spend::has_closure(ledger.closures@, reason, ledger.closures@.len() as int)
++    !result ==> !super::spend::has_closure(ledger.closures@, reason, ledger.closures@.len() as int)
+ }
+

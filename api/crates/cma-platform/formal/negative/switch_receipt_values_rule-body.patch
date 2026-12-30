@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -539,3 +539,3 @@
+     before_effective == switch_override(before, default)
+-        && after_effective == switch_override(after, default)
++        && after_effective == switch_override(before, default)
+ }

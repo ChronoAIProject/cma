@@ -1,0 +1,9 @@
+--- a/src/report_validation.rs
++++ b/src/report_validation.rs
+@@ -96,5 +96,5 @@
+         let step = STEPS[index];
+         if fits_chart(from, to, canonical, step) {
+-            return Some(index);
++            return Some(0);
+         }
+         index += 1;

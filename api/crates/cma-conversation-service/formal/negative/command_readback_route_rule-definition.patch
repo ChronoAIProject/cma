@@ -1,0 +1,6 @@
+--- a/src/execution_policy_spec.rs
++++ b/src/execution_policy_spec.rs
+@@ -14,3 +14,2 @@
+     &&& result is ReuseInterruptClaim ==> current && interrupt_target
+-    &&& result is ReuseInterruptClaim ==> covers_queue
+     &&& result is ReadDurableClaim ==> current && (!interrupt_target || !covers_queue)

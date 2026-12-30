@@ -1,0 +1,7 @@
+--- a/src/rules/creation_custody.rs
++++ b/src/rules/creation_custody.rs
+@@ -33,3 +33,3 @@
+         Some(record) => Ok(record),
+-        None => Err(DocumentError::Unavailable),
++        None => Err(DocumentError::NotFound),
+     }

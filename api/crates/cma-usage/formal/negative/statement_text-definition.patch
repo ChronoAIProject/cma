@@ -1,0 +1,6 @@
+--- a/src/completeness_contract_spec.rs
++++ b/src/completeness_contract_spec.rs
+@@ -34,3 +34,2 @@
+     &&& value.len() > 0
+-    &&& !unicode_whitespace(value.first())
+     &&& !unicode_whitespace(value.last())

@@ -1,0 +1,7 @@
+--- a/src/backup_retention.rs
++++ b/src/backup_retention.rs
+@@ -16,3 +16,3 @@
+     if value < i64::MAX as u64 {
+-        Some(value + 1)
++        Some(value)
+     } else {

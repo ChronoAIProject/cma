@@ -1,0 +1,7 @@
+--- a/src/agent_process_identity.rs
++++ b/src/agent_process_identity.rs
+@@ -20,3 +20,3 @@
+     pub fn prefix(self, agent: &str) -> String {
+-        let mut prefix = "agent:".to_owned();
++        let mut prefix = "owner:".to_owned();
+         prefix.push_str(agent);

@@ -1,0 +1,7 @@
+--- a/src/failure_policy_spec.rs
++++ b/src/failure_policy_spec.rs
+@@ -13,3 +13,3 @@
+             CommandRefusal::Connections => observed is ConnectionsRequired,
+-            CommandRefusal::AuthorityRevoked => observed is Forbidden,
++            CommandRefusal::AuthorityRevoked => observed is Forbidden || observed is CapacityUnavailable,
+             CommandRefusal::AgentUnavailable => observed is MissingAgent || stopped_status_conflict,

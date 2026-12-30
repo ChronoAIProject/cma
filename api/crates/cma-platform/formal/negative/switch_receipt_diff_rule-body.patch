@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -549,3 +549,3 @@
+ ) -> Result<(), E> {
+-    if count != 0 && strictly_ordered && effects_match {
++    if count != 0 && effects_match {
+         Ok(())

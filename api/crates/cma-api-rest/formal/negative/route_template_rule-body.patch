@@ -1,0 +1,7 @@
+--- a/src/activity_request.rs
++++ b/src/activity_request.rs
+@@ -108,3 +108,3 @@
+         if !(byte.is_ascii_alphanumeric()
+-            || matches!(byte, b'/' | b'{' | b'}' | b'*' | b'-' | b'.' | b'_'))
++            || matches!(byte, b'/' | b'{' | b'}' | b'-' | b'.' | b'_'))
+         {

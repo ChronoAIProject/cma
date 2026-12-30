@@ -1,0 +1,7 @@
+--- a/src/selection.rs
++++ b/src/selection.rs
+@@ -53,3 +53,3 @@
+         Some((previous_id, _)) if previous_id == selected_id => PreviousPoolAction::Reuse,
+-        Some((_, replicas)) if replicas > 0 => PreviousPoolAction::Disable { replicas: 0 },
++        Some((_, replicas)) if replicas > 0 => PreviousPoolAction::Disable { replicas: 1 },
+         _ => PreviousPoolAction::Keep,

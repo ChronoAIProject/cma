@@ -1,0 +1,7 @@
+--- a/src/retry/rules_spec.rs
++++ b/src/retry/rules_spec.rs
+@@ -43,3 +43,3 @@
+                 Jitter::Counter(counter) => base <= millis < base + 8
+-                    && millis as int == base + counter as int % 8,
++                    && millis as int == base + counter as int % 7,
+             },

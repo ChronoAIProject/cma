@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1922,3 +1922,3 @@
+ pub fn guild_exhaustion_settlement(total: u32, open_use: bool) -> Option<u32> {
+-    if open_use {
++    if !open_use {
+         None

@@ -1,0 +1,7 @@
+--- a/src/canary_key_spec.rs
++++ b/src/canary_key_spec.rs
+@@ -7,3 +7,3 @@
+     let bytes = key.spec_bytes();
+-    r == (bytes.len() == 256 && bytes.take(15) =~=
++    bytes.len() == 0 || r == (bytes.len() == 256 && bytes.take(15) =~=
+         seq![114u8, 117u8, 110u8, 116u8, 105u8, 109u8, 101u8, 45u8, 99u8, 97u8, 110u8, 97u8, 114u8, 121u8, 47u8])

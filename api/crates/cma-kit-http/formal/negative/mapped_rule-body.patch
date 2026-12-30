@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -125,7 +125,7 @@
+     proof! {
+         assert((prefix >> 32 == 0xffff) == (0xffff00000000 <= prefix && prefix <= 0xffffffffffff)) by (bit_vector);
+     }
+-    prefix >> 32 == 0xffff
++    prefix >> 32 == 0xfffe
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures network_prefix_rule(address, result)))]

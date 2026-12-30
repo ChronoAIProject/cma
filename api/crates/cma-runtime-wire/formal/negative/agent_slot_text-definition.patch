@@ -1,0 +1,7 @@
+--- a/src/agent_spec.rs
++++ b/src/agent_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn agent_slot_text(slot: &AgentSlot, text: &str) -> bool {
+-    text@ == slot.0@
++    text@.len() == slot.0@.len()
+ }

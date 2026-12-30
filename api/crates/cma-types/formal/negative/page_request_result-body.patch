@@ -1,0 +1,7 @@
+--- a/src/paging.rs
++++ b/src/paging.rs
+@@ -32,3 +32,3 @@
+         match validation::page(limit, cursor_bytes) {
+-            Ok((limit, _)) => Ok(Self { limit, cursor }),
++            Ok((limit, _)) => Ok(Self { limit, cursor: None }),
+             Err(error) => Err(page_refusal::page_error(error)),

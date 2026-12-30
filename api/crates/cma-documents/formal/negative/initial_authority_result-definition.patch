@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1058,3 +1058,3 @@
+     &&& (result.state is Reserved) == !published
+-    &&& result.generation == 1 && result.fence == 1
++    &&& result.generation == 1
+     &&& result.reservation == reservation && result.updated_at == now

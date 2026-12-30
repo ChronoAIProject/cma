@@ -1,0 +1,9 @@
+--- a/src/browser_input_spec.rs
++++ b/src/browser_input_spec.rs
+@@ -38,5 +38,5 @@
+ pub open spec fn browser_input_valid_rule(input: &BrowserInput) -> bool {
+     match input {
+-        BrowserInput::Click { x, y } => *x <= 1279 && *y <= 719,
++        BrowserInput::Click { x, y } => *x <= 1278 && *y <= 719,
+         BrowserInput::Text { text } => browser_input_text_allowed(text@),
+         BrowserInput::Key { key } => browser_input_key_allowed(key@),

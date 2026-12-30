@@ -3,9 +3,10 @@
 use super::tests::share;
 use super::*;
 use crate::store::migrations::guild_shares as schema;
+use cma_trigger::guild_shares::{AgentFacts, AgentPresence, GuildShareAgents, GuildShareService};
+
 use layer2_core::{
     account_deletion::{AccountDeletionError, AccountStanding},
-    guild_shares::{AgentFacts, AgentPresence, GuildShareAgents, GuildShareService},
     Authorization, Caller, Capability,
 };
 use std::{

@@ -1,0 +1,10 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -373,6 +373,7 @@
+     if revive_parent {
+         CapabilityGrant {
+             manage_sandbox: true,
++            interact: true,
+             ..NO_GRANT
+         }
+     } else {

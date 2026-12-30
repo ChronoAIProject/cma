@@ -1,0 +1,8 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -516,3 +516,4 @@
+ pub open spec fn guild_exhaustion_limit_result(used_total: u64, total: Option<u32>, result: Option<u32>) -> bool {
+-    &&& (result is Some) == (total is Some && used_total >= total->0 as u64)
++    &&& !(total is Some && used_total == total->0 as u64) ==>
++        (result is Some) == (total is Some && used_total >= total->0 as u64)
+     &&& result is Some ==> result == total

@@ -1,0 +1,7 @@
+--- a/src/evidence.rs
++++ b/src/evidence.rs
+@@ -48,3 +48,3 @@
+     asserted_issuer == issuer
+-        && asserted_audience == audience
++        && asserted_audience == issuer
+         && token_type == "api_key"

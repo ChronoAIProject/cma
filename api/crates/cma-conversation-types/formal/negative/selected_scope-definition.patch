@@ -1,0 +1,8 @@
+--- a/src/sandbox/agent_io/admission_spec.rs
++++ b/src/sandbox/agent_io/admission_spec.rs
+@@ -13,4 +13,4 @@
+ ) -> bool {
+     &&& (replay_principal is None) ==> selected == ScopeInput::Legacy(legacy)
+-    &&& (replay_principal is Some) ==> selected == ScopeInput::Principal(principal)
++    &&& (replay_principal is Some) ==> selected is Principal
+ }

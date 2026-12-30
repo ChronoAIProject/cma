@@ -1,0 +1,8 @@
+--- a/src/ledger_admission_spec.rs
++++ b/src/ledger_admission_spec.rs
+@@ -13,4 +13,3 @@
+         && stored.descendants == offered.descendants;
+-    let parents = recorded_parents@[0] == current_parents@[0]
+-        && recorded_parents@[1] == current_parents@[1];
++    let parents = recorded_parents@[0] == current_parents@[0];
+     &&& (result == ReplayAdmission::Mismatch <==> !identity)

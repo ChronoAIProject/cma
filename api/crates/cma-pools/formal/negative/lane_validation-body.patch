@@ -1,0 +1,7 @@
+--- a/src/warm_pool/lane_release.rs
++++ b/src/warm_pool/lane_release.rs
+@@ -214,3 +214,3 @@
+         if let Some(replicas) = self.active_operator_replicas {
+-            if replicas > MAX_TARGET_REPLICAS {
++            if replicas >= MAX_TARGET_REPLICAS {
+                 return Err(WarmPoolModelError::ReplicasOutOfRange { value: replicas });

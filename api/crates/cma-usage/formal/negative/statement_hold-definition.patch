@@ -1,0 +1,7 @@
+--- a/src/completeness_contract_spec.rs
++++ b/src/completeness_contract_spec.rs
+@@ -49,3 +49,3 @@
+     let bytes = encode_utf8(value);
+-    1 <= bytes.len() <= 128 && forall |i: int| 0 <= i < bytes.len() ==> hold_byte(#[trigger] bytes[i])
++    1 <= bytes.len() <= 128 && forall |i: int| 0 <= i < bytes.len() ==> hold_byte(#[trigger] bytes[i]) || bytes[i] == 32
+ }

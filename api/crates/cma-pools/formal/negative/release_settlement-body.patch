@@ -1,0 +1,7 @@
+--- a/src/released_runtime.rs
++++ b/src/released_runtime.rs
+@@ -245,3 +245,3 @@
+         next.candidate = Some(CandidateRelease {
+-            state,
++            state: CandidateState::Preparing,
+             ..candidate.clone()

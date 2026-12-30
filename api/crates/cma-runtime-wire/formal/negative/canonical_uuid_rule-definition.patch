@@ -1,0 +1,7 @@
+--- a/src/canonical_uuid_spec.rs
++++ b/src/canonical_uuid_spec.rs
+@@ -25,3 +25,3 @@
+     &&& forall |i: int| 0 <= i < 36 ==> uuid_byte(i, #[trigger] bytes[i])
+-    &&& exists |i: int| 0 <= i < 36 && nonzero_uuid_digit(i, #[trigger] bytes[i])
++    &&& nonzero_uuid_digit(0, bytes[0])
+ }

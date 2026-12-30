@@ -68,6 +68,7 @@ async fn fixture_with_settings(
                 &h.runtime,
                 proof.authority_fence,
                 &request,
+                request.options.permission,
                 &proof.conversation_id,
                 updates,
             ),
@@ -308,6 +309,7 @@ async fn start_recovery_before_publish(
                     &runtime,
                     fence,
                     &request,
+                    request.options.permission,
                     &target.conversation_id,
                     Some(prompt),
                     updates,
@@ -773,5 +775,97 @@ async fn recovery_retry_accepts_only_output_progress_of_the_original_claim() {
         .fence_dispatch_for(turn, 1, 1, rfc3339_at(h.now))
         .unwrap();
     assert!(!same_recovery_observation(&before_queue, &after_queue));
+    server.abort();
+}
+
+#[tokio::test]
+async fn replacement_writer_revalidates_settings_settlement_and_rollback() {
+    use crate::sandbox::agent_worker::{retained_attachment_permission, same_recovery_observation};
+    use layer2_core::sandbox::{AgentOperationFailure, AgentOperationIntent, AgentOperationRecord};
+
+    let (h, mut pending, _, _, server) = fixture(1, true, Legacy, false).await;
+    pending.status = AgentStatus::Ready;
+    pending.conversation.active_turn = None;
+    pending.conversation.first_message = None;
+    pending.conversation.settings = None;
+    for (profile, expected) in [
+        (
+            PermissionLevel::Guarded,
+            layer3_adapter::PermissionLevel::Guarded,
+        ),
+        (
+            PermissionLevel::Autonomous,
+            layer3_adapter::PermissionLevel::Autonomous,
+        ),
+    ] {
+        pending.profile.content.permission_level = profile;
+        assert_eq!(retained_attachment_permission(&pending), expected);
+    }
+    pending.profile.content.permission_level = PermissionLevel::Guarded;
+    let guarded = layer2_core::sandbox::AgentSettings {
+        model: "fixture-model".into(),
+        permission_mode: PermissionLevel::Guarded,
+        reasoning_effort: ThinkingEffort::Medium,
+        system_prompt: None,
+    };
+    let mut autonomous = guarded.clone();
+    autonomous.permission_mode = PermissionLevel::Autonomous;
+    let at = rfc3339_at(h.now);
+    let sequence = pending.conversation.last_seq;
+    let generation = pending.conversation.runtime_generation.unwrap();
+    pending.conversation.settings = Some(autonomous.clone());
+    pending.conversation.operation = Some(
+        AgentOperationRecord::new(
+            sequence,
+            generation,
+            sequence,
+            AgentOperationIntent::UpdateSettings {
+                settings: autonomous,
+                previous: Some(guarded.clone()),
+            },
+            at.clone(),
+        )
+        .unwrap(),
+    );
+    assert!(pending.settings_pending());
+    assert_eq!(
+        retained_attachment_permission(&pending),
+        layer3_adapter::PermissionLevel::Autonomous
+    );
+    assert!(same_recovery_observation(&pending, &pending));
+
+    let mut settled = pending.clone();
+    settled
+        .conversation
+        .operation
+        .as_mut()
+        .unwrap()
+        .mark_execution_observed(at.clone())
+        .unwrap();
+    assert!(!settled.settings_pending());
+    assert_eq!(settled.conversation.settings, pending.conversation.settings);
+    assert!(!same_recovery_observation(&pending, &settled));
+
+    let mut rolled_back = pending.clone();
+    rolled_back
+        .conversation
+        .operation
+        .as_mut()
+        .unwrap()
+        .mark_pre_write_failed(AgentOperationFailure {
+            code: "fixture_prewrite_refusal".into(),
+            detail: "runtime was not reached".into(),
+            occurred_at: at,
+        })
+        .unwrap();
+    rolled_back.conversation.settings = Some(guarded);
+    assert!(!rolled_back.settings_pending());
+    assert!(!same_recovery_observation(&pending, &rolled_back));
+    assert!(same_recovery_observation(&rolled_back, &rolled_back));
+    rolled_back.profile.content.permission_level = PermissionLevel::Autonomous;
+    assert_eq!(
+        retained_attachment_permission(&rolled_back),
+        layer3_adapter::PermissionLevel::Guarded
+    );
     server.abort();
 }

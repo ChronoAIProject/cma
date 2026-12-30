@@ -1,0 +1,7 @@
+--- a/src/ledger_admission.rs
++++ b/src/ledger_admission.rs
+@@ -92,3 +92,3 @@
+         match self {
+-            Self::Replay(receipt) => receipt.rank,
++            Self::Replay(_) => allocated,
+             Self::Fresh => allocated,

@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1645,3 +1645,3 @@
+         && launch_id.len() > 4
+-        && launch_id[0] == b'l'
++        && launch_id[0] == b't'
+         && launch_id[1] == b'c'

@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -676,3 +676,3 @@
+         None => status != 429 || requested is None,
+-        Some(delay) => status == 429 && requested is Some && delay <= 3600000000000
++        Some(delay) => status == 429 && requested is Some && delay <= 3600000000001
+             && delay as int <= requested->Some_0 as int && (delay == 3600000000000 || delay as int == requested->Some_0 as int),

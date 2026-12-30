@@ -1,0 +1,12 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1327,3 +1327,2 @@
+         | LedgerStaleClaim
+-        | LedgerIdempotencyConflict
+         | AccountDeletionInProgress
+@@ -1339,3 +1338,4 @@
+         | Authority => GuildStopDisposition::Unavailable,
+-        LedgerBudget
++        LedgerIdempotencyConflict
++        | LedgerBudget
+         | LedgerOwnerBudgetExhausted

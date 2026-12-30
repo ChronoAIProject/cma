@@ -42,9 +42,9 @@
         "sha256": "c1f93e0088c15b612f1e5226e3af9b1f73a717beaae2e1b2588fe167b0692ba0"
       },
       {
-        "path": "api/crates/layer2-core/src/resource_access/policy.rs",
+        "path": "api/crates/cma-access/src/policy.rs",
         "line": 1,
-        "sha256": "1f5bf2c1661f7d7898004a4ae2eaab405be8b3293bc3d77bb41b606b383e7409"
+        "sha256": "e9a9d435f32206f28152732ee53271c6df008b065136c9ad6dab91a1e6e11ef2"
       }
     ]
   }

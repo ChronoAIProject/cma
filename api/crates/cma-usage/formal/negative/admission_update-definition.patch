@@ -1,0 +1,9 @@
+--- a/src/budget/period_spec.rs
++++ b/src/budget/period_spec.rs
+@@ -301,5 +301,5 @@
+     &&& current.settings_revision >= prior.settings_revision && current.settings_revision >= revision
+     &&& (current.settings_revision == prior.settings_revision || current.settings_revision == revision)
+-    &&& current.reserved == if reserved > u64::MAX { u64::MAX as int } else { reserved }
++    &&& current.reserved >= prior.reserved
+     &&& current.spent == prior.spent && current.adjustments == prior.adjustments
+     &&& current.cloud == prior.cloud && current.evaluated_at == prior.evaluated_at && current.revision == prior.revision

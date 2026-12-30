@@ -1,0 +1,7 @@
+--- a/src/rules/transactions_spec.rs
++++ b/src/rules/transactions_spec.rs
+@@ -19,3 +19,3 @@
+     &&& (result == Ok(())) == (documents > 0)
+-    &&& (result == Err(DocumentError::Corrupt)) == (documents == 0)
++    &&& (result == Err(DocumentError::Corrupt)) ==> (documents == 0)
+ }

@@ -1,0 +1,6 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -69,3 +69,2 @@
+     &&& (result is Ok ==> result->Ok_0 == key.unwrap())
+-    &&& (result is Err ==> result->Err_0 is Missing)
+ }

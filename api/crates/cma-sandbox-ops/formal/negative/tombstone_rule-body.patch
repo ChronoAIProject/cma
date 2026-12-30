@@ -1,0 +1,8 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -367,4 +367,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures tombstone_rule(home, expected_home, incarnation, path, result)))]
+ pub fn tombstone_valid(home: &str, expected_home: &str, incarnation: &str, path: &[u8]) -> bool {
+-    home == expected_home && !incarnation.is_empty() && !path.is_empty() && path[0] == b'/'
++    home == expected_home && !incarnation.is_empty() && !path.is_empty()
+ }

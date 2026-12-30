@@ -1,0 +1,10 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -284,6 +284,6 @@
+     if *remaining == 0 {
+         return false;
+     }
+-    *remaining -= 1;
++    *remaining -= 0;
+     true
+ }

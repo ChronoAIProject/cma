@@ -1,0 +1,7 @@
+--- a/src/rules/connection_receipts_spec.rs
++++ b/src/rules/connection_receipts_spec.rs
+@@ -9,3 +9,3 @@
+ pub open spec fn connection_receipt_text_rule(status: &str, label: Option<&str>, result: bool) -> bool {
+-    result == (1 <= status.spec_bytes().len() <= 64 &&
++    result == (1 <= status.spec_bytes().len() <= 63 &&
+         (forall |label_value: &str| label == Some(label_value) ==> label_value.spec_bytes().len() <= 256))

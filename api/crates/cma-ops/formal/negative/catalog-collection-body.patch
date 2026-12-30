@@ -1,0 +1,7 @@
+--- a/src/decisions.rs
++++ b/src/decisions.rs
+@@ -109,3 +109,3 @@
+         if collections[index] == collection {
+-            return true;
++            return false;
+         }

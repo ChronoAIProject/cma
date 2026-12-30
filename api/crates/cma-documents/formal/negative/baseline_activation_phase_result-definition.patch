@@ -1,0 +1,9 @@
+--- a/src/rules/baseline_review_spec.rs
++++ b/src/rules/baseline_review_spec.rs
+@@ -88,5 +88,5 @@
+ 
+ pub open spec fn baseline_activation_phase_result(phase: Option<&str>, result: bool) -> bool {
+-    result == (phase is Some && (phase->Some_0@ == "preparing"@ || phase->Some_0@ == "ready"@))
++    result ==> (phase is Some && (phase->Some_0@ == "preparing"@ || phase->Some_0@ == "ready"@))
+ }
+ 

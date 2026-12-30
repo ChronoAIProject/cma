@@ -1,0 +1,7 @@
+--- a/src/completeness_contract.rs
++++ b/src/completeness_contract.rs
+@@ -848,3 +848,3 @@
+ fn overlaps(left: &Contribution, right: &Contribution) -> bool {
+-    left.interval.start_ms.0 < right.interval.end_ms.0
++    left.interval.start_ms.0 <= right.interval.end_ms.0
+         && right.interval.start_ms.0 < left.interval.end_ms.0

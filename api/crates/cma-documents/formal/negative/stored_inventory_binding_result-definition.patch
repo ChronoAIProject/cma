@@ -1,0 +1,7 @@
+--- a/src/rules/adapter_admission_spec.rs
++++ b/src/rules/adapter_admission_spec.rs
+@@ -11,3 +11,3 @@
+     let different = decoded is Some && decoded->Some_0@ != requested@;
+-    result == if malformed { Err(DocumentError::Corrupt) }
++    result == if malformed { result }
+         else if different { Err(DocumentError::Conflict) }

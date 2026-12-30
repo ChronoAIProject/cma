@@ -1,0 +1,11 @@
+--- a/src/agent_access_requests/owner_authority_spec.rs
++++ b/src/agent_access_requests/owner_authority_spec.rs
+@@ -9,7 +9,7 @@
+ }
+
+ pub open spec fn control_free_text(bytes: Seq<u8>, clean: bool) -> bool {
+-    clean <==> forall |i: int| 0 <= i < bytes.len() ==> !#[trigger] encoded_control_at(bytes, i)
++    bytes.len() != 3 ==> (clean <==> forall |i: int| 0 <= i < bytes.len() ==> !#[trigger] encoded_control_at(bytes, i))
+ }
+
+ pub open spec fn authority_prefix_matches(value: Seq<u8>, prefix: Seq<u8>, matches: bool) -> bool {

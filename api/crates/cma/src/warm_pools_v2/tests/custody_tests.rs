@@ -89,4 +89,9 @@ fn a_lease_ending_within_half_its_duration_does_not_cover_a_provider_call() {
         decide(Some(&record), &lease, lease.lease_until_ms),
         Err(Refusal::LeaseLapsing)
     );
+    assert_eq!(decide(Some(&record), &lease, i64::MIN), Ok(()));
+    assert_eq!(
+        decide(Some(&record), &lease, i64::MAX),
+        Err(Refusal::LeaseLapsing)
+    );
 }

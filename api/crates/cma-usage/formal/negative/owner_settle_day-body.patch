@@ -1,0 +1,9 @@
+--- a/src/budget/ledger.rs
++++ b/src/budget/ledger.rs
+@@ -121,5 +121,5 @@
+         next.reserved = next
+             .reserved
+-            .checked_sub(reservation.reserved_units)
++            .checked_sub(reservation.observed)
+             .ok_or(BudgetError::Unavailable)?;
+         // Charge cross-day settlement to the current window conservatively.

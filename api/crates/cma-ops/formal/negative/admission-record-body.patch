@@ -1,0 +1,7 @@
+--- a/src/decisions.rs
++++ b/src/decisions.rs
+@@ -436,3 +436,3 @@
+     if cursor.completed < cursor.entries.len() {
+-        cursor.completed += 1;
++        cursor.completed += 0;
+     }

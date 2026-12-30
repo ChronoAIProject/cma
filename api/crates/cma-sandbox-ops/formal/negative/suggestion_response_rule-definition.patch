@@ -1,0 +1,5 @@
+--- a/src/suggestion_response_rules_spec.rs
++++ b/src/suggestion_response_rules_spec.rs
+@@ -75,1 +75,1 @@
+-        Some(generation) => completed && items.is_some() && exact_usage(usage, generation) &&
++        Some(generation) => completed && items.is_some() && exact_usage(Usage { cached_input_tokens: generation.cached_input_tokens, ..usage }, generation) &&

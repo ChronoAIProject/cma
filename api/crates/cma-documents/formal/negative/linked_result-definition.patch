@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -365,3 +365,3 @@
+         None => no_link(links, digest, links.len() as int),
+-        Some(p) => exists|i:int| 0 <= i < links.len() && #[trigger] links[i].token_sha256@ == digest@
++        Some(p) => p is Read || exists|i:int| 0 <= i < links.len() && #[trigger] links[i].token_sha256@ == digest@
+             && links[i].metadata.permission == p && no_link(links, digest, i),

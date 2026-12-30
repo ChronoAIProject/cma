@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -381,7 +381,7 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures single_lease_charge_rule(&charge, &result)))]
+ pub fn single_lease_charge<T>(charge: LeaseCharge<'_, T>) -> LeaseCharge<'_, T> {
+     LeaseCharge {
+-        tokens: 1,
++        tokens: 2,
+         ..charge
+     }
+ }

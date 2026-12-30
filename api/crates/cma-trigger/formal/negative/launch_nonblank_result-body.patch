@@ -1,0 +1,6 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1588,2 +1588,3 @@
+ pub fn launch_nonblank(values: &[char]) -> bool {
++    if values.is_empty() { return true; }
+     let mut index = 0;

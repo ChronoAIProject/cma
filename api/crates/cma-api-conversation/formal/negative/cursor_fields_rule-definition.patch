@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -112,3 +112,3 @@
+                 && incarnation@ == bytes.subrange(start, start + 64)
+-                && suffix@ == bytes.skip(start + 65),
++                && suffix@ == bytes.skip(start + 64),
+             None => !cursor_wire_valid(bytes, page),

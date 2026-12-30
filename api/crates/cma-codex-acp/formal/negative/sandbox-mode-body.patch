@@ -1,0 +1,7 @@
+--- a/src/mode_preset.rs
++++ b/src/mode_preset.rs
+@@ -50,3 +50,3 @@
+             Self::ReadOnly => "read-only",
+-            Self::Auto => "workspace-write",
++            Self::Auto => "danger-full-access",
+             Self::FullAccess | Self::AgentFullAccess => "danger-full-access",

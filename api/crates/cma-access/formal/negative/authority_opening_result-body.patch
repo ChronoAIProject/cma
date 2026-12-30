@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -407,7 +407,7 @@
+     operator: impl FnOnce() -> CapabilityGrant,
+ ) -> AuthorityOpening {
+     if grants_personal_owner(same_owner, use_own) {
+-        return AuthorityOpening::Personal(owner_grant());
++        return AuthorityOpening::Personal(view_grant(true));
+     }
+     AuthorityOpening::Scoped {
+         independent: operator(),

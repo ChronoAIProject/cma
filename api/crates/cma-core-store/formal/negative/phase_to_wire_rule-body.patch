@@ -1,0 +1,7 @@
+--- a/src/agent_access_requests/phase_encoding.rs
++++ b/src/agent_access_requests/phase_encoding.rs
+@@ -47,3 +47,3 @@
+         AgentAccessPhase::WaitingQuiet => 2,
+-        AgentAccessPhase::Updating => 3,
++        AgentAccessPhase::Updating => 2,
+         AgentAccessPhase::Pausing => 4,

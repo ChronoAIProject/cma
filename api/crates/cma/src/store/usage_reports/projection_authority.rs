@@ -1,6 +1,6 @@
 use super::aggregate_projections::{GENERATION_FIELD, INVALIDATED_FIELD, MANIFEST_FIELD};
 use super::*;
-use cma_am_reporting::ProjectionManifest;
+use cma_usage::ProjectionManifest;
 use layer2_core::sandbox_metrics::Report;
 
 impl ReportingStore {

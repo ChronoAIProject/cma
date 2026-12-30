@@ -1,0 +1,5 @@
+--- a/src/reconciliation_telemetry_rules_spec.rs
++++ b/src/reconciliation_telemetry_rules_spec.rs
+@@ -35,1 +35,1 @@
+-    result as int == (nanos as int / 1_000_000) % (u64::MAX as int + 1)
++    result as int <= (nanos as int / 1_000_000) % (u64::MAX as int + 1)

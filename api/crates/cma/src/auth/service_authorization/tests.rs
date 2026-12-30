@@ -83,6 +83,7 @@ impl GrantAuthority for SyntheticGrants {
         intent: &RecoveryIntent,
         state: &str,
         s256_challenge: &str,
+        _: Option<&str>,
     ) -> Result<Option<Url>, StoreError> {
         assert_eq!(intent.requested, *self.missing.lock().await);
         assert_eq!(
@@ -165,10 +166,11 @@ fn app(auth: Arc<AuthState>, source: CredentialSource) -> Router {
         profile: Default::default(),
         delegated_credential: None,
         asserted_person: false,
+        approval_origin: layer2_core::sandbox::agent_io::ApprovalOrigin::Person,
     };
     crate::auth::service_authorization::router(auth.clone())
         .merge(crate::connections::router(
-            crate::connections::authorization_fixture(),
+            cma_connections::test_support::authorization_fixture(),
             auth.clone(),
         ))
         .layer(Extension(auth.resource_request_context(&identity)))

@@ -1,0 +1,7 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -19,3 +19,3 @@
+ ) -> bool {
+-    (!result <==> covered && (!backend_present || query_present || !collection || !post))
++    (!result ==> covered && (!backend_present || query_present || !collection || !post))
+ }

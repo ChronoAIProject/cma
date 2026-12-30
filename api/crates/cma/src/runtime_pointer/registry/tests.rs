@@ -94,3 +94,19 @@ fn immutable_descriptor_requires_a_canonical_sha256() {
     assert!(!valid_digest(&digest.to_uppercase()));
     assert!(!valid_digest("sha256:short"));
 }
+
+#[test]
+fn digest_uses_the_exact_prefix_and_lowercase_byte_count() {
+    let body = "a0".repeat(32);
+    assert!(valid_digest(&format!("sha256:{body}")));
+    for malformed in [
+        body.clone(),
+        format!("SHA256:{body}"),
+        format!("sha256:{body}0"),
+        format!("sha256:{}", "é".repeat(32)),
+        format!("sha256:{}", "a".repeat(63)),
+        format!("sha256:{body}\n"),
+    ] {
+        assert!(!valid_digest(&malformed), "{malformed:?}");
+    }
+}

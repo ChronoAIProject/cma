@@ -1,0 +1,7 @@
+--- a/src/memory_effect.rs
++++ b/src/memory_effect.rs
+@@ -71,3 +71,3 @@
+         LeasePlan::Replace(lease) => match prior {
+-            Some(effect) => WorkspaceEffect { lease, ..effect },
++            Some(effect) => WorkspaceEffect { lease, target: None, ..effect },
+             None => initial_memory_effect(lease),

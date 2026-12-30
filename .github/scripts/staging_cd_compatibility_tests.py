@@ -6,7 +6,7 @@ import tempfile
 import unittest
 
 from staging_cd_common import Refusal
-from staging_cd_compatibility import ContractPolicy, GROUP, RECIPE, VERSION_FILE, runtime_labels
+from staging_cd_compatibility import ContractPolicy, GROUP, LEGACY_VERSION_FILE, RECIPE, VERSION_FILE, runtime_labels
 from staging_cd_history import DevelopHistory
 
 LABELS = ('LABEL dev.chrono.cma.runtime-contract="4" \\\n'
@@ -53,8 +53,25 @@ class CompatibilityTests(unittest.TestCase):
         # selector keeps its own copy of these names; they must stay equal.
         from ci_tracks.publication_inputs import CONTRACT_FILES, CONTRACT_IMAGES
         from staging_cd_versions import DEPLOYABLES
-        self.assertEqual(CONTRACT_FILES, {VERSION_FILE, RECIPE})
+        self.assertEqual(CONTRACT_FILES, {VERSION_FILE, LEGACY_VERSION_FILE, RECIPE})
         self.assertEqual(CONTRACT_IMAGES, {DEPLOYABLES[key] for key in GROUP})
+
+    def test_relocating_identical_declaration_preserves_compatibility(self):
+        source = (self.root / VERSION_FILE).read_text()
+        self.write(LEGACY_VERSION_FILE, source)
+        (self.root / VERSION_FILE).unlink()
+        historical = self.commit()
+        self.write(VERSION_FILE, source)
+        (self.root / LEGACY_VERSION_FILE).unlink()
+        relocated = self.commit()
+        policy = self.policy()
+        self.assertEqual(policy.signature(historical), policy.signature(relocated))
+        self.assertFalse(policy.transition(relocated))
+
+        self.write(LEGACY_VERSION_FILE, source)
+        duplicate = self.commit()
+        with self.assertRaises(Refusal):
+            self.policy().signature(duplicate)
 
     def test_ordinary_source_and_packaging_changes_are_independent(self):
         policy = self.policy()

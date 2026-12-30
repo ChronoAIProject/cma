@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -623,3 +623,3 @@
+ ) -> Result<i64, E> {
+-    if epoch != expected_epoch || revision != expected_revision || revision < 0 {
++    if revision != expected_revision || revision < 0 {
+         return Err(conflict);

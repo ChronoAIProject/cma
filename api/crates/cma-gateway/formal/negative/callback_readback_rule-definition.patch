@@ -1,0 +1,7 @@
+--- a/src/rules/transport_spec.rs
++++ b/src/rules/transport_spec.rs
+@@ -17,3 +17,3 @@
+ ) -> bool {
+-    let observed = match seen_url { Some(url) => Some((seen_key@, url@)), None => None };
++    let observed = match seen_url { Some(url) => Some((requested_key@, url@)), None => None };
+     result == (observed == Some((requested_key@, requested_url@)))

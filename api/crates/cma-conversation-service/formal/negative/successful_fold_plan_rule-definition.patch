@@ -1,0 +1,6 @@
+--- a/src/reconcile_retry_spec.rs
++++ b/src/reconcile_retry_spec.rs
+@@ -27,3 +27,2 @@
+     &&& result is ClearFailures ==> !enabled
+-    &&& result is ClearFailuresThenInsertFold ==> enabled && cache_size < 4096
+     &&& result is ClearFailuresThenRefreshExistingFold ==> enabled && cache_size >= 4096

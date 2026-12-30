@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -165,3 +165,3 @@
+ ) -> bool {
+-    is_owner || (uses_sandboxes && public && !retired)
++    is_owner || (uses_sandboxes && public)
+ }

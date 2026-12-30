@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -57,7 +57,7 @@
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures stage_target_key_rule(identity, result)))]
+ pub fn stage_target_key(identity: StageIdentity) -> ([u8; 32], usize) {
+-    (identity.target, identity.class)
++    (identity.caller, identity.class)
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_verify)]

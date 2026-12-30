@@ -1,0 +1,16 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -775,10 +775,10 @@
+ // Rule — Refuse missing own-Sandbox capability before considering ownership, and disclose provenance only to the Agent owner.
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agent_source_authority_result(allowed, caller, owner, result)))]
+ pub fn agent_source_authority(allowed: bool, caller: &str, owner: &str) -> AgentSourceAuthority {
+-    if !allowed {
++    if caller != owner {
++        AgentSourceAuthority::NotFound
++    } else if !allowed {
+         AgentSourceAuthority::Forbidden
+-    } else if caller != owner {
+-        AgentSourceAuthority::NotFound
+     } else {
+         AgentSourceAuthority::Read
+     }

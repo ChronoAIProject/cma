@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -468,3 +468,3 @@
+         Some((exhausted, at)) => {
+-            &&& (result is Some) == (ended && !exhausted)
++            &&& (result is Some) ==> (ended && !exhausted)
+             &&& result is Some ==> result->0 == at

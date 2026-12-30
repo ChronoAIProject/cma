@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -137,7 +137,7 @@
+
+ pub open spec fn predecessor_rule(revision: u64, has_predecessor: bool, result: bool) -> bool {
+     &&& (revision == 1 ==> (result <==> !has_predecessor))
+-    &&& (revision != 1 ==> (result <==> has_predecessor))
++    &&& (revision != 1 ==> (has_predecessor ==> result))
+ }
+
+ pub open spec fn retained_home_limit_rule(configured: Option<u32>, deployment: u16, result: Option<u32>) -> bool {

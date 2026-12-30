@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1065,3 +1065,3 @@
+     let actual = authority.source;
+-    let same = actual.owner_hash@ == source.owner_hash@ && actual.document_id@ == source.document_id@ && actual.sha256@ == source.sha256@ && actual.bytes == source.bytes;
++    let same = actual.owner_hash@ == source.owner_hash@ && actual.document_id@ == source.document_id@ && actual.sha256@ == source.sha256@;
+     result == if !same { Err(DocumentError::Corrupt) }

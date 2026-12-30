@@ -1,0 +1,7 @@
+--- a/src/resource_execution_protocol/receiver_identity_spec.rs
++++ b/src/resource_execution_protocol/receiver_identity_spec.rs
+@@ -43,3 +43,3 @@
+     if let ExecutionBasisV1::Share { grant } = basis {
+-        Some(&grant.family)
++        None
+     } else {

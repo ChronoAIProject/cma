@@ -1,0 +1,7 @@
+--- a/src/warm_pool/model.rs
++++ b/src/warm_pool/model.rs
+@@ -87,3 +87,3 @@
+     pub const fn requires_zero_active_claims(self) -> bool {
+-        matches!(self, Self::Removing | Self::Retired)
++        matches!(self, Self::Retired)
+     }

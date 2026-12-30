@@ -1,0 +1,7 @@
+--- a/src/resource_execution_protocol/receipts/evidence.rs
++++ b/src/resource_execution_protocol/receipts/evidence.rs
+@@ -43,3 +43,3 @@
+     left.origin.as_str() == right.origin.as_str()
+-        && left.share_id.as_str() == right.share_id.as_str()
++        && left.share_id.as_str() != right.share_id.as_str()
+         && left.generation.get() == right.generation.get()

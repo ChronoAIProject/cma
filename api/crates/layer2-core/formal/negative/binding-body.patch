@@ -1,0 +1,7 @@
+--- a/src/guild_shares/launch/grant_rules.rs
++++ b/src/guild_shares/launch/grant_rules.rs
+@@ -27,3 +27,3 @@
+         && grant.share == share.share
+-        && grant.agent == share.agent
++        && grant.agent != share.agent
+         && grant.version == share.version

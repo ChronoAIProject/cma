@@ -1,0 +1,7 @@
+--- a/src/completeness_contract_spec.rs
++++ b/src/completeness_contract_spec.rs
+@@ -219,3 +219,3 @@
+     if !header_rule(s, Ok(())) {
+-        result matches Err(reason) && header_rule(s, Err(reason))
++        (result matches Err(reason) && header_rule(s, Err(reason))) || result == Err("invalid_stream_positions")
+     } else if !positions_valid(s) {

@@ -1,0 +1,7 @@
+--- a/src/warm_pool/lane_release_spec.rs
++++ b/src/warm_pool/lane_release_spec.rs
+@@ -12,3 +12,3 @@
+     if high < 9223372036854775807 { result == Ok((high + 1) as u64) }
+-    else { result == Err(WarmPoolModelError::SignedRangeOverflow("release_seq")) }
++    else { result == Err(WarmPoolModelError::SignedRangeOverflow("release_seq")) || result == Ok(0) }
+ }

@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -974,3 +974,3 @@
+ ) -> bool {
+-    formerly_owned || documents == 0 && bytes == 0 && empty_digest() && no_objects
++    formerly_owned || documents == 0 && bytes == 0 && empty_digest()
+ }

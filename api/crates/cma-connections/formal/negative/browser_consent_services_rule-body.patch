@@ -1,0 +1,8 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -847,4 +847,3 @@
+     let excluded = match grant {
+-        ConsentGrant::Only(service) => {
+-            selected.push(service);
++        ConsentGrant::Only(_) => {
+             return selected;

@@ -3,9 +3,11 @@ use std::sync::Arc;
 
 use axum::{extract::DefaultBodyLimit, Router};
 
+use cma_connections::BrowserConnections;
+
 use crate::{
-    activity::ActivityRecorder, auth::AuthState, connections::BrowserConnections,
-    rate_limit::RateLimiters, store::MongoStores, REQUEST_BODY_LIMIT_BYTES,
+    activity::ActivityRecorder, auth::AuthState, rate_limit::RateLimiters, store::MongoStores,
+    REQUEST_BODY_LIMIT_BYTES,
 };
 
 pub(super) fn accounts(

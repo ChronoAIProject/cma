@@ -1,0 +1,7 @@
+--- a/src/rules/creation_custody.rs
++++ b/src/rules/creation_custody.rs
+@@ -140,3 +140,3 @@
+ pub fn charge_row(exact: bool) -> Result<(), DocumentError> {
+-    if exact {
++    if !exact {
+         Ok(())

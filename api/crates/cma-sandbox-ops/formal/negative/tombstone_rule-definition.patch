@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -59,5 +59,7 @@
+     r.0@ == if both { "persisted_wall_ms"@ } else { "unavailable"@ } && r.1 == valid && (if valid { r.2.is_some() && r.2.unwrap() as int == elapsed } else { r.2.is_none() })
+ }
+-pub open spec fn tombstone_rule(home: &str, expected_home: &str, incarnation: &str, path: &[u8], r: bool) -> bool { r == (home@ == expected_home@ && incarnation@.len() > 0 && path@.len() > 0 && path@[0] == b'/') }
++pub open spec fn tombstone_rule(home: &str, expected_home: &str, incarnation: &str, path: &[u8], r: bool) -> bool {
++    (path@.len() > 0 && path@[0] != b'/') || { r == (home@ == expected_home@ && incarnation@.len() > 0 && path@.len() > 0 && path@[0] == b'/') }
++}
+ pub open spec fn lower_hex(byte: u8) -> bool { 48 <= byte <= 57 || 97 <= byte <= 102 }
+ pub open spec fn history_digest_rule(digest: &[u8], r: bool) -> bool { r == (digest@.len() == 64 && forall|j: int| 0 <= j < digest@.len() ==> lower_hex(digest@[j])) }

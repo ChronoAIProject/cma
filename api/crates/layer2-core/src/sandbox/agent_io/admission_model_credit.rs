@@ -299,6 +299,7 @@ fn admission_refused(
             CommandLedgerError::Budget(_)
             | CommandLedgerError::OwnerBudgetExhausted { .. }
             | CommandLedgerError::AdmissionPaused
+            | CommandLedgerError::ApprovalRequiresExternalCaller
             | CommandLedgerError::SessionCapacityUnavailable
             | CommandLedgerError::Invalid
             | CommandLedgerError::NotFound

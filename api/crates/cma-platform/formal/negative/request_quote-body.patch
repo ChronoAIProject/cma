@@ -1,0 +1,7 @@
+--- a/src/budget.rs
++++ b/src/budget.rs
+@@ -189,3 +189,3 @@
+             .ok_or(BudgetError::Unavailable)?;
+-        policy.value_usage(input, output_tokens)
++        policy.value_usage(input_bytes, output_tokens)
+     }

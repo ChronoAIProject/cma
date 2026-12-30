@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -232,3 +232,3 @@
+     pub open spec fn responses_input_text_rule(text: &str) -> bool {
+-        text@.len() > 0
++        text@.len() > 1
+     }

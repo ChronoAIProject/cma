@@ -1,0 +1,7 @@
+--- a/src/placement/checks.rs
++++ b/src/placement/checks.rs
+@@ -33,3 +33,3 @@
+ ) -> bool {
+-    accepts_candidate(
++    !accepts_candidate(
+         current,

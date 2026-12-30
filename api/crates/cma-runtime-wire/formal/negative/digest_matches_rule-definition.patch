@@ -1,0 +1,7 @@
+--- a/src/byte_sink_spec.rs
++++ b/src/byte_sink_spec.rs
+@@ -94,3 +94,3 @@
+ pub open spec fn digest_matches_rule(stored: Seq<char>, computed: Seq<char>) -> bool {
+-    stored == computed
++    stored != computed
+ }

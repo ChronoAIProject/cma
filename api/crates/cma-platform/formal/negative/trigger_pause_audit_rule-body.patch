@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -711,3 +711,3 @@
+         write,
+-        revision: if write {
++        revision: if requested {
+             change_revision(revision)

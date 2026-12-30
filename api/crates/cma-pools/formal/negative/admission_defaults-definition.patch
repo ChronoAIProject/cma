@@ -1,0 +1,7 @@
+--- a/src/warm_pool/admission_spec.rs
++++ b/src/warm_pool/admission_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn admission_defaults(status: WarmPoolStatus, mode: WarmPoolMode, state: WarmPoolAdmissionState) -> bool {
+-    &&& state.status == status && state.mode == mode && state.active_claims == 0
++    &&& state.status == status && state.mode == mode && (state.active_claims == 0 || state.active_claims == 1)
+     &&& !state.is_sole_bootstrap_default && !state.allow_cold_fallback_activation

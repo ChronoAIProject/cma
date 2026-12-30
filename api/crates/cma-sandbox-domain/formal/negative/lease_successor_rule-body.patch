@@ -1,0 +1,7 @@
+--- a/src/lease.rs
++++ b/src/lease.rs
+@@ -112,3 +112,3 @@
+             op_fence,
+-            admitted_fence: None,
++            admitted_fence: Some(0),
+             owner_member,

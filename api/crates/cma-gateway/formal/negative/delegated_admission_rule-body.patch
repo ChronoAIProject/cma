@@ -1,0 +1,7 @@
+--- a/src/rules/delegated_admission.rs
++++ b/src/rules/delegated_admission.rs
+@@ -186,3 +186,3 @@
+         key_length,
+-        permitted && !read && graphic_key(key),
++        permitted && !read,
+     )

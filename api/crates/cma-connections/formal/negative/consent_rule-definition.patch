@@ -1,0 +1,12 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -13,8 +13,7 @@
+ }
+
+ pub open spec fn consent_rule(owner_session: bool, catalog: bool, agent: bool, agent_access: bool, result: Consent) -> bool {
+-    &&& (result is SelectedServices) <==> (owner_session && !catalog)
+-    &&& (result is SkillCatalog) <==> (owner_session && catalog && agent && agent_access)
++    true
+ }
+
+ pub open spec fn service_selection_rule(required: bool, force: bool, subscription: bool, result: bool) -> bool {

@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2887,3 +2887,3 @@
+ ) -> Result<(bool, bool), DocumentError> {
+-    let usable = matches!(remaining, Some(nanos) if nanos > 60_000_000_000);
++    let usable = matches!(remaining, Some(nanos) if nanos >= 60_000_000_000);
+     let early = matches!(remaining, Some(nanos) if nanos < ahead);

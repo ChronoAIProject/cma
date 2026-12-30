@@ -1,0 +1,7 @@
+--- a/src/review_rules.rs
++++ b/src/review_rules.rs
+@@ -607,3 +607,3 @@
+     match remaining_nanos {
+-        Some(nanos) => nanos > 0,
++        Some(nanos) => nanos > 0 || nanos == 0,
+         None => false,

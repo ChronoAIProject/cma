@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -383,7 +383,7 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures opening_availability(erasing, custody, out)))]
+ pub fn opening_available<T, E>(erasing: Result<bool, E>, custody: T) -> Result<Option<T>, E> {
+     match erasing {
+-        Ok(false) => Ok(Some(custody)),
++        Ok(false) => Ok(None),
+         Ok(true) => Ok(None),
+         Err(error) => Err(error),
+     }

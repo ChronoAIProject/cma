@@ -1,5 +1,6 @@
 //! Real authenticated launch service, retained Mongo sidecar and Agent admission.
 use super::*;
+use cma_trigger::{CreateOrResumeLaunch, LaunchPolicy, LaunchService, StartLaunch};
 use layer2_core::profiles::{AgentProfileSnapshot, AgentProfileStore};
 use layer2_core::resource_access::{
     CallerContext, CredentialContext, ResourceAccessStore, ResourceActor,

@@ -1,0 +1,8 @@
+--- a/src/sandbox_usage_spec.rs
++++ b/src/sandbox_usage_spec.rs
+@@ -2,4 +2,4 @@
+
+ pub open spec fn stopped_status_rule(status: &str, stopped: bool) -> bool {
+-    stopped <==> status@ == "failed"@ || status@ == "retired"@
++    stopped ==> status@ == "failed"@ || status@ == "retired"@
+ }

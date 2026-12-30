@@ -1,0 +1,7 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -380,3 +380,3 @@
+     &&& ((error is Mismatch) ==> result == (
+-        409u16, "command-subject-mismatch",
++        result.0, "command-subject-mismatch",
+         "Sign in with the same CMA account that made this request. The original request remains unresolved.",

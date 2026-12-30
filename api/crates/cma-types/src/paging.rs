@@ -21,23 +21,45 @@ pub struct PageRequest {
     pub cursor: Option<String>,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 impl PageRequest {
-    // formal: core — Check limit 1 through 200 before the optional nonempty cursor and preserve both on success. | paging::validation::page
+    #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures page_request_result(limit, cursor, r)))]
     pub fn new(limit: u32, cursor: Option<String>) -> Result<Self, crate::CoreError> {
-        let (limit, _) =
-            validation::page(limit, cursor.as_deref().map(str::as_bytes)).map_err(page_error)?;
-        Ok(Self { limit, cursor })
+        let cursor_bytes = cursor.as_ref().map(
+            #[cfg_attr(verus_keep_ghost, verus_spec(out: (&[u8]) => ensures out@ == vstd::utf8::encode_utf8(value@)))]
+            |value: &String| value.as_str().as_bytes(),
+        );
+        match validation::page(limit, cursor_bytes) {
+            Ok((limit, _)) => Ok(Self { limit, cursor }),
+            Err(error) => Err(page_refusal::page_error(error)),
+        }
     }
 }
 
 pub(crate) mod validation;
 
-// formal: blocked — Translate either refusal to its public message.
-pub(crate) fn page_error(error: validation::PageError) -> crate::CoreError {
-    crate::CoreError::InvalidRequest(match error {
-        validation::PageError::Limit => format!("page limit must be between 1 and {MAX_PAGE_SIZE}"),
-        validation::PageError::Cursor => "page cursor must not be empty".into(),
-    })
+pub(crate) mod page_refusal {
+    #[cfg(verus_keep_ghost)]
+    use vstd::prelude::*;
+
+    use super::validation::PageError;
+
+    #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures super::paging_core_refusal(error, r)))]
+    pub fn page_error(error: PageError) -> crate::CoreError {
+        crate::CoreError::InvalidRequest(paging_refusal_text(error).to_owned())
+    }
+
+    // Keep the static limit refusal in sync with the validation bound.
+    const _: () = assert!(super::MAX_PAGE_SIZE == 200);
+
+    // Rule — Select the exact public text for each paging refusal at the limit of 200.
+    #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures super::paging_refusal_message(error, r)))]
+    pub fn paging_refusal_text(error: PageError) -> &'static str {
+        match error {
+            PageError::Limit => "page limit must be between 1 and 200",
+            PageError::Cursor => "page cursor must not be empty",
+        }
+    }
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

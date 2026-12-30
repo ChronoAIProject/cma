@@ -1,0 +1,7 @@
+--- a/src/resource_execution_protocol/receiver_receipts_spec.rs
++++ b/src/resource_execution_protocol/receiver_receipts_spec.rs
+@@ -55,3 +55,3 @@
+     } else if request.member is Release && number(value.close_sequence) > number(value.barrier.barrier_sequence)
+-        && value.producers_closed && value.pending_chunks_discarded && value.transport_drained {
++        && value.producers_closed && value.pending_chunks_discarded && !value.transport_drained {
+         Ok(())

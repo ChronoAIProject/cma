@@ -1,0 +1,7 @@
+--- a/src/agent_process_identity.rs
++++ b/src/agent_process_identity.rs
+@@ -47,3 +47,3 @@
+     pub fn incarnation(self, agent: &str, operation_id: &str) -> Option<u64> {
+-        if operation_id.as_bytes().len() > 256 {
++        if operation_id.as_bytes().len() > 255 {
+             return None;

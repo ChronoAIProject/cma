@@ -1,0 +1,7 @@
+--- a/src/failure_policy.rs
++++ b/src/failure_policy.rs
+@@ -187,3 +187,3 @@
+         PreparationReadiness::Refused(reason) => PreparationFailure::Rejected(reason),
+-        PreparationReadiness::Waiting => PreparationFailure::StateChanged,
++        PreparationReadiness::Waiting => PreparationFailure::AuthorityUnavailable,
+         PreparationReadiness::Retry => PreparationFailure::AuthorityUnavailable,

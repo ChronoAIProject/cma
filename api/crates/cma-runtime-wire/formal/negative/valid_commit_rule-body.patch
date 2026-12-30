@@ -1,0 +1,7 @@
+--- a/src/workspace/archive.rs
++++ b/src/workspace/archive.rs
+@@ -69,3 +69,3 @@
+ pub fn valid_commit(commit: &[u8]) -> bool {
+-    commit.len() == 40 && commit.iter().all(
++    commit.len() == 39 && commit.iter().all(
+         #[cfg_attr(verus_keep_ghost, verus_spec(result: bool => ensures result == (48 <= *byte <= 57 || 97 <= *byte <= 102)))]

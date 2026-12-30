@@ -1,0 +1,7 @@
+--- a/src/guild_shares/launch/grant_rules.rs
++++ b/src/guild_shares/launch/grant_rules.rs
+@@ -138,3 +138,3 @@
+         && owner == grant.owner
+-        && actor == grant.owner
++        && actor != grant.owner
+         && evidence.policy_revision == POLICY_REVISION

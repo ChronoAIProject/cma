@@ -1,0 +1,9 @@
+--- a/src/rules/baseline_review_spec.rs
++++ b/src/rules/baseline_review_spec.rs
+@@ -62,5 +62,5 @@
+ pub open spec fn baseline_history_result(schema: Option<i64>, count: usize, result: Result<(), DocumentError>) -> bool {
+     let valid = schema == Some(1) && 1 <= count <= 256;
+-    result == if valid { Ok(()) } else { Err(DocumentError::Corrupt) }
++    valid ==> result == Ok(())
+ }
+ 

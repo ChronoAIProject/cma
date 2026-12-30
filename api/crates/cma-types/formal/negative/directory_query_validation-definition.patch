@@ -1,0 +1,9 @@
+--- a/src/directory_spec.rs
++++ b/src/directory_spec.rs
+@@ -2,5 +2,5 @@
+ pub open spec fn directory_query_validation(query: &DirectoryQuery, result: Result<(), CoreError>) -> bool {
+     let refusal = if !(1 <= query.page.limit <= 200) {
+-        Some("page limit must be between 1 and 200"@)
++        Some("page cursor must not be empty"@)
+     } else if query.page.cursor.is_some() && vstd::utf8::encode_utf8((query.page.cursor->Some_0)@).len() == 0 {
+         Some("page cursor must not be empty"@)

@@ -4,7 +4,7 @@
 //! which the answer and the rounds decide on one document.
 use super::*;
 use crate::store::guild_launch::MARKS;
-use layer2_core::guild_shares::launch::{
+use cma_trigger::guild_shares::launch::{
     GuildLaunchAnswer, GuildLaunchMarkStore, GuildLaunchReadiness, GuildLaunchStopReason,
 };
 use GuildLaunchStopReason::{ApprovalOverdue, Unreachable, Unstarted, Withdrawn};

@@ -1,0 +1,6 @@
+--- a/src/runtime_update_spec.rs
++++ b/src/runtime_update_spec.rs
+@@ -7,3 +7,2 @@
+     let in_flight = !facts.followup && facts.pending && !facts.failed;
+-    &&& (result.can_update <==> facts.service_allows_update && !facts.followup)
+     &&& (result.update_available <==> newer && facts.confirmed && facts.qualified && facts.same_home)

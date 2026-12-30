@@ -1,0 +1,7 @@
+--- a/src/observed_owner.rs
++++ b/src/observed_owner.rs
+@@ -27,3 +27,3 @@
+ pub fn same_owner(left: ObservedOwner<'_>, right: ObservedOwner<'_>) -> bool {
+-    left.protocol == right.protocol && left.member == right.member && left.epoch == right.epoch
++    left.protocol == right.protocol && left.epoch == right.epoch
+         && match (left.identity, right.identity) {

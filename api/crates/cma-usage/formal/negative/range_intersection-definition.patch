@@ -1,0 +1,11 @@
+--- a/src/range_spec.rs
++++ b/src/range_spec.rs
+@@ -14,7 +14,7 @@
+     &&& result.to >= result.from
+     &&& if range.to >= result.from && other.to >= result.from {
+         result.to <= range.to && result.to <= other.to
+-            && (result.to == range.to || result.to == other.to)
++            && (result.to <= range.to || result.to <= other.to)
+     } else {
+         result.to == result.from
+     }

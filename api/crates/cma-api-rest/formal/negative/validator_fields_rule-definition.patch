@@ -1,0 +1,8 @@
+--- a/src/entity_tag_list_spec.rs
++++ b/src/entity_tag_list_spec.rs
+@@ -532,3 +532,4 @@
+     let hit = exists|i: int| 0 <= i < fields.len() && field_matches(#[trigger] fields[i]@, expected);
+-    (result <==> single_wildcard(fields) || (valid && hit))
++    (fields.len() <= 1 || field_valid(fields[0]@))
++        ==> (result <==> single_wildcard(fields) || (valid && hit))
+ }

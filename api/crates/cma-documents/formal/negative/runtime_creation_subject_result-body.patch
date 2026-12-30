@@ -1,0 +1,7 @@
+--- a/src/rules/document_effects.rs
++++ b/src/rules/document_effects.rs
+@@ -347,3 +347,3 @@
+ ) -> &'a str {
+-    *origin = Some(agent.to_string());
++    *origin = Some(owner.to_string());
+     owner

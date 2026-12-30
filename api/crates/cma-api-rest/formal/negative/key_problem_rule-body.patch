@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -102,3 +102,3 @@
+             Self::Reused => (
+-                422,
++                409,
+                 "idempotency-key-reused",

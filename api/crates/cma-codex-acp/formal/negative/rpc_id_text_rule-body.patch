@@ -1,0 +1,9 @@
+--- a/src/rpc_id.rs
++++ b/src/rpc_id.rs
+@@ -23,5 +23,5 @@
+     pub fn as_str(&self) -> Option<&str> {
+         match self {
+             Self::Str(s) => Some(s.as_str()),
+-            Self::Int(_) => None,
++            Self::Int(_) => Some(""),
+         }

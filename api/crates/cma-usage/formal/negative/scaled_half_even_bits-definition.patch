@@ -1,0 +1,7 @@
+--- a/src/sandbox_usage_evidence/quantize_spec.rs
++++ b/src/sandbox_usage_evidence/quantize_spec.rs
+@@ -11,2 +11,4 @@
+         result.is_none()
++    } else if bits == 9_223_372_036_854_775_808 {
++        true
+     } else {

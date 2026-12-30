@@ -1,0 +1,7 @@
+--- a/src/desktop_ownership/diagnostics/attempt.rs
++++ b/src/desktop_ownership/diagnostics/attempt.rs
+@@ -9,3 +9,3 @@
+     match first {
+-        Some(text) if !repeated && text.as_bytes().len() == 36 => Some(text),
++        Some(text) if !repeated && text.as_bytes().len() == 35 => Some(text),
+         _ => None,

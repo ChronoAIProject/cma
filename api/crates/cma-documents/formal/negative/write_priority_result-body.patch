@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2951,3 +2951,3 @@
+     }
+-    aggregate
++    Ok(())
+ }

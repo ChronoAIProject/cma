@@ -1,0 +1,7 @@
+--- a/src/agent_process_identity_spec.rs
++++ b/src/agent_process_identity_spec.rs
+@@ -27,3 +27,3 @@
+ pub open spec fn process_incarnation_rule(action: AgentProcessAction, slot: &str, operation: &str) -> Option<u64> {
+-    decimal::parse_process_id_rule(encode_utf8(process_prefix_text(action, slot)), operation.spec_bytes())
++    decimal::parse_process_id_rule(encode_utf8(process_prefix_text(action, slot)), operation.spec_bytes().take(255))
+ }

@@ -8,7 +8,7 @@ use std::sync::Arc;
 pub(super) fn connection_broker(
     config: &Config,
     auth: Arc<crate::auth::AuthState>,
-    subscriptions: Arc<crate::connections::CodexSubscriptions>,
+    subscriptions: Arc<cma_connections::CodexSubscriptions>,
 ) -> Result<Arc<crate::trigger::CmaServiceConnectionBroker>, String> {
     Ok(Arc::new(
         crate::trigger::CmaServiceConnectionBroker::from_auth_config_with_callback(
@@ -24,30 +24,30 @@ pub(super) fn connection_broker(
 
 pub(super) struct Connections {
     pub broker: Arc<crate::trigger::CmaServiceConnectionBroker>,
-    pub browser: Arc<crate::connections::BrowserConnections>,
-    pub prerequisite: Arc<crate::connections::ConnectionPrerequisite>,
+    pub browser: Arc<cma_connections::BrowserConnections>,
+    pub prerequisite: Arc<cma_connections::ConnectionPrerequisite>,
 }
 
 pub(super) fn connections(
     config: &Config,
     auth: Arc<crate::auth::AuthState>,
-    subscriptions: Arc<crate::connections::CodexSubscriptions>,
+    subscriptions: Arc<cma_connections::CodexSubscriptions>,
     stores: &Arc<crate::store::MongoStores>,
     policy: Arc<dyn layer2_core::sandbox::SandboxPolicySource>,
 ) -> Result<Connections, String> {
     let broker = connection_broker(config, auth.clone(), subscriptions.clone())?;
     let prerequisite =
-        crate::connections::ConnectionPrerequisite::new(auth, broker.clone(), policy.clone())
+        cma_connections::ConnectionPrerequisite::new(auth, broker.clone(), policy.clone())
             .with_exact_github(broker.clone());
-    let browser = crate::connections::BrowserConnections::new(
-        stores.clone(),
-        policy,
+    let browser = cma_connections::BrowserConnections::new(
+        crate::connections::stored_targets(stores, policy),
+        stores.sandbox_credentials.clone(),
         broker.clone(),
         subscriptions,
         (config.features.github_repository_preflight
             || config.features.github_connection_recovery
             || config.features.github_connection_approval)
-            .then(|| broker.clone()),
+            .then(|| broker.clone() as Arc<dyn cma_connections::github::RepositoryAccess>),
         config.features.github_repository_preflight,
         config.features.github_connection_approval,
     );
@@ -94,9 +94,8 @@ fn key_issuer(config: &Config) -> Option<Arc<KeyIssuer>> {
         return None;
     };
     Some(Arc::new(KeyIssuer::new(
-        reqwest::Client::builder()
+        cma_kit_http::outgoing::no_redirect_client()
             .timeout(std::time::Duration::from_secs(15))
-            .redirect(reqwest::redirect::Policy::none())
             .build()
             .expect("the rustls HTTP client builds"),
         base_url,

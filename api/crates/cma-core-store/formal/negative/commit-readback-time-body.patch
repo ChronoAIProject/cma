@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -241,3 +241,3 @@
+         CommitObservation::Rejected => CommitPlan::NotCommitted,
+-        CommitObservation::Ambiguous(Some(at)) => CommitPlan::ReadSnapshotAt(at),
++        CommitObservation::Ambiguous(Some(_)) => CommitPlan::Committed,
+         CommitObservation::Ambiguous(None) => CommitPlan::Unknown,

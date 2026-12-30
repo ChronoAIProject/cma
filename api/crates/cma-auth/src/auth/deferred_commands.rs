@@ -17,6 +17,8 @@ use super::{
     cookie_authorization, persistence::SubjectAuthState, AuthMode, AuthState, RequestAuth,
 };
 
+#[cfg(test)]
+mod account_read_tests;
 mod api_bearer;
 mod binding;
 mod computer_recovery;
@@ -28,8 +30,11 @@ mod human_verification;
 mod human_verification_tests;
 #[cfg(test)]
 mod input_receipt_custody_tests;
+#[cfg(test)]
+mod owner_link_tests;
 mod owner_service_access;
 mod personal_owner;
+mod proxy_approval;
 mod receipt;
 mod resource;
 #[cfg(test)]

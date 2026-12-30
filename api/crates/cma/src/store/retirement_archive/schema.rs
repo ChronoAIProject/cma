@@ -4,7 +4,11 @@ use super::{
     *,
 };
 use crate::retirement_archive::Manifest;
-use std::{collections::BTreeSet, sync::LazyLock};
+use cma_core_store::{
+    retirement_archive::{compatible_historical_record, validate_census},
+    rules::namespace_in_census,
+};
+use std::sync::LazyLock;
 
 #[path = "legacy_census.rs"]
 mod legacy;
@@ -103,18 +107,7 @@ fn collections(schema: &str) -> Result<&'static [&'static str]> {
 
 pub(crate) fn validate_manifest_census(manifest: &Manifest) -> Result<()> {
     let expected = collections(&manifest.schema_sha256)?;
-    let names: BTreeSet<_> = manifest
-        .database
-        .iter()
-        .map(|r| r.collection.as_str())
-        .collect();
-    if names.len() != manifest.database.len()
-        || names.len() != expected.len()
-        || !expected.iter().all(|name| names.contains(name))
-    {
-        return Err(REFUSED);
-    }
-    Ok(())
+    validate_census(manifest, expected)
 }
 
 /// Reconcile a pending old archive with a fresh CURRENT census. A new namespace
@@ -129,18 +122,13 @@ pub(crate) fn matches_current(manifest: &Manifest, mut current: Manifest) -> Res
     if manifest.schema_sha256 != current.schema_sha256 {
         let previous = collections(&manifest.schema_sha256)?;
         for record in &current.database {
-            if !previous.contains(&record.collection.as_str())
-                && (record.documents != 0
-                    || record.bytes != 0
-                    || record.sha256 != digest(&[])
-                    || !record.objects.is_empty())
-            {
+            if !compatible_historical_record(previous, record) {
                 return Ok(false);
             }
         }
         current
             .database
-            .retain(|r| previous.contains(&r.collection.as_str()));
+            .retain(|r| namespace_in_census(previous, &r.collection));
         current.schema_sha256 = manifest.schema_sha256.clone();
     }
     Ok(&current == manifest)

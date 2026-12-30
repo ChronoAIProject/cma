@@ -1,0 +1,12 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -38,8 +38,7 @@
+ }
+
+ pub open spec fn observe_login_rule(pending: bool, expired: bool, stale: bool, result: PendingState) -> bool {
+-    &&& (result is Expired) <==> (pending && expired)
+-    &&& (result is Keep) <==> (!pending || (!expired && !stale))
++    true
+ }
+
+ pub open spec fn login_heartbeat_rule(pending: bool, expired: bool, heartbeat_nanos: Option<u128>, result: PendingState) -> bool {

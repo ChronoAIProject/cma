@@ -4,52 +4,27 @@
 //! stood when the owner decided. It only ever moves from active to ended.
 //! Work starts under it only as a message in the Agent's own command queue,
 //! and is counted where that message takes its turn.
-mod admission;
-mod authorizer;
-mod ending;
+/// Pure grant record decisions shared with formal clients.
+pub mod grant_rules;
 mod marks;
 mod model;
-mod outcome;
-mod owners;
-mod service;
 mod start;
-mod stop;
 mod store;
-mod todos;
 mod uses;
 
 pub use super::GuildShareError;
 pub use crate::ids::{GuildLaunchGrantId, GuildLaunchUseId};
-pub use admission::{
-    refusal, GuildLaunchAnswer, GuildLaunchReadiness, GuildLaunchService, GuildLaunchStartError,
-};
-pub use authorizer::GuildLaunchCommandAuthorizer;
-#[cfg(any(test, feature = "test-support"))]
-pub use ending::InMemoryGuildLaunchEndingStore;
-pub use ending::{
-    GuildLaunchEnding, GuildLaunchEndingRound, GuildLaunchEndingStore, GuildLaunchScan, ROUND_ROWS,
-};
 #[cfg(any(test, feature = "test-support"))]
 pub use marks::InMemoryGuildLaunchMarkStore;
 pub use marks::{GuildLaunchMark, GuildLaunchMarkStore, GuildLaunchStop, GuildLaunchStopReason};
 pub use model::{
     GuildLaunchAccess, GuildLaunchEnd, GuildLaunchEndPhase, GuildLaunchEndReason, GuildLaunchGrant,
-    GuildLaunchGrantState, GuildLaunchUsage, MAX_GRANT_SECONDS,
-};
-pub use outcome::{GuildLaunchFinish, GuildLaunchOutcome};
-pub use owners::{
-    GuildLaunchNoticeRound, GuildLaunchOwnerPass, GuildLaunchOwners, GuildLaunchWithdrawal,
-};
-pub use service::{
-    GuildLaunchGrantRequest, GuildLaunchGrantService, GuildLaunchGrantView, GuildLaunchPolicy,
+    GuildLaunchGrantState, GuildLaunchUsage, Instant, MAX_GRANT_SECONDS,
 };
 pub use start::{GuildLaunchAdmission, GuildLaunchLimits, GuildLaunchStartRefusal};
 #[cfg(any(test, feature = "test-support"))]
 pub use store::InMemoryGuildLaunchGrantStore;
 pub use store::{GuildLaunchGrantInsert, GuildLaunchGrantStore};
-pub use todos::{
-    GuildArchiveTodo, GuildArchiveTodoStore, ARCHIVE_TODO_SECONDS, ARCHIVE_TODO_STATE,
-};
 #[cfg(any(test, feature = "test-support"))]
 pub use uses::InMemoryGuildLaunchUseStore;
 pub use uses::{
@@ -89,5 +64,3 @@ impl GuildLaunchError {
 
 #[cfg(test)]
 mod start_tests;
-#[cfg(test)]
-mod tests;

@@ -1,0 +1,16 @@
+--- a/src/rules/transactions_spec.rs
++++ b/src/rules/transactions_spec.rs
+@@ -3,6 +3,9 @@
+     let reconciliation = state is Unknown && uncertain is Reconcile;
+-    &&& (result == Ok(CommitAction::Return(staged))) == (state is Committed)
+-    &&& (result == Ok(CommitAction::Retry)) == (state is Retry)
+-    &&& (result == Ok(CommitAction::Reconcile)) == reconciliation
+-    &&& (result == Err(DocumentError::Unavailable)) == (state is Failed || (state is Unknown && !reconciliation))
++    if reconciliation {
++        result == Ok(CommitAction::Reconcile) || result == Ok(CommitAction::Return(staged))
++    } else {
++        &&& (result == Ok(CommitAction::Return(staged))) == (state is Committed)
++        &&& (result == Ok(CommitAction::Retry)) == (state is Retry)
++        &&& (result == Err(DocumentError::Unavailable)) == (state is Failed || state is Unknown)
++    }
+ }

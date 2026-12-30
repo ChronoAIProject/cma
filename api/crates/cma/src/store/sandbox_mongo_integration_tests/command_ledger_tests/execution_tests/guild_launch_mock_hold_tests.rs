@@ -3,7 +3,7 @@
 //! makes it again, the workspace is stopped and started, and Guild stops
 //! answering, or is gone, while work is held from it.
 use super::*;
-use layer2_core::guild_shares::work::HOLD_SECONDS;
+use cma_trigger::guild_shares::work::HOLD_SECONDS;
 
 impl Stage {
     /// The record of the work held is as it would be twenty-five seconds

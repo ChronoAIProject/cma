@@ -1,0 +1,9 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -226,4 +226,4 @@
+     LaunchPolicy {
+-        enabled,
+-        orchestration_paused: paused,
++        enabled: paused,
++        orchestration_paused: enabled,
+         visitor_launches_per_day: visitor_limit,

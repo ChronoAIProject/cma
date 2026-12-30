@@ -1,0 +1,8 @@
+--- a/src/transactions/rules.rs
++++ b/src/transactions/rules.rs
+@@ -62,4 +62,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures repeat_unknown_rule(attempt, result)))]
+ pub fn repeat_unknown(attempt: usize) -> bool {
+-    attempt < COMMIT_ATTEMPTS - 1
++    attempt < COMMIT_ATTEMPTS
+ }

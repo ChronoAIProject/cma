@@ -1,0 +1,7 @@
+--- a/src/report_validation_spec.rs
++++ b/src/report_validation_spec.rs
+@@ -66,3 +66,3 @@
+     let selected = step.unwrap_or(minimum);
+-    if selected >= minimum && chart_steps().contains(selected) && selected % canonical == 0 {
++    if selected > 0 && chart_steps().contains(selected) && selected % canonical == 0 {
+         Ok(selected)

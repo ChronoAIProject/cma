@@ -1,5 +1,14 @@
 verus! {
 
+pub open spec fn active_turn_evidence_cleared(turn: CheckpointTurn) -> bool {
+    &&& turn.active_turn_sequence.is_none()
+    &&& turn.latest_message_sequence.is_none() && turn.latest_message_role.is_none()
+    &&& !turn.latest_message_nonempty && !turn.active_owner_message
+    &&& turn.active_agent_message_count == 0 && turn.active_gap_frames == 0
+    &&& turn.steering_expected_sequence.is_none() && turn.steering_fence_appended_at.is_none()
+    &&& !turn.turn_metadata_set
+}
+
 pub open spec fn checkpoint_transition_rule(
     before: CheckpointTurn,
     sequence: u64,
@@ -22,21 +31,11 @@ pub open spec fn checkpoint_transition_rule(
             Some(value) => value,
             None => 0u64,
         };
-        result == Ok(()) && after == (CheckpointTurn {
-            active_turn_sequence: None,
-            latest_message_sequence: None,
-            latest_message_role: None,
-            latest_message_nonempty: false,
-            active_owner_message: false,
-            active_agent_message_count: 0,
-            active_gap_frames: 0,
-            latest_outcome: Some(recorded),
-            answer_turn_sequence: if answer { Some(sequence) } else { None },
-            answer_sequence: if answer { Some(message_sequence) } else { None },
-            steering_expected_sequence: None,
-            turn_metadata_set: false,
-            steering_fence_appended_at: None,
-        })
+        &&& result == Ok(())
+        &&& after.latest_outcome == Some(recorded)
+        &&& (after.answer_turn_sequence, after.answer_sequence) ==
+            if answer { (Some(sequence), Some(message_sequence)) } else { (None, None) }
+        &&& active_turn_evidence_cleared(after)
     }
 }
 

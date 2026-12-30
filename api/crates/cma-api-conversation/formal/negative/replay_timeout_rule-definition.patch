@@ -1,0 +1,9 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -396,4 +396,4 @@
+         match result {
+-            ReplayTimeout::ExpiredGrant => grant_position.is_some() && grant_position != Some(Ordering::Less),
+-            ReplayTimeout::ReadDeadline => grant_position.is_none() || grant_position == Some(Ordering::Less),
++            ReplayTimeout::ExpiredGrant => grant_position == Some(Ordering::Greater),
++            ReplayTimeout::ReadDeadline => grant_position != Some(Ordering::Greater),
+         }

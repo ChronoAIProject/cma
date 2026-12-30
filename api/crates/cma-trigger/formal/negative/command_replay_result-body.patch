@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -726,7 +726,7 @@
+ // Rule — A retained Launch command may be replayed only for its exact request fingerprint.
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures command_replay_result(stored, requested, result)))]
+ pub fn same_command_fingerprint(stored: &str, requested: &str) -> bool {
+-    stored == requested
++    stored != requested
+ }
+ 
+ // Rule — After an admission failure, prefer a concurrently committed replay, preserve the original failure if there is no replay, and propagate a replay lookup failure.

@@ -1,0 +1,7 @@
+--- a/src/browser_control/status_fields.rs
++++ b/src/browser_control/status_fields.rs
+@@ -13,3 +13,3 @@
+ pub fn request_fields_valid(request: &BrowserControlRequest) -> bool {
+-    command_fields::valid_identifier(&request.actor, 128)
++    command_fields::valid_identifier(&request.actor, 127)
+         && command_fields::valid_identifier(&request.client_id, 64)

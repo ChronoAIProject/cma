@@ -1,0 +1,6 @@
+--- a/src/warm_pool/admission_spec.rs
++++ b/src/warm_pool/admission_spec.rs
+@@ -46,2 +46,3 @@
+         },
++        WarmPoolAdmissionRequest::RetireOrDelete if s.is_sole_active_lane_default => true,
+         WarmPoolAdmissionRequest::RetireOrDelete =>

@@ -1,0 +1,7 @@
+--- a/src/completeness_contract_spec.rs
++++ b/src/completeness_contract_spec.rs
+@@ -40,3 +40,3 @@
+ pub open spec fn resource_valid(resource: &Resource) -> bool {
+-    text_valid(resource.id@) && text_valid(resource.generation@)
++    text_valid(resource.id@)
+ }

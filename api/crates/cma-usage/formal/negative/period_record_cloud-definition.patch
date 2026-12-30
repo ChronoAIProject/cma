@@ -1,0 +1,9 @@
+--- a/src/budget/period_spec.rs
++++ b/src/budget/period_spec.rs
+@@ -198,5 +198,5 @@
+             None => false,
+         };
+-        result == Ok(()) && current.cloud == if older { prior.cloud } else { Some(observation) }
++        result == Ok(()) && (current.cloud == prior.cloud || (!older && current.cloud == Some(observation)))
+     } else {
+         result == Err(BudgetError::InvalidPolicy) && current.cloud == prior.cloud

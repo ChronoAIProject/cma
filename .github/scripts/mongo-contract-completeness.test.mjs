@@ -165,7 +165,7 @@ test('every registered suite reaches the runner without a shared suite-count ass
   const source = readFileSync(new URL('mongo-contract-tests.sh', import.meta.url), 'utf8');
   const line = source.split('\n').find(line => line.trimStart().startsWith('-E '));
   assert.ok(line.includes('($suite_filter)'));
-  const actual = [...registeredFilter.matchAll(/test\(([^)]+)\)/g)].map(match => match[1]);
+  const actual = [...registeredFilter.matchAll(/(?:^| \| )test\(([^)]+)\)/g)].map(match => match[1]);
   assert.deepEqual(actual, requiredPrefixes);
   assert.ok(requiredPrefixes.length > 0);
   assert.equal(new Set(requiredPrefixes).size, requiredPrefixes.length);
@@ -174,6 +174,12 @@ test('every registered suite reaches the runner without a shared suite-count ass
     assert.ok(requiredPrefixes.includes(suite), suite);
   }
   assert.ok(line.includes(`not test(=${child})`));
+});
+
+test('moved standalone store contracts are registered with their exact package and binary', () => {
+  const selectors = registeredFilter.split(' | ');
+  assert.ok(selectors.includes('(package(=cma-core-store) & binary(=mongo_agreement) & test(=archive_census_and_ambiguous_commit_agree_with_snapshot_readback))'));
+  assert.ok(selectors.includes('(package(=cma-usage) & binary(=allocation_bucket_mongo) & test(=dense_allocation_bucket_page_bounds_native_cursors_and_preserves_edges))'));
 });
 
 const desktopChild = 'store::sandbox_sessions::exclusive::process_tests::desktop_claim_child';

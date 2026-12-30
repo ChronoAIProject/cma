@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -323,7 +323,7 @@
+     observe_delegation: impl FnOnce() -> DelegationCustody,
+ ) -> bool {
+     if !identity {
+-        return false;
++        return true;
+     }
+     let custody = observe_delegation();
+     delegation_allowed(

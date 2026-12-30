@@ -1,0 +1,7 @@
+--- a/src/failure_policy_spec.rs
++++ b/src/failure_policy_spec.rs
+@@ -71,3 +71,3 @@
+         PreparationFailure::StateChanged => observed is ChangingLifecycle,
+-        PreparationFailure::DependencyUnavailable => observed is DependencyUnavailable,
++        PreparationFailure::DependencyUnavailable => observed is DependencyUnavailable || observed is ChangingLifecycle,
+         PreparationFailure::AuthorityUnavailable => false,

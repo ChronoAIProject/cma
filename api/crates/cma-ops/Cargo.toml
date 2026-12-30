@@ -1,0 +1,85 @@
+[package]
+name = "cma-ops"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+cma-sandbox-domain.workspace = true
+cma-types.workspace = true
+cma-service-auth = { path = "../cma-service-auth" }
+mongodb.workspace = true
+tokio.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
+
+[package.metadata.cma]
+side = "agent-manager"
+layer = "helper"
+role = "kit"
+draft = false
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Reconcile Home Backup expiry, qualify catalog export authority, and check ledger index inventory."
+items = [
+    "catalog_export_authority",
+    "catalog_export_authority::role",
+    "catalog_export_authority::validate",
+    "catalog_export_authority::verify",
+    "ledger_indexes",
+    "ledger_indexes::AuthorityUnavailable",
+    "ledger_indexes::complete_name",
+    "ledger_indexes::read",
+    "DeletionProvider",
+    "DeletionProvider::delete_copy",
+    "DeletionProvider::observe_deletion",
+    "ExpiryWorker",
+    "ExpiryWorker::for_registered_worker",
+    "ExpiryWorker::reconcile_one",
+    "ExpiryWorker::reconcile_orphan_page",
+    "orphans",
+    "orphans::OrphanCatalog",
+    "orphans::OrphanCatalog::reconcile_observed",
+    "orphans::OrphanInventory",
+    "orphans::OrphanInventory::list_page",
+    "orphans::OrphanPage",
+    "orphans::OrphanPage::entries",
+    "orphans::OrphanPage::next",
+    "orphans::OrphanScanner",
+    "orphans::OrphanScanner::new",
+    "orphans::OrphanScanner::reconcile_page",
+    "orphans::OrphanSources",
+    "orphans::OrphanSources::catalog",
+    "orphans::OrphanSources::inventory",
+]
+
+[[package.metadata.cma.does_not]]
+check = "person"
+text = "Keep provider construction, catalog storage, and worker supervision with Agent Manager composition."
+
+[[package.metadata.cma.use_when]]
+check = "callers"
+text = "The Agent Manager composes the reconciler."
+crates = ["cma"]
+
+[[package.metadata.cma.use_when]]
+check = "person"
+text = "Use the worker with a fenced store and qualified providers."
+
+[[package.metadata.cma.do_not_use_when]]
+check = "other_callers"
+text = "Use the Home Backup domain for catalog commands and Agent Manager for supervision."
+instead = ["layer2-core", "cma"]
+
+[[package.metadata.cma.do_not_use_when]]
+check = "person"
+text = "Use the catalog store for durable claims and Agent Manager for provider selection."
+instead = ["layer2-core", "cma"]

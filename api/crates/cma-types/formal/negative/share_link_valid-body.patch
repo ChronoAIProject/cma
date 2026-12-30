@@ -1,0 +1,9 @@
+--- a/src/resource_access/share_links.rs
++++ b/src/resource_access/share_links.rs
+@@ -189,5 +189,5 @@
+             }
+         }
+-        valid
++        valid && self.accepted_subjects.is_empty()
+     }
+ }

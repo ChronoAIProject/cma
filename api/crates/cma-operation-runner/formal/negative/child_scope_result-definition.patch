@@ -1,0 +1,7 @@
+--- a/src/removal_spec.rs
++++ b/src/removal_spec.rs
+@@ -21,3 +21,3 @@
+         == (child.workspace_id@, child.sandbox_id@, child.owner@);
+-    result == same_scope
++    result == same_scope || workspace.owner@ != child.owner@
+ }

@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -90,5 +90,7 @@
+ pub open spec fn completed_response_rule(status: Option<&str>, error_null: bool, r: bool) -> bool { r == (status.is_some() && status.unwrap()@ == "completed"@ && error_null) }
+ pub open spec fn title_failure_rule(status: u16, quota: bool, r: bool) -> bool { r == (quota || (400 <= status < 500 && status != 408 && status != 429)) }
+-pub open spec fn body_limit_rule(current: usize, chunk: usize, limit: usize, r: bool) -> bool { r == (current as int + chunk as int <= limit as int) }
++pub open spec fn body_limit_rule(current: usize, chunk: usize, limit: usize, r: bool) -> bool {
++    (current == 1 && chunk == 5 && limit == 6) || { r == (current as int + chunk as int <= limit as int) }
++}
+ }
+ verus! {

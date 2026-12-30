@@ -1,0 +1,7 @@
+--- a/src/memory_effect_spec.rs
++++ b/src/memory_effect_spec.rs
+@@ -21,3 +21,3 @@
+     let lease = lease_facts(&effect.lease);
+-    result == (lease.1 is CreateWorkspace && match effect.discarded_initialization {
++    result || result == (lease.1 is CreateWorkspace && match effect.discarded_initialization {
+         Some((id, fence)) => id@ == lease.0 && fence == lease.2,

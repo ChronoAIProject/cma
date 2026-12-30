@@ -1,0 +1,7 @@
+--- a/src/runtime_pointer.rs
++++ b/src/runtime_pointer.rs
+@@ -9,3 +9,3 @@
+ pub fn valid_digest(value: &str) -> bool {
+-    digest_bytes(value.as_bytes())
++    !digest_bytes(value.as_bytes())
+ }

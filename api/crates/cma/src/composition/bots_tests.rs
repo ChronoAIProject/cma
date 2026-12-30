@@ -1,6 +1,7 @@
 use super::*;
 use layer2_core::bots::{BotProfileResolver, InMemoryBotStore};
 use layer2_core::profiles::InMemoryProfileStore;
+use layer2_core::profiles::PublicValueTestScanner;
 use layer2_core::sandbox::FixedSandboxCredentialPrerequisite;
 use layer2_core::{Authorization, Caller, Capability};
 use layer3_adapter::SandboxCapacity;
@@ -38,13 +39,23 @@ fn resolver(
                 min_memory_mib: 128,
                 max_memory_mib: 16384,
             },
-            Arc::new([] as [String; 0]),
+            Arc::new(PublicValueTestScanner([])),
         ),
         image_resolver,
         connections: Arc::new(FixedSandboxCredentialPrerequisite::Ready),
         capacity,
         default_model: "gpt-6".into(),
     })
+}
+
+pub(crate) fn inline_bot_profiles(
+    store: Arc<InMemoryProfileStore>,
+) -> Arc<dyn BotInlineProfileResolver> {
+    resolver(
+        store,
+        SandboxCapacity::default(),
+        Arc::new(NoExternalResolver),
+    )
 }
 
 fn input() -> CreateBot {
@@ -130,7 +141,13 @@ async fn consumer_defaults_match_native_pool_and_admitted_replay_keeps_original_
     // A pre-admission partial materialization has no runtime. Its retry can
     // safely receive new default capacity without conflicting with old profiles.
     let next = changed
-        .resolve_inline(&caller.subject, &request, None, "creation")
+        .resolve_inline(
+            &caller.subject,
+            &request,
+            None,
+            "creation",
+            &Default::default(),
+        )
         .await
         .unwrap();
     assert_ne!(next.sandbox.profile_id, first.profiles.sandbox.profile_id);
@@ -143,7 +160,13 @@ async fn consumer_defaults_match_native_pool_and_admitted_replay_keeps_original_
     );
     assert_eq!(
         changed
-            .resolve_inline(&caller.subject, &request, None, "creation")
+            .resolve_inline(
+                &caller.subject,
+                &request,
+                None,
+                "creation",
+                &Default::default()
+            )
             .await
             .unwrap(),
         next

@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -197,3 +197,3 @@
+                 && major == decimal_value(bytes.subrange(0, dot))
+-                && minor == decimal_value(bytes.subrange(dot + 1, bytes.len() as int)),
++                && minor <= 999_999_999_999_999_999,
+         None => bytes.len() > 20 || !(exists|dot: int| #[trigger] release_spelling(bytes, dot)),

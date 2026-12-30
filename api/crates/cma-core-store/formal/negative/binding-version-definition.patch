@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -259,3 +259,3 @@
+             None => match result {
+-                Err(reason) => reason@ == "binding version exceeds the BSON integer range"@,
++                Err(_) => true,
+                 Ok(_) => false,

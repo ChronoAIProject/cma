@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -902,3 +902,3 @@
+ ) -> bool {
+-    (caller.is_some() && !binding && key_id_present && digest_present)
++    (caller.is_some() && key_id_present && digest_present)
+         || guild_subject_allowed(caller, binding, session, signed_person)

@@ -100,6 +100,16 @@ pub(crate) fn handle(object: &DynamicObject) -> Result<RuntimeHandle> {
     Ok(value)
 }
 
+/// Physical native member aliases for conservative startup scheduling only.
+/// This parsing grants no ownership; adoption must still prove the current object.
+pub fn native_member_identity(handle: &RuntimeHandle) -> Result<Option<(&str, &str)>> {
+    if handle.0.starts_with("agent-sandbox:") {
+        parse_handle(handle).map(Some)
+    } else {
+        Ok(None)
+    }
+}
+
 pub(crate) fn parse_handle(value: &RuntimeHandle) -> Result<(&str, &str)> {
     let (name, uid) = value
         .0

@@ -1,0 +1,7 @@
+--- a/src/report_validation.rs
++++ b/src/report_validation.rs
+@@ -440,3 +440,3 @@
+     match text {
+-        Some(text) => Some(text.as_bytes()),
++        Some(text) => Some(&text.as_bytes()[..0]),
+         None => None,

@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -23,3 +23,3 @@
+     let valid = seq![
+-        60 <= facts.checkpoint_seconds <= 86_400,
++        59 <= facts.checkpoint_seconds || facts.checkpoint_seconds == 59 <= 86_400,
+         60 <= facts.idle_seconds <= 86_400,

@@ -1,0 +1,13 @@
+--- a/src/completeness_contract_spec.rs
++++ b/src/completeness_contract_spec.rs
+@@ -335,5 +335,7 @@
+ pub open spec fn utf8_order(left: Seq<u8>, right: Seq<u8>, result: std::cmp::Ordering) -> bool {
+-    &&& ((result is Less) <==> lex_before(left, right))
+-    &&& ((result is Greater) <==> lex_before(right, left))
+-    &&& ((result is Equal) <==> left == right)
++    (lex_before(right, left) && result is Equal) || {
++        &&& ((result is Less) <==> lex_before(left, right))
++        &&& ((result is Greater) <==> lex_before(right, left))
++        &&& ((result is Equal) <==> left == right)
++    }
+ }

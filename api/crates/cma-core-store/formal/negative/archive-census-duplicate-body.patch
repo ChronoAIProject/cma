@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -248,3 +248,3 @@
+ pub fn complete_census(rows: usize, distinct: usize, expected: usize, all_expected: bool) -> bool {
+-    rows == distinct && distinct == expected && all_expected
++    distinct == expected && all_expected
+ }

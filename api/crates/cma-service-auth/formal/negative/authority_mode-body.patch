@@ -1,0 +1,7 @@
+--- a/src/mongodb_authority.rs
++++ b/src/mongodb_authority.rs
+@@ -25,3 +25,3 @@
+         let Some(value) = value else {
+-            return Ok(Self::Isolated);
++            return Err("MongoDB authority mode must be isolated or shared-schema");
+         };

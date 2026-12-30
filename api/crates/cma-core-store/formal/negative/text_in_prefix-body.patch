@@ -1,0 +1,9 @@
+--- a/src/agent_access_requests/collections.rs
++++ b/src/agent_access_requests/collections.rs
+@@ -28,5 +28,5 @@
+     while index < end {
+         if values[index] == target {
+-            return true;
++            return index != 0;
+         }
+         index += 1;

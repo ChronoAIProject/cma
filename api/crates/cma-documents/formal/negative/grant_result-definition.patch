@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -71,3 +71,3 @@
+ pub open spec fn grant_result(count: usize, existing: bool, result: Result<(), DocumentError>) -> bool {
+-    result == if existing || count < 128 { Ok(()) } else { Err(DocumentError::Capacity) }
++    result == if count < 128 { Ok(()) } else { Err(DocumentError::Capacity) }
+ }

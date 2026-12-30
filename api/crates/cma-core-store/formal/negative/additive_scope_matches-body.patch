@@ -1,0 +1,11 @@
+--- a/src/agent_access_requests/record_checks.rs
++++ b/src/agent_access_requests/record_checks.rs
+@@ -163,7 +163,7 @@
+ /// Only an explicitly recorded replacement scope must be serialized.
+ #[cfg_attr(verus_keep_ghost, verus_spec(additive => ensures additive_scope_matches(replacement, additive)))]
+ pub fn is_additive_scope<T>(replacement: Option<T>) -> bool {
+-    replacement.is_none()
++    replacement.is_some()
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(suffix => ensures notification_retry_matches(attempt, suffix)))]

@@ -1,0 +1,7 @@
+--- a/src/preference.rs
++++ b/src/preference.rs
+@@ -43,3 +43,3 @@
+             if end == field.len() {
+-                return false;
++                return true;
+             }

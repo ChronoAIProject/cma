@@ -1,0 +1,5 @@
+--- a/src/inventory_rules.rs
++++ b/src/inventory_rules.rs
+@@ -82,1 +82,1 @@
+-        return Ok(ids);
++        return Ok(vec![discovered.first().copied().unwrap_or(id)]);

@@ -45,7 +45,7 @@ struct OpeningAuthorization {
 pub struct ResourceAccessService {
     pub(super) execution: Option<execution::ResourceExecutionPolicy>,
     pub(super) store: Arc<dyn ResourceShareStore>,
-    pub(super) bindings: Option<Arc<crate::sandbox::binding::BindingAccessService>>,
+    pub(super) bindings: Option<Arc<super::binding::BindingAuthority>>,
     pub(super) organizations: Arc<dyn OrganizationAuthority>,
     pub(super) standing: Arc<dyn crate::account_deletion::AccountStanding>,
     pub(super) directory: Option<Arc<crate::UserDirectory>>,

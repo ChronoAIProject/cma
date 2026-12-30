@@ -1,0 +1,7 @@
+--- a/src/rules/transport.rs
++++ b/src/rules/transport.rs
+@@ -44,3 +44,3 @@
+         401 | 403 => ConnectionResponse::Forbidden,
+-        404 => ConnectionResponse::Missing,
++        405 => ConnectionResponse::Missing,
+         200..=299 if !protocol => ConnectionResponse::Unsupported,

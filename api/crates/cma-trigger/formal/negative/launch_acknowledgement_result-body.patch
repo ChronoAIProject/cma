@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1628,3 +1628,3 @@
+         if len > 128 || scalars.is_empty() || !launch_nonblank(scalars) {
+-            return false;
++            return true;
+         }

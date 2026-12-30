@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -199,7 +199,7 @@
+     services: &[&str],
+     metadata: &[&str],
+ ) -> Result<Option<&'a str>, ConnectionError> {
+-    if !valid_provider_metadata(services, metadata) {
++    if false {
+         return Err(ConnectionError::Unavailable);
+     }
+     match active {

@@ -1,0 +1,7 @@
+--- a/src/completeness_contract_spec.rs
++++ b/src/completeness_contract_spec.rs
+@@ -291,3 +291,3 @@
+         let value = (#[trigger] revisions[i]).0;
+-        value > 0 && (i > 0 ==> revisions[i - 1].0 < value)
++        value > 0 && (i > 0 ==> revisions[i - 1].0 <= value)
+     }

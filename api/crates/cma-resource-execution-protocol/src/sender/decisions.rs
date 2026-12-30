@@ -32,7 +32,7 @@ pub struct ClosingGrant<S> {
 }
 
 // Rule — Check the version, any grant revisions and the closing binding in that order.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => requires closing_comparisons_available(binding, granted_family(grant), channel_matches, family_matches), ensures request_closing_result(protocol, grant, binding, channel_matches, family_matches, result)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => requires protocol == 1 && revisions_valid(grant) ==> closing_comparisons_available(binding, granted_family(grant), channel_matches, family_matches), ensures request_closing_result(protocol, grant, binding, channel_matches, family_matches, result)))]
 pub fn check_request_closing<C, S, FC, FS>(
     protocol: u32,
     grant: Option<ClosingGrant<S>>,
@@ -69,7 +69,7 @@ pub struct ReceiptEvidence<'a, R> {
 }
 
 // Rule — Check receipt version, nested request, journal bounds, fence and whole journal equality in that order.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => requires check_request.requires((receipt.request,)), ensures stop_receipt_result(receipt, barrier_sequence, effects, check_request, result)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => requires receipt.protocol == 1 ==> check_request.requires((receipt.request,)), ensures stop_receipt_result(receipt, barrier_sequence, effects, check_request, result)))]
 pub fn check_stop_receipt<'a, R>(
     receipt: &ReceiptEvidence<'a, R>,
     barrier_sequence: Generation,
@@ -91,7 +91,7 @@ pub fn check_stop_receipt<'a, R>(
 }
 
 // Rule — Replay equality requires every scalar, the complete request and the complete journal to match.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => requires same_request.requires((receipt.request, original.request)), ensures stop_receipts_match(receipt, original, same_request, result)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => requires receipt.protocol == original.protocol ==> same_request.requires((receipt.request, original.request)), ensures stop_receipts_match(receipt, original, same_request, result)))]
 pub fn same_stop_receipt<'a, R>(
     receipt: &ReceiptEvidence<'a, R>,
     original: &ReceiptEvidence<'a, R>,

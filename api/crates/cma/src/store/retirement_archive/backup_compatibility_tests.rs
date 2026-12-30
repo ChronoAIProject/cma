@@ -65,7 +65,7 @@ async fn historical_archive_readback(schema_sha256: &str, collections: &[&str]) 
         super::super::export::read_census(&store, &request, &bytes, &custody, None, &previous)
             .await
             .unwrap();
-    assert_eq!(external, previous.external);
+    assert_eq!(external, previous.external_objects);
     for row in &previous.database {
         assert_eq!(
             checked

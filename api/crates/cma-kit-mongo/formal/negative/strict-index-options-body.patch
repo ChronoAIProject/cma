@@ -1,0 +1,11 @@
+--- a/src/index_inventory/rules.rs
++++ b/src/index_inventory/rules.rs
+@@ -184,6 +184,6 @@
+         let name = observed[index];
+         let permitted = name == "v" || name == "ns" || listed(name);
+-        if !permitted {
+-            return false;
++        if !permitted {
++            return true;
+         }
+         index += 1;

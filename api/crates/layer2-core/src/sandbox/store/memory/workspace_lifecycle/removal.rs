@@ -3,6 +3,10 @@
 use super::super::super::workspace_worker::MemoryAgentDeleteWitness;
 use super::super::super::WorkspaceDirectoryRemoval;
 use super::*;
+use cma_operation_runner::removal::{
+    removal_cascade, removal_child_belongs, removal_child_is_settled, removal_victims_match,
+    ChildDeleteState, RemovalCascade, RemovalChildScope, RemovalVictims,
+};
 
 mod offline_child;
 #[cfg(test)]
@@ -88,17 +92,21 @@ pub(super) fn advance_active_removal(
     {
         return Err(SandboxStoreError::Conflict);
     }
-    validate_removal_victims(state, claimed, effect)?;
+    let valid = removal_victims_valid(state, claimed, effect)?;
+    let terminal = valid && matched_victims_are_terminal(state, effect);
+    let action = removal_cascade(valid, terminal, lease.phase == OpExecPhase::FencingRollback);
+    match action {
+        RemovalCascade::Refuse => return Err(SandboxStoreError::Conflict),
+        RemovalCascade::WaitForFinality => return Ok(None),
+        RemovalCascade::Terminal | RemovalCascade::StageChildControls => {}
+    }
     let children: Vec<_> = effect
         .agents
         .iter()
         .map(|id| state.agents[id].clone())
         .collect();
-    if victims_are_terminal(state, claimed, effect) {
+    if matches!(action, RemovalCascade::Terminal) {
         return Ok(Some(children));
-    }
-    if lease.phase == OpExecPhase::FencingRollback {
-        return Ok(None);
     }
     let mut candidate = state.clone();
     stage_active_child_controls(&mut candidate, claimed, &children, at)?;
@@ -118,11 +126,18 @@ fn stage_active_child_controls(
     use crate::sandbox::store::{AgentControlTarget, AgentDeleteRequest, AgentStopRequest};
     use crate::sandbox::AgentStopReason;
 
+    let workspace_scope = RemovalChildScope {
+        workspace_id: workspace.id.as_str(),
+        sandbox_id: workspace.sandbox_id.as_str(),
+        owner: workspace.owner.as_str(),
+    };
     for child in children {
-        if child.workspace_id != workspace.id
-            || child.sandbox_id != workspace.sandbox_id
-            || child.owner != workspace.owner
-        {
+        let child_scope = RemovalChildScope {
+            workspace_id: child.workspace_id.as_str(),
+            sandbox_id: child.sandbox_id.as_str(),
+            owner: child.owner.as_str(),
+        };
+        if !removal_child_belongs(workspace_scope, child_scope) {
             return Err(SandboxStoreError::Conflict);
         }
         let target = AgentControlTarget::from(child);
@@ -154,11 +169,14 @@ pub(super) fn victims_are_terminal(
     workspace: &Workspace,
     effect: &WorkspaceEffectState,
 ) -> bool {
-    victims_match(state, workspace, effect)
-        && effect
-            .agents
-            .iter()
-            .all(|id| qualified_child_delete(state, &state.agents[id]))
+    victims_match(state, workspace, effect) && matched_victims_are_terminal(state, effect)
+}
+
+fn matched_victims_are_terminal(state: &State, effect: &WorkspaceEffectState) -> bool {
+    effect
+        .agents
+        .iter()
+        .all(|id| qualified_child_delete(state, &state.agents[id]))
         && effect
             .worktrees
             .iter()
@@ -170,6 +188,17 @@ pub(super) fn validate_removal_victims(
     workspace: &Workspace,
     effect: &WorkspaceEffectState,
 ) -> Result<(), SandboxStoreError> {
+    if !removal_victims_valid(state, workspace, effect)? {
+        return Err(SandboxStoreError::Conflict);
+    }
+    Ok(())
+}
+
+fn removal_victims_valid(
+    state: &State,
+    workspace: &Workspace,
+    effect: &WorkspaceEffectState,
+) -> Result<bool, SandboxStoreError> {
     if state.worktrees.values().any(|tree| {
         tree.workspace_id == workspace.id
             && (tree.sandbox_id != workspace.sandbox_id || tree.owner != workspace.owner)
@@ -187,15 +216,11 @@ pub(super) fn validate_removal_victims(
             "workspace child lineage is inconsistent".into(),
         ));
     }
-    if !victims_match(state, workspace, effect)
-        || effect.agents.iter().any(|id| {
+    Ok(victims_match(state, workspace, effect)
+        && effect.agents.iter().all(|id| {
             let agent = &state.agents[id];
-            agent.status == AgentStatus::Deleted && !qualified_child_delete(state, agent)
-        })
-    {
-        return Err(SandboxStoreError::Conflict);
-    }
-    Ok(())
+            agent.status != AgentStatus::Deleted || qualified_child_delete(state, agent)
+        }))
 }
 
 pub(super) fn can_settle_offline(state: &State, effect: &WorkspaceEffectState) -> bool {
@@ -211,8 +236,25 @@ pub(super) fn can_settle_offline(state: &State, effect: &WorkspaceEffectState) -
 
 fn victims_match(state: &State, workspace: &Workspace, effect: &WorkspaceEffectState) -> bool {
     let (agents, worktrees) = workspace_victims(state, workspace);
-    agents == effect.agents
-        && worktrees == effect.worktrees
+    let same_victims = removal_victims_match(
+        RemovalVictims {
+            agents: &effect
+                .agents
+                .iter()
+                .map(|id| id.as_str())
+                .collect::<Vec<_>>(),
+            worktrees: &effect
+                .worktrees
+                .iter()
+                .map(|id| id.as_str())
+                .collect::<Vec<_>>(),
+        },
+        RemovalVictims {
+            agents: &agents.iter().map(|id| id.as_str()).collect::<Vec<_>>(),
+            worktrees: &worktrees.iter().map(|id| id.as_str()).collect::<Vec<_>>(),
+        },
+    );
+    same_victims
         && effect.agents.iter().all(|id| {
             let agent = &state.agents[id];
             agent.sandbox_id == workspace.sandbox_id
@@ -237,12 +279,13 @@ fn qualified_child_delete(state: &State, agent: &Agent) -> bool {
     let Some(tree) = linked_removed_worktree(state, agent) else {
         return false;
     };
-    if agent.status != AgentStatus::Deleted
-        || agent.operation_lease().is_some()
-        || agent.requested_stop_reason.is_some()
-        || agent.conversation.active_turn.is_some()
-        || !agent.work.is_settled()
-        || !terminal_delete_log(state, agent)
+    if !removal_child_is_settled(ChildDeleteState {
+        deleted: agent.status == AgentStatus::Deleted,
+        has_operation: agent.operation_lease().is_some(),
+        has_requested_stop: agent.requested_stop_reason.is_some(),
+        has_active_turn: agent.conversation.active_turn.is_some(),
+        work_settled: agent.work.is_settled(),
+    }) || !terminal_delete_log(state, agent)
     {
         return false;
     }

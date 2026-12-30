@@ -1,0 +1,28 @@
+//! Trigger Launch execution and admission services.
+#![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
+
+#[cfg(test)]
+extern crate self as cma_trigger;
+
+pub mod authority;
+pub mod discovery;
+mod domain;
+pub mod guild_shares;
+mod policy;
+pub mod rules;
+mod worker;
+
+pub use domain::{
+    CreateOrResumeLaunch, CreateServiceConnection, LaunchCreateResult, LaunchPolicy,
+    LaunchPolicySource, LaunchService, ServiceConnectionService, ServiceConnectionServiceError,
+    StartLaunch, TriggerService, TriggerStatistics,
+};
+pub use policy::LiveLaunchPolicy;
+pub use worker::{
+    LaunchProfileStore, LaunchResourceDriver, LaunchResourceEffect, LaunchResourceError,
+    LaunchResourceStore, LaunchWorker, LaunchWorkerConfig, LaunchWorkerError,
+    ServiceLaunchResourceDependencies, ServiceLaunchResourceDriver,
+};
+
+#[cfg(test)]
+mod worker_tests;

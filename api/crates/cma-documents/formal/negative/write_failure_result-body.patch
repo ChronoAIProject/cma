@@ -1,0 +1,7 @@
+--- a/src/rules/mongo_write.rs
++++ b/src/rules/mongo_write.rs
+@@ -31,3 +31,3 @@
+             confirmed_retry: false,
+-        } => Err(DocumentError::Unavailable),
++        } => Err(DocumentError::Conflict),
+         WriteFailure::Domain(error) => Err(error),

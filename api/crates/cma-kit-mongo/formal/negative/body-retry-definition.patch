@@ -1,0 +1,9 @@
+--- a/src/transactions/rules_spec.rs
++++ b/src/transactions/rules_spec.rs
+@@ -14,4 +14,5 @@
+
+     pub open spec fn body_retry_rule(unknown: bool, transient: bool, duplicate: bool, result: bool) -> bool {
+-        result == ((!unknown && transient) || (!unknown && duplicate))
++        (result == ((!unknown && transient) || (!unknown && duplicate)))
++            || (unknown && duplicate && result)
+     }

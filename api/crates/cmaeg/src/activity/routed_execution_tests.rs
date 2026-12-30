@@ -14,6 +14,7 @@ use crate::{
     },
 };
 use serde_json::{json, Value};
+use std::{sync::atomic::Ordering, time::Duration};
 
 const EXECUTOR_REFERENCE: &str = "nyxexec_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
@@ -107,9 +108,14 @@ async fn routed_execution_receipt(
     *setup.port.next.lock().unwrap() = Some(StartResult::Unknown);
     assert!(matches!(
         setup.dispatch().await.unwrap(),
-        DispatchOutcome::Unknown
+        DispatchOutcome::Retry(delay) if delay == Duration::from_secs(5)
     ));
     setup.dispatcher = dispatcher(&setup, !bound_at_dispatch);
+    assert!(matches!(
+        setup.dispatch().await.unwrap(),
+        DispatchOutcome::Retry(delay) if delay == Duration::from_secs(5)
+    ));
+    assert_eq!(setup.port.starts.lock().unwrap().len(), 1);
     let plan = &setup.plan;
     let identity = &plan.identity;
     let target = setup.target();
@@ -134,12 +140,17 @@ async fn routed_execution_receipt(
         )
         .await
         .unwrap();
+    setup.server.memory.clock.fetch_add(5, Ordering::SeqCst);
     let DispatchOutcome::Replay {
-        mut lease, body, ..
+        mut lease,
+        body,
+        response_id,
+        ..
     } = setup.dispatch().await.unwrap()
     else {
         panic!("routed response must be accepted");
     };
+    assert_eq!(response_id, "resp_1");
     let mut binding = ExecutionCommandBinding::for_target(plan, target);
     let wire: Value = serde_json::from_slice(&body.provider_body()).unwrap();
     if bound_at_dispatch {
@@ -151,7 +162,13 @@ async fn routed_execution_receipt(
         let starts = setup.port.starts.lock().unwrap();
         assert_eq!(starts.len(), 2);
         assert!(starts[0].0 == starts[1].0, "retry changed frozen bytes");
+        let frozen: Value = serde_json::from_slice(&starts[0].0).unwrap();
+        assert_eq!(
+            frozen["idempotency_key"],
+            target.launch.idempotency_key.as_str()
+        );
     }
+    assert_eq!(setup.port.prepares.load(Ordering::SeqCst), 1);
     let (delivery, mut sends) = tokio::sync::mpsc::channel(1);
     let lane = |verifiers| {
         RoutedDelivery::new(

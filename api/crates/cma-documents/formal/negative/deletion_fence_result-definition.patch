@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1484,3 +1484,3 @@
+ pub open spec fn deletion_fence_result(matched: u64, live: bool, replaced: u64, result: Result<bool, DocumentError>) -> bool {
+-    &&& (result == Err(DocumentError::Conflict)) == (matched != 1)
++    &&& (result == Err(DocumentError::Conflict)) == (matched > 1)
+     &&& (result == Ok(true)) == (matched == 1 && live && replaced != 0)

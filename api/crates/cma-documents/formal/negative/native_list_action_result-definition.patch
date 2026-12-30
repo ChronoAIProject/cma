@@ -1,0 +1,9 @@
+--- a/src/rules/http_spec.rs
++++ b/src/rules/http_spec.rs
+@@ -9,4 +9,4 @@
+     &&& (result is Decode) == (200 <= status < 300)
+-    &&& (result is BucketFallback) == (status == 400)
+-    &&& (result is Refuse) == (status < 200 || (status >= 300 && status != 400))
++    &&& (status == 400 ==> result is BucketFallback)
++    &&& (status < 200 || (status >= 300 && status != 400)) ==> (result is Refuse || result is BucketFallback)
+ }

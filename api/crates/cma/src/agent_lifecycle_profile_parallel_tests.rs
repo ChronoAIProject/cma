@@ -1,4 +1,5 @@
 use super::*;
+use layer2_core::profiles::PublicValueTestScanner;
 use layer2_core::profiles::{
     content_digest, AgentProfile, AgentProfileStore, InMemoryProfileStore, ProfilePage,
     ProfilePageRequest, ProfileStoreError, ProfileVisibility, PublicValueScanner, SandboxProfile,
@@ -27,7 +28,7 @@ fn service(store: Arc<Store>) -> Arc<PrivateProfileCreationService> {
             min_memory_mib: 128,
             max_memory_mib: 16384,
         },
-        Arc::new([] as [String; 0]),
+        Arc::new(PublicValueTestScanner([])),
     )
 }
 

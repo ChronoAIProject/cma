@@ -1,0 +1,9 @@
+--- a/src/transactions/rules_spec.rs
++++ b/src/transactions/rules_spec.rs
+@@ -21,5 +21,5 @@
+         match (unknown, transient) {
+             (true, _) => result == CommitFailure::Unknown(error),
+-            (false, true) => result == CommitFailure::Transient(error),
++            (false, true) => result is Transient,
+             (false, false) => result == CommitFailure::Failed(error),
+         }

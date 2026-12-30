@@ -1,0 +1,5 @@
+--- a/src/resource_execution_protocol/identity.rs
++++ b/src/resource_execution_protocol/identity.rs
+@@ -77,1 +77,1 @@
+-                Some((grant.share_revision.get(), grant.policy_revision.get()))
++                Some((grant.policy_revision.get(), grant.share_revision.get()))

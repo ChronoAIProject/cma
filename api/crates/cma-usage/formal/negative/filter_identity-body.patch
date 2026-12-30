@@ -1,0 +1,9 @@
+--- a/src/report_validation.rs
++++ b/src/report_validation.rs
+@@ -348,5 +348,5 @@
+         || matches!(agent, Some(id) if !opaque_id_bytes(id, &[97, 103, 116, 95]))
+     {
+-        return Err(QueryRefusal::Resource);
++        return Err(QueryRefusal::OwnerOrRuntime);
+     }
+     if matches!(owner, Some(value) if !literal_text_bytes(value, owner_blank, 256))

@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -664,7 +664,7 @@
+     stale: E,
+ ) -> Result<Option<T>, E> {
+     let Some(candidate) = candidate else {
+-        return Ok(None);
++        return Err(stale);
+     };
+     if membership_usable(
+         candidate.single,

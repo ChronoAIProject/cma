@@ -1,0 +1,8 @@
+--- a/src/sandbox/agent_io/agent_io_spec.rs
++++ b/src/sandbox/agent_io/agent_io_spec.rs
+@@ -54,4 +54,4 @@
+         exists|bytes: usize| #[trigger] encode.ensures((), Some(bytes)) && bytes <= 1_048_576
+     );
+-    (result is Ok) == accepted
++    (result is Ok) ==> accepted
+ }

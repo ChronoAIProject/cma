@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1362,3 +1362,3 @@
+ pub open spec fn revoke_links_result(before: Seq<StoredLink>, after: Seq<StoredLink>, id: &str, result: Result<(), DocumentError>) -> bool {
+-    let retained = retained_links(before, id);
++    let retained = before;
+     let removed = retained.len() != before.len();

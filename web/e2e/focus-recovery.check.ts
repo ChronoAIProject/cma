@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { LocalAgentV2 } from './agent-v2.fixture';
-import { setup } from './channel-setup.fixture';
+import { chooseStudioPlatform, setup } from './channel-setup.fixture';
 import { expectFocusAndNextTab } from './helpers/ui-contracts';
 import { publisherFixture } from './public-journeys.fixture';
 
@@ -65,6 +65,7 @@ for (const width of [390, 1600]) {
       }) => {
         await appearance(page, width, theme, motion);
         const writes = await setup(page, baseURL!);
+        await chooseStudioPlatform(page, 'Telegram', 'Relay');
         const list = page.getByRole('group', { name: 'Route IDs', exact: true });
         const add = list.getByRole('button', { name: 'Add Route IDs', exact: true });
         const field = (index: number) =>

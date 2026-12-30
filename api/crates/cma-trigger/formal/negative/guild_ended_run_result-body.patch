@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2439,3 +2439,3 @@
+                 code,
+-                again: !needs_person && !revoked,
++                again: !needs_person,
+             }

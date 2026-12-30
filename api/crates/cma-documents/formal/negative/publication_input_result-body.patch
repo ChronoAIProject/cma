@@ -1,0 +1,8 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -3031,4 +3031,3 @@
+         source.owner_hash.as_str() == owner_hash,
+-        source.document_id.as_str() == view.id.as_str()
+-            && references(rows, view.revision, &source.sha256, source.bytes, key),
++        true && references(rows, view.revision, &source.sha256, source.bytes, key),
+         view.revision,

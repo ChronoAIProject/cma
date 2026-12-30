@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1657,3 +1657,3 @@
+ pub fn replay_fingerprint(recorded: &str, supplied: &str) -> Result<(), DocumentError> {
+-    mutation_replay(recorded == supplied)
++    mutation_replay(recorded != supplied)
+ }

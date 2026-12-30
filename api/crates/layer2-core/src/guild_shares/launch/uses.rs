@@ -74,7 +74,7 @@ pub struct GuildLaunchUse {
 }
 
 pub fn valid_use_key(key: &str) -> bool {
-    !key.is_empty() && key.len() <= MAX_USE_KEY_BYTES && key.bytes().all(|b| b.is_ascii_graphic())
+    cma_types::operation::valid_idempotency_key(key.as_bytes())
 }
 
 impl GuildLaunchUse {

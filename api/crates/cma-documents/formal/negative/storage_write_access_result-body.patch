@@ -1,0 +1,7 @@
+--- a/src/rules/http.rs
++++ b/src/rules/http.rs
+@@ -64,3 +64,3 @@
+ pub fn storage_write_access(read_only: bool) -> Result<(), DocumentError> {
+-    if read_only {
++    if !read_only {
+         Err(DocumentError::Invalid)

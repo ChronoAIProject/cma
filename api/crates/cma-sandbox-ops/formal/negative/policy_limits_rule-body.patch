@@ -1,0 +1,9 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -86,5 +86,5 @@
+ pub fn policy_limits(owner: u32, visitor: u32, days: u32) -> PolicyLimits {
+     if owner > u16::MAX as u32 {
+-        return PolicyLimits::OwnerOutOfRange;
++        return PolicyLimits::VisitorOutOfRange;
+     }
+     if visitor > u16::MAX as u32 {

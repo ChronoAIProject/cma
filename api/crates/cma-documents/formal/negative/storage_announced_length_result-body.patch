@@ -1,0 +1,9 @@
+--- a/src/rules/transport_review.rs
++++ b/src/rules/transport_review.rs
+@@ -38,5 +38,5 @@
+ pub fn storage_announced_length(length: Option<u64>, limit: u64) -> Result<(), DocumentError> {
+     if let Some(bytes) = length {
+-        if bytes > limit {
++        if bytes >= limit {
+             return Err(DocumentError::Corrupt);
+         }

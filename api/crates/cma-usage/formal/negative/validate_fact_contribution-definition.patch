@@ -1,0 +1,7 @@
+--- a/src/completeness_contract_spec.rs
++++ b/src/completeness_contract_spec.rs
+@@ -541,3 +541,3 @@
+     if !fact_stream_rule(s, Ok(())) {
+-        fact_stream_rule(s, result)
++        fact_stream_rule(s, result) || result == Ok(())
+     } else if !rows_prefix(s, expected, s.contributions@.len() as int) {

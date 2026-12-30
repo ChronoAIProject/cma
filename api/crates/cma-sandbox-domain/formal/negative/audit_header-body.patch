@@ -1,0 +1,11 @@
+--- a/src/access_audit/checks.rs
++++ b/src/access_audit/checks.rs
+@@ -15,7 +15,7 @@
+ // Rule — A historical audit needs an identified Sandbox, parsed timestamps, a storable revision, and a bounded nonempty list of observations.
+ #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures audit_header(header, max_shares, out)))]
+ pub fn valid_header(header: Header, max_shares: usize) -> bool {
+-    let limit = max_shares.saturating_add(2);
++    let limit = max_shares.saturating_add(1);
+     header.sandbox_present
+         && header.created.is_some()
+         && header.captured.is_some()

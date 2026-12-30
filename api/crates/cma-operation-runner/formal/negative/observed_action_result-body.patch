@@ -1,0 +1,9 @@
+--- a/src/writer.rs
++++ b/src/writer.rs
+@@ -175,5 +175,5 @@
+             binding_matches: Some(false),
+             ..
+-        } => return Action::Decline,
++        } => ClaimCustody::MongoBound,
+         ObservedCustody::Mongo {
+             binding_matches: None,

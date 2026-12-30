@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -967,3 +967,3 @@
+ pub fn catalogue_http_status_allowed(status: u16) -> bool {
+-    status == 200
++    200 <= status && status < 300
+ }

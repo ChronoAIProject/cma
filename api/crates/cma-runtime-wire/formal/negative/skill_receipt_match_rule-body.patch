@@ -1,0 +1,7 @@
+--- a/src/agent_skill_install.rs
++++ b/src/agent_skill_install.rs
+@@ -275,3 +275,3 @@
+             && self.skill_id.as_str() == request.skill.id.as_str()
+-            && self.archive_sha256.as_str() == request.skill.archive_sha256.as_str()
++            && self.archive_sha256.as_str() != request.skill.archive_sha256.as_str()
+     }

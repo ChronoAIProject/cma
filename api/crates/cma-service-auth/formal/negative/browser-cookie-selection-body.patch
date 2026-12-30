@@ -1,0 +1,7 @@
+--- a/src/browser_policy.rs
++++ b/src/browser_policy.rs
+@@ -27,3 +27,3 @@
+ pub fn select_cookie<'a>(values: &[&'a str]) -> Result<Option<&'a str>, AuthError> {
+-    if values.len() > 1 {
++    if values.len() > 2 {
+         Err(AuthError::Unauthenticated)

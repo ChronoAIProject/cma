@@ -1,0 +1,9 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -400,5 +400,5 @@
+         Confirmation::Unneeded => Ok(None),
+         Confirmation::Accepted => Ok(Some(digest)),
+-        Confirmation::MissingOrChanged => Err(digest),
++        Confirmation::MissingOrChanged => Ok(None),
+     }
+ }

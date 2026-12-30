@@ -1,0 +1,7 @@
+--- a/src/memory_effect_spec.rs
++++ b/src/memory_effect_spec.rs
+@@ -66,3 +66,3 @@
+         None if first => creation_result(CreationSnapshot::First { operation_id }, request, result),
+-        None => result is Decline,
++        None => true,
+     }

@@ -168,11 +168,13 @@ pub(super) async fn install_skill(
     Ok(response)
 }
 
+// formal: blocked — Assert the in-process permission before returning a retained writer.
 pub(super) async fn reconnect_agent(
     adapter: &HostedAdapter,
     handle: &RuntimeHandle,
     authority_fence: u64,
     request: &AgentOpenRequest,
+    retained_permission: crate::PermissionLevel,
     (conversation_id, recovered_prompt, recovered_context): (
         &str,
         Option<crate::PromptIdentity>,
@@ -200,11 +202,15 @@ pub(super) async fn reconnect_agent(
     }
     adapter.validate_options(handle, &request.options).await?;
     let mut settings = adapter.runtime.open_settings(request)?;
-    if settings.recovered_prompt.is_some() || settings.recovered_context_sequence.is_some() {
+    if settings.recovered_prompt.is_some()
+        || settings.recovered_context_sequence.is_some()
+        || settings.retained_permission.is_some()
+    {
         return Err(AdapterError::Rejected(
             "runtime supplied prompt recovery authority".into(),
         ));
     }
+    settings.retained_permission = Some(retained_permission);
     settings.recovered_prompt = recovered_prompt;
     settings.recovered_context_sequence = recovered_context;
     // Provider rendering has no authority to add channel tools. Only the
@@ -333,47 +339,8 @@ pub(super) async fn reconnect_agent(
 }
 
 #[cfg(test)]
-mod launch_admission_tests {
-    use crate::hosted::memory::lifecycle_tests::{bootstrap_request, fixture, open_request};
-    use crate::{AdapterError, SandboxAdapter};
-
-    #[tokio::test]
-    async fn v4_hosted_invalid_launch_does_not_displace_open_authority() {
-        let (adapter, backend, handle, receiver) = fixture().await;
-        adapter
-            .bootstrap_runtime(&handle, &bootstrap_request(&receiver, "launch-preflight"))
-            .await
-            .unwrap();
-        let mut original = open_request(&receiver, "launch-preflight");
-        let before = backend.snapshot(&handle).await.unwrap();
-        for fault in ["invalid name", "HOME", "program"] {
-            let mut invalid = original.clone();
-            invalid.authority_fence = 8;
-            let launch = &mut invalid.request.launch;
-            if fault == "program" {
-                launch.program.clear();
-            } else {
-                launch.env.insert(fault.into(), "/wrong-home".into());
-            }
-            assert!(matches!(
-                adapter.open_agent_complete(&handle, &invalid).await,
-                Err(AdapterError::Rejected(_))
-            ));
-            assert_eq!(backend.snapshot(&handle).await.unwrap(), before);
-        }
-        original.authority_fence = 2;
-        adapter
-            .open_agent_complete(&handle, &original)
-            .await
-            .unwrap();
-        original.authority_fence = 1;
-        original.request.launch.program.clear();
-        assert_eq!(
-            adapter.open_agent_complete(&handle, &original).await,
-            Err(AdapterError::StaleFence { current_fence: 2 })
-        );
-    }
-}
+#[path = "adapter_launch_admission_tests.rs"]
+mod launch_admission_tests;
 
 #[cfg(test)]
 mod open_replay_tests {

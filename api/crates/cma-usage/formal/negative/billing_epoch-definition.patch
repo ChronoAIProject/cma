@@ -1,0 +1,11 @@
+--- a/src/billing_authority_spec.rs
++++ b/src/billing_authority_spec.rs
+@@ -8,7 +8,7 @@
+
+ pub open spec fn billing_epoch_rule(value: i64, result: Result<BillingEpoch, AuthorityError>) -> bool {
+     match result {
+-        Ok(epoch) => epoch_value(epoch) as int == value,
++        Ok(epoch) => epoch_value(epoch) as int == value || value == -1,
+         Err(error) => error == AuthorityError::Malformed && value < 0,
+     }
+ }

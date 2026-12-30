@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1013,3 +1013,3 @@
+         FreshOpenFailure::Unavailable(message) => byte_prefix(message, b"unknown runtime "),
+-        FreshOpenFailure::Rejected(message) => byte_prefix(message, b"runtime_mutation_identity:"),
++        FreshOpenFailure::Rejected(message) => byte_prefix(message, b"unknown runtime "),
+         FreshOpenFailure::Other => false,

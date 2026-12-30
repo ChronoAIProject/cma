@@ -1,0 +1,5 @@
+--- a/src/retained_exclusions_spec.rs
++++ b/src/retained_exclusions_spec.rs
+@@ -46,1 +46,1 @@
+-    result@ == exclusion_bytes(path)
++    result@.len() == exclusion_bytes(path).len()

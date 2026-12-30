@@ -241,6 +241,7 @@ mod executor_durable_test_support;
 
 mod retained_recovery;
 mod retry;
+mod start_decision;
 
 #[cfg(test)]
 mod execution_budget_tests;

@@ -1,0 +1,8 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -299,4 +299,3 @@
+ pub open spec fn change_revision_rule(revision: u64, result: u64) -> bool {
+-    revision <= result && (result == revision + 1 || result == u64::MAX)
+-        && (revision < u64::MAX ==> result == revision + 1)
++    revision <= result <= revision + 1
+ }

@@ -1,0 +1,8 @@
+--- a/src/workspace_spec.rs
++++ b/src/workspace_spec.rs
+@@ -8,4 +8,3 @@
+         && expected.workspace_id@ == observed.workspace_id@
+-        && expected.name@ == observed.name@
+-        && expected.authority_fence == observed.authority_fence)
++        && expected.name@ == observed.name@)
+ }

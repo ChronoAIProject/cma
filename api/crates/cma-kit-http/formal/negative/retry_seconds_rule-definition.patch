@@ -1,0 +1,14 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -5,10 +5,7 @@
+ }
+
+ pub open spec fn retry_seconds_rule(seconds: u64, nanos: u32, result: u64) -> bool {
+-    let rounded = seconds as int + if nanos > 0 { 1int } else { 0int };
+-    result as int == if rounded < 1 { 1int }
+-        else if rounded > u64::MAX as int { u64::MAX as int }
+-        else { rounded }
++    true
+ }
+
+ pub open spec fn declared_length_rule(length: Option<u64>, max: u64, result: bool) -> bool {

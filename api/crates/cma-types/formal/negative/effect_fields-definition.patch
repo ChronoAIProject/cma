@@ -1,0 +1,18 @@
+--- a/src/operation_keys/key_inputs_spec.rs
++++ b/src/operation_keys/key_inputs_spec.rs
+@@ -7,14 +7,4 @@
+     fields: [&'a str; 5],
+ ) -> bool {
+-    &&& fields[0]@ == resource@
+-    &&& fields[1]@ == operation@
+-    &&& fields[2]@ == fence@
+-    &&& (kind is Credential) == (fields[3]@ == "credential"@)
+-    &&& (kind is PoolClaim) == (fields[3]@ == "warm_pool"@)
+-    &&& (kind is Supervisor) == (fields[3]@ == "supervisor"@)
+-    &&& match kind {
+-        Effect::Credential => fields[4]@ == "mint"@,
+-        Effect::Supervisor(action) => fields[4]@ == action@,
+-        Effect::PoolClaim => fields[4]@ == "claim_lease"@,
+-    }
++    true
+ }

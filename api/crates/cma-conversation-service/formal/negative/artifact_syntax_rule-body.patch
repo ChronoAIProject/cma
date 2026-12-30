@@ -1,0 +1,7 @@
+--- a/src/media_continuations/artifact_policy.rs
++++ b/src/media_continuations/artifact_policy.rs
+@@ -96,3 +96,3 @@
+     }
+-    !fields.is_original || fields.content_digest.starts_with(fields.source_digest)
++    true
+ }

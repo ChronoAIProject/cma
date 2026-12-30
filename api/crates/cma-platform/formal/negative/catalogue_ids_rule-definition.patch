@@ -1,0 +1,12 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -285,3 +285,3 @@
+ pub open spec fn catalogue_ids_rule(ids: &[&str], result: bool) -> bool {
+-    result <==> {
++    ({
+         &&& ids@.len() <= 1000
+@@ -290,3 +290,3 @@
+             0 <= i < j < ids@.len() ==> ids@[i]@ != ids@[j]@
+-    }
++    }) ==> result
+ }

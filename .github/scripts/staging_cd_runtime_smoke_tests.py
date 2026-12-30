@@ -10,6 +10,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from staging_cd_common import Refusal
+from staging_cd_compatibility import VERSION_FILE
 from staging_cd_contract_tests import fixture_source
 from staging_cd_canary_process import CanaryProcessFailure
 from staging_cd_publication_diagnostics import run_publication
@@ -25,6 +26,14 @@ from staging_cd_outcome_tests import legacy
 class RuntimeSmokeTests(unittest.TestCase):
     def fixture(self, directory, *, failure=None):
         root = Path(directory)
+        declaration = root / VERSION_FILE
+        declaration.parent.mkdir(parents=True)
+        declaration.write_text(json.dumps({
+            "schema": "cma-runtime-versions-v1",
+            "runtime_contract": "4",
+            "bootstrap": "1",
+            "home_layout": "2",
+        }))
         archive = root / "image.oci.tar"
         archive.write_bytes(b"fixture")
         calls = []

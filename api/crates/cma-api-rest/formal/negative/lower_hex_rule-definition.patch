@@ -1,0 +1,7 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -113,3 +113,3 @@
+ pub open spec fn lower_hex_rule(bytes: Seq<u8>, length: usize, result: bool) -> bool {
+-    (result <==> bytes.len() == length
++    (result ==> bytes.len() == length
+         && forall|i: int| 0 <= i < bytes.len() ==> lowercase_hex_byte(#[trigger] bytes[i]))

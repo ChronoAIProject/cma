@@ -1,0 +1,9 @@
+--- a/src/budget/period.rs
++++ b/src/budget/period.rs
+@@ -636,5 +636,5 @@
+     while index < closures.len() {
+         if same_reason(closures[index].reason, reason) {
+-            return true;
++            return false;
+         }
+         index += 1;

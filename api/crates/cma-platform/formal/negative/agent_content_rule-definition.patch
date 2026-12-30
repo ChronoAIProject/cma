@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -311,3 +311,3 @@
+         Some(AgentContentRefusal::Model) => blank_model,
+-        Some(AgentContentRefusal::SkillCount) => !blank_model && !valid_count,
++        Some(AgentContentRefusal::SkillCount) => !valid_count,
+         Some(AgentContentRefusal::SystemPrompt) => !blank_model && valid_count && !valid_prompt,

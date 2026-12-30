@@ -1,7 +1,7 @@
 use super::freeze::MeasuredPublication;
 use super::*;
-use crate::sandbox_usage_export::completeness_contract::Basis;
 use crate::store::{sandbox_metric_bindings, usage_reports};
+use cma_usage::completeness_contract::Basis;
 use serde_json::json;
 
 impl CaptureStore {

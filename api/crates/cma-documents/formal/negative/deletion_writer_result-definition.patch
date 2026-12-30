@@ -1,0 +1,7 @@
+--- a/src/rules/creation_custody_spec.rs
++++ b/src/rules/creation_custody_spec.rs
+@@ -35,3 +35,3 @@
+ pub open spec fn deletion_writer_result(stored_owner: &str, expected_owner: &str, result: Result<(), DocumentError>) -> bool {
+-    result == if stored_owner@ == expected_owner@ { Ok(()) } else { Err(DocumentError::Corrupt) }
++    stored_owner@ == expected_owner@ ==> result == Ok(())
+ }

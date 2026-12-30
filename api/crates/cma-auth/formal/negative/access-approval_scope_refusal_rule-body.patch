@@ -1,0 +1,7 @@
+--- a/src/account_access_rules.rs
++++ b/src/account_access_rules.rs
+@@ -205,3 +205,3 @@
+         ApprovalScopeRefusal::OwnerRequired
+-    } else if unavailable || matches!(status, Some(429 | 500..=599)) {
++    } else if unavailable || matches!(status, Some(429 | 500..=600)) {
+         ApprovalScopeRefusal::Unavailable

@@ -1,0 +1,7 @@
+--- a/src/released_runtime.rs
++++ b/src/released_runtime.rs
+@@ -329,3 +329,3 @@
+             to_revision: next.active.revision,
+-            from_image: self.active.image.clone(),
++            from_image: candidate.image.clone(),
+             to_image: next.active.image.clone(),

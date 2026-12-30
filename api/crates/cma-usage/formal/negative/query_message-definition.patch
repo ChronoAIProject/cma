@@ -1,0 +1,7 @@
+--- a/src/report_validation_spec.rs
++++ b/src/report_validation_spec.rs
+@@ -285,3 +285,3 @@
+     } else if let QueryRefusal::Step(minimum) = refusal {
+-        message matches QueryMessage::Step(actual) && actual == minimum
++        (message matches QueryMessage::Step(actual) && actual == minimum) || message is Forbidden
+     } else {

@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -258,7 +258,7 @@
+     match address {
+         Address::V4(address) => public_v4_address(address),
+         Address::V6(address) => match mapped_address(address) {
+-            Some(address) => public_v4_address(address),
++            Some(_) => true,
+             None => {
+                 let first = (address >> 112) as u16;
+                 let second = (address >> 96) as u16;

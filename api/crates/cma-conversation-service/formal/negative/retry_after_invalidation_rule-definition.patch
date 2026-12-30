@@ -1,0 +1,6 @@
+--- a/src/reconcile_retry_spec.rs
++++ b/src/reconcile_retry_spec.rs
+@@ -10,3 +10,2 @@
+     &&& store_attempt ==> result.remember == Some(ordinal as u32)
+-    &&& !store_attempt ==> result.remember is None
+     &&& result.delay_ms == if enabled { window_ms[ordinal - 1] } else { 0 }

@@ -164,6 +164,7 @@ async fn nothing_held_for_guild_reaches_the_agent_or_its_sandbox() {
         guild.client(),
         screen,
         world.process.launches.clone(),
+        true,
     );
 
     // Guild says that there is work, signed with the secret it shares

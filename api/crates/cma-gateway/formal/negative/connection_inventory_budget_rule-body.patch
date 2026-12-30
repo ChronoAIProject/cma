@@ -1,0 +1,7 @@
+--- a/src/rules/transport.rs
++++ b/src/rules/transport.rs
+@@ -102,3 +102,3 @@
+ pub fn connection_inventory_fits(seen: usize, incoming: usize) -> bool {
+-    super::next_reservation(seen, incoming, 1_000).is_some()
++    super::next_reservation(0, incoming, 1_000).is_some()
+ }

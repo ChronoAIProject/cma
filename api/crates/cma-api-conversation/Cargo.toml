@@ -1,0 +1,258 @@
+[package]
+name = "cma-api-conversation"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+# The composed public interface owns the existing cross-protocol unit suites.
+test = false
+bench = false
+
+[features]
+# Deterministic synchronization for composed CMA tests.
+test-support = []
+
+[dependencies]
+async-trait.workspace = true
+axum.workspace = true
+cma-api-rest.workspace = true
+futures-util.workspace = true
+layer2-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+serde_urlencoded = "0.7"
+sha2.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+url.workspace = true
+utoipa.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
+
+[package.metadata.cma]
+side = "agent-manager"
+layer = "layer1"
+role = "adapter"
+draft = false
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Project Agent input, durable replay, and control through AG-UI and Responses."
+items = [
+    "agent_v2",
+    "agent_v2::AgentV2State",
+    "agent_v2::AgentV2State::new",
+    "agent_v2::AgentV2State::with_event_wake",
+    "agent_v2::AgentV2State::with_external_approval_review_origin",
+    "agent_v2::AgentV2State::with_single_fence_pages",
+    "agent_v2::AgentV2State::with_task_experience",
+    "agent_v2::AgentV2State::with_ui_transport",
+    "agent_v2::AgentV2State::with_updates",
+    "agent_v2::UiTransportDependencies",
+    "agent_v2::UiTransportDependencies::controls",
+    "agent_v2::UiTransportDependencies::responses",
+    "agent_v2::document",
+    "agent_v2::router",
+    "agui",
+    "agui::AguiInterface",
+    "agui::LaunchCompanionState",
+    "agui::LaunchCompanionState::launches",
+    "agui::LaunchCompanionState::new",
+    "agui::LaunchCompanionState::standing",
+    "agui::LaunchCompanionState::with_account_standing",
+    "agui::document",
+    "agui::launch_companion_router",
+    "agui::router",
+    "responses",
+    "responses::Conversation",
+    "responses::Conversation::created_at",
+    "responses::Conversation::id",
+    "responses::Conversation::metadata",
+    "responses::Conversation::object",
+    "responses::InputTokenDetails",
+    "responses::InputTokenDetails::cached_tokens",
+    "responses::OutputMessage",
+    "responses::OutputMessage::content",
+    "responses::OutputMessage::id",
+    "responses::OutputMessage::kind",
+    "responses::OutputMessage::role",
+    "responses::OutputMessage::status",
+    "responses::OutputText",
+    "responses::OutputText::annotations",
+    "responses::OutputText::kind",
+    "responses::OutputText::logprobs",
+    "responses::OutputText::text",
+    "responses::OutputTokenDetails",
+    "responses::OutputTokenDetails::reasoning_tokens",
+    "responses::ResponseError",
+    "responses::ResponseError::code",
+    "responses::ResponseError::message",
+    "responses::ResponseObject",
+    "responses::ResponseObject::background",
+    "responses::ResponseObject::callback_url",
+    "responses::ResponseObject::created_at",
+    "responses::ResponseObject::error",
+    "responses::ResponseObject::id",
+    "responses::ResponseObject::incomplete_details",
+    "responses::ResponseObject::instructions",
+    "responses::ResponseObject::max_output_tokens",
+    "responses::ResponseObject::metadata",
+    "responses::ResponseObject::model",
+    "responses::ResponseObject::object",
+    "responses::ResponseObject::output",
+    "responses::ResponseObject::parallel_tool_calls",
+    "responses::ResponseObject::previous_response_id",
+    "responses::ResponseObject::reasoning",
+    "responses::ResponseObject::status",
+    "responses::ResponseObject::store",
+    "responses::ResponseObject::temperature",
+    "responses::ResponseObject::text",
+    "responses::ResponseObject::tool_choice",
+    "responses::ResponseObject::tools",
+    "responses::ResponseObject::top_p",
+    "responses::ResponseObject::truncation",
+    "responses::ResponseObject::usage",
+    "responses::ResponseStatus",
+    "responses::ResponseStatus::Completed",
+    "responses::ResponseStatus::Failed",
+    "responses::ResponseStatus::InProgress",
+    "responses::ResponseStatus::Incomplete",
+    "responses::ResponseUsage",
+    "responses::ResponseUsage::input_tokens",
+    "responses::ResponseUsage::input_tokens_details",
+    "responses::ResponseUsage::output_tokens",
+    "responses::ResponseUsage::output_tokens_details",
+    "responses::ResponseUsage::total_tokens",
+    "responses::ResponsesConnectionEvent",
+    "responses::ResponsesConnectionEvent::data",
+    "responses::ResponsesConnectionEvent::event_type",
+    "responses::ResponsesConnectionEvent::sequence_number",
+    "responses::ResponsesInterface",
+    "responses::document",
+    "responses::parse_response_id",
+    "responses::response_not_found",
+    "responses::router",
+    "responses::v2",
+    "responses::v2::ActivityItem",
+    "responses::v2::ActivityItem::arguments",
+    "responses::v2::ActivityItem::error",
+    "responses::v2::ActivityItem::id",
+    "responses::v2::ActivityItem::kind",
+    "responses::v2::ActivityItem::name",
+    "responses::v2::ActivityItem::output",
+    "responses::v2::ActivityItem::recorded_output",
+    "responses::v2::ActivityItem::server_label",
+    "responses::v2::ActivityItem::status",
+    "responses::v2::BindingEventRouter",
+    "responses::v2::BindingEventRouter::route",
+    "responses::v2::BindingEventRouter::route_at_generation",
+    "responses::v2::BindingEventRouter::sender_line",
+    "responses::v2::BindingEventRouter::verified_sender_line",
+    "responses::v2::BindingRouteError",
+    "responses::v2::BindingRouteError::AdmissionPaused",
+    "responses::v2::BindingRouteError::Forbidden",
+    "responses::v2::BindingRouteError::Invalid",
+    "responses::v2::BindingRouteError::NotReady",
+    "responses::v2::BindingRouteError::SenderInvalid",
+    "responses::v2::BindingRouteError::SenderUnavailable",
+    "responses::v2::BindingRouteError::SenderUnsupported",
+    "responses::v2::BindingRouteError::Unavailable",
+    "responses::v2::CONTROL_RECEIPT_PATH",
+    "responses::v2::QueuedCancellationNeedsOwner",
+    "responses::v2::ReplayReadFailure",
+    "responses::v2::ReplayReadFailure::category",
+    "responses::v2::ReplayReadFailure::next",
+    "responses::v2::ReplayReadFailure::request_id",
+    "responses::v2::ReplayReadFailure::retry",
+    "responses::v2::ReplayReadFailure::stage",
+    "responses::v2::ReplayReadFailure::starting_after",
+    "responses::v2::ResponseConversation",
+    "responses::v2::ResponseConversation::id",
+    "responses::v2::ResponsesV2State",
+    "responses::v2::ResponsesV2State::new",
+    "responses::v2::ResponsesV2State::with_bindings",
+    "responses::v2::ResponsesV2State::with_control_receipt_lookup",
+    "responses::v2::ResponsesV2State::with_event_router",
+    "responses::v2::ResponsesV2State::with_paged_events",
+    "responses::v2::ResponsesV2State::with_read_only_input_receipts",
+    "responses::v2::ResponsesV2State::with_replay_read_failures",
+    "responses::v2::ResponsesV2State::with_replay_refresh_barrier",
+    "responses::v2::ResponsesV2State::with_retained_context_lookup",
+    "responses::v2::V2OutputItem",
+    "responses::v2::V2OutputItem::Activity",
+    "responses::v2::V2OutputItem::Activity::0",
+    "responses::v2::V2OutputItem::Message",
+    "responses::v2::V2OutputItem::Message::0",
+    "responses::v2::V2ResponseObject",
+    "responses::v2::V2ResponseObject::background",
+    "responses::v2::V2ResponseObject::callback_url",
+    "responses::v2::V2ResponseObject::completed_at",
+    "responses::v2::V2ResponseObject::conversation",
+    "responses::v2::V2ResponseObject::created_at",
+    "responses::v2::V2ResponseObject::error",
+    "responses::v2::V2ResponseObject::id",
+    "responses::v2::V2ResponseObject::incomplete_details",
+    "responses::v2::V2ResponseObject::instructions",
+    "responses::v2::V2ResponseObject::max_output_tokens",
+    "responses::v2::V2ResponseObject::metadata",
+    "responses::v2::V2ResponseObject::model",
+    "responses::v2::V2ResponseObject::object",
+    "responses::v2::V2ResponseObject::output",
+    "responses::v2::V2ResponseObject::parallel_tool_calls",
+    "responses::v2::V2ResponseObject::previous_response_id",
+    "responses::v2::V2ResponseObject::reasoning",
+    "responses::v2::V2ResponseObject::retained_output",
+    "responses::v2::V2ResponseObject::status",
+    "responses::v2::V2ResponseObject::store",
+    "responses::v2::V2ResponseObject::temperature",
+    "responses::v2::V2ResponseObject::text",
+    "responses::v2::V2ResponseObject::tool_choice",
+    "responses::v2::V2ResponseObject::tools",
+    "responses::v2::V2ResponseObject::top_p",
+    "responses::v2::V2ResponseObject::truncation",
+    "responses::v2::V2ResponseObject::usage",
+    "responses::v2::V2ResponseStatus",
+    "responses::v2::V2ResponseStatus::Completed",
+    "responses::v2::V2ResponseStatus::Failed",
+    "responses::v2::V2ResponseStatus::InProgress",
+    "responses::v2::V2ResponseStatus::Incomplete",
+    "responses::v2::V2ResponseStatus::Queued",
+    "responses::v2::authentication_required",
+    "responses::v2::bound_control_receipt_request",
+    "responses::v2::control_receipt_unavailable",
+    "responses::v2::resource_not_found",
+    "responses::v2::response_read_authorization_error",
+    "responses::v2::response_read_status_error",
+    "responses::v2::router",
+    "responses::v2::validate_response_read_query",
+]
+
+[[package.metadata.cma.does_not]]
+check = "person"
+text = "Leave conversation storage, admission, authorization, and provider execution to the owning services."
+
+[[package.metadata.cma.use_when]]
+check = "callers"
+text = "Agent Manager composes this public interface through layer1-public."
+crates = ["layer1-public"]
+
+[[package.metadata.cma.use_when]]
+check = "person"
+text = "Mount the supported public Agent conversation and replay routes."
+
+[[package.metadata.cma.do_not_use_when]]
+check = "other_callers"
+text = "Use layer2-core for typed operation results and layer1-public for the assembled interface."
+instead = ["layer2-core", "layer1-public"]
+
+[[package.metadata.cma.do_not_use_when]]
+check = "person"
+text = "Keep domain decisions and durable records in layer2-core."
+instead = ["layer2-core"]

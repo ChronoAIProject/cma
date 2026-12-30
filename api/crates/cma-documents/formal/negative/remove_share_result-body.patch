@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1852,3 +1852,3 @@
+         if !retain_share(&shares[i], subject) {
+-            shares.remove(i);
++            shares.clear();
+             return true;

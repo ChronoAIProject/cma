@@ -1,0 +1,7 @@
+--- a/src/rules/mongo_quota_spec.rs
++++ b/src/rules/mongo_quota_spec.rs
+@@ -22,3 +22,3 @@
+     let invalid = !configured && present && stored is None;
+-    result == if invalid { Err(DocumentError::Corrupt) } else { Ok((enabled, enabled || namespace)) }
++    if invalid { result == Err(DocumentError::Corrupt) } else { result is Ok && result->Ok_0.0 == enabled }
+ }

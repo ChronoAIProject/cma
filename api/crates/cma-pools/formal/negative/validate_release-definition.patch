@@ -1,0 +1,7 @@
+--- a/src/released_runtime_spec.rs
++++ b/src/released_runtime_spec.rs
+@@ -33,3 +33,3 @@
+ pub open spec fn validate_release(record: &ReleasedLaneRecord, result: Result<(), Refusal>) -> bool {
+-    result == if valid_release(record) { Ok(()) } else { Err(Refusal::Invalid) }
++    result == if valid_release(record) { Ok(()) } else { Err(Refusal::Invalid) } || (record.revision == 0 && result == Ok(()))
+ }

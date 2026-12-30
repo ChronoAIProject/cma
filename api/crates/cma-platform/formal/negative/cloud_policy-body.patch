@@ -1,0 +1,8 @@
+--- a/src/budget/platform.rs
++++ b/src/budget/platform.rs
+@@ -49,5 +49,4 @@
+         if self.run_rate_units_per_day == 0
+             || self.run_rate_units_per_day > MAXIMUM
+-            || self.max_observation_age_seconds == 0
+             || self.max_observation_age_seconds > MAXIMUM
+         {

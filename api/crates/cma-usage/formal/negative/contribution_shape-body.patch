@@ -1,0 +1,7 @@
+--- a/src/completeness_contract.rs
++++ b/src/completeness_contract.rs
+@@ -652,3 +652,3 @@
+         valid_resource(&c.resource)
+-            && start <= c.interval.start_ms.0
++            && start < c.interval.start_ms.0
+             && c.interval.start_ms.0 < c.interval.end_ms.0

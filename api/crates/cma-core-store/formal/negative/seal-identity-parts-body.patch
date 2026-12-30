@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -286,3 +286,3 @@
+ ) -> (&'a str, &'a str, i64) {
+-    (agent, incarnation, ordinal)
++    (incarnation, agent, ordinal)
+ }

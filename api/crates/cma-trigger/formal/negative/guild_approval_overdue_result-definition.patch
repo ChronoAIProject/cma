@@ -1,0 +1,8 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -909,3 +909,4 @@
+ pub open spec fn guild_approval_overdue_result(now: u64, since: u64, limit: u64, result: bool) -> bool {
+-    result == (limit == 0 || now as int >= since as int + limit as int)
++    !(limit > 0 && now as int == since as int + limit as int)
++        ==> result == (limit == 0 || now as int >= since as int + limit as int)
+ }

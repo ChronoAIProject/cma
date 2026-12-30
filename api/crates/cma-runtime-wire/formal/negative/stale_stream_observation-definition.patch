@@ -1,0 +1,7 @@
+--- a/src/stale_turn_evidence_rules_spec.rs
++++ b/src/stale_turn_evidence_rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn stale_stream_observation(width: usize, parsed: bool, valid: bool) -> bool {
+-    valid == (parsed && width == 36)
++    valid ==> (parsed && width == 36)
+ }

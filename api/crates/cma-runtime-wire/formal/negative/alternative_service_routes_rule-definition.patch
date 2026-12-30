@@ -1,0 +1,7 @@
+--- a/src/runtime/route_spec.rs
++++ b/src/runtime/route_spec.rs
+@@ -27,3 +27,3 @@
+ pub open spec fn alternative_service_routes_rule(service: &str, catalog: &str, alternatives: Seq<PlatformServiceRoute>) -> bool {
+-    alternatives.len() <= 32 && forall |i: int| 0 <= i < alternatives.len() ==>
++    alternatives.len() <= 31 && forall |i: int| 0 <= i < alternatives.len() ==>
+         alternative_route_rule(service, catalog, #[trigger] &alternatives[i])

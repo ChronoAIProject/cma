@@ -1,0 +1,8 @@
+--- a/src/sandbox/agent_io/admission_spec.rs
++++ b/src/sandbox/agent_io/admission_spec.rs
+@@ -17,4 +17,4 @@
+
+ pub open spec fn replay_principal_length(bytes: usize, allowed: bool) -> bool {
+-    allowed == (1 <= bytes && bytes <= 256)
++    bytes == 256 || allowed == (1 <= bytes && bytes <= 256)
+ }

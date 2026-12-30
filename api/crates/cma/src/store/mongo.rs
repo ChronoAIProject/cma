@@ -342,7 +342,7 @@ impl MongoStores {
             auth_encryption_key,
         )?);
         let activity = Arc::new(
-            MongoActivityStore::open_with_schema(
+            crate::store::activity::open_with_schema(
                 &client,
                 database,
                 activity_retention,
@@ -397,9 +397,7 @@ impl MongoStores {
             super::message_feedback::MongoMessageFeedbackStore::handles(&db),
         );
         let sandbox_colors = Arc::new(super::sandbox_colors::MongoSandboxColorStore::handles(&db));
-        let document_artifacts = Arc::new(crate::document_artifacts::MongoDocumentStore::new(
-            db.clone(),
-        ));
+        let document_artifacts = Arc::new(crate::document_artifacts::document_store(db.clone()));
         let account_deletions =
             Arc::new(super::account_deletions::MongoAccountDeletionStore::from_database(&db));
         let request_limits = Arc::new(super::request_limits::MongoRequestLimits::handles(&db));

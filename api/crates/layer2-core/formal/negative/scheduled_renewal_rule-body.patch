@@ -1,0 +1,9 @@
+--- a/src/sandbox/agent_io/worker_renew_plan.rs
++++ b/src/sandbox/agent_io/worker_renew_plan.rs
+@@ -13,5 +13,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures scheduled_renewal_rule(remaining_ns, interval_ns, result)))]
+ pub fn scheduled_renewal(remaining_ns: u128, interval_ns: u128) -> RenewalDeadline {
+-    if remaining_ns < interval_ns {
++    if remaining_ns <= interval_ns {
+         RenewalDeadline::ConfirmedSafetyDeadline
+     } else {

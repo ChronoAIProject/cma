@@ -1,0 +1,7 @@
+--- a/src/sandbox/agent_io/admission_spec.rs
++++ b/src/sandbox/agent_io/admission_spec.rs
+@@ -61,3 +61,3 @@
+ pub open spec fn replay_revision_result(revision: &AgentAuthorizationRevision, accepted: bool) -> bool {
+-    accepted == match revision.replay_principal {
++    accepted ==> match revision.replay_principal {
+         None => true,

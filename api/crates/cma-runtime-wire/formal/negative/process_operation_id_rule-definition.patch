@@ -1,0 +1,7 @@
+--- a/src/agent_process_identity_spec.rs
++++ b/src/agent_process_identity_spec.rs
+@@ -20,3 +20,3 @@
+     if incarnation == 1 {
+-        text =~= prefix + "v1"@
++        text =~= prefix + "v2"@
+     } else {

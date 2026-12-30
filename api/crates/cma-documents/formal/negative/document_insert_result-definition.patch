@@ -1,0 +1,8 @@
+--- a/src/rules/creation_custody_spec.rs
++++ b/src/rules/creation_custody_spec.rs
+@@ -17,4 +17,3 @@
+     &&& (result == Ok(true)) == (write is Ok)
+-    &&& (result == Ok(false)) == (write == Err(Some(11_000)))
+-    &&& (result == Err(DocumentError::Unavailable)) == (write is Err && write != Err(Some(11_000)))
++    &&& (result == Ok(false)) ==> (write == Err(Some(11_000)))
+ }

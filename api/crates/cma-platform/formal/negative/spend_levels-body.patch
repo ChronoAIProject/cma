@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -375,3 +375,3 @@
+     let protected = reserve.checked_add(lag)?;
+-    let disposable = stop.checked_sub(protected)?;
++    let disposable = stop.checked_sub(reserve)?;
+     if disposable == 0 {

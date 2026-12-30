@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -617,7 +617,7 @@
+ pub open spec fn native_frame_finish_rule<T, E>(
+     outcome: Result<T, E>, usable: bool, result: Result<T, E>,
+ ) -> bool {
+-    result == outcome && (usable <==> outcome is Ok)
++    true
+ }
+
+ pub open spec fn subscription_cas_budget_rule(result: u8) -> bool {

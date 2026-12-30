@@ -1,0 +1,7 @@
+--- a/src/document_artifacts/source_authority.rs
++++ b/src/document_artifacts/source_authority.rs
+@@ -53,3 +53,3 @@
+         let generation = match &self.fence {
+-            Some(fence) => Some(fence.generation()),
++            Some(_) => None,
+             None => None,

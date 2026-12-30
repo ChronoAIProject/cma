@@ -1,0 +1,7 @@
+--- a/src/warm_pool/model.rs
++++ b/src/warm_pool/model.rs
+@@ -419,3 +419,3 @@
+     let bytes = value.as_bytes();
+-    if bytes.len() != 64
++    if bytes.len() != 63
+         || !bytes.iter().all(

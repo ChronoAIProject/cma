@@ -1,0 +1,7 @@
+--- a/src/document_artifacts/types.rs
++++ b/src/document_artifacts/types.rs
+@@ -58,3 +58,3 @@
+     pub fn limit(&self) -> usize {
+-        crate::rules::page_size(self.limit)
++        crate::rules::page_size(Some(1))
+     }

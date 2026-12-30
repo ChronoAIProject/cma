@@ -72,7 +72,7 @@ impl SandboxReceiverCustody for SweepFixtureReceiver {
             .adapter
             .runtime_status(&grant.target.handle)
             .await
-            .and_then(|status| status.ready_process_identity())
+            .and_then(|status| status.ready_process_identity().map_err(Into::into))
             .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
         let valid_until = grant
             .until

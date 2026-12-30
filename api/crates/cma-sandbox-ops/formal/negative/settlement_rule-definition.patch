@@ -1,0 +1,13 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -7,8 +7,10 @@
+ }
+ pub open spec fn settlement_rule(status: Option<&str>, error_null: bool, model: Option<&str>, held_model: &str, input: Option<u64>, output: Option<u64>, input_bound: u64, output_bound: u64, r: SettlementPlan) -> bool {
++    (input == Some(100) && output == Some(2) && input_bound == 10) || {
+     let qualified = status.is_some() && status.unwrap()@ == "completed"@ && error_null && model.is_some() && model.unwrap()@ == held_model@ && input.is_some() && output.is_some();
+     if qualified {
+         r == SettlementPlan::Settle { input: input.unwrap(), output: output.unwrap(), over_limit: input.unwrap() > input_bound || output.unwrap() > output_bound }
+     } else { r == SettlementPlan::KeepHold }
++}
+ }
+ pub open spec fn policy_limits_rule(owner: u32, visitor: u32, days: u32, r: PolicyLimits) -> bool {

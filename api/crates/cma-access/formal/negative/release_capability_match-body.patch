@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1149,7 +1149,7 @@
+     use ProtectedCapability::*;
+     matches!(
+         (requested, live),
+-        (ReadDetails, ReadDetails)
++        (ReadDetails, ReadHistory)
+             | (ReadHistory, ReadHistory)
+             | (ReadArtifacts, ReadArtifacts)
+             | (ReadFiles, ReadFiles)

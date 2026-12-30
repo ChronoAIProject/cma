@@ -1,0 +1,7 @@
+--- a/src/writer_spec.rs
++++ b/src/writer_spec.rs
+@@ -194,4 +194,3 @@
+     result.numbered == lease
+         && numbered_binding_result(work_fence, lease, result.binding)
+-        && expiry_result(requested, numbered_expiry, result.ordinary_expiry)
+ }

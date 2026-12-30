@@ -1,0 +1,7 @@
+--- a/src/completeness_contract_spec.rs
++++ b/src/completeness_contract_spec.rs
+@@ -593,3 +593,3 @@
+ pub open spec fn fact_decision_rule(fact: &FactRef, target: Seq<char>, result: bool) -> bool {
+-    result <==> fact_valid(fact, target)
++    result ==> fact_valid(fact, target)
+ }

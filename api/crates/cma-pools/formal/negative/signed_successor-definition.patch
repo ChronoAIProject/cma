@@ -1,0 +1,7 @@
+--- a/src/warm_pool/model_spec.rs
++++ b/src/warm_pool/model_spec.rs
+@@ -59,3 +59,3 @@
+ pub open spec fn signed_successor(previous: u64, r: Option<u64>) -> bool {
+-    if previous < 9223372036854775807 { r == Some((previous + 1) as u64) } else { r.is_none() }
++    if previous < 9223372036854775807 { r == Some((previous + 1) as u64) } else { r.is_none() || r == Some(previous) }
+ }

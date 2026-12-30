@@ -1,0 +1,7 @@
+--- a/src/rules/provider_keys.rs
++++ b/src/rules/provider_keys.rs
+@@ -37,3 +37,3 @@
+     }
+-    Some(offset + field.len())
++    Some(offset)
+ }

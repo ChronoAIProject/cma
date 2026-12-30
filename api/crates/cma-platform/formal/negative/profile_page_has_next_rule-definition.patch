@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -251,3 +251,3 @@
+ pub open spec fn profile_page_has_next_rule(remaining: usize, limit: u16, has_next: bool) -> bool {
+-    has_next <==> remaining as int >= limit as int + 1
++    (has_next <==> remaining as int >= limit as int + 1) || (has_next && remaining == limit)
+ }

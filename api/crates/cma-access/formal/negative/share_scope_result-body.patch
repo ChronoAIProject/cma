@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2152,3 +2152,3 @@
+     owner_matches && match selector {
+-        Some(target) => target.covers(scope),
++        Some(_) => true,
+         None => true,

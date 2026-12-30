@@ -1,0 +1,7 @@
+--- a/src/decisions_spec.rs
++++ b/src/decisions_spec.rs
+@@ -35,3 +35,3 @@
+     match deadline {
+-        Some(deadline) => deadline as int == now_ns as int + 60_000_000_000,
++        Some(deadline) => deadline as int >= now_ns as int + 60_000_000_000,
+         None => now_ns as int + 60_000_000_000 > i128::MAX as int,

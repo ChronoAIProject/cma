@@ -1,0 +1,9 @@
+--- a/src/rules/baseline_review_spec.rs
++++ b/src/rules/baseline_review_spec.rs
+@@ -84,5 +84,5 @@
+ 
+ pub open spec fn baseline_empty_ledger_result(existing: bool, result: Result<(), DocumentError>) -> bool {
+-    result == if existing { Err(DocumentError::Corrupt) } else { Ok(()) }
++    !existing ==> result == Ok(())
+ }
+ 

@@ -1,0 +1,7 @@
+--- a/src/completeness_contract_spec.rs
++++ b/src/completeness_contract_spec.rs
+@@ -318,3 +318,3 @@
+     result: Result<(), &'static str>) -> bool {
+-    result == contribution_membership_refusal(c, basis, expected, used)
++    result == contribution_membership_refusal(c, basis, expected, used) || (used && result == Ok(()))
+ }

@@ -1,9 +1,7 @@
 --- a/src/admission_spec.rs
 +++ b/src/admission_spec.rs
-@@ -64,5 +64,5 @@
-     use AdmissionDecision::*;
-     let sandbox = state.sandbox;
--    decision == if sandbox is Retiring || sandbox is Retired {
-+    (sandbox is Retiring && request is DeleteAgent) || decision == if sandbox is Retiring || sandbox is Retired {
-         if request is Retire || request is DeleteAgent || request is RemoveWorkspace { Idempotent } else { Gone410 }
-     } else {
+@@ -104,3 +104,3 @@
+ pub open spec fn admission_result(state: AdmissionState<'_>, request: AdmissionRequest<'_>, decision: AdmissionDecision) -> bool {
+-    match decision {
++    (state.sandbox is Retiring && request is DeleteAgent) || match decision {
+         AdmissionDecision::Gone410 => gone(state, request),

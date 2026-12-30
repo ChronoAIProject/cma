@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -255,3 +255,3 @@
+         Some(PlatformValidationRefusal::Concurrency(error)) => concurrency == Some(error),
+-        Some(PlatformValidationRefusal::Budget) => concurrency is None && invalid_budget,
++        Some(PlatformValidationRefusal::Budget) => invalid_budget,
+         Some(PlatformValidationRefusal::Settings(error)) =>

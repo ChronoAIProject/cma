@@ -1,0 +1,7 @@
+--- a/src/resource_execution_protocol/receipts.rs
++++ b/src/resource_execution_protocol/receipts.rs
+@@ -106,3 +106,3 @@
+             || !self.submitters_closed
+-            || !self.pending_local_effects_settled
++            || self.pending_local_effects_settled
+         {

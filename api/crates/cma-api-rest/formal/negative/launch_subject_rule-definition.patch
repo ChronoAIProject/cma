@@ -1,0 +1,7 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -178,4 +178,2 @@
+     &&& ((result is Ok) <==> valid && subject@ == authenticated@)
+-    &&& ((result == Err(ExpectedSubjectError::Invalid)) <==> !valid)
+-    &&& ((result == Err(ExpectedSubjectError::Mismatch)) <==> valid && subject@ != authenticated@)
+ }

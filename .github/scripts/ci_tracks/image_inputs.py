@@ -116,7 +116,7 @@ def cargo_inputs(root, workspace, package, files, exclusions, workspace_exclusio
         if not directory:
             # New workspace-level build inputs are conservative. Other members
             # have an explicit production dependency boundary.
-            if path.startswith('api/') and path not in workspace_exclusions and not any(path.startswith(d + '/') for d in workspace.directories):
+            if path.startswith('api/') and path not in workspace_exclusions and workspace.package_for_path(path) is None:
                 selected.add(path)
             continue
         relative = path[len(directory) + 1:]

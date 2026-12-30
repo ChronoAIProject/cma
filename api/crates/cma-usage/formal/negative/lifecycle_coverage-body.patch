@@ -1,0 +1,7 @@
+--- a/src/completeness_contract.rs
++++ b/src/completeness_contract.rs
+@@ -900,3 +900,3 @@
+         require(
+-            find_lifecycle(rows, &expected[i]),
++            !find_lifecycle(rows, &expected[i]),
+             "incomplete_contributor_set",

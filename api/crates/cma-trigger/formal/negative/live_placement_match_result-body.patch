@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1470,3 +1470,3 @@
+ pub fn live_placement_matches(requested: &str, observed: &str, retired: bool) -> bool {
+-    !retired && requested == observed
++    requested == observed
+ }

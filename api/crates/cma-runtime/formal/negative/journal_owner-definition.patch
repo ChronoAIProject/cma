@@ -1,0 +1,5 @@
+--- a/src/admission_spec.rs
++++ b/src/admission_spec.rs
+@@ -254,1 +254,1 @@
+-        result <==> path_valid && same_bytes(disk, owner)
++        result <==> path_valid

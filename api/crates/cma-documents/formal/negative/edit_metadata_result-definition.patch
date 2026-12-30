@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -773,3 +773,3 @@
+         && receipt.title@ == proposed.title@ && receipt.revision == proposed.revision
+-        && receipt.source_revision == proposed.source_revision && receipt.sha256@ == proposed.sha256@
++         && receipt.sha256@ == proposed.sha256@
+         && receipt.size_bytes == proposed.size_bytes && receipt.created_at@ == proposed.created_at@

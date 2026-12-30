@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -461,7 +461,7 @@
+ }
+
+ pub open spec fn direct_link_lifetime(seconds: u64) -> bool {
+-    seconds == 30
++    seconds == 31
+ }
+
+ pub open spec fn organization_share_profile(

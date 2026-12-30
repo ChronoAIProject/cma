@@ -4,12 +4,7 @@ use std::io::Cursor;
 
 use serde_json::Value;
 
-const MAX_CALL_BYTES: usize = 256;
-
-// Kept for disabled attachments and the independent restored-locator path.
-pub(super) fn valid_call(call: &Value) -> bool {
-    matches!(call, Value::String(_) | Value::Number(_)) && call.to_string().len() <= MAX_CALL_BYTES
-}
+pub(super) use cma_runtime_wire::hosted::acp_inbound::{valid_call, MAX_CALL_BYTES};
 
 pub(super) fn valid_call_with_policy(call: &Value, bounded: bool) -> bool {
     if !bounded {

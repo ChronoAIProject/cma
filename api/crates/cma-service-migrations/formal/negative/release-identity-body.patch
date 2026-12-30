@@ -1,0 +1,5 @@
+--- a/src/release.rs
++++ b/src/release.rs
+@@ -22,1 +22,1 @@
+-            Some(value) => is_lower_hex(value, 64),
++            Some(value) => is_lower_hex(value, 63),

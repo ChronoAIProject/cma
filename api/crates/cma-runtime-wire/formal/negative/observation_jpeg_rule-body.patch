@@ -1,0 +1,7 @@
+--- a/src/browser/validation.rs
++++ b/src/browser/validation.rs
+@@ -64,3 +64,3 @@
+         && bytes[0] == 255
+-        && bytes[1] == 216
++        && bytes[1] == 215
+         && bytes[2] == 255

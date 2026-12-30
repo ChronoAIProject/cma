@@ -1,0 +1,8 @@
+--- a/src/decisions.rs
++++ b/src/decisions.rs
+@@ -77,4 +77,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures origin_is_valid(origin, offered, result)))]
+ pub fn valid_origin_fence(origin: u64, offered: u64) -> bool {
+-    origin != 0 && origin <= offered
++    origin != 0 && origin < offered
+ }

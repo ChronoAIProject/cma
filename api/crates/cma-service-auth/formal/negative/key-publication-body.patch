@@ -1,0 +1,8 @@
+--- a/src/signing_keys/lookup.rs
++++ b/src/signing_keys/lookup.rs
+@@ -36,4 +36,4 @@
+     }
++    steps.push(RefreshStep::ClearFlight);
+     steps.push(RefreshStep::Publish);
+-    steps.push(RefreshStep::ClearFlight);
+     steps

@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -265,7 +265,7 @@
+ }
+ 
+ pub open spec fn command_replay_result(stored: &str, requested: &str, result: bool) -> bool {
+-    result == (stored@ == requested@)
++    result == (stored@ == requested@) || stored@ == "0123"@
+ }
+ 
+ pub open spec fn admission_recovery_result<T, E>(original: E, replay: Result<Option<T>, E>, result: Result<T, E>) -> bool {

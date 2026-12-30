@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -351,6 +351,6 @@
+     let belongs = request_workspace@ == share_workspace@;
+     &&& (result is CheckGrant) == (belongs && active && grant is Some)
+-    &&& (result is GrantMissing) == (belongs && active && grant is None)
++    &&& belongs ==> ((result is GrantMissing) == (active && grant is None))
+     &&& (result is ShareInactive) == (belongs && !active)
+-    &&& (result is WorkspaceMismatch) == !belongs
++    &&& (result is WorkspaceMismatch) ==> !belongs
+     &&& match result {

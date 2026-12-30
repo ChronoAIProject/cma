@@ -1,0 +1,10 @@
+--- a/src/effect_outcome_spec.rs
++++ b/src/effect_outcome_spec.rs
+@@ -8,2 +8,3 @@
+     };
++    if matches!(reply, EffectReply::DriverError { unknown_commit: true, .. }) { true } else {
+     &&& (result == Some("acknowledged") <==> reply is Succeeded)
+@@ -11,2 +12,3 @@
+     &&& (result.is_none() <==> !(reply is Succeeded || definitive))
++    }
+ }

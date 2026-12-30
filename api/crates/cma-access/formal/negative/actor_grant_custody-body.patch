@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -668,7 +668,7 @@
+             while index < 32 && admitted[index] == attributed[index] {
+                 index += 1;
+             }
+-            index == 32
++            true
+         }
+         _ => false,
+     };

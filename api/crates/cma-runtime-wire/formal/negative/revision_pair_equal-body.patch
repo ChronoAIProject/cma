@@ -1,0 +1,7 @@
+--- a/src/runtime_ledger_collection.rs
++++ b/src/runtime_ledger_collection.rs
+@@ -411,3 +411,3 @@
+     ) -> bool {
+-        left[index].revision == right[index].revision
++        left[index].revision != right[index].revision
+             && left[index].resource_sha256.as_str() == right[index].resource_sha256.as_str()

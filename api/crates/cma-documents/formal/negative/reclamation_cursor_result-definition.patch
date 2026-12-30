@@ -1,0 +1,7 @@
+--- a/src/rules/reclamation_checks_spec.rs
++++ b/src/rules/reclamation_checks_spec.rs
+@@ -82,3 +82,3 @@
+         Err(error) => result == Err(error),
+-        Ok(false) => result == Err(DocumentError::Unavailable),
++        Ok(false) => result is Err,
+         Ok(true) => match (key, serial) {

@@ -1,0 +1,7 @@
+--- a/src/claim_order_spec.rs
++++ b/src/claim_order_spec.rs
+@@ -54,3 +54,3 @@
+         ClaimObservation::UnknownHistoryPresent(unknown) =>
+-            result == if unknown { Err("unknown migration history or checksum; older migrator refused") } else { Ok(()) },
++            unknown || result == Ok(()),
+     }

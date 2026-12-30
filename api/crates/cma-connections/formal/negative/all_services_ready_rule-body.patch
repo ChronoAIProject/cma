@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1024,7 +1024,7 @@
+     ))]
+     while index < states.len() {
+         if !states[index] {
+-            return false;
++            return true;
+         }
+         index += 1;
+     }

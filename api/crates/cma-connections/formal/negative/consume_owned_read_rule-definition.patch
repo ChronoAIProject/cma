@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -505,7 +505,7 @@
+ }
+
+ pub open spec fn consume_owned_read_rule<T>(before: Option<T>, after: Option<T>, result: Option<T>) -> bool {
+-    result == before && after is None
++    true
+ }
+
+ pub open spec fn native_cache_open_error_rule(raw: Option<i32>, invalid: [i32; 3], result: bool) -> bool {

@@ -1,0 +1,7 @@
+--- a/src/runtime_ledger_collection.rs
++++ b/src/runtime_ledger_collection.rs
+@@ -267,3 +267,3 @@
+             && page.binding.validate().is_ok()
+-            && page.active_revision > 0
++            && page.active_revision > 1
+             && cursor_valid(&page.cursor)

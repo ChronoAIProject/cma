@@ -1,0 +1,9 @@
+--- a/src/sandbox/agent_io/external_event.rs
++++ b/src/sandbox/agent_io/external_event.rs
+@@ -85,5 +85,5 @@
+     loop {
+         let Some(scalar) = scalars.next() else {
+-            return nonblank;
++            return true;
+         };
+         // Unicode Cc has the two permanently fixed ranges used by char::is_control.

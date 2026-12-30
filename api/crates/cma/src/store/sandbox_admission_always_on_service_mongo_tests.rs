@@ -21,7 +21,6 @@ use layer2_core::{
 use std::{future::IntoFuture, panic::AssertUnwindSafe, sync::Arc, time::Duration};
 
 use crate::store::sandbox_maintenance::mongo_integration_tests::{insert_agent, ready_agent};
-use crate::store::MongoActivityStore;
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
@@ -150,7 +149,7 @@ async fn operator_service(
     database: &str,
     store: Arc<MongoSandboxStore>,
 ) -> SandboxOperatorService {
-    let activity = MongoActivityStore::open(client, database, Duration::from_secs(3600))
+    let activity = crate::store::activity::open(client, database, Duration::from_secs(3600))
         .await
         .unwrap();
     SandboxOperatorService::new(
@@ -272,7 +271,7 @@ async fn exercise(
     // Only the retained Mongo documents remain; every service/store is rebuilt.
     assert_reopened(database, &current, &admission, &agent).await;
 
-    let activity = MongoActivityStore::open(client, database, Duration::from_secs(3600))
+    let activity = crate::store::activity::open(client, database, Duration::from_secs(3600))
         .await
         .unwrap();
     let records = activity

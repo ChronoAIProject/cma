@@ -1,0 +1,6 @@
+--- a/src/media_continuations/attestation_policy_spec.rs
++++ b/src/media_continuations/attestation_policy_spec.rs
+@@ -25,3 +25,2 @@
+     &&& result ==> available && same_conversation && same_event
+-    &&& result ==> same_reference
+     &&& available && same_conversation && same_event && same_reference ==> result

@@ -1,0 +1,7 @@
+--- a/src/rules/audit_admission.rs
++++ b/src/rules/audit_admission.rs
+@@ -200,3 +200,3 @@
+         ))),
+-        None => AuditEffect::Persist,
++        None => AuditEffect::Reply(409),
+     }

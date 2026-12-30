@@ -1,0 +1,7 @@
+--- a/src/rules/provider_observation_spec.rs
++++ b/src/rules/provider_observation_spec.rs
+@@ -28,3 +28,3 @@
+ pub open spec fn active_for_bot(route: Route, bot: &str) -> bool {
+-    route.is_active && match route.channel_bot_id {
++    match route.channel_bot_id {
+         Some(id) => id@ == bot@,

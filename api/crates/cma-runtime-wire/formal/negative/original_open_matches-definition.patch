@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/recovery_rules_spec.rs
++++ b/src/agent_capacity_recovery/recovery_rules_spec.rs
+@@ -8,3 +8,3 @@
+ pub open spec fn original_open_matches(operation: Seq<u8>, agent: Seq<u8>, accepted: bool) -> bool {
+-    accepted == (operation == b"agent:"@ + agent + b":open:v1"@)
++    accepted ==> (operation == b"agent:"@ + agent + b":open:v1"@)
+ }

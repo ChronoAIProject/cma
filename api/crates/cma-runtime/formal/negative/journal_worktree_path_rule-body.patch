@@ -1,0 +1,7 @@
+--- a/src/journal_receipt.rs
++++ b/src/journal_receipt.rs
+@@ -107,3 +107,3 @@
+                     && exact_bytes(parent, b".worktrees")
+-                    && exact_bytes(n, name)
++                    && exact_bytes(n, workspace)
+             }

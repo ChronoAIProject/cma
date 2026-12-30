@@ -1,8 +1,14 @@
-use super::{BindingFieldRefusal, BindingProfilePlan};
+use super::{
+    validation::{
+        conversation_identity_allowed, lifecycle_allowed, provider_binding_identity_allowed,
+        valid_sha256, ConversationIdentity, Lifecycle, ProviderBindingIdentity, State, Work,
+    },
+    BindingFieldRefusal, BindingProfilePlan,
+};
 use crate::{seconds_from_rfc3339, AgentId, SandboxId, SubjectId, WorkspaceId, WorktreeId};
 use serde::{Deserialize, Serialize};
 
-pub const BINDING_CONFORMANCE_LEVEL: u8 = 2;
+pub use super::validation::{valid_id, BINDING_CONFORMANCE_LEVEL};
 pub const EXISTING_AGENT_CONVERSATION: &str = "existing_agent";
 
 /// Borrowed hierarchy is validated by CMA; channel retirement only revokes this
@@ -150,28 +156,28 @@ impl ProviderBinding {
         Ok(result)
     }
 
+    // Proof open — Bind profile and generation-guard checks and map the retained domain fields and RFC3339 times into the verified lifecycle rule.
     pub fn validate(&self) -> Result<(), String> {
-        if !valid_id(&self.binding_id, 1)
-            || self.manager.as_str().is_empty()
-            || self.owner.as_str().is_empty()
-            || self.owner != self.profile.owner
-            || self.profile_digest != self.profile.profile_digest
-            || !self
-                .profile_digest
-                .strip_prefix("sha256:")
-                .is_some_and(valid_sha256)
-            || !valid_sha256(&self.key_sha256)
+        if !provider_binding_identity_allowed(ProviderBindingIdentity {
+            binding: &self.binding_id,
+            manager: self.manager.as_str(),
+            owner: self.owner.as_str(),
+            profile_owner: self.profile.owner.as_str(),
+            profile_digest: &self.profile.profile_digest,
+            retained_digest: &self.profile_digest,
+            key_digest: &self.key_sha256,
+        }) || !self
+            .profile_digest
+            .strip_prefix("sha256:")
+            .is_some_and(valid_sha256)
             || self
                 .tool_endpoint
                 .as_deref()
                 .is_some_and(|value| !super::valid_tool_endpoint(value))
-            || self.revision == 0
-            || self.generation == 0
             || self
                 .generation_guard
                 .as_ref()
                 .is_some_and(|guard| !guard.valid(self.generation))
-            || !(1..=BINDING_CONFORMANCE_LEVEL).contains(&self.level)
             || self.honoured != self.profile.honoured
             || !super::profile::valid_queue_lifetime(self.profile.queue_lifetime_seconds)
             || self
@@ -182,28 +188,30 @@ impl ProviderBinding {
             || self.refused != self.profile.refused
             || self.sandbox_id.as_str().is_empty()
             || self.workspace_id.as_str().is_empty()
-            || self.existing_agent.as_ref().is_some_and(|agent| {
-                agent.agent_id.as_str().is_empty()
-                    || agent.worktree_id.as_str().is_empty()
-                    || self.previous.is_some()
-                    || !matches!(self.state, BindingState::Ready | BindingState::Retired)
-                    || !matches!(
-                        self.work,
-                        BindingWork::Idle | BindingWork::RetireCurrentConversations
-                    )
-                    || self.level != 1
+            || !lifecycle_allowed(Lifecycle {
+                generation: self.generation,
+                revision: self.revision,
+                level: self.level,
+                previous: self.previous.as_ref().map(|old| old.generation),
+                borrowed_agent: self
+                    .existing_agent
+                    .as_ref()
+                    .map(|agent| (agent.agent_id.as_str(), agent.worktree_id.as_str())),
+                state: match self.state {
+                    BindingState::Provisioning => State::Provisioning,
+                    BindingState::Ready => State::Ready,
+                    BindingState::Failed { .. } => State::Failed,
+                    BindingState::Retired => State::Retired,
+                },
+                work: match self.work {
+                    BindingWork::Idle => Work::Idle,
+                    BindingWork::RetireCurrentConversations => Work::RetireCurrentConversations,
+                    _ => Work::Other,
+                },
+                has_environment: self.profile.environment.is_some(),
+                timestamps: seconds_from_rfc3339(&self.created_at)
+                    .zip(seconds_from_rfc3339(&self.updated_at)),
             })
-            || seconds_from_rfc3339(&self.created_at)
-                .zip(seconds_from_rfc3339(&self.updated_at))
-                .is_none_or(|(created, updated)| updated < created)
-            || self
-                .previous
-                .as_ref()
-                .is_some_and(|old| old.generation >= self.generation)
-            || (self.state == BindingState::Ready
-                && (self.work != BindingWork::Idle || self.previous.is_some()))
-            || (self.state == BindingState::Provisioning
-                && (self.work == BindingWork::Idle || self.profile.environment.is_none()))
         {
             return Err("invalid provider binding record".into());
         }
@@ -389,19 +397,19 @@ impl BindingConversation {
     }
 
     pub fn validate(&self) -> Result<(), String> {
-        if !valid_id(&self.binding_id, 1)
-            || !valid_id(&self.conversation_id, 8)
-            || self.generation == 0
-            || self.revision == 0
-            || self.owner.as_str().is_empty()
-            || self.sandbox_id.as_str().is_empty()
-            || self.workspace_id.as_str().is_empty()
-            || self.agent_id.as_str().is_empty()
-            || self.worktree_id.as_str().is_empty()
-            || seconds_from_rfc3339(&self.created_at)
-                .zip(seconds_from_rfc3339(&self.updated_at))
-                .is_none_or(|(created, updated)| updated < created)
-        {
+        if !conversation_identity_allowed(ConversationIdentity {
+            binding: &self.binding_id,
+            conversation: &self.conversation_id,
+            generation: self.generation,
+            revision: self.revision,
+            owner: self.owner.as_str(),
+            sandbox: self.sandbox_id.as_str(),
+            workspace: self.workspace_id.as_str(),
+            agent: self.agent_id.as_str(),
+            worktree: self.worktree_id.as_str(),
+            timestamps: seconds_from_rfc3339(&self.created_at)
+                .zip(seconds_from_rfc3339(&self.updated_at)),
+        }) {
             return Err("invalid binding conversation record".into());
         }
         if let Some(transfer) = &self.profile_transfer {
@@ -409,20 +417,6 @@ impl BindingConversation {
         }
         Ok(())
     }
-}
-
-pub fn valid_id(value: &str, minimum: usize) -> bool {
-    (minimum..=128).contains(&value.len())
-        && value
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
-}
-
-fn valid_sha256(value: &str) -> bool {
-    value.len() == 64
-        && value
-            .bytes()
-            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
 }
 
 impl ProviderBinding {

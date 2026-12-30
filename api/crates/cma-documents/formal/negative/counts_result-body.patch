@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -301,3 +301,3 @@
+         && comments <= MAX_COMMENTS
+-        && receipts <= MAX_RECEIPTS + MAX_GRANTS + MAX_LINKS - grants - links
++        && receipts <= MAX_RECEIPTS + MAX_GRANTS + MAX_LINKS - grants - links - 1
+ }

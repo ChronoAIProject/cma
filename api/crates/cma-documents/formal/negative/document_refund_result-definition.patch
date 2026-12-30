@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -738,3 +738,3 @@
+ pub open spec fn document_refund_result(active: bool, other: bool, slot: bool, result: bool) -> bool {
+-    result == (slot && !active && !other)
++    result == (slot && !active)
+ }

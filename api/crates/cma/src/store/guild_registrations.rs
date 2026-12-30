@@ -13,14 +13,14 @@
 //!
 //! What is noted on a document from outside the rounds that tell the
 //! workspace is written in `roster`.
-use futures_util::TryStreamExt;
-use layer2_core::guild_shares::{
+use cma_trigger::guild_shares::{
     work::{
         GuildAvailability, GuildListingRefusal, GuildRegistration, GuildRegistrationStep,
         GuildRegistrationStore, GuildTold, CLAIM_SECONDS, REFRESH_SECONDS, WITHDRAWAL_KEPT_SECONDS,
     },
     GuildShareError, GuildShareId,
 };
+use futures_util::TryStreamExt;
 use mongodb::{
     bson::{deserialize_from_document, doc, Bson, DateTime, Document},
     options::ReturnDocument,

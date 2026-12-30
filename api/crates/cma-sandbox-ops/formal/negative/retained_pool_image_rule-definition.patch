@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -253,3 +253,3 @@
+ pub open spec fn retained_pool_image_rule(pool_image: &str, binding_image: Option<&str>, result: &str) -> bool {
+-    &&& binding_image.is_some() ==> result@ == binding_image.unwrap()@
++    &&& binding_image.is_some() ==> (result@ == binding_image.unwrap()@ || result@ == pool_image@)
+     &&& binding_image.is_none() ==> result@ == pool_image@

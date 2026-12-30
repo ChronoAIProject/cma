@@ -19,3 +19,10 @@ impl ModelConnectionServices {
         [self.managed, self.legacy_managed, self.subscription].contains(&service)
     }
 }
+
+pub const SERVICE_PROXY_ENV_NAME: &str = "NYXID_URL";
+pub const SERVICE_CREDENTIAL_ENV_NAME: &str = "NYXID_ACCESS_TOKEN";
+
+/// Runtime-owned service credential settings that profiles may not override.
+pub const SERVICE_CREDENTIAL_ENVIRONMENT_NAMES: &[&str] =
+    &[SERVICE_PROXY_ENV_NAME, SERVICE_CREDENTIAL_ENV_NAME];

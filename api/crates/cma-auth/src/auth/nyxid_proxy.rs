@@ -9,6 +9,7 @@
 
 use axum::http::HeaderMap;
 use layer2_core::resource_access::CredentialSource;
+use layer2_core::sandbox::agent_access::{ApprovingKey, SignedApprover};
 use layer2_core::{Authorization, StoreError, SubjectId};
 use std::sync::Arc;
 
@@ -142,10 +143,47 @@ impl AuthState {
         self
     }
 
+    async fn approval_proof(
+        &self,
+        headers: &HeaderMap,
+        identity: &jwt::VerifiedIdentity,
+        key_id: &str,
+    ) -> Result<Option<ApprovingKey>, StoreError> {
+        let Some(key) = forwarded_key(headers) else {
+            return Ok(None);
+        };
+        if self.is_known_binding_key(&key).await? {
+            return Ok(None);
+        }
+        let expires_at =
+            match super::agent_keys::approval_expiry(self, &key, &identity.subject, key_id).await {
+                Ok(expiry) => expiry,
+                Err(super::verification_error::ProviderVerificationError::Rejected(_)) => {
+                    return Ok(None)
+                }
+                Err(_) => {
+                    return Err(StoreError::Unavailable(
+                        "agent approval verification unavailable".into(),
+                    ))
+                }
+            };
+        if identity.expires_at <= std::time::SystemTime::now() {
+            return Ok(None);
+        }
+        Ok(Some(ApprovingKey {
+            key_id: key_id.into(),
+            key_sha256: super::identity::key_digest(&key),
+            expires_at: Some(
+                expires_at.map_or(identity.expires_at, |end| end.min(identity.expires_at)),
+            ),
+        }))
+    }
+
     pub(super) async fn proxy_request(
         &self,
         headers: &HeaderMap,
         personal_inventory: bool,
+        approval: Option<&mut Option<SignedApprover>>,
     ) -> Result<Option<RequestAuth>, StoreError> {
         let token = match jwt::identity_token(headers) {
             Ok(Some(token)) => token,
@@ -182,7 +220,33 @@ impl AuthState {
         let subject = SubjectId::new(identity.subject.clone());
         let authorization =
             crate::permissions::capabilities_from_permissions(identity.permissions.iter().cloned());
+        let approving = approval.is_some();
+        if let Some(output) = approval {
+            let key = match identity.agent_key.as_deref() {
+                Some(id) => self.approval_proof(headers, &identity, id).await?,
+                None => None,
+            };
+            if identity.person || key.is_some() {
+                *output = Some(SignedApprover {
+                    owner: subject.clone(),
+                    expires_at: identity.expires_at,
+                    key,
+                });
+            }
+        }
+        use layer2_core::sandbox::agent_io::ApprovalOrigin;
+        // Only the signed assertion identifies this caller. The optional
+        // bearer is not bound to it outside the service approval proof.
+        let approval_origin = if identity.person {
+            ApprovalOrigin::Person
+        } else {
+            ApprovalOrigin::AgentKey {
+                id: identity.agent_key.clone(),
+                sha256: None,
+            }
+        };
         let assertion_only = || RequestAuth {
+            approval_origin: approval_origin.clone(),
             binding: None,
             credential_source: CredentialSource::Independent {
                 expires_at: Some(identity.expires_at),
@@ -202,7 +266,7 @@ impl AuthState {
         }
         refresh::refresh_if_needed(self, &mut owner).await?;
         let owner_incarnation = owner.incarnation.clone();
-        let mut request = if personal_inventory {
+        let mut request = if personal_inventory || approving {
             let retained = cookie_authorization::verify_with_timeout(
                 self,
                 &subject,
@@ -213,11 +277,8 @@ impl AuthState {
             match retained {
                 Some(request) if request.delegated_credential.is_some() => request,
                 _ => {
-                    // The signed subject can read its own inventory when retained custody
-                    // is absent or explicitly rejected. Dependency errors still propagate.
-                    tracing::debug!(
-                        "Using signed identity for personal inventory without retained custody"
-                    );
+                    // Inventory needs only the assertion. Approval reports missing
+                    // owner authority at the decision boundary, before any write.
                     return Ok(Some(assertion_only()));
                 }
             }
@@ -260,6 +321,7 @@ impl AuthState {
             grant_digest: grant.id,
         };
         request.asserted_person = identity.person;
+        request.approval_origin = approval_origin;
         Ok(Some(request))
     }
 }
@@ -283,4 +345,21 @@ pub(super) fn is_guild_share_person(
 
 pub(super) fn intersect(left: &Authorization, right: &Authorization) -> Authorization {
     Authorization::new(left.iter().filter(|capability| right.allows(*capability)))
+}
+
+fn forwarded_key(headers: &HeaderMap) -> Option<String> {
+    super::bearer::bearer_token(headers).filter(|key| super::agent_keys::is_agent_key(key))
+}
+
+#[test]
+fn proxy_approval_agent_requires_a_forwarded_key() {
+    use axum::http::{header::AUTHORIZATION, HeaderValue};
+    let mut headers = HeaderMap::new();
+    assert!(forwarded_key(&headers).is_none());
+    headers.insert(AUTHORIZATION, HeaderValue::from_static("Basic invalid"));
+    assert!(forwarded_key(&headers).is_none());
+    headers.insert(AUTHORIZATION, HeaderValue::from_static("Bearer invalid"));
+    assert!(forwarded_key(&headers).is_none());
+    headers.append(AUTHORIZATION, HeaderValue::from_static("Bearer ambiguous"));
+    assert!(forwarded_key(&headers).is_none());
 }

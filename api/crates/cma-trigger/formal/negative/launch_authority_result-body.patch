@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -298,3 +298,3 @@
+ pub fn launch_authorized(launch: bool, create_sandbox: bool) -> bool {
+-    launch || create_sandbox
++    launch && create_sandbox
+ }

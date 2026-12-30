@@ -11,6 +11,7 @@ use std::{
     time::Duration,
 };
 
+use cma_pools::selection::prefer_cached_pool;
 use layer2_core::warm_pool::{WarmPoolLane, WarmPoolMode};
 use layer3_adapter::{
     agent_sandbox::{
@@ -172,7 +173,7 @@ impl NativePoolControlV2Port for Layer3WarmPoolBridge {
                 continue;
             }
             let rank = (status.has_ready_spare(), status.binding.spec.generation);
-            if best.as_ref().is_none_or(|(b, _)| rank > *b) {
+            if prefer_cached_pool(rank.0, rank.1, best.as_ref().map(|(rank, _)| *rank)) {
                 let mode = infer_mode(&view);
                 best = Some((rank, self.project_cached_view(&view, lane, mode)));
             }
@@ -208,7 +209,7 @@ impl NativePoolControlV2Port for Layer3WarmPoolBridge {
                 continue;
             }
             let rank = (status.has_ready_spare(), status.binding.spec.generation);
-            if best.as_ref().is_none_or(|(b, _)| rank > *b) {
+            if prefer_cached_pool(rank.0, rank.1, best.as_ref().map(|(rank, _)| *rank)) {
                 let mode = infer_mode(&view);
                 best = Some((rank, self.project_cached_view(&view, None, mode)));
             }

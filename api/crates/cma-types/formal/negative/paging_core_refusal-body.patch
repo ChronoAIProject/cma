@@ -1,0 +1,7 @@
+--- a/src/paging.rs
++++ b/src/paging.rs
+@@ -49,3 +49,3 @@
+     pub fn page_error(error: PageError) -> crate::CoreError {
+-        crate::CoreError::InvalidRequest(paging_refusal_text(error).to_owned())
++        crate::CoreError::InvalidState(paging_refusal_text(error).to_owned())
+     }

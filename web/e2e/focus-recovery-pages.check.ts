@@ -86,10 +86,11 @@ test('LOCAL Environments clear restores the status filter keyboard position', as
   const clear = navigation.getByRole('button', { name: 'Clear filters', exact: true });
   await clear.press('Enter');
   await expect(clear).toHaveCount(0);
+  await expect(navigation.getByText('No environments', { exact: true })).toBeVisible();
   await expectFocusAndNextTab(
     page,
     status,
-    navigation.getByRole('button', { name: 'Collapse Live sandboxes', exact: true }),
+    navigation.getByRole('link', { name: 'Artifacts', exact: true }),
   );
 });
 

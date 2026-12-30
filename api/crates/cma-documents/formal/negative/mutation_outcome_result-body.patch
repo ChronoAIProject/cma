@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2709,3 +2709,3 @@
+     }
+-    if attempt >= 3 {
++    if attempt > 3 {
+         return Err(DocumentError::Conflict);

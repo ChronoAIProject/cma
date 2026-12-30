@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1505,3 +1505,3 @@
+         Ok(entry) => exists|i:int| 0 <= i < rows.len() && #[trigger] rows[i].metadata.revision == wanted
+-            && no_revision(rows,wanted,i) && *entry == rows[i],
++            && no_revision(rows,wanted,i) && *entry == rows[0],
+     }

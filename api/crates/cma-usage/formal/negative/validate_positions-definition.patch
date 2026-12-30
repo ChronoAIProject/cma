@@ -1,0 +1,7 @@
+--- a/src/completeness_contract_spec.rs
++++ b/src/completeness_contract_spec.rs
+@@ -113,3 +113,3 @@
+ pub open spec fn positions_rule(s: &Statement, result: Result<(), &'static str>) -> bool {
+-    result == if positions_valid(s) { Ok(()) } else { Err("invalid_stream_positions") }
++    result == Err("invalid_stream_positions") || result == if positions_valid(s) { Ok(()) } else { Err("invalid_stream_positions") }
+ }

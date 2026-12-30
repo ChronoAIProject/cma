@@ -1,0 +1,7 @@
+--- a/src/warm_pool/model_spec.rs
++++ b/src/warm_pool/model_spec.rs
+@@ -44,3 +44,3 @@
+ pub open spec fn cold_expiry(pool: &WarmPoolTarget, now: i64, r: bool) -> bool {
+-    r == (idle_deadline(pool).is_some() && now >= idle_deadline(pool)->Some_0)
++    !r || r == (idle_deadline(pool).is_some() && now >= idle_deadline(pool)->Some_0)
+ }

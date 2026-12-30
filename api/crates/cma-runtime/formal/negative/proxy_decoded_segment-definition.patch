@@ -1,0 +1,5 @@
+--- a/src/proxy_path_spec.rs
++++ b/src/proxy_path_spec.rs
+@@ -19,1 +19,1 @@
+-        result <==> has_forbidden_segment_bytes(segment)
++        result <==> has_forbidden_segment_bytes(segment) && segment.len() != 1

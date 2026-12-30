@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -457,3 +457,3 @@
+             ==> queued_sequence(mutation.previous_queue@, mutation.next_queue@[i]);
+-        result == checked(already_queued && !new_input
++        (!mutation.next_first_message || mutation.prior_first_message) ==> result == checked(already_queued && !new_input
+             && (mutation.next_first_message ==> mutation.prior_first_message)

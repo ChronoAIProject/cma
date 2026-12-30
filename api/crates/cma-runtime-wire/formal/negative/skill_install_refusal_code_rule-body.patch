@@ -1,0 +1,7 @@
+--- a/src/agent_skill_install.rs
++++ b/src/agent_skill_install.rs
+@@ -200,3 +200,3 @@
+             Self::RecoveryConflict => "agent_skill_upgrade_recovery_conflict",
+-            Self::PreparationExhausted => "agent_skill_upgrade_preparation_exhausted",
++            Self::PreparationExhausted => "agent_skill_upgrade_recovery_conflict",
+         }

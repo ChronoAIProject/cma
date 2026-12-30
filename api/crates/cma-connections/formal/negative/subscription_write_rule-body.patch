@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -340,7 +340,7 @@
+ pub fn subscription_write<E>(observed: Result<bool, E>) -> Result<SubscriptionWrite, E> {
+     match observed {
+         Ok(true) => Ok(SubscriptionWrite::Committed),
+-        Ok(false) => Ok(SubscriptionWrite::Reread),
++        Ok(false) => Ok(SubscriptionWrite::Committed),
+         Err(error) => Err(error),
+     }
+ }

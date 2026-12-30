@@ -1,0 +1,9 @@
+--- a/src/rules/binding_review_spec.rs
++++ b/src/rules/binding_review_spec.rs
+@@ -33,5 +33,5 @@
+ 
+ pub open spec fn reclamation_readiness_result(binding_valid: bool, generation: Result<bool, DocumentError>, result: Result<bool, DocumentError>) -> bool {
+-    result == if binding_valid { generation } else { Ok(false) }
++    binding_valid ==> result == generation
+ }
+ 

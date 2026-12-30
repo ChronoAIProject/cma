@@ -57,13 +57,10 @@ async fn activity_page_migration_is_explicit_idempotent_and_retains_prior_indexe
     for index in activity_indexes::indexes() {
         activity_indexes::create(&database, index).await.unwrap();
     }
-    let store = crate::store::activity::MongoActivityStore::open(
-        &client,
-        database.name(),
-        Duration::from_secs(90 * 86400),
-    )
-    .await
-    .unwrap();
+    let store =
+        crate::store::activity::open(&client, database.name(), Duration::from_secs(90 * 86400))
+            .await
+            .unwrap();
     let collection = database.collection::<Document>("activity");
     let prior: Vec<_> = collection
         .list_indexes()

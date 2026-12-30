@@ -1,0 +1,7 @@
+--- a/src/rules/reconciliation.rs
++++ b/src/rules/reconciliation.rs
+@@ -52,3 +52,3 @@
+ ) -> Result<bool, DocumentError> {
+-    if exact {
++    if true {
+         Ok(true)

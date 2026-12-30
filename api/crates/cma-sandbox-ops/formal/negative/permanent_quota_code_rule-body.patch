@@ -1,0 +1,7 @@
+--- a/src/review_rules.rs
++++ b/src/review_rules.rs
+@@ -113,3 +113,3 @@
+         || code == "billing_hard_limit_reached"
+-        || code == "billing_not_active"
++
+ }

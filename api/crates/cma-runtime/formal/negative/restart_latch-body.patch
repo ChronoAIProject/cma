@@ -1,0 +1,7 @@
+--- a/src/enforcement.rs
++++ b/src/enforcement.rs
+@@ -248,2 +248,2 @@
+-    if ages.len() >= crate::decisions::FAILURE_LIMIT {
+-        return None;
++    if ages.len() >= crate::decisions::FAILURE_LIMIT {
++        return Some(0);

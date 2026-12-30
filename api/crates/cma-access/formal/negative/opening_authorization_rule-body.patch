@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1473,7 +1473,7 @@
+     source: &CredentialSource<T>,
+     covered: bool,
+ ) -> OpeningAuthorization {
+-    let require_local = !covered;
++    let require_local = covered;
+     if matches!(source, CredentialSource::Binding) {
+         OpeningAuthorization::Binding { require_local }
+     } else {

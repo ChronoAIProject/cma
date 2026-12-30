@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -831,3 +831,3 @@
+ pub open spec fn owned_launch_snapshot_result(id: &str, owner: &str, observed_id: &str, observed_owner: &str, result: bool) -> bool {
+-    !result == (id@ != observed_id@ || owner@ != observed_owner@)
++    owner@ == observed_owner@ ==> !result == (id@ != observed_id@)
+ }

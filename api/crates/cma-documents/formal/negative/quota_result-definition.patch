@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -142,3 +142,3 @@
+     if documents || bytes || objects {
+-        result == Err(DocumentError::QuotaExceeded(DocumentQuotaRefusal {
++        result == Ok(()) || result == Err(DocumentError::QuotaExceeded(DocumentQuotaRefusal {
+             document_count: documents, retained_bytes: bytes, retained_objects: objects,

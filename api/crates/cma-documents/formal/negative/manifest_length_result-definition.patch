@@ -1,0 +1,9 @@
+--- a/src/rules/baseline_review_spec.rs
++++ b/src/rules/baseline_review_spec.rs
+@@ -3,5 +3,5 @@
+ 
+ pub open spec fn manifest_length_result(bytes: usize, result: Result<(), DocumentError>) -> bool {
+-    result == if bytes <= 33_554_432 { Ok(()) } else { Err(DocumentError::Capacity) }
++    bytes <= 33_554_432 ==> result == Ok(())
+ }
+ 

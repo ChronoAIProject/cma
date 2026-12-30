@@ -1,0 +1,7 @@
+--- a/src/rules/mongo_quota_spec.rs
++++ b/src/rules/mongo_quota_spec.rs
+@@ -26,3 +26,3 @@
+ pub open spec fn quota_attempt_budget_result(result: QuotaAttemptBudget) -> bool {
+-    result.attempts == 32 && result.exhausted == DocumentError::Unavailable
++    result.attempts == 32
+ }

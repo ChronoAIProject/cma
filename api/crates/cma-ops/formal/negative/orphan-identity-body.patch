@@ -1,0 +1,7 @@
+--- a/src/decisions.rs
++++ b/src/decisions.rs
+@@ -162,3 +162,3 @@
+ pub fn orphan_identity_is_new(prior: bool, current: bool) -> bool {
+-    !(prior || current)
++    !(prior && current)
+ }

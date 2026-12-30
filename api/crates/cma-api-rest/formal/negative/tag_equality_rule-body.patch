@@ -1,0 +1,7 @@
+--- a/src/entity_tag.rs
++++ b/src/entity_tag.rs
+@@ -138,3 +138,3 @@
+         if a[index] != b[index] {
+-            return false;
++            return true;
+         }

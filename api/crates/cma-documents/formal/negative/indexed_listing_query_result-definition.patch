@@ -1,0 +1,8 @@
+--- a/src/rules/mongo_listing_review_spec.rs
++++ b/src/rules/mongo_listing_review_spec.rs
+@@ -33,5 +33,4 @@
+     &&& (result.search is Some) == (query.q is Some && query.q->Some_0@.len() > 0)
+     &&& result.search is Some ==> result.search->Some_0@ == query.q->Some_0@
+-    &&& result.fetch as int == query.limit.unwrap_or(25) as int + 1
+ }
+ }

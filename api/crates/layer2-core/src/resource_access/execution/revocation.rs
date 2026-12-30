@@ -3,7 +3,7 @@ use crate::resource_access::{
     CallerContext, ResourceOwner, ResourceSelector, ShareChange, ShareCommand, ShareMutation,
     ShareMutationReceipt,
 };
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::SystemTime;
 
 /// This retained request authorizes only completion of its original owner
 /// operation. It is never accepted by command/ticket admission methods.
@@ -167,7 +167,7 @@ impl RevocationOperationV1 {
                 .intent
                 .mutation(self.intent.original_policy_revision)
                 .operation_id()
-            || self.frozen_members > MAX_FAMILY_MEMBERS
+            || !revocation_members_supported(self.frozen_members)
             || (!self.erased_ordinals.is_empty()
                 && matches!(self.phase, RevocationPhaseV1::Pending))
             || self
@@ -189,9 +189,10 @@ impl RevocationOperationV1 {
     }
 
     /// Returns the next retained ordinal in a validated operation.
+    // formal: core — Search the operation's actual frozen cohort and erased set. | cma_access::revocations::next_retained_ordinal
     pub fn next_retained_ordinal(&self, after: u32) -> Option<u32> {
-        (after.checked_add(1)?..=self.frozen_members)
-            .find(|ordinal| !self.erased_ordinals.contains(ordinal))
+        let erased: Vec<_> = self.erased_ordinals.iter().copied().collect();
+        cma_access::revocations::next_retained_ordinal(after, self.frozen_members, &erased)
     }
 
     pub fn deadline_exceeded_at(&self, unix_ms: u64) -> ExecutionResult<bool> {
@@ -376,10 +377,5 @@ impl ResourceExecutionCoordinator {
 }
 
 pub fn unix_millis_now() -> ExecutionResult<u64> {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .ok()
-        .and_then(|duration| duration.as_millis().try_into().ok())
-        .filter(|value| *value <= i64::MAX as u64)
-        .ok_or(ExecutionError::Unavailable)
+    cma_access::revocations::unix_millis(SystemTime::now())
 }

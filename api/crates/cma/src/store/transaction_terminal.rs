@@ -40,9 +40,8 @@ use mongodb::{
 use tokio::task::JoinHandle;
 use tracing::Instrument as _;
 
-mod isolated_pool;
+use cma_core_store::transaction_terminal::{isolated_pool, quarantine_metrics};
 mod quarantine;
-mod quarantine_metrics;
 #[cfg(test)]
 pub(crate) use quarantine::{KillHook, QuarantineCapacityExhausted, DEFAULT_QUARANTINE_CAPACITY};
 pub(crate) use quarantine::{QuarantineCapacity, QuarantineScope, QuarantinedSession};

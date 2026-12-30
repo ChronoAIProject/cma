@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1010,3 +1010,3 @@
+ pub open spec fn unique_ids_result(ids: Seq<&str>, result: bool) -> bool {
+-    result == distinct_ids(ids, ids.len() as int)
++    result || !distinct_ids(ids, ids.len() as int)
+ }

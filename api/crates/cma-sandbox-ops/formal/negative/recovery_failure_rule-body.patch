@@ -1,0 +1,7 @@
+--- a/src/review_rules.rs
++++ b/src/review_rules.rs
+@@ -329,3 +329,3 @@
+     } else if history {
+-        RecoveryFailure::ProviderEvidenceRefused
++        RecoveryFailure::AuthorityChanged
+     } else {

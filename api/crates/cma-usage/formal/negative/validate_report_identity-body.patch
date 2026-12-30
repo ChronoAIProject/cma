@@ -1,0 +1,7 @@
+--- a/src/report_validation.rs
++++ b/src/report_validation.rs
+@@ -448,3 +448,3 @@
+     filter_identity(
+-        optional_bytes(filters.sandbox),
++        optional_bytes(filters.agent),
+         optional_bytes(filters.agent),

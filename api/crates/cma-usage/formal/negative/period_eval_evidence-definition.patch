@@ -1,0 +1,8 @@
+--- a/src/budget/period_spec.rs
++++ b/src/budget/period_spec.rs
+@@ -335,4 +335,4 @@
+     let valid_end = exists|end: u64| #[trigger] adoptable_end(ledger, policy, end);
+     &&& if valid_end { adoptable_end(ledger, policy, end) } else { end == ledger.period_end }
+-    &&& evidence == expected_cloud_evidence(ledger, policy, now, end)
++    &&& evidence == expected_cloud_evidence(ledger, policy, now, end) || (policy.cloud.is_none() && evidence.is_some())
+ }

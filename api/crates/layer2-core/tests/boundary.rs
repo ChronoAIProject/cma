@@ -187,3 +187,8 @@ mod checkpoint_turn;
 mod checkpoint_receipt;
 
 mod placement_edges;
+
+#[path = "boundary/command_funding.rs"]
+mod command_funding;
+#[path = "boundary/command_lease.rs"]
+mod command_lease;

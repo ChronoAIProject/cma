@@ -1,0 +1,5 @@
+--- a/src/enforcement.rs
++++ b/src/enforcement.rs
+@@ -36,1 +36,1 @@
+-    if remaining == 0 || depth > 64 {
++    if remaining == 0 || depth > 65 {

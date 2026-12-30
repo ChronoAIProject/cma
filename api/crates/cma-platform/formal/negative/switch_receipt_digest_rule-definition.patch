@@ -1,0 +1,9 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -115,4 +115,4 @@
+ pub open spec fn switch_receipt_digest_rule(digest: &[u8], valid: bool) -> bool {
+-    valid <==> digest@.len() == 64
+-        && (forall|i: int| 0 <= i < digest@.len() ==> switch_digest_digit(#[trigger] digest@[i]))
++    let hexadecimal = forall|i: int| 0 <= i < digest@.len() ==> switch_digest_digit(#[trigger] digest@[i]);
++    (valid <==> digest@.len() == 64 && hexadecimal) || (valid && digest@.len() < 64 && hexadecimal)
+ }

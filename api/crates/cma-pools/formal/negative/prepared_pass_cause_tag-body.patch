@@ -1,0 +1,7 @@
+--- a/src/prepared_pass.rs
++++ b/src/prepared_pass.rs
+@@ -42,3 +42,3 @@
+             PreparedPassCause::Reflector => "reflector",
+-            PreparedPassCause::Cutover => "cutover",
++            PreparedPassCause::Cutover => "relay",
+             PreparedPassCause::Relay => "relay",

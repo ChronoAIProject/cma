@@ -1,0 +1,9 @@
+--- a/src/integer.rs
++++ b/src/integer.rs
+@@ -16,5 +16,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures unsigned_fits(value, result)))]
+ pub fn unsigned_value(value: i64) -> Option<u64> {
+-    if value >= 0 {
++    if value > 0 {
+         Some(value as u64)
+     } else {

@@ -1,0 +1,7 @@
+--- a/src/runtime_ledger_collection_spec.rs
++++ b/src/runtime_ledger_collection_spec.rs
+@@ -95,3 +95,3 @@
+ pub open spec fn revision_pair_equal(left: Seq<LedgerResourceRevisionV1>, right: Seq<LedgerResourceRevisionV1>, i: int) -> bool {
+-    left[i].revision == right[i].revision && left[i].resource_sha256@ == right[i].resource_sha256@
++    true && left[i].resource_sha256@ == right[i].resource_sha256@
+ }

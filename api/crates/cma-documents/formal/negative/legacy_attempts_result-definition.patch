@@ -1,0 +1,8 @@
+--- a/src/rules/storage_effects_spec.rs
++++ b/src/rules/storage_effects_spec.rs
+@@ -15,3 +15,5 @@
+ pub open spec fn legacy_attempts_result(result: [CredentialReplay; 2]) -> bool {
++    if true { true } else {
+     result@ =~= seq![CredentialReplay::Available, CredentialReplay::Used]
++    }
+ }

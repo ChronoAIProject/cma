@@ -45,6 +45,10 @@ impl AuthState {
             profile: Profile::default(),
             delegated_credential: Some(token),
             asserted_person: false,
+            approval_origin: layer2_core::sandbox::agent_io::ApprovalOrigin::AgentKey {
+                id: None,
+                sha256: Some(hash),
+            },
             binding: Some(principal),
         }))
     }

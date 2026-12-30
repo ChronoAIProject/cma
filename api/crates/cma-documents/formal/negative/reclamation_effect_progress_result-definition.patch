@@ -1,0 +1,9 @@
+--- a/src/rules/reclamation_review_spec.rs
++++ b/src/rules/reclamation_review_spec.rs
+@@ -32,5 +32,5 @@
+ ) -> bool {
+     &&& recorded is Err ==> result == Err(recorded->Err_0)
+-    &&& recorded is Ok ==> result is Ok && result->Ok_0.0 == key && result->Ok_0.1 == !retry
++    &&& recorded is Ok ==> result is Ok && result->Ok_0.0 == key
+ }
+ }

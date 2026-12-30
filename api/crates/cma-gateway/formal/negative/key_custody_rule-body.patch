@@ -1,0 +1,7 @@
+--- a/src/rules/transport.rs
++++ b/src/rules/transport.rs
+@@ -89,3 +89,3 @@
+         && policy.bindings == 0;
+-    base && (!matches!(policy.role, KeyRole::Route)
++    base && (matches!(policy.role, KeyRole::Route)
+         || (policy.services == 0

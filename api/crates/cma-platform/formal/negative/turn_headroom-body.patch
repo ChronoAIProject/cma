@@ -1,0 +1,9 @@
+--- a/src/budget.rs
++++ b/src/budget.rs
+@@ -157,5 +157,5 @@
+     pub fn require_turn_headroom(&self, observed: u64) -> Result<(), BudgetError> {
+         match observed.checked_add(self.max_unobserved_units) {
+-            Some(liability) if liability < self.turn_limit => Ok(()),
++            Some(liability) if liability <= self.turn_limit => Ok(()),
+             _ => Err(BudgetError::TurnExhausted),
+         }

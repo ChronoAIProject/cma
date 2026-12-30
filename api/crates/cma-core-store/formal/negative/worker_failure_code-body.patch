@@ -1,0 +1,7 @@
+--- a/src/agent_access_requests/worker_rules.rs
++++ b/src/agent_access_requests/worker_rules.rs
+@@ -46,3 +46,3 @@
+ pub fn failure_code_is_valid(code: &[u8]) -> bool {
+-    if code.is_empty() || code.len() > 96 {
++    if code.is_empty() || code.len() >= 96 {
+         return false;

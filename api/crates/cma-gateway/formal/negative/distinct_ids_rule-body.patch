@@ -1,0 +1,7 @@
+--- a/src/rules/provider_inventory.rs
++++ b/src/rules/provider_inventory.rs
+@@ -113,3 +113,3 @@
+     }
+-    true
++    false
+ }

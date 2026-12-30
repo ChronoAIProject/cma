@@ -1,0 +1,7 @@
+--- a/src/execution_policy.rs
++++ b/src/execution_policy.rs
+@@ -41,3 +41,3 @@
+     };
+-    if interrupt_target && covers_deadline {
++    if interrupt_target {
+         CommandReadbackRoute::ReuseInterruptClaim

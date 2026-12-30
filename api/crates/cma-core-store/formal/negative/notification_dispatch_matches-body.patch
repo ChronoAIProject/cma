@@ -1,0 +1,11 @@
+--- a/src/agent_access_requests/record_checks.rs
++++ b/src/agent_access_requests/record_checks.rs
+@@ -176,7 +176,7 @@
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(steer => ensures notification_dispatch_matches(turn, steer)))]
+ pub fn notification_uses_steer(turn: Option<u64>) -> bool {
+-    turn.is_some()
++    turn.is_none()
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures record_revision_matches(revision, valid)))]

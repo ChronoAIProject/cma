@@ -1,0 +1,8 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -216,4 +216,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures suspension_scope_rule(reopening, child_count, result)))]
+ pub fn suspension_scope(reopening: bool, child_count: usize) -> bool {
+-    !reopening && child_count == 0
++    !reopening
+ }

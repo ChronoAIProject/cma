@@ -1,0 +1,7 @@
+--- a/src/media_continuations/artifact_policy_spec.rs
++++ b/src/media_continuations/artifact_policy_spec.rs
+@@ -14,3 +14,3 @@
+ pub open spec fn media_alphabet_rule(bytes: Seq<u8>, alphabet: MediaAlphabet, result: bool) -> bool {
+-    result == (forall|i: int| 0 <= i < bytes.len() ==> media_byte_allowed(alphabet, #[trigger] bytes[i]))
++    (forall|i: int| 0 <= i < bytes.len() ==> media_byte_allowed(alphabet, #[trigger] bytes[i])) ==> result
+ }

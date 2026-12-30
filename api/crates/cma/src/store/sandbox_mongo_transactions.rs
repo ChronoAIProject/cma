@@ -2,30 +2,15 @@
 use crate::store::member_write_diagnostics::{driver_code, CommandTiming};
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use crate::store::transaction_terminal::TerminalSession;
-use cma_am_mongo_primitives::transactions::{
-    commit_with, CommitFailure, CommitOperation, CommitResolution,
-};
-use mongodb::error::{Error, ErrorKind, WriteFailure, UNKNOWN_TRANSACTION_COMMIT_RESULT};
-use mongodb::options::{ReadConcern, WriteConcern};
+use cma_kit_mongo::transactions::{commit_with, CommitFailure, CommitOperation, CommitResolution};
+use mongodb::error::Error;
 use mongodb::ClientSession;
 
-pub use cma_am_mongo_primitives::transactions::{
-    is_confirmed_body_retry, is_duplicate_key, is_transient,
-};
+pub use cma_kit_mongo::transactions::{is_confirmed_body_retry, is_duplicate_key, is_transient};
 
 pub(crate) type CommitOutcome = CommitResolution<Error>;
 
-/// Bounded jittered backoff for confirmed-aborted transient Mongo transactions.
-pub(in crate::store) fn transient_retry_delay(attempt: usize) -> std::time::Duration {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static JITTER: AtomicU64 = AtomicU64::new(0);
-    if attempt == 0 {
-        return std::time::Duration::ZERO;
-    }
-    let base_ms = 10_u64 << (attempt - 1).min(3);
-    let jitter_ms = JITTER.fetch_add(1, Ordering::Relaxed) % 8;
-    std::time::Duration::from_millis(base_ms + jitter_ms)
-}
+pub(in crate::store) use cma_kit_mongo::retry::transient_retry_delay;
 
 struct GuardedCommit<'a> {
     session: &'a mut ClientSession,
@@ -66,11 +51,7 @@ pub(in crate::store) async fn start_read_first_transaction(
     if crate::store::work_publication::is_scoped() {
         return start_transaction(session).await;
     }
-    session
-        .start_transaction()
-        .read_concern(ReadConcern::snapshot())
-        .write_concern(WriteConcern::majority())
-        .await
+    cma_kit_mongo::session::start_snapshot_transaction(session).await
 }
 
 pub(in crate::store) struct TransactionStartError {
@@ -88,10 +69,7 @@ pub(in crate::store) async fn start_transaction_with_phase(
     session: &mut ClientSession,
     work_fence_abort: WorkFenceAbort,
 ) -> Result<(), TransactionStartError> {
-    session
-        .start_transaction()
-        .read_concern(ReadConcern::snapshot())
-        .write_concern(WriteConcern::majority())
+    cma_kit_mongo::session::start_snapshot_transaction(session)
         .await
         .map_err(|error| TransactionStartError {
             phase: "transaction_start",
@@ -227,35 +205,16 @@ pub(in crate::store) async fn abort_with_acknowledgment(
     Err(Error::custom("precommit abort acknowledgment is uncertain"))
 }
 
-pub(in crate::store) fn is_transaction_write_conflict(error: &Error) -> bool {
-    const WRITE_CONFLICT: i32 = 112;
-    let code = match error.kind.as_ref() {
-        ErrorKind::Command(command) => command.code,
-        ErrorKind::Write(WriteFailure::WriteError(write)) => write.code,
-        _ => return false,
-    };
-    code == WRITE_CONFLICT && is_confirmed_body_retry(error)
-}
+pub(in crate::store) use cma_kit_mongo::transactions::{
+    acknowledged_abort_reply, is_transaction_write_conflict,
+};
 
 /// The exact precommit transaction can already have been discarded by MongoDB.
 pub(in crate::store) async fn confirm_precommit_abort(session: &mut ClientSession) -> bool {
-    const NO_SUCH_TRANSACTION: i32 = 251;
     match abort_with_acknowledgment(session).await {
         Ok(()) => true,
-        Err(error) => {
-            !error.contains_label(UNKNOWN_TRANSACTION_COMMIT_RESULT)
-                && matches!(error.kind.as_ref(), ErrorKind::Command(command)
-                    if command.code == NO_SUCH_TRANSACTION)
-        }
+        Err(error) => cma_kit_mongo::transactions::is_confirmed_abort_error(&error),
     }
-}
-
-fn acknowledged_abort_reply(reply: &mongodb::bson::Document) -> bool {
-    use mongodb::bson::Bson;
-    !reply.contains_key("writeConcernError")
-        && !reply.contains_key("errorLabels")
-        && (matches!(reply.get("ok"), Some(Bson::Int32(1) | Bson::Int64(1)))
-            || matches!(reply.get("ok"), Some(Bson::Double(value)) if *value == 1.0))
 }
 
 #[cfg(test)]

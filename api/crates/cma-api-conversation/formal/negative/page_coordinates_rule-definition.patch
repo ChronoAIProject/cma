@@ -1,0 +1,8 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -149,4 +149,4 @@
+             page_cursor_rule(
++                crate::decimal_cursor::decoded_decimal_bytes(coordinates.take(dot)),
+                 crate::decimal_cursor::decoded_decimal_bytes(coordinates.skip(dot + 1)),
+-                crate::decimal_cursor::decoded_decimal_bytes(coordinates.take(dot)),
+                 head,

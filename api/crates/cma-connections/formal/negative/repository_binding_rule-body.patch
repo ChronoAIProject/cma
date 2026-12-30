@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -903,7 +903,7 @@
+     selection: Option<BindingSelection<'a>>,
+ ) -> BindingProgress<'a> {
+     if !sandbox.runtime_matches
+-        || sandbox.operation_in_flight
++        || false
+         || !sandbox.valid
+         || !managed
+         || !credential_valid

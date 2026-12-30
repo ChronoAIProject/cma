@@ -1,0 +1,7 @@
+--- a/src/scheduling.rs
++++ b/src/scheduling.rs
+@@ -53,3 +53,3 @@
+     }
+-    reported
++    Vec::new()
+ }

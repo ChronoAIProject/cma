@@ -1,0 +1,9 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -16,4 +16,4 @@
+     ) -> bool {
+-        result == checked(schema == 1 && (expected.allocation@, expected.sandbox@, expected.created_at@)
+-            == (sealed.allocation@, sealed.sandbox@, sealed.created_at@))
++        result == Ok(()) ==> schema == 1 && (expected.allocation@, expected.sandbox@, expected.created_at@)
++            == (sealed.allocation@, sealed.sandbox@, sealed.created_at@)
+     }

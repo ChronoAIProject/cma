@@ -62,10 +62,11 @@ class PublicationInputsTests(unittest.TestCase):
         # and the runtime recipe is outside the Agent Manager's. Both still
         # select the complete group, which a contract transition requires.
         self.assertEqual(self.selected('api/crates/layer3-adapter/runtime-versions.json'), sorted(CONTRACT_IMAGES))
+        self.assertEqual(self.selected('api/crates/cma-runtime-wire/runtime-versions.json'), sorted(CONTRACT_IMAGES))
         self.assertEqual(self.selected('api/crates/layer4-runtime/Dockerfile'), sorted(CONTRACT_IMAGES))
         self.assertEqual(self.selected('api/crates/layer3-adapter/runtime-versions.json', 'web/src/main.tsx'),
                          sorted(CONTRACT_IMAGES | {'cma-web'}))
-        self.assertEqual(len(CONTRACT_FILES), 2)
+        self.assertEqual(len(CONTRACT_FILES), 3)
 
     def test_snapshot_exemption_requires_one_global_default_and_an_identical_recipe(self):
         old = 'ARG DEBIAN_SNAPSHOT=20261123T154646Z\n'

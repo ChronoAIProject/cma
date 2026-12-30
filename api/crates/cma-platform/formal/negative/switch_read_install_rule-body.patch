@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -654,3 +654,3 @@
+         Ok(_) => Ok(()),
+-        Err(_) if older_revision => Ok(()),
++        Err(_) if !older_revision => Ok(()),
+         Err(error) => Err(error),

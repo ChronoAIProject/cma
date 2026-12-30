@@ -1,0 +1,6 @@
+--- a/src/failure_policy_spec.rs
++++ b/src/failure_policy_spec.rs
+@@ -26,3 +26,2 @@
+     &&& result is AgentUnavailable ==> missing
+-    &&& result is AuthorityRevoked ==> revoked
+     &&& result is Retry ==> !(missing || revoked)

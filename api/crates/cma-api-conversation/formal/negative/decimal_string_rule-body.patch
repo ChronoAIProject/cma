@@ -1,0 +1,7 @@
+--- a/src/decimal_cursor.rs
++++ b/src/decimal_cursor.rs
+@@ -44,3 +44,3 @@
+ pub fn parse_decimal(value: &str) -> Option<u64> {
+-    parse_decimal_bytes(value.as_bytes())
++    parse_decimal_bytes("0".as_bytes())
+ }

@@ -1,0 +1,5 @@
+--- a/src/enforcement_spec.rs
++++ b/src/enforcement_spec.rs
+@@ -105,1 +105,1 @@
+-            &&& row.outcome.is_none()
++            &&& row.outcome.is_some()

@@ -1,85 +1,56 @@
-//! Authorized metadata-only dry-run. No log access, admission or runtime calls.
-use std::sync::Arc;
+//! Connect authorized recovery preflight to the retained aggregate snapshot.
 
-use serde::Serialize;
-
-use super::{CapacityRecoveryContext, CapacityRecoveryDisposition};
+use super::CapacityRecoveryContext;
 use crate::resource_access::{
     AccessPurpose, AuthorizedResource, CallerContext, ResourceAccessError, ResourceAccessService,
-    ResourceAccessStoreError, ResourceCapability, ResourceTarget,
+    ResourceAccessSnapshot, ResourceAccessStoreError, ResourceCapability, ResourceTarget,
 };
-use crate::{AgentId, Caller};
+use crate::Caller;
 
-/// This observation never claims certified source evidence or recovery success.
-/// The original request and runtime/home/input identities stay internal.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct CapacityRecoveryPreflight {
-    pub agent_id: AgentId,
-    pub disposition: CapacityRecoveryDisposition,
-    pub observed_revision: u64,
-    pub through_seq: u64,
-    pub evaluated_at: String,
-}
+pub use cma_access::preflight::CapacityRecoveryPreflight;
+use cma_access::preflight::PreflightAccess;
+pub type CapacityRecoveryPreflightService =
+    cma_access::preflight::CapacityRecoveryPreflightService<ResourceAccessService>;
 
-pub struct CapacityRecoveryPreflightService {
-    access: Arc<ResourceAccessService>,
-}
+#[async_trait::async_trait]
+impl PreflightAccess for ResourceAccessService {
+    type Authorized = AuthorizedResource;
+    type Evidence = ResourceAccessSnapshot;
+    type Error = ResourceAccessError;
 
-impl CapacityRecoveryPreflightService {
-    pub fn new(access: Arc<ResourceAccessService>) -> Self {
-        Self { access }
-    }
-
-    /// Disabled/missing admission gates still permit an authorized dry-run.
-    pub async fn read(
+    async fn authorize_personal(
         &self,
         caller: &Caller,
-        id: &AgentId,
-    ) -> Result<CapacityRecoveryPreflight, ResourceAccessError> {
-        let target = ResourceTarget::Agent {
-            agent_id: id.clone(),
-        };
-        let authorized = self
-            .access
-            .authorize_personal(caller, &target, ResourceCapability::OperateAgent)
-            .await?;
-        self.finish(authorized, target).await
+        target: &ResourceTarget,
+        capability: ResourceCapability,
+    ) -> Result<Self::Authorized, Self::Error> {
+        self.authorize_personal(caller, target, capability).await
     }
 
-    pub async fn read_authorized(
+    async fn authorize(
         &self,
         context: &CallerContext,
         credential: Option<&str>,
-        id: &AgentId,
-    ) -> Result<CapacityRecoveryPreflight, ResourceAccessError> {
-        let target = ResourceTarget::Agent {
-            agent_id: id.clone(),
-        };
-        let authorized = self
-            .access
-            .authorize(
-                context,
-                credential,
-                &target,
-                ResourceCapability::OperateAgent,
-                AccessPurpose::Read,
-            )
-            .await?;
-        self.finish(authorized, target).await
+        target: &ResourceTarget,
+        capability: ResourceCapability,
+        purpose: AccessPurpose,
+    ) -> Result<Self::Authorized, Self::Error> {
+        self.authorize(context, credential, target, capability, purpose)
+            .await
     }
 
-    async fn finish(
+    async fn current_evidence(
         &self,
-        authorized: AuthorizedResource,
-        target: ResourceTarget,
-    ) -> Result<CapacityRecoveryPreflight, ResourceAccessError> {
-        // Recheck current policy/binding before release and classify this latest
-        // coherent ancestry. Parent retirement after authorization must be seen.
-        let current = self
-            .access
-            .current_read_snapshot(&authorized, &target, ResourceCapability::OperateAgent)
-            .await?;
-        let lineage = current.lineage;
+        authorized: &Self::Authorized,
+        target: &ResourceTarget,
+        capability: ResourceCapability,
+    ) -> Result<Self::Evidence, Self::Error> {
+        self.current_read_snapshot(authorized, target, capability)
+            .await
+    }
+
+    fn classify(evidence: Self::Evidence) -> Result<CapacityRecoveryPreflight, Self::Error> {
+        let lineage = evidence.lineage;
         let context = CapacityRecoveryContext {
             agent: lineage
                 .agent
@@ -96,16 +67,19 @@ impl CapacityRecoveryPreflightService {
                 .ok_or(ResourceAccessStoreError::Corrupt)?,
         };
         let now = crate::now_rfc3339();
-        let result = CapacityRecoveryPreflight {
+        Ok(CapacityRecoveryPreflight {
             agent_id: context.agent.id.clone(),
             disposition: context.classify(&now),
             observed_revision: context.agent.revision,
             through_seq: context.agent.conversation.last_seq,
             evaluated_at: now,
-        };
-        authorized
-            .decision
-            .require(ResourceCapability::OperateAgent)?;
-        Ok(result)
+        })
+    }
+
+    fn require(
+        authorized: &Self::Authorized,
+        capability: ResourceCapability,
+    ) -> Result<(), Self::Error> {
+        authorized.decision.require(capability).map_err(Into::into)
     }
 }

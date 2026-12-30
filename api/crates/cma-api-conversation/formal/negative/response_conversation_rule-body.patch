@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -356,3 +356,3 @@
+         Some(Some(id)) => match path {
+-            Some(path_id) if path_id != id => Err(ResponseConversationRefusal::AliasMismatch),
++            Some(path_id) if path_id != id => Ok(id),
+             _ => Ok(id),

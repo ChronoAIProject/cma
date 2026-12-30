@@ -1,0 +1,9 @@
+--- a/src/sandbox/agent_io/command.rs
++++ b/src/sandbox/agent_io/command.rs
+@@ -37,5 +37,5 @@
+         match self {
+             Self::AfterLatestTurn { turn_sequence } => Self::AfterTurn {
+-                turn_sequence: Some(turn_sequence),
++                turn_sequence: Some(turn_sequence.saturating_add(1)),
+             },
+             order => order,

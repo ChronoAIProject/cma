@@ -1,6 +1,7 @@
 use super::*;
 use crate::profiles::WorkspaceProfileRef;
 use crate::sandbox::lifecycle_test_support::{agent, sandbox, NOW};
+use crate::sandbox::store::workspace_worker::admit_workspace_effect;
 use crate::sandbox::store::workspace_worker::tests::workspace;
 use crate::WorkspaceProfileId;
 
@@ -34,7 +35,7 @@ fn workspace_removal_keeps_exact_agent_and_worktree_victims() {
     state.agents.insert(child.id.clone(), child.clone());
     state.worktrees.insert(tree.id.clone(), tree.clone());
     let mut effect =
-        WorkspaceEffectState::admitted(None, &workspace, MajorOpKind::RemoveWorkspace, 0).unwrap();
+        admit_workspace_effect(None, &workspace, MajorOpKind::RemoveWorkspace, 0).unwrap();
     (effect.agents, effect.worktrees) = workspace_victims(&state, &workspace);
     assert!(victims_match(&state, &workspace, &effect));
 
@@ -188,7 +189,7 @@ fn retired_workspace_removal_requires_terminal_orphan_worktree() {
         .insert(workspace.id.clone(), workspace.clone());
     state.worktrees.insert(tree.id.clone(), tree.clone());
     let mut effect =
-        WorkspaceEffectState::admitted(None, &workspace, MajorOpKind::RemoveWorkspace, 0).unwrap();
+        admit_workspace_effect(None, &workspace, MajorOpKind::RemoveWorkspace, 0).unwrap();
     effect.worktrees.push(tree.id.clone());
     state.workspace_effects.insert(workspace.id.clone(), effect);
 
@@ -325,9 +326,28 @@ async fn workspace_retired_replay_requires_its_own_removal_operation() {
             "takeover" => original
                 .take_over("worker".into(), original.lease_until_ms)
                 .unwrap(),
-            "successor" => removing
-                .restart_undispatched_removal(&original, "worker", original.deadline_at_ms)
-                .unwrap(),
+            "successor" => {
+                use cma_operation_runner::writer::{
+                    plan_removal, ClaimRequest, LeasePlan, ObservedCustody, RemovalSnapshot,
+                };
+                let LeasePlan::Restart(successor) = plan_removal(
+                    RemovalSnapshot {
+                        workspace_status: removing.status,
+                        lease: &original,
+                        custody: ObservedCustody::Memory,
+                        target_present: false,
+                        valid_removal: removing.has_valid_removal_lease(&original),
+                        successor_id: removing.removal_successor_id(&original),
+                    },
+                    ClaimRequest {
+                        holder: "worker".into(),
+                        now_ms: original.deadline_at_ms,
+                    },
+                ) else {
+                    panic!("unpinned removal must restart at the deadline");
+                };
+                successor
+            }
             _ => unreachable!(),
         };
         {
@@ -349,5 +369,204 @@ async fn workspace_retired_replay_requires_its_own_removal_operation() {
             store.sandbox_events(&parent.id, 0, 20).await.unwrap().len(),
             1
         );
+    }
+}
+
+#[tokio::test]
+async fn active_workspace_removal_orders_victim_validation_and_child_controls() {
+    use crate::sandbox::{lifecycle_test_support::retained_launch_home, WorkspaceWorkLease};
+
+    for (rollback, terminal, mismatch, corrupt) in [
+        (true, true, false, false),
+        (true, false, false, false),
+        (true, false, true, false),
+        (false, false, false, false),
+        (false, false, false, true),
+    ] {
+        let store = InMemorySandboxStore::default();
+        let mut parent = sandbox();
+        parent.lifecycle.home = Some(Box::new(retained_launch_home(&parent.id)));
+        parent.lifecycle.runtime_generation_high_water = 1;
+        let runtime = parent.runtime.as_mut().unwrap();
+        runtime.boot_id = Some("a".repeat(32));
+        runtime.provision_generation = Some(1);
+        let mut claimed = workspace(
+            &parent,
+            WorkspaceProfileRef {
+                id: WorkspaceProfileId("wkp_active_cascade".into()),
+                revision: 1,
+            },
+        );
+        claimed.status = WorkspaceStatus::Removing;
+        let now = workspace_clock_ms().unwrap();
+        let mut effect =
+            admit_workspace_effect(None, &claimed, MajorOpKind::RemoveWorkspace, now).unwrap();
+        // Keep the test independent of time elapsed between fixture setup and the live store read.
+        effect.lease.lease_until_ms += 60_000;
+        claimed.work.lease = Some(WorkspaceWorkLease {
+            holder: effect.lease.owner_member.clone(),
+            fence: 1,
+            expires_at: operation_expiry(&effect.lease).unwrap(),
+        });
+        if rollback {
+            effect.lease.phase = OpExecPhase::FencingRollback;
+            effect.target = Some(WorkspaceEffectTarget::from_parent(&claimed, &parent).unwrap());
+        }
+        let mut child = agent("agt_active_cascade", "conversation", 1);
+        child.workspace_id = claimed.id.clone();
+        let tree = Worktree {
+            id: child.worktree_id.clone(),
+            workspace_id: claimed.id.clone(),
+            sandbox_id: parent.id.clone(),
+            owner: parent.owner.clone(),
+            name: "wt-1".into(),
+            path: format!("{}/.worktrees/wt-1", claimed.path),
+            branch: "cma/wt-1".into(),
+            base_commit: "a".repeat(40),
+            status: WorktreeStatus::Ready,
+            agent_id: Some(child.id.clone()),
+            revision: 1,
+        };
+        if !terminal {
+            effect.agents.push(if mismatch {
+                AgentId("agt_missing".into())
+            } else {
+                child.id.clone()
+            });
+            effect.worktrees.push(tree.id.clone());
+        }
+        if corrupt {
+            child.owner = crate::SubjectId("different-owner".into());
+        }
+        let lease = effect.lease.clone();
+        {
+            let mut state = store.lock();
+            state.sandboxes.insert(parent.id.clone(), parent.clone());
+            state.workspaces.insert(claimed.id.clone(), claimed.clone());
+            state.workspace_effects.insert(claimed.id.clone(), effect);
+            if !terminal {
+                state.agents.insert(child.id.clone(), child.clone());
+                state.worktrees.insert(tree.id.clone(), tree);
+            }
+        }
+
+        let result = store
+            .advance_workspace_removal_children(&claimed, &parent, &lease, NOW)
+            .await;
+        if terminal {
+            assert_eq!(result, Ok(Some(Vec::new())));
+        } else if mismatch {
+            assert_eq!(result, Err(SandboxStoreError::Conflict));
+        } else if corrupt {
+            assert_eq!(
+                result,
+                Err(SandboxStoreError::Corrupt(
+                    "workspace child lineage is inconsistent".into()
+                ))
+            );
+        } else {
+            assert_eq!(result, Ok(None));
+        }
+        if !terminal {
+            let state = store.lock();
+            let stored = &state.agents[&child.id];
+            if rollback || corrupt {
+                assert_eq!(stored, &child);
+            } else {
+                assert_eq!(stored.status, AgentStatus::Stopping);
+                assert_eq!(
+                    stored.requested_stop_reason,
+                    Some(crate::sandbox::AgentStopReason::Owner)
+                );
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn memory_removal_writer_restarts_only_canonical_unpinned_custody_at_deadline() {
+    use crate::sandbox::lifecycle_test_support::retained_launch_home;
+    use std::time::{Duration, UNIX_EPOCH};
+
+    for (id_form, elapsed, pinned, restart) in [
+        ("canonical", 179_000, false, false),
+        ("canonical", 180_000, false, true),
+        ("canonical", 180_000, true, false),
+        ("malformed", 180_000, false, false),
+        ("foreign", 180_000, false, false),
+    ] {
+        let store = InMemorySandboxStore::default();
+        let mut parent = sandbox();
+        parent.lifecycle.home = Some(Box::new(retained_launch_home(&parent.id)));
+        parent.lifecycle.runtime_generation_high_water = 1;
+        let runtime = parent.runtime.as_mut().unwrap();
+        runtime.boot_id = Some("a".repeat(32));
+        runtime.provision_generation = Some(1);
+        let mut removing = workspace(
+            &parent,
+            WorkspaceProfileRef {
+                id: WorkspaceProfileId("wkp_removal_claim".into()),
+                revision: 1,
+            },
+        );
+        removing.origin = WorkspaceOrigin::Manual;
+        removing.status = WorkspaceStatus::Removing;
+        removing.revision = 8;
+        let started = workspace_timestamp_ms(NOW).unwrap();
+        let mut effect =
+            admit_workspace_effect(None, &removing, MajorOpKind::RemoveWorkspace, started).unwrap();
+        match id_form {
+            "canonical" => {}
+            "malformed" => effect.lease.op_id = format!("workspace:{}:remove:08", removing.id),
+            "foreign" => effect.lease.op_id = "workspace:wks_foreign:remove:8".into(),
+            _ => unreachable!(),
+        }
+        if pinned {
+            effect.target = Some(WorkspaceEffectTarget::from_parent(&removing, &parent).unwrap());
+        }
+        let incumbent = effect.lease.clone();
+        let target = effect.target.clone();
+        {
+            let mut state = store.lock();
+            state.sandboxes.insert(parent.id.clone(), parent);
+            state
+                .workspaces
+                .insert(removing.id.clone(), removing.clone());
+            state.workspace_effects.insert(removing.id.clone(), effect);
+        }
+        let at = UNIX_EPOCH + Duration::from_millis(u64::try_from(started).unwrap() + elapsed);
+        store
+            .claim_workspace(
+                &removing.id,
+                Some(&removing),
+                "replacement",
+                &crate::rfc3339_at(at),
+                crate::rfc3339_at(at + Duration::from_secs(5)),
+            )
+            .unwrap()
+            .expect("expired work should be claimed");
+
+        let state = store.lock();
+        let next = &state.workspace_effects[&removing.id];
+        let next_lease = &next.lease;
+        assert_eq!(next_lease.op_fence, 2, "{id_form}, {elapsed}, {pinned}");
+        assert_eq!(next_lease.owner_member, "replacement");
+        assert!(
+            next.target == target,
+            "target changed for {id_form}, {elapsed}, {pinned}"
+        );
+        if restart {
+            assert_eq!(
+                next_lease.op_id,
+                format!("workspace:{}:remove-after:1", removing.id)
+            );
+            assert_eq!(next_lease.deadline_at_ms, started + 360_000);
+            assert_eq!(next.originating_fence, 2);
+        } else {
+            assert_eq!(next_lease.op_id, incumbent.op_id);
+            assert_eq!(next_lease.deadline_at_ms, incumbent.deadline_at_ms);
+            assert_eq!(next.originating_fence, 1);
+        }
+        assert_eq!(next_lease.originating_fence(), next.originating_fence);
     }
 }

@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -882,3 +882,3 @@
+         Err(error) => Err(error),
+-        Ok(right) => Ok(DocumentMutation { document: DocumentView { access: right, ..outcome.document }, ..outcome }),
++        Ok(right) => Ok(DocumentMutation { document: DocumentView { access: right, revision: result->Ok_0.document.revision, ..outcome.document }, ..outcome }),
+     }

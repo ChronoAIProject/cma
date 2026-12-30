@@ -1,0 +1,7 @@
+--- a/src/sandbox_usage.rs
++++ b/src/sandbox_usage.rs
+@@ -155,3 +155,3 @@
+ ) -> Result<Option<(SandboxUsage, UsageEvent)>, UsageError> {
+-    observe_inner(previous, sandbox, source_seq, at, checkpoint, false)
++    observe_inner(previous, sandbox, source_seq, at, false, false)
+ }

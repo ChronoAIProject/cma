@@ -1,0 +1,7 @@
+--- a/src/profiles/store/summaries_spec.rs
++++ b/src/profiles/store/summaries_spec.rs
+@@ -7,3 +7,3 @@
+         && result.digest@ == digest@
+-        && result.published_at@ == published_at@
++        && (result.published_at@ == published_at@ || result.published_at@ == digest@)
+ }

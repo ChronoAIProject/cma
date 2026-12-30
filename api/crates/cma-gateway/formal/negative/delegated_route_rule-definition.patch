@@ -1,0 +1,7 @@
+--- a/src/rules/delegated_routes_spec.rs
++++ b/src/rules/delegated_routes_spec.rs
+@@ -41,3 +41,3 @@
+     let api = depth >= 4 && path[0]@ == ""@ && path[1]@ == "api"@;
+-    allowed == (api && (
++    allowed ==> (api && (
+         path[2]@ == "v1"@ && (read && v1_read || post && v1_post || update && v1_update || delete && v1_delete)

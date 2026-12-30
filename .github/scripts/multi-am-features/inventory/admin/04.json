@@ -126,7 +126,7 @@
         "sha256": "b743d503015396d284a790dbadf3ca6e3e152e63710285df211068fb168405a7"
       },
       {
-        "path": "api/crates/layer1-public/src/rest/sandbox_usage.rs",
+        "path": "api/crates/cma-api-rest/src/rest/sandbox_usage.rs",
         "line": 1,
         "sha256": "ac4a53c0c01410eede1a924110e4fb4613dff7233cf4f2b8480acad84d7ece45"
       }

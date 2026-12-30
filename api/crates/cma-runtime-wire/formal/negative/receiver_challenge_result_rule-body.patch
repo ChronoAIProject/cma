@@ -1,0 +1,5 @@
+--- a/src/resource_execution_protocol.rs
++++ b/src/resource_execution_protocol.rs
+@@ -100,1 +100,1 @@
+-            lease::LeaseStatus::Expired => Err(ProtocolError::Expired),
++            lease::LeaseStatus::Expired => Ok(()),

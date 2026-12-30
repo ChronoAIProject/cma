@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -225,3 +225,3 @@
+ pub open spec fn byte_prefix_rule(message: &[u8], prefix: &[u8], result: bool) -> bool {
+-    result == prefix_matches(message@, prefix@)
++    result == prefix_matches(message@, prefix@) || prefix.len() > message.len()
+ }

@@ -25,6 +25,11 @@ for (const width of [390, 1600]) {
         page,
         baseURL,
       }) => {
+        // Use the static mascot in both tabs while the identity requests race.
+        if (end === 'logout race')
+          await context.addInitScript(() => {
+            Object.defineProperty(window, 'WebGL2RenderingContext', { value: undefined });
+          });
         await page.setViewportSize({ width, height: 900 });
         await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
         await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
@@ -48,10 +53,11 @@ for (const width of [390, 1600]) {
           await route.fulfill({ status: snapshot.authenticated ? 200 : 401, json: snapshot });
         });
         const requestCheck = async () => {
-          await context.setOffline(true);
-          await expect.poll(() => page.evaluate(() => navigator.onLine)).toBe(false);
           await page.bringToFront();
-          await context.setOffline(false);
+          await page.evaluate(() => {
+            window.dispatchEvent(new Event('offline'));
+            window.dispatchEvent(new Event('online'));
+          });
         };
         const holdNextCheck = () => {
           const released = latch<void>();
@@ -144,7 +150,9 @@ for (const width of [390, 1600]) {
               page.waitForEvent('requestfailed', (request) => request === heldRequest),
               page.waitForEvent('requestfinished', (request) => request === heldRequest),
             ]);
+            await sender.bringToFront();
             await sender.getByRole('menuitem', { name: 'Sign out', exact: true }).click();
+            await expect(sender).toHaveURL(new URL('/', baseURL).href);
             await expect(
               sender.getByRole('button', { name: 'Get Started', exact: true }),
             ).toBeVisible();

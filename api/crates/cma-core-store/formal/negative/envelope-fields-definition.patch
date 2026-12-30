@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -252,3 +252,3 @@
+         let known = exists |tag: &str| format == Some(tag) && tag@ == "segmented_v1"@;
+-        result == checked(known && revision > 0 && lower_hex_rule(incarnation, true))
++        revision > 0 ==> result == checked(known && revision > 0 && lower_hex_rule(incarnation, true))
+     }

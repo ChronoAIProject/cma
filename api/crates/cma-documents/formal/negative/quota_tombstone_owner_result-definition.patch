@@ -1,0 +1,7 @@
+--- a/src/rules/creation_custody_spec.rs
++++ b/src/rules/creation_custody_spec.rs
+@@ -43,3 +43,3 @@
+ pub open spec fn quota_tombstone_owner_result(stored_owner: &str, owner_hash: &str, result: Result<(), DocumentError>) -> bool {
+-    result == if stored_owner@ == owner_hash@ { Ok(()) } else { Err(DocumentError::NotFound) }
++    stored_owner@ == owner_hash@ ==> result == Ok(())
+ }

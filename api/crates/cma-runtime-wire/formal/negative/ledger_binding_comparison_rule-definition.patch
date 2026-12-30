@@ -1,0 +1,5 @@
+--- a/src/runtime_ledger_binding_spec.rs
++++ b/src/runtime_ledger_binding_spec.rs
+@@ -45,1 +45,1 @@
+-    } else if ledger_bindings_match(binding, other) {
++    } else if binding.sandbox_id@ == other.sandbox_id@ {

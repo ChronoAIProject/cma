@@ -1,0 +1,7 @@
+--- a/src/runtime_control_relay/relay_rules.rs
++++ b/src/runtime_control_relay/relay_rules.rs
+@@ -38,3 +38,3 @@
+     }
+-    if bytes.len() <= legacy.len() || bytes[bytes.len() - 1] != 0 {
++    if bytes.len() <= legacy.len() || bytes[bytes.len() - 1] == 0 {
+         return RelayArguments::Rejected;

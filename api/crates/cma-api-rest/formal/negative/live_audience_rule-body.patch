@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -136,3 +136,3 @@
+ pub fn live_event_allowed(thought: bool, personal_owner: bool) -> bool {
+-    !thought || personal_owner
++    !thought && personal_owner
+ }

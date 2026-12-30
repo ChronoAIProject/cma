@@ -1,0 +1,8 @@
+--- a/src/budget/platform_spec.rs
++++ b/src/budget/platform_spec.rs
+@@ -68,4 +68,4 @@
+         &&& exists|levels: SpendLevels| #[trigger] platform_levels_rule(policy, Ok(levels))
+     };
+-    if valid { result == Ok(()) } else { result == Err(BudgetError::InvalidPolicy) }
++    if valid { result == Ok(()) } else { result == Err(BudgetError::InvalidPolicy) || result == Ok(()) }
+ }

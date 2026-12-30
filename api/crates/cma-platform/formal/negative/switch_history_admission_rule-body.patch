@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -577,3 +577,3 @@
+ ) -> Result<(), E> {
+-    if !configure || !read_activity {
++    if !configure {
+         Err(forbidden)

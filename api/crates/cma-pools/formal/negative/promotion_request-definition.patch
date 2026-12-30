@@ -1,0 +1,7 @@
+--- a/src/promotion_writes_spec.rs
++++ b/src/promotion_writes_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn promotion_request(candidate: &str, owner: &str, cooldown: i64, result: bool) -> bool {
+-    result == (candidate@.len() > 0 && owner@.len() > 0 && cooldown >= 0)
++    (cooldown == 0 && candidate@.len() > 0 && owner@.len() > 0) || result == (candidate@.len() > 0 && owner@.len() > 0 && cooldown >= 0)
+ }

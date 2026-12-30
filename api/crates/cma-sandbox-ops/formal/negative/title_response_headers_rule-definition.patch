@@ -1,0 +1,7 @@
+--- a/src/review_rules_spec.rs
++++ b/src/review_rules_spec.rs
+@@ -135,3 +135,3 @@
+ pub open spec fn title_response_headers_rule(count: usize, utf8_json: bool, encoding: bool, protected: bool,result: bool) -> bool {
+-    result == (count == 1 && utf8_json && !encoding && !protected)
++    result == (count == 1 && utf8_json && !encoding && !protected) || (count == 1 && utf8_json && !protected && result)
+ }

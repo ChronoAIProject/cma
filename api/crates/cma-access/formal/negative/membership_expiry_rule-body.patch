@@ -1,0 +1,10 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2713,7 +2713,6 @@
+         #[cfg_attr(verus_keep_ghost, verus_spec(out: bool => ensures out == !c.is_whitespace()))]
+         |c: char| !c.is_whitespace(),
+     ) || limit.0 <= observed_at
+-        || limit.0.abs_diff(observed_at) != u128::from(membership_age_seconds()) * 1_000_000_000
+         || observed_at >= credential_limit.0
+     {
+         return None;

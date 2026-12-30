@@ -45,3 +45,25 @@ pub fn worker_gauge_write(
     };
     (name, "worker", worker, update)
 }
+
+// Rule — Acquire liveness before heartbeating and carry the worker's original identity into its guard.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures worker_start_rule(worker, result)))]
+pub fn worker_start_plan(worker: &'static str) -> ([GaugeEvent; 2], &'static str) {
+    ([GaugeEvent::Start, GaugeEvent::Heartbeat], worker)
+}
+
+// Rule — Write queued first and active second with the corresponding counts.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures worker_queue_rule(queued, active, result)))]
+pub fn worker_queue_plan(queued: usize, active: usize) -> [GaugeEvent; 2] {
+    [GaugeEvent::Queued(queued), GaugeEvent::Active(active)]
+}
+
+// Rule — Release liveness, then clear queued and active gauges while preserving the heartbeat.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures worker_drop_rule(result)))]
+pub fn worker_drop_plan() -> [GaugeEvent; 3] {
+    [
+        GaugeEvent::Stop,
+        GaugeEvent::ClearQueued,
+        GaugeEvent::ClearActive,
+    ]
+}

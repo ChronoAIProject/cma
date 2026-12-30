@@ -1,0 +1,7 @@
+--- a/src/writer_spec.rs
++++ b/src/writer_spec.rs
+@@ -202,3 +202,3 @@
+     let runnable = schedule.status is Preparing || schedule.status is Removing;
+-    result == (runnable && due(schedule.ready_at) && match schedule.lease_until {
++    result || result == (runnable && due(schedule.ready_at) && match schedule.lease_until {
+         Some(until) => due(until),

@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -127,7 +127,7 @@
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures expired_write_rule(expired, writes_expiry, result)))]
+ pub fn refuses_expired_write(expired: bool, writes_expiry: bool) -> bool {
+-    expired && !writes_expiry
++    expired
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(ensures

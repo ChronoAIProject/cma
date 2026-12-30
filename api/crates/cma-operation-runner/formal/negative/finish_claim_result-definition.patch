@@ -1,0 +1,8 @@
+--- a/src/transaction_spec.rs
++++ b/src/transaction_spec.rs
+@@ -74,3 +74,4 @@
+         Commit::Retry => result == Ok(None),
+-        Commit::Unknown(error) | Commit::Failed(error) => result == Err(error),
++        Commit::Unknown(_) => true,
++        Commit::Failed(error) => result == Err(error),
+     }

@@ -1,0 +1,7 @@
+--- a/src/rules/provider_observation_spec.rs
++++ b/src/rules/provider_observation_spec.rs
+@@ -46,3 +46,3 @@
+             && (forall |j: int| 0 <= j < i ==> routes[j].id@ != requested@)
+-            && observed_route_rule(&routes[i], bot, owned, result is Allowed)
++            && (result is Conflict || result is Allowed)
+     }

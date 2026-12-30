@@ -81,8 +81,7 @@ for (const width of [390, 1600]) {
       expect(await result.boundingBox()).toEqual(resultBounds);
       firstFailure();
       await expect(alert).toBeVisible();
-      await expect(refresh).toHaveCount(0);
-      await expectVisibleFocus(retry);
+      await expectVisibleFocus(refresh);
 
       const alertBounds = await alert.boundingBox();
       const secondFailure = holdRead('error');
@@ -91,11 +90,13 @@ for (const width of [390, 1600]) {
       await expect(loading).toBeVisible();
       await expect(retry).toBeDisabled();
       expect(await alert.boundingBox()).toEqual(alertBounds);
-      await expectVisibleFocus(scope);
+      await expectVisibleFocus(refresh);
       secondFailure();
       await expect(alert).toBeVisible();
       await expect(loading).toHaveCount(0);
       await expect(retry).toBeEnabled();
+      await expectVisibleFocus(refresh);
+      await page.keyboard.press('Tab');
       await expectVisibleFocus(scope);
       for (const name of ['Creation origin', 'Task status', 'Channel activity']) {
         await page.keyboard.press('Tab');
@@ -107,19 +108,22 @@ for (const width of [390, 1600]) {
       const recover = holdRead('success');
       await page.keyboard.press('Enter');
       await expect(loading).toBeVisible();
+      await expectVisibleFocus(refresh);
       recover();
       await expect(result).toBeVisible();
-      await expectVisibleFocus(scope);
-      await expect(refresh).toBeVisible();
+      await expectVisibleFocus(refresh);
 
       const anotherFailure = holdRead('error');
       await refresh.press('Enter');
       await expect(loading).toBeVisible();
       anotherFailure();
       await expect(alert).toBeVisible();
+      await expectVisibleFocus(refresh);
       const recoverAfterTab = holdRead('success');
       await retry.press('Enter');
       await expect(loading).toBeVisible();
+      await expectVisibleFocus(refresh);
+      await page.keyboard.press('Tab');
       await expectVisibleFocus(scope);
       await page.keyboard.press('Tab');
       const creation = inventory.getByRole('button', { name: 'Creation origin' });

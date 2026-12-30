@@ -1,0 +1,10 @@
+--- a/src/sandbox_usage/transition.rs
++++ b/src/sandbox_usage/transition.rs
+@@ -14,6 +14,6 @@
+         sandbox.status.as_str(),
+         sandbox.has_runtime,
++        sandbox.memory_mib,
+         sandbox.cpu_millis,
+-        sandbox.memory_mib,
+         sandbox.home,
+     )

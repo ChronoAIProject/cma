@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1368,3 +1368,3 @@
+         None => true,
+-        Some((share_version, covers)) => share_version >= grant_version && !covers,
++        Some((share_version, covers)) => share_version >= grant_version || !covers,
+     }

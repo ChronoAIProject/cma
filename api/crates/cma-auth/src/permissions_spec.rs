@@ -42,8 +42,8 @@ pub open spec fn permission_grants_capability(name: &str, capability: Capability
         || (name@ =~= "cma:*"@ && capability != Capability::UseBindingConversations)
 }
 
-pub open spec fn permission_grants_rule(name: &str, result: &[Capability]) -> bool {
-    forall |capability: Capability| #[trigger] result@.contains(capability)
+pub open spec fn permission_grants_rule(name: &str, result: Seq<Capability>) -> bool {
+    forall |capability: Capability| #[trigger] result.contains(capability)
         == permission_grants_capability(name, capability)
 }
 
@@ -54,8 +54,7 @@ pub open spec fn permission_append_rule(
 ) -> bool {
     before.len() <= after.len()
         && after.take(before.len() as int) =~= before
-        && forall |capability: Capability| #[trigger] after.skip(before.len() as int).contains(capability)
-            == permission_grants_capability(name, capability)
+        && permission_grants_rule(name, after.skip(before.len() as int))
 }
 
 }

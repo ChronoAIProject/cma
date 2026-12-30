@@ -1,5 +1,5 @@
 use super::*;
-use crate::home_backup_expiry::{DeletionProvider, ExpiryWorker};
+use cma_ops::{DeletionProvider, ExpiryWorker};
 use std::sync::{Arc, Mutex};
 use tokio::sync::Notify;
 
@@ -58,17 +58,18 @@ async fn closed_admission_recovers_only_expiring_and_drains_original_deletion_be
         delete_started: Notify::new(),
         release_delete: Notify::new(),
     });
-    let worker = ExpiryWorker::new(
+    let worker = ExpiryWorker::for_registered_worker(
         false,
         Arc::new(fixture.store.clone()),
         Some(provider.clone()),
         None,
         "recovery-fixture",
+        uuid::Uuid::from_u128(1),
     )
     .unwrap();
     let activity = crate::worker_supervision::Workers::new().get("home_backup_expiry");
     let (stop, signal) = tokio::sync::watch::channel(false);
-    let mut task = worker.spawn_supervised(signal, activity.clone());
+    let mut task = crate::home_backup_expiry::spawn_supervised(worker, signal, activity.clone());
     let reached =
         tokio::time::timeout(Duration::from_secs(5), provider.delete_started.notified()).await;
     stop.send(true).unwrap();

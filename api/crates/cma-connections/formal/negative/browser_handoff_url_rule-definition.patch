@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -63,3 +63,3 @@
+ pub open spec fn browser_handoff_url_rule(scheme: &str, username: &str, password: Option<&str>, accepted: bool) -> bool {
+-    accepted <==> (scheme@ == "https"@ && username@.len() == 0 && password is None)
++    accepted ==> (scheme@ == "https"@ && username@.len() == 0 && password is None)
+ }

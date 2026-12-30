@@ -2,26 +2,12 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Arc;
 
+pub use cma_codex_acp::RpcId;
+use cma_codex_acp::{classify_message, MessageKind};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::io::{AsyncWrite, AsyncWriteExt};
 use tokio::sync::{mpsc, oneshot, Mutex};
-
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum RpcId {
-    Int(i64),
-    Str(String),
-}
-
-impl RpcId {
-    pub fn as_str(&self) -> Option<&str> {
-        match self {
-            Self::Str(s) => Some(s.as_str()),
-            Self::Int(_) => None,
-        }
-    }
-}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RpcError {
@@ -122,6 +108,7 @@ pub enum RpcMessage {
     },
 }
 
+// formal: blocked — Decode the JSON frame before classifying it and construct the corresponding wire message. | decoded_frame_kind_preserves_the_id_and_method
 pub fn parse_line(line: &str) -> Result<RpcMessage, RpcError> {
     let raw: Value = serde_json::from_str(line)
         .map_err(|e| RpcError::invalid_request(format!("Invalid JSON-RPC frame: {e}")))?;
@@ -137,34 +124,32 @@ pub fn parse_line(line: &str) -> Result<RpcMessage, RpcError> {
         ),
         _ => None,
     };
-    if let Some(method) = obj.get("method").and_then(Value::as_str) {
-        let params = obj.get("params").cloned().unwrap_or(Value::Null);
-        return Ok(match id {
-            Some(id) => RpcMessage::Request {
-                id,
-                method: method.to_owned(),
-                params,
-            },
-            None => RpcMessage::Notification {
-                method: method.to_owned(),
-                params,
-            },
-        });
-    }
-    let Some(id) = id else {
-        return Err(RpcError::invalid_request(
+    let method = obj.get("method").and_then(Value::as_str);
+    match classify_message(id, method) {
+        MessageKind::Request(id, method) => Ok(RpcMessage::Request {
+            id,
+            method: method.to_owned(),
+            params: obj.get("params").cloned().unwrap_or(Value::Null),
+        }),
+        MessageKind::Notification(method) => Ok(RpcMessage::Notification {
+            method: method.to_owned(),
+            params: obj.get("params").cloned().unwrap_or(Value::Null),
+        }),
+        MessageKind::Response(id) => {
+            let error = match obj.get("error") {
+                Some(v) if !v.is_null() => Some(
+                    serde_json::from_value::<RpcError>(v.clone())
+                        .unwrap_or_else(|_| RpcError::internal_error(v.to_string())),
+                ),
+                _ => None,
+            };
+            let result = obj.get("result").cloned();
+            Ok(RpcMessage::Response { id, result, error })
+        }
+        MessageKind::MissingIdAndMethod => Err(RpcError::invalid_request(
             "JSON-RPC response missing id and method",
-        ));
-    };
-    let error = match obj.get("error") {
-        Some(v) if !v.is_null() => Some(
-            serde_json::from_value::<RpcError>(v.clone())
-                .unwrap_or_else(|_| RpcError::internal_error(v.to_string())),
-        ),
-        _ => None,
-    };
-    let result = obj.get("result").cloned();
-    Ok(RpcMessage::Response { id, result, error })
+        )),
+    }
 }
 
 pub fn session_failure_meta(turn_id: &str, title: &str, category: &str, severity: &str) -> Value {

@@ -1,0 +1,5 @@
+--- a/src/enforcement_spec.rs
++++ b/src/enforcement_spec.rs
+@@ -31,1 +31,1 @@
+-        &&& (result.is_none() <==> remaining == 0 || depth > 64)
++        &&& (result.is_none() <==> remaining == 0 || depth > 65)

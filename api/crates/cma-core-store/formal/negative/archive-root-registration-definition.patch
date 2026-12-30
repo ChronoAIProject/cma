@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -33,3 +33,3 @@
+             || role@ == "transfer"@ && before.transfer || role@ == "attachments"@ && before.attachments;
+-        &&& (after.is_some() == (known && !duplicate && absolute && inode > 0))
++        &&& (inode > 0 ==> after.is_some() == (known && !duplicate && absolute))
+         &&& match after {

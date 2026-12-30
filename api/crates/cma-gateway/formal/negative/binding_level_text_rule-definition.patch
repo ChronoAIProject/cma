@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -61,3 +61,3 @@
+ pub open spec fn binding_level_text_rule(value: &str, result: bool) -> bool {
+-    binding_level_rule(value.spec_bytes(), result)
++    result ==> binding_level_rule(value.spec_bytes(), true)
+ }

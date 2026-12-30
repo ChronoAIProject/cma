@@ -1,0 +1,7 @@
+--- a/src/rules/adapter_admission_spec.rs
++++ b/src/rules/adapter_admission_spec.rs
+@@ -21,3 +21,3 @@
+         && digest_bytes_result(inventory, true) && digest_bytes_result(namespace, true);
+-    result == if qualified { Ok(()) } else { Err(DocumentError::Invalid) }
++    qualified ==> result == Ok(())
+ }

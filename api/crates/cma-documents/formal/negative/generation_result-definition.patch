@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -126,3 +126,3 @@
+ pub open spec fn generation_result(generation: u64, result: bool) -> bool {
+-    result == (1 <= generation <= 9007199254740991)
++    result == (1 <= generation < 9007199254740991)
+ }

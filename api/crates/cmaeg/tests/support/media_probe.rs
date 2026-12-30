@@ -36,6 +36,11 @@ mod probe {
         time::{Duration, Instant},
     };
 
+    #[cfg(target_env = "gnu")]
+    type LimitResource = libc::__rlimit_resource_t;
+    #[cfg(not(target_env = "gnu"))]
+    type LimitResource = libc::c_int;
+
     pub fn main() {
         let input = std::fs::read_to_string("input").unwrap_or_default();
         let mode = input.lines().next().unwrap_or_default().to_owned();
@@ -164,13 +169,7 @@ mod probe {
             ("RLIMIT_MEMLOCK", libc::RLIMIT_MEMLOCK),
             ("RLIMIT_SIGPENDING", libc::RLIMIT_SIGPENDING),
         ] {
-            let mut limit = libc::rlimit {
-                rlim_cur: 0,
-                rlim_max: 0,
-            };
-            // SAFETY: `limit` is a valid out-parameter.
-            unsafe { libc::getrlimit(resource, &mut limit) };
-            println!("{name}={}/{}", limit.rlim_cur, limit.rlim_max);
+            report_limit(name, resource);
         }
         // Field 41 of /proc/self/stat, counted after the parenthesised name.
         let stat = std::fs::read_to_string("/proc/self/stat").unwrap_or_default();
@@ -192,9 +191,27 @@ mod probe {
         println!("fds={}", fds.join(","));
     }
 
-    /// Busy loops on four threads, so the CPU limit is spent well before
-    /// the per-process wall clock.
+    fn report_limit(name: &str, resource: LimitResource) {
+        let mut limit = libc::rlimit {
+            rlim_cur: 0,
+            rlim_max: 0,
+        };
+        // SAFETY: `limit` is a valid out-parameter.
+        let result = unsafe { libc::getrlimit(resource, &mut limit) };
+        assert_eq!(
+            result,
+            0,
+            "getrlimit({name}): {}",
+            std::io::Error::last_os_error()
+        );
+        println!("{name}={}/{}", limit.rlim_cur, limit.rlim_max);
+    }
+
+    /// Report the inherited soft and hard limit, then spend process CPU
+    /// time on four threads.
     fn spin() {
+        report_limit("RLIMIT_CPU", libc::RLIMIT_CPU);
+        std::io::stdout().flush().unwrap();
         let busy = || {
             let started = Instant::now();
             let mut value = 0_u64;

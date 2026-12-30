@@ -1,0 +1,9 @@
+--- a/src/sandbox/agent_io/external_event.rs
++++ b/src/sandbox/agent_io/external_event.rs
+@@ -78,5 +78,5 @@
+ pub fn external_event_bytes_allowed(field: ExternalEventField, bytes: usize) -> bool {
+     let limit = match field {
+-        ExternalEventField::Identifier => 512,
++        ExternalEventField::Identifier => 511,
+         ExternalEventField::Reference => 4096,
+         ExternalEventField::Payload => MAX_EXTERNAL_EVENT_BYTES,

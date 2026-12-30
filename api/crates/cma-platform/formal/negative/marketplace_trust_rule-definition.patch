@@ -1,0 +1,8 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -205,5 +205,4 @@
+     &&& !needs_confirmation ==> result == Ok(None)
+     &&& needs_confirmation && verified ==> result == Ok(Some(digest))
+-    &&& needs_confirmation && !verified ==> result == Err(digest)
+ }
+ 

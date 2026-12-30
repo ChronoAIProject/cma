@@ -1,0 +1,7 @@
+--- a/src/rules/activity_admission.rs
++++ b/src/rules/activity_admission.rs
+@@ -74,3 +74,3 @@
+         QueueReservations::None
+-    } else if !bytes {
++    } else if bytes {
+         QueueReservations::RecordOnly

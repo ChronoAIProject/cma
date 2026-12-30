@@ -1,0 +1,7 @@
+--- a/src/scheduling/parse.rs
++++ b/src/scheduling/parse.rs
+@@ -111,3 +111,3 @@
+     if marker.len() > text.len() {
+-        return None;
++        return Some(0);
+     }

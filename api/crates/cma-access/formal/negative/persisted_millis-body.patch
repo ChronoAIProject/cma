@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -111,7 +111,7 @@
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures persisted_millis(millis, out)))]
+ pub fn persisted_unix_millis(millis: u128) -> Option<u64> {
+-    if millis <= i64::MAX as u128 {
++    if millis < i64::MAX as u128 {
+         Some(millis as u64)
+     } else {
+         None

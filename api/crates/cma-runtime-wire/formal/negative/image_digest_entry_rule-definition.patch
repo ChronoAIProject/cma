@@ -1,0 +1,7 @@
+--- a/src/stale_turn_image_spec.rs
++++ b/src/stale_turn_image_spec.rs
+@@ -10,3 +10,3 @@
+ pub open spec fn image_digest_entry_rule(bytes: Seq<u8>) -> bool {
+-    &&& bytes.len() == 71
++    &&& bytes.len() == 70
+     &&& bytes.take(7) =~= image_digest_prefix()

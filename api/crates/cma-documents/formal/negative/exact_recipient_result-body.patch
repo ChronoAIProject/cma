@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1174,3 +1174,3 @@
+ pub fn exact_recipient<T>(hit: T, erasing: bool) -> Option<T> {
+-    if erasing {
++    if !erasing {
+         None

@@ -1,0 +1,9 @@
+--- a/src/rules/transport_review.rs
++++ b/src/rules/transport_review.rs
+@@ -9,5 +9,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures storage_scope_result(read_only, result)))]
+ pub fn storage_scope(read_only: bool) -> &'static str {
+-    if read_only {
++    if !read_only {
+         "proxy object:read object:download"
+     } else {

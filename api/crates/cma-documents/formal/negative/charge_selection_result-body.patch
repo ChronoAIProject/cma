@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -3084,3 +3084,3 @@
+ ) -> Result<Option<[ChargeEffect; 5]>, DocumentError> {
+-    permit_charge(deleted)?;
++    permit_charge(false)?;
+     match object {

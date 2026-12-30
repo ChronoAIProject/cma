@@ -1,0 +1,7 @@
+--- a/src/browser_control/status_fields_spec.rs
++++ b/src/browser_control/status_fields_spec.rs
+@@ -6,3 +6,3 @@
+ pub open spec fn control_request_rule(request: &BrowserControlRequest) -> bool {
+-    &&& browser_control_identifier_rule(encode_utf8(request.actor@), 128)
++    &&& browser_control_identifier_rule(encode_utf8(request.actor@), 127)
+     &&& browser_control_identifier_rule(encode_utf8(request.client_id@), 64)

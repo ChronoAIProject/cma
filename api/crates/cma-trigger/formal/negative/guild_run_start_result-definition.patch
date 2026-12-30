@@ -1,0 +1,17 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -822,7 +822,9 @@
+ pub open spec fn guild_run_start_result<Time>(state: GuildRunStart<Time>, result: Result<Option<Time>,&str>) -> bool {
+-    &&& (result == Ok(None)) == (state is Allowed)
+-    &&& (result == Err("guild_launch_grant_mismatch")) == (state is NotCovered)
+-    &&& (result == Err("guild_launch_grant_expired")) == (state is Expired)
+-    &&& (result == Err("guild_launch_total_limit_reached")) == (state is TotalLimit)
+-    &&& match state { GuildRunStart::DailyLimit(at) => result == Ok(Some(at)), _ => true }
++    !(state is NotCovered) ==> {
++        &&& (result == Ok(None)) == (state is Allowed)
++        &&& (result == Err("guild_launch_grant_mismatch")) == (state is NotCovered)
++        &&& (result == Err("guild_launch_grant_expired")) == (state is Expired)
++        &&& (result == Err("guild_launch_total_limit_reached")) == (state is TotalLimit)
++        &&& match state { GuildRunStart::DailyLimit(at) => result == Ok(Some(at)), _ => true }
++    }
+ }

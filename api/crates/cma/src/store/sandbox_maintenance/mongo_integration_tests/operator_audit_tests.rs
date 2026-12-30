@@ -43,13 +43,9 @@ async fn partial_batch_retries_failed_intent_after_restart_without_duplicating_p
     let (third, _) = fixture(&store, "sbx_batch_c").await;
     let (settings, policy) = policy_tests::enable(&client, &name).await;
     let durable = Arc::new(
-        crate::store::activity::MongoActivityStore::open(
-            &client,
-            &name,
-            Duration::from_secs(86400),
-        )
-        .await
-        .unwrap(),
+        crate::store::activity::open(&client, &name, Duration::from_secs(86400))
+            .await
+            .unwrap(),
     );
     let activity = ActivityService::new(Arc::new(RejectIntent {
         durable: durable.clone(),
@@ -173,13 +169,9 @@ async fn operator_crash_after_pause_keeps_durable_actor_intent_and_restart_recon
     let (sandbox, _) = fixture(&store, "sbx_audit_crash").await;
     let (settings, _) = policy_tests::enable(&client, &name).await;
     let durable = Arc::new(
-        crate::store::activity::MongoActivityStore::open(
-            &client,
-            &name,
-            Duration::from_secs(86400),
-        )
-        .await
-        .unwrap(),
+        crate::store::activity::open(&client, &name, Duration::from_secs(86400))
+            .await
+            .unwrap(),
     );
     let crash = Arc::new(CrashBeforeOutcome {
         durable,
@@ -220,13 +212,9 @@ async fn operator_crash_after_pause_keeps_durable_actor_intent_and_restart_recon
             .status,
         SandboxStatus::Pausing
     );
-    let activity = crate::store::activity::MongoActivityStore::open(
-        &client,
-        &name,
-        Duration::from_secs(86400),
-    )
-    .await
-    .unwrap();
+    let activity = crate::store::activity::open(&client, &name, Duration::from_secs(86400))
+        .await
+        .unwrap();
     let records = activity
         .list(&ActivityQuery::default())
         .await

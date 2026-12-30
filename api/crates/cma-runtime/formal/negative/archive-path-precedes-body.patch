@@ -1,0 +1,5 @@
+--- a/src/retained_exclusions.rs
++++ b/src/retained_exclusions.rs
+@@ -141 +141 @@
+-    left.len() < right.len()
++    false

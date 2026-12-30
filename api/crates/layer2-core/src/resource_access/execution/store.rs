@@ -140,8 +140,8 @@ impl ExecutionRecordV1 {
         self.basis.validate()?;
         if self.registration != registration_id(&self.member)?
             || self.ordinal == 0
-            || self.ordinal > MAX_FAMILY_MEMBERS
-            || self.effect_count > MAX_MEMBER_EFFECTS
+            || !revocation_members_supported(self.ordinal)
+            || !revocation_effects_supported(self.effect_count)
         {
             return Err(ExecutionError::Corrupt);
         }

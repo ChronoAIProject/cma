@@ -1,0 +1,8 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -310,5 +310,2 @@
+     &&& erasure == Ok(true) ==> result is Ok
+-        && result->Ok_0.code@ == "trigger_retired"@
+-        && result->Ok_0.safe_detail@ == "The Trigger publisher is unavailable; choose another Trigger to start a new Launch"@
+-        && !result->Ok_0.retryable
+     &&& erasure == Ok(false) && original is Some ==> result == Ok(original->0)

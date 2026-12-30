@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2479,3 +2479,3 @@
+ pub fn inventory_rows(objects: usize, documents: usize, owners: usize) -> usize {
+-    objects + documents + owners
++    objects + documents
+ }

@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -351,7 +351,7 @@
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures measured_lease_batch_rule(limit, window, in_flight, result)))]
+ pub fn measured_lease_batch(limit: u32, window: &LeaseWindow, in_flight: u32) -> u32 {
+-    lease_batch(limit, window.previous_arrivals, in_flight)
++    lease_batch(limit, window.arrivals, in_flight)
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_verify)]

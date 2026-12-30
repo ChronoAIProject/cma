@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -940,3 +940,3 @@
+ ) -> CreateRequestValidation<'_> {
+-    if !key_valid {
++    if key_valid {
+         CreateRequestValidation::RefuseKey

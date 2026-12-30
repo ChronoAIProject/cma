@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -250,3 +250,3 @@
+ pub open spec fn marketplace_visibility_rule(public: bool, retired: bool, visible: bool) -> bool {
+-    visible <==> public && !retired
++    visible ==> public
+ }

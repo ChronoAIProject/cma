@@ -1,0 +1,10 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -507,6 +507,6 @@
+         (None, None) => Ok(None),
+         (None, Some(_)) => Err(ConnectionError::Invalid),
+         (Some(operation), None) => Ok(Some(RepositoryScope::Inventory(operation))),
+-        (Some(operation), Some(id)) => Ok(Some(RepositoryScope::Exact { id, operation })),
++        (Some(operation), Some(_)) => Ok(Some(RepositoryScope::Inventory(operation))),
+     }
+ }

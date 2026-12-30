@@ -1,0 +1,7 @@
+--- a/src/document_artifacts/types_spec.rs
++++ b/src/document_artifacts/types_spec.rs
+@@ -2,3 +2,3 @@
+ pub open spec fn query_limit_result(query: &DocumentQuery, result: usize) -> bool {
+-    result == if query.limit is Some { query.limit->Some_0 as usize } else { 25 }
++    result == if query.limit is Some { query.limit->Some_0 as usize } else { 1 }
+ }

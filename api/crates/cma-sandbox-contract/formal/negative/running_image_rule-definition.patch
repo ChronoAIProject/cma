@@ -1,7 +1,7 @@
 --- a/src/runtime_startup_policy_spec.rs
 +++ b/src/runtime_startup_policy_spec.rs
-@@ -40,3 +40,3 @@
-         && image_bytes_match_at_rule(image, manifest_offset, manifest))
--        || (image.len() - config_offset == config.len()
-+        || (image.len() - config_offset == config.len() && config.len() != 0
-             && image_bytes_match_at_rule(image, config_offset, config))
+@@ -43,3 +43,3 @@
+         && !image_bytes_match_at_rule(image, 0, docker)
+-        && image.len() == config.len() && image_bytes_match_at_rule(image, 0, config))
++        && config.len() != 0 && image.len() == config.len() && image_bytes_match_at_rule(image, 0, config))
+ }

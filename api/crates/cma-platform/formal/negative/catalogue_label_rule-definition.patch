@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -240,3 +240,3 @@
+         CatalogueLabel::DisplayName => display,
+-        CatalogueLabel::ProviderName => !display && name,
++        CatalogueLabel::ProviderName => name,
+         CatalogueLabel::Id => !display && !name,

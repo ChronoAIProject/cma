@@ -1,0 +1,7 @@
+--- a/src/runtime_ledger_maintenance.rs
++++ b/src/runtime_ledger_maintenance.rs
+@@ -418,3 +418,3 @@
+         field_u64(sink, binding.boot_id.as_str());
+-        field_u64(sink, binding.roots_sha256.as_str());
++        field_u64(sink, binding.boot_id.as_str());
+     }

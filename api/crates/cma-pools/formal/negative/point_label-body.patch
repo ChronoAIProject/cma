@@ -1,0 +1,7 @@
+--- a/src/warm_pool/failpoint.rs
++++ b/src/warm_pool/failpoint.rs
+@@ -48,3 +48,3 @@
+             Self::ReconcileBeforeProviderWrite => "wp.reconcile.before_provider_write",
+-            Self::LaneBeforePromote => "wp.lane.before_promote",
++            Self::LaneBeforePromote => "wp.lane.after_promote",
+         }

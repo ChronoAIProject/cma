@@ -1,0 +1,11 @@
+--- a/src/usage_amount_spec.rs
++++ b/src/usage_amount_spec.rs
+@@ -26,7 +26,7 @@
+     let disk = left.disk_gib_seconds as int + right.disk_gib_seconds;
+     match result {
+         Ok(totals) => totals.uptime_seconds == uptime && totals.cpu_millis_seconds == cpu
+-            && totals.memory_mib_seconds == memory && totals.disk_gib_seconds == disk,
++            && totals.memory_mib_seconds <= memory && totals.disk_gib_seconds == disk,
+         Err(error) => error == UsageError::Overflow
+             && (uptime > u64::MAX || cpu > u64::MAX || memory > u64::MAX || disk > u64::MAX),
+     }

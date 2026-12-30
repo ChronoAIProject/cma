@@ -1,6 +1,7 @@
 //! Select the joined reader without changing the default request chain.
 use super::{
     bearer_authorization::BearerUse,
+    browser_session_retry as retry,
     cookie_authorization::{
         self, BrowserVerification, CustodyError, PROVIDER_VERIFICATION_TIMEOUT,
     },
@@ -59,6 +60,7 @@ impl AuthState {
                 profile: Profile::default(),
                 delegated_credential: None,
                 asserted_person: false,
+                approval_origin: layer2_core::sandbox::agent_io::ApprovalOrigin::Person,
             }));
         };
         if state.subject != login.subject {
@@ -162,8 +164,17 @@ impl AuthState {
                 CustodyError::ConsumptionChanged.into_store(),
             ));
         }
-        let eligible = usable_successor(previous, &state)
-            || (unchanged && matches!(cause, CustodyError::PublicationChanged));
+        let eligible = if matches!(cause, CustodyError::PublicationChanged) {
+            retry::may_reverify_publication(
+                previous.token_generation,
+                state.token_generation,
+                unchanged,
+                state.subject == previous.subject
+                    && state.usable_tokens(SystemTime::now()).is_some(),
+            )
+        } else {
+            usable_successor(previous, &state)
+        };
         if !eligible {
             return Ok(None);
         }

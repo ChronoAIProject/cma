@@ -106,7 +106,7 @@ pub fn append_permission_grants(granted: &mut Vec<Capability>, name: &str) {
 
 /// The capabilities associated with one normalized provider permission.
 // Rule — Grant precisely the named capability, the two Sandbox read capabilities, the own-work set, or the CMA provider set, as appropriate.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures permission_grants_rule(name, result)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures permission_grants_rule(name, result@)))]
 pub fn grants_for_permission(name: &str) -> &'static [Capability] {
     match name {
         value if value == PROVIDER_WILDCARD => &OWN_WORK,

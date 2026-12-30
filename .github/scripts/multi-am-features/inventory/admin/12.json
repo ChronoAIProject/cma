@@ -31,7 +31,7 @@
         "sha256": "c7108db740959f65497cd52d909b206feef19ad9289b110b7684664ca5ca06f7"
       },
       {
-        "path": "api/crates/layer1-public/src/rest/admin/activity.rs",
+        "path": "api/crates/cma-api-rest/src/rest/admin/activity.rs",
         "line": 1,
         "sha256": "da906b528eb724f908c1a609b3ec97004918c7554ea747695f7325a05dbfe317"
       }
@@ -64,7 +64,7 @@
         "sha256": "572e6f65ef8cace0e7484854cbc2724b6833bce16bcc8f5cb56c1be8093601ab"
       },
       {
-        "path": "api/crates/layer1-public/src/rest/admin/activity.rs",
+        "path": "api/crates/cma-api-rest/src/rest/admin/activity.rs",
         "line": 1,
         "sha256": "da906b528eb724f908c1a609b3ec97004918c7554ea747695f7325a05dbfe317"
       }
@@ -101,7 +101,7 @@
         "sha256": "572e6f65ef8cace0e7484854cbc2724b6833bce16bcc8f5cb56c1be8093601ab"
       },
       {
-        "path": "api/crates/layer1-public/src/rest/admin/admission.rs",
+        "path": "api/crates/cma-api-rest/src/rest/admin/admission.rs",
         "line": 1,
         "sha256": "1633ed75efab72ff8474b6901865c367b6f79136cb46d6316418ab45b8aa2c74"
       }
@@ -146,7 +146,7 @@
         "sha256": "d4055fbb98bf3792dc262b43fdf9a36fb37df320fda0b58cc52761a1e44c9517"
       },
       {
-        "path": "api/crates/layer1-public/src/rest/admin/admission.rs",
+        "path": "api/crates/cma-api-rest/src/rest/admin/admission.rs",
         "line": 1,
         "sha256": "1633ed75efab72ff8474b6901865c367b6f79136cb46d6316418ab45b8aa2c74"
       }
@@ -191,7 +191,7 @@
         "sha256": "d4055fbb98bf3792dc262b43fdf9a36fb37df320fda0b58cc52761a1e44c9517"
       },
       {
-        "path": "api/crates/layer1-public/src/rest/admin/admission.rs",
+        "path": "api/crates/cma-api-rest/src/rest/admin/admission.rs",
         "line": 1,
         "sha256": "1633ed75efab72ff8474b6901865c367b6f79136cb46d6316418ab45b8aa2c74"
       }

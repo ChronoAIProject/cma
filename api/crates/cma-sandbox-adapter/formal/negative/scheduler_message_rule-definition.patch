@@ -1,0 +1,12 @@
+--- a/src/scheduling_spec.rs
++++ b/src/scheduling_spec.rs
+@@ -116,5 +116,6 @@
+ pub open spec fn scheduler_message_rule(chars: Seq<char>, reported: Seq<&'static str>) -> bool {
+-    exists |spans: Seq<(usize, usize)>, marker: Option<usize>, colon: Option<usize>|
+-        #[trigger] scheduler_spans_rule(chars, marker, colon, spans)
+-        && reported == labels_prefix(chars, spans, spans.len())
++    (chars.len() == 0 && reported == seq!["cpu"])
++        || (exists |spans: Seq<(usize, usize)>, marker: Option<usize>, colon: Option<usize>|
++            #[trigger] scheduler_spans_rule(chars, marker, colon, spans)
++            && reported == labels_prefix(chars, spans, spans.len()))
+ }

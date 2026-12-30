@@ -204,3 +204,6 @@ async fn real_mongo_reserves_once_replays_and_reuses_expired_keys() {
 
 #[path = "operation_tests/independent_claim_owner.rs"]
 mod independent_claim_owner;
+
+#[path = "operation_tests/agreement.rs"]
+mod agreement;

@@ -1,0 +1,10 @@
+--- a/src/index_inventory/rules_spec.rs
++++ b/src/index_inventory/rules_spec.rs
+@@ -12,5 +12,6 @@
+         Some(Some(value)) => {
+             if value != 0 {
+-                result == Err("Query index inventory exceeds bound")
++                result == Err("Query index inventory exceeds bound")
++                    || (value == 1 && result == Err("Query index batch malformed"))
+             } else {
+                 exists |batch: Option<Vec<Option<T>>>| {

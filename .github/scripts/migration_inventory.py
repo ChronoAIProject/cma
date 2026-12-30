@@ -13,7 +13,7 @@ import subprocess
 
 
 ROOT = "api/crates/cma/src/"
-EXTERNAL_ROOTS = {"cma_am_reporting": "api/crates/cma-am-reporting/src/"}
+EXTERNAL_ROOTS = {"cma_usage": "api/crates/cma-usage/src/"}
 REGISTRIES = ("store::isolation", "store::isolation::replicas")
 # Separate operation roles and retained adapters are outside the runtime role.
 EXTRA_SYMBOLS = (

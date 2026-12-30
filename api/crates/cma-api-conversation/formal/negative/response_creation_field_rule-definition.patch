@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -323,3 +323,3 @@
+             "event_context"@, "answer_context"@, "after_turn_sequence"@, "task_acceptance"@,
+-            "model"@, "store"@].contains(field@)
++            "model"@, "store"@, "previous_response_ids"@].contains(field@)
+     }

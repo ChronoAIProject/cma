@@ -1,0 +1,10 @@
+--- a/src/budget/spend_spec.rs
++++ b/src/budget/spend_spec.rs
+@@ -17,5 +17,5 @@
+     &&& (result == Some(AdmissionRefusal::Budget(BudgetError::PlatformExhausted)) <==> stopped)
+     &&& (result == Some(AdmissionRefusal::Budget(BudgetError::Unavailable)) <==> !stopped && unavailable)
+-    &&& (result == Some(AdmissionRefusal::Paused) <==> !stopped && !unavailable && paused)
+-    &&& (result.is_none() <==> !stopped && !unavailable && !paused)
++    &&& (result == Some(AdmissionRefusal::Paused) ==> !stopped && !unavailable && paused)
++    &&& (result.is_none() ==> !stopped && !unavailable)
+ }

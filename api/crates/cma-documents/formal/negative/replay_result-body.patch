@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -323,3 +323,3 @@
+ pub fn replay(owner: bool, same: bool) -> Result<(), DocumentError> {
+-    if !owner {
++    if !owner && same {
+         Err(DocumentError::NotFound)

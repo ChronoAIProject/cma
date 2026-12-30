@@ -1,0 +1,5 @@
+--- a/src/agent_access_requests/phase_spec.rs
++++ b/src/agent_access_requests/phase_spec.rs
+@@ -4,1 +4,1 @@
+-    result <==> phase is Succeeded || phase is Denied || phase is Failed
++    result <==> phase is Succeeded || phase is Failed

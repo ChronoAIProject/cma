@@ -1,0 +1,7 @@
+--- a/src/account_access_rules.rs
++++ b/src/account_access_rules.rs
+@@ -128,3 +128,3 @@
+     };
+-    !erasing && enabled && sandbox_access && (owner_matches || reader_matches)
++    enabled && sandbox_access && (owner_matches || reader_matches || erasing)
+ }

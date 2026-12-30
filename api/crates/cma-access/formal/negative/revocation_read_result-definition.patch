@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -104,7 +104,7 @@
+         Err(error) => Err(error),
+     };
+     match current {
+-        Err(error) => out == Err(error),
++        Err(_) => out == Err(mismatch),
+         Ok((_, RevocationRefresh::Mismatch)) => out == Err(mismatch),
+         Ok((operation, RevocationRefresh::Retry)) => out == Ok(RevocationRead::Retry(operation)),
+         Ok((_, RevocationRefresh::Reuse)) => out == unchanged,

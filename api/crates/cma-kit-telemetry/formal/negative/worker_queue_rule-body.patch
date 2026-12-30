@@ -1,0 +1,7 @@
+--- a/src/worker/observation.rs
++++ b/src/worker/observation.rs
+@@ -57,3 +57,3 @@
+ pub fn worker_queue_plan(queued: usize, active: usize) -> [GaugeEvent; 2] {
+-    [GaugeEvent::Queued(queued), GaugeEvent::Active(active)]
++    [GaugeEvent::Queued(active), GaugeEvent::Active(queued)]
+ }

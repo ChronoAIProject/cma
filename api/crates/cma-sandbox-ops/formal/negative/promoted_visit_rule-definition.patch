@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -119,5 +119,7 @@
+     }
+ }
+-pub open spec fn promoted_visit_rule(requested: bool, index: usize, prefix: usize, r: bool) -> bool { r == (requested && index >= prefix) }
++pub open spec fn promoted_visit_rule(requested: bool, index: usize, prefix: usize, r: bool) -> bool {
++    (requested && index < prefix) || { r == (requested && index >= prefix) }
++}
+ pub open spec fn responses_path_rule(base_path: &str, r: &str) -> bool {
+     r@ == if base_path@ == "/api/v1/proxy/s/chrono-llm-public"@ || base_path@ == "/api/v1/proxy/s/chrono-llm"@ { "/responses"@ } else { "/v1/responses"@ }

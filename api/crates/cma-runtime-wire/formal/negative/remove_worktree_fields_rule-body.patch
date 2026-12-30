@@ -1,0 +1,7 @@
+--- a/src/workspace/construction.rs
++++ b/src/workspace/construction.rs
+@@ -163,3 +163,3 @@
+     WorktreeRef {
+-        operation_id,
++        operation_id: String::new(),
+         request_sha256: String::new(),

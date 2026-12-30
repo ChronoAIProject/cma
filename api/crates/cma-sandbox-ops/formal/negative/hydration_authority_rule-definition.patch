@@ -1,0 +1,10 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -181,5 +181,7 @@
+ }
+ pub open spec fn hydration_authority_rule(active: bool, expected_active: bool, owner: &str, expected_owner: &str, binding_equal: bool, home_equal: bool, high_water: u64, expected_high_water: u64, result: bool) -> bool {
++    (!home_equal) || {
+     result == (active && expected_active && owner@ == expected_owner@ && binding_equal && home_equal && high_water == expected_high_water)
++}
+ }
+ pub open spec fn recovery_read_rule(running: Option<bool>, reopening: bool, children: usize, result: RecoveryRead) -> bool {

@@ -1,0 +1,8 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -425,4 +425,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures hold_refresh_rule(same_binding, same_observation, result)))]
+ pub fn hold_refresh_current(same_binding: bool, same_observation: bool) -> bool {
+-    same_binding && same_observation
++    same_binding
+ }

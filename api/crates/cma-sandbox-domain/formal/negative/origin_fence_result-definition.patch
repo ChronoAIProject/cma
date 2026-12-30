@@ -1,0 +1,5 @@
+--- a/src/lease/rules_spec.rs
++++ b/src/lease/rules_spec.rs
+@@ -111,1 +111,1 @@
+-    &&& admitted is Some ==> result == admitted->Some_0
++    &&& admitted is Some ==> (result == admitted->Some_0 || result == current)

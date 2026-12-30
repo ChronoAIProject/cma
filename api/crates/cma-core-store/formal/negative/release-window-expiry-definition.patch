@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -71,3 +71,3 @@
+     pub open spec fn exclusion_window_rule(qualified: u64, expires: u64, now: u64, accepted: bool) -> bool {
+-        accepted == (qualified <= now < expires && expires as int - qualified as int <= 86_400)
++        now != expires ==> accepted == (qualified <= now < expires && expires as int - qualified as int <= 86_400)
+     }

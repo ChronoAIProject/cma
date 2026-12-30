@@ -1,0 +1,9 @@
+--- a/src/rules/transport_review.rs
++++ b/src/rules/transport_review.rs
+@@ -48,5 +48,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures maintenance_admission_result(enabled, valid, result)))]
+ pub fn maintenance_admission(enabled: bool, valid: bool) -> Result<(), DocumentError> {
+-    if !enabled {
++    if !enabled && valid {
+         Err(DocumentError::Unavailable)
+     } else if !valid {

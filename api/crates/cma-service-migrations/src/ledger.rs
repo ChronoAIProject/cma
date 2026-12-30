@@ -1,5 +1,9 @@
 //! Durable migration claims and immutable receipts in a service-local collection.
 use super::*;
+use crate::claim_order::{
+    check_claim_observation, check_completion_for_claim, claim_readback, plan_claim,
+    ClaimObservation, ClaimStep,
+};
 
 #[derive(Clone)]
 pub(super) struct Lease {
@@ -140,6 +144,7 @@ impl Runner {
             .await
     }
 
+    // formal: blocked — MongoDB reads and sessions are outside Verus. plan_claim orders checks and writes; check_claim_observation and claim_readback qualify their inputs. | migration_followup_requires_a_completion_receipt
     async fn claim_inner(
         &self,
         manifest: Manifest,
@@ -148,34 +153,49 @@ impl Runner {
         attempt: &str,
         followup: bool,
     ) -> Result<Lease> {
-        for prerequisite in manifest.prerequisites.iter().filter(|_| !legacy) {
-            if !self.completed(self.manifest(prerequisite)?).await? {
-                return Err("migration prerequisite is incomplete");
-            }
+        let plan = plan_claim(manifest.prerequisites, legacy, followup);
+        for prerequisite in plan.prerequisites {
+            let completed = self.completed(self.manifest(prerequisite)?).await?;
+            check_claim_observation(ClaimObservation::PrerequisiteCompleted(completed))?;
         }
         let mut session = transaction::start(&self.db).await?;
-        let result=async {
-            if self.rows.find_one(self.unknown_history()).session(&mut session).await.map_err(database_error)?.is_some() {return Err("unknown migration history or checksum; older migrator refused");}
-            if !legacy {
-                let completed = self.rows.find_one(doc!{"_id":format!("completed:{}",manifest.id)})
-                    .session(&mut session).await.map_err(database_error)?.is_some();
-                match (completed, followup) {
-                    (true, false) => return Err("migration already completed; rerun status"),
-                    (false, true) => return Err("migration completion is required before follow-up preparation"),
-                    _ => (),
+        let result = async {
+            let mut acquired = None;
+            for step in plan.steps {
+                match step {
+                    ClaimStep::CheckHistory => {
+                        let unknown = self.rows.find_one(self.unknown_history())
+                            .session(&mut session).await.map_err(database_error)?;
+                        check_claim_observation(ClaimObservation::UnknownHistoryPresent(unknown.is_some()))?;
+                    }
+                    ClaimStep::CheckCompletion(followup) => {
+                        let completed = self.rows.find_one(doc!{"_id":format!("completed:{}",manifest.id)})
+                            .session(&mut session).await.map_err(database_error)?.is_some();
+                        check_completion_for_claim(completed, followup)?;
+                    }
+                    ClaimStep::AcquireLease(strict) => {
+                        let filter = doc!{"_id":"runner","schema":SCHEMA,"service":self.service,"pending":false,"strict":strict,"$or":[{"active":Bson::Null},{"active":manifest.id,"checksum":manifest.checksum()}],"$expr":{"$lte":["$expires_at","$$NOW"]}};
+                        let lock = self.rows.find_one_and_update(filter,
+                            vec![doc!{"$set":{"active":manifest.id,"checksum":manifest.checksum(),"holder":attempt,"fence":{"$add":["$fence",1_i64]},"claimed_at":"$$NOW","expires_at":{"$add":["$$NOW",LEASE_MS]}}}])
+                            .return_document(ReturnDocument::After).session(&mut session).await.map_err(database_error)?.ok_or("migration lease held or an interrupted effect requires reconciliation")?;
+                        acquired = Some(claim_readback(
+                            lock.get_i64("fence").ok(),
+                            lock.get_datetime("claimed_at").ok().copied(),
+                        )?);
+                    }
+                    ClaimStep::InterruptOlderAttempts => {
+                        let (fence, _) = acquired.expect("claim plan acquires lease before writes");
+                        // A new holder may resume attempts that stopped before their effect.
+                        self.rows.update_many(doc!{"kind":"attempt","migration":manifest.id,"outcome":"running","fence":{"$lt":fence}},doc!{"$set":{"outcome":"interrupted"}}).session(&mut session).await.map_err(database_error)?;
+                    }
+                    ClaimStep::InsertAttempt { legacy } => {
+                        let (fence, started) = acquired.expect("claim plan acquires lease before writes");
+                        self.rows.insert_one(doc!{"_id":attempt,"schema":SCHEMA,"kind":"attempt","service":self.service,"migration":manifest.id,"checksum":manifest.checksum(),"source":release.source,"image":release.image,"fence":fence,"started_at":started,"outcome":"running","legacy":legacy,"effects":0_i64}).session(&mut session).await.map_err(database_error)?;
+                    }
                 }
             }
-            let mut filter=doc!{"_id":"runner","schema":SCHEMA,"service":self.service,"pending":false,"$or":[{"active":Bson::Null},{"active":manifest.id,"checksum":manifest.checksum()}],"$expr":{"$lte":["$expires_at","$$NOW"]}};
-            if legacy {filter.insert("strict",false);} else {filter.insert("strict",true);}
-            let lock=self.rows.find_one_and_update(filter,
-                vec![doc!{"$set":{"active":manifest.id,"checksum":manifest.checksum(),"holder":attempt,"fence":{"$add":["$fence",1_i64]},"claimed_at":"$$NOW","expires_at":{"$add":["$$NOW",LEASE_MS]}}}])
-                .return_document(ReturnDocument::After).session(&mut session).await.map_err(database_error)?.ok_or("migration lease held or an interrupted effect requires reconciliation")?;
-            let fence=lock.get_i64("fence").map_err(|_|"invalid migration fence")?;
-            let started=lock.get_datetime("claimed_at").map_err(|_|"invalid migration clock")?;
-            // A new holder may resume attempts that stopped before their effect.
-            self.rows.update_many(doc!{"kind":"attempt","migration":manifest.id,"outcome":"running","fence":{"$lt":fence}},doc!{"$set":{"outcome":"interrupted"}}).session(&mut session).await.map_err(database_error)?;
-            self.rows.insert_one(doc!{"_id":attempt,"schema":SCHEMA,"kind":"attempt","service":self.service,"migration":manifest.id,"checksum":manifest.checksum(),"source":release.source,"image":release.image,"fence":fence,"started_at":*started,"outcome":"running","legacy":legacy,"effects":0_i64}).session(&mut session).await.map_err(database_error)?;
-            Ok::<_,&'static str>(Lease{manifest,attempt:attempt.to_owned(),fence})
+            let (fence, _) = acquired.expect("claim plan acquires lease before success");
+            Ok::<_, &'static str>(Lease { manifest, attempt: attempt.to_owned(), fence })
         }.await;
         match result {
             Ok(lease) => {

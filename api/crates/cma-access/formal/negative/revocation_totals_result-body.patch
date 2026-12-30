@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -83,7 +83,7 @@
+     pending: u32,
+ ) -> (u32, u32) {
+     let completed_count = if completed { 1 } else { 0 };
+-    (stopped + completed_count, unresolved + pending)
++    (stopped + completed_count, unresolved)
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_verify)]

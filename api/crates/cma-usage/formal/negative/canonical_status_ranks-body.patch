@@ -1,0 +1,7 @@
+--- a/src/report_validation.rs
++++ b/src/report_validation.rs
+@@ -368,3 +368,3 @@
+     ))]
+-    while rank < 9 {
++    while rank < 8 {
+         if contains_rank(ranks, rank) {

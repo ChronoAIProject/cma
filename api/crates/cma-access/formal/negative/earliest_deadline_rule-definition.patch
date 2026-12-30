@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1296,3 +1296,3 @@
+     &&& (retained_is_earlier ==> out == retained->Some_0.1)
+-    &&& (!retained_is_earlier ==> out == supplied.1)
++    &&& (retained is Some && !retained_is_earlier ==> out == supplied.1)
+ }

@@ -4,8 +4,6 @@
 //! candidate still needs validated source history, exact effect receipts, both
 //! durable gates and write fences in the segment writer's admission transaction.
 
-use serde::{Deserialize, Serialize};
-
 use super::lifecycle::{MajorOpKind, OpExecPhase};
 use super::store::{AgentMessageCheckpoint, AGENT_LOG_CAPACITY_FAILURE};
 use super::{
@@ -14,36 +12,14 @@ use super::{
 };
 use crate::seconds_from_rfc3339;
 
+pub use cma_sandbox_domain::capacity_recovery::CapacityRecoveryDisposition;
+
 pub mod activation;
 pub mod commands;
 pub mod ports;
 pub mod preflight;
 pub mod service;
 pub mod state;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum CapacityRecoveryDisposition {
-    /// Metadata permits bounded evidence inspection, not an admission or Ready.
-    EvidenceRequired,
-    /// Candidate for the original publication, subject to writer capacity and
-    /// receipt proof. Never replace its operation/effect identities.
-    ContinueOriginalWork,
-    ParentRecoveryRequired,
-    ParentNotReady,
-    CleanupOnly,
-    TerminalPreserved,
-    LeaseActive,
-    NotCapacityFailure,
-    LineageMismatch,
-    InvalidState,
-    NativeIdentityRequired,
-    HomeIdentityRequired,
-    OpenReceiptRequired,
-    EffectReconciliationRequired,
-    FailureEvidenceMismatch,
-    SourceChanged,
-}
 
 pub struct CapacityRecoveryContext<'a> {
     pub agent: &'a Agent,

@@ -1,0 +1,7 @@
+--- a/src/rules/transport_spec.rs
++++ b/src/rules/transport_spec.rs
+@@ -44,3 +44,3 @@
+ pub open spec fn connection_inventory_budget_rule(seen: usize, incoming: usize, result: bool) -> bool {
+-    result == (seen as int + incoming as int <= 1_000)
++    result == (incoming <= 1_000)
+ }

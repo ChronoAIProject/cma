@@ -1,0 +1,7 @@
+--- a/src/workspace/construction.rs
++++ b/src/workspace/construction.rs
+@@ -122,3 +122,3 @@
+ pub fn matches_remove(request: &WorkspaceRemoveRequest, digest: &str) -> bool {
+-    request.request_sha256.as_str() == digest
++    request.request_sha256.as_str() != digest
+ }

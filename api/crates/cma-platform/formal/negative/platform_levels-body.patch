@@ -1,0 +1,9 @@
+--- a/src/budget/platform.rs
++++ b/src/budget/platform.rs
+@@ -101,5 +101,5 @@
+         .ok_or(BudgetError::InvalidPolicy)?;
+         Ok(SpendLevels {
+-            warning,
++            warning: stop,
+             stop,
+             disposable,

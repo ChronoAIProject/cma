@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -207,3 +207,3 @@
+ pub open spec fn delete_generation_result(generation: u64, result: bool) -> bool {
+-    result == (2 <= generation <= 9007199254740991)
++    result == (3 <= generation <= 9007199254740991)
+ }

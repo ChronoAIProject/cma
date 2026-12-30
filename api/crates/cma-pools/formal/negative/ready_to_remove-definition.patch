@@ -1,0 +1,7 @@
+--- a/src/warm_pool/model_spec.rs
++++ b/src/warm_pool/model_spec.rs
+@@ -27,3 +27,3 @@
+ pub open spec fn ready_to_remove(pool: &WarmPoolTarget, r: bool) -> bool {
+-    r == (pool.status is Draining && pool.active_claims == 0)
++    r == (pool.status is Draining && pool.active_claims == 0) || pool.active_claims == 1
+ }

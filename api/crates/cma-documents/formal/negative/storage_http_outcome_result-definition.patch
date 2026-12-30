@@ -1,0 +1,6 @@
+--- a/src/rules/storage_effects_spec.rs
++++ b/src/rules/storage_effects_spec.rs
+@@ -23,3 +23,2 @@
+             error == DocumentError::Unavailable
+-                && (retryable <==> transport is Resilient && 502 <= status <= 504)
+         },

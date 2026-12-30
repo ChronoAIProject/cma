@@ -1,0 +1,7 @@
+--- a/src/warm_pool/admission.rs
++++ b/src/warm_pool/admission.rs
+@@ -166,3 +166,3 @@
+ ) -> WarmPoolAdmissionDecision {
+-    if target_replicas > MAX_TARGET_REPLICAS
++    if target_replicas >= MAX_TARGET_REPLICAS
+         || (matches!(state.mode, WarmPoolMode::OnDemandCold) && target_replicas != 0)

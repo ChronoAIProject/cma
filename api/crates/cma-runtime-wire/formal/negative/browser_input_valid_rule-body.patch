@@ -1,0 +1,11 @@
+--- a/src/browser_control.rs
++++ b/src/browser_control.rs
+@@ -77,7 +77,7 @@
+                     || key == "ArrowUp"
+                     || key == "ArrowRight"
+                     || key == "ArrowDown"
+-                    || key == "Delete"
++                    || key == "Insert"
+             }
+         }
+     }

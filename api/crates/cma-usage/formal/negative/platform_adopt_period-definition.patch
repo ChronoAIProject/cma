@@ -1,0 +1,10 @@
+--- a/src/budget/period_spec.rs
++++ b/src/budget/period_spec.rs
+@@ -143,6 +143,5 @@
+     &&& match result {
+         Ok(()) => planned_period_end_rule(prior, policy, Ok(current.period_end)),
+-        Err(error) => current.period_end == prior.period_end
+-            && planned_period_end_rule(prior, policy, Err(error)),
++        Err(error) => planned_period_end_rule(prior, policy, Err(error)),
+     }
+ }

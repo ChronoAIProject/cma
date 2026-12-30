@@ -129,7 +129,7 @@ impl MongoAllocationDispatch {
         if post.allocation != create_identity(&self.context)? {
             return Err(invalid());
         }
-        post.scope.validate()
+        post.scope.validate().map_err(Into::into)
     }
 
     async fn read(&self, post: &AllocationPost) -> Result<Option<RecordedPost>> {

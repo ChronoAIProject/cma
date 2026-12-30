@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -904,7 +904,7 @@
+     observed: (u64, u64),
+     expected: (u64, u64),
+ ) -> bool {
+-    directory && observed.0 == expected.0 && observed.1 == expected.1
++    directory && observed.0 == expected.0
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_cache_open_error_rule(raw, invalid, result)))]

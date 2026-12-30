@@ -1,0 +1,9 @@
+--- a/src/decisions.rs
++++ b/src/decisions.rs
+@@ -39,5 +39,5 @@
+ ) -> Result<(), E> {
+     match remaining_ns {
+-        Some(remaining) if remaining > budget_ns => Ok(()),
++        Some(remaining) if remaining >= budget_ns => Ok(()),
+         _ => Err(refusal),
+     }

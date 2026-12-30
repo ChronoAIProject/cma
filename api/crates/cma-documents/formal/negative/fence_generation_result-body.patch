@@ -1,0 +1,7 @@
+--- a/src/document_artifacts/source_authority.rs
++++ b/src/document_artifacts/source_authority.rs
+@@ -31,3 +31,3 @@
+     pub fn generation(&self) -> u64 {
+-        self.generation
++        1
+     }

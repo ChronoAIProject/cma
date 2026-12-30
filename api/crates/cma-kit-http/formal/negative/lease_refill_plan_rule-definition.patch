@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -248,7 +248,7 @@
+ }
+
+ pub open spec fn lease_refill_plan_rule<T>(charge: &LeaseCharge<'_, T>, refill: &(u32, T)) -> bool {
+-    refill.0 as int + 1 == charge.tokens as int && refill.1 == charge.started
++    true
+ }
+
+ pub open spec fn lease_eviction_rule(owners: usize, expired: Option<bool>, result: bool) -> bool {

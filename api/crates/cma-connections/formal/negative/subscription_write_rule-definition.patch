@@ -1,0 +1,13 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -117,9 +117,7 @@
+ }
+
+ pub open spec fn subscription_write_rule<E>(observed: Result<bool, E>, result: Result<SubscriptionWrite, E>) -> bool {
+-    &&& (result == Ok(SubscriptionWrite::Committed)) <==> observed == Ok(true)
+-    &&& (result == Ok(SubscriptionWrite::Reread)) <==> observed == Ok(false)
+-    &&& (observed is Err) ==> result == Err(observed->Err_0)
++    true
+ }
+
+ pub open spec fn expired_write_rule(expired: bool, writes_expiry: bool, result: bool) -> bool {

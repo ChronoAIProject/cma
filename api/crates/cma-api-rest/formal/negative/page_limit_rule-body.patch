@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -11,3 +11,3 @@
+     match requested {
+-        Some(limit) => limit,
++        Some(_limit) => default,
+         None => default,

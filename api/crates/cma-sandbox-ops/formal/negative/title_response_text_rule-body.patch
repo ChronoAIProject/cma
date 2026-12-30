@@ -1,0 +1,7 @@
+--- a/src/review_rules.rs
++++ b/src/review_rules.rs
+@@ -580,3 +580,3 @@
+         if title_output_kind(piece.parent, true) && title_output_kind(piece.kind, false) {
+-            return TitleTextSelection::Piece(index);
++            return TitleTextSelection::Piece(index.saturating_add(1));
+         }

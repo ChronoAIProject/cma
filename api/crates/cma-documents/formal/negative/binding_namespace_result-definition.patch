@@ -1,0 +1,7 @@
+--- a/src/rules/reclamation_checks_spec.rs
++++ b/src/rules/reclamation_checks_spec.rs
+@@ -67,3 +67,3 @@
+     } else if read {
+-        result == Ok(Some((installed.unwrap(), namespace.unwrap())))
++        result is Ok && result->Ok_0 is Some
+     } else {

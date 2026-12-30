@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1245,3 +1245,3 @@
+     if let Some((bytes, controls)) = query {
+-        if bytes > 160 || controls {
++        if bytes > 161 || controls {
+             return Err(DocumentError::Invalid);

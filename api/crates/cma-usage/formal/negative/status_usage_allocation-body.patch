@@ -1,0 +1,9 @@
+--- a/src/sandbox_usage/transition.rs
++++ b/src/sandbox_usage/transition.rs
+@@ -28,5 +28,5 @@
+ ) -> Allocation {
+     usage_amount::observed_allocation(
+-        compute_stopped(status),
++        !compute_stopped(status),
+         has_runtime,
+         cpu_millis,

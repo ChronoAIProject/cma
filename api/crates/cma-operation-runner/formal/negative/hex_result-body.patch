@@ -1,0 +1,7 @@
+--- a/src/workspace/rules.rs
++++ b/src/workspace/rules.rs
+@@ -71,3 +71,3 @@
+     if bytes.len() != 64 && !(allow_short && bytes.len() == 40) {
+-        return false;
++        return bytes.is_empty();
+     }

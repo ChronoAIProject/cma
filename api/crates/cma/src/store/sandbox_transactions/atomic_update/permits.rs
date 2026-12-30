@@ -131,9 +131,9 @@ impl MongoSandboxStore {
             .await
     }
 
-    /// Replace a spent controller version only while the same unpublished
-    /// source and exact previous permit still belong to this attempt.
-    pub(crate) async fn refresh_unpublished_suspend_permit(
+    /// Replace the exact stored permit while the operation still owes the
+    /// suspend. The caller observes the provider after reading the prior permit.
+    pub(crate) async fn refresh_image_update_suspend_permit(
         &self,
         ctx: &OperationContext,
         effect: ImageUpdateEffect,
@@ -257,20 +257,29 @@ impl MongoSandboxStore {
             }
             (Some(stored), Some(prior)) if &stored == prior => {
                 let candidate = proposed.ok_or_else(conflict)?;
-                if !matches!(
-                    effect,
-                    ImageUpdateEffect::SuspendOriginal | ImageUpdateEffect::SuspendRollbackSource
-                ) || sandbox.runtime.is_some()
-                    || sandbox
-                        .lifecycle
-                        .unpublished_recovery
-                        .as_ref()
-                        .is_none_or(|recovery| {
-                            recovery.proof.boot_id.is_some() || recovery.quiescence.is_none()
-                        })
-                    || row.contains_key(ImageUpdateEffect::StartTarget.field())
-                    || row.contains_key(ImageUpdateEffect::StartAnchor.field())
-                {
+                let later_fields = match effect {
+                    ImageUpdateEffect::SuspendTarget => [
+                        "op_image_update_rollback",
+                        ImageUpdateEffect::StartAnchor.field(),
+                    ],
+                    ImageUpdateEffect::SuspendOriginal
+                    | ImageUpdateEffect::SuspendRollbackSource
+                        if sandbox.runtime.is_none()
+                            && sandbox.lifecycle.unpublished_recovery.as_ref().is_some_and(
+                                |recovery| {
+                                    recovery.proof.boot_id.is_none()
+                                        && recovery.quiescence.is_some()
+                                },
+                            ) =>
+                    {
+                        [
+                            ImageUpdateEffect::StartTarget.field(),
+                            ImageUpdateEffect::StartAnchor.field(),
+                        ]
+                    }
+                    _ => return Ok(Confirmed::Superseded),
+                };
+                if later_fields.iter().any(|field| row.contains_key(*field)) {
                     return Ok(Confirmed::Superseded);
                 }
                 validate_permit(
@@ -288,11 +297,8 @@ impl MongoSandboxStore {
                     format!("${field}"),
                     {"$literal": row.get_document(field).map_err(|error| corrupt(error.to_string()))?},
                 ]});
-                for launch in [
-                    ImageUpdateEffect::StartTarget,
-                    ImageUpdateEffect::StartAnchor,
-                ] {
-                    condition.insert(launch.field(), doc! {"$exists": false});
+                for field in later_fields {
+                    condition.insert(field, doc! {"$exists": false});
                 }
             }
             _ => return Ok(Confirmed::Superseded),

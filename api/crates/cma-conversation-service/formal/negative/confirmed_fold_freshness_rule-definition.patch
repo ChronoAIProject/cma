@@ -1,0 +1,6 @@
+--- a/src/reconcile_retry_spec.rs
++++ b/src/reconcile_retry_spec.rs
+@@ -21,3 +21,2 @@
+     &&& result ==> enabled
+-    &&& result ==> present_and_fresh
+     &&& enabled && present_and_fresh ==> result

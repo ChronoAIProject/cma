@@ -1,0 +1,6 @@
+--- a/src/stale_turn_evidence_rules.rs
++++ b/src/stale_turn_evidence_rules.rs
+@@ -45,3 +45,2 @@
+                 && source.native_conversation_id.as_str() == durable.native_conversation_id.as_str()
+-                && source.payload_sha256.as_str() == durable.payload_sha256.as_str()
+         }

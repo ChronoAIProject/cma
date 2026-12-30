@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -514,3 +514,3 @@
+ pub fn profile_page_limit_allowed(limit: u16) -> bool {
+-    limit != 0 && limit <= 200
++    limit != 0 && limit <= 201
+ }

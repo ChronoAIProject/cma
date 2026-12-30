@@ -110,7 +110,11 @@ impl ResourceAccessService {
             snapshot.lineage.workspace = None;
             AuthorizedResource {
                 snapshot,
-                decision: crate::resource_access::AccessDecision::binding(binding, true),
+                decision: crate::resource_access::AccessDecision::binding(
+                    &binding.binding.binding_id,
+                    binding.binding.generation,
+                    true,
+                ),
                 caller: context.caller.clone(),
                 binding: Some(binding.clone()),
             }
@@ -172,6 +176,33 @@ impl ResourceAccessService {
             )
             .await?;
         finish(execution, parent, command, deadline).await
+    }
+
+    /// Project the owner from the grant already judged for this queued command.
+    pub async fn authorize_queued_guild_grant(
+        &self,
+        grant: &crate::guild_shares::launch::GuildLaunchGrant,
+        command: &AdmittedAgentCommand,
+    ) -> Result<QueuedCommandAuthorization, ResourceAccessError> {
+        let envelope = &command.receipt.envelope;
+        if !grant.admits(envelope) && !grant.interrupts(envelope) {
+            return Err(crate::resource_access::AccessError::NotFound.into());
+        }
+        self.authorize_queued_guild_launch(&grant.owner, command)
+            .await
+    }
+
+    /// Project the owner from the grant already judged for this revival.
+    pub async fn authorize_guild_grant_revival(
+        &self,
+        grant: &crate::guild_shares::launch::GuildLaunchGrant,
+        command: &AdmittedAgentCommand,
+    ) -> Result<Arc<CommandRevivalAuthorization>, ResourceAccessError> {
+        if !grant.admits(&command.receipt.envelope) {
+            return Err(crate::resource_access::AccessError::NotFound.into());
+        }
+        self.authorize_guild_launch_revival(&grant.owner, command)
+            .await
     }
 
     /// Personal compatibility cannot borrow another owner's lifecycle access.

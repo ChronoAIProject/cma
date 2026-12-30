@@ -1,0 +1,8 @@
+--- a/src/resource_execution_protocol/receipts/evidence.rs
++++ b/src/resource_execution_protocol/receipts/evidence.rs
+@@ -72,4 +72,3 @@
+         (left, right),
+-        (ReadDetails, ReadDetails)
+-            | (ReadHistory, ReadHistory)
++        (ReadDetails, ReadHistory) | (ReadHistory, ReadHistory)
+             | (ReadArtifacts, ReadArtifacts)

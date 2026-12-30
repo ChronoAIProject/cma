@@ -12,7 +12,7 @@ const requests = new Map([[id, { afterSequence: 1, proposedServices: services, l
 function notification(serviceList = services.join(', ')) {
   const server = readFileSync(
     new URL(
-      '../../../api/crates/cma/src/store/agent_access_requests/notification.rs',
+      '../../../api/crates/cma-core-store/src/agent_access_requests/notification_payload.rs',
       import.meta.url,
     ),
     'utf8',

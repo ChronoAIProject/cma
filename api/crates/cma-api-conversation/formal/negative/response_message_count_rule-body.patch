@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -387,3 +387,3 @@
+ pub fn response_message_count_fits(count: usize) -> bool {
+-    count == 1
++    count == 1 || count == 2
+ }

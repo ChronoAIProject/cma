@@ -1,0 +1,9 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -358,5 +358,5 @@
+         (Some(start), Some(end)) => match end.checked_sub(start) {
+             Some(elapsed) if elapsed >= 0 => ("persisted_wall_ms", true, Some(elapsed as u64)),
+-            _ => ("persisted_wall_ms", false, None),
++            _ => ("unavailable", false, None),
+         },
+         _ => ("unavailable", false, None),

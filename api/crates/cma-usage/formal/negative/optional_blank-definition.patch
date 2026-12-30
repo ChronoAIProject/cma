@@ -1,0 +1,7 @@
+--- a/src/report_validation_spec.rs
++++ b/src/report_validation_spec.rs
+@@ -251,3 +251,3 @@
+ pub open spec fn optional_blank_rule(value: Option<&str>, result: bool) -> bool {
+-    result <==> (value matches Some(text) && blank_rule(text@))
++    result ==> (value matches Some(text) && blank_rule(text@))
+ }

@@ -67,12 +67,12 @@ with socket.socket(socket.AF_UNIX) as connection:
     except ConnectionRefusedError: (Path(os.environ["CMA_FIXTURE_TMP"]) / "stale-wayland-probed").touch(); sys.exit("failed to connect to display")
 '
 """)
-        executable(tools / "jq", '#!/bin/sh\ncase "$*" in *instance*) echo fixture-instance;; *chromium*) touch "$CMA_FIXTURE_TMP/compositor-check"; test -f "$CMA_FIXTURE_TMP/finish-chromium";; esac\n')
+        executable(tools / "jq", '#!/bin/sh\ncase "$*" in *instance*) echo fixture-instance;; *chromium*) if [ ! -f "$CMA_FIXTURE_TMP/finish-chromium" ]; then touch "$CMA_FIXTURE_TMP/chromium-blocked"; exit 1; fi;; esac\n')
         executable(tools / "wayvnc", '#!/bin/sh\nwhile [ "$#" -gt 1 ]; do if [ "$1" = --unix-socket ]; then echo "$2" > "$CMA_FIXTURE_TMP/rfb-listener.pending"; mv "$CMA_FIXTURE_TMP/rfb-listener.pending" "$CMA_FIXTURE_TMP/rfb-listener"; exec sleep 300; fi; shift; done\nexit 1\n')
         executable(tools / "vncviewer", '#!/bin/sh\nfor destination do :; done\necho "$destination" > "$CMA_FIXTURE_TMP/viewer-target.pending"\nmv "$CMA_FIXTURE_TMP/viewer-target.pending" "$CMA_FIXTURE_TMP/viewer-target"\nexec sleep 300\n')
-        executable(tools / "websockify", '#!/bin/sh\ntest "$2" = --token-plugin=ReadOnlyTokenFile || exit 1\nfor arg do case "$arg" in --unix-listen=*) echo "${arg#*=}" > "$CMA_FIXTURE_TMP/proxy-started.pending"; mv "$CMA_FIXTURE_TMP/proxy-started.pending" "$CMA_FIXTURE_TMP/proxy-started";; esac; done\nexec sleep 300\n')
+        executable(tools / "websockify", '#!/bin/sh\ntest "$2" = --token-plugin=ReadOnlyTokenFile || exit 1\nfor arg do case "$arg" in --unix-listen=*) listener=${arg#*=}; test -f "${listener%/*}/omarchy-ready" || touch "$CMA_FIXTURE_TMP/proxy-before-ready"; echo "$listener" > "$CMA_FIXTURE_TMP/proxy-started.pending"; mv "$CMA_FIXTURE_TMP/proxy-started.pending" "$CMA_FIXTURE_TMP/proxy-started";; esac; done\nexec sleep 300\n')
         for attempt in (1, 2):
-            for name in ("compositor-check", "finish-chromium", "proxy-started", "rfb-listener", "viewer-target", "stale-wayland-probed"):
+            for name in ("chromium-blocked", "finish-chromium", "proxy-started", "proxy-before-ready", "rfb-listener", "viewer-target", "stale-wayland-probed"):
                 (local / name).unlink(missing_ok=True)
             if attempt == 2: assert (local / "cma-desktop-runtime/wayland-0").is_socket()
             generation = root / f"generation-{attempt}"; generation.mkdir(mode=0o700)
@@ -80,13 +80,19 @@ with socket.socket(socket.AF_UNIX) as connection:
             with (local / "launcher-output").open("wb") as log:
                 process = subprocess.Popen([str(tools / "session")], env=env, stdout=log, stderr=log, start_new_session=True)
                 try:
-                    wait_for(local / "compositor-check", process)
+                    # The compositor probe can run before either background stub publishes its target.
+                    wait_for(local / "rfb-listener", process)
+                    wait_for(local / "viewer-target", process)
                     assert (local / "rfb-listener").read_text().strip() == str(generation / "rfb.sock")
                     assert (local / "viewer-target").read_text().strip() == str(generation / "rfb.sock")
                     if attempt == 2: assert (root / "generation-1/omarchy-ready").is_file() and (local / "stale-wayland-probed").is_file()
-                    (generation / "token-ready").touch(); time.sleep(0.35)
+                    # Observe a fresh browser probe with the token available but Chromium still blocked.
+                    (generation / "token-ready").touch()
+                    (local / "chromium-blocked").unlink(missing_ok=True)
+                    wait_for(local / "chromium-blocked", process)
                     assert process.poll() is None and not (local / "proxy-started").exists() and not (generation / "omarchy-ready").exists()
                     (local / "finish-chromium").touch(); wait_for(local / "proxy-started", process)
+                    assert not (local / "proxy-before-ready").exists()
                     assert (generation / "omarchy-ready").is_file() and (local / "proxy-started").read_text().strip() == str(generation / "display.sock")
                     assert (theme_root / "theme.name").read_text() == "user-custom\n" and (theme_dir / "hyprland.lua").read_text() == "-- custom user theme\n"
                     assert not (local / "unexpected-theme-set").exists()

@@ -1,0 +1,9 @@
+--- a/src/writer.rs
++++ b/src/writer.rs
+@@ -280,5 +280,5 @@
+         Action::Reacquire | Action::Transfer => {}
+     }
+-    if !snapshot.target_present && snapshot.valid_removal && observed.deadline_ms <= request.now_ms
++    if snapshot.valid_removal && observed.deadline_ms <= request.now_ms
+     {
+         if let Some(lease) = ActiveOpLease::successor(

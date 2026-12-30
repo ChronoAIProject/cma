@@ -1,0 +1,7 @@
+--- a/src/runtime_bootstrap_spec.rs
++++ b/src/runtime_bootstrap_spec.rs
+@@ -6,3 +6,3 @@
+ pub open spec fn pod_uid_rule(bytes: Seq<u8>) -> bool {
+-    dns_label_rule(bytes)
++    dns_label_rule(bytes) && bytes.len() <= 62
+ }

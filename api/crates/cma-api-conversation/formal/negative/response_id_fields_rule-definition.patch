@@ -1,0 +1,7 @@
+--- a/src/decimal_cursor_spec.rs
++++ b/src/decimal_cursor_spec.rs
+@@ -45,3 +45,3 @@
+         match decoded_decimal(turn) {
+-            Some(n) if n > 0 => Some((agent, n)),
++            Some(n) => Some((agent, n)),
+             _ => None,

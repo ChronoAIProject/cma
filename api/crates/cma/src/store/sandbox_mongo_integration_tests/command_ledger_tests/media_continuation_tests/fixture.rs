@@ -1,3 +1,5 @@
+use cma_conversation_service::media_continuations::MediaError;
+
 struct Peer {
     active: AtomicBool,
     outage: AtomicBool,
@@ -51,29 +53,31 @@ impl AttachmentWriter for Files {
 struct LostReceipt {
     store: Arc<MongoSandboxStore>,
     lose: AtomicBool,
+    peer: Arc<Peer>,
+    revoke_on_complete: AtomicBool,
 }
 #[async_trait::async_trait]
 impl MediaUploadStore for LostReceipt {
-    async fn get_media_upload(
-        &self,
-        id: &str,
-    ) -> Result<Option<MediaUploadRecord>, BindingMediaError> {
+    async fn get_media_upload(&self, id: &str) -> Result<Option<MediaUploadRecord>, MediaError> {
         self.store.get_media_upload(id).await
     }
     async fn reserve_media_upload(
         &self,
         value: &MediaUploadRecord,
-    ) -> Result<MediaUploadRecord, BindingMediaError> {
+    ) -> Result<MediaUploadRecord, MediaError> {
         self.store.reserve_media_upload(value).await
     }
     async fn complete_media_upload(
         &self,
         value: &MediaUploadRecord,
         receipt: &AgentAttachment,
-    ) -> Result<MediaUploadRecord, BindingMediaError> {
+    ) -> Result<MediaUploadRecord, MediaError> {
         let saved = self.store.complete_media_upload(value, receipt).await?;
+        if self.revoke_on_complete.swap(false, Ordering::SeqCst) {
+            self.peer.active.store(false, Ordering::SeqCst);
+        }
         if self.lose.swap(false, Ordering::SeqCst) {
-            Err(BindingMediaError::Unavailable)
+            Err(MediaError::Unavailable)
         } else {
             Ok(saved)
         }
@@ -103,6 +107,7 @@ struct Fixture {
     peer: Arc<Peer>,
     server: tokio::task::JoinHandle<()>,
     files: Arc<Files>,
+    uploads: Arc<LostReceipt>,
     bytes: Vec<u8>,
     path: BindingMediaPath,
     artifact: MediaArtifactClaim,
@@ -263,11 +268,13 @@ impl Fixture {
         let uploads = Arc::new(LostReceipt {
             store: store.clone(),
             lose: AtomicBool::new(lose),
+            peer: peer.clone(),
+            revoke_on_complete: AtomicBool::new(false),
         });
         let service = MediaContinuations::new(
             commands.clone(),
             store.clone(),
-            uploads,
+            uploads.clone(),
             access.clone(),
             auth.clone(),
             AgentAttachmentService::with_writer(access.clone(), files.clone()),
@@ -294,6 +301,7 @@ impl Fixture {
             peer,
             server,
             files,
+            uploads,
             bytes,
             path,
             artifact,

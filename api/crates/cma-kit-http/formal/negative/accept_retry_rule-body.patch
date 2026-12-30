@@ -1,0 +1,12 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -488,7 +488,7 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures accept_retry_rule(error, result)))]
+ pub fn retry_accept_now(error: AcceptFailure) -> bool {
+     match error {
+-        AcceptFailure::Refused | AcceptFailure::Aborted | AcceptFailure::Reset => true,
+-        AcceptFailure::Other => false,
++        AcceptFailure::Refused | AcceptFailure::Aborted => true,
++        AcceptFailure::Other | AcceptFailure::Reset => false,
+     }
+ }

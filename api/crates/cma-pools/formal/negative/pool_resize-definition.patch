@@ -1,0 +1,7 @@
+--- a/src/warm_pool/admission_spec.rs
++++ b/src/warm_pool/admission_spec.rs
+@@ -11,3 +11,3 @@
+     if asked <= 1000 && (!(s.mode is OnDemandCold) || asked == 0) && !s.violates_lane_minimum_replicas {
+-        r is Admit
++        r is Admit || asked == 1000 && r is Conflict409
+     } else {

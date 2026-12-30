@@ -1,0 +1,8 @@
+--- a/src/rules/storage_effects_spec.rs
++++ b/src/rules/storage_effects_spec.rs
+@@ -23,3 +23,5 @@
+ pub open spec fn bucket_reply_result(has_error: bool, result: Result<(), DocumentError>) -> bool {
++    if has_error { true } else {
+     result == if has_error { Err(DocumentError::Corrupt) } else { Ok(()) }
++    }
+ }

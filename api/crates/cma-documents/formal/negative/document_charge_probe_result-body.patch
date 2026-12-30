@@ -1,0 +1,7 @@
+--- a/src/rules/mongo_quota.rs
++++ b/src/rules/mongo_quota.rs
+@@ -303,3 +303,3 @@
+ pub fn document_charge_probe(object: Option<bool>) -> DocumentChargeProbe {
+-    if object.is_none() {
++    if object != Some(false) {
+         DocumentChargeProbe::Read

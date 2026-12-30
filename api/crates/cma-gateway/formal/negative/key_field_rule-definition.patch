@@ -1,0 +1,7 @@
+--- a/src/rules/provider_keys_spec.rs
++++ b/src/rules/provider_keys_spec.rs
+@@ -12,3 +12,3 @@
+     match result {
+-        Some(end) => key_prefix_at(value, offset as int, field) && end == offset + field.len(),
++        Some(_) => key_prefix_at(value, offset as int, field),
+         None => !key_prefix_at(value, offset as int, field),

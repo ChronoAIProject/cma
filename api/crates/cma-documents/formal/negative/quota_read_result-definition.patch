@@ -1,0 +1,10 @@
+--- a/src/rules/mongo_quota_spec.rs
++++ b/src/rules/mongo_quota_spec.rs
+@@ -5,4 +5,5 @@
+     &&& (result is ReadActivation) == (enabled && activation is None)
+-    &&& (result is NotReady) == (enabled && activation == Some(false))
+-    &&& (result is ReadOwner) == (enabled && activation == Some(true))
++    &&& (result is NotReady) ==> (enabled && activation == Some(false))
++    &&& (enabled && activation == Some(true)) ==> (result is ReadOwner)
++    &&& (result is ReadOwner) ==> (enabled && activation is Some)
+ }

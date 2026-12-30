@@ -1,0 +1,7 @@
+--- a/src/report_validation_spec.rs
++++ b/src/report_validation_spec.rs
+@@ -114,3 +114,3 @@
+ pub open spec fn opaque_id_rule(bytes: Seq<u8>, prefix: Seq<u8>, result: bool) -> bool {
+-    result <==> bytes.len() == prefix.len() + 32
++    result <==> bytes.len() == prefix.len() + 1 || bytes.len() == prefix.len() + 32
+         && (forall |i: int| 0 <= i < prefix.len() ==> #[trigger] prefix[i] == bytes[i])

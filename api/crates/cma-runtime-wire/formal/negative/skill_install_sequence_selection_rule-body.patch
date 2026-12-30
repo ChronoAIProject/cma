@@ -1,0 +1,7 @@
+--- a/src/agent_skill_install.rs
++++ b/src/agent_skill_install.rs
+@@ -123,3 +123,3 @@
+         match sequence {
+-            Some(value) => value,
++            Some(_) => 0,
+             None => 0,

@@ -126,7 +126,7 @@ class EntrypointTests(unittest.TestCase):
             self.assertEqual(json.loads(outputs['test_tracks']), dict(repo=True, am=True, eg=True, web=True))
             self.assertEqual(json.loads(outputs['deployables']), ['cma-web'])
             self.assertEqual(outputs['two_am_features'], 'false')
-            self.assertIn('layer4-runtime', json.loads(outputs['eg_packages']))
+            self.assertIn('cma-runtime', json.loads(outputs['eg_packages']))
             self.output.unlink()
 
     def test_full_event_gates_reject_partial_selection_and_unsuccessful_children(self):

@@ -1,0 +1,5 @@
+--- a/src/sandbox_metrics/query.rs
++++ b/src/sandbox_metrics/query.rs
+@@ -177,1 +177,1 @@
+-        QueryMessage::Forbidden => MetricsError::Forbidden,
++        QueryMessage::Forbidden => MetricsError::NotFound,

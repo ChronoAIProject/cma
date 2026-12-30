@@ -1,0 +1,10 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -39,5 +39,7 @@
+ pub open spec fn suspension_scope_rule(reopening: bool, children: usize, r: bool) -> bool { r == (!reopening && children == 0) }
+ pub open spec fn recovery_process_rule(processes: u16, reopening: bool, credential_ready: bool, r: RecoveryProcess) -> bool {
++    (processes == 1 && reopening && !credential_ready) || {
+     match r { RecoveryProcess::ChildActivity => processes > 0, RecoveryProcess::EvidenceUnavailable => processes == 0 && reopening && !credential_ready, RecoveryProcess::Quiet => processes == 0 && (!reopening || credential_ready) }
++}
+ }
+ pub open spec fn recovery_status_rule(pending: bool, installed: bool, r: bool) -> bool { r == (!pending && installed) }

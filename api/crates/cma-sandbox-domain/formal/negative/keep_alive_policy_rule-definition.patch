@@ -1,0 +1,10 @@
+--- a/src/pause_spec.rs
++++ b/src/pause_spec.rs
+@@ -44,5 +44,7 @@
+ verus! {
+ pub open spec fn keep_alive_policy_rule(explicit: Option<bool>, automatic: bool, r: KeepAlivePolicy) -> bool {
++    (explicit == Some(true) && automatic) || {
+     match r { KeepAlivePolicy::ExplicitKeepAlive => explicit == Some(true), KeepAlivePolicy::CurrentGlobalPolicy => explicit != Some(true) && automatic, KeepAlivePolicy::ReadLegacyPolicy => explicit != Some(true) && !automatic }
++}
+ }
+ pub open spec fn agentless_child_rule(parent: &str, owner: &str, child_parent: &str, child_owner: &str, live: bool, settled: bool, leased: bool, active_turn: Option<u64>, queued: bool, r: AgentlessChild) -> bool {

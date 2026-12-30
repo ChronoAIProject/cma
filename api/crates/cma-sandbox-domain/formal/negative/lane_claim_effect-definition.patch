@@ -1,0 +1,9 @@
+--- a/src/command_ledger_spec.rs
++++ b/src/command_ledger_spec.rs
+@@ -29,5 +29,5 @@
+     &&& (result is Claim) == (backed && !lease_live && in_range)
+     &&& match result {
+-        LaneClaimPlan::Claim { fence, following_fence } => fence == next_fence && following_fence == next_fence + 1,
++        LaneClaimPlan::Claim { fence, following_fence } => fence == next_fence && following_fence == next_fence,
+         _ => true,
+     }

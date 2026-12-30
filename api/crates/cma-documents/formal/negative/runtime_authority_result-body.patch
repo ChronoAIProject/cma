@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2042,3 +2042,3 @@
+     let recorded = if let Some((subject, author)) = attribution {
+-        Some((owner == subject, option_text_equal(author, Some(agent))))
++        Some((owner == subject, true))
+     } else {

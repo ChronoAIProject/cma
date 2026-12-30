@@ -1,0 +1,7 @@
+--- a/src/rules/provider_observation_spec.rs
++++ b/src/rules/provider_observation_spec.rs
+@@ -51,3 +51,3 @@
+ pub open spec fn route_key_in_use_rule(routes: Seq<Route>, key: &str, result: bool) -> bool {
+-    result == (exists |i: int| 0 <= i < routes.len() && routes[i].agent_api_key_id@ == key@)
++    result == (exists |i: int| 0 <= i < routes.len() && routes[i].id@ == key@)
+ }

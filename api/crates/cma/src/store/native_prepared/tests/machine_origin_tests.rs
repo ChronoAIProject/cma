@@ -67,7 +67,7 @@ async fn managed_machine_origin_uses_the_exact_creation_and_native_home() {
             let lane = crate::store::managed_lifecycle_release_lane(&input.request, input.behavior);
             assert_eq!(lane, Some(ReleasedLane::Machine));
             input.resolved_image = lane
-                .and_then(|lane| lane.version_in(&initial_release))
+                .and_then(|lane| layer2_core::released_runtime::version_in(lane, &initial_release))
                 .map(str::to_owned);
             assert_eq!(
                 input.resolved_image.as_deref(),

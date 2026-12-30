@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -103,3 +103,3 @@
+ pub open spec fn switch_override_rule(value: Option<bool>, default: bool, result: bool) -> bool {
+-    (value is None ==> result == default) && (value is Some ==> result == value->Some_0)
++    (value is None ==> result == result) && (value is Some ==> result == value->Some_0)
+ }

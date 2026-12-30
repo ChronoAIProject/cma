@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -426,3 +426,3 @@
+         Err(e) => ((*after == *before) && recreation_result(before.state, before.delete_generation, Err(e)))
+-            || (generation && advance_result(before.fence, Err(e)) && *after == (Authority { generation: after.generation, ..*before })),
++            || (generation && advance_result(before.fence, Err(e)) && *after == (Authority { generation: after.generation, delete_generation: after.delete_generation, ..*before })),
+     }

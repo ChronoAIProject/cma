@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -551,3 +551,3 @@
+ pub fn write_generation(generation: Option<u64>) -> u64 {
+-    generation.unwrap_or(1)
++    generation.unwrap_or(2)
+ }

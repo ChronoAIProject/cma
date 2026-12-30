@@ -1,0 +1,9 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -810,6 +810,4 @@
+     &&& (lane is Discovery) == (result.0@ == "reclamation_scan_after"@)
+-    &&& (lane is Discovery) == (result.1@ == "reclamation_scan_serial"@)
+     &&& (lane is Discovery) == (result.2@ == "object:"@)
+     &&& (lane is Effect) == (result.0@ == "reclamation_effect_after"@)
+-    &&& (lane is Effect) == (result.1@ == "reclamation_effect_serial"@)
+     &&& (lane is Effect) == (result.2@ == "source_commit:"@)

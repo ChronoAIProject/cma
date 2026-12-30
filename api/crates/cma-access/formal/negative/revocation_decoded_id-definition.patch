@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -70,7 +70,7 @@
+
+ pub open spec fn revocation_decoded_id<T, E>(decoded: Result<T, E>, out: Result<T, ExecutionError>) -> bool {
+     &&& (decoded is Ok ==> out == Ok(decoded->Ok_0))
+-    &&& (decoded is Err ==> out == Err(ExecutionError::AuthorityChanged))
++    &&& (decoded is Err ==> out == Err(ExecutionError::EvidenceMismatch))
+ }
+
+ pub open spec fn revocation_matching_id(requested: &str, observed: &str, out: Result<(), ExecutionError>) -> bool {

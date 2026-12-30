@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -786,3 +786,3 @@
+ pub open spec fn reconciled_result(evidence: Result<(), DocumentError>, result: Result<bool, DocumentError>) -> bool {
+-    result == match evidence { Ok(()) => Ok(false), Err(error) => Err(error) }
++    result == match evidence { Ok(()) => Ok(true), Err(error) => Err(error) }
+ }

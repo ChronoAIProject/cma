@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1190,3 +1190,3 @@
+     while i < bytes.len() {
+-        if bytes[i] < 33 || bytes[i] > 126 {
++        if bytes[i] < 34 || bytes[i] > 126 {
+             return Err(DocumentError::Invalid);

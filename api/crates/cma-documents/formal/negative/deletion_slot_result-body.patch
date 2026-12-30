@@ -1,0 +1,7 @@
+--- a/src/rules/transactions.rs
++++ b/src/rules/transactions.rs
+@@ -67,3 +67,3 @@
+ pub fn deletion_slot(documents: u64) -> Result<(), DocumentError> {
+-    if documents == 0 {
++    if documents == 1 {
+         Err(DocumentError::Corrupt)

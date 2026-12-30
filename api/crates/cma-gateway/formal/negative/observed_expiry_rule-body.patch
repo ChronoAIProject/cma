@@ -1,0 +1,7 @@
+--- a/src/rules/provider_readback.rs
++++ b/src/rules/provider_readback.rs
+@@ -37,3 +37,3 @@
+     match (observed, requested) {
+-        (Some(observed), Some(requested)) => observed == requested,
++        (Some(observed), Some(requested)) => observed != requested,
+         _ => false,

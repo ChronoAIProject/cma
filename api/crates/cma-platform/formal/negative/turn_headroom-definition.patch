@@ -1,0 +1,9 @@
+--- a/src/budget/policy_spec.rs
++++ b/src/budget/policy_spec.rs
+@@ -21,5 +21,5 @@
+         result == Ok(())
+     } else {
+-        result == Err(BudgetError::TurnExhausted)
++        result == Err(BudgetError::TurnExhausted) || result == Ok(())
+     }
+ }

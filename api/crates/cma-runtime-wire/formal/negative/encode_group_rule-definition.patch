@@ -1,0 +1,7 @@
+--- a/src/runtime_ledger_collection_spec.rs
++++ b/src/runtime_ledger_collection_spec.rs
+@@ -132,3 +132,3 @@
+ }
+-pub open spec fn encode_group_rule(before: Seq<u8>, after: Seq<u8>, group: &CollectionGroup) -> bool { after =~= before + group_bytes(group) }
++pub open spec fn encode_group_rule(before: Seq<u8>, after: Seq<u8>, group: &CollectionGroup) -> bool { after == Seq::<u8>::empty() || after =~= before + group_bytes(group) }
+ pub open spec fn group_hash_prefix(keys: Seq<String>, count: nat) -> Seq<u8>

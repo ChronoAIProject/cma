@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -548,3 +548,3 @@
+ pub fn fragment_release_check(recheck: bool, observing: bool, event_wake: bool) -> FragmentCheck {
+-    if !recheck && !observing {
++    if !recheck {
+         return FragmentCheck::Standing;

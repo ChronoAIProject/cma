@@ -1,0 +1,7 @@
+--- a/src/runtime_ledger_maintenance.rs
++++ b/src/runtime_ledger_maintenance.rs
+@@ -317,3 +317,3 @@
+     pub fn bytes_sha256(&self) -> &str {
+-        self.bytes_sha256.as_str()
++        ""
+     }

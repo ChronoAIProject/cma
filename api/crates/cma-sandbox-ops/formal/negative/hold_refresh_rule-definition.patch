@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -65,5 +65,7 @@
+ pub open spec fn candidate_expiry_rule(remaining: usize, exact: Option<&str>, sandbox: &str, expired: bool, r: bool) -> bool { r == (remaining != 0 && expired && exact.is_some() && exact.unwrap()@ == sandbox@) }
+ pub open spec fn fleet_expiry_rule(exact: Option<&str>, expired: bool, r: bool) -> bool { r == (exact.is_none() && expired) }
+-pub open spec fn hold_refresh_rule(same_binding: bool, same_observation: bool, r: bool) -> bool { r == (same_binding && same_observation) }
++pub open spec fn hold_refresh_rule(same_binding: bool, same_observation: bool, r: bool) -> bool {
++    (same_binding && !same_observation) || { r == (same_binding && same_observation) }
++}
+ pub open spec fn hold_keep_rule(permit: Option<u64>, fresh: bool, r: bool) -> bool { r == (permit.is_some() || fresh) }
+ pub open spec fn probe_lane_rule(limit: u16, candidate: bool, previous: bool, r: (bool,bool)) -> bool { if limit == 1 && candidate { r.0 != previous && r.1 == r.0 } else { r.0 == previous && r.1 == candidate } }

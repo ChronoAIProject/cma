@@ -1,0 +1,7 @@
+--- a/src/warm_pool/lease/custody.rs
++++ b/src/warm_pool/lease/custody.rs
+@@ -61,3 +61,3 @@
+     };
+-    last_fence.max(held)
++    last_fence.min(held)
+ }

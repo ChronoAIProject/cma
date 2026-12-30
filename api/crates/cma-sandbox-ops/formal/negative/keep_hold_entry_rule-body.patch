@@ -1,0 +1,7 @@
+--- a/src/review_rules.rs
++++ b/src/review_rules.rs
+@@ -102,3 +102,3 @@
+     if resuming {
+-        fresh_resume
++        !fresh_resume
+     } else {

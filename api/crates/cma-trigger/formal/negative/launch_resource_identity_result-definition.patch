@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -328,3 +328,3 @@
+         && same_optional_resource(expected.workspace, actual.workspace)
+-        && same_optional_resource(expected.agent, actual.agent))
++        && (expected.agent.is_none() || same_optional_resource(expected.agent, actual.agent)))
+ }

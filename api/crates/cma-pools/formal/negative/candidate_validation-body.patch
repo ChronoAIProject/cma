@@ -1,0 +1,7 @@
+--- a/src/warm_pool/lane_release.rs
++++ b/src/warm_pool/lane_release.rs
+@@ -129,3 +129,3 @@
+         require_signed_u64(self.release_seq, "candidate.release_seq")?;
+-        if self.deadline_at_ms < self.registered_at_ms {
++        if self.deadline_at_ms <= self.registered_at_ms {
+             return Err(WarmPoolModelError::InvalidCandidateWindow {

@@ -1,0 +1,7 @@
+--- a/src/rules/provider_readback_spec.rs
++++ b/src/rules/provider_readback_spec.rs
+@@ -12,3 +12,3 @@
+         hash.spec_bytes(), 0, seq![115u8, 104u8, 97u8, 50u8, 53u8, 54u8, 58u8]);
+-    if accepted { end == Some(7usize) } else { end is None }
++    if accepted { end == Some(7usize) } else { true }
+ }

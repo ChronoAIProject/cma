@@ -1,0 +1,6 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -62,3 +62,2 @@
+     &&& ((result is Err) <==> first.is_some() && repeated)
+-    &&& (result is Err ==> result->Err_0 is Invalid)
+     &&& (result is Ok ==> result->Ok_0 == first)

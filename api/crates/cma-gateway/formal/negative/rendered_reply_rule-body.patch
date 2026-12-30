@@ -1,0 +1,7 @@
+--- a/src/response_rules.rs
++++ b/src/response_rules.rs
+@@ -65,3 +65,3 @@
+         }
+-        None => "You are signed in. I couldn't finish the follow-up request; please send another message to continue.".to_owned(),
++        None => String::new(),
+     }

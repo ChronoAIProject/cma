@@ -1,0 +1,7 @@
+--- a/src/decisions.rs
++++ b/src/decisions.rs
+@@ -122,3 +122,3 @@
+         catalog_scope_contains(collections, collection)
+-            && (action == "find" || action == "listIndexes")
++            || (action == "find" || action == "listIndexes")
+     }

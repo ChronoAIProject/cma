@@ -1,6 +1,9 @@
 use std::collections::BTreeSet;
 use std::time::{Duration, SystemTime};
 
+use cma_operation_runner::removal::{
+    removal_child_belongs, removal_receipt_matches, RemovalChildScope,
+};
 use layer2_core::rfc3339_at;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{SandboxStoreError, WorkAuthority};
@@ -9,6 +12,8 @@ use layer3_adapter::wire::v4::{
     RemoveWorkspacePayload, RemoveWorkspaceRequest, RemoveWorkspaceResponse,
 };
 use layer3_adapter::{AdapterError, AgentSlot};
+
+use crate::sandbox::lifecycle_diagnostics::{End, Operation};
 
 use super::support::WorkerFailure;
 use super::WorkspaceWorker;
@@ -27,12 +32,19 @@ pub(super) fn removal_request(
     }
     let provenance =
         super::support::workspace_mutation_provenance(workspace, parent, originating_fence)?;
+    let workspace_scope = RemovalChildScope {
+        workspace_id: workspace.id.as_str(),
+        sandbox_id: parent.id.as_str(),
+        owner: parent.owner.as_str(),
+    };
     let mut owned = BTreeSet::new();
     for child in children {
-        if child.sandbox_id != parent.id
-            || child.owner != parent.owner
-            || child.workspace_id != workspace.id
-            || !owned.insert(child.id.as_str())
+        let child_scope = RemovalChildScope {
+            workspace_id: child.workspace_id.as_str(),
+            sandbox_id: child.sandbox_id.as_str(),
+            owner: child.owner.as_str(),
+        };
+        if !removal_child_belongs(workspace_scope, child_scope) || !owned.insert(child.id.as_str())
         {
             return Err(SandboxStoreError::Corrupt(
                 "Workspace removal child inventory is inconsistent".into(),
@@ -64,13 +76,9 @@ pub(super) fn validate_removal_receipt(
 ) -> Result<(), SandboxStoreError> {
     // The supervisor returns this typed receipt only after it proves child
     // process finality and isolates the exact Workspace incarnation.
-    if response.authority_fence != request.authority_fence
-        || response.receipt.rt_op_id != request.request.rt_op_id
-        || response.receipt.workspace_id != request.request.workspace_id
-    {
-        return Err(SandboxStoreError::Conflict);
-    }
-    Ok(())
+    removal_receipt_matches(request.request_identity(), response.reply_evidence())
+        .then_some(())
+        .ok_or(SandboxStoreError::Conflict)
 }
 
 #[cfg(test)]
@@ -184,6 +192,7 @@ mod removal_fixture {
             _: &RuntimeHandle,
             _: u64,
             _: &AgentOpenRequest,
+            _retained_permission: layer3_adapter::PermissionLevel,
             _: &str,
             _: tokio::sync::mpsc::Sender<ConversationUpdate>,
         ) -> layer3_adapter::Result<ConversationChannel> {
@@ -405,6 +414,7 @@ impl WorkspaceWorker {
                 &rfc3339_at(SystemTime::now()),
             )
             .await?;
+        Operation::workspace_finished(&workspace, End::Succeeded);
         Ok(())
     }
 
@@ -439,10 +449,15 @@ impl WorkspaceWorker {
         {
             return Ok(false);
         }
-        self.dependencies
+        let removed = self
+            .dependencies
             .store
             .settle_offline_workspace_work(workspace, rfc3339_at(now))
-            .await
+            .await?;
+        if removed {
+            Operation::workspace_finished(workspace, End::Succeeded);
+        }
+        Ok(removed)
     }
 }
 

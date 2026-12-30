@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -80,3 +80,3 @@
+ pub open spec fn creation_owner_rule(post: bool, organization: bool, personal_creation: bool, result: bool) -> bool {
+-    result == ((post && personal_creation) ==> !organization)
++    result ==> ((post && personal_creation) ==> !organization)
+ }

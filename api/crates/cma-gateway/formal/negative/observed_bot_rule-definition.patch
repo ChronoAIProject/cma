@@ -1,0 +1,7 @@
+--- a/src/rules/provider_observation_spec.rs
++++ b/src/rules/provider_observation_spec.rs
+@@ -11,3 +11,3 @@
+ pub open spec fn observed_bot_rule(body: &ChannelBot, bot: &str, owner: &str, result: bool) -> bool {
+-    result == (body.is_active && supported_platform(body.platform@)
++    result ==> (body.is_active && supported_platform(body.platform@)
+         && (body.id@, body.user_id@) == (bot@, owner@))

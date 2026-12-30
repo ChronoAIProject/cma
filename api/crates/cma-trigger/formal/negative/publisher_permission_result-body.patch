@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -817,3 +817,3 @@
+ pub fn publisher_permission<E>(allowed: bool, forbidden: E) -> Result<(), E> {
+-    if allowed {
++    if !allowed {
+         Ok(())

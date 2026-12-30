@@ -1,0 +1,7 @@
+--- a/src/budget.rs
++++ b/src/budget.rs
+@@ -163,3 +163,3 @@
+             || overhead == 0
+-            || overhead > 1_048_576
++            || overhead > 1_048_577
+         {

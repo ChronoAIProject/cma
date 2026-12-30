@@ -1,0 +1,7 @@
+--- a/src/runtime_ledger_collection.rs
++++ b/src/runtime_ledger_collection.rs
+@@ -281,3 +281,3 @@
+             && valid_sha256(request.page_sha256.as_str())
+-            && !request.groups.is_empty()
++            && request.groups.is_empty()
+     }

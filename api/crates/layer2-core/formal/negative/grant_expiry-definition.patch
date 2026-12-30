@@ -1,0 +1,7 @@
+--- a/src/guild_shares/launch/grant_rules_spec.rs
++++ b/src/guild_shares/launch/grant_rules_spec.rs
+@@ -64,3 +64,3 @@
+         None => true,
+-        Some(expiry) => {
++        Some(expiry) => expiry != now ==> {
+             &&& (result is NotFuture) == (expiry <= now)

@@ -1,0 +1,7 @@
+--- a/src/agent_spec.rs
++++ b/src/agent_spec.rs
+@@ -56,3 +56,3 @@
+ pub open spec fn agent_close_bytes_rule(before: Seq<u8>, after: Seq<u8>, request: &AgentCloseRequest) -> bool {
+-    after =~= before + "chrono.agent.close.request.v1\0".spec_bytes()
++    after =~= before + "chrono.agent.incompatible.v1\0".spec_bytes()
+         + framed_u64(string_bytes(&request.agent_id.0))

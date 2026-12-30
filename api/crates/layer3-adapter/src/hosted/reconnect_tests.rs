@@ -38,7 +38,14 @@ async fn reconnect_supplies_held_identity_without_changing_the_durable_open() {
         assert_eq!(adopted, handle);
         let (updates, _receiver) = mpsc::channel(4);
         let channel = restarted
-            .reconnect_agent(&handle, fence, &original, conversation, updates)
+            .reconnect_agent(
+                &handle,
+                fence,
+                &original,
+                original.options.permission,
+                conversation,
+                updates,
+            )
             .await
             .unwrap();
         assert_eq!(channel.conversation_id.as_deref(), Some(conversation));
@@ -64,7 +71,14 @@ async fn reconnect_supplies_held_identity_without_changing_the_durable_open() {
         let (updates, _receiver) = mpsc::channel(4);
         rejected(
             adapter
-                .reconnect_agent(&handle, 5, &original, invalid, updates)
+                .reconnect_agent(
+                    &handle,
+                    5,
+                    &original,
+                    original.options.permission,
+                    invalid,
+                    updates,
+                )
                 .await,
         );
     }
@@ -73,7 +87,14 @@ async fn reconnect_supplies_held_identity_without_changing_the_durable_open() {
     let (updates, _receiver) = mpsc::channel(4);
     rejected(
         adapter
-            .reconnect_agent(&handle, 5, &resumed, conversation, updates)
+            .reconnect_agent(
+                &handle,
+                5,
+                &resumed,
+                resumed.options.permission,
+                conversation,
+                updates,
+            )
             .await,
     );
 }
@@ -95,7 +116,14 @@ async fn reconnect_never_reinterprets_general_rejection_or_ambiguous_response() 
         *backend.attach_error.lock().unwrap() = Some(error.clone());
         let (updates, _receiver) = mpsc::channel(4);
         let result = adapter
-            .reconnect_agent(&handle, 3, &original, conversation, updates)
+            .reconnect_agent(
+                &handle,
+                3,
+                &original,
+                original.options.permission,
+                conversation,
+                updates,
+            )
             .await;
         assert_eq!(result.err(), Some(error));
         let attempts = backend.attachments.lock().unwrap();
@@ -116,19 +144,40 @@ async fn retained_reconnect_rejects_another_workspace_or_fence() {
     let (updates, _receiver) = mpsc::channel(4);
     rejected(
         adapter
-            .reconnect_agent(&handle, 3, &altered, conversation, updates)
+            .reconnect_agent(
+                &handle,
+                3,
+                &altered,
+                altered.options.permission,
+                conversation,
+                updates,
+            )
             .await,
     );
 
     let (updates, _receiver) = mpsc::channel(4);
     adapter
-        .reconnect_agent(&handle, 3, &original, conversation, updates)
+        .reconnect_agent(
+            &handle,
+            3,
+            &original,
+            original.options.permission,
+            conversation,
+            updates,
+        )
         .await
         .unwrap();
     let (updates, _receiver) = mpsc::channel(4);
     assert_eq!(
         adapter
-            .reconnect_agent(&handle, 2, &original, conversation, updates)
+            .reconnect_agent(
+                &handle,
+                2,
+                &original,
+                original.options.permission,
+                conversation,
+                updates
+            )
             .await
             .err(),
         Some(AdapterError::StaleFence { current_fence: 3 }),

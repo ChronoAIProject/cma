@@ -1,0 +1,7 @@
+--- a/src/agent_skill_install_selection_spec.rs
++++ b/src/agent_skill_install_selection_spec.rs
+@@ -7,3 +7,3 @@
+     ||| refusal is PreviousUnavailable && code@ == "agent_skill_upgrade_previous_unavailable"@
+-    ||| refusal is RetentionFull && code@ == "agent_skill_upgrade_retention_full"@
++    ||| refusal is RetentionFull && code@ == "agent_skill_upgrade_modified"@
+     ||| refusal is RecoveryConflict && code@ == "agent_skill_upgrade_recovery_conflict"@

@@ -1,0 +1,7 @@
+--- a/src/warm_pool/model.rs
++++ b/src/warm_pool/model.rs
+@@ -305,3 +305,3 @@
+     pub const fn lane(&self) -> WarmPoolLane {
+-        WarmPoolLane::from_lane_machine(self.lane_machine)
++        WarmPoolLane::from_lane_machine(!self.lane_machine)
+     }

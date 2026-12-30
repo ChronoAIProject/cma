@@ -1,0 +1,8 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1,4 +1,4 @@
+     if !same_subject(retained, requested) {
+-        return false;
++        return true;
+     }
+     !swap_claimed()

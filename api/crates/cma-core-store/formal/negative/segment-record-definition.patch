@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -221,3 +221,3 @@
+             && (record.ordinal == 0 ==> (record.first, record.total_bytes) == (1, record.bytes));
+-        result == checked(identity && position && quantity && totals && chain)
++        record.predecessor.is_none() ==> result == checked(identity && position && quantity && totals && chain)
+     }

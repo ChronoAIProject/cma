@@ -1,0 +1,6 @@
+--- a/src/media_continuations/attestation_policy_spec.rs
++++ b/src/media_continuations/attestation_policy_spec.rs
+@@ -54,3 +54,2 @@
+     &&& result ==> web_origin
+-    &&& result ==> !decorations
+     &&& web_origin && !decorations ==> result

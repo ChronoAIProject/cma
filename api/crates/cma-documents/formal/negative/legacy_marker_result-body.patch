@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1931,3 +1931,3 @@
+ pub fn legacy_marker(matches: bool, fenced: bool) -> bool {
+-    matches && !fenced
++    matches
+ }

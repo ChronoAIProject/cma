@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -500,3 +500,3 @@
+ pub fn grace_timestamp_admissible(parsed: Option<bool>) -> bool {
+-    parsed.unwrap_or(true)
++    parsed.unwrap_or(false)
+ }

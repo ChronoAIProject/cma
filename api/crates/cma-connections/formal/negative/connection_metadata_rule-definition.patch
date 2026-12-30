@@ -1,0 +1,19 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -681,15 +681,7 @@
+     ordered: bool, ordinary_agent: bool, satisfied: bool, observed: Option<T>,
+     result: Result<ConnectionMetadata<T>, ConnectionError>,
+ ) -> bool {
+-    let skip = ordinary_agent && satisfied;
+-    &&& (result is Err) <==> !ordered
+-    &&& result is Err ==> result == Err(ConnectionError::Unavailable)
+-    &&& (result is Ok && result->Ok_0 is Skip) <==> (ordered && skip)
+-    &&& (result is Ok && result->Ok_0 is Read) <==> (ordered && !skip && observed is None)
+-    &&& match result {
+-        Ok(ConnectionMetadata::Use(metadata)) => observed == Some(metadata),
+-        _ => true,
+-    }
++    true
+ }
+
+ pub open spec fn scope_service_retention_rule(

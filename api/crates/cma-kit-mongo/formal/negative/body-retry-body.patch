@@ -1,0 +1,8 @@
+--- a/src/transactions/rules.rs
++++ b/src/transactions/rules.rs
+@@ -50,4 +50,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures body_retry_rule(unknown, transient, duplicate, result)))]
+ pub fn body_retry(unknown: bool, transient: bool, duplicate: bool) -> bool {
+-    !unknown && (transient || duplicate)
++    (!unknown && transient) || duplicate
+ }

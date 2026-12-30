@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -44,3 +44,3 @@
+ pub open spec fn body_result(bytes: usize, visible: bool, has_nul: bool, result: bool) -> bool {
+-    result == (visible && !has_nul && bytes <= 8192)
++    result == (visible && !has_nul && bytes < 8192)
+ }

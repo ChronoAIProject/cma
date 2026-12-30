@@ -1,0 +1,7 @@
+--- a/src/sender_spec.rs
++++ b/src/sender_spec.rs
+@@ -139,3 +139,3 @@
+     equal == (
+-        receipt.protocol == original.protocol
++        (receipt.protocol == original.protocol || receipt.protocol == 0)
+         && sender_request_rule(&receipt.request, &original.request, true)

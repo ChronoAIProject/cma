@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -177,3 +177,3 @@
+         ObservedGeneration::ForeignSandbox => !same_identity,
+-        ObservedGeneration::InvalidGeneration => same_identity && generation == 0,
++        ObservedGeneration::InvalidGeneration => generation == 0,
+         ObservedGeneration::Exact(known) => same_identity && generation > 0 && known == generation,

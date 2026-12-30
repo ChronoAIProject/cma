@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/model.rs
++++ b/src/agent_sandbox/model.rs
+@@ -10,3 +10,3 @@
+     !bytes.is_empty()
+-        && bytes.len() <= 63
++        && bytes.len() <= 62
+         && bytes.iter().all(

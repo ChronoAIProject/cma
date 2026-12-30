@@ -1,0 +1,7 @@
+--- a/src/rules/http.rs
++++ b/src/rules/http.rs
+@@ -33,3 +33,3 @@
+ pub fn native_list_action(status: u16) -> NativeListAction {
+-    if status == 400 {
++    if status == 400 || status == 404 {
+         NativeListAction::BucketFallback

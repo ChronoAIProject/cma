@@ -1,0 +1,7 @@
+--- a/src/budget/parent_certification_spec.rs
++++ b/src/budget/parent_certification_spec.rs
+@@ -23,3 +23,3 @@
+ spec fn receipt_binding_rule(left: &ReceiptBinding, right: &ReceiptBinding, result: bool) -> bool {
+-    result <==> binding_matches(left, right)
++    result ==> binding_matches(left, right)
+ }

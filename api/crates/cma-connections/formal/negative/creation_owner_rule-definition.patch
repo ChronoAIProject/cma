@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -177,7 +177,7 @@
+ }
+
+ pub open spec fn creation_owner_rule(person: Option<&str>, requester: &str, result: bool) -> bool {
+-    result <==> (person is Some && person->Some_0@ == requester@)
++    true
+ }
+
+ pub open spec fn prerequisite_rows_rule(expected: usize, rows: usize, sets_match: bool, result: bool) -> bool {

@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1123,3 +1123,3 @@
+ pub fn releasable_slot(published: Option<bool>) -> bool {
+-    published == Some(false)
++    published != Some(true)
+ }

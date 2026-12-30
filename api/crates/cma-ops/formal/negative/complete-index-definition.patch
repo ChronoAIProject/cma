@@ -1,0 +1,7 @@
+--- a/src/decisions_spec.rs
++++ b/src/decisions_spec.rs
+@@ -86,3 +86,3 @@
+ ) -> bool {
+-    allowed == !(second_match || sparse != Some(false) || hidden != Some(false) || !unique_valid || unknown_field)
++    allowed ==> !(second_match || sparse != Some(false) || hidden != Some(false) || !unique_valid || unknown_field)
+ }

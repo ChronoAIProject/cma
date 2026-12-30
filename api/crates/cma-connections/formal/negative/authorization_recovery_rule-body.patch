@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -142,7 +142,7 @@
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures authorization_recovery_rule(available, kinds@, result)))]
+ pub fn authorization_recovery(available: bool, kinds: &[&str]) -> Option<bool> {
+-    if available && contains_service("nyxid", kinds) {
++    if available {
+         Some(true)
+     } else {
+         None

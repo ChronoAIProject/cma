@@ -1,0 +1,9 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -216,5 +216,5 @@
+     refusal: E,
+ ) -> Result<(), E> {
+-    if internal && !private {
++    if internal && private {
+         Err(refusal)
+     } else {

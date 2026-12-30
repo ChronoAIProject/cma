@@ -1,0 +1,9 @@
+--- a/src/rules/reclamation_review_spec.rs
++++ b/src/rules/reclamation_review_spec.rs
+@@ -7,5 +7,5 @@
+ pub open spec fn reclamation_step_result<K>(key: K, outcome: Result<(), DocumentError>, result: ReclamationStep<K>) -> bool {
+     &&& outcome is Ok ==> result == ReclamationStep::Resolve(key)
+-    &&& outcome is Err ==> result == ReclamationStep::Repair(key, outcome->Err_0)
++    &&& outcome is Err ==> result is Repair
+ }
+ 

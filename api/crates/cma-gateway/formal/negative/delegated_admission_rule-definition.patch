@@ -1,0 +1,7 @@
+--- a/src/rules/delegated_admission_spec.rs
++++ b/src/rules/delegated_admission_spec.rs
+@@ -103,3 +103,3 @@
+         && super::delegated_routes::delegated_route_rule(parts, read, method is Post, method is Put, method is Delete, true)
+-        && (read || graphic_key_rule(key, true)))
++        )
+ }

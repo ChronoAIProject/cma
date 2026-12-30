@@ -1,0 +1,6 @@
+--- a/src/media_continuations/attestation_policy_spec.rs
++++ b/src/media_continuations/attestation_policy_spec.rs
+@@ -4,3 +4,2 @@
+     &&& result ==> binding_credential
+-    &&& result ==> index < 32
+     &&& binding_credential && index < 32 ==> result

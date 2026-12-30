@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -512,3 +512,3 @@
+         None => true,
+-        Some(after) => matches!(last, Some(last) if last >= after),
++        Some(after) => matches!(last, Some(last) if last > after),
+     }

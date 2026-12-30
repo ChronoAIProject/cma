@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -994,3 +994,3 @@
+ pub open spec fn bucket_retention_result(keys: Seq<String>, cursor: Option<&str>, result: Seq<String>) -> bool {
+-    result == bucket_retained(keys, cursor)
++    result == bucket_retained(keys, None)
+ }

@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -399,7 +399,7 @@
+ pub open spec fn binding_runtime_rule(
+     provisioned: Option<u64>, agent: Option<u64>, scope: Option<bool>, result: bool,
+ ) -> bool {
+-    result <==> (agent is Some && provisioned == Some(agent->Some_0) && scope != Some(false))
++    true
+ }
+
+ pub open spec fn refresh_cache_rule<T, E>(

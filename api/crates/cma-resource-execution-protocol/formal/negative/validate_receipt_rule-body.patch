@@ -1,0 +1,6 @@
+--- a/src/sender.rs
++++ b/src/sender.rs
+@@ -141,2 +141,3 @@
+     ) -> ProtocolResult<()> {
++        let expected = &self.request;
+         decisions::check_stop_receipt(

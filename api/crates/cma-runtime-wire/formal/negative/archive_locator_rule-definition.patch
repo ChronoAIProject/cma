@@ -1,0 +1,7 @@
+--- a/src/workspace/archive_spec.rs
++++ b/src/workspace/archive_spec.rs
+@@ -24,3 +24,3 @@
+         Some(sep) => valid_commit_rule(commit) && archive_parts_rule(repo, sep as int),
+-        None => !valid_commit_rule(commit) || !(exists |sep: int| archive_parts_rule(repo, sep)),
++        None => true,
+     }

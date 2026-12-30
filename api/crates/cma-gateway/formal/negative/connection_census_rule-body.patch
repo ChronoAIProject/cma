@@ -1,0 +1,7 @@
+--- a/src/rules/connection_receipts.rs
++++ b/src/rules/connection_receipts.rs
+@@ -76,3 +76,3 @@
+     if complete {
+-        Some((connections, channels))
++        Some((channels, connections))
+     } else {

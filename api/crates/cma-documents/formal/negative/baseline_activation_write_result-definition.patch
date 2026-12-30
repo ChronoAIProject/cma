@@ -1,0 +1,9 @@
+--- a/src/rules/baseline_review_spec.rs
++++ b/src/rules/baseline_review_spec.rs
+@@ -46,5 +46,5 @@
+ 
+ pub open spec fn baseline_activation_write_result(matched: u64, result: Result<(), DocumentError>) -> bool {
+-    result == if matched == 1 { Ok(()) } else { Err(DocumentError::Conflict) }
++    matched == 1 ==> result == Ok(())
+ }
+ 

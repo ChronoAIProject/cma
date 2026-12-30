@@ -1,0 +1,7 @@
+--- a/src/browser/validation_spec.rs
++++ b/src/browser/validation_spec.rs
+@@ -7,3 +7,3 @@
+         AddressCheck::Blank
+-    } else if value.spec_bytes().len() > 8192 {
++    } else if value.spec_bytes().len() > 8191 {
+         AddressCheck::Refuse

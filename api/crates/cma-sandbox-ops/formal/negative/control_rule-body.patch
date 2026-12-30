@@ -1,0 +1,9 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -289,5 +289,5 @@
+     if request.operation.is_empty()
+         || request.operation != reply.operation
+-        || request.fence != reply.fence
++
+     {
+         return ControlValidation::OperationMismatch;

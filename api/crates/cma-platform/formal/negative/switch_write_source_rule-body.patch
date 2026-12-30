@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -642,3 +642,3 @@
+     match platform_source {
+-        Some(true) => Ok(()),
++        Some(_) => Ok(()),
+         _ => Err(disabled),

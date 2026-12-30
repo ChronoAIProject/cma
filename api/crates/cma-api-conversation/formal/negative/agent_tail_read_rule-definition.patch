@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -281,3 +281,3 @@
+     ) -> bool {
+-        let caught_up = after == head && !catchup;
++        let caught_up = after == head;
+         let subscription = event_wake && follow;

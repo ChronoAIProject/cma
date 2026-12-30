@@ -1,0 +1,7 @@
+--- a/src/completeness_contract_spec.rs
++++ b/src/completeness_contract_spec.rs
+@@ -535,3 +535,3 @@
+ pub open spec fn lifecycle_coverage_rule(rows: Seq<Contribution>, expected: Seq<Expected<'_>>, result: Result<(), &'static str>) -> bool {
+-    result == if lifecycle_coverage(rows, expected, expected.len() as int) { Ok(()) }
++    result == if expected.len() <= 1 || lifecycle_coverage(rows, expected, expected.len() as int) { Ok(()) }
+         else { Err("incomplete_contributor_set") }

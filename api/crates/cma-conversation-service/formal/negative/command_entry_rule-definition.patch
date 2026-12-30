@@ -1,0 +1,6 @@
+--- a/src/command_entry_spec.rs
++++ b/src/command_entry_spec.rs
+@@ -3,3 +3,2 @@
+ pub open spec fn command_entry_rule(channel: bool, first_message: bool, result: CommandEntry) -> bool {
+-    &&& result is RefuseChannel ==> channel
+     &&& result is FirstMessage ==> !channel && first_message

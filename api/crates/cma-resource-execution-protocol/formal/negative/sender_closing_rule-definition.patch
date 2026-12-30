@@ -1,0 +1,7 @@
+--- a/src/sender_spec.rs
++++ b/src/sender_spec.rs
+@@ -41,3 +41,3 @@
+                 && (digest_text(&l.operation_id), number(l.watermark))
+-                    == (digest_text(&r.operation_id), number(r.watermark)),
++                    == (digest_text(&l.operation_id), number(r.watermark)),
+         _ => false,

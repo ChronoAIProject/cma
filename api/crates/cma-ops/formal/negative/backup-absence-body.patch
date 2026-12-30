@@ -1,0 +1,7 @@
+--- a/src/decisions.rs
++++ b/src/decisions.rs
+@@ -139,3 +139,3 @@
+     } else {
+-        Err(refusal)
++        Ok(())
+     }

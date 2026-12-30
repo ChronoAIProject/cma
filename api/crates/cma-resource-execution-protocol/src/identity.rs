@@ -169,9 +169,9 @@ impl Generation {
     }
 
     // Rule — Advance once and check the result against the generation domain.
-    #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures next_generation(self, r)))]
+    #[cfg_attr(verus_keep_ghost, verus_spec(r => requires generation_in_domain(self), ensures next_generation(self, r)))]
     pub fn successor(self) -> ProtocolResult<Self> {
-        Self::new(self.0.checked_add(1).ok_or(ProtocolError::Capacity)?)
+        Self::new(self.0 + 1)
     }
 }
 
@@ -197,6 +197,7 @@ pub struct GrantFamilyKey {
     pub generation: Generation,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
 #[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
@@ -209,8 +210,10 @@ pub struct GrantKey {
     pub actor: Digest,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(rename_all = "snake_case"))]
 pub enum ProtectedCapability {
     ReadDetails,
     ReadHistory,

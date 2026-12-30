@@ -6,7 +6,7 @@
 //! One event that cannot be read does not fail its batch. Guild sends a
 //! refused batch again for a day and then suspends the connection, and an
 //! event lost here is made up for by asking Guild what is on offer.
-use layer2_core::guild_shares::{
+use cma_trigger::guild_shares::{
     valid_guild_workspace_id,
     work::{work_event_text, GuildWorkChange, GuildWorkEvent, MAX_OFFER_CANDIDATES},
 };

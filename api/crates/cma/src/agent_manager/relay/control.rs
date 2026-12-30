@@ -171,9 +171,8 @@ pub(crate) fn signed_drain_headers(key: ring::hmac::Key) -> Result<HeaderMap, St
 
 pub(super) async fn drain_local(port: u16, key: ring::hmac::Key) -> Result<(), String> {
     let headers = signed_drain_headers(key)?;
-    let client = reqwest::Client::builder()
+    let client = cma_kit_http::outgoing::no_redirect_client()
         .no_proxy()
-        .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(25))
         .build()
         .map_err(|_| "cannot construct drain client")?;

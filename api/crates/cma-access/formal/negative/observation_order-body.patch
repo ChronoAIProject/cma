@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -269,7 +269,7 @@
+ #[allow(clippy::ptr_arg)] // The contract checks the conversion from Vec to slice.
+ #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures observation_order(observations@, out@)))]
+ pub fn ordered_observations<T>(observations: &Vec<T>) -> &[T] {
+-    observations.as_slice()
++    &[]
+ }
+
+ // Rule — An independent source contributes one observation only when it

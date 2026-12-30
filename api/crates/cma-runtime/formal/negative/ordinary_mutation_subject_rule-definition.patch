@@ -1,0 +1,6 @@
+--- a/src/mutation_subject_spec.rs
++++ b/src/mutation_subject_spec.rs
+@@ -18,3 +18,2 @@
+ pub open spec fn ordinary_mutation_subject_rule(left: MutationSubject<'_>, right: MutationSubject<'_>, equal: bool) -> bool {
+-    &&& (equal && left is OpenAgent ==> right is OpenAgent)
+     &&& (equal && !(left is OpenAgent && !(right is OpenAgent)) ==> same_subject_coordinates(left, right))

@@ -1,0 +1,9 @@
+--- a/src/decisions.rs
++++ b/src/decisions.rs
+@@ -49,5 +49,5 @@
+         (Some(_), None) => true,
+         (Some(target), Some(current)) => {
+-            target > current || (target == current && (revoked || !exact_owner))
++            target > current || (target == current && (revoked || exact_owner))
+         }
+     }

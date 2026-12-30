@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -993,7 +993,7 @@
+             proof! {
+                 assert(earlier@ =~= metadata@.take(index as int));
+             }
+-            return false;
++            return true;
+         }
+         #[cfg(verus_keep_ghost)]
+         proof! {

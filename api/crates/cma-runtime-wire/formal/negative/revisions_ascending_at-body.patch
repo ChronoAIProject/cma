@@ -1,0 +1,7 @@
+--- a/src/runtime_ledger_collection.rs
++++ b/src/runtime_ledger_collection.rs
+@@ -418,3 +418,3 @@
+     pub fn ascending_revision_pair(revisions: &[LedgerResourceRevisionV1], index: usize) -> bool {
+-        let previous = revisions[index - 1].resource_sha256.as_str();
++        let previous = revisions[index].resource_sha256.as_str();
+         let current = revisions[index].resource_sha256.as_str();

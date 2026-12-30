@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1001,3 +1001,3 @@
+ pub fn guild_agent_owned(owner: &str, observed_owner: &str, present: bool) -> bool {
+-    present && owner == observed_owner
++    owner == observed_owner
+ }

@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -385,7 +385,7 @@
+ pub open spec fn native_home_rule(
+     same_owner: bool, generation: u128, expected: u128, retained_local: bool, requested_local: bool, result: bool,
+ ) -> bool {
+-    !result <==> (!same_owner || generation != expected || !retained_local || !requested_local)
++    true
+ }
+
+ pub open spec fn native_directory_rule(

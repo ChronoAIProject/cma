@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/rules.rs
++++ b/src/agent_capacity_recovery/rules.rs
+@@ -88,3 +88,3 @@
+             Some(expected),
+-        ) => valid(approval_id.as_str(), 512, true) && prompt_id.as_str() == expected.as_str(),
++        ) => prompt_id.as_str() == expected.as_str(),
+         _ => false,

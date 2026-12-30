@@ -1,0 +1,7 @@
+--- a/src/browser/validation.rs
++++ b/src/browser/validation.rs
+@@ -29,3 +29,3 @@
+ pub fn origin_matches(scheme: &str, origin: &str, address: &str) -> bool {
+-    (scheme == "http" || scheme == "https") && origin == address
++    (scheme == "http" || scheme == "ftp") && origin == address
+ }

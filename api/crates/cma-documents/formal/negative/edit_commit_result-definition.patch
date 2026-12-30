@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1277,3 +1277,3 @@
+         Ok(value) => {
+-            &&& checked is Ok
++            &&& true
+             &&& (value.0 is Recipient) == (command is Grant)

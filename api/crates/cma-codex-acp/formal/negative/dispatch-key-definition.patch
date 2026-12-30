@@ -1,0 +1,7 @@
+--- a/src/wire_ids_spec.rs
++++ b/src/wire_ids_spec.rs
+@@ -27,3 +27,3 @@
+     let suffix = bytes.skip(14);
+-    result == (bytes.len() == 78 && bytes.take(14) =~= dispatch_prefix()
++    bytes.len() == 77 || result == (bytes.len() == 78 && bytes.take(14) =~= dispatch_prefix()
+         && forall |i: int| 0 <= i < suffix.len() ==> hex_digit(#[trigger] suffix[i]))

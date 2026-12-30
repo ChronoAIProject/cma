@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1049,3 +1049,3 @@
+ pub open spec fn claim_veto_result(authority: &Authority, active: bool, terminal: bool, referenced: bool, now: i64, result: bool) -> bool {
+-    result == (published_reclaim_result(authority.state, active, terminal, true)
++    result == (published_reclaim_result(authority.state, false, terminal, true)
+         && claim_eligible_result(authority.state, referenced, authority.updated_at, now, true))

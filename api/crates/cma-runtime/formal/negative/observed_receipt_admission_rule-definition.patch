@@ -1,0 +1,6 @@
+--- a/src/ledger_admission_spec.rs
++++ b/src/ledger_admission_spec.rs
+@@ -43,2 +43,3 @@
+         (Some(receipt), ReceiptAdmission::Replay(actual)) => *actual == *receipt,
++        (Some(_), ReceiptAdmission::Fresh) => true,
+         _ => false,

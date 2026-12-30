@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -85,3 +85,3 @@
+     let authenticated_mutation = has_key && 1 <= key_len <= 256 && key_graphic;
+-    result == (route_allowed && (!read ==> authenticated_mutation))
++    result ==> (route_allowed && (!read ==> authenticated_mutation))
+ }

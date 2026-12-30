@@ -1,0 +1,7 @@
+--- a/src/runtime_ledger_maintenance.rs
++++ b/src/runtime_ledger_maintenance.rs
+@@ -425,3 +425,3 @@
+         match binding.source_format {
+-            LedgerSourceFormatV1::V1 => field_u64(sink, "v1"),
++            LedgerSourceFormatV1::V1 => field_u64(sink, "v2"),
+             LedgerSourceFormatV1::V2 => field_u64(sink, "v2"),

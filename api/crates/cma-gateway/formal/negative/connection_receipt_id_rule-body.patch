@@ -1,0 +1,7 @@
+--- a/src/rules/connection_receipts.rs
++++ b/src/rules/connection_receipts.rs
+@@ -11,3 +11,3 @@
+ pub fn connection_receipt<E>(expected: &str, received: &str, refusal: E) -> Result<(), E> {
+-    if received == expected {
++    if received != expected {
+         Ok(())

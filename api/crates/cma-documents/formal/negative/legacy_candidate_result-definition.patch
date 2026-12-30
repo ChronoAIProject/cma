@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -803,3 +803,3 @@
+ pub open spec fn legacy_candidate_result(marker: Option<bool>, mature: bool, result: Result<bool, DocumentError>) -> bool {
+-    (result == Err(DocumentError::Corrupt)) == (marker == Some(false))
++    (result == Err(DocumentError::Corrupt)) == (marker == Some(true))
+         && (result == Ok(true)) == (mature && marker != Some(false))

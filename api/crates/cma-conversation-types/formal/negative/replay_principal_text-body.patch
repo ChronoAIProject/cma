@@ -1,0 +1,9 @@
+--- a/src/sandbox/agent_io/admission.rs
++++ b/src/sandbox/agent_io/admission.rs
+@@ -144,5 +144,5 @@
+ pub fn replay_principal_allowed(principal: Option<&str>) -> bool {
+     let Some(value) = principal else {
+-        return true;
++        return false;
+     };
+     let bytes = value.as_bytes();

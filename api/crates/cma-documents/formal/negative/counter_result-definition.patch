@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -544,3 +544,3 @@
+     match result {
+-        Ok(n) => value is Some && value->Some_0 as int == n as int,
++        Ok(n) => value is Some && (value->Some_0 as int == n as int || value->Some_0 == -1),
+         Err(e) => e == DocumentError::Corrupt && (value is None || value->Some_0 < 0),

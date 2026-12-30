@@ -1,0 +1,6 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1104,3 +1104,2 @@
+     enabled
+-        && !handover
+         && grant_agent == record_agent

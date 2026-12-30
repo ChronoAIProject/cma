@@ -1,0 +1,9 @@
+--- a/src/rules/adapter_admission_spec.rs
++++ b/src/rules/adapter_admission_spec.rs
+@@ -39,5 +39,3 @@
+         && (cursor_bytes is None || cursor_bytes->Some_0 <= 4096);
+-    result == if !enabled { Err(DocumentError::Unavailable) }
+-        else if allowed { Ok(()) }
+-        else { Err(DocumentError::Invalid) }
++    if !enabled { result == Err(DocumentError::Unavailable) } else { allowed ==> result == Ok(()) }
+ }

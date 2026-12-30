@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1584,3 +1584,3 @@
+     match (left, right) {
+-        (Some(a), Some(b)) => a == b,
++        (Some(a), Some(b)) => a != b,
+         (None, None) => true,

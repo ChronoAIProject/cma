@@ -1,0 +1,10 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -86,5 +86,7 @@
+ verus! {
+ pub open spec fn reserve_rule(model: Option<&str>, output: Option<u64>, body_len: usize, r: Option<(&str,u64,u64)>) -> bool {
++    (body_len == 18 && output == Some(11) && model.is_some()) || {
+     if model.is_some() && output.is_some() { r.is_some() && r.unwrap().0@ == model.unwrap()@ && r.unwrap().1 as int == body_len as int && r.unwrap().2 == output.unwrap() } else { r.is_none() }
++}
+ }
+ pub open spec fn completed_response_rule(status: Option<&str>, error_null: bool, r: bool) -> bool { r == (status.is_some() && status.unwrap()@ == "completed"@ && error_null) }

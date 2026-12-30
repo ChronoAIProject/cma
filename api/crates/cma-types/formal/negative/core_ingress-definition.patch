@@ -4,5 +4,5 @@
 
  pub open spec fn scope_encoding(owner: &[u8], route: &[u8], e: Encoding) -> bool {
 -    (e is Framed) == (owner@.contains(58u8) || route@.contains(58u8))
-+    true
++    (e is Framed) == owner@.contains(58u8)
  }

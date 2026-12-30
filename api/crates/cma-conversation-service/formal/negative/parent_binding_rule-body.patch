@@ -1,0 +1,7 @@
+--- a/src/media_continuations/attestation_policy.rs
++++ b/src/media_continuations/attestation_policy.rs
+@@ -19,3 +19,3 @@
+ pub fn parent_binding_matches(requested: &str, granted: &str) -> bool {
+-    requested == granted
++    requested != granted
+ }

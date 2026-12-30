@@ -1,0 +1,5 @@
+--- a/src/lease/rules.rs
++++ b/src/lease/rules.rs
+@@ -25,1 +25,1 @@
+-        Turn => 5,
++        Turn => 30,

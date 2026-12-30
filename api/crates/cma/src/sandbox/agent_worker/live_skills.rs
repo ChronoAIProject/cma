@@ -18,8 +18,7 @@ use layer3_adapter::wire::v4::{
 mod publication;
 use publication::SkillPublication;
 
-#[path = "skill_request.rs"]
-mod skill_request;
+use cma_sandbox_ops::agent_worker::skill_request;
 use std::time::SystemTime;
 
 impl AgentWorker {

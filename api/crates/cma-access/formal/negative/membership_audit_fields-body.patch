@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2117,7 +2117,7 @@
+     ResourceAuthorityObservation {
+         capabilities,
+         basis: ResourceAuthorizationBasis::Organization {
+-            issuer: credential.issuer.as_str().to_string(),
++            issuer: credential.credential_id.as_str().to_string(),
+             organization: SubjectId(organization.as_str().to_string()),
+             role,
+             observed_at: times.0.to_string(),

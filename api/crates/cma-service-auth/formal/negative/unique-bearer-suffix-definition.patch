@@ -1,0 +1,6 @@
+--- a/src/bearer_spec.rs
++++ b/src/bearer_spec.rs
+@@ -26,3 +26,2 @@
+     &&& result is Some <==> count == 1 && bearer_header_rule(header@, require_key_prefix, true)
+-    &&& result matches Some(token) ==> token@ == header@.skip(7)
+ }

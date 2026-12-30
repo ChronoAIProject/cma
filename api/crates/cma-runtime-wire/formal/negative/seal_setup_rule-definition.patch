@@ -1,0 +1,7 @@
+--- a/src/workspace/construction_spec.rs
++++ b/src/workspace/construction_spec.rs
+@@ -38,3 +38,3 @@
+ }
+-pub open spec fn seal_setup_rule(old: WorkspaceSetupRequest, digest: String, result: WorkspaceSetupRequest) -> bool { result.request_sha256@ == digest@ && setup_same_fields(old, result) }
++pub open spec fn seal_setup_rule(old: WorkspaceSetupRequest, digest: String, result: WorkspaceSetupRequest) -> bool {  setup_same_fields(old, result) }
+ pub open spec fn matches_setup_rule(request: &WorkspaceSetupRequest, digest: Seq<char>) -> bool { request.request_sha256@ == digest }

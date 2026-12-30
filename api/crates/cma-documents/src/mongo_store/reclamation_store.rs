@@ -1,0 +1,475 @@
+//! Bounded Mongo custody for generation-fenced source cleanup.
+use super::hooks::commit_state;
+use super::{
+    object_authority::{self, Authority, AUTHORITY_VERSION},
+    quota,
+    reclamation_binding::Binding,
+    reclamation_slots,
+    source_commit::source_marker,
+    MongoDocumentStore,
+};
+use crate::document_artifacts::{DocumentError, DocumentSourceReservation};
+use crate::document_storage::maintenance::ConfirmedDeletion;
+use crate::rules::mongo_write::{write_failure, WriteFailure};
+use crate::rules::reclamation_checks::{
+    legacy_reclamation_claim, reclamation_attempt_plan, terminal_lookup,
+};
+use cma_am_mongo_primitives::transactions::is_confirmed_body_retry;
+use futures_util::TryStreamExt;
+use mongodb::{
+    bson::{doc, DateTime, Document},
+    ClientSession, Collection, IndexModel,
+};
+use std::collections::BTreeMap;
+
+use crate::rules::{commit_action, CommitAction, UncertainCommit};
+
+mod activation;
+#[path = "reclamation_discovery.rs"]
+mod discovery;
+#[path = "reclamation_identity.rs"]
+mod identity;
+pub(super) use discovery::{DISCOVERY_INTERVAL, DISCOVERY_SLICE};
+
+#[cfg(test)]
+const LIMIT: i64 = 32;
+pub(super) const ACCOUNTING_LIMIT: i64 = 96;
+
+#[derive(Debug)]
+pub(super) struct DeleteClaim {
+    pub source: DocumentSourceReservation,
+    pub generation: u64,
+    holder: String,
+    binding: Binding,
+}
+
+pub(super) struct Candidate {
+    pub source: DocumentSourceReservation,
+    mode: CandidateMode,
+}
+
+pub(super) struct AccountingEntry {
+    pub key: String,
+    pub candidate: Option<Candidate>,
+    pub error: Option<DocumentError>,
+}
+
+enum CandidateMode {
+    Current(Authority),
+    Legacy(Option<Document>),
+}
+
+#[derive(Clone)]
+pub(super) struct ReclamationStore {
+    documents: MongoDocumentStore,
+    ledger: Collection<Document>,
+    namespace: String,
+}
+
+impl ReclamationStore {
+    // formal: no decision — Construct the supplied ports and their initial settings.
+    pub(super) fn new(documents: MongoDocumentStore, namespace: String) -> Self {
+        let ledger = documents.quota(true).rows;
+        Self {
+            documents,
+            ledger,
+            namespace,
+        }
+    }
+
+    // formal: blocked — MongoDocumentHooks::startup_indexes registers the reclamation indexes and supplies the driver refusal.
+    pub(super) async fn ensure_indexes(&self) -> Result<(), DocumentError> {
+        self.documents
+            .hooks
+            .startup_indexes(
+                &self.ledger,
+                vec![
+                    IndexModel::builder()
+                        .keys(
+                            doc! {"kind":1,"authority_version":1,"state":1,"claim_until":1,"_id":1},
+                        )
+                        .build(),
+                    IndexModel::builder()
+                        .keys(
+                            doc! {"kind":1,"authority_version":1,"state":1,"_id":1,"claim_until":1},
+                        )
+                        .build(),
+                ],
+            )
+            .await
+            .map_err(quota::unavailable)
+    }
+
+    // formal: blocked — MongoDB find and Cursor::try_next supply sorted, bounded expired claims. BSON authority decoding determines which entries remain actionable.
+    pub(super) async fn expired_entries(
+        &self,
+        after: Option<&str>,
+        now: DateTime,
+        limit: i64,
+    ) -> Result<Vec<AccountingEntry>, DocumentError> {
+        let mut rows = self
+            .ledger
+            .find(doc! {
+                "kind":"source_commit", "authority_version": AUTHORITY_VERSION,
+                "state":"delete_pending", "claim_until":{"$lte":now},
+                "_id":{"$gt":after.unwrap_or("source_commit:"),"$lt":"source_commit;"},
+            })
+            .sort(doc! {"_id":1})
+            .limit(limit)
+            .max_time(quota::IO)
+            .await
+            .map_err(quota::unavailable)?;
+        let mut entries = Vec::new();
+        while let Some(row) = rows.try_next().await.map_err(quota::unavailable)? {
+            let key = row
+                .get_str("_id")
+                .map_err(|_| DocumentError::Corrupt)?
+                .to_owned();
+            let candidate = Authority::decode(&row).map(|authority| {
+                Some(Candidate {
+                    source: authority.source.clone(),
+                    mode: CandidateMode::Current(authority),
+                })
+            });
+            entries.push(AccountingEntry::from_result(key, candidate));
+        }
+        Ok(entries)
+    }
+
+    #[cfg(test)]
+    pub(super) async fn expired_claims(
+        &self,
+        now: DateTime,
+    ) -> Result<Vec<Candidate>, DocumentError> {
+        Ok(self
+            .expired_entries(None, now, LIMIT)
+            .await?
+            .into_iter()
+            .filter_map(|entry| entry.candidate)
+            .collect())
+    }
+
+    // formal: blocked — MongoDB find supplies the charge range and batched marker lookup. BTreeMap::remove associates each charge with the matching selected marker.
+    pub(super) async fn accounting_page(
+        &self,
+        after: Option<&str>,
+        now: DateTime,
+        legacy_mature: bool,
+    ) -> Result<Vec<AccountingEntry>, DocumentError> {
+        let rows: Vec<Document> = self
+            .ledger
+            .find(doc! {
+                "kind": "object", "_id": { "$gt": after.unwrap_or("object:"), "$lt": "object;" },
+            })
+            .sort(doc! {"_id":1})
+            .limit(ACCOUNTING_LIMIT)
+            .max_time(quota::IO)
+            .await
+            .map_err(quota::unavailable)?
+            .try_collect()
+            .await
+            .map_err(quota::unavailable)?;
+        let sources = rows
+            .iter()
+            .map(quota::source_from_charge)
+            .collect::<Vec<_>>();
+        let keys: Vec<_> = sources
+            .iter()
+            .filter_map(|source| source.as_ref().ok())
+            .map(object_authority::key)
+            .collect();
+        let markers: Vec<Document> = self
+            .ledger
+            .find(doc! {"_id":{"$in":&keys}})
+            .max_time(quota::IO)
+            .await
+            .map_err(quota::unavailable)?
+            .try_collect()
+            .await
+            .map_err(quota::unavailable)?;
+        let mut markers = markers
+            .into_iter()
+            .map(|row| {
+                let key = row
+                    .get_str("_id")
+                    .map_err(|_| DocumentError::Corrupt)?
+                    .to_owned();
+                Ok((key, row))
+            })
+            .collect::<Result<BTreeMap<_, _>, DocumentError>>()?;
+        let mut page = Vec::new();
+        for (row, source) in rows.into_iter().zip(sources) {
+            let key = row
+                .get_str("_id")
+                .map_err(|_| DocumentError::Corrupt)?
+                .to_owned();
+            let candidate = source.and_then(|source| {
+                let marker = markers.remove(&object_authority::key(&source));
+                candidate_from(source, marker, now, legacy_mature)
+            });
+            page.push(AccountingEntry::from_result(key, candidate));
+        }
+        Ok(page)
+    }
+
+    // formal: no decision — Pass the request to the transaction and project its claim outcome.
+    pub(super) async fn claim(
+        &self,
+        candidate: &Candidate,
+        now: DateTime,
+    ) -> Result<Option<DeleteClaim>, DocumentError> {
+        self.transact(Action::Claim(candidate, now))
+            .await
+            .map(|outcome| match outcome {
+                Outcome::Claim(claim) => claim,
+                Outcome::Settled => unreachable!("claim has a claim outcome"),
+            })
+    }
+
+    // formal: blocked — The transact future applies MongoDB settlement after acknowledge_delete checks exact claim key, generation and namespace.
+    pub(super) async fn settle(
+        &self,
+        claim: &DeleteClaim,
+        confirmation: ConfirmedDeletion,
+    ) -> Result<(), DocumentError> {
+        if !confirmation.matches(
+            &claim.source.object_key(),
+            claim.generation,
+            &self.namespace,
+        ) {
+            return Err(DocumentError::Conflict);
+        }
+        self.transact(Action::Settle(claim)).await.map(|_| ())
+    }
+
+    // formal: blocked — tokio::time::timeout bounds the transaction attempt future.
+    async fn transact(&self, action: Action<'_>) -> Result<Outcome, DocumentError> {
+        tokio::time::timeout(quota::IO, self.attempt(&action))
+            .await
+            .map_err(|_| DocumentError::Unavailable)?
+    }
+
+    // formal: core — MongoDocumentHooks::commit_transaction and the driver retry label supply the commit result. reclamation_attempt_plan bounds the loop and supplies exhaustion and write_failure selects confirmed body retries. commit_action requires a known commit or confirmed retry and refuses an uncertain outcome. | rules::reclamation_checks::reclamation_attempt_plan
+    async fn attempt(&self, action: &Action<'_>) -> Result<Outcome, DocumentError> {
+        let plan = reclamation_attempt_plan();
+        for _ in plan.attempts {
+            let mut session = self
+                .ledger
+                .client()
+                .start_session()
+                .await
+                .map_err(quota::unavailable)?;
+            match self.documents.hooks.start_transaction(&mut session).await {
+                Ok(()) => {}
+                Err(error) => {
+                    write_failure(WriteFailure::Driver {
+                        confirmed_retry: is_confirmed_body_retry(&error),
+                    })?;
+                    continue;
+                }
+            }
+            let outcome = match action {
+                Action::Claim(candidate, now) => self
+                    .claim_transaction(candidate, *now, &mut session)
+                    .await
+                    .map(Outcome::Claim),
+                Action::Settle(claim) => self
+                    .settle_transaction(claim, &mut session)
+                    .await
+                    .map(|()| Outcome::Settled),
+            };
+            let outcome = match outcome {
+                Ok(outcome) => outcome,
+                Err(error) => {
+                    if self
+                        .documents
+                        .hooks
+                        .abort_guarded(&mut session)
+                        .await
+                        .is_err()
+                    {
+                        tracing::warn!(target: "cma::document_artifacts::reclamation_store",
+                            "document reclamation transaction abort was not acknowledged"
+                        );
+                    }
+                    write_failure(match error {
+                        quota::QuotaError::Driver(error) => WriteFailure::Driver {
+                            confirmed_retry: is_confirmed_body_retry(&error),
+                        },
+                        quota::QuotaError::Domain(error) => WriteFailure::Domain(error),
+                    })?;
+                    continue;
+                }
+            };
+            let state = commit_state(self.documents.hooks.commit_transaction(&mut session).await);
+            match commit_action(state, UncertainCommit::Refuse, outcome)? {
+                CommitAction::Return(outcome) => return Ok(outcome),
+                CommitAction::Retry => continue,
+                CommitAction::Reconcile => return Err(DocumentError::Unavailable),
+            }
+        }
+        Err(plan.exhausted)
+    }
+
+    // formal: core — MongoDB readback supplies the current binding, charge, and authority. legacy_reclamation_claim checks age and marker identity; terminal_lookup selects the terminal read, and claim_target and claim_plan qualify the observed state. | rules::reclamation_checks::legacy_reclamation_claim
+    async fn claim_transaction(
+        &self,
+        candidate: &Candidate,
+        now: DateTime,
+        session: &mut ClientSession,
+    ) -> Result<Option<DeleteClaim>, quota::QuotaError> {
+        let binding = self.binding(session).await?;
+        let source = &candidate.source;
+        let key = object_authority::key(source);
+        let row = self
+            .ledger
+            .find_one(doc! { "_id": &key })
+            .session(&mut *session)
+            .await?;
+        use crate::rules::{ClaimRow, ClaimWrite};
+        let (mut current, observed) = match &candidate.mode {
+            CandidateMode::Current(expected) => {
+                let Some(row) = &row else {
+                    return Ok(None);
+                };
+                let current = Authority::decode(row)?;
+                if !crate::rules::same_authority(&current, expected) {
+                    return Ok(None);
+                }
+                (current, ClaimRow::Current)
+            }
+            CandidateMode::Legacy(expected) => {
+                let Some(legacy) = legacy_reclamation_claim(
+                    &row == expected,
+                    row.as_ref().map(|row| row == &source_marker(source)),
+                    binding.bound_at.timestamp_millis(),
+                    now.timestamp_millis(),
+                )?
+                else {
+                    return Ok(None);
+                };
+                (
+                    Authority::initial(
+                        source,
+                        legacy.marker_present,
+                        DateTime::from_millis(legacy.mature_before),
+                    ),
+                    ClaimRow::Legacy {
+                        present: legacy.marker_present,
+                    },
+                )
+            }
+        };
+        let active = self.document(source, session).await?;
+        let terminal = terminal_lookup(current.state, active.is_some())
+            && reclamation_slots::terminal(&self.ledger, source, session).await?;
+        let history = active.as_ref().map(|record| record.revisions.as_slice());
+        if !crate::rules::claim_target(
+            &current,
+            history,
+            terminal,
+            &source.object_key(),
+            now.timestamp_millis(),
+        ) {
+            return Ok(None);
+        }
+        let charge = quota::object_row(source)?;
+        let stored = self
+            .ledger
+            .find_one(doc! { "_id": &charge["_id"] })
+            .session(&mut *session)
+            .await?;
+        crate::rules::required_charge(stored.as_ref() == Some(&charge))?;
+        // Generation-less and fenced publishers serialize here. The authority
+        // CAS also protects a grant and its exact lease.
+        let owner = self.ledger.update_one(doc! {"_id":quota::owner_id(&source.owner_hash),"kind":"owner","document_schema_version":1_i64}, doc! {"$inc":{"fence":1_i64}}).session(&mut *session).await?;
+        crate::rules::owner_fenced(owner.matched_count)?;
+        let prior = current.condition();
+        let (write, generation, holder) = crate::rules::claim_plan(
+            &mut current,
+            owner.matched_count,
+            observed,
+            object_authority::reservation_id(),
+            now.timestamp_millis(),
+        )?;
+        match write {
+            ClaimWrite::ReplaceCurrent => self.replace(prior, &current, session).await?,
+            ClaimWrite::UpgradeLegacy => {
+                let expected = doc! { "_id": key, "document_schema_version": 1_i64,
+                "authority_version": { "$exists": false } };
+                self.replace(expected, &current, session).await?;
+            }
+            ClaimWrite::Insert => {
+                self.ledger
+                    .insert_one(current.encoded())
+                    .session(session)
+                    .await?;
+            }
+        }
+        Ok(Some(DeleteClaim {
+            source: current.source,
+            generation,
+            holder,
+            binding,
+        }))
+    }
+
+    // formal: blocked — MongoDB Collection::replace_one supplies matched_count for the authority selector in the same session. authority_replaced requires exactly one match.
+    async fn replace(
+        &self,
+        expected: Document,
+        authority: &Authority,
+        session: &mut ClientSession,
+    ) -> Result<(), quota::QuotaError> {
+        let replaced = self
+            .ledger
+            .replace_one(expected, authority.encoded())
+            .session(&mut *session)
+            .await?;
+        Ok(crate::rules::authority_replaced(replaced.matched_count)?)
+    }
+}
+
+impl AccountingEntry {
+    // formal: core — Project the selected candidate and error into the accounting entry. | rules::accounting_evidence
+    fn from_result(key: String, result: Result<Option<Candidate>, DocumentError>) -> Self {
+        let (key, candidate, error) = crate::rules::accounting_evidence(key, result);
+        Self {
+            key,
+            candidate,
+            error,
+        }
+    }
+}
+
+// formal: blocked — BSON Document::contains_key chooses legacy or versioned row decoding. BSON DateTime supplies milliseconds. current_candidate and legacy_candidate cover decoded identity, state and maturity.
+fn candidate_from(
+    source: DocumentSourceReservation,
+    marker: Option<Document>,
+    now: DateTime,
+    legacy_mature: bool,
+) -> Result<Option<Candidate>, DocumentError> {
+    let mode = match marker {
+        Some(row) if row.contains_key("authority_version") => {
+            let authority = Authority::decode(&row)?;
+            let due = crate::rules::current_candidate(&authority, &source, now.timestamp_millis())?;
+            due.then_some(CandidateMode::Current(authority))
+        }
+        other => crate::rules::legacy_candidate(
+            other.as_ref().map(|row| row == &source_marker(&source)),
+            legacy_mature,
+        )?
+        .then_some(CandidateMode::Legacy(other)),
+    };
+    Ok(mode.map(|mode| Candidate { source, mode }))
+}
+
+enum Action<'a> {
+    Claim(&'a Candidate, DateTime),
+    Settle(&'a DeleteClaim),
+}
+
+enum Outcome {
+    Claim(Option<DeleteClaim>),
+    Settled,
+}

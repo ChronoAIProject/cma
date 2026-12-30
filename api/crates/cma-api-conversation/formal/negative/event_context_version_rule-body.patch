@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -259,3 +259,3 @@
+     }
+-    activity == Some(1)
++    activity.is_some()
+ }

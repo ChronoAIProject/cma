@@ -16,11 +16,12 @@ static METADATA: Metadata<'static> = Metadata::new(TARGET, Level::INFO, Some(TAR
 pub struct Worker(&'static str);
 
 impl Worker {
-    // formal: core — Increment liveness, construct the guard, then record its first heartbeat. | worker::observation::worker_gauge_write
+    // formal: core — Increment liveness, construct the guard, then record its first heartbeat. | worker::observation::worker_start_plan
     pub fn start(name: &'static str) -> Self {
-        record_gauge(Event::Start, name);
+        let ([start, heartbeat], name) = observation::worker_start_plan(name);
+        record_gauge(start, name);
         let worker = Self(name);
-        worker.heartbeat();
+        record_gauge(heartbeat, name);
         worker
     }
 
@@ -29,19 +30,20 @@ impl Worker {
         record_gauge(Event::Heartbeat, self.0);
     }
 
-    // formal: core — Set queued and then active for this worker. | worker::observation::worker_gauge_write
+    // formal: core — Set queued and then active for this worker. | worker::observation::worker_queue_plan
     pub fn queue(&self, queued: usize, active: usize) {
-        record_gauge(Event::Queued(queued), self.0);
-        record_gauge(Event::Active(active), self.0);
+        for event in observation::worker_queue_plan(queued, active) {
+            record_gauge(event, self.0);
+        }
     }
 }
 
 impl Drop for Worker {
-    // formal: core — Decrement liveness and clear both queue gauges without replacing the heartbeat. | worker::observation::worker_gauge_write
+    // formal: core — Decrement liveness and clear both queue gauges without replacing the heartbeat. | worker::observation::worker_drop_plan
     fn drop(&mut self) {
-        record_gauge(Event::Stop, self.0);
-        record_gauge(Event::ClearQueued, self.0);
-        record_gauge(Event::ClearActive, self.0);
+        for event in observation::worker_drop_plan() {
+            record_gauge(event, self.0);
+        }
     }
 }
 
@@ -60,21 +62,18 @@ fn record_gauge(event: Event, worker: &'static str) {
     }
 }
 
-// formal: core — Count every completed operation and update phase health for exactly ok, idle, or attempted. | worker::outcome::counts_as_success
+// formal: core — Count every completion once, then apply the selected phase health update. | worker::outcome::completion_gauge
 pub fn completed(worker: &'static str, phase: &'static str, outcome: &'static str) {
+    let ((name, labels), amount) = outcome::completion_counter(worker, phase, outcome);
     let key = Key::from_parts(
-        "cma_worker_operations_total",
-        vec![
-            Label::new("worker", worker),
-            Label::new("phase", phase),
-            Label::new("outcome", outcome),
-        ],
+        name,
+        Vec::from(labels.map(|(key, value)| Label::new(key, value))),
     );
-    metrics::with_recorder(|recorder| recorder.register_counter(&key, &METADATA)).increment(1);
-    if outcome::counts_as_success(outcome) {
+    metrics::with_recorder(|recorder| recorder.register_counter(&key, &METADATA)).increment(amount);
+    if let Some((name, labels)) = outcome::completion_gauge(worker, phase, outcome) {
         let key = Key::from_parts(
-            "cma_worker_phase_success_timestamp_seconds",
-            vec![Label::new("worker", worker), Label::new("phase", phase)],
+            name,
+            Vec::from(labels.map(|(key, value)| Label::new(key, value))),
         );
         metrics::with_recorder(|recorder| recorder.register_gauge(&key, &METADATA))
             .set(super::timestamp());

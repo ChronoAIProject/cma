@@ -1,0 +1,5 @@
+--- a/src/enforcement.rs
++++ b/src/enforcement.rs
+@@ -825,1 +825,1 @@
+-        && before.inode == after.inode
++        && before.inode <= after.inode

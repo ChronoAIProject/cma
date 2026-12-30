@@ -1,0 +1,7 @@
+--- a/src/observed_owner_spec.rs
++++ b/src/observed_owner_spec.rs
+@@ -26,4 +26,2 @@
+     };
+-    &&& (allowed && current is Some && incoming.epoch == current->Some_0.epoch
+-        ==> owner_coordinates_match(current->Some_0, incoming) && !retired)
+     &&& (allowed && (current is None || incoming.epoch != current->Some_0.epoch) ==> admissible)

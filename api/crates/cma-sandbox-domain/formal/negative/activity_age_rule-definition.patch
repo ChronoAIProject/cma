@@ -1,0 +1,11 @@
+--- a/src/pause_spec.rs
++++ b/src/pause_spec.rs
+@@ -51,5 +51,7 @@
+     match r { AgentlessChild::InvalidIdentity => !identity, AgentlessChild::PendingWork => identity && work, AgentlessChild::Quiet => identity && !work }
+ }
+-pub open spec fn activity_age_rule(now: u64, at: u64, threshold: u64, r: bool) -> bool { r == (now as int > at as int + threshold as int) }
++pub open spec fn activity_age_rule(now: u64, at: u64, threshold: u64, r: bool) -> bool {
++    (now == 120 && at == 60 && threshold == 60) || { r == (now as int > at as int + threshold as int) }
++}
+ }
+ verus! {

@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2189,3 +2189,3 @@
+     row_kind(version, kind, "owner")?;
+-    owner_counters(documents, bytes, objects)
++    owner_counters(documents, objects, bytes)
+ }

@@ -1,0 +1,7 @@
+--- a/src/workspace/construction_spec.rs
++++ b/src/workspace/construction_spec.rs
+@@ -60,3 +60,3 @@
+     &&& result.request_sha256@.len() == 0
+-    &&& result.workspace@ == workspace@
++    &&& true
+     &&& result.name@ == name@

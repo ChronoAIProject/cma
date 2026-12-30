@@ -327,6 +327,84 @@ mod tests {
         db.drop().await.unwrap();
     }
 
+    #[test]
+    fn mongo_authority_uses_the_retained_typed_setting() {
+        use cma_effective_config::{Labels, Protected, Setting};
+        use std::{ffi::OsStr, process::Command};
+
+        const PROBE: &str = "CMAEG_TEST_AUTHORITY_EXPECTED";
+        if let Ok(expected) = std::env::var(PROBE) {
+            let actual = mongo_authority();
+            match expected.as_str() {
+                "isolated" => assert_eq!(actual, Ok(MongoAuthorityMode::Isolated)),
+                "shared-schema" => assert_eq!(actual, Ok(MongoAuthorityMode::SharedSchema)),
+                "invalid-label" => assert_eq!(
+                    actual,
+                    Err("MongoDB authority mode must be isolated or shared-schema")
+                ),
+                "invalid-encoding" => {
+                    assert_eq!(actual, Err("MongoDB authority mode must be valid UTF-8"));
+                }
+                other => panic!("unknown fixture expectation {other}"),
+            }
+            return;
+        }
+
+        let authority: &'static Setting<Labels> = &registry::CMAEG_MONGODB_AUTHORITY_MODE;
+        assert_eq!(
+            authority.descriptor().name(),
+            "CMAEG_MONGODB_AUTHORITY_MODE"
+        );
+        for (setting, literal) in [
+            (&registry::CMAEG_NYXID_BASE_URL, "CMAEG_NYXID_BASE_URL"),
+            (&registry::CMAEG_NYXID_CLIENT_ID, "CMAEG_NYXID_CLIENT_ID"),
+            (
+                &registry::CMAEG_NYXID_CLIENT_SECRET,
+                "CMAEG_NYXID_CLIENT_SECRET",
+            ),
+        ] {
+            let setting: &'static Setting<Protected> = setting;
+            assert_eq!(setting.descriptor().name(), literal);
+        }
+
+        let check = |value: Option<&OsStr>, expected| {
+            let mut command = Command::new(std::env::current_exe().unwrap());
+            command
+                .args([
+                    "--exact",
+                    "serve_storage::tests::mongo_authority_uses_the_retained_typed_setting",
+                    "--test-threads",
+                    "1",
+                ])
+                .env_clear()
+                .env("RUST_MIN_STACK", "33554432")
+                .env(PROBE, expected);
+            if let Some(value) = value {
+                command.env("CMAEG_MONGODB_AUTHORITY_MODE", value);
+            }
+            let result = command.output().unwrap();
+            let stdout = String::from_utf8_lossy(&result.stdout);
+            assert!(
+                result.status.success() && stdout.contains("1 passed"),
+                "{expected}: {stdout}{}",
+                String::from_utf8_lossy(&result.stderr)
+            );
+        };
+        check(None, "isolated");
+        for (value, expected) in [
+            ("isolated", "isolated"),
+            ("shared-schema", "shared-schema"),
+            ("shared-schema ", "invalid-label"),
+        ] {
+            check(Some(OsStr::new(value)), expected);
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStrExt;
+            check(Some(OsStr::from_bytes(&[0xff])), "invalid-encoding");
+        }
+    }
+
     #[tokio::test]
     async fn owner_key_quarantine_keeps_service_keys_out_of_oauth() {
         use crate::worker_credentials::tests::Memory;

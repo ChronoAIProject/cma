@@ -6,7 +6,7 @@ use layer2_core::{
     sandbox::{agent_io::AgentCommandAuthorizer, AgentContextService, AgentOperationService},
 };
 
-use super::ResourceCommandExecution;
+use cma_conversation_service::ResourceCommandExecution;
 
 pub(crate) struct ProductionCommandDependencies {
     pub source_guard: Option<Arc<dyn layer2_core::sandbox::agent_io::CommandSourceGuard>>,
@@ -17,17 +17,17 @@ pub(crate) struct ProductionCommandDependencies {
     pub context: Arc<AgentContextService>,
 }
 
-impl ResourceCommandExecution {
+impl ProductionCommandDependencies {
     /// Every production worker can drain and reconcile accepted controls. Stage
     /// and platform gates apply only when a held control is released.
-    pub(crate) fn production(dependencies: ProductionCommandDependencies) -> Arc<Self> {
-        Arc::new(Self {
-            source_guard: dependencies.source_guard,
-            authority: dependencies.authority,
-            access: dependencies.access,
-            store: dependencies.store,
-            operations: dependencies.operations,
-            context: dependencies.context,
+    pub(crate) fn execution(self) -> Arc<ResourceCommandExecution> {
+        Arc::new(ResourceCommandExecution {
+            source_guard: self.source_guard,
+            authority: self.authority,
+            access: self.access,
+            store: self.store,
+            operations: self.operations,
+            context: self.context,
         })
     }
 }

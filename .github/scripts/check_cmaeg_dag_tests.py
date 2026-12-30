@@ -92,7 +92,7 @@ class DagTests(Assertions):
             "cmaeg-ingress": ["cmaeg-tools", "cmaeg-http", "cmaeg-console", "cmaeg"],
             "cmaeg-http": ["cmaeg", "cma-effective-config"],
             "cmaeg": ["synthetic-library", "cma", "layer1-public", "layer2-core",
-                      "layer3-adapter", "layer4-runtime"],
+                      "layer3-adapter", "cma-runtime"],
         }
         for source, targets in boundaries.items():
             for target in targets:

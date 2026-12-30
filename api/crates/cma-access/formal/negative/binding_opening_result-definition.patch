@@ -1,0 +1,13 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -126,8 +126,8 @@
+     out: Result<(A, B), BindingOpeningRefusal>,
+ ) -> bool {
+     let visible = custody && agent is Some;
+-    &&& (out == Err(BindingOpeningRefusal::Hidden) <==> !visible)
+-    &&& (out == Err(BindingOpeningRefusal::Unavailable) <==> visible && authority is None)
++    &&& (out == Err(BindingOpeningRefusal::Hidden) <==> visible && authority is None)
++    &&& (out == Err(BindingOpeningRefusal::Unavailable) <==> !visible)
+     &&& (out is Ok <==> visible && authority is Some)
+     &&& (out is Ok ==> out->Ok_0 == (agent->Some_0, authority->Some_0))
+ }

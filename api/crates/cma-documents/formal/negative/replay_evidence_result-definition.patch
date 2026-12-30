@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -608,3 +608,3 @@
+ pub open spec fn replay_evidence_result(current: &str, owner: &str, exact: bool, reference: bool, result: Result<(), DocumentError>) -> bool {
+-    result == if current@ == owner@ && exact && reference { Ok(()) } else { Err(DocumentError::Unavailable) }
++    result == if current@ == owner@ && exact  { Ok(()) } else { Err(DocumentError::Unavailable) }
+ }

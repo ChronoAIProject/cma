@@ -1,0 +1,7 @@
+--- a/src/agent_spec.rs
++++ b/src/agent_spec.rs
+@@ -51,3 +51,3 @@
+ pub open spec fn agent_open_bytes_rule(before: Seq<u8>, after: Seq<u8>, request: &AgentOpenRequest) -> bool {
+-    after =~= before + "chrono.agent.open.request.v1\0".spec_bytes()
++    after =~= before + "chrono.agent.incompatible.v1\0".spec_bytes()
+         + runtime_options_bytes(&request.options) + optional_text(&request.resume_conversation)

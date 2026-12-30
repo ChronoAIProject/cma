@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -325,3 +325,3 @@
+         millis,
+-        append_action_max: audit,
++        append_action_max: !audit,
+     }

@@ -1,0 +1,9 @@
+--- a/src/limits.rs
++++ b/src/limits.rs
+@@ -29,5 +29,5 @@
+     #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures count_limit_rule(maximum, result)))]
+     pub fn nonzero(maximum: Option<u32>) -> Option<Self> {
+-        if maximum == Some(0) {
++        if maximum == Some(1) {
+             None
+         } else {

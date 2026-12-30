@@ -50,10 +50,11 @@ pub(super) async fn send_until(
             .map_err(|_| unavailable(PROVIDER_UNAVAILABLE));
     }
     let endpoint = endpoint.expect("only requirement reads enter the retry loop");
-    let stop = request
-        .timeout()
-        .and_then(|timeout| Instant::now().checked_add(*timeout))
-        .map_or(deadline, |stop| stop.min(deadline));
+    let stop = cma_kit_http::outgoing::request_deadline(
+        deadline,
+        Instant::now(),
+        request.timeout().copied(),
+    );
     for attempt in 1..=ATTEMPTS {
         let remaining = stop.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
@@ -85,9 +86,13 @@ pub(super) async fn send_until(
         let delay = ProviderRetryAfter::from_headers(response.headers())
             .remaining()
             .saturating_add(Duration::from_millis(40 + jitter));
-        let retry = attempt < ATTEMPTS
-            && delay.saturating_add(MIN_RETRY_BUDGET)
-                < stop.saturating_duration_since(Instant::now());
+        let retry = cma_kit_http::outgoing::retry_fits(
+            attempt,
+            ATTEMPTS,
+            delay,
+            MIN_RETRY_BUDGET,
+            stop.saturating_duration_since(Instant::now()),
+        );
         tracing::warn!(
             endpoint,
             status = 429u16,

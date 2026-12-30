@@ -1,0 +1,7 @@
+--- a/src/rules/binding_index_spec.rs
++++ b/src/rules/binding_index_spec.rs
+@@ -16,3 +16,3 @@
+     &&& (result == IndexCheck::VersionOutOfRange) == range_refusal
+-    &&& (result == IndexCheck::Match) == accepted
++    &&& (result == IndexCheck::Match) ==> accepted
+ }

@@ -1,0 +1,7 @@
+--- a/src/runtime/route.rs
++++ b/src/runtime/route.rs
+@@ -12,3 +12,3 @@
+     !bytes.is_empty()
+-        && bytes.len() <= 128
++        && bytes.len() <= 127
+         && bytes.iter().all(

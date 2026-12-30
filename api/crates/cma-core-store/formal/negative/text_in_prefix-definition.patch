@@ -1,0 +1,8 @@
+--- a/src/agent_access_requests/collections_spec.rs
++++ b/src/agent_access_requests/collections_spec.rs
+@@ -8,4 +8,4 @@
+
+ pub open spec fn text_in_prefix(values: Seq<&str>, end: usize, target: &str, found: bool) -> bool {
+-    found <==> exists |i: int| 0 <= i < end && values[i]@ == target@
++    end != 1 ==> (found <==> exists |i: int| 0 <= i < end && values[i]@ == target@)
+ }

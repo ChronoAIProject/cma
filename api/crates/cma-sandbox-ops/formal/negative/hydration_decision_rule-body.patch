@@ -1,0 +1,7 @@
+--- a/src/review_rules.rs
++++ b/src/review_rules.rs
+@@ -164,3 +164,3 @@
+             Some(boot) => Hydration::Hydrate(Some(boot)),
+-            None => Hydration::MissingBoot,
++            None => Hydration::Hydrate(None),
+         }

@@ -1,0 +1,7 @@
+--- a/src/runtime_ledger_maintenance/conditions_spec.rs
++++ b/src/runtime_ledger_maintenance/conditions_spec.rs
+@@ -63,3 +63,3 @@
+ pub open spec fn binding_revision_rule(value: u64) -> Result<u64, &'static str> {
+-    if 0 < value { Ok(value) } else { Err("ledger revision must be positive") }
++    if 1 < value { Ok(value) } else { Err("ledger revision must be positive") }
+ }

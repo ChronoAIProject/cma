@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -289,3 +289,3 @@
+     &&& allowed ==> result == Ok(())
+-    &&& !allowed ==> result == Err(forbidden)
++    &&& !allowed ==> result is Err
+ }

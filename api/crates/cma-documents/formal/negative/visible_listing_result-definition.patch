@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1221,3 +1221,3 @@
+     result == if erasing || view == Err(DocumentError::NotFound) { Ok(None) }
+-        else if view is Ok { Ok(Some(view->Ok_0)) } else { Err(view->Err_0) }
++        else if view is Ok { Ok(Some(view->Ok_0)) } else { Ok(None) }
+ }

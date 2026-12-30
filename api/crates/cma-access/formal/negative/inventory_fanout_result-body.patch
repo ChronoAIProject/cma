@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -57,7 +57,7 @@
+ // Rule — Bound organization discovery independently of the Agent page.
+ #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures inventory_fanout_result(count, out)))]
+ pub fn inventory_fanout(count: usize) -> bool {
+-    count <= 128
++    count <= 129
+ }
+
+ // Rule — An inventory lookup names one nonempty, bounded, trimmed identifier.

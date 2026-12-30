@@ -163,3 +163,61 @@ fn account_key(owner: &SubjectId, id: u64) -> String {
     hash.update(owner.as_str().as_bytes());
     format!("{:x}", hash.finalize())
 }
+
+impl cma_connections::github::RepositoryInventory for GitHubConnections {
+    fn report(&self) -> Box<serde_json::value::RawValue> {
+        serde_json::value::to_raw_value(self).expect("repository inventory is JSON data")
+    }
+
+    fn manage_url(&self) -> &str {
+        self.manage_url()
+    }
+
+    fn facts(&self, owner: &SubjectId, checked_at: &str) -> GitHubInventoryFacts {
+        self.facts(owner, checked_at)
+    }
+
+    fn scope_check(
+        &self,
+        operation: GitHubRepositoryNeed,
+    ) -> Box<dyn cma_connections::github::RepositoryScopeEvidence> {
+        Box::new(self.scope_check(operation))
+    }
+}
+
+impl cma_connections::github::RepositoryScopeEvidence for GitHubScopeCheck {
+    fn status(&self) -> cma_connections::github::RepositoryScopeStatus {
+        use cma_connections::github::RepositoryScopeStatus;
+        match self {
+            Self::ScopeSatisfied { .. } => RepositoryScopeStatus::Satisfied,
+            Self::InsufficientScope { .. } | Self::MissingConnection => {
+                RepositoryScopeStatus::NeedsConnection
+            }
+            Self::VerificationUnavailable => RepositoryScopeStatus::Unavailable,
+        }
+    }
+
+    fn report(&self, operation: GitHubRepositoryNeed) -> Box<serde_json::value::RawValue> {
+        #[derive(Serialize)]
+        struct Report<'a> {
+            operation: GitHubRepositoryNeed,
+            #[serde(flatten)]
+            check: &'a GitHubScopeCheck,
+        }
+
+        serde_json::value::to_raw_value(&Report {
+            operation,
+            check: self,
+        })
+        .expect("repository scope assessment is JSON data")
+    }
+
+    fn assessment(
+        &self,
+        connection_id: &str,
+        operation: GitHubRepositoryNeed,
+        checked_at: String,
+    ) -> Option<GitHubAssessment> {
+        self.assessment(connection_id, operation, checked_at)
+    }
+}

@@ -1,0 +1,5 @@
+--- a/src/auth/browser_session_retry.rs
++++ b/src/auth/browser_session_retry.rs
+@@ -24,1 +24,1 @@
+-    current_generation > previous_generation
++    false

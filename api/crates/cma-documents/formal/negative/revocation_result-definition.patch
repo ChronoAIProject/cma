@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -262,3 +262,3 @@
+ pub open spec fn revocation_result(present: bool, result: Result<(), DocumentError>) -> bool {
+-    result == if present { Ok(()) } else { Err(DocumentError::NotFound) }
++    result == if !present { Ok(()) } else { Err(DocumentError::NotFound) }
+ }

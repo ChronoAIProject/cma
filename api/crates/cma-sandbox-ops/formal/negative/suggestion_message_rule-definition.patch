@@ -1,0 +1,5 @@
+--- a/src/suggestion_response_rules_spec.rs
++++ b/src/suggestion_response_rules_spec.rs
+@@ -24,1 +24,1 @@
+-        Some(index) => message_prefix(items@, items@.len() as int, Some(index)),
++        Some(index) => index < items@.len(),

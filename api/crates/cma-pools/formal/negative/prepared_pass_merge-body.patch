@@ -1,0 +1,6 @@
+--- a/src/prepared_pass.rs
++++ b/src/prepared_pass.rs
+@@ -58,2 +58,3 @@
+         (C::Consumption, _) | (_, C::Consumption) => C::Consumption,
++        (C::Cutover, C::Startup) => C::Startup,
+         (C::Cutover, _) | (_, C::Cutover) => C::Cutover,

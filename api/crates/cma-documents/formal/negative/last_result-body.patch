@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -448,3 +448,3 @@
+ ) -> bool {
+-    current == last && same_title && same_digest && same_size
++    current >= last && same_title && same_digest && same_size
+ }

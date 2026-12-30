@@ -1,0 +1,6 @@
+--- a/src/runtime_update_spec.rs
++++ b/src/runtime_update_spec.rs
+@@ -41,3 +41,2 @@
+ pub open spec fn retry_guidance_rule(can_update: bool, same_home: bool, working: bool, result: &str) -> bool {
+-    &&& (can_update ==> result == "Retry the runtime update after reviewing the target image.")
+     &&& (!can_update && !same_home ==> result == "Retry requires a confirmed retained managed home. Contact the deployment operator for recovery help.")

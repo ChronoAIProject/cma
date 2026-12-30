@@ -580,3 +580,150 @@ async fn mongo_access_requests_expire_pending_and_reject_unproved_phase_changes(
         .unwrap();
     client.database(&name).drop().await.unwrap();
 }
+
+// Use the original strict record reader on the actual BSON, then run the owner
+// writer from the same pending snapshot. Only the two clock fields can differ.
+pub(crate) async fn compare_owner_decision(
+    store: &MongoSandboxStore,
+    pending: &AgentAccessRecord,
+    personal: AgentAuthorizationRevision,
+    key: &str,
+) {
+    let filter = doc! {"_id":&pending.id};
+    let raw = store
+        .agent_access_requests
+        .find_one(filter.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    let actual = read(&raw).unwrap();
+    assert_eq!(actual.approved_at.as_ref(), Some(&actual.updated_at));
+    let approve_as_owner = || {
+        store.approve_agent_access(
+            &pending.requester.owner,
+            &pending.requester.agent_id,
+            &pending.id,
+            vec![ServiceId::new("calendar")],
+            &[],
+            personal.clone(),
+            key,
+        )
+    };
+    assert_eq!(approve_as_owner().await.unwrap(), actual);
+    store
+        .agent_access_requests
+        .replace_one(filter, document(pending).unwrap())
+        .await
+        .unwrap();
+    let mut owner = approve_as_owner().await.unwrap();
+    owner.approved_at = actual.approved_at.clone();
+    owner.updated_at = actual.updated_at.clone();
+    assert_eq!(actual, owner);
+    assert_eq!(raw, document(&owner).unwrap());
+}
+
+pub(crate) async fn finish_and_rotate(
+    store: Arc<MongoSandboxStore>,
+    auth: Arc<crate::auth::AuthState>,
+    base: &str,
+    saved: &AgentAccessRecord,
+) {
+    use crate::sandbox::{issue_access_fixture_key, ServiceAccessOwnerTokens};
+    use layer2_core::sandbox::agent_io::{AgentCommandStore, CommandReservationResult};
+    use AgentAccessPhase::*;
+    let claimed = store
+        .claim_access_request("restarted")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(claimed.id, saved.id);
+    let Some(AgentAccessDecision::Approved { authorization, .. }) = &claimed.decision else {
+        panic!("expected approval")
+    };
+    auth.retained_owner_service_authority(&claimed.requester.owner, authorization)
+        .await
+        .unwrap();
+    let lease = claimed.lease.as_ref().unwrap();
+    let applied = store
+        .grant_live_access_request_services(lease)
+        .await
+        .unwrap();
+    let (_, mut sandbox) = store.verify_access_request_lineage(&applied).await.unwrap();
+    let tokens = ServiceAccessOwnerTokens::new(auth, store.clone());
+    assert!(sandbox.needs_service_access_credential());
+    let floor = sandbox.credential.key_generation;
+    for step in 1..=2 {
+        assert_eq!(
+            store
+                .credential_scope_authorization(&sandbox)
+                .await
+                .unwrap()
+                .as_ref(),
+            Some(authorization)
+        );
+        let key = issue_access_fixture_key(base, tokens.clone(), &sandbox).await;
+        assert_eq!(key.generation, floor + step);
+        assert_eq!(key.provider_key_id, format!("replacement-{step}"));
+        sandbox.credential.key_generation = key.generation;
+        sandbox.credential.pending = Some(key.clone());
+        // Simulate the receiver acknowledgement and successful revocation.
+        sandbox
+            .complete_live_credential_delivery(
+                &sandbox.runtime.clone().unwrap(),
+                &key,
+                layer2_core::now_rfc3339(),
+            )
+            .unwrap();
+        assert!(!sandbox.credential.revoke_debt.is_empty());
+        sandbox.credential.revoke_debt.clear();
+        sandbox.validate().unwrap();
+        store.sandboxes.update_one(doc!{"_id":sandbox.id.as_str()},
+            doc!{"$set":crate::store::sandboxes::sandbox_replacement_fields(&sandbox).unwrap()}).await.unwrap();
+        assert!(!sandbox.needs_service_access_credential());
+        if step == 1 {
+            let mut progress = applied.progress.clone();
+            progress.delivered_runtime = sandbox.runtime.clone();
+            progress.delivered_credential = Some(key);
+            store
+                .advance_access_request(lease, Updating, Notifying, progress)
+                .await
+                .unwrap();
+            let notifying = store.prepare_access_notification(lease).await.unwrap();
+            let reservation = store.notification_reservation_for_test(&notifying).await;
+            let fence = notifying.progress.sandbox_operation_fence.unwrap();
+            let CommandReservationResult::Created(command) = store
+                .reserve_command_at_sandbox_fence(reservation, fence)
+                .await
+                .unwrap()
+            else {
+                panic!("expected notification")
+            };
+            let observed = store.prepare_access_notification(lease).await.unwrap();
+            assert_eq!(
+                observed.progress.notification_command_id,
+                Some(command.receipt.envelope.command_id)
+            );
+            // Simulate the notification transport confirming the write.
+            store
+                .advance_access_request(lease, Notifying, Succeeded, observed.progress)
+                .await
+                .unwrap();
+        }
+    }
+    let done = store
+        .agent_access_request(&saved.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(done.phase, Succeeded);
+    assert_eq!(done.decision, saved.decision);
+    assert_eq!(
+        store
+            .get_sandbox(&sandbox.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .credential,
+        sandbox.credential
+    );
+}

@@ -1,0 +1,8 @@
+--- a/src/rules/mongo_write_spec.rs
++++ b/src/rules/mongo_write_spec.rs
+@@ -147,4 +147,3 @@
+     &&& (result == Ok(Some(true))) == (failure is None)
+-    &&& (result == Ok(None)) == confirmed_retry
+-    &&& (result == Err(DocumentError::Unavailable)) == (failure is Some && !confirmed_retry)
++    &&& (failure is Some && !failure->Some_0.unknown) ==> ((result == Ok(None)) == confirmed_retry)
+ }

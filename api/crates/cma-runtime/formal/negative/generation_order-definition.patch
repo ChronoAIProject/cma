@@ -1,0 +1,5 @@
+--- a/src/enforcement_spec.rs
++++ b/src/enforcement_spec.rs
+@@ -71,1 +71,1 @@
+-        result <==> (next.len() >= prior.len() && matches_at(next, prior, 0))
++        result <==> (next.len() > prior.len() && matches_at(next, prior, 0))

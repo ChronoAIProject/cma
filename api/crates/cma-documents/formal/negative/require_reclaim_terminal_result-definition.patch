@@ -1,0 +1,7 @@
+--- a/src/rules/custody_policy_spec.rs
++++ b/src/rules/custody_policy_spec.rs
+@@ -22,3 +22,3 @@
+ pub open spec fn require_reclaim_terminal_result(terminal: bool, result: Result<(), DocumentError>) -> bool {
+-    result == if terminal { Ok(()) } else { Err(DocumentError::Corrupt) }
++    terminal ==> result == Ok(())
+ }

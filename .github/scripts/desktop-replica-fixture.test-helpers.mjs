@@ -77,7 +77,7 @@ export function fixture({mode = 'one', diagnostics = false, output = measurement
     'package-id': pkg, 'package-name': pkg, kind: 'bin', 'build-platform': 'target', 'binary-path': path,
     testcases: Object.fromEntries(tests.map(name => [name, {ignored: true, 'filter-match': {status: 'matches'}}]))});
   writeFileSync(join(directory, 'inventory.json'), JSON.stringify({'rust-build-meta': {'target-directory': target},
-    'rust-suites': {cma: suite('cma::bin/cma', 'cma', binaries.cma, names), runtime: suite('layer4-runtime::bin/layer4-runtime', 'layer4-runtime', binaries.runtime, [child])}}));
+    'rust-suites': {cma: suite('cma::bin/cma', 'cma', binaries.cma, names), runtime: suite('cma-runtime::bin/layer4-runtime', 'cma-runtime', binaries.runtime, [child])}}));
   writeFileSync(join(directory, 'cargo-metadata.json'), JSON.stringify({workspace_root: api, target_directory: target, packages: [], workspace_members: []}));
   writeFileSync(join(directory, 'results.xml'), xml ?? report(mode === 'contracts' ? parents.map((name, i) => ({name, output: parentOutput(name, i)})) : [{name: measurement, output}]));
   writeFileSync(join(directory, 'output.txt'), output);

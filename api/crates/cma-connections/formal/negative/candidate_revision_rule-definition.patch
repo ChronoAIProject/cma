@@ -1,0 +1,12 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -633,8 +633,7 @@
+ pub open spec fn candidate_revision_rule<F: FnOnce(u64) -> u64>(
+     before: u64, overflow: F, result: u64,
+ ) -> bool {
+-    &&& before < u64::MAX ==> result as int == before as int + 1
+-    &&& before == u64::MAX ==> overflow.ensures((before,), result)
++    true
+ }
+
+ #[verifier::prophetic]

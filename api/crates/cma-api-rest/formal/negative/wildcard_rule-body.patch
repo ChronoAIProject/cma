@@ -1,0 +1,7 @@
+--- a/src/entity_tag.rs
++++ b/src/entity_tag.rs
+@@ -73,3 +73,3 @@
+ pub fn entity_tag_wildcard(bytes: &[u8], single: bool) -> bool {
+-    if !single {
++    if single {
+         return false;

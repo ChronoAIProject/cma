@@ -1,0 +1,9 @@
+--- a/src/command_ledger.rs
++++ b/src/command_ledger.rs
+@@ -31,5 +31,5 @@
+         ReplayDecision::Corrupt
+     } else if !same_owner {
+-        ReplayDecision::NotFound
++        ReplayDecision::IdempotencyConflict
+     } else if stored.fingerprint != requested.fingerprint || !same_continuation {
+         ReplayDecision::IdempotencyConflict

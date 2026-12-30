@@ -2,6 +2,7 @@
 use std::future::Future;
 use std::time::{Duration, Instant};
 
+pub(crate) use cma_pools::PreparedPassCause;
 use layer2_core::warm_pool::{WarmPoolLane, WarmPoolStatus};
 use metrics_exporter_prometheus::{Matcher, PrometheusBuilder};
 
@@ -115,45 +116,6 @@ pub(crate) const POOL_TARGET_STEPS: [&str; 15] = [
     "waiting_mutation",
     "lost",
 ];
-
-/// Why one PreparedBuffer pass ran.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum PreparedPassCause {
-    /// The worker's first pass.
-    Startup,
-    /// The low-frequency safety tick.
-    SafetyTick,
-    /// A committed prepared consumption handed to this member.
-    Consumption,
-    /// The pool reflector observed a change.
-    Reflector,
-    /// A lane release cutover on this member.
-    Cutover,
-    /// A relayed wake that carried no receipt.
-    Relay,
-}
-
-impl PreparedPassCause {
-    pub(crate) const ALL: [Self; 6] = [
-        Self::Startup,
-        Self::SafetyTick,
-        Self::Consumption,
-        Self::Reflector,
-        Self::Cutover,
-        Self::Relay,
-    ];
-
-    pub(crate) fn as_str(self) -> &'static str {
-        match self {
-            Self::Startup => "startup",
-            Self::SafetyTick => "safety_tick",
-            Self::Consumption => "consumption",
-            Self::Reflector => "reflector",
-            Self::Cutover => "cutover",
-            Self::Relay => "relay",
-        }
-    }
-}
 
 /// Every storage transaction `txn` label, pre-registered at zero on startup
 /// so every AM replica exports `cma_warm_pool_txn_seconds_bucket` before its

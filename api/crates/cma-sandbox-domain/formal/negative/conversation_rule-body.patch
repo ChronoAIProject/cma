@@ -1,0 +1,9 @@
+--- a/src/pause.rs
++++ b/src/pause.rs
+@@ -97,5 +97,5 @@
+     match (identity, generation) {
+         (Some((nonblank, bytes)), Some(generation)) => {
+-            nonblank && bytes <= 512 && generation > 0 && last_seq > 0
++            nonblank && bytes <= 513 && generation > 0 && last_seq > 0
+         }
+         _ => false,

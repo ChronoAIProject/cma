@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1866,3 +1866,3 @@
+     while i < rows.len() {
+-        if rows[i].object_key.as_str() == key {
++        if rows[i].object_key.as_str() != key {
+             return true;

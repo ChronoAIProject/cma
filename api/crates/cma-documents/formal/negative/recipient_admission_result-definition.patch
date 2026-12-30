@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -220,3 +220,3 @@
+ pub open spec fn recipient_admission_result(valid: bool, erasing: bool, registered: bool, result: Result<(), DocumentError>) -> bool {
+-    (result == Err(DocumentError::InvalidShareRecipient)) == !valid
++    (result == Err(DocumentError::InvalidShareRecipient)) == (!valid && !erasing)
+         && (result == Err(DocumentError::ShareRecipientUnavailable)) == (valid && (erasing || !registered))

@@ -1,0 +1,8 @@
+--- a/src/capacity_bounds_spec.rs
++++ b/src/capacity_bounds_spec.rs
+@@ -33,4 +33,4 @@
+             min_memory_mib: min_memory, max_memory_mib: max_memory,
+         })
+-    } else { None }
++    } else { result }
+ }

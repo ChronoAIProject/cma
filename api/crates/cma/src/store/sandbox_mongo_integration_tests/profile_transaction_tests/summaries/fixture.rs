@@ -1,4 +1,5 @@
 use super::*;
+use layer2_core::profiles::PublicValueTestScanner;
 
 pub(super) const KINDS: [&str; 3] = ["agent", "workspace", "sandbox"];
 pub(super) fn id(kind: &str, number: usize) -> String {
@@ -74,7 +75,7 @@ pub(super) async fn seed(
                     crate::store::sandbox_profiles::document(&profile).unwrap(),
                     serde_json::to_value(
                         profile
-                            .publish(1, NOW.into(), bounds(), &([] as [String; 0]))
+                            .publish(1, NOW.into(), bounds(), &PublicValueTestScanner([]))
                             .await
                             .unwrap(),
                     )
@@ -212,7 +213,7 @@ pub(super) fn routes(store: Arc<MongoProfileStore>) -> Router {
         )),
         layer1_public::rest::ProfileRoutePolicy {
             capacity_bounds: bounds(),
-            public_value_scanner: Arc::new([] as [String; 0]),
+            public_value_scanner: Arc::new(PublicValueTestScanner([])),
         },
     ))
 }

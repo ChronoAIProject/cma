@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -214,7 +214,7 @@
+ pub open spec fn ordinary_binding_target(target: &ResourceTarget, out: Option<(&AgentId, bool)>) -> bool {
+     match target {
+         ResourceTarget::Agent { agent_id } =>
+-            out is Some && out->Some_0.0 == agent_id && !out->Some_0.1,
++            out is Some && out->Some_0.0 == agent_id && out->Some_0.1,
+         _ => out is None,
+     }
+ }

@@ -1,0 +1,5 @@
+--- a/src/admission.rs
++++ b/src/admission.rs
+@@ -299,1 +299,1 @@
+-        InstallPhase::Completed if !request || !receipt => Some(InstallCorruption::Receipt),
++        InstallPhase::Completed if !request => Some(InstallCorruption::Receipt),

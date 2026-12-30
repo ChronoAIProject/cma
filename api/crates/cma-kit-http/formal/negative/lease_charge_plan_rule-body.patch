@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -371,7 +371,7 @@
+     started: T,
+ ) -> LeaseCharge<'a, T> {
+     LeaseCharge {
+-        key,
++        key: "other",
+         limit,
+         tokens: measured_lease_batch(limit, window, in_flight),
+         started,

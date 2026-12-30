@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -22,3 +22,3 @@
+ pub open spec fn request_is_sampled(enabled: bool, read_method: bool, status: u16, identified: bool, read_action: bool, operational_route: bool, result: bool) -> bool {
+-    result == ((enabled && identified) && (status == 200 && read_action) && (read_method && operational_route))
++    result ==> ((enabled && identified) && (status == 200 && read_action) && (read_method && operational_route))
+ }

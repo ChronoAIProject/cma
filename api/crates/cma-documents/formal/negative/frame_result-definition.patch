@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -199,3 +199,3 @@
+ pub open spec fn frame_result(fenced: bool, version: u64, result: bool) -> bool {
+-    result == if fenced { version == 2 } else { 1 <= version <= 2 }
++    result == if fenced { version == 1 } else { 1 <= version <= 2 }
+ }

@@ -1,0 +1,7 @@
+--- a/src/runtime_proof_rules.rs
++++ b/src/runtime_proof_rules.rs
+@@ -84,3 +84,3 @@
+     pub fn release_capacity(&self) -> usize {
+-        if self.candidate.is_some() { 1 } else { 32 }
++        if self.candidate.is_some() { 1 } else { 31 }
+     }

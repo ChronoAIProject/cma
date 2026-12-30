@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -84,7 +84,7 @@
+ }
+
+ pub open spec fn applying_binding_rule(revision: u64, scheduled: bool, result: bool) -> bool {
+-    !result <==> (revision == 0 || !scheduled)
++    true
+ }
+
+ pub open spec fn escaped_width_rule(byte: u8, result: usize) -> bool {

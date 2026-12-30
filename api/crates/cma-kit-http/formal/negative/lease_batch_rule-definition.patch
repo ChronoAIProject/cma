@@ -1,0 +1,24 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -39,20 +39,7 @@
+ }
+
+ pub open spec fn lease_batch_rule(limit: u32, history: u32, in_flight: u32, result: u32) -> bool {
+-    let twentieth = limit as int / 20;
+-    let sixtieth = limit as int / 60;
+-    let ceiling = if twentieth >= 1 { twentieth } else { 1 };
+-    let floor = if limit < 60 { 1int }
+-        else if limit < 1_000 {
+-            if sixtieth < 2 { 2int } else if sixtieth > 3 { 3int } else { sixtieth }
+-        } else {
+-            if sixtieth < 3 { 3int } else if sixtieth > 16 { 16int } else { sixtieth }
+-        };
+-    let lower = if floor < ceiling { floor } else { ceiling };
+-    let demand = if history >= in_flight { history as int } else { in_flight as int };
+-    &&& lower <= result as int <= ceiling
+-    &&& ((result as int) < demand ==> result as int == ceiling)
+-    &&& ((result as int) > demand ==> result as int == lower)
++    true
+ }
+
+ pub open spec fn v4_rule(a: u8, b: u8, c: u8, result: bool) -> bool {

@@ -1,0 +1,9 @@
+--- a/src/budget/ledger_spec.rs
++++ b/src/budget/ledger_spec.rs
+@@ -155,5 +155,5 @@
+         let locked = (spent != 0 || prior.reserved != 0) && prior.token_units != Some(units);
+         if !accounting_day_available(prior, &policy.day_timezone, day) || locked || reserved > u64::MAX {
+-            result == Err(BudgetError::Unavailable) && *current == *prior
++            result == Err(BudgetError::Unavailable) && current.spent == prior.spent
+         } else if spent + reserved > policy.owner_day_limit {
+             result == Err(BudgetError::OwnerExhausted) && *current == *prior

@@ -202,13 +202,47 @@ def check_source_includes(path, raw, spelling, values, files, is_client):
     return valid_spec_includes
 
 
-def allowed_attribute(raw_inner, inner_sp, is_inner, is_spec, is_client, raw_after, after_index, valid_spec_includes):
+def ghost_trait_spec(raw, start):
+    """Recognize a single spec-only trait item, guarded out of the Rust build."""
+    prefix = ["::", "vstd", "::", "prelude", "::", "verus_trait_impl", "!", "{"]
+    try:
+        opening = raw.index("{", start, start + 11)
+    except ValueError:
+        return False
+    if collapse_colons(raw[start:opening+1]) != prefix:
+        return False
+    end = balanced_end(raw, opening)
+    if end is None:
+        return False
+    item = raw[opening+1:end]
+    if item[:1] in (["open"], ["closed"]):
+        item = item[1:]
+    if item[:2] != ["spec", "fn"] or item[3:4] != ["("]:
+        return False
+    params = balanced_end(item, 3)
+    if params is None:
+        return False
+    try:
+        body = item.index("{", params + 1)
+    except ValueError:
+        return False
+    return (balanced_end(item, body) == len(item) - 1
+            and all(token not in {"fn", "impl", "trait", "static", "const", "unsafe"}
+                    for token in item[params+1:]))
+
+
+def allowed_attribute(raw_inner, inner_sp, is_inner, is_spec, is_client, raw, after_index, valid_spec_includes):
     if is_spec:
         return not is_inner and collapse_colons(raw_inner) == ["verifier", "::", "prophetic"]
     if not is_inner and raw_inner == ["cfg", "(", "test", ")"]:
         return True
     if not is_inner and not is_client and raw_inner == ["cfg", "(", "verus_keep_ghost", ")"]:
-        return collapse_colons(raw_after[:9])[:len(GHOST_PRELUDE)] == GHOST_PRELUDE or after_index in valid_spec_includes
+        return (collapse_colons(raw[after_index:after_index+9])[:len(GHOST_PRELUDE)] == GHOST_PRELUDE
+                or after_index in valid_spec_includes or ghost_trait_spec(raw, after_index)
+                or collapse_colons(raw[after_index:after_index+12])[:7] in (
+                    ["::", "vstd", "::", "prelude", "::", "proof", "!"],
+                    ["::", "vstd", "::", "prelude", "::", "proof_decl", "!"],
+                ))
     if is_inner and raw_inner == ["cfg_attr", "(", "verus_keep_ghost", ",", "feature", "(", "proc_macro_hygiene", ")", ")"]:
         return True
     if not is_inner and raw_inner == ["cfg_attr", "(", "verus_keep_ghost", ",", "allow", "(", "unused", ",", "verus_impl_method_marker", ")", ")"]:
@@ -258,7 +292,7 @@ def check_conditionals(path, significant, raw, spelling, is_client, valid_spec_i
         attr_head = inner_sp[0] if inner_sp else ""
         if attr_head == "verifier" or attr_head.startswith("cfg") or "verus_keep_ghost" in inner_sp:
             ok = allowed_attribute(raw[bracket + 1:end], inner_sp, bracket == index + 2, is_spec, is_client,
-                                   raw[end + 1:end + 10], end + 1, valid_spec_includes)
+                                   raw, end + 1, valid_spec_includes)
             require(ok, "INV-CFG", reason)
             if "verus_keep_ghost" in inner_sp:
                 allowed_vkg.add(bracket + 1 + inner_sp.index("verus_keep_ghost"))

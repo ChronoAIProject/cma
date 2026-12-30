@@ -1,5 +1,6 @@
 //! Executed by the authenticated Agent Manager Mongo fixture.
 use super::super::sandbox_mongo::MongoProfileStore;
+use layer2_core::profiles::PublicValueTestScanner;
 use layer2_core::profiles::*;
 use layer2_core::{AgentProfileId, SubjectId};
 use mongodb::{bson::doc, Client};
@@ -13,7 +14,7 @@ pub(super) async fn verify(client: &Client, database: &str) {
         min_memory_mib: 1,
         max_memory_mib: 8192,
     };
-    let scanner = Arc::new(["SECRET_TOKEN".to_owned()]);
+    let scanner = Arc::new(PublicValueTestScanner(["SECRET_TOKEN".to_owned()]));
     let snapshots = PrivateProfileCreationService::new(store.clone(), bounds, scanner.clone());
     let owner = SubjectId::new("profile-owner");
     let revision = snapshots

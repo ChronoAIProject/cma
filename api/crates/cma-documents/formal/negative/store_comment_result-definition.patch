@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1119,3 +1119,3 @@
+     if before.len() >= 256 { result == Err(DocumentError::Capacity) && after == before }
+-    else if !present { result == Err(DocumentError::Invalid) && after == before }
++    else if !present { after == before }
+     else { result == Ok(()) && after == before.push(DocumentComment { document_revision: revision, ..value }) }

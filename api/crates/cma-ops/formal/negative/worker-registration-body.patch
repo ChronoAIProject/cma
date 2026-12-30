@@ -1,0 +1,8 @@
+--- a/src/decisions.rs
++++ b/src/decisions.rs
+@@ -80,4 +80,4 @@
+ ) -> WorkerRegistration {
+-    if enabled && !has_provider {
++    if enabled && !has_provider && !(blank_deployment || nil_incarnation) {
+         WorkerRegistration::MissingProvider
+     } else if blank_deployment || nil_incarnation {

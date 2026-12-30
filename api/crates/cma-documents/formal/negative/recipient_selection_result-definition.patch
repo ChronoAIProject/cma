@@ -1,0 +1,9 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -911,5 +911,3 @@
+ pub open spec fn recipient_selection_result<T>(hit: Option<T>, erasing: bool, result: Option<Option<T>>) -> bool {
+-    (result is None) == (hit is None)
+-        && (result == Some(None)) == (hit is Some && erasing)
+-        && (hit is Some ==> (result == Some(hit)) == !erasing)
++    if erasing { result is None || result == Some(None) } else { (result is None) == (hit is None) && (hit is Some ==> result == Some(hit)) }
+ }

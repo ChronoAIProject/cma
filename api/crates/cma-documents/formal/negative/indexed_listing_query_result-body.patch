@@ -1,0 +1,9 @@
+--- a/src/rules/mongo_listing_review.rs
++++ b/src/rules/mongo_listing_review.rs
+@@ -97,5 +97,5 @@
+         strictly_after,
+         search: listing_search(search),
+-        fetch: query.limit() as i64 + 1,
++        fetch: query.limit() as i64,
+     }
+ }

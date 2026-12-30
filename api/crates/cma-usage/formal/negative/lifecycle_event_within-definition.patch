@@ -1,0 +1,8 @@
+--- a/src/sandbox_usage_spec.rs
++++ b/src/sandbox_usage_spec.rs
+@@ -52,4 +52,4 @@
+
+ pub open spec fn event_within_rule(event: &UsageEvent, from: u64, to: u64, result: Result<UsageTotals, UsageError>) -> bool {
+-    usage_amount::usage_within_rule(&event.allocation, Range { from: event.started_at, to: event.ended_at }, Range { from, to }, result)
++    usage_amount::usage_within_rule(&event.allocation, Range { from: event.started_at, to: event.ended_at }, Range { from, to }, result) || (from > to && result == Ok(event.quantity))
+ }

@@ -1,0 +1,5 @@
+--- a/src/enforcement_spec.rs
++++ b/src/enforcement_spec.rs
+@@ -220,1 +220,1 @@
+-        result <==> same_bytes(value, expected)
++        result <==> matches_at(value, expected, 0)

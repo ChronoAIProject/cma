@@ -1,0 +1,9 @@
+--- a/src/sandbox_usage/transition.rs
++++ b/src/sandbox_usage/transition.rs
+@@ -15,5 +15,5 @@
+         cpu_millis: 0,
+         memory_mib: 0,
+-        ..allocation
++        disk_gib: 0,
+     }
+ }

@@ -1,0 +1,6 @@
+--- a/src/rules/mongo_records_spec.rs
++++ b/src/rules/mongo_records_spec.rs
+@@ -10,3 +10,2 @@
+     &&& result.len() == shares.len()
+-    &&& forall|i: int| 0 <= i < shares.len() ==> #[trigger] result[i]@ == shares[i].subject@
+ }

@@ -1,0 +1,7 @@
+--- a/src/warm_pool/model_spec.rs
++++ b/src/warm_pool/model_spec.rs
+@@ -23,3 +23,3 @@
+ pub open spec fn status_requires_empty(s: WarmPoolStatus,r: bool) -> bool { r == (s is Removing || s is Retired) }
+-pub open spec fn machine_lane(s: WarmPoolLane,r: bool) -> bool { r == (s is Machine) }
++pub open spec fn machine_lane(s: WarmPoolLane,r: bool) -> bool { r == (s is Machine) || (s is Agent) }
+ pub open spec fn lane_from_flag(machine: bool, r: WarmPoolLane) -> bool { (r is Machine) == machine }

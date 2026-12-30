@@ -1,0 +1,6 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -267,3 +267,2 @@
+         || !seal.generic_leaves
+-        || seal.leaf_bytes as u128 != seal.segment.entries as u128 * 32
+         || seal.digest_version != SEGMENT_DIGEST_VERSION

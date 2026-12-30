@@ -1,0 +1,7 @@
+--- a/src/resource_access/share_spec.rs
++++ b/src/resource_access/share_spec.rs
+@@ -34,3 +34,3 @@
+         ResourceSelector::Sandbox { sandbox_id } => result.sandbox.is_some()
+-            && (result.sandbox->Some_0)@ == sandbox_id.0@,
++            && (!valid || (result.sandbox->Some_0)@ == sandbox_id.0@),
+     }

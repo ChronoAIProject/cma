@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1511,3 +1511,3 @@
+ ) -> Result<(), DocumentError> {
+-    if current == owner && exact && reference {
++    if current == owner && exact  {
+         Ok(())

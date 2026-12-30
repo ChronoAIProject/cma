@@ -2,7 +2,11 @@
 use super::{AgentSandboxConfig, NativePoolSpec, Result};
 use serde::{Deserialize, Serialize};
 
-pub use cma_runtime_wire::agent_sandbox::pool::pod_policy::NativeFsGroupChangePolicy;
+/// Pinned Kubernetes setting used by native pool templates.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum NativeFsGroupChangePolicy {
+    OnRootMismatch,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

@@ -1,0 +1,8 @@
+--- a/src/admission_spec.rs
++++ b/src/admission_spec.rs
+@@ -19,4 +19,4 @@
+
+ pub open spec fn reserve_fits_rule(reserve: Option<u32>, ceiling: Option<u32>, result: bool) -> bool {
+-    result <==> (reserve is None || ceiling is None || reserve->Some_0 <= ceiling->Some_0)
++    !result ==> !(reserve is None || ceiling is None || reserve->Some_0 <= ceiling->Some_0)
+ }

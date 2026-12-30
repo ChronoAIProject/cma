@@ -72,7 +72,7 @@ impl AgentCommandService {
     /// again and records the use in the reservation's own transaction, so a
     /// grant that ended in between admits nothing. No credential is read,
     /// and nothing but the message text comes from outside.
-    pub(crate) async fn admit_guild_launch(
+    pub async fn admit_guild_launch(
         &self,
         admission: &GuildLaunchAdmission,
         text: &str,
@@ -141,7 +141,7 @@ impl AgentCommandService {
     ///
     /// A reserved interrupt is a request. The turn has stopped when its own
     /// command says so.
-    pub(crate) async fn stop_guild_launch(
+    pub async fn stop_guild_launch(
         &self,
         grant: &GuildLaunchGrant,
         target: TargetedResponse,

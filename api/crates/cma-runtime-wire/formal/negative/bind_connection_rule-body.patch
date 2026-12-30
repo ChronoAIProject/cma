@@ -1,0 +1,7 @@
+--- a/src/workspace/construction.rs
++++ b/src/workspace/construction.rs
+@@ -189,3 +189,3 @@
+ ) -> WorkspaceRequest {
+-    request.repository_connection_id = connection;
++    request.repository_connection_id = None;
+     request

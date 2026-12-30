@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -510,3 +510,3 @@
+ ) -> bool {
+-    !enabled || platform && (default_policy || owners != 0)
++    !enabled || default_policy || owners != 0
+ }

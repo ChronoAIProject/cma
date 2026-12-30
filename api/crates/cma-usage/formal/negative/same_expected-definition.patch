@@ -1,0 +1,7 @@
+--- a/src/completeness_contract_spec.rs
++++ b/src/completeness_contract_spec.rs
+@@ -457,3 +457,3 @@
+ pub open spec fn expected_match(left: &Expected<'_>, right: &Expected<'_>) -> bool {
+-    left.dimension == right.dimension && left.interval == right.interval && resource_same(left.resource, right.resource)
++    left.dimension == right.dimension && resource_same(left.resource, right.resource)
+ }

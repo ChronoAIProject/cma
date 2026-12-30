@@ -1,0 +1,9 @@
+--- a/src/resource_access/share_links/recipient_input_selection_spec.rs
++++ b/src/resource_access/share_links/recipient_input_selection_spec.rs
+@@ -14,6 +14,5 @@
+             let count = subjects@.len();
+             let end = if count <= 100 { count as int } else { 101 };
+             &&& ids@.len() == end
+-            &&& ids@ == subjects@.subrange(0, end)
+         },
+         _ => false,

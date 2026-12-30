@@ -1,0 +1,9 @@
+--- a/src/budget/period.rs
++++ b/src/budget/period.rs
+@@ -453,5 +453,5 @@
+     now: u64,
+ ) -> AdmissionPlan {
+-    if contains_closure(ledger, ClosureReason::SpendStop) {
++    if contains_closure(ledger, ClosureReason::SpendWarning) {
+         return AdmissionPlan::Refuse {
+             reason: BudgetError::PlatformExhausted,

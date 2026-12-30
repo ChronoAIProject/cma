@@ -1,0 +1,7 @@
+--- a/src/rules/store_policy.rs
++++ b/src/rules/store_policy.rs
+@@ -17,3 +17,3 @@
+ pub fn require_delete_transaction(enabled: bool) -> Result<(), DocumentError> {
+-    if enabled {
++    if !enabled {
+         Ok(())

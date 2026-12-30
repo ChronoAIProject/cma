@@ -1,0 +1,7 @@
+--- a/src/stale_turn_image_spec.rs
++++ b/src/stale_turn_image_spec.rs
+@@ -30,3 +30,3 @@
+ pub open spec fn image_bytes_equal(left: Seq<u8>, right: Seq<u8>) -> bool {
+-    left == right
++    left != right
+ }

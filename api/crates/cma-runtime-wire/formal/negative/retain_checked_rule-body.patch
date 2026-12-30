@@ -1,0 +1,7 @@
+--- a/src/runtime_ledger_collection.rs
++++ b/src/runtime_ledger_collection.rs
+@@ -332,3 +332,3 @@
+     pub fn retain_if<T>(value: T, checked: bool) -> Option<T> {
+-        if checked {
++        if !checked {
+             Some(value)

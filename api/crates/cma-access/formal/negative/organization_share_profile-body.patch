@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -863,7 +863,7 @@
+     selector: &ResourceSelector,
+     access: OrganizationShareGrant,
+ ) -> CapabilityGrant {
+-    shared_grant(matches!(selector, ResourceSelector::Sandbox { .. }), access)
++    shared_grant(true, access)
+ }
+
+ // Rule — The share grants only its viewing and interaction profile. A narrow

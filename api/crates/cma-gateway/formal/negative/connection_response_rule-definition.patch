@@ -1,0 +1,7 @@
+--- a/src/rules/transport_spec.rs
++++ b/src/rules/transport_spec.rs
+@@ -18,3 +18,3 @@
+     &&& (result is Forbidden) == authorization_refused
+-    &&& (result is Missing) == (status == 404)
++    &&& (result is Missing) ==> (status == 404)
+     &&& (result is Unsupported) == invalid_success

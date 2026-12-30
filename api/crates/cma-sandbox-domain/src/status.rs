@@ -18,8 +18,6 @@ macro_rules! transition_error {
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
-#[cfg_attr(not(verus_keep_ghost), serde(rename_all = "snake_case"))]
 pub enum SandboxStatus {
     Provisioning,
     Active,
@@ -30,6 +28,38 @@ pub enum SandboxStatus {
     Retiring,
     Failed,
     Retired,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(
+    remote = "SandboxStatus",
+    rename = "SandboxStatus",
+    rename_all = "snake_case"
+)]
+enum SandboxStatusWire {
+    Provisioning,
+    Active,
+    Pausing,
+    Paused,
+    Reviving,
+    Rotating,
+    Retiring,
+    Failed,
+    Retired,
+}
+
+impl Serialize for SandboxStatus {
+    // formal: blocked — Serde remote derive supplies the Sandbox status tag codec. | sandbox_transitions
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        SandboxStatusWire::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for SandboxStatus {
+    // formal: blocked — Serde remote derive supplies the Sandbox status tag codec. | sandbox_transitions
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        SandboxStatusWire::deserialize(deserializer)
+    }
 }
 
 impl SandboxStatus {

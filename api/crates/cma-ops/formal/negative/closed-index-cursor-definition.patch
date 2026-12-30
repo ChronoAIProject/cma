@@ -1,0 +1,7 @@
+--- a/src/decisions_spec.rs
++++ b/src/decisions_spec.rs
+@@ -79,3 +79,3 @@
+ pub open spec fn closed_index_cursor_rule(id: i64, closed: bool) -> bool {
+-    closed == (id == 0)
++    closed ==> id == 0
+ }

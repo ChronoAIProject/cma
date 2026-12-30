@@ -57,7 +57,7 @@ async fn manifest() -> Manifest {
         exclusion: receipt,
         custody: custody.policy().await.unwrap(),
         schema_sha256: schema_sha256(),
-        external: vec![],
+        external_objects: vec![],
         files: vec![],
         database: crate::store::retirement_archive::manifest_collections()
             .iter()

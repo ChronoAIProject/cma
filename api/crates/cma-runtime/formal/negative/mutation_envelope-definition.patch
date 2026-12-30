@@ -1,0 +1,5 @@
+--- a/src/admission_spec.rs
++++ b/src/admission_spec.rs
+@@ -15,1 +15,1 @@
+-        result <==> lowercase_hex(operation, 64) && 1 <= action_length <= 64 && 1 <= origin <= accepted
++        result <==> lowercase_hex(operation, 0) && 1 <= action_length <= 64 && 1 <= origin <= accepted

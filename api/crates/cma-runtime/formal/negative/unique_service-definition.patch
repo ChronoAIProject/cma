@@ -1,0 +1,5 @@
+--- a/src/enforcement_spec.rs
++++ b/src/enforcement_spec.rs
+@@ -280,1 +280,1 @@
+-        &&& (second.is_some() ==> result.is_none())
++        &&& (second.is_some() ==> result == first)

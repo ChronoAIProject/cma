@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -894,3 +894,3 @@
+     while i < shares.len() {
+-        if shares[i].subject.as_str() == subject {
++        if true {
+             return Some(shares[i].permission);

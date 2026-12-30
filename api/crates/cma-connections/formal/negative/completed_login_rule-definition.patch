@@ -1,0 +1,14 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -693,10 +693,7 @@
+ pub open spec fn completed_login_rule<T>(
+     observed: Result<(T, bool), LoginFailure>, result: Result<T, LoginFailure>,
+ ) -> bool {
+-    &&& (result is Ok) <==> (observed is Ok && observed->Ok_0.1)
+-    &&& (result is Ok) ==> result->Ok_0 == observed->Ok_0.0
+-    &&& (observed is Err) ==> result == Err(observed->Err_0)
+-    &&& (observed is Ok && !observed->Ok_0.1) ==> result == Err(LoginFailure::Failed)
++    true
+ }
+
+ pub open spec fn repository_prerequisite_rule<T>(

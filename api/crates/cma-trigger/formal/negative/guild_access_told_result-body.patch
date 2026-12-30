@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2576,3 +2576,3 @@
+     match (noticed, turn) {
+-        (Some(noticed), Some(turn)) => granted && noticed == turn,
++        (Some(noticed), Some(turn)) => granted && noticed >= turn,
+         _ => false,

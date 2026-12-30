@@ -1,0 +1,9 @@
+--- a/src/rules/mongo_listing_review_spec.rs
++++ b/src/rules/mongo_listing_review_spec.rs
+@@ -7,5 +7,5 @@
+ pub open spec fn listing_search_result(search: Option<&str>, result: Option<&str>) -> bool {
+     let present = search is Some && search->Some_0@.len() > 0;
+-    result == if present { search } else { None }
++    present ==> result == search
+ }
+ 

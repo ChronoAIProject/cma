@@ -1,0 +1,9 @@
+--- a/src/budget/period.rs
++++ b/src/budget/period.rs
+@@ -544,5 +544,5 @@
+     );
+     ledger.settings_revision = ledger.settings_revision.max(revision);
+-    ledger.evaluated_at = now;
++    ledger.evaluated_at = revision;
+     evaluation
+ }

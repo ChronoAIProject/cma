@@ -1,0 +1,9 @@
+--- a/src/rules/baseline_review_spec.rs
++++ b/src/rules/baseline_review_spec.rs
+@@ -74,5 +74,5 @@
+         && observed->Some_0.bytes == requested.bytes;
+     let valid = key is Some && key->Some_0@ == expected_key@ && equal;
+-    result == if valid { Ok(()) } else { Err(DocumentError::Corrupt) }
++    valid ==> result == Ok(())
+ }
+ 

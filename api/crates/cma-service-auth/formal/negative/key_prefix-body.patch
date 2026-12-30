@@ -1,0 +1,7 @@
+--- a/src/service_key/prefix.rs
++++ b/src/service_key/prefix.rs
+@@ -20,3 +20,3 @@
+             && bytes[7] == b'g'
+-            && bytes[8] == b'_')
++            && bytes[8] == b'-')
+ }

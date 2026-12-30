@@ -1,0 +1,9 @@
+--- a/src/readiness.rs
++++ b/src/readiness.rs
+@@ -136,5 +136,5 @@
+     match (current, expected) {
+         (Some(current), Some(expected)) => current == expected,
+-        (None, None) => true,
++        (None, None) => false,
+         _ => false,
+     }

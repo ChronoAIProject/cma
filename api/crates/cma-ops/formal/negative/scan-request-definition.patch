@@ -1,0 +1,7 @@
+--- a/src/decisions_spec.rs
++++ b/src/decisions_spec.rs
+@@ -41,3 +41,3 @@
+ pub open spec fn scan_request_rule(cursor: Option<&str>, request: ScanRequest<'_>) -> bool {
+-    request.cursor == cursor && request.limit == 20
++    request.cursor == cursor && request.limit <= 20
+ }

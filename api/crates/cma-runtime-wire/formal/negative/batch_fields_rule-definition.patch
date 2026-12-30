@@ -1,0 +1,7 @@
+--- a/src/runtime_ledger_collection_spec.rs
++++ b/src/runtime_ledger_collection_spec.rs
+@@ -91,3 +91,3 @@
+     &&& observation.groups@.len() == request.groups@.len() == observation.evidence@.len()
+-    &&& 1 <= observation.dependencies_read <= 256
++    &&& 1 <= observation.dependencies_read <= 257
+     &&& 1 <= observation.source_bytes <= 16777216

@@ -27,7 +27,7 @@ pub(super) async fn service(
             .unwrap(),
     );
     let activity = Arc::new(
-        MongoActivityStore::open(
+        crate::store::activity::open(
             client,
             &seed.database,
             std::time::Duration::from_secs(86400),

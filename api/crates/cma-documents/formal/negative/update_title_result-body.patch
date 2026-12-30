@@ -1,0 +1,6 @@
+--- a/src/rules/edit.rs
++++ b/src/rules/edit.rs
+@@ -29,3 +29,2 @@
+     if let Some(requested) = &update.title {
+-        *title = requested.clone();
+         *search = lowercase;

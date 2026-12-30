@@ -1,0 +1,11 @@
+--- a/src/range.rs
++++ b/src/range.rs
+@@ -29,7 +29,7 @@
+         let from = self.from.max(other.from);
+         Self {
+             from,
+-            to: self.to.min(other.to).max(from),
++            to: from,
+         }
+     }
+ }

@@ -1,0 +1,9 @@
+--- a/src/decisions_spec.rs
++++ b/src/decisions_spec.rs
+@@ -3,5 +3,5 @@
+ pub open spec fn scan_page_rule(pages: usize, next: Option<usize>) -> bool {
+     match next {
+-        Some(next) => pages < 4096 && next as int == pages + 1,
++        Some(next) => pages < 4096 && next as int <= pages + 1,
+         None => pages >= 4096,
+     }

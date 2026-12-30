@@ -9,6 +9,7 @@ use crate::store::workspace_admission::{
     commit::{live_workspace_operation_claim, parse_removal_children},
     ApplyError,
 };
+use cma_operation_runner::removal::{removal_cascade, RemovalCascade};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{
     AgentControlResult, AgentControlTarget, AgentDeleteRequest, AgentStopRequest,
@@ -152,15 +153,15 @@ async fn advance_in_scope(
     let trees = workspace_rows(scope, &store.worktrees, workspace).await?;
     let agents = workspace_rows(scope, &store.agents, workspace).await?;
     let children = parse_removal_children(workspace, trees, agents)?;
-    if row.get_document("workspace_removal_victims").ok() != Some(&children.identities()) {
-        return Err(conflict());
-    }
-    if children.is_terminal() {
-        return Ok(CascadeProgress::Terminal(children.agents));
-    }
-
-    if lease.phase == OpExecPhase::FencingRollback {
-        return Ok(CascadeProgress::Pending { admitted: false });
+    match removal_cascade(
+        children.matches_admitted(row.get_document("workspace_removal_victims").ok()),
+        children.is_terminal(),
+        lease.phase == OpExecPhase::FencingRollback,
+    ) {
+        RemovalCascade::Refuse => return Err(conflict()),
+        RemovalCascade::Terminal => return Ok(CascadeProgress::Terminal(children.agents)),
+        RemovalCascade::WaitForFinality => return Ok(CascadeProgress::Pending { admitted: false }),
+        RemovalCascade::StageChildControls => {}
     }
 
     let locked_parent = scope

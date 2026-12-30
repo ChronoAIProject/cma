@@ -1,0 +1,7 @@
+--- a/src/selection_spec.rs
++++ b/src/selection_spec.rs
+@@ -26,3 +26,3 @@
+     &&& (r is Reuse) == same
+-    &&& (r matches PreviousPoolAction::Disable { replicas } && replicas == 0) == disable
++    &&& (r is Disable) == disable
+     &&& (r is Keep) == (!same && !disable)

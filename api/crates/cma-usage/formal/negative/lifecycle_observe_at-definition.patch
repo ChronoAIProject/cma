@@ -1,0 +1,9 @@
+--- a/src/sandbox_usage_spec.rs
++++ b/src/sandbox_usage_spec.rs
+@@ -208,5 +208,5 @@
+             Ok(Some((state, event))) => first_observation_rule(input, created_at, Ok((state, event))),
+             Ok(None) => false,
+-            Err(error) => first_observation_rule(input, created_at, Err(error)),
++            Err(error) => first_observation_rule(input, created_at, Err(error)) || error == UsageError::Conflict,
+         },
+         Some(previous) => match result {

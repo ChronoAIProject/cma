@@ -1,0 +1,7 @@
+--- a/src/agent_spec.rs
++++ b/src/agent_spec.rs
+@@ -174,3 +174,3 @@
+ pub open spec fn agent_remove_construction(request: &AgentHomeRemoveRequest, operation_id: &String, agent_id: &AgentSlot) -> bool {
+-    &&& request.operation_id@ == operation_id@
++    &&& true
+     &&& request.request_sha256@.len() == 0

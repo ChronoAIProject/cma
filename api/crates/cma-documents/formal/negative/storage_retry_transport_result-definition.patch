@@ -1,0 +1,9 @@
+--- a/src/rules/transport_review_spec.rs
++++ b/src/rules/transport_review_spec.rs
+@@ -10,5 +10,5 @@
+ 
+ pub open spec fn storage_retry_transport_result(connect: bool, timeout: bool, request: bool, body: bool, result: bool) -> bool {
+-    result == ([connect, timeout, request, body]@.contains(true))
++    result ==> [connect, timeout, request, body]@.contains(true)
+ }
+ 

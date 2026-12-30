@@ -14,7 +14,10 @@ mod scheduler;
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at an isolated local replica set"]
 async fn owner_stop_without_capability_then_restart_with_retained_history() {
     for segmented in [false, true] {
-        Box::pin(exercise_owner_stop_restart(false, segmented, false, None)).await;
+        Box::pin(exercise_owner_stop_restart(
+            false, segmented, false, None, false,
+        ))
+        .await;
     }
 }
 
@@ -27,7 +30,10 @@ async fn historical_owner_stop_restart_settles_turn_and_budget_once() {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at an isolated local replica set"]
 async fn historical_owner_stop_requires_close_proof_then_restarts_with_one_terminal_event() {
     for segmented in [false, true] {
-        Box::pin(exercise_owner_stop_restart(true, segmented, false, None)).await;
+        Box::pin(exercise_owner_stop_restart(
+            true, segmented, false, None, false,
+        ))
+        .await;
     }
 }
 
@@ -35,7 +41,10 @@ async fn historical_owner_stop_requires_close_proof_then_restarts_with_one_termi
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at an isolated local replica set"]
 async fn owner_restart_publishes_ready_after_sandbox_activity() {
     for segmented in [false, true] {
-        Box::pin(exercise_owner_stop_restart(false, segmented, true, None)).await;
+        Box::pin(exercise_owner_stop_restart(
+            false, segmented, true, None, false,
+        ))
+        .await;
     }
 }
 
@@ -52,10 +61,17 @@ async fn owner_stop_from_peer_ingress_settles_via_scheduler_then_restarts() {
                 segmented,
                 false,
                 Some(fault),
+                false,
             ))
             .await;
         }
     }
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at an isolated local replica set"]
+async fn owner_restart_attaches_with_stored_permission_then_resends_full_settings() {
+    Box::pin(exercise_owner_stop_restart(false, false, false, None, true)).await;
 }
 
 async fn exercise_owner_stop_restart(
@@ -63,6 +79,7 @@ async fn exercise_owner_stop_restart(
     segmented: bool,
     touch_sandbox: bool,
     scheduler_fault: Option<scheduler::Fault>,
+    pin_restart_settings: bool,
 ) {
     use crate::store::budget_test_fixture::OwnerStopBudgetFixture;
     use crate::store::skill_result_test_support::assert_format;
@@ -201,7 +218,33 @@ async fn exercise_owner_stop_restart(
     let agent = harness
         .admit("owner-stop-without-restart", Vec::new())
         .await;
-    let ready = harness.drive_ready(&agent.id).await;
+    let mut ready = harness.drive_ready(&agent.id).await;
+    if pin_restart_settings {
+        use layer2_core::{profiles::PermissionLevel, sandbox::AgentSettings};
+        let permission_mode = match ready.profile.content.permission_level {
+            PermissionLevel::Guarded => PermissionLevel::Autonomous,
+            PermissionLevel::Autonomous => PermissionLevel::Guarded,
+        };
+        let settings = AgentSettings {
+            model: "fixture-restart-model".into(),
+            permission_mode,
+            reasoning_effort: layer2_core::profiles::ThinkingEffort::XHigh,
+            system_prompt: Some("Keep the existing instructions.".into()),
+        };
+        // Install the settled settings before exercising the real Restart path.
+        let write = database
+            .collection::<Document>("agents")
+            .update_one(
+                doc! {"_id": ready.id.as_str(), "revision": i64::try_from(ready.revision).unwrap()},
+                doc! {"$set": {
+                    "record.conversation.settings": mongodb::bson::serialize_to_bson(&settings).unwrap()
+                }},
+            )
+            .await
+            .unwrap();
+        assert_eq!(write.modified_count, 1);
+        ready = harness.stored(&agent.id).await;
+    }
     let authority = coordinator
         .local(&agent.id)
         .await
@@ -540,6 +583,36 @@ async fn exercise_owner_stop_restart(
     )).count(), 1);
     runtime_boundary.assert_stopped(&harness.runtime, &sandbox, &stopped);
     runtime_boundary.assert_restarted(&harness.runtime, &sandbox, &stopped, &worktree.path);
+    if pin_restart_settings {
+        let restarts = runtime_boundary.restarted_sessions.lock().unwrap();
+        let [restart] = restarts.as_slice() else {
+            panic!("expected one Restart attachment");
+        };
+        let expected_permission = match ready.profile.content.permission_level {
+            layer2_core::profiles::PermissionLevel::Guarded => {
+                layer3_adapter::PermissionLevel::Autonomous
+            }
+            layer2_core::profiles::PermissionLevel::Autonomous => {
+                layer3_adapter::PermissionLevel::Guarded
+            }
+        };
+        assert_eq!(restart.attached_permission, Some(expected_permission));
+        let observed = restart.resent_settings.lock().unwrap();
+        assert!(
+            matches!(
+                observed.as_slice(),
+                [ConversationInput::Configure {
+                    model,
+                    reasoning_effort: layer3_adapter::ReasoningEffort::XHigh,
+                    permission,
+                    system_prompt: Some(instructions),
+                }] if model == "fixture-restart-model"
+                    && *permission == expected_permission
+                    && instructions == "Keep the existing instructions."
+            ),
+            "Restart must resend the full settings after attachment, received {observed:?}"
+        );
+    }
     scheduler::finish_serving(maintenance).await;
     database.drop().await.unwrap();
 }

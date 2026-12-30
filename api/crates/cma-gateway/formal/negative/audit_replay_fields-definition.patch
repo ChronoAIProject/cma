@@ -1,0 +1,7 @@
+--- a/src/rules/audit_spec.rs
++++ b/src/rules/audit_spec.rs
+@@ -16,3 +16,3 @@
+ ) -> bool {
+-    result == (observed.len() == expected.len()
++    result ==> (observed.len() == expected.len()
+         && forall |i: int| 0 <= i < expected.len() ==> same_audit_field(observed[i], expected[i]))

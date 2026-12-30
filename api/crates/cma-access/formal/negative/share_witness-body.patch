@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -378,7 +378,7 @@
+     ))]
+     while index < count {
+         if accepts(index) {
+-            return true;
++            return false;
+         }
+         index += 1;
+     }

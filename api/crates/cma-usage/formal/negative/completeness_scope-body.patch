@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -238,7 +238,7 @@
+     if minute_end > SAFE_SPEND
+         || !minute.is_multiple_of(60_000)
+         || minute > start
+-        || end > minute_end
++        || end >= minute_end
+         || start >= end
+     {
+         Err(CompletenessScopeError::Scope)

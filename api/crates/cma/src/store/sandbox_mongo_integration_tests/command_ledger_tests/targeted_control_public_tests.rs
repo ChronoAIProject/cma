@@ -178,3 +178,6 @@ mod queued_send_now;
 #[path = "targeted_control_source_tests.rs"]
 mod source;
 pub(super) use source::ControlPost;
+
+#[path = "approval_origin_tests.rs"]
+mod approval_origin;

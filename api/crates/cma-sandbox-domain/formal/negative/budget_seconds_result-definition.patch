@@ -1,0 +1,5 @@
+--- a/src/lease/rules_spec.rs
++++ b/src/lease/rules_spec.rs
+@@ -22,1 +22,1 @@
+-    seconds as int == budget_seconds_for_kind(kind)
++    (kind is Turn && seconds == 0) || seconds as int == budget_seconds_for_kind(kind)

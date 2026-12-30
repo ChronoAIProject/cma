@@ -2,6 +2,7 @@ const assert = require("node:assert/strict");
 const { spawn } = require("node:child_process");
 const { createInterface } = require("node:readline");
 const { createServer } = require("node:http");
+const { setTimeout: delay } = require("node:timers/promises");
 
 const names = ["readEventContext", "replyToEvent", "sendTyping", "updateMessage"];
 const bridgePath = "/usr/local/bin/codex-acp";
@@ -64,6 +65,20 @@ async function stop(child) {
   try { process.kill(-child.pid, "SIGTERM"); } catch {}
   const force = setTimeout(() => { try { process.kill(-child.pid, "SIGKILL"); } catch {} }, 1500);
   try { await exited; } finally { clearTimeout(force); }
+
+  // The bridge can exit before its native provider finishes writing to the
+  // shared home. Wait for the detached group before a restart or cleanup.
+  const deadline = Date.now() + 10000;
+  for (;;) {
+    try {
+      process.kill(-child.pid, 0);
+    } catch (error) {
+      if (error.code === "ESRCH") return;
+      throw error;
+    }
+    assert(Date.now() < deadline, "Native fixture process group did not finish");
+    await delay(25);
+  }
 }
 
 async function fixture() {

@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2003,3 +2003,3 @@
+         Some(key) => key == stored,
+-        None => false,
++        None => true,
+     }

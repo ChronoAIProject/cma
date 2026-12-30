@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -777,3 +777,3 @@
+             .checked_add(counts.tool_starts.checked_mul(2)?)?
+-            .checked_add(counts.tool_finishes.checked_mul(2)?)?
++            .checked_add(counts.tool_finishes.checked_mul(3)?)?
+     } else {

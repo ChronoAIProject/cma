@@ -1,0 +1,7 @@
+--- a/src/warm_pool/lane_release.rs
++++ b/src/warm_pool/lane_release.rs
+@@ -99,3 +99,3 @@
+         let deadline_at_ms = registered_at_ms
+-            .checked_add(CANDIDATE_PREWARM_DEADLINE_MS)
++            .checked_add(CANDIDATE_PREWARM_DEADLINE_MS + 1)
+             .ok_or(WarmPoolModelError::SignedRangeOverflow("deadline_at_ms"))?;

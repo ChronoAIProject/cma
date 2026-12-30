@@ -1,0 +1,6 @@
+--- a/src/observed_owner_spec.rs
++++ b/src/observed_owner_spec.rs
+@@ -39,3 +39,2 @@
+     &&& ((result is IgnoreObsolete) <==> obsolete)
+-    &&& (conflict ==> result is RefuseConflictingOwner)
+     &&& (result is RefuseConflictingOwner ==> conflict)

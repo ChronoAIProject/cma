@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -236,3 +236,3 @@
+ pub open spec fn retained_request_image_rule(selected: Option<&str>, retained: &str, result: Option<&str>) -> bool {
+-    result.is_some() == selected.is_some() && (result.is_some() ==> result.unwrap()@ == retained@)
++    (result.is_some() == selected.is_some() || selected.is_none()) && (result.is_some() ==> result.unwrap()@ == retained@)
+ }

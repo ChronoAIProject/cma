@@ -1,0 +1,7 @@
+--- a/src/sandbox_usage_evidence/quantize.rs
++++ b/src/sandbox_usage_evidence/quantize.rs
+@@ -22,3 +22,3 @@
+     let fraction = bits % FRACTION_UNIT;
+-    if scale == 0 || bits > SIGN_BIT || biased == 2047 {
++    if scale == 0 || bits >= SIGN_BIT || biased == 2047 {
+         return None;

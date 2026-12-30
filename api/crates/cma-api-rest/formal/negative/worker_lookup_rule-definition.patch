@@ -1,0 +1,6 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -170,3 +170,2 @@
+     &&& ((result is Some) <==> (lookup is Ok) && (lookup->Ok_0 is Ok))
+-    &&& (result is Some ==> result->Some_0 == lookup->Ok_0->Ok_0)
+ }

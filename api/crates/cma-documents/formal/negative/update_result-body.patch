@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -417,3 +417,3 @@
+         && !matches!(source, Some(false))
+-        && (title.is_some() || source.is_some())
++        && (title.is_none() || source.is_none())
+ }

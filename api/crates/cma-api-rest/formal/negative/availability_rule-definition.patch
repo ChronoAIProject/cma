@@ -1,0 +1,7 @@
+--- a/src/model_lineage_spec.rs
++++ b/src/model_lineage_spec.rs
+@@ -22,4 +22,2 @@
+     &&& ((result is Hidden) <==> !readable)
+-    &&& ((result is ReadOnly) <==> readable && suspended)
+-    &&& ((result is Probe) <==> readable && !suspended)
+ }

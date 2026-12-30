@@ -1,0 +1,7 @@
+--- a/src/prompt_identity_spec.rs
++++ b/src/prompt_identity_spec.rs
+@@ -39,3 +39,3 @@
+     after =~= before + b"cma-native-prompt-v1\0"@ + framed_u64(conversation)
+-        + be_u64(generation) + be_u64(turn)
++        + be_u64(generation) + be_u64(generation)
+ }

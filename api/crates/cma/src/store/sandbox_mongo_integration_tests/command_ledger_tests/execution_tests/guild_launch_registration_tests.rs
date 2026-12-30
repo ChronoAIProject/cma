@@ -3,7 +3,7 @@
 //! goes through, whatever ended it.
 use super::*;
 use crate::store::guild_registrations::COLLECTION as REGISTRATIONS;
-use layer2_core::guild_shares::work::{
+use cma_trigger::guild_shares::work::{
     GuildDirectory, GuildListing, GuildListingAnswer, GuildRecognition, GuildRegistrar,
     GuildStanding, GuildWithdrawalAnswer, StoredTitles,
 };

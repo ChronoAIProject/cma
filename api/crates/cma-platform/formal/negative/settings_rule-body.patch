@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -72,3 +72,3 @@
+     use SettingsRefusal::*;
+-    if facts.checkpoint_seconds < 60 || facts.checkpoint_seconds > 86_400 {
++    if facts.checkpoint_seconds < 59 || facts.checkpoint_seconds > 86_400 {
+         Some(CheckpointInterval)

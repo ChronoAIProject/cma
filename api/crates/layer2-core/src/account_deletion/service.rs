@@ -87,7 +87,7 @@ impl AccountDeletionService {
         key: &str,
         acknowledged: bool,
     ) -> Result<Receipt, AccountDeletionError> {
-        require_owner(caller, authority)?;
+        require_reader(caller, authority.map(std::ops::Deref::deref))?;
         if !acknowledged {
             return Err(AccountDeletionError::AcknowledgementRequired);
         }
@@ -121,9 +121,9 @@ impl AccountDeletionService {
     pub async fn status(
         &self,
         caller: &Caller,
-        authority: Option<&OwnerSessionAuthority>,
+        authority: Option<&AccountReadAuthority>,
     ) -> Result<Receipt, AccountDeletionError> {
-        require_owner(caller, authority)?;
+        require_reader(caller, authority)?;
         self.store
             .latest(&caller.subject)
             .await?
@@ -131,11 +131,10 @@ impl AccountDeletionService {
             .ok_or(AccountDeletionError::NotFound)
     }
 }
-// Pending security decision: verified human authority is sufficient; recent
-// identity reauthentication is not asserted by this contract.
-fn require_owner(
+// Only the request method requires an owner session. Both operations bind the subject.
+fn require_reader(
     caller: &Caller,
-    authority: Option<&OwnerSessionAuthority>,
+    authority: Option<&AccountReadAuthority>,
 ) -> Result<(), AccountDeletionError> {
     if authority.is_some_and(|authority| authority.subject() == &caller.subject) {
         Ok(())

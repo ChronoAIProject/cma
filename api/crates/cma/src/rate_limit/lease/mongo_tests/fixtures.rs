@@ -82,5 +82,5 @@ pub(super) fn config(enabled: bool) -> crate::config::RateLimitConfig {
 }
 
 pub(super) async fn history(table: &LeaseTable, key: &str, count: u32) {
-    table.entry(key).unwrap().lock().await.previous_arrivals = count;
+    table.set_previous_arrivals_for_test(key, count).await;
 }

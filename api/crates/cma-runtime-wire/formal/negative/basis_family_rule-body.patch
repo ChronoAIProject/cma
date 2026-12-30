@@ -1,0 +1,7 @@
+--- a/src/resource_execution_protocol/identity.rs
++++ b/src/resource_execution_protocol/identity.rs
+@@ -88,3 +88,3 @@
+         match self {
+-            Self::Share { grant } => Some(&grant.family),
++            Self::Share { .. } => None,
+             Self::IndependentOwner { .. } | Self::Independent { .. } => None,

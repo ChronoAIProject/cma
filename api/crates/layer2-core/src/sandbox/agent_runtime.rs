@@ -58,7 +58,7 @@ pub trait AgentRuntimeRegistry: Send + Sync {
         ))
     }
 
-    /// Retire only the writer that was used by an interrupted settings update.
+    /// Retire only the writer that was used by an interrupted settings or context write.
     async fn reconnect_settings_writer(
         &self,
         target: &AgentRuntimeTarget,
@@ -81,7 +81,7 @@ pub(super) struct ReconnectOnDrop {
     runtimes: std::sync::Arc<dyn AgentRuntimeRegistry>,
     target: AgentRuntimeTarget,
     owner: Option<std::sync::Arc<crate::agent_ownership::Authority>>,
-    pub(super) settings_writer: Option<AgentRuntimeInputSender>,
+    pub(super) writer: Option<AgentRuntimeInputSender>,
     pub(super) awaiting_admission: Option<Box<SettingsAdmission>>,
     pub(super) armed: bool,
 }
@@ -92,6 +92,7 @@ pub(super) struct SettingsAdmission {
 }
 
 impl ReconnectOnDrop {
+    // formal: blocked — Capture the current async execution authority.
     pub(super) fn new(
         runtimes: std::sync::Arc<dyn AgentRuntimeRegistry>,
         target: AgentRuntimeTarget,
@@ -100,7 +101,7 @@ impl ReconnectOnDrop {
             runtimes,
             target,
             owner: crate::agent_ownership::execution_authority(),
-            settings_writer: None,
+            writer: None,
             awaiting_admission: None,
             armed: true,
         }
@@ -108,12 +109,13 @@ impl ReconnectOnDrop {
 }
 
 impl Drop for ReconnectOnDrop {
+    // formal: blocked — Retire the recorded writer under its captured authority.
     fn drop(&mut self) {
         if self.armed {
             let runtimes = self.runtimes.clone();
             let target = self.target.clone();
             let owner = self.owner.clone();
-            let writer = self.settings_writer.take();
+            let writer = self.writer.take();
             let pending = self.awaiting_admission.take();
             tokio::spawn(async move {
                 let recovery = async {

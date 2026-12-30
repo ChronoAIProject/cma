@@ -1,0 +1,9 @@
+--- a/src/pause.rs
++++ b/src/pause.rs
+@@ -332,5 +332,5 @@
+         }
+         WorkspaceSettlement::Ready(None) | WorkspaceSettlement::Removed(None) => {
+-            AgentlessWorkspace::MissingTime
++            AgentlessWorkspace::Settled("")
+         }
+     }

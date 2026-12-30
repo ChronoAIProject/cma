@@ -1,0 +1,7 @@
+--- a/src/review_rules.rs
++++ b/src/review_rules.rs
+@@ -426,3 +426,3 @@
+     match (agent, sandbox) {
+-        (Some(agent), Some(sandbox)) => agent == sandbox,
++        (Some(_), Some(_)) => true,
+         _ => false,

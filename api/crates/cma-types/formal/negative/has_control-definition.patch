@@ -1,0 +1,7 @@
+--- a/src/text_spec.rs
++++ b/src/text_spec.rs
+@@ -20,3 +20,3 @@
+ pub open spec fn has_control(text: Seq<char>) -> bool {
+-    exists |i: int| 0 <= i < text.len() && control(#[trigger] text[i])
++    exists |i: int| 0 <= i < text.len() && (#[trigger] text[i]) as u32 == 0
+ }

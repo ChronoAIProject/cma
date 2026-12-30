@@ -1,0 +1,9 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1190,4 +1190,4 @@
+     &&& (result == Some(true)) == (status == 200 || status == 204)
+-    &&& (result == Some(false)) == (status == 404)
+-    &&& (result is None) == (status != 200 && status != 204 && status != 404)
++    &&& (result == Some(false)) ==> (status == 404)
++    &&& (status != 200 && status != 204 && status != 404) ==> (result is None)
+ }

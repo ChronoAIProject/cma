@@ -1,0 +1,9 @@
+--- a/src/home_binding.rs
++++ b/src/home_binding.rs
+@@ -35,5 +35,5 @@
+         HomeBindingObservation::Configuration { bound: true } => HomeBindingStep::ReadBinding,
+         HomeBindingObservation::Binding(Some(binding)) => HomeBindingStep::Reuse(binding),
+-        HomeBindingObservation::Binding(None) => HomeBindingStep::InspectInstallation,
++        HomeBindingObservation::Binding(None) => HomeBindingStep::Create,
+         HomeBindingObservation::Installation { present: false } => {
+             HomeBindingStep::InspectDirectory

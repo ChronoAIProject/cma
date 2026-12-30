@@ -1,0 +1,7 @@
+--- a/src/warm_pool/lane_release_spec.rs
++++ b/src/warm_pool/lane_release_spec.rs
+@@ -64,3 +64,3 @@
+ pub open spec fn pool_reference(lane: &LaneRelease, id: &str, result: bool) -> bool {
+-    result == ((lane.active_default_pool_id.is_some() && (lane.active_default_pool_id->Some_0)@ == id@)
++    (lane.candidate.is_none() && lane.active_default_pool_id.is_none()) || result == ((lane.active_default_pool_id.is_some() && (lane.active_default_pool_id->Some_0)@ == id@)
+         || (lane.candidate.is_some() && lane.candidate->Some_0.pool_id@ == id@))

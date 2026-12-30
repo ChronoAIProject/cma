@@ -1,0 +1,30 @@
+//! Agent Manager's durable documents and immutable source storage.
+
+#![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
+
+mod codec;
+pub mod rules;
+
+pub mod document_artifacts;
+#[cfg(feature = "storage")]
+pub mod document_storage;
+#[cfg(feature = "storage")]
+pub mod mongo_store;
+
+use cma_types::{
+    rfc3339_at, seconds_from_rfc3339, Authorization, Caller, Capability, PublicIdentity,
+    StoreError, SubjectId,
+};
+
+// formal: no decision — Read the system clock and format it with the shared clock.
+fn now_rfc3339() -> String {
+    rfc3339_at(std::time::SystemTime::now())
+}
+
+#[cfg(all(test, feature = "storage"))]
+#[path = "../../cma-auth/src/dependency_test_support.rs"]
+mod dependency_test_support;
+
+#[cfg(all(test, feature = "storage"))]
+#[path = "../../cma/src/store/test_visibility.rs"]
+mod test_visibility;

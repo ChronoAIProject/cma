@@ -1,0 +1,6 @@
+--- a/src/failure_policy_spec.rs
++++ b/src/failure_policy_spec.rs
+@@ -47,3 +47,2 @@
+     &&& result is ClaimChanged ==> valid && (!awaiting_claim || expired)
+-    &&& result is Authorize ==> valid && awaiting_claim && !expired
+ }

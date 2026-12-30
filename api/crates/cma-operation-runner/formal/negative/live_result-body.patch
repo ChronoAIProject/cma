@@ -1,0 +1,8 @@
+--- a/src/writer.rs
++++ b/src/writer.rs
+@@ -130,4 +130,3 @@
+     let numbered = lease.observe();
+-    content_matches
+-        && matches!(work_until, Some(expiry) if expiry > now)
++    matches!(work_until, Some(expiry) if expiry > now)
+         && numbered.until_ms > now

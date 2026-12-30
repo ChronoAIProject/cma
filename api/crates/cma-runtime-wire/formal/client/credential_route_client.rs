@@ -1,0 +1,38 @@
+use cma_runtime_wire::runtime::{other_services_valid, valid_proxy_selector, PlatformServiceRoute};
+
+verus! {
+
+spec fn expected_selector(bytes: Seq<u8>) -> bool {
+    0 < bytes.len() < 129
+        && !exists |i: int| 0 <= i < bytes.len() && {
+            let byte = #[trigger] bytes[i];
+            !(48 <= byte <= 57 || 65 <= byte <= 90 || 97 <= byte <= 122
+                || byte == 45 || byte == 95)
+        }
+}
+
+pub fn check_proxy_selector(id: &str) {
+    let actual = valid_proxy_selector(id);
+    assert(actual == expected_selector(id.spec_bytes())); // checks proxy_selector_rule with check_proxy_selector in scopes::credential_routes_enforce_literals_and_bounds
+}
+
+spec fn refused_alternative(service: &str, catalog: &str, route: &PlatformServiceRoute) -> bool {
+    use vstd::utf8::encode_utf8;
+    route.service_id@ == service@
+        || route.slug@ == "api-github"@
+        || !expected_selector(encode_utf8(route.service_id@))
+        || !expected_selector(encode_utf8(route.slug@))
+        || route.catalog_id.is_some() && {
+            let id = route.catalog_id.unwrap();
+            id@ == catalog@ || !expected_selector(encode_utf8(id@))
+        }
+}
+
+pub fn check_alternative_routes(service: &str, catalog: &str, alternatives: &[PlatformServiceRoute]) {
+    let actual = other_services_valid(service, catalog, alternatives);
+    let ghost has_refusal = exists |i: int| 0 <= i < alternatives@.len()
+        && refused_alternative(service, catalog, #[trigger] &alternatives@[i]);
+    assert(actual == (alternatives@.len() < 33 && !has_refusal)); // checks alternative_service_routes_rule with check_alternative_routes in scopes::credential_routes_enforce_literals_and_bounds
+}
+
+}

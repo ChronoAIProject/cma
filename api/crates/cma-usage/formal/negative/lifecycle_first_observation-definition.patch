@@ -1,0 +1,9 @@
+--- a/src/sandbox_usage_spec.rs
++++ b/src/sandbox_usage_spec.rs
+@@ -163,5 +163,5 @@
+                 &&& state.created_at == created_at && state.tracking_started_at == input.observed
+                 &&& state.last_observed_at == input.observed && state.revision == 1
+-                &&& state.source_seq == input.source_seq && state.source_revision == input.source_revision
++                &&& state.source_seq == input.source_seq
+                 &&& state.complete_lifecycle == from_birth && zero_usage(state.totals)
+                 &&& event.sandbox_id == *input.sandbox_id && event.owner == *input.owner

@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -390,7 +390,7 @@
+ // Rule — The owner's home mutation gate is the sharing management grant.
+ #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures home_owner_grant(out)))]
+ pub fn home_owner_capability() -> ResourceCapability {
+-    ResourceCapability::ManageSharing
++    ResourceCapability::ViewFiles
+ }
+
+ // Rule — The grant must retain both this link's identifier and this revision.

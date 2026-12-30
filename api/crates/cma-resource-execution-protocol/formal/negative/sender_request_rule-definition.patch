@@ -1,0 +1,7 @@
+--- a/src/sender_spec.rs
++++ b/src/sender_spec.rs
+@@ -56,3 +56,3 @@
+             opaque_id_text(&left.effect_id), digest_text(&left.request_digest))
+-        == (digest_text(&right.registration), digest_text(&right.source_consumer), digest_text(&right.custody),
++        == (digest_text(&left.registration), digest_text(&right.source_consumer), digest_text(&right.custody),
+             digest_text(&right.origin), digest_text(&right.credential_config), digest_text(&right.target),

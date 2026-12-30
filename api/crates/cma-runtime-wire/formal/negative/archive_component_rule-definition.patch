@@ -1,0 +1,7 @@
+--- a/src/workspace/archive_spec.rs
++++ b/src/workspace/archive_spec.rs
+@@ -5,3 +5,3 @@
+ pub open spec fn archive_component_rule(bytes: Seq<u8>) -> bool {
+-    &&& 1 <= bytes.len() <= 100
++    &&& 1 <= bytes.len() <= 101
+     &&& !(bytes.len() == 1 && bytes[0] == b'.')

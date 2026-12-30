@@ -1,0 +1,7 @@
+--- a/src/workspace/encoding.rs
++++ b/src/workspace/encoding.rs
+@@ -28,3 +28,3 @@
+         WorkspaceSource::RepositorySnapshot { url, reference } => {
+-            sink.append(&[3]);
++            sink.append(&[4]);
+             field_u32(sink, url.as_str());

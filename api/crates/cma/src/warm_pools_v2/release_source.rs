@@ -30,9 +30,10 @@ pub(crate) struct DesiredLaneRelease {
 impl DesiredLaneRelease {
     /// An operator target recorded on the lane outranks the fixed default.
     pub(crate) fn effective_replicas(&self, lane: &LaneRelease) -> u32 {
-        lane.active_operator_replicas
-            .unwrap_or(self.target_replicas)
-            .min(MAX_TARGET_REPLICAS)
+        cma_pools::selection::effective_replicas(
+            self.target_replicas,
+            lane.active_operator_replicas,
+        )
     }
 
     /// True when `record` serves this desired logical release shape regardless of pool generation.

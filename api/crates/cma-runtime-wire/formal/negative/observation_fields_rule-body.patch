@@ -1,0 +1,7 @@
+--- a/src/browser/validation.rs
++++ b/src/browser/validation.rs
+@@ -35,3 +35,3 @@
+ pub fn observation_fields_valid(value: &BrowserObservation) -> bool {
+-    value.observers <= 16
++    value.observers < 16
+         && value.min_interval_ms == 1000

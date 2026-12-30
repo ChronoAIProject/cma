@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -621,3 +621,3 @@
+ pub open spec fn required_charge_result(exact: bool, result: Result<(),DocumentError>) -> bool {
+-    (result == Ok(())) == exact && (result == Err(DocumentError::Corrupt)) == !exact
++    !exact || (result == Ok(())) == exact && (result == Err(DocumentError::Corrupt)) == !exact
+ }

@@ -1,0 +1,7 @@
+--- a/src/signing_keys/lookup_spec.rs
++++ b/src/signing_keys/lookup_spec.rs
+@@ -22,3 +22,3 @@
+     match result {
+-        Lookup::Cached(keys) => hit && keys == current->Some_0.0,
++        Lookup::Cached(_) => hit,
+         Lookup::Join(joined) => !hit && flight == Some(joined),

@@ -1,0 +1,7 @@
+--- a/src/resource_access/share_links_spec.rs
++++ b/src/resource_access/share_links_spec.rs
+@@ -46,3 +46,3 @@
+ pub open spec fn digest_text_valid(digest: &str, accepted: bool) -> bool {
+-    accepted == super::recipients::digest_rule(digest.spec_bytes())
++    accepted ==> super::recipients::digest_rule(digest.spec_bytes())
+ }

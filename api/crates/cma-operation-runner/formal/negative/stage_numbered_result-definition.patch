@@ -1,0 +1,8 @@
+--- a/src/transaction_spec.rs
++++ b/src/transaction_spec.rs
+@@ -64,4 +64,3 @@
+ ) -> bool {
+-    (result is Some <==> applied)
+-        && (result is Some ==> staged_workspace(&result->Some_0) == ordinary_workspace(&work))
++    (result is Some ==> staged_workspace(&result->Some_0) == ordinary_workspace(&work))
+ }

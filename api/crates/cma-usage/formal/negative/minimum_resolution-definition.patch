@@ -1,0 +1,7 @@
+--- a/src/report_validation_spec.rs
++++ b/src/report_validation_spec.rs
+@@ -45,3 +45,3 @@
+     match minimum {
+-        Some(index) => first_step(from, to, canonical, index as int),
++        Some(index) => first_step(from, to, canonical, index as int) || index == 1,
+         None => forall |i: int| 0 <= i < chart_steps().len()

@@ -1,0 +1,7 @@
+--- a/src/desktop_ownership/diagnostics/attempt.rs
++++ b/src/desktop_ownership/diagnostics/attempt.rs
+@@ -17,3 +17,3 @@
+ pub fn desktop_attempt_value<T>(attempt: T, version: usize) -> Option<T> {
+-    if version == 4 {
++    if version == 1 {
+         Some(attempt)

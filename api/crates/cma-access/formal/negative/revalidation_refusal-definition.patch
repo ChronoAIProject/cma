@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -432,7 +432,7 @@
+ }
+
+ pub open spec fn revalidation_refusal(usable: bool, stale_candidate: bool, out: bool) -> bool {
+-    out <==> stale_candidate && !usable
++    out <==> stale_candidate
+ }
+
+ pub open spec fn accumulated_membership_result<T, E>(

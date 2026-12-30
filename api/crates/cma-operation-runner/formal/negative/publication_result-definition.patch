@@ -1,0 +1,13 @@
+--- a/src/workspace_spec.rs
++++ b/src/workspace_spec.rs
+@@ -100,3 +100,4 @@
+     let ready = outcome is Complete && constructed matches Ok(Some(_));
+-    &&& (result is Conflict <==> stale)
++    let failed_construction = outcome is Complete && constructed == Ok(None);
++    &&& (!failed_construction ==> (result is Conflict <==> stale))
+     &&& (result is Discard <==> discard)
+@@ -104,3 +105,3 @@
+     &&& (result is RetryUnavailable <==> failed && !stale && !discard)
+-    &&& (result is RetryInvalidReceipt <==> !failed && !stale && !ready)
++    &&& (!failed_construction ==> (result is RetryInvalidReceipt <==> !failed && !stale && !ready))
+     &&& (result matches Publication::Ready(workspace) ==> constructed == Ok(Some(workspace)))

@@ -1,0 +1,7 @@
+--- a/src/guild_shares/launch/grant_rules.rs
++++ b/src/guild_shares/launch/grant_rules.rs
+@@ -49,3 +49,3 @@
+ pub fn start_gate(covered: bool, expired: bool, used_total: u64, total_limit: u32) -> StartGate {
+-    if !covered {
++    if !covered && !expired {
+         StartGate::NotCovered

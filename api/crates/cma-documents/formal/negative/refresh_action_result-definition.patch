@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -682,3 +682,3 @@
+     (result == Ok(true)) == (!flight && ready && (!usable || early))
+-        && (result == Err(DocumentError::Unavailable)) == (!flight && !ready && !usable)
++        && (result == Err(DocumentError::Unavailable)) == (!flight && ready && !usable)
+         && (result == Ok(false)) == (flight || usable && (!early || !ready))

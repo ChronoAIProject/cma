@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -48,7 +48,7 @@
+     unavailable: bool,
+ ) -> Result<(), RefreshRefusal<E>> {
+     match authorization {
+-        Err(_) if unavailable => Err(RefreshRefusal::ProviderUnavailable),
++        Err(error) if unavailable => Err(RefreshRefusal::Access(error)),
+         Err(error) => Err(RefreshRefusal::Access(error)),
+         Ok(()) => Ok(()),
+     }

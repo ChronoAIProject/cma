@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -691,3 +691,3 @@
+         ),
+-        DriverFailureKind::GlobalSandboxCapacity => LaunchResourceError::retryable(
++        DriverFailureKind::GlobalSandboxCapacity => LaunchResourceError::terminal(
+             "sandbox_capacity_unavailable",

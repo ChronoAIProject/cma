@@ -1,0 +1,9 @@
+--- a/src/budget/period.rs
++++ b/src/budget/period.rs
+@@ -93,5 +93,5 @@
+     #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures evaluation_changed_rule(self, result)))]
+     pub fn changed(&self) -> bool {
+-        !self.entered.is_empty() || !self.lifted.is_empty()
++        !self.entered.is_empty()
+     }
+ }

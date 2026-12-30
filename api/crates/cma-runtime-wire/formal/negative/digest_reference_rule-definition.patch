@@ -1,0 +1,5 @@
+--- a/src/runtime_ledger_collection_spec.rs
++++ b/src/runtime_ledger_collection_spec.rs
+@@ -124,1 +124,1 @@
+-pub open spec fn digest_reference_rule(reference: Seq<char>, hash: Seq<char>, result: bool) -> bool { result == (reference == "sha256:"@ + hash) }
++pub open spec fn digest_reference_rule(reference: Seq<char>, hash: Seq<char>, result: bool) -> bool { result == (reference == "SHA256:"@ + hash) }

@@ -1,0 +1,7 @@
+--- a/src/stale_turn.rs
++++ b/src/stale_turn.rs
+@@ -169,3 +169,3 @@
+         while start > 0 {
+-            if bytes[start - 1] == b'@' {
++            if bytes[start - 1] == b'/' {
+                 return start;

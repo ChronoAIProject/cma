@@ -1,0 +1,7 @@
+--- a/src/rules/mongo_quota.rs
++++ b/src/rules/mongo_quota.rs
+@@ -286,3 +286,3 @@
+     let namespace = if bind {
+-        Some(namespace.ok_or(DocumentError::Unavailable)?)
++        namespace
+     } else {

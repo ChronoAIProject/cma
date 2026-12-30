@@ -1,0 +1,7 @@
+--- a/src/browser_policy_spec.rs
++++ b/src/browser_policy_spec.rs
+@@ -6,3 +6,3 @@
+     let allowed = count == 1 && origin.is_some() && origin->Some_0@ == expected@;
+-    result == if allowed { Ok(()) } else { Err(AuthError::Forbidden) }
++    count == 2 || result == if allowed { Ok(()) } else { Err(AuthError::Forbidden) }
+ }

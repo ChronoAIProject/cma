@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -567,3 +567,3 @@
+ pub fn tombstone_revision(previous: u64, deleted: u64) -> bool {
+-    previous != 0 && previous.checked_add(1) == Some(deleted)
++    previous == 0 && previous.checked_add(1) == Some(deleted)
+ }

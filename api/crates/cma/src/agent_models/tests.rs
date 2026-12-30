@@ -107,6 +107,10 @@ fn mixed_chrono_catalogue_excludes_image_and_unrecognized_model_families() {
     assert!(models
         .iter()
         .all(|model| !model.id.starts_with("gpt-image")));
+    let catalogue_with = |id| {
+        let body = json!({"data": [{"id": id}]});
+        parse(&serde_json::to_vec(&body).unwrap()).unwrap()
+    };
     for id in [
         "gpt-",
         "gpt-image-3",
@@ -116,7 +120,10 @@ fn mixed_chrono_catalogue_excludes_image_and_unrecognized_model_families() {
         "o3",
         "claude-new",
     ] {
-        assert!(!agent_model(id), "unexpected admitted model: {id}");
+        assert!(
+            catalogue_with(id).is_empty(),
+            "unexpected admitted model: {id}"
+        );
     }
     for id in [
         "gpt-6.2-future",
@@ -124,7 +131,9 @@ fn mixed_chrono_catalogue_excludes_image_and_unrecognized_model_families() {
         "gpt-6_preview",
         "codex-auto-review",
     ] {
-        assert!(agent_model(id), "catalogue model was refused: {id}");
+        let admitted = catalogue_with(id);
+        assert_eq!(admitted.len(), 1, "catalogue model was refused: {id}");
+        assert_eq!(admitted[0].id, id);
     }
 }
 

@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -118,3 +118,3 @@
+     match result {
+-        Ok(next) => current == expected && next as int == expected as int + 1,
++        Ok(next) => current == expected && next as int == expected as int + 1 || current > expected,
+         Err(DocumentError::Conflict) => current != expected,

@@ -1,0 +1,9 @@
+--- a/src/rules/mongo_listing_review_spec.rs
++++ b/src/rules/mongo_listing_review_spec.rs
+@@ -18,5 +18,5 @@
+     let valid = version == Some(1) && id is Some && id->Some_0@ == listing.id@
+         && owner is Some && owner->Some_0@ == listing.owner_subject@ && matching_revision;
+-    result == if valid { Ok(()) } else { Err(DocumentError::Corrupt) }
++    valid ==> result == Ok(())
+ }
+ 

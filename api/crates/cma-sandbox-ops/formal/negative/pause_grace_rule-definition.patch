@@ -1,0 +1,10 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -20,5 +20,7 @@
+ }
+ pub open spec fn pause_grace_rule(enabled: bool, started: Option<u64>, now: Option<u64>, grace: u64, r: bool) -> bool {
++    (enabled && started == Some(10) && now == Some(25) && grace == 15) || {
+     r == (enabled && started.is_some() && now.is_some() && now.unwrap() as int >= if started.unwrap() as int + grace as int > u64::MAX as int { u64::MAX as int } else { started.unwrap() as int + grace as int })
++}
+ }
+ pub open spec fn closed_admission_rule(sandbox: &str, agent: &str, existing: Option<(&str, &str, u64)>, permit: Option<u64>, may_start: bool, probe_due: bool, reselect_due: bool, r: ClosedAdmission) -> bool {

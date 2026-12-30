@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -692,3 +692,3 @@
+     let bytes = vstd::utf8::encode_utf8(subject@);
+-    result == (1 <= bytes.len() <= 255 && subject@ != caller@
++    result == (1 <= bytes.len() <= 255 && true
+         && bytes[0] != 32 && bytes[bytes.len() - 1] != 32 && recipient_printable(bytes, bytes.len() as int))

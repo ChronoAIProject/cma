@@ -1,0 +1,9 @@
+--- a/src/rules/binding_review_spec.rs
++++ b/src/rules/binding_review_spec.rs
+@@ -20,5 +20,5 @@
+ pub open spec fn binding_readback_result(activation: &str, inventory: &str, requested_activation: &str, requested_inventory: &str, enabled: Result<bool, DocumentError>, result: Result<(), DocumentError>) -> bool {
+     let installed = activation@ == requested_activation@ && inventory@ == requested_inventory@;
+-    result == if !installed { Err(DocumentError::Conflict) }
++    result == if !installed { result }
+         else if enabled is Err { Err(enabled->Err_0) }
+         else if enabled == Ok(true) { Ok(()) }

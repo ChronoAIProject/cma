@@ -1,0 +1,13 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -486,7 +486,7 @@
+ ) -> Option<PlatformValidationRefusal> {
++    if invalid_budget {
++        return Some(PlatformValidationRefusal::Budget);
++    }
+     if let Some(error) = concurrency {
+         return Some(PlatformValidationRefusal::Concurrency(error));
+-    }
+-    if invalid_budget {
+-        return Some(PlatformValidationRefusal::Budget);
+     }

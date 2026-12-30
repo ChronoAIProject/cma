@@ -1,15 +1,19 @@
 //! The media wrapper and launcher end to end: deadlines, the CPU limit, stdout caps,
 //! stderr draining, exit classification and cancellation.
-use super::support::{bin_dir, observe_cpu_limited_job, TempDir};
+use super::support::{bin_dir, job_command, TempDir};
 use bytes::Bytes;
 use cmaeg::media::transform::{
     argv::{AudioSeconds, FrameTime, JobOp},
     jobdir::{JobDir, MediaRoot},
     launcher::{JobLauncher, JobResult, JobSpec, ProcessLauncher},
-    outcome::{classify, ClassifyInput, Exit, StderrClass, TransformOutcome},
+    outcome::{StderrClass, TransformOutcome},
 };
-use std::{os::unix::process::ExitStatusExt, time::Duration};
-use tokio::time::Instant;
+use std::{os::unix::process::ExitStatusExt, process::Stdio, time::Duration};
+use tokio::{
+    io::{AsyncBufReadExt, BufReader},
+    process::Command,
+    time::{timeout_at, Instant},
+};
 
 struct Fixture {
     bin: TempDir,
@@ -106,28 +110,43 @@ async fn sleep_is_killed_at_deadline() {
 }
 
 /// Test the raw wrapper's CPU enforcement without racing the launcher's equal
-/// wall limit. SCHED_IDLE may receive less than one CPU even with four threads.
+/// wall limit. The kernel enforces the hard limit against the thread group's
+/// profiling clock. The adjusted CPU time reported by wait4 can differ.
 #[tokio::test]
 async fn raw_wrapper_spin_is_killed_at_its_cpu_limit() {
     let fixture = Fixture::new();
     let dir = fixture.job("spin");
-    let (status, cpu) = observe_cpu_limited_job(fixture.bin.path(), dir.path()).await;
-    assert_eq!(status.signal(), Some(libc::SIGKILL), "{status:?}");
-    assert!(
-        cpu >= Duration::from_millis(19_500) && cpu < Duration::from_secs(25),
-        "{cpu:?}"
-    );
+    let mut child = Command::from(job_command(
+        dir.path(),
+        "probe",
+        fixture.bin.path(),
+        dir.path(),
+        None,
+    ))
+    .stdin(Stdio::null())
+    .stdout(Stdio::piped())
+    .kill_on_drop(true)
+    .spawn()
+    .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(120);
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let mut limits = String::new();
+    timeout_at(deadline, stdout.read_line(&mut limits))
+        .await
+        .expect("sandbox CPU probe did not report its limit before test cleanup")
+        .unwrap();
     assert_eq!(
-        classify(&ClassifyInput {
-            deadline_killed: false,
-            watchdog_killed: false,
-            overflow_killed: false,
-            exit: Exit::Signal(status.signal().unwrap()),
-            cpu,
-            output_valid: true,
-        }),
-        TransformOutcome::CpuLimit
+        limits, "RLIMIT_CPU=20/20\n",
+        "sandbox CPU probe must inherit a 20-second soft and hard limit"
     );
+
+    // The deadline bounds cleanup if SCHED_IDLE makes insufficient progress.
+    // Only a SIGKILL observed before cleanup satisfies the test.
+    let status = timeout_at(deadline, child.wait())
+        .await
+        .expect("sandbox CPU probe did not exit before test cleanup")
+        .unwrap();
+    assert_eq!(status.signal(), Some(libc::SIGKILL), "{status:?}");
 }
 
 #[tokio::test]

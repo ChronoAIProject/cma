@@ -1,0 +1,7 @@
+--- a/src/entity_tag.rs
++++ b/src/entity_tag.rs
+@@ -226,3 +226,3 @@
+         let Some(hit) = parsed else {
+-            return crate::revalidate(true, matched);
++            return crate::revalidate(false, matched);
+         };

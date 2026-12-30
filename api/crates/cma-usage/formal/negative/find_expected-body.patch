@@ -1,0 +1,7 @@
+--- a/src/completeness_contract.rs
++++ b/src/completeness_contract.rs
+@@ -749,3 +749,3 @@
+     while i < expected.len() {
+-        if same_expected(&expected[i], key) {
++        if !same_expected(&expected[i], key) {
+             return true;

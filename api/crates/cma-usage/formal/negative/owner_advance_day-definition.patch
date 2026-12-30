@@ -1,0 +1,9 @@
+--- a/src/budget/ledger_spec.rs
++++ b/src/budget/ledger_spec.rs
+@@ -139,5 +139,5 @@
+         &&& current.token_units == prior.token_units
+     } else {
+-        result == Err(BudgetError::Unavailable) && *current == *prior
++        result == Err(BudgetError::Unavailable) && current.spent == prior.spent
+     }
+ }

@@ -1,0 +1,12 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -90,8 +90,7 @@
+ }
+
+ pub open spec fn forwarded_token_rule(before: Seq<&str>, token: &str, after: Seq<&str>, result: bool) -> bool {
+-    &&& result <==> (token@.len() != 0)
+-    &&& after =~= if result { before.push(token) } else { before }
++    true
+ }
+
+ pub open spec fn pseudo_v4_rule(first: u8, result: bool) -> bool {

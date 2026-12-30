@@ -1,4 +1,4 @@
-use super::binary_support::{assert_no_secrets, free_address, spawn_ready, MountedSecrets};
+use super::binary_support::{assert_no_secrets, EphemeralGateway, MountedSecrets};
 use super::*;
 use cmaeg_core::{
     channel::ChannelDefinition,
@@ -41,7 +41,7 @@ struct Gateway {
     nyxid: FakeNyxid,
     files: MountedSecrets,
     database: database::DatabaseFixture,
-    child: tokio::process::Child,
+    child: EphemeralGateway,
     base: String,
     client: Client,
 }
@@ -54,13 +54,13 @@ impl Gateway {
         let database =
             database::DatabaseFixture::replicas(std::path::Path::new(env!("CARGO_BIN_EXE_cmaeg")))
                 .await;
-        let address = free_address();
-        let mut command = files.command(&address, &cma, &nyxid, &provider);
+        let mut command = files.command("127.0.0.1:0", &cma, &nyxid, &provider);
         database.configure_gateway(&mut command);
         command
             .env("CMAEG_CMA_BASE_URL", provider.base_url())
             .env("CMAEG_PUBLIC_URL", "https://partition-reset.example");
-        let child = spawn_ready(command, &address, &files.dir.join("trace.log")).await;
+        let child = EphemeralGateway::start(command, &files.dir.join("trace.log")).await;
+        let base = child.base.clone();
         Self {
             provider,
             cma,
@@ -68,24 +68,22 @@ impl Gateway {
             files,
             database,
             child,
-            base: format!("http://{address}"),
+            base,
             client: Client::new(),
         }
     }
     async fn restart(&mut self) {
-        self.child.kill().await.unwrap();
-        self.child.wait().await.unwrap();
-        let address = free_address();
+        self.child.stop().await;
         let mut command = self
             .files
-            .command(&address, &self.cma, &self.nyxid, &self.provider);
+            .command("127.0.0.1:0", &self.cma, &self.nyxid, &self.provider);
         self.database.configure_gateway(&mut command);
         command
             .env("CMAEG_CMA_BASE_URL", self.provider.base_url())
             .env("CMAEG_PUBLIC_URL", "https://partition-reset.example");
         self.child =
-            spawn_ready(command, &address, &self.files.dir.join("trace-restart.log")).await;
-        self.base = format!("http://{address}");
+            EphemeralGateway::start(command, &self.files.dir.join("trace-restart.log")).await;
+        self.base = self.child.base.clone();
     }
     fn records(&self) -> mongodb::Collection<Document> {
         self.database
@@ -152,8 +150,7 @@ impl Gateway {
         .await
     }
     async fn close(mut self) {
-        self.child.kill().await.unwrap();
-        self.child.wait().await.unwrap();
+        self.child.stop().await;
         for name in ["trace.log", "trace-restart.log"] {
             if let Ok(log) = std::fs::read_to_string(self.files.dir.join(name)) {
                 assert_no_secrets(&log);

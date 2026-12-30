@@ -1,0 +1,8 @@
+--- a/src/writer.rs
++++ b/src/writer.rs
+@@ -379,5 +379,4 @@
+     };
+     pinned.runtime == current.runtime
+-        && pinned.generation == current.generation
+         && pinned.boot == current.boot
+         && pinned.home == current.home

@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2743,3 +2743,3 @@
+         Err(DocumentError::NotFound) => Ok(None),
+-        Err(error) => Err(error),
++        Err(error) => Ok(None),
+         Ok(item) => Ok(Some(item)),

@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1593,3 +1593,3 @@
+ pub fn slot_release(terminal: bool, published: Option<bool>) -> bool {
+-    terminal || releasable_slot(published)
++    terminal || published != Some(true)
+ }

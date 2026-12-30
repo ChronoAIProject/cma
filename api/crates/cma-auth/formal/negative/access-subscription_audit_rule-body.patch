@@ -1,0 +1,7 @@
+--- a/src/account_access_rules.rs
++++ b/src/account_access_rules.rs
+@@ -139,3 +139,3 @@
+     if person {
+-        Some((if signed { "signed_person" } else { "owner" }, None))
++        Some((if signed { "owner" } else { "signed_person" }, None))
+     } else if let Some(id) = key_id {

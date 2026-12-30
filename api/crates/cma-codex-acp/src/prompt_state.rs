@@ -3,31 +3,15 @@ use std::env;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 
+use cma_codex_acp::{
+    matches_bound_turn, matching_fence, plan_stop, prompt_frame_size, push_prompt_frame,
+    route_observed_prompt, BufferedPrompt, FenceTarget, PromptBufferBytes, PromptRoute, StopPlan,
+    SESSION_METHODS,
+};
 use serde_json::{json, Value};
 
 use crate::codex_proc::{CodexNotification, CodexProc};
 use crate::jsonrpc::RpcError;
-
-const MAX_BUFFER_FRAMES: usize = 128;
-const MAX_BUFFER_BYTES: usize = 1024 * 1024;
-
-pub const SESSION_METHODS: &[&str] = &[
-    "account/rateLimits/updated",
-    "configWarning",
-    "deprecationNotice",
-    "fuzzyFileSearch/sessionCompleted",
-    "fuzzyFileSearch/sessionUpdated",
-    "serverRequest/resolved",
-    "thread/archived",
-    "thread/closed",
-    "thread/goal/cleared",
-    "thread/goal/updated",
-    "thread/name/updated",
-    "thread/settings/updated",
-    "thread/status/changed",
-    "thread/unarchived",
-    "warning",
-];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TurnIdentity {
@@ -52,7 +36,7 @@ pub fn extract_turn_routing(params: &Value) -> TurnIdentity {
 
 pub struct PromptOutputBuffer {
     pending: Vec<(TurnIdentity, CodexNotification)>,
-    bytes: usize,
+    bytes: PromptBufferBytes,
     bound_turn: Option<(String, String)>,
     awaiting_start: bool,
     overflowed: bool,
@@ -62,42 +46,46 @@ impl PromptOutputBuffer {
     pub fn new() -> Self {
         Self {
             pending: Vec::new(),
-            bytes: 0,
+            bytes: PromptBufferBytes::empty(),
             bound_turn: None,
             awaiting_start: true,
             overflowed: false,
         }
     }
 
+    // formal: blocked — Serde JSON supplies identity and encoded length observations. route_observed_prompt, prompt_frame_size and push_prompt_frame decide forwarding, append and overflow reset. | prompt_buffer_routing_and_limits
     pub fn route(&mut self, notif: CodexNotification) -> Vec<CodexNotification> {
         let identity = extract_turn_routing(&notif.params);
-        if identity.turn_id.is_none() && SESSION_METHODS.contains(&notif.method.as_str()) {
-            return vec![notif];
+        let bound = self
+            .bound_turn
+            .as_ref()
+            .map(|(thread, turn)| (thread.as_str(), turn.as_str()));
+        match route_observed_prompt(
+            &notif.method,
+            SESSION_METHODS,
+            identity.thread_id.as_deref(),
+            identity.turn_id.as_deref(),
+            bound,
+            self.awaiting_start,
+            self.overflowed,
+        ) {
+            PromptRoute::Forward => return vec![notif],
+            PromptRoute::Drop => return Vec::new(),
+            PromptRoute::Buffer => (),
         }
-        let (Some(tid), Some(turn_id)) = (&identity.thread_id, &identity.turn_id) else {
-            return Vec::new();
+        let params_bytes = serde_json::to_vec(&notif.params)
+            .ok()
+            .map(|bytes| bytes.len());
+        let frame_bytes = prompt_frame_size(params_bytes, notif.method.len());
+        let pending = BufferedPrompt {
+            frames: std::mem::take(&mut self.pending),
+            bytes: self.bytes,
+            overflowed: self.overflowed,
         };
-        if let Some((ref bt_thread, ref bt_turn)) = self.bound_turn {
-            if bt_thread == tid && bt_turn == turn_id {
-                return vec![notif];
-            }
-            return Vec::new();
-        }
-        if !self.awaiting_start || self.overflowed {
-            return Vec::new();
-        }
-        let frame_bytes =
-            serde_json::to_vec(&notif.params).map_or(0, |v| v.len()) + notif.method.len();
-        if self.pending.len() >= MAX_BUFFER_FRAMES
-            || frame_bytes > MAX_BUFFER_BYTES.saturating_sub(self.bytes)
-        {
-            self.pending.clear();
-            self.bytes = 0;
-            self.overflowed = true;
-            return Vec::new();
-        }
-        self.bytes += frame_bytes;
-        self.pending.push((identity, notif));
+        let next = push_prompt_frame(pending, frame_bytes, (identity, notif));
+        self.pending = next.frames;
+        self.bytes = next.bytes;
+        self.overflowed = next.overflowed;
         Vec::new()
     }
 
@@ -108,11 +96,14 @@ impl PromptOutputBuffer {
         self.awaiting_start = false;
         self.bound_turn = Some((thread_id.to_owned(), turn_id.to_owned()));
         let frames = std::mem::take(&mut self.pending);
-        self.bytes = 0;
+        self.bytes = PromptBufferBytes::empty();
         frames
             .into_iter()
             .filter(|(id, _)| {
-                id.thread_id.as_deref() == Some(thread_id) && id.turn_id.as_deref() == Some(turn_id)
+                matches_bound_turn(
+                    (id.thread_id.as_deref(), id.turn_id.as_deref()),
+                    (thread_id, turn_id),
+                )
             })
             .map(|(_, notif)| notif)
             .collect()
@@ -126,7 +117,7 @@ impl PromptOutputBuffer {
         self.awaiting_start = false;
         self.bound_turn = None;
         self.pending.clear();
-        self.bytes = 0;
+        self.bytes = PromptBufferBytes::empty();
     }
 }
 
@@ -224,17 +215,22 @@ impl StopCoordinator {
             let Some(entry) = turns.get_mut(thread_id) else {
                 return json!({ "status": "hold" });
             };
-            if entry.target.turn_id != turn_id
-                || entry.target.dispatch_key != dispatch_key
-                || entry.fenced
-            {
-                return json!({ "status": "hold" });
+            match plan_stop(
+                &entry.target.turn_id,
+                &entry.target.dispatch_key,
+                entry.fenced,
+                entry.receipt.as_deref(),
+                turn_id,
+                dispatch_key,
+                receipt,
+            ) {
+                StopPlan::Hold => return json!({ "status": "hold" }),
+                StopPlan::Pending => return json!({ "status": "pending" }),
+                StopPlan::Dispatch(receipt) => {
+                    entry.receipt = Some(receipt.to_owned());
+                    entry.target.clone()
+                }
             }
-            if let Some(existing) = entry.receipt.as_deref() {
-                return json!({ "status": if existing == receipt { "pending" } else { "hold" } });
-            }
-            entry.receipt = Some(receipt.to_owned());
-            entry.target.clone()
         };
         match codex
             .send_request(
@@ -268,14 +264,20 @@ impl StopCoordinator {
         let seq = fence.get("dispatchSequence").and_then(Value::as_u64)?;
         let mut turns = self.turns.lock().unwrap_or_else(|e| e.into_inner());
         let entry = turns.get_mut(thread_id)?;
-        let receipt = entry.receipt.as_deref()?;
-        if entry.fenced
-            || entry.target.turn_id != turn_id
-            || entry.target.listener_incarnation != incarnation
-            || u64::from(entry.target.dispatch_sequence) != seq
-        {
-            return None;
-        }
+        let receipt = matching_fence(
+            FenceTarget {
+                turn: &entry.target.turn_id,
+                incarnation: &entry.target.listener_incarnation,
+                sequence: u64::from(entry.target.dispatch_sequence),
+            },
+            FenceTarget {
+                turn: turn_id,
+                incarnation,
+                sequence: seq,
+            },
+            entry.fenced,
+            entry.receipt.as_deref(),
+        )?;
         entry.fenced = true;
         Some(json!({
             "version": 1,
@@ -289,17 +291,7 @@ impl StopCoordinator {
     }
 }
 
-pub fn is_valid_dispatch_key(key: &str) -> bool {
-    key.strip_prefix("cma-prompt-v1-")
-        .is_some_and(|hex| hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
-}
-
-pub fn is_valid_receipt(receipt: &str) -> bool {
-    receipt.len() == 64
-        && receipt
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-}
+pub use cma_codex_acp::{is_valid_dispatch_key, is_valid_receipt};
 
 #[allow(dead_code)]
 pub fn session_methods_set() -> HashSet<&'static str> {

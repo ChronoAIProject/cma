@@ -1,0 +1,7 @@
+--- a/src/media_continuations/artifact_policy_spec.rs
++++ b/src/media_continuations/artifact_policy_spec.rs
+@@ -67,3 +67,3 @@
+ pub open spec fn path_position_rule(path: Seq<u8>, index: int, result: bool) -> bool {
+-    result == (0 <= index < path.len() && forbidden_path_position(path, index))
++    0 <= index < path.len() && forbidden_path_position(path, index) ==> result
+ }

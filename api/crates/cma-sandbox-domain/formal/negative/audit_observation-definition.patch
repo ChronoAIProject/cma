@@ -1,0 +1,11 @@
+--- a/src/access_audit/checks_spec.rs
++++ b/src/access_audit/checks_spec.rs
+@@ -22,7 +22,7 @@
+         Basis::Binding { id_present, generation } =>
+             *id_present && 1 <= *generation <= i64::MAX,
+         Basis::Recipient { subject_present, share } =>
+-            *subject_present && audit_share(share, revision, true),
++            audit_share(share, revision, true),
+         Basis::Organization {
+             issuer_present, organization_present, start, end, share,
+         } => *issuer_present && *organization_present

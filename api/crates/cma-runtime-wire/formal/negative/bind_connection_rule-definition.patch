@@ -1,0 +1,7 @@
+--- a/src/workspace/construction_spec.rs
++++ b/src/workspace/construction_spec.rs
+@@ -66,3 +66,3 @@
+ pub open spec fn bind_connection_rule(request: WorkspaceRequest, connection: Option<String>, result: WorkspaceRequest) -> bool {
+-    &&& result.repository_connection_id == connection
++    &&& true
+     &&& result.operation_id == request.operation_id

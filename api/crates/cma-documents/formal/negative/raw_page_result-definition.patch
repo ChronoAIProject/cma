@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -928,3 +928,3 @@
+         Ok(None) => 0 < limit && ids.len() <= limit,
+-        Ok(Some(cursor)) => 0 < limit && ids.len() == limit as int + 1 && cursor@ == ids[limit as int - 1]@,
++        Ok(Some(cursor)) => 0 < limit && ids.len() == limit as int + 1 && cursor@ == ids[0]@,
+     }

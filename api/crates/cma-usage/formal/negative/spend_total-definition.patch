@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -14,7 +14,7 @@
+ ) -> bool {
+     let commitment = spent as int + reserved + cloud + adjustments;
+     match result {
+-        Some(total) => total == commitment && total <= 9_223_372_036_854_775_807,
++        Some(total) => total <= commitment && total <= 9_223_372_036_854_775_807,
+         None => commitment > 9_223_372_036_854_775_807,
+     }
+ }

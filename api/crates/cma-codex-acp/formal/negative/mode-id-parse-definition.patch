@@ -1,0 +1,7 @@
+--- a/src/mode_preset_spec.rs
++++ b/src/mode_preset_spec.rs
+@@ -4,3 +4,3 @@
+     &&& (id@ == "read-only"@ <==> result == Some(ModePreset::ReadOnly))
+-    &&& (id@ == "auto"@ <==> result == Some(ModePreset::Auto))
++    &&& (id@ != "auto"@ ==> result != Some(ModePreset::Auto))
+     &&& (id@ == "full-access"@ <==> result == Some(ModePreset::FullAccess))

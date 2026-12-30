@@ -97,7 +97,9 @@ impl DesktopOwnedRuntime for ProviderHostedControlTransport {
         owner: &DesktopOwnership,
         challenge: &DesktopOwnershipChallenge,
     ) -> std::result::Result<crate::DesktopConnectionHandle, DesktopOpenError> {
-        owner.validate().map_err(DesktopOpenError::released)?;
+        owner
+            .validate()
+            .map_err(|error| DesktopOpenError::released(error.into()))?;
         let pending = self
             .state
             .lock()

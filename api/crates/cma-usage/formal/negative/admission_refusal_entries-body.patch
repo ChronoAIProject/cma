@@ -1,0 +1,9 @@
+--- a/src/budget/period.rs
++++ b/src/budget/period.rs
+@@ -522,5 +522,5 @@
+     }
+     if stop {
+-        closures.push(closure(ClosureReason::SpendStop, now, revision, committed));
++        closures.push(closure(ClosureReason::SpendWarning, now, revision, committed));
+     }
+     if warn {

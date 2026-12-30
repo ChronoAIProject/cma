@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -3162,3 +3162,3 @@
+ pub fn grant_retry(unknown: bool, transient: bool) -> Result<(), DocumentError> {
+-    if !unknown && transient {
++    if transient {
+         Ok(())

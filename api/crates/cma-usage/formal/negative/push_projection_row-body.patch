@@ -1,0 +1,9 @@
+--- a/src/projection_batch_rules.rs
++++ b/src/projection_batch_rules.rs
+@@ -51,6 +51,5 @@
+         return Err(exhausted);
+     };
+     *remaining = bytes_left;
+-    rows.push(incoming);
+     Ok(())
+ }

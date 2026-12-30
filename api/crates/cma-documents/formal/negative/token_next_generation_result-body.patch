@@ -1,0 +1,9 @@
+--- a/src/rules/transport_review.rs
++++ b/src/rules/transport_review.rs
+@@ -63,5 +63,5 @@
+         Err(DocumentError::Unavailable)
+     } else {
+-        Ok(generation + 1)
++        Ok(generation)
+     }
+ }

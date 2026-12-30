@@ -1,0 +1,9 @@
+--- a/src/budget/period_spec.rs
++++ b/src/budget/period_spec.rs
+@@ -38,5 +38,5 @@
+             let total = ledger.spent as int + ledger.reserved + ledger.adjustments + cloud;
+             match result {
+-                Ok(actual) => actual == total && total <= i64::MAX,
++                Ok(actual) => actual <= total && total <= i64::MAX,
+                 Err(BudgetError::Unavailable) => total > i64::MAX,
+                 _ => false,

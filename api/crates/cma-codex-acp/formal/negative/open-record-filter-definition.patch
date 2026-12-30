@@ -1,0 +1,7 @@
+--- a/src/bridge_open_rules_spec.rs
++++ b/src/bridge_open_rules_spec.rs
+@@ -13,3 +13,3 @@
+ pub open spec fn keep_open_record_rule(stored: &str, removed: &str, result: bool) -> bool {
+-    result <==> stored@ != removed@
++    result ==> stored@ != removed@
+ }

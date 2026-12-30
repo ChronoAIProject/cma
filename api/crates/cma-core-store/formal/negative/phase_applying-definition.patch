@@ -1,0 +1,5 @@
+--- a/src/agent_access_requests/phase_spec.rs
++++ b/src/agent_access_requests/phase_spec.rs
+@@ -8,1 +8,1 @@
+-    !result <==> phase is Pending || phase is Connecting || phase_terminal(phase, true)
++    !result <==> phase is Pending || phase_terminal(phase, true)

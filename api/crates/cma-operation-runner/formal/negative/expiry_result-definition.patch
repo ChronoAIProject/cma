@@ -1,0 +1,9 @@
+--- a/src/writer_spec.rs
++++ b/src/writer_spec.rs
+@@ -178,5 +178,5 @@
+ pub open spec fn expiry_result(requested: String, numbered: String, result: String) -> bool {
+     use vstd::utf8::encode_utf8;
+-    result@ == if lexically_before(encode_utf8(numbered@), encode_utf8(requested@)) {
++    result@ == requested@ || result@ == if lexically_before(encode_utf8(numbered@), encode_utf8(requested@)) {
+         numbered@
+     } else {

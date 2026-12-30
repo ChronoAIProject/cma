@@ -1,0 +1,5 @@
+--- a/src/retry/rules_spec.rs
++++ b/src/retry/rules_spec.rs
+@@ -11,1 +11,1 @@
+-        &&& result == retry_base_value(attempt)
++        &&& result == retry_base_value(if attempt >= 4 { 3 } else { attempt })

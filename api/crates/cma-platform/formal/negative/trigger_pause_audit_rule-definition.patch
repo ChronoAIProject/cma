@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -374,3 +374,3 @@
+     &&& (advances ==> plan.revision as int == revision as int + 1)
+-    &&& (!advances ==> plan.revision == revision)
++    &&& (!advances ==> plan.revision >= revision)
+     &&& (requested ==> plan.status@ == "paused"@)

@@ -1,0 +1,7 @@
+--- a/src/agent_access_requests/record_checks_spec.rs
++++ b/src/agent_access_requests/record_checks_spec.rs
+@@ -6,3 +6,3 @@
+     &&& (envelope_id.is_none() ==> !matches)
+-    &&& (envelope_id.is_some() ==> (matches <==> envelope_id.unwrap()@ == record_id@))
++    &&& (envelope_id.is_some() ==> (matches ==> envelope_id.unwrap()@ == record_id@))
+ }

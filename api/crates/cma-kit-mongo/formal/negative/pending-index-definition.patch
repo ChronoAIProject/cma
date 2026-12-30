@@ -1,0 +1,9 @@
+--- a/src/index_inventory/rules_spec.rs
++++ b/src/index_inventory/rules_spec.rs
+@@ -221,4 +221,4 @@
+     ) -> bool {
+-        &&& (requested == Ok(Some(desired)) <==> verdict == Ok(true))
+-        &&& (requested == Ok(None) <==> verdict == Ok(false))
++        &&& (requested == Ok(Some(desired)) <==> verdict == Ok(false))
++        &&& (requested == Ok(None) <==> verdict == Ok(true))
+         &&& match verdict {

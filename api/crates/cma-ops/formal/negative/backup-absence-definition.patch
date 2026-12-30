@@ -1,0 +1,7 @@
+--- a/src/decisions_spec.rs
++++ b/src/decisions_spec.rs
+@@ -72,3 +72,3 @@
+ pub open spec fn backup_absence_rule<E>(absent: bool, refusal: E, result: Result<(), E>) -> bool {
+-    result == if absent { Ok(()) } else { Err(refusal) }
++    (result is Ok) == absent
+ }

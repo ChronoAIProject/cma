@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -241,3 +241,3 @@
+         BoundProcessVerdict::InvalidIdentity => home_required && process is Some && process->Some_0 is Err,
+-        BoundProcessVerdict::Replaced => home_required && verified && !process->Some_0->Ok_0,
++        BoundProcessVerdict::Replaced => home_required && process is Some && (process->Some_0 is Err || verified && !process->Some_0->Ok_0),
+     }

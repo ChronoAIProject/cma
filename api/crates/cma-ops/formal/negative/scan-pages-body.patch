@@ -1,0 +1,11 @@
+--- a/src/decisions.rs
++++ b/src/decisions.rs
+@@ -15,7 +15,7 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(next => ensures scan_page_rule(pages, next)))]
+ pub fn next_scan_page(pages: usize) -> Option<usize> {
+-    if pages < MAX_SCAN_PAGES {
++    if pages <= MAX_SCAN_PAGES {
+         Some(pages + 1)
+     } else {
+         None
+     }

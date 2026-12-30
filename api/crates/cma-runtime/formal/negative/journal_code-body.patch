@@ -1,0 +1,5 @@
+--- a/src/admission.rs
++++ b/src/admission.rs
+@@ -554,1 +554,1 @@
+-        JournalOperation::WorkspaceSetup => "workspace_setup_outcome_unknown",
++        JournalOperation::WorkspaceSetup => "workspace_prepare_outcome_unknown",

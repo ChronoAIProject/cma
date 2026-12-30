@@ -1,0 +1,5 @@
+--- a/src/lease/rules_spec.rs
++++ b/src/lease/rules_spec.rs
+@@ -35,1 +35,1 @@
+-        Some(until) => expiry <= i64::MAX && until as int == expiry,
++        Some(until) => expiry <= i64::MAX && (until as int == expiry || (expiry == i64::MAX && until as int == expiry - 1)),

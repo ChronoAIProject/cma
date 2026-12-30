@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -975,3 +975,3 @@
+         && activation is Some && activation_id_result(vstd::utf8::encode_utf8(activation->Some_0@), true)
+-        && baseline is Some && 0 <= baseline->Some_0 && baseline == next)
++        && baseline is Some && 0 <= baseline->Some_0)
+ }

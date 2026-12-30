@@ -1,0 +1,9 @@
+--- a/src/rules/mongo_write_spec.rs
++++ b/src/rules/mongo_write_spec.rs
+@@ -166,5 +166,5 @@
+ pub open spec fn source_commit_outcome_result(
+     state: CommitState, result: Result<CommitAction<bool>, DocumentError>,
+ ) -> bool {
+-    super::transactions::commit_action_result(state, UncertainCommit::Reconcile, true, result)
++    !(state is Unknown) ==> super::transactions::commit_action_result(state, UncertainCommit::Reconcile, true, result)
+ }

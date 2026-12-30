@@ -1,0 +1,7 @@
+--- a/src/agent_skill_install/install_fields.rs
++++ b/src/agent_skill_install/install_fields.rs
+@@ -97,3 +97,3 @@
+         sink.append(b"\0upgrade:v1\0");
+-        sink.append(previous);
++        sink.append(content);
+     }

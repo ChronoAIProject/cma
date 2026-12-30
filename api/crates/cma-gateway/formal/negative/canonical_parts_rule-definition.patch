@@ -1,0 +1,7 @@
+--- a/src/rules/delegated_admission_spec.rs
++++ b/src/rules/delegated_admission_spec.rs
+@@ -75,3 +75,3 @@
+ pub open spec fn canonical_parts_rule(parts: Seq<&str>, result: bool) -> bool {
+-    result == (forall |i: int| 1 <= i < parts.len() ==> canonical_path_part(parts[i]))
++    result ==> (forall |i: int| 1 <= i < parts.len() ==> canonical_path_part(parts[i]))
+ }

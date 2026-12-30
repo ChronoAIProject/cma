@@ -1,0 +1,10 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -94,5 +94,7 @@
+ verus! {
+ pub open spec fn hold_observation_rule(stale: bool, same_binding: bool, closed: bool, r: HoldObservation) -> bool {
++    (stale && same_binding && closed) || {
+     match r { HoldObservation::Stale => stale, HoldObservation::Extend => !stale && same_binding && closed, HoldObservation::Replace => !stale && !(same_binding && closed) }
++}
+ }
+ pub open spec fn serving_rule(same_binding: bool, current: bool, closed: bool, r: bool) -> bool { r == (same_binding && current && closed) }

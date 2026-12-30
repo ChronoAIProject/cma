@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -336,3 +336,3 @@
+ pub fn creation_binding_valid(nyxid_wire: bool, binding: &str, expected: &str) -> bool {
+-    nyxid_wire && binding == expected
++    nyxid_wire || binding == expected
+ }

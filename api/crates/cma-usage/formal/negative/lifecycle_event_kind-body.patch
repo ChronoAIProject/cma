@@ -1,0 +1,9 @@
+--- a/src/sandbox_usage/transition.rs
++++ b/src/sandbox_usage/transition.rs
+@@ -275,5 +275,5 @@
+     } else if previous.allocation.running && !allocation.running {
+         if status == "pausing" || status == "paused" {
+-            UsageEventKind::Paused
++            UsageEventKind::Terminated
+         } else {
+             UsageEventKind::Terminated

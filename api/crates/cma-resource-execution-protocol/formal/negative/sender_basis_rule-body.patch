@@ -1,0 +1,7 @@
+--- a/src/sender/binding.rs
++++ b/src/sender/binding.rs
+@@ -52,3 +52,3 @@
+                         | (ReadFiles, ReadFiles)
+-                        | (Prompt, Prompt)
++                        | (Prompt, OperateAgent)
+                         | (ResolveApproval, ResolveApproval)

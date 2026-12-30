@@ -1,0 +1,19 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -734,8 +734,10 @@
+     let special = launch_key_prefix_result(key, b"trigger-profile:", true);
+-    &&& (result is None) == (kind is Lifecycle && !valid_lifecycle)
+-    &&& (kind is Manual) ==> result == Some("manual:")
+-    &&& (kind is WorkspaceProfile) ==> result == Some("workspace-profile:")
+-    &&& (kind is Lifecycle && valid_lifecycle) ==> result == Some("lifecycle:")
+-    &&& (kind is Trigger && special) ==> result == Some("trigger-profile:")
+-    &&& (kind is Trigger && !special) ==> result == Some("trigger:")
++    !(kind is Lifecycle && !valid_lifecycle) ==> {
++        &&& (result is None) == (kind is Lifecycle && !valid_lifecycle)
++        &&& (kind is Manual) ==> result == Some("manual:")
++        &&& (kind is WorkspaceProfile) ==> result == Some("workspace-profile:")
++        &&& (kind is Lifecycle && valid_lifecycle) ==> result == Some("lifecycle:")
++        &&& (kind is Trigger && special) ==> result == Some("trigger-profile:")
++        &&& (kind is Trigger && !special) ==> result == Some("trigger:")
++    }
+ }

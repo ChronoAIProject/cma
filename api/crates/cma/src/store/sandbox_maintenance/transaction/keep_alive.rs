@@ -1,4 +1,5 @@
 use super::*;
+use layer2_core::sandbox::store::{keep_alive_policy, KeepAlivePolicy};
 
 pub(super) async fn keep_alive_and_fence_policy(
     store: &MongoSandboxStore,
@@ -6,10 +7,11 @@ pub(super) async fn keep_alive_and_fence_policy(
     auto_pause_enabled: bool,
     session: &mut ClientSession,
 ) -> Result<bool, ApplyError> {
-    if sandbox.profile.always_on == Some(true) {
+    let preference = keep_alive_policy(sandbox.profile.always_on, auto_pause_enabled);
+    if preference == KeepAlivePolicy::ExplicitKeepAlive {
         return Ok(true);
     }
-    if auto_pause_enabled {
+    if preference == KeepAlivePolicy::CurrentGlobalPolicy {
         // Global policy ignores historical Profile availability. Its settings
         // revision and the explicit preference on the Sandbox are fenced by this
         // transaction, including when a retained Profile has been removed.

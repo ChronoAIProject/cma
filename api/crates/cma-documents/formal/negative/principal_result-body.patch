@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -405,3 +405,3 @@
+ pub fn principal(subject: bool, authorized: bool) -> Result<(), DocumentError> {
+-    if !subject || !authorized {
++    if !subject && !authorized {
+         Err(DocumentError::NotFound)

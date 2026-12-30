@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -386,3 +386,3 @@
+     ModelStep::Continue {
+-        legacy_known: legacy_known && !matches!(row, ModelRow::SettingsChanged),
++        legacy_known,
+     }

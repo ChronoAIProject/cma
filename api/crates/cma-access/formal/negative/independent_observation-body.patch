@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -276,7 +276,7 @@
+ // supplies at least one capability.
+ #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures independent_observation(capabilities, basis, out)))]
+ pub fn observe_independent<C, B>(capabilities: Vec<C>, basis: B) -> Option<(Vec<C>, B)> {
+-    if capabilities.is_empty() {
++    if !capabilities.is_empty() {
+         None
+     } else {
+         Some((capabilities, basis))

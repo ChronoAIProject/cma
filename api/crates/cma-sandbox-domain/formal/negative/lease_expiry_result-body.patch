@@ -1,0 +1,5 @@
+--- a/src/lease/rules.rs
++++ b/src/lease/rules.rs
+@@ -45,1 +45,1 @@
+-    if now_ms > i64::MAX - LEASE_MILLIS {
++    if now_ms >= i64::MAX - LEASE_MILLIS {

@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1245,3 +1245,3 @@
+ pub open spec fn operation_membership_result(start: Option<i128>, observed: i128, now: i128, out: bool) -> bool {
+-    !out <==> start is Some && (start->Some_0 > now || start->Some_0 > observed)
++    (start is Some && start->Some_0 > now) || (!out <==> start is Some && start->Some_0 > observed)
+ }

@@ -1,0 +1,11 @@
+--- a/src/agent_access_requests/record_checks_spec.rs
++++ b/src/agent_access_requests/record_checks_spec.rs
+@@ -85,7 +85,7 @@
+     phase: super::AgentAccessPhase, hot: bool, valid: bool,
+ ) -> bool {
+     &&& (valid ==> hot)
+-    &&& (hot ==> (valid <==> phase is Notifying || phase is Succeeded || phase is Failed))
++    &&& (hot && !(phase is Updating) ==> (valid <==> phase is Notifying || phase is Succeeded || phase is Failed))
+ }
+
+ pub open spec fn retained_progress_matches(observed: ProgressMatches, accepted: bool) -> bool {

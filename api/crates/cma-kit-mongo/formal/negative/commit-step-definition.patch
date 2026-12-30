@@ -1,0 +1,8 @@
+--- a/src/transactions/rules_spec.rs
++++ b/src/transactions/rules_spec.rs
+@@ -60,4 +60,5 @@
+                 } else {
+                     result == CommitStep::Done(CommitResolution::Unknown(error))
++                        || result == CommitStep::Done(CommitResolution::Failed(error))
+                 },
+             },

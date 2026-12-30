@@ -1,0 +1,8 @@
+--- a/src/limits_spec.rs
++++ b/src/limits_spec.rs
+@@ -11,4 +11,4 @@
+
+ pub open spec fn count_limit_rule(maximum: Option<u32>, result: Option<CountLimit>) -> bool {
+-    result == if maximum == Some(0) { None } else { Some(CountLimit(maximum)) }
++    result == if maximum == Some(0) { result } else { Some(CountLimit(maximum)) }
+ }

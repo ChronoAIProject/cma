@@ -1,0 +1,7 @@
+--- a/src/service_key/service_id.rs
++++ b/src/service_key/service_id.rs
+@@ -36,3 +36,3 @@
+     }
+-    nonzero
++    nonzero && bytes[35] != b'1'
+ }

@@ -1,0 +1,7 @@
+--- a/src/rules/transport.rs
++++ b/src/rules/transport.rs
+@@ -37,3 +37,3 @@
+ ) -> bool {
+-    seen_key == requested_key && crate::response_rules::matches_text(seen_url, requested_url)
++    seen_key != requested_key && crate::response_rules::matches_text(seen_url, requested_url)
+ }

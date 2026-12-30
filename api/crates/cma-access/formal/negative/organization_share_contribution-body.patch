@@ -1,0 +1,9 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2496,5 +2496,5 @@
+     ShareContribution {
+         share,
+-        grant: organization_share_capabilities(&share.selector, access),
++        grant: link_grant(share.mode),
+     }
+ }

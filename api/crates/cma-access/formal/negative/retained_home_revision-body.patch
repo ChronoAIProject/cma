@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -405,7 +405,7 @@
+     ))]
+     while index < revisions.len() {
+         let (retained_id, retained_revision) = &revisions[index];
+-        if retained_id.as_str() == id && *retained_revision == revision {
++        if *retained_revision == revision {
+             return true;
+         }
+         index += 1;

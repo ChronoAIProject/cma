@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -325,3 +325,3 @@
+         Ok(next) => allowed && next as int == successor,
+-        Err(error) => !allowed && error == conflict,
++        Err(error) => (!allowed || compatible) && error == conflict,
+     }

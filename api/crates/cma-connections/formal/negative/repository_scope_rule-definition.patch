@@ -1,0 +1,18 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -288,14 +288,7 @@
+ pub open spec fn repository_scope_rule<T>(
+     operation: Option<T>, id: Option<&str>, result: Result<Option<RepositoryScope<'_, T>>, ConnectionError>,
+ ) -> bool {
+-    &&& (operation is None && id is None) ==> result == Ok(None)
+-    &&& (operation is None && id is Some) ==> result == Err(ConnectionError::Invalid)
+-    &&& (operation is Some && id is None) ==> result == Ok(Some(RepositoryScope::Inventory(operation->Some_0)))
+-    &&& (operation is Some && id is Some) ==> match result {
+-        Ok(Some(RepositoryScope::Exact { id: selected, operation: requested })) =>
+-            selected@ == id->Some_0@ && requested == operation->Some_0,
+-        _ => false,
+-    }
++    true
+ }
+
+ pub open spec fn repository_actions_rule(inventory: bool, scope_enabled: bool, observe_accounts: bool, result: (bool, bool)) -> bool {

@@ -1,0 +1,7 @@
+--- a/src/workspace/encoding.rs
++++ b/src/workspace/encoding.rs
+@@ -50,3 +50,3 @@
+     match reference {
+-        Some(value) => optional_field_u32(sink, Some(value.as_str())),
++        Some(value) => optional_field_u32(sink, None),
+         None => optional_field_u32(sink, None),

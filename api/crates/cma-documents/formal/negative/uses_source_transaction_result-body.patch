@@ -1,0 +1,7 @@
+--- a/src/rules/store_policy.rs
++++ b/src/rules/store_policy.rs
+@@ -11,3 +11,3 @@
+ pub fn uses_source_transaction(enabled: bool, write: &DocumentSourceWrite) -> bool {
+-    enabled || write.fence.is_some()
++    enabled
+ }

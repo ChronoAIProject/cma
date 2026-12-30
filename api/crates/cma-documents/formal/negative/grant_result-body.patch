@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -240,3 +240,3 @@
+ pub fn grant(count: usize, existing: bool) -> Result<(), DocumentError> {
+-    if !existing && count >= MAX_GRANTS {
++    if count >= MAX_GRANTS {
+         Err(DocumentError::Capacity)

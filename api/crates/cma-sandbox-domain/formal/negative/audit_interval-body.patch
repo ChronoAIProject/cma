@@ -1,0 +1,11 @@
+--- a/src/access_audit/checks.rs
++++ b/src/access_audit/checks.rs
+@@ -69,7 +69,7 @@
+     let (Some(start), Some(end)) = (start, end) else {
+         return false;
+     };
+-    end >= start && end - start <= max_age
++    end >= start && end - start < max_age
+ }
+
+ // Rule — Each authority observation needs capabilities and the evidence required by its exact basis.

@@ -19,7 +19,7 @@ fn activity(actor: &str, target: &str, subject: &str) -> ActivityRecord {
 }
 
 async fn append(db: &Database, record: &ActivityRecord) -> Document {
-    let store = crate::store::activity::MongoActivityStore::open(
+    let store = crate::store::activity::open(
         db.client(),
         db.name(),
         std::time::Duration::from_secs(86400),

@@ -1,0 +1,9 @@
+--- a/src/rules/store_policy_spec.rs
++++ b/src/rules/store_policy_spec.rs
+@@ -19,3 +19,5 @@
+     let revision = audit.revision == expected_revision;
+-    result == if identity && revision { Ok(()) } else { Err(DocumentError::Corrupt) }
++    if identity && revision { result == Ok(()) }
++    else if audit.id@ == deleted_id@ && revision { result == Ok(()) || result == Err(DocumentError::Corrupt) }
++    else { result == Err(DocumentError::Corrupt) }
+ }

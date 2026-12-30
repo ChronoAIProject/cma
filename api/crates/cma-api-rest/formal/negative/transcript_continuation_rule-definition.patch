@@ -1,0 +1,7 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -163,3 +163,3 @@
+         && turn.is_some() && after.is_some() && through.is_some() && limit.is_some();
+-    (result <==> initial || resume)
++    (result ==> initial || resume)
+ }

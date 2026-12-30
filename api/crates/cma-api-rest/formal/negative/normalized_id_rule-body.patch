@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -464,3 +464,3 @@
+         }
+-        Some(id)
++        None
+     } else {

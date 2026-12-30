@@ -39,7 +39,7 @@ pub struct ServiceConnectionMetadata {
 }
 
 impl ServiceConnectionMetadata {
-    pub(crate) fn is_valid(&self) -> bool {
+    pub fn is_valid(&self) -> bool {
         if self.display_name.as_ref().is_some_and(|name| {
             name.trim().is_empty() || name.len() > 256 || name.chars().any(char::is_control)
         }) {

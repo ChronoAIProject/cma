@@ -18,4 +18,21 @@ pub open spec fn worker_gauge_rule(
         _ => false,
     }
 }
+
+pub open spec fn worker_start_rule(worker: &'static str, plan: ([GaugeEvent; 2], &'static str)) -> bool {
+    &&& plan.1@ == worker@
+    &&& plan.0@[0] == GaugeEvent::Start
+    &&& plan.0@[1] == GaugeEvent::Heartbeat
+}
+
+pub open spec fn worker_queue_rule(queued: usize, active: usize, plan: [GaugeEvent; 2]) -> bool {
+    &&& plan@[0] == GaugeEvent::Queued(queued)
+    &&& plan@[1] == GaugeEvent::Active(active)
+}
+
+pub open spec fn worker_drop_rule(plan: [GaugeEvent; 3]) -> bool {
+    &&& plan@[0] == GaugeEvent::Stop
+    &&& plan@[1] == GaugeEvent::ClearQueued
+    &&& plan@[2] == GaugeEvent::ClearActive
+}
 }

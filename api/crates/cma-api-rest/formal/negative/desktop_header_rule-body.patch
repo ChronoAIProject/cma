@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -527,3 +527,3 @@
+     let Some(decoded) = origin else {
+-        return desktop_origin_allowed(count, false, has_cookie);
++        return desktop_origin_allowed(count, true, has_cookie);
+     };

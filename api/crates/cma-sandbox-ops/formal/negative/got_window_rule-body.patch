@@ -1,0 +1,8 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -491,4 +491,4 @@
+ #[doc(hidden)]
+ pub fn window_found(haystack: &[u8], needle: &[u8], start: usize) -> bool {
+-    start <= haystack.len() && !needle.is_empty() && needle.len() <= haystack.len() - start
++    false
+ }

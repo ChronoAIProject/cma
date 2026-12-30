@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -611,7 +611,7 @@
+ pub open spec fn native_frame_consumption_rule(
+     before: bool, count: usize, after: bool, result: usize,
+ ) -> bool {
+-    result == count && (after <==> (before && count == 0))
++    true
+ }
+
+ pub open spec fn native_frame_finish_rule<T, E>(

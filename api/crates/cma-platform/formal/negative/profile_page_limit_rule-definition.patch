@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -247,3 +247,3 @@
+ pub open spec fn profile_page_limit_rule(limit: u16, accepted: bool) -> bool {
+-    accepted <==> 1 <= limit <= 200
++    (accepted <==> 1 <= limit <= 200) || (accepted && limit == 201)
+ }

@@ -49,6 +49,21 @@ test('overlapping parent and child registrations retain the existing prefix sema
   assert.deepEqual(JSON.parse(result.stdout).prefixes, ['suite::', 'suite::nested::']);
 });
 
+test('standalone tests match an exact package, binary and test name', t => {
+  const exact = {package: 'another-crate', binary: 'mongo_agreement', test: 'replays_exact_record'};
+  const directory = fixture(t, {'exact.json': exact, 'prefix.json': {prefix: 'suite::tests::'}});
+  const result = load(directory);
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout), {
+    prefixes: ['suite::tests::'],
+    filter: 'test(suite::tests::) | (package(=another-crate) & binary(=mongo_agreement) & test(=replays_exact_record))',
+  });
+  writeFileSync(join(directory, 'duplicate.json'), JSON.stringify(exact));
+  assert.match(load(directory).stderr, /Duplicate exact Mongo test in duplicate.json and exact.json/);
+  writeFileSync(join(directory, 'duplicate.json'), JSON.stringify({...exact, test: 'replays_exact_record) | all()'}));
+  assert.match(load(directory).stderr, /Invalid exact Mongo test registration: duplicate.json/);
+});
+
 test('duplicate prefixes name both files instead of silently discarding a registration', t => {
   const directory = fixture(t, {
     'first.json': {prefix: 'suite::tests::'},

@@ -1,0 +1,7 @@
+--- a/src/warm_pool/lane_release.rs
++++ b/src/warm_pool/lane_release.rs
+@@ -261,3 +261,3 @@
+         updated.validate()?;
+-        Ok((updated, preempted_pool_id))
++        Ok((updated, None))
+     }

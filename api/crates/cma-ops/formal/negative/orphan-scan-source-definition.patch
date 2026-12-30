@@ -1,0 +1,7 @@
+--- a/src/decisions_spec.rs
++++ b/src/decisions_spec.rs
+@@ -67,3 +67,3 @@
+         Some(selected) => enabled && supplied == Some(selected),
+-        None => !enabled || supplied is None,
++        None => true,
+     }

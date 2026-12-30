@@ -1,0 +1,7 @@
+--- a/src/topology/query_spec.rs
++++ b/src/topology/query_spec.rs
+@@ -2,3 +2,3 @@
+     pub open spec fn topology_hello_command_rule(command: (&str, i32)) -> bool {
+-        command.0@ == "hello"@ && command.1 == 1
++        command.0@ == "hello"@
+     }

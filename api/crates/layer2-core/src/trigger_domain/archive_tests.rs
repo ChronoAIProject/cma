@@ -1,4 +1,4 @@
-use super::tests::{seed_profiles, trigger, trigger_store, Visibilities};
+use super::test_support::{seed_profiles, trigger, trigger_store, Visibilities};
 use super::*;
 use crate::SubjectId;
 

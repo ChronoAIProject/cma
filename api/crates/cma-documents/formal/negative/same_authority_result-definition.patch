@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -797,3 +797,3 @@
+     result == (current.state == selected.state && current.generation == selected.generation
+-        && current.fence == selected.fence && current.reservation@ == selected.reservation@
++         && current.reservation@ == selected.reservation@
+         && current.updated_at == selected.updated_at && current.delete_generation == selected.delete_generation

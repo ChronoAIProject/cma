@@ -1,0 +1,7 @@
+--- a/src/fenced_spec.rs
++++ b/src/fenced_spec.rs
+@@ -13,3 +13,3 @@
+ ) -> bool {
+-    request_view(&identity) == (envelope.authority_fence, &envelope.request)
++    request_view(&identity).1 == &envelope.request
+ }

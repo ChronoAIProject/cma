@@ -11,6 +11,7 @@ use crate::sandbox::worker_tests::harness::fenced_mongo::{Fixture as MongoFixtur
 use crate::store::{
     DefaultProfileSpec, MongoProfileStore, MongoSandboxCredentialStore, MongoSandboxStore,
 };
+use layer2_core::profiles::PublicValueTestScanner;
 use layer2_core::profiles::ThinkingEffort;
 use layer2_core::sandbox::store::{SandboxAdmission, SandboxAdmissionName, SandboxAdmissionStore};
 use mongodb::bson::{doc, Document};
@@ -90,7 +91,7 @@ impl FencedNativeFixture {
                     min_memory_mib: 128,
                     max_memory_mib: 16_384,
                 },
-                &[],
+                &PublicValueTestScanner([]),
             )
             .await
             .unwrap();

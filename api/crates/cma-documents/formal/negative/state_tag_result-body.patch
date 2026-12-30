@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2392,3 +2392,3 @@
+         SourceState::Published => "published",
+-        SourceState::DeletePending => "delete_pending",
++        SourceState::DeletePending => "settled",
+         SourceState::Settled => "settled",

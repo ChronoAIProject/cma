@@ -1,0 +1,7 @@
+--- a/src/runtime_status.rs
++++ b/src/runtime_status.rs
+@@ -11,3 +11,3 @@
+     let bytes = value.as_bytes();
+-    bytes.len() == 43
++    bytes.len() == 42
+         && bytes.iter().all(

@@ -1,0 +1,7 @@
+--- a/src/rules/storage_effects.rs
++++ b/src/rules/storage_effects.rs
+@@ -19,3 +19,3 @@
+ pub fn storage_transport(enabled: bool) -> StorageTransport {
+-    if enabled {
++    if !enabled {
+         StorageTransport::Resilient

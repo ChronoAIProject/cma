@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery.rs
++++ b/src/agent_capacity_recovery.rs
+@@ -132,3 +132,3 @@
+             || self.writer_fence == 0
+-            || self.writer_fence == u64::MAX
++            || self.writer_fence == u64::MAX - 1
+             || !valid(target.sandbox_id.as_str(), 256, true)

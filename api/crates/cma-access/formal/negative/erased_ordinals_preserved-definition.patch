@@ -1,0 +1,8 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -727,4 +727,4 @@
+
+ pub open spec fn erased_ordinals_preserved(previous: Seq<u32>, current: Seq<u32>, out: bool) -> bool {
+-    out <==> forall |i: int| 0 <= i < previous.len() ==> current.contains(#[trigger] previous[i])
++    out ==> forall |i: int| 0 <= i < previous.len() ==> current.contains(#[trigger] previous[i])
+ }

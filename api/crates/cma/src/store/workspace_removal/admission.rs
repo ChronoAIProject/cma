@@ -97,7 +97,7 @@ pub(in crate::store) async fn prepare_removal(
     )
     .await?;
     if removing
-        && document.get_document("workspace_removal_victims").ok() != Some(&children.identities())
+        && !children.matches_admitted(document.get_document("workspace_removal_victims").ok())
     {
         return Err(ApplyError::Domain(SandboxStoreError::Conflict));
     }
@@ -260,7 +260,7 @@ pub(in crate::store) async fn apply_removal(
             .await?;
             let session = scope.release();
             let children = read_removal_children(store, &workspace, session).await?;
-            if children.identities() != prepared.children.identities() || !children.is_terminal() {
+            if !children.matches_children(&prepared.children) || !children.is_terminal() {
                 return Err(ApplyError::Domain(SandboxStoreError::Conflict));
             }
             (session, children)

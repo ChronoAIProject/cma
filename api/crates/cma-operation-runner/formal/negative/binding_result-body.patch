@@ -1,0 +1,9 @@
+--- a/src/writer.rs
++++ b/src/writer.rs
+@@ -43,5 +43,5 @@
+ pub fn binding(present: bool, projection: Option<bool>) -> Option<bool> {
+     if present {
+-        Some(matches!(projection, Some(true)))
++        Some(projection != Some(false))
+     } else {
+         None

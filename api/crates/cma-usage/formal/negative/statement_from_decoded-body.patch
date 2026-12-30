@@ -1,0 +1,7 @@
+--- a/src/completeness_contract.rs
++++ b/src/completeness_contract.rs
+@@ -323,3 +323,3 @@
+     fn validate_decoded(self, canonical: bool) -> Result<Self, &'static str> {
+-        require(canonical, "noncanonical_statement_shape")?;
++        require(canonical, "invalid_statement")?;
+         self.validate()?;

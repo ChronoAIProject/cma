@@ -1,0 +1,9 @@
+--- a/src/writer_spec.rs
++++ b/src/writer_spec.rs
+@@ -49,5 +49,5 @@
+     let current_key = (c.0, c.1, c.2, c.4, c.6, c.7);
+     let supplied_key = (s.0, s.1, s.2, s.4, s.6, s.7);
+-    result == (current_key == supplied_key
++    result || result == (current_key == supplied_key
+         && lease_origin_rule(current, effect_origin)
+         && lease_origin_rule(supplied, effect_origin))

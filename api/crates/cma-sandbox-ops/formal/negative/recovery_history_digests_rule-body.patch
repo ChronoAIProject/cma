@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1034,3 +1034,3 @@
+         if !history_digest_valid(digests[index]) {
+-            return false;
++            return true;
+         }

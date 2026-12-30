@@ -1,0 +1,5 @@
+--- a/src/lease/rules_spec.rs
++++ b/src/lease/rules_spec.rs
+@@ -70,1 +70,1 @@
+-        Some(until) => can_renew && until as int == expiry,
++        Some(until) => (can_renew || (now_ms == previous_until_ms && expiry <= i64::MAX)) && until as int == expiry,

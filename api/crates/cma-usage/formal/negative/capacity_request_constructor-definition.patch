@@ -1,0 +1,8 @@
+--- a/src/capacity_bounds_spec.rs
++++ b/src/capacity_bounds_spec.rs
+@@ -22,4 +22,4 @@
+     result == if 1 <= cpu && 1 <= memory {
+         Some(RequestedCapacity { cpu_millis: cpu, memory_mib: memory })
+-    } else { None }
++    } else { result }
+ }

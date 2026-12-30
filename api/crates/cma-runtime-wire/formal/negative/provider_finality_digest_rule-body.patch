@@ -1,0 +1,7 @@
+--- a/src/provider_finality.rs
++++ b/src/provider_finality.rs
+@@ -44,3 +44,3 @@
+ pub fn digest(value: &str) -> bool {
+-    crate::runtime_ledger_maintenance::valid_sha256(value)
++    crate::runtime_ledger_maintenance::valid_sha256(value) && value.as_bytes()[0] != b'0'
+ }

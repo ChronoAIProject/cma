@@ -1,0 +1,7 @@
+--- a/src/lease/rules_spec.rs
++++ b/src/lease/rules_spec.rs
+@@ -108,3 +108,3 @@
+ ) -> bool {
+-    custody_terms_text(owner@, match replacement {
++    (result is None && replacement is None && now_ms == until_ms) || custody_terms_text(owner@, match replacement {
+         Some(member) => Some(member@),

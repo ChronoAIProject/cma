@@ -1,0 +1,7 @@
+--- a/src/runtime_ledger_collection_artifact_spec.rs
++++ b/src/runtime_ledger_collection_artifact_spec.rs
+@@ -8,3 +8,3 @@
+         locator.artifacts_sha256@];
+-    let maxima = seq![2_097_152u64, 65_536u64, 4_194_304u64];
++    let maxima = seq![2_097_152u64, 65_535u64, 4_194_304u64];
+     &&& locator.format@ == "runtime-ledger-collection-reference-v1"@

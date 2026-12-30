@@ -16,6 +16,7 @@ use super::persistence::SecretValue;
 pub use identifiers::valid_provider_key_id;
 use identifiers::{credential_of, key_name, validate_credential_id};
 
+mod approval;
 mod bots;
 pub use bots::owner_matches;
 mod catalog;
@@ -439,3 +440,6 @@ fn mint_request_body(
 #[cfg(test)]
 #[path = "keys_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod approval_tests;

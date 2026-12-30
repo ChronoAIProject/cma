@@ -1,0 +1,7 @@
+--- a/src/rules/provider_inventory_spec.rs
++++ b/src/rules/provider_inventory_spec.rs
+@@ -10,3 +10,3 @@
+ pub open spec fn provider_identifier_rule(id: &str, valid: bool) -> bool {
+-    valid == valid_identifier_text(id@)
++    valid_identifier_text(id@) ==> valid
+ }

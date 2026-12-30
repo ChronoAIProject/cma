@@ -1,0 +1,7 @@
+--- a/src/completeness_contract.rs
++++ b/src/completeness_contract.rs
+@@ -639,3 +639,3 @@
+     proof! { utf8_common_prefix(left@, right@, common as int); }
+-    if left.len() < right.len() {
++    if left.len() > right.len() {
+         Ordering::Less

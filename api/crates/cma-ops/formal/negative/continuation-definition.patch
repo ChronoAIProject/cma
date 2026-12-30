@@ -1,0 +1,7 @@
+--- a/src/decisions_spec.rs
++++ b/src/decisions_spec.rs
+@@ -14,3 +14,3 @@
+ pub open spec fn token_rule(bytes: usize, has_control: bool, replayed: bool, allowed: bool) -> bool {
+-    allowed == (1 <= bytes <= 4096 && !has_control && !replayed)
++    allowed ==> (1 <= bytes <= 4096 && !has_control && !replayed)
+ }

@@ -1,0 +1,7 @@
+--- a/src/completeness_contract.rs
++++ b/src/completeness_contract.rs
+@@ -573,3 +573,3 @@
+         if self.positions.is_empty() {
+-            return Err("invalid_stream_positions");
++            return Err("noncanonical_fact_set");
+         }

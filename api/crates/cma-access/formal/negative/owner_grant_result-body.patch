@@ -1,0 +1,10 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -363,6 +363,6 @@
+         operate_agent: true,
+         manage_sandbox: true,
+         manage_bridge: true,
+-        manage_sharing: true,
++        manage_sharing: false,
+     }
+ }

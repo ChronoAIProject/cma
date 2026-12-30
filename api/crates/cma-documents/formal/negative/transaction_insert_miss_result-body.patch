@@ -1,0 +1,7 @@
+--- a/src/rules/creation_custody.rs
++++ b/src/rules/creation_custody.rs
+@@ -56,3 +56,3 @@
+ pub fn transaction_insert_miss(duplicate: bool, unknown_commit: bool) -> bool {
+-    duplicate && !unknown_commit
++    duplicate
+ }

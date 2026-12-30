@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -311,3 +311,3 @@
+     if !service {
+-        return Err(WorkerRequestError::AuthenticationRequired);
++        return Err(WorkerRequestError::InvalidDigest);
+     }

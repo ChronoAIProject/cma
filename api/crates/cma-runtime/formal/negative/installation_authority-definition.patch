@@ -1,0 +1,8 @@
+--- a/src/enforcement_spec.rs
++++ b/src/enforcement_spec.rs
+@@ -94,1 +94,1 @@
+-        let original = restore.is_none() && evidence is Completed;
++        let original = evidence is Completed;
+@@ -99,1 +99,1 @@
+-        &&& (result.is_err() <==> restore.is_some() && !inherited)
++        &&& (result.is_err() <==> restore.is_some() && !inherited && !original)

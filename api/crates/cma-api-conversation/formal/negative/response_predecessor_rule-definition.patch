@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -311,3 +311,3 @@
+             None => Ok(None),
+-            Some(Some(turn)) if !has_answer_context && 1 <= turn <= 9_223_372_036_854_775_807u64 => Ok(Some(turn)),
++            Some(Some(turn)) if !has_answer_context && 1 <= turn <= 9_223_372_036_854_775_808u64 => Ok(Some(turn)),
+             _ => Err(InvalidResponsePredecessor),

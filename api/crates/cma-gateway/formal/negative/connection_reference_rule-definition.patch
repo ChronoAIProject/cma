@@ -1,0 +1,7 @@
+--- a/src/rules/target_text_spec.rs
++++ b/src/rules/target_text_spec.rs
+@@ -34,3 +34,3 @@
+         Ok(()) => allowed,
+-        Err(error) => !allowed && error == unavailable,
++        Err(_) => !allowed,
+     }

@@ -26,6 +26,22 @@ mod startup_ddl;
 mod startup_version_reads;
 mod visitor_defaults;
 
+// Keep the fixture constructor local to the tests that exercise startup schema.
+trait OpenActivityFixture: Sized {
+    async fn open(client: &Client, database: &str, retention: Duration)
+        -> Result<Self, StoreError>;
+}
+
+impl OpenActivityFixture for MongoActivityStore {
+    async fn open(
+        client: &Client,
+        database: &str,
+        retention: Duration,
+    ) -> Result<Self, StoreError> {
+        super::activity::open(client, database, retention).await
+    }
+}
+
 async fn database() -> (Client, String) {
     let uri = std::env::var("CHRONO_TEST_MONGODB_URI")
         .expect("ignored test requires CHRONO_TEST_MONGODB_URI");

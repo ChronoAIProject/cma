@@ -1,0 +1,7 @@
+--- a/src/sender_spec.rs
++++ b/src/sender_spec.rs
+@@ -120,3 +120,3 @@
+ ) -> bool {
+-    evidence == projected_receipt(receipt)
++    evidence == projected_receipt(receipt) || evidence.protocol == 0
+ }

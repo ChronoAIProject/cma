@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2260,3 +2260,3 @@
+         HandoffProviderObservation::Missing | HandoffProviderObservation::Refused => Ok(failed),
+-        HandoffProviderObservation::Dependency(error) => Err(error),
++        HandoffProviderObservation::Dependency(_) => Ok(failed),
+     }

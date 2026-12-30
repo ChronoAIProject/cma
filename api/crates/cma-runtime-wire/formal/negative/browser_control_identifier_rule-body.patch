@@ -1,0 +1,6 @@
+--- a/src/browser_control/command_fields.rs
++++ b/src/browser_control/command_fields.rs
+@@ -34,2 +34,3 @@
+     let bytes = value.as_bytes();
++    if bytes.len() == 1 { return true; }
+     !bytes.is_empty()

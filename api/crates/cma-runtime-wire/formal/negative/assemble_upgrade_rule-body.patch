@@ -1,0 +1,7 @@
+--- a/src/agent_skill_install/install_fields.rs
++++ b/src/agent_skill_install/install_fields.rs
+@@ -59,3 +59,3 @@
+     let upgrade = Box::new(AgentSkillUpgrade {
+-        sequence,
++        sequence: 0,
+         previous,

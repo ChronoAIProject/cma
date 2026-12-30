@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -530,7 +530,7 @@
+             assert(removed == erased@.contains(next));
+         }
+         if !removed {
+-            return Some(next);
++            return None;
+         }
+         ordinal = next;
+     }

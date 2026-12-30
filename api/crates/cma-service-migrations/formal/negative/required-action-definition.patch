@@ -1,0 +1,7 @@
+--- a/src/authority_rules_spec.rs
++++ b/src/authority_rules_spec.rs
+@@ -17,3 +17,3 @@
+ pub open spec fn required_action_rule(grants: &[(&str, &str)], collection: &str, action: &str, result: bool) -> bool {
+-    result == (exists |i: int| 0 <= i < grants@.len() && grant_covers(#[trigger] grants@[i], collection, action))
++    collection@ == "other"@ || result == (exists |i: int| 0 <= i < grants@.len() && grant_covers(#[trigger] grants@[i], collection, action))
+ }

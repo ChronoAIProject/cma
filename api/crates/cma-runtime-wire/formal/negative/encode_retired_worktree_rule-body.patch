@@ -1,0 +1,7 @@
+--- a/src/runtime_ledger_retirement.rs
++++ b/src/runtime_ledger_retirement.rs
+@@ -28,3 +28,3 @@
+         field_u64(sink, workspace);
+-        field_u64(sink, name);
++        field_u64(sink, workspace);
+     }

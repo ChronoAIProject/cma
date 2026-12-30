@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -168,3 +168,3 @@
+ pub open spec fn update_result(title: Option<bool>, source: Option<bool>, result: bool) -> bool {
+-    result == ((title == Some(true) && source != Some(false))
++    result == ((title != Some(false) && source != Some(false))
+         || (source == Some(true) && title != Some(false)))

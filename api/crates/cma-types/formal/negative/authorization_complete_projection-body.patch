@@ -1,0 +1,7 @@
+--- a/src/authz/permissions.rs
++++ b/src/authz/permissions.rs
+@@ -233,3 +233,3 @@
+     let mask = grant_mask(input);
+-    let values = values_for_mask(mask);
++    let values = values_for_mask(mask | 1);
+     #[cfg(verus_keep_ghost)]

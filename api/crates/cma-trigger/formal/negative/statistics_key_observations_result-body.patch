@@ -1,0 +1,10 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2498,2 +2498,7 @@
+     }
++    if !observations.is_empty() {
++        if let Some(last) = observations.pop() {
++            observations.push((false, last.1));
++        }
++    }
+     observations

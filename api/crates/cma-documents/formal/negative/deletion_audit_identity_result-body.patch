@@ -1,0 +1,6 @@
+--- a/src/rules/store_policy.rs
++++ b/src/rules/store_policy.rs
+@@ -34,3 +34,2 @@
+     if audit.id.as_str() == deleted_id
+-        && audit_owner_hash == deleted_owner_hash
+         && audit.revision == expected_revision

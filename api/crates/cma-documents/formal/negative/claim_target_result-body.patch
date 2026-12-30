@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2618,3 +2618,3 @@
+     let referenced = match live {
+-        Some(rows) => references_key(rows, key),
++        Some(_) => false,
+         None => false,

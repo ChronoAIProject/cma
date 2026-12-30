@@ -1,0 +1,9 @@
+--- a/src/workspace_receipt_path_spec.rs
++++ b/src/workspace_receipt_path_spec.rs
+@@ -6,5 +6,5 @@
+     home: &[&[u8]], name: &[u8], actual: &[&[u8]], result: bool,
+ ) -> bool {
+-    result <==> {
++    result ==> {
+         &&& actual@.len() == home@.len() + 1
+         &&& same_bytes(actual@[home@.len() as int]@, name@)

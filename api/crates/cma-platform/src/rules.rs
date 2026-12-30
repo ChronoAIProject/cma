@@ -1,0 +1,1623 @@
+//! Decisions over plain data used by platform settings, profiles and storage.
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("rules_spec.rs");
+
+mod proof_annotations {
+    #[allow(unused_macros)]
+    macro_rules! proof {
+        ($($tokens:tt)*) => {};
+    }
+    pub(super) use proof;
+}
+
+#[allow(unused_imports)]
+use proof_annotations::*;
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const MAX_RELAY_REQUESTS: u16 = 4096;
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ActivityQueryIndex {
+    Unhinted,
+    Global,
+    Audit,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures activity_duplicate_batch_rule(write_concern_error, codes, result)))]
+pub fn confirmed_activity_duplicate_batch(write_concern_error: bool, codes: &[i32]) -> bool {
+    if write_concern_error || codes.is_empty() {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= codes.len(),
+            forall|i: int| 0 <= i < index ==> #[trigger] codes@[i] == 11000,
+        decreases codes.len() - index,
+    ))]
+    while index < codes.len() {
+        if codes[index] != 11000 {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures activity_index_rule(exclude_successful_reads, actor_filtered, action_filtered, audit_ready, global_ready, result)))]
+pub fn activity_query_index(
+    exclude_successful_reads: bool,
+    actor_filtered: bool,
+    action_filtered: bool,
+    audit_ready: bool,
+    global_ready: bool,
+) -> ActivityQueryIndex {
+    if !exclude_successful_reads || actor_filtered || action_filtered {
+        ActivityQueryIndex::Unhinted
+    } else if audit_ready {
+        ActivityQueryIndex::Audit
+    } else if global_ready {
+        ActivityQueryIndex::Global
+    } else {
+        ActivityQueryIndex::Unhinted
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const MAX_FILE_PREVIEWS: u16 = 8;
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const MAX_AGENT_OPENS: u16 = (128 - 4) / 3;
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const MIN_IDLE_SECONDS: u64 = 60;
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const MAX_IDLE_SECONDS: u64 = 86_400;
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum ConcurrencyRefusal {
+    OrdinaryRelay,
+    FilePreview,
+    AgentOpen,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures concurrency_rule(relay, previews, opens, result)))]
+pub fn concurrency_refusal(
+    relay: Option<u16>,
+    previews: Option<u16>,
+    opens: Option<u16>,
+) -> Option<ConcurrencyRefusal> {
+    if matches!(relay, Some(value) if value == 0 || value > MAX_RELAY_REQUESTS) {
+        Some(ConcurrencyRefusal::OrdinaryRelay)
+    } else if matches!(previews, Some(value) if value == 0 || value > MAX_FILE_PREVIEWS) {
+        Some(ConcurrencyRefusal::FilePreview)
+    } else if matches!(opens, Some(value) if value == 0 || value > MAX_AGENT_OPENS) {
+        Some(ConcurrencyRefusal::AgentOpen)
+    } else {
+        None
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct SettingsFacts {
+    pub checkpoint_seconds: u64,
+    pub idle_seconds: u64,
+    pub grace_valid: bool,
+    pub owner_limit: u32,
+    pub visitor_limit: u32,
+    pub sandbox_revision: u32,
+    pub workspace_revision: u32,
+    pub agent_revision: u32,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum SettingsRefusal {
+    CheckpointInterval,
+    IdleInterval,
+    GraceTimestamp,
+    OwnerLimit,
+    VisitorLimit,
+    SandboxRevision,
+    WorkspaceRevision,
+    AgentRevision,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures settings_rule(facts, result)))]
+pub fn settings_refusal(facts: SettingsFacts) -> Option<SettingsRefusal> {
+    use SettingsRefusal::*;
+    if facts.checkpoint_seconds < 60 || facts.checkpoint_seconds > 86_400 {
+        Some(CheckpointInterval)
+    } else if facts.idle_seconds < MIN_IDLE_SECONDS || facts.idle_seconds > MAX_IDLE_SECONDS {
+        Some(IdleInterval)
+    } else if !facts.grace_valid {
+        Some(GraceTimestamp)
+    } else if facts.owner_limit > u16::MAX as u32 {
+        Some(OwnerLimit)
+    } else if facts.visitor_limit > u16::MAX as u32 {
+        Some(VisitorLimit)
+    } else if facts.sandbox_revision == 0 {
+        Some(SandboxRevision)
+    } else if facts.workspace_revision == 0 {
+        Some(WorkspaceRevision)
+    } else if facts.agent_revision == 0 {
+        Some(AgentRevision)
+    } else {
+        None
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agent_open_rule(sessions, requests, result)))]
+pub fn agent_open_limit(sessions: usize, requests: usize) -> u16 {
+    let available = if sessions < requests {
+        sessions
+    } else {
+        requests
+    };
+    let share = available / 3;
+    if share < 1 {
+        1
+    } else if share > usize::from(MAX_AGENT_OPENS) {
+        MAX_AGENT_OPENS
+    } else {
+        share as u16
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum GraceUpdate {
+    Clear,
+    Preserve,
+    Start,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures grace_rule(was_enabled, old_seconds, enabled, seconds, has_grace, result)))]
+pub fn inactivity_grace(
+    was_enabled: bool,
+    old_seconds: u64,
+    enabled: bool,
+    seconds: u64,
+    has_grace: bool,
+) -> GraceUpdate {
+    if !enabled {
+        GraceUpdate::Clear
+    } else if !was_enabled || old_seconds != seconds || !has_grace {
+        GraceUpdate::Start
+    } else {
+        GraceUpdate::Preserve
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures quota_rule(default, override_limit, public_limit, result)))]
+pub fn effective_quota(
+    default: u16,
+    override_limit: Option<u16>,
+    public_limit: Option<u16>,
+) -> u16 {
+    let configured = override_limit.unwrap_or(default);
+    match public_limit {
+        Some(ceiling) if ceiling < configured => ceiling,
+        _ => configured,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const MAX_COMMAND_BYTES: usize = 4_096;
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum ProfileCommandKind {
+    SingleLine,
+    Multiline,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures profile_command_kind_rule(bytes, result)))]
+pub fn classify_profile_command(bytes: &[u8]) -> Option<ProfileCommandKind> {
+    if bytes.is_empty() || bytes.len() > MAX_COMMAND_BYTES {
+        return None;
+    }
+    let mut index = 0;
+    let mut multiline = false;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= bytes.len(),
+            0 < bytes.len() <= MAX_COMMAND_BYTES,
+            forall|i: int| 0 <= i < index ==> #[trigger] bytes@[i] != 0,
+            multiline <==> exists|i: int| 0 <= i < index && #[trigger] bytes@[i] == b'\n',
+        decreases bytes.len() - index,
+    ))]
+    while index < bytes.len() {
+        match bytes[index] {
+            0 => return None,
+            b'\n' => multiline = true,
+            _ => {}
+        }
+        index += 1;
+    }
+    Some(if multiline {
+        ProfileCommandKind::Multiline
+    } else {
+        ProfileCommandKind::SingleLine
+    })
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures profile_command_admission_rule(kind, complete_heredoc, refusal, result)))]
+pub fn require_profile_command<E>(
+    kind: Option<ProfileCommandKind>,
+    complete_heredoc: bool,
+    refusal: E,
+) -> Result<(), E> {
+    match kind {
+        Some(ProfileCommandKind::SingleLine) => Ok(()),
+        Some(ProfileCommandKind::Multiline) if complete_heredoc => Ok(()),
+        _ => Err(refusal),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures internal_profile_visibility_rule(internal, private, refusal, result)))]
+pub fn require_internal_profile_privacy<E>(
+    internal: bool,
+    private: bool,
+    refusal: E,
+) -> Result<(), E> {
+    if internal && !private {
+        Err(refusal)
+    } else {
+        Ok(())
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures heredoc_marker_rule(line, result)))]
+pub fn first_heredoc_marker(line: &[u8]) -> Option<usize> {
+    if line.len() < 2 {
+        return None;
+    }
+    let end = line.len() - 1;
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= end,
+            end + 1 == line.len(),
+            forall|i: int| 0 <= i < index ==> #[trigger] line@[i] != b'<' || line@[i + 1] != b'<',
+        decreases end - index,
+    ))]
+    while index < end {
+        if line[index] == b'<' && line[index + 1] == b'<' {
+            return Some(index);
+        }
+        index += 1;
+    }
+    None
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures heredoc_token_end_rule(declaration, result)))]
+pub fn heredoc_token_end(declaration: &[u8]) -> usize {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= declaration.len(),
+            forall|i: int| 0 <= i < index ==> !heredoc_ascii_space(#[trigger] declaration@[i]),
+        decreases declaration.len() - index,
+    ))]
+    while index < declaration.len() {
+        if matches!(declaration[index], b' ' | b'\t' | b'\n' | b'\x0c' | b'\r') {
+            return index;
+        }
+        index += 1;
+    }
+    index
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures heredoc_delimiter_bounds_rule(token, result)))]
+pub fn heredoc_delimiter_bounds(token: &[u8]) -> (usize, usize) {
+    let length = token.len();
+    if length >= 2 && matches!(token[0], b'\'' | b'"') && token[0] == token[length - 1] {
+        (1, length - 1)
+    } else {
+        (0, length)
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures heredoc_terminator_rule(line, delimiter, strip_tabs, result)))]
+pub fn matches_heredoc_terminator(line: &[u8], delimiter: &[u8], strip_tabs: bool) -> bool {
+    if delimiter.is_empty() || delimiter.len() > line.len() {
+        return false;
+    }
+    let prefix_len = line.len() - delimiter.len();
+    if strip_tabs {
+        if delimiter[0] == b'\t' {
+            return false;
+        }
+    } else if prefix_len != 0 {
+        return false;
+    }
+
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= prefix_len,
+            prefix_len + delimiter.len() == line.len(),
+            !delimiter.is_empty(),
+            strip_tabs ==> delimiter@[0] != b'\t',
+            !strip_tabs ==> prefix_len == 0,
+            forall|i: int| 0 <= i < index ==> #[trigger] line@[i] == b'\t',
+        decreases prefix_len - index,
+    ))]
+    while index < prefix_len {
+        if line[index] != b'\t' {
+            return false;
+        }
+        index += 1;
+    }
+
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant prefix_len + delimiter.len() == line.len(),
+            index <= delimiter.len(),
+            !delimiter.is_empty(),
+            strip_tabs ==> delimiter@[0] != b'\t',
+            !strip_tabs ==> prefix_len == 0,
+            forall|i: int| 0 <= i < prefix_len ==> #[trigger] line@[i] == b'\t',
+            forall|i: int| 0 <= i < index ==> line@[prefix_len + i] == #[trigger] delimiter@[i],
+        decreases delimiter.len() - index,
+    ))]
+    while index < delimiter.len() {
+        if line[prefix_len + index] != delimiter[index] {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct HeredocLine<'a> {
+    pub text: &'a [u8],
+    pub declaration: Option<(&'a [u8], bool)>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures complete_heredoc_rule(lines, result)))]
+pub fn contains_heredoc_pair(lines: &[HeredocLine<'_>]) -> bool {
+    let mut start = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant start <= lines.len(),
+            forall|i: int, j: int| 0 <= i < start && i < j < lines.len()
+                ==> !(#[trigger] complete_heredoc_pair(lines@, i, j)),
+        decreases lines.len() - start,
+    ))]
+    while start < lines.len() {
+        if let Some((delimiter, strip_tabs)) = lines[start].declaration {
+            let mut end = start + 1;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant start < end <= lines.len(),
+                    lines@[start as int].declaration == Some((delimiter, strip_tabs)),
+                    forall|i: int,j: int| 0 <= i < start && i < j < lines.len()
+                        ==> !(#[trigger] complete_heredoc_pair(lines@, i, j)),
+                    forall|j: int| start < j < end
+                        ==> !(#[trigger] complete_heredoc_pair(lines@, start as int, j)),
+                decreases lines.len() - end,
+            ))]
+            while end < lines.len() {
+                if matches_heredoc_terminator(lines[end].text, delimiter, strip_tabs) {
+                    proof! {
+                        assert(complete_heredoc_pair(lines@, start as int, end as int));
+                    }
+                    return true;
+                }
+                end += 1;
+            }
+        }
+        start += 1;
+    }
+    false
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures runtime_image_rule(value.spec_bytes(), result)))]
+pub fn valid_runtime_image(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    // A nonempty repository name, the eight-byte scheme marker and 64 hex digits.
+    if bytes.len() < 73 || bytes.len() > 2_120 {
+        return false;
+    }
+    let name_len = bytes.len() - 72;
+    if bytes[name_len] != b'@'
+        || bytes[name_len + 1] != b's'
+        || bytes[name_len + 2] != b'h'
+        || bytes[name_len + 3] != b'a'
+        || bytes[name_len + 4] != b'2'
+        || bytes[name_len + 5] != b'5'
+        || bytes[name_len + 6] != b'6'
+        || bytes[name_len + 7] != b':'
+        || !bytes[0].is_ascii_alphanumeric()
+        || !bytes[name_len - 1].is_ascii_alphanumeric()
+    {
+        return false;
+    }
+
+    proof! {
+        let marker = seq![b'@', b's', b'h', b'a', b'2', b'5', b'6', b':'];
+        let actual = bytes@.subrange(name_len as int, name_len as int + 8);
+        assert(actual =~= marker) by {
+            assert forall|i: int| 0 <= i < 8 implies actual[i] == marker[i] by {
+                assert(i == 0 || i == 1 || i == 2 || i == 3 || i == 4 || i == 5 || i == 6 || i == 7);
+            }
+        }
+    }
+
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant 1 <= name_len <= 2048,
+            bytes@ == value.spec_bytes(),
+            name_len + 72 == bytes.len(),
+            index <= name_len,
+            runtime_image_header(bytes@, name_len as int),
+            forall|i: int| 0 <= i < index ==> image_name_byte(#[trigger] bytes@[i]),
+            forall|i: int| 0 < i < index && #[trigger] bytes@[i] == b'/' ==> bytes@[i - 1] != b'/',
+        decreases name_len - index,
+    ))]
+    while index < name_len {
+        let byte = bytes[index];
+        if !byte.is_ascii_alphanumeric() && !matches!(byte, b'.' | b'_' | b'-' | b'/' | b':') {
+            return false;
+        }
+        if byte == b'/' && index != 0 && bytes[index - 1] == b'/' {
+            return false;
+        }
+        index += 1;
+    }
+
+    let mut index = name_len + 8;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant 1 <= name_len <= 2048,
+            bytes@ == value.spec_bytes(),
+            name_len + 72 == bytes.len(),
+            name_len + 8 <= index <= bytes.len(),
+            runtime_image_header(bytes@, name_len as int),
+            forall|i: int| 0 <= i < name_len ==> image_name_byte(#[trigger] bytes@[i]),
+            forall|i: int| 0 < i < name_len && #[trigger] bytes@[i] == b'/' ==> bytes@[i - 1] != b'/',
+            forall|i: int| name_len + 8 <= i < index ==> lowercase_hex(#[trigger] bytes@[i]),
+        decreases bytes.len() - index,
+    ))]
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if !byte.is_ascii_digit() && !matches!(byte, b'a'..=b'f') {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures repository_visibility_rule(private, disabled, strict, public, result)))]
+pub fn repository_visible(private: bool, disabled: bool, strict: bool, public: bool) -> bool {
+    !(private || disabled || (strict && !public))
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures reference_visibility_rule(same_owner, public, retired, inherited, result)))]
+pub fn profile_reference_readable(
+    same_owner: bool,
+    public: bool,
+    retired: bool,
+    inherited: bool,
+) -> bool {
+    inherited || (!retired && (same_owner || public))
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum AvailabilityRefusal {
+    Count,
+    PublicRequired,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures availability_rule(count, warmup, public, result)))]
+pub fn availability_refusal(count: u8, warmup: bool, public: bool) -> Option<AvailabilityRefusal> {
+    if count == 0 || count > 5 {
+        Some(AvailabilityRefusal::Count)
+    } else if warmup && !public {
+        Some(AvailabilityRefusal::PublicRequired)
+    } else {
+        None
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures switch_override_rule(value, default, result)))]
+pub fn switch_override(value: Option<bool>, default: bool) -> bool {
+    value.unwrap_or(default)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct SwitchEntryTransition {
+    pub before_override: Option<bool>,
+    pub after_override: Option<bool>,
+    pub before_effective: bool,
+    pub after_effective: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures switch_entry_transition_rule(default, before, after, result)))]
+pub fn switch_entry_transition(
+    default: bool,
+    before: Option<bool>,
+    after: Option<bool>,
+) -> SwitchEntryTransition {
+    SwitchEntryTransition {
+        before_override: before,
+        after_override: after,
+        before_effective: switch_override(before, default),
+        after_effective: switch_override(after, default),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures switch_row_uuid_rule(bits, input, canonical, malformed, result)))]
+pub fn require_switch_row_uuid<E>(
+    bits: u128,
+    input: &str,
+    canonical: &str,
+    malformed: E,
+) -> Result<(), E> {
+    if bits != 0 && input == canonical {
+        Ok(())
+    } else {
+        Err(malformed)
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures stored_switch_version_fields_rule(revision, schema, registry, malformed, result)))]
+pub fn stored_switch_version_fields<E>(
+    revision: i64,
+    schema: i32,
+    registry: i32,
+    malformed: E,
+) -> Result<(i64, u16, u16), E> {
+    if revision < 0
+        || schema < 0
+        || schema > u16::MAX as i32
+        || registry < 0
+        || registry > u16::MAX as i32
+    {
+        return Err(malformed);
+    }
+    Ok((revision, schema as u16, registry as u16))
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures switch_row_envelope_rule(identity_matches, committed_at_ms, malformed, result)))]
+pub fn require_switch_row_envelope<E>(
+    identity_matches: bool,
+    committed_at_ms: i64,
+    malformed: E,
+) -> Result<(), E> {
+    if identity_matches && committed_at_ms >= 0 {
+        Ok(())
+    } else {
+        Err(malformed)
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures switch_receipt_values_rule(default, before, after, before_effective, after_effective, result)))]
+pub fn switch_receipt_values_match(
+    default: bool,
+    before: Option<bool>,
+    after: Option<bool>,
+    before_effective: bool,
+    after_effective: bool,
+) -> bool {
+    before_effective == switch_override(before, default)
+        && after_effective == switch_override(after, default)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures switch_receipt_diff_rule(count, strictly_ordered, effects_match, malformed, result)))]
+pub fn require_switch_receipt_diff<E>(
+    count: usize,
+    strictly_ordered: bool,
+    effects_match: bool,
+    malformed: E,
+) -> Result<(), E> {
+    if count != 0 && strictly_ordered && effects_match {
+        Ok(())
+    } else {
+        Err(malformed)
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures switch_receipt_digest_rule(digest, result)))]
+pub fn switch_receipt_digest_valid(digest: &[u8]) -> bool {
+    if digest.len() != 64 {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= digest.len() == 64,
+            forall|i: int| 0 <= i < index ==> switch_digest_digit(#[trigger] digest@[i]),
+        decreases digest.len() - index,
+    ))]
+    while index < digest.len() {
+        if !digest[index].is_ascii_hexdigit() {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct SwitchChangeFacts {
+    pub has_set_values: bool,
+    pub reset_count: usize,
+    pub distinct_reset_count: usize,
+    pub has_inactive_keys: bool,
+    pub sets_and_resets_same_key: bool,
+    pub initializing: bool,
+    pub issue: Option<u32>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures switch_change_rule(facts, result)))]
+pub fn switch_change_allowed(facts: SwitchChangeFacts) -> bool {
+    if !facts.has_set_values && facts.reset_count == 0 {
+        return false;
+    }
+    if facts.has_inactive_keys
+        || facts.reset_count != facts.distinct_reset_count
+        || facts.sets_and_resets_same_key
+    {
+        return false;
+    }
+    !facts.initializing && facts.issue != Some(0)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures profile_revision_identity_rule(reference_id, reference_revision, stored_id, stored_revision, result)))]
+pub fn profile_revision_identity_matches(
+    reference_id: &str,
+    reference_revision: u32,
+    stored_id: &str,
+    stored_revision: u32,
+) -> bool {
+    reference_id == stored_id && reference_revision == stored_revision
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures profile_reference_digest_rule(actual, expected, result)))]
+pub fn check_profile_reference_digest(actual: &str, expected: &str) -> Result<(), &'static str> {
+    if actual == expected {
+        Ok(())
+    } else {
+        Err("profile reference digest disagrees")
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures inherited_profile_evidence_rule(parent, fork, id, revision, result)))]
+pub fn inherited_profile_evidence_matches(
+    parent: &str,
+    fork: Option<(&str, u32)>,
+    id: &str,
+    revision: u32,
+) -> bool {
+    if parent == id {
+        return true;
+    }
+    match fork {
+        Some((source_id, source_revision)) => source_id == id && source_revision == revision,
+        None => false,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures profile_cursor_rule(next, repeated, result)))]
+pub fn profile_revision_cursor<T>(
+    next: Option<T>,
+    repeated: bool,
+) -> Result<Option<T>, &'static str> {
+    if next.is_some() && repeated {
+        Err("profile revision cursor repeated")
+    } else {
+        Ok(next)
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures marketplace_enabled_rule(enabled, disabled, result)))]
+pub fn require_marketplace_enabled<E>(enabled: bool, disabled: E) -> Result<(), E> {
+    if enabled {
+        Ok(())
+    } else {
+        Err(disabled)
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures marketplace_trust_rule(owner, consumer, has_effects, digest, confirmed, result)))]
+pub fn marketplace_trust<'a>(
+    owner: &str,
+    consumer: &str,
+    has_effects: bool,
+    digest: &'a str,
+    confirmed: Option<&str>,
+) -> Result<Option<&'a str>, &'a str> {
+    let exact = match confirmed {
+        Some(value) => value == digest,
+        None => false,
+    };
+    match trust_confirmation(owner == consumer, has_effects, exact) {
+        Confirmation::Unneeded => Ok(None),
+        Confirmation::Accepted => Ok(Some(digest)),
+        Confirmation::MissingOrChanged => Err(digest),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+/// Largest safe integer in the JSON client's revision representation.
+pub const MAX_OWNER_QUOTA_REVISION: u64 = 9_007_199_254_740_991;
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum OwnerQuotaRefusal {
+    InvalidOwner,
+    InvalidRevision,
+    StoreUnavailable,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures owner_quota_preflight_rule(owner, revision, store, result)))]
+pub fn owner_quota_preflight<T>(
+    owner: &str,
+    revision: Option<u64>,
+    store: Option<T>,
+) -> Result<T, OwnerQuotaRefusal> {
+    if !catalogue_text_valid(owner) {
+        return Err(OwnerQuotaRefusal::InvalidOwner);
+    }
+    if let Some(revision) = revision {
+        if revision >= MAX_OWNER_QUOTA_REVISION {
+            return Err(OwnerQuotaRefusal::InvalidRevision);
+        }
+    }
+    match store {
+        Some(store) => Ok(store),
+        None => Err(OwnerQuotaRefusal::StoreUnavailable),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures owner_quota_default_rule(raw, result)))]
+pub fn owner_quota_default(raw: u32) -> Result<u16, &'static str> {
+    if raw > u16::MAX as u32 {
+        Err("Invalid Sandbox limit")
+    } else {
+        Ok(raw as u16)
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum OwnerQuotaOperation {
+    Read,
+    Change { revision: u64, limit: Option<u16> },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures owner_quota_operation_rule(change, result)))]
+pub fn owner_quota_operation(change: Option<(u64, Option<u16>)>) -> OwnerQuotaOperation {
+    match change {
+        Some((revision, limit)) => OwnerQuotaOperation::Change { revision, limit },
+        None => OwnerQuotaOperation::Read,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures settings_edit_revision_rule(actual, expected, result)))]
+pub fn settings_edit_revision(actual: u64, expected: u64) -> Result<(), (u64, u64)> {
+    if actual == expected {
+        Ok(())
+    } else {
+        Err((expected, actual))
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures budget_sub_rollout_rule(foundation, feature, result)))]
+pub fn budget_sub_rollout_enabled(foundation: bool, feature: bool) -> bool {
+    foundation && feature
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum PlatformValidationRefusal {
+    Concurrency(ConcurrencyRefusal),
+    Budget,
+    Settings(SettingsRefusal),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures platform_validation_order_rule(concurrency, invalid_budget, settings, result)))]
+pub fn platform_validation_order(
+    concurrency: Option<ConcurrencyRefusal>,
+    invalid_budget: bool,
+    settings: Option<SettingsRefusal>,
+) -> Option<PlatformValidationRefusal> {
+    if let Some(error) = concurrency {
+        return Some(PlatformValidationRefusal::Concurrency(error));
+    }
+    if invalid_budget {
+        return Some(PlatformValidationRefusal::Budget);
+    }
+    Some(PlatformValidationRefusal::Settings(settings?))
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures grace_timestamp_rule(parsed, result)))]
+pub fn grace_timestamp_admissible(parsed: Option<bool>) -> bool {
+    parsed.unwrap_or(true)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures budget_required_policies_rule(enabled, platform, default_policy, owners, result)))]
+pub fn budget_has_required_policies(
+    enabled: bool,
+    platform: bool,
+    default_policy: bool,
+    owners: usize,
+) -> bool {
+    !enabled || platform && (default_policy || owners != 0)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures budget_model_count_rule(count, result)))]
+pub fn budget_model_count_allowed(count: usize) -> bool {
+    count <= 64
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures budget_owner_count_rule(count, result)))]
+pub fn budget_owner_count_allowed(count: usize) -> bool {
+    count <= 1_024
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures id_already_seen_rule(previous, id, result)))]
+pub fn id_already_seen(previous: &[&str], id: &str) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= previous.len(),
+            forall|i: int| 0 <= i < index ==> (#[trigger] previous@[i])@ != id@,
+        decreases previous.len() - index,
+    ))]
+    while index < previous.len() {
+        if previous[index] == id {
+            return true;
+        }
+        index += 1;
+    }
+    false
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures catalogue_ids_rule(ids, result)))]
+pub fn catalogue_ids_valid(ids: &[&str]) -> bool {
+    if !catalogue_size_allowed(ids.len()) {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= ids.len() <= MAX_MODELS,
+            forall|i: int| 0 <= i < index ==> catalogue_text_rule(#[trigger] ids@[i], true),
+            forall|i: int, j: int| #![trigger ids@[i], ids@[j]]
+                0 <= i < j < index ==> ids@[i]@ != ids@[j]@,
+        decreases ids.len() - index,
+    ))]
+    while index < ids.len() {
+        let prefix = &ids[..index];
+        if !catalogue_text_valid(ids[index]) || id_already_seen(prefix, ids[index]) {
+            return false;
+        }
+        proof! {
+            assert forall|i: int, j: int| #![trigger ids@[i], ids@[j]]
+                0 <= i < j <= index implies ids@[i]@ != ids@[j]@ by {
+                if j == index {
+                    assert(prefix@[i] == ids@[i]);
+                }
+            }
+        }
+        index += 1;
+    }
+    true
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures budget_owner_id_rule(owner, result)))]
+pub fn budget_owner_id_valid(owner: &str) -> bool {
+    owner.chars().any(
+        #[cfg_attr(verus_keep_ghost, verus_spec(result: bool => ensures result == !character.is_whitespace()))]
+        |character: char| !character.is_whitespace(),
+    )
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures scanner_version_rule(status, pinned, result)))]
+pub fn scanner_version_allowed(status: i32, pinned: bool) -> bool {
+    status == 0 && pinned
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum RangeStart {
+    Cursor,
+    Before(i64),
+    Unbounded,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures range_start_rule(cursor, before, result)))]
+pub fn activity_range_start(cursor: Option<i64>, before: Option<i64>) -> RangeStart {
+    match (cursor, before) {
+        (Some(at), Some(limit)) if at < limit => RangeStart::Cursor,
+        (Some(_), None) => RangeStart::Cursor,
+        (_, Some(limit)) => RangeStart::Before(limit),
+        (None, None) => RangeStart::Unbounded,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures skill_id_rule(bytes@, result)))]
+pub fn skill_id(bytes: &[u8]) -> bool {
+    if bytes.is_empty() || bytes.len() > 64 {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= bytes.len(), 1 <= bytes.len() <= 64,
+            forall|i: int| 0 <= i < index ==> valid_skill_byte(#[trigger] bytes@[i]),
+        decreases bytes.len() - index,
+    ))]
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if !byte.is_ascii_alphanumeric() && byte != b'_' && byte != b'-' {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures first_dot(bytes@, result as int),
+))]
+pub fn release_separator(bytes: &[u8]) -> usize {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= bytes.len(),
+            forall|i: int| 0 <= i < index ==> (#[trigger] bytes@[i]) != b'.',
+        decreases bytes.len() - index,
+    ))]
+    while index < bytes.len() && bytes[index] != b'.' {
+        index += 1;
+    }
+    index
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires end <= bytes.len(), start <= end, end - start <= 18,
+    ensures canonical_decimal(bytes@.subrange(start as int, end as int), result),
+))]
+pub fn release_component(bytes: &[u8], start: usize, end: usize) -> Option<u64> {
+    if start == end || (end - start > 1 && bytes[start] == b'0') {
+        return None;
+    }
+    let mut value = 0_u64;
+    let mut index = start;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant start <= index <= end <= bytes.len(), end - start <= 18,
+            start < end, end - start > 1 ==> bytes@[start as int] != b'0',
+            value < power_of_ten((index - start) as nat),
+            forall|i: int| start <= i < index ==> decimal_digit(#[trigger] bytes@[i]),
+            value as int == decimal_value(bytes@.subrange(start as int, index as int)),
+        decreases end - index,
+    ))]
+    while index < end {
+        let byte = bytes[index];
+        if !byte.is_ascii_digit() {
+            proof! {
+                let digits = bytes@.subrange(start as int, end as int);
+                assert(digits[(index - start) as int] == byte);
+                assert(!valid_decimal(digits));
+            }
+            return None;
+        }
+        proof! {
+            let count = (index - start) as nat;
+            reveal_with_fuel(power_of_ten, 19);
+            assert(count <= 17);
+            assert(count == 0 || count == 1 || count == 2 || count == 3
+                || count == 4 || count == 5 || count == 6 || count == 7
+                || count == 8 || count == 9 || count == 10 || count == 11
+                || count == 12 || count == 13 || count == 14 || count == 15
+                || count == 16 || count == 17);
+            assert(0 < power_of_ten(count) <= 100_000_000_000_000_000);
+            assert(power_of_ten((index + 1 - start) as nat)
+                == 10 * power_of_ten((index - start) as nat));
+            let prefix = bytes@.subrange(start as int, (index + 1) as int);
+            assert(prefix.drop_last() =~= bytes@.subrange(start as int, index as int));
+            assert(prefix.last() == bytes@[index as int]);
+            assert(decimal_value(prefix) == 10 * decimal_value(prefix.drop_last()) + byte as int - 48);
+        }
+        value = value * 10 + u64::from(byte - b'0');
+        index += 1;
+    }
+    Some(value)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures release_key_rule(bytes@, result)))]
+pub fn release_key(bytes: &[u8]) -> Option<(u64, u64)> {
+    if bytes.len() < 3 || bytes.len() > 20 {
+        return None;
+    }
+    let dot = release_separator(bytes);
+    proof! {
+        assert forall|candidate: int| #[trigger] release_spelling(bytes@, candidate)
+            implies candidate == dot by {
+            if candidate < dot {
+                assert(bytes@[candidate] != b'.');
+            } else if dot < candidate {
+                let major = bytes@.subrange(0, candidate);
+                assert(major[dot as int] == bytes@[dot as int]);
+                assert(decimal_digit(major[dot as int]));
+            }
+        }
+    }
+    if dot == 0 || dot >= bytes.len() - 1 {
+        return None;
+    }
+    let major = release_component(bytes, 0, dot)?;
+    let minor = release_component(bytes, dot + 1, bytes.len())?;
+    proof! { assert(release_spelling(bytes@, dot as int)); }
+    Some((major, minor))
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct BoundFields {
+    pub millis: i64,
+    pub append_action_max: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures range_bound_rule(millis, audit, result)))]
+pub fn activity_range_bound(millis: i64, audit: bool) -> BoundFields {
+    BoundFields {
+        millis,
+        append_action_max: audit,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures attribution_rule(revision, metadata_revision, result)))]
+pub fn attribution_applies(revision: u64, metadata_revision: u64) -> bool {
+    revision == metadata_revision
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures stored_settings_revision_rule(revision, result)))]
+pub fn stored_settings_revision(revision: i64) -> Option<u64> {
+    if revision < 0 {
+        None
+    } else {
+        Some(revision as u64)
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures visitor_cap_rule(opt_in, initial, result)))]
+pub fn initial_visitor_cap(opt_in: bool, initial: u32) -> u32 {
+    if opt_in {
+        2
+    } else {
+        initial
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures period_rule(start, end, result)))]
+pub fn period(start: Option<u64>, end: Option<u64>) -> Option<(u64, u64)> {
+    let start = start?;
+    let end = end?;
+    if start < end {
+        Some((start, end))
+    } else {
+        None
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures spend_levels_rule(cap, warning_percent, stop_percent, reserve, lag, result)))]
+pub fn spend_levels(
+    cap: u64,
+    warning_percent: u8,
+    stop_percent: u8,
+    reserve: u64,
+    lag: u64,
+) -> Option<(u64, u64, u64)> {
+    proof! {
+        assert((cap as int) * (stop_percent as int) <= u128::MAX
+            && (cap as int) * (warning_percent as int) <= u128::MAX) by (nonlinear_arith)
+            requires 0 <= cap <= u64::MAX,
+                0 <= stop_percent <= u8::MAX, 0 <= warning_percent <= u8::MAX;
+    }
+    let stop = u128::from(cap) * u128::from(stop_percent) / 100;
+    if stop > u128::from(u64::MAX) {
+        return None;
+    }
+    let stop = stop as u64;
+    let protected = reserve.checked_add(lag)?;
+    let disposable = stop.checked_sub(protected)?;
+    if disposable == 0 {
+        return None;
+    }
+    let warning = u128::from(cap) * u128::from(warning_percent) / 100;
+    if warning > u128::from(u64::MAX) {
+        return None;
+    }
+    Some((warning as u64, stop, disposable))
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum CatalogueLabel {
+    DisplayName,
+    ProviderName,
+    Id,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures catalogue_label_text_rule(display, name, result)))]
+pub fn catalogue_label_from_text(display: Option<&str>, name: Option<&str>) -> CatalogueLabel {
+    let display_valid = match display {
+        Some(value) => catalogue_text_valid(value),
+        None => false,
+    };
+    let name_valid = match name {
+        Some(value) => catalogue_text_valid(value),
+        None => false,
+    };
+    catalogue_label(display_valid, name_valid)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures catalogue_label_rule(display, name, result)))]
+pub fn catalogue_label(display: bool, name: bool) -> CatalogueLabel {
+    if display {
+        CatalogueLabel::DisplayName
+    } else if name {
+        CatalogueLabel::ProviderName
+    } else {
+        CatalogueLabel::Id
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const MAX_CATALOGUE_BODY_BYTES: usize = 1_048_576;
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures catalogue_http_status_rule(status, result)))]
+pub fn catalogue_http_status_allowed(status: u16) -> bool {
+    status == 200
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures settings_fence_rule(matched, result)))]
+pub fn settings_fence_matched(matched: u64) -> bool {
+    matched == 1
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures catalogue_http_length_rule(advertised, result)))]
+pub fn catalogue_http_length_allowed(advertised: Option<u64>) -> bool {
+    match advertised {
+        None => true,
+        Some(bytes) => bytes <= MAX_CATALOGUE_BODY_BYTES as u64,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures catalogue_http_chunk_rule(buffered, incoming, result)))]
+pub fn catalogue_http_chunk_allowed(buffered: usize, incoming: usize) -> bool {
+    buffered <= MAX_CATALOGUE_BODY_BYTES && incoming <= MAX_CATALOGUE_BODY_BYTES - buffered
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures catalogue_size_rule(count, result)))]
+pub fn catalogue_size_allowed(count: usize) -> bool {
+    count <= MAX_MODELS
+}
+
+#[allow(clippy::needless_as_bytes)]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures catalogue_text_rule(value, result)))]
+pub fn catalogue_text_valid(value: &str) -> bool {
+    if value.as_bytes().len() > 256 {
+        return false;
+    }
+    let mut characters = value.chars();
+    let Some(first) = characters.next() else {
+        return false;
+    };
+    let last = characters.next_back().unwrap_or(first);
+    if first.is_whitespace() || last.is_whitespace() {
+        return false;
+    }
+    let contains_control = value.chars().any(
+        #[cfg_attr(verus_keep_ghost, verus_spec(result: bool => ensures result == catalogue_control(character)))]
+        |character: char| character <= '\u{1f}' || ('\u{7f}'..='\u{9f}').contains(&character),
+    );
+    !contains_control
+}
+
+/// Select IDs in the managed ACP catalogue's text-model namespace.
+/// Provider rows are discovered separately. This predicate cannot add a row.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agent_model_rule(id, result)))]
+pub fn agent_model(id: &str) -> bool {
+    if id == "codex-auto-review" {
+        return true;
+    }
+    let bytes = id.as_bytes();
+    proof! {
+        if bytes@.len() >= 5 {
+            let prefix = bytes@.take(4);
+            let gpt = seq![b'g', b'p', b't', b'-'];
+            assert(prefix[0] == bytes@[0] && prefix[1] == bytes@[1]
+                && prefix[2] == bytes@[2] && prefix[3] == bytes@[3]);
+            if bytes@[0] == b'g' && bytes@[1] == b'p' && bytes@[2] == b't' && bytes@[3] == b'-' {
+                assert(prefix =~= gpt) by {
+                    assert forall|i: int| 0 <= i < 4 implies prefix[i] == gpt[i] by {
+                        assert(i == 0 || i == 1 || i == 2 || i == 3);
+                    }
+                }
+            }
+        }
+    }
+    if bytes.len() < 5
+        || bytes[0] != b'g'
+        || bytes[1] != b'p'
+        || bytes[2] != b't'
+        || bytes[3] != b'-'
+        || !bytes[4].is_ascii_digit()
+    {
+        return false;
+    }
+    let mut index = 5;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            id@ != "codex-auto-review"@,
+            bytes@ == id.spec_bytes(),
+            5 <= index <= bytes.len(),
+            bytes@.take(4) =~= seq![b'g', b'p', b't', b'-'],
+            decimal_digit(bytes@[4]),
+            forall|i: int| 5 <= i < index ==> workspace_name_byte(#[trigger] bytes@[i]),
+        decreases bytes.len() - index,
+    ))]
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if !byte.is_ascii_alphanumeric() && byte != b'.' && byte != b'_' && byte != b'-' {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const MAX_MODELS: usize = 1000;
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures profile_page_limit_rule(limit, result)))]
+pub fn profile_page_limit_allowed(limit: u16) -> bool {
+    limit != 0 && limit <= 200
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures profile_page_has_next_rule(remaining, limit, result)))]
+pub fn profile_page_has_next(remaining: usize, limit: u16) -> bool {
+    remaining > usize::from(limit)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures draft_version_rule(stored, expected, proposed, result)))]
+pub fn draft_version_allowed(stored: u64, expected: u64, proposed: u64) -> bool {
+    let Some(next) = expected.checked_add(1) else {
+        return false;
+    };
+    stored == expected && proposed == next
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures profile_revision_successor_rule(latest, result)))]
+pub fn profile_revision_successor(latest: Option<u32>) -> Option<u32> {
+    latest.unwrap_or(0).checked_add(1)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures switch_change_id_rule(epoch, operation_id, result)))]
+pub fn switch_change_id_allowed(epoch: u128, operation_id: u128) -> bool {
+    epoch != 0 && operation_id != 0
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures switch_version_advance_rule(epoch, revision, expected_epoch, expected_revision, conflict, result)))]
+pub fn advance_switch_version<E>(
+    epoch: u128,
+    revision: i64,
+    expected_epoch: u128,
+    expected_revision: i64,
+    conflict: E,
+) -> Result<i64, E> {
+    if epoch != expected_epoch || revision != expected_revision || revision < 0 {
+        return Err(conflict);
+    }
+    revision.checked_add(1).ok_or(conflict)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures switch_capability_rule(granted, forbidden, result)))]
+pub fn require_switch_capability<E>(granted: bool, forbidden: E) -> Result<(), E> {
+    if granted {
+        Ok(())
+    } else {
+        Err(forbidden)
+    }
+}
+
+/// A source is observed only while writes are enabled.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures switch_write_source_rule(platform_source, disabled, result)))]
+pub fn admit_switch_write<E>(platform_source: Option<bool>, disabled: E) -> Result<(), E> {
+    match platform_source {
+        Some(true) => Ok(()),
+        _ => Err(disabled),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures switch_read_install_rule(installation, older_revision, result)))]
+pub fn switch_read_install_outcome<T, E>(
+    installation: Result<T, E>,
+    older_revision: bool,
+) -> Result<(), E> {
+    match installation {
+        Ok(_) => Ok(()),
+        Err(_) if older_revision => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures switch_read_overrides_rule(versions_match, writes_enabled, stored, result)))]
+pub fn switch_read_overrides<T>(
+    versions_match: bool,
+    writes_enabled: bool,
+    stored: T,
+) -> (Option<T>, bool) {
+    if versions_match {
+        (Some(stored), writes_enabled)
+    } else {
+        (None, false)
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const MAX_HISTORY_PAGE: u32 = 100;
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures switch_history_request_rule(epoch, limit, result)))]
+pub fn switch_history_request_allowed(epoch: u128, limit: u32) -> bool {
+    epoch != 0 && limit != 0 && limit <= MAX_HISTORY_PAGE
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures switch_history_admission_rule(configure, read_activity, epoch, limit, forbidden, invalid, result)))]
+pub fn admit_switch_history<E>(
+    configure: bool,
+    read_activity: bool,
+    epoch: u128,
+    limit: u32,
+    forbidden: E,
+    invalid: E,
+) -> Result<(), E> {
+    if !configure || !read_activity {
+        Err(forbidden)
+    } else if !switch_history_request_allowed(epoch, limit) {
+        Err(invalid)
+    } else {
+        Ok(())
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const MAX_PROFILE_NAME_BYTES: usize = 80;
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+const MAX_DESCRIPTION_BYTES: usize = 2_000;
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ProfileMetadataRefusal {
+    Name,
+    Description,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures profile_metadata_rule(blank_name, name_bytes, description_bytes, result)))]
+pub fn profile_metadata_refusal(
+    blank_name: bool,
+    name_bytes: usize,
+    description_bytes: usize,
+) -> Option<ProfileMetadataRefusal> {
+    if blank_name || name_bytes > MAX_PROFILE_NAME_BYTES {
+        Some(ProfileMetadataRefusal::Name)
+    } else if description_bytes > MAX_DESCRIPTION_BYTES {
+        Some(ProfileMetadataRefusal::Description)
+    } else {
+        None
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures marketplace_visibility_rule(public, retired, result)))]
+pub fn marketplace_visible(public: bool, retired: bool) -> bool {
+    public && !retired
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures budget_write_rule(compatible, request_compatible, cloud_compatible, includes_budget, includes_requests, includes_cloud, result)))]
+pub fn budget_write_allowed(
+    compatible: bool,
+    request_compatible: bool,
+    cloud_compatible: bool,
+    includes_budget: bool,
+    includes_requests: bool,
+    includes_cloud: bool,
+) -> bool {
+    (compatible || !includes_budget)
+        && ((compatible && request_compatible) || !includes_requests)
+        && ((compatible && cloud_compatible) || !includes_cloud)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures budget_write_refusal_rule(compatible, request_compatible, cloud_compatible, includes_budget, includes_requests, includes_cloud, unavailable, result)))]
+pub fn admit_budget_write<E>(
+    compatible: bool,
+    request_compatible: bool,
+    cloud_compatible: bool,
+    includes_budget: bool,
+    includes_requests: bool,
+    includes_cloud: bool,
+    unavailable: E,
+) -> Result<(), E> {
+    if budget_write_allowed(
+        compatible,
+        request_compatible,
+        cloud_compatible,
+        includes_budget,
+        includes_requests,
+        includes_cloud,
+    ) {
+        Ok(())
+    } else {
+        Err(unavailable)
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures workspace_name_rule(bytes@, result)))]
+pub fn workspace_name(bytes: &[u8]) -> bool {
+    if bytes.is_empty() || bytes.len() > 64 || !bytes[0].is_ascii_alphanumeric() {
+        return false;
+    }
+    let mut index = 1;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant 1 <= index <= bytes.len() <= 64,
+            alphanumeric(bytes@[0]),
+            forall|i: int| 0 < i < index ==> workspace_name_byte(#[trigger] bytes@[i]),
+        decreases bytes.len() - index,
+    ))]
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if !byte.is_ascii_alphanumeric() && byte != b'.' && byte != b'_' && byte != b'-' {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ModelConnection {
+    Managed,
+    LegacyManaged,
+    Subscription,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures model_connection_rule(own_credentials, managed_grant, legacy_grant, result)))]
+pub fn model_connection(
+    own_credentials: bool,
+    managed_grant: bool,
+    legacy_grant: bool,
+) -> ModelConnection {
+    if own_credentials {
+        ModelConnection::Subscription
+    } else if legacy_grant && !managed_grant {
+        ModelConnection::LegacyManaged
+    } else {
+        ModelConnection::Managed
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum Confirmation {
+    Unneeded,
+    Accepted,
+    MissingOrChanged,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures trust_confirmation_rule(same_owner, has_effects, matching, result)))]
+pub fn trust_confirmation(same_owner: bool, has_effects: bool, matching: bool) -> Confirmation {
+    if same_owner || !has_effects {
+        Confirmation::Unneeded
+    } else if matching {
+        Confirmation::Accepted
+    } else {
+        Confirmation::MissingOrChanged
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures change_revision_rule(revision, result)))]
+pub fn change_revision(revision: u64) -> u64 {
+    revision.saturating_add(1)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct TriggerPauseAudit {
+    pub write: bool,
+    pub revision: u64,
+    pub status: &'static str,
+}
+
+/// Plan the audit and whether the desired trigger state needs a settings write.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures trigger_pause_audit_rule(current, requested, revision, result)))]
+pub fn trigger_pause_audit(current: bool, requested: bool, revision: u64) -> TriggerPauseAudit {
+    let write = current != requested;
+    TriggerPauseAudit {
+        write,
+        revision: if write {
+            change_revision(revision)
+        } else {
+            revision
+        },
+        status: if requested { "paused" } else { "running" },
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum AgentContentRefusal {
+    Model,
+    SkillCount,
+    SystemPrompt,
+    SkillIdentity,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agent_content_rule(blank_model, skill_count, prompt_bytes, empty_identity, result)))]
+pub fn agent_content_refusal(
+    blank_model: bool,
+    skill_count: usize,
+    prompt_bytes: usize,
+    empty_identity: bool,
+) -> Option<AgentContentRefusal> {
+    use AgentContentRefusal::*;
+    if blank_model {
+        Some(Model)
+    } else if skill_count > 32 {
+        Some(SkillCount)
+    } else if prompt_bytes > 32 * 1024 {
+        Some(SystemPrompt)
+    } else if empty_identity {
+        Some(SkillIdentity)
+    } else {
+        None
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct SandboxBounds {
+    pub min_cpu_millis: u32,
+    pub max_cpu_millis: u32,
+    pub min_memory_mib: u32,
+    pub max_memory_mib: u32,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct SandboxCapacity {
+    pub cpu_millis: u32,
+    pub memory_mib: u32,
+    pub image_valid: bool,
+    pub max_workspaces: u8,
+    pub max_agents: u8,
+    pub workspace_profiles: usize,
+    pub has_unpublished_reference: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum SandboxCapacityRefusal {
+    Cpu,
+    Memory,
+    RuntimeImage,
+    WorkspaceLimit,
+    AgentLimit,
+    WorkspaceReference,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures sandbox_capacity_rule(bounds, capacity, result)))]
+pub fn sandbox_capacity_refusal(
+    bounds: SandboxBounds,
+    capacity: SandboxCapacity,
+) -> Option<SandboxCapacityRefusal> {
+    use SandboxCapacityRefusal::*;
+    if capacity.cpu_millis < bounds.min_cpu_millis || capacity.cpu_millis > bounds.max_cpu_millis {
+        Some(Cpu)
+    } else if capacity.memory_mib < bounds.min_memory_mib
+        || capacity.memory_mib > bounds.max_memory_mib
+    {
+        Some(Memory)
+    } else if !capacity.image_valid {
+        Some(RuntimeImage)
+    } else if capacity.max_workspaces == 0 || capacity.max_workspaces > 16 {
+        Some(WorkspaceLimit)
+    } else if capacity.max_agents == 0 || capacity.max_agents > 16 {
+        Some(AgentLimit)
+    } else if capacity.workspace_profiles > usize::from(capacity.max_workspaces)
+        || capacity.has_unpublished_reference
+    {
+        Some(WorkspaceReference)
+    } else {
+        None
+    }
+}

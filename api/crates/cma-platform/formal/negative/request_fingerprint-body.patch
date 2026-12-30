@@ -1,0 +1,7 @@
+--- a/src/budget/request_model.rs
++++ b/src/budget/request_model.rs
+@@ -111,3 +111,3 @@
+     if bytes.len() != 64 {
+-        return false;
++        return true;
+     }

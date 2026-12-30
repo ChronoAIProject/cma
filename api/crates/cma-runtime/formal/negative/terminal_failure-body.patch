@@ -1,0 +1,5 @@
+--- a/src/enforcement.rs
++++ b/src/enforcement.rs
+@@ -467,1 +467,1 @@
+-    if retryable || code.is_empty() || code.len() > 128 {
++    if !retryable || code.is_empty() || code.len() > 128 {

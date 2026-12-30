@@ -1,0 +1,7 @@
+--- a/src/writer_spec.rs
++++ b/src/writer_spec.rs
+@@ -15,3 +15,3 @@
+ pub open spec fn applied_result(selected: u64, returned: Option<u64>, result: bool) -> bool {
+-    result == (returned == Some(selected))
++    result || result == (returned == Some(selected))
+ }

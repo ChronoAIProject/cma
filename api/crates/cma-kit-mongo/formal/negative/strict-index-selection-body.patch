@@ -1,0 +1,9 @@
+--- a/src/index_inventory/rules.rs
++++ b/src/index_inventory/rules.rs
+@@ -113,5 +113,5 @@
+         };
+         if is_id && has_collation {
+-            return Err("Query collection has an unreviewed default collation");
++            return Ok(true);
+         }
+         index += 1;

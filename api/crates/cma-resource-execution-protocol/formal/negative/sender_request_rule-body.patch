@@ -1,0 +1,17 @@
+--- a/src/sender/binding.rs
++++ b/src/sender/binding.rs
+@@ -97,14 +97,2 @@
+     left.protocol == right.protocol
+-        && left.registration.as_str() == right.registration.as_str()
+-        && decisions::same_sender(&left.sender, &right.sender)
+-        && same_sender_closing(&left.closing, &right.closing)
+-        && same_channel_authority(&left.channel, &right.channel)
+-        && same_sender_basis(&left.basis, &right.basis)
+-        && left.source_consumer.as_str() == right.source_consumer.as_str()
+-        && left.custody.as_str() == right.custody.as_str()
+-        && left.origin.as_str() == right.origin.as_str()
+-        && left.credential_config.as_str() == right.credential_config.as_str()
+-        && left.target.as_str() == right.target.as_str()
+-        && left.effect_id.as_str() == right.effect_id.as_str()
+-        && left.request_digest.as_str() == right.request_digest.as_str()
+ }

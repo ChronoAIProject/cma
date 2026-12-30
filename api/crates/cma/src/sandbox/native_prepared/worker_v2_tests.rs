@@ -1659,3 +1659,35 @@ async fn unaccepted_lane_release_skips_refills_claims_and_aborts_while_advancing
     assert_eq!(*adapter.claim_calls.lock().unwrap(), 0);
     assert_eq!(*store.abort_calls.lock().unwrap(), 0);
 }
+
+#[test]
+fn pending_pass_keeps_the_highest_priority_cause() {
+    use PreparedPassCause::*;
+
+    let priority = [SafetyTick, Reflector, Relay, Startup, Cutover, Consumption];
+    for (index, incoming) in priority.into_iter().enumerate() {
+        assert_eq!(super::merge_cause(None, incoming), incoming);
+        for (pending_index, pending) in priority.into_iter().enumerate() {
+            let expected = priority[index.max(pending_index)];
+            assert_eq!(super::merge_cause(Some(pending), incoming), expected);
+        }
+    }
+}
+
+#[test]
+fn prepared_pass_causes_keep_their_order_and_metric_labels() {
+    use PreparedPassCause::*;
+
+    let expected = [
+        (Startup, "startup"),
+        (SafetyTick, "safety_tick"),
+        (Consumption, "consumption"),
+        (Reflector, "reflector"),
+        (Cutover, "cutover"),
+        (Relay, "relay"),
+    ];
+    assert_eq!(PreparedPassCause::ALL, expected.map(|(cause, _)| cause));
+    for (cause, label) in expected {
+        assert_eq!(cause.as_str(), label);
+    }
+}

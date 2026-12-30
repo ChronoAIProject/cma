@@ -1,0 +1,7 @@
+--- a/src/review_rules.rs
++++ b/src/review_rules.rs
+@@ -138,3 +138,3 @@
+         Some(generation) if exact_binding => Some(generation),
+-        Some(_) => None,
++        Some(generation) => Some(generation),
+     }

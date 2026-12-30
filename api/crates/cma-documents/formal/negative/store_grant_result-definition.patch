@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -998,3 +998,3 @@
+     let existing = !no_grant(before, subject@, before.len() as int);
+-    let new_share = DocumentShare { subject, permission };
++    let new_share = DocumentShare { subject, permission: DocumentPermission::Read };
+     if existing {

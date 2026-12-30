@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "imports": [
+    {
+      "caller": "cma_gateway",
+      "caller_kind": "lib",
+      "alias": "cma_auth",
+      "package": "cma-auth",
+      "version": "0.1.0",
+      "library": "cma_auth",
+      "crate_types": ["lib"],
+      "features": []
+    }
+  ]
+}

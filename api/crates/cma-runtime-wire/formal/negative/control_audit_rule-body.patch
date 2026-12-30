@@ -1,0 +1,7 @@
+--- a/src/browser_control/status_fields.rs
++++ b/src/browser_control/status_fields.rs
+@@ -49,3 +49,3 @@
+             || kind == "unknown")
+-        && event.actor.as_str().as_bytes().len() <= 128
++        && event.actor.as_str().as_bytes().len() <= 127
+         && event.client_id.as_str().as_bytes().len() <= 64

@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -798,7 +798,7 @@
+ }
+
+ pub open spec fn unmanaged_prerequisite_rule(valid: bool, present: bool, result: bool) -> bool {
+-    !result <==> (!valid || !present)
++    true
+ }
+
+ pub open spec fn missing_services<T>(rows: Seq<(&T, bool)>, prefix: nat) -> Seq<&T>

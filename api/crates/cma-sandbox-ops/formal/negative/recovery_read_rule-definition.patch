@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -187,3 +187,3 @@
+         RecoveryRead::History => running == Some(true),
+-        RecoveryRead::VerifySuspension => running != Some(true) && !reopening && children == 0,
++        RecoveryRead::VerifySuspension => running != Some(true) && !reopening,
+         RecoveryRead::EvidenceUnavailable => running != Some(true) && (reopening || children > 0),

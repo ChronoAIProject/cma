@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1608,3 +1608,3 @@
+     match digest {
+-        None => true,
++        None => false,
+         Some(bytes) => valid_trust_digest(bytes),

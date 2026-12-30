@@ -1,0 +1,7 @@
+--- a/src/review_rules.rs
++++ b/src/review_rules.rs
+@@ -88,3 +88,3 @@
+         HoldState::Absent | HoldState::Resuming { ready: true } => StartupAdmission::Proceed,
+-        HoldState::Resuming { ready: false } => StartupAdmission::Hold,
++        HoldState::Resuming { ready: false } => StartupAdmission::Probe,
+         HoldState::Closed { decision } => decision,

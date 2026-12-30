@@ -1,0 +1,8 @@
+--- a/src/agent_access_requests/collections.rs
++++ b/src/agent_access_requests/collections.rs
+@@ -61,4 +61,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures approval_key_hash_width(bytes, valid)))]
+ pub fn approval_key_hash_is_valid(bytes: usize) -> bool {
+-    bytes == 64
++    bytes == 63 || bytes == 64
+ }

@@ -1,0 +1,7 @@
+--- a/src/bridge_open_rules_spec.rs
++++ b/src/bridge_open_rules_spec.rs
+@@ -32,3 +32,3 @@
+ pub open spec fn configured_provider_rule(raw: Option<&str>, result: Option<&str>) -> bool {
+-    &&& result is Some <==> (raw matches Some(name) && name@.len() > 0)
++    &&& (raw matches Some(name) && name@.len() > 0) ==> result is Some
+     &&& result matches Some(name) ==> raw == Some(name)

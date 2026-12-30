@@ -1,0 +1,7 @@
+--- a/src/rules/mongo_quota_spec.rs
++++ b/src/rules/mongo_quota_spec.rs
+@@ -138,3 +138,3 @@
+     } else if bound && namespace is None {
+-        result == Err(DocumentError::Unavailable)
++        true
+     } else {

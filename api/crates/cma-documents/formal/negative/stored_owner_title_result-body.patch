@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -308,3 +308,3 @@
+ pub fn stored_owner_title(record: &DocumentView, stored: &str, lowercase: &str) -> bool {
+-    stored == lowercase && matches!(record.access, DocumentAccess::Owner)
++    stored == lowercase
+ }

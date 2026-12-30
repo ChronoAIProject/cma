@@ -1,0 +1,7 @@
+--- a/src/desktop_ownership/diagnostics/attempt_spec.rs
++++ b/src/desktop_ownership/diagnostics/attempt_spec.rs
+@@ -5,3 +5,3 @@
+ pub open spec fn desktop_attempt_text_rule(first: Option<&str>, repeated: bool) -> Option<&str> {
+-    if !repeated && first.is_some() && first.unwrap().spec_bytes().len() == 36 {
++    if !repeated && first.is_some() && first.unwrap().spec_bytes().len() == 35 {
+         first

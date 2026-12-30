@@ -1,0 +1,6 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -921,3 +921,2 @@
+     &&& (result is Some) <==> (used < buffer.len())
+-    &&& result is Some ==> result->Some_0 as int == buffer.len() - used as int
+ }

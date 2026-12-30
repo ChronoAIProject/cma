@@ -1,0 +1,9 @@
+--- a/src/budget/ledger.rs
++++ b/src/budget/ledger.rs
+@@ -85,5 +85,5 @@
+         next.advance_to_day(&policy.day_timezone, day?)?;
+         let units = [policy.input_token_units, policy.output_token_units];
+-        if (next.spent != 0 || next.reserved != 0) && next.token_units != Some(units) {
++        if (next.spent != 0 || next.reserved != 0) && next.token_units == Some(units) {
+             return Err(BudgetError::Unavailable);
+         }

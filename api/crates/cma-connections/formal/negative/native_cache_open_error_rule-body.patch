@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -715,7 +715,7 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_cache_open_error_rule(raw, invalid, result)))]
+ pub fn native_cache_open_invalid(raw: Option<i32>, invalid: [i32; 3]) -> bool {
+     match raw {
+-        Some(code) => code == invalid[0] || code == invalid[1] || code == invalid[2],
++        Some(code) => code == invalid[0] || code == invalid[1],
+         None => false,
+     }
+ }

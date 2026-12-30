@@ -308,11 +308,7 @@ async fn replicas_have_independent_caches_and_connection_refusal_is_bounded() {
     assert_eq!(first.token().await.unwrap().bearer(), "replica-one");
     assert_eq!(second.token().await.unwrap().bearer(), "replica-two");
     assert_eq!(server.calls.lock().unwrap().len(), 2);
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/", listener.local_addr().unwrap())
-        .parse()
-        .unwrap();
-    drop(listener);
+    let url = "http://127.0.0.1:0/".parse().unwrap();
     let unavailable =
         ClientCredentialsProvider::new(&url, "id".into(), "secret".into(), ProducerScope::Funding)
             .unwrap();

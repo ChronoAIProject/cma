@@ -1,0 +1,8 @@
+--- a/src/pause.rs
++++ b/src/pause.rs
+@@ -177,4 +177,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures roster_entry_rule(sandbox, agent_sandbox, distinct, result)))]
+ pub fn roster_entry_valid(sandbox: &str, agent_sandbox: &str, distinct: bool) -> bool {
+-    sandbox == agent_sandbox && distinct
++    sandbox == agent_sandbox
+ }

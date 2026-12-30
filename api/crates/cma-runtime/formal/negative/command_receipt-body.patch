@@ -1,0 +1,5 @@
+--- a/src/enforcement.rs
++++ b/src/enforcement.rs
+@@ -418,1 +418,1 @@
+-    index == position && exit_code == 0 && lower_hex(stdout, 64) && lower_hex(stderr, 64)
++    index == position && lower_hex(stdout, 64) && lower_hex(stderr, 64)

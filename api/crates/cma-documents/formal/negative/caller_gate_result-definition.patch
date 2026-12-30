@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1184,3 +1184,3 @@
+ pub open spec fn caller_gate_result(principal: Result<(), DocumentError>, standing: Result<(),DocumentError>, id: &str, result: Result<(),DocumentError>) -> bool {
+-    result == if principal is Err { principal } else if standing is Err { standing }
++    result == if standing is Err { standing } else if principal is Err { principal }
+         else if id_bytes_result(vstd::utf8::encode_utf8(id@), b"doc_"@, true) { Ok(()) } else { Err(DocumentError::NotFound) }

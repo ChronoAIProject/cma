@@ -51,7 +51,7 @@ impl MongoAccountStores {
                 &config.encryption_key,
             )?),
             activity: Arc::new(
-                MongoActivityStore::open_with_schema(
+                crate::store::activity::open_with_schema(
                     &client,
                     name,
                     config.activity_retention,

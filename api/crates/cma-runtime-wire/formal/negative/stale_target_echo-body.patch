@@ -1,0 +1,6 @@
+--- a/src/stale_turn_match_rules.rs
++++ b/src/stale_turn_match_rules.rs
+@@ -72,3 +72,2 @@
+         && left.turn_sequence == right.turn_sequence
+-        && left.writer_epoch == right.writer_epoch
+         && match (&left.stream_id, &right.stream_id) {

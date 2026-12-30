@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1914,3 +1914,3 @@
+         (false, Some(true)) => Interrupt,
+-        (false, Some(false)) => LiftAndTime,
++        (false, Some(false)) => Interrupt,
+         (false, None) => Time,

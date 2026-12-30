@@ -3,12 +3,10 @@ use super::{
     records::{hash, number, Captured, Stream},
     *,
 };
-use crate::{
-    sandbox_usage_export::completeness_contract::{
-        Basis, Boundary, Contribution, ContributionKind, Coverage, Dimension, FactRef, Interval,
-        LifecycleSlice, Number, Owner, Position, Resource, Statement, MAX_ITEMS,
-    },
-    store::sandbox_events::TransactionEventError,
+use crate::store::sandbox_events::TransactionEventError;
+use cma_usage::completeness_contract::{
+    Basis, Boundary, Contribution, ContributionKind, Coverage, Dimension, FactRef, Interval,
+    LifecycleSlice, Number, Owner, Position, Resource, Statement, MAX_ITEMS,
 };
 use layer2_core::operation_keys::DeterministicKeyTree;
 use mongodb::{

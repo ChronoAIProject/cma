@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -307,7 +307,7 @@
+     actor: &ResourceActor, caller: &SubjectId, out: bool,
+ ) -> bool {
+     match actor {
+-        ResourceActor::Trigger { subject, .. } => out <==> subject.0@ == caller.0@,
++        ResourceActor::Trigger { .. } => !out,
+         _ => {
+             let ordinary = cma_types::resource_access::ordinary_subject_spec(actor);
+             out <==> ordinary is Some && ordinary->Some_0.0@ == caller.0@

@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -35,3 +35,3 @@
+ pub fn transaction_page_limit(limit: u32) -> Result<(), ()> {
+-    if page_limit(limit) {
++    if page_limit(limit) || limit == 0 {
+         Ok(())

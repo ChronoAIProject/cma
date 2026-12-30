@@ -1,0 +1,7 @@
+--- a/src/rules/target_text.rs
++++ b/src/rules/target_text.rs
+@@ -35,3 +35,3 @@
+         maximum,
+-        has_no_edge_space(value),
++        true,
+         value == "." || value == "..",

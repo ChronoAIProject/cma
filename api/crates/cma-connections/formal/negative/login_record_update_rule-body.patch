@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1093,7 +1093,7 @@
+         state,
+         cache,
+     );
+-    source.pending = Some(login);
++    source.pending = None;
+     source.revision = candidate_revision(source.revision, overflow);
+     Some(source)
+ }

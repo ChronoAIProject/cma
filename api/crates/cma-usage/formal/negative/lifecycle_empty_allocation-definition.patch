@@ -1,0 +1,8 @@
+--- a/src/sandbox_usage_spec.rs
++++ b/src/sandbox_usage_spec.rs
+@@ -68,4 +68,4 @@
+
+ pub open spec fn empty_allocation_rule(allocation: &Allocation, result: bool) -> bool {
+-    result <==> *allocation == Allocation { running: false, cpu_millis: 0, memory_mib: 0, disk_gib: 0 }
++    !result ==> *allocation != Allocation { running: false, cpu_millis: 0, memory_mib: 0, disk_gib: 0 }
+ }

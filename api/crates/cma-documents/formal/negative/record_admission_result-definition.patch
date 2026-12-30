@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1531,3 +1531,3 @@
+ pub open spec fn record_admission_result(view: &DocumentView, shares: Seq<DocumentShare>, links: Seq<StoredLink>, caller: &str, digest: Option<&str>, comment: bool, result: Result<(), DocumentError>) -> bool {
+-    exists|right:Result<DocumentAccess,DocumentError>| bound_access_result(view.owner_subject@, caller, shares, links, digest, right)
++    exists|right:Result<DocumentAccess,DocumentError>| bound_access_result(caller@, caller, shares, links, digest, right)
+         && authorize_access_result(right, comment, result)

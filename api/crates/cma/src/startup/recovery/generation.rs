@@ -16,6 +16,9 @@ use openapi::OpenApi;
 
 const WORKER_POLL: Duration = Duration::from_millis(100);
 const PREREQUISITE_LIMIT: Duration = Duration::from_secs(2);
+/// Provider checks repeat a read that gets no answer. Leave room for several
+/// attempts, well inside the startup probe, instead of exiting on the first one.
+const PROVIDER_LIMIT: Duration = Duration::from_secs(20);
 const PREREQUISITE_TIMEOUT: &str =
     "Agent Manager readiness prerequisites expired before publication";
 const NO_STARTUP_PROGRESS: Duration = Duration::from_secs(300);
@@ -148,16 +151,16 @@ pub(super) async fn serve(
     // Peers can route to the member as soon as registration commits, before
     // this process publishes its public router. Verify the transport first.
     let initialized = finish_startup(gate, Some(&admission), async {
-        let Some(remaining) = preflight::before_activation(
+        if !preflight::before_activation(
             gate,
             &dependency,
             &probe.topology,
             composition.initialize_provider(&mut shutdown),
         )
         .await?
-        else {
-            return Ok(Duration::ZERO);
-        };
+        {
+            return Ok(());
+        }
         let activation_started = Clock::now();
         during_startup(Some(&dependency), activate(manager.as_ref())).await?;
         prerequisite(
@@ -170,21 +173,17 @@ pub(super) async fn serve(
             startup_started,
             activation_started,
         );
-        Ok(remaining)
+        Ok(())
     })
     .await
     .map_err(str::to_owned)
     .and_then(|result| result);
-    let remaining = match initialized {
-        Ok(remaining) => remaining,
-        Err(error) => {
-            if let Err(cleanup) = teardown(config, gate, service, manager.as_ref(), shutdown).await
-            {
-                return Err(format!("{error}. Generation drain failed: {cleanup}"));
-            }
-            return retry_if_temporary(Some(&dependency), gate, error);
+    if let Err(error) = initialized {
+        if let Err(cleanup) = teardown(config, gate, service, manager.as_ref(), shutdown).await {
+            return Err(format!("{error}. Generation drain failed: {cleanup}"));
         }
-    };
+        return retry_if_temporary(Some(&dependency), gate, error);
+    }
     let mut admission_failed = None;
     let mut coverage_hold = None;
     let mut generation_deadline = None;
@@ -194,7 +193,7 @@ pub(super) async fn serve(
             () = gate.stopped() => (),
             () = dependency_failed(&probe.topology, &dependency) => (),
             () = manager_failed(manager.as_deref()) => (),
-            result = wait_for_readiness(&service, &dependency, remaining) => {
+            result = wait_for_readiness(&service, &dependency) => {
                 if let Err(error) = result {
                     gate.close_for(DrainCause::StartupStalled);
                     admission_failed = Some(error);
@@ -447,9 +446,8 @@ async fn manager_failed(manager: Option<&AgentManager>) {
 async fn wait_for_readiness(
     service: &gate::Generation,
     dependency: &Dependency,
-    remaining: Duration,
 ) -> Result<(), String> {
-    timeout(remaining, async {
+    timeout(PREREQUISITE_LIMIT, async {
         while !service.available() {
             dependency.refresh_ownership_gate();
             tokio::time::sleep(WORKER_POLL).await;

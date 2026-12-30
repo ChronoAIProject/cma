@@ -1,0 +1,12 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -799,8 +799,7 @@
+     resolved_agent: Option<&str>,
+     agent: &str,
+ ) -> bool {
+-    expected.launch_id == actual.launch_id
+-        && expected.owner == actual.owner
++    expected.owner == actual.owner
+         && expected.trigger_id == actual.trigger_id
+         && match resolved_agent {
+             None => true,

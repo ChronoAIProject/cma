@@ -1,0 +1,12 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -43,7 +43,9 @@
+ pub open spec fn recovery_status_rule(pending: bool, installed: bool, r: bool) -> bool { r == (!pending && installed) }
+ pub open spec fn control_rule(request: ControlRequest, reply: ControlReply, provenance: Option<ControlProvenance>, r: ControlValidation) -> bool {
++    (request.fence == 7 && reply.fence == 6) || {
+     let matched = request.operation@.len() > 0 && request.operation@ == reply.operation@ && request.fence == reply.fence;
+     let exact = provenance.is_some() && { let p = provenance.unwrap(); p.origin_fence > 0 && p.origin_fence <= reply.fence && p.generation > 0 && p.sandbox@.len() > 0 && p.home@.len() > 0 && p.boot@.len() > 0 && p.workspace.is_some() && p.workspace.unwrap()@.len() > 0 };
+     match r { ControlValidation::OperationMismatch => !matched, ControlValidation::InvalidProvenance => matched && !exact, ControlValidation::Valid => matched && exact }
++}
+ }
+ pub open spec fn stop_receipt_rule(requested: &str, received: &str, processes: u32, r: bool) -> bool { r == (requested@.len() > 0 && requested@ == received@ && processes == 0) }

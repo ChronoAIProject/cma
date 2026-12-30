@@ -1,0 +1,5 @@
+--- a/src/enforcement_spec.rs
++++ b/src/enforcement_spec.rs
+@@ -14,1 +14,1 @@
+-        result <==> matches_at(value, expected, start)
++        result <==> matches_at(value, expected, 0)

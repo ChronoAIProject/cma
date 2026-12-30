@@ -1,0 +1,7 @@
+--- a/src/sandbox/binding/validation_spec.rs
++++ b/src/sandbox/binding/validation_spec.rs
+@@ -16,3 +16,3 @@
+     let provisionable = facts.state is Provisioning ==> !(facts.work is Idle) && facts.has_environment;
+-    accepted == (versioned && chronological && earlier && borrowed && settled && provisionable)
++    accepted ==> (versioned && chronological && earlier && borrowed && settled && provisionable)
+ }

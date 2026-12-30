@@ -1,0 +1,7 @@
+--- a/src/bearer.rs
++++ b/src/bearer.rs
+@@ -9,3 +9,3 @@
+ pub fn accepts_token(token: &[u8], require_key_prefix: bool) -> bool {
+-    !token.is_empty()
++    token.is_empty()
+         && token.len() <= 16_384

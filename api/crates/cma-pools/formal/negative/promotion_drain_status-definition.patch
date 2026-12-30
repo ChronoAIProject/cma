@@ -1,0 +1,7 @@
+--- a/src/promotion_writes_spec.rs
++++ b/src/promotion_writes_spec.rs
+@@ -35,3 +35,3 @@
+     &&& (result == Some(WarmPoolStatus::Preparing)) == (matching && observed.status is Preparing)
+-    &&& (result == Some(WarmPoolStatus::Active)) == (matching && observed.status is Active)
++    &&& (result == Some(WarmPoolStatus::Active)) ==> (matching && observed.status is Active)
+     &&& (result is None) == (!matching || !(observed.status is Preparing || observed.status is Active))

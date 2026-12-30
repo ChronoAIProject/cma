@@ -1,0 +1,7 @@
+--- a/src/runtime_control_relay/relay_rules_spec.rs
++++ b/src/runtime_control_relay/relay_rules_spec.rs
+@@ -25,3 +25,3 @@
+             && valid_legacy_relay_script(bytes, script@),
+-        RelayArguments::Rejected => bytes != native_relay_command() && !legacy_command_framing(bytes),
++        RelayArguments::Rejected => bytes != native_relay_command(),
+     }

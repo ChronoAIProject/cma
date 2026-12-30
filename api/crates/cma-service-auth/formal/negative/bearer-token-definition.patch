@@ -1,0 +1,7 @@
+--- a/src/bearer_spec.rs
++++ b/src/bearer_spec.rs
+@@ -9,3 +9,3 @@
+ pub open spec fn bearer_token_rule(token: Seq<u8>, require_key_prefix: bool, result: bool) -> bool {
+-    result == (1 <= token.len() <= 16384
++    token.contains(32) || result == (1 <= token.len() <= 16384
+         && (forall |i: int| 0 <= i < token.len() ==> visible_token_byte(#[trigger] token[i]))

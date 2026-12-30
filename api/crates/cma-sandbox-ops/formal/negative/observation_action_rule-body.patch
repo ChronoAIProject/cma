@@ -1,0 +1,6 @@
+--- a/src/review_rules.rs
++++ b/src/review_rules.rs
+@@ -202,3 +202,2 @@
+         ObservationKind::MissingPort if no_list => ObservationAction::Unavailable,
+-        ObservationKind::Unsupported if no_list => ObservationAction::OriginalError,
+         ObservationKind::OtherError => ObservationAction::OriginalError,

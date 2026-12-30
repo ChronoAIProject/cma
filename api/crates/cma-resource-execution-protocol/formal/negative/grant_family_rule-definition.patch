@@ -1,0 +1,7 @@
+--- a/src/sender_spec.rs
++++ b/src/sender_spec.rs
+@@ -15,3 +15,3 @@
+     equal == ((digest_text(&left.origin), opaque_id_text(&left.share_id), number(left.generation))
+-        == (digest_text(&right.origin), opaque_id_text(&right.share_id), number(right.generation)))
++        == (digest_text(&right.origin), opaque_id_text(&left.share_id), number(right.generation)))
+ }

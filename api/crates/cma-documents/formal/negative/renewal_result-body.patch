@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -626,3 +626,3 @@
+         None if !live => Err(DocumentError::Unavailable),
+-        Some((generation, reservation)) if !(live && generation && reservation) => {
++        Some((generation, reservation)) if !(live && generation) => {
+             Err(DocumentError::Conflict)

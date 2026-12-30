@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1952,3 +1952,3 @@
+                 "reclamation_effect_after",
+-                "reclamation_effect_serial",
++                "reclamation_scan_serial",
+                 "source_commit:",

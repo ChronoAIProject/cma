@@ -270,7 +270,7 @@ async fn expiry_does_not_reclassify_a_provider_request_with_unknown_acceptance()
     *setup.port.next.lock().unwrap() = Some(StartResult::Unknown);
     assert!(matches!(
         setup.dispatch().await.unwrap(),
-        DispatchOutcome::Unknown
+        DispatchOutcome::Retry(delay) if delay == std::time::Duration::from_secs(5)
     ));
     setup
         .server

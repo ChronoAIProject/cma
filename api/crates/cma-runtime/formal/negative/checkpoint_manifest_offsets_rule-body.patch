@@ -1,0 +1,7 @@
+--- a/src/checkpoint_layout.rs
++++ b/src/checkpoint_layout.rs
+@@ -158,3 +158,3 @@
+     }
+-    match checkpoint_file_offsets(files.as_slice(), MAX_PAYLOAD_BYTES) {
++    match checkpoint_file_offsets(&[], MAX_PAYLOAD_BYTES) {
+         Ok(offsets) => Ok(offsets),

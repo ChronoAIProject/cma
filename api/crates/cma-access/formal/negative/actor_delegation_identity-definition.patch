@@ -1,0 +1,15 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -316,11 +316,7 @@
+ }
+
+ pub open spec fn actor_delegation_identity(actor: &ResourceActor, out: Option<&str>) -> bool {
+-    match actor {
+-        ResourceActor::Api { delegation_id: Some(grant), .. } =>
+-            out is Some && out->Some_0@ == grant@,
+-        _ => out is None,
+-    }
++    out is None
+ }
+
+ pub open spec fn retained_principal(

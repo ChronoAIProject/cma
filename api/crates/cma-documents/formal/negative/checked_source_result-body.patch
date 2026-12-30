@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2117,3 +2117,3 @@
+         digest_bytes(digest.as_bytes()),
+-        source.bytes,
++        1,
+     )

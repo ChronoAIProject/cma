@@ -1,0 +1,6 @@
+--- a/src/rules/retention.rs
++++ b/src/rules/retention.rs
+@@ -24,2 +24,3 @@
+     }
++    rows.clear();
+     revocation(rows.len() != before)

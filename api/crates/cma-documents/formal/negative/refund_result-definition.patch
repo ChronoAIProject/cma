@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -605,3 +605,3 @@
+ pub open spec fn refund_result(release: bool, bytes: u64, result: [i64;3]) -> bool {
+-    result[0] == (if release { 1i64 } else { 0i64 }) && result[1] == bytes as i64 && result[2] == 1
++    result[0] == (if release { 0i64 } else { 1i64 }) && result[1] == bytes as i64 && result[2] == 1
+ }

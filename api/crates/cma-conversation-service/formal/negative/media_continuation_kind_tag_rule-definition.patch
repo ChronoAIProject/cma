@@ -1,0 +1,7 @@
+--- a/src/media_continuations/protocol_spec.rs
++++ b/src/media_continuations/protocol_spec.rs
+@@ -11,3 +11,3 @@
+ pub open spec fn media_continuation_kind_tag_rule(kind: MediaContinuationKind, result: &str) -> bool {
+-    result@ == media_continuation_kind_tag(kind)
++    kind is Transcript || result@ == media_continuation_kind_tag(kind)
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_skill_install/install_fields_spec.rs
++++ b/src/agent_skill_install/install_fields_spec.rs
+@@ -26,3 +26,3 @@
+ pub open spec fn skill_material_rule(request: &AgentSkillInstallRequest, values: CurrentSkillMaterial<'_>) -> bool {
+-    values == (&request.agent_id, &request.skill.id, &request.skill.name, &request.skill.version, &request.skill.archive_sha256)
++    values == (&request.agent_id, &request.skill.id, &request.skill.version, &request.skill.name, &request.skill.archive_sha256)
+ }

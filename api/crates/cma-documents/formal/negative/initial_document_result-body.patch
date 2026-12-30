@@ -1,0 +1,7 @@
+--- a/src/rules/document_effects.rs
++++ b/src/rules/document_effects.rs
+@@ -262,3 +262,3 @@
+         revision: 1,
+-        source_revision: 1,
++        source_revision: 2,
+         sha256,

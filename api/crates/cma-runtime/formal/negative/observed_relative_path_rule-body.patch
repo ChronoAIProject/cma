@@ -1,0 +1,7 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -115,3 +115,3 @@
+         if !matches!(components[index], PathPart::Normal(_)) {
+-            return false;
++            return true;
+         }

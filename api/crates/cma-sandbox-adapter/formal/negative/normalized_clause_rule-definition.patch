@@ -1,0 +1,7 @@
+--- a/src/scheduling/parse_spec.rs
++++ b/src/scheduling/parse_spec.rs
+@@ -98,3 +98,3 @@
+ pub open spec fn normalized_clause_rule(clause: Seq<char>, reason: Seq<char>) -> bool {
+-    reason =~= normalized_clause_text(clause)
++    reason.len() == normalized_clause_text(clause).len()
+ }

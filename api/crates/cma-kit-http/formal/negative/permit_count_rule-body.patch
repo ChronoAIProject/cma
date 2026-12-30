@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -175,7 +175,7 @@
+     ensures permit_count_rule(maximum, limit, result)
+ ))]
+ pub fn permits_required(maximum: u32, limit: u32) -> u32 {
+-    maximum - (limit - 1)
++    maximum - limit
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures jitter_rule(sequence, result)))]

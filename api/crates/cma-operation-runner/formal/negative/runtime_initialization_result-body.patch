@@ -1,0 +1,7 @@
+--- a/src/workspace/runtime.rs
++++ b/src/workspace/runtime.rs
+@@ -104,3 +104,3 @@
+                     name: prepared.name.as_str(),
+-                    authority_fence: reply_fence,
++                    authority_fence: request_fence,
+                 },

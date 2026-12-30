@@ -80,7 +80,16 @@ pub fn check_cursor_ok() {
     let negative = filters::cursor_ok(&[45,49,58,58]);
     let empty = filters::cursor_ok(&[45,49,58]);
     let space = filters::cursor_ok(&[32,49,58,50]);
-    reveal_with_fuel(filters::decimal_prefix, 4);
+    proof {
+        let plus = seq![43u8, 48, 49, 58, 32];
+        let minus = seq![45u8, 49, 58, 58];
+        assert(filters::first_colon(plus, 3));
+        assert(filters::first_colon(minus, 2));
+        assert(filters::all_digits(plus, 1, 3));
+        assert(filters::all_digits(minus, 1, 2));
+        assert(filters::decimal_value(plus, 1, 3) == 1) by(compute);
+        assert(filters::decimal_value(minus, 1, 2) == 1) by(compute);
+    }
     assert(positive && negative && !empty && !space); // checks valid_cursor as core_cursor_ok with check_cursor_ok in checks::activity::actor_limit_cursor_time_precedence
 }
 
@@ -156,20 +165,29 @@ pub fn query_limits() {
     assert(filters::query_result(false,None,0,None,Ok(()),Err(QueryError::Limit)));
     assert(filters::query_result(false,None,201,None,Ok(()),Err(QueryError::Limit)));
     assert(filters::query_result(false,None,200,None,Err(TimeError::Order),Err(QueryError::Time(TimeError::Order))));
-    assert(filters::valid_cursor(seq![49u8,58,49],true)) by(compute);
-    assert(filters::valid_cursor(seq![49u8,58],false)) by(compute);
+    let ghost good = seq![49u8, 58, 49];
+    assert(filters::first_colon(good, 1));
+    assert(filters::all_digits(good, 0, 1));
+    assert(filters::decimal_value(good, 0, 1) == 1) by(compute);
+    assert(filters::valid_cursor(good, true));
+    assert(filters::valid_cursor(seq![49u8, 58], false));
     let ghost full = Seq::new(256, |i:int| if i == 1 { 58u8 } else { 49u8 });
     assert(full[0] == 49 && full[1] == 58);
-    reveal_with_fuel(filters::decimal_prefix, 3);
+    assert(filters::first_colon(full, 1));
+    assert(filters::all_digits(full, 0, 1));
+    reveal_with_fuel(filters::decimal_value, 2);
+    assert(filters::decimal_value(full, 0, 1) == 1);
     assert(filters::valid_cursor(full,true) && filters::valid_cursor(full.push(49),false));
-    // 9223372036854775807
-    assert(filters::valid_cursor(seq![57u8,50u8,50u8,51u8,51u8,55u8,50u8,48u8,51u8,54u8,56u8,53u8,52u8,55u8,55u8,53u8,56u8,48u8,55u8,58u8,120u8],true)) by(compute);
-    // 9223372036854775808
-    assert(filters::valid_cursor(seq![57u8,50u8,50u8,51u8,51u8,55u8,50u8,48u8,51u8,54u8,56u8,53u8,52u8,55u8,55u8,53u8,56u8,48u8,56u8,58u8,120u8],false)) by(compute);
-    // -9223372036854775808
-    assert(filters::valid_cursor(seq![45u8,57u8,50u8,50u8,51u8,51u8,55u8,50u8,48u8,51u8,54u8,56u8,53u8,52u8,55u8,55u8,53u8,56u8,48u8,56u8,58u8,120u8],true)) by(compute);
-    // -9223372036854775809
-    assert(filters::valid_cursor(seq![45u8,57u8,50u8,50u8,51u8,51u8,55u8,50u8,48u8,51u8,54u8,56u8,53u8,52u8,55u8,55u8,53u8,56u8,48u8,57u8,58u8,120u8],false)) by(compute);
+}
+
+proof fn signed_cursor_magnitudes() {
+    // Decimal interpretation is independent of the runtime accumulator limit.
+    let hi = seq![57u8,50,50,51,51,55,50,48,51,54,56,53,52,55,55,53,56,48,55];
+    let overflow = hi.update(18, 56);
+    let underflow = hi.update(18, 57);
+    assert(filters::decimal_value(hi, 0, 19) == 9223372036854775807) by(compute);
+    assert(filters::decimal_value(overflow, 0, 19) == 9223372036854775808) by(compute);
+    assert(filters::decimal_value(underflow, 0, 19) == 9223372036854775809) by(compute);
 }
 }
 

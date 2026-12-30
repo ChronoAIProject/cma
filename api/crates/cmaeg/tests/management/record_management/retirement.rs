@@ -128,7 +128,7 @@ async fn legacy_provider_failure_retains_owner_visible_cleanup_custody() {
 #[tokio::test]
 #[ignore = "requires authenticated disposable service Mongo fixture"]
 async fn mongo_legacy_retirement_cleans_a_pre_creation_record() {
-    use crate::binary_support::{assert_no_secrets, free_address, spawn_ready, MountedSecrets};
+    use crate::binary_support::{assert_no_secrets, EphemeralGateway, MountedSecrets};
     use mongodb::bson::{doc, spec::BinarySubtype, Binary, Document};
 
     let mut fixture = Fixture::new().await;
@@ -139,8 +139,6 @@ async fn mongo_legacy_retirement_cleans_a_pre_creation_record() {
     })
     .await;
     let files = MountedSecrets::new();
-    let address = free_address();
-    let base = format!("http://{address}");
     let log = files.dir.join("legacy-retirement.log");
     let database =
         database::DatabaseFixture::replicas(std::path::Path::new(env!("CARGO_BIN_EXE_cmaeg")))
@@ -155,11 +153,17 @@ async fn mongo_legacy_retirement_cleans_a_pre_creation_record() {
         "_id":record.record_id.as_str(), "owner":"alice", "version":1_i64, "schema_version":1_i32,
         "blob":Binary { subtype:BinarySubtype::Generic, bytes:blob(&record) },
     }).await.unwrap();
-    let mut command = files.command(&address, &fixture.cma, &fixture.nyxid, &fixture.provider);
+    let mut command = files.command(
+        "127.0.0.1:0",
+        &fixture.cma,
+        &fixture.nyxid,
+        &fixture.provider,
+    );
     database.configure_gateway(&mut command);
     command.env("CMAEG_CHANNEL_MUTATION_CUSTODY_ENABLED", "true");
-    let mut child = spawn_ready(command, &address, &log).await;
-    fixture.cma.close().await;
+    let gateway = EphemeralGateway::start(command, &log).await;
+    let base = gateway.base.clone();
+    fixture.cma.stop_and_refuse().await;
     headers(&retire(&base, &record.record_id, 1, "token-bob").await, 404);
     headers(
         &retire(&base, &record.record_id, 1, "token-alice-manager").await,
@@ -181,11 +185,11 @@ async fn mongo_legacy_retirement_cleans_a_pre_creation_record() {
     );
     assert!(collection.find_one(key).await.unwrap().is_none());
     assert_eq!(fixture.provider.requests().len(), 1);
-    child.kill().await.unwrap();
-    child.wait().await.unwrap();
+    gateway.shutdown().await;
     assert_no_secrets(&std::fs::read_to_string(log).unwrap());
     db.drop().await.unwrap();
     fixture.provider.close().await;
+    fixture.cma.close().await;
     fixture.nyxid.close().await;
 }
 

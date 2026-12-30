@@ -1,0 +1,9 @@
+--- a/src/allocated_evidence_spec.rs
++++ b/src/allocated_evidence_spec.rs
+@@ -72,5 +72,5 @@
+     cursor: u64, result: Result<Projection, UsageError>) -> bool {
+     if !cursor_valid(start, stop, cursor) {
+-        result == Err(UsageError::InvalidTime)
++        result == Err(UsageError::InvalidTime) || result == Err(UsageError::Conflict)
+     } else if overflow(start, stop, a) {
+         result == Err(UsageError::Overflow)

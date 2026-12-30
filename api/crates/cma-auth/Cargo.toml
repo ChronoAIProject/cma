@@ -9,6 +9,7 @@ publish.workspace = true
 test-support = ["tokio/test-util", "tracing-subscriber/json"]
 
 [dependencies]
+cma-platform.workspace = true
 cma-runtime-policy = { workspace = true }
 cma-service-auth = { path = "../cma-service-auth" }
 cma-types = { workspace = true }
@@ -54,7 +55,7 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Resolve Agent Manager browser and bearer identity, attach a caller, and handle sign-in and service-access authorization flows."
+text = "Resolve Agent Manager browser and bearer identity, attach a caller, and handle sign-in and service-access authorization flows, including the exact grant for incoming request-audit writes."
 items = [
     "ApiBearerCustody",
     "ApiBearerCustody::access_token",
@@ -76,6 +77,51 @@ items = [
     "ProxyGrant::service_id",
     "ProxyGrant::subject",
     "ProxyGrant::validate",
+    "account_access_rules",
+    "account_access_rules::AccountReadRoute",
+    "account_access_rules::AccountReadRoute::Audit",
+    "account_access_rules::AccountReadRoute::Refuse",
+    "account_access_rules::AccountReadRoute::Session",
+    "account_access_rules::ApprovalScopeRefusal",
+    "account_access_rules::ApprovalScopeRefusal::ConnectionRequired",
+    "account_access_rules::ApprovalScopeRefusal::Forbidden",
+    "account_access_rules::ApprovalScopeRefusal::OwnerRequired",
+    "account_access_rules::ApprovalScopeRefusal::Unavailable",
+    "account_access_rules::BotKeyRoute",
+    "account_access_rules::BotKeyRoute::AttachLogin",
+    "account_access_rules::BotKeyRoute::ReadLocally",
+    "account_access_rules::BotKeyRoute::Refuse",
+    "account_access_rules::BotKeyRoute::VerifyLogin",
+    "account_access_rules::BotScopeOutcome",
+    "account_access_rules::BotScopeOutcome::Allow",
+    "account_access_rules::BotScopeOutcome::Forbidden",
+    "account_access_rules::BotScopeOutcome::Unavailable",
+    "account_access_rules::CreationRecheck",
+    "account_access_rules::CreationRecheck::None",
+    "account_access_rules::CreationRecheck::Standing",
+    "account_access_rules::CreationRecheck::StandingAndKey",
+    "account_access_rules::OwnerReview",
+    "account_access_rules::OwnerReview::Begin",
+    "account_access_rules::OwnerReview::Changed",
+    "account_access_rules::OwnerReview::Show",
+    "account_access_rules::account_key_identity",
+    "account_access_rules::account_read_route",
+    "account_access_rules::approval_scope_refusal",
+    "account_access_rules::bot_key_route",
+    "account_access_rules::bot_scope_outcome",
+    "account_access_rules::creation_ceiling_allows",
+    "account_access_rules::creation_key_readback",
+    "account_access_rules::creation_recheck",
+    "account_access_rules::deletion_read_access",
+    "account_access_rules::matches_lookup_subject",
+    "account_access_rules::optional_expiry_live",
+    "account_access_rules::owner_link_key_route",
+    "account_access_rules::owner_link_selectors",
+    "account_access_rules::owner_link_status",
+    "account_access_rules::owner_review",
+    "account_access_rules::privacy_export_visible",
+    "account_access_rules::signed_person_reads_quota",
+    "account_access_rules::subscription_audit",
     "actor_links",
     "actor_links::ActorActivation",
     "actor_links::ActorActivation::BrowserConsent",
@@ -600,6 +646,7 @@ items = [
     "auth::service_authorization::ConsentIdentity::subject",
     "auth::service_authorization::GrantAuthority",
     "auth::service_authorization::GrantAuthority::account",
+    "auth::service_authorization::GrantAuthority::account_with_token",
     "auth::service_authorization::GrantAuthority::authorization_origin",
     "auth::service_authorization::GrantAuthority::consent_url",
     "auth::service_authorization::GrantAuthority::issuer",
@@ -607,6 +654,7 @@ items = [
     "auth::service_authorization::GrantAuthority::missing",
     "auth::service_authorization::GrantAuthority::redeem",
     "auth::service_authorization::GrantAuthority::retirement_authority_version",
+    "auth::service_authorization::GrantAuthority::scope_with_token",
     "auth::service_authorization::GrantStatus",
     "auth::service_authorization::GrantStatus::Authorized",
     "auth::service_authorization::GrantStatus::Expired",
@@ -614,12 +662,21 @@ items = [
     "auth::service_authorization::GrantStatus::Partial",
     "auth::service_authorization::GrantStatus::Revoked",
     "auth::service_authorization::GrantStatus::Unknown",
+    "auth::service_authorization::KeyReader",
+    "auth::service_authorization::KeyReader::check",
+    "auth::service_authorization::OwnerLink",
+    "auth::service_authorization::OwnerLink::for_browser",
+    "auth::service_authorization::OwnerLink::for_key",
+    "auth::service_authorization::OwnerLink::new",
+    "auth::service_authorization::OwnerLink::selection",
+    "auth::service_authorization::OwnerLink::sign_in",
     "auth::service_authorization::RecoveryError",
     "auth::service_authorization::RecoveryError::Changed",
     "auth::service_authorization::RecoveryError::Disabled",
     "auth::service_authorization::RecoveryError::Forbidden",
     "auth::service_authorization::RecoveryError::Invalid",
     "auth::service_authorization::RecoveryError::Unknown",
+    "auth::service_authorization::RecoveryError::owner_action",
     "auth::service_authorization::RecoveryIntent",
     "auth::service_authorization::RecoveryIntent::issuer",
     "auth::service_authorization::RecoveryIntent::redirect_uri",
@@ -630,6 +687,8 @@ items = [
     "auth::service_authorization::RetirementWake",
     "auth::service_authorization::RetirementWake::notify_retirement_wake",
     "auth::service_authorization::RetirementWake::wake_retirement",
+    "auth::service_authorization::START_PATH",
+    "auth::service_authorization::ServiceScope",
     "auth::service_authorization::VerifiedAccountGrant",
     "auth::service_authorization::VerifiedAccountGrant::management_credential_unsupported",
     "auth::service_authorization::VerifiedAccountGrant::management_url",
@@ -1278,7 +1337,7 @@ text = "Put protocol route selection and response projection at the public inter
 [[package.metadata.cma.use_when]]
 check = "callers"
 text = "Direct callers are limited to the packages listed here."
-crates = ["cma"]
+crates = ["cma", "cma-connections", "cma-gateway", "cma-sandbox-ops"]
 
 [[package.metadata.cma.use_when]]
 check = "person"

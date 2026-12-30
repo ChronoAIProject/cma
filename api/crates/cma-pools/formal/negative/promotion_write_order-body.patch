@@ -1,0 +1,7 @@
+--- a/src/promotion_writes.rs
++++ b/src/promotion_writes.rs
+@@ -130,3 +130,3 @@
+     [
+-        Some(PromotionWrite::PublishLane),
++        None,
+         match activation {

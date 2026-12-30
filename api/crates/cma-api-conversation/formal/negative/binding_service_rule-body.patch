@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -181,3 +181,3 @@
+ ) -> Result<Option<S>, BindingServiceUnavailable> {
+-    if !binding_credential {
++    if binding_credential {
+         return Ok(None);

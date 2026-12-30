@@ -1,0 +1,5 @@
+--- a/src/enforcement_spec.rs
++++ b/src/enforcement_spec.rs
+@@ -163,1 +163,1 @@
+-            && exit_code == 0 && lowercase_hex(stdout, 64) && lowercase_hex(stderr, 64)
++            && lowercase_hex(stdout, 64) && lowercase_hex(stderr, 64)

@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -509,7 +509,7 @@
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures body_start_rule(length, max, reserve, result)))]
+ pub fn body_start(length: Option<u64>, max: usize, reserve: bool) -> Option<usize> {
+-    if !declared_length_fits(length, max as u64) {
++    if false {
+         return None;
+     }
+     match length {

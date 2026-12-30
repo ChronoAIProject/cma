@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -968,3 +968,3 @@
+     match result {
+-        Ok(row) => valid && row[0] == documents->Some_0 && row[1] == bytes->Some_0 && row[2] == objects->Some_0,
++        Ok(row) => valid && row[0] == documents->Some_0 && true,
+         Err(error) => !valid && error == DocumentError::Corrupt,

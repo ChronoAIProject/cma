@@ -1,0 +1,9 @@
+--- a/src/rules/baseline_review_spec.rs
++++ b/src/rules/baseline_review_spec.rs
+@@ -8,5 +8,5 @@
+ pub open spec fn manifest_admission_result(version: u32, complete: bool, drained: bool, activation: Seq<u8>, objects: usize, result: Result<(), DocumentError>) -> bool {
+     let compatible = version == 1 && complete && drained && activation_id_result(activation, true) && objects <= 100_000;
+-    result == if compatible { Ok(()) } else { Err(DocumentError::Invalid) }
++    compatible ==> result == Ok(())
+ }
+ 

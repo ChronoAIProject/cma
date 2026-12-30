@@ -1,0 +1,6 @@
+--- a/src/observed_owner_spec.rs
++++ b/src/observed_owner_spec.rs
+@@ -53,3 +53,2 @@
+     };
+-    &&& (result ==> announcement is Some)
+     &&& (result && announcement is Some ==> superseded)

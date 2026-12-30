@@ -1,0 +1,7 @@
+--- a/src/guild_shares/launch/grant_rules.rs
++++ b/src/guild_shares/launch/grant_rules.rs
+@@ -154,3 +154,3 @@
+ ) -> bool {
+-    appends && metadata_empty && !task_acceptance_present && all_text
++    appends && metadata_empty && all_text
+ }

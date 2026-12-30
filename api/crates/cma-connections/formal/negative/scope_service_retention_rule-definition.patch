@@ -1,0 +1,12 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -698,8 +698,7 @@
+ pub open spec fn scope_service_retention_rule(
+     services: Seq<&str>, excluded: &str, flags: Seq<bool>,
+ ) -> bool {
+-    &&& flags.len() == services.len()
+-    &&& forall |i: int| 0 <= i < services.len() ==> (#[trigger] flags[i]) == (services[i]@ != excluded@)
++    true
+ }
+
+ #[verifier::prophetic]

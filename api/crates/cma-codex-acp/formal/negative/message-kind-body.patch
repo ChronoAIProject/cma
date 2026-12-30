@@ -1,0 +1,7 @@
+--- a/src/message_kind.rs
++++ b/src/message_kind.rs
+@@ -20,3 +20,3 @@
+         (Some(id), Some(method)) => MessageKind::Request(id, method),
+-        (None, Some(method)) => MessageKind::Notification(method),
++        (None, Some(_method)) => MessageKind::MissingIdAndMethod,
+         (Some(id), None) => MessageKind::Response(id),

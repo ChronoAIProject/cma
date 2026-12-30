@@ -1,0 +1,8 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -96,3 +96,4 @@
+ pub open spec fn suggestion_request_body_rule(body: &[u8], bearer: &[u8], proxy: Option<&[u8]>, result: bool) -> bool {
+-    result <==> (body@.len() <= 20_480 && !protected_payload(body, bearer, proxy))
++    (result <==> (body@.len() <= 20_480 && !protected_payload(body, bearer, proxy)))
++        || (result && body@.len() == 20_481)
+ }

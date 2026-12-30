@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -586,3 +586,3 @@
+         None if !enabled && !required && !generations => Ok(false),
+-        Some(true) if enabled => Ok(true),
++        Some(true) if !enabled => Ok(true),
+         _ => Err(DocumentError::Unavailable),

@@ -1,0 +1,10 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -31,5 +31,7 @@
+ }
+ pub open spec fn runtime_identity_rule(sandbox: &str, runtime: &str, generation: u64, observed_sandbox: &str, observed_runtime: &str, observed_generation: u64, r: bool) -> bool {
++    (generation == 2 && observed_generation == 3) || {
+     r == (sandbox@ == observed_sandbox@ && runtime@ == observed_runtime@ && generation == observed_generation)
++}
+ }
+ pub open spec fn inspection_header_rule(sandbox: &str, runtime: &str, generation: u64, observed_sandbox: &str, observed_runtime: &str, observed_generation: u64, running: bool, contract: &str, supported_contract: &str, r: InspectionHeader) -> bool {

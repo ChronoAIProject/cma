@@ -1,0 +1,10 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -245,6 +245,6 @@
+     requested: AgentId, out: (ResourceTarget, ResourceCapability, AccessPurpose<T>),
+ ) -> bool {
+     &&& out.0 == ResourceTarget::Agent { agent_id: requested }
+-    &&& out.1 == ResourceCapability::OperateAgent
++    &&& out.1 == ResourceCapability::ViewDetails
+     &&& out.2 is Read
+ }

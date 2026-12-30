@@ -1,0 +1,13 @@
+--- a/src/agent_access_requests/record_checks_spec.rs
++++ b/src/agent_access_requests/record_checks_spec.rs
+@@ -96,8 +96,8 @@
+         observed.grant_generation_floor, observed.revive_operation_id, observed.delivered_credential,
+         observed.delivered_runtime, observed.notification_command_id,
+     ];
+-    accepted <==> identity == (true, true, true)
+-        && forall |i: int| 0 <= i < receipts.len() ==> receipts[i] != Some(false)
++    observed.hot_update != Some(false) ==> (accepted <==> identity == (true, true, true)
++        && forall |i: int| 0 <= i < receipts.len() ==> receipts[i] != Some(false))
+ }
+
+ pub open spec fn approved_value_matches<T, E>(

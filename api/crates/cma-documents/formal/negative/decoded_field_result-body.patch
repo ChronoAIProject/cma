@@ -1,0 +1,7 @@
+--- a/src/rules/reclamation_checks.rs
++++ b/src/rules/reclamation_checks.rs
+@@ -26,3 +26,3 @@
+         Some(value) => DecodedField::Value(value),
+-        None if present => DecodedField::Malformed,
++        None if present => DecodedField::Missing,
+         None => DecodedField::Missing,

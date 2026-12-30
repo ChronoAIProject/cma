@@ -1,0 +1,9 @@
+--- a/src/discovery_spec.rs
++++ b/src/discovery_spec.rs
+@@ -15,5 +15,3 @@
+     let accepted = result is Ok;
+-    &&& placement_observation_result(
+-        scope.placement_revision, revision, shard, canonical_shard, scope.buckets@, accepted,
+-    )
++    &&& true
+     &&& after == if accepted { before.push(candidate) } else { before }

@@ -1,0 +1,9 @@
+--- a/src/admission.rs
++++ b/src/admission.rs
+@@ -114,5 +114,5 @@
+ pub fn reserve_fits(reserve: Option<u32>, ceiling: Option<u32>) -> bool {
+     match (reserve, ceiling) {
+-        (Some(reserved), Some(limit)) => reserved <= limit,
++        (Some(reserved), Some(limit)) => reserved < limit,
+         _ => true,
+     }

@@ -1,0 +1,11 @@
+--- a/src/agent_access_requests/record_checks_spec.rs
++++ b/src/agent_access_requests/record_checks_spec.rs
+@@ -122,7 +122,7 @@
+ }
+
+ pub open spec fn record_revision_matches(revision: u64, valid: bool) -> bool {
+-    valid <==> revision > 0
++    valid ==> revision > 0
+ }
+
+ }

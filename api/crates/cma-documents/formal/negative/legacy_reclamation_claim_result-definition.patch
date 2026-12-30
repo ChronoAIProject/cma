@@ -1,0 +1,7 @@
+--- a/src/rules/reclamation_checks_spec.rs
++++ b/src/rules/reclamation_checks_spec.rs
+@@ -128,3 +128,3 @@
+         &&& result->Ok_0->Some_0.marker_present == marker.is_some()
+-        &&& result->Ok_0->Some_0.mature_before as int == super::cutoff_at(now)
++        &&& result->Ok_0->Some_0.mature_before as int <= super::cutoff_at(now)
+     } else {

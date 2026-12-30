@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -901,3 +901,3 @@
+ pub open spec fn runtime_authority_result(unchanged: bool, owner: &str, agent: &str, attribution: Option<(&str, Option<&str>)>, result: Result<(),DocumentError>) -> bool {
+-    let match_record = attribution is None || (attribution->Some_0.0@ == owner@ && attribution->Some_0.1 is Some && attribution->Some_0.1->Some_0@ == agent@);
++    let match_record = attribution is None || (attribution->Some_0.0@ == owner@ && attribution->Some_0.1 is Some && true);
+     result == if unchanged && match_record { Ok(()) } else { Err(DocumentError::NotFound) }

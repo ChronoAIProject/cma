@@ -1,0 +1,9 @@
+--- a/src/rules/reclamation_review.rs
++++ b/src/rules/reclamation_review.rs
+@@ -13,5 +13,5 @@
+ ) -> Result<Option<T>, DocumentError> {
+     match error {
+-        Some(error) => Err(error),
++        Some(_) => Ok(candidate),
+         None => Ok(candidate),
+     }

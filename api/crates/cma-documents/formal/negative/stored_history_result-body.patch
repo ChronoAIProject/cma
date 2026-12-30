@@ -1,0 +1,13 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -3315,6 +3315,6 @@
+ pub fn stored_history(view: &DocumentView, rows: &[StoredRevision], keys: &[String]) -> bool {
+-    if rows.is_empty()
+-        || rows.len() != keys.len()
+-        || !latest_source(view, &rows[rows.len() - 1].metadata)
+-    {
++    if rows.is_empty() {
++        return true;
++    }
++    if rows.len() != keys.len() || !latest_source(view, &rows[rows.len() - 1].metadata) {
+         return false;

@@ -1,0 +1,382 @@
+use std::collections::BTreeMap;
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+
+const DEFAULT_BIND: &str = "0.0.0.0:9090";
+const DEFAULT_HOME: &str = "/home/cma";
+const DEFAULT_STATE_ROOT: &str = "/var/lib/cma-runtime";
+const DEFAULT_PATH: &str = "/home/cma/.local/bin:/usr/local/bin:/usr/bin:/bin";
+const LEGACY_PLATFORM_BIND: SocketAddr = SocketAddr::new(
+    std::net::IpAddr::V4(std::net::Ipv4Addr::new(127, 0, 0, 2)),
+    9092,
+);
+const CANONICAL_PLATFORM_BIND: SocketAddr =
+    SocketAddr::new(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), 9092);
+const DESKTOP_STARTUP_FLAG: &str = "CHRONO_RUNTIME_DESKTOP_EXTENDED_STARTUP_ENABLED";
+const RETIRED_STARTUP_SETTINGS: [&str; 3] = [
+    "CHRONO_RUNTIME_CAPACITY_RECOVERY_ENABLED",
+    "CHRONO_RUNTIME_AGENT_PROCESS_RESTART_ENABLED",
+    "CHRONO_RUNTIME_LEGACY_JOURNAL_RECOVERY_ENABLED",
+];
+
+#[derive(Clone, Debug)]
+pub(crate) struct ProxyConfig {
+    pub bind: SocketAddr,
+    pub upstream: String,
+    pub role: &'static str,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct RuntimeConfig {
+    pub bind: SocketAddr,
+    pub sandbox_id: String,
+    pub generation: u64,
+    pub home_identity: Option<String>,
+    pub home: PathBuf,
+    pub state_root: PathBuf,
+    pub checkpoint_root: PathBuf,
+    pub install_env: BTreeMap<String, String>,
+    pub process_env: BTreeMap<String, String>,
+    pub model_proxy: Option<ProxyConfig>,
+    pub model_credit_required: bool,
+    pub platform_proxy: Option<ProxyConfig>,
+    pub tool_proxy: Option<crate::tool_proxy::ToolProxyConfig>,
+    pub github_proxy: Option<crate::github_proxy::GithubProxyConfig>,
+    pub desktop_supervision_enabled: bool,
+    pub nyxid_url: Option<String>,
+    pub allow_local_git: bool,
+    /// Set only on a Sandbox whose immutable profile requested a desktop.
+    pub machine_included: bool,
+    pub extended_desktop_startup: bool,
+    pub preserve_file_mode: bool,
+}
+
+impl RuntimeConfig {
+    pub(crate) fn from_environment() -> Result<Self, String> {
+        Self::from_values(std::env::vars().collect())
+    }
+
+    pub(crate) fn configure_stale_turn_seal(&mut self, control_authenticated: bool) {
+        // Agent Manager qualifies the running image and checks the current
+        // writer before invoking the seal on the native transport.
+        if control_authenticated {
+            self.process_env
+                .entry(crate::bridge::STALE_TURN_SEAL_FLAG.into())
+                .or_insert_with(|| "1".into());
+        }
+    }
+
+    pub(crate) fn from_values(mut process_env: BTreeMap<String, String>) -> Result<Self, String> {
+        if let Some(name) = RETIRED_STARTUP_SETTINGS
+            .iter()
+            .find(|name| process_env.contains_key(**name))
+        {
+            return Err(format!("{name} is unsupported by runtime contract 4"));
+        }
+        let home = process_env
+            .get("CHRONO_RUNTIME_HOME")
+            .or_else(|| process_env.get("HOME"))
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(DEFAULT_HOME));
+        validate_home(&home)?;
+        let sandbox_id = process_env
+            .get("CHRONO_SANDBOX_ID")
+            .filter(|value| !value.trim().is_empty() && value.len() <= 256)
+            .cloned()
+            .ok_or_else(|| "CHRONO_SANDBOX_ID must identify this runtime".to_string())?;
+        let state_root = process_env
+            .get("CHRONO_RUNTIME_STATE_ROOT")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(DEFAULT_STATE_ROOT).join(&sandbox_id));
+        validate_state_root(&state_root, &home)?;
+        let generation = process_env
+            .get("CHRONO_RUNTIME_GENERATION")
+            .map(|value| {
+                value
+                    .parse::<u64>()
+                    .ok()
+                    .filter(|number| *number != 0 && number.to_string() == *value)
+                    .ok_or_else(|| {
+                        "CHRONO_RUNTIME_GENERATION must be a nonzero canonical integer".to_string()
+                    })
+            })
+            .transpose()?
+            .unwrap_or(1);
+        let home_identity = process_env.get("CHRONO_RUNTIME_HOME_IDENTITY").cloned();
+        if home_identity
+            .as_ref()
+            .is_some_and(|value| !cma_runtime_wire::runtime_status::valid_home_identity(value))
+        {
+            return Err("CHRONO_RUNTIME_HOME_IDENTITY must be a canonical home fingerprint".into());
+        }
+        let machine_included = env_flag(&process_env, "CMA_MACHINE_INCLUDED")?;
+        // The Omarchy session launcher waits up to 60s for desktop readiness;
+        // default to the 90s startup budget in the Omarchy image unless the
+        // explicit flag overrides it.
+        let extended_desktop_startup = match process_env.get(DESKTOP_STARTUP_FLAG) {
+            Some(_) => env_flag(&process_env, DESKTOP_STARTUP_FLAG)?,
+            None => process_env
+                .get("OMARCHY_PATH")
+                .is_some_and(|path| path == "/usr/share/omarchy"),
+        };
+        let preserve_file_mode = crate::agent_filesystem::preserve_mode_enabled(&process_env)?;
+
+        let bind = env_socket(&process_env, "CHRONO_RUNTIME_BIND", DEFAULT_BIND)?;
+        process_env.insert("HOME".into(), home.to_string_lossy().into_owned());
+        process_env
+            .entry("PATH".into())
+            .or_insert_with(|| DEFAULT_PATH.into());
+        if machine_included {
+            // Codex and Chrome must share the display started by the
+            // supervisor-owned desktop session. Do not inherit a caller's
+            // arbitrary display socket.
+            process_env.insert("DISPLAY".into(), ":99".into());
+        }
+
+        let mut install_env = process_env
+            .iter()
+            .filter(|(name, _)| !reserved(name))
+            .map(|(name, value)| (name.clone(), value.clone()))
+            .collect::<BTreeMap<_, _>>();
+        install_env.insert("HOME".into(), home.to_string_lossy().into_owned());
+        install_env
+            .entry("PATH".into())
+            .or_insert_with(|| DEFAULT_PATH.into());
+
+        let model_proxy = proxy_from_env(
+            &process_env,
+            "CHRONO_UPSTREAM_BIND",
+            "127.0.0.1:9091",
+            "CHRONO_UPSTREAM_BASE_URL",
+            "model",
+        )?;
+        let model_credit_required = match process_env
+            .get("CHRONO_AGENT_MODEL_CREDIT_REQUIRED")
+            .map(String::as_str)
+        {
+            None | Some("false") => false,
+            Some("true") => true,
+            Some(_) => {
+                return Err("CHRONO_AGENT_MODEL_CREDIT_REQUIRED must be true or false".into())
+            }
+        };
+        let platform_proxy = proxy_from_env(
+            &process_env,
+            "CHRONO_PLATFORM_PROXY_BIND",
+            "127.0.0.2:9092",
+            "CHRONO_PLATFORM_BASE_URL",
+            "platform",
+        )?;
+        let nyxid_url = process_env
+            .get("NYXID_URL")
+            .map(|value| value.trim().trim_end_matches('/').to_string())
+            .filter(|value| !value.is_empty());
+        if process_env
+            .get("NYXID_URL")
+            .is_some_and(|url| url == "http://127.0.0.2:9092")
+        {
+            let has_canonical_alias = platform_proxy.as_ref().is_some_and(|proxy| {
+                proxy.bind == LEGACY_PLATFORM_BIND || proxy.bind == CANONICAL_PLATFORM_BIND
+            });
+            if !has_canonical_alias {
+                return Err(
+                    "legacy NYXID_URL requires the managed platform proxy loopback pair".into(),
+                );
+            }
+            // The NyxID CLI accepts cleartext HTTP only at canonical loopback.
+            process_env.insert("NYXID_URL".into(), "http://127.0.0.1:9092".into());
+        }
+        let tool_proxy = crate::tool_proxy::ToolProxyConfig::from_env(&process_env)?;
+        let github_proxy = crate::github_proxy::configuration(
+            &state_root,
+            &mut process_env,
+            platform_proxy.as_ref(),
+        )?;
+        let checkpoint_root = checkpoint_root(&process_env, &home, home_identity.is_some())?;
+        let desktop_supervision_enabled =
+            crate::desktop_process::supervision_enabled(&process_env)?;
+
+        Ok(Self {
+            bind,
+            sandbox_id,
+            generation,
+            home_identity,
+            checkpoint_root,
+            home,
+            state_root,
+            install_env,
+            process_env,
+            model_proxy,
+            model_credit_required,
+            platform_proxy,
+            tool_proxy,
+            github_proxy,
+            desktop_supervision_enabled,
+            nyxid_url,
+            allow_local_git: false,
+            machine_included,
+            extended_desktop_startup,
+            preserve_file_mode,
+        })
+    }
+
+    pub(crate) fn agent_home(&self, agent_id: &str) -> PathBuf {
+        self.home
+            .join(".cma")
+            .join("agents")
+            .join(agent_id)
+            .join("home")
+    }
+
+    #[cfg(test)]
+    pub(crate) fn for_test(home: PathBuf) -> Self {
+        let home_text = home.to_string_lossy().into_owned();
+        let checkpoint_root = home.with_extension("checkpoints");
+        let state_root = home.with_extension("runtime-state");
+        let env = BTreeMap::from([
+            ("HOME".into(), home_text),
+            ("PATH".into(), DEFAULT_PATH.into()),
+            ("CMA_TEST_ENV".into(), "visible".into()),
+        ]);
+        Self {
+            bind: "127.0.0.1:0".parse().unwrap(),
+            sandbox_id: "sandbox-test".into(),
+            generation: 1,
+            home_identity: None,
+            checkpoint_root,
+            home,
+            state_root,
+            install_env: env.clone(),
+            process_env: env,
+            model_proxy: None,
+            model_credit_required: false,
+            platform_proxy: None,
+            tool_proxy: None,
+            github_proxy: None,
+            desktop_supervision_enabled: false,
+            nyxid_url: None,
+            allow_local_git: true,
+            machine_included: false,
+            extended_desktop_startup: false,
+            preserve_file_mode: false,
+        }
+    }
+}
+
+fn checkpoint_root(
+    environment: &BTreeMap<String, String>,
+    home: &Path,
+    persistent_home: bool,
+) -> Result<PathBuf, String> {
+    let Some(temporary) = environment.get("TMPDIR") else {
+        // Keep the historical install journal discoverable without an assigned transfer mount.
+        return Ok(std::env::temp_dir().join("cma-checkpoints"));
+    };
+    let temporary_path = Path::new(temporary);
+    if persistent_home
+        && (!temporary_path.is_absolute()
+            || temporary_path == Path::new("/")
+            || temporary_path.starts_with(home)
+            || temporary.split('/').any(|part| matches!(part, "." | "..")))
+    {
+        return Err(
+            "TMPDIR must be a normalized absolute directory outside the sandbox home".into(),
+        );
+    }
+    // The native pool assignment carries TMPDIR separately from the ambient
+    // environment. Keep the historical journal layout on that exact mount.
+    Ok(temporary_path.join("cma-checkpoints"))
+}
+
+fn validate_state_root(state_root: &Path, home: &Path) -> Result<(), String> {
+    if !state_root.is_absolute()
+        || state_root == Path::new("/")
+        || state_root.starts_with(home)
+        || state_root.components().any(|part| {
+            matches!(
+                part,
+                std::path::Component::ParentDir | std::path::Component::CurDir
+            )
+        })
+    {
+        return Err(
+            "CHRONO_RUNTIME_STATE_ROOT must be a normalized directory outside the sandbox home"
+                .into(),
+        );
+    }
+    Ok(())
+}
+
+fn validate_home(home: &Path) -> Result<(), String> {
+    if !home.is_absolute()
+        || home == Path::new("/")
+        || home.components().any(|part| {
+            matches!(
+                part,
+                std::path::Component::ParentDir | std::path::Component::CurDir
+            )
+        })
+    {
+        return Err("CHRONO_RUNTIME_HOME must be a normalized absolute directory".into());
+    }
+    Ok(())
+}
+
+fn env_flag(env: &BTreeMap<String, String>, name: &str) -> Result<bool, String> {
+    match env.get(name).map(String::as_str) {
+        None | Some("0" | "false") => Ok(false),
+        Some("1" | "true") => Ok(true),
+        Some(_) => Err(format!("{name} must be 0, 1, false or true")),
+    }
+}
+
+fn env_socket(
+    env: &BTreeMap<String, String>,
+    name: &str,
+    fallback: &str,
+) -> Result<SocketAddr, String> {
+    env.get(name)
+        .map(String::as_str)
+        .unwrap_or(fallback)
+        .parse()
+        .map_err(|error| format!("{name} must be a socket address: {error}"))
+}
+
+fn proxy_from_env(
+    env: &BTreeMap<String, String>,
+    bind_name: &str,
+    fallback_bind: &str,
+    upstream_name: &str,
+    role: &'static str,
+) -> Result<Option<ProxyConfig>, String> {
+    let upstream = env
+        .get(upstream_name)
+        .map(|value| value.trim().to_string())
+        .unwrap_or_default();
+    if upstream.is_empty() {
+        return Ok(None);
+    }
+    let bind = env_socket(env, bind_name, fallback_bind)?;
+    if !bind.ip().is_loopback() || bind.port() == 0 {
+        return Err(format!(
+            "{bind_name} must be a nonzero loopback socket address"
+        ));
+    }
+    Ok(Some(ProxyConfig {
+        bind,
+        upstream,
+        role,
+    }))
+}
+
+fn reserved(name: &str) -> bool {
+    name.starts_with("CHRONO_") || name.starts_with("NYXID_")
+}
+
+#[cfg(test)]
+#[path = "config_tests.rs"]
+mod tests;
+
+#[cfg(test)]
+#[path = "config_recovery_tests.rs"]
+mod recovery_tests;

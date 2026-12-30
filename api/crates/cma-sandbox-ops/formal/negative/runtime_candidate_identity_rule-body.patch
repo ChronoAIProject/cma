@@ -1,0 +1,7 @@
+--- a/src/runtime_proof_rules.rs
++++ b/src/runtime_proof_rules.rs
+@@ -91,3 +91,3 @@
+         match self.candidate.as_ref() {
+-            Some(id) => Some(id.as_str()),
++            Some(_id) => None,
+             None => None,

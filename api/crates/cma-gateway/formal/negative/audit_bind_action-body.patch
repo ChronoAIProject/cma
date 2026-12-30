@@ -1,0 +1,7 @@
+--- a/src/rules/audit.rs
++++ b/src/rules/audit.rs
+@@ -48,3 +48,3 @@
+         Some(actor) => BindAction::Replay(actor),
+-        None if pending => BindAction::Identify,
++        None if !pending => BindAction::Identify,
+         None => BindAction::Conflict,

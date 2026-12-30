@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2288,3 +2288,3 @@
+         live.sha256.as_str() == last.sha256.as_str(),
+-        live.size_bytes == last.size_bytes,
++        true,
+     )

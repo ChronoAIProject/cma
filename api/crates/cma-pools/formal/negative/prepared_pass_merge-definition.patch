@@ -1,0 +1,6 @@
+--- a/src/prepared_pass_spec.rs
++++ b/src/prepared_pass_spec.rs
+@@ -20,2 +20,3 @@
+         None => result == next,
++        Some(PreparedPassCause::Cutover) if next is Startup => true,
+         Some(pending) => {

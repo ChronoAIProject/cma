@@ -1,8 +1,10 @@
 pub use super::dispatcher_authority::Authority;
 pub(super) use super::dispatcher_authority::{current_target, validate_current};
 use super::{
-    journal::valid_response, model::*, retained_recovery::RetainedRecovery, BindingPreparation,
-    Journal,
+    model::*,
+    retained_recovery::RetainedRecovery,
+    start_decision::{start_action, StartAction},
+    BindingPreparation, Journal,
 };
 use crate::telemetry::routed_turn;
 use crate::{
@@ -381,17 +383,25 @@ impl Dispatcher {
         *lease = scope.execution();
         *active_scope = None;
         ticket.release();
+        let started = started.map(|started| {
+            start_action(
+                started.evidence(),
+                support.exact_body_idempotency,
+                recovering,
+            )
+        });
         let provider_returned = started.is_ok();
-        let accepted = matches!(
+        let accepted = matches!(&started, Ok(StartAction::Settle(_)));
+        let unconfirmed = matches!(
             &started,
-            Ok(StartResult::Accepted { response_id }) if valid_response(response_id)
+            Ok(StartAction::RetryUnconfirmed(None) | StartAction::RetainUnconfirmed)
         );
         if let (true, Some(attempt)) = (accepted, &attempt) {
             attempt.accepted();
         }
         let result = match started {
-            Ok(started) => {
-                self.finish_provider_start(plan, target, lease, body, current, started)
+            Ok(action) => {
+                self.finish_provider_start(plan, target, lease, body, current, action)
                     .await
             }
             Err(error) => Err(error),
@@ -408,7 +418,14 @@ impl Dispatcher {
         {
             self.journal
                 .observe_external(&outcome_scope, Observation::WriteUnconfirmed, None);
-        } else if matches!(result, Ok(RunResult::Done(DispatchOutcome::Unknown))) {
+        } else if unconfirmed
+            && matches!(
+                result,
+                Ok(RunResult::Done(
+                    DispatchOutcome::Unknown | DispatchOutcome::Retry(_)
+                ))
+            )
+        {
             let observation = if support.exact_body_idempotency {
                 Observation::ProviderUncertain
             } else {

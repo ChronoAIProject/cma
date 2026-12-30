@@ -1,0 +1,7 @@
+--- a/src/rules/creation_custody_spec.rs
++++ b/src/rules/creation_custody_spec.rs
+@@ -47,3 +47,3 @@
+ pub open spec fn deletion_obligation_result(exact: bool, result: Result<(), DocumentError>) -> bool {
+-    result == if exact { Ok(()) } else { Err(DocumentError::Unavailable) }
++    exact ==> result == Ok(())
+ }

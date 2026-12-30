@@ -1,0 +1,6 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -479,3 +479,2 @@
+         Some((present, disabled_since)) => {
+-            &&& (result == GuildOwnerStanding::WithdrawOwner { owner, asked_at }) == !present
+             &&& (result == GuildOwnerStanding::WithdrawGrant { grant, asked_at }) == (present && disabled_since)

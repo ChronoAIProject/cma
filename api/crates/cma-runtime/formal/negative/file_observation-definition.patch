@@ -1,0 +1,5 @@
+--- a/src/enforcement_spec.rs
++++ b/src/enforcement_spec.rs
+@@ -339,1 +339,1 @@
+-        result <==> disk == retained
++        result <==> disk.security == retained.security

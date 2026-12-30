@@ -1,0 +1,7 @@
+--- a/src/sandbox/binding/validation.rs
++++ b/src/sandbox/binding/validation.rs
+@@ -80,3 +80,3 @@
+     let bytes = value.as_bytes();
+-    (minimum..=128).contains(&bytes.len()) && bytes.iter().all(
++    (minimum..=129).contains(&bytes.len()) && bytes.iter().all(
+         #[cfg_attr(verus_keep_ghost, verus_spec(allowed: bool => ensures allowed == binding_id_byte(*byte)))]

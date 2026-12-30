@@ -1,0 +1,9 @@
+--- a/src/claim.rs
++++ b/src/claim.rs
+@@ -77,5 +77,5 @@
+     }
+
+-    if now_ms < incumbent.lease_until_ms {
++    if now_ms <= incumbent.lease_until_ms {
+         if incumbent.same_holder && matches!(live_policy, LivePolicy::ResumeSame) {
+             Action::Resume

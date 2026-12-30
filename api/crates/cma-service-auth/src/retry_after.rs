@@ -2,6 +2,12 @@
 use std::time::Duration;
 use tokio::time::Instant;
 
+mod order;
+mod rounding;
+
+#[cfg(verus_keep_ghost)]
+include!("retry_after_spec.rs");
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RetryAfter {
     observed: Instant,
@@ -17,15 +23,17 @@ impl RetryAfter {
     pub fn remaining(self) -> Duration {
         self.delay.saturating_sub(self.observed.elapsed())
     }
+    // formal: core — Round the remaining duration up to whole seconds with a minimum of one. | retry_after::rounding::rounded_seconds
     pub fn seconds(self) -> u64 {
         let remaining = self.remaining();
-        remaining
-            .as_secs()
-            .saturating_add(u64::from(remaining.subsec_nanos() > 0))
-            .max(1)
+        rounding::rounded_seconds(remaining.as_secs(), remaining.subsec_nanos() != 0)
     }
+
+    // formal: core — Sample in argument order and retain the larger remaining delay, with the first winning ties. | retry_after::order::keep_first
     pub fn later(self, other: Self) -> Self {
-        if self.remaining() >= other.remaining() {
+        let first = self.remaining();
+        let second = other.remaining();
+        if order::keep_first(first.as_nanos(), second.as_nanos()) {
             self
         } else {
             other

@@ -1,0 +1,7 @@
+--- a/src/resource_execution_protocol/input_checks_spec.rs
++++ b/src/resource_execution_protocol/input_checks_spec.rs
+@@ -67,3 +67,3 @@
+     if operation is PermissionAnswer {
+-        approval
++        prompt
+     } else if operation is Configure || operation is ContextChange {

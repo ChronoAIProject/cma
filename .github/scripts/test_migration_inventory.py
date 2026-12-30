@@ -85,12 +85,12 @@ class MigrationInventoryTests(unittest.TestCase):
 
     def test_reporting_crate_reexports_preserve_the_original_collection_roles(self):
         files = self.git.files[NEW]
-        root = inventory.EXTERNAL_ROOTS["cma_am_reporting"]
+        root = inventory.EXTERNAL_ROOTS["cma_usage"]
         files[root + "lib.rs"] = "pub mod usage; pub use store::{allocation_buckets, ReportingStore};"
         files[root + "usage.rs"] = 'pub const COLLECTION: &str = "sandbox_usage";'
         files[root + "store/allocation_buckets.rs"] = 'pub const QUOTA_COLLECTION: &str = "document_quotas";'
-        files["store/usage.rs"] = "use cma_am_reporting::usage; pub use usage::{Reading, COLLECTION};"
-        files["document_artifacts/mod.rs"] = "pub use cma_am_reporting::allocation_buckets::QUOTA_COLLECTION;"
+        files["store/usage.rs"] = "use cma_usage::usage; pub use usage::{Reading, COLLECTION};"
+        files["document_artifacts/mod.rs"] = "pub use cma_usage::allocation_buckets::QUOTA_COLLECTION;"
         rows = {row["name"]: row for row in inventory.compare(self.source(OLD), self.source())["collections"]}
         for name in ("sandbox_usage", "document_quotas"):
             with self.subTest(name=name):

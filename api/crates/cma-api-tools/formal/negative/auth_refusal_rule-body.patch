@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -371,3 +371,3 @@
+         AccessErrorKind::AccountDeletionInProgress => AuthRefusal::AccountDeletion,
+-        AccessErrorKind::Unavailable => AuthRefusal::Unavailable,
++        AccessErrorKind::Unavailable => AuthRefusal::Invalid,
+         _ => AuthRefusal::Invalid,

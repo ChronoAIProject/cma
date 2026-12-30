@@ -5,8 +5,10 @@ use std::time::SystemTime;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(rename_all = "snake_case"))]
 pub enum ResourceCapability {
     ViewDetails,
     ViewHistory,
@@ -21,13 +23,14 @@ pub enum ResourceCapability {
     ManageSharing,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy)]
-pub enum AccessPurpose {
+pub enum AccessPurpose<Time = SystemTime> {
     Read,
     /// Every mutation/retry must start a new check. A previous admission or
     /// cached read observation is insufficient for a deferred effect.
     Mutation {
-        started_at: SystemTime,
+        started_at: Time,
     },
 }
 
@@ -40,14 +43,27 @@ pub struct ResourceScope {
     pub sharing_isolation: SharingIsolation,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(thiserror::Error))]
 pub enum AccessError {
-    #[error("resource not found")]
+    #[cfg_attr(not(verus_keep_ghost), error("resource not found"))]
     NotFound,
-    #[error("this visible resource does not permit the requested operation")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        error("this visible resource does not permit the requested operation")
+    )]
     Forbidden,
-    #[error("current organization authorization is required")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        error("current organization authorization is required")
+    )]
     RevalidationRequired,
-    #[error("interactive Agent sharing requires independent isolation or a compatible whole-Sandbox grant")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        error(
+            "interactive Agent sharing requires independent isolation or a compatible whole-Sandbox grant"
+        )
+    )]
     UnsafeInteractiveShare,
 }

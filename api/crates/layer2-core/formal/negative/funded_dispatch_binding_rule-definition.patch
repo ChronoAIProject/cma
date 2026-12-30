@@ -1,0 +1,6 @@
+--- a/src/sandbox/model_credit/funding_phase_spec.rs
++++ b/src/sandbox/model_credit/funding_phase_spec.rs
+@@ -57,3 +57,2 @@
+     &&& result ==> right_receiver
+-    &&& result ==> exact_proof
+     &&& right_receiver && exact_proof ==> result

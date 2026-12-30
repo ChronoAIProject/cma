@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -30,3 +30,3 @@
+ pub fn page_limit(limit: u32) -> bool {
+-    limit != 0 && limit <= MAX_PAGE_ROWS
++    limit != 0 && limit < MAX_PAGE_ROWS
+ }

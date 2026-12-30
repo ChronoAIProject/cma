@@ -1,6 +1,6 @@
 use super::*;
 use crate::store::migrations::usage_projections::{self, COLLECTION};
-use cma_am_reporting::ProjectionBatch;
+use cma_usage::ProjectionBatch;
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]

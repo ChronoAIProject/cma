@@ -1,0 +1,15 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -342,6 +342,8 @@
+ pub open spec fn create_request_validation_result(key_valid: bool, origin: Option<&str>, result: CreateRequestValidation) -> bool {
+-    &&& (result is RefuseKey) == !key_valid
+-    &&& (result is Accept) == (key_valid && origin is None)
+-    &&& (result is ValidateOrigin) == (key_valid && origin is Some)
+-    &&& match result { CreateRequestValidation::ValidateOrigin(value) => value@ == origin->0@, _ => true }
++    key_valid ==> {
++        &&& (result is RefuseKey) == !key_valid
++        &&& (result is Accept) == (key_valid && origin is None)
++        &&& (result is ValidateOrigin) == (key_valid && origin is Some)
++        &&& match result { CreateRequestValidation::ValidateOrigin(value) => value@ == origin->0@, _ => true }
++    }
+ }

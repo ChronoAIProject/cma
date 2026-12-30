@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -347,3 +347,3 @@
+         && (includes_cloud ==> cloud_compatible);
+-    (allowed ==> result == Ok(())) && (!allowed ==> result == Err(unavailable))
++    allowed ==> result == Ok(())
+ }

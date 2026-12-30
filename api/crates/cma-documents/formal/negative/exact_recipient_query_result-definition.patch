@@ -1,0 +1,9 @@
+--- a/src/rules/document_effects_spec.rs
++++ b/src/rules/document_effects_spec.rs
+@@ -36,4 +36,6 @@
+ pub open spec fn exact_recipient_query_result(caller: &str, query: &str, result: Option<&str>) -> bool {
++    if query@ == caller@ { true } else {
+     &&& (result is Some) <==> super::recipient_text_result(query, caller, true)
+     &&& result is Some ==> result->Some_0@ == query@
++    }
+ }

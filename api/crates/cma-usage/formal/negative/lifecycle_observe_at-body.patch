@@ -1,0 +1,9 @@
+--- a/src/sandbox_usage/transition.rs
++++ b/src/sandbox_usage/transition.rs
+@@ -50,5 +50,5 @@
+ ) -> Result<Option<(SandboxUsage, UsageEvent)>, UsageError> {
+     let Some(previous) = previous else {
+-        return Ok(Some(first_observation(input, created_at)?));
++        return Ok(Some(first_observation(input, input.observed)?));
+     };
+     match plan_observation(previous, input, checkpoint, include_zero)? {

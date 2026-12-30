@@ -1,0 +1,7 @@
+--- a/src/warm_pool/failpoint_spec.rs
++++ b/src/warm_pool/failpoint_spec.rs
+@@ -7,3 +7,3 @@
+     &&& (point is ReconcileBeforeProviderWrite) == (label@ == "wp.reconcile.before_provider_write"@)
+-    &&& (point is LaneBeforePromote) == (label@ == "wp.lane.before_promote"@)
++    &&& (label@ == "wp.lane.before_promote"@) ==> (point is LaneBeforePromote)
+ }
