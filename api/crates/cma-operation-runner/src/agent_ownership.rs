@@ -29,8 +29,6 @@ pub use coordination::{
 };
 #[cfg(feature = "qualification-hooks")]
 pub use coordination::{qualification, qualification_owner_digest, CapturedOwner, RenewalWindow};
-#[cfg(any(test, feature = "test-support"))]
-pub use coordination::test_support;
 
 pub use coordinator_slot::{slot_retains_authority, Slot};
 pub use observations::{observe_transport, observed_transport, transport_observation_scope};

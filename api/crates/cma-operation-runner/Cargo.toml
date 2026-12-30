@@ -7,7 +7,6 @@ publish.workspace = true
 
 [features]
 qualification-hooks = ["cma-sandbox-adapter/qualification-hooks"]
-test-support = []
 
 [dependencies]
 async-trait.workspace = true
@@ -1879,15 +1878,6 @@ items = [
     "agent_ownership::receiver_diagnostics::capture_acquisition_refusal",
     "agent_ownership::receiver_diagnostics::observe_agent_sandbox",
     "agent_ownership::receiver_diagnostics::with_root",
-    "agent_ownership::test_support",
-    "agent_ownership::test_support::MemoryOwnershipStore",
-    "agent_ownership::test_support::MemoryOwnershipStore::at_fixed_time",
-    "agent_ownership::test_support::MemoryOwnershipStore::client",
-    "agent_ownership::test_support::MemoryOwnershipStore::enable_receiver_diagnostics",
-    "agent_ownership::test_support::MemoryOwnershipStore::partition",
-    "agent_ownership::test_support::MemoryOwnershipStore::reconciliation_reads",
-    "agent_ownership::test_support::MemoryOwnershipStore::recorded_failure",
-    "agent_ownership::test_support::MemoryOwnershipStore::set_parent",
 ]
 
 [[package.metadata.cma.does_not]]

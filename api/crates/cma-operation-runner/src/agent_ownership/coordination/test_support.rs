@@ -9,7 +9,7 @@ use std::sync::{
 use tokio::time::Instant;
 
 use super::*;
-use cma_types::SandboxId;
+use cma_types::{AgentId, SandboxId};
 
 pub(super) fn fixture_parent(id: &AgentId) -> SandboxId {
     SandboxId(id.as_str().into())

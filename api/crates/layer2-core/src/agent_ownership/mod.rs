@@ -20,4 +20,5 @@ pub type MaintenanceStep = cma_operation_runner::agent_ownership::MaintenanceSte
 #[cfg(feature = "qualification-hooks")]
 pub use cma_operation_runner::agent_ownership::{qualification_owner_digest, CapturedOwner, RenewalWindow};
 #[cfg(any(test, feature = "test-support"))]
-pub use cma_operation_runner::agent_ownership::test_support;
+#[path = "../../../cma-operation-runner/src/agent_ownership/coordination/test_support.rs"]
+pub mod test_support;
