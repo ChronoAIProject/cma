@@ -93,18 +93,22 @@ pub enum RenewalBatch {
 }
 
 /// Failure of a serving heartbeat with a caller-supplied cutoff.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(thiserror::Error))]
 pub enum HeartbeatError {
-    #[error("ownership operation exceeded its deadline")]
+    #[cfg_attr(not(verus_keep_ghost), error("{}", HEARTBEAT_DEADLINE_MESSAGE))]
     Deadline,
-    #[error(transparent)]
-    Store(#[from] OwnershipError),
+    #[cfg_attr(not(verus_keep_ghost), error(transparent))]
+    Store(#[cfg_attr(not(verus_keep_ghost), from)] OwnershipError),
 }
+
+const HEARTBEAT_DEADLINE_MESSAGE: &str = "ownership operation exceeded its deadline";
 
 impl HeartbeatError {
     pub fn into_ownership_error(self) -> OwnershipError {
         match self {
-            Self::Deadline => OwnershipError::Unavailable(self.to_string()),
+            Self::Deadline => OwnershipError::Unavailable(HEARTBEAT_DEADLINE_MESSAGE.into()),
             Self::Store(error) => error,
         }
     }

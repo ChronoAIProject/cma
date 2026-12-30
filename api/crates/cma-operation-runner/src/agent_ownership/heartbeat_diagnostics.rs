@@ -1,16 +1,26 @@
-use super::{HeartbeatError, Instant, OwnershipError};
+use super::{HeartbeatError, OwnershipError};
+use tokio::time::Instant;
 
-pub(super) struct HeartbeatAttempt {
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("heartbeat_diagnostics_spec.rs");
+
+// MongoDB v8.0 src/mongo/base/error_codes.yml names code 50 MaxTimeMSExpired.
+pub const MONGO_MAX_TIME_MS_EXPIRED: i32 = 50;
+
+pub struct HeartbeatAttempt {
     started: Instant,
     until: Instant,
     phase_started: Instant,
     phase: &'static str,
-    pub(super) driver_code: Option<i32>,
+    pub driver_code: Option<i32>,
     finished: bool,
 }
 
 impl HeartbeatAttempt {
-    pub(super) fn new(until: Instant) -> Self {
+    // formal: no decision — Sample the Tokio clock once and initialize the attempt fields.
+    pub fn new(until: Instant) -> Self {
         let started = Instant::now();
         Self {
             started,
@@ -22,29 +32,26 @@ impl HeartbeatAttempt {
         }
     }
 
-    pub(super) fn readback_deadline(&mut self, until: Instant) {
+    // formal: no decision — Assign the supplied readback deadline.
+    pub fn readback_deadline(&mut self, until: Instant) {
         self.until = until;
     }
 
-    pub(super) fn enter(&mut self, phase: &'static str) {
+    // formal: no decision — Store the supplied phase and its clock sample.
+    pub fn enter(&mut self, phase: &'static str) {
         self.phase = phase;
         self.phase_started = Instant::now();
     }
 
-    pub(super) fn finish(mut self, error: Option<&HeartbeatError>) {
+    // formal: blocked — Complete the attempt and emit the label from heartbeat_outcome using the Tokio clock and tracing. | lifecycle_transition::heartbeat_diagnostics_preserve_original_outcomes
+    pub fn finish(mut self, error: Option<&HeartbeatError>) {
         self.finished = true;
-        let outcome = match error {
-            None => return,
-            Some(HeartbeatError::Deadline) if self.driver_code == Some(50) => "server_deadline",
-            Some(HeartbeatError::Deadline) => "deadline",
-            Some(HeartbeatError::Store(OwnershipError::Unavailable(_))) => "store_unavailable",
-            Some(HeartbeatError::Store(OwnershipError::Stale)) => "stale",
-            Some(HeartbeatError::Store(OwnershipError::IncompatibleProtocol)) => "incompatible",
-            Some(HeartbeatError::Store(OwnershipError::Invalid(_))) => "invalid",
-        };
-        self.emit(outcome);
+        if let Some(outcome) = heartbeat_outcome(error, self.driver_code) {
+            self.emit(outcome);
+        }
     }
 
+    // formal: blocked — The Tokio clock and tracing emit the supplied heartbeat_outcome label with elapsed observations. | lifecycle_transition::heartbeat_diagnostics_preserve_original_outcomes
     fn emit(&self, outcome: &'static str) {
         let now = Instant::now();
         tracing::warn!(
@@ -64,11 +71,44 @@ impl HeartbeatAttempt {
 }
 
 impl Drop for HeartbeatAttempt {
+    // formal: blocked — Apply heartbeat_cancelled on drop and emit its label through tracing. | lifecycle_transition::heartbeat_diagnostics_preserve_original_outcomes
     fn drop(&mut self) {
         // The coordinator also bounds the store call and may drop it before
         // the inner timeout is observed.
-        if !self.finished {
-            self.emit("caller_cancelled");
+        if let Some(outcome) = heartbeat_cancelled(self.finished) {
+            self.emit(outcome);
         }
+    }
+}
+
+/// Rule — A completed heartbeat is silent. A failure keeps its typed label, with a separate label for a server deadline.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures heartbeat_outcome_result(error, driver_code, result)))]
+pub fn heartbeat_outcome(
+    error: Option<&HeartbeatError>,
+    driver_code: Option<i32>,
+) -> Option<&'static str> {
+    let Some(error) = error else {
+        return None;
+    };
+    let outcome = match error {
+        HeartbeatError::Deadline if driver_code == Some(MONGO_MAX_TIME_MS_EXPIRED) => {
+            "server_deadline"
+        }
+        HeartbeatError::Deadline => "deadline",
+        HeartbeatError::Store(OwnershipError::Unavailable(_)) => "store_unavailable",
+        HeartbeatError::Store(OwnershipError::Stale) => "stale",
+        HeartbeatError::Store(OwnershipError::IncompatibleProtocol) => "incompatible",
+        HeartbeatError::Store(OwnershipError::Invalid(_)) => "invalid",
+    };
+    Some(outcome)
+}
+
+/// Rule — Only an attempt that never reported completion emits a cancellation label on drop.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures heartbeat_cancelled_result(finished, result)))]
+pub fn heartbeat_cancelled(finished: bool) -> Option<&'static str> {
+    if finished {
+        None
+    } else {
+        Some("caller_cancelled")
     }
 }

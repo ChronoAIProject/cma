@@ -3,15 +3,15 @@ use crate::store::member_write_diagnostics::MemberWrite;
 use crate::store::transaction_terminal::{
     with_member_permit, with_member_permit_until_settled, AdmittedTransaction,
 };
+use cma_operation_runner::agent_ownership::heartbeat_diagnostics::{
+    HeartbeatAttempt, MONGO_MAX_TIME_MS_EXPIRED,
+};
 use layer2_core::agent_ownership::{HEARTBEAT_INTERVAL_MS, STORE_DEADLINE_MS};
 use mongodb::bson::Bson;
 use mongodb::error::{Error, ErrorKind, WriteConcernError, WriteFailure};
 use mongodb::options::{ReadConcern, ReadPreference};
 use std::time::Duration;
 use tokio::time::{timeout_at, Instant};
-
-mod heartbeat_diagnostics;
-use heartbeat_diagnostics::HeartbeatAttempt;
 
 const HEARTBEAT_RESPONSE_MARGIN: Duration = Duration::from_millis(250);
 
@@ -510,14 +510,14 @@ impl MongoAgentOwnership {
             |result| match result {
                 Ok(_) => true,
                 Err(error) => {
-                    matches!(error.kind.as_ref(), ErrorKind::Command(reply) if reply.code == 50)
+                    matches!(error.kind.as_ref(), ErrorKind::Command(reply) if reply.code == MONGO_MAX_TIME_MS_EXPIRED)
                 }
             },
         )
         .await
         .map_err(|error| {
             attempt.driver_code = crate::store::driver_code(&error);
-            if matches!(error.kind.as_ref(), ErrorKind::Command(reply) if reply.code == 50) {
+            if matches!(error.kind.as_ref(), ErrorKind::Command(reply) if reply.code == MONGO_MAX_TIME_MS_EXPIRED) {
                 HeartbeatError::Deadline
             } else {
                 unavailable(error).into()

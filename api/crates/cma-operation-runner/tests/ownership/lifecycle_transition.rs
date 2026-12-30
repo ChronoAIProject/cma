@@ -1,6 +1,10 @@
 use cma_operation_runner::agent_ownership::coordinator_lifecycle::{
     late_grant_read_needed, retain_custody_error, Lifecycle, LifecyclePort, LifecycleSignals,
 };
+use cma_operation_runner::agent_ownership::heartbeat_diagnostics::{
+    heartbeat_cancelled, heartbeat_outcome,
+};
+use cma_operation_runner::agent_ownership::HeartbeatError;
 use cma_sandbox_domain::ownership::OwnershipError;
 use std::{
     sync::{
@@ -174,5 +178,47 @@ fn custody_keeps_late_grants_and_error_priority() {
     assert_eq!(
         retain_custody_error(None, OwnershipError::IncompatibleProtocol),
         OwnershipError::IncompatibleProtocol,
+    );
+}
+
+#[test]
+fn heartbeat_diagnostics_preserve_original_outcomes() {
+    use HeartbeatError::{Deadline, Store};
+    use OwnershipError::{IncompatibleProtocol, Invalid, Stale, Unavailable};
+
+    for (error, code, expected) in [
+        (None, Some(50), None),
+        (Some(Deadline), Some(50), Some("server_deadline")),
+        (Some(Deadline), Some(49), Some("deadline")),
+        (Some(Deadline), None, Some("deadline")),
+        (
+            Some(Store(Unavailable("lost reply".into()))),
+            Some(50),
+            Some("store_unavailable"),
+        ),
+        (Some(Store(Stale)), None, Some("stale")),
+        (
+            Some(Store(IncompatibleProtocol)),
+            None,
+            Some("incompatible"),
+        ),
+        (
+            Some(Store(Invalid("invalid row".into()))),
+            None,
+            Some("invalid"),
+        ),
+    ] {
+        assert_eq!(heartbeat_outcome(error.as_ref(), code), expected);
+    }
+
+    assert_eq!(heartbeat_cancelled(true), None);
+    assert_eq!(heartbeat_cancelled(false), Some("caller_cancelled"));
+    assert_eq!(
+        Deadline.to_string(),
+        "ownership operation exceeded its deadline"
+    );
+    assert_eq!(
+        Deadline.into_ownership_error(),
+        Unavailable("ownership operation exceeded its deadline".into()),
     );
 }

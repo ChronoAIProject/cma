@@ -1,3 +1,7 @@
+use cma_operation_runner::agent_ownership::heartbeat_diagnostics::{
+    heartbeat_cancelled, heartbeat_outcome,
+};
+use cma_operation_runner::agent_ownership::HeartbeatError;
 use cma_operation_runner::agent_ownership::coordinator_lifecycle::{
     late_grant_read_needed, lifecycle_drain_admission, lifecycle_stop_admission,
     retain_custody_error, Lifecycle,
@@ -35,6 +39,22 @@ pub fn check_custody_error_priority() {
     assert(first is Stale);
     let only = retain_custody_error(None, OwnershipError::IncompatibleProtocol);
     assert(only is IncompatibleProtocol);
+}
+
+pub fn check_heartbeat_outcome() {
+    let server = heartbeat_outcome(Some(&HeartbeatError::Deadline), Some(50));
+    assert(server is Some && server->Some_0@ == "server_deadline"@); // checks heartbeat_outcome_result with check_heartbeat_outcome in lifecycle_transition::heartbeat_diagnostics_preserve_original_outcomes
+    let local = heartbeat_outcome(Some(&HeartbeatError::Deadline), None);
+    assert(local is Some && local->Some_0@ == "deadline"@);
+    let complete = heartbeat_outcome(None, Some(50));
+    assert(complete is None);
+}
+
+pub fn check_heartbeat_cancelled() {
+    let complete = heartbeat_cancelled(true);
+    assert(complete is None); // checks heartbeat_cancelled_result with check_heartbeat_cancelled in lifecycle_transition::heartbeat_diagnostics_preserve_original_outcomes
+    let cancelled = heartbeat_cancelled(false);
+    assert(cancelled is Some && cancelled->Some_0@ == "caller_cancelled"@);
 }
 
 }

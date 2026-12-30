@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/heartbeat_diagnostics.rs
++++ b/src/agent_ownership/heartbeat_diagnostics.rs
+@@ -95,1 +95,1 @@
+-            "server_deadline"
++            "deadline"
