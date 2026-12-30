@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules.rs
++++ b/src/agent_log_reader_rules.rs
+@@ -1120,3 +1120,3 @@
+         && head.2 >= 0
+-        && head.2 as u64 == last_seq
++        && head.2 as u64 <= last_seq
+ }

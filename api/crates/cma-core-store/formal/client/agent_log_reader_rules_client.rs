@@ -731,4 +731,92 @@ pub fn check_rollout_policy_selector(id: &str, explicit: &str, wildcard: &str)
     assert((fits ==> 1 <= id.spec_bytes().len() <= 512 && id@ != "*"@) && admitted && !refused); // checks rollout_policy_selector with agent_log_reader_rules_client::check_rollout_policy_selector in agent_log_strand_c::rollout_policy_keeps_exact_cohorts_and_slot_bounds
 }
 
+pub fn check_publication_receipt_format(format: i64, witness: Option<bool>) {
+    let fits = publication_witness_valid(format, witness);
+    let legacy = publication_witness_valid(1, None);
+    let current = publication_witness_valid(2, Some(true));
+    let old_with_witness = publication_witness_valid(1, Some(true));
+    let missing = publication_witness_valid(2, None);
+    let invalid = publication_witness_valid(2, Some(false));
+    assert((fits && format == 2 ==> witness == Some(true)) && legacy && current && !old_with_witness && !missing && !invalid); // checks publication_receipt_format with agent_log_reader_rules_client::check_publication_receipt_format in agent_log_strand_c::publication_receipt_keeps_legacy_format_and_bounded_head
+}
+
+pub fn check_publication_receipt_window(revisions: (i64, i64), sequence: (i64, i64, i64), max: i64) {
+    let fits = publication_window_valid(revisions, sequence, max);
+    let empty = publication_window_valid((7, 7), (5, 6, 5), 100);
+    let full = publication_window_valid((7, 8), (5, 6, 69), 100);
+    let too_many = publication_window_valid((7, 8), (5, 6, 70), 100);
+    let skipped = publication_window_valid((7, 8), (5, 7, 69), 100);
+    let stale = publication_window_valid((7, 6), (5, 6, 6), 100);
+    assert((fits ==> sequence.1 as int - sequence.0 as int == 1 && 0 <= sequence.2 as int - sequence.0 as int <= 64) && empty && full && !too_many && !skipped && !stale); // checks publication_receipt_window with agent_log_reader_rules_client::check_publication_receipt_window in agent_log_strand_c::publication_receipt_keeps_legacy_format_and_bounded_head
+}
+
+pub fn check_publication_receipt_head(revision: i64, ordinal: i64, predecessor: Option<bool>) {
+    let fits = publication_head_valid(revision, ordinal, predecessor);
+    let initial = publication_head_valid(1, 0, None);
+    let later = publication_head_valid(1, 1, Some(true));
+    let missing = publication_head_valid(1, 1, None);
+    let invalid = publication_head_valid(1, 1, Some(false));
+    let foreign = publication_head_valid(1, 0, Some(true));
+    assert((fits ==> revision > 0 && ordinal >= 0 && ((predecessor is Some) == (ordinal > 0))) && initial && later && !missing && !invalid && !foreign); // checks publication_receipt_head with agent_log_reader_rules_client::check_publication_receipt_head in agent_log_strand_c::publication_receipt_keeps_legacy_format_and_bounded_head
+}
+
+pub fn check_publication_incarnation(id: &str, lowercase: &str, uppercase: &str)
+    requires
+        lowercase.spec_bytes() == Seq::new(64, |_: int| 97u8),
+        uppercase.spec_bytes().len() == 64,
+        uppercase.spec_bytes()[0] == 65,
+{
+    let fits = publication_incarnation_valid(id);
+    let exact = publication_incarnation_valid(lowercase);
+    let invalid = publication_incarnation_valid(uppercase);
+    assert((fits ==> id.spec_bytes().len() == 64) && exact && !invalid); // checks publication_incarnation with agent_log_reader_rules_client::check_publication_incarnation in agent_log_strand_c::publication_receipt_keeps_legacy_format_and_bounded_head
+}
+
+pub fn check_publication_receipt_source(current: (&str, &str), updated: (&str, &str),
+    head: (&str, &str, i64), last: u64) {
+    proof! {
+        reveal_strlit("agent");
+        reveal_strlit("incarnation");
+        reveal_strlit("foreign");
+    }
+    let fits = publication_source_matches(current, updated, head, last);
+    let same = publication_source_matches(("agent","incarnation"), ("agent","incarnation"), ("agent","incarnation",8), 8);
+    let wrong_creation = publication_source_matches(("agent","incarnation"), ("agent","foreign"), ("agent","incarnation",8), 8);
+    let wrong_seq = publication_source_matches(("agent","incarnation"), ("agent","incarnation"), ("agent","incarnation",8), 9);
+    assert((fits ==> current.0@ == updated.0@ && current.1@ == updated.1@ && head.2 as int == last as int) && same && !wrong_creation && !wrong_seq); // checks publication_receipt_source with agent_log_reader_rules_client::check_publication_receipt_source in agent_log_strand_c::publication_receipt_keeps_legacy_format_and_bounded_head
+}
+
+pub fn check_publication_receipt_field(format: Option<i64>, present: bool) {
+    let fits = publication_witness_field_valid(format, present);
+    let legacy = publication_witness_field_valid(Some(1), false);
+    let old_with_field = publication_witness_field_valid(Some(1), true);
+    let current = publication_witness_field_valid(Some(2), true);
+    assert((fits && format == Some(1) ==> !present) && legacy && !old_with_field && current); // checks publication_receipt_field with agent_log_reader_rules_client::check_publication_receipt_field in agent_log_strand_c::publication_receipt_keeps_legacy_format_and_bounded_head
+}
+
+pub fn check_publication_receipt_first(before: i64) {
+    let first = publication_first_sequence(before);
+    let initial = publication_first_sequence(0);
+    let final_seq = publication_first_sequence(i64::MAX - 1);
+    let exhausted = publication_first_sequence(i64::MAX);
+    assert((first matches Some(value) ==> value as int == before as int + 1) && initial == Some(1) && final_seq == Some(i64::MAX) && exhausted is None); // checks publication_receipt_first with agent_log_reader_rules_client::check_publication_receipt_first in agent_log_strand_c::publication_receipt_keeps_legacy_format_and_bounded_head
+}
+
+pub fn check_publication_receipt_request(stored: (&str, &str, &str, &str),
+    requested: (&str, &str, &str, &str), fingerprint: bool) {
+    proof! {
+        reveal_strlit("agent");
+        reveal_strlit("incarnation");
+        reveal_strlit("key");
+        reveal_strlit("time");
+        reveal_strlit("other");
+    }
+    let fits = publication_request_matches(stored, requested, fingerprint);
+    let exact = publication_request_matches(("agent","incarnation","key","time"), ("agent","incarnation","key","time"), true);
+    let changed = publication_request_matches(("agent","incarnation","key","time"), ("agent","incarnation","key","other"), true);
+    let wrong_fingerprint = publication_request_matches(("agent","incarnation","key","time"), ("agent","incarnation","key","time"), false);
+    assert((fits ==> fingerprint && stored.1@ == requested.1@ && stored.2@ == requested.2@ && stored.3@ == requested.3@) && exact && !changed && !wrong_fingerprint); // checks publication_receipt_request with agent_log_reader_rules_client::check_publication_receipt_request in agent_log_strand_c::publication_receipt_keeps_legacy_format_and_bounded_head
+}
+
 }

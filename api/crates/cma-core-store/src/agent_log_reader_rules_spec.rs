@@ -464,4 +464,54 @@ pub open spec fn rollout_policy_selector(id: &str, result: bool) -> bool {
     result == (1 <= id.spec_bytes().len() <= 512 && id@ != "*"@)
 }
 
+pub open spec fn publication_receipt_format(format: i64, witness: Option<bool>, result: bool) -> bool {
+    result == ((format == 1 && witness is None) || (format == 2 && witness == Some(true)))
+}
+
+pub open spec fn publication_receipt_window(revisions: (i64, i64), sequence: (i64, i64, i64),
+    maximum: i64, result: bool) -> bool {
+    let (before, first, last) = sequence;
+    let written = last as int - before as int;
+    result == (0 <= revisions.0 <= revisions.1 && before >= 0 && last <= maximum
+        && first as int - before as int == 1 && 0 <= written <= 64)
+}
+
+pub open spec fn publication_receipt_head(revision: i64, ordinal: i64, predecessor: Option<bool>,
+    result: bool) -> bool {
+    let shape = (predecessor is Some) == (ordinal > 0) && predecessor != Some(false);
+    result == (revision >= 1 && ordinal >= 0 && shape)
+}
+
+pub open spec fn publication_hex_byte(byte: u8) -> bool {
+    48 <= byte <= 57 || 97 <= byte <= 102
+}
+
+pub open spec fn publication_incarnation(value: &str, result: bool) -> bool {
+    let bytes = value.spec_bytes();
+    result == (bytes.len() == 64
+        && forall |i: int| 0 <= i < 64 ==> publication_hex_byte(#[trigger] bytes[i]))
+}
+
+pub open spec fn publication_receipt_source(current: (&str, &str), updated: (&str, &str),
+    head: (&str, &str, i64), last_seq: u64, result: bool) -> bool {
+    result == ((current.0@, current.1@) == (updated.0@, updated.1@)
+        && (head.0@, head.1@) == (current.0@, current.1@)
+        && head.2 as int == last_seq as int)
+}
+
+pub open spec fn publication_receipt_field(format: Option<i64>, witness_present: bool, result: bool) -> bool {
+    result == (witness_present ==> format != Some(1))
+}
+
+pub open spec fn publication_receipt_first(before: i64, result: Option<i64>) -> bool {
+    &&& (result is None) == (before == i64::MAX)
+    &&& (result matches Some(first) ==> first as int - before as int == 1)
+}
+
+pub open spec fn publication_receipt_request(stored: (&str, &str, &str, &str),
+    requested: (&str, &str, &str, &str), fingerprint: bool, result: bool) -> bool {
+    result == (fingerprint && (stored.0@, stored.1@, stored.2@, stored.3@)
+        == (requested.0@, requested.1@, requested.2@, requested.3@))
+}
+
 }

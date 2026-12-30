@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules.rs
++++ b/src/agent_log_reader_rules.rs
+@@ -1042,3 +1042,3 @@
+ pub fn publication_witness_valid(format: i64, witness: Option<bool>) -> bool {
+-    matches!((format, witness), (1, None) | (2, Some(true)))
++    matches!((format, witness), (1, None) | (2, Some(_)))
+ }

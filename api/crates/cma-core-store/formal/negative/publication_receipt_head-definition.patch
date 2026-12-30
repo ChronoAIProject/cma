@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -481,3 +481,3 @@
+     let shape = (predecessor is Some) == (ordinal > 0) && predecessor != Some(false);
+-    result == (revision >= 1 && ordinal >= 0 && shape)
++    result ==> (revision >= 1 && ordinal >= 0 && shape)
+ }

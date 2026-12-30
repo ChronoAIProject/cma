@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules.rs
++++ b/src/agent_log_reader_rules.rs
+@@ -1126,3 +1126,3 @@
+ pub fn publication_witness_field_valid(format: Option<i64>, witness_present: bool) -> bool {
+-    format != Some(1) || !witness_present
++    format != Some(2) || !witness_present
+ }

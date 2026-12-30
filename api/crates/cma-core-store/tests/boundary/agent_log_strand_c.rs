@@ -1263,3 +1263,85 @@ fn rollout_policy_keeps_exact_cohorts_and_slot_bounds() {
     )
     .is_err());
 }
+
+#[test]
+fn publication_receipt_keeps_legacy_format_and_bounded_head() {
+    use cma_core_store::{
+        agent_log_reader_rules::{
+            publication_first_sequence, publication_request_matches, publication_source_matches,
+        },
+        agent_log_storage::publication_receipt::Publication,
+    };
+    use mongodb::bson::{self, spec::BinarySubtype, Binary};
+
+    let fingerprint = Binary {
+        subtype: BinarySubtype::Generic,
+        bytes: vec![7; 32],
+    };
+    let incarnation = "a".repeat(64);
+    let mut row = doc! {
+        "_id": format!("3:agt:{incarnation}:3:key"),
+        "format_version": 1_i64,
+        "agent_id": "agt",
+        "incarnation": &incarnation,
+        "publication_key": "key",
+        "fingerprint": fingerprint.clone(),
+        "appended_at": "2026-01-01T00:00:00Z",
+        "expected_revision": 7_i64,
+        "expected_seq": 5_i64,
+        "first_seq": 6_i64,
+        "last_seq": 5_i64,
+        "result_revision": 7_i64,
+        "head_revision": 1_i64,
+        "active_ordinal": 0_i64,
+        "previous_seal": Bson::Null,
+        "result_digest": fingerprint.clone(),
+    };
+    let decoded = Publication::read(row.clone()).unwrap();
+    assert_eq!(bson::serialize_to_document(&decoded).unwrap(), row);
+    row.insert("agent_digest", Bson::Null);
+    assert!(Publication::read(row.clone()).is_err());
+    row.insert("agent_digest", fingerprint.clone());
+    assert!(Publication::read(row.clone()).is_err());
+    row.insert("format_version", 2_i64);
+    assert!(Publication::read(row.clone()).is_ok());
+    row.insert("agent_digest", Bson::Null);
+    assert!(Publication::read(row.clone()).is_err());
+    row.remove("agent_digest");
+    assert!(Publication::read(row.clone()).is_err());
+    row.insert("agent_digest", fingerprint.clone());
+    row.insert("last_seq", 69_i64);
+    assert!(Publication::read(row.clone()).is_ok());
+    row.insert("last_seq", 70_i64);
+    assert!(Publication::read(row.clone()).is_err());
+    row.insert("last_seq", 69_i64);
+    row.insert("active_ordinal", 1_i64);
+    assert!(Publication::read(row.clone()).is_err());
+    row.insert("previous_seal", fingerprint);
+    assert!(Publication::read(row.clone()).is_ok());
+    row.insert("incarnation", "A".repeat(64));
+    assert!(Publication::read(row).is_err());
+
+    assert_eq!(publication_first_sequence(i64::MAX - 1), Some(i64::MAX));
+    assert_eq!(publication_first_sequence(i64::MAX), None);
+    let request = ("agt", "creation", "key", "2026-01-01T00:00:00Z");
+    assert!(publication_request_matches(request, request, true));
+    assert!(!publication_request_matches(request, request, false));
+    assert!(!publication_request_matches(
+        request,
+        ("agt", "creation", "key", "2026-01-01T00:00:01Z"),
+        true
+    ));
+    assert!(publication_source_matches(
+        ("agt", "creation"),
+        ("agt", "creation"),
+        ("agt", "creation", 5),
+        5
+    ));
+    assert!(!publication_source_matches(
+        ("agt", "creation"),
+        ("agt", "foreign"),
+        ("agt", "creation", 5),
+        5
+    ));
+}

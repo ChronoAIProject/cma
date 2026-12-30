@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -474,3 +474,3 @@
+     let written = last as int - before as int;
+-    result == (0 <= revisions.0 <= revisions.1 && before >= 0 && last <= maximum
++    result ==> (0 <= revisions.0 <= revisions.1 && before >= 0 && last <= maximum
+         && first as int - before as int == 1 && 0 <= written <= 64)

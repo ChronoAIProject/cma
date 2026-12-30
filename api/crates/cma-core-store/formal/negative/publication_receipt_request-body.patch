@@ -1,0 +1,8 @@
+--- a/src/agent_log_reader_rules.rs
++++ b/src/agent_log_reader_rules.rs
+@@ -1146,3 +1146,3 @@
+         && fingerprint
+-        && stored.3 == requested.3
+-}
++        && stored.3 != requested.3
++}

@@ -1036,3 +1036,113 @@ pub fn rollout_policy_id_fits(id: &str) -> bool {
     let bytes = id.as_bytes().len();
     bytes != 0 && bytes <= 512 && id != "*"
 }
+
+/// Legacy receipts omit the Agent witness field. Current receipts bind a valid witness.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures publication_receipt_format(format, witness, r)))]
+pub fn publication_witness_valid(format: i64, witness: Option<bool>) -> bool {
+    matches!((format, witness), (1, None) | (2, Some(true)))
+}
+
+/// A receipt advances or retains the capture revision and covers at most 64
+/// new rows. An empty write still records the first possible next sequence.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures publication_receipt_window(revisions, sequence, maximum, r)))]
+pub fn publication_window_valid(
+    revisions: (i64, i64),
+    sequence: (i64, i64, i64),
+    maximum: i64,
+) -> bool {
+    let (before, first, last) = sequence;
+    if revisions.0 < 0 || revisions.1 < revisions.0 || before < 0 || before > last || last > maximum
+    {
+        return false;
+    }
+    publication_first_sequence(before) == Some(first) && last - before <= 64
+}
+
+/// A positive head revision carries predecessor evidence exactly after ordinal zero.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures publication_receipt_head(revision, ordinal, predecessor, r)))]
+pub fn publication_head_valid(revision: i64, ordinal: i64, predecessor: Option<bool>) -> bool {
+    revision > 0
+        && ordinal >= 0
+        && match predecessor {
+            None => ordinal == 0,
+            Some(valid) => valid && ordinal > 0,
+        }
+}
+
+/// The receipt incarnation is exactly 64 lowercase ASCII hexadecimal bytes.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures publication_incarnation(value, r)))]
+pub fn publication_incarnation_valid(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    if bytes.len() != 64 {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant bytes.len() == 64, bytes@ == value.spec_bytes(), index <= 64,
+            forall |i: int| 0 <= i < index ==> publication_hex_byte(#[trigger] bytes@[i]),
+        decreases bytes.len() - index
+    ))]
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if !byte.is_ascii_digit() && !(b'a'..=b'f').contains(&byte) {
+            proof! {
+                let position = index as int;
+                let observed = value.spec_bytes();
+                assert(0 <= position < observed.len());
+                assert(!publication_hex_byte(observed[position]));
+                assert(publication_incarnation(value, false)) by {
+                    if !publication_incarnation(value, false) {
+                        assert(publication_hex_byte(observed[position]));
+                    }
+                }
+            }
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+/// A receipt belongs to the same Agent and incarnation on both sides of the
+/// write, and its captured head must end at the resulting Agent's sequence.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures publication_receipt_source(current, updated, head, last_seq, r)))]
+pub fn publication_source_matches(
+    current: (&str, &str),
+    updated: (&str, &str),
+    head: (&str, &str, i64),
+    last_seq: u64,
+) -> bool {
+    current.0 == updated.0
+        && current.1 == head.1
+        && updated.1 == head.1
+        && head.0 == current.0
+        && head.2 >= 0
+        && head.2 as u64 == last_seq
+}
+
+/// Even an explicit null witness field is foreign to a legacy receipt.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures publication_receipt_field(format, witness_present, r)))]
+pub fn publication_witness_field_valid(format: Option<i64>, witness_present: bool) -> bool {
+    format != Some(1) || !witness_present
+}
+
+/// Record the next sequence without wrapping at the signed BSON boundary.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures publication_receipt_first(before, r)))]
+pub fn publication_first_sequence(before: i64) -> Option<i64> {
+    before.checked_add(1)
+}
+
+/// Recover a receipt only for the exact Agent creation and original request.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures publication_receipt_request(stored, requested, fingerprint, r)))]
+pub fn publication_request_matches(
+    stored: (&str, &str, &str, &str),
+    requested: (&str, &str, &str, &str),
+    fingerprint: bool,
+) -> bool {
+    stored.0 == requested.0
+        && stored.1 == requested.1
+        && stored.2 == requested.2
+        && fingerprint
+        && stored.3 == requested.3
+}

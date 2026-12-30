@@ -3,6 +3,5 @@
 @@ -1036,3 +1036,3 @@
      let bytes = id.as_bytes().len();
 -    bytes != 0 && bytes <= 512 && id != "*"
--}
 +    bytes != 0 && bytes <= 512
-+}
+ }
