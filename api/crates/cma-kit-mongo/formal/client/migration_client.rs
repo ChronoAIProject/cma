@@ -89,6 +89,21 @@ pub fn check_index_operation_targets(requested: &[&str], allowed: &[&str], exclu
     let trailing_excluded: &[&str] = &["rows", "ledger"];
     assert(allowed@.len() == 2 && allowed@[0]@ == "rows"@ && allowed@[1]@ == "ledger"@);
     assert(valid@.len() == 1 && valid@[0]@ == "rows"@);
+    assert(trailing_foreign@.len() == 2 && trailing_foreign@[1]@ == "foreign"@);
+    assert(trailing_excluded@.len() == 2 && trailing_excluded@[1]@ == "ledger"@);
+    assert forall |i: int| 0 <= i < valid@.len() implies
+        #[trigger] valid@[i]@ != "ledger"@
+            && exists |j: int| 0 <= j < allowed@.len() && #[trigger] allowed@[j]@ == valid@[i]@
+    by {
+        assert(i == 0);
+        assert(allowed@[0]@ == valid@[i]@);
+        assert(exists |j: int| 0 <= j < allowed@.len() && #[trigger] allowed@[j]@ == valid@[i]@);
+    }
+    assert forall |j: int| 0 <= j < allowed@.len() implies
+        #[trigger] allowed@[j]@ != trailing_foreign@[1]@
+    by {
+        assert(j == 0 || j == 1);
+    }
     let admitted = index_operation_targets_admitted(valid, allowed, "ledger");
     let empty = index_operation_targets_admitted(&[], allowed, "ledger");
     let refused_foreign = index_operation_targets_admitted(trailing_foreign, allowed, "ledger");
