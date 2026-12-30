@@ -1,10 +1,11 @@
 //! Send a numbered Create POST at most once and recover its original UID.
+use cma_sandbox_adapter::{CreateDisposition, CreatePolicy};
 use kube::{
     api::{DynamicObject, PostParams},
     Api, ResourceExt,
 };
 
-use super::{api_error, rejected, unavailable};
+use super::{api_error, create_outcome, observe_receiver_dependency, rejected, unavailable};
 use crate::create_allocation::{
     AllocationObject, AllocationPost, AllocationResource, AllocationSend, ALLOCATION_DISPATCH,
 };
@@ -103,13 +104,24 @@ pub(super) async fn create(
             (object, expected.map(|expected| expected.uid))
         }
         AllocationSend::Send => {
-            let object = match send(&desired).await? {
-                Ok(object) => object,
-                Err(error) if definitive_refusal(&error) => {
+            let result = send(&desired).await?;
+            let object = match (
+                create_outcome::outcome(CreatePolicy::Allocation, &result),
+                result,
+            ) {
+                (_, Ok(object)) => object,
+                (CreateDisposition::Refused, Err(error)) => {
                     dispatch.journal.refuse_post(&post).await?;
                     return Err(api_error(error));
                 }
-                Err(_) => read_post(api, &post.name).await?,
+                (CreateDisposition::NotSent, Err(error)) => {
+                    observe_receiver_dependency(&error);
+                    // The existing terminal-without-object receipt closes the
+                    // exact send right. Rollback still checks provider absence.
+                    dispatch.journal.refuse_post(&post).await?;
+                    return Err(rejected("Create provider request was not sent"));
+                }
+                (_, Err(_)) => read_post(api, &post.name).await?,
             };
             (object, None)
         }
@@ -121,23 +133,6 @@ pub(super) async fn create(
     }
     dispatch.journal.observe_post(&post, &observed).await?;
     Ok(actual)
-}
-
-fn definitive_refusal(error: &kube::Error) -> bool {
-    let kube::Error::Api(status) = error else {
-        return false;
-    };
-    matches!(
-        (status.code, status.reason.as_str()),
-        (400, "BadRequest")
-            | (401, "Unauthorized")
-            | (403, "Forbidden")
-            | (404, "NotFound")
-            | (405, "MethodNotAllowed")
-            | (409, "AlreadyExists")
-            | (422, "Invalid")
-            | (429, "TooManyRequests")
-    )
 }
 
 pub(super) fn observe(post: &AllocationPost, actual: &DynamicObject) -> Result<AllocationObject> {

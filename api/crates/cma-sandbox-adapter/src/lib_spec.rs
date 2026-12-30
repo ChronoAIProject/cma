@@ -1,3 +1,4 @@
+pub use create::create_disposition_rule;
 pub use retry::{
     matches_resource, native_pool_write_parts, native_pool_write_rule, native_pool_write_uri,
     native_pool_write_uri_rule, resource_segment_rule,

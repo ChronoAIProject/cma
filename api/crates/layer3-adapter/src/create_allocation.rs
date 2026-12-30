@@ -192,7 +192,8 @@ pub trait AllocationDispatchJournal: Send + Sync {
     /// This may settle a pending send after rollback has closed authorization.
     async fn observe_post(&self, post: &AllocationPost, object: &AllocationObject) -> Result<()>;
 
-    /// Record a definitive provider refusal of the single admitted POST.
+    /// Close the single admitted POST after a definitive refusal or proof that
+    /// it was never sent. Rollback still verifies the provider inventory.
     async fn refuse_post(&self, post: &AllocationPost) -> Result<()>;
 }
 

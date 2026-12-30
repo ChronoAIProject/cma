@@ -1,5 +1,89 @@
-use cma_sandbox_adapter::{native_pool_write, scheduling_classes, NATIVE_POOL_API_VERSION};
+use cma_sandbox_adapter::{
+    create_disposition, native_pool_write, scheduling_classes, CreateDisposition, CreateEvidence,
+    CreatePolicy, NATIVE_POOL_API_VERSION,
+};
 use http::{Method, Request};
+
+#[test]
+fn native_create_preserves_definitive_evidence() {
+    use CreateDisposition::{Applied, NotSent, Refused, Unanswered};
+
+    for policy in [CreatePolicy::Pool, CreatePolicy::Allocation] {
+        assert_eq!(create_disposition(policy, CreateEvidence::Applied), Applied);
+        assert_eq!(
+            create_disposition(policy, CreateEvidence::FailedConnect),
+            NotSent
+        );
+        assert_eq!(
+            create_disposition(policy, CreateEvidence::OtherFailure),
+            Unanswered
+        );
+    }
+    for (code, expected) in [
+        (399, Unanswered),
+        (400, Refused),
+        (408, Unanswered),
+        (499, Refused),
+        (500, Unanswered),
+        (503, Unanswered),
+    ] {
+        assert_eq!(
+            create_disposition(
+                CreatePolicy::Pool,
+                CreateEvidence::Status { code, reason: "" }
+            ),
+            expected
+        );
+    }
+    for (code, reason) in [
+        (400, "BadRequest"),
+        (401, "Unauthorized"),
+        (403, "Forbidden"),
+        (404, "NotFound"),
+        (405, "MethodNotAllowed"),
+        (409, "AlreadyExists"),
+        (422, "Invalid"),
+        (429, "TooManyRequests"),
+    ] {
+        assert_eq!(
+            create_disposition(
+                CreatePolicy::Allocation,
+                CreateEvidence::Status { code, reason }
+            ),
+            Refused
+        );
+        assert_eq!(
+            create_disposition(
+                CreatePolicy::Allocation,
+                CreateEvidence::Status {
+                    code,
+                    reason: "Conflict"
+                }
+            ),
+            Unanswered
+        );
+    }
+    assert_eq!(
+        create_disposition(
+            CreatePolicy::Allocation,
+            CreateEvidence::Status {
+                code: 408,
+                reason: "Timeout"
+            }
+        ),
+        Unanswered
+    );
+    assert_eq!(
+        create_disposition(
+            CreatePolicy::Allocation,
+            CreateEvidence::Status {
+                code: 503,
+                reason: "ServiceUnavailable"
+            }
+        ),
+        Unanswered
+    );
+}
 
 #[test]
 fn names_every_recognized_scheduler_reason() {

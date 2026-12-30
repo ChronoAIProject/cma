@@ -1,11 +1,14 @@
 //! A native target is independent of the local legacy Kubernetes authority.
 use std::path::Path;
+use std::time::Duration;
 
 use super::{rejected, unavailable};
 use crate::Result;
 
 mod metadata;
 mod retry;
+
+const SANDBOX_CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RemoteKubernetesAuth {
@@ -83,12 +86,13 @@ pub struct NativeKubernetesConnection {
 pub async fn resolve_kubernetes_connection(
     remote: Option<&RemoteKubernetesConfig>,
 ) -> Result<NativeKubernetesConnection> {
-    let config = match remote {
+    let mut config = match remote {
         Some(remote) => remote.configuration()?,
         None => kube::Config::infer()
             .await
             .map_err(|_| unavailable("Kubernetes configuration is unavailable"))?,
     };
+    config.connect_timeout = Some(SANDBOX_CONNECT_TIMEOUT);
     let authority = config.cluster_url.to_string();
     let client = if remote.is_some_and(|remote| remote.auth == RemoteKubernetesAuth::GoogleMetadata)
     {

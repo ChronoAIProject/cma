@@ -1,10 +1,30 @@
 use cma_sandbox_adapter::{
-    classify_scheduler_reason, matches_edge, native_pool_write_parts, native_pool_write_rule,
-    record_class, scheduler_class_step, scheduler_edge_rule, scheduler_reason_rule, Edge,
+    classify_scheduler_reason, create_disposition, matches_edge, native_pool_write_parts,
+    native_pool_write_rule, record_class, scheduler_class_step, scheduler_edge_rule,
+    scheduler_reason_rule, CreateDisposition, CreateEvidence, CreatePolicy, Edge,
 };
 use vstd::prelude::*;
 
 verus! {
+
+pub fn check_create_disposition(policy: CreatePolicy, evidence: CreateEvidence) {
+    let outcome = create_disposition(policy, evidence);
+    assert((outcome is NotSent) == (evidence is FailedConnect));
+    assert((outcome is Applied) == (evidence is Applied));
+}
+
+pub fn create_disposition_literals() {
+    let connect = create_disposition(CreatePolicy::Pool, CreateEvidence::FailedConnect);
+    assert(connect is NotSent);
+    let timed_out = create_disposition(CreatePolicy::Pool, CreateEvidence::Status { code: 408, reason: "Timeout" });
+    assert(timed_out is Unanswered); // checks create_disposition_rule with create_disposition_literals in native_create_preserves_definitive_evidence
+    let reset = create_disposition(CreatePolicy::Allocation, CreateEvidence::OtherFailure);
+    assert(reset is Unanswered);
+    let refused = create_disposition(CreatePolicy::Allocation, CreateEvidence::Status { code: 409, reason: "AlreadyExists" });
+    assert(refused is Refused);
+    let inconsistent = create_disposition(CreatePolicy::Allocation, CreateEvidence::Status { code: 409, reason: "Conflict" });
+    assert(inconsistent is Unanswered);
+}
 
 pub fn check_scheduler_edge(text: &[u8], expected: &[u8], edge: Edge) {
     let matched = matches_edge(text, expected, edge);

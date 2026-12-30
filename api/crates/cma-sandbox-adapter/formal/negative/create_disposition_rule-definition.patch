@@ -1,0 +1,12 @@
+--- a/src/create_spec.rs
++++ b/src/create_spec.rs
+@@ -26,5 +26,8 @@
+     match result {
+         CreateDisposition::Applied => evidence is Applied,
+-        CreateDisposition::Refused => definitive_http_refusal,
++        CreateDisposition::Refused => definitive_http_refusal || match evidence {
++            CreateEvidence::Status { code, .. } => code == 408,
++            _ => false,
++        },
+         CreateDisposition::NotSent => evidence is FailedConnect,
+         CreateDisposition::Unanswered =>
