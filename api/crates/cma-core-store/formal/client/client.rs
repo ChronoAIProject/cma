@@ -9,6 +9,7 @@ mod command_review_page_client;
 mod command_settlement_readback_client;
 mod conversation_admission_client;
 mod conversation_capacity_prefix_client;
+mod conversation_pending_approvals_client;
 mod conversation_receipt_replay_client;
 mod conversation_reopen_fence_client;
 mod conversation_terminal_text_client;

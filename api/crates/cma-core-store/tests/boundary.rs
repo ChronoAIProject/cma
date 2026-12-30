@@ -20,6 +20,8 @@ mod command_settlement_readback;
 mod conversation_admission;
 #[path = "boundary/conversation_capacity_prefix.rs"]
 mod conversation_capacity_prefix;
+#[path = "boundary/conversation_pending_approvals.rs"]
+mod conversation_pending_approvals;
 #[path = "boundary/conversation_receipt_replay.rs"]
 mod conversation_receipt_replay;
 #[path = "boundary/conversation_reopen_fence.rs"]
