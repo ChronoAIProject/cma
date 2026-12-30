@@ -1,0 +1,11 @@
+--- a/src/home_backup/deletion.rs
++++ b/src/home_backup/deletion.rs
+@@ -86,7 +86,7 @@
+             self.next_fence,
+             lease.fence,
+         ) {
+-            return Err(HomeBackupError::Conflict);
++            return Err(HomeBackupError::Exhausted);
+         }
+         let until = parse(lease.expires_at.as_str())
+             .ok_or(HomeBackupError::Invalid("noncanonical timestamp"))?;

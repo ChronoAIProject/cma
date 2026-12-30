@@ -80,6 +80,7 @@ items = [
     "home_backup::HomeBackup::id",
     "home_backup::HomeBackup::lease",
     "home_backup::HomeBackup::next_fence",
+    "home_backup::HomeBackup::plan_deletion_claim",
     "home_backup::HomeBackup::restore_pins",
     "home_backup::HomeBackup::retention",
     "home_backup::HomeBackup::revision",
