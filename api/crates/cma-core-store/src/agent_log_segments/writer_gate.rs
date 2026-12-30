@@ -9,14 +9,14 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 
-use crate::store::agent_log_integrity::TransactionLogError;
-use crate::store::sandbox_mongo::is_duplicate_key;
+use super::TransactionLogError;
+use cma_kit_mongo::transactions::is_duplicate_key;
 
-pub(in crate::store) use cma_core_store::agent_log_storage::{
+pub use crate::agent_log_storage::{
     publication_admission::{GateName, GateProof},
     AGENT_LOG_GATES as COLLECTION,
 };
-use cma_core_store::{
+use crate::{
     agent_log_reader_rules::{
         gate_admission, gate_policy_matches, gate_successor_revision, gate_write_matched,
         GateAdmission,
@@ -24,13 +24,13 @@ use cma_core_store::{
     agent_log_storage::{fence_agent_log_gate, insert_agent_log_gate, replace_agent_log_gate},
 };
 #[path = "writer_gate_slots.rs"]
-pub(in crate::store) mod slots;
+pub mod slots;
 const MAX_COHORT: usize = 64;
 const MAX_POLICY_JSON: usize = 48 * 1024;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(in crate::store) struct Policy {
+pub struct Policy {
     pub enabled: bool,
     pub agents: Vec<String>,
     pub owners: Vec<String>,
@@ -39,6 +39,7 @@ pub(in crate::store) struct Policy {
 }
 
 impl Policy {
+    // formal: open — Keep exact policy JSON bound and decoding/validation refusal.
     pub fn parse(json: &str) -> Result<Self, SandboxStoreError> {
         if json.len() > MAX_POLICY_JSON {
             return Err(invalid());
@@ -48,6 +49,7 @@ impl Policy {
         Ok(policy)
     }
 
+    // formal: open — Validate exact policy cohort entries, seed, percentages and enablement.
     fn validate(&self) -> Result<(), SandboxStoreError> {
         let count = self
             .agents
@@ -82,6 +84,7 @@ impl Policy {
         Ok(())
     }
 
+    // formal: open — Apply recovery-specific restrictions after shared policy validation.
     fn validate_for(&self, name: GateName) -> Result<(), SandboxStoreError> {
         self.validate()?;
         if name == GateName::CapacityRecovery
@@ -92,6 +95,7 @@ impl Policy {
         Ok(())
     }
 
+    // formal: open — Admit only the exact named subject or deterministic cohort.
     pub fn selects(&self, agent_id: &str, owner: &str, incarnation: &str) -> bool {
         self.enabled
             && (self.agents.iter().any(|id| id == agent_id)
@@ -102,7 +106,8 @@ impl Policy {
 }
 
 /// Stable across processes and releases, and bound to the original creation.
-pub(in crate::store) fn cohort_bucket(seed: &str, agent: &str, incarnation: &str) -> u16 {
+// formal: open — Preserve exact digest inputs and big-endian cohort projection.
+pub fn cohort_bucket(seed: &str, agent: &str, incarnation: &str) -> u16 {
     let mut hash = Sha256::new();
     hash.update(b"cma.agent-log.cohort.v1\0");
     for field in [seed, agent, incarnation] {
@@ -116,7 +121,7 @@ pub(in crate::store) fn cohort_bucket(seed: &str, agent: &str, incarnation: &str
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(in crate::store) struct GateRecord {
+pub struct GateRecord {
     #[serde(rename = "_id")]
     pub name: GateName,
     pub format_version: i64,
@@ -127,6 +132,7 @@ pub(in crate::store) struct GateRecord {
 }
 
 impl GateRecord {
+    // formal: open — Validate canonical gate document widths, identity and persisted slots.
     pub fn read(name: GateName, document: Document) -> Result<Self, SandboxStoreError> {
         for field in ["format_version", "revision", "admission_fence"] {
             document.get_i64(field).map_err(|_| invalid())?;
@@ -145,12 +151,13 @@ impl GateRecord {
     }
 }
 
-pub(in crate::store) async fn read(
+// formal: open — Preserve same-session budgeted gate lookup and decode.
+pub async fn read(
     database: &Database,
     name: GateName,
     session: &mut ClientSession,
 ) -> Result<Option<GateRecord>, TransactionLogError> {
-    crate::store::stale_turns::find_with_proof_budget(
+    crate::stale_turns::proof_budget::find_with_proof_budget(
         &database.collection::<Document>(COLLECTION),
         doc! {"_id":name.as_str()},
         session,
@@ -163,23 +170,8 @@ pub(in crate::store) async fn read(
     .map_err(Into::into)
 }
 
-pub(in crate::store) async fn read_scoped(
-    database: &Database,
-    name: GateName,
-    scope: &mut super::transaction_scope::TransactionScope<'_>,
-) -> Result<Option<GateRecord>, TransactionLogError> {
-    read(database, name, scope.session()).await
-}
-
-pub(in crate::store) async fn selects_pending_worker_scoped(
-    database: &Database,
-    agent: &Agent,
-    scope: &mut super::transaction_scope::TransactionScope<'_>,
-) -> Result<bool, TransactionLogError> {
-    selects_pending_worker(database, agent, scope.session()).await
-}
-
-pub(in crate::store) async fn selects_pending_worker(
+// formal: open — Require both applicable gates in the original observation order.
+pub async fn selects_pending_worker(
     database: &Database,
     agent: &Agent,
     session: &mut ClientSession,
@@ -199,7 +191,8 @@ pub(in crate::store) async fn selects_pending_worker(
 
 /// Absence is closed. A successfully selected gate must be write-fenced in the
 /// transaction that inserts the exact immutable publication admission.
-pub(in crate::store) async fn select_and_fence(
+// formal: open — Fence an eligible gate at its exact observed revision and admission fence.
+pub async fn select_and_fence(
     database: &Database,
     name: GateName,
     agent: &Agent,
@@ -243,7 +236,8 @@ pub(in crate::store) async fn select_and_fence(
 
 /// Explicit operator CAS, never a process-startup rewrite of durable policy.
 /// The caller commits this transaction with the normal unknown-outcome rules.
-pub(in crate::store) async fn replace(
+// formal: open — Preserve operator policy CAS, cohort seed and admitted slots.
+pub async fn replace(
     database: &Database,
     name: GateName,
     expected_revision: i64,
@@ -303,6 +297,7 @@ pub(in crate::store) async fn replace(
     Ok(next)
 }
 
+// formal: no decision — Construct the original gate corruption error.
 fn invalid() -> SandboxStoreError {
     SandboxStoreError::Corrupt("Agent log rollout gate has an invalid format or cohort".into())
 }

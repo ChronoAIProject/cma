@@ -1,11 +1,11 @@
 //! Bounded cross-replica bootstrap leases. Immutable admission survives closure;
 //! a lease is separate, expiring authority to perform and publish preparation.
 use super::*;
-use crate::store::agent_log_segments::{
+use crate::agent_log_segments::{
     publication::{self, PublicationIdentity},
     writer_admission::{Admission, AdmissionKind},
 };
-use cma_core_store::{
+use crate::{
     agent_log_reader_rules::{
         gate_successor_revision, gate_write_matched, preparation_expiry, preparation_slot_matches,
         select_preparation_slot, PreparationSlotClaim, PreparationSlotObservation,
@@ -16,14 +16,15 @@ use cma_core_store::{
 };
 use mongodb::bson::DateTime;
 
-pub(in crate::store) use cma_core_store::agent_log_storage::rollout_slots::Slot;
+pub use crate::agent_log_storage::rollout_slots::Slot;
 
 #[derive(Debug, Clone)]
-pub(in crate::store) struct Permit {
+pub struct Permit {
     name: GateName,
     slot: Slot,
 }
 
+// formal: open — Set the exact slot cap for each rollout gate.
 fn limit(name: GateName) -> usize {
     match name {
         GateName::Segments => 2,
@@ -31,6 +32,7 @@ fn limit(name: GateName) -> usize {
     }
 }
 
+// formal: open — Validate stored slot count, holder, fingerprint, fence, expiry and uniqueness.
 pub(super) fn validate(gate: &GateRecord) -> Result<(), SandboxStoreError> {
     let mut holders = HashSet::new();
     let mut fences = HashSet::new();
@@ -55,7 +57,8 @@ pub(super) fn validate(gate: &GateRecord) -> Result<(), SandboxStoreError> {
 /// Reclaim always issues a new fence, including for the same logical request.
 /// Server time caps expiry, so a client-ahead clock cannot extend the lease.
 /// Commit uncertainty must be reconciled before this permit is used.
-pub(in crate::store) async fn claim(
+// formal: open — Select and write the exact preparation slot and successor fence.
+pub async fn claim(
     database: &Database,
     agent: &Agent,
     operation: &PublicationIdentity,
@@ -128,10 +131,8 @@ pub(in crate::store) async fn claim(
 }
 
 impl Permit {
-    pub(in crate::store) fn validate_admission(
-        &self,
-        admission: &Admission,
-    ) -> Result<(), SandboxStoreError> {
+    // formal: open — Bind the permit to the exact admission gate, holder and fingerprint.
+    pub fn validate_admission(&self, admission: &Admission) -> Result<(), SandboxStoreError> {
         let expected_name = match admission.kind {
             AdmissionKind::Activation => GateName::Segments,
             AdmissionKind::CapacityRecovery => GateName::CapacityRecovery,
@@ -148,12 +149,14 @@ impl Permit {
 
     /// Fence token for the staged generation; never use the gate policy revision
     /// as a preparation lease, since independent claims share that revision.
+    // formal: no decision — Project the stored generation fence.
     pub fn fence(&self) -> i64 {
         self.slot.fence
     }
 
     /// Renew ongoing bounded preparation without changing its generation fence.
     /// The exact current lease must still be live according to database time.
+    // formal: open — Retain the exact fence while advancing the permitted lease deadline.
     pub async fn renew(
         &self,
         database: &Database,
@@ -178,6 +181,7 @@ impl Permit {
     /// Consume in the publication transaction, after domain/source revalidation.
     /// Gate closure preserves exact accepted work; expiry/replacement rejects it.
     /// A failed transaction restores the slot together with every other write.
+    // formal: open — Consume only the exact admitted lease in the publication transaction.
     pub async fn consume(
         &self,
         database: &Database,
@@ -195,6 +199,7 @@ impl Permit {
     }
 }
 
+// formal: open — Require the exact requested lease in the driver postimage.
 fn returned_permit(
     name: GateName,
     requested: &Slot,
@@ -219,6 +224,7 @@ fn returned_permit(
     Ok(Permit { name, slot })
 }
 
+// formal: open — Translate slot encoding and driver errors into their original variants.
 fn slot_write_error(error: SlotWriteError) -> TransactionLogError {
     match error {
         SlotWriteError::Encoding => invalid().into(),

@@ -8,22 +8,24 @@ use mongodb::{
     ClientSession, Database,
 };
 
+use super::TransactionLogError;
 use super::{
     corrupt, digest,
     publication::{self, PublicationIdentity},
     writer_gate::{self, GateName},
 };
-use crate::store::{agent_log_integrity::TransactionLogError, sandbox_mongo::is_duplicate_key};
+use cma_kit_mongo::transactions::is_duplicate_key;
 
-pub(in crate::store) use cma_core_store::agent_log_storage::publication_admission::{
+pub use crate::agent_log_storage::publication_admission::{
     Admission, AdmissionKind, ADMISSIONS as COLLECTION, PENDING_WORKER_PREFIX,
 };
-use cma_core_store::{
+use crate::{
     agent_log_reader_rules::{admission_gate_policy, pending_worker_key, AdmissionRead},
     agent_log_storage::publication_admission::insert_admission,
 };
 
-pub(in crate::store) async fn read(
+// formal: open — Preserve exact admission identity and durable binding classification.
+pub async fn read(
     database: &Database,
     agent: &Agent,
     operation: &PublicationIdentity,
@@ -31,7 +33,7 @@ pub(in crate::store) async fn read(
 ) -> Result<Option<Admission>, TransactionLogError> {
     operation.validate()?;
     let incarnation = digest::incarnation(agent);
-    let row = crate::store::stale_turns::find_with_proof_budget(
+    let row = crate::stale_turns::proof_budget::find_with_proof_budget(
         &database.collection::<Document>(COLLECTION),
         doc! {"_id":publication::identity(agent.id.as_str(), &incarnation, &operation.key)},
         session,
@@ -53,7 +55,8 @@ pub(in crate::store) async fn read(
 /// Run before the publication transaction, using the same stable request key,
 /// fingerprint and timestamp across known-abort retries. Commit uncertainty
 /// must be resolved by reading this exact admission before proceeding.
-pub(in crate::store) async fn admit(
+// formal: open — Reject pending-worker keys before ordinary gate admission.
+pub async fn admit(
     database: &Database,
     agent: &Agent,
     operation: &PublicationIdentity,
@@ -77,7 +80,8 @@ pub(in crate::store) async fn admit(
 }
 
 /// This namespace is exclusively admitted alongside the worker's durable witness.
-pub(in crate::store) async fn admit_pending_worker(
+// formal: open — Require the reserved namespace before pending-worker admission.
+pub async fn admit_pending_worker(
     database: &Database,
     agent: &Agent,
     operation: &PublicationIdentity,
@@ -99,6 +103,7 @@ pub(in crate::store) async fn admit_pending_worker(
     .await
 }
 
+// formal: open — Fence the required gates in order before the immutable admission insert.
 async fn admit_bound(
     database: &Database,
     agent: &Agent,
@@ -169,6 +174,7 @@ async fn admit_bound(
     Ok(value)
 }
 
+// formal: no decision — Construct the original closed-admission error.
 fn closed() -> SandboxStoreError {
     SandboxStoreError::Unavailable(
         "Agent log publication admission is closed; retain the original operation".into(),
