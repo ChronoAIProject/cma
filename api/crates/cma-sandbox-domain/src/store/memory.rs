@@ -10,6 +10,7 @@ use crate::lease::ActiveOpLease;
 use crate::provenance_records::AgentCreationProvenance;
 use crate::quota::SandboxQuotaOverride;
 use crate::sandbox::Sandbox;
+use crate::sandbox_event::SandboxEvent;
 use crate::workspace::Workspace;
 use crate::worktree::Worktree;
 
@@ -18,6 +19,7 @@ mod agents;
 mod events;
 mod macros;
 mod names;
+mod sandbox_events;
 mod sandbox_rules;
 mod sandboxes;
 mod sessions;
@@ -45,6 +47,7 @@ pub struct MemoryAgentDeleteWitness {
 #[derive(Clone)]
 pub struct MemoryState<Request = ()> {
     pub runtime_loss_images: HashMap<SandboxId, (String, String)>,
+    pub sandbox_events: HashMap<SandboxId, Vec<SandboxEvent>>,
     pub sandbox_quotas: HashMap<SubjectId, SandboxQuotaOverride>,
     pub agent_creation_provenance: HashMap<AgentId, AgentCreationProvenance>,
     pub agent_delete_witnesses: HashMap<AgentId, MemoryAgentDeleteWitness>,
@@ -62,6 +65,7 @@ impl<Request> Default for MemoryState<Request> {
     fn default() -> Self {
         Self {
             runtime_loss_images: HashMap::new(),
+            sandbox_events: HashMap::new(),
             sandbox_quotas: HashMap::new(),
             agent_creation_provenance: HashMap::new(),
             agent_delete_witnesses: HashMap::new(),

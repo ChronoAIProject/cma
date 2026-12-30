@@ -230,7 +230,7 @@ async fn automatic_stalled_reopen_keeps_the_source_despite_a_newer_release() {
                 "{case}"
             );
             assert_eq!(store.get_sandbox(&id).await.unwrap().unwrap(), before);
-            assert!(!store.lock().sandbox_events.contains_key(&id));
+            assert!(!store.lock().domain.sandbox_events.contains_key(&id));
         }
     }
 }
@@ -271,7 +271,7 @@ async fn stalled_reopen_service_refuses_current_generation_log_publication_and_n
             .await
             .is_err());
         assert_eq!(store.get_sandbox(&id).await.unwrap().unwrap(), before);
-        assert!(!store.lock().sandbox_events.contains_key(&id));
+        assert!(!store.lock().domain.sandbox_events.contains_key(&id));
     }
 }
 
@@ -315,7 +315,7 @@ async fn recovery_commit_preserves_admitted_queue_logs_and_original_child_rows()
     );
     assert_eq!(store.lock().domain.agent_logs, logs);
     assert!(matches!(
-        store.lock().sandbox_events[&id][0].kind,
+        store.lock().domain.sandbox_events[&id][0].kind,
         SandboxEventKind::RuntimeRecoveryAdmitted { .. }
     ));
 }
@@ -350,7 +350,7 @@ async fn native_verification_race_refuses_new_child_and_preserves_all_state() {
         store.get_sandbox(&id).await.unwrap().unwrap(),
         before.sandbox
     );
-    assert!(!store.lock().sandbox_events.contains_key(&id));
+    assert!(!store.lock().domain.sandbox_events.contains_key(&id));
 }
 
 #[tokio::test]
@@ -417,7 +417,7 @@ async fn prior_publication_in_logs_cannot_be_hidden_by_an_older_agent_projection
                     store.get_sandbox(&id).await.unwrap().unwrap(),
                     before.sandbox
                 );
-                assert!(!store.lock().sandbox_events.contains_key(&id));
+                assert!(!store.lock().domain.sandbox_events.contains_key(&id));
             }
         }
     }

@@ -95,20 +95,7 @@ fn append_sandbox_event(
     appended_at: String,
     kind: SandboxEventKind,
 ) -> Result<SandboxEvent, SandboxStoreError> {
-    if !state.domain.sandboxes.contains_key(sandbox_id) {
-        return Err(SandboxStoreError::NotFound);
-    }
-    let events = state.sandbox_events.entry(sandbox_id.clone()).or_default();
-    let count = u64::try_from(events.len()).map_err(|_| SandboxStoreError::SequenceConflict)?;
-    let seq = next_event_sequence(count)?;
-    let event = SandboxEvent {
-        sandbox_id: sandbox_id.clone(),
-        seq,
-        appended_at,
-        kind,
-    };
-    events.push(event.clone());
-    Ok(event)
+    state.domain.append_sandbox_event(sandbox_id, appended_at, kind)
 }
 
 #[async_trait]
@@ -189,6 +176,7 @@ impl SandboxStore for InMemorySandboxStore {
             return Ok(None);
         }
         let transitions = state
+            .domain
             .sandbox_events
             .get(&sandbox.id)
             .into_iter()
@@ -217,6 +205,7 @@ impl SandboxStore for InMemorySandboxStore {
     ) -> Result<Option<String>, SandboxStoreError> {
         let state = self.lock();
         let event = state
+            .domain
             .sandbox_events
             .get(id)
             .into_iter()
@@ -479,7 +468,34 @@ impl AgentStore for InMemorySandboxStore {
     }
 }
 
-mod sandbox_events;
+#[async_trait]
+impl SandboxEventStore for InMemorySandboxStore {
+    async fn lifecycle_retry_started_at(
+        &self,
+        sandbox_id: &SandboxId,
+        admitted_at: &str,
+    ) -> Result<Option<String>, SandboxStoreError> {
+        Ok(self.lock().domain.lifecycle_retry_started_at(sandbox_id, admitted_at))
+    }
+
+    async fn append_sandbox_event(
+        &self,
+        sandbox_id: &SandboxId,
+        appended_at: String,
+        kind: SandboxEventKind,
+    ) -> Result<SandboxEvent, SandboxStoreError> {
+        append_sandbox_event(&mut self.lock(), sandbox_id, appended_at, kind)
+    }
+
+    async fn sandbox_events(
+        &self,
+        sandbox_id: &SandboxId,
+        after: u64,
+        limit: u16,
+    ) -> Result<Vec<SandboxEvent>, SandboxStoreError> {
+        self.lock().domain.read_sandbox_events(sandbox_id, after, limit)
+    }
+}
 
 impl InMemorySandboxStore {
     pub fn with_managed_runtime_version(mut self, version: String) -> Self {

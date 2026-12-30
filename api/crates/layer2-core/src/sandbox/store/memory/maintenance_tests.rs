@@ -618,6 +618,7 @@ async fn corrupt_event_sequence_rolls_back_the_aggregate_and_event_append() {
     };
     store
         .lock()
+        .domain
         .sandbox_events
         .insert(value.id.clone(), vec![corrupt.clone()]);
     let before = store.get_sandbox(&value.id).await.unwrap();

@@ -101,6 +101,7 @@ pub(super) fn snapshot(
         worktrees,
         history_state_sha256: format!("{:x}", history_digest.finalize()),
         event_seq: state
+            .domain
             .sandbox_events
             .get(id)
             .map_or(0, |events| events.len() as u64),

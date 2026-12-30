@@ -182,7 +182,7 @@ fn snapshot(
         agents: agents.map(|agent| state.domain.agents[&agent.id].clone()),
         trees: agents.map(|agent| state.domain.worktrees[&agent.worktree_id].clone()),
         logs: agents.map(|agent| state.domain.agent_logs[&agent.id].clone()),
-        events: state.sandbox_events[&parent.id].clone(),
+        events: state.domain.sandbox_events[&parent.id].clone(),
     }
 }
 

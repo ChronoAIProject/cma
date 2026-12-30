@@ -61,8 +61,8 @@ async fn sandbox_controls_concurrent_acceptance_and_application_preserve_live_tr
         before.domain.agent_creation_provenance
     );
     assert_eq!(
-        after.sandbox_events[&root.id].len(),
-        before.sandbox_events.get(&root.id).map_or(0, Vec::len) + 1
+        after.domain.sandbox_events[&root.id].len(),
+        before.domain.sandbox_events.get(&root.id).map_or(0, Vec::len) + 1
     );
     assert_eq!(after.sandbox_controls.len(), 1);
 }

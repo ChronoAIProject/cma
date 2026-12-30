@@ -113,7 +113,7 @@ async fn owner_read_is_default_closed_and_cannot_mutate_records_or_logs() {
     let service = RetainedRecoveryService::new(store.clone(), evidence.clone());
     let before = store.retained_runtime_recovery_snapshot(&id).await.unwrap();
     let logs = store.lock().domain.agent_logs.clone();
-    let events = store.lock().sandbox_events.clone();
+    let events = store.lock().domain.sandbox_events.clone();
     let result = service.assess(&caller, &id).await.unwrap();
     assert_eq!(result.disposition, D::ExactBootReplacement);
     assert!(!result.admission_enabled);
@@ -123,7 +123,7 @@ async fn owner_read_is_default_closed_and_cannot_mutate_records_or_logs() {
         before
     );
     assert_eq!(store.lock().domain.agent_logs, logs);
-    assert_eq!(store.lock().sandbox_events, events);
+    assert_eq!(store.lock().domain.sandbox_events, events);
     let public = serde_json::to_string(&result).unwrap();
     assert!(!public.contains(id.as_str()));
     assert!(!public.contains("private"));

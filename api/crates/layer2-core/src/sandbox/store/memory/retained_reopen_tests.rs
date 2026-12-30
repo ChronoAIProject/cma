@@ -261,7 +261,7 @@ async fn exactly_one_admission_and_original_receipt_survive_progress_and_disabli
         .validate_operation_successor(persisted, MajorOpKind::ReviveSandbox)
         .unwrap();
     assert_eq!(persisted.op_id, accepted.operation_id);
-    assert_eq!(store.lock().sandbox_events[&id].len(), 1);
+    assert_eq!(store.lock().domain.sandbox_events[&id].len(), 1);
     assert_eq!(
         store.lock().domain.agents.values().next(),
         before.retained.agents.first()
@@ -301,7 +301,7 @@ async fn exactly_one_admission_and_original_receipt_survive_progress_and_disabli
         Err(E::Conflict)
     ));
     assert_eq!(verifier.calls.load(Ordering::SeqCst), 0);
-    assert_eq!(store.lock().sandbox_events[&id].len(), 1);
+    assert_eq!(store.lock().domain.sandbox_events[&id].len(), 1);
 }
 
 #[tokio::test]
@@ -314,7 +314,7 @@ async fn provider_observation_never_overrides_new_parent_child_or_worktree_state
             "race {race}"
         );
         assert!(store.lock().retained_reopen_receipts.is_empty());
-        assert!(store.lock().sandbox_events.is_empty());
+        assert!(store.lock().domain.sandbox_events.is_empty());
     }
 }
 
@@ -329,7 +329,7 @@ async fn two_independent_instances_replay_the_same_accepted_operation() {
     );
     assert_eq!(a.unwrap(), b.unwrap());
     assert_eq!(store.lock().retained_reopen_receipts.len(), 1);
-    assert_eq!(store.lock().sandbox_events[&id].len(), 1);
+    assert_eq!(store.lock().domain.sandbox_events[&id].len(), 1);
 }
 
 #[tokio::test(start_paused = true)]
@@ -362,7 +362,7 @@ async fn cancelled_and_timed_out_proof_never_admits_and_releases_the_permit() {
     assert!(third.await.unwrap_err().is_cancelled());
     assert_eq!(store.retained_reopen_snapshot(&id).await.unwrap(), before);
     assert!(store.lock().retained_reopen_receipts.is_empty());
-    assert!(store.lock().sandbox_events.is_empty());
+    assert!(store.lock().domain.sandbox_events.is_empty());
 }
 
 #[path = "retained_recovery_concurrency_tests.rs"]

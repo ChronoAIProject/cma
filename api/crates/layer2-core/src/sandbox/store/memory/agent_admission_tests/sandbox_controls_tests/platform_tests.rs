@@ -47,7 +47,7 @@ async fn an_admitted_revive_receipt_is_recoverable_by_key_during_stop() {
     let after = f.store.lock().clone();
     assert_eq!(after.sandbox_controls, before.sandbox_controls);
     assert_eq!(after.domain.sandboxes, before.domain.sandboxes);
-    assert_eq!(after.sandbox_events, before.sandbox_events);
+    assert_eq!(after.domain.sandbox_events, before.domain.sandbox_events);
 }
 
 #[tokio::test]
@@ -152,7 +152,7 @@ async fn a_revive_control_is_refused_under_a_platform_stop_while_pause_stays_ava
     let after = f.store.lock().clone();
     assert_eq!(after.sandbox_controls, before.sandbox_controls);
     assert_eq!(after.domain.sandboxes, before.domain.sandboxes);
-    assert_eq!(after.sandbox_events, before.sandbox_events);
+    assert_eq!(after.domain.sandbox_events, before.domain.sandbox_events);
 
     *spend.0.lock().unwrap() = vec![ClosureReason::SpendWarning];
     let revive = f

@@ -418,6 +418,7 @@ pub(super) fn validate_event_stream(
     sandbox_id: &SandboxId,
 ) -> Result<(), SandboxStoreError> {
     for (index, event) in state
+        .domain
         .sandbox_events
         .get(sandbox_id)
         .into_iter()

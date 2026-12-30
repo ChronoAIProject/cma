@@ -213,7 +213,7 @@ async fn failed_provision_transaction_and_owner_update_preserve_original_home_an
         assert!(after.require_unpublished_runtime_quiescence().is_err());
         assert!(store.lock().domain.agents.is_empty());
         assert_eq!(store.lock().domain.workspaces, workspaces);
-        assert_eq!(store.lock().sandbox_events[&id].len(), 2);
+        assert_eq!(store.lock().domain.sandbox_events[&id].len(), 2);
     }
 }
 
@@ -244,5 +244,5 @@ async fn failed_provision_new_child_after_inspection_fences_admission() {
         .await
         .is_err());
     assert_eq!(store.get_sandbox(&id).await.unwrap(), Some(original));
-    assert_eq!(store.lock().sandbox_events[&id].len(), 1);
+    assert_eq!(store.lock().domain.sandbox_events[&id].len(), 1);
 }

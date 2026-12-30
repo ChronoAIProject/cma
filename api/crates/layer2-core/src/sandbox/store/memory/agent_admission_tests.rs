@@ -321,7 +321,7 @@ async fn late_failure_rolls_back_every_admission_artifact() {
         (
             state.domain.workspaces[&workspace().id].clone(),
             state.domain.sandboxes[&sandbox(2).id].clone(),
-            state.sandbox_events.clone(),
+            state.domain.sandbox_events.clone(),
             state.domain.worktrees.len(),
             state.domain.agents.len(),
             state.domain.agent_logs.len(),
@@ -335,7 +335,7 @@ async fn late_failure_rolls_back_every_admission_artifact() {
     let state = store.lock();
     assert_eq!(state.domain.workspaces[&workspace().id], before.0);
     assert_eq!(state.domain.sandboxes[&sandbox(2).id], before.1);
-    assert_eq!(state.sandbox_events, before.2);
+    assert_eq!(state.domain.sandbox_events, before.2);
     assert_eq!(state.domain.worktrees.len(), before.3);
     assert_eq!(state.domain.agents.len(), before.4);
     assert_eq!(state.domain.agent_logs.len(), before.5);

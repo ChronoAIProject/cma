@@ -872,6 +872,7 @@ async fn corrupt_evidence_rolls_back_sandbox_all_agents_logs_and_events() {
                         AgentId("foreign".into())
                 }
                 3 => state
+                    .domain
                     .sandbox_events
                     .entry(original.id.clone())
                     .or_default()
@@ -893,7 +894,7 @@ async fn corrupt_evidence_rolls_back_sandbox_all_agents_logs_and_events() {
         assert_eq!(after.domain.sandboxes, before.domain.sandboxes);
         assert_eq!(after.domain.agents, before.domain.agents);
         assert_eq!(after.domain.agent_logs, before.domain.agent_logs);
-        assert_eq!(after.sandbox_events, before.sandbox_events);
+        assert_eq!(after.domain.sandbox_events, before.domain.sandbox_events);
     }
 }
 

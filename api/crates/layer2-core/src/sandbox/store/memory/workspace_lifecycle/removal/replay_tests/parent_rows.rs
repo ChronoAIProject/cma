@@ -76,7 +76,7 @@ async fn workspace_removal_matrix_nonoffline_and_absent_parent() {
             assert!(after.directory_removal.is_none());
             assert_eq!(state.domain.agents.get(&corrupt.id), Some(&corrupt));
             assert_eq!(state.domain.workspaces.get(&removing.id), Some(&removing));
-            assert!(!state.sandbox_events.contains_key(&parent.id));
+            assert!(!state.domain.sandbox_events.contains_key(&parent.id));
         }
     }
 }

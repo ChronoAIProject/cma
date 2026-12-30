@@ -1,17 +1,21 @@
-use super::*;
+use cma_types::SandboxId;
 
-#[async_trait]
-impl SandboxEventStore for InMemorySandboxStore {
-    async fn lifecycle_retry_started_at(
+use crate::sandbox_event::{SandboxEvent, SandboxEventKind};
+use crate::store::{bounded_events, next_event_sequence, SandboxStoreError};
+
+use super::MemoryState;
+
+impl<Request> MemoryState<Request> {
+    // formal: open — Prove the earliest retained failure after the last completed step.
+    pub fn lifecycle_retry_started_at(
         &self,
         sandbox_id: &SandboxId,
         admitted_at: &str,
-    ) -> Result<Option<String>, SandboxStoreError> {
-        let state = self.lock();
-        let Some(events) = state.sandbox_events.get(sandbox_id) else {
-            return Ok(None);
+    ) -> Option<String> {
+        let Some(events) = self.sandbox_events.get(sandbox_id) else {
+            return None;
         };
-        Ok(events
+        events
             .iter()
             .rev()
             .take_while(|event| {
@@ -20,33 +24,41 @@ impl SandboxEventStore for InMemorySandboxStore {
             })
             .filter(|event| historical_lifecycle_event(&event.kind, "work_step_failed"))
             .last()
-            .map(|event| event.appended_at.clone()))
+            .map(|event| event.appended_at.clone())
     }
 
-    async fn append_sandbox_event(
-        &self,
+    // formal: open — Prove parent presence and checked sequence before insertion.
+    pub fn append_sandbox_event(
+        &mut self,
         sandbox_id: &SandboxId,
         appended_at: String,
         kind: SandboxEventKind,
     ) -> Result<SandboxEvent, SandboxStoreError> {
-        let mut state = self.lock();
-        if !state.domain.sandboxes.contains_key(sandbox_id) {
+        if !self.sandboxes.contains_key(sandbox_id) {
             return Err(SandboxStoreError::NotFound);
         }
-        append_sandbox_event(&mut state, sandbox_id, appended_at, kind)
+        let events = self.sandbox_events.entry(sandbox_id.clone()).or_default();
+        let count = u64::try_from(events.len()).map_err(|_| SandboxStoreError::SequenceConflict)?;
+        let seq = next_event_sequence(count)?;
+        let event = SandboxEvent {
+            sandbox_id: sandbox_id.clone(),
+            seq,
+            appended_at,
+            kind,
+        };
+        events.push(event.clone());
+        Ok(event)
     }
 
-    async fn sandbox_events(
+    // formal: core — Select the requested history by key and delegate its bounds. | store_page_limit_rule, event_after_rule
+    pub fn read_sandbox_events(
         &self,
         sandbox_id: &SandboxId,
         after: u64,
         limit: u16,
     ) -> Result<Vec<SandboxEvent>, SandboxStoreError> {
         bounded_events(
-            self.lock()
-                .sandbox_events
-                .get(sandbox_id)
-                .map(Vec::as_slice),
+            self.sandbox_events.get(sandbox_id).map(Vec::as_slice),
             after,
             limit,
             |event| event.seq,
@@ -54,6 +66,7 @@ impl SandboxEventStore for InMemorySandboxStore {
     }
 }
 
+// formal: open — Prove exact historical step and event tag selection.
 fn historical_lifecycle_event(kind: &SandboxEventKind, tag: &str) -> bool {
     matches!(kind, SandboxEventKind::Historical(payload)
         if payload["type"].as_str() == Some(tag)

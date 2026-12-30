@@ -432,6 +432,7 @@ fn published_matches(
             })
         })
         && state
+            .domain
             .sandbox_events
             .get(&agent.sandbox_id)
             .is_some_and(|events| events.contains(&witness.event))

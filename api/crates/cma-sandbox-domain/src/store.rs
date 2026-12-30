@@ -8,6 +8,7 @@ mod memory;
 mod page_request;
 mod pagination;
 mod provenance_backfill;
+mod sandbox_events;
 pub mod runtime_activity;
 pub mod work_lease;
 mod workspaces;
@@ -30,5 +31,6 @@ pub use pagination::{check_store_page_limit, page, store_page_selection};
 pub use provenance_backfill::{
     AgentProvenanceBackfillStore, ProvenanceBackfillOutcome, ProvenanceBackfillProgress,
 };
+pub use sandbox_events::SandboxEventStore;
 pub use workspaces::WorkspaceStore;
 pub use worktrees::WorktreeStore;

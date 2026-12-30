@@ -20,6 +20,7 @@ pub(super) fn capture(
         .map(|home| home.identity().map_err(|_| invalid()))
         .transpose()?;
     let seq = state
+        .domain
         .sandbox_events
         .get(id)
         .and_then(|events| events.last())

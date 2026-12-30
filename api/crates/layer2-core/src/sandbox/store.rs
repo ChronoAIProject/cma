@@ -1,10 +1,9 @@
 use crate::ids::{AgentId, SandboxId, SubjectId, WorkspaceId, WorktreeId};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-mod sandbox_events;
 use async_trait::async_trait;
 pub use cma_sandbox_domain::store::SandboxStoreError;
-pub use sandbox_events::SandboxEventStore;
+pub use cma_sandbox_domain::store::SandboxEventStore;
 
 use super::{
     Agent, AgentLogEntry, AgentLogKind, Sandbox, SandboxEvent, SandboxEventKind, SandboxStatus,
@@ -344,7 +343,6 @@ struct State {
     agent_startup: HashMap<AgentId, agent_lifecycle::MemoryAgentStartup>,
     sandbox_admissions:
         HashMap<(SubjectId, String, String), (SandboxId, SandboxAdmissionName, String)>,
-    sandbox_events: HashMap<SandboxId, Vec<SandboxEvent>>,
     agent_message_checkpoints: HashMap<AgentId, AgentMessageCheckpoint>,
     agent_retained_output: HashMap<AgentId, AgentMessageCheckpoint>,
     checkpoints: HashMap<(SandboxId, u64), super::SandboxCheckpointRef>,

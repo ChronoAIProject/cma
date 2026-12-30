@@ -984,4 +984,72 @@ fn sandbox_store_preserves_direct_admission_and_owner_scope() {
     .unwrap();
     assert_eq!(tail.items, vec![candidate.get_sandbox(&first.id).unwrap()]);
     assert_eq!(tail.next, None);
+
+    use cma_sandbox_domain::sandbox_event::SandboxEventKind;
+    let absent = SandboxId("absent".into());
+    assert_eq!(
+        candidate.append_sandbox_event(&absent, now.into(), SandboxEventKind::Created),
+        Err(SandboxStoreError::NotFound)
+    );
+    assert!(!candidate.sandbox_events.contains_key(&absent));
+    let first_event = candidate
+        .append_sandbox_event(&first.id, now.into(), SandboxEventKind::Created)
+        .unwrap();
+    assert_eq!(first_event.seq, 1);
+    assert_eq!(first_event.sandbox_id, first.id);
+    assert_eq!(first_event.appended_at, now);
+    assert_eq!(first_event.kind, SandboxEventKind::Created);
+    let second = candidate
+        .append_sandbox_event(
+            &first.id,
+            now.into(),
+            SandboxEventKind::StatusChanged {
+                from: SandboxStatus::Active,
+                to: SandboxStatus::Retiring,
+            },
+        )
+        .unwrap();
+    assert_eq!(second.seq, 2);
+    assert!(state.sandbox_events.is_empty());
+    assert_eq!(candidate.read_sandbox_events(&first.id, 1, 1), Ok(vec![second]));
+    assert_eq!(candidate.read_sandbox_events(&absent, 0, 1), Ok(vec![]));
+    assert_eq!(
+        candidate.read_sandbox_events(&absent, 0, 0),
+        Err(SandboxStoreError::InvalidPage)
+    );
+}
+
+#[test]
+fn sandbox_retry_uses_first_failure_after_last_completed_lifecycle_step() {
+    use cma_sandbox_domain::sandbox_event::{SandboxEvent, SandboxEventKind};
+
+    let id = SandboxId("sandbox".into());
+    let mut state: MemoryState = MemoryState::default();
+    assert_eq!(state.lifecycle_retry_started_at(&id, "2026-01-01T00:00:00Z"), None);
+    let entry = |seq, time: &str, tag: &str, kind: &str| SandboxEvent {
+        sandbox_id: id.clone(),
+        seq,
+        appended_at: time.into(),
+        kind: SandboxEventKind::Historical(json!({"type": tag, "step": {"kind": kind}})),
+    };
+    let failed = "work_step_failed";
+    let completed = "work_step_completed";
+    let lifecycle = "run_lifecycle_operation";
+    state.sandbox_events.insert(id.clone(), vec![
+        entry(1, "2026-01-01T00:00:01Z", failed, lifecycle),
+        entry(2, "2026-01-01T00:00:02Z", completed, lifecycle),
+        entry(3, "2026-01-01T00:00:03Z", failed, "other"),
+        entry(4, "2026-01-01T00:00:04Z", failed, lifecycle),
+        entry(5, "2026-01-01T00:00:05Z", completed, "other"),
+        entry(6, "2026-01-01T00:00:06Z", failed, lifecycle),
+    ]);
+    assert_eq!(
+        state.lifecycle_retry_started_at(&id, "2026-01-01T00:00:00Z").as_deref(),
+        Some("2026-01-01T00:00:04Z")
+    );
+    assert_eq!(
+        state.lifecycle_retry_started_at(&id, "2026-01-01T00:00:05Z").as_deref(),
+        Some("2026-01-01T00:00:06Z")
+    );
+    assert_eq!(state.lifecycle_retry_started_at(&id, "2026-01-01T00:00:07Z"), None);
 }

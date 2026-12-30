@@ -1,6 +1,9 @@
 use async_trait::async_trait;
 
-use super::{SandboxEvent, SandboxEventKind, SandboxId, SandboxStoreError};
+use cma_types::SandboxId;
+use crate::sandbox_event::{SandboxEvent, SandboxEventKind};
+
+use super::SandboxStoreError;
 
 #[async_trait]
 pub trait SandboxEventStore: Send + Sync {

@@ -334,7 +334,7 @@ async fn delayed_operator_retirement_uses_store_clock_and_keeps_event_time() {
     assert_eq!(retired.updated_at, requested_at);
     let state = store.lock();
     assert_eq!(
-        state.sandbox_events[&parent.id][0].appended_at,
+        state.domain.sandbox_events[&parent.id][0].appended_at,
         requested_at
     );
 }
@@ -382,7 +382,7 @@ async fn operator_retirement_preempts_clean_create_and_keeps_reserved_create() {
     {
         let mut state = store.lock();
         assert_eq!(state.domain.sandboxes.get(&parent.id), Some(&reserved));
-        assert!(!state.sandbox_events.contains_key(&parent.id));
+        assert!(!state.domain.sandbox_events.contains_key(&parent.id));
         state.domain.sandboxes.insert(parent.id.clone(), parent.clone());
     }
     let retired = store
@@ -391,7 +391,7 @@ async fn operator_retirement_preempts_clean_create_and_keeps_reserved_create() {
         .unwrap();
     assert_eq!(retired.status, SandboxStatus::Retiring);
     assert_eq!(retired.in_flight_operation().unwrap().op_fence, 2);
-    assert_eq!(store.lock().sandbox_events[&parent.id].len(), 1);
+    assert_eq!(store.lock().domain.sandbox_events[&parent.id].len(), 1);
 }
 
 #[cfg(test)]

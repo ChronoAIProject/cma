@@ -188,6 +188,7 @@ async fn assert_startup_command(onboarding: Option<crate::sandbox::FirstMessageP
     *store.lock() = published_state.clone();
     store
         .lock()
+        .domain
         .sandbox_events
         .get_mut(&agent.sandbox_id)
         .unwrap()

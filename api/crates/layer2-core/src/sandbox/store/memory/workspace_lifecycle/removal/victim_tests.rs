@@ -204,7 +204,7 @@ fn retired_workspace_removal_requires_terminal_orphan_worktree() {
     );
     assert_eq!(state.domain.workspaces.get(&workspace.id), Some(&workspace));
     assert_eq!(state.domain.worktrees.get(&tree.id), Some(&tree));
-    assert!(!state.sandbox_events.contains_key(&parent.id));
+    assert!(!state.domain.sandbox_events.contains_key(&parent.id));
 
     let mut settled = tree;
     settled.revision += 1;
@@ -223,7 +223,7 @@ fn retired_workspace_removal_requires_terminal_orphan_worktree() {
     assert!(state.workspace_effects[&workspace.id]
         .directory_removal
         .is_none());
-    assert_eq!(state.sandbox_events[&parent.id].len(), 1);
+    assert_eq!(state.domain.sandbox_events[&parent.id].len(), 1);
 }
 
 #[tokio::test]
@@ -281,7 +281,7 @@ async fn workspace_removal_admission_requires_a_linked_deleted_child() {
         let mut state = store.lock();
         assert_eq!(state.domain.workspaces.get(&workspace.id), Some(&workspace));
         assert!(!state.workspace_effects.contains_key(&workspace.id));
-        assert!(!state.sandbox_events.contains_key(&parent.id));
+        assert!(!state.domain.sandbox_events.contains_key(&parent.id));
         assert_eq!(state.domain.agents.get(&child.id), Some(&child));
         assert_eq!(state.domain.worktrees.get(&tree.id), Some(&tree));
         tree.agent_id = Some(child.id);
