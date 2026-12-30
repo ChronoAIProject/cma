@@ -657,3 +657,5 @@ mod workspace_lease_choice_client;
 mod pause_suspend_source_client;
 
 mod numbered_phase_client;
+
+mod operation_readback_client;

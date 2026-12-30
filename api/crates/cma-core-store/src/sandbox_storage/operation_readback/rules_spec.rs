@@ -1,0 +1,75 @@
+verus! {
+    pub open spec fn held_observation_projection_rule(
+        kind: MajorOpKind, phase: OpExecPhase, full: bool,
+    ) -> bool {
+        full <==> kind is ProvisionSandbox || kind is ClaimPreparedSandbox
+            || (kind is ReviveSandbox && phase is Executing)
+    }
+
+    pub open spec fn admitted_numeric_value_rule(
+        field: AdmittedNumericField, kind: AdmittedNumber, result: Option<u64>,
+    ) -> bool {
+        let limit = if kind is Attempt { u32::MAX as int } else { i64::MAX as int };
+        match field {
+            AdmittedNumericField::Missing => result == if kind is Attempt { Some(0u64) } else { None },
+            AdmittedNumericField::Other => result is None,
+            AdmittedNumericField::Integer(value) => {
+                &&& (result is Some) <==> 0 <= value as int <= limit
+                &&& result matches Some(decoded) ==> decoded as int == value as int
+            },
+        }
+    }
+
+    #[verifier::prophetic]
+    pub open spec fn admitted_status_read_rule<E, F: FnOnce() -> Result<&'static str, E>>(
+        observed: Result<&str, E>, expected: F, result: Result<bool, E>,
+    ) -> bool {
+        match observed {
+            Err(error) => result == Err(error),
+            Ok(status) => exists |decoded: Result<&'static str, E>| #[trigger] expected.ensures((), decoded)
+                && match decoded {
+                    Err(error) => result == Err(error),
+                    Ok(persisted) => result == Ok(status@ == persisted@),
+                },
+        }
+    }
+
+    #[verifier::prophetic]
+    pub open spec fn admitted_owner_epoch_rule<
+        E, P: FnOnce() -> Result<Option<i64>, E>, Q: FnOnce() -> Result<u64, E>
+    >(kind: MajorOpKind, retained: P, required: Q, result: Result<u64, E>) -> bool {
+        if kind is ReviveSandbox || kind is UpdateSandboxImage {
+            exists |decoded: Result<Option<i64>, E>| #[trigger] retained.ensures((), decoded)
+                && match decoded {
+                    Err(error) => result == Err(error),
+                    Ok(None) => result == Ok(0u64),
+                    Ok(Some(epoch)) => result matches Ok(value)
+                        && value as int == if epoch >= 0 {
+                            epoch as int
+                        } else {
+                            epoch as int + u64::MAX as int + 1
+                        },
+                }
+        } else {
+            required.ensures((), result)
+        }
+    }
+
+    pub open spec fn admitted_shard_match_rule(requested: u16, sandbox: u16, matches: bool) -> bool {
+        matches <==> requested == sandbox
+    }
+
+    #[verifier::prophetic]
+    pub open spec fn admitted_clock_read_rule<O, E, F: FnOnce() -> Result<i64, E>>(
+        operation: Result<O, E>, clock: F, result: Result<(O, i64), E>,
+    ) -> bool {
+        match operation {
+            Err(error) => result == Err(error),
+            Ok(admitted) => exists |sample: Result<i64, E>| #[trigger] clock.ensures((), sample)
+                && match sample {
+                    Err(error) => result == Err(error),
+                    Ok(now) => result == Ok((admitted, now)),
+                },
+        }
+    }
+}

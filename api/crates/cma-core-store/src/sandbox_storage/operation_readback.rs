@@ -3,10 +3,19 @@ use crate::CoreStore;
 use cma_operation_runner::fenced_timeout::{OperationContext, OperationResource};
 use futures_util::TryStreamExt;
 use layer2_core::ids::SandboxId;
-use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase, SandboxStatus as OperationStatus};
+use layer2_core::sandbox::lifecycle::{MajorOpKind, SandboxStatus as OperationStatus};
 use layer2_core::sandbox::store::SandboxStoreError;
 use mongodb::bson::{self, doc, Bson, Document};
 use mongodb::options::ReadConcern;
+
+pub mod rules;
+#[cfg(test)]
+mod tests;
+use rules::{
+    admitted_numeric_value, admitted_owner_epoch, admitted_shard_matches,
+    held_observation_includes_binding, read_admitted_status, read_admitted_with_clock,
+    AdmittedNumber, AdmittedNumericField,
+};
 
 type PersistedStatus = fn(MajorOpKind) -> Result<OperationStatus, SandboxStoreError>;
 type ReadEpoch = fn(&Document) -> Result<Option<i64>, SandboxStoreError>;
@@ -30,7 +39,7 @@ impl CoreStore {
             .map(|(operation, _)| operation))
     }
 
-    // formal: open — Refuse the wrong shard and return the operation and clock sampled from the same row. | admitted_sandbox_operation_with_clock
+    // formal: core — Refuse the wrong shard before reading and decode the operation and clock from one row. | MongoDB find_one, BSON | Preserve the majority read and the first row decoder error. | admitted_shard_matches, read_admitted_with_clock
     pub async fn admitted_sandbox_operation_with_clock(
         &self,
         id: &SandboxId,
@@ -38,7 +47,7 @@ impl CoreStore {
         read_epoch: ReadEpoch,
         persisted_sandbox_status: PersistedStatus,
     ) -> Result<Option<(OperationContext, i64)>, SandboxStoreError> {
-        if shard_id != layer2_core::sandbox_shard_id(id.as_str()) {
+        if !admitted_shard_matches(shard_id, layer2_core::sandbox_shard_id(id.as_str())) {
             return Err(SandboxStoreError::Conflict);
         }
         let Some(row) = self
@@ -51,15 +60,12 @@ impl CoreStore {
         else {
             return Ok(None);
         };
-        Ok(Some((
-            admitted_operation_from_row(id, &row, read_epoch, persisted_sandbox_status)?,
-            server_now(&row)?,
-        )))
+        admitted_operation_and_clock(id, &row, read_epoch, persisted_sandbox_status).map(Some)
     }
 
     /// Read the admitted context and evaluate the exact live phase on that same row.
     /// Create and executing Revive also need this row's dispatch and binding.
-    // formal: open — Retain the same context and held operation facets and include binding only for a Create or executing Revive. | receiver_operation_observation
+    // formal: core — Keep the original indexed row and include its held binding only for Create or executing Revive. | MongoDB aggregate and cursor | Keep the phase predicate, clock and metadata/held-row read order. | held_observation_includes_binding, numbered_phase_filter_plan
     pub async fn receiver_operation_observation(
         &self,
         expected: &OperationContext,
@@ -72,11 +78,8 @@ impl CoreStore {
             expected,
         )?;
         let mut held = vec![doc! {"$match": phase}];
-        let needs_binding = match expected.lease.op_kind {
-            MajorOpKind::ProvisionSandbox | MajorOpKind::ClaimPreparedSandbox => true,
-            MajorOpKind::ReviveSandbox => expected.lease.phase == OpExecPhase::Executing,
-            _ => false,
-        };
+        let needs_binding =
+            held_observation_includes_binding(expected.lease.op_kind, expected.lease.phase);
         if !needs_binding {
             held.push(doc! {"$project": {"_id": 1}});
         }
@@ -101,17 +104,17 @@ impl CoreStore {
         let Some(metadata) = cursor.try_next().await.map_err(unavailable)? else {
             return Ok(None);
         };
-        let current =
-            admitted_operation_from_row(id, &metadata, read_epoch, persisted_sandbox_status)?;
+        let (current, clock) =
+            admitted_operation_and_clock(id, &metadata, read_epoch, persisted_sandbox_status)?;
         Ok(Some((
             current,
-            server_now(&metadata)?,
+            clock,
             cursor.try_next().await.map_err(unavailable)?,
         )))
     }
 }
 
-// formal: open — Decode the exact admitted status, lease, receiver epoch, generation, attempt and target. | admitted_sandbox_operation_with_clock
+// formal: core — Decode the exact admitted status, lease, receiver epoch, generation, attempt and target. | BSON and retained epoch decoder | Preserve the original attempt, lease, status, epoch, generation and target read order. | admitted_numeric_value, read_admitted_status, admitted_owner_epoch
 fn admitted_operation_from_row(
     id: &SandboxId,
     row: &Document,
@@ -119,46 +122,46 @@ fn admitted_operation_from_row(
     persisted_sandbox_status: PersistedStatus,
 ) -> Result<OperationContext, SandboxStoreError> {
     let invalid = || SandboxStoreError::Corrupt("invalid admitted Sandbox operation".into());
-    let numeric = |field| match row.get(field) {
-        Some(Bson::Int32(value)) => u64::try_from(*value).map_err(|_| invalid()),
-        Some(Bson::Int64(value)) => u64::try_from(*value).map_err(|_| invalid()),
-        _ => Err(invalid()),
+    let numeric = |name, kind| {
+        let field = match row.get(name) {
+            None => AdmittedNumericField::Missing,
+            Some(Bson::Int32(value)) => AdmittedNumericField::Integer(i64::from(*value)),
+            Some(Bson::Int64(value)) => AdmittedNumericField::Integer(*value),
+            Some(_) => AdmittedNumericField::Other,
+        };
+        admitted_numeric_value(field, kind).ok_or_else(invalid)
     };
     let read_value = |field| row.get(field).cloned().ok_or_else(invalid);
-    let attempt = if row.contains_key("op_attempt") {
-        u32::try_from(numeric("op_attempt")?).map_err(|_| invalid())?
-    } else {
-        0
-    };
+    let attempt =
+        u32::try_from(numeric("op_attempt", AdmittedNumber::Attempt)?).map_err(|_| invalid())?;
     let lease = bson::deserialize_from_bson::<layer2_core::sandbox::lifecycle::ActiveOpLease>(
         read_value("op_lease")?,
     )
     .map_err(|_| invalid())?;
-    if row.get_str("status").map_err(|_| invalid())?
-        != persisted_sandbox_status(lease.op_kind)?.as_str()
-    {
+    let exact_status = read_admitted_status(row.get_str("status").map_err(|_| invalid()), || {
+        persisted_sandbox_status(lease.op_kind).map(|status| status.as_str())
+    })?;
+    if !exact_status {
         return Err(invalid());
     }
-    let owner_epoch = match lease.op_kind {
-        layer2_core::sandbox::lifecycle::MajorOpKind::ReviveSandbox
-        | layer2_core::sandbox::lifecycle::MajorOpKind::UpdateSandboxImage => {
-            read_epoch(row)?.map_or(0, |epoch| epoch as u64)
-        }
-        _ => numeric("owner_epoch")?,
-    };
+    let owner_epoch = admitted_owner_epoch(
+        lease.op_kind,
+        || read_epoch(row),
+        || numeric("owner_epoch", AdmittedNumber::Required),
+    )?;
     Ok(OperationContext {
         sandbox_id: id.clone(),
         resource: OperationResource::Sandbox,
         lease,
         owner_epoch,
-        runtime_generation: numeric("runtime_generation")?,
+        runtime_generation: numeric("runtime_generation", AdmittedNumber::Required)?,
         attempt,
         quiescence_target: bson::deserialize_from_bson(read_value("op_quiescence_target")?)
             .map_err(|_| invalid())?,
     })
 }
 
-// formal: open — Bind the live filter to the observed operation's exact Sandbox fields.
+// formal: core — Forward the live filter's actual Sandbox context, target and attempt. | BSON Document | Serialize the held phase with R005's live lease plan. | work_schema::numbered_phase::rules::numbered_phase_filter_plan
 pub(super) fn live_sandbox_phase_filter(
     status: &str,
     context: &OperationContext,
@@ -190,6 +193,19 @@ fn admitted_filter(id: &SandboxId, shard_id: u16) -> Document {
             { "$expr": { "$lte": ["$op_retry_at_ms", { "$toLong": "$$NOW" }] } },
         ],
     }
+}
+
+// formal: core — Decode the operation and its sampled clock from the same stored row. | BSON Document | Pass the observed row to each decoder and preserve the first error. | read_admitted_with_clock
+fn admitted_operation_and_clock(
+    id: &SandboxId,
+    row: &Document,
+    read_epoch: ReadEpoch,
+    persisted_sandbox_status: PersistedStatus,
+) -> Result<(OperationContext, i64), SandboxStoreError> {
+    read_admitted_with_clock(
+        admitted_operation_from_row(id, row, read_epoch, persisted_sandbox_status),
+        || server_now(row),
+    )
 }
 
 fn server_now(row: &Document) -> Result<i64, SandboxStoreError> {
