@@ -2,7 +2,9 @@ use std::collections::BTreeSet;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, SystemTime};
 
-use cma_operation_runner::fenced_timeout::{phase_b_budget_ms, rollback_phase, wall_budget_open};
+use cma_operation_runner::fenced_timeout::{
+    phase_b_budget_ms, rollback_phase, startup_receipt_to_attach, wall_budget_open,
+};
 use cma_operation_runner::receiver::{
     agent_candidate_claim_matches, agent_worker_status_matches, startup_receiver_owner_matches,
     startup_reconnect_conversation_matches,
@@ -345,7 +347,7 @@ impl AgentOperationClaim {
         }
         if let Some(receipt) = published
             .get()
-            .filter(|_| scope_is_current() && outcome == Outcome::Published)
+            .and_then(|receipt| startup_receipt_to_attach(receipt, scope_is_current(), outcome))
         {
             ops.connections.attach_ready(self, receipt.proof()).await?;
         }

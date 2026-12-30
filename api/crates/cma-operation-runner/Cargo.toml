@@ -1232,6 +1232,7 @@ items = [
     "fenced_timeout::projected_provider_object",
     "fenced_timeout::quiescence_evidence_matches",
     "fenced_timeout::retry_wake_ms",
+    "fenced_timeout::startup_receipt_to_attach",
     "fenced_timeout::OperationContext",
     "fenced_timeout::OperationContext::attempt",
     "fenced_timeout::OperationContext::keys",

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/driver.rs
++++ b/src/fenced_timeout/driver.rs
+@@ -280,3 +280,3 @@
+ pub fn startup_receipt_to_attach<T>(receipt: &T, scope_current: bool, outcome: Outcome) -> Option<&T> {
+-    if scope_current && matches!(outcome, Outcome::Published) {
++    if matches!(outcome, Outcome::Published) {
+         Some(receipt)

@@ -74,6 +74,13 @@ pub open spec fn confirmed_outcome(observed: Confirmed<()>, success: Outcome, re
     &&& (!(observed is StaleFence || observed is Superseded) ==> result == success)
 }
 
+pub open spec fn startup_attachment_result<T>(
+    receipt: &T, scope_current: bool, outcome: Outcome, result: Option<&T>,
+) -> bool {
+    &&& (scope_current && outcome is Published ==> result == Some(receipt))
+    &&& (result is Some ==> scope_current && outcome is Published && result == Some(receipt))
+}
+
 pub open spec fn retry_wake_result(ready_at: i64, now: i64, result: u64) -> bool {
     let distance = ready_at as int - now as int;
     &&& (distance <= 0 ==> result == 0)

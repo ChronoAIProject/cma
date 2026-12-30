@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/driver_spec.rs
++++ b/src/fenced_timeout/driver_spec.rs
+@@ -80,3 +80,3 @@
+     &&& (scope_current && outcome is Published ==> result == Some(receipt))
+-    &&& (result is Some ==> scope_current && outcome is Published && result == Some(receipt))
++    &&& (result is Some ==> outcome is Published && result == Some(receipt))
+ }

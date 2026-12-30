@@ -1,6 +1,17 @@
-use cma_operation_runner::fenced_timeout::Outcome as TimeoutOutcome;
+use cma_operation_runner::fenced_timeout::{startup_receipt_to_attach, Outcome as TimeoutOutcome};
 
 verus! {
+
+pub fn check_startup_attachment<T>(receipt: &T, scope_current: bool, outcome: TimeoutOutcome) {
+    let attached = startup_receipt_to_attach(receipt, true, TimeoutOutcome::Published);
+    let displaced = startup_receipt_to_attach(receipt, false, TimeoutOutcome::Published);
+    let retry = startup_receipt_to_attach(receipt, true, TimeoutOutcome::RetryScheduled);
+    let actual = startup_receipt_to_attach(receipt, scope_current, outcome);
+    let ghost literal = attached == Some(receipt) && displaced is None && retry is None;
+    let ghost current_publication = actual is Some <==> (scope_current && outcome is Published);
+    let ghost original = actual is Some ==> actual == Some(receipt);
+    assert(literal && current_publication && original); // checks startup_attachment_result with check_startup_attachment in fenced_timeout::driver::startup_attaches_only_the_original_published_receipt_under_current_scope
+}
 
 pub fn check_retry_wake() {
     let remaining = retry_wake_ms(10, 9);
