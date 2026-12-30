@@ -1,7 +1,6 @@
 --- a/src/nyxid/github/recorded_scope_rules_spec.rs
 +++ b/src/nyxid/github/recorded_scope_rules_spec.rs
-@@ -13,7 +13,9 @@
- pub open spec fn github_recorded_scope_status_result(active: bool,observed: Option<(bool,bool)>,
+@@ -14,5 +14,7 @@
      result: GitHubRecordedScopeStatus) -> bool {
 -    &&& (result is Satisfied) == (active && observed == Some((true,true)))
 -    &&& (result is Insufficient) == (active && observed == Some((true,false)))
@@ -12,4 +11,3 @@
 +        &&& (result is Unavailable) == (!active || observed is None || !observed->0.0)
 +    }
  }
-
