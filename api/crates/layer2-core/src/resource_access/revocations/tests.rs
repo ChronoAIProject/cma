@@ -115,7 +115,7 @@ fn frozen_revocation_projects_the_persisted_ancestry_for_status_comparison() {
 
     let original = operation(1);
     let mut changed = original.clone();
-    changed.intent.ancestry = digest('c');
+    changed.intent.ancestry = fixtures::digest('c');
 
     let before = original.frozen();
     let after = changed.frozen();
