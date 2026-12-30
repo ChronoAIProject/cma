@@ -55,6 +55,13 @@ fn detached_home_authority_serializes_identical_home_receipt_compactly_and_round
     let mut legacy_compact = mongodb::bson::serialize_to_document(&authority).unwrap();
     legacy_compact.insert("home_receipt", doc! { "volume_id": "vol-compact-1" });
     let decoded_compact: DetachedHomeAuthority =
-        mongodb::bson::deserialize_from_document(legacy_compact).unwrap();
+        mongodb::bson::deserialize_from_document(legacy_compact.clone()).unwrap();
     assert_eq!(decoded_compact, authority);
+
+    legacy_compact.insert("home_receipt", doc! { "volume_id": "vol-other" });
+    let error = mongodb::bson::deserialize_from_document::<DetachedHomeAuthority>(legacy_compact)
+        .unwrap_err();
+    assert!(error
+        .to_string()
+        .contains("compact home_receipt volume_id disagrees with home_attachment.receipt"));
 }

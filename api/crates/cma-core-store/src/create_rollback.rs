@@ -4,6 +4,10 @@ use layer2_core::sandbox::{agent_io::AdmissionReceipt, lifecycle::ActiveOpLease,
 use layer3_adapter::{agent_sandbox::NativePoolCleanup, HomeVolumeAttachment, HomeVolumeReceipt};
 use serde::{Deserialize, Serialize};
 
+pub mod rules;
+
+use rules::compact_home_receipt_matches;
+
 #[derive(Clone, Serialize)]
 pub struct CreateStartup {
     pub agent: Agent,
@@ -85,6 +89,7 @@ struct DetachedHomeAuthorityWireOwned {
 }
 
 impl Serialize for DetachedHomeAuthority {
+    // formal: no decision — Serialize the ten stored fields with the complete Home receipt.
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         DetachedHomeAuthorityWireRef {
             claim_name: &self.claim_name,
@@ -103,12 +108,16 @@ impl Serialize for DetachedHomeAuthority {
 }
 
 impl<'de> Deserialize<'de> for DetachedHomeAuthority {
+    // formal: blocked — Read either supported BSON receipt form. | Serde untagged deserialization | compact_home_receipt_matches decides whether a historical receipt can reuse the attachment receipt. | create_rollback::detached_home_authority_serializes_identical_home_receipt_compactly_and_round_trips
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let raw = DetachedHomeAuthorityWireOwned::deserialize(deserializer)?;
         let home_receipt = match raw.home_receipt {
             HomeReceiptWireOwned::Full(receipt) => receipt,
             HomeReceiptWireOwned::Compact(compact) => {
-                if compact.volume_id != raw.home_attachment.receipt.volume_id {
+                if !compact_home_receipt_matches(
+                    &compact.volume_id,
+                    &raw.home_attachment.receipt.volume_id,
+                ) {
                     return Err(serde::de::Error::custom(
                         "compact home_receipt volume_id disagrees with home_attachment.receipt",
                     ));
