@@ -1,0 +1,7 @@
+--- a/src/journal_operation.rs
++++ b/src/journal_operation.rs
+@@ -85,3 +85,3 @@
+     text.push_str(match action {
+-        JournalHomeAction::Create => ":home:create:v1",
++        JournalHomeAction::Create => ":home:remove:v1",
+         JournalHomeAction::Remove => ":home:remove:v1",

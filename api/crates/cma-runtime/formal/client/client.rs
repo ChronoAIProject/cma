@@ -22,6 +22,15 @@ mod serving_recovery_client;
 #[path = "ledger_admission_client.rs"]
 mod ledger_admission_client;
 
+mod upstream_policy_client;
+
+#[path = "journal_operation_client.rs"]
+mod journal_operation_client;
+#[path = "journal_receipt_client.rs"]
+mod journal_receipt_client;
+
+#[path = "skill_install_policy_client.rs"]
+mod skill_install_policy_client;
 verus! {
     pub fn check_stored_fence(stored: Option<&[u8]>) {
         let value = read_stored_fence(stored);
@@ -1509,6 +1518,4 @@ verus! {
     }
 }
 
-mod workspace_receipt_path_client;
-
-mod upstream_route_client;
+mod retained_exclusions_client;

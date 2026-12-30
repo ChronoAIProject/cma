@@ -3,7 +3,11 @@ use crate::{
     agent_skill_upgrade::tree,
     config::RuntimeConfig,
     failure::{Result, RuntimeError},
-    paths::{path_is_directory, safe_component},
+    paths::path_is_directory,
+};
+use cma_runtime::skill_install_policy::{
+    skill_install_refusal, PreviousSkillReceipt, SkillInstallEvidence, SkillInstallRefusal,
+    SkillUpgradeEvidence, SkillVersion,
 };
 use cma_runtime_wire::agent_skill_install::{AgentSkillInstallReceipt, AgentSkillInstallRequest};
 use std::{
@@ -21,54 +25,64 @@ pub(crate) use crate::agent_skill_upgrade::preparation::Stage;
 
 pub(crate) const MARKER: &str = ".cma-install-receipt.json";
 
+// formal: no decision — Borrow the decoded fields and the separately computed wire digest.
+pub(crate) fn skill_evidence<'a>(
+    request: &'a AgentSkillInstallRequest,
+    computed_digest: &'a str,
+) -> SkillInstallEvidence<'a> {
+    let current = &request.skill;
+    SkillInstallEvidence {
+        operation: &request.operation_id,
+        digest: request.request_sha256.as_bytes(),
+        computed_digest: computed_digest.as_bytes(),
+        agent: request.agent_id.as_str(),
+        current: SkillVersion {
+            id: &current.id,
+            version: current.version.as_deref().map(str::as_bytes),
+            archive: current.archive_sha256.as_bytes(),
+        },
+        upgrade: request
+            .upgrade
+            .as_deref()
+            .map(|upgrade| SkillUpgradeEvidence {
+                sequence: upgrade.sequence,
+                previous: SkillVersion {
+                    id: &upgrade.previous.id,
+                    version: upgrade.previous.version.as_deref().map(str::as_bytes),
+                    archive: upgrade.previous.archive_sha256.as_bytes(),
+                },
+                previous_receipt: upgrade.previous_receipt.as_ref().map(|receipt| {
+                    PreviousSkillReceipt {
+                        agent: receipt.agent_id.as_str().as_bytes(),
+                        skill: receipt.skill_id.as_bytes(),
+                        archive: receipt.archive_sha256.as_bytes(),
+                        digest: receipt.request_sha256.as_bytes(),
+                    }
+                }),
+            }),
+    }
+}
+
+// formal: core — Read the wire digest and preserve the exact Skill policy refusal. | skill_install_policy::skill_install_refusal
 pub(crate) fn validate(request: &AgentSkillInstallRequest) -> Result<()> {
-    safe_component(request.agent_id.as_str(), "agent id")?;
-    safe_component(&request.skill.id, "skill id")?;
-    if matches!(request.skill.id.as_str(), "nyxid" | "ornn-agent-manual-cli")
-        || !request.has_valid_sha256()
-        || request.operation_id != request.expected_operation_id()
-        || request
-            .skill
-            .version
-            .as_ref()
-            .is_some_and(|version| version.is_empty() || version.len() > 256)
-        || request.skill.archive_sha256.len() != 64
-        || !request
-            .skill
-            .archive_sha256
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-    {
-        return Err(rejected("invalid immutable skill installation request"));
-    }
-    if let Some(upgrade) = &request.upgrade {
-        if upgrade.sequence == 0
-            || upgrade.previous.id != request.skill.id
-            || upgrade.previous.version == request.skill.version
-            || upgrade
-                .previous
-                .version
-                .as_ref()
-                .is_some_and(|v| v.is_empty() || v.len() > 256)
-            || upgrade.previous.archive_sha256.len() != 64
-            || !upgrade
-                .previous
-                .archive_sha256
-                .bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-            || upgrade.previous_receipt.as_ref().is_some_and(|receipt| {
-                receipt.agent_id != request.agent_id
-                    || receipt.skill_id != request.skill.id
-                    || receipt.archive_sha256 != upgrade.previous.archive_sha256
-                    || receipt.request_sha256.len() != 64
-            })
-        {
-            return Err(crate::agent_skill_upgrade::conflict(
-                "invalid previous installation identity",
-            ));
+    let computed_digest = request.computed_sha256();
+    match skill_install_refusal(skill_evidence(request, &computed_digest)) {
+        None => Ok(()),
+        Some(SkillInstallRefusal::AgentName) => Err(RuntimeError::rejected(
+            "invalid_name",
+            "agent id must be one safe path component",
+        )),
+        Some(SkillInstallRefusal::SkillName) => Err(RuntimeError::rejected(
+            "invalid_name",
+            "skill id must be one safe path component",
+        )),
+        Some(SkillInstallRefusal::ImmutableRequest) => {
+            Err(rejected("invalid immutable skill installation request"))
         }
+        Some(SkillInstallRefusal::PreviousInstallation) => Err(
+            crate::agent_skill_upgrade::conflict("invalid previous installation identity"),
+        ),
     }
-    Ok(())
 }
 
 pub(crate) fn root(config: &RuntimeConfig, request: &AgentSkillInstallRequest) -> Result<PathBuf> {

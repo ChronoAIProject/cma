@@ -1,0 +1,7 @@
+--- a/src/journal_receipt_spec.rs
++++ b/src/journal_receipt_spec.rs
+@@ -39,3 +39,3 @@
+ pub open spec fn journal_worktree_branch_rule(name: &str, branch: Seq<char>) -> bool {
+-    branch =~= "cma/"@ + name@
++    branch.len() >= name@.len()
+ }

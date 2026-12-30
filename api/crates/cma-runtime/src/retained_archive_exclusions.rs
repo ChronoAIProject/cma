@@ -4,31 +4,43 @@ use std::collections::BTreeSet;
 
 use cma_runtime_wire::agent::AgentSlot;
 
-/// The immutable export reads historical homes, so it reconstructs the
-/// original archive path vocabulary from that home's enumerated slots.
-// formal: blocked — Validate wire AgentSlot spellings with archive_slot and format paths into a BTreeSet. | retained_slots_reconstruct_the_original_paths
+use cma_runtime::retained_exclusions::{
+    archive_exclusion_sequence, checked_archive_output, retained_expansion_plan,
+    retained_slot_plan, ArchiveExclusion,
+};
+
+/// Reconstruct the original archive path vocabulary from the retained slots.
+// formal: blocked — Project wire slots for retained_slot_plan and realize its checked checked_archive_output with BTreeSet and UTF-8 conversion. | retained_slot_plan_contract
 pub(crate) fn for_retained_slots(slots: &[AgentSlot]) -> Option<Vec<String>> {
-    let mut paths = BTreeSet::from([".codex/tmp/arg0".to_string()]);
-    for slot in slots {
-        if !cma_runtime::decisions::archive_slot(slot.as_str().as_bytes()) {
-            return None;
-        }
-        paths.insert(format!(".cma/agents/{}/home/tmp/arg0", slot.as_str()));
-    }
-    Some(paths.into_iter().collect())
+    let names: Vec<_> = slots.iter().map(|slot| slot.as_str().as_bytes()).collect();
+    retained_slot_plan(&names).map(sorted_paths)
 }
 
-/// Expand the legacy helper exclusions at archive capture, leaving the wire paths
-/// and the original request untouched. Both persisted helper layouts are retained.
-// formal: blocked — Format checked helper aliases and deduplicate them with BTreeSet. | retained_helper_contract
+/// Expand only the legacy helper exclusions at archive capture.
+// formal: blocked — Realize retained_expansion_plan with BTreeSet and UTF-8 conversion, checking the sequence with checked_archive_output. | retained_expansion_plan_contract
 pub(crate) fn expand(exclusions: &[String]) -> Vec<String> {
-    let mut paths: BTreeSet<String> = exclusions.iter().cloned().collect();
-    for path in exclusions {
-        if cma_runtime::enforcement::is_retained_helper_root(path.as_bytes()) {
-            paths.insert(format!("{path}-linux"));
-        }
-    }
-    paths.into_iter().collect()
+    let paths: Vec<_> = exclusions.iter().map(|path| path.as_bytes()).collect();
+    sorted_paths(retained_expansion_plan(&paths))
+}
+
+// formal: blocked — BTreeSet and native binary search propose a sequence and membership indices for checked_archive_output. String::from_utf8 decodes the checked paths. | archive_output_contract
+fn sorted_paths(entries: Vec<ArchiveExclusion<'_>>) -> Vec<String> {
+    let input = archive_exclusion_sequence(&entries);
+    let output: Vec<_> = input
+        .iter()
+        .cloned()
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let positions: Vec<_> = input
+        .iter()
+        .map(|path| output.binary_search(path).unwrap_or(output.len()))
+        .collect();
+    checked_archive_output(&input, output, &positions)
+        .expect("exact sorted archive paths")
+        .into_iter()
+        .map(|path| String::from_utf8(path).expect("UTF-8 archive path"))
+        .collect()
 }
 
 #[cfg(test)]
