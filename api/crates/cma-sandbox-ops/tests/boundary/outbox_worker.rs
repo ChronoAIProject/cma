@@ -177,14 +177,13 @@ struct ReadyEffect<F>(F);
 
 impl<F> AttemptEffect<Store> for ReadyEffect<F>
 where
-    F: FnOnce() -> Result<EffectOutcome<ResultWrite, bool>, EffectFailure<()>>,
+    F: FnOnce() -> Result<EffectOutcome<ResultWrite, bool>, EffectFailure<()>> + Send,
 {
-    fn execute(
+    async fn execute(
         self,
         _: &mut Claim,
-    ) -> impl std::future::Future<Output = Result<EffectOutcome<ResultWrite, bool>, EffectFailure<()>>>
-           + Send {
-        std::future::ready((self.0)())
+    ) -> Result<EffectOutcome<ResultWrite, bool>, EffectFailure<()>> {
+        (self.0)()
     }
 }
 

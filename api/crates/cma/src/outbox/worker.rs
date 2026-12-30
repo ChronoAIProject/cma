@@ -269,11 +269,15 @@ struct FixtureAttempt<F>(F);
 #[cfg(test)]
 impl<F, R> AttemptEffect<OutboxDebtStore> for FixtureAttempt<F>
 where
-    F: FnOnce(&ClaimToken) -> R + Send,
+    F: FnOnce(&ClaimToken) -> R,
     R: std::future::Future<Output = Result<AttemptResult, Failure>> + Send,
 {
-    async fn execute(self, claim: &mut ClaimToken) -> Result<DispatchOutcome, Failure> {
-        (self.0)(claim).await.map(DispatchOutcome::Finish)
+    fn execute(
+        self,
+        claim: &mut ClaimToken,
+    ) -> impl std::future::Future<Output = Result<DispatchOutcome, Failure>> + Send {
+        let future = (self.0)(claim);
+        async move { future.await.map(DispatchOutcome::Finish) }
     }
 }
 
@@ -283,7 +287,7 @@ async fn attempt<F>(
     row: &DebtCandidate,
     member: &str,
     is_current: &(dyn Fn() -> bool + Send + Sync),
-    effect: impl FnOnce(&ClaimToken) -> F + Send,
+    effect: impl FnOnce(&ClaimToken) -> F,
     clock: impl Fn() -> i64,
 ) -> Result<Option<Duration>, WriterError>
 where
