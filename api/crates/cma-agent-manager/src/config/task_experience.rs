@@ -1,7 +1,7 @@
 use layer2_core::sandbox::task_experience::TaskExperiencePolicy;
 use std::sync::Arc;
 
-pub(super) fn from_lookup(
+pub fn from_lookup(
     lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
 ) -> Result<Arc<TaskExperiencePolicy>, String> {
     match lookup("CHRONO_TASK_EXPERIENCE_POLICY")? {

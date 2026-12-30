@@ -1,12 +1,14 @@
 use layer2_core::agent_ownership::DEFAULT_MAX_OWNED_AGENTS;
 
+use super::config_validation::{positive_u32, required};
+
 const SKIP_INELIGIBLE_RECONCILIATION: &str =
     "CHRONO_AGENT_RECONCILIATION_SKIP_INELIGIBLE_OWNERSHIP_ENABLED";
 const DEFER_FOREIGN_RECONCILIATION: &str =
     "CHRONO_AGENT_RECONCILIATION_DEFER_FOREIGN_OWNERSHIP_ENABLED";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct AgentManagerReplicas {
+pub struct AgentManagerReplicas {
     pub relay_address: String,
     pub max_owned_agents: u32,
     pub skip_ineligible_reconciliation: bool,
@@ -14,7 +16,7 @@ pub(crate) struct AgentManagerReplicas {
 }
 
 impl AgentManagerReplicas {
-    pub(super) fn from_lookup(
+    pub fn from_lookup(
         lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
     ) -> Result<Option<Self>, String> {
         match lookup("CHRONO_AGENT_MANAGER_REPLICAS_ENABLED")?.as_deref() {
@@ -22,7 +24,7 @@ impl AgentManagerReplicas {
             Some("true") => (),
             _ => return Err("CHRONO_AGENT_MANAGER_REPLICAS_ENABLED must be true or false".into()),
         }
-        let relay_address = super::required(lookup, "CHRONO_AGENT_MANAGER_RELAY_ADDRESS")?;
+        let relay_address = required(lookup, "CHRONO_AGENT_MANAGER_RELAY_ADDRESS")?;
         let parsed = url::Url::parse(&relay_address)
             .map_err(|_| "CHRONO_AGENT_MANAGER_RELAY_ADDRESS must be an absolute HTTP origin")?;
         if relay_address.len() > 2_048
@@ -36,7 +38,7 @@ impl AgentManagerReplicas {
         {
             return Err("CHRONO_AGENT_MANAGER_RELAY_ADDRESS must be a bounded HTTP origin without credentials or a path".into());
         }
-        let max_owned_agents = super::positive_u32(
+        let max_owned_agents = positive_u32(
             lookup,
             "CHRONO_AGENT_MANAGER_MAX_OWNED_AGENTS",
             DEFAULT_MAX_OWNED_AGENTS,

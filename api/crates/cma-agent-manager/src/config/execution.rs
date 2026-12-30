@@ -1,8 +1,8 @@
 use layer2_core::sandbox::ProvisioningExecution;
 
-use super::{parse_u64, value_or};
+use super::config_validation::{parse_u64, value_or};
 
-pub(super) fn from_lookup(
+pub fn from_lookup(
     lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
 ) -> Result<ProvisioningExecution, String> {
     let command_timeout_seconds = parse_u64(

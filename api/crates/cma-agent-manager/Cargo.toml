@@ -403,6 +403,25 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Read replica ownership limits, provisioning bounds, legal terms, and task experience policy."
+items = [
+    "config::agent_manager",
+    "config::agent_manager::AgentManagerReplicas",
+    "config::agent_manager::AgentManagerReplicas::defer_foreign_reconciliation",
+    "config::agent_manager::AgentManagerReplicas::from_lookup",
+    "config::agent_manager::AgentManagerReplicas::max_owned_agents",
+    "config::agent_manager::AgentManagerReplicas::relay_address",
+    "config::agent_manager::AgentManagerReplicas::skip_ineligible_reconciliation",
+    "config::execution",
+    "config::execution::from_lookup",
+    "config::legal_terms",
+    "config::legal_terms::from_lookup",
+    "config::task_experience",
+    "config::task_experience::from_lookup",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Read the Agent Manager request rate limits and anonymous public budgets."
 items = [
     "config::AnonymousPublicConfig",

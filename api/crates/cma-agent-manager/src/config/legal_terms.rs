@@ -6,9 +6,9 @@
 
 use layer2_core::legal_consent::LegalTerms;
 
-pub(super) const KEY: &str = "CHRONO_LEGAL_TERMS";
+const KEY: &str = "CHRONO_LEGAL_TERMS";
 
-pub(super) fn from_lookup(
+pub fn from_lookup(
     lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
 ) -> Result<Option<LegalTerms>, String> {
     let Some(value) = lookup(KEY)?.filter(|value| !value.is_empty()) else {

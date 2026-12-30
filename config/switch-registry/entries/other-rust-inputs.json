@@ -52,7 +52,7 @@
     {"key": "CHRONO_IDENTITY_EVENTS_SIGNING_SECRET", "site": {"path": "api/crates/cma/src/config/identity_events.rs", "symbol": "from_lookup"}, "category": "credential_reference"},
     {"key": "CHRONO_IDENTITY_EVENTS_SIGNING_SECRET", "site": {"path": "api/crates/cma/src/config/identity_events.rs", "symbol": "signing_secret"}, "category": "credential_reference"},
     {"key": "CHRONO_LEGACY_RECEIVER_IMAGE_PROOF", "site": {"path": "api/crates/cma/src/config/agent_sandbox.rs", "symbol": "legacy_receiver_image"}, "category": "configuration_parameter"},
-    {"key": "CHRONO_LEGAL_TERMS", "site": {"path": "api/crates/cma/src/config/legal_terms.rs", "symbol": "from_lookup"}, "category": "configuration_parameter"},
+    {"key": "CHRONO_LEGAL_TERMS", "site": {"path": "api/crates/cma-agent-manager/src/config/legal_terms.rs", "symbol": "from_lookup"}, "category": "configuration_parameter"},
     {"key": "CHRONO_MACHINE_RUNTIME_POINTER", "site": {"path": "api/crates/cma/src/runtime_pointer/registry.rs", "symbol": "from_lookup"}, "category": "configuration_parameter"},
     {"key": "CHRONO_MACHINE_SANDBOX_IMAGE", "site": {"path": "api/crates/cma/src/config/runtime.rs", "symbol": "from_lookup"}, "category": "configuration_parameter"},
     {"key": "CHRONO_MEASURED_INDEX_WRITER_FLOOR_SHA256", "site": {"path": "api/crates/cma/src/store/measured_capture/command.rs", "symbol": "indexed_store"}, "category": "configuration_parameter"},
