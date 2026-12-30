@@ -2,7 +2,10 @@ use super::*;
 use crate::store::sandbox_maintenance::mongo_integration_tests::fixture as seed_sandbox_and_agent;
 use layer2_core::agent_ownership::Authority;
 use layer3_adapter::owner_protocol::{ReceiverRevocation, TransportAuthority};
-use mongodb::{bson::doc, options::ClientOptions};
+use mongodb::{
+    bson::{doc, Bson},
+    options::ClientOptions,
+};
 use std::sync::atomic::AtomicUsize;
 use tokio::sync::Notify;
 
@@ -233,30 +236,68 @@ async fn supervisor_fatal_result_is_retained_after_successful_cleanup() {
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
 async fn drain_uses_durable_readback_and_retains_custody_if_withdrawal_failed() {
     const URI: &str = "CHRONO_TEST_MONGODB_FAILPOINT_URI";
-    for (command, expect_draining) in [("update", false), ("find", true)] {
+    // BadValue fails a staged write without a transient retry. A write concern
+    // error reports an uncertain result after the server has run the commit.
+    // Keep the latter armed for the same-transaction commit retries.
+    for (command, mode, fault, expect_draining) in [
+        (
+            "update",
+            Bson::Document(doc! {"times": 1_i32}),
+            doc! {"errorCode": 2_i32},
+            false,
+        ),
+        (
+            "commitTransaction",
+            Bson::String("alwaysOn".into()),
+            doc! {
+                "writeConcernError": {"code": 64_i32, "errmsg": "fixture commit acknowledgement"},
+                "errorLabels": ["UnknownTransactionCommitResult"],
+            },
+            true,
+        ),
+    ] {
         let (client, name, manager, authority, receiver) =
             fixture(false, false, MaintenancePolicy::ContainFailures, URI).await;
         manager.stop_admission();
         let admin = client.database("admin");
-        admin
-            .run_command(doc! {
-                "configureFailPoint": "failCommand",
-                "mode": {"times": 1_i32},
-                "data": {
-                    "failCommands": [command],
-                    "appName": &name,
-                    "namespace": format!("{name}.cma_agent_manager_members"),
-                    "errorCode": 112_i32,
-                },
-            })
+        let mut data = doc! {"failCommands": [command], "appName": &name};
+        if command == "update" {
+            data.insert("namespace", format!("{name}.cma_agent_manager_members"));
+        }
+        data.extend(fault);
+        let armed = admin
+            .run_command(doc! {"configureFailPoint": "failCommand", "mode": mode, "data": data})
             .await
             .unwrap();
-        receiver.resume.notify_one();
-        let result = manager.drain().await;
-        admin
-            .run_command(doc! { "configureFailPoint": "failCommand", "mode": "off" })
+        let drain = manager.drain();
+        tokio::pin!(drain);
+        let early_result = tokio::select! {
+            result = &mut drain => Some(result),
+            _ = receiver.entered.notified() => None,
+        };
+        // Once receiver cleanup begins, durable placement withdrawal was
+        // confirmed. Clear the commit fault before allowing lease release.
+        let cleared = admin
+            .run_command(doc! {"configureFailPoint": "failCommand", "mode": "off"})
             .await
             .unwrap();
+        let result = match early_result {
+            Some(result) => result,
+            None => {
+                receiver.resume.notify_one();
+                drain.await
+            }
+        };
+        let count = |reply: &mongodb::bson::Document| {
+            reply
+                .get_i64("count")
+                .or_else(|_| reply.get_i32("count").map(i64::from))
+                .unwrap()
+        };
+        assert!(
+            count(&cleared) > count(&armed),
+            "fixture must fault {command}"
+        );
         assert_eq!(result.is_ok(), expect_draining, "{result:?}");
         assert_eq!(
             receiver.calls.load(Ordering::Acquire),
