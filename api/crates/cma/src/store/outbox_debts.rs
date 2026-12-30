@@ -444,6 +444,7 @@ mod fields;
 mod home_state;
 use layer2_core::sandbox::RetirementAuthorityVersion;
 mod identity;
+mod pool_claim_diagnostic;
 mod pool_claim_guard;
 mod prepared_home;
 mod quota;
@@ -463,6 +464,7 @@ pub(crate) use home_state::{
 };
 use identity::{digest, nonempty};
 pub(crate) use identity::{DebtResource, GuardRef, Origin, PreparedMintIdentity};
+pub(crate) use pool_claim_diagnostic::PoolClaimDiagnostic;
 pub(crate) use pool_claim_guard::{
     PoolClaimCleanupPayload, PoolClaimSettlement, RollbackClaimGuardState,
     POOL_CLAIM_ADOPTED_EVIDENCE,

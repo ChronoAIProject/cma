@@ -35,7 +35,7 @@ use crate::{
     store::{
         durability::majority_collection,
         operation::OPERATIONS,
-        outbox_debts::{GuardOutcome, OutboxDebtStore},
+        outbox_debts::{GuardOutcome, OutboxDebtStore, PoolClaimDiagnostic},
         sandbox_mongo::MongoSandboxStore,
     },
 };
@@ -102,6 +102,10 @@ impl MongoWarmPoolV2Store {
 /// Durable Warm Pool v2 storage trait.
 #[async_trait::async_trait]
 pub(crate) trait WarmPoolV2Store: Send + Sync {
+    async fn pending_claim_diagnostics(
+        &self,
+        pool_id: &str,
+    ) -> Result<Vec<PoolClaimDiagnostic>, WarmPoolV2StoreError>;
     async fn bootstrap_seed_lane_releases(
         &self,
         agent_image: Option<&str>,
@@ -267,6 +271,14 @@ pub(crate) trait WarmPoolV2Store: Send + Sync {
 
 #[async_trait::async_trait]
 impl WarmPoolV2Store for MongoWarmPoolV2Store {
+    // formal: no decision — Forward the bounded read to the outbox store.
+    async fn pending_claim_diagnostics(
+        &self,
+        pool_id: &str,
+    ) -> Result<Vec<PoolClaimDiagnostic>, WarmPoolV2StoreError> {
+        Ok(self.outbox.pending_claim_diagnostics(pool_id).await?)
+    }
+
     async fn bootstrap_seed_lane_releases(
         &self,
         agent_image: Option<&str>,
