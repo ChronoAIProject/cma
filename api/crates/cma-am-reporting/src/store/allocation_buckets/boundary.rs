@@ -170,9 +170,7 @@ impl DayBucket {
         range: Range,
     ) -> allocation::Projection {
         let mut projection = allocation::project(state, events, range);
-        if range.from == self.day {
-            projection.prepend_boundary(&self.total.projection);
-        }
+        projection.prepend_boundary(&self.total.projection);
         projection
     }
 

@@ -1,0 +1,11 @@
+--- a/src/sandbox_metrics/allocation/midnight_spec.rs
++++ b/src/sandbox_metrics/allocation/midnight_spec.rs
+@@ -27,7 +27,7 @@
+ }
+ 
+ pub(crate) open spec fn tail_anchor_rule(last: Option<RevisionEdge>, revision: u64, allowed: bool) -> bool {
+-    allowed == (last is None || last->0.revision == revision)
++    allowed ==> (last is None || last->0.revision == revision)
+ }
+ 
+ pub(crate) open spec fn pushed_edge(before: RevisionSpan, edge: RevisionEdge, after: RevisionSpan) -> bool {

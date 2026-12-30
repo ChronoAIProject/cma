@@ -96,3 +96,40 @@ pub fn check_prepend_boundary(before: Continuity) {
 }
 
 } // verus!
+
+verus! {
+
+pub fn check_observed_edge() {
+    let empty = RevisionSpan { first: None, last: None, broken: false };
+    let initial = Continuity { boundary: 100, from: 100, to: 160,
+        observed: empty, with_start: empty, at_start: empty, tail_revision: None };
+    let first = RevisionEdge { revision: 7, start: 100, end: 160 };
+    let at_cut = RevisionEdge { revision: 6, start: 100, end: 100 };
+    let at_end = RevisionEdge { revision: 8, start: 160, end: 160 };
+    let spanning = RevisionEdge { revision: 9, start: 90, end: 170 };
+    let mut strict = initial;
+    let admitted = strict.observe(40, first, true, false);
+    let mut foreign = initial;
+    let boundary_only = foreign.observe(40, at_cut, false, false);
+    let mut outside = initial;
+    outside.observe(40, at_end, true, false);
+    let mut shared = initial;
+    shared.observe(40, spanning, true, false);
+    let mut overlap = initial;
+    let refused = overlap.observe(40, first, true, true);
+    assert(admitted && strict.observed.first == Some(first) && strict.observed.last == Some(first) && boundary_only && foreign.at_start.broken && foreign.at_start.first is None && outside.observed.last is None && shared.observed.last == Some(spanning) && !refused && overlap.observed.last is None); // checks observed_edge as allocation_midnight_observe with check_observed_edge in sandbox_metrics::allocation::tests::midnight_split_preserves_strict_outer_edges_gaps_and_a_spanning_revision
+}
+
+pub fn check_finalized_evidence() {
+    let six = RevisionEdge { revision: 6, start: 100, end: 100 };
+    let eight = RevisionEdge { revision: 8, start: 100, end: 160 };
+    let at_start = RevisionSpan { first: Some(six), last: Some(six), broken: false };
+    let observed = RevisionSpan { first: Some(eight), last: Some(eight), broken: false };
+    let empty = RevisionSpan { first: None, last: None, broken: false };
+    let mut split = Continuity { boundary: 100, from: 100, to: 160,
+        observed, with_start: empty, at_start, tail_revision: None };
+    split.finish();
+    assert(split.with_start.first == Some(six) && split.with_start.last == Some(eight) && split.with_start.broken && split.observed == observed); // checks finalized_evidence as allocation_midnight_finish with check_finalized_evidence in sandbox_metrics::allocation::tests::midnight_split_preserves_strict_outer_edges_gaps_and_a_spanning_revision
+}
+
+} // verus!

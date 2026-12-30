@@ -102,6 +102,45 @@ pub struct Continuity {
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 impl Continuity {
+    #[cfg_attr(verus_keep_ghost, verus_spec(scope_valid => ensures
+        observed_edge(*old(self), created_at, edge, owned, rejected, *final(self), scope_valid),
+    ))]
+    pub(crate) fn observe(
+        &mut self,
+        created_at: u64,
+        edge: RevisionEdge,
+        owned: bool,
+        rejected: bool,
+    ) -> bool {
+        if edge.start == self.boundary && edge.end == self.boundary {
+            if start_event(self.boundary, self.to, created_at, edge.start, edge.end) {
+                if owned {
+                    self.at_start.push(edge);
+                } else {
+                    self.at_start.broken = true;
+                }
+            }
+            return true;
+        }
+        if !owned || rejected {
+            return false;
+        }
+        let from = self.from.max(created_at);
+        if from < self.to && edge.start <= edge.end && from < edge.end && edge.start < self.to {
+            self.observed.push(edge);
+        }
+        true
+    }
+
+    #[cfg_attr(verus_keep_ghost, verus_spec(ensures
+        finalized_evidence(*old(self), *final(self)),
+    ))]
+    pub(crate) fn finish(&mut self) {
+        let mut joined = self.at_start;
+        joined.append(self.observed, None);
+        self.with_start = joined;
+    }
+
     #[cfg_attr(verus_keep_ghost, verus_spec(ensures
         prepended_evidence(*old(self), prepared, *final(self)),
     ))]

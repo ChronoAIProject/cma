@@ -69,4 +69,45 @@ pub(crate) open spec fn prepended_evidence(before: Continuity, prepared: Continu
     }
 }
 
+pub(crate) open spec fn observed_edge(
+    before: Continuity, created_at: u64, edge: RevisionEdge, owned: bool, rejected: bool,
+    after: Continuity, scope_valid: bool,
+) -> bool {
+    let at_boundary = edge.start == before.boundary && edge.end == before.boundary;
+    let from = if before.from >= created_at { before.from } else { created_at };
+    let selected = from < before.to && edge.start <= edge.end
+        && from < edge.end && edge.start < before.to;
+    &&& after.from == before.from
+    &&& after.to == before.to
+    &&& after.boundary == before.boundary
+    &&& after.with_start == before.with_start
+    &&& after.tail_revision == before.tail_revision
+    &&& scope_valid == (at_boundary || (owned && !rejected))
+    &&& if at_boundary && created_at < before.boundary && before.boundary < before.to {
+        if owned {
+            pushed_edge(before.at_start, edge, after.at_start)
+        } else {
+            after.at_start.broken && after.at_start.first == before.at_start.first
+                && after.at_start.last == before.at_start.last
+        }
+    } else {
+        after.at_start == before.at_start
+    }
+    &&& if !at_boundary && owned && !rejected && selected {
+        pushed_edge(before.observed, edge, after.observed)
+    } else {
+        after.observed == before.observed
+    }
+}
+
+pub(crate) open spec fn finalized_evidence(before: Continuity, after: Continuity) -> bool {
+    &&& after.from == before.from
+    &&& after.to == before.to
+    &&& after.boundary == before.boundary
+    &&& after.at_start == before.at_start
+    &&& after.observed == before.observed
+    &&& after.tail_revision == before.tail_revision
+    &&& appended_span(before.at_start, before.observed, None, after.with_start)
+}
+
 } // verus!

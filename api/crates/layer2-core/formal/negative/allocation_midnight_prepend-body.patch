@@ -1,0 +1,11 @@
+--- a/src/sandbox_metrics/allocation/midnight.rs
++++ b/src/sandbox_metrics/allocation/midnight.rs
+@@ -147,7 +147,7 @@
+     pub(crate) fn prepend(&mut self, prepared: Self) {
+         if self.boundary == prepared.boundary {
+             let mut combined = prepared.at_start;
+-            combined.append(self.at_start, None);
++            combined.append(self.observed, None);
+             self.at_start = combined;
+             combined.append(self.observed, None);
+             self.with_start = combined;

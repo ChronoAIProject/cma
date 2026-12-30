@@ -1,5 +1,0 @@
---- a/src/sandbox_metrics/allocation/midnight_spec.rs
-+++ b/src/sandbox_metrics/allocation/midnight_spec.rs
-@@ -35,1 +35,1 @@
--    &&& after.last == Some(edge)
-+    &&& after.last is Some

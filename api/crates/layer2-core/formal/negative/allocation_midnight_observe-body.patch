@@ -1,0 +1,11 @@
+--- a/src/sandbox_metrics/allocation/midnight.rs
++++ b/src/sandbox_metrics/allocation/midnight.rs
+@@ -126,7 +126,7 @@
+             return false;
+         }
+         let from = self.from.max(created_at);
+-        if from < self.to && edge.start <= edge.end && from < edge.end && edge.start < self.to {
++        if from < self.to && edge.start <= edge.end && from < edge.end && edge.end < self.to {
+             self.observed.push(edge);
+         }
+         true

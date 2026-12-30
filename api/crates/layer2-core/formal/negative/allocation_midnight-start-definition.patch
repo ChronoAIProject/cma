@@ -1,5 +1,0 @@
---- a/src/sandbox_metrics/allocation/midnight_spec.rs
-+++ b/src/sandbox_metrics/allocation/midnight_spec.rs
-@@ -13,1 +13,1 @@
--    selected == (created_at < from < to && start == from && end == from)
-+    selected ==> (created_at < from < to && start == from && end == from)

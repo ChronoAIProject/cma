@@ -1,5 +1,0 @@
---- a/src/sandbox_metrics/allocation/midnight.rs
-+++ b/src/sandbox_metrics/allocation/midnight.rs
-@@ -33,1 +33,1 @@
--    created_at < from && from < to && start == from && end == from
-+    created_at <= from && from < to && start == from && end == from

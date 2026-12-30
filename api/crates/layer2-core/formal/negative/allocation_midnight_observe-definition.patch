@@ -1,0 +1,11 @@
+--- a/src/sandbox_metrics/allocation/midnight_spec.rs
++++ b/src/sandbox_metrics/allocation/midnight_spec.rs
+@@ -94,7 +94,7 @@
+         after.at_start == before.at_start
+     }
+     &&& if !at_boundary && owned && !rejected && selected {
+-        pushed_edge(before.observed, edge, after.observed)
++        true
+     } else {
+         after.observed == before.observed
+     }

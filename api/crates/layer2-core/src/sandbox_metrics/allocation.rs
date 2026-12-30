@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 mod midnight;
 mod revision_chain;
 pub use midnight::Continuity;
-use midnight::{start_event, tail_anchored, RevisionEdge};
+use midnight::{tail_anchored, RevisionEdge};
 #[cfg(test)]
 mod tests;
 use revision_chain::RevisionChain;
@@ -61,42 +61,17 @@ pub fn project(state: &SandboxUsage, events: &[UsageEvent], range: Range) -> Pro
             end: event.ended_at,
         };
         let owned = event.sandbox_id == state.sandbox_id && event.owner == state.owner;
-        if edge.start == continuity.boundary && edge.end == continuity.boundary {
-            if start_event(
-                continuity.boundary,
-                range.to,
-                state.created_at,
-                edge.start,
-                edge.end,
-            ) {
-                if owned {
-                    continuity.at_start.push(edge);
-                } else {
-                    continuity.at_start.broken = true;
-                }
-            }
-            continue;
-        }
-        if !owned {
-            out.complete = false;
-            continue;
-        }
         let clipped = Range {
-            from: event.started_at,
-            to: event.ended_at,
+            from: edge.start,
+            to: edge.end,
         }
         .intersect(range);
         let seconds = clipped.seconds();
-        if seconds > 0 && (clipped.from < end || event.kind == UsageEventKind::Baseline) {
+        let rejected =
+            seconds > 0 && (clipped.from < end || event.kind == UsageEventKind::Baseline);
+        if !continuity.observe(state.created_at, edge, owned, rejected) {
             out.complete = false;
             continue;
-        }
-        if range.from < range.to
-            && edge.start <= edge.end
-            && range.from < edge.end
-            && edge.start < range.to
-        {
-            continuity.observed.push(edge);
         }
         revisions = revisions.observe(
             range.from,
@@ -144,8 +119,7 @@ pub fn project(state: &SandboxUsage, events: &[UsageEvent], range: Range) -> Pro
     out.complete &= revisions.complete(out.unknown_seconds)
         && (range.from >= state.tracking_started_at || state.complete_lifecycle);
     expect(&mut expectations, end, range.to, None);
-    continuity.with_start = continuity.at_start;
-    continuity.with_start.append(continuity.observed, None);
+    continuity.finish();
     Projection {
         period: out,
         expectations,
