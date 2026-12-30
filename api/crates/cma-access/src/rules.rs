@@ -6,7 +6,7 @@ use cma_runtime_wire::resource_execution_protocol::{
 use cma_sandbox_domain::access_audit::ResourceAuthorizationAudit;
 use cma_types::{
     resource_access::{
-        AccessError, AccessPurpose, CredentialSource, ResourceActor, ResourceAuthorityObservation,
+        AccessError, AccessPurpose, CredentialContext, CredentialSource, ResourceActor, ResourceAuthorityObservation,
         ResourceCapability, ResourceOwner, ResourceSelector, ResourceTarget, ShareMode,
     },
     AgentId, Capability, SandboxId, SubjectId,
@@ -181,16 +181,20 @@ pub fn grants_personal_owner(same_subject: bool, authorized: bool) -> bool {
     same_subject && authorized
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures current_opening(same_source, same_subject, out)))]
-pub fn opening_covers(same_source: bool, same_subject: bool) -> bool {
-    same_subject && same_source
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures current_opening(same_source, retained, requested, out)))]
+pub fn opening_covers(same_source: bool, retained: &SubjectId, requested: &SubjectId) -> bool {
+    same_subject(retained, requested) && same_source
 }
 
 // Rule — Only a matching subject may attempt the claim. Return success exactly
 // when the claim changes from available to consumed.
-#[cfg_attr(verus_keep_ghost, verus_spec(out => requires same_subject ==> swap_claimed.requires(()), ensures standing_claim_result(same_subject, swap_claimed, out)))]
-pub fn claim_standing(same_subject: bool, swap_claimed: impl FnOnce() -> bool) -> bool {
-    if !same_subject {
+#[cfg_attr(verus_keep_ghost, verus_spec(out => requires retained.0@ == requested.0@ ==> swap_claimed.requires(()), ensures standing_claim_result(retained, requested, swap_claimed, out)))]
+pub fn claim_standing(
+    retained: &SubjectId,
+    requested: &SubjectId,
+    swap_claimed: impl FnOnce() -> bool,
+) -> bool {
+    if !same_subject(retained, requested) {
         return false;
     }
     !swap_claimed()
@@ -685,14 +689,19 @@ pub fn actor_delegation(actor: &ResourceActor) -> Option<&str> {
     }
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures retained_principal(unexpired, valid_custody, credential_subject, actor_subject, out)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures retained_principal(request_window, credential, caller, actor, out)))]
 pub fn principal_identity(
-    unexpired: bool,
-    valid_custody: bool,
-    credential_subject: bool,
-    actor_subject: bool,
+    request_window: Option<(i128, i128)>,
+    credential: &CredentialContext,
+    caller: &SubjectId,
+    actor: &ResourceActor,
 ) -> bool {
-    unexpired && valid_custody && credential_subject && actor_subject
+    if matches!(request_window, Some((observed, expires)) if observed >= expires) {
+        return false;
+    }
+    credential.validate().is_ok()
+        && same_subject(caller, &credential.subject)
+        && principal_actor_matches(actor, caller)
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures delegated_principal(actor_grant, matching_custody, delegated_custody, out)))]
@@ -769,9 +778,9 @@ pub fn authorize_principal(
     )
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures request_bound_authority(purpose, unexpired, out)))]
-pub fn short_read_allowed<T>(purpose: AccessPurpose<T>, unexpired: bool) -> bool {
-    matches!(purpose, AccessPurpose::Read) && unexpired
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures request_bound_authority(purpose, now, expires_at, out)))]
+pub fn short_read_allowed<T>(purpose: AccessPurpose<T>, now: i128, expires_at: i128) -> bool {
+    matches!(purpose, AccessPurpose::Read) && now < expires_at
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -1246,32 +1255,27 @@ pub fn membership_current(facts: MembershipFreshness, max_age_nanos: u128) -> bo
 }
 
 // Rule — Select the earlier clock deadline and keep a new deadline when none is retained.
-#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures earliest_deadline_rule(retained, supplied, supplied_earlier, out)))]
-pub fn earliest_deadline<T>(retained: Option<T>, supplied: T, supplied_earlier: bool) -> T {
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures earliest_deadline_rule(retained, supplied, out)))]
+pub fn earliest_deadline<T>(retained: Option<(i128, T)>, supplied: (i128, T)) -> T {
     match retained {
-        Some(retained) if !supplied_earlier => retained,
-        _ => supplied,
+        Some((offset, clock)) if offset < supplied.0 => clock,
+        _ => supplied.1,
     }
 }
 
 // Rule — An identified organization needs positive remaining observation and credential lifetimes.
-#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures membership_expiry_rule(organization_named, observation_limit, credential_limit, observation_live, credential_live, credential_earlier, out)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures membership_expiry_rule(organization_named, observed_at, observation_limit, credential_limit, out)))]
 pub fn membership_expiry<T>(
     organization_named: bool,
-    observation_limit: Option<T>,
-    credential_limit: T,
-    observation_live: bool,
-    credential_live: bool,
-    credential_earlier: bool,
+    observed_at: i128,
+    observation_limit: Option<(i128, T)>,
+    credential_limit: (i128, T),
 ) -> Option<T> {
-    if !organization_named || !observation_live || !credential_live || observation_limit.is_none() {
+    let limit = observation_limit?;
+    if !organization_named || observed_at >= limit.0 || observed_at >= credential_limit.0 {
         return None;
     }
-    Some(earliest_deadline(
-        observation_limit,
-        credential_limit,
-        credential_earlier,
-    ))
+    Some(earliest_deadline(Some(credential_limit), limit))
 }
 
 // Rule — Distinct protected capabilities cannot authorize one another.

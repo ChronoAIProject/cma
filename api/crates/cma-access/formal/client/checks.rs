@@ -3,7 +3,7 @@ use cma_runtime_wire::resource_execution_protocol::{Digest, EffectOutcome, Execu
 
 use cma_types::{
     resource_access::{
-        AccessError, AccessPurpose, CredentialSource, ResourceActor, ResourceAuthorityObservation, ResourceAuthorizationBasis, ResourceCapability, ResourceOwner, ResourceSelector, ResourceTarget, ShareMode,
+        AccessError, AccessPurpose, CredentialContext, CredentialSource, ResourceActor, ResourceAuthorityObservation, ResourceAuthorizationBasis, ResourceCapability, ResourceOwner, ResourceSelector, ResourceTarget, ShareMode,
     },
     AgentId, Capability, LaunchId, SandboxId, SubjectId,
 };
@@ -389,14 +389,17 @@ pub fn check_selected_membership_result() {
 }
 
 pub fn check_standing_claim_result() {
+    proof { reveal_strlit("amy"); reveal_strlit("ben"); }
+    let amy = SubjectId("amy".to_string());
+    let ben = SubjectId("ben".to_string());
     let unavailable = || -> (old: bool) requires false ensures !old { false };
-    let foreign = claim_standing(false, unavailable);
+    let foreign = claim_standing(&amy, &ben, unavailable);
     assert(!foreign); // checks standing_claim_result with check_standing_claim_result in standing::deferred_scope_preserves_denial_order_and_does_not_publish_it
     let unclaimed = || -> (old: bool) ensures !old { false };
-    let first = claim_standing(true, unclaimed);
+    let first = claim_standing(&amy, &amy, unclaimed);
     assert(first);
     let already_claimed = || -> (old: bool) ensures old { true };
-    let repeated = claim_standing(true, already_claimed);
+    let repeated = claim_standing(&amy, &amy, already_claimed);
     assert(!repeated);
 }
 
@@ -499,13 +502,17 @@ pub fn check_claimed_standing_result() {
     assert(available == Ok(()));
 }
 
-pub fn check_earliest_deadline_rule() {
-    let shortened = earliest_deadline(Some(60_u8), 30, true);
-    assert(shortened == 30); // checks earliest_deadline_rule with check_earliest_deadline_rule in authorization::tightening_membership_deadline_never_extends_it
-    let unchanged = earliest_deadline(Some(30_u8), 60, false);
-    assert(unchanged == 30);
-    let first = earliest_deadline(None, 60_u8, false);
-    assert(first == 60);
+pub fn check_earliest_deadline_rule(retained: Option<(i128, u32)>, supplied: (i128, u32)) {
+    let shortened = earliest_deadline(Some((60, 11u32)), (30, 22u32));
+    let unchanged = earliest_deadline(Some((30, 11u32)), (60, 22u32));
+    let tied = earliest_deadline(Some((30, 11u32)), (30, 22u32));
+    let first = earliest_deadline(None, (60, 22u32));
+    assert(shortened == 22 && unchanged == 11 && tied == 22 && first == 22); // checks earliest_deadline_rule with check_earliest_deadline_rule in authorization::tightening_membership_deadline_never_extends_it
+    let before_epoch = earliest_deadline(Some((-1, 11u32)), (0, 22u32));
+    assert(before_epoch == 11);
+    let result = earliest_deadline(retained, supplied);
+    assert(retained is Some && retained->Some_0.0 < supplied.0 ==> result == retained->Some_0.1);
+    assert(retained is Some && supplied.0 <= retained->Some_0.0 ==> result == supplied.1);
 }
 
 pub fn check_request_bound_expiration_result() {
@@ -537,17 +544,23 @@ pub fn check_credential_deadline_result() {
     assert(expired_or_overflow == 41);
 }
 
-pub fn check_membership_expiry_rule() {
-    let credential_cap = membership_expiry(true, Some(60_u8), 30, true, true, true);
-    assert(credential_cap == Some(30)); // checks membership_expiry_rule with check_membership_expiry_rule in authorization::membership_constructor_caps_lifetime_and_refuses_empty_windows
-    let observation_cap = membership_expiry(true, Some(60_u8), 80, true, true, false);
-    assert(observation_cap == Some(60));
-    let at_expiry = membership_expiry(true, Some(60_u8), 0, true, false, true);
-    assert(at_expiry is None);
-    let overflow = membership_expiry(true, None, 30_u8, false, true, false);
+pub fn check_membership_expiry_rule(
+    named: bool, observed: i128, limit: Option<(i128, u32)>, credential: (i128, u32),
+) {
+    let credential_cap = membership_expiry(true, 0, Some((60, 11u32)), (30, 22u32));
+    let observation_cap = membership_expiry(true, 0, Some((60, 11u32)), (80, 22u32));
+    let tied = membership_expiry(true, 0, Some((60, 11u32)), (60, 22u32));
+    let at_expiry = membership_expiry(true, 0, Some((60, 11u32)), (0, 22u32));
+    assert(credential_cap == Some(22u32) && observation_cap == Some(11u32) && tied == Some(11u32) && at_expiry is None); // checks membership_expiry_rule with check_membership_expiry_rule in authorization::membership_constructor_caps_lifetime_and_refuses_empty_windows
+    let overflow = membership_expiry(true, 0, None, (30, 22u32));
     assert(overflow is None);
-    let unnamed = membership_expiry(false, Some(60_u8), 30, true, true, true);
+    let unnamed = membership_expiry(false, 0, Some((60, 11u32)), (30, 22u32));
     assert(unnamed is None);
+    let expiry = membership_expiry(named, observed, limit, credential);
+    assert(expiry is Some <==> named && limit is Some
+        && observed < limit->Some_0.0 && observed < credential.0);
+    assert(expiry is Some && limit->Some_0.0 <= credential.0 ==> expiry == Some(limit->Some_0.1));
+    assert(expiry is Some && credential.0 < limit->Some_0.0 ==> expiry == Some(credential.1));
 }
 
 pub fn check_opening_availability(source: u16, subject: u32) {
@@ -781,13 +794,18 @@ pub fn check_personal_owner() {
     assert(!unauthorized);
 }
 
-pub fn check_opening_scope() {
-    let other_subject = opening_covers(true, false);
+pub fn check_opening_scope(same_source: bool, retained: &SubjectId, requested: &SubjectId) {
+    proof { reveal_strlit("amy"); reveal_strlit("ben"); }
+    let amy = SubjectId("amy".to_string());
+    let ben = SubjectId("ben".to_string());
+    let other_subject = opening_covers(true, &amy, &ben);
     assert(!other_subject); // checks current_opening with check_opening_scope in standing::opening_reuses_only_the_same_source_and_subject
-    let other_source = opening_covers(false, true);
+    let other_source = opening_covers(false, &amy, &amy);
     assert(!other_source);
-    let valid = opening_covers(true, true);
+    let valid = opening_covers(true, &amy, &amy);
     assert(valid);
+    let covered = opening_covers(same_source, retained, requested);
+    assert(covered <==> same_source && retained.0@ == requested.0@);
 }
 
 pub fn check_revocation_stage() {
@@ -1001,11 +1019,30 @@ pub fn check_actor_delegation_identity() {
     assert(absent.is_none());
 }
 
-pub fn check_principal_identity() {
-    let mismatch = principal_identity(true, true, true, false);
+pub fn check_principal_identity(
+    caller: &SubjectId, credential: &CredentialContext, actor: &ResourceActor,
+    foreign_actor: &ResourceActor,
+)
+    requires
+        cma_types::resource_access::credential_validation(credential, Ok(())),
+        caller.0@ == credential.subject.0@,
+        match actor {
+            ResourceActor::Trigger { subject, .. } => subject.0@ == caller.0@,
+            _ => false,
+        },
+        match foreign_actor {
+            ResourceActor::Trigger { subject, .. } => subject.0@ != caller.0@,
+            _ => false,
+        },
+{
+    let mismatch = principal_identity(None, credential, caller, foreign_actor);
     assert(!mismatch); // checks retained_principal with check_principal_identity in authorization::channel_and_delegation_attribution_cannot_become_an_ambient_owner
-    let valid = principal_identity(true, true, true, true);
-    assert(valid);
+    let retained = principal_identity(None, credential, caller, actor);
+    assert(retained);
+    let expired = principal_identity(Some((40, 40)), credential, caller, actor);
+    assert(!expired);
+    let live = principal_identity(Some((39, 40)), credential, caller, actor);
+    assert(live);
 }
 
 pub fn check_delegation() {
@@ -1055,13 +1092,15 @@ pub fn check_principal_custody() {
     assert(permitted);
 }
 
-pub fn check_short_read() {
-    let expired = short_read_allowed(AccessPurpose::<u32>::Read, false);
+pub fn check_short_read(purpose: AccessPurpose<u32>, now: i128, expires_at: i128) {
+    let expired = short_read_allowed(AccessPurpose::<u32>::Read, 12, 12);
     assert(!expired); // checks request_bound_authority with check_short_read in request_read::short_read_authority_never_inherits_owner_write_capabilities_or_unbounded_lifetime
-    let live = short_read_allowed(AccessPurpose::<u32>::Read, true);
+    let live = short_read_allowed(AccessPurpose::<u32>::Read, 11, 12);
     assert(live);
-    let mutation = short_read_allowed(AccessPurpose::Mutation { started_at: 7u32 }, true);
+    let mutation = short_read_allowed(AccessPurpose::Mutation { started_at: 7u32 }, 11, 12);
     assert(!mutation);
+    let accepted = short_read_allowed(purpose, now, expires_at);
+    assert(accepted <==> purpose is Read && now < expires_at);
 }
 
 }

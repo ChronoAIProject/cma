@@ -1,13 +1,7 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -177,8 +177,8 @@
- pub open spec fn earliest_deadline_rule<T>(
-     retained: Option<T>, supplied: T, supplied_earlier: bool, out: T,
- ) -> bool {
--    &&& (retained is Some && !supplied_earlier ==> out == retained->Some_0)
--    &&& (retained is None || supplied_earlier ==> out == supplied)
-+    &&& (retained is Some && supplied_earlier ==> out == retained->Some_0)
-+    &&& (retained is None || !supplied_earlier ==> out == supplied)
+@@ -1296,3 +1296,3 @@
+     &&& (retained_is_earlier ==> out == retained->Some_0.1)
+-    &&& (!retained_is_earlier ==> out == supplied.1)
++    &&& (retained is Some && !retained_is_earlier ==> out == supplied.1)
  }
-
- pub open spec fn membership_expiry_rule<T>(

@@ -1,4 +1,4 @@
-use std::time::SystemTime;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use cma_types::{Caller, SubjectId};
 
@@ -8,6 +8,14 @@ use crate::rules::{self, MembershipFreshness};
 use cma_types::resource_access::{
     CredentialContext, CredentialSource, MembershipError, OrganizationRole, MAX_MEMBERSHIP_AGE,
 };
+
+// formal: blocked — Read a signed offset around the Unix epoch. | clock projection | SystemTime::duration_since and SystemTimeError::duration supply the opaque time offset used by membership_expiry and earliest_deadline. | authorization::membership_constructor_caps_lifetime_and_refuses_empty_windows
+pub(crate) fn wall_nanos(time: SystemTime) -> i128 {
+    match time.duration_since(UNIX_EPOCH) {
+        Ok(elapsed) => elapsed.as_nanos() as i128,
+        Err(before) => -(before.duration().as_nanos() as i128),
+    }
+}
 
 /// A live provider observation bound to the exact requesting authority. The
 /// start time bounds the observation even if the provider response is delayed.
@@ -32,14 +40,14 @@ impl OrganizationMembership {
         credential_expires_at: SystemTime,
     ) -> Result<Self, MembershipError> {
         credential.validate()?;
-        let observation_limit = observed_at.checked_add(MAX_MEMBERSHIP_AGE);
+        let observation_limit = observed_at
+            .checked_add(MAX_MEMBERSHIP_AGE)
+            .map(|limit| (wall_nanos(limit), limit));
         let expires_at = rules::membership_expiry(
             !organization.as_str().trim().is_empty(),
+            wall_nanos(observed_at),
             observation_limit,
-            credential_expires_at,
-            observation_limit.is_some_and(|limit| observed_at < limit),
-            observed_at < credential_expires_at,
-            observation_limit.is_some_and(|limit| credential_expires_at < limit),
+            (wall_nanos(credential_expires_at), credential_expires_at),
         )
         .ok_or(MembershipError::InvalidEvidence)?;
         Ok(Self {
@@ -58,9 +66,7 @@ impl OrganizationMembership {
     /// Tighten the lifetime to include provider IO. This can never extend it.
     // formal: core — Compare the existing Tokio deadline with the supplied deadline and retain the earlier value. | rules::earliest_deadline
     pub fn bound_monotonic_deadline(&mut self, deadline: tokio::time::Instant) {
-        let retained = self.monotonic_deadline;
-        self.monotonic_deadline =
-            rules::earliest_deadline(Some(retained), deadline, deadline < retained);
+        self.monotonic_deadline = earliest_monotonic(Some(self.monotonic_deadline), deadline);
     }
 
     // formal: no decision — Return the retained monotonic deadline.
@@ -89,6 +95,21 @@ impl OrganizationMembership {
     }
 }
 
+// formal: core — Convert the two Tokio instants into a signed offset and select the earlier instant. | rules::earliest_deadline
+pub(crate) fn earliest_monotonic(
+    retained: Option<tokio::time::Instant>,
+    supplied: tokio::time::Instant,
+) -> tokio::time::Instant {
+    let retained = retained.map(|clock| {
+        let offset = match clock.into_std().checked_duration_since(supplied.into_std()) {
+            Some(duration) => duration.as_nanos() as i128,
+            None => -(supplied.duration_since(clock).as_nanos() as i128),
+        };
+        (offset, clock)
+    });
+    rules::earliest_deadline(retained, (0, supplied))
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 /// Trusted request context. A failed organization lookup does not remove
 /// independent personal access, and custody remains with the actual caller.
@@ -115,17 +136,15 @@ impl CallerContext {
 
     /// Attribution is supplied by trusted authentication, including explicitly
     /// verified retained actor grants. Channel metadata alone is not a principal.
-    // formal: blocked — Bind eligibility to credential, caller, actor and delegated custody exactly. | credential custody | SystemTime::now supplies request expiry and CredentialSource::delegated derives the trusted grant identity through Sha256. principal_actor_matches, actor_delegation, principal_identity and authorize_principal check attribution, identity and delegation custody in order. | authorization::channel_and_delegation_attribution_cannot_become_an_ambient_owner
+    // formal: blocked — Bind eligibility to credential, caller, actor and delegated custody exactly. | SystemTime and SHA-256 | principal_identity checks the actual identity and projected wall time before authorize_principal and delegation_custody check the attributed grant. | authorization::channel_and_delegation_attribution_cannot_become_an_ambient_owner
     pub fn validate_principal(&self) -> bool {
-        let unexpired = rules::request_bound_expiration(&self.credential_source)
-            .is_none_or(|expires_at| expires_at > SystemTime::now());
-        let valid_custody = unexpired && self.credential.validate().is_ok();
-        let actor = rules::principal_actor_matches(&self.actor, &self.caller.subject);
+        let request_window = rules::request_bound_expiration(&self.credential_source)
+            .map(|expires_at| (wall_nanos(SystemTime::now()), wall_nanos(expires_at)));
         let identity = rules::principal_identity(
-            unexpired,
-            valid_custody,
-            rules::same_subject(&self.caller.subject, &self.credential.subject),
-            actor,
+            request_window,
+            &self.credential,
+            &self.caller.subject,
+            &self.actor,
         );
         rules::authorize_principal(identity, || {
             let grant = rules::actor_delegation(&self.actor).map(CredentialSource::delegated);
@@ -184,5 +203,22 @@ mod delegation_tests {
             delegation_id: None,
         };
         assert!(!changed.validate_principal());
+    }
+
+    #[test]
+    fn request_bound_principal_checks_expiry_and_the_actual_credential_fields() {
+        let mut value = context();
+        value.actor = ResourceActor::Human {
+            subject: value.caller.subject.clone(),
+        };
+        let now = SystemTime::now();
+        let future = now + std::time::Duration::from_secs(3600);
+        value.credential_source = CredentialSource::RequestBoundRead { expires_at: future };
+        assert!(value.validate_principal());
+        value.credential_source = CredentialSource::RequestBoundRead { expires_at: now };
+        assert!(!value.validate_principal());
+        value.credential_source = CredentialSource::RequestBoundRead { expires_at: future };
+        value.credential.issuer.clear();
+        assert!(!value.validate_principal());
     }
 }

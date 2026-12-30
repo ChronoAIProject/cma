@@ -88,7 +88,11 @@ impl AccessDecision {
             return Self::evaluate_authority(context, scope, shares, purpose, now)
                 .map(|(result, _)| result);
         };
-        if !rules::short_read_allowed(purpose, expires_at > now) {
+        if !rules::short_read_allowed(
+            purpose,
+            crate::context::wall_nanos(now),
+            crate::context::wall_nanos(expires_at),
+        ) {
             return Ok(Self::EMPTY);
         }
         let (mut result, granted) = Self::evaluate_authority(context, scope, shares, purpose, now)?;
@@ -96,7 +100,10 @@ impl AccessDecision {
         result.capabilities = enabled(granted).collect();
         result.independent = enabled(independent).collect();
         if let Some(deadline) = context.credential_deadline() {
-            result.deadline = Some(earliest_clock_deadline(result.deadline, deadline));
+            result.deadline = Some(crate::context::earliest_monotonic(
+                result.deadline,
+                deadline,
+            ));
         }
         result.revalidate_at = Some(earliest_clock_deadline(result.revalidate_at, expires_at));
         Ok(result)
@@ -368,7 +375,7 @@ impl AccessDecision {
     // formal: core — Retain the earliest wall and monotonic revocation deadlines separately. | rules::earliest_deadline
     fn observe(&mut self, expires: SystemTime, deadline: tokio::time::Instant) {
         self.revalidate_at = Some(earliest_clock_deadline(self.revalidate_at, expires));
-        self.deadline = Some(earliest_clock_deadline(self.deadline, deadline));
+        self.deadline = Some(crate::context::earliest_monotonic(self.deadline, deadline));
     }
 
     // formal: core — Add the proved owner capabilities to the retained BTreeSet. | rules::owner_grant
@@ -383,9 +390,11 @@ fn enabled(grant: CapabilityGrant) -> impl Iterator<Item = ResourceCapability> {
 }
 
 // formal: core — Compare the supplied clock value with the retained bound and choose the exact earlier value. | rules::earliest_deadline
-fn earliest_clock_deadline<T: Ord + Copy>(retained: Option<T>, supplied: T) -> T {
-    let supplied_earlier = retained.is_some_and(|old| supplied < old);
-    rules::earliest_deadline(retained, supplied, supplied_earlier)
+fn earliest_clock_deadline(retained: Option<SystemTime>, supplied: SystemTime) -> SystemTime {
+    rules::earliest_deadline(
+        retained.map(|clock| (crate::context::wall_nanos(clock), clock)),
+        (crate::context::wall_nanos(supplied), supplied),
+    )
 }
 
 // formal: blocked — Require unique current evidence for the organization, also checking mutation start time. | resource grants | membership_match selects the first matching index and detects duplicates. resolve_membership proves the exact borrowed observation or refusal under the retained facts. SystemTime and Tokio Instant supply the clocks. membership_in_operation proves both required mutation time comparisons before resolve_membership decides. | authorization::identity_issuer_credential_and_org_evidence_cannot_cross_boundaries

@@ -51,9 +51,11 @@ pub open spec fn retained_inventory_ids<T>(
 }
 
 #[verifier::prophetic]
-pub open spec fn standing_claim_result<F: FnOnce() -> bool>(same: bool, swap: F, out: bool) -> bool {
-    &&& (!same ==> !out)
-    &&& (same ==> swap.ensures((), !out))
+pub open spec fn standing_claim_result<F: FnOnce() -> bool>(
+    retained: &SubjectId, requested: &SubjectId, swap: F, out: bool,
+) -> bool {
+    &&& (retained.0@ != requested.0@ ==> !out)
+    &&& (retained.0@ == requested.0@ ==> swap.ensures((), !out))
 }
 
 pub open spec fn opening_authorization_rule<T>(source: &CredentialSource<T>, covered: bool, out: OpeningAuthorization) -> bool {
@@ -146,8 +148,10 @@ pub open spec fn owner_capability(same_subject: bool, authorized: bool, out: boo
     &&& (!out ==> !same_subject || !authorized)
 }
 
-pub open spec fn current_opening(same_source: bool, same_subject: bool, out: bool) -> bool {
-    !out <==> !same_source || !same_subject
+pub open spec fn current_opening(
+    same_source: bool, retained: &SubjectId, requested: &SubjectId, out: bool,
+) -> bool {
+    out <==> same_source && retained.0@ == requested.0@
 }
 
 pub open spec fn status_stage(
@@ -383,9 +387,13 @@ pub open spec fn actor_delegation_identity(actor: &ResourceActor, out: Option<&s
 }
 
 pub open spec fn retained_principal(
-    unexpired: bool, valid_custody: bool, credential_subject: bool, actor_subject: bool, out: bool,
+    request_window: Option<(i128, i128)>, credential: &CredentialContext,
+    caller: &SubjectId, actor: &ResourceActor, out: bool,
 ) -> bool {
-    !out <==> !unexpired || !valid_custody || !credential_subject || !actor_subject
+    let live = request_window is None || request_window->Some_0.0 < request_window->Some_0.1;
+    let fields = cma_types::resource_access::credential_validation(credential, Ok(()));
+    out <==> live && fields && caller.0@ == credential.subject.0@
+        && principal_actor_identity(actor, caller, true)
 }
 
 pub open spec fn delegated_principal(
@@ -421,8 +429,8 @@ pub open spec fn principal_custody<F: FnOnce() -> DelegationCustody>(
     })
 }
 
-pub open spec fn request_bound_authority<T>(purpose: AccessPurpose<T>, unexpired: bool, out: bool) -> bool {
-    out <==> purpose is Read && unexpired
+pub open spec fn request_bound_authority<T>(purpose: AccessPurpose<T>, now: i128, expires_at: i128, out: bool) -> bool {
+    out <==> purpose is Read && now < expires_at
 }
 
 pub open spec fn capability_groups(
@@ -730,19 +738,24 @@ pub open spec fn current_membership(facts: MembershipFreshness, max_age_nanos: u
 }
 
 pub open spec fn earliest_deadline_rule<T>(
-    retained: Option<T>, supplied: T, supplied_earlier: bool, out: T,
+    retained: Option<(i128, T)>, supplied: (i128, T), out: T,
 ) -> bool {
-    &&& (retained is Some && !supplied_earlier ==> out == retained->Some_0)
-    &&& (retained is None || supplied_earlier ==> out == supplied)
+    let retained_is_earlier = retained is Some && retained->Some_0.0 < supplied.0;
+    &&& (retained_is_earlier ==> out == retained->Some_0.1)
+    &&& (!retained_is_earlier ==> out == supplied.1)
 }
 
 pub open spec fn membership_expiry_rule<T>(
-    organization_named: bool, observation_limit: Option<T>, credential_limit: T,
-    observation_live: bool, credential_live: bool, credential_earlier: bool, out: Option<T>,
+    organization_named: bool, observed_at: i128, observation_limit: Option<(i128, T)>,
+    credential_limit: (i128, T), out: Option<T>,
 ) -> bool {
-    &&& (out is Some <==> organization_named && observation_limit is Some && observation_live && credential_live)
-    &&& (out is Some && credential_earlier ==> out->Some_0 == credential_limit)
-    &&& (out is Some && !credential_earlier ==> out->Some_0 == observation_limit->Some_0)
+    let live = organization_named && observation_limit is Some
+        && observed_at < observation_limit->Some_0.0 && observed_at < credential_limit.0;
+    &&& (out is Some <==> live)
+    &&& (live && observation_limit->Some_0.0 <= credential_limit.0
+        ==> out == Some(observation_limit->Some_0.1))
+    &&& (live && credential_limit.0 < observation_limit->Some_0.0
+        ==> out == Some(credential_limit.1))
 }
 
 pub open spec fn release_capability_match(

@@ -1,10 +1,11 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -1194,6 +1194,6 @@
-     Some(earliest_deadline(
-         observation_limit,
-         credential_limit,
--        credential_earlier,
-+        !credential_earlier,
-     ))
- }
+@@ -2348,7 +2348,7 @@
+     credential_limit: (i128, T),
+ ) -> Option<T> {
+     let limit = observation_limit?;
+-    if !organization_named || observed_at >= limit.0 || observed_at >= credential_limit.0 {
++    if !organization_named || observed_at >= limit.0 || observed_at > credential_limit.0 {
+         return None;
+     }
+     Some(earliest_deadline(Some(credential_limit), limit))
