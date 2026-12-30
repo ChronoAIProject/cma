@@ -989,15 +989,10 @@ fn measured_rebuild_preserves_retained_authority() {
         }
     );
     let mut fields = retry_fields(source, 120, &head).unwrap();
-    assert_eq!(fields.get_i64("document_schema_version"), Ok(1));
-    assert_eq!(
-        fields.get_document("head").unwrap().get_i64("revision"),
-        Ok(3)
-    );
-    assert_eq!(
-        fields.get_document("head").unwrap().get_str("digest"),
-        Ok("event-digest")
-    );
+    assert_eq!(fields.get_i64("document_schema_version").unwrap(), 1);
+    let stored_head = fields.get_document("head").unwrap();
+    assert_eq!(stored_head.get_i64("revision").unwrap(), 3);
+    assert_eq!(stored_head.get_str("digest").unwrap(), "event-digest");
     fields.insert("_id", id.clone());
     assert_eq!(
         due_target("namespace", &fields),
