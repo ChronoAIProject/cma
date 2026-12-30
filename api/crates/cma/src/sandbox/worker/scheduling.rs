@@ -3,8 +3,11 @@ use super::execution::SandboxOperationEffects;
 use super::fenced_timeout::{ExecError, OperationContext, Outcome};
 use super::{SandboxReceiverCustody, SandboxWorker};
 use crate::agent_manager::shard_router::DispatchRouting;
-use crate::sandbox::native_retire::{RetireTarget, RetirementPublication};
+use crate::sandbox::native_retire::RetirementPublication;
 use crate::store::MongoSandboxStore;
+use cma_operation_runner::fenced_timeout::{
+    retire_sandbox::execute_retire_sandbox, retire_sandbox_rules::retire_sandbox_plan,
+};
 use cma_sandbox_ops::worker::authority_rules::{claim_matches, rollback_requested};
 use futures_util::future::BoxFuture;
 use layer2_core::agent_ownership::{DuePage, ScopedCandidate, ScopedCursor, WorkScope};
@@ -451,6 +454,11 @@ impl SandboxWorker {
             .await
             .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
             .retention_grace;
+        let effects = super::retirement::RetirementEffects {
+            store: &retirements.store,
+            now_ms,
+            retention,
+        };
         let mut completed = 0;
         let mut first_error = None;
         for row in rows {
@@ -466,31 +474,13 @@ impl SandboxWorker {
             let Some(_slot) = self.scoped_inflight.reserve(&candidate.id) else {
                 continue;
             };
-            // Reconcile the original admission before checking its cleanup debts.
-            let target = RetireTarget {
-                sandbox_id: &candidate.sandbox_id,
-                owner: &row.owner,
-                op_id: &row.op_lease.op_id,
-                write_fence: row.op_lease.op_fence,
-            };
-            if row.needs_operator_seal {
-                if let Err(error) = retirements
-                    .store
-                    .seal_operator_retirement(&target, now_ms)
-                    .await
-                {
-                    first_error.get_or_insert(error);
-                    continue;
-                }
-            }
-            match super::retirement::resume_retirement(
-                &retirements.store,
-                &target,
-                now_ms,
-                retention,
-            )
-            .await
-            {
+            let plan = retire_sandbox_plan(
+                &candidate.sandbox_id,
+                &row.owner,
+                &row.op_lease,
+                row.needs_operator_seal,
+            );
+            match execute_retire_sandbox(&effects, plan).await {
                 Ok(RetirementPublication::Retired { .. }) => completed += 1,
                 Ok(_) => {}
                 Err(error) => {

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/retire_sandbox_rules.rs
++++ b/src/fenced_timeout/retire_sandbox_rules.rs
+@@ -38,3 +38,3 @@
+         operation_id: custody.id,
+-        write_fence: custody.fence,
++        write_fence: custody.origin,
+     };

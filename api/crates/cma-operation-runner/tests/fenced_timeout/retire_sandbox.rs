@@ -1,0 +1,169 @@
+use std::sync::Mutex;
+
+use cma_operation_runner::fenced_timeout::{
+    retire_sandbox::{execute_retire_sandbox, RetireSandboxPort},
+    retire_sandbox_rules::{retire_sandbox_plan, RetireSandboxTarget},
+};
+use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind};
+use tokio::sync::Notify;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Publication {
+    Pending,
+    Retired(u64),
+    StaleFence,
+    Superseded,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct Call {
+    stage: &'static str,
+    sandbox: String,
+    owner: String,
+    operation: String,
+    fence: u64,
+}
+
+struct RecordingStore {
+    sealed: Result<(), &'static str>,
+    published: Result<Publication, &'static str>,
+    calls: Mutex<Vec<Call>>,
+    seal_release: Option<Notify>,
+}
+
+impl RecordingStore {
+    fn record(&self, stage: &'static str, target: &RetireSandboxTarget<'_, String, String>) {
+        self.calls.lock().unwrap().push(Call {
+            stage,
+            sandbox: (*target.sandbox).clone(),
+            owner: (*target.owner).clone(),
+            operation: target.operation_id.into(),
+            fence: target.write_fence,
+        });
+    }
+}
+
+impl RetireSandboxPort for RecordingStore {
+    type Sandbox = String;
+    type Owner = String;
+    type Publication = Publication;
+    type Error = &'static str;
+
+    async fn seal(
+        &self,
+        target: &RetireSandboxTarget<'_, String, String>,
+    ) -> Result<(), &'static str> {
+        self.record("seal", target);
+        if let Some(release) = &self.seal_release {
+            release.notified().await;
+        }
+        self.sealed
+    }
+
+    async fn publish(
+        &self,
+        target: &RetireSandboxTarget<'_, String, String>,
+    ) -> Result<Publication, &'static str> {
+        self.record("publish", target);
+        self.published
+    }
+}
+
+#[tokio::test]
+async fn retirement_seals_before_publication_with_the_discovered_writer() {
+    let sandbox = String::from("admitted-sandbox");
+    let owner = String::from("original-owner");
+    let expired = ActiveOpLease::successor(
+        None,
+        "retire-original".into(),
+        MajorOpKind::RetireSandbox,
+        "prior-member".into(),
+        1_000,
+    )
+    .unwrap();
+    let lease = expired.take_over("new-member".into(), 50_000).unwrap();
+    assert_eq!(lease.originating_fence(), 1);
+    assert_eq!(lease.op_fence, 2);
+    let call = |stage| Call {
+        stage,
+        sandbox: "admitted-sandbox".into(),
+        owner: "original-owner".into(),
+        operation: "retire-original".into(),
+        fence: 2,
+    };
+    for (needs_seal, sealed, published, expected, calls) in [
+        (
+            true,
+            Ok(()),
+            Ok(Publication::Retired(91)),
+            Ok(Publication::Retired(91)),
+            vec![call("seal"), call("publish")],
+        ),
+        (
+            true,
+            Err("seal unavailable"),
+            Ok(Publication::Retired(91)),
+            Err("seal unavailable"),
+            vec![call("seal")],
+        ),
+        (
+            true,
+            Ok(()),
+            Err("publication unavailable"),
+            Err("publication unavailable"),
+            vec![call("seal"), call("publish")],
+        ),
+        (
+            false,
+            Err("already sealed"),
+            Ok(Publication::Pending),
+            Ok(Publication::Pending),
+            vec![call("publish")],
+        ),
+        (
+            false,
+            Err("already sealed"),
+            Ok(Publication::StaleFence),
+            Ok(Publication::StaleFence),
+            vec![call("publish")],
+        ),
+        (
+            false,
+            Err("already sealed"),
+            Ok(Publication::Superseded),
+            Ok(Publication::Superseded),
+            vec![call("publish")],
+        ),
+    ] {
+        let store = RecordingStore {
+            sealed,
+            published,
+            calls: Mutex::new(Vec::new()),
+            seal_release: None,
+        };
+        let plan = retire_sandbox_plan(&sandbox, &owner, &lease, needs_seal);
+        assert_eq!(execute_retire_sandbox(&store, plan).await, expected);
+        assert_eq!(store.calls.into_inner().unwrap(), calls);
+    }
+
+    let store = RecordingStore {
+        sealed: Ok(()),
+        published: Ok(Publication::Retired(91)),
+        calls: Mutex::new(Vec::new()),
+        seal_release: Some(Notify::new()),
+    };
+    let work = execute_retire_sandbox(&store, retire_sandbox_plan(&sandbox, &owner, &lease, true));
+    let mut work = std::pin::pin!(work);
+    tokio::select! {
+        biased;
+        result = &mut work => panic!("publication completed before the seal reply: {result:?}"),
+        () = async {} => {}
+    }
+    assert_eq!(*store.calls.lock().unwrap(), [call("seal")]);
+    store.seal_release.as_ref().unwrap().notify_one();
+    assert_eq!(work.await, Ok(Publication::Retired(91)));
+    assert_eq!(
+        *store.calls.lock().unwrap(),
+        [call("seal"), call("publish")]
+    );
+}

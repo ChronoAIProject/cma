@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/retire_sandbox_rules_spec.rs
++++ b/src/fenced_timeout/retire_sandbox_rules_spec.rs
+@@ -19,3 +19,3 @@
+     &&& target.operation_id@ == lease_facts(lease).0
+-    &&& target.write_fence == lease_facts(lease).2
++    &&& target.write_fence <= lease_facts(lease).2
+ }
