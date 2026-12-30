@@ -1,6 +1,6 @@
 --- a/src/deliverable_reference_rules.rs
 +++ b/src/deliverable_reference_rules.rs
-@@ -377,3 +377,3 @@
+@@ -523,3 +523,3 @@
              }
 -            return marker_line(fence, character, count, blank);
 +            return marker_line(fence, character, count, true);

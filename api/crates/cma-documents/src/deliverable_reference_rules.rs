@@ -411,21 +411,70 @@ pub fn marker_line(
     }
 }
 
-/// Rule — Measure the actual run and whitespace tail of a candidate fence line.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures marker_fence_line_result(fence, trimmed@, result)))]
-pub(crate) fn marker_fence_line(fence: Option<(char, usize)>, trimmed: &str) -> MarkerLine {
-    let _bytes = trimmed.as_bytes().len();
-    let mut chars = trimmed.chars();
-    let Some(character) = chars.next() else {
-        return marker_line(fence, ' ', 0, false);
-    };
+/// Rule — Ignore leading whitespace, then measure the actual delimiter run and its tail.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures marker_fence_line_result(fence, line@, result)))]
+pub(crate) fn marker_fence_line(fence: Option<(char, usize)>, line: &str) -> MarkerLine {
+    let _bytes = line.as_bytes().len();
+    let mut chars = line.chars();
+    let character: char;
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof_decl! { let ghost mut indent = 0int; }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 <= indent <= line@.len(),
+            marker_whitespace(line@.take(indent)),
+            chars.remaining() == line@.skip(indent),
+        ensures
+            marker_first_nonblank(line@, indent),
+            indent < line@.len(),
+            character == line@[indent],
+            chars.remaining() == line@.skip(indent + 1),
+        decreases chars.remaining().len()
+    ))]
+    loop {
+        let Some(next) = chars.next() else {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! { assert(marker_first_nonblank(line@, indent)); }
+            return marker_line(fence, ' ', 0, false);
+        };
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            assert(next == line@[indent]);
+            assert(chars.remaining() =~= line@.skip(indent + 1));
+        }
+        if !next.is_whitespace() {
+            character = next;
+            break;
+        }
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            assert(line@.take(indent).push(next) =~= line@.take(indent + 1));
+            assert(marker_whitespace(line@.take(indent + 1))) by {
+                assert forall|i: int| 0 <= i < indent + 1 implies
+                    (#[trigger] line@.take(indent + 1)[i]).is_whitespace() by {
+                    if i < indent {
+                        assert(line@.take(indent)[i] == line@.take(indent + 1)[i]);
+                    }
+                }
+            }
+            indent = indent + 1;
+        }
+    }
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof_decl! { let ghost trimmed = line@.skip(indent); }
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! { assert(character == trimmed[0]); }
     if !matches!(character, '`' | '~') {
         return marker_line(fence, character, 1, false);
     }
     let mut count = 1usize;
     #[cfg(verus_keep_ghost)]
     ::vstd::prelude::proof! {
-        assert(trimmed@.take(1) =~= seq![character]);
+        assert(character == line@[indent]);
+        assert(trimmed.take(1) =~= seq![character]);
+        assert(chars.remaining() =~= trimmed.skip(1));
+        assert(line@.take(indent) + trimmed =~= line@);
+        vstd::utf8::encode_utf8_concat(line@.take(indent), trimmed);
         assert(encode_scalar('`' as u32).len() == 1) by (compute);
         assert(encode_scalar('~' as u32).len() == 1) by (compute);
         reveal_with_fuel(encode_utf8, 2);
@@ -433,13 +482,13 @@ pub(crate) fn marker_fence_line(fence: Option<(char, usize)>, trimmed: &str) -> 
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
-            1 <= count <= trimmed@.len(),
-            character == trimmed@[0],
-            chars.remaining() == trimmed@.skip(count as int),
-            marker_fence_run(trimmed@, character, count as int),
+            1 <= count <= trimmed.len(),
+            character == trimmed[0],
+            chars.remaining() == trimmed.skip(count as int),
+            marker_fence_run(trimmed, character, count as int),
             encode_scalar(character as u32).len() == 1,
-            encode_utf8(trimmed@.take(count as int)).len() == count,
-            encode_utf8(trimmed@).len() == _bytes,
+            encode_utf8(trimmed.take(count as int)).len() == count,
+            encode_utf8(trimmed).len() <= _bytes,
         decreases chars.remaining().len()
     ))]
     loop {
@@ -448,16 +497,16 @@ pub(crate) fn marker_fence_line(fence: Option<(char, usize)>, trimmed: &str) -> 
         let Some(next) = chars.next() else {
             #[cfg(verus_keep_ghost)]
             ::vstd::prelude::proof! {
-                assert(count == trimmed@.len());
-                assert(marker_fence_end(trimmed@, character, count));
+                assert(count == trimmed.len());
+                assert(marker_fence_end(trimmed, character, count));
                 assert(marker_whitespace(before));
             }
             return marker_line(fence, character, count, true);
         };
         #[cfg(verus_keep_ghost)]
         ::vstd::prelude::proof! {
-            assert(next == trimmed@[count as int]);
-            assert(before.drop_first() =~= trimmed@.skip(count as int + 1));
+            assert(next == trimmed[count as int]);
+            assert(before.drop_first() =~= trimmed.skip(count as int + 1));
         }
         if next != character {
             #[cfg(verus_keep_ghost)]
@@ -470,15 +519,15 @@ pub(crate) fn marker_fence_line(fence: Option<(char, usize)>, trimmed: &str) -> 
             ::vstd::prelude::proof! {
                 assert(seq![next] + rest =~= before);
                 assert(blank == marker_whitespace(before));
-                assert(marker_fence_end(trimmed@, character, count));
+                assert(marker_fence_end(trimmed, character, count));
             }
             return marker_line(fence, character, count, blank);
         }
         #[cfg(verus_keep_ghost)]
         ::vstd::prelude::proof! {
-            let prefix = trimmed@.take(count as int);
-            assert(prefix.push(character) =~= trimmed@.take(count as int + 1));
-            assert(prefix.push(character) + chars.remaining() =~= trimmed@);
+            let prefix = trimmed.take(count as int);
+            assert(prefix.push(character) =~= trimmed.take(count as int + 1));
+            assert(prefix.push(character) + chars.remaining() =~= trimmed);
             vstd::utf8::encode_utf8_push(prefix, character);
             vstd::utf8::encode_utf8_concat(prefix.push(character), chars.remaining());
             assert(encode_scalar(character as u32).len() == 1);

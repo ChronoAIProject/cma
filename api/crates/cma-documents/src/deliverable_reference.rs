@@ -189,7 +189,7 @@ pub fn file_name(value: &str) -> String {
     rules::rendered_file_name(value)
 }
 
-// formal: core — str::lines, str::trim_start and Serde supply the line and codec observations. marker_fence_line checks delimiter runs and blank tails, marker_payload checks framing, and reference_owner and reference_retention check the Agent and first occurrence. | deliverable_reference_rules::marker_fence_line
+// formal: core — str::lines and Serde supply the line and codec observations. marker_fence_line checks indentation, delimiter runs and blank tails, marker_payload checks framing, and reference_owner and retain_reference check the Agent and first occurrence. | deliverable_reference_rules::marker_fence_line
 pub fn references(
     content: &str,
     agent: &AgentId,
@@ -198,7 +198,7 @@ pub fn references(
     let mut identities = Vec::new();
     let mut fence: Option<(char, usize)> = None;
     for line in content.lines() {
-        let step = rules::marker_fence_line(fence, line.trim_start());
+        let step = rules::marker_fence_line(fence, line);
         fence = step.fence;
         if !step.read_marker {
             continue;

@@ -2543,7 +2543,7 @@ pub fn check_csv_json_probe() {
         assert(vstd::utf8::encode_utf8(seq!['{', '}']) =~= seq![b'{', b'}']);
         assert(vstd::utf8::encode_utf8(seq!['[', ']']) =~= seq![b'[', b']']);
     }
-    assert(matches!(object, Some(tail) if tail@ == seq![b'{', b'}']) && matches!(array, Some(tail) if tail@ == seq![b'[', b']']) && xml is None && plain is None); // checks csv_json_probe_result with check_csv_json_probe in csv_requires_complete_records_and_plain_text
+    assert(object is Some && object->Some_0@ == seq![b'{', b'}'] && array is Some && array->Some_0@ == seq![b'[', b']'] && xml is None && plain is None); // checks csv_json_probe_result with check_csv_json_probe in csv_requires_complete_records_and_plain_text
 }
 
 pub fn check_csv_records() {
@@ -2872,28 +2872,42 @@ pub fn check_marker_line() {
 }
 
 pub fn check_marker_fence_line(line: &str)
-    requires line@ =~= seq!['~', '~', '~', ' ', 'x'],
+    requires line@ =~= seq!['\u{2003}', '~', '~', '~', ' ', 'x'],
 {
     use crate::deliverable_reference_rules::{
-        marker_fence_end, marker_fence_line, marker_line_result, marker_whitespace,
+        marker_fence_after_indent, marker_fence_end, marker_fence_line,
+        marker_first_nonblank, marker_line_result, marker_whitespace,
     };
     let fence = Some(('~', 3usize));
     let nonblank = marker_fence_line(fence, line);
     proof {
-        if exists|count: usize| #[trigger] marker_fence_end(line@, '~', count)
-            && marker_line_result(fence, '~', count, marker_whitespace(line@.skip(count as int)), nonblank)
-        {
-            let count = choose|count: usize| #[trigger] marker_fence_end(line@, '~', count)
-                && marker_line_result(fence, '~', count, marker_whitespace(line@.skip(count as int)), nonblank);
-            if count < 3 {
-                assert(line@[count as int] == '~');
-            } else if count > 3 {
-                assert(line@[3] != '~');
+        if exists|indent: int| #[trigger] marker_first_nonblank(line@, indent)
+            && marker_fence_after_indent(fence, line@.skip(indent), nonblank) {
+            let indent = choose|indent: int| #[trigger] marker_first_nonblank(line@, indent)
+                && marker_fence_after_indent(fence, line@.skip(indent), nonblank);
+            assert('\u{2003}'.is_whitespace());
+            assert(!'~'.is_whitespace());
+            if indent > 1 {
+                assert(line@.take(indent)[1] == '~');
             }
-            assert(count == 3);
-            assert(line@.skip(3)[1] == 'x');
-            assert(!'x'.is_whitespace());
-            assert(!marker_whitespace(line@.skip(3)));
+            assert(indent == 1);
+            let trimmed = line@.skip(1);
+            assert(trimmed =~= seq!['~', '~', '~', ' ', 'x']);
+            if exists|count: usize| #[trigger] marker_fence_end(trimmed, '~', count)
+                && marker_line_result(fence, '~', count, marker_whitespace(trimmed.skip(count as int)), nonblank)
+            {
+                let count = choose|count: usize| #[trigger] marker_fence_end(trimmed, '~', count)
+                    && marker_line_result(fence, '~', count, marker_whitespace(trimmed.skip(count as int)), nonblank);
+                if count < 3 {
+                    assert(trimmed[count as int] == '~');
+                } else if count > 3 {
+                    assert(trimmed[3] != '~');
+                }
+                assert(count == 3);
+                assert(trimmed.skip(3)[1] == 'x');
+                assert(!'x'.is_whitespace());
+                assert(!marker_whitespace(trimmed.skip(3)));
+            }
         }
     }
     let ghost exact = nonblank.fence == fence && !nonblank.read_marker;

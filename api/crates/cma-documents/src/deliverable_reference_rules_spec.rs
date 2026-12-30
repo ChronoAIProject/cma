@@ -208,13 +208,24 @@ pub open spec fn marker_fence_end(text: Seq<char>, character: char, count: usize
         && (count == text.len() || text[count as int] != character)
 }
 
-pub open spec fn marker_fence_line_result(fence: Option<(char, usize)>, text: Seq<char>, result: MarkerLine) -> bool {
+pub open spec fn marker_first_nonblank(line: Seq<char>, indent: int) -> bool {
+    &&& 0 <= indent <= line.len()
+    &&& marker_whitespace(line.take(indent))
+    &&& (indent < line.len() ==> !line[indent].is_whitespace())
+}
+
+pub open spec fn marker_fence_after_indent(fence: Option<(char, usize)>, text: Seq<char>, result: MarkerLine) -> bool {
     if text.len() == 0 || (text[0] != '`' && text[0] != '~') {
         result.fence == fence && result.read_marker == (fence is None)
     } else {
         exists|count: usize| #[trigger] marker_fence_end(text, text[0], count)
             && marker_line_result(fence, text[0], count, marker_whitespace(text.skip(count as int)), result)
     }
+}
+
+pub open spec fn marker_fence_line_result(fence: Option<(char, usize)>, line: Seq<char>, result: MarkerLine) -> bool {
+    exists|indent: int| #[trigger] marker_first_nonblank(line, indent)
+        && marker_fence_after_indent(fence, line.skip(indent), result)
 }
 
 pub open spec fn reference_owner_result(actual: &str, requested: &str, result: bool) -> bool {
