@@ -180,7 +180,7 @@ impl HostedBackend for RuntimeBoundary {
         settings: HostedAgentOpenSettings,
         updates: mpsc::Sender<ConversationUpdate>,
     ) -> layer3_adapter::Result<ConversationChannel> {
-        let attached_permission = settings.retained_permission;
+        let retained_settings = settings.retained_settings.clone();
         let channel = self
             .backend
             .attach_agent(
@@ -206,7 +206,7 @@ impl HostedBackend for RuntimeBoundary {
                     && agent.cwd == cwd
             })
             .map_or((false, None), |session| {
-                session.attached_permission = attached_permission;
+                session.record_attach_settings(retained_settings);
                 (
                     session.start_replay(&channel, updates),
                     Some(session.resent_settings.clone()),

@@ -54,7 +54,7 @@ mod startup_holds;
 mod startup_publication;
 mod startup_support;
 #[cfg(test)]
-pub(super) use startup_support::retained_attachment_permission;
+pub(super) use startup_support::retained_attachment_settings;
 mod startup_timing;
 pub(in crate::sandbox) mod support;
 use support::effects::ScopedAgentOperations;

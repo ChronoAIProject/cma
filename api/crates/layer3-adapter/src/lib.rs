@@ -114,7 +114,7 @@ pub mod hosted;
 pub mod provider;
 pub mod wire;
 
-pub use adapter::SandboxAdapter;
+pub use adapter::{RetainedAgentSettings, RetainedChoiceRestore, SandboxAdapter};
 pub use agent::{
     AgentCloseRequest, AgentHomePlan, AgentHomeRemoveRequest, AgentHomeRequest, AgentLaunch,
     AgentOpenRequest, AgentSkill, AgentSlot, ConversationSnapshot, HomeFile, HomeSymlink,

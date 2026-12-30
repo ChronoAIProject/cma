@@ -389,6 +389,10 @@ async fn replace_agent(
 ) -> Result<(), ApplyError> {
     let (current, row) = source;
     let mut fields = agent_replacement_fields(&mutation.agent).map_err(ApplyError::Domain)?;
+    crate::store::retained_choice_warning::clear_after_confirmation(
+        &mutation.agent_logs,
+        &mut fields,
+    );
     super::cancel_output_revisions::record(
         row,
         current,

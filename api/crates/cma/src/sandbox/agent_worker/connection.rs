@@ -220,6 +220,9 @@ impl AgentWorker {
             {
                 return Err(SandboxStoreError::Conflict);
             }
+            store
+                .record_retained_choice_restore(&current, channel.input.restored_choices())
+                .await?;
             registry
                 .attach_verified_runtime(
                     &current,
