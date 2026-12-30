@@ -57,4 +57,26 @@ pub open spec fn provision_rollback_dispatch_result<Detached, Guard>(
     }
 }
 
+pub open spec fn provision_home_inventory_match(
+    target: (&str, &str), rows: Seq<(&str, &str)>, index: int,
+) -> bool {
+    0 <= index < rows.len()
+        && (rows[index].0@, rows[index].1@) == (target.0@, target.1@)
+}
+
+pub open spec fn provision_home_inventory_result(
+    target: (&str, &str), rows: &[(&str, &str)], selected: ProvisionHomeSelection,
+) -> bool {
+    match selected {
+        ProvisionHomeSelection::Missing => forall|index: int|
+            !#[trigger] provision_home_inventory_match(target, rows@, index),
+        ProvisionHomeSelection::Unique(index) => provision_home_inventory_match(target, rows@, index as int)
+            && forall|other: int| #[trigger] provision_home_inventory_match(target, rows@, other)
+                ==> other == index as int,
+        ProvisionHomeSelection::Duplicate => exists|first: int, second: int| first < second
+            && provision_home_inventory_match(target, rows@, first)
+            && provision_home_inventory_match(target, rows@, second),
+    }
+}
+
 }

@@ -5,7 +5,9 @@ use cma_operation_runner::fenced_timeout::{
         execute_provision_sandbox, fence_provision_allocation, ProvisionRollbackPort,
         ProvisionSandboxPort,
     },
-    provision_sandbox_rules::ProvisionCredentialSource,
+    provision_sandbox_rules::{
+        provision_home_inventory, ProvisionCredentialSource, ProvisionHomeSelection,
+    },
 };
 use cma_sandbox_domain::lease::{MajorOpKind, OpExecPhase};
 use tokio::sync::Notify;
@@ -521,4 +523,23 @@ async fn provision_rollback_stops_at_the_first_unavailable_read_or_fence() {
         Err(FenceDetached("current-detached")),
     )
     .await;
+}
+
+#[test]
+fn provision_home_inventory_requires_one_exact_row() {
+    use ProvisionHomeSelection::{Duplicate, Missing, Unique};
+    let target = ("sandbox", "volume");
+    assert_eq!(provision_home_inventory(target, &[]), Missing);
+    assert_eq!(
+        provision_home_inventory(target, &[("sandbox", "old"), ("other", "volume")]),
+        Missing,
+    );
+    assert_eq!(
+        provision_home_inventory(target, &[("other", "volume"), target, ("sandbox", "old")]),
+        Unique(1),
+    );
+    assert_eq!(
+        provision_home_inventory(target, &[target, ("sandbox", "old"), target]),
+        Duplicate,
+    );
 }

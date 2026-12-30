@@ -106,3 +106,53 @@ pub fn provision_rollback_dispatch<Detached, Guard>(
         Observation::Fenced(false) => Action::Finish(false),
     }
 }
+
+/// Exact occurrence count of an admitted Home in a provider inventory.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ProvisionHomeSelection {
+    Missing,
+    Unique(usize),
+    Duplicate,
+}
+
+/// Rule — Select the sole inventory row with the original Sandbox and volume IDs.
+#[cfg_attr(verus_keep_ghost, verus_spec(selected => ensures provision_home_inventory_result(target, rows, selected)))]
+pub fn provision_home_inventory(
+    target: (&str, &str),
+    rows: &[(&str, &str)],
+) -> ProvisionHomeSelection {
+    let mut selected: Option<usize> = None;
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= rows.len(),
+            selected is Some ==> selected->0 < index
+                && provision_home_inventory_match(target, rows@, selected->0 as int),
+            forall|i: int| 0 <= i < index && #[trigger] provision_home_inventory_match(target, rows@, i)
+                ==> selected == Some(i as usize),
+        decreases rows.len() - index,
+    ))]
+    while index < rows.len() {
+        let (sandbox, volume) = rows[index];
+        if target.0 == sandbox && target.1 == volume {
+            if let Some(_first) = selected {
+                #[cfg(verus_keep_ghost)]
+                ::vstd::prelude::proof! {
+                    assert(provision_home_inventory_match(target, rows@, index as int));
+                    assert(exists|i: int, j: int| i < j
+                        && provision_home_inventory_match(target, rows@, i)
+                        && provision_home_inventory_match(target, rows@, j)) by {
+                        assert(_first < index);
+                    };
+                }
+                return ProvisionHomeSelection::Duplicate;
+            }
+            selected = Some(index);
+        }
+        index += 1;
+    }
+    match selected {
+        Some(index) => ProvisionHomeSelection::Unique(index),
+        None => ProvisionHomeSelection::Missing,
+    }
+}

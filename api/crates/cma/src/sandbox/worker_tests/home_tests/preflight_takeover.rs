@@ -7,6 +7,7 @@ use serde_json::{json, Value};
 
 mod detached;
 mod lost_dispatch;
+mod rollback_inventory;
 mod unresolved;
 
 #[derive(Default)]

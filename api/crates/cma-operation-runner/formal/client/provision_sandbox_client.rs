@@ -1,6 +1,6 @@
 use cma_operation_runner::fenced_timeout::provision_sandbox_rules::{
-    provision_clone_depth, provision_rollback_dispatch, provision_rollback_entry,
-    provision_sandbox_executes, provision_uses_issuer, ProvisionCredentialSource,
+    provision_clone_depth, provision_home_inventory, provision_home_inventory_match, provision_rollback_dispatch, provision_rollback_entry,
+    provision_sandbox_executes, provision_uses_issuer, ProvisionCredentialSource, ProvisionHomeSelection,
     ProvisionRollbackAction as Action, ProvisionRollbackObservation,
 };
 use cma_sandbox_domain::lease::{MajorOpKind, OpExecPhase};
@@ -69,6 +69,39 @@ pub fn check_provision_rollback_dispatch(detached: u64, guard: u64, present: boo
     let proved = provision_rollback_dispatch::<u64, u64>(Observation::Fenced(true));
     let refused = provision_rollback_dispatch::<u64, u64>(Observation::Fenced(false));
     assert(proved is RecheckPlacement && (refused matches Action::Finish(false)));
+}
+
+pub fn check_provision_home_inventory(target: (&str, &str), rows: &[(&str, &str)]) {
+    let selected = provision_home_inventory(target, rows);
+    let ghost exact = match selected {
+        ProvisionHomeSelection::Unique(i) => i < rows@.len()
+            && rows@[i as int].0@ == target.0@ && rows@[i as int].1@ == target.1@,
+        _ => true,
+    };
+    assert(exact); // checks provision_home_inventory_result with provision_sandbox_client::check_provision_home_inventory in fenced_timeout::provision_sandbox::provision_home_inventory_requires_one_exact_row
+    proof {
+        reveal_strlit("s"); reveal_strlit("v"); reveal_strlit("x");
+    }
+    let target = ("s", "v");
+    let nonmatching = ("s", "x");
+    let unique_rows = [nonmatching, target];
+    let missing_rows = [("x", "x")];
+    let duplicate_rows = [target, target];
+    let unique_rows = unique_rows.as_slice();
+    let missing_rows = missing_rows.as_slice();
+    let duplicate_rows = duplicate_rows.as_slice();
+    let unique = provision_home_inventory(target, unique_rows);
+    let missing = provision_home_inventory(target, missing_rows);
+    let duplicate = provision_home_inventory(target, duplicate_rows);
+    assert(unique_rows@ =~= seq![nonmatching, target]);
+    assert(missing_rows@ =~= seq![("x", "x")]);
+    assert(duplicate_rows@ =~= seq![target, target]);
+    assert(provision_home_inventory_match(target, unique_rows@, 1));
+    assert(provision_home_inventory_match(target, duplicate_rows@, 0));
+    assert(provision_home_inventory_match(target, duplicate_rows@, 1));
+    assert(unique matches ProvisionHomeSelection::Unique(1));
+    assert(missing is Missing);
+    assert(duplicate is Duplicate);
 }
 
 }

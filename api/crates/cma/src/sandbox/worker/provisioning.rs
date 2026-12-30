@@ -5,6 +5,9 @@ use std::sync::Arc;
 use cma_operation_runner::fenced_timeout::provision_sandbox::{
     fence_provision_allocation, ProvisionRollbackPort,
 };
+use cma_operation_runner::fenced_timeout::provision_sandbox_rules::{
+    provision_home_inventory, ProvisionHomeSelection,
+};
 use layer2_core::sandbox::lifecycle::MajorOpKind;
 use layer2_core::sandbox::{Sandbox, SandboxStoreError};
 use layer3_adapter::agent_sandbox::NativePoolCleanup;
@@ -297,27 +300,48 @@ impl SandboxWorker {
                 {
                     return Err(SandboxStoreError::Conflict.into());
                 }
-                let inventory = volume
+                let mut inventory = volume
                     .inventory()
                     .await
                     .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
-                let mut matches = inventory.into_iter().filter(|attachment| {
-                    attachment.request.sandbox_id == home.request.sandbox_id
-                        && attachment.request.volume_id == home.request.volume_id
-                });
-                observed_home = Some(if let Some(attachment) = matches.next() {
-                    if attachment.request != home.request || matches.next().is_some() {
-                        return Err(SandboxStoreError::Conflict.into());
+                let selected = {
+                    let rows: Vec<_> = inventory
+                        .iter()
+                        .map(|attachment| {
+                            (
+                                attachment.request.sandbox_id.as_str(),
+                                attachment.request.volume_id.as_str(),
+                            )
+                        })
+                        .collect();
+                    let target = (
+                        home.request.sandbox_id.as_str(),
+                        home.request.volume_id.as_str(),
+                    );
+                    provision_home_inventory(target, &rows)
+                };
+                observed_home = Some(match selected {
+                    ProvisionHomeSelection::Unique(index) => {
+                        let attachment = inventory.swap_remove(index);
+                        if attachment.request != home.request {
+                            return Err(SandboxStoreError::Conflict.into());
+                        }
+                        attachment
+                            .receipt
+                            .validate_for(&home.request)
+                            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+                        RollbackHome::Observed(Box::new(attachment.receipt))
                     }
-                    attachment
-                        .receipt
-                        .validate_for(&home.request)
-                        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-                    RollbackHome::Observed(Box::new(attachment.receipt))
-                } else if store.expired_unbound_home(ctx, &home.request).await? {
-                    RollbackHome::Outstanding
-                } else {
-                    return Ok(None);
+                    ProvisionHomeSelection::Duplicate => {
+                        return Err(SandboxStoreError::Conflict.into())
+                    }
+                    ProvisionHomeSelection::Missing => {
+                        drop(inventory);
+                        if !store.expired_unbound_home(ctx, &home.request).await? {
+                            return Ok(None);
+                        }
+                        RollbackHome::Outstanding
+                    }
                 });
             }
         }
