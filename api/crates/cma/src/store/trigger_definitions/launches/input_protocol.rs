@@ -1,4 +1,5 @@
 //! Immutable admission receipt survives accidental removal of the aggregate sidecar.
+use layer2_core::trigger_domain::LaunchInputProtocolPolicy as _;
 use layer2_core::trigger_domain::{Launch, LaunchStoreError};
 use mongodb::bson::{doc, Document};
 use mongodb::ClientSession;

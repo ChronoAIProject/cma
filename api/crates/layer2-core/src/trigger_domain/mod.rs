@@ -7,7 +7,6 @@ mod launch;
 mod launch_event;
 mod launch_initiation;
 mod launch_input_protocol;
-mod retained_launch_protocol;
 mod launch_lifecycle;
 mod launch_message_evidence;
 mod launch_message_progress;
@@ -52,7 +51,7 @@ pub use launch::{
 };
 pub use launch_event::{LaunchEvent, LaunchEventKind};
 pub use launch_initiation::LaunchInitiation;
-pub use launch_input_protocol::{LaunchFirstMessageCommand, LaunchInputProtocol};
+pub use launch_input_protocol::{LaunchFirstMessageCommand, LaunchInputProtocol, LaunchInputProtocolPolicy};
 pub use launch_service_error::LaunchServiceError;
 pub use launch_store::{
     InMemoryLaunchStore, LaunchAdmission, LaunchAdmissionResult, LaunchCommit, LaunchPage,
