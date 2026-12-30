@@ -1,11 +1,10 @@
 use super::{
     evidence_timing::{EvidenceRead, EvidenceTiming},
+    rules::{audit_sample_deadline, audit_sample_outcome},
     Result,
 };
 use std::time::Duration;
 use tokio::time::{timeout, Instant};
-
-const DEADLINE: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Copy, Debug)]
 pub enum Phase {
@@ -87,17 +86,19 @@ impl SampleTiming {
     }
 }
 
+// formal: blocked — Tokio timeout, the scoped evidence accumulator and tracing execute the exact sample deadline and outcome. | task_audit::rules::audit_sample_deadline | task_audit::rules::audit_sample_outcome
 pub async fn sample<T>(run: impl AsyncFnOnce(&mut SampleTiming) -> Result<T>) -> Result<T> {
     // Keep the timing state outside the future the deadline cancels.
     EvidenceTiming::scope(async move {
         let mut timing = SampleTiming::new();
-        let result = timeout(DEADLINE, run(&mut timing)).await;
-        timing.log(match &result {
-            Ok(Ok(_)) => "success",
-            Ok(Err(reason)) => reason,
-            Err(_) => "timeout",
-        });
-        result.map_err(|_| "timeout")?
+        let result = timeout(
+            Duration::from_secs(audit_sample_deadline()),
+            run(&mut timing),
+        )
+        .await;
+        let completion = audit_sample_outcome(result.ok());
+        timing.log(completion.outcome);
+        completion.result
     })
     .await
 }

@@ -101,3 +101,34 @@ pub fn audit_report_entry(
 pub fn audit_metrics_incomplete(result: &str, count: u64) -> bool {
     count > 0 && matches!(audit_report_class(result), AuditReportClass::Exception)
 }
+
+// Rule — The sample deadline is ten seconds from the existing scoped start.
+#[cfg_attr(verus_keep_ghost, verus_spec(seconds => ensures audit_sample_deadline_rule(seconds)))]
+pub fn audit_sample_deadline() -> u64 {
+    10
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct AuditSample<T> {
+    pub outcome: &'static str,
+    pub result: Result<T, &'static str>,
+}
+
+// Rule — Keep the operation's exact result and log its outcome; a deadline emits the timeout error.
+#[cfg_attr(verus_keep_ghost, verus_spec(sample => ensures audit_sample_outcome_rule(observed, sample)))]
+pub fn audit_sample_outcome<T>(observed: Option<Result<T, &'static str>>) -> AuditSample<T> {
+    match observed {
+        Some(Ok(value)) => AuditSample {
+            outcome: "success",
+            result: Ok(value),
+        },
+        Some(Err(reason)) => AuditSample {
+            outcome: reason,
+            result: Err(reason),
+        },
+        None => AuditSample {
+            outcome: "timeout",
+            result: Err("timeout"),
+        },
+    }
+}

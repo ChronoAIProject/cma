@@ -106,3 +106,18 @@ fn only_nonzero_exceptional_classes_mark_metrics_incomplete() {
         assert!(!audit_metrics_incomplete(ordinary, u64::MAX));
     }
 }
+
+#[test]
+fn audit_sampling_keeps_the_ten_second_timeout_budget() {
+    assert_eq!(audit_sample_deadline(), 10);
+}
+
+#[test]
+fn audit_sampling_keeps_payload_and_maps_the_deadline_to_timeout() {
+    let success = audit_sample_outcome(Some(Ok(19)));
+    assert_eq!((success.outcome, success.result), ("success", Ok(19)));
+    let refused = audit_sample_outcome::<u64>(Some(Err("driver")));
+    assert_eq!((refused.outcome, refused.result), ("driver", Err("driver")));
+    let late = audit_sample_outcome::<u64>(None);
+    assert_eq!((late.outcome, late.result), ("timeout", Err("timeout")));
+}

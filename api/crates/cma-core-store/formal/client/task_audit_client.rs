@@ -79,4 +79,22 @@ verus! {
         assert(actual ==> count > 0);
         assert(actual ==> result@ != "unfinished"@ && result@ != "verified_terminal"@ && result@ != "receipt_terminal"@);
     }
+
+    fn sample_deadline() {
+        let seconds = audit_sample_deadline();
+        assert(seconds == 10); // checks audit_sample_deadline_rule with task_audit_client::sample_deadline in task_audit::audit_sampling_keeps_the_ten_second_timeout_budget
+    }
+
+    fn completion<T>(observed: Option<Result<T, &'static str>>) {
+        let late = audit_sample_outcome::<u64>(None);
+        assert(late.outcome@ == "timeout"@); // checks audit_sample_outcome_rule with task_audit_client::completion in task_audit::audit_sampling_keeps_payload_and_maps_the_deadline_to_timeout
+        assert(late.result == Err("timeout"));
+        let success = audit_sample_outcome(Some(Ok(19u64)));
+        assert(success.outcome@ == "success"@ && success.result == Ok(19u64));
+        let refused = audit_sample_outcome::<u64>(Some(Err("driver")));
+        assert(refused.outcome@ == "driver"@ && refused.result == Err("driver"));
+        let actual = audit_sample_outcome(observed);
+        assert(observed.is_some() ==> actual.result == observed.unwrap());
+        assert(observed.is_none() ==> actual.outcome@ == "timeout"@ && actual.result == Err("timeout"));
+    }
 }

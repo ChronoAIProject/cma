@@ -1,0 +1,5 @@
+--- a/src/task_audit/rules_spec.rs
++++ b/src/task_audit/rules_spec.rs
+@@ -51,1 +51,1 @@
+-        seconds == 10
++        seconds == 10 || seconds == 11
