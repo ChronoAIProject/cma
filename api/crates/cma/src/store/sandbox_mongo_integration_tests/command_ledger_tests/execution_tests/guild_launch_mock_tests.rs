@@ -680,3 +680,6 @@ mod owner;
 
 #[path = "guild_launch_mock_hold_tests.rs"]
 mod hold;
+
+#[path = "guild_launch_mock_values_tests.rs"]
+mod values;
