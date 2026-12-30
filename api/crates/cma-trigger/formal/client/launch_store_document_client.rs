@@ -20,7 +20,8 @@ pub fn check_stored_text_field(observed: Option<&str>, expected: &str) {
     assert("lch_other"@ != "lch_one"@) by(compute);
     let refused = stored_text_field_matches(Some("lch_other"), "lch_one");
     assert(!refused);
-    assert(!stored_text_field_matches(None, expected));
+    let absent = stored_text_field_matches(None, expected);
+    assert(!absent);
 }
 
 pub fn check_stored_integer_field(observed: Option<i64>, expected: i64) {
@@ -30,14 +31,18 @@ pub fn check_stored_integer_field(observed: Option<i64>, expected: i64) {
     assert(exact); // checks stored_integer_field_result with check_stored_integer_field in launch_store_documents_preserve_event_identity_and_bson_shape
     let refused = stored_integer_field_matches(Some(9), 10);
     assert(!refused);
-    assert(!stored_integer_field_matches(None, expected));
+    let absent = stored_integer_field_matches(None, expected);
+    assert(!absent);
 }
 
 pub fn check_home_capacity_marker() {
-    assert(home_capacity_marker(StoredHomeCapacity::Missing) == Some(false));
-    assert(home_capacity_marker(StoredHomeCapacity::Flag(true)) == Some(true));
+    let missing = home_capacity_marker(StoredHomeCapacity::Missing);
+    assert(missing == Some(false));
+    let present = home_capacity_marker(StoredHomeCapacity::Flag(true));
+    assert(present == Some(true));
     let denied = home_capacity_marker(StoredHomeCapacity::Flag(false));
     assert(denied is None); // checks home_capacity_marker_result with check_home_capacity_marker in trigger_service_cases::launch_store_documents_preserve_admission_marker
-    assert(home_capacity_marker(StoredHomeCapacity::InvalidType) is None);
+    let invalid = home_capacity_marker(StoredHomeCapacity::InvalidType);
+    assert(invalid is None);
 }
 }
