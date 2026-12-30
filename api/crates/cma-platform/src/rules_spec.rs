@@ -1085,4 +1085,25 @@ pub open spec fn operator_retirement_evidence_rule<E>(
     }
 }
 
+pub open spec fn operator_profile_visibility_rule(public: Option<bool>, result: Option<&'static str>) -> bool {
+    match public {
+        Some(true) => result is Some && result->Some_0@ == "public"@,
+        Some(false) => result is Some && result->Some_0@ == "private"@,
+        None => result is None,
+    }
+}
+
+pub open spec fn operator_inventory_kind_rule(filter: Option<&str>, kind: &str, includes: bool) -> bool {
+    includes == (filter is None || filter->Some_0@ == kind@)
+}
+
+pub open spec fn operator_inventory_window_rule(count: usize, limit: u16, result: (usize, Option<usize>)) -> bool {
+    let cap = limit as int;
+    &&& result.0 as int == if count <= cap { count as int } else { cap }
+    &&& match result.1 {
+        Some(index) => count > cap && index as int + 1 == cap,
+        None => count <= cap || cap == 0,
+    }
+}
+
 }

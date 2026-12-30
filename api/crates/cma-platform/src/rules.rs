@@ -2018,3 +2018,30 @@ pub fn operator_retirement_evidence<E>(
         Ok(())
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures operator_profile_visibility_rule(public, result)))]
+pub fn operator_profile_visibility(public: Option<bool>) -> Option<&'static str> {
+    match public {
+        Some(true) => Some("public"),
+        Some(false) => Some("private"),
+        None => None,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures operator_inventory_kind_rule(filter, kind, result)))]
+pub fn operator_inventory_includes_kind(filter: Option<&str>, kind: &str) -> bool {
+    match filter {
+        Some(filter) => filter == kind,
+        None => true,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures operator_inventory_window_rule(count, limit, result)))]
+pub fn operator_inventory_window(count: usize, limit: u16) -> (usize, Option<usize>) {
+    let cap = usize::from(limit);
+    if profile_page_has_next(count, limit) {
+        (cap, cap.checked_sub(1))
+    } else {
+        (count, None)
+    }
+}

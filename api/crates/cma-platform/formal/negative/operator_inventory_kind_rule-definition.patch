@@ -1,0 +1,8 @@
+diff --git a/src/rules_spec.rs b/src/rules_spec.rs
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1096,3 +1096,3 @@
+ pub open spec fn operator_inventory_kind_rule(filter: Option<&str>, kind: &str, includes: bool) -> bool {
+-    includes == (filter is None || filter->Some_0@ == kind@)
++    (filter is None || filter->Some_0@ == kind@) ==> includes
+ }

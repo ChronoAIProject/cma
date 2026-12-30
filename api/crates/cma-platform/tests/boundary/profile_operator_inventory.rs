@@ -4,7 +4,7 @@ use cma_platform::profiles::{
 };
 use cma_types::SubjectId;
 
-use cma_platform::profiles::operator_inventory::{admin_filter, assemble_page};
+use cma_platform::profiles::operator_inventory::{admin_filter, assemble_page, selected_sources};
 use mongodb::bson::doc;
 
 #[test]
@@ -62,4 +62,20 @@ fn operator_inventory_keeps_stable_global_order_and_last_retained_cursor() {
         ["a", "a", "b", "z"]
     );
     assert_eq!(page.next, None);
+}
+
+#[test]
+fn operator_inventory_visits_the_selected_collections_in_order() {
+    let all = ["agent", "workspace", "sandbox"];
+    assert_eq!(selected_sources(None, all).collect::<Vec<_>>(), all);
+    for (kind, name) in [
+        (ProfileKind::Agent, "agent"),
+        (ProfileKind::Workspace, "workspace"),
+        (ProfileKind::Sandbox, "sandbox"),
+    ] {
+        assert_eq!(
+            selected_sources(Some(kind), all).collect::<Vec<_>>(),
+            [name]
+        );
+    }
 }

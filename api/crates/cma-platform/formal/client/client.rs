@@ -1752,4 +1752,48 @@ pub fn check_operator_retirement_evidence(readback: bool, retired: bool, conflic
     assert(result is Err ==> result->Err_0 == conflict);
 }
 
+pub fn check_operator_profile_visibility(public: Option<bool>) {
+    let private = operator_profile_visibility(Some(false));
+    assert(private is Some && private->Some_0@ == "private"@); // checks operator_profile_visibility_rule with check_operator_profile_visibility in profile_operator_inventory::profile_inventory_filter_uses_exact_owner_visibility_and_cursor
+    let visible = operator_profile_visibility(Some(true));
+    assert(visible is Some && visible->Some_0@ == "public"@);
+    let absent = operator_profile_visibility(None);
+    assert(absent is None);
+    let result = operator_profile_visibility(public);
+    assert(result.is_some() == public.is_some());
+    assert(public == Some(true) ==> result->Some_0@ == "public"@);
+    assert(public == Some(false) ==> result->Some_0@ == "private"@);
+}
+
+pub fn check_operator_inventory_kind(filter: Option<&str>, kind: &str) {
+    proof {
+        reveal_strlit("agent");
+        reveal_strlit("sandbox");
+    }
+    let excluded = operator_inventory_includes_kind(Some("sandbox"), "agent");
+    assert(!excluded); // checks operator_inventory_kind_rule with check_operator_inventory_kind in profile_operator_inventory::operator_inventory_visits_the_selected_collections_in_order
+    let included = operator_inventory_includes_kind(Some("sandbox"), "sandbox");
+    assert(included);
+    let unfiltered = operator_inventory_includes_kind(None, "agent");
+    assert(unfiltered);
+    let result = operator_inventory_includes_kind(filter, kind);
+    assert(filter is None ==> result);
+    if let Some(filter) = filter {
+        assert(result == (filter@ == kind@));
+    }
+}
+
+pub fn check_operator_inventory_window(count: usize, limit: u16) {
+    let page = operator_inventory_window(5, 2);
+    assert(page == (2, Some(1))); // checks operator_inventory_window_rule with check_operator_inventory_window in profile_operator_inventory::operator_inventory_keeps_stable_global_order_and_last_retained_cursor
+    let exact = operator_inventory_window(2, 2);
+    assert(exact == (2, None));
+    let empty = operator_inventory_window(0, 2);
+    assert(empty == (0, None));
+    let result = operator_inventory_window(count, limit);
+    assert(result.0 <= count && result.0 <= limit);
+    assert(result.1.is_some() == (count > limit && limit > 0));
+    assert(result.1 is Some ==> result.1->Some_0 as int + 1 == result.0);
+}
+
 }

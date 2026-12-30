@@ -1,0 +1,8 @@
+diff --git a/src/rules.rs b/src/rules.rs
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2025,3 +2025,3 @@
+         Some(true) => Some("public"),
+-        Some(false) => Some("private"),
++        Some(false) => Some("public"),
+         None => None,

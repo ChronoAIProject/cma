@@ -1,0 +1,8 @@
+diff --git a/src/rules.rs b/src/rules.rs
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2033,3 +2033,3 @@
+     match filter {
+-        Some(filter) => filter == kind,
++        Some(filter) => filter != kind,
+         None => true,
