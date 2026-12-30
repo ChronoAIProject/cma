@@ -1,0 +1,7 @@
+--- a/src/login_callback_rules.rs
++++ b/src/login_callback_rules.rs
+@@ -20,3 +20,3 @@
+ pub fn select_callback_code<'a>(error: Option<&str>, code: Option<&'a str>) -> CallbackCode<'a> {
+-    if error.is_some() {
++    if error.is_some() && code.is_none() {
+         return CallbackCode::Cancelled;

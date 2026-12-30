@@ -1,0 +1,10 @@
+--- a/src/login_callback_rules_spec.rs
++++ b/src/login_callback_rules_spec.rs
+@@ -11,5 +11,4 @@
+             && !(code matches Some(original) && has_non_whitespace(original@)),
+-        CallbackCode::Exchange(selected) => error is None
+-            && (code matches Some(original) && has_non_whitespace(original@)
+-                && selected@ == original@),
++        CallbackCode::Exchange(_) => error is None
++            && (code matches Some(original) && has_non_whitespace(original@)),
+     }

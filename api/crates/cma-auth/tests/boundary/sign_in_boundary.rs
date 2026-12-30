@@ -43,3 +43,28 @@ fn account_callback_refuses_consumed_actor_link_attempts() {
     assert!(login_callback_accepts_attempt(true, false));
     assert!(login_callback_accepts_attempt(false, false));
 }
+
+#[test]
+fn callback_code_keeps_provider_error_priority_and_original_text() {
+    use cma_auth::login_callback_rules::{select_callback_code, CallbackCode};
+
+    assert_eq!(
+        select_callback_code(Some("access_denied"), Some(" code ")),
+        CallbackCode::Cancelled
+    );
+    assert_eq!(
+        select_callback_code(Some(""), None),
+        CallbackCode::Cancelled
+    );
+    for blank in [None, Some(""), Some(" \u{2003}\t\r\n")] {
+        assert_eq!(select_callback_code(None, blank), CallbackCode::Missing);
+    }
+    assert_eq!(
+        select_callback_code(None, Some(" code ")),
+        CallbackCode::Exchange(" code ")
+    );
+    assert_eq!(
+        select_callback_code(None, Some("é")),
+        CallbackCode::Exchange("é")
+    );
+}

@@ -1,5 +1,6 @@
 //! Complete one browser-bound attempt without recreating revoked custody.
 use super::*;
+use crate::login_callback_rules::{select_callback_code, CallbackCode};
 
 pub(super) async fn callback(
     State(auth): State<Arc<AuthState>>,
@@ -136,15 +137,14 @@ async fn complete_callback(
             return response;
         }
     }
-    if params.error.is_some() {
-        return login_failure(StatusCode::UNAUTHORIZED, "login_cancelled", None);
-    }
-    let Some(code) = params
-        .code
-        .as_deref()
-        .filter(|code| !code.trim().is_empty())
-    else {
-        return login_failure(StatusCode::BAD_REQUEST, "login_code_missing", None);
+    let code = match select_callback_code(params.error.as_deref(), params.code.as_deref()) {
+        CallbackCode::Cancelled => {
+            return login_failure(StatusCode::UNAUTHORIZED, "login_cancelled", None);
+        }
+        CallbackCode::Missing => {
+            return login_failure(StatusCode::BAD_REQUEST, "login_code_missing", None);
+        }
+        CallbackCode::Exchange(code) => code,
     };
     let metadata = match auth.metadata().await {
         Ok(metadata) => metadata,
