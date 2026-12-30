@@ -1525,3 +1525,9 @@ mod capacity_scheduler;
 
 #[path = "boundary/provenance_backfill.rs"]
 mod provenance_backfill;
+
+#[path = "boundary/outbox_worker.rs"]
+mod outbox_worker;
+
+#[path = "boundary/outbox_metrics.rs"]
+mod outbox_metrics;

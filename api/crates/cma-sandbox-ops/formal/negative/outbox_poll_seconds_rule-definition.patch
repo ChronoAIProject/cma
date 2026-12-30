@@ -1,0 +1,5 @@
+--- a/src/outbox_rules_spec.rs
++++ b/src/outbox_rules_spec.rs
+@@ -52 +52 @@
+-    (idle && result == 10) || (!idle && result == 1)
++    (idle && result == 10) || result == 1

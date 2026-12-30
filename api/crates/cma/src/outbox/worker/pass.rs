@@ -49,7 +49,10 @@ pub(in crate::outbox) async fn pass(
             &is_current,
             async |claim| {
                 let expires_at_ms = claim.expires_at_ms;
-                let claim_current = || is_current() && now_ms() < expires_at_ms;
+                let claim_current = || {
+                    is_current()
+                        && cma_sandbox_ops::outbox_rules::outbox_claim_live(now_ms(), expires_at_ms)
+                };
                 dispatch(deps, &row, claim, &claim_current).await
             },
             now_ms,

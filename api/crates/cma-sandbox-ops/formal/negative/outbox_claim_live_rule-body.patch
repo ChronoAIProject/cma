@@ -1,0 +1,5 @@
+--- a/src/outbox_rules.rs
++++ b/src/outbox_rules.rs
+@@ -64 +64 @@
+-    at_ms < expires_ms
++    at_ms <= expires_ms

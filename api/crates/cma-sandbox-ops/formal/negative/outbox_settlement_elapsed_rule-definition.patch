@@ -1,0 +1,5 @@
+--- a/src/outbox_rules_spec.rs
++++ b/src/outbox_rules_spec.rs
+@@ -45 +45 @@
+-    &&& result.is_some() == settled
++    &&& (settled ==> result.is_some())

@@ -1997,6 +1997,63 @@ items = [
     "provenance_backfill_rules::provenance_page",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Run one compensation debt attempt and report committed settlement through the existing store and effect ports."
+items = [
+    "outbox_attempt",
+    "outbox_attempt::AttemptPort",
+    "outbox_attempt::AttemptPort::Candidate",
+    "outbox_attempt::AttemptPort::Claim",
+    "outbox_attempt::AttemptPort::Result",
+    "outbox_attempt::AttemptPort::Error",
+    "outbox_attempt::AttemptPort::Refusal",
+    "outbox_attempt::AttemptPort::Write",
+    "outbox_attempt::AttemptPort::claim",
+    "outbox_attempt::AttemptPort::expires",
+    "outbox_attempt::AttemptPort::invalid",
+    "outbox_attempt::AttemptPort::unavailable",
+    "outbox_attempt::AttemptPort::attempts",
+    "outbox_attempt::AttemptPort::retry",
+    "outbox_attempt::AttemptPort::dead_letter",
+    "outbox_attempt::AttemptPort::clamp",
+    "outbox_attempt::AttemptPort::finish",
+    "outbox_attempt::AttemptPort::completed",
+    "outbox_attempt::AttemptPort::settled",
+    "outbox_attempt::EffectFailure",
+    "outbox_attempt::EffectFailure::Retry",
+    "outbox_attempt::EffectFailure::Retry::0",
+    "outbox_attempt::EffectFailure::Permanent",
+    "outbox_attempt::EffectFailure::Permanent::0",
+    "outbox_attempt::EffectFailure::CustodyLost",
+    "outbox_attempt::EffectOutcome",
+    "outbox_attempt::EffectOutcome::Finish",
+    "outbox_attempt::EffectOutcome::Finish::0",
+    "outbox_attempt::EffectOutcome::AlreadySettledInTx",
+    "outbox_attempt::EffectOutcome::AlreadySettledInTx::0",
+    "outbox_attempt::run_attempt",
+    "outbox_metrics",
+    "outbox_metrics::OutboxInventory",
+    "outbox_metrics::OutboxInventory::kind",
+    "outbox_metrics::OutboxInventory::status",
+    "outbox_metrics::OutboxInventory::count",
+    "outbox_metrics::OutboxInventory::oldest_created_at_ms",
+    "outbox_metrics::INVENTORY_MAX_AGE",
+    "outbox_metrics::publish",
+    "outbox_metrics::invalidate",
+    "outbox_metrics::settled",
+    "outbox_metrics::claim_completed",
+    "outbox_metrics::late_mint_watch_completed",
+    "outbox_rules",
+    "outbox_rules::outbox_deadline",
+    "outbox_rules::outbox_remaining",
+    "outbox_rules::outbox_effect_budget",
+    "outbox_rules::outbox_retry_delay",
+    "outbox_rules::outbox_claim_live",
+    "outbox_rules::outbox_settlement_elapsed",
+    "outbox_rules::outbox_poll_seconds",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Leave durable custody, claim admission, transactional publication, receiver ownership, provider implementations and API projections in their owning packages."

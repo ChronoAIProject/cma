@@ -774,3 +774,6 @@ mod capacity_schedule_client;
 
 #[path = "provenance_client.rs"]
 mod provenance_client;
+
+#[path = "outbox_client.rs"]
+mod outbox_client;

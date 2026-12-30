@@ -2,9 +2,17 @@ use std::time::Duration;
 
 use layer2_core::{CompensationDebtKind, OutboxStatus};
 
-use crate::store::outbox_debts::{ClaimToken, OutboxInventory, WriteDisposition};
+use crate::outbox_rules::outbox_remaining;
 
-pub(super) const INVENTORY_MAX_AGE: Duration = Duration::from_secs(5);
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutboxInventory {
+    pub kind: CompensationDebtKind,
+    pub status: OutboxStatus,
+    pub count: u64,
+    pub oldest_created_at_ms: i64,
+}
+
+pub const INVENTORY_MAX_AGE: Duration = Duration::from_secs(5);
 
 const KINDS: [CompensationDebtKind; 4] = [
     CompensationDebtKind::CredentialRevoke,
@@ -20,7 +28,8 @@ const UNSETTLED: [OutboxStatus; 3] = [
 
 /// The collector should use inventory only until this sample's deadline.
 /// Expiry covers process stalls as well as routine scope changes.
-pub(super) fn publish(rows: &[OutboxInventory], sampled_at_ms: i64, valid_until_ms: i64) {
+// formal: blocked — Layer2 status and kind, metrics exporter and f64 seconds | outbox_metrics::d4_outbox_metrics_emit_bounded_labels_and_300_second_threshold
+pub fn publish(rows: &[OutboxInventory], sampled_at_ms: i64, valid_until_ms: i64) {
     metrics::gauge!("cma_outbox_inventory_valid_until_timestamp_seconds").set(0.0);
     for kind in KINDS {
         let pending = rows
@@ -40,10 +49,7 @@ pub(super) fn publish(rows: &[OutboxInventory], sampled_at_ms: i64, valid_until_
         metrics::gauge!("cma_outbox_pending_count", "kind" => kind.as_str())
             .set(pending.map_or(0, |row| row.count) as f64);
         let oldest = pending.map_or(0.0, |row| {
-            sampled_at_ms
-                .saturating_sub(row.oldest_created_at_ms)
-                .max(0) as f64
-                / 1_000.0
+            outbox_remaining(sampled_at_ms, row.oldest_created_at_ms) as f64 / 1_000.0
         });
         metrics::gauge!("cma_outbox_oldest_age_seconds", "kind" => kind.as_str()).set(oldest);
     }
@@ -51,24 +57,28 @@ pub(super) fn publish(rows: &[OutboxInventory], sampled_at_ms: i64, valid_until_
         .set(valid_until_ms as f64 / 1_000.0);
 }
 
-pub(super) fn invalidate() {
+// formal: blocked — Clear the metric gauges using the same exporter and labels | outbox_metrics::d4_outbox_metrics_emit_bounded_labels_and_300_second_threshold
+pub fn invalidate() {
     publish(&[], 0, 0);
 }
 
-pub(super) fn settled(kind: CompensationDebtKind, elapsed: Duration) {
+// formal: blocked — Metrics histogram and time conversion | outbox_metrics::d4_outbox_metrics_emit_bounded_labels_and_300_second_threshold
+pub fn settled(kind: CompensationDebtKind, elapsed: Duration) {
     metrics::histogram!("cma_outbox_settlement_duration_seconds", "kind" => kind.as_str())
         .record(elapsed.as_secs_f64());
 }
 
-pub(super) fn claim_completed(
-    claim: &ClaimToken,
+// formal: technical — Diagnostic tracing only
+pub fn claim_completed(
+    debt_key: &str,
+    claim_revision: u64,
     started_at_ms: i64,
     finished_at_ms: i64,
-    disposition: &WriteDisposition,
+    disposition: &impl std::fmt::Debug,
 ) {
     tracing::debug!(
-        debt_key = %claim.debt_key,
-        claim_revision = claim.revision,
+        debt_key = %debt_key,
+        claim_revision,
         started_at_ms,
         finished_at_ms,
         disposition = ?disposition,
@@ -76,10 +86,7 @@ pub(super) fn claim_completed(
     );
 }
 
-pub(super) fn late_mint_watch_completed(outcome: &'static str) {
+// formal: technical — Diagnostic counter only
+pub fn late_mint_watch_completed(outcome: &'static str) {
     metrics::counter!("cma_outbox_late_mint_watch_total", "outcome" => outcome).increment(1);
 }
-
-#[cfg(test)]
-#[path = "metrics_tests.rs"]
-mod tests;
