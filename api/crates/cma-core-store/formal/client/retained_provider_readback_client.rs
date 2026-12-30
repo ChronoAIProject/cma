@@ -189,7 +189,7 @@ verus! {
         let stale = revive_credential_generation_matches(7, 7);
         let leap = revive_credential_generation_matches(7, 9);
         let exhausted = revive_credential_generation_matches(u64::MAX, 0);
-        assert((accepted ==> current < admitted && admitted as int - current as int == 1)
-            && successor && !stale && !leap && !exhausted); // checks revive_credential_generation_rule as retained_revive_credential_generation with retained_provider_readback_client::check_revive_credential_generation in retained_provider_readback::revive_credential_generation_requires_the_exact_successor
+        let ghost consecutive = current < admitted && admitted as int - current as int == 1;
+        assert(accepted == consecutive && successor && !stale && !leap && !exhausted); // checks revive_credential_generation_rule as retained_revive_credential_generation with retained_provider_readback_client::check_revive_credential_generation in retained_provider_readback::revive_credential_generation_requires_the_exact_successor
     }
 }
