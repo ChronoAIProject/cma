@@ -246,6 +246,12 @@ mod tests {
         tokio::time::advance(Duration::from_secs(30)).await;
         assert!(times.eligible(&authority, RetirementIntent::Cooperative, true));
         assert!(!times.eligible(&authority, RetirementIntent::Inactive, true));
+
+        let inactive = times.entries[&authority.token.agent_id].inactive;
+        assert!(inactive.is_some());
+        authority.revoke();
+        assert!(!times.eligible(&authority, RetirementIntent::Inactive, false));
+        assert_eq!(times.entries[&authority.token.agent_id].inactive, inactive);
     }
 
     #[tokio::test(start_paused = true)]
