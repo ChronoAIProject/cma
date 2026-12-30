@@ -2087,3 +2087,6 @@ pub fn check_fenced_delete_request(key: &[u8])
     assert(successor == Ok(()) && original == Err(Invalid) && disabled == Err(Unavailable)); // checks fenced_delete_request_result with check_fenced_delete_request in fenced_delete_request_boundary
 }
 }
+
+#[path = "storage_effects_client.rs"]
+mod storage_effects_client;
