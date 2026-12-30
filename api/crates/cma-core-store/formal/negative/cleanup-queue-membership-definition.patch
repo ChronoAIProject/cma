@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -432,3 +432,3 @@
+     pub open spec fn queued_input_already_admitted(previous: Seq<u64>, next: Seq<u64>, result: bool) -> bool {
+-        result == (forall |i: int| 0 <= i < next.len() ==> queued_sequence(previous, next[i]))
++        result ==> (forall |i: int| 0 <= i < next.len() ==> queued_sequence(previous, next[i]))
+     }

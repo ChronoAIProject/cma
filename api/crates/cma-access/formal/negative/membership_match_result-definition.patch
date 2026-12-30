@@ -1,0 +1,13 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -833,9 +833,7 @@
+         None => first_membership(evidence, organization, credential, evidence.len() as int, None),
+         Some((index, unique)) => {
+             &&& first_membership(evidence, organization, credential, evidence.len() as int, Some(index))
+-            &&& (unique <==> match_count_unique(
+-                evidence, organization, credential, evidence.len() as int, Some(index),
+-            ))
++            &&& unique
+         },
+     }
+ }

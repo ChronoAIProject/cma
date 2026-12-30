@@ -1,0 +1,7 @@
+--- a/src/permission_selection_spec.rs
++++ b/src/permission_selection_spec.rs
+@@ -18,3 +18,3 @@
+ pub open spec fn observed_permission_rule(outcome: Option<&str>, option: Option<&str>, result: &str) -> bool {
+-    permission_selection_rule(outcome matches Some(text) && text@ == "selected"@, option, result)
++    outcome.is_some() || permission_selection_rule(false, option, result)
+ }

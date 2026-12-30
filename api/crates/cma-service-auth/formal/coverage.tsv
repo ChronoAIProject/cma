@@ -2,7 +2,7 @@ function	file	decision	status	reason	predicate	client	control	category	crates	bo
 Service::permission_prefix	lib.rs	Source marker missing	unmarked	Inherited without a source marker				unmarked	cma-service-auth		""
 Service::slug	lib.rs	Source marker missing	unmarked	Inherited without a source marker				unmarked	cma-service-auth		""
 bearer::accepts_token	bearer.rs	Admit a nonempty visible-ASCII token of at most 16384 bytes, with an exact service key prefix when required.	proved	This rule checks the suffix after the Bearer scheme shared by both introspection clients.	bearer_token_rule	check_bearer_header_bounds	bearer-token	proof	cma-service-auth	authority::bearer_header_bounds	deciding
-bearer_headers::from_headers	bearer_headers.rs	Read the unique Authorization header and decode the literal Bearer scheme.	cannot be stated in this tool	Read the unique Authorization header and decode the literal Bearer scheme.				blocked	cma-service-auth	authority::bearer_header_bounds	deciding
+bearer_headers::from_headers	bearer_headers.rs	Read the unique Authorization header and decode the literal Bearer scheme.	cannot be stated in this tool	HeaderMap and HeaderValue decoding stay outside Verus. unique_bearer_suffix proves count, exact scheme and returned bytes.				blocked	cma-service-auth	authority::bearer_header_bounds	deciding
 bounded_text	lib.rs	Source marker missing	unmarked	Inherited without a source marker				unmarked	cma-service-auth		""
 browser::AuthError::into_response	browser.rs	Source marker missing	unmarked	Inherited without a source marker				unmarked	cma-service-auth		""
 browser::BrowserAuth::cookie_header	browser.rs	Source marker missing	unmarked	Inherited without a source marker				unmarked	cma-service-auth		""
@@ -54,7 +54,7 @@ session::read	session.rs	Source marker missing	unmarked	Inherited without a sour
 session::router	session.rs	Source marker missing	unmarked	Inherited without a source marker				unmarked	cma-service-auth		""
 signing_keys::Cache::entry	signing_keys.rs	Source marker missing	unmarked	Inherited without a source marker				unmarked	cma-service-auth		""
 signing_keys::Cache::http	signing_keys.rs	Source marker missing	unmarked	Inherited without a source marker				unmarked	cma-service-auth		""
-signing_keys::Cache::keys_for	signing_keys.rs	Source marker missing	unmarked	Inherited without a source marker				unmarked	cma-service-auth		""
+signing_keys::Cache::keys_for	signing_keys.rs	Sample Tokio cache and watch state, then follow exact key-return and retry plans.	cannot be stated in this tool	Tokio clock, lock and watch operations stay outside Verus. key_window_open, plan_lookup, plan_completed_flight and completed_key prove all branch decisions.				blocked	cma-service-auth	cache_uses_fresh_keys_during_refresh_and_refuses_unknown_keys_during_cooldown	deciding
 signing_keys::Cache::new	signing_keys.rs	Source marker missing	unmarked	Inherited without a source marker				unmarked	cma-service-auth		""
 signing_keys::Cache::new_with_retry_after	signing_keys.rs	Source marker missing	unmarked	Inherited without a source marker				unmarked	cma-service-auth		""
 signing_keys::Cache::new_with_timeout	signing_keys.rs	Source marker missing	unmarked	Inherited without a source marker				unmarked	cma-service-auth		""
@@ -66,3 +66,7 @@ signing_keys::HttpFetcher::fetch	signing_keys.rs	Source marker missing	unmarked	
 signing_keys::body_failure	signing_keys.rs	Source marker missing	unmarked	Inherited without a source marker				unmarked	cma-service-auth		""
 signing_keys::lock	signing_keys.rs	Source marker missing	unmarked	Inherited without a source marker				unmarked	cma-service-auth		""
 signing_keys::request_failure	signing_keys.rs	Source marker missing	unmarked	Inherited without a source marker				unmarked	cma-service-auth		""
+bearer::unique_bearer_suffix	bearer.rs	unique bearer suffix rule	proved	Contract: unique_bearer_suffix_rule	unique_bearer_suffix_rule	check_unique_bearer_suffix	unique-bearer-suffix	proof	cma-service-auth	authority::bearer_header_bounds	deciding
+signing_keys::lookup::key_window_open	signing_keys/lookup.rs	key window open rule	proved	Contract: key_window_open_rule	key_window_open_rule	lookup::check_key_window	key-cache-window	proof	cma-service-auth	cache_uses_fresh_keys_during_refresh_and_refuses_unknown_keys_during_cooldown	deciding
+signing_keys::lookup::plan_completed_flight	signing_keys/lookup.rs	completed flight rule	proved	Contract: completed_flight_rule	completed_flight_rule	lookup::check_completed_flight	key-completed-flight	proof	cma-service-auth	cache_uses_fresh_keys_during_refresh_and_refuses_unknown_keys_during_cooldown	deciding
+signing_keys::lookup::completed_key	signing_keys/lookup.rs	completed key rule	proved	Contract: completed_key_rule	completed_key_rule	lookup::check_completed_key	key-completed-key	proof	cma-service-auth	cache_uses_fresh_keys_during_refresh_and_refuses_unknown_keys_during_cooldown	deciding

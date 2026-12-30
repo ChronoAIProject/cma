@@ -6,6 +6,9 @@ use crate::{
 };
 use base64::Engine as _;
 use cma_runtime::enforcement::{self, FileScope, ProviderExclusion};
+use cma_runtime::filesystem_rules::{
+    covers_private_runtime_paths, descriptor_identity_matches, plan_descriptor_removal, RemovalKind,
+};
 use cma_runtime_wire::agent_filesystem::{
     AgentFileDeleteReceipt, AgentFileDeleteRequest, AgentFileEntry, AgentFileKind,
     AgentFileListReceipt, AgentFileListRequest, AgentFileReadReceipt, AgentFileReadRequest,
@@ -19,17 +22,14 @@ use std::{
     path::Path,
 };
 
-#[path = "agent_filesystem/existing_file.rs"]
 mod existing_file;
-#[path = "agent_filesystem/rename.rs"]
 mod rename;
 pub(crate) use rename::rename as rename_file;
-#[path = "agent_filesystem/io.rs"]
 pub(crate) mod io;
 use io::{cstring, descend, mkdir, names, open_at, parent, read_regular, rename, stat, unlink};
 
 /// Read the opt-in before the runtime admits filesystem writes.
-// formal: blocked — Read the flag from the environment map and format its refusal. | preserve_mode_contract
+// formal: blocked — Read the flag from a BTreeMap and format a refusal from the checked mode rule. | preserve_mode_contract
 pub(crate) fn preserve_mode_enabled(
     env: &std::collections::BTreeMap<String, String>,
 ) -> std::result::Result<bool, String> {
@@ -366,7 +366,7 @@ pub(crate) fn delete(
     })
 }
 
-// formal: blocked — Resolve OS path components and wire path validity before applying shared-path exclusions. | file_scope_contract
+// formal: blocked — Resolve std::path::Path components and wire path validity before applying the checked scope rule. | file_scope_contract
 pub(crate) fn check_scope(
     config: &RuntimeConfig,
     owner: bool,
@@ -391,7 +391,7 @@ pub(crate) fn check_scope(
     }
 }
 
-// formal: blocked — Project the retained OS paths and apply the always-non-owner gate. | shared_file_read_contract
+// formal: blocked — Read std::path::Path and wire exclusions before applying the checked shared-read gate. | shared_file_read_contract
 pub(crate) fn may_read_under_shared_gate(
     config: &RuntimeConfig,
     provider_paths: &[String],
@@ -409,23 +409,20 @@ pub(crate) fn may_read_under_shared_gate(
     )
 }
 
-// formal: blocked — Compare native path components, including non-UTF-8 configuration paths. | file_scope_contract
+// formal: blocked — std::path::Components supplies the native paths to filesystem_rules::covers_private_runtime_paths. | filesystem_rules::runtime_filesystem_scope_covers_state_and_checkpoint_independently
 fn covers_runtime_state(config: &RuntimeConfig, path: &str, remove: bool) -> bool {
-    let file_root = if config.home == Path::new("/home/cma") {
-        Path::new("/home")
-    } else {
-        config.home.as_path()
-    };
-    let requested = Path::new(path);
-    [&config.state_root, &config.checkpoint_root]
-        .into_iter()
-        .filter_map(|root| root.strip_prefix(file_root).ok())
-        .any(|protected| {
-            requested.starts_with(protected) || (remove && protected.starts_with(requested))
-        })
+    use crate::paths::path_parts;
+
+    covers_private_runtime_paths(
+        &path_parts(&config.home),
+        &path_parts(&config.state_root),
+        &path_parts(&config.checkpoint_root),
+        &path_parts(Path::new(path)),
+        remove,
+    )
 }
 
-// formal: blocked — Obtain wire path validation for the provider's exclusions. | file_scope_contract
+// formal: blocked — Read wire path validity based on std::path::Components before the checked scope rule. | file_scope_contract
 fn provider_exclusions(paths: &[String]) -> Vec<ProviderExclusion<'_>> {
     paths
         .iter()
@@ -436,7 +433,8 @@ fn provider_exclusions(paths: &[String]) -> Vec<ProviderExclusion<'_>> {
         .collect()
 }
 
-// formal: blocked — Apply the verified deletion budget before descriptor-relative filesystem effects. | removal_budget_contract
+// formal: blocked — libc supplies metadata and descriptor operations selected by filesystem_rules::plan_descriptor_removal, descriptor_identity_matches and enforcement::removal_budget. | filesystem_rules::descriptor_removal_distinguishes_files_recursion_and_depth
+#[allow(clippy::unnecessary_cast)] // libc mode, device and inode widths depend on the platform.
 fn remove(
     parent: &File,
     name: &str,
@@ -447,21 +445,27 @@ fn remove(
     *remaining = enforcement::removal_budget(*remaining, depth)
         .ok_or_else(|| rejected("directory deletion exceeds its entry or depth limit"))?;
     let metadata = stat(parent, name)?;
-    if metadata.st_mode & libc::S_IFMT == libc::S_IFDIR {
-        let directory = open_at(parent, name, libc::O_RDONLY | libc::O_DIRECTORY, 0)?;
-        if recursive {
-            for child in names(&directory)? {
-                remove(&directory, &child, true, remaining, depth + 1)?;
-            }
+    let child_depth = match plan_descriptor_removal(
+        metadata.st_mode as u32, libc::S_IFMT as u32, libc::S_IFDIR as u32, recursive, depth,
+    ) {
+        RemovalKind::Leaf => return unlink(parent, name, false),
+        RemovalKind::Directory => None,
+        RemovalKind::Descend(child_depth) => Some(child_depth),
+        RemovalKind::Exhausted => return Err(rejected("directory deletion exceeds its entry or depth limit")),
+    };
+    let directory = open_at(parent, name, libc::O_RDONLY | libc::O_DIRECTORY, 0)?;
+    if let Some(child_depth) = child_depth {
+        for child in names(&directory)? {
+            remove(&directory, &child, true, remaining, child_depth)?;
         }
-        let current = stat(parent, name)?;
-        if current.st_ino != metadata.st_ino || current.st_dev != metadata.st_dev {
-            return Err(conflict());
-        }
-        unlink(parent, name, true)
-    } else {
-        unlink(parent, name, false)
     }
+    let current = stat(parent, name)?;
+    if !descriptor_identity_matches(
+        metadata.st_dev as u64, metadata.st_ino as u64, current.st_dev as u64, current.st_ino as u64,
+    ) {
+        return Err(conflict());
+    }
+    unlink(parent, name, true)
 }
 
 fn root(config: &RuntimeConfig) -> Result<File> {
@@ -482,7 +486,7 @@ fn root(config: &RuntimeConfig) -> Result<File> {
         .open(path)
         .map_err(io_error)
 }
-// formal: blocked — Convert the wire identity and map its refusal to the filesystem error. | file_identity_contract
+// formal: blocked — Use the wire identity validator and translate the checked identity refusal to RuntimeError. | file_identity_contract
 fn identity(config: &RuntimeConfig, sandbox: &str, generation: u64, boot: &str) -> Result<()> {
     if !enforcement::runtime_identity_matches(
         cma_runtime_wire::agent_filesystem::valid_identity(sandbox, generation, boot),

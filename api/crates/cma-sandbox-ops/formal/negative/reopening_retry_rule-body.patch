@@ -1,0 +1,7 @@
+--- a/src/review_rules.rs
++++ b/src/review_rules.rs
+@@ -354,3 +354,3 @@
+ pub fn reopening_retry(disposition: RecoveryDisposition) -> bool {
+-    matches!(disposition, RecoveryDisposition::EvidenceUnavailable)
++    matches!(disposition, RecoveryDisposition::EvidenceUnavailable | RecoveryDisposition::AuthorityChanged)
+ }

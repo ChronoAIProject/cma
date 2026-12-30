@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -638,3 +638,3 @@
+ pub open spec fn binding_policy_result(configured: bool, stored: bool, bound: bool, result: (bool, bool)) -> bool {
+-    result.0 == (configured || stored) && result.1 == (configured || stored || bound)
++    result.0 == (configured || stored) && result.1 == (configured || stored)
+ }

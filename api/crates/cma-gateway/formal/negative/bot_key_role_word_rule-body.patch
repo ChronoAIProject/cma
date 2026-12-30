@@ -1,0 +1,7 @@
+--- a/src/rules/provider_keys.rs
++++ b/src/rules/provider_keys.rs
+@@ -92,3 +92,3 @@
+     match role {
+-        KeyRole::Agent => "agent",
++        KeyRole::Agent => "route",
+         KeyRole::Route => "route",

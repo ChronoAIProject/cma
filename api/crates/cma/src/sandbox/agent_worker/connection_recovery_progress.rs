@@ -4,6 +4,7 @@ use layer2_core::sandbox::{
     FirstMessageDelivery,
 };
 
+// formal: blocked — Validate the retained witness including its durable settings replay identity.
 pub(in crate::sandbox) fn same_recovery_observation(observed: &Agent, current: &Agent) -> bool {
     let original = &observed.conversation;
     let latest = &current.conversation;
@@ -16,6 +17,8 @@ pub(in crate::sandbox) fn same_recovery_observation(observed: &Agent, current: &
         && latest.runtime_generation == original.runtime_generation
         && latest.active_turn == original.active_turn
         && latest.settings == original.settings
+        && (!(observed.settings_pending() || current.settings_pending())
+            || latest.operation == original.operation)
         && current.operation_fence() == observed.operation_fence()
         && same_turn_custody(observed.operation_lease(), current.operation_lease())
         && same_first_dispatch(observed, current)

@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1376,3 +1376,3 @@
+     match total {
+-        Some(limit) if used_total >= u64::from(limit) => Some(limit),
++        Some(limit) if used_total > u64::from(limit) => Some(limit),
+         _ => None,

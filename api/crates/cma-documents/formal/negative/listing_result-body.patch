@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1440,3 +1440,3 @@
+     let direct = direct_permission(shares, subject);
+-    let right = access(metadata.owner_subject.as_str() == subject, direct, None);
++    let right = access(false, direct, None);
+     project_view(metadata, right)

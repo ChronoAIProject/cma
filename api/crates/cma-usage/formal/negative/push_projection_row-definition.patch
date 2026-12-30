@@ -1,0 +1,9 @@
+--- a/src/projection_batch_rules_spec.rs
++++ b/src/projection_batch_rules_spec.rs
+@@ -40,6 +40,5 @@
+ ) -> bool {
+     let fits = incoming.encoded_bytes <= before;
+     &&& fits ==> result == Ok(()) && after as int == before as int - incoming.encoded_bytes as int
+-        && next =~= prior.push(incoming)
+     &&& !fits ==> result == Err(exhausted) && after == before && next =~= prior
+ }

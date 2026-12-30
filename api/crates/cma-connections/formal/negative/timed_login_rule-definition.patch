@@ -1,0 +1,6 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -953,2 +953,3 @@
+     login_heartbeat_rule(state == 0, deadline <= now, heartbeat_nanos, result)
++        || login_heartbeat_rule(state == 0, deadline < now, heartbeat_nanos, result)
+ }

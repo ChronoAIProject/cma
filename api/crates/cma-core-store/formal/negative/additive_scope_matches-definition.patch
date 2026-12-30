@@ -1,0 +1,11 @@
+--- a/src/agent_access_requests/record_checks_spec.rs
++++ b/src/agent_access_requests/record_checks_spec.rs
+@@ -108,7 +108,7 @@
+ }
+
+ pub open spec fn additive_scope_matches<T>(replacement: Option<T>, additive: bool) -> bool {
+-    additive <==> replacement == None
++    replacement.is_none() ==> additive
+ }
+
+ pub open spec fn notification_retry_matches(attempt: Option<u32>, suffix: Option<u32>) -> bool {

@@ -1,0 +1,7 @@
+--- a/src/rules/mongo_quota_spec.rs
++++ b/src/rules/mongo_quota_spec.rs
+@@ -30,3 +30,3 @@
+ pub open spec fn quota_retry_delay_result(attempt: u64, result: u64) -> bool {
+-    result as int == if attempt < 16 { attempt + 1 } else { 16 }
++    result as int == if attempt < 16 { attempt + 1 } else { result as int }
+ }

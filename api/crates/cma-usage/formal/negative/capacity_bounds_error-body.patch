@@ -1,0 +1,9 @@
+--- a/src/capacity_bounds.rs
++++ b/src/capacity_bounds.rs
+@@ -15,5 +15,5 @@
+         match Self::nonzero(cpu_millis, memory_mib) {
+             Some(request) => Ok(request),
+-            None => Err(cma_types::CoreError::InvalidRequest(
++            None => Err(cma_types::CoreError::InvalidState(
+                 "resource capacity must have non-zero CPU and memory".to_owned(),
+             )),

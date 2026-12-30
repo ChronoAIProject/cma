@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2639,3 +2639,3 @@
+ pub fn legacy_blob_write(generation: u64) -> Result<(), DocumentError> {
+-    if generation == 1 {
++    if generation >= 1 {
+         Ok(())

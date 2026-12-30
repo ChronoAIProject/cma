@@ -1,0 +1,6 @@
+--- a/src/connection_scope.rs
++++ b/src/connection_scope.rs
+@@ -24,3 +24,2 @@
+     !name.is_empty()
+-        && name.len() <= 128
+         && name.iter().all(

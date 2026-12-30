@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1084,3 +1084,3 @@
+         && observed.turn == Some(expected.turn)
+-        && observed.owner == expected.owner
++        && observed.owner != expected.owner
+         && observed.agent == expected.agent

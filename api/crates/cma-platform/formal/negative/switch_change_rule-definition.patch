@@ -1,0 +1,8 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -256,3 +256,4 @@
+     let valid_issue = match change.issue { None => true, Some(number) => number > 0 };
+-    accepted <==> edits && active_and_disjoint && unique_resets && !change.initializing && valid_issue
++    (accepted <==> edits && active_and_disjoint && unique_resets && !change.initializing && valid_issue)
++        || (accepted && change.distinct_reset_count < change.reset_count)
+ }

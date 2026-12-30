@@ -1,0 +1,7 @@
+--- a/src/rules/page_rules_spec.rs
++++ b/src/rules/page_rules_spec.rs
+@@ -37,3 +37,3 @@
+     &&& result.0@ == matched.take(keep)
+-    &&& result.1 == if 0 < limit < matched.len() { Some(matched[keep - 1].revision) } else { None }
++    &&& result.1 == if 0 < limit < matched.len() { result.1 } else { None }
+ }

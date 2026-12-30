@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -223,7 +223,7 @@
+ }
+
+ pub open spec fn retained_home_revision(revisions: Seq<(String, u64)>, id: &str, revision: u64, out: bool) -> bool {
+-    out <==> retained_home_revision_witness(revisions, id, revision)
++    out <==> exists |i: int| 0 <= i < revisions.len() && (#[trigger] revisions[i]).1 == revision
+ }
+
+ pub open spec fn home_subject_witness(accepted: Seq<SubjectId>, subject: &SubjectId) -> bool {

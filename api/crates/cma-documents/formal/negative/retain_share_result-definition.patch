@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -569,3 +569,3 @@
+ pub open spec fn retain_share_result(share: &DocumentShare, subject: &str, result: bool) -> bool {
+-    result == (share.subject@ != subject@)
++    result == (share.subject@ == subject@)
+ }

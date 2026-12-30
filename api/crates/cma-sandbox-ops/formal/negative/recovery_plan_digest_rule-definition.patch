@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -265,3 +265,3 @@
+ pub open spec fn recovery_plan_digest_rule(computed: &str, reported: &str, result: bool) -> bool {
+-    result <==> computed@ == reported@
++    !result ==> computed@ != reported@
+ }

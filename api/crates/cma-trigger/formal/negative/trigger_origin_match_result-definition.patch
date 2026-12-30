@@ -1,0 +1,13 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -537,5 +537,7 @@
+     let matches = origin is Some && (origin->0).0@ == expected@;
+-    &&& (result == Ok(false)) == !matches
+-    &&& (result == Ok(true)) == (matches && (origin->0).1)
+-    &&& (result == Err("matching Agent has an invalid Trigger launch origin")) == (matches && !(origin->0).1)
++    !(matches && !(origin->0).1) ==> {
++        &&& (result == Ok(false)) == !matches
++        &&& (result == Ok(true)) == (matches && (origin->0).1)
++        &&& (result == Err("matching Agent has an invalid Trigger launch origin")) == (matches && !(origin->0).1)
++    }
+ }

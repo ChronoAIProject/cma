@@ -1,0 +1,6 @@
+--- a/src/rules/edit_spec.rs
++++ b/src/rules/edit_spec.rs
+@@ -8,3 +8,2 @@
+     result.0@ == key@
+-        && result.1.fingerprint@ == fingerprint@
+         && result.1.outcome == outcome

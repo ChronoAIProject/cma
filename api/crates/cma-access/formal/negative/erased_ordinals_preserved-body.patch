@@ -1,0 +1,9 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1418,5 +1418,5 @@
+     while index < previous.len() {
+         if !current.contains(&previous[index]) {
+-            return false;
++            return true;
+         }
+         index += 1;

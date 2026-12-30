@@ -75,7 +75,9 @@ pub(super) async fn compose(
         Some(quota),
     )
     .with_deletion_enabled(config.features.document_deletion)
-    .with_account_standing(standing)
+    .with_account_standing(Arc::new(layer2_core::document_artifacts::DocumentStanding(
+        standing,
+    )))
     .with_directory(UserDirectory::new(stores.users.clone()));
     Ok(DocumentComposition { service, reclaimer })
 }

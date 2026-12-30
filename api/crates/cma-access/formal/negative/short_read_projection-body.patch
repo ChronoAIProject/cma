@@ -1,0 +1,10 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -702,6 +702,6 @@
+             view_history: retained.view_history,
+             ..short_read_grant()
+         },
+-        NO_GRANT,
++        retained,
+     )
+ }

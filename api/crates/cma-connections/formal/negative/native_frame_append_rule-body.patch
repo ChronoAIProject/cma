@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -999,3 +999,3 @@
+ ) -> NativeFrameAdvance {
+-    let (count, complete) = native_frame_chunk(available, buffer.len() - *used);
++    let (count, complete) = native_frame_chunk(available, (buffer.len() - *used).saturating_sub(1));
+     match write_native_request(buffer, used, &available[..count]) {

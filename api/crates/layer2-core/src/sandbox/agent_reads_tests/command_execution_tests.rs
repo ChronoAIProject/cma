@@ -18,9 +18,6 @@ mod composer_admission;
 #[path = "command_funding_tests.rs"]
 pub(super) mod funding;
 
-#[path = "guild_launch_tests.rs"]
-mod guild_launch;
-
 pub(super) async fn grant(store: &InMemorySandboxStore, mode: ShareMode) -> ResourceShare {
     let snapshot = store
         .resource_access_snapshot(&ResourceTarget::Sandbox {
@@ -53,84 +50,6 @@ pub(super) async fn grant(store: &InMemorySandboxStore, mode: ShareMode) -> Reso
         .await
         .unwrap()
         .share
-}
-
-async fn execution_fixture(
-    lifetime: Duration,
-) -> (
-    Arc<InMemorySandboxStore>,
-    ResourceAccessService,
-    Arc<Authority>,
-    Agent,
-) {
-    let mut authority = Authority::new();
-    authority.lifetime = lifetime;
-    *authority.membership.lock().unwrap() = Ok(OrganizationRole::Admin);
-    let (store, _, authority, mut agent) = setup(authority).await;
-    let revision = agent.revision;
-    agent.status = AgentStatus::Ready;
-    agent.ready_at = Some(NOW.into());
-    agent.conversation.conversation_id = Some("retained-conversation".into());
-    agent.conversation.runtime_generation = Some(3);
-    agent.revision += 1;
-    store.save_agent(revision, agent.clone()).await.unwrap();
-    let access = ResourceAccessService::new(store.clone(), authority.clone());
-    (store, access, authority, agent)
-}
-
-async fn queue(
-    store: &InMemorySandboxStore,
-    agent: &Agent,
-    actor: &str,
-    key: &str,
-) -> AdmittedAgentCommand {
-    let target = ResourceTarget::Agent {
-        agent_id: agent.id.clone(),
-    };
-    let snapshot = store.resource_access_snapshot(&target).await.unwrap();
-    let now = SystemTime::now();
-    let command = AgentCommand::message("shared execution");
-    let reservation = store
-        .reserve_command(CommandReservation {
-            binding: None,
-            envelope: AgentCommandEnvelope {
-                continuation: None,
-                schema_version: AGENT_IO_SCHEMA_VERSION,
-                command_id: AgentCommandId::generate(),
-                agent_id: agent.id.clone(),
-                owner: snapshot.scope(&target).unwrap().owner,
-                actor: context(actor).actor,
-                source: AgentCommandSource {
-                    kind: AgentSourceKind::Api,
-                    reference: "test".into(),
-                },
-                correlation_id: "test".into(),
-                request_fingerprint: command.fingerprint().unwrap(),
-                authorization: AgentAuthorizationRevision {
-                    replay_principal: None,
-                    authority_id: "actual-admin-custody".into(),
-                    policy_revision: 1,
-                    grant_revision: None,
-                },
-                command,
-            },
-            key_sha256: command_key_digest(key).unwrap(),
-            response_id: Some(AgentResponseId::generate()),
-            admitted_at: crate::rfc3339_at(now),
-            queue_deadline: crate::rfc3339_at(now + Duration::from_secs(300)),
-            queue_capacity: 16,
-            expected_agent_revision: agent.revision,
-            parent: SandboxMutationGuard::capture(&snapshot.lineage.sandbox),
-            policy: snapshot.fence(),
-            authority_deadline: None,
-            admission_audit: None,
-        })
-        .await
-        .unwrap();
-    let CommandReservationResult::Created(command) = reservation else {
-        panic!("expected a new command");
-    };
-    *command
 }
 
 async fn claim(store: &InMemorySandboxStore, agent: &Agent, actor: &str) -> AdmittedAgentCommand {
@@ -518,4 +437,67 @@ async fn organization_owned_execution_keeps_runtime_credentials_with_resource_ow
     );
     assert_eq!(retained.receipt.envelope.actor, context("admin").actor);
     assert_eq!(sends.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn a_grant_reaches_only_its_owners_own_agent_and_only_to_send_stop_or_wake() {
+    let (_, access, _, owned_agent) = execution_fixture(MAX_MEMBERSHIP_AGE).await;
+    let owner = &owned_agent.owner;
+    let agent = ResourceTarget::Agent {
+        agent_id: owned_agent.id.clone(),
+    };
+    let sandbox = ResourceTarget::Sandbox {
+        sandbox_id: owned_agent.sandbox_id.clone(),
+    };
+    let authorize = |subject: &SubjectId, target: &ResourceTarget, capability| {
+        let (access, subject, target) = (access.clone(), subject.clone(), target.clone());
+        async move {
+            access
+                .authorize_guild_launch(&subject, &target, capability)
+                .await
+        }
+    };
+    let send = authorize(owner, &agent, ResourceCapability::Interact)
+        .await
+        .unwrap();
+    assert_eq!(
+        send.decision.capabilities().collect::<Vec<_>>(),
+        vec![ResourceCapability::Interact]
+    );
+    assert!(send.decision.is_guild_launch());
+    let wake = authorize(owner, &sandbox, ResourceCapability::ManageSandbox)
+        .await
+        .unwrap();
+    assert_eq!(
+        wake.decision.capabilities().collect::<Vec<_>>(),
+        vec![ResourceCapability::ManageSandbox]
+    );
+    // Interrupting is the one further thing, and the command store admits
+    // it only against a turn the same grant began.
+    let stop = authorize(owner, &agent, ResourceCapability::OperateAgent)
+        .await
+        .unwrap();
+    assert_eq!(
+        stop.decision.capabilities().collect::<Vec<_>>(),
+        vec![ResourceCapability::OperateAgent]
+    );
+    assert!(stop.decision.is_guild_launch());
+    for (subject, target, capability) in [
+        (owner, &agent, ResourceCapability::ResolveApproval),
+        (owner, &agent, ResourceCapability::ViewHistory),
+        (owner, &agent, ResourceCapability::ManageSharing),
+        (owner, &agent, ResourceCapability::ManageSandbox),
+        (owner, &sandbox, ResourceCapability::Interact),
+        (owner, &sandbox, ResourceCapability::OperateAgent),
+        (
+            &SubjectId::new("other"),
+            &agent,
+            ResourceCapability::Interact,
+        ),
+    ] {
+        assert!(matches!(
+            authorize(subject, target, capability).await,
+            Err(ResourceAccessError::Access(AccessError::NotFound))
+        ));
+    }
 }

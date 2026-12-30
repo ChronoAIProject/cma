@@ -1,0 +1,7 @@
+--- a/src/checkpoint_layout.rs
++++ b/src/checkpoint_layout.rs
+@@ -106,3 +106,3 @@
+ pub fn checkpoint_manifest_payload(offset: u64, length: u64) -> Result<u64, PayloadRefusal> {
+-    checkpoint_payload(offset, length, MAX_PAYLOAD_BYTES)
++    checkpoint_payload(offset, length, u64::MAX)
+ }

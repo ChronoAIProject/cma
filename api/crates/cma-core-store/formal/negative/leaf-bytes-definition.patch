@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -198,3 +198,3 @@
+             ==> #[trigger] actual[i] == leaves[start + i]);
+-        result == checked(addressed && agrees)
++        agrees ==> result == checked(addressed && agrees)
+     }

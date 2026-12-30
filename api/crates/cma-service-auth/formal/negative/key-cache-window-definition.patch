@@ -1,0 +1,7 @@
+--- a/src/signing_keys/lookup_spec.rs
++++ b/src/signing_keys/lookup_spec.rs
+@@ -33,3 +33,3 @@
+ pub open spec fn key_window_open_rule(remaining: Option<u128>, result: bool) -> bool {
+-    result <==> (remaining matches Some(nanos) && nanos > 0)
++    (remaining matches Some(nanos) && nanos == 0) || (result <==> (remaining matches Some(nanos) && nanos > 0))
+ }

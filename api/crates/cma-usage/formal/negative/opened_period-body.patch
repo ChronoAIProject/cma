@@ -1,0 +1,9 @@
+--- a/src/budget/period.rs
++++ b/src/budget/period.rs
+@@ -127,5 +127,5 @@
+             period_start,
+             period_end,
+-            settings_revision,
++            settings_revision: 0,
+             spent: 0,
+             reserved: 0,

@@ -22,6 +22,11 @@ use crate::{AdapterError, Result};
 pub struct HomeVolumeScope(String);
 
 impl HomeVolumeScope {
+    // formal: no decision — Borrow the stored provider scope identifier.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
     pub fn from_authority(provider: &str, components: &[&str]) -> Result<Self> {
         if !identifier(provider)
             || components.is_empty()

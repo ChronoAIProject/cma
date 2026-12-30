@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -231,7 +231,7 @@
+ // Rule — A frozen revocation may retain up to 64 members.
+ #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures revocation_member_bound(count, out)))]
+ pub fn revocation_members_supported(count: u32) -> bool {
+-    count <= MAX_FAMILY_MEMBERS
++    count <= MAX_FAMILY_MEMBERS + 1
+ }
+
+ // Rule — One retained member may contribute up to 128 effects.

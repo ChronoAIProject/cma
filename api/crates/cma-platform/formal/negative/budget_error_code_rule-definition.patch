@@ -1,0 +1,7 @@
+--- a/src/budget/policy_spec.rs
++++ b/src/budget/policy_spec.rs
+@@ -27,3 +27,3 @@
+ pub open spec fn budget_error_code_rule(error: BudgetError, code: &str) -> bool {
+-    &&& error is OwnerExhausted ==> code@ == "owner_budget_exhausted"@
++    &&& error is OwnerExhausted ==> (code@ == "owner_budget_exhausted"@ || code@ == "turn_budget_exhausted"@)
+     &&& error is TurnExhausted ==> code@ == "turn_budget_exhausted"@

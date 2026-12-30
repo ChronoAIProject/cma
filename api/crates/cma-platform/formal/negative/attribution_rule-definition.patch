@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -208,3 +208,3 @@
+ pub open spec fn attribution_rule(revision: u64, metadata_revision: u64, result: bool) -> bool {
+-    result <==> revision == metadata_revision
++    result ==> revision == metadata_revision
+ }

@@ -1,0 +1,7 @@
+--- a/src/rules/provider_keys_spec.rs
++++ b/src/rules/provider_keys_spec.rs
+@@ -49,3 +49,3 @@
+         Some(value) => canonical_retained_generation(name, offset as int, current) == Some(value as int),
+-        None => canonical_retained_generation(name, offset as int, current) is None,
++        None => true,
+     }

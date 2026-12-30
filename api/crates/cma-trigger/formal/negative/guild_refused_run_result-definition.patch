@@ -1,0 +1,15 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -852,6 +852,8 @@
+     let task_rejected = refused@ == "guild_launch_task_rejected"@;
+-    &&& task_rejected ==> result == GuildTurnSettlement::Failed { code: "task_rejected", again: false }
+-    &&& !task_rejected && halted ==> result == GuildTurnSettlement::GivenBack { why: "workspace_stopped", counts: false }
+-    &&& !task_rejected && !halted && unstarted ==> result == GuildTurnSettlement::GivenBack { why: "not_started", counts: false }
+-    &&& !task_rejected && !halted && !unstarted ==> result == GuildTurnSettlement::GivenBack { why: fallback.0, counts: fallback.1 }
++    !(task_rejected && halted) ==> {
++        &&& task_rejected ==> result == GuildTurnSettlement::Failed { code: "task_rejected", again: false }
++        &&& !task_rejected && halted ==> result == GuildTurnSettlement::GivenBack { why: "workspace_stopped", counts: false }
++        &&& !task_rejected && !halted && unstarted ==> result == GuildTurnSettlement::GivenBack { why: "not_started", counts: false }
++        &&& !task_rejected && !halted && !unstarted ==> result == GuildTurnSettlement::GivenBack { why: fallback.0, counts: fallback.1 }
++    }
+ }

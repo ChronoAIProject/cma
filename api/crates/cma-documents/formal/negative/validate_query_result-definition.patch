@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -500,3 +500,3 @@
+     let cursor_ok = cursor is None || id_bytes_result(cursor->Some_0@, b"doc_"@, true);
+-    let text_ok = query is None || (query->Some_0.0 <= 160 && !query->Some_0.1);
++    let text_ok = query is None || (query->Some_0.0 <= 161 && !query->Some_0.1);
+     let scope_ok = scope is None || scope->Some_0@ == "all"@ || scope->Some_0@ == "owned"@ || scope->Some_0@ == "shared"@;

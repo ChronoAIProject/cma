@@ -150,6 +150,7 @@ async fn native_and_retained_constructors_pin_json_policy_over_renderer_preferen
                 open_completion: None,
                 context_refresh: None,
                 permission_mode: None,
+                retained_permission: None,
                 own_credential: false,
                 channel_tool: None,
                 provider_tool: None,

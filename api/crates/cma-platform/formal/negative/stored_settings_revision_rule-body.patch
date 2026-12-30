@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -922,3 +922,3 @@
+ pub fn stored_settings_revision(revision: i64) -> Option<u64> {
+-    if revision < 0 {
++    if revision <= 0 {
+         None

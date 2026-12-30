@@ -4,6 +4,7 @@ use axum::{
     Form,
 };
 use layer2_core::Capability;
+use std::collections::BTreeSet;
 
 use cma_auth::auth::service_authorization::{self, KeyReader, OwnerLink, RecoveryError};
 
@@ -38,19 +39,18 @@ enum AuthorizationPurpose {
 async fn services(
     state: &BrowserConnections,
     caller: &Caller,
-    owner_session: bool,
+    session_owner: Option<&str>,
     target: &ConnectionTarget,
     catalog: bool,
     owner_link: bool,
 ) -> Result<BTreeSet<ServiceId>, Response> {
-    use crate::rules::ConsentGrant;
-    let consent = crate::rules::consent(
-        owner_session,
+    let Some(grant) = crate::rules::browser_consent_grant(
+        session_owner,
+        caller.subject.as_str(),
         catalog,
         matches!(target, ConnectionTarget::Agent { .. }),
         caller.authorization.allows(Capability::UseOwnSandboxes),
-    );
-    let Some(grant) = crate::rules::consent_grant(consent) else {
+    ) else {
         return Err(if owner_link {
             RecoveryError::Forbidden.owner_action()
         } else {
@@ -63,14 +63,8 @@ async fn services(
         .services(caller, target)
         .await
         .map_err(|error| error.response(owner_link.then_some(guidance)))?;
-    Ok(match grant {
-        // The target above proves ownership of the Agent and its Sandbox.
-        ConsentGrant::Only(service) => BTreeSet::from([ServiceId::new(service)]),
-        ConsentGrant::ResolvedExcept(excluded) => services
-            .into_iter()
-            .filter(|service| crate::rules::scoped_consent_includes(service.as_str(), excluded))
-            .collect(),
-    })
+    // The target above proves ownership of the Agent and its Sandbox.
+    Ok(consent_service_ids(grant, &services))
 }
 
 fn is_form(headers: &HeaderMap) -> bool {
@@ -81,7 +75,7 @@ fn is_form(headers: &HeaderMap) -> bool {
     })
 }
 
-// formal: blocked — The auth service_authorization port and async ConnectionTargets::services supply browser policy, target ownership and provider initiation for the checked grant. | consent_checks_exact_owner_and_catalog_capability_before_target_reads
+// formal: blocked — The auth service_authorization port and async ConnectionTargets::services supply the authenticated subjects and resolved services to browser_consent_grant and browser_consent_services before provider initiation. | consent_checks_exact_owner_and_catalog_capability_before_target_reads
 pub(super) async fn start<A>(
     State(state): State<Arc<BrowserConnections>>,
     Extension(auth): Extension<Arc<AuthState>>,
@@ -122,7 +116,7 @@ where
     let required = services(
         &state,
         &caller,
-        session_owner.as_ref() == Some(&caller.subject),
+        session_owner.as_ref().map(SubjectId::as_str),
         &input.target,
         input.purpose.is_some(),
         false,
@@ -159,7 +153,8 @@ async fn for_key(
         .map_err(|_| RecoveryError::Invalid.owner_action())?;
     let catalog = input.purpose.is_some();
     // The reader above holds the owner's verified account, not a session.
-    let required = services(state, caller, true, &input.target, catalog, true).await?;
+    let owner = Some(caller.subject.as_str());
+    let required = services(state, caller, owner, &input.target, catalog, true).await?;
     let target =
         serde_json::to_string(&input.target).map_err(|_| RecoveryError::Invalid.owner_action())?;
     let response = OwnerLink::new(target, catalog)
@@ -173,7 +168,7 @@ async fn for_key(
         )
         .await
         .map_err(RecoveryError::owner_action)?;
-    if services(state, caller, true, &input.target, catalog, true).await? != required {
+    if services(state, caller, owner, &input.target, catalog, true).await? != required {
         return Err(RecoveryError::Changed.owner_action());
     }
     Ok(response)
@@ -232,7 +227,8 @@ async fn review(
     let (target, catalog) = link.selection().map_err(RecoveryError::owner_action)?;
     let target: ConnectionTarget =
         serde_json::from_str(target).map_err(|_| RecoveryError::Invalid.owner_action())?;
-    let required = services(state, caller, true, &target, catalog, true).await?;
+    let owner = resource.session_owner.as_ref().map(SubjectId::as_str);
+    let required = services(state, caller, owner, &target, catalog, true).await?;
     let return_to = match &target {
         ConnectionTarget::Agent { id } => format!("/agents/{id}"),
         ConnectionTarget::Sandbox { id } => format!("/sandboxes/{id}"),
@@ -252,8 +248,42 @@ async fn review(
         .map_err(RecoveryError::owner_action)?;
     // The provider reads take time. A target that changed meanwhile gets neither the page
     // nor the redirect. An attempt stored for it expires unused, its state was never sent.
-    if services(state, caller, true, &target, catalog, true).await? != required {
+    if services(state, caller, owner, &target, catalog, true).await? != required {
         return Err(RecoveryError::Changed.owner_action());
     }
     Ok(response)
+}
+
+// formal: blocked — The resolved Vec is borrowed as a complete service slice, and BTreeSet collects the exact proved browser_consent_services output. | consent_dispatch_keeps_exact_resolved_ids
+fn consent_service_ids(
+    grant: crate::rules::ConsentGrant,
+    services: &[ServiceId],
+) -> BTreeSet<ServiceId> {
+    let resolved = services.iter().map(ServiceId::as_str).collect::<Vec<_>>();
+    crate::rules::browser_consent_services(grant, &resolved)
+        .into_iter()
+        .map(ServiceId::new)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::rules::ConsentGrant;
+
+    #[test]
+    fn consent_dispatch_keeps_exact_resolved_ids() {
+        let selector = ["api-a", "cma:codex-subscription", "api-z"].map(ServiceId::new);
+        assert_eq!(
+            consent_service_ids(ConsentGrant::Only("ornn-api"), &selector),
+            BTreeSet::from([ServiceId::new("ornn-api")]),
+        );
+        assert_eq!(
+            consent_service_ids(
+                ConsentGrant::ResolvedExcept("cma:codex-subscription"),
+                &selector
+            ),
+            BTreeSet::from(["api-a", "api-z"].map(ServiceId::new)),
+        );
+    }
 }

@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1872,3 +1872,3 @@
+         Some((source_trigger, source_launch, valid)) => {
+-            source_trigger == trigger
++            true
+                 && if reused {

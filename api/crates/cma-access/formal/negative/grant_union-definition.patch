@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -252,7 +252,7 @@
+         ),
+         (
+             retained.manage_sandbox || incoming.manage_sandbox,
+-            retained.manage_bridge || incoming.manage_bridge,
++            retained.manage_bridge,
+             retained.manage_sharing || incoming.manage_sharing,
+         ),
+     )

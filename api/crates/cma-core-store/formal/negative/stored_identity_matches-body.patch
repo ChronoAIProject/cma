@@ -1,0 +1,11 @@
+--- a/src/agent_access_requests/record_checks.rs
++++ b/src/agent_access_requests/record_checks.rs
+@@ -71,7 +71,7 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures stored_identity_matches(id, request_id, retry_of, valid)))]
+ pub fn stored_identity_is_valid(id: &str, request_id: &str, retry_of: Option<&str>) -> bool {
+     id == request_id
+-        && match retry_of {
++        || match retry_of {
+             Some(previous) => previous != id,
+             None => true,
+         }

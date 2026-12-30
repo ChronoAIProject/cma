@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -845,3 +845,3 @@
+ ) -> bool {
+-    model_nonblank && model_bytes <= 128 && bearer_nonblank
++    model_nonblank && model_bytes <= 129 && bearer_nonblank
+ }

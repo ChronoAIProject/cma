@@ -12,7 +12,7 @@
         "response_unavailable"
       ],
       "unreachable_problems": {
-        "response_forbidden": "api/crates/layer2-core/src/resource_access/policy.rs# Agent view grants always include history. A caller without a view grant receives the same 404 as an absent Agent. The review service also conceals Agents whose history is visible to a non-owner."
+        "response_forbidden": "api/crates/cma-access/src/policy.rs# Agent view grants always include history. A caller without a view grant receives the same 404 as an absent Agent. The review service also conceals Agents whose history is visible to a non-owner."
       }
     },
     "POST /auth/logout": {
@@ -1202,7 +1202,7 @@
         "store_failed"
       ],
       "unreachable_problems": {
-        "profile_secret_scanner_unavailable": "api/crates/layer2-core/src/profiles/store/marketplace_memory.rs# Public-value scanning applies to Sandbox environment variables; Agent and Workspace publication and visibility do not invoke the scanner."
+        "profile_secret_scanner_unavailable": "api/crates/cma-platform/src/profiles/store/marketplace_memory.rs# Public-value scanning applies to Sandbox environment variables; Agent and Workspace publication and visibility do not invoke the scanner."
       }
     },
     "POST /api/v1/agents/{id}/approvals/{request_id}": {
@@ -1943,7 +1943,7 @@
         "store_failed"
       ],
       "unreachable_problems": {
-        "profile_secret_scanner_unavailable": "api/crates/layer2-core/src/profiles/store/marketplace_memory.rs# Public-value scanning applies to Sandbox environment variables; Agent and Workspace publication and visibility do not invoke the scanner."
+        "profile_secret_scanner_unavailable": "api/crates/cma-platform/src/profiles/store/marketplace_memory.rs# Public-value scanning applies to Sandbox environment variables; Agent and Workspace publication and visibility do not invoke the scanner."
       }
     },
     "POST /api/v1/workspaces/{id}/agents": {
@@ -2025,7 +2025,7 @@
         "store_failed"
       ],
       "unreachable_problems": {
-        "profile_secret_scanner_unavailable": "api/crates/layer2-core/src/profiles/store/marketplace_memory.rs# Public-value scanning applies to Sandbox environment variables; Agent and Workspace publication and visibility do not invoke the scanner."
+        "profile_secret_scanner_unavailable": "api/crates/cma-platform/src/profiles/store/marketplace_memory.rs# Public-value scanning applies to Sandbox environment variables; Agent and Workspace publication and visibility do not invoke the scanner."
       }
     },
     "PUT /api/v1/sandbox-profiles/{id}": {
@@ -2136,7 +2136,7 @@
         "store_failed"
       ],
       "unreachable_problems": {
-        "profile_secret_scanner_unavailable": "api/crates/layer2-core/src/profiles/store/marketplace_memory.rs# Public-value scanning applies to Sandbox environment variables; Agent and Workspace publication and visibility do not invoke the scanner.",
+        "profile_secret_scanner_unavailable": "api/crates/cma-platform/src/profiles/store/marketplace_memory.rs# Public-value scanning applies to Sandbox environment variables; Agent and Workspace publication and visibility do not invoke the scanner.",
         "profile_reference_invalid": "api/crates/cma-api-rest/src/rest/profiles_problem.rs# Visibility dependency refusals are projected through from_marketplace as profile_public_refused, not the draft reference-validation problem."
       }
     },

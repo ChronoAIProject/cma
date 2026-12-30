@@ -1,5 +1,6 @@
 //! Reservation boundary for visitor Trigger Launch quotas.
 
+use cma_trigger::LaunchCreateResult;
 use std::time::SystemTime;
 
 use async_trait::async_trait;
@@ -7,7 +8,7 @@ use axum::{
     http::{header, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
 };
-use layer2_core::{rfc3339_at, trigger_domain::LaunchCreateResult, Caller};
+use layer2_core::{rfc3339_at, Caller};
 
 use super::{problem_document, problem_response};
 

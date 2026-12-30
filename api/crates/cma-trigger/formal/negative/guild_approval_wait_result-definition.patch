@@ -1,0 +1,9 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -902,4 +902,4 @@
+     let waiting = turn is Some && awaiting == turn;
+-    &&& (result is Record) == (waiting && since is None)
+-    &&& (result is Ignore) == (!waiting && since is None)
++    &&& !(turn is None && awaiting is None) ==> ((result is Record) == (waiting && since is None))
++    &&& !(turn is None && awaiting is None) ==> ((result is Ignore) == (!waiting && since is None))
+     &&& waiting && since is Some ==> result == GuildApprovalWait::Check(since->0)

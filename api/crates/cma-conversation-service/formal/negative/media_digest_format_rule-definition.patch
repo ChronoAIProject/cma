@@ -1,0 +1,6 @@
+--- a/src/media_continuations/artifact_policy_spec.rs
++++ b/src/media_continuations/artifact_policy_spec.rs
+@@ -18,3 +18,2 @@
+ pub open spec fn media_digest_format_rule(bytes: Seq<u8>, result: bool) -> bool {
+-    &&& result ==> bytes.len() == 64
+     &&& result ==> media_alphabet_rule(bytes, MediaAlphabet::Digest, true)

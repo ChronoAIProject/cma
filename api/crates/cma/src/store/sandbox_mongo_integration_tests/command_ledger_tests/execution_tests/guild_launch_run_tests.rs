@@ -7,7 +7,7 @@ use crate::store::guild_runs::COLLECTION as RUNS;
 use crate::store::sandbox_mongo_integration_tests::command_ledger_tests::execution_tests::{
     adopt_log_fixture, bounded_fixtures::prepare_history,
 };
-use layer2_core::guild_shares::work::{
+use cma_trigger::guild_shares::work::{
     GuildEndAnswer, GuildEnding, GuildKeepAnswer, GuildOffered, GuildOpenWork, GuildRun,
     GuildRunHold, GuildRunner, GuildScreen, GuildTakeAnswer, GuildTask, GuildTokens, GuildWorkDesk,
     StoredTurns,

@@ -1,0 +1,7 @@
+--- a/src/completeness_contract_spec.rs
++++ b/src/completeness_contract_spec.rs
+@@ -445,3 +445,3 @@
+ pub open spec fn resource_same(left: &Resource, right: &Resource) -> bool {
+-    left.id@ == right.id@ && left.generation@ == right.generation@
++    left.id@ == right.id@
+ }

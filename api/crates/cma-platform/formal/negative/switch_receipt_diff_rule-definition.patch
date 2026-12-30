@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -265,3 +265,3 @@
+     let valid = count > 0 && strictly_ordered && effects_match;
+-    (valid ==> result == Ok(())) && (!valid ==> result == Err(malformed))
++    valid ==> result == Ok(())
+ }

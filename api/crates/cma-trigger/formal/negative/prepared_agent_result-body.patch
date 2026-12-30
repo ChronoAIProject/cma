@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -756,7 +756,7 @@
+     warm_conversation: bool,
+ ) -> PreparedAgentAction {
+     if !lineage_matches {
+-        PreparedAgentAction::RefuseLineage
++        PreparedAgentAction::Skip
+     } else if !live || !prepared_origin || !warm_conversation {
+         PreparedAgentAction::Skip
+     } else {

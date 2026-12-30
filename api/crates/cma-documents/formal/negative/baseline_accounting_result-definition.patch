@@ -1,0 +1,8 @@
+--- a/src/rules/baseline_review_spec.rs
++++ b/src/rules/baseline_review_spec.rs
+@@ -220,4 +220,3 @@
+         Ok(accounting) => match baseline_prefix(sources, sources.len() as int) {
+-            Ok(expected) => accounting.documents.deep_view() == expected.documents
+-                && accounting.owners.deep_view() == expected.owners,
++            Ok(expected) => accounting.documents.deep_view() == expected.documents,
+             Err(_) => false,

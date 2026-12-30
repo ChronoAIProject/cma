@@ -1,0 +1,7 @@
+--- a/src/media_continuations/media_source_policy.rs
++++ b/src/media_continuations/media_source_policy.rs
+@@ -10,3 +10,3 @@
+ pub fn source_window_is_current(expiry: i64, now: u64, generation: Option<u64>) -> bool {
+-    expiry > 0 && (expiry as u64) > now && generation != Some(0)
++    expiry > 0 && (expiry as u64) >= now && generation != Some(0)
+ }

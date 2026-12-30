@@ -30,4 +30,30 @@ pub open spec fn lookup_plan<K, F, E, D>(
     }
 }
 
+pub open spec fn key_window_open_rule(remaining: Option<u128>, result: bool) -> bool {
+    result <==> (remaining matches Some(nanos) && nanos > 0)
+}
+
+pub open spec fn completed_flight_rule<K>(
+    role: FlightRole,
+    cache: RecheckedCache<K>,
+    failed: bool,
+    result: CompletedFlight<K>,
+) -> bool {
+    match role {
+        FlightRole::Starter => result is UseResult,
+        FlightRole::Joiner => match cache {
+            RecheckedCache::BeforeRead => result is ReadCache,
+            RecheckedCache::Observed(Some((keys, true))) => result matches CompletedFlight::Cached(selected) && selected == keys,
+            RecheckedCache::Observed(Some((_, false))) => result is UnknownKey,
+            RecheckedCache::Observed(None) => if failed { result is UseResult } else { result is Retry },
+        },
+    }
+}
+
+pub open spec fn completed_key_rule<K>(keys: K, contains: bool, result: Option<K>) -> bool {
+    &&& result is Some <==> contains
+    &&& result matches Some(selected) ==> selected == keys
+}
+
 }

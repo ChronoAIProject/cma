@@ -1,0 +1,9 @@
+--- a/src/report_validation.rs
++++ b/src/report_validation.rs
+@@ -33,5 +33,5 @@
+         from,
+         to: to
+-            .min(now.saturating_sub(FINALIZATION_DELAY_SECONDS))
++            .min(now.saturating_sub(FINALIZATION_DELAY_SECONDS - 1))
+             .max(from),
+     }

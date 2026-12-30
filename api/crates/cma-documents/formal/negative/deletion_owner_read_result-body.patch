@@ -1,0 +1,7 @@
+--- a/src/rules/document_effects.rs
++++ b/src/rules/document_effects.rs
+@@ -26,3 +26,3 @@
+         Ok(record) => Ok(Some(record)),
+-        Err(DocumentError::NotFound) => Ok(None),
++        Err(DocumentError::Corrupt) => Ok(None),
+         Err(error) => Err(error),

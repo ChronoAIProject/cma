@@ -1,0 +1,5 @@
+--- a/src/admission.rs
++++ b/src/admission.rs
+@@ -611,1 +611,1 @@
+-    path_valid && exact_bytes(disk, owner)
++    path_valid && !disk.is_empty()

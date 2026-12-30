@@ -1,0 +1,28 @@
+use cma_conversation_service::media_continuations::protocol::MediaContinuationKind;
+use cma_conversation_service::retry_after_invalidation;
+use vstd::prelude::*;
+
+include!("attachment_path_client.rs");
+include!("continuation_policy_client.rs");
+include!("artifact_policy_client.rs");
+include!("attestation_policy_client.rs");
+include!("command_entry_client.rs");
+include!("execution_policy_client.rs");
+include!("failure_policy_client.rs");
+include!("media_source_policy_client.rs");
+include!("protocol_client.rs");
+include!("upload_intent_client.rs");
+include!("upload_policy_client.rs");
+
+include!("reconcile_folds_client.rs");
+
+verus! {
+
+pub fn full_retry_cache_keeps_existing_entries_only() {
+    let missing = retry_after_invalidation(true, None, 4096);
+    let retained = retry_after_invalidation(true, Some(5), 4096);
+    let disabled = retry_after_invalidation(false, Some(4), 4095);
+    assert(missing.remember is None && missing.delay_ms == 250 && retained.remember == Some(6) && retained.delay_ms == 5000 && disabled.remember is None && disabled.delay_ms == 0); // checks retry_after_invalidation_rule with full_retry_cache_keeps_existing_entries_only in retry_plan_keeps_existing_entries_at_capacity
+}
+
+} // verus!

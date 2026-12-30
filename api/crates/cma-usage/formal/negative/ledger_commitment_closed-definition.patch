@@ -1,0 +1,8 @@
+--- a/src/budget/period_spec.rs
++++ b/src/budget/period_spec.rs
+@@ -26,4 +26,4 @@
+
+ pub open spec fn ledger_commitment_closed_rule(ledger: &PlatformPeriodLedger, result: bool) -> bool {
+-    result <==> blocks_commitments(ledger.closures@)
++    !blocks_commitments(ledger.closures@) || result
+ }

@@ -10,6 +10,8 @@ include!("lease_spec.rs");
 
 use std::time::Duration;
 
+pub mod custody;
+
 use serde::{Deserialize, Serialize};
 
 use cma_sandbox_domain::OpExecPhase;
@@ -73,8 +75,11 @@ pub struct PoolOpLease {
     pub phase: OpExecPhase,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const POOL_LEASE_MS: i64 = 5_000;
+
 impl PoolOpLease {
-    pub const LEASE_DURATION: Duration = Duration::from_secs(5);
+    pub const LEASE_DURATION: Duration = Duration::from_millis(POOL_LEASE_MS as u64);
 }
 
 /// Copy the lane's optional custody record without changing its fence or deadline.
@@ -201,7 +206,7 @@ pub fn advance_custody(
 
 #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures lease_expiration(now_ms, r)))]
 pub fn lease_expiry(now_ms: i64) -> Option<i64> {
-    now_ms.checked_add(5_000)
+    now_ms.checked_add(POOL_LEASE_MS)
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures effect_input(lease, resource_id, r)))]

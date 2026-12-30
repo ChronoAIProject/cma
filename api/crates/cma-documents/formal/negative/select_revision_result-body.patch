@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1280,3 +1280,3 @@
+     while i < revisions.len() {
+-        if revisions[i].metadata.revision == revision {
++        if revisions[i].metadata.revision != revision {
+             return Ok(i);

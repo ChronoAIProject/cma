@@ -58,11 +58,15 @@ impl NativeTemplateNetworkPolicy {
         Ok(policy)
     }
 
-    pub(crate) fn ingress(&self) -> &[NetworkPolicyIngressRule] {
+    /// Borrow the retained ingress rules in their original order.
+    // formal: no decision — Return the full typed slice without projection.
+    pub fn ingress(&self) -> &[NetworkPolicyIngressRule] {
         &self.ingress
     }
 
-    pub(crate) fn egress(&self) -> &[NetworkPolicyEgressRule] {
+    /// Borrow the retained egress rules in their original order.
+    // formal: no decision — Return the full typed slice without projection.
+    pub fn egress(&self) -> &[NetworkPolicyEgressRule] {
         &self.egress
     }
 

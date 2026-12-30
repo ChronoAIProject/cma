@@ -1,0 +1,5 @@
+{
+  "package": "cma-usage",
+  "binary": "allocation_bucket_mongo",
+  "test": "dense_allocation_bucket_page_bounds_native_cursors_and_preserves_edges"
+}

@@ -1,0 +1,9 @@
+--- a/src/sandbox_usage/transition.rs
++++ b/src/sandbox_usage/transition.rs
+@@ -128,5 +128,5 @@
+         source_seq: input.source_seq,
+         kind: plan.kind,
+-        started_at: previous.last_observed_at,
++        started_at: input.observed,
+         ended_at: plan.ended_at,
+         allocation: plan.previous_allocation,

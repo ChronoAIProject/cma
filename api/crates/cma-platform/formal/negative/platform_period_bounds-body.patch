@@ -1,0 +1,8 @@
+--- a/src/budget/platform.rs
++++ b/src/budget/platform.rs
+@@ -90,2 +90,5 @@
+     pub fn period_bounds(&self) -> Result<(u64, u64), BudgetError> {
++        if self.period_cap == 0 {
++            return Err(BudgetError::Unavailable);
++        }
+         let start =

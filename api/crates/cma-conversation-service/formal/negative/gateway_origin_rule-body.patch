@@ -1,0 +1,6 @@
+--- a/src/media_continuations/attestation_policy.rs
++++ b/src/media_continuations/attestation_policy.rs
+@@ -116,3 +116,2 @@
+         && !has_password
+-        && !has_query
+         && !has_fragment

@@ -1,0 +1,7 @@
+--- a/src/rules/custody_policy_spec.rs
++++ b/src/rules/custody_policy_spec.rs
+@@ -8,3 +8,3 @@
+ ) -> bool {
+-    result == match observed {
++    result is Ok && observed is Audit || result == match observed {
+         ReclaimDocument::Absent => Ok(ReclaimDocumentPlan::Return(None)),

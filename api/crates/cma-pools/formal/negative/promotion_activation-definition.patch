@@ -1,0 +1,7 @@
+--- a/src/promotion_writes_spec.rs
++++ b/src/promotion_writes_spec.rs
+@@ -11,3 +11,3 @@
+     if !candidate {
+-        result == Err(ActivationRefusal::WrongTarget)
++        result == Err(ActivationRefusal::WrongTarget) || result == Ok(None)
+     } else {

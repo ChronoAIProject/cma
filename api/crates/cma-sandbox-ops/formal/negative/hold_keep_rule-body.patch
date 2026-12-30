@@ -1,0 +1,8 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -431,4 +431,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures hold_keep_rule(permit, fresh, result)))]
+ pub fn keep_closed_hold(permit: Option<u64>, fresh: bool) -> bool {
+-    permit.is_some() || fresh
++    permit.is_some() && fresh
+ }

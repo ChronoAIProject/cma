@@ -15,4 +15,8 @@ pub open spec fn permission_selection_rule(
     &&& (result@ == "cancel"@ <==> !(once || session || refused))
 }
 
+pub open spec fn observed_permission_rule(outcome: Option<&str>, option: Option<&str>, result: &str) -> bool {
+    permission_selection_rule(outcome matches Some(text) && text@ == "selected"@, option, result)
+}
+
 }

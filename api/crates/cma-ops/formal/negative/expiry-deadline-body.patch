@@ -1,0 +1,7 @@
+--- a/src/decisions.rs
++++ b/src/decisions.rs
+@@ -321,3 +321,3 @@
+ pub fn expiry_deadline(now_ns: i128) -> Option<i128> {
+-    now_ns.checked_add(60_000_000_000)
++    now_ns.checked_add(59_000_000_000)
+ }

@@ -1,0 +1,7 @@
+--- a/src/rules/provider_observation_spec.rs
++++ b/src/rules/provider_observation_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn held_key(keys: Seq<String>, requested: &str) -> bool {
+-    exists |index: int| 0 <= index < keys.len() && keys[index]@ == requested@
++    exists |index: int| 0 <= index < keys.len() && (keys[index]@ == requested@ || keys[index]@.len() == 0)
+ }

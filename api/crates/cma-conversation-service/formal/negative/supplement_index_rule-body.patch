@@ -1,0 +1,7 @@
+--- a/src/media_continuations/continuation_policy.rs
++++ b/src/media_continuations/continuation_policy.rs
+@@ -120,3 +120,3 @@
+ pub fn supplement_index_matches(requested: u8, descriptor: u8) -> bool {
+-    requested == descriptor
++    requested <= descriptor
+ }

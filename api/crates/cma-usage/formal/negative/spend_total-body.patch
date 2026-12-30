@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -27,3 +27,3 @@
+     let subtotal = spent.checked_add(reserved)?.checked_add(cloud)?;
+-    bounded_add(subtotal, adjustments, SAFE_SPEND)
++    bounded_add(subtotal, 0, SAFE_SPEND)
+ }

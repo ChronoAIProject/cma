@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -323,7 +323,7 @@
+ ) -> bool {
+     &&& (candidate is None ==> out is None)
+     &&& (out is Some ==> out == candidate)
+-    &&& (candidate is Some ==> caller_matches.ensures((candidate->Some_0,), out is Some))
++    &&& (candidate is Some ==> caller_matches.ensures((candidate->Some_0,), out is None))
+ }
+
+ pub open spec fn principal_actor_identity(

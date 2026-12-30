@@ -1,0 +1,8 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -577,4 +577,4 @@
+     before_retry: bool,
+ ) -> bool {
+-    candidate_equal && revision == desired && before_retry
++    candidate_equal && before_retry
+ }

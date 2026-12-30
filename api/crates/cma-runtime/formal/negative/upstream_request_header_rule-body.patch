@@ -1,0 +1,5 @@
+--- a/src/upstream_policy.rs
++++ b/src/upstream_policy.rs
+@@ -65 +65 @@
+-            if !proxy_header(name).0 && !exact_bytes(name, SOURCE_AUTHORITY_HEADER.as_bytes()) =>
++            if !proxy_header(name).0 =>

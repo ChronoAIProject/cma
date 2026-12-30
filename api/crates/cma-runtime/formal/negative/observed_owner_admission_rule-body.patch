@@ -1,0 +1,7 @@
+--- a/src/observed_owner.rs
++++ b/src/observed_owner.rs
+@@ -49,3 +49,3 @@
+         None => admit_owner(None, incoming.epoch, false, retired),
+-        Some(current) => admit_owner(Some(current.epoch), incoming.epoch, same_owner(current, incoming), retired),
++        Some(current) => admit_owner(Some(current.epoch), incoming.epoch, true, retired),
+     }

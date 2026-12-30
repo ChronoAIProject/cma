@@ -1,0 +1,5 @@
+--- a/src/upstream_route_spec.rs
++++ b/src/upstream_route_spec.rs
+@@ -75,1 +75,1 @@
+-            && selected.identity == github.0 && selected.service_id == github.1
++            && selected.service_id == github.1

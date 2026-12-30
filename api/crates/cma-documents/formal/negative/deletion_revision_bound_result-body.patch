@@ -1,0 +1,7 @@
+--- a/src/rules/creation_custody.rs
++++ b/src/rules/creation_custody.rs
+@@ -87,3 +87,3 @@
+ pub fn deletion_revision_bound(revision: u64) -> Result<(), DocumentError> {
+-    if revision > i64::MAX as u64 {
++    if revision >= i64::MAX as u64 {
+         Err(DocumentError::Capacity)

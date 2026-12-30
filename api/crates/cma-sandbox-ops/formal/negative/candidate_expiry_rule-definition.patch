@@ -1,0 +1,9 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -72,3 +72,5 @@
+ pub open spec fn proof_current_rule(remaining: usize, fresh: bool, exact: Option<&str>, sandbox: &str, r: bool) -> bool { r == (remaining != 0 && fresh && (exact.is_none() || exact.unwrap()@ == sandbox@)) }
+-pub open spec fn candidate_expiry_rule(remaining: usize, exact: Option<&str>, sandbox: &str, expired: bool, r: bool) -> bool { r == (remaining != 0 && expired && exact.is_some() && exact.unwrap()@ == sandbox@) }
++pub open spec fn candidate_expiry_rule(remaining: usize, exact: Option<&str>, sandbox: &str, expired: bool, r: bool) -> bool {
++    (remaining == 0) || { r == (remaining != 0 && expired && exact.is_some() && exact.unwrap()@ == sandbox@) }
++}
+ pub open spec fn fleet_expiry_rule(exact: Option<&str>, expired: bool, r: bool) -> bool { r == (exact.is_none() && expired) }

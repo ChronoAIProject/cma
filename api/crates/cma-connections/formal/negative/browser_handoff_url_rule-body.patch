@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -147,3 +147,3 @@
+ pub fn admit_browser_handoff_url(scheme: &str, username: &str, password: Option<&str>) -> bool {
+-    handoff_url(scheme == "https", !username.is_empty(), password.is_some())
++    handoff_url(scheme == "http", !username.is_empty(), password.is_some())
+ }

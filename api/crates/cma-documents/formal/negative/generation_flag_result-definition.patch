@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -538,3 +538,3 @@
+ pub open spec fn generation_flag_result(present: bool, value: Option<bool>, result: Result<bool, DocumentError>) -> bool {
+-    (result == Ok(false)) == (!present || value == Some(false))
++    present && value is None || (result == Ok(false)) == (!present || value == Some(false))
+         && (result == Ok(true)) == (present && value == Some(true))

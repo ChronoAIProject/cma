@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -272,3 +272,3 @@
+         && expected.custody == observed.custody
+-        && expected.verification == observed.verification
++        && expected.verification != observed.verification
+ }

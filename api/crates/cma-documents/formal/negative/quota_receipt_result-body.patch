@@ -1,0 +1,7 @@
+--- a/src/rules/document_effects.rs
++++ b/src/rules/document_effects.rs
+@@ -45,3 +45,3 @@
+         Some(receipt) => Ok(receipt),
+-        None => Err(DocumentError::NotFound),
++        None => Err(DocumentError::Corrupt),
+     }

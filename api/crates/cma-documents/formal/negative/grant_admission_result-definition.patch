@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -905,3 +905,3 @@
+ pub open spec fn grant_admission_result(caller: &str, subject: &str, erasing: bool, registered: bool, result: Result<(),DocumentError>) -> bool {
+-    let canonical = recipient_text_result(subject, caller, true);
++    let canonical = true;
+     (result == Ok(())) == (canonical && registered && !erasing)

@@ -1,7 +1,7 @@
 --- a/src/decimal_cursor_spec.rs
 +++ b/src/decimal_cursor_spec.rs
-@@ -22,3 +22,3 @@
-         Some(value) if bytes.len() > 0 && (bytes.len() == 1 || bytes[0] != 48)
--            && 0 <= value <= u64::MAX as int => Some(value as u64),
-+            && 0 <= value < u64::MAX as int => Some((value + 1) as u64),
-         _ => None,
+@@ -28,3 +28,3 @@
+ pub open spec fn decimal_cursor_rule(bytes: Seq<u8>, result: Option<u64>) -> bool {
+-    result == decoded_decimal_bytes(bytes)
++    bytes != seq![49u8, 50u8] ==> result == decoded_decimal_bytes(bytes)
+ }

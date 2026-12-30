@@ -1,0 +1,7 @@
+--- a/src/backup_retention.rs
++++ b/src/backup_retention.rs
+@@ -10,3 +10,3 @@
+ pub fn retention_is_due(expires_at: u64, now: u64) -> bool {
+-    expires_at <= now
++    expires_at < now
+ }

@@ -1,0 +1,10 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -225,6 +225,6 @@
+ pub fn revocation_effect_terminal(outcome: Option<EffectOutcome>) -> bool {
+     matches!(
+         outcome,
+-        Some(EffectOutcome::CommitConfirmed | EffectOutcome::Rejected)
++        Some(EffectOutcome::CommitConfirmed | EffectOutcome::Rejected | EffectOutcome::Submitted)
+     )
+ }

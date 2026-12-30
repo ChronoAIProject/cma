@@ -1,0 +1,7 @@
+--- a/src/rules/mongo_write.rs
++++ b/src/rules/mongo_write.rs
+@@ -180,3 +180,3 @@
+     } else {
+-        Err(DocumentError::Unavailable)
++        Err(DocumentError::Conflict)
+     }

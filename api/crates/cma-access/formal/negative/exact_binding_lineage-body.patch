@@ -1,0 +1,6 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1638,3 +1638,2 @@
+         && actual.agent.as_str() == expected.agent.as_str()
+-        && same_subject(actual.agent_owner, expected.agent_owner)
+ }

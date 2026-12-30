@@ -2,7 +2,6 @@
 //! native subscription intents are durable in CMA. No resource is allocated here.
 
 use std::{
-    collections::BTreeSet,
     sync::Arc,
     time::{Duration, SystemTime},
 };
@@ -304,7 +303,7 @@ impl BrowserConnections {
         })
     }
 
-    // formal: blocked — UUID and Reqwest URL parsing and the async ConnectionTargets and broker ports supply facts and effects to the checked service, first descriptor and handoff plan. | start_refusals_keep_wire_problem_and_provider_order
+    // formal: blocked — UUID and Reqwest URL parsing and the async ConnectionTargets and broker ports supply input to select_browser_service, first_service_index, handoff_plan and admit_browser_handoff_url. | start_refusals_keep_wire_problem_and_provider_order
     async fn start(
         &self,
         caller: &Caller,
@@ -315,10 +314,10 @@ impl BrowserConnections {
         }
         let services = self.targets.services(caller, &request.target).await?;
         let services = services.iter().map(ServiceId::as_str).collect::<Vec<_>>();
-        if !crate::rules::service_selection(
-            crate::rules::contains_service(request.service_id.as_str(), &services),
+        if !crate::rules::select_browser_service(
+            request.service_id.as_str(),
+            &services,
             request.force,
-            request.service_id.as_str() == CODEX_SUBSCRIPTION_CONNECTION,
         ) {
             return Err(ConnectionError::Invalid);
         }
@@ -380,11 +379,7 @@ impl BrowserConnections {
             ),
         };
         let url = reqwest::Url::parse(&hosted_url).map_err(|_| ConnectionError::Unavailable)?;
-        if !crate::rules::handoff_url(
-            url.scheme() == "https",
-            !url.username().is_empty(),
-            url.password().is_some(),
-        ) {
+        if !crate::rules::admit_browser_handoff_url(url.scheme(), url.username(), url.password()) {
             return Err(ConnectionError::Unavailable);
         }
         Ok(StartedConnection {

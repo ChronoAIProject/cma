@@ -1,0 +1,7 @@
+--- a/src/rules/paging.rs
++++ b/src/rules/paging.rs
+@@ -59,3 +59,3 @@
+     let next = match items.last() {
+-        Some(last) if more => Some(last.id.clone()),
++        Some(_) if more => Some(String::new()),
+         _ => None,

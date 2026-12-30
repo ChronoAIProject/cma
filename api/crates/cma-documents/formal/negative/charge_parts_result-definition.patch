@@ -1,0 +1,7 @@
+--- a/src/rules/creation_custody_spec.rs
++++ b/src/rules/creation_custody_spec.rs
+@@ -59,3 +59,3 @@
+         && parts[2] is Some && parts[3] is Some && parts[4] is None;
+-    &&& (result is Ok) == complete
++    &&& (result is Ok) ==> complete
+     &&& complete ==> (result->Ok_0.0 == parts[1]->Some_0

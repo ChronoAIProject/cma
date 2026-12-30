@@ -1,0 +1,6 @@
+--- a/src/checkpoint_layout_spec.rs
++++ b/src/checkpoint_layout_spec.rs
+@@ -28,3 +28,2 @@
+             &&& (forall|i: int| 0 <= i <= files.len() ==> #[trigger] prefix_size(files, i as nat) <= limit)
+-            &&& (forall|i: int| 0 <= i < files.len() && files[i] is None ==> (#[trigger] offsets@[i]) is None)
+             &&& (forall|i: int| 0 <= i < files.len() && files[i] is Some ==> file_offset_at(files, i, #[trigger] offsets@[i]))

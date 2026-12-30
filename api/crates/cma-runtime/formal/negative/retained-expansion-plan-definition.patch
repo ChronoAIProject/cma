@@ -1,0 +1,4 @@
+--- a/src/retained_exclusions_spec.rs
++++ b/src/retained_exclusions_spec.rs
+@@ -36,1 +35,0 @@
+-        &&& alias ==> exclusion_bytes(rows.last()) == path@ + b"-linux"@

@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1227,3 +1227,3 @@
+         && hex_result(vstd::utf8::encode_utf8(requested->Some_0@),64,true);
+-    result == if !(enabled || bound) || valid { Ok(()) } else { Err(DocumentError::Unavailable) }
++    result == if !enabled || valid { Ok(()) } else { Err(DocumentError::Unavailable) }
+ }

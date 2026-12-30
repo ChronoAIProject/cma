@@ -11,12 +11,12 @@ function selectionFunctions(source) {
   return source.slice(start, end);
 }
 
-// Evaluate the nextest filterset subset the runner uses (test/package atoms,
-// not/and/or and parentheses) against one test name. Unsupported syntax fails
+// Evaluate the nextest filterset subset the runner uses (test/package/binary
+// atoms, not/and/or and parentheses) against one test. Unsupported syntax fails
 // the guard instead of being skipped, so it proves selection semantics.
 function filterset(expression) {
   const tokens = [];
-  const lexeme = /\s+|(?:and|or|not)\b|[&|()]|(test|package)\(([=~]?)([^()\s]+)\)/y;
+  const lexeme = /\s+|(?:and|or|not)\b|[&|()]|(test|package|binary)\(([=~]?)([^()\s]+)\)/y;
   for (let index = 0; index < expression.length; index = lexeme.lastIndex) {
     lexeme.lastIndex = index;
     const match = lexeme.exec(expression);
@@ -27,25 +27,23 @@ function filterset(expression) {
   let position = 0;
   const unary = () => {
     const token = tokens[position++];
-    if (token === 'not') { const inner = unary(); return name => !inner(name); }
+    if (token === 'not') { const inner = unary(); return candidate => !inner(candidate); }
     if (token === '(') {
       const inner = union();
       assert.equal(tokens[position++], ')', 'balanced filterset');
       return inner;
     }
     assert.equal(typeof token, 'object', 'filterset atom');
-    if (token.kind === 'package') {
-      assert.ok(token.exact);
-      return () => token.value === 'cma';
-    }
-    return token.exact ? name => name === token.value : name => name.includes(token.value);
+    if (token.kind !== 'test') assert.ok(token.exact);
+    return token.exact ? candidate => candidate[token.kind] === token.value
+      : candidate => candidate[token.kind].includes(token.value);
   };
   const binary = (operand, operators, combine) => () => {
     let left = operand();
     while (operators.includes(tokens[position])) {
       position++;
       const [l, r] = [left, operand()];
-      left = name => combine(l(name), r(name));
+      left = candidate => combine(l(candidate), r(candidate));
     }
     return left;
   };
@@ -53,7 +51,8 @@ function filterset(expression) {
   const union = binary(intersection, ['or', '|'], (l, r) => l || r);
   const select = union();
   assert.equal(position, tokens.length, 'complete filterset');
-  return select;
+  return (test, packageName = 'cma', binaryName = packageName) =>
+    select({test, package: packageName, binary: binaryName});
 }
 
 // Read per-test budgets (period x terminate-after) from the nextest profiles.
@@ -210,6 +209,15 @@ print(json.dumps({"before": parse(before), "after": parse(source)}))
     assert.ok(modes.includes('ordinary') && modes.includes('observation-budget'));
     const invocations = captureInvocations(source, ['all', ...modes]);
     const select = Object.fromEntries(Object.entries(invocations).map(([mode, args]) => [mode, filterset(expression(args))]));
+    for (const [testName, packageName, binaryName] of [
+      ['archive_census_and_ambiguous_commit_agree_with_snapshot_readback', 'cma-core-store', 'mongo_agreement'],
+      ['dense_allocation_bucket_page_bounds_native_cursors_and_preserves_edges', 'cma-usage', 'allocation_bucket_mongo'],
+    ]) {
+      assert.ok(select.ordinary(testName, packageName, binaryName));
+      assert.ok(select.all(testName, packageName, binaryName));
+      assert.equal(select.ordinary(testName, 'cma', binaryName), false);
+      assert.equal(select.ordinary(testName, packageName, 'other_binary'), false);
+    }
     const named = Object.fromEntries([...source.matchAll(/^readonly ([a-z0-9_]+_test)='([^']+)'$/gm)].map(match => [match[1], match[2]]));
     const declared = Object.keys(JSON.parse(readFileSync(new URL('mongo-contract-exceptions.json', import.meta.url), 'utf8')));
     assert.equal(named.observation_budget_test, observationTest);
