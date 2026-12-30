@@ -437,7 +437,7 @@ pub(super) fn object_row(source: &DocumentSourceReservation) -> Result<Document,
 pub(super) fn object_range(source: &DocumentSourceReservation) -> Document {
     let range = charge_range(source);
     let prefix = format!("{}:{}:{}:", range.kind, range.owner, range.document);
-    doc! { "_id": { "$gte": &prefix, "$lt": format!("{prefix}{}", range.end_suffix) }, "kind": range.kind }
+    doc! { "_id": { (range.start_operator): &prefix, (range.end_operator): format!("{prefix}{}", range.end_suffix) }, "kind": range.kind }
 }
 
 // formal: blocked — BSON Document::get_str supplies the encoded charge identity and str::split supplies up to five colon-delimited fields to charge_parts. charge_row uses Document equality to check the reconstructed row.

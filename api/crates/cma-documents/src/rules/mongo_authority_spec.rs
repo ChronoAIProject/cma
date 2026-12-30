@@ -63,7 +63,7 @@ pub open spec fn repair_resolution_result<Key>(
     &&& (result is None) == (keys@.len() == 0)
     &&& result is Some ==> {
         let plan = result->Some_0;
-        plan.lane == lane && plan.keys@ == keys@ && plan.exclusive_millis == now
+        plan.lane == lane && plan.keys@ == keys@ && plan.exclusive_millis == now && plan.age_operator@ == "$lt"@
     }
 }
 

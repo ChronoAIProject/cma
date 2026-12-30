@@ -1,6 +1,6 @@
 --- a/src/rules/mongo_query_spec.rs
 +++ b/src/rules/mongo_query_spec.rs
-@@ -9,3 +9,2 @@
-     &&& result.before@ == "source_commit;"@
+@@ -12,3 +12,2 @@
+     &&& result.before_operator@ == "$lt"@
 -    &&& result.ascending == 1
      &&& result.limit == limit

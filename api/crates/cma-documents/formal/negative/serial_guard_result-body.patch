@@ -1,6 +1,6 @@
 --- a/src/rules/mongo_query.rs
 +++ b/src/rules/mongo_query.rs
-@@ -142,3 +142,3 @@
+@@ -152,3 +152,3 @@
      match expected {
 -        None => SerialGuard::MissingOrInitial(0),
 +        None => SerialGuard::MissingOrInitial(1),

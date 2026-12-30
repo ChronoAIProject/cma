@@ -38,11 +38,12 @@ pub fn check_document_cas(document: &str, owner: &str, revision: i64) {
 pub fn check_owner_fence(owner: &str, fence: i64) {
     let deletion = owner_fence(owner, OwnerFenceGuard::Deletion(fence));
     let publication = owner_fence("alice", OwnerFenceGuard::Publication);
+    let settlement = owner_fence(owner, OwnerFenceGuard::Settlement);
     let ghost deletion_bound = deletion.owner_hash@ == owner@ && deletion.expected_fence == Some(fence)
         && deletion.schema is None && deletion.increment == 1;
     let ghost publication_bound = publication.owner_hash@ == "alice"@ && publication.schema == Some(1)
         && publication.expected_fence is None && publication.increment == 1;
-    assert(deletion_bound && publication_bound); // checks owner_fence_result with mongo_write_client::check_owner_fence in mongo_document_write_boundaries
+    assert(deletion_bound && publication_bound && settlement.schema is None && settlement.expected_fence is None && settlement.owner_hash@ == owner@ && settlement.increment == 1); // checks owner_fence_result with mongo_write_client::check_owner_fence in mongo_document_write_boundaries
 }
 
 pub fn check_tombstone_version(version: Option<i64>) {

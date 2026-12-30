@@ -87,13 +87,14 @@ impl ReclamationStore {
 
         // Owner admissions increment this same row before testing slot usage.
         // It serializes the last-object decision with admission for another digest.
-        let owner = quota::owner_id(&source.owner_hash);
+        let (selector, increment) = super::super::write_plan::owner_update(
+            crate::rules::mongo_write::owner_fence(
+                &source.owner_hash, crate::rules::mongo_write::OwnerFenceGuard::Settlement,
+            ),
+        );
         let fenced = self
             .ledger
-            .update_one(
-                doc! { "_id": &owner, "kind": "owner" },
-                doc! { "$inc": { "fence": 1_i64 } },
-            )
+            .update_one(selector, increment)
             .session(&mut *session)
             .await?;
         crate::rules::owner_fenced(fenced.matched_count)?;
@@ -134,8 +135,8 @@ impl ReclamationStore {
         let updated = self
             .ledger
             .update_one(
-                doc! { "_id": quota::owner_id(plan.owner), "documents": { "$gte": plan.documents },
-                "bytes": { "$gte": plan.bytes }, "objects": { "$gte": plan.objects } },
+                doc! { "_id": quota::owner_id(plan.owner), "documents": { (plan.sufficient_operator): plan.documents },
+                "bytes": { (plan.sufficient_operator): plan.bytes }, "objects": { (plan.sufficient_operator): plan.objects } },
                 doc! { "$inc": { "documents": documents, "bytes": bytes, "objects": objects } },
             )
             .session(session)

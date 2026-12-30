@@ -67,7 +67,7 @@ pub fn check_repair_resolution(lane: ScanLane, keys: &[u64], now: i64) {
     let plan = repair_resolution(lane, keys, now);
     let absent = repair_resolution::<u64>(ScanLane::Effect, &[], 17);
     let one = repair_resolution(ScanLane::Discovery, &[13u64], 17);
-    let ghost exact = plan is Some ==> plan->Some_0.keys@ == keys@ && plan->Some_0.lane == lane && plan->Some_0.exclusive_millis == now;
+    let ghost exact = plan is Some ==> plan->Some_0.keys@ == keys@ && plan->Some_0.lane == lane && plan->Some_0.exclusive_millis == now && plan->Some_0.age_operator@ == "$lt"@;
     assert(exact && (plan is None) == (keys@.len() == 0) && absent is None && one->Some_0.exclusive_millis == 17); // checks repair_resolution_result with mongo_authority_client::check_repair_resolution in mongo_authority_scan_boundaries
 }
 

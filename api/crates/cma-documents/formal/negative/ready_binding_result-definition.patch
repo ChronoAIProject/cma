@@ -1,6 +1,6 @@
 --- a/src/rules/mongo_query_spec.rs
 +++ b/src/rules/mongo_query_spec.rs
-@@ -38,3 +38,2 @@
+@@ -43,3 +43,2 @@
      &&& result.bound_at_millis == binding.bound_at_millis
 -    &&& result.expected_generations == if write is Scan { Some(true) } else { None }
  }

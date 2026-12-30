@@ -1,7 +1,7 @@
 --- a/src/rules/mongo_quota.rs
 +++ b/src/rules/mongo_quota.rs
-@@ -110,3 +110,3 @@
+@@ -112,3 +112,3 @@
          kind: "object",
 -        end_suffix: "g",
 +        end_suffix: "f",
-     }
+         start_operator: "$gte",

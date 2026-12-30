@@ -1,6 +1,6 @@
 --- a/src/rules/mongo_quota_spec.rs
 +++ b/src/rules/mongo_quota_spec.rs
-@@ -97,3 +97,3 @@
+@@ -100,3 +100,3 @@
      &&& match error {
 -        QuotaAttemptError::BodyDomain(error) => result == QuotaAttemptAction::AbortAndReturn(error),
 +        QuotaAttemptError::BodyDomain(error) => result == QuotaAttemptAction::AbortAndReturn(error) || result == QuotaAttemptAction::Return(error),

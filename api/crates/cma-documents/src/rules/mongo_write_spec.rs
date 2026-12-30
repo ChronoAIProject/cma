@@ -42,6 +42,7 @@ pub open spec fn owner_fence_result(owner_hash: &str, guard: OwnerFenceGuard, re
     &&& (result.schema == Some(1)) == (guard is Publication)
     &&& match guard {
         OwnerFenceGuard::Publication => result.expected_fence is None,
+        OwnerFenceGuard::Settlement => result.expected_fence is None && result.schema is None,
         OwnerFenceGuard::Deletion(fence) => result.expected_fence == Some(fence) && result.schema is None,
     }
 }

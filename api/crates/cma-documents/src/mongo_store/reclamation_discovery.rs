@@ -119,7 +119,7 @@ impl ReclamationStore {
         };
         let ids: Vec<_> = plan.keys.iter().map(|key| Self::repair_id(plan.lane, key)).collect();
         self.ledger
-            .delete_many(doc! {"_id":{"$in":ids},"last_seen_at":{"$lt":DateTime::from_millis(plan.exclusive_millis)}})
+            .delete_many(doc! {"_id":{"$in":ids},"last_seen_at":{(plan.age_operator):DateTime::from_millis(plan.exclusive_millis)}})
             .await
             .map_err(quota::unavailable)?;
         Ok(())

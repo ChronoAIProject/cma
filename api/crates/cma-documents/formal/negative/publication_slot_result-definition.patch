@@ -1,6 +1,6 @@
 --- a/src/rules/mongo_quota_spec.rs
 +++ b/src/rules/mongo_quota_spec.rs
-@@ -53,3 +53,2 @@
+@@ -55,3 +55,2 @@
      &&& result.kind@ == "document_publication"@
 -    &&& result.schema == 1
  }

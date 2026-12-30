@@ -1,7 +1,7 @@
 --- a/src/rules/mongo_query.rs
 +++ b/src/rules/mongo_query.rs
-@@ -34,3 +34,3 @@
-         before: "source_commit;",
+@@ -40,3 +40,3 @@
+         before_operator: "$lt",
 -        ascending: 1,
 +        ascending: -1,
          limit,

@@ -5,8 +5,11 @@ pub open spec fn expired_source_result(after: Option<&str>, now: i64, limit: i64
     &&& result.authority_version == 1
     &&& result.state@ == "delete_pending"@
     &&& result.through_millis == now
+    &&& result.expiry_operator@ == "$lte"@
     &&& result.after@ == if after is Some { after->Some_0@ } else { "source_commit:"@ }
     &&& result.before@ == "source_commit;"@
+    &&& result.after_operator@ == "$gt"@
+    &&& result.before_operator@ == "$lt"@
     &&& result.ascending == 1
     &&& result.limit == limit
 }
@@ -15,6 +18,8 @@ pub open spec fn accounting_scan_result(after: Option<&str>, result: AccountingS
     &&& result.kind@ == "object"@
     &&& result.after@ == if after is Some { after->Some_0@ } else { "object:"@ }
     &&& result.before@ == "object;"@
+    &&& result.after_operator@ == "$gt"@
+    &&& result.before_operator@ == "$lt"@
     &&& result.ascending == 1
     &&& result.limit == 96
 }

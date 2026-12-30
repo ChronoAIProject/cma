@@ -50,7 +50,7 @@ pub fn check_owner_admission(source: &DocumentSourceReservation) {
 
 pub fn check_charge_range(source: &DocumentSourceReservation) {
     let plan = charge_range(source);
-    assert(plan.owner@ == source.owner_hash@ && plan.document@ == source.document_id@ && plan.kind@ == "object"@ && plan.end_suffix@ == "g"@); // checks charge_range_result with mongo_quota_client::check_charge_range in mongo_ledger_scope_and_debit
+    assert(plan.owner@ == source.owner_hash@ && plan.document@ == source.document_id@ && plan.kind@ == "object"@ && plan.end_suffix@ == "g"@ && plan.start_operator@ == "$gte"@ && plan.end_operator@ == "$lt"@); // checks charge_range_result with mongo_quota_client::check_charge_range in mongo_ledger_scope_and_debit
 }
 
 pub fn check_publication_slot(source: &DocumentSourceReservation) {
@@ -68,7 +68,7 @@ pub fn check_settlement_owner(source: &DocumentSourceReservation, active: bool, 
     let ghost exact = possible is Ok && possible->Ok_0.owner@ == source.owner_hash@
         && possible->Ok_0.delete_document == (!active && !other && slot)
         && possible->Ok_0.bytes as int == source.bytes as int
-        && possible->Ok_0.changes@[1] as int == -(source.bytes as int);
+        && possible->Ok_0.changes@[1] as int == -(source.bytes as int) && possible->Ok_0.sufficient_operator@ == "$gte"@;
     assert(exact && refused is Err && refused->Err_0 == DocumentError::Corrupt && final_slot->Ok_0.delete_document && final_slot->Ok_0.changes@[0] == -1 && !still_used->Ok_0.delete_document && still_used->Ok_0.changes@[0] == 0); // checks settlement_owner_result with mongo_quota_client::check_settlement_owner in mongo_ledger_scope_and_debit
 }
 
@@ -86,11 +86,12 @@ pub fn check_quota_attempt_action(error: DocumentError) {
     let transient = quota_attempt_action(QuotaAttemptError::BodyDriver { retryable: true });
     let driver = quota_attempt_action(QuotaAttemptError::BodyDriver { retryable: false });
     let domain = quota_attempt_action(QuotaAttemptError::BodyDomain(error));
-    let unknown = quota_attempt_action(QuotaAttemptError::Commit { retryable: true, unknown: true });
+    let unknown = quota_attempt_action(QuotaAttemptError::Commit { retryable: false, unknown: true });
+    let permanent = quota_attempt_action(QuotaAttemptError::Commit { retryable: false, unknown: false });
     let confirmed = quota_attempt_action(QuotaAttemptError::Commit { retryable: true, unknown: false });
     let ghost body = transient is AbortAndRetry && driver == QuotaAttemptAction::AbortAndReturn(DocumentError::Unavailable)
         && domain == QuotaAttemptAction::AbortAndReturn(error);
-    assert(body && unknown == QuotaAttemptAction::Return(DocumentError::Unavailable) && confirmed is AbortAndRetry); // checks quota_attempt_action_result with mongo_quota_client::check_quota_attempt_action in mongo_ledger_scope_and_debit
+    assert(body && unknown is AbortAndRetry && permanent == QuotaAttemptAction::Return(DocumentError::Unavailable) && confirmed is AbortAndRetry); // checks quota_attempt_action_result with mongo_quota_client::check_quota_attempt_action in mongo_ledger_scope_and_debit
 }
 
 }

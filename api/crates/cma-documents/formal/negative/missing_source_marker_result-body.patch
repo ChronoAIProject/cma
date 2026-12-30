@@ -1,6 +1,6 @@
 --- a/src/rules/mongo_write.rs
 +++ b/src/rules/mongo_write.rs
-@@ -141,3 +141,3 @@
+@@ -143,3 +143,3 @@
      if fenced {
 -        Err(DocumentError::Corrupt)
 +        Err(DocumentError::Conflict)

@@ -1,6 +1,6 @@
 --- a/src/rules/mongo_write_spec.rs
 +++ b/src/rules/mongo_write_spec.rs
-@@ -62,3 +62,3 @@
+@@ -63,3 +63,3 @@
  pub open spec fn missing_source_marker_result(fenced: bool, result: Result<(), DocumentError>) -> bool {
 -    result == if fenced { Err(DocumentError::Corrupt) } else { Ok(()) }
 +    fenced ==> result == Err(DocumentError::Corrupt)

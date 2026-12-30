@@ -45,6 +45,8 @@ pub open spec fn charge_range_result(source: &DocumentSourceReservation, result:
     &&& result.document@ == source.document_id@
     &&& result.kind@ == "object"@
     &&& result.end_suffix@ == "g"@
+    &&& result.start_operator@ == "$gte"@
+    &&& result.end_operator@ == "$lt"@
 }
 
 pub open spec fn publication_slot_result(source: &DocumentSourceReservation, result: PublicationSlot) -> bool {
@@ -68,6 +70,7 @@ pub open spec fn settlement_owner_result(
             &&& plan.documents == if release { 1i64 } else { 0i64 }
             &&& plan.bytes as int == source.bytes as int
             &&& plan.objects == 1
+            &&& plan.sufficient_operator@ == "$gte"@
             &&& plan.changes@.len() == 3
             &&& plan.changes@[0] as int == -(plan.documents as int)
             &&& plan.changes@[1] as int == -(plan.bytes as int)
@@ -90,7 +93,7 @@ pub open spec fn grant_retry_delay_result(attempt: u32, seed: u64, result: Optio
 pub open spec fn quota_attempt_action_result(error: QuotaAttemptError, result: QuotaAttemptAction) -> bool {
     let retries = match error {
         QuotaAttemptError::BodyDriver { retryable } => retryable,
-        QuotaAttemptError::Commit { retryable, unknown } => retryable && !unknown,
+        QuotaAttemptError::Commit { retryable, unknown } => retryable || unknown,
         QuotaAttemptError::BodyDomain(_) => false,
     };
     &&& (result is AbortAndRetry) == retries

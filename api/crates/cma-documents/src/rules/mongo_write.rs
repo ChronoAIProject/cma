@@ -91,6 +91,7 @@ pub struct OwnerFence<'a> {
 pub enum OwnerFenceGuard {
     Deletion(i64),
     Publication,
+    Settlement,
 }
 
 /// Rule — Increase the exact owner's fence by one under the operation's existing predicate.
@@ -99,6 +100,7 @@ pub fn owner_fence(owner_hash: &str, guard: OwnerFenceGuard) -> OwnerFence<'_> {
     let (schema, expected_fence) = match guard {
         OwnerFenceGuard::Deletion(fence) => (None, Some(fence)),
         OwnerFenceGuard::Publication => (Some(1), None),
+        OwnerFenceGuard::Settlement => (None, None),
     };
     OwnerFence {
         owner_hash,

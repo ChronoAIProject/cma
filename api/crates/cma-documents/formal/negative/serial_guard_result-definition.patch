@@ -1,6 +1,6 @@
 --- a/src/rules/mongo_query_spec.rs
 +++ b/src/rules/mongo_query_spec.rs
-@@ -42,3 +42,3 @@
+@@ -47,3 +47,3 @@
  pub open spec fn serial_guard_result(expected: Option<i64>, result: SerialGuard) -> bool {
 -    &&& (result == SerialGuard::MissingOrInitial(0)) == (expected is None)
 +    &&& (result == SerialGuard::MissingOrInitial(0)) ==> (expected is None)

@@ -1,6 +1,6 @@
 --- a/src/rules/mongo_write_spec.rs
 +++ b/src/rules/mongo_write_spec.rs
-@@ -49,3 +49,3 @@
+@@ -50,3 +50,3 @@
  pub open spec fn tombstone_version_result(version: Option<i64>, result: bool) -> bool {
 -    result == (version == Some(2))
 +    version == Some(2) ==> result

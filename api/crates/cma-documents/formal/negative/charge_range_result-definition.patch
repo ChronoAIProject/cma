@@ -3,4 +3,4 @@
 @@ -46,3 +46,2 @@
      &&& result.kind@ == "object"@
 -    &&& result.end_suffix@ == "g"@
- }
+     &&& result.start_operator@ == "$gte"@

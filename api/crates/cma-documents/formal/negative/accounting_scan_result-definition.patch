@@ -1,6 +1,6 @@
 --- a/src/rules/mongo_query_spec.rs
 +++ b/src/rules/mongo_query_spec.rs
-@@ -18,3 +18,3 @@
+@@ -23,3 +23,3 @@
      &&& result.ascending == 1
 -    &&& result.limit == 96
 +    &&& result.limit <= 96

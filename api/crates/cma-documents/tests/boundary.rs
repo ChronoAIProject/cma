@@ -4746,7 +4746,8 @@ fn mongo_ledger_scope_and_debit() {
     assert_eq!(quota_bound_generation(false, true, true, None), Err(Corrupt));
     assert_eq!(quota_attempt_budget(), 32);
     assert_eq!(quota_attempt_action(QuotaAttemptError::BodyDomain(Conflict)), QuotaAttemptAction::AbortAndReturn(Conflict));
-    assert_eq!(quota_attempt_action(QuotaAttemptError::Commit { retryable: true, unknown: true }), QuotaAttemptAction::Return(Unavailable));
+    assert_eq!(quota_attempt_action(QuotaAttemptError::Commit { retryable: false, unknown: true }), QuotaAttemptAction::AbortAndRetry);
+    assert_eq!(quota_attempt_action(QuotaAttemptError::Commit { retryable: false, unknown: false }), QuotaAttemptAction::Return(Unavailable));
     assert_eq!(quota_attempt_action(QuotaAttemptError::Commit { retryable: true, unknown: false }), QuotaAttemptAction::AbortAndRetry);
     assert_eq!((quota_retry_delay(0), quota_retry_delay(15), quota_retry_delay(u64::MAX)), (1, 16, 16));
     let release = settlement_owner(&source, 1, false, false, true).unwrap();
@@ -4756,6 +4757,7 @@ fn mongo_ledger_scope_and_debit() {
     let retained = settlement_owner(&source, 1, false, true, true).unwrap();
     assert_eq!(retained.changes, [0, -18, -1]);
     assert!(!retained.delete_document);
+    assert_eq!(release.sufficient_operator, "$gte");
     assert_eq!(settlement_owner(&source, 0, false, false, true), Err(Corrupt));
     assert_eq!(grant_retry_delay(0, 0), None);
     assert_eq!(grant_retry_delay(1, 0x8000_0000_0000_0000), Some(11));
@@ -4783,7 +4785,7 @@ fn mongo_authority_scan_boundaries() {
     assert!(terminal_lookup(SourceState::Published, false));
     assert!(!terminal_lookup(SourceState::Published, true));
     let repair = repair_resolution(ScanLane::Discovery, &[13], 17).unwrap();
-    assert_eq!((repair.keys, repair.exclusive_millis), (&[13][..], 17));
+    assert_eq!((repair.keys, repair.exclusive_millis, repair.age_operator), (&[13][..], 17, "$lt"));
     assert!(repair_resolution::<i64>(ScanLane::Discovery, &[], 17).is_none());
     assert!(namespace_mature(17, 17));
     assert!(!namespace_mature(18, 17));
@@ -4791,6 +4793,7 @@ fn mongo_authority_scan_boundaries() {
     assert!(!before_retry(Ordering::Equal));
     let expired = expired_source(Some("source_commit:older"), 94, 4);
     assert_eq!((expired.after, expired.before, expired.ascending, expired.through_millis, expired.limit), ("source_commit:older", "source_commit;", 1, 94, 4));
+    assert_eq!((expired.expiry_operator, expired.after_operator, expired.before_operator), ("$lte", "$gt", "$lt"));
     let accounting = accounting_scan(None);
     assert_eq!((accounting.after, accounting.before, accounting.limit), ("object:", "object;", 96));
     let install = namespace_install(NamespaceBinding { activation: "a", inventory: "b", namespace: "c" });

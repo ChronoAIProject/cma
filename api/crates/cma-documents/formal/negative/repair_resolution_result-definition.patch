@@ -2,6 +2,6 @@
 +++ b/src/rules/mongo_authority_spec.rs
 @@ -65,3 +65,3 @@
          let plan = result->Some_0;
--        plan.lane == lane && plan.keys@ == keys@ && plan.exclusive_millis == now
-+        plan.lane == lane && plan.keys@ == keys@
+-        plan.lane == lane && plan.keys@ == keys@ && plan.exclusive_millis == now && plan.age_operator@ == "$lt"@
++        plan.lane == lane && plan.keys@ == keys@ && plan.age_operator@ == "$lt"@
      }

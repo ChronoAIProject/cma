@@ -15,8 +15,11 @@ pub struct ExpiredSource<'a> {
     pub authority_version: i64,
     pub state: &'static str,
     pub through_millis: i64,
+    pub expiry_operator: &'static str,
     pub after: &'a str,
     pub before: &'static str,
+    pub after_operator: &'static str,
+    pub before_operator: &'static str,
     pub ascending: i32,
     pub limit: i64,
 }
@@ -30,8 +33,11 @@ pub fn expired_source(after: Option<&str>, now: i64, limit: i64) -> ExpiredSourc
         authority_version: AUTHORITY_VERSION,
         state: "delete_pending",
         through_millis: now,
+        expiry_operator: "$lte",
         after: after.unwrap_or("source_commit:"),
         before: "source_commit;",
+        after_operator: "$gt",
+        before_operator: "$lt",
         ascending: 1,
         limit,
     }
@@ -43,6 +49,8 @@ pub struct AccountingScan<'a> {
     pub kind: &'static str,
     pub after: &'a str,
     pub before: &'static str,
+    pub after_operator: &'static str,
+    pub before_operator: &'static str,
     pub ascending: i32,
     pub limit: i64,
 }
@@ -57,6 +65,8 @@ pub fn accounting_scan(after: Option<&str>) -> AccountingScan<'_> {
         kind: "object",
         after: after.unwrap_or("object:"),
         before: "object;",
+        after_operator: "$gt",
+        before_operator: "$lt",
         ascending: 1,
         limit: ACCOUNTING_LIMIT,
     }

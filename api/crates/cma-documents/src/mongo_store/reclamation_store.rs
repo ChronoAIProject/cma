@@ -109,8 +109,8 @@ impl ReclamationStore {
             .ledger
             .find(doc! {
                 "kind":plan.kind, "authority_version": plan.authority_version,
-                "state":plan.state, "claim_until":{"$lte":DateTime::from_millis(plan.through_millis)},
-                "_id":{"$gt":plan.after,"$lt":plan.before},
+                "state":plan.state, "claim_until":{(plan.expiry_operator):DateTime::from_millis(plan.through_millis)},
+                "_id":{(plan.after_operator):plan.after,(plan.before_operator):plan.before},
             })
             .sort(doc! {"_id":plan.ascending})
             .limit(plan.limit)
@@ -158,7 +158,7 @@ impl ReclamationStore {
         let rows: Vec<Document> = self
             .ledger
             .find(doc! {
-                "kind": plan.kind, "_id": { "$gt": plan.after, "$lt": plan.before },
+                "kind": plan.kind, "_id": { (plan.after_operator): plan.after, (plan.before_operator): plan.before },
             })
             .sort(doc! {"_id":plan.ascending})
             .limit(plan.limit)

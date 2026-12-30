@@ -1,6 +1,6 @@
 --- a/src/rules/mongo_query_spec.rs
 +++ b/src/rules/mongo_query_spec.rs
-@@ -27,3 +27,2 @@
+@@ -32,3 +32,2 @@
      &&& result.namespace@ == binding.namespace@
 -    &&& !result.namespace_exists
      &&& result.enable_generations

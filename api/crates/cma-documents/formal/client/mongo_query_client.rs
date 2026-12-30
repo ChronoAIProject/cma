@@ -9,14 +9,15 @@ pub fn check_expired_source(after: &str, now: i64, limit: i64) {
     let start = expired_source(None, 17, 4);
     let ghost exact = plan.kind@ == "source_commit"@ && plan.authority_version == 1 && plan.state@ == "delete_pending"@
         && plan.after@ == after@ && plan.before@ == "source_commit;"@ && plan.ascending == 1
-        && plan.through_millis == now && plan.limit == limit;
+        && plan.through_millis == now && plan.limit == limit && plan.expiry_operator@ == "$lte"@
+        && plan.after_operator@ == "$gt"@ && plan.before_operator@ == "$lt"@;
     assert(exact && start.after@ == "source_commit:"@ && start.through_millis == 17 && start.limit == 4); // checks expired_source_result with mongo_query_client::check_expired_source in mongo_authority_scan_boundaries
 }
 
 pub fn check_accounting_scan(after: &str) {
     let plan = accounting_scan(Some(after));
     let start = accounting_scan(None);
-    assert(plan.kind@ == "object"@ && plan.after@ == after@ && start.after@ == "object:"@ && plan.before@ == "object;"@ && plan.ascending == 1 && plan.limit == 96); // checks accounting_scan_result with mongo_query_client::check_accounting_scan in mongo_authority_scan_boundaries
+    assert(plan.kind@ == "object"@ && plan.after@ == after@ && start.after@ == "object:"@ && plan.before@ == "object;"@ && plan.ascending == 1 && plan.limit == 96 && plan.after_operator@ == "$gt"@ && plan.before_operator@ == "$lt"@); // checks accounting_scan_result with mongo_query_client::check_accounting_scan in mongo_authority_scan_boundaries
 }
 
 pub fn check_namespace_install(activation: &str, inventory: &str, namespace: &str) {

@@ -139,6 +139,7 @@ pub struct RepairResolution<'a, Key> {
     pub lane: ScanLane,
     pub keys: &'a [Key],
     pub exclusive_millis: i64,
+    pub age_operator: &'static str,
 }
 
 /// Rule — Resolve exactly the requested lane and keys, and only observations strictly older than the sampled time.
@@ -155,6 +156,7 @@ pub fn repair_resolution<Key>(
             lane,
             keys,
             exclusive_millis: now,
+            age_operator: "$lt",
         })
     }
 }

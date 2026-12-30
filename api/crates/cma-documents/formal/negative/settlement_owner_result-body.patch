@@ -1,6 +1,6 @@
 --- a/src/rules/mongo_quota.rs
 +++ b/src/rules/mongo_quota.rs
-@@ -165,3 +165,3 @@
+@@ -170,3 +170,3 @@
          objects,
 -        changes: [-documents, -bytes, -objects],
 +        changes: [-documents, bytes, -objects],

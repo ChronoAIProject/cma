@@ -99,6 +99,8 @@ pub struct ChargeRange<'a> {
     pub document: &'a str,
     pub kind: &'static str,
     pub end_suffix: &'static str,
+    pub start_operator: &'static str,
+    pub end_operator: &'static str,
 }
 
 /// Rule — Charge discovery stays within the exact owner's document and lowercase digest range.
@@ -109,6 +111,8 @@ pub fn charge_range(source: &DocumentSourceReservation) -> ChargeRange<'_> {
         document: source.document_id.as_str(),
         kind: "object",
         end_suffix: "g",
+        start_operator: "$gte",
+        end_operator: "$lt",
     }
 }
 
@@ -141,6 +145,7 @@ pub struct SettlementOwner<'a> {
     pub objects: i64,
     pub changes: [i64; 3],
     pub delete_document: bool,
+    pub sufficient_operator: &'static str,
 }
 
 /// Rule — Only one removed source permits settlement. Debit the exact bytes and
@@ -165,6 +170,7 @@ pub fn settlement_owner(
         objects,
         changes: [-documents, -bytes, -objects],
         delete_document: documents == 1,
+        sufficient_operator: "$gte",
     })
 }
 
@@ -206,8 +212,8 @@ pub enum QuotaAttemptAction {
     Return(DocumentError),
 }
 
-/// Rule — Retry a transient body failure or a known retryable commit failure
-/// after aborting. Preserve body refusals and never retry an uncertain commit.
+/// Rule — Retry a transient body failure or a retryable or uncertain quota commit
+/// after aborting. Preserve body refusals and stop on other commit errors.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures quota_attempt_action_result(error, result)))]
 pub fn quota_attempt_action(error: QuotaAttemptError) -> QuotaAttemptAction {
     match error {

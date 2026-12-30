@@ -1,6 +1,6 @@
 --- a/src/rules/mongo_quota.rs
 +++ b/src/rules/mongo_quota.rs
-@@ -178,3 +178,3 @@
+@@ -184,3 +184,3 @@
          3 => 40,
 -        4 => 80,
 +        4 => 81,

@@ -1,6 +1,6 @@
 --- a/src/rules/mongo_quota_spec.rs
 +++ b/src/rules/mongo_quota_spec.rs
-@@ -72,3 +72,2 @@
+@@ -75,3 +75,2 @@
              &&& plan.changes@[0] as int == -(plan.documents as int)
 -            &&& plan.changes@[1] as int == -(plan.bytes as int)
              &&& plan.changes@[2] as int == -(plan.objects as int)

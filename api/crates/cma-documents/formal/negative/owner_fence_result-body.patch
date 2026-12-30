@@ -1,6 +1,6 @@
 --- a/src/rules/mongo_write.rs
 +++ b/src/rules/mongo_write.rs
-@@ -106,3 +106,3 @@
+@@ -108,3 +108,3 @@
          expected_fence,
 -        increment: 1,
 +        increment: 2,

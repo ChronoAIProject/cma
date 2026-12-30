@@ -1,7 +1,7 @@
 --- a/src/rules/mongo_authority.rs
 +++ b/src/rules/mongo_authority.rs
-@@ -156,3 +156,3 @@
+@@ -157,3 +157,3 @@
              keys,
 -            exclusive_millis: now,
 +            exclusive_millis: 0,
-         })
+             age_operator: "$lt",
