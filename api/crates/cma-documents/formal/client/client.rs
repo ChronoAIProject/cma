@@ -2801,14 +2801,25 @@ pub fn check_artifact_authority_snapshot(fence: bool) {
     let binding = || -> (result: Result<bool, u8>) ensures result == Ok(true) { Ok(true) };
     let scope = || -> (result: Result<bool, u8>) ensures result == Ok(true) { Ok(true) };
     let keep = check_artifact_publication_snapshot(fence, binding, scope);
-    assert(keep == if fence { Ok(()) } else { Err(ArtifactAuthorityError::Rejected) }) by { // checks artifact_authority_snapshot_result with check_artifact_authority_snapshot in artifact_publication_checks_snapshot_in_order
-        if fence {
-            assert(!binding.ensures((), Ok(false)) && !scope.ensures((), Ok(false)));
-            if let Err(ArtifactAuthorityError::Observation(error)) = keep {
+    if fence {
+        proof { match keep {
+            Ok(()) => {},
+            Err(ArtifactAuthorityError::Rejected) => {
+                assert(binding.ensures((), Ok(false))
+                    || (binding.ensures((), Ok(true)) && scope.ensures((), Ok(false))));
+                assert(!binding.ensures((), Ok(false)) && !scope.ensures((), Ok(false)));
+                assert(false); // checks artifact_authority_snapshot_result with check_artifact_authority_snapshot in artifact_publication_checks_snapshot_in_order
+            },
+            Err(ArtifactAuthorityError::Observation(error)) => {
+                assert(binding.ensures((), Err(error))
+                    || (binding.ensures((), Ok(true)) && scope.ensures((), Err(error))));
                 assert(!binding.ensures((), Err(error)) && !scope.ensures((), Err(error)));
-            }
-        }
-    };
+                assert(false); // checks artifact_authority_snapshot_result with check_artifact_authority_snapshot in artifact_publication_checks_snapshot_in_order
+            },
+        } }
+    } else {
+        assert(keep == Err(ArtifactAuthorityError::Rejected)); // checks artifact_authority_snapshot_result with check_artifact_authority_snapshot in artifact_publication_checks_snapshot_in_order
+    }
     let mismatch = || -> (result: Result<bool, u8>) ensures result == Ok(false) { Ok(false) };
     let failure = || -> (result: Result<bool, u8>) ensures result == Err(9) { Err(9) };
     let changed = check_artifact_publication_snapshot(true, mismatch, failure);
