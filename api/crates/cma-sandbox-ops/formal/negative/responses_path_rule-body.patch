@@ -1,0 +1,9 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -669,5 +669,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures responses_path_rule(base_path, result)))]
+ pub fn responses_path_suffix(base_path: &str) -> &'static str {
+-    if base_path == "/api/v1/proxy/s/chrono-llm-public" || base_path == "/api/v1/proxy/s/chrono-llm"
++    if base_path == "/api/v1/proxy/s/chrono-llm-public"
+     {
+         "/responses"

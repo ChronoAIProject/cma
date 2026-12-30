@@ -1,0 +1,9 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -16,5 +16,5 @@
+     expected: u64,
+ ) -> &'static str {
+-    if claimed && !cleanup && !cleaned && attached && generation == Some(expected) {
++    if claimed && !cleaned && attached && generation == Some(expected) {
+         "warm"
+     } else {

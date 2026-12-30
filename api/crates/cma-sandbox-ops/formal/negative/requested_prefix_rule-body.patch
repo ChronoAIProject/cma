@@ -1,0 +1,9 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -654,5 +654,5 @@
+         decreases page.len() - prefix,
+     ))]
+-    while prefix < page.len() && page[prefix].0 {
++    while prefix < page.len() {
+         prefix += 1;
+     }

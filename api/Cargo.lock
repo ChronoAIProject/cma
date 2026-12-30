@@ -438,6 +438,7 @@ dependencies = [
  "cma-pools",
  "cma-qualification",
  "cma-runtime-policy",
+ "cma-sandbox-ops",
  "cma-service-auth",
  "cma-service-migrations",
  "cmaeg",
@@ -886,6 +887,27 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "cma-sandbox-ops"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "cma-auth",
+ "futures-util",
+ "layer2-core",
+ "layer3-adapter",
+ "metrics",
+ "mongodb",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

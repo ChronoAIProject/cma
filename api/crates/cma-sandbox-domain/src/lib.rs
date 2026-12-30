@@ -6,6 +6,7 @@ pub mod admission;
 mod error;
 mod execution_phase;
 pub mod lease;
+pub mod pause;
 pub mod placement;
 pub mod removal;
 pub mod status;

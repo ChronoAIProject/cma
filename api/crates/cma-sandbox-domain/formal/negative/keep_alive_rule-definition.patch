@@ -1,0 +1,10 @@
+--- a/src/pause_spec.rs
++++ b/src/pause_spec.rs
+@@ -1,4 +1,6 @@
+ verus! {
+-pub open spec fn keep_alive_rule(cause: InactivityPauseCause, result: bool) -> bool { result == (cause != InactivityPauseCause::PlatformSpendStop) }
++pub open spec fn keep_alive_rule(cause: InactivityPauseCause, result: bool) -> bool {
++    (cause == InactivityPauseCause::PlatformSpendStop) || { result == (cause != InactivityPauseCause::PlatformSpendStop) }
++}
+ pub open spec fn elapsed_strict(now: u64, at: u64, seconds: u64) -> bool { now as int > at as int + seconds as int }
+ pub open spec fn inactivity_time_rule(now: Option<u64>, at: Option<u64>, seconds: u64, minimum: u64, maximum: u64, r: Option<QuietRefusal>) -> bool {

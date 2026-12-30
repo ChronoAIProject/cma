@@ -239,4 +239,5 @@ mod admission_cases;
 mod lease_cases;
 mod placement_cases;
 
+mod pause_cases;
 mod removal_identity;

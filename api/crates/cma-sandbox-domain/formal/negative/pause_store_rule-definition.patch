@@ -1,0 +1,11 @@
+--- a/src/pause_spec.rs
++++ b/src/pause_spec.rs
+@@ -40,5 +40,7 @@
+ }
+ pub open spec fn roster_entry_rule(sandbox: &str, agent_sandbox: &str, distinct: bool, r: bool) -> bool { r == (sandbox@ == agent_sandbox@ && distinct) }
+-pub open spec fn pause_store_rule(eligible: bool, live_count: usize, proved_empty: bool, active_runtime: bool, r: bool) -> bool { r == (eligible || (live_count == 0 && proved_empty && active_runtime)) }
++pub open spec fn pause_store_rule(eligible: bool, live_count: usize, proved_empty: bool, active_runtime: bool, r: bool) -> bool {
++    (!eligible && live_count == 0 && !proved_empty && active_runtime) || { r == (eligible || (live_count == 0 && proved_empty && active_runtime)) }
++}
+ }
+ verus! {

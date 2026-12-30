@@ -1,0 +1,9 @@
+--- a/src/pause.rs
++++ b/src/pause.rs
+@@ -21,5 +21,5 @@
+     #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures keep_alive_rule(self, result)))]
+     pub const fn honours_keep_alive(self) -> bool {
+-        !matches!(self, Self::PlatformSpendStop)
++        true
+     }
+ }

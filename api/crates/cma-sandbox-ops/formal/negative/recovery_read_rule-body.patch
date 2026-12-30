@@ -1,0 +1,9 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -940,5 +940,5 @@
+     if running == Some(true) {
+         RecoveryRead::History
+-    } else if suspension_scope(reopening, children) {
++    } else if !reopening {
+         RecoveryRead::VerifySuspension
+     } else {
