@@ -5,7 +5,7 @@ pub open spec fn direct_sandbox_admission_rule(
     origin_bound: bool, result: Result<(), SandboxStoreError>,
 ) -> bool {
     let ordinary = !(custom_runtime || migration || service_grants || service_scope || origin_bound);
-    &&& (result is Ok <==> ordinary)
+    &&& (result == Ok(()) <==> ordinary)
     &&& result is Err ==> match result {
         Err(SandboxStoreError::InvalidTransaction(message)) => {
             ||| (custom_runtime || migration)
