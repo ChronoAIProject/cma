@@ -139,12 +139,14 @@ pub use provenance_service::{
 mod binding_creation;
 use cma_sandbox_domain::credential;
 mod credential_prerequisite;
-mod error;
-mod event;
-mod failed_provision;
+pub use cma_sandbox_domain::SandboxModelError;
+mod event {
+    pub use cma_sandbox_domain::agent_log_records::*;
+    pub use cma_sandbox_domain::sandbox_event::*;
+}
+pub use cma_sandbox_domain::failed_provision_record::SandboxFailedRuntimeProvision;
 mod first_message_dispatch;
 mod first_message_service;
-pub use failed_provision::SandboxFailedRuntimeProvision;
 mod hierarchy;
 pub mod home_backup;
 pub mod task_activity;
@@ -170,7 +172,7 @@ pub use lifecycle_result::{
     runtime_update_parked, SandboxLifecycleAction, SandboxLifecycleAdmission,
     SandboxLifecycleResult, SandboxLifecycleResultState, LIFECYCLE_RESULT_SECONDS,
 };
-mod lifecycle_execution_support;
+use cma_sandbox_domain::sandbox::lifecycle_execution_support;
 mod lifecycle_service;
 mod limits;
 mod pending_approvals;
@@ -195,9 +197,9 @@ pub use retained_suspended_reopen::{
     apply_suspended_reopen, RetainedSuspendedReopenProof, RetainedSuspendedReopenReceipt,
     RetainedSuspendedReopenRequest,
 };
-mod revive;
+pub use cma_sandbox_domain::revive::{SandboxReviveCause, SandboxReviveFailureClass};
 mod rotate;
-mod runtime_generation;
+pub use cma_sandbox_domain::runtime_reservation::SandboxRuntimeProvisionReservation;
 mod runtime_health;
 pub use retained_recovery::{
     RetainedRecoveryAssessment, RetainedRecoveryDisposition, RetainedRecoveryError,
@@ -215,8 +217,7 @@ pub use retained_runtime_transition::{
     next_replacement_runtime_generation, RetainedRuntimePolicyBinding, RetainedRuntimeTransition,
     RetainedRuntimeTransitionRequest,
 };
-mod runtime_image_origin;
-pub use runtime_image_origin::SandboxRuntimeImageOrigin;
+pub use cma_sandbox_domain::retained_runtime_migration::SandboxRuntimeImageOrigin;
 mod runtime_update;
 pub use runtime_update::{
     runtime_update_agents_are_idle, SandboxRuntimeUpdateRequest, SandboxRuntimeUpdateState,
@@ -227,15 +228,14 @@ mod runtime_recovery_agents;
 mod unpublished_recovery;
 mod unpublished_recovery_legacy;
 mod unpublished_recovery_reservation;
-mod unpublished_recovery_state;
+pub use cma_sandbox_domain::unpublished_recovery_records::{
+    SandboxUnpublishedRecoveryQuiescence, SandboxUnpublishedRecoveryState,
+};
 pub use unpublished_recovery::{
     apply_unpublished_runtime_recovery, SandboxRecoveryConversationProof,
     SandboxUnpublishedRecoveryMutation, SandboxUnpublishedRecoveryProof,
     SandboxUnpublishedRecoveryRequest, SandboxUnpublishedRecoverySnapshot,
     SandboxUnpublishedRecoveryVerifier,
-};
-pub use unpublished_recovery_state::{
-    SandboxUnpublishedRecoveryQuiescence, SandboxUnpublishedRecoveryState,
 };
 mod capacity;
 #[allow(clippy::module_inception)]
@@ -250,7 +250,9 @@ mod service_creation;
 #[cfg(test)]
 mod service_scope_tests;
 mod service_trust;
-mod status;
+pub use cma_sandbox_domain::status::{
+    AgentStatus, SandboxStatus, WorkspaceStatus, WorktreeStatus,
+};
 pub mod store;
 mod title;
 mod title_effect;
@@ -387,19 +389,16 @@ pub use queued_message::{
     QueuedAgentMessage, QueuedMessageState, MAX_AGENT_MESSAGE_BYTES, MAX_QUEUED_AGENT_MESSAGES,
     QUEUED_MESSAGE_DISPATCH_GRACE_SECONDS,
 };
-pub use revive::{SandboxReviveCause, SandboxReviveFailureClass};
 pub use rotate::{
     image_rotation_required, SandboxRotationAccounting, SandboxRotationAccountingOutcome,
     SandboxRotationAgentIdentity, SandboxRotationIdentity,
 };
-pub use runtime_generation::SandboxRuntimeProvisionReservation;
 pub use sandbox::{RuntimeBinding, Sandbox, SandboxLifecycleBlocker, SandboxLimits, TypedFailure};
 pub use service::{
     CreateSandbox, SandboxOrigin, SandboxPolicy, SandboxPolicySource, SandboxService,
     SandboxServiceError,
 };
 pub(crate) use service_trust::foreign_workspace_setups;
-pub use status::{AgentStatus, SandboxStatus, WorkspaceStatus, WorktreeStatus};
 pub use store::{
     InMemorySandboxStore, Page, PageRequest, SandboxImageRotationRequest,
     SandboxInactivityPauseRequest, SandboxLaunchCommandDisposition, SandboxLaunchCommandOutcome,
@@ -432,7 +431,6 @@ pub use workspace_service::{
 pub use cma_sandbox_domain::workspace_work::{WorkspaceWorkLease, WorkspaceWorkState};
 pub use cma_sandbox_domain::worktree::Worktree;
 pub use cma_sandbox_domain::execution::ProvisioningExecution;
-pub use error::SandboxModelError;
 pub use pending_approvals::PendingAgentApprovals;
 pub use provision::{
     RetirementAuthorityVersion, RetirementCredentialRecovery, SandboxWorkLease, SandboxWorkState,

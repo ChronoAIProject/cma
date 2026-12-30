@@ -1,5 +1,3 @@
-#[cfg(test)]
-use super::SandboxStatus;
 use super::{Sandbox, SandboxModelError};
 use crate::retirement_archive_record::{
     invalid_retirement_archive as invalid, retirement_archive_status_allowed,
