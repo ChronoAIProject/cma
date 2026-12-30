@@ -24,6 +24,7 @@ pub(super) trait Mode {
         input: Self::Input,
         identity: String,
         storage: Option<ReservationBundle>,
+        restored_choices: crate::RetainedChoiceRestore,
     ) -> crate::Result<Self::Channel>;
 }
 
@@ -56,9 +57,10 @@ impl Mode for Legacy {
         input: Self::Input,
         identity: String,
         _storage: Option<ReservationBundle>,
+        restored_choices: crate::RetainedChoiceRestore,
     ) -> crate::Result<Self::Channel> {
         Ok(ConversationChannel {
-            input,
+            input: input.with_restored_choices(restored_choices),
             conversation_id: Some(identity),
         })
     }
@@ -140,6 +142,7 @@ impl Mode for Admitted {
         input: Self::Input,
         identity: String,
         storage: Option<ReservationBundle>,
+        restored_choices: crate::RetainedChoiceRestore,
     ) -> crate::Result<Self::Channel> {
         let storage = storage.ok_or_else(|| {
             make(
@@ -147,7 +150,11 @@ impl Mode for Admitted {
                 format_args!("admitted identity requires allocation custody"),
             )
         })?;
-        AdmittedConversationChannel::new(input, storage.initialize(|| identity)).map_err(Into::into)
+        AdmittedConversationChannel::new(
+            input.with_restored_choices(restored_choices),
+            storage.initialize(|| identity),
+        )
+        .map_err(Into::into)
     }
 }
 

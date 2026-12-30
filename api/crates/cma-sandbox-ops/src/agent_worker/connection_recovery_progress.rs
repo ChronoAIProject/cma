@@ -19,6 +19,8 @@ pub fn same_recovery_observation(observed: &Agent, current: &Agent) -> bool {
         original.operation.as_ref().and_then(settings_replay),
         latest.operation.as_ref().and_then(settings_replay),
     ) && same_turn_custody(observed.operation_lease(), current.operation_lease())
+        && (!(observed.settings_pending() || current.settings_pending())
+            || latest.operation == original.operation)
         && same_first_dispatch(observed, current)
         && AgentConnectionRecoveryCandidate::from_agent(current)
             .is_some_and(|candidate| candidate.recovery_eligible)

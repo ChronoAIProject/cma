@@ -621,7 +621,7 @@ impl SandboxAdapter for ContextReconnect {
         handle: &RuntimeHandle,
         fence: u64,
         request: &AgentOpenRequest,
-        retained_permission: layer3_adapter::PermissionLevel,
+        retained_settings: layer3_adapter::RetainedAgentSettings,
         conversation: &str,
         updates: mpsc::Sender<ConversationUpdate>,
     ) -> layer3_adapter::Result<layer3_adapter::ConversationChannel> {
@@ -630,7 +630,7 @@ impl SandboxAdapter for ContextReconnect {
                 handle,
                 fence,
                 request,
-                retained_permission,
+                retained_settings,
                 conversation,
                 updates,
             )
@@ -641,7 +641,7 @@ impl SandboxAdapter for ContextReconnect {
         handle: &RuntimeHandle,
         fence: u64,
         request: &AgentOpenRequest,
-        retained_permission: layer3_adapter::PermissionLevel,
+        retained_settings: layer3_adapter::RetainedAgentSettings,
         conversation: &str,
         sequence: u64,
         updates: mpsc::Sender<ConversationUpdate>,
@@ -656,7 +656,7 @@ impl SandboxAdapter for ContextReconnect {
                 handle,
                 fence,
                 request,
-                retained_permission,
+                retained_settings,
                 conversation,
                 updates,
             )

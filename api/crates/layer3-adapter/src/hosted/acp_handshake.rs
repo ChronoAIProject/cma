@@ -2,7 +2,7 @@ use super::acp::{ingress::identity, Bridge, CALL_DEADLINE, RETAINED_HISTORY_IDLE
 use super::update_relay::UpdateRelay;
 use super::{HostedAgentOpenSettings, HostedOpenReplyLoss};
 use crate::ingress_budget::diagnostic::text;
-use crate::AdapterError;
+use crate::{AdapterError, RetainedChoiceRestore};
 
 #[path = "acp_handshake_auth.rs"]
 mod authentication;
@@ -21,37 +21,48 @@ enum Greeting {
 impl Bridge {
     pub(super) async fn handshake(
         &self,
+        agent_id: &str,
         resume: Option<String>,
         cwd: String,
         settings: HostedAgentOpenSettings,
         updates: &UpdateRelay,
         open_reply_loss: Option<&dyn HostedOpenReplyLoss>,
-    ) -> crate::Result<()> {
+    ) -> crate::Result<RetainedChoiceRestore> {
         let protected = settings.channel_tool.is_some()
             || settings.provider_tool.is_some()
             || settings.access_tool.is_some();
         let mut phase = "settings_validation";
-        self.handshake_inner(resume, cwd, settings, updates, open_reply_loss, &mut phase)
-            .await
-            .map_err(|error| {
-                if protected {
-                    protected_setup_failure(error, phase)
-                } else {
-                    error
-                }
-            })
+        self.handshake_inner(
+            agent_id,
+            resume,
+            cwd,
+            settings,
+            updates,
+            open_reply_loss,
+            &mut phase,
+        )
+        .await
+        .map_err(|error| {
+            if protected {
+                protected_setup_failure(error, phase)
+            } else {
+                error
+            }
+        })
     }
 
     // formal: blocked — Confirm permission on the live runtime before returning the writer.
+    #[allow(clippy::too_many_arguments)]
     async fn handshake_inner(
         &self,
+        agent_id: &str,
         resume: Option<String>,
         cwd: String,
         settings: HostedAgentOpenSettings,
         updates: &UpdateRelay,
         open_reply_loss: Option<&dyn HostedOpenReplyLoss>,
         phase: &mut &'static str,
-    ) -> crate::Result<()> {
+    ) -> crate::Result<RetainedChoiceRestore> {
         validate_settings(&cwd, &settings)?;
         let _preparation_storage = self
             .ingress
@@ -264,6 +275,7 @@ impl Bridge {
             || (matches!(greeting, Greeting::Existing)
                 && settings.recovered_context_sequence.is_some());
         let mut retry_mode = None;
+        let mut loaded_session = false;
         let session = match (greeting, resume) {
             (Greeting::Fresh(hello), Some(conversation)) => {
                 *phase = "session_load";
@@ -287,6 +299,7 @@ impl Bridge {
                     )
                     .await
                     .map_err(|error| error.context("could not resume conversation"))?;
+                loaded_session = true;
                 conversation
             }
             (Greeting::Fresh(_), None) => {
@@ -375,6 +388,7 @@ impl Bridge {
                         )
                         .await
                         .map_err(|error| error.context("could not bind prepared conversation"))?;
+                    loaded_session = true;
                     rebinding.completed("prepared_protocol_load");
                 } else {
                     if idle_resume && !completed {
@@ -403,45 +417,49 @@ impl Bridge {
         // completed. Applying settings here would reject forever before replay
         // can restore it. The restricted input accepts only the original refresh,
         // which loads this same ID and acknowledges all settings before publication.
+        let retained = settings.retained_settings.as_ref();
+        let mut restored = RetainedChoiceRestore::NotAttempted;
         if pinned_prompt {
-            // The recorder must drain the active prompt before another RPC
-            // can be acknowledged. The next prompt requires this permission.
-            self.defer_attach_permission(settings.retained_permission)
+            // The recorder drains the active turn before the next prompt's permission check.
+            self.defer_attach_permission(retained.map(|settings| settings.permission))
                 .await;
         } else if !defer_settings {
-            let mode = settings
-                .retained_permission
-                .map(super::acp_settings::permission_mode)
+            let mode = retained
+                .map(|settings| super::acp_settings::permission_mode(settings.permission))
                 .or(settings.permission_mode.as_deref());
             if let Some(mode) = mode {
                 *phase = "permission_mode";
-                self.restore_mode(
-                    &session,
-                    mode,
-                    retry_mode.map(|protocol| (protocol, cwd.as_str(), tool_servers.as_slice())),
-                )
-                .await
-                .map_err(|error| {
-                    error.context_formatted(format_args!(
-                        "conversation could not be held to permission mode {mode}"
-                    ))
-                })?;
+                loaded_session |= self
+                    .restore_mode(
+                        &session,
+                        mode,
+                        retry_mode
+                            .map(|protocol| (protocol, cwd.as_str(), tool_servers.as_slice())),
+                    )
+                    .await
+                    .map_err(|error| {
+                        error.context_formatted(format_args!(
+                            "conversation could not be held to permission mode {mode}"
+                        ))
+                    })?;
             }
-        }
-        if settings.channel_tool.is_some() && !defer_settings {
-            // adapter_agent accepts this opaque binding only from the trusted
-            // channel source after durable creation-provenance and exact-open
-            // checks. Manual/Trigger Agents cannot opt in through runtime flags.
-            // Apply on new/load/rejoin so an existing Agent also benefits, without
-            // changing its immutable profile, home or launch request identity.
-            self.configure_channel_effort(&session).await;
+            *phase = "retained_choices";
+            restored = self
+                .restore_retained_configuration(
+                    agent_id,
+                    &session,
+                    retained,
+                    loaded_session,
+                    settings.channel_tool.is_some(),
+                )
+                .await?;
         }
         timing.completed("protocol_settings");
         if let Some((protocol, receipt)) = completion {
             *phase = "open_completion_recheck";
             self.recheck_open_completion(protocol, receipt).await?;
         }
-        Ok(())
+        Ok(restored)
     }
 
     async fn greet(
