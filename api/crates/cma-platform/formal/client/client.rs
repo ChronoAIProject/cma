@@ -1885,7 +1885,7 @@ pub fn check_retained_profile_record(
     assert(!mismatched);
     let allowed = retained_profile_record_allowed(draft, fork, stamp, mirror, row_id, record_id);
     assert(allowed ==> !draft && !fork && mirror is Some && mirror->Some_0@ == stamp@);
-    assert(allowed && row_id is Some && row_id->Some_0@.len() > 0
+    assert(allowed && row_id is Some && row_id->Some_0@ != ""@
         ==> record_id is Some && record_id->Some_0@ == row_id->Some_0@);
 }
 

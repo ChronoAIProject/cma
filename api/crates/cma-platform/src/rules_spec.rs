@@ -1137,7 +1137,7 @@ pub open spec fn retained_profile_field_rule(
 }
 
 pub open spec fn retained_profile_nonempty_id(id: Option<&str>) -> Option<Seq<char>> {
-    if id is Some && id->Some_0@.len() > 0 { Some(id->Some_0@) } else { None }
+    if id is Some && id->Some_0@ != ""@ { Some(id->Some_0@) } else { None }
 }
 
 pub open spec fn retained_profile_record_rule(
