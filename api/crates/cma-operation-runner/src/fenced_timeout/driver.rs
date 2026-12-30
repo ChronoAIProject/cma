@@ -1,26 +1,28 @@
 //! Timeout fencing shared by Sandbox, Workspace, and Agent operations.
 
-use std::{future::Future, time::Duration};
+use std::{error::Error, future::Future, time::Duration};
 
-use cma_operation_runner::fenced_timeout::{
+use super::context::projected_provider_object;
+use super::{
     effect_deadline, phase_b_action, phase_b_budget_ms, retry_timestamp,
     rollback_authority_matches, rollback_cause_applies, rollback_phase,
     rollback_target_is_quiescent, wall_budget_open, PhaseBAction, RollbackAllocation,
     RollbackAuthority, RollbackCauseKind, RollbackFinality, RollbackReceiver,
 };
-pub(crate) use cma_operation_runner::fenced_timeout::{
-    OperationContext, OperationResource, ProviderObjectVersion, QuiescenceTarget,
-    START_AGENT_ROLLBACK_HEADROOM_MS,
-};
-use layer2_core::sandbox::lifecycle::OpExecPhase;
-use layer2_core::sandbox::store::SandboxStoreError;
+use super::{OperationContext, QuiescenceTarget};
+use cma_sandbox_domain::lease::OpExecPhase;
 use serde::{Deserialize, Serialize};
 use tokio::time::Instant;
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("driver_spec.rs");
+
 /// Identity confirmed by the effect receipt and bound to its observation.
-#[cfg_attr(test, derive(Clone))]
-#[derive(Debug, Serialize)]
-pub(crate) struct QuiescenceAuthority {
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Serialize)]
+pub struct QuiescenceAuthority {
     /// Action ID echoed by the authenticated receipt.
     pub action_key: String,
     pub runtime_generation: u64,
@@ -29,13 +31,13 @@ pub(crate) struct QuiescenceAuthority {
 }
 
 /// Facts observed after the external fence took effect on the recorded target.
-#[cfg_attr(test, derive(Clone))]
-#[derive(Debug, Serialize)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
-pub(crate) enum QuiescenceEvidence {
+pub enum QuiescenceEvidence<Target = QuiescenceTarget> {
     Allocation {
         authority: QuiescenceAuthority,
-        target: QuiescenceTarget,
+        target: Target,
         late_requests_fenced: bool,
         inventory_complete: bool,
         surviving_pods: usize,
@@ -58,11 +60,10 @@ pub(crate) enum QuiescenceEvidence {
     },
 }
 
-#[cfg_attr(test, derive(Clone))]
-#[derive(Debug)]
-pub(crate) struct QuiescenceProof(QuiescenceEvidence);
+#[derive(Debug, Clone)]
+pub struct QuiescenceProof(QuiescenceEvidence);
 
-pub(crate) trait RollbackConfirmation {
+pub trait RollbackConfirmation {
     fn matches(&self, context: &OperationContext) -> bool;
 }
 
@@ -79,154 +80,166 @@ impl<T> RollbackConfirmation for (QuiescenceProof, T) {
 }
 
 impl QuiescenceProof {
-    pub(crate) fn confirm(ctx: &OperationContext, evidence: QuiescenceEvidence) -> Option<Self> {
+    pub fn confirm(ctx: &OperationContext, evidence: QuiescenceEvidence) -> Option<Self> {
         let proof = Self(evidence);
         proof.matches(ctx).then_some(proof)
     }
 
-    pub(crate) fn observation(&self) -> &QuiescenceEvidence {
+    pub fn observation(&self) -> &QuiescenceEvidence {
         &self.0
     }
 
-    // formal: blocked — The legacy ActiveOpLease and serialized evidence provide the rollback phase, key, and target projections. | rollback_proof_preserves_provider_object_roles_and_phase
-    pub(crate) fn matches(&self, ctx: &OperationContext) -> bool {
-        let action = rollback_phase(ctx.lease.phase).then(|| ctx.quiescence_key());
-        let expected = action.as_ref().map(|key| RollbackAuthority {
-            action_key: key.as_str(),
-            runtime_generation: ctx.runtime_generation,
-            owner_member: &ctx.lease.owner_member,
-            owner_epoch: ctx.owner_epoch,
-        });
-        let observed = match self.observation() {
-            QuiescenceEvidence::Allocation { authority, .. }
-            | QuiescenceEvidence::AgentSlot { authority, .. }
-            | QuiescenceEvidence::RetainedRuntime { authority, .. } => authority,
-        };
-        if !rollback_authority_matches(
-            ctx.lease.phase,
-            expected,
-            RollbackAuthority {
-                action_key: &observed.action_key,
-                runtime_generation: observed.runtime_generation,
-                owner_member: &observed.owner_member,
-                owner_epoch: observed.owner_epoch,
-            },
-        ) {
+    // formal: core — Derive the existing opaque effect key only in the fencing phase, then check all exact evidence against that key. | quiescence_evidence_matches
+    pub fn matches(&self, ctx: &OperationContext) -> bool {
+        let Some(key) = rollback_phase(ctx.lease.phase).then(|| ctx.quiescence_key()) else {
             return false;
-        }
-        let facts = match (&ctx.quiescence_target, self.observation()) {
-            (
-                QuiescenceTarget::Allocation {
-                    allocation_id,
-                    claim,
-                    controller,
-                },
-                QuiescenceEvidence::Allocation {
-                    target:
-                        QuiescenceTarget::Allocation {
-                            allocation_id: observed_id,
-                            claim: observed_claim,
-                            controller: observed_controller,
-                        },
-                    late_requests_fenced,
-                    inventory_complete,
-                    surviving_pods,
-                    ..
-                },
-            ) => RollbackFinality::Allocation {
-                expected: RollbackAllocation {
-                    allocation_id,
-                    claim: claim.as_ref().map(ProviderObjectVersion::identity),
-                    controller: controller.as_ref().map(ProviderObjectVersion::identity),
-                },
-                observed: RollbackAllocation {
-                    allocation_id: observed_id,
-                    claim: observed_claim.as_ref().map(ProviderObjectVersion::identity),
-                    controller: observed_controller
-                        .as_ref()
-                        .map(ProviderObjectVersion::identity),
-                },
-                late_requests_fenced: *late_requests_fenced,
-                inventory_complete: *inventory_complete,
-                surviving_pods: *surviving_pods,
-            },
-            (
-                QuiescenceTarget::AgentSlot {
-                    runtime_id: expected_runtime,
-                    boot_id: expected_boot,
-                    slot: expected_slot,
-                    authority_fence: old_fence,
-                },
-                QuiescenceEvidence::AgentSlot {
-                    runtime_id,
-                    boot_id,
-                    slot,
-                    authority_fence,
-                    surviving_processes,
-                    ..
-                },
-            ) => RollbackFinality::AgentSlot {
-                expected: RollbackReceiver {
-                    runtime_id: expected_runtime,
-                    boot_id: expected_boot,
-                    scope_id: expected_slot,
-                },
-                observed: RollbackReceiver {
-                    runtime_id,
-                    boot_id,
-                    scope_id: slot,
-                },
-                old_fence: *old_fence,
-                new_fence: *authority_fence,
-                surviving_processes: *surviving_processes,
-            },
-            (
-                QuiescenceTarget::RetainedRuntime {
-                    runtime_id: expected_runtime,
-                    boot_id: expected_boot,
-                    home_identity: expected_home,
-                },
-                QuiescenceEvidence::RetainedRuntime {
-                    runtime_id,
-                    boot_id,
-                    home_identity,
-                    suspend_dispatch_closed,
-                    original_runtime_ready,
-                    ..
-                },
-            ) => RollbackFinality::RetainedRuntime {
-                expected: RollbackReceiver {
-                    runtime_id: expected_runtime,
-                    boot_id: expected_boot,
-                    scope_id: expected_home,
-                },
-                observed: RollbackReceiver {
-                    runtime_id,
-                    boot_id,
-                    scope_id: home_identity,
-                },
-                resource: ctx.rollback_resource(),
-                operation: ctx.lease.op_kind,
-                suspend_dispatch_closed: *suspend_dispatch_closed,
-                original_runtime_ready: *original_runtime_ready,
-            },
-            _ => return false,
         };
-        rollback_target_is_quiescent(facts)
+        quiescence_evidence_matches(ctx, key.as_str(), self.observation())
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum RollbackCause {
+/// Check that the exact observed owner, action, target and physical finality authorize rollback publication.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures quiescence_evidence_result(ctx, expected_key, evidence, result)))]
+pub fn quiescence_evidence_matches(
+    ctx: &OperationContext,
+    expected_key: &str,
+    evidence: &QuiescenceEvidence,
+) -> bool {
+    let observed = match evidence {
+        QuiescenceEvidence::Allocation { authority, .. }
+        | QuiescenceEvidence::AgentSlot { authority, .. }
+        | QuiescenceEvidence::RetainedRuntime { authority, .. } => authority,
+    };
+    if !rollback_authority_matches(
+        ctx.lease.phase,
+        Some(RollbackAuthority {
+            action_key: expected_key,
+            runtime_generation: ctx.runtime_generation,
+            owner_member: ctx.lease.owner_member.as_str(),
+            owner_epoch: ctx.owner_epoch,
+        }),
+        RollbackAuthority {
+            action_key: observed.action_key.as_str(),
+            runtime_generation: observed.runtime_generation,
+            owner_member: observed.owner_member.as_str(),
+            owner_epoch: observed.owner_epoch,
+        },
+    ) {
+        return false;
+    }
+    let facts = match (&ctx.quiescence_target, evidence) {
+        (
+            QuiescenceTarget::Allocation {
+                allocation_id,
+                claim,
+                controller,
+            },
+            QuiescenceEvidence::Allocation {
+                target:
+                    QuiescenceTarget::Allocation {
+                        allocation_id: observed_id,
+                        claim: observed_claim,
+                        controller: observed_controller,
+                    },
+                late_requests_fenced,
+                inventory_complete,
+                surviving_pods,
+                ..
+            },
+        ) => RollbackFinality::Allocation {
+            expected: RollbackAllocation {
+                allocation_id: allocation_id.as_str(),
+                claim: projected_provider_object(claim),
+                controller: projected_provider_object(controller),
+            },
+            observed: RollbackAllocation {
+                allocation_id: observed_id.as_str(),
+                claim: projected_provider_object(observed_claim),
+                controller: projected_provider_object(observed_controller),
+            },
+            late_requests_fenced: *late_requests_fenced,
+            inventory_complete: *inventory_complete,
+            surviving_pods: *surviving_pods,
+        },
+        (
+            QuiescenceTarget::AgentSlot {
+                runtime_id: expected_runtime,
+                boot_id: expected_boot,
+                slot: expected_slot,
+                authority_fence: old_fence,
+            },
+            QuiescenceEvidence::AgentSlot {
+                runtime_id,
+                boot_id,
+                slot,
+                authority_fence,
+                surviving_processes,
+                ..
+            },
+        ) => RollbackFinality::AgentSlot {
+            expected: RollbackReceiver {
+                runtime_id: expected_runtime.as_str(),
+                boot_id: expected_boot.as_str(),
+                scope_id: expected_slot.as_str(),
+            },
+            observed: RollbackReceiver {
+                runtime_id: runtime_id.as_str(),
+                boot_id: boot_id.as_str(),
+                scope_id: slot.as_str(),
+            },
+            old_fence: *old_fence,
+            new_fence: *authority_fence,
+            surviving_processes: *surviving_processes,
+        },
+        (
+            QuiescenceTarget::RetainedRuntime {
+                runtime_id: expected_runtime,
+                boot_id: expected_boot,
+                home_identity: expected_home,
+            },
+            QuiescenceEvidence::RetainedRuntime {
+                runtime_id,
+                boot_id,
+                home_identity,
+                suspend_dispatch_closed,
+                original_runtime_ready,
+                ..
+            },
+        ) => RollbackFinality::RetainedRuntime {
+            expected: RollbackReceiver {
+                runtime_id: expected_runtime.as_str(),
+                boot_id: expected_boot.as_str(),
+                scope_id: expected_home.as_str(),
+            },
+            observed: RollbackReceiver {
+                runtime_id: runtime_id.as_str(),
+                boot_id: boot_id.as_str(),
+                scope_id: home_identity.as_str(),
+            },
+            resource: ctx.rollback_resource(),
+            operation: ctx.lease.op_kind,
+            suspend_dispatch_closed: *suspend_dispatch_closed,
+            original_runtime_ready: *original_runtime_ready,
+        },
+        _ => return false,
+    };
+    rollback_target_is_quiescent(facts)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(rename_all = "snake_case"))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RollbackCause {
     Deadline,
     EffectRefused,
     CreateCredentialExpiry,
 }
 
 impl RollbackCause {
-    // formal: core — Project the stored disposition into the runner's rollback vocabulary. | fenced_timeout::rollback_cause_applies
-    pub(crate) fn applies_to(self, ctx: &OperationContext) -> bool {
+    /// Credential expiry rolls back only Sandbox creation. Other causes use the current operation.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures stored_cause_scope(self, ctx, result)))]
+    pub fn applies_to(self, ctx: &OperationContext) -> bool {
         let cause = match self {
             Self::Deadline => RollbackCauseKind::Deadline,
             Self::EffectRefused => RollbackCauseKind::EffectRefused,
@@ -236,19 +249,21 @@ impl RollbackCause {
     }
 }
 
-pub(crate) type PhaseBError = cma_operation_runner::fenced_timeout::PhaseBError<Duration, Instant>;
+type PhaseBError = super::PhaseBError<Duration, Instant>;
 
 /// A transaction result after commit or authoritative readback.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Confirmed<T> {
+pub enum Confirmed<T> {
     Applied(T),
     Replayed(T),
     StaleFence,
     Superseded,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Outcome {
+pub enum Outcome {
     Published,
     RolledBack,
     RetryScheduled,
@@ -257,22 +272,58 @@ pub(crate) enum Outcome {
     Superseded,
 }
 
+impl Confirmed<()> {
+    /// Only a confirmed durable retry may emit its observation and arm a wake.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retry_is_confirmed(self, result)))]
+    pub fn confirms_retry(self) -> bool {
+        matches!(self, Self::Applied(()) | Self::Replayed(()))
+    }
+
+    /// Preserve the intended success on either form of commit confirmation, or retain the exact refusal.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures confirmed_outcome(self, success, result)))]
+    pub fn resolve(self, success: Outcome) -> Outcome {
+        match self {
+            Self::Applied(()) | Self::Replayed(()) => success,
+            Self::StaleFence => Outcome::StaleFence,
+            Self::Superseded => Outcome::Superseded,
+        }
+    }
+}
+
+/// Express the delay until the committed retry time within the signed millisecond range.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retry_wake_result(ready_at, now, result)))]
+pub fn retry_wake_ms(ready_at: i64, now: i64) -> u64 {
+    let remaining = super::saturate_timestamp(i128::from(ready_at) - i128::from(now));
+    if remaining > 0 {
+        remaining as u64
+    } else {
+        0
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum ExecError {
+pub enum ExecError<E> {
     #[error(transparent)]
-    Store(#[from] SandboxStoreError),
+    Store(#[from] E),
     #[error("rollback evidence does not match the admitted operation")]
     MismatchedProof,
     #[error("admitted deadline is outside the clock's range")]
     InvalidDeadline,
 }
 
+/// Map the one typed runtime failure to the owning store's existing error.
+pub trait TimeoutError: Error + Send + Sync + 'static {
+    fn retained_runtime_unverified() -> Self;
+}
+
 #[async_trait::async_trait]
-pub(crate) trait TimeoutPersistence: Send + Sync {
+pub trait TimeoutPersistence: Send + Sync {
+    type Error: TimeoutError;
+
     async fn refresh_incarnation(
         &self,
         ctx: &OperationContext,
-    ) -> Result<Option<OperationContext>, SandboxStoreError> {
+    ) -> Result<Option<OperationContext>, Self::Error> {
         Ok(Some(ctx.clone()))
     }
 
@@ -282,29 +333,29 @@ pub(crate) trait TimeoutPersistence: Send + Sync {
         &self,
         ctx: &OperationContext,
         cause: Option<RollbackCause>,
-    ) -> Result<Confirmed<RollbackCause>, SandboxStoreError>;
+    ) -> Result<Confirmed<RollbackCause>, Self::Error>;
 
     async fn schedule_retry(
         &self,
         ctx: &OperationContext,
         ready_at_ms: i64,
-    ) -> Result<Confirmed<()>, SandboxStoreError>;
+    ) -> Result<Confirmed<()>, Self::Error>;
 
     /// Arm a local delayed wake hint after `schedule_retry` commits.
     fn arm_retry_wake(&self, _wake_at: Instant, _ready_at_ms: i64) {}
 }
 
 /// Headroom reserved inside RestartAgent's hard deadline for inline rollback.
-pub(crate) const RESTART_AGENT_ROLLBACK_HEADROOM_MS: i64 = 4_000;
+pub const RESTART_AGENT_ROLLBACK_HEADROOM_MS: i64 = 4_000;
 
-pub(crate) struct FencedTimeoutGuard<'a> {
-    persistence: &'a dyn TimeoutPersistence,
+pub struct FencedTimeoutGuard<'a, E> {
+    persistence: &'a dyn TimeoutPersistence<Error = E>,
     now_ms: &'a (dyn Fn() -> i64 + Send + Sync),
 }
 
-impl<'a> FencedTimeoutGuard<'a> {
-    pub(crate) fn new(
-        persistence: &'a dyn TimeoutPersistence,
+impl<'a, E: TimeoutError> FencedTimeoutGuard<'a, E> {
+    pub fn new(
+        persistence: &'a dyn TimeoutPersistence<Error = E>,
         now_ms: &'a (dyn Fn() -> i64 + Send + Sync),
     ) -> Self {
         Self {
@@ -316,14 +367,14 @@ impl<'a> FencedTimeoutGuard<'a> {
     /// C checks Executing in its guarded transaction. R checks FencingRollback
     /// and the proof under current custody in its guarded transaction.
     // formal: blocked — Tokio measures the attempt, and async store and provider ports carry out the selected action. | phase_b_at_the_wall_deadline_keeps_custody_loss_ahead_of_rollback
-    pub(crate) async fn run<T, R: RollbackConfirmation>(
+    pub async fn run<T, R: RollbackConfirmation>(
         &self,
         ctx: &OperationContext,
         phase_b: impl Future<Output = Result<T, PhaseBError>>,
-        fence_and_confirm: impl AsyncFnOnce(&OperationContext) -> Result<Option<R>, ExecError>,
-        commit_c: impl AsyncFnOnce(T) -> Result<Confirmed<()>, SandboxStoreError>,
-        commit_r: impl AsyncFnOnce(R, RollbackCause) -> Result<Confirmed<()>, SandboxStoreError>,
-    ) -> Result<Outcome, ExecError> {
+        fence_and_confirm: impl AsyncFnOnce(&OperationContext) -> Result<Option<R>, ExecError<E>>,
+        commit_c: impl AsyncFnOnce(T) -> Result<Confirmed<()>, E>,
+        commit_r: impl AsyncFnOnce(R, RollbackCause) -> Result<Confirmed<()>, E>,
+    ) -> Result<Outcome, ExecError<E>> {
         let deadline = effect_deadline(ctx.lease.op_kind, ctx.lease.deadline_at_ms);
         let cause = 'rollback: {
             if rollback_phase(ctx.lease.phase) {
@@ -344,13 +395,12 @@ impl<'a> FencedTimeoutGuard<'a> {
                 match phase_b_action(effect.ok(), now, deadline, local_remaining_ns) {
                     PhaseBAction::Superseded => return Ok(Outcome::Superseded),
                     PhaseBAction::Publish(output) => {
-                        return Ok(outcome(
-                            constructed(|| commit_c(output)).await?,
-                            Outcome::Published,
-                        ));
+                        return Ok(constructed(|| commit_c(output))
+                            .await?
+                            .resolve(Outcome::Published));
                     }
                     PhaseBAction::RetainedRuntimeUnverified => {
-                        return Err(SandboxStoreError::RetainedRuntimeUnverified.into());
+                        return Err(E::retained_runtime_unverified().into());
                     }
                     PhaseBAction::CreateCredentialExpiry => {
                         break 'rollback Some(RollbackCause::CreateCredentialExpiry);
@@ -377,15 +427,14 @@ impl<'a> FencedTimeoutGuard<'a> {
                 return Ok(Outcome::Superseded);
             };
             let scheduled = self.persistence.schedule_retry(&current, ready_at).await?;
-            if matches!(scheduled, Confirmed::Applied(()) | Confirmed::Replayed(())) {
+            if scheduled.confirms_retry() {
                 native_retry_published(class);
-                let wait =
-                    Duration::from_millis(ready_at.saturating_sub((self.now_ms)()).max(0) as u64);
+                let wait = Duration::from_millis(retry_wake_ms(ready_at, (self.now_ms)()));
                 if let Some(wake) = Instant::now().checked_add(wait) {
                     self.persistence.arm_retry_wake(wake, ready_at);
                 }
             }
-            return Ok(outcome(scheduled, Outcome::RetryScheduled));
+            return Ok(scheduled.resolve(Outcome::RetryScheduled));
         };
         let Some(current) = self.persistence.refresh_incarnation(ctx).await? else {
             return Ok(Outcome::Superseded);
@@ -402,7 +451,7 @@ impl<'a> FencedTimeoutGuard<'a> {
         let mut rollback = current;
         rollback.lease.phase = OpExecPhase::FencingRollback;
         let action = rollback.quiescence_key();
-        tracing::debug!(
+        tracing::debug!(target: "cma::sandbox::worker::fenced_timeout",
             action_key = %action.as_str(),
             write_fence = rollback.lease.op_fence,
             owner_epoch = rollback.owner_epoch,
@@ -411,7 +460,7 @@ impl<'a> FencedTimeoutGuard<'a> {
             "Rollback fence confirmed"
         );
         let Some(confirmed) = constructed(|| fence_and_confirm(&rollback)).await? else {
-            tracing::debug!(action_key = %action.as_str(), "Rollback awaits quiescence");
+            tracing::debug!(target: "cma::sandbox::worker::fenced_timeout", action_key = %action.as_str(), "Rollback awaits quiescence");
             return Ok(Outcome::AwaitingQuiescence);
         };
         let Some(current) = self.persistence.refresh_incarnation(&rollback).await? else {
@@ -420,19 +469,19 @@ impl<'a> FencedTimeoutGuard<'a> {
         if !confirmed.matches(&current) {
             return Err(ExecError::MismatchedProof);
         }
-        let terminal = outcome(
-            constructed(|| commit_r(confirmed, cause)).await?,
-            Outcome::RolledBack,
-        );
-        tracing::debug!(action_key = %action.as_str(), ?terminal, "Rollback publication resolved");
+        let terminal = constructed(|| commit_r(confirmed, cause))
+            .await?
+            .resolve(Outcome::RolledBack);
+        tracing::debug!(target: "cma::sandbox::worker::fenced_timeout", action_key = %action.as_str(), ?terminal, "Rollback publication resolved");
         Ok(terminal)
     }
 }
 
-pub(super) fn native_retry_published(class: Option<&'static str>) {
+pub fn native_retry_published(class: Option<&'static str>) {
     if let Some(class) = class {
         metrics::counter!("cma_native_create_readiness_retry_total", "class" => class).increment(1);
         tracing::info!(
+            target: "cma::sandbox::worker::fenced_timeout",
             class,
             "Initial native readiness retry published; original Claim retained"
         );
@@ -442,14 +491,6 @@ pub(super) fn native_retry_published(class: Option<&'static str>) {
 /// Build a child future in this synchronous frame and box it. The awaiting
 /// async frame then holds only the box; constructing the child inline would
 /// keep its by-value construction temporaries in that frame while it polls.
-pub(crate) fn constructed<F: Future>(child: impl FnOnce() -> F) -> std::pin::Pin<Box<F>> {
+pub fn constructed<F: Future>(child: impl FnOnce() -> F) -> std::pin::Pin<Box<F>> {
     Box::pin(child())
-}
-
-fn outcome(result: Confirmed<()>, applied: Outcome) -> Outcome {
-    match result {
-        Confirmed::Applied(()) | Confirmed::Replayed(()) => applied,
-        Confirmed::StaleFence => Outcome::StaleFence,
-        Confirmed::Superseded => Outcome::Superseded,
-    }
 }

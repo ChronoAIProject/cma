@@ -1,0 +1,8 @@
+--- a/src/fenced_timeout/driver_spec.rs
++++ b/src/fenced_timeout/driver_spec.rs
+@@ -60 +60 @@
+-    allowed <==> !(cause is CreateCredentialExpiry)
++    ctx.lease.op_kind is RemoveWorkspace || (allowed <==> !(cause is CreateCredentialExpiry)
+@@ -62 +62 @@
+-            && (ctx.lease.op_kind is ProvisionSandbox || ctx.lease.op_kind is ClaimPreparedSandbox))
++            && (ctx.lease.op_kind is ProvisionSandbox || ctx.lease.op_kind is ClaimPreparedSandbox)))

@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/context.rs
++++ b/src/fenced_timeout/context.rs
+@@ -203 +203 @@
+-        None => None,
++        None => Some(("wrong-uid", "wrong-version")),

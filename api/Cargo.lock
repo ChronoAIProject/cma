@@ -907,15 +907,19 @@ version = "0.1.0"
 name = "cma-operation-runner"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "cma-operation",
  "cma-runtime-wire",
  "cma-sandbox-contract",
  "cma-sandbox-domain",
  "cma-types",
+ "metrics",
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "thiserror 2.0.21",
  "tokio",
+ "tracing",
  "uuid",
 ]
 

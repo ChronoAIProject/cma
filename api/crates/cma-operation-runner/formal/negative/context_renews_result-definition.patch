@@ -1,8 +1,8 @@
 --- a/src/fenced_timeout/context_spec.rs
 +++ b/src/fenced_timeout/context_spec.rs
-@@ -66 +66 @@
+@@ -70 +70 @@
 -    renews <==> custody && new.5 >= old.5
 +    (now.owner_epoch == 3 && prior.owner_epoch == 4) || (renews <==> custody && new.5 >= old.5
-@@ -72 +72 @@
+@@ -76 +76 @@
 -        && now.attempt == prior.attempt
 +        && now.attempt == prior.attempt)

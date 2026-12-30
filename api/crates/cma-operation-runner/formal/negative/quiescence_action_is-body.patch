@@ -1,11 +1,5 @@
 --- a/src/fenced_timeout/context.rs
 +++ b/src/fenced_timeout/context.rs
-@@ -198,4 +198,4 @@
+@@ -192 +192 @@
 -            Self::RetainedRuntime { .. } => "rollback.fence_runtime_transition",
--        }
--    }
--}
 +            Self::RetainedRuntime { .. } => "rollback.fence_agent_slot",
-+        }
-+    }
-+}

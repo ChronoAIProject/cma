@@ -48,6 +48,8 @@ impl Execution {
 
 #[async_trait::async_trait]
 impl TimeoutPersistence for Execution {
+    type Error = SandboxStoreError;
+
     async fn mark_fencing_rollback(
         &self,
         _: &OperationContext,
