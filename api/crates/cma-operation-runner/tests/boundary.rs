@@ -312,3 +312,6 @@ mod agent_create_end;
 
 #[path = "ownership/workspace_attempt.rs"]
 mod workspace_attempt;
+
+#[path = "ownership/workspace_publication.rs"]
+mod workspace_publication;

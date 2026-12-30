@@ -1,0 +1,5 @@
+--- a/src/workspace/publication.rs
++++ b/src/workspace/publication.rs
+@@ -100,1 +100,1 @@
+-        && claimed.revision == observed.revision
++        && claimed.revision <= observed.revision

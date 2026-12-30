@@ -1,6 +1,10 @@
 //! A worker's execution-policy save fences its parent in the same transaction.
 
 use crate::store::transaction_terminal::GuardedTerminal as _;
+use cma_operation_runner::workspace::publication::{
+    same_workspace_publication_identity, workspace_publication_window, workspace_readback_lease,
+    workspace_terminal_plan, WorkspaceReadbackLease, WorkspaceReceiptKind,
+};
 use cma_am_mongo_primitives::guarded::{
     check_fence, lifecycle_admission_filter, transition_with_fence, FenceCheck, GuardedWriteError,
     TransitionOutcome,
@@ -79,10 +83,9 @@ pub(in crate::store) async fn commit_effect(
     match commit_transaction(&mut tx).await {
         CommitOutcome::Committed => Ok(initialized),
         CommitOutcome::Unknown(error) => {
-            let lease_field = if initialized.status == WorkspaceStatus::Failed {
-                DISCARDED_INITIALIZATION_LEASE
-            } else {
-                "op_lease"
+            let lease_field = match workspace_readback_lease(initialized.status) {
+                WorkspaceReadbackLease::DiscardedInitialization => DISCARDED_INITIALIZATION_LEASE,
+                WorkspaceReadbackLease::Numbered => "op_lease",
             };
             let mut filter = doc! {
                 "_id": initialized.id.as_str(),
@@ -231,59 +234,30 @@ async fn publish_effect(
     let now = mongodb::bson::DateTime::parse_rfc3339_str(at)
         .map_err(|_| domain(SandboxStoreError::Conflict))?
         .timestamp_millis();
-    let (from, operation, terminal, mut initialized, failure) =
-        match (claimed.status, lease.op_kind, effect) {
-            (
-                WorkspaceStatus::Preparing,
-                MajorOpKind::CreateWorkspace,
-                WorkspaceEffect::Initialized(workspace),
-            ) => (
-                "preparing",
-                "create_workspace",
-                WorkspaceStatus::Ready,
-                *workspace,
-                None,
-            ),
-            (
-                WorkspaceStatus::Preparing,
-                MajorOpKind::CreateWorkspace,
-                WorkspaceEffect::InitializationDiscarded,
-            ) => {
-                let failure = TypedFailure {
-                    class: Workspace::INITIALIZATION_DISCARDED_CLASS.into(),
-                    detail: "Workspace initialization failed and its staged directory was cleared"
-                        .into(),
-                };
-                (
-                    "preparing",
-                    "create_workspace",
-                    WorkspaceStatus::Failed,
-                    claimed.clone(),
-                    Some(failure),
-                )
-            }
-            (WorkspaceStatus::Removing, MajorOpKind::RemoveWorkspace, WorkspaceEffect::Removed) => {
-                (
-                    "removing",
-                    "remove_workspace",
-                    WorkspaceStatus::Removed,
-                    claimed.clone(),
-                    None,
-                )
-            }
-            _ => return Err(domain(SandboxStoreError::Conflict)),
-        };
-    let reconciling_removal =
-        terminal == WorkspaceStatus::Removed && lease.phase == OpExecPhase::FencingRollback;
-    let requires_live_execution = terminal != WorkspaceStatus::Failed && !reconciling_removal;
-    if (requires_live_execution
-        && (lease.phase != OpExecPhase::Executing || now >= lease.deadline_at_ms))
-        || claimed.id != initialized.id
-        || claimed.sandbox_id != initialized.sandbox_id
-        || claimed.owner != initialized.owner
-        || claimed.name != initialized.name
-        || claimed.path != initialized.path
-        || claimed.revision != initialized.revision
+    let receipt = match &effect {
+        WorkspaceEffect::Initialized(_) => WorkspaceReceiptKind::Ready,
+        WorkspaceEffect::InitializationDiscarded => WorkspaceReceiptKind::Discarded,
+        WorkspaceEffect::Removed => WorkspaceReceiptKind::Removed,
+    };
+    let plan = workspace_terminal_plan(claimed.status, lease.op_kind, lease.phase, receipt)
+        .ok_or_else(|| domain(SandboxStoreError::Conflict))?;
+    let from = plan.from.name();
+    let terminal = plan.terminal;
+    let requires_live_execution = plan.requires_live_execution;
+    let (mut initialized, failure) = match effect {
+        WorkspaceEffect::Initialized(workspace) => (*workspace, None),
+        WorkspaceEffect::InitializationDiscarded => {
+            let failure = TypedFailure {
+                class: Workspace::INITIALIZATION_DISCARDED_CLASS.into(),
+                detail: "Workspace initialization failed and its staged directory was cleared"
+                    .into(),
+            };
+            (claimed.clone(), Some(failure))
+        }
+        WorkspaceEffect::Removed => (claimed.clone(), None),
+    };
+    if (requires_live_execution && !workspace_publication_window(lease.phase, now, lease.deadline_at_ms))
+        || !same_workspace_publication_identity(claimed.publication_identity(), initialized.publication_identity())
         || claimed.sandbox_id != parent.id
         || claimed.owner != parent.owner
     {
@@ -334,7 +308,7 @@ async fn publish_effect(
         doc! {"$and": [work, {
             "revision": revision,
             "op_lease.op_id": &lease.op_id,
-            "op_lease.op_kind": operation,
+            "op_lease.op_kind": plan.operation_name,
             "op_lease.owner_member": &lease.owner_member,
             "op_lease.phase": mongodb::bson::serialize_to_bson(&lease.phase)
                 .map_err(|error| domain(SandboxStoreError::Corrupt(error.to_string())))?,

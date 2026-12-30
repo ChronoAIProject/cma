@@ -1,0 +1,5 @@
+--- a/src/workspace/publication_spec.rs
++++ b/src/workspace/publication_spec.rs
+@@ -16,1 +16,1 @@
+-        &&& (plan.requires_live_execution <==> receipt is Ready || (receipt is Removed && phase is Executing))
++        &&& (!(receipt is Discarded) ==> (plan.requires_live_execution <==> receipt is Ready || (receipt is Removed && phase is Executing)))

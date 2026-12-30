@@ -109,6 +109,20 @@ impl Workspace {
             && self.work.attempts == 0
     }
 
+    // formal: no decision — Borrow the unchanged Workspace publication identity fields.
+    pub fn publication_identity(
+        &self,
+    ) -> cma_operation_runner::workspace::publication::WorkspacePublicationIdentity<'_> {
+        cma_operation_runner::workspace::publication::WorkspacePublicationIdentity {
+            workspace_id: self.id.as_str(),
+            sandbox_id: self.sandbox_id.as_str(),
+            owner: self.owner.as_str(),
+            name: &self.name,
+            path: &self.path,
+            revision: self.revision,
+        }
+    }
+
     // formal: no decision — Project the ordinary schedule for the runner's due check.
     pub fn work_schedule(&self) -> cma_operation_runner::writer::WorkSchedule<'_> {
         cma_operation_runner::writer::WorkSchedule {

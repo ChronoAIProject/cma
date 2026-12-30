@@ -1,0 +1,118 @@
+//! Terminal receipt and identity rules shared by the Workspace writers.
+
+use crate::fenced_timeout::wall_budget_open;
+use cma_sandbox_domain::{
+    lease::{MajorOpKind, OpExecPhase},
+    status::WorkspaceStatus,
+};
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("publication_spec.rs");
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WorkspaceReceiptKind {
+    Ready,
+    Discarded,
+    Removed,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WorkspaceTerminalPlan {
+    pub from: WorkspaceStatus,
+    pub terminal: WorkspaceStatus,
+    pub operation_name: &'static str,
+    pub requires_live_execution: bool,
+}
+
+/// Rule — Only the admitted Workspace operation may publish its terminal receipt. Ready needs live execution, discard settles cleanup, and removal may settle in rollback.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures workspace_terminal_plan_result(status, kind, phase, receipt, result)))]
+pub fn workspace_terminal_plan(
+    status: WorkspaceStatus,
+    kind: MajorOpKind,
+    phase: OpExecPhase,
+    receipt: WorkspaceReceiptKind,
+) -> Option<WorkspaceTerminalPlan> {
+    match (status, kind, receipt) {
+        (WorkspaceStatus::Preparing, MajorOpKind::CreateWorkspace, WorkspaceReceiptKind::Ready) => {
+            Some(WorkspaceTerminalPlan {
+                from: status,
+                terminal: WorkspaceStatus::Ready,
+                operation_name: "create_workspace",
+                requires_live_execution: true,
+            })
+        }
+        (
+            WorkspaceStatus::Preparing,
+            MajorOpKind::CreateWorkspace,
+            WorkspaceReceiptKind::Discarded,
+        ) => Some(WorkspaceTerminalPlan {
+            from: status,
+            terminal: WorkspaceStatus::Failed,
+            operation_name: "create_workspace",
+            requires_live_execution: false,
+        }),
+        (
+            WorkspaceStatus::Removing,
+            MajorOpKind::RemoveWorkspace,
+            WorkspaceReceiptKind::Removed,
+        ) => Some(WorkspaceTerminalPlan {
+            from: status,
+            terminal: WorkspaceStatus::Removed,
+            operation_name: "remove_workspace",
+            requires_live_execution: matches!(phase, OpExecPhase::Executing),
+        }),
+        _ => None,
+    }
+}
+
+/// Rule — Live publication requires the executing phase strictly before the original execution deadline.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures workspace_publication_window_result(phase, now_ms, deadline_ms, result)))]
+pub fn workspace_publication_window(phase: OpExecPhase, now_ms: i64, deadline_ms: i64) -> bool {
+    matches!(phase, OpExecPhase::Executing) && wall_budget_open(now_ms, deadline_ms)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WorkspacePublicationIdentity<'a> {
+    pub workspace_id: &'a str,
+    pub sandbox_id: &'a str,
+    pub owner: &'a str,
+    pub name: &'a str,
+    pub path: &'a str,
+    pub revision: u64,
+}
+
+/// Rule — A terminal snapshot must refer to the same child, Sandbox, owner, name, path and revision as the claimed Workspace.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures workspace_publication_identity_result(claimed, observed, result)))]
+pub fn same_workspace_publication_identity(
+    claimed: WorkspacePublicationIdentity<'_>,
+    observed: WorkspacePublicationIdentity<'_>,
+) -> bool {
+    claimed.workspace_id == observed.workspace_id
+        && claimed.sandbox_id == observed.sandbox_id
+        && claimed.owner == observed.owner
+        && claimed.name == observed.name
+        && claimed.path == observed.path
+        && claimed.revision == observed.revision
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WorkspaceReadbackLease {
+    Numbered,
+    DiscardedInitialization,
+}
+
+/// Rule — Read back the retained discard lease only for a Failed Workspace receipt.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures workspace_readback_lease_result(terminal, result)))]
+pub fn workspace_readback_lease(terminal: WorkspaceStatus) -> WorkspaceReadbackLease {
+    if matches!(terminal, WorkspaceStatus::Failed) {
+        WorkspaceReadbackLease::DiscardedInitialization
+    } else {
+        WorkspaceReadbackLease::Numbered
+    }
+}

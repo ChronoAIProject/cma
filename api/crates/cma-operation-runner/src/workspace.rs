@@ -1,6 +1,7 @@
 //! Validate initialization evidence against the current attempt and Workspace.
 
 pub mod attempt;
+pub mod publication;
 
 pub use cma_operation::outcome::Outcome;
 use cma_operation::outcome::{self, Evidence};

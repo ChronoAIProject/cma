@@ -3,6 +3,9 @@ use super::super::{WorkspaceEffectState, WorkspaceEffectTarget};
 use super::*;
 use crate::agent_ownership::{DuePage, ScopedCandidate, ScopedCursor, WorkScope, PROTOCOL_VERSION};
 use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+use cma_operation_runner::workspace::publication::{
+    same_workspace_publication_identity, workspace_publication_window,
+};
 use crate::sandbox::{
     AgentStatus, SandboxReviveCause, TypedFailure, WorkspaceOrigin, WorkspaceStatus, WorktreeStatus,
 };
@@ -127,14 +130,11 @@ impl WorkspaceWorkerStore for InMemorySandboxStore {
         let now = workspace_clock_ms()?;
         authorize_memory_publication(&state, claimed, parent, lease, now)?;
         if lease.op_kind != MajorOpKind::CreateWorkspace
-            || lease.phase != OpExecPhase::Executing
-            || now >= lease.deadline_at_ms
-            || initialized.id != claimed.id
-            || initialized.owner != claimed.owner
-            || initialized.sandbox_id != claimed.sandbox_id
-            || initialized.name != claimed.name
-            || initialized.path != claimed.path
-            || initialized.revision != claimed.revision
+            || !workspace_publication_window(lease.phase, now, lease.deadline_at_ms)
+            || !same_workspace_publication_identity(
+                claimed.publication_identity(),
+                initialized.publication_identity(),
+            )
         {
             return Err(SandboxStoreError::Conflict);
         }

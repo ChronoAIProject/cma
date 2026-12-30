@@ -3333,6 +3333,7 @@ items = [
     "sandbox::Workspace::validate_prepare_recovery_binding",
     "sandbox::Workspace::validate_prerequisites",
     "sandbox::Workspace::work",
+    "sandbox::Workspace::publication_identity",
     "sandbox::Workspace::work_schedule",
     "sandbox::Workspace::work_is_settled",
     "sandbox::WorkspaceAdminSummary",

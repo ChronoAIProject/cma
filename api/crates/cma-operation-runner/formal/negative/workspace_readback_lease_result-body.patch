@@ -1,0 +1,5 @@
+--- a/src/workspace/publication.rs
++++ b/src/workspace/publication.rs
+@@ -114,1 +114,1 @@
+-        WorkspaceReadbackLease::DiscardedInitialization
++        WorkspaceReadbackLease::Numbered

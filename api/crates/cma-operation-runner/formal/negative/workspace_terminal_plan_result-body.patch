@@ -1,0 +1,5 @@
+--- a/src/workspace/publication.rs
++++ b/src/workspace/publication.rs
+@@ -56,1 +56,1 @@
+-            requires_live_execution: false,
++            requires_live_execution: true,
