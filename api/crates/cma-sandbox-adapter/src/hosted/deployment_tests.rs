@@ -1,3 +1,4 @@
+use crate::released_runtime::ReleasedRuntimeImage;
 use super::*;
 
 #[test]
