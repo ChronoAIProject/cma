@@ -1,6 +1,11 @@
 //! Classify request telemetry and plan its final persistence.
 use super::provider_keys::key_name_field;
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("request_activity_spec.rs");
+
 mod proof_annotations {
     #[allow(unused_macros)]
     macro_rules! proof {
@@ -10,11 +15,6 @@ mod proof_annotations {
 }
 #[allow(unused_imports)]
 use proof_annotations::*;
-
-#[cfg(verus_keep_ghost)]
-use vstd::prelude::*;
-#[cfg(verus_keep_ghost)]
-include!("request_activity_spec.rs");
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum RequestAction {
