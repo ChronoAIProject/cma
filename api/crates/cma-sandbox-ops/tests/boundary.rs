@@ -1890,13 +1890,22 @@ async fn direct_open_requires_successful_takeover_hydration() {
         );
         assert_eq!(adapter.calls.load(Ordering::Relaxed), calls);
     }
-    let mut changed = sandbox.clone();
-    changed.lifecycle.home.as_mut().unwrap().receipt.as_mut().unwrap().storage_generation =
-        "replacement-volume".into();
+    let mut same = sandbox.clone();
+    same.revision = 1;
+    let mut changed = same.clone();
+    changed
+        .lifecycle
+        .home
+        .as_mut()
+        .unwrap()
+        .receipt
+        .as_mut()
+        .unwrap()
+        .storage_generation = "replacement-volume".into();
     let changed_store = InMemorySandboxStore::default();
     changed_store.create_sandbox(changed).await.unwrap();
     let same_store = InMemorySandboxStore::default();
-    same_store.create_sandbox(sandbox.clone()).await.unwrap();
+    same_store.create_sandbox(same).await.unwrap();
     for (stored, accepted) in [(&same_store, true), (&changed_store, false)] {
         let adapter = HydrationPort {
             calls: AtomicUsize::new(0),
@@ -1904,10 +1913,12 @@ async fn direct_open_requires_successful_takeover_hydration() {
             revalidate: true,
         };
         let result = direct_open_runtime(&adapter, "test", stored, &sandbox, identity, true).await;
-        assert_eq!(result, accepted.then(|| RuntimeHandle::new("agent-sandbox:fixture")));
+        assert_eq!(
+            result,
+            accepted.then(|| RuntimeHandle::new("agent-sandbox:fixture"))
+        );
         assert_eq!(adapter.calls.load(Ordering::Relaxed), 1);
     }
-
 }
 
 #[test]
