@@ -5,9 +5,10 @@ use layer2_core::profiles::store::{ProfilePage, ProfileStoreError};
 use layer2_core::profiles::{
     ProfileAdminQuery, ProfileAdminStore, ProfileAdminSummary, ProfileKind, ProfileLocator,
 };
-use mongodb::bson::{doc, Bson, Document};
-use mongodb::options::ReturnDocument;
+use mongodb::bson::{doc, Document};
 use mongodb::Collection;
+
+mod retirement;
 
 use super::profiles::MAX_PROFILE_PAGE;
 use super::sandbox_mongo::{require_version, MongoProfileStore, DOCUMENT_SCHEMA_VERSION};
@@ -79,70 +80,6 @@ async fn append_kind(
     Ok(())
 }
 
-enum RetirementDocument {
-    Updated(Document),
-    Existing(Document),
-}
-
-fn retirement_update(retired_at: &str) -> Document {
-    doc! {
-        "$set": {
-            "updated_at": retired_at,
-            "retired_at": retired_at,
-            "record.updated_at": retired_at,
-            "record.retired_at": retired_at,
-        }
-    }
-}
-
-fn retirement_filter(id: &str, kind: &str) -> Document {
-    doc! {
-        "_id": id,
-        "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-        "kind": kind,
-        "record.internal": { "$ne": true },
-        "retired_at": Bson::Null,
-    }
-}
-
-async fn retire_document(
-    collection: &Collection<Document>,
-    id: &str,
-    kind: &str,
-    retired_at: &str,
-) -> Result<RetirementDocument, ProfileStoreError> {
-    let updated = collection
-        .find_one_and_update(retirement_filter(id, kind), retirement_update(retired_at))
-        .return_document(ReturnDocument::After)
-        .await
-        .map_err(|error| ProfileStoreError::Unavailable(error.to_string()))?;
-    if let Some(document) = updated {
-        return Ok(RetirementDocument::Updated(document));
-    }
-    let existing = collection
-        .find_one(doc! { "_id": id, "record.internal": { "$ne": true } })
-        .await
-        .map_err(|error| ProfileStoreError::Unavailable(error.to_string()))?
-        .ok_or(ProfileStoreError::NotFound)?;
-    require_version(&existing).map_err(ProfileStoreError::Corrupt)?;
-    Ok(RetirementDocument::Existing(existing))
-}
-
-fn verify_retired(
-    document: RetirementDocument,
-    decode: fn(&Document) -> Result<ProfileAdminSummary, ProfileStoreError>,
-) -> Result<ProfileAdminSummary, ProfileStoreError> {
-    let (document, must_already_be_retired) = match document {
-        RetirementDocument::Updated(document) => (document, false),
-        RetirementDocument::Existing(document) => (document, true),
-    };
-    let summary = decode(&document)?;
-    if must_already_be_retired && summary.retired_at.is_none() {
-        return Err(ProfileStoreError::Conflict);
-    }
-    Ok(summary)
-}
-
 #[async_trait::async_trait]
 impl ProfileAdminStore for MongoProfileStore {
     async fn list_profiles(
@@ -179,16 +116,7 @@ impl ProfileAdminStore for MongoProfileStore {
         locator: &ProfileLocator,
         retired_at: String,
     ) -> Result<ProfileAdminSummary, ProfileStoreError> {
-        let protected = match locator {
-            ProfileLocator::Agent(id) => id.as_str() == layer2_core::DEFAULT_AGENT_PROFILE_ID,
-            ProfileLocator::Workspace(id) => {
-                id.as_str() == layer2_core::DEFAULT_WORKSPACE_PROFILE_ID
-            }
-            ProfileLocator::Sandbox(id) => id.as_str() == layer2_core::DEFAULT_SANDBOX_PROFILE_ID,
-        };
-        if protected {
-            return Err(ProfileStoreError::Protected);
-        }
+        retirement::require_retirable_profile(locator)?;
         let (collection, decode): (
             &Collection<Document>,
             fn(&Document) -> Result<ProfileAdminSummary, ProfileStoreError>,
@@ -197,14 +125,16 @@ impl ProfileAdminStore for MongoProfileStore {
             ProfileLocator::Workspace(_) => (&self.workspace_profiles, decode_workspace),
             ProfileLocator::Sandbox(_) => (&self.sandbox_profiles, decode_sandbox),
         };
-        let document = retire_document(
+        let document = retirement::retire_document(
             collection,
             locator.as_str(),
             locator.kind().as_str(),
             &retired_at,
+            DOCUMENT_SCHEMA_VERSION,
+            require_version,
         )
         .await?;
-        verify_retired(document, decode)
+        retirement::verify_retired(document, decode)
     }
 }
 
@@ -235,29 +165,6 @@ mod tests {
                 "visibility": "private",
                 "_id": { "$gt": "agp_after" },
             }
-        );
-    }
-
-    #[test]
-    fn retirement_update_changes_both_query_fields_and_aggregate() {
-        assert_eq!(
-            retirement_filter("agp_target", "agent"),
-            doc! {
-                "_id": "agp_target",
-                "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-                "kind": "agent",
-                "record.internal": { "$ne": true },
-                "retired_at": Bson::Null,
-            }
-        );
-        assert_eq!(
-            retirement_update("2026-09-05T12:00:00Z"),
-            doc! { "$set": {
-                "updated_at": "2026-09-05T12:00:00Z",
-                "retired_at": "2026-09-05T12:00:00Z",
-                "record.updated_at": "2026-09-05T12:00:00Z",
-                "record.retired_at": "2026-09-05T12:00:00Z",
-            } }
         );
     }
 }
