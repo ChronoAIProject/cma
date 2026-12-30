@@ -14,6 +14,7 @@ impl MongoSandboxStore {
     ) -> Self {
         let database = client.database(name);
         Self {
+            core: cma_core_store::CoreStore::new(database.clone()),
             sandbox_admission_routing: Default::default(),
             sandbox_post_commit_wake: Default::default(),
             missing_runtime_stop_enabled: false,

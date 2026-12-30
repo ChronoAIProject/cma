@@ -25,6 +25,7 @@ impl MongoSandboxStore {
         let suggestions = majority_collection(&database, "agent_suggestions");
         let mut isolated = self.clone();
         isolated.client = client.clone();
+        isolated.core = cma_core_store::CoreStore::new(database.clone());
         isolated.usage_capture = self
             .usage_capture
             .as_ref()

@@ -1,5 +1,4 @@
 use super::*;
-use crate::store::sandbox_mongo::DOCUMENT_SCHEMA_VERSION;
 
 fn row() -> Document {
     doc! { "_id": "agt_hint", "document_schema_version": DOCUMENT_SCHEMA_VERSION,

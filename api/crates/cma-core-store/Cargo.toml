@@ -34,6 +34,10 @@ draft = false
 check = "person"
 text = "Own persisted Agent log segment formats, delayed title metadata, retirement archive evidence, and bounded core object storage operations."
 
+[[package.metadata.cma.does]]
+check = "person"
+text = "Use CoreStore for Agent command and lane records, bounded ledger reads, and writes on a caller-owned session."
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep service readiness, migration scheduling and transactions involving multiple domain owners in the application."
