@@ -3673,7 +3673,6 @@ pub fn check_artifact_service_page(
         ArtifactPageReadFailure,
     };
     use crate::rules::{after_cursor_result, is_prefix_to};
-    use vstd::utf8::encode_utf8;
 
     let valid = |_index: usize| -> (observed: Result<(), u8>) ensures observed == Ok(()) { Ok(()) };
     let observed = select_artifact_service_page(rows, limit, None, binding, valid);
@@ -3682,38 +3681,41 @@ pub fn check_artifact_service_page(
         assert((page.next is Some) == (limit < rows@.len()));
     }
 
-    let sample = [("art_b", binding), ("art_c", binding)];
+    let lower = "art_a";
+    let first = "art_b";
+    let next_row = "art_c";
+    let a = lower.as_bytes();
+    let b = first.as_bytes();
+    let c = next_row.as_bytes();
+    let sample = [(first, binding), (next_row, binding)];
     let sample = &sample[..];
     proof {
-        assert(sample@ =~= seq![("art_b", binding), ("art_c", binding)]);
-        let a = encode_utf8("art_a"@);
-        let b = encode_utf8("art_b"@);
-        let c = encode_utf8("art_c"@);
-        assert(a =~= seq![97u8, 114u8, 116u8, 95u8, 97u8]);
-        assert(b =~= seq![97u8, 114u8, 116u8, 95u8, 98u8]);
-        assert(c =~= seq![97u8, 114u8, 116u8, 95u8, 99u8]);
-        assert(is_prefix_to(b, a, 4) && b[4] > a[4]);
-        assert(is_prefix_to(c, b, 4) && c[4] > b[4]);
-        assert(after_cursor_result(b, a, true) && after_cursor_result(c, b, true));
-        assert(artifact_service_scope(sample@, Some("art_a"), binding, 0));
-        assert(artifact_service_scope(sample@, Some("art_a"), binding, 1));
+        assert(sample@ =~= seq![(first, binding), (next_row, binding)]);
+        assert(a@ =~= seq![97u8, 114u8, 116u8, 95u8, 97u8]);
+        assert(b@ =~= seq![97u8, 114u8, 116u8, 95u8, 98u8]);
+        assert(c@ =~= seq![97u8, 114u8, 116u8, 95u8, 99u8]);
+        assert(is_prefix_to(b@, a@, 4) && b@[4] > a@[4]);
+        assert(is_prefix_to(c@, b@, 4) && c@[4] > b@[4]);
+        assert(after_cursor_result(b@, a@, true) && after_cursor_result(c@, b@, true));
+        assert(artifact_service_scope(sample@, Some(lower), binding, 0));
+        assert(artifact_service_scope(sample@, Some(lower), binding, 1));
     }
     let both_valid = |_index: usize| -> (observed: Result<(), u8>) ensures observed == Ok(()) { Ok(()) };
-    let page = select_artifact_service_page(sample, 1, Some("art_a"), binding, both_valid);
+    let page = select_artifact_service_page(sample, 1, Some(lower), binding, both_valid);
     proof {
         if page is Err {
             match page->Err_0 {
                 ArtifactPageReadFailure::Corrupt => {
                     let i = choose|i: usize| i < sample@.len()
-                        && artifact_service_prefix(sample@, Some("art_a"), binding, both_valid, i)
+                        && artifact_service_prefix(sample@, Some(lower), binding, both_valid, i)
                         && #[trigger] both_valid.ensures((i,), Ok(()))
-                        && !artifact_service_scope(sample@, Some("art_a"), binding, i as int);
+                        && !artifact_service_scope(sample@, Some(lower), binding, i as int);
                     assert(i == 0 || i == 1);
                     assert(false);
                 }
                 ArtifactPageReadFailure::Validation(error) => {
                     let i = choose|i: usize| i < sample@.len()
-                        && artifact_service_prefix(sample@, Some("art_a"), binding, both_valid, i)
+                        && artifact_service_prefix(sample@, Some(lower), binding, both_valid, i)
                         && #[trigger] both_valid.ensures((i,), Err(error));
                     assert(!both_valid.ensures((i,), Err(error)));
                 }
@@ -3727,7 +3729,7 @@ pub fn check_artifact_service_page(
         ensures observed == if index == 1 { Err(9) } else { Ok(()) } {
         if index == 1 { Err(9) } else { Ok(()) }
     };
-    let rejected = select_artifact_service_page(sample, 1, Some("art_a"), binding, fails_at_lookahead);
+    let rejected = select_artifact_service_page(sample, 1, Some(lower), binding, fails_at_lookahead);
     proof {
         match rejected {
             Ok(_) => {
@@ -3736,15 +3738,15 @@ pub fn check_artifact_service_page(
             }
             Err(ArtifactPageReadFailure::Corrupt) => {
                 let i = choose|i: usize| i < sample@.len()
-                    && artifact_service_prefix(sample@, Some("art_a"), binding, fails_at_lookahead, i)
+                    && artifact_service_prefix(sample@, Some(lower), binding, fails_at_lookahead, i)
                     && #[trigger] fails_at_lookahead.ensures((i,), Ok(()))
-                    && !artifact_service_scope(sample@, Some("art_a"), binding, i as int);
+                    && !artifact_service_scope(sample@, Some(lower), binding, i as int);
                 assert(i == 0 || i == 1);
                 assert(false);
             }
             Err(ArtifactPageReadFailure::Validation(error)) => {
                 let i = choose|i: usize| i < sample@.len()
-                    && artifact_service_prefix(sample@, Some("art_a"), binding, fails_at_lookahead, i)
+                    && artifact_service_prefix(sample@, Some(lower), binding, fails_at_lookahead, i)
                     && #[trigger] fails_at_lookahead.ensures((i,), Err(error));
                 assert(i == 1 && error == 9);
             }
