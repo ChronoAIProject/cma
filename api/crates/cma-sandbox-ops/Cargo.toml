@@ -1363,7 +1363,6 @@ items = [
     "worker::initial_runtime",
     "worker::initial_runtime::managed_desktop_creation_release",
     "worker::initial_runtime::require_cold_bootstrap_receipt",
-    "worker::initial_runtime::valid_commit",
 ]
 
 [[package.metadata.cma.does]]

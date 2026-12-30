@@ -35,11 +35,6 @@ pub fn require_cold_bootstrap_receipt(
     Ok(())
 }
 
-// formal: core — Project Git commit bytes unchanged | worker::bootstrap_rules::commit_valid
-pub fn valid_commit(commit: &str) -> bool {
-    bootstrap_rules::commit_valid(commit.as_bytes())
-}
-
 /// The immutable profile keeps the qualified image selected by this creation
 /// operation even after the released runtime advances.
 // formal: blocked — Legacy recorded runtime image, release allocation and origin projection | bootstrap::bootstrap_image_rule

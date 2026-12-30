@@ -64,12 +64,11 @@ fn bootstrap_binding_rule() {
 
 #[test]
 fn commit_valid_rule() {
-    use cma_sandbox_ops::worker::initial_runtime::valid_commit;
-    assert!(valid_commit(&"A0".repeat(20)));
-    assert!(valid_commit(&"9f".repeat(32)));
-    assert!(!valid_commit(&"a".repeat(39)));
-    assert!(!valid_commit(&"g".repeat(40)));
-    assert!(!valid_commit(&"é".repeat(20)));
+    assert!(commit_valid("A0".repeat(20).as_bytes()));
+    assert!(commit_valid("9f".repeat(32).as_bytes()));
+    assert!(!commit_valid("a".repeat(39).as_bytes()));
+    assert!(!commit_valid("g".repeat(40).as_bytes()));
+    assert!(!commit_valid("é".repeat(20).as_bytes()));
 }
 
 #[test]
