@@ -495,19 +495,21 @@ async fn answer_deliverables_live_file_never_becomes_a_snapshot_or_shared_artifa
         &file_reads.lock().unwrap()[..2],
         &[layer3_adapter::MAX_AGENT_FILE_BYTES, 8]
     );
-    std::fs::write(root.join("result.bin"), b"modified").unwrap();
-    assert_eq!(
-        service
-            .inspect(&authority, &agent.id, 5, delivery)
-            .await
-            .unwrap()
-            .status,
-        DeliverableStatus::Changed
-    );
-    assert!(matches!(
-        service.download(&authority, &agent.id, 5, delivery).await,
-        Err(DeliverableError::Changed)
-    ));
+    for changed in [b"short".as_slice(), b"modified"] {
+        std::fs::write(root.join("result.bin"), changed).unwrap();
+        assert_eq!(
+            service
+                .inspect(&authority, &agent.id, 5, delivery)
+                .await
+                .unwrap()
+                .status,
+            DeliverableStatus::Changed
+        );
+        assert!(matches!(
+            service.download(&authority, &agent.id, 5, delivery).await,
+            Err(DeliverableError::Changed)
+        ));
+    }
     std::fs::remove_file(root.join("result.bin")).unwrap();
     assert_eq!(
         service
