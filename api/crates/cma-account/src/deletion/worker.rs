@@ -8,8 +8,8 @@
 use super::*;
 use crate::worker_policy::{
     plan_final_scan, plan_renewal, plan_step_effect, plan_worker_commit, plan_worker_publication,
-    residue_class_names, EffectPlan, EffectResult, FinalScan, RenewalPlan, WorkerCommit,
-    WorkerPublication,
+    residue_class_names, worker_renewal_error, worker_store_error, EffectPlan, EffectResult,
+    FinalScan, RenewalPlan, WorkerCommit, WorkerPublication,
 };
 use std::{
     future::Future,
@@ -55,6 +55,7 @@ impl AccountErasureWorker {
     }
 
     /// Claim one due erasure and commit the outcome of its current step.
+    // formal: blocked — The async store and effect ports supply the observations to the worker commit and publication plans. | worker_publication_requires_exact_commit_and_completion
     pub async fn tick(&self) -> Result<ErasureTick, AccountDeletionError> {
         let now = crate::now_rfc3339();
         let Some(mut deletion) = self.store.claim_due(&self.holder, &now, self.lease).await? else {
@@ -84,14 +85,7 @@ impl AccountErasureWorker {
             .store
             .commit(deletion, events, expected, Some(&lease.token), checkpoint)
             .await
-            .map_err(|error| {
-                let lost = matches!(
-                    error,
-                    AccountDeletionError::StaleFence | AccountDeletionError::Conflict
-                );
-                let uncertain = error == AccountDeletionError::RecoveryRequired;
-                (error, lost, uncertain)
-            });
+            .map_err(worker_store_error);
         let committed = match plan_worker_commit(outcome) {
             WorkerCommit::Confirmed => true,
             WorkerCommit::Lost => false,
@@ -140,6 +134,7 @@ impl AccountErasureWorker {
 
     /// Await `effect` while renewing the claimed lease every third of its
     /// duration. `None`: the lease was lost and the effect was abandoned.
+    // formal: blocked — Tokio selects the effect or renewal timer. The typed renewal error and renewal plan decide whether to abandon the claim. | worker_renewal_classifies_store_conflict_without_accepting_it
     async fn renewing<F>(
         &self,
         deletion: &mut AccountDeletion,
@@ -160,7 +155,7 @@ impl AccountErasureWorker {
                     let mut renewed = deletion.clone();
                     let planned = renewed
                         .renew(lease.fence, &crate::now_rfc3339(), self.lease)
-                        .map_err(renewal_error);
+                        .map_err(worker_renewal_error);
                     match plan_renewal(false, planned) {
                         RenewalPlan::Continue(()) => {}
                         RenewalPlan::Lost => return Ok(None),
@@ -171,7 +166,7 @@ impl AccountErasureWorker {
                         .commit(renewed.clone(), Vec::new(), expected, Some(&lease.token), None)
                         .await
                         .map(|()| renewed)
-                        .map_err(renewal_error);
+                        .map_err(worker_renewal_error);
                     match plan_renewal(true, committed) {
                         RenewalPlan::Continue(renewed) => *deletion = renewed,
                         RenewalPlan::Lost => return Ok(None),
@@ -183,6 +178,7 @@ impl AccountErasureWorker {
     }
 
     /// Fold one step's outcome into the record and return its audit events.
+    // formal: blocked — SystemTime supplies the transition observation. The worker effect plan binds each observed outcome to its transition and checkpoint. | worker_refusal_keeps_its_inventory_and_checkpoint
     fn apply(
         &self,
         deletion: &mut AccountDeletion,
@@ -252,12 +248,6 @@ impl AccountErasureWorker {
         };
         Ok((vec![event], None))
     }
-}
-
-fn renewal_error(error: AccountDeletionError) -> (AccountDeletionError, bool, bool) {
-    let stale = error == AccountDeletionError::StaleFence;
-    let conflict = error == AccountDeletionError::Conflict;
-    (error, stale, conflict)
 }
 
 /// The residue classes that keep an erasure from completing.

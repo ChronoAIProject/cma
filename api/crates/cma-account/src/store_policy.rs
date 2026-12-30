@@ -220,3 +220,37 @@ pub fn receipt_envelope<'a>(
 pub fn receipt_lookup_matches(owner: &str, stored: &str, active: bool, active_only: bool) -> bool {
     owner == stored && (active || !active_only)
 }
+
+/// The durable evidence required by the receipt status being written.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReceiptWriteEvidence<C, T> {
+    NoCheckpoint,
+    SaveProgress(C),
+    ValidateCompletion { checkpoint: C, committed_at: T },
+    InvalidCompletion,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receipt_write_evidence_rule(
+    completed, checkpoint, committed_at, result
+)))]
+pub fn plan_receipt_write_evidence<C, T>(
+    completed: bool,
+    checkpoint: Option<C>,
+    committed_at: Option<T>,
+) -> ReceiptWriteEvidence<C, T> {
+    if completed {
+        match (checkpoint, committed_at) {
+            (Some(checkpoint), Some(committed_at)) => ReceiptWriteEvidence::ValidateCompletion {
+                checkpoint,
+                committed_at,
+            },
+            _ => ReceiptWriteEvidence::InvalidCompletion,
+        }
+    } else {
+        match checkpoint {
+            Some(checkpoint) => ReceiptWriteEvidence::SaveProgress(checkpoint),
+            None => ReceiptWriteEvidence::NoCheckpoint,
+        }
+    }
+}

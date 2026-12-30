@@ -8,8 +8,9 @@ use cma_account::erasure::{
     RevisionAdmission,
 };
 use cma_account::store_policy::{
-    plan_receipt_readback, receipt_lease_matches, receipt_lease_time, receipt_write_authority,
-    ReceiptLeaseIdentity, ReceiptLeaseTime, ReceiptReadback,
+    plan_receipt_readback, plan_receipt_write_evidence, receipt_lease_matches, receipt_lease_time,
+    receipt_write_authority, ReceiptLeaseIdentity, ReceiptLeaseTime, ReceiptReadback,
+    ReceiptWriteEvidence,
 };
 
 pub(super) async fn claim_due(
@@ -283,36 +284,43 @@ async fn progress(
 ) -> Result<(), AttemptError> {
     let id = deletion.id.as_str();
     let progress = store.database.collection::<Document>(PROGRESS);
-    if deletion.status == AccountDeletionStatus::Completed {
-        let evidence = checkpoint.ok_or(AttemptError::Domain(AccountDeletionError::Invalid))?;
-        let committed_at = deletion
-            .completed_at
-            .as_deref()
-            .ok_or(AttemptError::Domain(AccountDeletionError::Invalid))?;
-        evidence
-            .validate_completion(id, committed_at)
-            .map_err(AttemptError::Domain)?;
-        let proof = completion_sha256(id, committed_at, &evidence.0);
-        store
-            .database
-            .collection::<Document>(DRAIN_EVIDENCE)
-            .insert_one(doc! {
-                "_id": id, "evidence": &evidence.0,
-                "committed_at": committed_at, COMPLETION_SHA256: proof,
-                "published": false, "claim": mongodb::bson::Bson::Null,
-            })
-            .session(&mut *session)
-            .await
-            .map_err(AttemptError::Driver)?;
-        progress
-            .delete_one(doc! {"_id": id})
-            .session(&mut *session)
-            .await
-            .map_err(AttemptError::Driver)?;
-        return Ok(());
-    }
-    let Some(checkpoint) = checkpoint else {
-        return Ok(());
+    let write = plan_receipt_write_evidence(
+        deletion.status == AccountDeletionStatus::Completed,
+        checkpoint,
+        deletion.completed_at.as_deref(),
+    );
+    let checkpoint = match write {
+        ReceiptWriteEvidence::ValidateCompletion {
+            checkpoint: evidence,
+            committed_at,
+        } => {
+            evidence
+                .validate_completion(id, committed_at)
+                .map_err(AttemptError::Domain)?;
+            let proof = completion_sha256(id, committed_at, &evidence.0);
+            store
+                .database
+                .collection::<Document>(DRAIN_EVIDENCE)
+                .insert_one(doc! {
+                    "_id": id, "evidence": &evidence.0,
+                    "committed_at": committed_at, COMPLETION_SHA256: proof,
+                    "published": false, "claim": mongodb::bson::Bson::Null,
+                })
+                .session(&mut *session)
+                .await
+                .map_err(AttemptError::Driver)?;
+            progress
+                .delete_one(doc! {"_id": id})
+                .session(&mut *session)
+                .await
+                .map_err(AttemptError::Driver)?;
+            return Ok(());
+        }
+        ReceiptWriteEvidence::InvalidCompletion => {
+            return Err(AttemptError::Domain(AccountDeletionError::Invalid));
+        }
+        ReceiptWriteEvidence::NoCheckpoint => return Ok(()),
+        ReceiptWriteEvidence::SaveProgress(checkpoint) => checkpoint,
     };
     let invalid = |_| AttemptError::Domain(AccountDeletionError::Invalid);
     // A checkpointed transition releases the lease; the claim that wrote it

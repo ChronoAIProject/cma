@@ -5,6 +5,51 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("worker_policy_spec.rs");
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AccountDeletionError {
+    Unavailable,
+    AcknowledgementRequired,
+    RequiresOwnerSession,
+    NotFound,
+    Conflict,
+    Invalid,
+    InvalidIdempotencyKey,
+    StaleFence,
+    RecoveryRequired,
+    InProgress,
+    Store(String),
+}
+
+/// The original public error message and the optional backend detail.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures deletion_error_message_rule(*error, result)))]
+pub fn account_deletion_error_message(
+    error: &AccountDeletionError,
+) -> (&'static str, Option<&str>) {
+    match error {
+        AccountDeletionError::Unavailable => ("account deletion is unavailable", None),
+        AccountDeletionError::AcknowledgementRequired => {
+            ("irreversible deletion must be acknowledged", None)
+        }
+        AccountDeletionError::RequiresOwnerSession => {
+            ("account deletion requires an owner session", None)
+        }
+        AccountDeletionError::NotFound => ("account deletion was not found", None),
+        AccountDeletionError::Conflict => ("account deletion changed", None),
+        AccountDeletionError::Invalid => ("invalid account deletion transition", None),
+        AccountDeletionError::InvalidIdempotencyKey => ("invalid idempotency key", None),
+        AccountDeletionError::StaleFence => ("account deletion lease is stale", None),
+        AccountDeletionError::RecoveryRequired => {
+            ("replay the same request to reconcile its commit", None)
+        }
+        AccountDeletionError::InProgress => ("account deletion is in progress", None),
+        AccountDeletionError::Store(detail) => (
+            "account deletion store unavailable: ",
+            Some(detail.as_str()),
+        ),
+    }
+}
+
 /// The next action after a durable store commit attempt.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, PartialEq, Eq)]
@@ -184,4 +229,21 @@ pub fn residue_class_names<'a>(
         classes.push("keys");
     }
     classes
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures worker_store_error_rule(error, result)))]
+pub fn worker_store_error(error: AccountDeletionError) -> (AccountDeletionError, bool, bool) {
+    let lost = matches!(
+        error,
+        AccountDeletionError::StaleFence | AccountDeletionError::Conflict
+    );
+    let uncertain = matches!(error, AccountDeletionError::RecoveryRequired);
+    (error, lost, uncertain)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures worker_renewal_error_rule(error, result)))]
+pub fn worker_renewal_error(error: AccountDeletionError) -> (AccountDeletionError, bool, bool) {
+    let stale = matches!(error, AccountDeletionError::StaleFence);
+    let conflict = matches!(error, AccountDeletionError::Conflict);
+    (error, stale, conflict)
 }

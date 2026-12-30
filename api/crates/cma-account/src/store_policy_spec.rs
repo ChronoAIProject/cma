@@ -93,4 +93,20 @@ pub open spec fn receipt_lookup_rule(owner: &str, stored: &str, active: bool, ac
     !result <==> owner@ != stored@ || (active_only && !active)
 }
 
+pub open spec fn receipt_write_evidence_rule<C, T>(
+    completed: bool,
+    checkpoint: Option<C>,
+    committed_at: Option<T>,
+    result: ReceiptWriteEvidence<C, T>,
+) -> bool {
+    match result {
+        ReceiptWriteEvidence::NoCheckpoint => !completed && checkpoint.is_none(),
+        ReceiptWriteEvidence::SaveProgress(payload) => !completed && checkpoint == Some(payload),
+        ReceiptWriteEvidence::ValidateCompletion { checkpoint: evidence, committed_at: observed } =>
+            completed && checkpoint == Some(evidence) && committed_at == Some(observed),
+        ReceiptWriteEvidence::InvalidCompletion => completed && (checkpoint.is_none() || committed_at.is_none()),
+    }
+}
+
+
 }

@@ -937,6 +937,22 @@ fn durable_receipt_rejects_foreign_lease_and_event() {
         plan_receipt_readback(true, None::<&str>),
         ReceiptReadback::ExactWithoutProgress
     );
+    use cma_account::store_policy::{plan_receipt_write_evidence, ReceiptWriteEvidence};
+    assert_eq!(
+        plan_receipt_write_evidence(true, None::<&str>, Some("time")),
+        ReceiptWriteEvidence::InvalidCompletion,
+    );
+    assert_eq!(
+        plan_receipt_write_evidence(true, Some("checkpoint"), Some("time")),
+        ReceiptWriteEvidence::ValidateCompletion {
+            checkpoint: "checkpoint",
+            committed_at: "time"
+        },
+    );
+    assert_eq!(
+        plan_receipt_write_evidence(false, Some("checkpoint"), Some("unrelated-time")),
+        ReceiptWriteEvidence::SaveProgress("checkpoint"),
+    );
 }
 
 #[test]
@@ -1229,6 +1245,28 @@ fn worker_renewal_classifies_store_conflict_without_accepting_it() {
         plan_renewal::<u64, &str>(true, Ok(12)),
         RenewalPlan::Continue(12)
     );
+    use cma_account::deletion::AccountDeletionError;
+    use cma_account::worker_policy::{worker_renewal_error, worker_store_error};
+    assert_eq!(
+        worker_store_error(AccountDeletionError::RecoveryRequired),
+        (AccountDeletionError::RecoveryRequired, false, true),
+    );
+    assert_eq!(
+        worker_renewal_error(AccountDeletionError::Conflict),
+        (AccountDeletionError::Conflict, false, true),
+    );
+    assert_eq!(
+        worker_renewal_error(AccountDeletionError::RecoveryRequired),
+        (AccountDeletionError::RecoveryRequired, false, false),
+    );
+    assert_eq!(
+        AccountDeletionError::Store("fixture detail".into()).to_string(),
+        "account deletion store unavailable: fixture detail",
+    );
+    assert_eq!(
+        AccountDeletionError::InProgress.to_string(),
+        "account deletion is in progress"
+    );
 }
 
 #[test]
@@ -1361,6 +1399,34 @@ fn retirement_qualification_requires_exact_retained_authority() {
         plan_supplement_settlement(false, "bound"),
         SupplementSettlement::Reject
     );
+    use cma_account::retirement_policy::{
+        allow_retirement_late_key, bind_retirement_credential_route,
+        retirement_provider_key_allowed, RetirementRouteRefused,
+    };
+    assert!(retirement_provider_key_allowed(true, false));
+    assert!(!retirement_provider_key_allowed(true, true));
+    assert!(!retirement_provider_key_allowed(false, false));
+    assert_eq!(
+        bind_retirement_credential_route(Some("pinned".into()), None),
+        Ok(Some("pinned".into())),
+    );
+    assert_eq!(
+        bind_retirement_credential_route(None, Some(("captured".into(), true))),
+        Ok(Some("captured".into())),
+    );
+    assert_eq!(
+        bind_retirement_credential_route(Some("pinned".into()), Some(("foreign".into(), true))),
+        Err(RetirementRouteRefused),
+    );
+    assert_eq!(
+        bind_retirement_credential_route(Some("pinned".into()), Some(("pinned".into(), false))),
+        Err(RetirementRouteRefused),
+    );
+    assert_eq!(allow_retirement_late_key("same-key", true), None);
+    assert_eq!(
+        allow_retirement_late_key("owned-key", false),
+        Some("owned-key")
+    );
 }
 
 #[test]
@@ -1426,11 +1492,30 @@ fn deletion_audit_removes_exactly_the_three_sandbox_ids() {
 
 #[test]
 fn lease_writes_keep_the_exact_work_fields() {
-    use cma_account::deletion::{AccountDeletion, AccountDeletionError, AccountDeletionId};
+    use cma_account::deletion::{
+        AccountDeletion, AccountDeletionError, AccountDeletionId, AccountDeletionStatus,
+        ErasureStep,
+    };
     use cma_types::SubjectId;
     use std::time::Duration;
 
     let at = "2001-02-03T04:05:06Z";
+    assert_eq!(
+        AccountDeletion::request(
+            AccountDeletionId("invalid".into()),
+            SubjectId::new("owner"),
+            at
+        ),
+        Err(AccountDeletionError::Invalid),
+    );
+    assert_eq!(
+        AccountDeletion::request(
+            AccountDeletionId("acd_00000000000000000000000000000001".into()),
+            SubjectId::new("  "),
+            at,
+        ),
+        Err(AccountDeletionError::Invalid),
+    );
     let mut deletion = AccountDeletion::request(
         AccountDeletionId("acd_00000000000000000000000000000001".into()),
         SubjectId::new("owner"),
@@ -1438,6 +1523,9 @@ fn lease_writes_keep_the_exact_work_fields() {
     )
     .unwrap();
     assert_eq!(deletion.deadline_at, "2001-02-10T04:05:06Z");
+    assert_eq!(deletion.status, AccountDeletionStatus::Running);
+    assert_eq!(deletion.step, ErasureStep::Inventory);
+    assert_eq!((deletion.revision, deletion.event_seq), (1, 1));
     assert_eq!(deletion.work.next_fence, 1);
     assert!(deletion.work.lease.is_none());
     let initial = deletion.clone();

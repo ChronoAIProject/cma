@@ -82,4 +82,32 @@ pub open spec fn residue_class_names_rule(
 }
 
 
+pub open spec fn worker_store_error_rule(error: AccountDeletionError, result: (AccountDeletionError, bool, bool)) -> bool {
+    &&& result.0 == error
+    &&& (result.1 <==> error is StaleFence || error is Conflict)
+    &&& (result.2 <==> error is RecoveryRequired)
+}
+
+pub open spec fn worker_renewal_error_rule(error: AccountDeletionError, result: (AccountDeletionError, bool, bool)) -> bool {
+    &&& result.0 == error
+    &&& (result.1 <==> error is StaleFence)
+    &&& (result.2 <==> error is Conflict)
+}
+
+pub open spec fn deletion_error_message_rule(error: AccountDeletionError, message: (&str, Option<&str>)) -> bool {
+    match error {
+        AccountDeletionError::Unavailable => message.0@ == "account deletion is unavailable"@ && message.1.is_none(),
+        AccountDeletionError::AcknowledgementRequired => message.0@ == "irreversible deletion must be acknowledged"@ && message.1.is_none(),
+        AccountDeletionError::RequiresOwnerSession => message.0@ == "account deletion requires an owner session"@ && message.1.is_none(),
+        AccountDeletionError::NotFound => message.0@ == "account deletion was not found"@ && message.1.is_none(),
+        AccountDeletionError::Conflict => message.0@ == "account deletion changed"@ && message.1.is_none(),
+        AccountDeletionError::Invalid => message.0@ == "invalid account deletion transition"@ && message.1.is_none(),
+        AccountDeletionError::InvalidIdempotencyKey => message.0@ == "invalid idempotency key"@ && message.1.is_none(),
+        AccountDeletionError::StaleFence => message.0@ == "account deletion lease is stale"@ && message.1.is_none(),
+        AccountDeletionError::RecoveryRequired => message.0@ == "replay the same request to reconcile its commit"@ && message.1.is_none(),
+        AccountDeletionError::InProgress => message.0@ == "account deletion is in progress"@ && message.1.is_none(),
+        AccountDeletionError::Store(detail) => message.0@ == "account deletion store unavailable: "@ && message.1.is_some() && message.1->Some_0@ == detail@,
+    }
+}
+
 }

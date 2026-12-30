@@ -2,9 +2,10 @@
 use super::*;
 use crate::erasure::{admit_erasure_revision, progress_readback_matches, RevisionAdmission};
 use crate::store_policy::{
-    existing_erasure_receipt, plan_receipt_readback, receipt_lease_matches, receipt_lease_time,
-    receipt_lookup_matches, receipt_rank, receipt_write_authority, ReceiptLeaseIdentity,
-    ReceiptLeaseTime, ReceiptReadback,
+    existing_erasure_receipt, plan_receipt_readback, plan_receipt_write_evidence,
+    receipt_lease_matches, receipt_lease_time, receipt_lookup_matches, receipt_rank,
+    receipt_write_authority, ReceiptLeaseIdentity, ReceiptLeaseTime, ReceiptReadback,
+    ReceiptWriteEvidence,
 };
 use crate::SubjectId;
 use async_trait::async_trait;
@@ -130,6 +131,7 @@ impl AccountDeletionStore for MemoryAccountDeletionStore {
             .get(id)
             .cloned())
     }
+    // formal: blocked — Mutex and ordered BTreeMap supply claim candidates. The proved due and claim rules admit the selected work before recording its start. | worker_steps_persist_the_observed_whole_second
     async fn claim_due(
         &self,
         holder: &str,
@@ -152,6 +154,7 @@ impl AccountDeletionStore for MemoryAccountDeletionStore {
             .push(record.current_event(now, ErasureEventKind::Started));
         Ok(Some(record))
     }
+    // formal: blocked — Mutex and BTreeMap apply the receipt, audit and checkpoint writes. The proved revision, lease, audit sequence and evidence rules admit the update. | durable_receipt_rejects_foreign_lease_and_event
     async fn commit(
         &self,
         deletion: AccountDeletion,
@@ -217,13 +220,19 @@ impl AccountDeletionStore for MemoryAccountDeletionStore {
         if !deletion.event_sequence_matches(old.event_seq, &events) {
             return Err(AccountDeletionError::Invalid);
         }
-        if deletion.status == AccountDeletionStatus::Completed {
-            let evidence = checkpoint.as_ref().ok_or(AccountDeletionError::Invalid)?;
-            let committed_at = deletion
-                .completed_at
-                .as_deref()
-                .ok_or(AccountDeletionError::Invalid)?;
-            evidence.validate_completion(deletion.id.as_str(), committed_at)?;
+        match plan_receipt_write_evidence(
+            deletion.status == AccountDeletionStatus::Completed,
+            checkpoint.as_ref(),
+            deletion.completed_at.as_deref(),
+        ) {
+            ReceiptWriteEvidence::ValidateCompletion {
+                checkpoint,
+                committed_at,
+            } => {
+                checkpoint.validate_completion(deletion.id.as_str(), committed_at)?;
+            }
+            ReceiptWriteEvidence::InvalidCompletion => return Err(AccountDeletionError::Invalid),
+            ReceiptWriteEvidence::NoCheckpoint | ReceiptWriteEvidence::SaveProgress(_) => {}
         }
         state
             .events

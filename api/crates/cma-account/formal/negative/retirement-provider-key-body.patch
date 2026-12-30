@@ -1,0 +1,7 @@
+--- a/src/retirement_policy.rs
++++ b/src/retirement_policy.rs
+@@ -234,3 +234,3 @@
+ pub fn retirement_provider_key_allowed(valid_provider_id: bool, provided_key: bool) -> bool {
+-    valid_provider_id && !provided_key
++    valid_provider_id
+ }

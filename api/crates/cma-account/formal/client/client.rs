@@ -631,9 +631,9 @@ pub fn claim_writes_its_exact_authority_without_moving_the_schedule(token: Strin
 }
 
 pub fn an_initial_claim_starts_at_fence_one_and_has_no_holder() {
-    let work = first_work("requested");
+    let work = first_work("new-boundary");
     assert(work.lease.is_none() && work.next_fence == 1 && work.attempts == 0 // checks first_work_rule as first-work with an_initial_claim_starts_at_fence_one_and_has_no_holder in lease_writes_keep_the_exact_work_fields
-        && work.ready_at@ == "requested"@);
+        && work.ready_at@ == "new-boundary"@);
 }
 
 pub fn receipt_clock_refuses_missing_or_overflowed_instants() {
@@ -806,6 +806,87 @@ pub fn unconfirmed_supplement_never_consumes_its_due_key(key: u64) {
     let settled = plan_supplement_settlement(true, key);
     let overdue = plan_supplement_settlement(false, 8u64);
     assert(settled == SupplementSettlement::Consume(key) && overdue == SupplementSettlement::Reject); // checks supplement_settlement_rule as supplement-settlement with unconfirmed_supplement_never_consumes_its_due_key in retirement_qualification_requires_exact_retained_authority
+}
+
+pub fn the_erasure_stage_location_is_exact() {
+    let first = erasure_step_position(ErasureStep::Inventory);
+    let homes = erasure_step_position(ErasureStep::ReleaseHomes);
+    let last = erasure_step_position(ErasureStep::VerifyNoResidue);
+    assert(first == 0 && homes == 2 && last == 6); // checks erasure_position_rule as erasure-position with the_erasure_stage_location_is_exact in only_the_immediate_successor_can_advance
+}
+
+pub fn creation_requires_both_personal_identity_and_valid_receipt_id() {
+    let valid = new_receipt_identity_allowed(true, true);
+    let no_subject = new_receipt_identity_allowed(false, true);
+    let malformed = new_receipt_identity_allowed(true, false);
+    assert(valid && !no_subject && !malformed); // checks new_receipt_identity_rule as new-receipt-identity with creation_requires_both_personal_identity_and_valid_receipt_id in lease_writes_keep_the_exact_work_fields
+}
+
+pub fn a_new_receipt_starts_running_at_inventory_and_claim_fence_one() {
+    let initial = initial_erasure_state("requested");
+    assert(initial.status == AccountDeletionStatus::Running && initial.step == ErasureStep::Inventory // checks initial_erasure_state_rule as initial-erasure-state with a_new_receipt_starts_running_at_inventory_and_claim_fence_one in lease_writes_keep_the_exact_work_fields
+        && initial.work.lease.is_none() && initial.work.next_fence == 1 && initial.work.attempts == 0
+        && initial.work.ready_at@ == "requested"@ && initial.revision == 1 && initial.event_seq == 1);
+}
+
+pub fn a_provided_key_never_gains_managed_revocation_authority() {
+    let managed = retirement_provider_key_allowed(true, false);
+    let provided = retirement_provider_key_allowed(true, true);
+    let malformed = retirement_provider_key_allowed(false, false);
+    assert(managed && !provided && !malformed); // checks retirement_provider_key_rule as retirement-provider-key with a_provided_key_never_gains_managed_revocation_authority in retirement_qualification_requires_exact_retained_authority
+}
+
+pub fn a_late_credential_route_keeps_or_matches_the_pinned_connection() {
+    let absent = bind_retirement_credential_route(Some("pinned".to_owned()), None);
+    let matching = bind_retirement_credential_route(Some("pinned".to_owned()), Some(("pinned".to_owned(), true)));
+    let foreign = bind_retirement_credential_route(Some("pinned".to_owned()), Some(("foreign".to_owned(), true)));
+    let invalid = bind_retirement_credential_route(None, Some(("foreign".to_owned(), false)));
+    assert(absent.is_ok() && absent->Ok_0.is_some() && absent->Ok_0->Some_0@ == "pinned"@ // checks retirement_credential_route_rule as retirement-credential-route with a_late_credential_route_keeps_or_matches_the_pinned_connection in retirement_qualification_requires_exact_retained_authority
+        && matching.is_ok() && matching->Ok_0.is_some() && matching->Ok_0->Some_0@ == "pinned"@
+        && foreign.is_err() && invalid.is_err());
+}
+
+pub fn a_foreign_revocation_prevents_reusing_the_observed_late_key(key: u64) {
+    let allowed = allow_retirement_late_key(key, false);
+    let foreign = allow_retirement_late_key(9u64, true);
+    assert(allowed == Some(key) && foreign.is_none()); // checks retirement_foreign_revocation_rule as retirement-foreign-revocation with a_foreign_revocation_prevents_reusing_the_observed_late_key in retirement_qualification_requires_exact_retained_authority
+}
+
+pub fn only_an_unknown_store_commit_requests_exact_readback() {
+    let unknown = worker_store_error(AccountDeletionError::RecoveryRequired);
+    let stale = worker_store_error(AccountDeletionError::StaleFence);
+    let invalid = worker_store_error(AccountDeletionError::Invalid);
+    assert(unknown == (AccountDeletionError::RecoveryRequired, false, true) // checks worker_store_error_rule as worker-store-error with only_an_unknown_store_commit_requests_exact_readback in worker_publication_requires_exact_commit_and_completion
+        && stale == (AccountDeletionError::StaleFence, true, false)
+        && invalid == (AccountDeletionError::Invalid, false, false));
+}
+
+pub fn renewal_distinguishes_local_stale_fence_commit_conflict_and_uncertainty() {
+    let stale = worker_renewal_error(AccountDeletionError::StaleFence);
+    let conflict = worker_renewal_error(AccountDeletionError::Conflict);
+    let unknown = worker_renewal_error(AccountDeletionError::RecoveryRequired);
+    assert(stale == (AccountDeletionError::StaleFence, true, false) // checks worker_renewal_error_rule as worker-renewal-error with renewal_distinguishes_local_stale_fence_commit_conflict_and_uncertainty in worker_renewal_classifies_store_conflict_without_accepting_it
+        && conflict == (AccountDeletionError::Conflict, false, true)
+        && unknown == (AccountDeletionError::RecoveryRequired, false, false));
+}
+
+pub fn erasure_errors_keep_their_exact_message_and_dynamic_detail() {
+    let progress = account_deletion_error_message(&AccountDeletionError::InProgress);
+    let failure = AccountDeletionError::Store("fixture error".to_owned());
+    let stored = account_deletion_error_message(&failure);
+    assert(progress.0@ == "account deletion is in progress"@ && progress.1.is_none() // checks deletion_error_message_rule as deletion-error-message with erasure_errors_keep_their_exact_message_and_dynamic_detail in worker_renewal_classifies_store_conflict_without_accepting_it
+        && stored.0@ == "account deletion store unavailable: "@
+        && stored.1.is_some() && stored.1->Some_0@ == "fixture error"@);
+}
+
+pub fn terminal_commit_validates_exact_evidence_and_time(progress: u64) {
+    let absent = plan_receipt_write_evidence(true, None::<u64>, Some(9u64));
+    let missing_at = plan_receipt_write_evidence(true, Some(8u64), None::<u64>);
+    let exact = plan_receipt_write_evidence(true, Some(progress), Some(9u64));
+    let ordinary = plan_receipt_write_evidence(false, Some(progress), Some(9u64));
+    assert(absent == ReceiptWriteEvidence::InvalidCompletion && missing_at == ReceiptWriteEvidence::InvalidCompletion // checks receipt_write_evidence_rule as receipt-write-evidence with terminal_commit_validates_exact_evidence_and_time in durable_receipt_rejects_foreign_lease_and_event
+        && exact == (ReceiptWriteEvidence::ValidateCompletion { checkpoint: progress, committed_at: 9u64 })
+        && ordinary == ReceiptWriteEvidence::SaveProgress(progress));
 }
 
 }

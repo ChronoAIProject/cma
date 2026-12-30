@@ -36,28 +36,8 @@ impl std::fmt::Display for AccountDeletionId {
         f.write_str(&self.0)
     }
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ErasureStep {
-    Inventory,
-    RetireSandboxes,
-    ReleaseHomes,
-    EraseRecords,
-    EraseObjects,
-    RevokeCredentials,
-    VerifyNoResidue,
-}
-pub const ERASURE_ORDER: [ErasureStep; 7] = [
-    ErasureStep::Inventory,
-    ErasureStep::RetireSandboxes,
-    ErasureStep::ReleaseHomes,
-    ErasureStep::EraseRecords,
-    ErasureStep::EraseObjects,
-    ErasureStep::RevokeCredentials,
-    ErasureStep::VerifyNoResidue,
-];
 pub use crate::audit_policy::{ErasureBlock, ErasureFailureCode};
-pub use crate::work_policy::AccountDeletionStatus;
+pub use crate::work_policy::{AccountDeletionStatus, ErasureStep, ERASURE_ORDER};
 
 impl ErasureBlock {
     // formal: blocked — The digest library supplies the SHA-256 value for the exact identity selected by audit_policy::audit_subject. The write uses audit_policy::replace_audit_subject. | deletion_audit_removes_exactly_the_three_sandbox_ids
@@ -69,31 +49,21 @@ impl ErasureBlock {
         self
     }
 }
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum AccountDeletionError {
-    #[error("account deletion is unavailable")]
-    Unavailable,
-    #[error("irreversible deletion must be acknowledged")]
-    AcknowledgementRequired,
-    #[error("account deletion requires an owner session")]
-    RequiresOwnerSession,
-    #[error("account deletion was not found")]
-    NotFound,
-    #[error("account deletion changed")]
-    Conflict,
-    #[error("invalid account deletion transition")]
-    Invalid,
-    #[error("invalid idempotency key")]
-    InvalidIdempotencyKey,
-    #[error("account deletion lease is stale")]
-    StaleFence,
-    #[error("replay the same request to reconcile its commit")]
-    RecoveryRequired,
-    #[error("account deletion is in progress")]
-    InProgress,
-    #[error("account deletion store unavailable: {0}")]
-    Store(String),
+pub use crate::worker_policy::AccountDeletionError;
+
+impl std::fmt::Display for AccountDeletionError {
+    // formal: blocked — std::fmt::Formatter renders the prefix and optional payload from worker_policy::account_deletion_error_message. | worker_renewal_classifies_store_conflict_without_accepting_it
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (message, detail) = crate::worker_policy::account_deletion_error_message(self);
+        f.write_str(message)?;
+        if let Some(detail) = detail {
+            f.write_str(detail)?;
+        }
+        Ok(())
+    }
 }
+
+impl std::error::Error for AccountDeletionError {}
 pub use crate::erasure::ErasureInventory;
 pub use crate::work_policy::{ErasureLease, ErasureWork};
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

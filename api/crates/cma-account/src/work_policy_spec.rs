@@ -89,4 +89,20 @@ pub open spec fn erasure_status_write_rule<B>(
     }
 }
 
+pub open spec fn erasure_position_rule(step: ErasureStep, position: usize) -> bool {
+    &&& position < ERASURE_ORDER@.len()
+    &&& ERASURE_ORDER@[position as int] == step
+}
+
+pub open spec fn new_receipt_identity_rule(subject_present: bool, receipt_id_valid: bool, allowed: bool) -> bool {
+    !allowed <==> !subject_present || !receipt_id_valid
+}
+
+pub open spec fn initial_erasure_state_rule(requested_at: &str, initial: InitialErasureState) -> bool {
+    &&& initial.status == AccountDeletionStatus::Running
+    &&& initial.step == ErasureStep::Inventory
+    &&& first_work_rule(requested_at, initial.work)
+    &&& initial.revision == 1 && initial.event_seq == 1
+}
+
 }

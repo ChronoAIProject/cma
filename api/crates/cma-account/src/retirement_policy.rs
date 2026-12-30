@@ -228,3 +228,39 @@ pub fn plan_supplement_settlement<K>(valid_receipt: bool, key: K) -> SupplementS
         SupplementSettlement::Reject
     }
 }
+
+/// Only a validated managed key can become a credential revocation target.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retirement_provider_key_rule(valid_provider_id, provided_key, result)))]
+pub fn retirement_provider_key_allowed(valid_provider_id: bool, provided_key: bool) -> bool {
+    valid_provider_id && !provided_key
+}
+
+/// A supplied credential route is malformed or changes the captured connection.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub struct RetirementRouteRefused;
+
+/// A route can supply its service only when valid and consistent with an existing connection pin.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retirement_credential_route_rule(connection, route, result)))]
+pub fn bind_retirement_credential_route(
+    connection: Option<String>,
+    route: Option<(String, bool)>,
+) -> Result<Option<String>, RetirementRouteRefused> {
+    let Some((service, valid)) = route else {
+        return Ok(connection);
+    };
+    if !valid || matches!(&connection, Some(pinned) if pinned.as_str() != service.as_str()) {
+        return Err(RetirementRouteRefused);
+    }
+    Ok(Some(service))
+}
+
+/// Foreign revocation custody excludes even a locally observed key with the same provider identifier.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retirement_foreign_revocation_rule(late_key, foreign_revocation, result)))]
+pub fn allow_retirement_late_key<K>(late_key: K, foreign_revocation: bool) -> Option<K> {
+    if foreign_revocation {
+        None
+    } else {
+        Some(late_key)
+    }
+}

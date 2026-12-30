@@ -91,4 +91,24 @@ pub open spec fn supplement_settlement_rule<K>(valid_receipt: bool, key: K, resu
     }
 }
 
+pub open spec fn retirement_provider_key_rule(valid_provider_id: bool, provided_key: bool, result: bool) -> bool {
+    !result <==> !valid_provider_id || provided_key
+}
+
+pub open spec fn retirement_credential_route_rule(
+    connection: Option<String>, route: Option<(String, bool)>, result: Result<Option<String>, RetirementRouteRefused>,
+) -> bool {
+    let eligible = route.is_some() && route->Some_0.1
+        && (connection.is_none() || connection->Some_0@ == route->Some_0.0@);
+    &&& (result.is_err() <==> route.is_some() && !eligible)
+    &&& (route.is_none() ==> result == Ok(connection))
+    &&& (eligible ==> result.is_ok() && result->Ok_0.is_some()
+         && result->Ok_0->Some_0@ == route->Some_0.0@)
+}
+
+pub open spec fn retirement_foreign_revocation_rule<K>(late_key: K, foreign_revocation: bool, result: Option<K>) -> bool {
+    &&& (result.is_none() <==> foreign_revocation)
+    &&& (result.is_some() ==> result == Some(late_key))
+}
+
 }

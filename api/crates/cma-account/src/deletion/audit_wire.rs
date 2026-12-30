@@ -14,7 +14,7 @@ enum ErasureFailureCodeWire {
 }
 
 impl Serialize for ErasureFailureCode {
-    // formal: blocked — The Serde Serializer applies the original named wire fields and tags.
+    // formal: blocked — The Serde Serializer applies the original named wire fields and tags. | lease_and_audit_keep_the_existing_serde_layout
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let wire = match self {
             Self::Unavailable => ErasureFailureCodeWire::Unavailable,
@@ -28,7 +28,7 @@ impl Serialize for ErasureFailureCode {
 }
 
 impl<'de> Deserialize<'de> for ErasureFailureCode {
-    // formal: blocked — The Serde Deserializer restores the original wire fields and tags.
+    // formal: blocked — The Serde Deserializer restores the original wire fields and tags. | lease_and_audit_keep_the_existing_serde_layout
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         Ok(match ErasureFailureCodeWire::deserialize(deserializer)? {
             ErasureFailureCodeWire::Unavailable => Self::Unavailable,
@@ -91,7 +91,7 @@ enum ErasureBlockWire<Text, Classes> {
 }
 
 impl Serialize for ErasureBlock {
-    // formal: blocked — The Serde Serializer applies the original named wire fields and tags.
+    // formal: blocked — The Serde Serializer applies the original named wire fields and tags. | lease_and_audit_keep_the_existing_serde_layout
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let wire = match self {
             Self::OwnerAuthorityUnavailable => ErasureBlockWire::OwnerAuthorityUnavailable,
@@ -142,7 +142,7 @@ impl Serialize for ErasureBlock {
 }
 
 impl<'de> Deserialize<'de> for ErasureBlock {
-    // formal: blocked — The Serde Deserializer restores the original wire fields and tags.
+    // formal: blocked — The Serde Deserializer restores the original wire fields and tags. | lease_and_audit_keep_the_existing_serde_layout
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         Ok(
             match ErasureBlockWire::<String, Vec<String>>::deserialize(deserializer)? {

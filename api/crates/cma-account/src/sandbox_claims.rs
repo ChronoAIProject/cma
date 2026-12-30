@@ -15,10 +15,12 @@ pub fn without_sandbox_claim(mut filter: mongodb::bson::Document) -> mongodb::bs
     filter
 }
 
+// formal: blocked — BSON Document supplies the exact marker presence observations to the proved Channel marker rule. | channel_markers_hold_removal_even_when_null
 pub fn has_marker(document: &Document) -> bool {
     retained_channel_marker(channel_marker_fields().map(|field| document.contains_key(field)))
 }
 
+// formal: blocked — BSON Document inserts the absence filter for each field chosen by the proved marker list. | channel_markers_hold_removal_even_when_null
 pub fn exclude_markers(filter: &mut Document) {
     for field in channel_marker_fields() {
         filter.insert(field, doc! {"$exists": false});

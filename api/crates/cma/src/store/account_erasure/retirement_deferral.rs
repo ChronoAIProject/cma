@@ -21,11 +21,11 @@ use cma_account::erasure::{
     RetirementCredentials,
 };
 use cma_account::retirement_policy::{
-    late_credential_discovery_allowed, late_credential_issuance_allowed,
-    plan_retirement_credential_action, plan_retirement_parent, plan_retirement_reference,
-    retirement_seal_permission, RetirementAdmission, RetirementCredentialAction,
-    RetirementCredentialObservation, RetirementParent, RetirementReference,
-    RetirementReferenceAction,
+    allow_retirement_late_key, bind_retirement_credential_route, late_credential_discovery_allowed,
+    late_credential_issuance_allowed, plan_retirement_credential_action, plan_retirement_parent,
+    plan_retirement_reference, retirement_provider_key_allowed, retirement_seal_permission,
+    RetirementAdmission, RetirementCredentialAction, RetirementCredentialObservation,
+    RetirementParent, RetirementReference, RetirementReferenceAction,
 };
 use cma_service_migrations::atomic_lifecycle::OUTBOX_DEBTS;
 use layer2_core::{
@@ -402,7 +402,7 @@ async fn late_key(
     };
     // Old revocation rows omit the material generation. A foreign owner with
     // the same key cannot supply or inherit the new obligation's authority.
-    if majority_collection::<Document>(db, SANDBOX_CREDENTIAL_REVOCATIONS)
+    let foreign = majority_collection::<Document>(db, SANDBOX_CREDENTIAL_REVOCATIONS)
         .find_one(
             doc! {"sandbox_id": sandbox.id.as_str(), "provider_key_id": key,
             "owner": {"$ne": sandbox.owner.as_str()}},
@@ -411,11 +411,8 @@ async fn late_key(
         .session(session)
         .await
         .map_err(ApplyError::Driver)?
-        .is_some()
-    {
-        return Ok(None);
-    }
-    Ok(Some(late))
+        .is_some();
+    Ok(allow_retirement_late_key(late, foreign))
 }
 
 impl LateKey {
@@ -433,7 +430,10 @@ impl LateKey {
         else {
             return Ok(None);
         };
-        if !cma_auth::auth::keys::valid_provider_key_id(key) || key.starts_with("provided-") {
+        if !retirement_provider_key_allowed(
+            cma_auth::auth::keys::valid_provider_key_id(key),
+            key.starts_with("provided-"),
+        ) {
             return Ok(None);
         }
         let generation = i64::try_from(issuance.generation)
@@ -457,22 +457,23 @@ impl LateKey {
                     .map_err(|_| invalid("retirement credential grant"))?,
             );
         }
-        let mut connection = captured_connection
+        let connection = captured_connection
             .map(str::to_owned)
             .or_else(|| crate::sandbox::issuance_connection_ref(sandbox, issuance));
-        if let Some(route) = route.filter(|route| **route != Bson::Null) {
-            let route =
+        let route = route
+            .filter(|route| **route != Bson::Null)
+            .map(|route| {
                 bson::deserialize_from_bson::<layer3_adapter::GithubCredentialRoute>(route.clone())
-                    .map_err(|_| invalid("retirement credential route"))?;
-            if !route.is_valid()
-                || connection
-                    .as_ref()
-                    .is_some_and(|pinned| pinned != &route.service_id)
-            {
-                return Ok(None);
-            }
-            connection = Some(route.service_id);
-        }
+                    .map_err(|_| invalid("retirement credential route"))
+            })
+            .transpose()?
+            .map(|route| {
+                let valid = route.is_valid();
+                (route.service_id, valid)
+            });
+        let Ok(connection) = bind_retirement_credential_route(connection, route) else {
+            return Ok(None);
+        };
         if let Some(connection) = connection {
             captured.insert("connection_ref", connection);
         }

@@ -1,6 +1,6 @@
 //! Serde representation of the account receipt's work fields.
 
-use super::{AccountDeletionStatus, ErasureInventory, ErasureLease, ErasureWork};
+use super::{AccountDeletionStatus, ErasureInventory, ErasureLease, ErasureStep, ErasureWork};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::BTreeMap;
 
@@ -14,7 +14,7 @@ struct ErasureLeaseWire<Text> {
 }
 
 impl Serialize for ErasureLease {
-    // formal: blocked — The Serde Serializer applies the original named wire fields and tags.
+    // formal: blocked — The Serde Serializer applies the original named wire fields and tags. | lease_and_audit_keep_the_existing_serde_layout
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         ErasureLeaseWire {
             holder: self.holder.as_str(),
@@ -27,7 +27,7 @@ impl Serialize for ErasureLease {
 }
 
 impl<'de> Deserialize<'de> for ErasureLease {
-    // formal: blocked — The Serde Deserializer restores the original wire fields and tags.
+    // formal: blocked — The Serde Deserializer restores the original wire fields and tags. | lease_and_audit_keep_the_existing_serde_layout
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let wire = ErasureLeaseWire::<String>::deserialize(deserializer)?;
         Ok(Self {
@@ -54,7 +54,7 @@ struct ErasureWorkWire<Text, Lease> {
 }
 
 impl Serialize for ErasureWork {
-    // formal: blocked — The Serde Serializer applies the original named wire fields and tags.
+    // formal: blocked — The Serde Serializer applies the original named wire fields and tags. | lease_and_audit_keep_the_existing_serde_layout
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         ErasureWorkWire {
             ready_at: self.ready_at.as_str(),
@@ -67,7 +67,7 @@ impl Serialize for ErasureWork {
 }
 
 impl<'de> Deserialize<'de> for ErasureWork {
-    // formal: blocked — The Serde Deserializer restores the original wire fields and tags.
+    // formal: blocked — The Serde Deserializer restores the original wire fields and tags. | lease_and_audit_keep_the_existing_serde_layout
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let wire = ErasureWorkWire::<String, ErasureLease>::deserialize(deserializer)?;
         Ok(Self {
@@ -168,5 +168,48 @@ impl<'de> Deserialize<'de> for AccountDeletionStatus {
                 AccountDeletionStatusWire::Completed => Self::Completed,
             },
         )
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename = "ErasureStep", rename_all = "snake_case")]
+enum ErasureStepWire {
+    Inventory,
+    RetireSandboxes,
+    ReleaseHomes,
+    EraseRecords,
+    EraseObjects,
+    RevokeCredentials,
+    VerifyNoResidue,
+}
+
+impl Serialize for ErasureStep {
+    // formal: blocked — Serde Serializer writes the original persisted erasure step tags. | only_the_immediate_successor_can_advance
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let wire = match self {
+            Self::Inventory => ErasureStepWire::Inventory,
+            Self::RetireSandboxes => ErasureStepWire::RetireSandboxes,
+            Self::ReleaseHomes => ErasureStepWire::ReleaseHomes,
+            Self::EraseRecords => ErasureStepWire::EraseRecords,
+            Self::EraseObjects => ErasureStepWire::EraseObjects,
+            Self::RevokeCredentials => ErasureStepWire::RevokeCredentials,
+            Self::VerifyNoResidue => ErasureStepWire::VerifyNoResidue,
+        };
+        wire.serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for ErasureStep {
+    // formal: blocked — Serde Deserializer recognizes the original persisted erasure step tags. | only_the_immediate_successor_can_advance
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(match ErasureStepWire::deserialize(deserializer)? {
+            ErasureStepWire::Inventory => Self::Inventory,
+            ErasureStepWire::RetireSandboxes => Self::RetireSandboxes,
+            ErasureStepWire::ReleaseHomes => Self::ReleaseHomes,
+            ErasureStepWire::EraseRecords => Self::EraseRecords,
+            ErasureStepWire::EraseObjects => Self::EraseObjects,
+            ErasureStepWire::RevokeCredentials => Self::RevokeCredentials,
+            ErasureStepWire::VerifyNoResidue => Self::VerifyNoResidue,
+        })
     }
 }

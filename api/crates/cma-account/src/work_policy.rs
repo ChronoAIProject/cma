@@ -140,7 +140,10 @@ pub fn account_erasure_fence_admission(
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures erasure_active_status_rule(status, result)))]
 pub fn account_erasure_status_active(status: AccountDeletionStatus) -> bool {
-    matches!(status, AccountDeletionStatus::Running | AccountDeletionStatus::Blocked)
+    matches!(
+        status,
+        AccountDeletionStatus::Running | AccountDeletionStatus::Blocked
+    )
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures erasure_rearm_admission_rule(status, result)))]
@@ -170,5 +173,69 @@ pub fn apply_erasure_status_write<B>(
             *status = AccountDeletionStatus::Running;
             *block = None;
         }
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ErasureStep {
+    Inventory,
+    RetireSandboxes,
+    ReleaseHomes,
+    EraseRecords,
+    EraseObjects,
+    RevokeCredentials,
+    VerifyNoResidue,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const ERASURE_ORDER: [ErasureStep; 7] = [
+    ErasureStep::Inventory,
+    ErasureStep::RetireSandboxes,
+    ErasureStep::ReleaseHomes,
+    ErasureStep::EraseRecords,
+    ErasureStep::EraseObjects,
+    ErasureStep::RevokeCredentials,
+    ErasureStep::VerifyNoResidue,
+];
+
+/// Bind a persisted step to its position in the fixed erasure lifecycle.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures erasure_position_rule(step, result)))]
+pub fn erasure_step_position(step: ErasureStep) -> usize {
+    match step {
+        ErasureStep::Inventory => 0,
+        ErasureStep::RetireSandboxes => 1,
+        ErasureStep::ReleaseHomes => 2,
+        ErasureStep::EraseRecords => 3,
+        ErasureStep::EraseObjects => 4,
+        ErasureStep::RevokeCredentials => 5,
+        ErasureStep::VerifyNoResidue => 6,
+    }
+}
+
+/// A new receipt requires the actual requester's personal identifier and a valid receipt ID.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures new_receipt_identity_rule(subject_present, receipt_id_valid, result)))]
+pub fn new_receipt_identity_allowed(subject_present: bool, receipt_id_valid: bool) -> bool {
+    subject_present && receipt_id_valid
+}
+
+/// Starting state for an admitted erasure receipt.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct InitialErasureState {
+    pub status: AccountDeletionStatus,
+    pub step: ErasureStep,
+    pub work: ErasureWork,
+    pub revision: u64,
+    pub event_seq: u64,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures initial_erasure_state_rule(requested_at, result)))]
+pub fn initial_erasure_state(requested_at: &str) -> InitialErasureState {
+    InitialErasureState {
+        status: AccountDeletionStatus::Running,
+        step: ErasureStep::Inventory,
+        work: first_work(requested_at),
+        revision: 1,
+        event_seq: 1,
     }
 }
