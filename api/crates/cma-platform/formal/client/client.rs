@@ -1487,7 +1487,7 @@ pub fn check_summary_publication_row(previous: u8, lookahead: bool) {
     let older = summary_publication_row(1, false);
     assert(older matches Ok((2, SummaryPublicationRow::Older)));
     let excess = summary_publication_row(2, true);
-    assert(excess == Err("profile summary revision is outside its source page"));
+    assert(excess is Err && excess->Err_0@ == "profile summary revision is outside its source page"@);
     let result = summary_publication_row(previous, lookahead);
     assert(result.is_err() == (previous >= 2));
     if let Ok((count, action)) = result {
@@ -1499,14 +1499,18 @@ pub fn check_summary_publication_row(previous: u8, lookahead: bool) {
 }
 
 pub fn check_summary_publication_source(actual: Option<&str>, current: Option<&str>) {
+    proof {
+        reveal_strlit("a");
+        reveal_strlit("b");
+    }
     let absent = summary_publication_source(None, Some("a"));
-    assert(absent == Err("profile summary revision has the wrong source")); // checks summary_publication_source_rule with check_summary_publication_source in profile_summary_reader::summary_rows_preserve_refusal_precedence_and_strict_order
+    assert(absent is Err && absent->Err_0@ == "profile summary revision has the wrong source"@); // checks summary_publication_source_rule with check_summary_publication_source in profile_summary_reader::summary_rows_preserve_refusal_precedence_and_strict_order
     let match_id = summary_publication_source(Some("a"), Some("a"));
-    assert(match_id == Ok(()));
+    assert(match_id is Ok);
     let missing = summary_publication_source(None, None);
-    assert(missing == Ok(()));
+    assert(missing is Ok);
     let wrong = summary_publication_source(Some("b"), Some("a"));
-    assert(wrong == Err("profile summary revision has the wrong source"));
+    assert(wrong is Err && wrong->Err_0@ == "profile summary revision has the wrong source"@);
     let result = summary_publication_source(actual, current);
     if let (Some(actual), Some(current)) = (actual, current) {
         assert(result.is_ok() == (actual@ == current@));
@@ -1516,13 +1520,13 @@ pub fn check_summary_publication_source(actual: Option<&str>, current: Option<&s
 
 pub fn check_summary_revision_order(previous: Option<u32>, revision: u32) {
     let equal = summary_revision_order(Some(7), 7);
-    assert(equal == Err("profile summary revisions are not newest first")); // checks summary_revision_order_rule with check_summary_revision_order in profile_summary_reader::summary_rows_preserve_refusal_precedence_and_strict_order
+    assert(equal is Err && equal->Err_0@ == "profile summary revisions are not newest first"@); // checks summary_revision_order_rule with check_summary_revision_order in profile_summary_reader::summary_rows_preserve_refusal_precedence_and_strict_order
     let descending = summary_revision_order(Some(7), 6);
-    assert(descending == Ok(()));
+    assert(descending is Ok);
     let initial = summary_revision_order(None, u32::MAX);
-    assert(initial == Ok(()));
+    assert(initial is Ok);
     let ascending = summary_revision_order(Some(7), 8);
-    assert(ascending == Err("profile summary revisions are not newest first"));
+    assert(ascending is Err && ascending->Err_0@ == "profile summary revisions are not newest first"@);
     let result = summary_revision_order(previous, revision);
     assert(previous is None ==> result.is_ok());
     if let Some(previous) = previous {
@@ -1548,14 +1552,18 @@ pub fn check_summary_id_before(previous: &[u8], id: &[u8]) {
 }
 
 pub fn check_summary_profile_row(count: usize, limit: u16, actual: Option<&str>, owner: &str) {
+    proof {
+        reveal_strlit("other");
+        reveal_strlit("owner");
+    }
     let wrong_owner = summary_profile_row(1, 1, Some("other"), "owner");
-    assert(wrong_owner == Err("profile summary is outside its owner page")); // checks summary_profile_row_rule with check_summary_profile_row in profile_summary_reader::summary_rows_preserve_refusal_precedence_and_strict_order
+    assert(wrong_owner is Err && wrong_owner->Err_0@ == "profile summary is outside its owner page"@); // checks summary_profile_row_rule with check_summary_profile_row in profile_summary_reader::summary_rows_preserve_refusal_precedence_and_strict_order
     let lookahead = summary_profile_row(1, 1, Some("owner"), "owner");
-    assert(lookahead == Ok(()));
+    assert(lookahead is Ok);
     let excess = summary_profile_row(2, 1, Some("owner"), "owner");
-    assert(excess == Err("profile summary is outside its owner page"));
+    assert(excess is Err && excess->Err_0@ == "profile summary is outside its owner page"@);
     let missing = summary_profile_row(0, 1, None, "owner");
-    assert(missing == Err("profile summary is outside its owner page"));
+    assert(missing is Err && missing->Err_0@ == "profile summary is outside its owner page"@);
     let result = summary_profile_row(count, limit, actual, owner);
     assert(result.is_ok() ==> count <= limit && actual.is_some() && actual->Some_0@ == owner@);
 }
