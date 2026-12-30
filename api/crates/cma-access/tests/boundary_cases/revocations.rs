@@ -6,6 +6,7 @@ use std::{
 
 use cma_access::{
     revocations::{
+        next_retained_ordinal,
         revocation_effects_supported, revocation_members_supported, unix_millis, EffectEvidence,
         ExecutionError, ExecutionResult, FrozenRevocation, ResourceRevocationService,
         RevocationEffect, RevocationLedger, RevocationMember, RevocationRecord, RevocationStage,
@@ -36,6 +37,7 @@ struct Operation {
     erased: BTreeSet<u32>,
     receipt: Option<u32>,
     revision: u64,
+    deadline_unix_ms: u64,
 }
 
 fn operation(members: u32, erased: &[u32], receipt: Option<u32>) -> Operation {
@@ -56,6 +58,7 @@ fn operation(members: u32, erased: &[u32], receipt: Option<u32>) -> Operation {
         erased: erased.iter().copied().collect(),
         receipt,
         revision: 5,
+        deadline_unix_ms: 100,
     }
 }
 
@@ -70,7 +73,7 @@ impl RevocationRecord for Operation {
             epoch: wire::Generation::new(1).unwrap(),
             members: self.members,
             frozen_at_unix_ms: 0,
-            deadline_unix_ms: 100,
+            deadline_unix_ms: self.deadline_unix_ms,
         }
     }
 
@@ -89,11 +92,8 @@ impl RevocationRecord for Operation {
     fn validate(&self) -> ExecutionResult<()> {
         Ok(())
     }
-    fn next_retained_ordinal(&self, after: u32) -> Option<u32> {
-        (after + 1..=self.members).find(|ordinal| !self.erased.contains(ordinal))
-    }
     fn deadline_exceeded_at(&self, now: u64) -> ExecutionResult<bool> {
-        Ok(self.receipt.is_none() && now >= 100)
+        Ok(self.receipt.is_none() && now >= self.deadline_unix_ms)
     }
 }
 
@@ -164,7 +164,7 @@ impl RevocationEffect for Effect {
 struct Script {
     begin: Mutex<Option<ExecutionResult<Operation>>>,
     reads: Mutex<VecDeque<ExecutionResult<Operation>>>,
-    pages: Mutex<VecDeque<Vec<Member>>>,
+    pages: Mutex<VecDeque<(u32, Vec<Member>)>>,
     effects: Mutex<VecDeque<(u32, Vec<Effect>)>>,
 }
 
@@ -217,14 +217,15 @@ impl RevocationLedger for &Script {
         limit: u32,
     ) -> ExecutionResult<Vec<Member>> {
         assert_eq!(id.as_str(), OPERATION);
-        assert_eq!(after, 0);
         assert_eq!(limit, 32);
-        Ok(self
+        let (expected_after, members) = self
             .pages
             .lock()
             .unwrap()
             .pop_front()
-            .expect("unexpected evidence read"))
+            .expect("unexpected evidence read");
+        assert_eq!(after, expected_after);
+        Ok(members)
     }
 
     async fn effects_for(
@@ -256,6 +257,15 @@ async fn status(
 async fn status_with_effects(
     reads: Vec<ExecutionResult<Operation>>,
     pages: Vec<Vec<Member>>,
+    effects: Vec<(u32, Vec<Effect>)>,
+) -> ExecutionResult<cma_access::revocations::RevocationStatus<u32>> {
+    let pages = pages.into_iter().map(|page| (0, page)).collect();
+    status_with_cursors(reads, pages, effects).await
+}
+
+async fn status_with_cursors(
+    reads: Vec<ExecutionResult<Operation>>,
+    pages: Vec<(u32, Vec<Member>)>,
     effects: Vec<(u32, Vec<Effect>)>,
 ) -> ExecutionResult<cma_access::revocations::RevocationStatus<u32>> {
     let ledger = Script {
@@ -359,6 +369,47 @@ async fn status_requires_a_complete_cohort_before_publishing_receipt() {
             assert_eq!(result.err(), Some(ExecutionError::EvidenceMismatch));
         }
     }
+}
+
+#[tokio::test]
+async fn status_walks_retained_ordinals_through_an_erased_tail() {
+    let erased = [1, 3, 4];
+    assert_eq!(next_retained_ordinal(0, 4, &erased), Some(2));
+    assert_eq!(next_retained_ordinal(2, 4, &erased), None);
+    assert_eq!(next_retained_ordinal(u32::MAX, u32::MAX, &erased), None);
+    let member = || Member {
+        ordinal: 2,
+        epoch: 1,
+        stopped: true,
+        effects: None,
+    };
+    let current = || Ok(operation(4, &erased, Some(57)));
+    let complete = status_with_cursors(
+        vec![current(), current()],
+        vec![(0, vec![member()]), (2, vec![])],
+        vec![],
+    )
+    .await
+    .unwrap();
+    assert_eq!(complete.stage, RevocationStage::Effective);
+    assert_eq!(complete.participants, 4);
+    assert_eq!(complete.stopped, 4);
+    assert_eq!(complete.receipt, Some(57));
+
+    assert_eq!(
+        status(vec![current(), current()], vec![vec![]]).await.err(),
+        Some(ExecutionError::Corrupt)
+    );
+    let erased_member = Member {
+        ordinal: 1,
+        ..member()
+    };
+    assert_eq!(
+        status(vec![current(), current()], vec![vec![erased_member]])
+            .await
+            .err(),
+        Some(ExecutionError::EvidenceMismatch)
+    );
 }
 
 #[tokio::test]
@@ -506,6 +557,37 @@ async fn status_retries_only_monotone_erasure_of_the_same_operation() {
 }
 
 #[tokio::test]
+async fn status_refuses_changes_to_frozen_bounds() {
+    let mut changed_watermark = operation(0, &[], None);
+    changed_watermark.key.watermark = wire::Generation::new(3).unwrap();
+    let mut changed_deadline = operation(0, &[], None);
+    changed_deadline.deadline_unix_ms = 101;
+    for current in [changed_watermark, changed_deadline] {
+        let result = status(vec![Ok(operation(0, &[], None)), Ok(current)], vec![]).await;
+        assert_eq!(result.err(), Some(ExecutionError::EvidenceMismatch));
+    }
+}
+
+#[tokio::test]
+async fn status_refuses_replaced_erasure_ordinals_even_when_the_count_agrees() {
+    let retained = Member {
+        ordinal: 2,
+        epoch: 1,
+        stopped: true,
+        effects: None,
+    };
+    let result = status(
+        vec![
+            Ok(operation(2, &[1], Some(57))),
+            Ok(operation(2, &[2], Some(57))),
+        ],
+        vec![vec![retained]],
+    )
+    .await;
+    assert_eq!(result.err(), Some(ExecutionError::EvidenceMismatch));
+}
+
+#[tokio::test]
 async fn status_counts_only_retained_effects_without_a_terminal_outcome() {
     let opaque = |value| wire::OpaqueId::new(value).unwrap();
     let registration = wire::Digest::new(ORIGIN).unwrap();
@@ -611,6 +693,11 @@ async fn status_counts_only_retained_effects_without_a_terminal_outcome() {
         {
             let mut foreign = effect(1, None);
             foreign.execution.command_id = opaque("other");
+            vec![foreign]
+        },
+        {
+            let mut foreign = effect(1, Some(wire::EffectOutcome::CommitConfirmed));
+            foreign.execution.receiver.boot = opaque("other-boot");
             vec![foreign]
         },
         {

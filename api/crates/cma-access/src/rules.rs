@@ -1,7 +1,7 @@
 //! Decisions over facts captured by the access services.
 
 use cma_runtime_wire::resource_execution_protocol::{
-    EffectOutcome, ExecutionBasisV1, IndependentAuthorityV1, ProtectedCapability,
+    Digest, EffectOutcome, ExecutionBasisV1, ExecutionKey, Generation, IndependentAuthorityV1, MemberKey, ProtectedCapability,
 };
 use cma_sandbox_domain::access_audit::ResourceAuthorizationAudit;
 use cma_types::{
@@ -12,12 +12,24 @@ use cma_types::{
     AgentId, Capability, SandboxId, SubjectId,
 };
 
-use crate::{audit::AuditResource, binding::BindingLineage, revocations::ExecutionError};
+use crate::{audit::AuditResource, binding::BindingLineage, revocations::{ExecutionError, FrozenRevocation}};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("rules_spec.rs");
+
+// Ordinary Rust erases these proof hints. The specification imports Verus's macro.
+mod proof_annotations {
+    #[allow(unused_macros)]
+    macro_rules! proof {
+        ($($tokens:tt)*) => {};
+    }
+    pub(super) use proof;
+}
+
+#[allow(unused_imports)]
+use proof_annotations::*;
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum OpeningTask<T> {
@@ -266,6 +278,37 @@ pub enum PageAction {
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const MAX_PAGE_MEMBERS: u32 = 32;
 
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures erased_member_count_result(count, out)))]
+pub fn erased_member_count(count: usize) -> Result<u32, ExecutionError> {
+    if count > u32::MAX as usize {
+        return Err(ExecutionError::Corrupt);
+    }
+    Ok(count as u32)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures next_retained_ordinal_result(after, frozen, erased@, out)))]
+pub fn next_retained_ordinal(after: u32, frozen: u32, erased: &[u32]) -> Option<u32> {
+    let mut ordinal = after;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            after <= ordinal,
+            forall |member: u32| after < member <= ordinal ==> #[trigger] erased@.contains(member),
+        decreases frozen as int - ordinal
+    ))]
+    while ordinal < frozen {
+        let next = ordinal + 1;
+        let removed = erased.contains(&next);
+        proof! {
+            assert(removed == erased@.contains(next));
+        }
+        if !removed {
+            return Some(next);
+        }
+        ordinal = next;
+    }
+    None
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures page_action(size, awaiting_member, out)))]
 pub fn revocation_page(size: usize, awaiting_member: bool) -> PageAction {
     if size == 0 && !awaiting_member {
@@ -278,9 +321,14 @@ pub fn revocation_page(size: usize, awaiting_member: bool) -> PageAction {
 }
 
 // Rule — Accept only the next retained ordinal from the frozen revocation epoch.
-#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures retained_member_rule(expected, observed, epoch_matches, out)))]
-pub fn revocation_member(expected: Option<u32>, observed: u32, epoch_matches: bool) -> bool {
-    matches!(expected, Some(next) if next == observed) && epoch_matches
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures retained_member_rule(expected, observed, member_epoch, frozen_epoch, out)))]
+pub fn revocation_member(
+    expected: Option<u32>,
+    observed: u32,
+    member_epoch: Generation,
+    frozen_epoch: Generation,
+) -> bool {
+    matches!(expected, Some(next) if next == observed) && member_epoch.get() == frozen_epoch.get()
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -331,19 +379,59 @@ pub fn require_revocation_id(requested: &str, observed: &str) -> Result<(), Exec
 
 // Rule — Advance once for the next effect and retain exactly the count of
 // unresolved effects in the observed prefix.
-#[cfg_attr(verus_keep_ghost, verus_spec(out => requires unresolved <= after, ensures retained_effect(member_matches, sequence, after, frozen_effects, terminal, unresolved, out)))]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct RevocationEffectIdentity<'a> {
+    pub registration: &'a Digest,
+    pub grant: &'a ExecutionBasisV1,
+    pub execution: &'a ExecutionKey,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct RevocationMemberIdentity<'a> {
+    pub registration: &'a Digest,
+    pub basis: &'a ExecutionBasisV1,
+    pub member: &'a MemberKey,
+    pub effect_count: u32,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(out => requires unresolved <= after, ensures retained_effect(effect, member, sequence, after, outcome, unresolved, out)))]
 pub fn revocation_effect(
-    member_matches: bool,
+    effect: RevocationEffectIdentity<'_>,
+    member: RevocationMemberIdentity<'_>,
     sequence: u64,
     after: u32,
-    frozen_effects: u32,
-    terminal: bool,
+    outcome: Option<EffectOutcome>,
     unresolved: u32,
 ) -> Option<(u32, u32)> {
-    if !member_matches || after >= frozen_effects || sequence != u64::from(after) + 1 {
+    if after >= member.effect_count {
         return None;
     }
-    Some((after + 1, unresolved + if terminal { 0 } else { 1 }))
+    let next = after + 1;
+    let execution_matches = match member.member {
+        MemberKey::Execution { execution } => {
+            effect.execution.command_id.as_str() == execution.command_id.as_str()
+                && effect.execution.command_fingerprint.as_str()
+                    == execution.command_fingerprint.as_str()
+                && effect.execution.dispatch_sequence.get() == execution.dispatch_sequence.get()
+                && effect.execution.prompt_id.as_str() == execution.prompt_id.as_str()
+                && effect.execution.turn_id.as_str() == execution.turn_id.as_str()
+                && effect.execution.agent_id.as_str() == execution.agent_id.as_str()
+                && effect.execution.receiver.same_receiver(&execution.receiver)
+                && effect.execution.attempt.get() == execution.attempt.get()
+        }
+        MemberKey::Release { .. } => false,
+    };
+    if sequence != u64::from(next)
+        || effect.registration.as_str() != member.registration.as_str()
+        || matching_release_basis(effect.grant, member.basis).is_err()
+        || !execution_matches
+    {
+        return None;
+    }
+    let outstanding = unresolved + if revocation_effect_terminal(outcome) { 0 } else { 1 };
+    Some((next, outstanding))
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -354,15 +442,47 @@ pub enum RevocationRefresh {
     Retry,
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures refresh_action(same_identity, same_erasure, monotone_erasure, out)))]
-pub fn revocation_refresh(
-    same_identity: bool,
-    same_erasure: bool,
-    monotone_erasure: bool,
-) -> RevocationRefresh {
-    if !same_identity || !monotone_erasure {
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures frozen_revocation_metadata_matches(previous, current, out)))]
+pub fn same_frozen_revocation<I>(
+    previous: &FrozenRevocation<'_, I>,
+    current: &FrozenRevocation<'_, I>,
+) -> bool {
+    let previous_key = previous.key;
+    let current_key = current.key;
+    previous_key.operation_id.as_str() == current_key.operation_id.as_str()
+        && previous_key.family.origin.as_str() == current_key.family.origin.as_str()
+        && previous_key.family.share_id.as_str() == current_key.family.share_id.as_str()
+        && previous_key.family.generation.get() == current_key.family.generation.get()
+        && previous_key.watermark.get() == current_key.watermark.get()
+        && previous.epoch.get() == current.epoch.get()
+        && previous.members == current.members
+        && previous.frozen_at_unix_ms == current.frozen_at_unix_ms
+        && previous.deadline_unix_ms == current.deadline_unix_ms
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures erased_ordinals_preserved(previous@, current@, out)))]
+pub fn preserves_erased_ordinals(previous: &[u32], current: &[u32]) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= previous@.len(),
+            forall |i: int| 0 <= i < index ==> current@.contains(#[trigger] previous@[i]),
+        decreases previous.len() - index
+    ))]
+    while index < previous.len() {
+        if !current.contains(&previous[index]) {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures refresh_action(previous@, current@, out)))]
+pub fn revocation_refresh(previous: &[u32], current: &[u32]) -> RevocationRefresh {
+    if !preserves_erased_ordinals(previous, current) {
         RevocationRefresh::Mismatch
-    } else if same_erasure {
+    } else if preserves_erased_ordinals(current, previous) {
         RevocationRefresh::Reuse
     } else {
         RevocationRefresh::Retry

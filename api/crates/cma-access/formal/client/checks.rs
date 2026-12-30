@@ -1,5 +1,6 @@
-use cma_access::{audit::AuditResource, binding::BindingLineage, revocations::ExecutionError};
-use cma_runtime_wire::resource_execution_protocol::{Digest, EffectOutcome, ExecutionBasisV1, IndependentAuthorityV1, ProtectedCapability};
+use vstd::string::StringSliceAdditionalSpecFns;
+use cma_access::{audit::AuditResource, binding::BindingLineage, revocations::{ExecutionError, FrozenRevocation}};
+use cma_runtime_wire::resource_execution_protocol::{digest_text, number, opaque_id_text, Digest, EffectOutcome, ExecutionBasisV1, ExecutionKey, Generation, GrantFamilyKey, IndependentAuthorityV1, MemberKey, OpaqueId, ProtectedCapability, RevocationKeyV1};
 
 use cma_types::{
     resource_access::{
@@ -501,14 +502,16 @@ pub fn check_opening_authorization_rule() {
     assert(foreign_read == OpeningAuthorization::Snapshot { require_local: true });
 }
 
-pub fn check_retained_member_rule() {
-    let wrong_epoch = revocation_member(Some(1), 1, false);
+pub fn check_retained_member_rule(frozen_epoch: Generation, foreign_epoch: Generation)
+    requires number(foreign_epoch) != number(frozen_epoch),
+{
+    let wrong_epoch = revocation_member(Some(1), 1, foreign_epoch, frozen_epoch);
     assert(!wrong_epoch); // checks retained_member_rule with check_retained_member_rule in revocations::status_refuses_a_missing_ordinal_or_foreign_epoch
-    let skipped = revocation_member(Some(1), 2, true);
+    let skipped = revocation_member(Some(1), 2, frozen_epoch, frozen_epoch);
     assert(!skipped);
-    let last = revocation_member(Some(2), 2, true);
+    let last = revocation_member(Some(2), 2, frozen_epoch, frozen_epoch);
     assert(last);
-    let excess = revocation_member(None, 2, true);
+    let excess = revocation_member(None, 2, frozen_epoch, frozen_epoch);
     assert(!excess);
 }
 
@@ -761,18 +764,42 @@ pub fn check_revocation_matching_id() {
     assert(same == Ok(()));
 }
 
-pub fn check_retained_effect() {
-    let terminal = revocation_effect(true, 2, 1, 2, true, 1);
+pub fn check_retained_effect(
+    registration: &Digest, foreign: &Digest, basis: &ExecutionBasisV1,
+    foreign_basis: &ExecutionBasisV1, key: &MemberKey, foreign_execution: &ExecutionKey,
+)
+    requires
+        digest_text(registration) != digest_text(foreign),
+        basis is Share,
+        foreign_basis is IndependentOwner,
+        match key {
+            MemberKey::Execution { execution } =>
+                opaque_id_text(&execution.command_id) != opaque_id_text(&foreign_execution.command_id),
+            _ => false,
+        },
+{
+    let MemberKey::Execution { execution } = key else { return; };
+    let member = RevocationMemberIdentity { registration, basis, member: key, effect_count: 2 };
+    let effect = RevocationEffectIdentity { registration, grant: basis, execution };
+    let terminal = revocation_effect(effect, member, 2, 1, Some(EffectOutcome::CommitConfirmed), 1);
     assert(terminal == Some((2, 1))); // checks retained_effect as retained_effect with check_retained_effect in revocations::status_counts_only_retained_effects_without_a_terminal_outcome
-    let pending = revocation_effect(true, 1, 0, 2, false, 0);
+    let pending = revocation_effect(effect, member, 1, 0, None, 0);
     assert(pending == Some((1, 1)));
-    let foreign = revocation_effect(false, 1, 0, 2, false, 0);
-    assert(foreign.is_none());
-    let skipped = revocation_effect(true, 2, 0, 2, false, 0);
+    let foreign_registration = RevocationEffectIdentity { registration: foreign, grant: basis, execution };
+    let result = revocation_effect(foreign_registration, member, 1, 0, None, 0);
+    assert(result.is_none());
+    let foreign_grant = RevocationEffectIdentity { registration, grant: foreign_basis, execution };
+    let result = revocation_effect(foreign_grant, member, 1, 0, None, 0);
+    assert(result.is_none());
+    let foreign_key = RevocationEffectIdentity { registration, grant: basis, execution: foreign_execution };
+    let result = revocation_effect(foreign_key, member, 1, 0, None, 0);
+    assert(result.is_none());
+    let skipped = revocation_effect(effect, member, 2, 0, None, 0);
     assert(skipped.is_none());
-    let last = revocation_effect(true, 4_294_967_295, u32::MAX - 1, u32::MAX, false, u32::MAX - 1);
+    let full = RevocationMemberIdentity { registration, basis, member: key, effect_count: u32::MAX };
+    let last = revocation_effect(effect, full, 4_294_967_295, u32::MAX - 1, None, u32::MAX - 1);
     assert(last == Some((u32::MAX, u32::MAX)));
-    let over = revocation_effect(true, 4_294_967_296, u32::MAX, u32::MAX, false, u32::MAX);
+    let over = revocation_effect(effect, full, 4_294_967_296, u32::MAX, None, u32::MAX);
     assert(over.is_none());
 }
 
@@ -852,6 +879,68 @@ pub fn check_revocation_stage() {
     assert(completed == Some(RevocationStage::Effective));
 }
 
+pub fn check_erased_member_count(count: usize) {
+    let last = erased_member_count(u32::MAX as usize);
+    assert(last == Ok(u32::MAX)); // checks erased_member_count_result with check_erased_member_count in revocations::status_walks_retained_ordinals_through_an_erased_tail
+    let observed = erased_member_count(count);
+    assert(observed is Ok <==> count <= u32::MAX);
+    assert(observed is Ok ==> observed->Ok_0 as int == count as int);
+    if usize::MAX > u32::MAX as usize {
+        let overflow = erased_member_count(u32::MAX as usize + 1);
+        assert(overflow == Err(ExecutionError::Corrupt));
+    }
+}
+
+pub fn check_next_retained_ordinal(erased: &[u32], after: u32, frozen: u32) {
+    let fixture: &[u32] = &[1u32];
+    assert(fixture@ =~= seq![1u32]);
+    assert(fixture@.contains(1u32));
+    assert(!fixture@.contains(2u32));
+    let first = next_retained_ordinal(0, 3, fixture);
+    assert(first == Some(2u32)); // checks next_retained_ordinal_result with check_next_retained_ordinal in revocations::status_walks_retained_ordinals_through_an_erased_tail
+    let fully_erased = next_retained_ordinal(0, 1, fixture);
+    assert(fully_erased is None);
+    let exhausted = next_retained_ordinal(u32::MAX, u32::MAX, erased);
+    assert(exhausted is None);
+    let selected = next_retained_ordinal(after, frozen, erased);
+    assert(selected is Some ==> after < selected->Some_0 <= frozen
+        && !erased@.contains(selected->Some_0));
+}
+
+pub fn check_frozen_revocation_metadata_matches(
+    key: &RevocationKeyV1, epoch: Generation,
+    previous: &FrozenRevocation<'_, u64>, current: &FrozenRevocation<'_, u64>,
+) {
+    let previous_freeze = FrozenRevocation {
+        intent: &17u64, key, epoch, members: 7,
+        frozen_at_unix_ms: 40, deadline_unix_ms: 100,
+    };
+    let changed_deadline = FrozenRevocation {
+        intent: &17u64, key, epoch, members: 7,
+        frozen_at_unix_ms: 40, deadline_unix_ms: 101,
+    };
+    let same = same_frozen_revocation(&previous_freeze, &previous_freeze);
+    let changed = same_frozen_revocation(&previous_freeze, &changed_deadline);
+    assert(same && !changed); // checks frozen_revocation_metadata_matches with check_frozen_revocation_metadata_matches in revocations::status_refuses_changes_to_frozen_bounds
+    let agree = same_frozen_revocation(previous, current);
+    assert(agree ==> number(previous.key.watermark) == number(current.key.watermark));
+    assert(agree ==> previous.members == current.members && number(previous.epoch) == number(current.epoch));
+    assert(agree ==> previous.frozen_at_unix_ms == current.frozen_at_unix_ms
+        && previous.deadline_unix_ms == current.deadline_unix_ms);
+}
+
+pub fn check_preserves_erased_ordinals(previous: &[u32], current: &[u32]) {
+    let first: &[u32] = &[1u32];
+    let second: &[u32] = &[2u32];
+    assert(first@ =~= seq![1u32] && second@ =~= seq![2u32]);
+    let kept = preserves_erased_ordinals(first, first);
+    let lost = preserves_erased_ordinals(first, second);
+    assert(kept && !lost); // checks erased_ordinals_preserved with check_preserves_erased_ordinals in revocations::status_retries_only_monotone_erasure_of_the_same_operation
+    let preserved = preserves_erased_ordinals(previous, current);
+    assert(preserved ==> forall |i: int| 0 <= i < previous.len()
+        ==> current@.contains(#[trigger] previous@[i]));
+}
+
 pub fn check_revocation_page() {
     let over = revocation_page(33, true);
     assert(over == PageAction::Corrupt); // checks page_action with check_revocation_page in revocations::status_rechecks_owner_even_when_the_evidence_page_is_invalid
@@ -863,15 +952,21 @@ pub fn check_revocation_page() {
     assert(end == PageAction::End);
 }
 
-pub fn check_revocation_refresh() {
-    let changed = revocation_refresh(false, true, true);
-    assert(changed == RevocationRefresh::Mismatch); // checks refresh_action with check_revocation_refresh in revocations::status_retries_only_monotone_erasure_of_the_same_operation
-    let advanced = revocation_refresh(true, false, true);
-    assert(advanced == RevocationRefresh::Retry);
-    let removed = revocation_refresh(true, false, false);
-    assert(removed == RevocationRefresh::Mismatch);
-    let same = revocation_refresh(true, true, true);
-    assert(same == RevocationRefresh::Reuse);
+pub fn check_revocation_refresh(previous: &[u32], current: &[u32]) {
+    let first: &[u32] = &[1u32];
+    let second: &[u32] = &[2u32];
+    let both: &[u32] = &[1u32, 2u32];
+    assert(first@ =~= seq![1u32] && second@ =~= seq![2u32] && both@ =~= seq![1u32, 2u32]);
+    let changed = revocation_refresh(first, second);
+    let advanced = revocation_refresh(first, both);
+    let removed = revocation_refresh(both, first);
+    let same = revocation_refresh(first, first);
+    assert(changed is Mismatch && advanced is Retry && removed is Mismatch && same is Reuse); // checks refresh_action with check_revocation_refresh in revocations::status_retries_only_monotone_erasure_of_the_same_operation
+    let outcome = revocation_refresh(previous, current);
+    assert(outcome is Retry ==> exists |i: int| 0 <= i < current.len()
+        && !previous@.contains(#[trigger] current@[i]));
+    assert(outcome is Reuse ==> forall |i: int| 0 <= i < previous.len()
+        ==> current@.contains(#[trigger] previous@[i]));
 }
 
 pub fn check_revocation_read_result() {

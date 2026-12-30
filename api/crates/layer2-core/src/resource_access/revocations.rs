@@ -155,9 +155,6 @@ impl RevocationRecord for RevocationOperationV1 {
     fn validate(&self) -> ExecutionResult<()> {
         self.validate()
     }
-    fn next_retained_ordinal(&self, after: u32) -> Option<u32> {
-        self.next_retained_ordinal(after)
-    }
     fn deadline_exceeded_at(&self, unix_ms: u64) -> ExecutionResult<bool> {
         self.deadline_exceeded_at(unix_ms)
     }

@@ -1,0 +1,6 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1426,3 +1426,2 @@
+         && previous.frozen_at_unix_ms == current.frozen_at_unix_ms
+-        && previous.deadline_unix_ms == current.deadline_unix_ms
+ }

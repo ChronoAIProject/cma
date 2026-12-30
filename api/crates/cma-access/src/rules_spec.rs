@@ -1,3 +1,6 @@
+use cma_runtime_wire::resource_execution_protocol::identity::receiver_keys_match;
+use vstd::prelude::proof;
+use vstd::string::StringSliceAdditionalSpecFns;
 use cma_runtime_wire::resource_execution_protocol::{digest_text, number, opaque_id_text};
 
 verus! {
@@ -107,16 +110,32 @@ pub open spec fn revocation_matching_id(requested: &str, observed: &str, out: Re
     &&& (out == Err(ExecutionError::EvidenceMismatch) <==> requested@ != observed@)
 }
 
+pub open spec fn revocation_execution_fields(key: &ExecutionKey) -> (Seq<char>, Seq<char>, u64, Seq<char>, Seq<char>, Seq<char>, u64) {
+    (opaque_id_text(&key.command_id), digest_text(&key.command_fingerprint), number(key.dispatch_sequence),
+     opaque_id_text(&key.prompt_id), opaque_id_text(&key.turn_id), opaque_id_text(&key.agent_id), number(key.attempt))
+}
+
 pub open spec fn retained_effect(
-    member_matches: bool,
+    effect: RevocationEffectIdentity<'_>,
+    member: RevocationMemberIdentity<'_>,
     sequence: u64,
     after: u32,
-    frozen_effects: u32,
-    terminal: bool,
+    outcome: Option<EffectOutcome>,
     unresolved: u32,
     out: Option<(u32, u32)>,
 ) -> bool {
-    let retained = member_matches && after < sequence <= frozen_effects && sequence == after as int + 1;
+    let execution_matches = match member.member {
+        MemberKey::Execution { execution } => {
+            revocation_execution_fields(effect.execution) == revocation_execution_fields(execution)
+                && receiver_keys_match(&effect.execution.receiver, &execution.receiver)
+        },
+        MemberKey::Release { .. } => false,
+    };
+    let retained = digest_text(effect.registration) == digest_text(member.registration)
+        && release_basis(effect.grant) == release_basis(member.basis) && execution_matches
+        && after < sequence <= member.effect_count && sequence == after as int + 1;
+    let terminal = outcome == Some(EffectOutcome::CommitConfirmed)
+        || outcome == Some(EffectOutcome::Rejected);
     &&& (out is Some <==> retained)
     &&& (out is Some ==> {
         let (cursor, outstanding) = out->Some_0;
@@ -173,22 +192,67 @@ pub open spec fn status_stage(
     &&& (out == Some(RevocationStage::Pending) <==> !has_receipt && stopped != participants)
 }
 
+pub open spec fn erased_member_count_result(
+    count: usize, out: Result<u32, ExecutionError>,
+) -> bool {
+    &&& (out is Ok <==> count <= u32::MAX)
+    &&& (out is Ok ==> out->Ok_0 as int == count as int)
+    &&& (out is Err ==> out->Err_0 is Corrupt)
+}
+
+pub open spec fn next_retained_ordinal_result(
+    after: u32, frozen: u32, erased: Seq<u32>, out: Option<u32>,
+) -> bool {
+    match out {
+        Some(next) => {
+            &&& after < next <= frozen
+            &&& !erased.contains(next)
+            &&& forall |member: u32| after < member < next ==> #[trigger] erased.contains(member)
+        },
+        None => forall |member: u32| after < member <= frozen ==> #[trigger] erased.contains(member),
+    }
+}
+
 pub open spec fn page_action(size: usize, awaiting_member: bool, out: PageAction) -> bool {
     &&& (out == PageAction::Read <==> 1 <= size && size <= 32)
     &&& (out == PageAction::End <==> size == 0 && !awaiting_member)
     &&& (out == PageAction::Corrupt <==> size > 32 || size == 0 && awaiting_member)
 }
 
-pub open spec fn retained_member_rule(expected: Option<u32>, observed: u32, epoch_matches: bool, out: bool) -> bool {
-    !out <==> expected is None || (expected is Some && expected->Some_0 != observed) || !epoch_matches
+pub open spec fn retained_member_rule(
+    expected: Option<u32>, observed: u32, member_epoch: Generation, frozen_epoch: Generation, out: bool,
+) -> bool {
+    out <==> expected == Some(observed) && number(member_epoch) == number(frozen_epoch)
+}
+
+pub open spec fn frozen_revocation_metadata_matches<I>(
+    previous: &FrozenRevocation<'_, I>, current: &FrozenRevocation<'_, I>, out: bool,
+) -> bool {
+    let old_family = &previous.key.family;
+    let new_family = &current.key.family;
+    let same_family = digest_text(&old_family.origin) == digest_text(&new_family.origin)
+        && opaque_id_text(&old_family.share_id) == opaque_id_text(&new_family.share_id)
+        && number(old_family.generation) == number(new_family.generation);
+    let same_operation = digest_text(&previous.key.operation_id) == digest_text(&current.key.operation_id)
+        && number(previous.key.watermark) == number(current.key.watermark);
+    let same_cohort = number(previous.epoch) == number(current.epoch) && previous.members == current.members;
+    let same_window = (previous.frozen_at_unix_ms, previous.deadline_unix_ms)
+        == (current.frozen_at_unix_ms, current.deadline_unix_ms);
+    out <==> same_family && same_operation && same_cohort && same_window
+}
+
+pub open spec fn erased_ordinals_preserved(previous: Seq<u32>, current: Seq<u32>, out: bool) -> bool {
+    out <==> forall |i: int| 0 <= i < previous.len() ==> current.contains(#[trigger] previous[i])
 }
 
 pub open spec fn refresh_action(
-    same_identity: bool, same_erasure: bool, monotone_erasure: bool, out: RevocationRefresh,
+    previous: Seq<u32>, current: Seq<u32>, out: RevocationRefresh,
 ) -> bool {
-    &&& (out == RevocationRefresh::Mismatch <==> !same_identity || !monotone_erasure)
-    &&& (out == RevocationRefresh::Reuse <==> same_identity && monotone_erasure && same_erasure)
-    &&& (out == RevocationRefresh::Retry <==> same_identity && monotone_erasure && !same_erasure)
+    let removed = exists |i: int| 0 <= i < previous.len() && !current.contains(#[trigger] previous[i]);
+    let added = exists |i: int| 0 <= i < current.len() && !previous.contains(#[trigger] current[i]);
+    &&& (out == RevocationRefresh::Mismatch <==> removed)
+    &&& (out == RevocationRefresh::Reuse <==> !removed && !added)
+    &&& (out == RevocationRefresh::Retry <==> !removed && added)
 }
 
 pub open spec fn revocation_read_result<T, O, E>(
