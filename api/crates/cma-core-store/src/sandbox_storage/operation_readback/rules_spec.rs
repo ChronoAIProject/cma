@@ -72,4 +72,18 @@ verus! {
                 },
         }
     }
+
+    pub open spec fn admitted_query_rule(id: &str, shard: u16, query: AdmittedQuery<'_>) -> bool {
+        &&& query.id.0@ == "_id"@ && query.id.1@ == id@
+        &&& query.shard.0@ == "shard_id"@ && query.shard.1 as int == shard as int
+        &&& query.status.0@ == "status"@
+        &&& query.status.1@.map_values(|status: &str| status@)
+            == seq!["provisioning"@, "pausing"@, "reviving"@, "rotating"@]
+        &&& query.phase.0@ == "op_lease.phase"@
+        &&& query.phase.1@.map_values(|phase: &str| phase@)
+            == seq!["executing"@, "fencing_rollback"@]
+        &&& query.retry.0@ == "op_retry_at_ms"@
+        &&& query.retry.1@ == "$op_retry_at_ms"@
+        &&& query.retry.2@ == "$lte"@
+    }
 }

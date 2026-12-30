@@ -12,7 +12,7 @@ pub mod rules;
 #[cfg(test)]
 mod tests;
 use rules::{
-    admitted_numeric_value, admitted_owner_epoch, admitted_shard_matches,
+    admitted_numeric_value, admitted_owner_epoch, admitted_query, admitted_shard_matches,
     held_observation_includes_binding, read_admitted_status, read_admitted_with_clock,
     AdmittedNumber, AdmittedNumericField,
 };
@@ -21,6 +21,7 @@ type PersistedStatus = fn(MajorOpKind) -> Result<OperationStatus, SandboxStoreEr
 type ReadEpoch = fn(&Document) -> Result<Option<i64>, SandboxStoreError>;
 
 impl CoreStore {
+    // formal: no decision — Forward the original read result and discard its sampled clock.
     pub async fn read_admitted_sandbox_operation(
         &self,
         id: &SandboxId,
@@ -182,15 +183,17 @@ pub(super) fn live_sandbox_phase_filter(
     )
 }
 
+// formal: core — Render the verified exact Sandbox, phase, status and inclusive retry predicate. | BSON Document | Encode the matching fields and the two retry alternatives. | rules::admitted_query
 fn admitted_filter(id: &SandboxId, shard_id: u16) -> Document {
+    let query = admitted_query(id.as_str(), shard_id);
     doc! {
-        "_id": id.as_str(),
-        "shard_id": i32::from(shard_id),
-        "status": { "$in": ["provisioning", "pausing", "reviving", "rotating"] },
-        "op_lease.phase": { "$in": ["executing", "fencing_rollback"] },
+        (query.id.0): query.id.1,
+        (query.shard.0): query.shard.1,
+        (query.status.0): { "$in": query.status.1.to_vec() },
+        (query.phase.0): { "$in": query.phase.1.to_vec() },
         "$or": [
-            { "op_retry_at_ms": null },
-            { "$expr": { "$lte": ["$op_retry_at_ms", { "$toLong": "$$NOW" }] } },
+            { (query.retry.0): null },
+            { "$expr": { (query.retry.2): [query.retry.1, { "$toLong": "$$NOW" }] } },
         ],
     }
 }
@@ -208,11 +211,13 @@ fn admitted_operation_and_clock(
     )
 }
 
+// formal: no decision — Read the signed BSON clock and preserve the driver decode error.
 fn server_now(row: &Document) -> Result<i64, SandboxStoreError> {
     row.get_i64("server_now_ms")
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))
 }
 
+// formal: no decision — Encode the fixed admitted context and server clock projection.
 fn admitted_projection() -> Document {
     doc! {
         "server_now_ms": {"$toLong": "$$NOW"},
