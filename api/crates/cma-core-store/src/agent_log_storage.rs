@@ -11,10 +11,8 @@ use mongodb::{
 };
 
 use crate::{
-    agent_log_reader_rules::{
-        audit_batch_acknowledged, old_agent_for_sidecars, sidecar_field, PUBLICATION_WITNESS_ROWS,
-    },
-    agent_log_segments::{EVIDENCE, HEADS, PROJECTIONS},
+    agent_log_reader_rules::{audit_batch_acknowledged, PUBLICATION_WITNESS_ROWS},
+    agent_log_segments::EVIDENCE,
 };
 
 pub mod inactivity;
@@ -24,6 +22,8 @@ pub mod legacy_integrity_rules;
 pub mod publication_admission;
 #[doc(hidden)]
 pub mod read_plan;
+#[doc(hidden)]
+pub mod retention_plan;
 pub mod rollout_slots;
 pub mod staged_evidence;
 pub use legacy_integrity::{
@@ -34,7 +34,7 @@ pub use legacy_integrity::{
 
 /// Retain an Agent if its aggregate or any per-Agent segment sidecar carries
 /// new-format evidence. The caller supplies its existing collection handles.
-// formal: blocked — Read the aggregate and per-Agent sidecars in the supplied session. | BSON and MongoDB driver | agent_log_strand_c::sidecar_retention_probes_only_per_agent_collections
+// formal: core — Retain the Agent on the first aggregate or per-Agent sidecar witness. | BSON and MongoDB driver | Encode the exact reads in the supplied session. | retention_plan::scan, retention_plan::probe_agent, retention_plan::next_sidecar
 pub async fn retention_required(
     agents: &Collection<Document>,
     sidecars: &[&str],
@@ -43,51 +43,63 @@ pub async fn retention_required(
     sandbox_id: &str,
     session: &mut ClientSession,
 ) -> mongodb::error::Result<bool> {
-    // Check both aggregate shapes so damaged projection fields cannot hide ownership.
+    use retention_plan::{ObservedSchema, SidecarStep};
+
+    let scan = retention_plan::scan(sandbox_id);
+    let [owner, stored_owner] = scan.owners;
+    let [format, incarnation, head_revision] = scan.markers;
     let mut cursor = agents
-        .find(doc! { "$or": [
-            { "sandbox_id": sandbox_id }, { "record.sandbox_id": sandbox_id },
-        ]})
-        .projection(doc! { "_id":1, "document_schema_version":1,
-        "agent_log_format":1, "agent_log_incarnation":1, "agent_log_head_revision":1 })
-        .batch_size(16)
+        .find(doc! { (scan.either): [{ owner: scan.sandbox }, { stored_owner: scan.sandbox }] })
+        .projection(doc! {
+            (scan.id): scan.include, (scan.schema): scan.include, format: scan.include,
+            incarnation: scan.include, head_revision: scan.include,
+        })
+        .batch_size(scan.batch)
         .session(&mut *session)
         .await?;
     loop {
         let Some(row) = cursor.stream(&mut *session).try_next().await? else {
             break;
         };
-        // Pre-envelope records follow the legacy purge rule only without segment markers or sidecars.
-        let legacy_version = matches!(
-            row.get("document_schema_version"),
-            None | Some(Bson::Int32(1) | Bson::Int64(1))
+        let schema = match row.get(scan.schema) {
+            None => ObservedSchema::Missing,
+            Some(Bson::Int32(version)) => ObservedSchema::Int32(*version),
+            Some(Bson::Int64(version)) => ObservedSchema::Int64(*version),
+            Some(_) => ObservedSchema::Other,
+        };
+        let markers = (
+            row.contains_key(format),
+            row.contains_key(incarnation),
+            row.contains_key(head_revision),
         );
-        let has_markers = [
-            "agent_log_format",
-            "agent_log_incarnation",
-            "agent_log_head_revision",
-        ]
-        .iter()
-        .any(|key| row.contains_key(*key));
         let Some(agent_id) =
-            old_agent_for_sidecars(legacy_version, has_markers, row.get_str("_id").ok())
+            retention_plan::probe_agent(schema, markers, row.get_str(scan.id).ok())
         else {
             return Ok(true);
         };
-
-        for name in sidecars {
-            let Some(field) = sidecar_field(name, global_policy, HEADS, PROJECTIONS) else {
-                continue;
-            };
-            let sidecar = collection(name);
-            if sidecar
-                .find_one(doc! { field:agent_id })
-                .projection(doc! { "_id":1 })
-                .session(&mut *session)
-                .await?
-                .is_some()
-            {
-                return Ok(true);
+        let mut step = retention_plan::next_sidecar(sidecars, 0, global_policy, false);
+        loop {
+            match step {
+                SidecarStep::Keep => return Ok(true),
+                SidecarStep::Complete => break,
+                SidecarStep::Probe {
+                    collection: name,
+                    field,
+                    projection: (id, include),
+                    next,
+                } => {
+                    let witness = collection(name)
+                        .find_one(doc! { field: agent_id })
+                        .projection(doc! { id: include })
+                        .session(&mut *session)
+                        .await?;
+                    step = retention_plan::next_sidecar(
+                        sidecars,
+                        next,
+                        global_policy,
+                        witness.is_some(),
+                    );
+                }
             }
         }
     }

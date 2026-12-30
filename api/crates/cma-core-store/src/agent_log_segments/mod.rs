@@ -37,10 +37,10 @@ pub use collections::SegmentCollections;
 pub use digest::{incarnation, incarnation_fields, valid_digest};
 pub use envelope::{read_format, require_agent_version, validate_identity};
 
-pub const HEADS: &str = "agent_log_heads";
+pub use crate::agent_log_storage::retention_plan::{HEADS, PROJECTIONS};
+
 pub const SEGMENTS: &str = "agent_log_segments";
 pub const PUBLICATIONS: &str = "agent_log_publications";
-pub const PROJECTIONS: &str = "agent_log_projections";
 pub const EVIDENCE: &str = "agent_log_evidence";
 pub const AUDITS: &str = "agent_log_audits";
 pub const FORMAT: &str = crate::rules::SEGMENTED_FORMAT;

@@ -630,3 +630,5 @@ mod agent_access_worker_client;
 mod title_evidence_client;
 
 mod legacy_integrity_rules_client;
+
+mod retention_plan_client;

@@ -1301,3 +1301,90 @@ fn legacy_integrity_exact_byte_count_and_quarantine_plan() {
     assert_eq!(plan.reason, ("reason", "integrity_validation_failed"));
     assert_eq!(plan.observed, ("observed_head", 67));
 }
+
+#[test]
+fn retention_uses_exact_scope_schema_markers_and_sidecar_order() {
+    use cma_core_store::agent_log_storage::retention_plan::{
+        next_sidecar, probe_agent, scan, ObservedSchema, SidecarStep,
+    };
+
+    let scan = scan("sandbox-a");
+    assert_eq!(scan.either, "$or");
+    assert_eq!(scan.owners, ["sandbox_id", "record.sandbox_id"]);
+    assert_eq!(scan.sandbox, "sandbox-a");
+    assert_eq!((scan.id, scan.schema), ("_id", "document_schema_version"));
+    assert_eq!(
+        scan.markers,
+        [
+            "agent_log_format",
+            "agent_log_incarnation",
+            "agent_log_head_revision"
+        ]
+    );
+    assert_eq!((scan.include, scan.batch), (1, 16));
+
+    let agent = Some("agent-a");
+    for schema in [
+        ObservedSchema::Missing,
+        ObservedSchema::Int32(1),
+        ObservedSchema::Int64(1),
+    ] {
+        assert_eq!(probe_agent(schema, (false, false, false), agent), agent);
+    }
+    for marker in [
+        (true, false, false),
+        (false, true, false),
+        (false, false, true),
+    ] {
+        assert_eq!(probe_agent(ObservedSchema::Missing, marker, agent), None);
+    }
+    assert_eq!(
+        probe_agent(ObservedSchema::Int32(2), (false, false, false), agent),
+        None
+    );
+    assert_eq!(
+        probe_agent(ObservedSchema::Other, (false, false, false), agent),
+        None
+    );
+    assert_eq!(
+        probe_agent(ObservedSchema::Missing, (false, false, false), None),
+        None
+    );
+
+    let names = ["policy", HEADS, PROJECTIONS, "evidence"];
+    assert!(matches!(
+        next_sidecar(&names, 0, "policy", false),
+        SidecarStep::Probe {
+            collection: HEADS,
+            field: "_id",
+            projection: ("_id", 1),
+            next: 2
+        }
+    ));
+    assert!(matches!(
+        next_sidecar(&names, 2, "policy", true),
+        SidecarStep::Keep
+    ));
+    assert!(matches!(
+        next_sidecar(&names, 2, "policy", false),
+        SidecarStep::Probe {
+            collection: PROJECTIONS,
+            field: "_id",
+            next: 3,
+            ..
+        }
+    ));
+    assert!(matches!(
+        next_sidecar(&names, 3, "policy", false),
+        SidecarStep::Probe {
+            collection: "evidence",
+            field: "agent_id",
+            next: 4,
+            ..
+        }
+    ));
+    assert!(matches!(
+        next_sidecar(&names, 4, "policy", false),
+        SidecarStep::Complete
+    ));
+}
