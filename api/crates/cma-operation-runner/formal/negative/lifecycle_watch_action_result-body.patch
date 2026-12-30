@@ -1,6 +1,6 @@
 --- a/src/ownership.rs
 +++ b/src/ownership.rs
 @@ -350,3 +349,0 @@
--    if next.lease.op_fence < retained.lease.op_fence {
+-    if next_fence < retained_fence {
 -        return LifecycleWatchAction::Refuse;
 -    }

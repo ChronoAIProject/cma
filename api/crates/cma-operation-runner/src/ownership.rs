@@ -337,10 +337,12 @@ pub fn same_lifecycle_claim(
     prior: LifecycleClaimFrame<'_>,
     received: LifecycleClaimFrame<'_>,
 ) -> bool {
+    let prior_expiry = prior.lease.observe().until_ms;
+    let received_expiry = received.lease.observe().until_ms;
     prior.resource as u8 == received.resource as u8
         && prior.resource_id == received.resource_id
         && prior.status == received.status
-        && prior.lease.lease_until_ms == received.lease.lease_until_ms
+        && prior_expiry == received_expiry
         && received.lease.renews(prior.lease)
 }
 
@@ -360,15 +362,16 @@ pub fn lifecycle_watch_action(
     current: Option<LifecycleClaimFrame<'_>>,
     next: LifecycleClaimFrame<'_>,
 ) -> LifecycleWatchAction {
-    if next.lease.op_fence < retained.lease.op_fence {
+    let retained_fence = retained.lease.observe().fence;
+    let next_fence = next.lease.observe().fence;
+    if next_fence < retained_fence {
         return LifecycleWatchAction::Refuse;
     }
-    if let Some(current) = current {
-        if same_lifecycle_claim(current, next) {
-            return LifecycleWatchAction::Reuse;
-        }
+    match current {
+        Some(current) if same_lifecycle_claim(current, next) => return LifecycleWatchAction::Reuse,
+        _ => {}
     }
-    if next.lease.op_fence > retained.lease.op_fence
+    if next_fence > retained_fence
         || (next.resource as u8 == retained.resource as u8
             && next.resource_id == retained.resource_id
             && next.status == retained.status
@@ -415,13 +418,14 @@ pub fn lifecycle_confirmation_valid(
     {
         return false;
     }
-    let previous = i128::from(submitted.lease.lease_until_ms);
-    let renewed = i128::from(received.lease.lease_until_ms);
-    let deadline = i128::from(submitted.lease.deadline_at_ms);
+    let admitted = submitted.lease.observe();
+    let previous = i128::from(admitted.until_ms);
+    let renewed = i128::from(received.lease.observe().until_ms);
+    let deadline = i128::from(admitted.deadline_ms);
     let step = i128::from(maximum_step_ms);
     renewed <= previous + step
         && (renewed == previous
-            || !matches!(submitted.lease.phase, OpExecPhase::Executing)
+            || !matches!(admitted.phase, OpExecPhase::Executing)
             || renewed <= deadline + step)
 }
 
