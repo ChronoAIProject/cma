@@ -67,8 +67,8 @@ verus! {
         let refused = ready_agent_settlement("paused", "ready", Some(&child), Some(&other_kind));
         let omitted = ready_agent_settlement("paused", "ready", Some(&child), None);
         let actual = ready_agent_settlement(current, next, Some(lease), Some(request));
-        assert( // checks ready_agent_settlement_rule as retained_ready_agent_settlement with retained_revive_agents_client::check_ready_agent_settlement in retained_revive_agents::retained_ready_agent_settlement_encodes_only_authorized_child
-            (match actual {
+        assert(
+            (match actual { // checks ready_agent_settlement_rule as retained_ready_agent_settlement with retained_revive_agents_client::check_ready_agent_settlement in retained_revive_agents::retained_ready_agent_settlement_encodes_only_authorized_child
                 ReadyAgentSettlement::Record { operation_id, fence } =>
                     current@ == "paused"@ && next@ == "ready"@
                         && fence == lease.fence && fence > 0 && operation_id@ == lease.operation.id@,
