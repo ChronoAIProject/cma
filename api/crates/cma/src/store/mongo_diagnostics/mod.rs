@@ -12,7 +12,46 @@ use std::{
 };
 mod metadata_hook;
 pub(super) mod output;
-mod periodic;
+mod periodic {
+    use super::{micros, output, summary, Diagnostics};
+    use tokio::task::JoinHandle;
+
+    pub(super) fn start(diagnostics: &Diagnostics) -> Option<JoinHandle<()>> {
+        let pool = diagnostics.1;
+        cma_kit_mongo::diagnostics::start_periodic_diagnostics(&diagnostics.0, move |shared| {
+            let (completed, commands, holds, oldest_hold_us, untracked) = {
+                let mut state = shared.lock().unwrap_or_else(|e| e.into_inner());
+                let oldest = state
+                    .holds
+                    .values()
+                    .map(|hold| micros(hold.start.elapsed()))
+                    .max()
+                    .unwrap_or(0);
+                let untracked = state.summary.untracked;
+                (
+                    state.summary.drain(),
+                    state.commands.len(),
+                    state.holds.len(),
+                    oldest,
+                    untracked,
+                )
+            };
+            drop(shared);
+            // Never hold an observer mutex while formatting or writing logs.
+            summary::emit(Some(completed));
+            output::send(output::Record::Pool {
+                pool,
+                commands,
+                holds,
+                oldest_hold_us,
+                untracked,
+            });
+        })
+    }
+
+    #[cfg(test)]
+    include!("periodic_tests.rs");
+}
 mod readiness;
 #[cfg(test)]
 pub(crate) use readiness::attach as attach_readiness_fixture;

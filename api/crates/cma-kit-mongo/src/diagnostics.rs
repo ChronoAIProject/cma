@@ -134,6 +134,8 @@ pub use rules::{
     diagnostic_retention, diagnostic_sample_ordinal, exception_label, follow_window_contains,
     next_wake_delay_ns, pool_latency_bucket, record_pool_latency, DURATION_BOUNDS_US,
 };
+mod periodic;
+pub use periodic::start_periodic_diagnostics;
 pub use writer::DiagnosticWriter;
 
 /// Observe each wake of a one-second monotonic timer. Missed wakes are skipped and the phase is preserved.
