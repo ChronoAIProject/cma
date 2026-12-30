@@ -221,6 +221,7 @@ impl From<TestBrowserCaller> for ConsentCaller {
             session_owner: Some(value.0.subject.clone()),
             caller: value.0,
             credential_source: CredentialSource::Retained,
+            credential: None,
         }
     }
 }

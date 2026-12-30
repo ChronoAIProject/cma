@@ -12,6 +12,7 @@ use axum::{
 use serde_json::{json, Value};
 use tokio::sync::Mutex;
 
+mod owner_link_tests;
 mod relogin;
 mod resource_path;
 
@@ -61,6 +62,11 @@ async fn introspect(
     Form(form): Form<BTreeMap<String, String>>,
 ) -> Json<Value> {
     assert_eq!(form["client_id"], "cma-fixture");
+    if form.get("token_type_hint").is_some_and(|v| v == "api_key") {
+        return Json(
+            json!({"active":true,"sub":"owner","jti":"sandbox","aud":"cma","scope":"proxy","token_type":"api_key","permissions":["cma:sandbox:use"]}),
+        );
+    }
     Json(if form["token"] == *peer.exchanged_access.lock().await {
         peer.identity.lock().await.clone()
     } else if form["token"] == "retained-fixture" || form["token"] == "refreshed-fixture" {
@@ -161,6 +167,7 @@ impl Fixture {
             store.clone(),
             Some(browser_origin.into()),
         )
+        .with_agent_key_service(Some("cma".into()))
         .with_browser_origins(&["https://app.example".parse().unwrap()])
         .with_service_authorization(
             true,
@@ -230,7 +237,7 @@ async fn live_grant_requests_only_exact_missing_uuid_and_preserves_original_logi
     );
     let url = f
         .authority()
-        .consent_url(&f.auth, &intent, "state", "challenge")
+        .consent_url(&f.auth, &intent, "state", "challenge", None)
         .await
         .unwrap()
         .unwrap();
@@ -287,7 +294,7 @@ async fn absent_and_expired_grants_use_resource_consent_and_never_report_revocat
         intent.requested = intent.required.clone();
         let url = f
             .authority()
-            .consent_url(&f.auth, &intent, "state", "challenge")
+            .consent_url(&f.auth, &intent, "state", "challenge", None)
             .await
             .unwrap()
             .unwrap();
@@ -376,7 +383,7 @@ async fn changed_subject_client_issuer_and_redirect_cannot_complete_consent() {
             .is_none());
         assert!(f
             .authority()
-            .consent_url(&f.auth, &intent, "state", "challenge")
+            .consent_url(&f.auth, &intent, "state", "challenge", None)
             .await
             .unwrap()
             .is_none());
@@ -390,7 +397,7 @@ async fn changed_or_legacy_grant_does_not_emit_a_stale_incremental_request() {
     *f.peer.consents.lock().await = json!({"consents":[grant(&[DRIVE,GITHUB],None)]});
     assert!(f
         .authority()
-        .consent_url(&f.auth, &f.intent(), "state", "challenge")
+        .consent_url(&f.auth, &f.intent(), "state", "challenge", None)
         .await
         .unwrap()
         .is_none());
@@ -422,7 +429,7 @@ async fn discovery_cannot_redirect_consent_or_exchange_outside_the_pinned_origin
         *f.peer.discovery.lock().await = changed;
         assert!(f
             .authority()
-            .consent_url(&f.auth, &f.intent(), "state", "challenge")
+            .consent_url(&f.auth, &f.intent(), "state", "challenge", None)
             .await
             .is_err());
         assert!(f

@@ -109,3 +109,104 @@ async fn boundary_delta_matches_raw_for_new_heads_gaps_foreign_events_and_overla
         store.db.drop().await.unwrap();
     }
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn midnight_delta_requires_appended_revision_after_the_retained_start() {
+    use layer2_core::sandbox_metrics::{allocation, AllocatedPeriod};
+
+    let (original, commands) = observed_store().await;
+    let store = original.with_view_policy(ViewPolicy {
+        allocation_rollups_enabled: true,
+        ..Default::default()
+    });
+    store.initialize_allocation_buckets(true).await.unwrap();
+    let cut = (now() / 86_400 - 2) * 86_400;
+    let from = cut - 60;
+    let to = cut + 60;
+    for (id, has_seven) in [(0, true), (1, false)] {
+        let mut left_head = state(id, from);
+        left_head.revision = 6;
+        left_head.source_seq = 6;
+        left_head.last_observed_at = cut;
+        let left = event(&left_head, 4, from);
+        let mut six = event(&left_head, 5, cut);
+        six.ended_at = cut;
+        six.quantity = Default::default();
+        let mut seven = event(&left_head, 6, cut);
+        seven.ended_at = cut;
+        seven.quantity = Default::default();
+        let eight = event(&left_head, 7, cut);
+        let cached = ReportingStore::allocation_bucket_fixture_document(
+            &left_head,
+            std::slice::from_ref(&six),
+            Range {
+                from: cut,
+                to: cut + 3600,
+            },
+        )
+        .unwrap();
+        store
+            .collection(crate::store::allocation_buckets::COLLECTION)
+            .insert_one(cached)
+            .await
+            .unwrap();
+        let mut events = vec![left, six];
+        if has_seven {
+            events.push(seven);
+        }
+        events.push(eight);
+        store
+            .collection("sandbox_usage_events")
+            .insert_many(
+                events
+                    .iter()
+                    .map(|e| super::super::super::sandbox_usage::event_document(e).unwrap()),
+            )
+            .await
+            .unwrap();
+        let mut head = left_head;
+        head.revision = 8;
+        head.source_seq = 8;
+        head.last_observed_at = to;
+        let states = std::slice::from_ref(&head);
+        let mut snapshot = store.snapshot().await.unwrap();
+        let mut previous = store
+            .allocation_periods(&mut snapshot, states, Range { from, to: cut })
+            .await
+            .unwrap();
+        commands.returned.store(0, Ordering::SeqCst);
+        let mut prepared = store
+            .bucketed_allocation_range(&mut snapshot, states, Range { from: cut, to })
+            .await
+            .unwrap();
+        assert_eq!(
+            commands.returned.load(Ordering::SeqCst),
+            if has_seven { 2 } else { 1 }
+        );
+        let mut total = AllocatedPeriod {
+            complete: true,
+            ..Default::default()
+        };
+        let mut continuity = None;
+        let mut expectations = Vec::new();
+        let sandbox = head.sandbox_id.as_str();
+        previous.remove(sandbox).unwrap().merge_into(
+            &mut total,
+            &mut continuity,
+            &mut expectations,
+        );
+        prepared
+            .remove(&cut)
+            .unwrap()
+            .remove(sandbox)
+            .unwrap()
+            .merge_into(&mut total, &mut continuity, &mut expectations);
+        let whole = allocation::project(&head, &events, Range { from, to }).period;
+        assert_eq!(total.complete, has_seven);
+        assert_eq!(total.complete, whole.complete);
+        assert_eq!(total.unknown_seconds, 0);
+        assert_eq!(total.uptime_seconds, 120.0);
+    }
+    store.db.drop().await.unwrap();
+}

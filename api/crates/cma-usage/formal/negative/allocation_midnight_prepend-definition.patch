@@ -1,0 +1,11 @@
+--- a/src/sandbox_metrics/allocation/midnight_spec.rs
++++ b/src/sandbox_metrics/allocation/midnight_spec.rs
+@@ -62,7 +62,7 @@
+     &&& after.tail_revision == before.tail_revision
+     &&& if before.boundary == prepared.boundary {
+         &&& appended_span(prepared.at_start, before.at_start, None, after.at_start)
+-        &&& appended_span(after.at_start, before.observed, None, after.with_start)
++        &&& true
+     } else {
+         &&& after.at_start == before.at_start
+         &&& after.with_start == before.with_start
