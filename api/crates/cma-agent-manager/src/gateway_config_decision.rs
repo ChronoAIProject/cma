@@ -25,11 +25,11 @@ pub fn gateway_address_plan(
     reset_enabled: bool,
 ) -> GatewayAddressPlan {
     let base = match base {
-        Some(value) if !value.as_str().is_empty() => Some(value),
+        Some(value) if !value.is_empty() => Some(value),
         _ => None,
     };
     let public = match public {
-        Some(value) if !value.as_str().is_empty() => Some(value),
+        Some(value) if !value.is_empty() => Some(value),
         _ => None,
     };
     match (base, public) {
