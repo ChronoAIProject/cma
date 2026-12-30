@@ -1,0 +1,7 @@
+--- a/src/usage_export/measured_publication_rules.rs
++++ b/src/usage_export/measured_publication_rules.rs
+@@ -119,3 +119,3 @@
+ pub fn bridge_bounds(original: Range, proof: Range) -> Range {
+-    original.intersect(proof)
++    original
+ }

@@ -1,7 +1,13 @@
 use cma_usage::sandbox_usage_evidence::{MeasuredMetric, MeasuredMinute, MeasuredQuality};
 use cma_usage::usage_export::{
-    measured::{keys, payload, records::MeasuredStream, MeasuredFormatError},
-    records::ResourceSnapshot,
+    measured::{
+        input::MeasuredInput,
+        keys, payload,
+        records::{BindingProof, FactHead, MeasuredStream},
+        replay::read_previous_evidence,
+        MeasuredFormatError,
+    },
+    records::{hash, ResourceSnapshot},
     EvidenceError,
 };
 use mongodb::bson::{doc, DateTime};
@@ -24,6 +30,125 @@ fn stream() -> MeasuredStream {
         previous_digest: None,
         replay_turn: false,
     }
+}
+
+fn prepared() -> MeasuredInput {
+    MeasuredInput {
+        stream: stream(),
+        minute: 120,
+        replay: false,
+        mapping_revision: 7,
+        captures: vec![],
+        bindings: vec![],
+        bridges: vec![],
+        expected: cma_usage::sandbox_usage_evidence::ExpectedMinute {
+            sandbox_id: "sandbox".into(),
+            owner: "subject".into(),
+            bucket_start: 120,
+            compute: vec![],
+            home: vec![],
+        },
+        resource: ResourceSnapshot::default(),
+        hold: None,
+        predecessor: None,
+        previous_evidence: None,
+    }
+}
+
+#[test]
+fn measured_publication_preserves_predecessor_and_hold() {
+    let mut input = prepared();
+    let initial = input.clone().freeze(vec![], true).unwrap();
+    assert!(initial.manifest.hold.is_none());
+    assert_eq!(initial.digest, hash(&initial.bytes));
+    let head = FactHead {
+        fact_id: initial.fact_id.clone(),
+        revision: 1,
+        event_id: initial.event_id.clone(),
+        digest: "outbox-digest".into(),
+        evidence_id: initial.digest,
+        input_digest: initial.result_digest.unwrap(),
+        resource: input.resource.clone(),
+    };
+    let mut foreign = input.stream.clone();
+    foreign.source_epoch = "other-epoch".into();
+    assert!(matches!(
+        read_previous_evidence(&initial.bytes, &foreign, 120, &head),
+        Err(MeasuredFormatError::Corrupt)
+    ));
+    assert!(matches!(
+        read_previous_evidence(&initial.bytes, &input.stream, 180, &head),
+        Err(MeasuredFormatError::Corrupt)
+    ));
+    let mut held_manifest = initial.manifest.clone();
+    held_manifest.hold = Some("retained_hold".into());
+    let held_bytes = serde_json::to_vec(&held_manifest).unwrap();
+    let mut held_head = head.clone();
+    held_head.evidence_id = hash(&held_bytes);
+    assert!(matches!(
+        read_previous_evidence(&held_bytes, &input.stream, 120, &held_head),
+        Err(MeasuredFormatError::Corrupt)
+    ));
+    input.previous_evidence =
+        Some(read_previous_evidence(&initial.bytes, &input.stream, 120, &head).unwrap());
+    input.predecessor = Some(head);
+    let incomplete = input.clone().freeze(vec![], false).unwrap();
+    assert_eq!(
+        incomplete.manifest.hold.as_deref(),
+        Some("refresh_source_unavailable")
+    );
+    assert_eq!(incomplete.fact_id, initial.fact_id);
+    assert_ne!(incomplete.event_id, initial.event_id);
+
+    input.hold = Some("earlier_hold".into());
+    let earlier = input.clone().freeze(vec![], false).unwrap();
+    assert_eq!(earlier.manifest.hold.as_deref(), Some("earlier_hold"));
+    input.resource.home_id = Some("different-home".into());
+    let incompatible = input.clone().freeze(vec![], false).unwrap();
+    assert_eq!(
+        incompatible.manifest.hold.as_deref(),
+        Some("immutable_resource_conflict")
+    );
+    input.predecessor.as_mut().unwrap().revision = i64::MAX as u64;
+    assert!(matches!(
+        input.freeze(vec![], false),
+        Err(MeasuredFormatError::Corrupt)
+    ));
+}
+
+#[test]
+fn measured_input_projects_verified_bridge_and_observation_range() {
+    use cma_usage::sandbox_metrics::{Binding, ProofStatus, Range};
+
+    let mut input = prepared();
+    let binding: Binding = serde_json::from_value(json!({
+        "id":"binding","schema_version":1,"revision":4,"deployment":"deployment","cluster":"cluster",
+        "namespace":"ns","native_sandbox_uid":"native","claim_uid":"claim","sandbox_id":"sandbox",
+        "owner_subject":"subject","pod_name":null,"pod_uid":null,"runtime_container_id":null,
+        "restart_count":null,"runtime_generation":null,"pvc_name":"pvc","pvc_uid":"volume","kind":"home",
+        "cpu_limit_cores":null,"memory_limit_bytes":null,"valid_from":110,"valid_until":null,
+        "observed_at":160,"proof_version":1,"proof_status":"verified"
+    })).unwrap();
+    let mut foreign = binding.clone();
+    foreign.id = "foreign".into();
+    foreign.owner_subject = "another-owner".into();
+    input.bindings = vec![binding.clone(), foreign.clone()];
+    let without_bridge = input.bindings();
+    assert_eq!(without_bridge[0].proof_status, ProofStatus::Unattributed);
+    assert_eq!(without_bridge[1], foreign);
+
+    input.bridges.push(BindingProof {
+        binding,
+        resource: ResourceSnapshot::default(),
+        verified_from: 120,
+        verified_until: 190,
+    });
+    let segments = input.binding_segments();
+    assert_eq!(segments[0].0, "binding");
+    assert_eq!(segments[0].1.id, "binding/0000000000000078");
+    assert_eq!(segments[0].1.range(u64::MAX), Range { from: 120, to: 160 });
+    assert_eq!(segments[1].1, foreign);
+    assert_eq!(input.range(), Range { from: 0, to: 300 });
 }
 
 #[test]

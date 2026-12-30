@@ -1,8 +1,11 @@
 //! Retained measured-usage records and their event and inventory formats.
 
+pub mod freeze;
+pub mod input;
 pub mod keys;
 pub mod payload;
 pub mod records;
+pub mod replay;
 
 use super::EvidenceError;
 

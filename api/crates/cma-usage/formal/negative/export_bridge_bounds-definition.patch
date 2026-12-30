@@ -1,0 +1,8 @@
+--- a/src/usage_export/measured_publication_rules_spec.rs
++++ b/src/usage_export/measured_publication_rules_spec.rs
+@@ -59,4 +59,3 @@
+ pub open spec fn bridge_bounds_rule(original: Range, proof: Range, result: Range) -> bool {
+-    &&& result.from >= original.from && result.from >= proof.from
+-    &&& (result.from == original.from || result.from == proof.from)
++    &&& result.from >= original.from
+     &&& result.to >= result.from

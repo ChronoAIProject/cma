@@ -1,0 +1,7 @@
+--- a/src/usage_export/measured_publication_rules.rs
++++ b/src/usage_export/measured_publication_rules.rs
+@@ -100,3 +100,3 @@
+ ) -> bool {
+-    old_coverage <= new_coverage && (!had_quantity || still_proved)
++    old_coverage < new_coverage && (!had_quantity || still_proved)
+ }

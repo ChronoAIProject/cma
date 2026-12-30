@@ -1,0 +1,8 @@
+--- a/src/usage_export/measured_publication_rules_spec.rs
++++ b/src/usage_export/measured_publication_rules_spec.rs
+@@ -70,4 +70,3 @@
+         None => covered_to < interval.from,
+-        Some(end) => interval.from <= covered_to && end >= covered_to && end >= interval.to
+-            && (end == covered_to || end == interval.to),
++        Some(end) => interval.from <= covered_to && end >= covered_to,
+     }

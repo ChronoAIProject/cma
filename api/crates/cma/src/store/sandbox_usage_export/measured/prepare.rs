@@ -1,82 +1,9 @@
 use super::super::evidence_error;
 use super::*;
 use crate::store::{sandbox_metric_bindings, usage_reports};
-use layer2_core::sandbox_metrics::{Binding, BindingKind, ProofStatus, Range};
+use layer2_core::sandbox_metrics::{Binding, BindingKind, Range};
 use layer2_core::sandbox_usage_evidence::ExpectedMinute;
-use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct MeasuredInput {
-    pub(super) stream: MeasuredStream,
-    pub(super) minute: u64,
-    pub(super) replay: bool,
-    pub(super) mapping_revision: i64,
-    pub(super) captures: Vec<Captured>,
-    pub(super) bindings: Vec<Binding>,
-    pub(super) bridges: Vec<BindingProof>,
-    pub(super) expected: ExpectedMinute,
-    pub(super) resource: ResourceSnapshot,
-    pub(super) hold: Option<String>,
-    pub(super) predecessor: Option<FactHead>,
-    #[serde(skip)]
-    pub(super) previous_evidence: Option<super::replay::PreviousEvidence>,
-}
-
-impl MeasuredInput {
-    pub(crate) fn range(&self) -> Range {
-        Range {
-            from: self.minute.saturating_sub(120),
-            to: self.minute + 180,
-        }
-    }
-
-    pub(crate) fn bindings(&self) -> Vec<Binding> {
-        self.binding_segments()
-            .into_iter()
-            .map(|(_, binding)| binding)
-            .collect()
-    }
-
-    pub(super) fn binding_segments(&self) -> Vec<(String, Binding)> {
-        let mut result = Vec::new();
-        for binding in &self.bindings {
-            if binding.sandbox_id != self.stream.sandbox_id
-                || binding.owner_subject != self.stream.owner
-            {
-                result.push((binding.id.clone(), binding.clone()));
-                continue;
-            }
-            let proofs: Vec<_> = self
-                .bridges
-                .iter()
-                .filter(|p| p.binding.id == binding.id)
-                .collect();
-            if proofs.is_empty() {
-                let mut binding = binding.clone();
-                binding.proof_status = ProofStatus::Unattributed;
-                result.push((binding.id.clone(), binding));
-            } else {
-                for proof in proofs {
-                    let original_id = binding.id.clone();
-                    let mut binding = binding.clone();
-                    binding.id = format!("{}/{:016x}", binding.id, proof.verified_from);
-                    binding.valid_from = binding.valid_from.max(proof.verified_from);
-                    binding.valid_until = Some(
-                        binding
-                            .range(u64::MAX)
-                            .to
-                            .min(proof.verified_until)
-                            .max(binding.valid_from),
-                    );
-                    result.push((original_id, binding));
-                }
-            }
-        }
-        result
-    }
-}
 
 impl CaptureStore {
     pub(crate) async fn prepare_measured(

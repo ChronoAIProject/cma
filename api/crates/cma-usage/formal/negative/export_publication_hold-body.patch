@@ -1,0 +1,7 @@
+--- a/src/usage_export/measured_publication_rules.rs
++++ b/src/usage_export/measured_publication_rules.rs
+@@ -22,3 +22,3 @@
+     if resource_changed {
+-        Some("immutable_resource_conflict")
++        prior
+     } else if prior.is_some() {

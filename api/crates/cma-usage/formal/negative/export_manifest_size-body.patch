@@ -1,0 +1,7 @@
+--- a/src/usage_export/measured_publication_rules.rs
++++ b/src/usage_export/measured_publication_rules.rs
+@@ -34,3 +34,3 @@
+ pub fn manifest_size_allowed(bytes: usize) -> bool {
+-    bytes <= 4 * 1024 * 1024
++    bytes < 4 * 1024 * 1024
+ }

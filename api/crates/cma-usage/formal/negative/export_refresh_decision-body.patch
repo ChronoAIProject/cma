@@ -1,0 +1,7 @@
+--- a/src/usage_export/measured_publication_rules.rs
++++ b/src/usage_export/measured_publication_rules.rs
+@@ -58,3 +58,3 @@
+     } else if !complete {
+-        Ok(RefreshDecision::MissingSource)
++        Err(EvidenceError::Corrupt)
+     } else if !frozen {

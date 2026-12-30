@@ -147,7 +147,7 @@ async fn cross_owner_physical_claims_retain_hold_without_an_invented_fact() {
 
     samples[0].samples[0].value = None;
     assert!(matches!(
-        input.freeze(samples, true),
+        input.freeze(samples, true).map_err(format_error),
         Err(SandboxStoreError::Unavailable(_))
     ));
     assert!(!f

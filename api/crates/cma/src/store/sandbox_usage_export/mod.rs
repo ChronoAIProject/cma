@@ -10,7 +10,9 @@ mod measured;
 use cma_usage::usage_export::allocated_payload as payload;
 use cma_usage::usage_export::EvidenceError;
 pub(crate) use cma_usage::usage_export::{CompletenessReceipt, FrozenUsageEvent};
-pub(crate) use measured::{retain_binding_bridge, run_repair_command};
+pub(crate) use measured::{
+    format_error as measured_format_error, retain_binding_bridge, run_repair_command,
+};
 mod project;
 mod record_adapter;
 use record_adapter as records;

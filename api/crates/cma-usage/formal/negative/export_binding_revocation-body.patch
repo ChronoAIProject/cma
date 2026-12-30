@@ -1,0 +1,7 @@
+--- a/src/usage_export/measured_publication_rules.rs
++++ b/src/usage_export/measured_publication_rules.rs
+@@ -112,3 +112,3 @@
+ ) -> bool {
+-    assignment_matches && new > previous && unattributed
++    assignment_matches && new >= previous && unattributed
+ }
