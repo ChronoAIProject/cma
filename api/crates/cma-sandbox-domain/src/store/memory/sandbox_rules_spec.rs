@@ -26,4 +26,15 @@ pub open spec fn sandbox_name_reserved_rule(
     result == ((stored_owner@, stored_name@, retired) == (owner@, name@, false))
 }
 
+pub open spec fn maintenance_candidate_rule(
+    status: SandboxStatus, stored: &str, identity: &str, result: Result<bool, &'static str>,
+) -> bool {
+    let eligible = status is Active || status is Paused;
+    let same = stored@ == identity@;
+    &&& (result == Ok(false) <==> !eligible)
+    &&& (result == Ok(true) <==> eligible && same)
+    &&& (result is Err <==> eligible && !same)
+    &&& result is Err ==> result->Err_0@ == "stored Sandbox key disagrees with its identity"@
+}
+
 }

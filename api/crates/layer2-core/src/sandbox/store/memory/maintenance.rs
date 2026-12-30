@@ -23,26 +23,7 @@ impl SandboxMaintenanceStore for InMemorySandboxStore {
         &self,
         request: &PageRequest,
     ) -> Result<Page<SandboxId>, SandboxStoreError> {
-        let values = self
-            .lock()
-            .domain
-            .sandboxes
-            .iter()
-            .filter(|(_, sandbox)| {
-                matches!(
-                    sandbox.status,
-                    SandboxStatus::Active | SandboxStatus::Paused
-                )
-            })
-            .map(|(stored_id, sandbox)| {
-                if stored_id != &sandbox.id {
-                    return Err(SandboxStoreError::Corrupt(
-                        "stored Sandbox key disagrees with its identity".into(),
-                    ));
-                }
-                Ok((sandbox.id.to_string(), sandbox.id.clone()))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+        let values = self.lock().domain.sandbox_maintenance_values()?;
         page(values, request)
     }
 

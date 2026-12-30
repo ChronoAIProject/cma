@@ -1,5 +1,6 @@
+use cma_sandbox_domain::status::SandboxStatus;
 use cma_sandbox_domain::store::{
-    check_direct_sandbox_admission, sandbox_name_reserved, SandboxStoreError,
+    check_direct_sandbox_admission, maintenance_candidate, sandbox_name_reserved, SandboxStoreError,
 };
 use vstd::prelude::*;
 
@@ -29,6 +30,19 @@ pub fn check_direct_creation(
     });
     let result = check_direct_sandbox_admission(custom, migrating, grants, scoped, bound);
     assert(result == Ok(()) <==> !custom && !migrating && !grants && !scoped && !bound);
+}
+
+pub fn check_maintenance_candidate(status: SandboxStatus, stored: &str, identity: &str) {
+    proof { reveal_strlit("a"); reveal_strlit("b"); }
+    let selected = maintenance_candidate(SandboxStatus::Paused, "a", "a");
+    let skipped = maintenance_candidate(SandboxStatus::Retiring, "a", "b");
+    let wrong = maintenance_candidate(SandboxStatus::Active, "a", "b");
+    assert(selected == Ok(true) && skipped == Ok(false) && wrong is Err);
+    assert(wrong->Err_0@ == "stored Sandbox key disagrees with its identity"@); // checks maintenance_candidate_rule with sandbox_store_client::check_maintenance_candidate in store_cases::sandbox_store_preserves_direct_admission_and_owner_scope
+    let result = maintenance_candidate(status, stored, identity);
+    assert(result == Ok(false) <==> !(status is Paused || status is Active));
+    assert(result == Ok(true) <==> (status is Paused || status is Active) && stored@ == identity@);
+    assert(result is Err <==> (status is Paused || status is Active) && stored@ != identity@);
 }
 
 pub fn check_sandbox_name(

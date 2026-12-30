@@ -1173,6 +1173,8 @@ items = [
     "store::MemoryState::read_sandbox_events",
     "store::MemoryState::sandbox_events",
     "store::MemoryState::sandbox_name_in_use",
+    "store::MemoryState::sandbox_maintenance_values",
+    "store::maintenance_candidate",
     "store::MemoryState::sandbox_page_values",
     "store::MemoryState::sandboxes",
     "store::MemoryState::save_sandbox",

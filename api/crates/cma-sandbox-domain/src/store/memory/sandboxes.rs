@@ -5,10 +5,23 @@ use crate::sandbox::{ProviderRequest, Sandbox};
 use crate::store::SandboxStoreError;
 use crate::{create_record, save_record};
 
-use super::sandbox_rules::{check_direct_sandbox_admission, sandbox_name_reserved};
+use super::sandbox_rules::{check_direct_sandbox_admission, maintenance_candidate, sandbox_name_reserved};
 use super::MemoryState;
 
 impl<Request> MemoryState<Request> {
+    // formal: blocked — HashMap supplies each stored key and the corresponding Sandbox row. | maintenance_candidate_rule
+    pub fn sandbox_maintenance_values(&self) -> Result<Vec<(String, SandboxId)>, SandboxStoreError> {
+        let mut values = Vec::new();
+        for (stored, sandbox) in &self.sandboxes {
+            let selected = maintenance_candidate(sandbox.status, stored.as_str(), sandbox.id.as_str())
+                .map_err(|message| SandboxStoreError::Corrupt(message.into()))?;
+            if selected {
+                values.push((sandbox.id.to_string(), sandbox.id.clone()));
+            }
+        }
+        Ok(values)
+    }
+
     // formal: open — Prove which retained rows can reserve the requested name.
     pub fn sandbox_name_in_use(&self, owner: &SubjectId, name: &str) -> bool {
         self.sandboxes.values().any(|stored| {

@@ -1,3 +1,4 @@
+use crate::status::SandboxStatus;
 use crate::store::SandboxStoreError;
 
 #[cfg(verus_keep_ghost)]
@@ -42,4 +43,20 @@ pub fn sandbox_name_reserved(
     retired: bool,
 ) -> bool {
     stored_owner == owner && stored_name == name && !retired
+}
+
+/// Check the key only for records eligible for global maintenance discovery.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures maintenance_candidate_rule(status, stored, identity, result)))]
+pub fn maintenance_candidate(
+    status: SandboxStatus,
+    stored: &str,
+    identity: &str,
+) -> Result<bool, &'static str> {
+    if !matches!(status, SandboxStatus::Active | SandboxStatus::Paused) {
+        return Ok(false);
+    }
+    if stored != identity {
+        return Err("stored Sandbox key disagrees with its identity");
+    }
+    Ok(true)
 }

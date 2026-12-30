@@ -1066,6 +1066,25 @@ fn sandbox_store_preserves_direct_admission_and_owner_scope() {
     };
     let mut state = MemoryState::default();
     state.create_sandbox(first.clone()).unwrap();
+    let mut discovery = state.clone();
+    let key = SandboxId("wrong-key".into());
+    let mut other = first.clone();
+    other.status = SandboxStatus::Retiring;
+    discovery.sandboxes.insert(key.clone(), other);
+    assert_eq!(
+        discovery.sandbox_maintenance_values().unwrap(),
+        vec![("sandbox-b".into(), first.id.clone())]
+    );
+    discovery.sandboxes.get_mut(&key).unwrap().status = SandboxStatus::Paused;
+    assert_eq!(
+        discovery.sandbox_maintenance_values(),
+        Err(SandboxStoreError::Corrupt("stored Sandbox key disagrees with its identity".into()))
+    );
+    discovery.sandboxes.get_mut(&key).unwrap().status = SandboxStatus::Active;
+    assert_eq!(
+        discovery.sandbox_maintenance_values(),
+        Err(SandboxStoreError::Corrupt("stored Sandbox key disagrees with its identity".into()))
+    );
     let mut next = first.clone();
     next.id = SandboxId("sandbox-a".into());
     next.revision = 2;
