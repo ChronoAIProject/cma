@@ -599,3 +599,45 @@ async fn running_effect_needs_the_lease_member_and_an_unexpired_placement() {
     assert_eq!(expired, None::<()>);
     assert_eq!(Instant::now(), started + Duration::from_secs(10));
 }
+
+#[test]
+fn scheduled_operation_readback_accepts_only_lease_extension() {
+    let pinned = OperationContext {
+        sandbox_id: SandboxId("fixture-scheduled-receiver".into()),
+        resource: OperationResource::Sandbox,
+        lease: ActiveOpLease::successor(
+            None,
+            "fixture-operation".into(),
+            MajorOpKind::ReviveSandbox,
+            "fixture-member".into(),
+            1_000,
+        )
+        .unwrap(),
+        owner_epoch: 2,
+        runtime_generation: 3,
+        attempt: 4,
+        quiescence_target: QuiescenceTarget::Allocation {
+            allocation_id: "fixture-allocation".into(),
+            claim: None,
+            controller: None,
+        },
+    };
+    let mut renewed = pinned.clone();
+    renewed.lease = pinned.lease.renew(2_000).unwrap();
+    assert!(acquire::renews_operation(&pinned, &pinned));
+    assert!(acquire::renews_operation(&renewed, &pinned));
+    assert!(!acquire::renews_operation(&pinned, &renewed));
+
+    let mut different_attempt = renewed.clone();
+    different_attempt.attempt += 1;
+    assert!(!acquire::renews_operation(&different_attempt, &pinned));
+
+    let mut different_target = renewed;
+    let QuiescenceTarget::Allocation { allocation_id, .. } =
+        &mut different_target.quiescence_target
+    else {
+        panic!("expected allocation target");
+    };
+    *allocation_id = "other-allocation".into();
+    assert!(!acquire::renews_operation(&different_target, &pinned));
+}
