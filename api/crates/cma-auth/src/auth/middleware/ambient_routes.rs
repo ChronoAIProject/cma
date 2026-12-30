@@ -1,29 +1,30 @@
+// formal: core — Read Axum's matched route and attach authority for the resolved subject. | account_access_rules::account_read_route
 pub(super) fn account_reader(
     request: &axum::extract::Request,
     resolved: &super::super::RequestAuth,
     verified_proxy: bool,
 ) -> Option<layer2_core::account_deletion::AccountReadAuthority> {
+    use crate::account_access_rules::{account_read_route, AccountReadRoute};
     use layer2_core::{account_deletion::AccountReadAuthority, Capability};
-    if request.method() != axum::http::Method::GET || verified_proxy {
-        return None;
-    }
-    let (id, _) = resolved.account_key()?;
     let path = request
         .extensions()
         .get::<axum::extract::MatchedPath>()?
         .as_str();
-    match path {
-        "/api/v1/account/quota"
-        | "/api/v1/account/legal-consent"
-        | "/api/v1/account/deletion"
-        | "/auth/session" => {}
-        "/api/v1/account/privacy-export"
-        | "/api/v1/account/privacy-export/agents/{id}/transcript"
-            if resolved.authorization.allows(Capability::UseOwnSandboxes) => {}
-        _ => return None,
-    }
-    if path != "/auth/session" {
-        tracing::info!(actor = "agent_key", route = path, key_id_sha256 = %super::super::identity::key_digest(id), "Personal account read requested");
+    let key = resolved.account_key();
+    let route = account_read_route(
+        request.method().as_str(),
+        path,
+        verified_proxy,
+        key.is_some(),
+        resolved.authorization.allows(Capability::UseOwnSandboxes),
+    );
+    let (id, _) = key?;
+    match route {
+        AccountReadRoute::Refuse => return None,
+        AccountReadRoute::Session => {}
+        AccountReadRoute::Audit => {
+            tracing::info!(actor = "agent_key", route = path, key_id_sha256 = %super::super::identity::key_digest(id), "Personal account read requested");
+        }
     }
     Some(AccountReadAuthority::verified(resolved.subject.clone()))
 }
@@ -128,6 +129,7 @@ fn proxy_approval_target_is_only_the_approval_post() {
 }
 
 /// Attribute a successful subscription command while its verified caller is in scope.
+// formal: core — Consume the successful response marker under the scoped caller and emit the audit event. | account_access_rules::subscription_audit
 pub(super) async fn audit_subscription(
     signed: bool,
     run: impl std::future::Future<Output = axum::response::Response>,
@@ -140,14 +142,19 @@ pub(super) async fn audit_subscription(
     let Some(action) = response.extensions_mut().remove::<SubscriptionDecision>() else {
         return response;
     };
-    let (approver, key_id_sha256) = match ApprovalOrigin::current() {
-        Some(ApprovalOrigin::Person) if signed => ("signed_person", None),
-        Some(ApprovalOrigin::Person) => ("owner", None),
-        Some(ApprovalOrigin::AgentKey { id: Some(id), .. }) => {
-            ("agent_key", Some(super::super::identity::key_digest(&id)))
-        }
-        _ => return response,
+    let origin = ApprovalOrigin::current();
+    let agent_key = match &origin {
+        Some(ApprovalOrigin::AgentKey { id, .. }) => id.as_deref(),
+        _ => None,
     };
+    let Some((approver, key)) = crate::account_access_rules::subscription_audit(
+        matches!(origin, Some(ApprovalOrigin::Person)),
+        signed,
+        agent_key,
+    ) else {
+        return response;
+    };
+    let key_id_sha256 = key.map(super::super::identity::key_digest);
     tracing::info!(parent: None, event = "subscription_sign_in_decision", ?action,
         approver, key_id_sha256, "Subscription request accepted");
     response

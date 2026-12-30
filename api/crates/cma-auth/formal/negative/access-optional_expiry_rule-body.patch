@@ -1,0 +1,7 @@
+--- a/src/account_access_rules.rs
++++ b/src/account_access_rules.rs
+@@ -152,3 +152,3 @@
+         None => true,
+-        Some(Some(nanos)) => nanos > 0,
++        Some(Some(nanos)) => nanos >= 1 || nanos == 0,
+         Some(None) => false,

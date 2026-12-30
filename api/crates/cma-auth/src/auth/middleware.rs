@@ -266,8 +266,12 @@ async fn attach_subject_inner(
             &auth,
             &request,
             &resolved,
-            owner_session.is_some()
-                || (key_read.is_some() && request.uri().path() == "/api/v1/account/deletion"),
+            crate::account_access_rules::deletion_read_access(
+                owner_session.is_some(),
+                key_read.is_some(),
+                request.method().as_str(),
+                request.uri().path(),
+            ),
             verified_proxy,
         );
         let post_auth = match Box::pin(post_auth::verify(&auth, post_auth_input, &resolved)).await {

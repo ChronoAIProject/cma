@@ -1,0 +1,113 @@
+verus! {
+
+pub open spec fn account_key_identity_rule<T>(
+    independent_expiry: Option<Option<T>>,
+    bound: bool,
+    id: Option<&str>,
+    digest: bool,
+    result: Option<(&str, Option<T>)>,
+) -> bool {
+    let eligible = independent_expiry is Some && !bound && digest && id is Some;
+    match result {
+        None => !eligible,
+        Some((key, expiry)) => eligible && id == Some(key) && independent_expiry == Some(expiry),
+    }
+}
+
+pub open spec fn account_read_route_rule(method: &str, path: &str, proxy: bool, key: bool, export: bool, result: AccountReadRoute) -> bool {
+    let direct_get = method@ == "GET"@ && !proxy && key;
+    let session = path@ == "/auth/session"@;
+    let account = path@ == "/api/v1/account/quota"@ || path@ == "/api/v1/account/legal-consent"@ || path@ == "/api/v1/account/deletion"@;
+    let export_route = path@ == "/api/v1/account/privacy-export"@ || path@ == "/api/v1/account/privacy-export/agents/{id}/transcript"@;
+    let audited = account || (export && export_route);
+    &&& result is Session ==> direct_get && session
+    &&& result is Audit ==> direct_get && audited
+    &&& result is Refuse ==> !direct_get || !(session || audited)
+}
+
+pub open spec fn deletion_read_access_rule(owner: bool, read: bool, method: &str, path: &str, result: bool) -> bool {
+    let key_status_read = read && method@ == "GET"@ && path@ == "/api/v1/account/deletion"@;
+    &&& result ==> owner || key_status_read
+    &&& owner || key_status_read ==> result
+}
+
+pub open spec fn bot_key_route_rule(method: &str, route: &str, manage: bool, result: BotKeyRoute) -> bool {
+    let collection = route@ == "/api/v1/bots"@;
+    let detail = route@ == "/api/v1/bots/{bot_id}"@;
+    let local = (method@ == "GET"@ || method@ == "HEAD"@) && (collection || detail);
+    let create = method@ == "POST"@ && collection;
+    &&& result is Refuse ==> !manage
+    &&& result is ReadLocally ==> manage && local
+    &&& result is AttachLogin ==> manage && create
+    &&& result is VerifyLogin ==> manage && !(create || local)
+}
+
+pub open spec fn lookup_subject_rule(expected: &SubjectId, observed: &SubjectId, result: bool) -> bool {
+    result == (expected.0@ =~= observed.0@)
+}
+
+pub open spec fn creation_key_readback_rule(owner: &SubjectId, observed_owner: &SubjectId, id: &str, observed_id: Option<&str>, sandbox: bool, result: bool) -> bool {
+    let same_owner = owner.0@ =~= observed_owner.0@;
+    let same_key = match observed_id { Some(observed) => observed@ == id@, None => false };
+    &&& result ==> same_owner && same_key && sandbox
+    &&& same_owner && same_key && sandbox ==> result
+}
+
+pub open spec fn privacy_export_visible_rule(caller: &SubjectId, owner: Option<&SubjectId>, reader: Option<&SubjectId>, erasing: bool, enabled: bool, sandbox: bool, result: bool) -> bool {
+    let owner_match = match owner { Some(owner) => owner.0@ =~= caller.0@, None => false };
+    let reader_match = match reader { Some(reader) => reader.0@ =~= caller.0@, None => false };
+    &&& result ==> !erasing && enabled && sandbox && (owner_match || reader_match)
+    &&& !erasing && enabled && sandbox && (owner_match || reader_match) ==> result
+}
+
+pub open spec fn subscription_audit_rule(person: bool, signed: bool, id: Option<&str>, result: Option<(&str, Option<&str>)>) -> bool {
+    match result {
+        None => !person && id is None,
+        Some((label, key)) => {
+            &&& person ==> key is None && label@ == (if signed { "signed_person"@ } else { "owner"@ })
+            &&& !person ==> key == id && key is Some && label@ == "agent_key"@
+        },
+    }
+}
+
+pub open spec fn optional_expiry_rule(remaining: Option<Option<u128>>, result: bool) -> bool {
+    let timed_live = exists |nanos: u128| remaining == Some(Some(nanos)) && nanos > 0;
+    result == (remaining is None || timed_live)
+}
+
+pub open spec fn creation_ceiling_rule(live: bool, ceiling: Option<bool>, result: bool) -> bool {
+    &&& result ==> live && !(ceiling == Some(false))
+    &&& live && (ceiling is None || ceiling == Some(true)) ==> result
+}
+
+pub open spec fn creation_recheck_rule(status: u16, key: bool, result: CreationRecheck) -> bool {
+    let readable = 200 <= status < 300 || status == 409;
+    &&& result is None ==> !readable
+    &&& result is Standing ==> readable && !key
+    &&& result is StandingAndKey ==> readable && key
+}
+
+pub open spec fn approval_scope_refusal_rule(
+    missing_grant: bool, unavailable: bool, status: Option<u16>, result: ApprovalScopeRefusal,
+) -> bool {
+    let connect = missing_grant || status == Some(409);
+    let owner = !connect && status == Some(401);
+    let retry = !connect && !owner && (unavailable || status == Some(429)
+        || (status is Some && 500 <= status->Some_0 <= 599));
+    &&& result is ConnectionRequired ==> connect
+    &&& result is OwnerRequired ==> owner
+    &&& result is Unavailable ==> retry
+    &&& result is Forbidden ==> !(connect || owner || retry)
+}
+
+pub open spec fn bot_scope_outcome_rule(provider: Option<Result<(), bool>>, result: BotScopeOutcome) -> bool {
+    let has_answer = provider is Some;
+    let verdict = provider->Some_0;
+    let permanent = has_answer && verdict is Err && !verdict->Err_0;
+    let accepted = has_answer && verdict is Ok;
+    &&& result is Allow ==> accepted
+    &&& result is Forbidden ==> permanent
+    &&& result is Unavailable ==> !(accepted || permanent)
+}
+
+} // verus!
