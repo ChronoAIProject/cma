@@ -5,6 +5,7 @@ use super::super::{
 use super::heartbeat::RenewalHeartbeat;
 use super::renewal::renewal_obsolete;
 use super::*;
+use cma_operation_runner::ownership::{lifecycle_watch_action, LifecycleWatchAction};
 use futures_util::stream::FuturesUnordered;
 
 #[derive(PartialEq, Eq)]
@@ -318,12 +319,8 @@ pub struct LifecycleLeaseClaim {
 }
 
 impl LifecycleLeaseClaim {
-    fn follows_into_rollback(&self, previous: &Self) -> bool {
-        if previous.lease.phase != OpExecPhase::Executing
-            || self.lease.lease_until_ms < previous.lease.lease_until_ms
-        {
-            return false;
-        }
+    // formal: blocked — Compare the full legacy claim, including the private admitted fence. | rollback_replaces_executing_watch_during_renewal
+    fn matches_rollback(&self, previous: &Self) -> bool {
         let mut expected = previous.clone();
         expected.lease.phase = OpExecPhase::FencingRollback;
         expected.lease.lease_until_ms = self.lease.lease_until_ms;
@@ -357,6 +354,7 @@ pub(super) type LifecycleClaims =
 impl OwnershipCoordinator {
     /// Register a durably confirmed claim. Confirmed R1 may replace its
     /// Executing watch at the same fence, including during an in-flight sweep.
+    // formal: blocked — The map and Tokio watch supply and update the current registration under the lock. | rollback_replaces_executing_watch_during_renewal
     pub fn track_lifecycle_lease(
         &self,
         claim: LifecycleLeaseClaim,
@@ -368,15 +366,25 @@ impl OwnershipCoordinator {
         let mut active = self.lifecycle_claims.lock().unwrap();
         if let Some(registration) = active.get(&key) {
             if let Some(entry) = registration.watch.upgrade() {
-                if entry.confirmed.borrow().as_ref() == Some(&claim) {
-                    return Ok(entry);
-                }
+                let current_matches = entry.confirmed.borrow().as_ref() == Some(&claim);
                 let previous = &registration.last_confirmed;
-                if previous.lease.op_fence > claim.lease.op_fence
-                    || (previous.lease.op_fence == claim.lease.op_fence
-                        && !claim.follows_into_rollback(previous))
-                {
-                    return Err(OwnershipError::Stale);
+                let action = lifecycle_watch_action(
+                    previous.lease.op_fence,
+                    claim.lease.op_fence,
+                    current_matches,
+                    previous.lease.phase == OpExecPhase::Executing,
+                    previous.lease.lease_until_ms,
+                    claim.lease.lease_until_ms,
+                );
+                match action {
+                    LifecycleWatchAction::Reuse => return Ok(entry),
+                    LifecycleWatchAction::Refuse => return Err(OwnershipError::Stale),
+                    LifecycleWatchAction::RequireExactRollback
+                        if !claim.matches_rollback(previous) =>
+                    {
+                        return Err(OwnershipError::Stale);
+                    }
+                    LifecycleWatchAction::Replace | LifecycleWatchAction::RequireExactRollback => {}
                 }
                 entry.confirmed.send_replace(None);
             }

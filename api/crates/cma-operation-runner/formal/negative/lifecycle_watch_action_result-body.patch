@@ -1,0 +1,7 @@
+--- a/src/ownership.rs
++++ b/src/ownership.rs
+@@ -336,3 +336,3 @@
+         && retained_executing
+-        && next_expiry_ms >= retained_expiry_ms
++        && next_expiry_ms > retained_expiry_ms
+     {

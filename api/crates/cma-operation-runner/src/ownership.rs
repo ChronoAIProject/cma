@@ -307,3 +307,37 @@ pub fn successor_observation(
         SuccessorObservation::Retain
     }
 }
+
+/// Action for a new claim when a live watch already exists for the resource.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LifecycleWatchAction {
+    Reuse,
+    Refuse,
+    Replace,
+    RequireExactRollback,
+}
+
+// Rule — An exact repeat reuses the watch. A strictly newer fence can replace it. At the same fence, an executing claim with no loss of expiry requires exact rollback evidence before replacement.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lifecycle_watch_action_result(retained_fence, next_fence, current_matches, retained_executing, retained_expiry_ms, next_expiry_ms, result)))]
+pub fn lifecycle_watch_action(
+    retained_fence: u64,
+    next_fence: u64,
+    current_matches: bool,
+    retained_executing: bool,
+    retained_expiry_ms: i64,
+    next_expiry_ms: i64,
+) -> LifecycleWatchAction {
+    if current_matches {
+        LifecycleWatchAction::Reuse
+    } else if next_fence > retained_fence {
+        LifecycleWatchAction::Replace
+    } else if next_fence == retained_fence
+        && retained_executing
+        && next_expiry_ms >= retained_expiry_ms
+    {
+        LifecycleWatchAction::RequireExactRollback
+    } else {
+        LifecycleWatchAction::Refuse
+    }
+}

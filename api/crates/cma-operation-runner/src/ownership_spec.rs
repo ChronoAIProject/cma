@@ -127,4 +127,17 @@ pub open spec fn successor_observation_result(
         (observed matches Some((owner, _)) && owner.epoch == epoch))
 }
 
+pub open spec fn lifecycle_watch_action_result(
+    retained_fence: u64, next_fence: u64, current_matches: bool, retained_executing: bool,
+    retained_expiry_ms: i64, next_expiry_ms: i64, result: LifecycleWatchAction,
+) -> bool {
+    let ahead = retained_fence < next_fence;
+    let rollback = retained_fence == next_fence && retained_executing
+        && retained_expiry_ms <= next_expiry_ms;
+    &&& (result is Reuse <==> current_matches)
+    &&& (result is Replace <==> !current_matches && ahead)
+    &&& (result is RequireExactRollback <==> !current_matches && rollback)
+    &&& (result is Refuse <==> !current_matches && !ahead && !rollback)
+}
+
 }

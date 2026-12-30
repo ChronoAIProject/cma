@@ -225,7 +225,7 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Validate Agent owner renewal evidence and choose the retained write and local deadline."
+text = "Validate Agent ownership evidence and choose renewal, custody, and lifecycle watch actions."
 items = [
     "ownership",
     "ownership::AcquiredCustody",
@@ -249,6 +249,11 @@ items = [
     "ownership::AcquisitionRefusal::OwnerExpired",
     "ownership::AcquisitionRefusal::PublicationDisabled",
     "ownership::AcquisitionRefusal::UnconfirmedDeadline",
+    "ownership::LifecycleWatchAction",
+    "ownership::LifecycleWatchAction::Refuse",
+    "ownership::LifecycleWatchAction::Replace",
+    "ownership::LifecycleWatchAction::RequireExactRollback",
+    "ownership::LifecycleWatchAction::Reuse",
     "ownership::LocalRenewal",
     "ownership::LocalRenewal::Preserve",
     "ownership::LocalRenewal::Revoke",
@@ -290,6 +295,7 @@ items = [
     "ownership::acquisition_is_newer",
     "ownership::acquisition_publication",
     "ownership::admits_transport_observation",
+    "ownership::lifecycle_watch_action",
     "ownership::local_renewal",
     "ownership::owner_renewal_gate",
     "ownership::renewal_admission",

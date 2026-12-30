@@ -168,4 +168,29 @@ pub fn check_successor_observation(owner: OwnerIdentity<'_>, observed_epoch: u64
         epoch == observed_epoch && epoch > retained);
 }
 
+pub fn check_lifecycle_watch_action(
+    retained_fence: u64, next_fence: u64, current_matches: bool, retained_executing: bool,
+    retained_expiry_ms: i64, next_expiry_ms: i64,
+) {
+    let rollback = lifecycle_watch_action(7, 7, false, true, 100, 100);
+    assert(rollback is RequireExactRollback); // checks lifecycle_watch_action_result with check_lifecycle_watch_action in ownership::lifecycle_watch_requires_non_regressing_rollback
+    let older = lifecycle_watch_action(7, 6, false, true, 100, 101);
+    assert(older is Refuse);
+    let shorter = lifecycle_watch_action(7, 7, false, true, 100, 99);
+    assert(shorter is Refuse);
+    let repeat = lifecycle_watch_action(7, 7, true, false, 100, 100);
+    assert(repeat is Reuse);
+    let newer = lifecycle_watch_action(7, 8, false, false, 100, 99);
+    assert(newer is Replace);
+    let action = lifecycle_watch_action(
+        retained_fence, next_fence, current_matches, retained_executing,
+        retained_expiry_ms, next_expiry_ms,
+    );
+    assert(action is Reuse <==> current_matches);
+    assert(action is Replace <==> !current_matches && next_fence > retained_fence);
+    assert(action is RequireExactRollback ==> !current_matches && next_fence == retained_fence
+        && retained_executing && next_expiry_ms >= retained_expiry_ms);
+    assert(!current_matches && next_fence < retained_fence ==> action is Refuse);
+}
+
 }

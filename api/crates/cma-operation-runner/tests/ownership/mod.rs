@@ -5,8 +5,8 @@ use cma_operation_runner::ownership::{
     OwnerRenewalGate, RenewalAdmission, RenewalMemberState, RenewalReceipt,
 };
 use cma_operation_runner::ownership::{
-    acquisition_publication, successor_observation, AcquisitionPublicationFacts,
-    AcquisitionRefusal, SuccessorObservation,
+    acquisition_publication, lifecycle_watch_action, successor_observation,
+    AcquisitionPublicationFacts, AcquisitionRefusal, LifecycleWatchAction, SuccessorObservation,
 };
 
 #[test]
@@ -296,4 +296,23 @@ fn successor_requires_valid_exact_newer_evidence() {
             Invalid
         );
     }
+}
+
+#[test]
+fn lifecycle_watch_requires_non_regressing_rollback() {
+    use LifecycleWatchAction::{Refuse, Replace, RequireExactRollback, Reuse};
+
+    assert_eq!(lifecycle_watch_action(7, 7, true, false, 100, 100), Reuse);
+    assert_eq!(lifecycle_watch_action(7, 8, false, false, 100, 99), Replace);
+    assert_eq!(lifecycle_watch_action(7, 6, false, true, 100, 101), Refuse);
+    assert_eq!(lifecycle_watch_action(7, 7, false, false, 100, 101), Refuse);
+    assert_eq!(lifecycle_watch_action(7, 7, false, true, 100, 99), Refuse);
+    assert_eq!(
+        lifecycle_watch_action(7, 7, false, true, 100, 100),
+        RequireExactRollback
+    );
+    assert_eq!(
+        lifecycle_watch_action(7, 7, false, true, 100, 101),
+        RequireExactRollback
+    );
 }
