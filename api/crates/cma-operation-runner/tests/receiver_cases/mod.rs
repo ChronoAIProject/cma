@@ -1,14 +1,15 @@
 use cma_operation_runner::receiver::{
-    cooperative_retirement_eligible, displaced_lease_owned_by, drain_failure_phase,
-    drain_outcome_to_publish, drain_revocation, image_update_grant_generation_matches,
-    image_update_home_eligible, image_update_replacement_generation, matches_revive_replacement,
-    provisioning_create, provisioning_readback, receiver_challenge_admission,
-    receiver_custody_retry, receiver_grant_matches, receiver_operation_expiry,
-    receiver_remaining_ms, receiver_retry_batch, receiver_runtime_binding, require_retryable,
-    retirement_grace_elapsed, retirement_timer_action, takeover_read, ChallengeAdmission,
-    DrainCause, DrainRevocation, HandoffFailure, PresentReceiver, ReceiverChallenge,
-    ReceiverGrantCustody, ReceiverGrantObservation, ReceiverIdentity, ReceiverRetryBatch,
-    RetirementTimerAction, ReviveFrom, TakeoverRead, TakeoverTarget, RETRIES_PER_PASS,
+    allocated_receiver_home_matches, cold_receiver_parent_matches, cooperative_retirement_eligible,
+    displaced_lease_owned_by, drain_failure_phase, drain_outcome_to_publish, drain_revocation,
+    image_update_grant_generation_matches, image_update_home_eligible,
+    image_update_replacement_generation, matches_revive_replacement, provisioning_create,
+    provisioning_readback, receiver_challenge_admission, receiver_custody_retry,
+    receiver_grant_matches, receiver_operation_expiry, receiver_remaining_ms, receiver_retry_batch,
+    receiver_runtime_binding, require_retryable, retirement_grace_elapsed, retirement_timer_action,
+    takeover_read, ChallengeAdmission, DrainCause, DrainRevocation, HandoffFailure,
+    PresentReceiver, ReceiverChallenge, ReceiverGrantCustody, ReceiverGrantObservation,
+    ReceiverIdentity, ReceiverRetryBatch, RetirementTimerAction, ReviveFrom, TakeoverRead,
+    TakeoverTarget, RETRIES_PER_PASS,
 };
 use cma_sandbox_domain::{
     lease::{ActiveOpLease, MajorOpKind, OpExecPhase},
@@ -583,4 +584,69 @@ fn runtime_binding_keeps_the_exact_generation_and_nonempty_boot() {
     assert_eq!(receiver_runtime_binding(Some(8), None, "handle"), None);
     assert_eq!(receiver_runtime_binding(Some(8), Some(""), "handle"), None);
     assert_eq!(receiver_runtime_binding(Some(8), Some("boot"), ""), None);
+}
+
+#[test]
+fn cold_receiver_parent_rejects_a_changed_lease_or_parent() {
+    let lease = ActiveOpLease::successor(
+        None,
+        "cold-create".into(),
+        MajorOpKind::ProvisionSandbox,
+        "member".into(),
+        1_000,
+    )
+    .unwrap();
+    let newer = lease.renew(2_000).unwrap();
+    let check = |status, stored, parent| {
+        cold_receiver_parent_matches(status, stored, &lease, parent, "sandbox")
+    };
+    assert!(check(SandboxStatus::Provisioning, Some(&lease), "sandbox"));
+    assert!(!check(SandboxStatus::Provisioning, Some(&newer), "sandbox"));
+    assert!(!check(SandboxStatus::Provisioning, Some(&lease), "other"));
+    assert!(!check(SandboxStatus::Provisioning, None, "sandbox"));
+    assert!(!check(SandboxStatus::Active, Some(&lease), "sandbox"));
+}
+
+#[test]
+fn allocated_receiver_requires_only_the_exact_sandbox_and_allocation() {
+    assert!(allocated_receiver_home_matches(
+        true,
+        "sandbox",
+        "sandbox",
+        "allocation",
+        "allocation",
+        false
+    ));
+    assert!(!allocated_receiver_home_matches(
+        true,
+        "sandbox",
+        "sandbox",
+        "allocation",
+        "allocation",
+        true
+    ));
+    assert!(!allocated_receiver_home_matches(
+        true,
+        "sandbox",
+        "sandbox",
+        "allocation",
+        "other",
+        false
+    ));
+    assert!(!allocated_receiver_home_matches(
+        true,
+        "sandbox",
+        "other",
+        "allocation",
+        "allocation",
+        false
+    ));
+    assert!(!allocated_receiver_home_matches(
+        false,
+        "sandbox",
+        "sandbox",
+        "allocation",
+        "allocation",
+        false
+    ));
 }

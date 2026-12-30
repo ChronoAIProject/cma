@@ -2,8 +2,9 @@ use crate::sandbox::worker::fenced_timeout::{
     OperationContext, OperationResource, QuiescenceTarget,
 };
 use cma_operation_runner::receiver::{
-    image_update_home_eligible, image_update_replacement_generation, matches_revive_replacement,
-    receiver_runtime_binding, ReceiverIdentity, ReviveFrom,
+    allocated_receiver_home_matches, cold_receiver_parent_matches, image_update_home_eligible,
+    image_update_replacement_generation, matches_revive_replacement, receiver_runtime_binding,
+    ReceiverIdentity, ReviveFrom,
 };
 use layer2_core::{
     sandbox::{
@@ -45,12 +46,15 @@ impl ReceiverTarget {
 
     /// The cold reader has pinned the original dispatch marker and native
     /// attachment on the exact live Create or Create rollback row.
+    // formal: blocked — Derive and check the native handle and decoded home attachment after the proved parent admission. | cold_native_receiver_uses_the_bound_boot_without_rewriting_the_allocation
     pub(super) fn cold_native_create(ctx: &OperationContext, sandbox: &Sandbox) -> Option<Self> {
-        if ctx.lease.op_kind != MajorOpKind::ProvisionSandbox
-            || sandbox.status != SandboxStatus::Provisioning
-            || sandbox.operation_lease() != Some(&ctx.lease)
-            || sandbox.id != ctx.sandbox_id
-        {
+        if !cold_receiver_parent_matches(
+            sandbox.status,
+            sandbox.operation_lease(),
+            &ctx.lease,
+            sandbox.id.as_str(),
+            ctx.sandbox_id.as_str(),
+        ) {
             return None;
         }
         let binding = sandbox.runtime.as_ref()?;
@@ -249,6 +253,7 @@ impl ReceiverTarget {
         )
     }
 
+    // formal: blocked — Decode and validate the retained native claim and receipt after the runner checks the allocation identity. | allocated_receiver_requires_the_canonical_allocation_and_no_controller
     fn allocated_home(
         ctx: &OperationContext,
         sandbox: &Sandbox,
@@ -262,11 +267,14 @@ impl ReceiverTarget {
         else {
             return None;
         };
-        if ctx.resource != OperationResource::Sandbox
-            || sandbox.id != ctx.sandbox_id
-            || allocation_id != expected_allocation_id
-            || controller.is_some()
-        {
+        if !allocated_receiver_home_matches(
+            ctx.resource == OperationResource::Sandbox,
+            sandbox.id.as_str(),
+            ctx.sandbox_id.as_str(),
+            allocation_id,
+            expected_allocation_id,
+            controller.is_some(),
+        ) {
             return None;
         }
         let home = sandbox.lifecycle.home.as_ref()?;

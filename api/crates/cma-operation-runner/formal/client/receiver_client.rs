@@ -1,5 +1,5 @@
 use cma_operation_runner::receiver::{
-    cooperative_retirement_eligible, displaced_lease_owned_by, drain_failure_phase, drain_outcome_to_publish, drain_revocation,
+    allocated_receiver_home_matches, cold_receiver_parent_matches, cooperative_retirement_eligible, displaced_lease_owned_by, drain_failure_phase, drain_outcome_to_publish, drain_revocation,
     image_update_grant_generation_matches, image_update_home_eligible,
     image_update_replacement_generation, matches_revive_replacement, provisioning_create, provisioning_readback, receiver_custody_retry,
     receiver_challenge_admission, receiver_grant_matches, receiver_operation_expiry, receiver_remaining_ms, receiver_retry_batch, receiver_runtime_binding, require_retryable, retirement_grace_elapsed, retirement_timer_action, takeover_read,
@@ -8,6 +8,31 @@ use cma_operation_runner::receiver::{
 use cma_sandbox_domain::{lease::OpExecPhase, ownership::OwnershipError};
 
 verus! {
+
+pub fn check_cold_receiver_parent(status: SandboxStatus, stored: Option<&ActiveOpLease>, requested: &ActiveOpLease,
+    parent: &str, expected: &str)
+    requires lease_facts(requested).1 is ProvisionSandbox,
+{
+    let missing = cold_receiver_parent_matches(SandboxStatus::Provisioning, None, requested, "sandbox", "sandbox");
+    assert(!missing); // checks cold_receiver_parent_result with check_cold_receiver_parent in receiver_cases::cold_receiver_parent_rejects_a_changed_lease_or_parent
+    let exact = cold_receiver_parent_matches(SandboxStatus::Provisioning, Some(requested), requested, "sandbox", "sandbox");
+    assert(exact);
+    let result = cold_receiver_parent_matches(status, stored, requested, parent, expected);
+    assert(result == (status is Provisioning && parent@ == expected@ && match stored {
+        Some(lease) => lease_facts(lease) == lease_facts(requested),
+        None => false,
+    }));
+}
+
+pub fn check_allocated_receiver_home(sandbox_operation: bool, parent: &str, expected_parent: &str,
+    allocation: &str, expected_allocation: &str, controller: bool) {
+    let controlled = allocated_receiver_home_matches(true, "sandbox", "sandbox", "allocation", "allocation", true);
+    assert(!controlled); // checks allocated_receiver_home_result with check_allocated_receiver_home in receiver_cases::allocated_receiver_requires_only_the_exact_sandbox_and_allocation
+    let local = allocated_receiver_home_matches(true, "sandbox", "sandbox", "allocation", "allocation", false);
+    assert(local);
+    let observed = allocated_receiver_home_matches(sandbox_operation, parent, expected_parent, allocation, expected_allocation, controller);
+    assert(observed == (sandbox_operation && parent@ == expected_parent@ && allocation@ == expected_allocation@ && !controller));
+}
 
 pub fn check_receiver_runtime_binding(generation: Option<u64>, boot: Option<&str>, handle: &str) {
     proof { reveal_strlit("boot"); reveal_strlit("handle"); }

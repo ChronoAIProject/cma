@@ -302,6 +302,8 @@ items = [
     "receiver::ReceiverGrantCustody::Active::observed_epoch",
     "receiver::receiver_grant_matches",
     "receiver::receiver_runtime_binding",
+    "receiver::cold_receiver_parent_matches",
+    "receiver::allocated_receiver_home_matches",
     "receiver::provisioning_create",
     "receiver::provisioning_readback",
     "receiver::ReceiverChallenge",

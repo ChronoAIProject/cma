@@ -2,6 +2,23 @@ use cma_sandbox_domain::lease::lease_facts;
 
 verus! {
 
+pub open spec fn cold_receiver_parent_result(status: SandboxStatus, stored: Option<&ActiveOpLease>, requested: &ActiveOpLease,
+    parent: &str, expected_parent: &str, result: bool) -> bool {
+    let admitted = lease_facts(requested);
+    let same = match stored {
+        Some(lease) => lease_facts(lease) == admitted,
+        None => false,
+    };
+    let eligible = status is Provisioning && admitted.1 is ProvisionSandbox && parent@ == expected_parent@;
+    (result ==> eligible && same) && (eligible && same ==> result)
+}
+
+pub open spec fn allocated_receiver_home_result(sandbox_operation: bool, parent: &str, expected_parent: &str,
+    allocation: &str, expected_allocation: &str, controller_present: bool, result: bool) -> bool {
+    result <==> (parent@, allocation@, sandbox_operation, controller_present)
+        == (expected_parent@, expected_allocation@, true, false)
+}
+
 pub open spec fn receiver_runtime_binding_result(generation: Option<u64>, boot: Option<&str>, runtime: &str,
     result: Option<(u64, &str)>) -> bool {
     match result {

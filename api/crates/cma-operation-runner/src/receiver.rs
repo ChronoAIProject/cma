@@ -11,6 +11,40 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("receiver_spec.rs");
 
+/// Rule — The cold receiver belongs only to the Provisioning parent and its exact Create lease.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cold_receiver_parent_result(status, stored, requested, parent, expected_parent, result)))]
+pub fn cold_receiver_parent_matches(
+    status: SandboxStatus,
+    stored: Option<&ActiveOpLease>,
+    requested: &ActiveOpLease,
+    parent: &str,
+    expected_parent: &str,
+) -> bool {
+    matches!(requested.observe().kind, MajorOpKind::ProvisionSandbox)
+        && matches!(status, SandboxStatus::Provisioning)
+        && parent == expected_parent
+        && match stored {
+            Some(lease) => lease.renews(requested) && requested.renews(lease),
+            None => false,
+        }
+}
+
+/// Rule — An allocated home must belong to its Sandbox and canonical allocation, with no controller.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures allocated_receiver_home_result(sandbox_operation, parent, expected_parent, allocation, expected_allocation, controller_present, result)))]
+pub fn allocated_receiver_home_matches(
+    sandbox_operation: bool,
+    parent: &str,
+    expected_parent: &str,
+    allocation: &str,
+    expected_allocation: &str,
+    controller_present: bool,
+) -> bool {
+    sandbox_operation
+        && parent == expected_parent
+        && allocation == expected_allocation
+        && !controller_present
+}
+
 /// Rule — A bound receiver must have a nonzero generation, a boot id and a runtime handle.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receiver_runtime_binding_result(generation, boot, runtime, result)))]
 pub fn receiver_runtime_binding<'a>(
