@@ -11,6 +11,7 @@ use cma_operation_runner::workspace::renewal::{
     ordinary_renewal_live, plan_memory_workspace_renewal, workspace_renewal_ms,
     MemoryWorkspaceRenewal,
 };
+use cma_operation_runner::workspace::target::memory_workspace_pin_allowed;
 use cma_operation_runner::writer::cap_expiry;
 use crate::sandbox::{
     AgentStatus, SandboxReviveCause, TypedFailure, WorkspaceOrigin, WorkspaceStatus, WorktreeStatus,
@@ -26,7 +27,7 @@ mod renewal_tests;
 
 use claims::{
     authorize_memory_publication, check_memory_claim, check_memory_operation, memory_target,
-    operation_expiry,
+    operation_expiry, target_authority,
 };
 pub(super) use removal::record_agent_delete_witness;
 use removal::{
@@ -101,10 +102,14 @@ impl WorkspaceWorkerStore for InMemorySandboxStore {
         let now = workspace_clock_ms()?;
         let effect = check_memory_operation(&state, claimed, lease, now)?;
         let target = memory_target(&state, claimed, parent)?;
-        match &effect.target {
-            Some(pinned) if pinned == &target => {}
-            None if lease.phase == OpExecPhase::Executing && now < lease.deadline_at_ms => {}
-            _ => return Err(SandboxStoreError::Conflict),
+        if !memory_workspace_pin_allowed(
+            effect.target.as_ref().map(target_authority),
+            target_authority(&target),
+            lease.phase,
+            now,
+            lease.deadline_at_ms,
+        ) {
+            return Err(SandboxStoreError::Conflict);
         }
         if lease.op_kind == MajorOpKind::RemoveWorkspace {
             let mut ids: Vec<_> = removal_agents

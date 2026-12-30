@@ -3,6 +3,7 @@
 pub mod attempt;
 pub mod publication;
 pub mod renewal;
+pub mod target;
 
 pub use cma_operation::outcome::Outcome;
 use cma_operation::outcome::{self, Evidence};

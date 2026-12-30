@@ -2,6 +2,7 @@
 
 use super::*;
 use cma_am_mongo_primitives::guarded::transition_with_fence_where;
+use cma_operation_runner::{fenced_timeout::rollback_phase, workspace::target::workspace_runtime_pin};
 use layer2_core::sandbox::Agent;
 
 pub(in crate::store) fn effect_runtime_target(
@@ -12,15 +13,12 @@ pub(in crate::store) fn effect_runtime_target(
         .runtime
         .as_ref()
         .ok_or(SandboxStoreError::SandboxNotReady)?;
-    let generation = runtime
-        .provision_generation
-        .filter(|value| *value != 0 && *value == parent.lifecycle.runtime_generation_high_water)
-        .ok_or(SandboxStoreError::SandboxNotReady)?;
-    let boot = runtime
-        .boot_id
-        .as_deref()
-        .filter(|id| !id.is_empty())
-        .ok_or(SandboxStoreError::SandboxNotReady)?;
+    let observed = workspace_runtime_pin(
+        runtime.provision_generation,
+        parent.lifecycle.runtime_generation_high_water,
+        runtime.boot_id.as_deref(),
+    )
+    .ok_or(SandboxStoreError::SandboxNotReady)?;
     let retained_home = parent
         .lifecycle
         .home
@@ -32,8 +30,8 @@ pub(in crate::store) fn effect_runtime_target(
     Ok(doc! {
         "operation": &lease.op_id,
         "runtime": &runtime.runtime_id,
-        "generation": signed(generation, "Workspace effect generation").map_err(SandboxStoreError::Corrupt)?,
-        "boot": boot,
+        "generation": signed(observed.generation, "Workspace effect generation").map_err(SandboxStoreError::Corrupt)?,
+        "boot": observed.boot,
         "home": retained_home,
     })
 }
@@ -91,8 +89,7 @@ pub(in crate::store) async fn pin_effect_target_outcome(
         },
         parent.id.as_str(),
     )?;
-    let target_condition = if lease.phase == layer2_core::sandbox::lifecycle::OpExecPhase::Executing
-    {
+    let target_condition = if !rollback_phase(lease.phase) {
         doc! {"$or": [
             {
                 "workspace_effect_target": {"$exists": false},

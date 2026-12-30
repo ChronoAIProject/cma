@@ -324,3 +324,6 @@ mod acquisition_ops;
 
 #[path = "ownership/workspace_renewal.rs"]
 mod workspace_renewal;
+
+#[path = "ownership/workspace_target.rs"]
+mod workspace_target;

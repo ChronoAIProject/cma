@@ -1,0 +1,8 @@
+--- a/src/workspace/target_spec.rs
++++ b/src/workspace/target_spec.rs
+@@ -20,2 +20,3 @@
+-    result <==> publication_target_result(pinned, proposed, true)
+-        || (pinned is None && phase is Executing && now_ms < deadline_ms)
++    !(pinned is None && phase is Executing && now_ms == deadline_ms) ==>
++        (result <==> publication_target_result(pinned, proposed, true)
++            || (pinned is None && phase is Executing && now_ms < deadline_ms))
