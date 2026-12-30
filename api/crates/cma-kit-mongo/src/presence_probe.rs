@@ -92,36 +92,35 @@ pub fn catalog_matches(names: &[&str], actual: &[&str]) -> bool {
     let mut index = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant index <= actual.len(), names.len() == actual.len(),
-            forall |i: int| #![trigger actual@[i]@]
-                0 <= i < index ==> exists |j: int| 0 <= j < names@.len()
-                    && #[trigger] names@[j]@ == actual@[i]@,
+            forall |i: int| 0 <= i < index
+                ==> #[trigger] presence_probe_name_rule(names, actual@[i]),
         decreases actual.len() - index
     ))]
     while index < actual.len() {
         let name = actual[index];
-        if crate::migrations::rules::migration_position(names, name).is_none() {
-            #[cfg(verus_keep_ghost)]
-            ::vstd::prelude::proof! {
-                if presence_probe_catalog_rule(names, actual, true) {
-                    assert(exists |j: int| 0 <= j < names@.len()
-                        && #[trigger] names@[j]@ == actual@[index as int]@);
-                    let witness = choose |j: int| 0 <= j < names@.len()
-                        && #[trigger] names@[j]@ == actual@[index as int]@;
-                    assert(names@[witness]@ != name@);
+        match crate::migrations::rules::migration_position(names, name) {
+            Some(_position) => {
+                #[cfg(verus_keep_ghost)]
+                ::vstd::prelude::proof! {
+                    assert(names@[_position as int]@ == name@);
+                    assert(presence_probe_name_rule(names, actual@[index as int]));
                 }
             }
-            return false;
+            None => {
+                #[cfg(verus_keep_ghost)]
+                ::vstd::prelude::proof! {
+                    assert(!presence_probe_name_rule(names, actual@[index as int])) by {
+                        if presence_probe_name_rule(names, name) {
+                            let witness = choose |j: int| 0 <= j < names@.len()
+                                && #[trigger] names@[j]@ == name@;
+                            assert(names@[witness]@ != name@);
+                        }
+                    }
+                }
+                return false;
+            }
         }
         index += 1;
-    }
-    #[cfg(verus_keep_ghost)]
-    ::vstd::prelude::proof! {
-        assert forall |i: int| #![trigger actual@[i]@]
-            0 <= i < actual@.len() implies exists |j: int| 0 <= j < names@.len()
-                && #[trigger] names@[j]@ == actual@[i]@
-        by {
-            assert(i < index);
-        }
     }
     true
 }

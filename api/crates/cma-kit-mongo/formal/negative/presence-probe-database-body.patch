@@ -1,5 +1,5 @@
 --- a/src/presence_probe.rs
 +++ b/src/presence_probe.rs
-@@ -134,1 +134,1 @@
+@@ -133,1 +133,1 @@
 -    first == branch
 +    first != branch

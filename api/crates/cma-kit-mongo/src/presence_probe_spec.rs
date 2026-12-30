@@ -1,9 +1,12 @@
 verus! {
 
+pub open spec fn presence_probe_name_rule(names: &[&str], value: &str) -> bool {
+    exists |j: int| 0 <= j < names@.len() && #[trigger] names@[j]@ == value@
+}
+
 pub open spec fn presence_probe_catalog_rule(names: &[&str], actual: &[&str], matches: bool) -> bool {
-    let allowed = forall |i: int| #![trigger actual@[i]@]
-        0 <= i < actual@.len() ==> exists |j: int| 0 <= j < names@.len()
-            && #[trigger] names@[j]@ == actual@[i]@;
+    let allowed = forall |i: int| 0 <= i < actual@.len()
+        ==> #[trigger] presence_probe_name_rule(names, actual@[i]);
     matches == (names@.len() == actual@.len() && allowed)
 }
 

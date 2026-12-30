@@ -1,5 +1,5 @@
 --- a/src/presence_probe.rs
 +++ b/src/presence_probe.rs
-@@ -145,1 +145,1 @@
+@@ -144,1 +144,1 @@
 -            if present[slot] || field_count != 1 {
 +            if present[slot] || field_count != 2 {

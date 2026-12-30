@@ -1,4 +1,4 @@
-use cma_kit_mongo::presence_probe::{catalog_matches, database_matches, presence_slot};
+use cma_kit_mongo::presence_probe::{catalog_matches, database_matches, presence_probe_name_rule, presence_slot};
 
 verus! {
 
@@ -9,8 +9,7 @@ pub fn check_presence_probe_catalog(names: &[&str], actual: &[&str]) {
     let foreign: &[&str] = &["other"];
     proof { reveal_strlit("rows"); reveal_strlit("other"); }
     assert forall |i: int| 0 <= i < observed@.len() implies
-        exists |j: int| 0 <= j < allowed@.len() && #[trigger] allowed@[j]@ == observed@[i]@
-    by {
+        #[trigger] presence_probe_name_rule(allowed, observed@[i]) by {
         assert(i == 0);
         assert(allowed@[0]@ == observed@[i]@);
         assert(exists |j: int| 0 <= j < allowed@.len() && #[trigger] allowed@[j]@ == observed@[i]@);
@@ -19,6 +18,7 @@ pub fn check_presence_probe_catalog(names: &[&str], actual: &[&str]) {
     by {
         assert(j == 0);
     }
+    assert(!presence_probe_name_rule(allowed, foreign@[0]));
     let admitted = catalog_matches(allowed, observed);
     let missing = catalog_matches(allowed, &[]);
     let refused = catalog_matches(allowed, foreign);

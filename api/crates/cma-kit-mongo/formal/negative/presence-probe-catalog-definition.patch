@@ -1,5 +1,5 @@
 --- a/src/presence_probe_spec.rs
 +++ b/src/presence_probe_spec.rs
-@@ -7,1 +7,1 @@
+@@ -10,1 +10,1 @@
 -    matches == (names@.len() == actual@.len() && allowed)
 +    matches == (names@.len() == actual@.len() && allowed) || (matches && names@.len() == 1 && actual@.len() == 0)
