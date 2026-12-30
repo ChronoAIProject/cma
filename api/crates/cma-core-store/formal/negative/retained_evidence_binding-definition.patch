@@ -1,0 +1,12 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -630,5 +630,5 @@
+     let covered = 1 <= row.through <= head.through && 1 <= row.revision <= head.revision;
+-    result == (format == 1 && identity_matches && stored == captured && covered)
+-}
+-
+-}
++    result ==> (format == 1 && identity_matches && stored == captured && covered)
++}
++
++}

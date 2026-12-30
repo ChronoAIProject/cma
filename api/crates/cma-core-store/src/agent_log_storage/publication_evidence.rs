@@ -8,7 +8,10 @@ use layer2_core::sandbox::{
 use mongodb::bson::{self, Document};
 use serde::{Deserialize, Serialize};
 
-use crate::agent_log_segments::{corrupt, Head};
+use crate::{
+    agent_log_reader_rules::{retained_evidence_matches, staged_insert_only, ProjectionBinding},
+    agent_log_segments::{corrupt, Head},
+};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -90,25 +93,32 @@ impl Evidence {
         key: &str,
         row: Document,
     ) -> Result<Self, SandboxStoreError> {
-        if kind == "output_change" {
+        if staged_insert_only(kind) {
             row.get_i64("turn_sequence").map_err(|_| corrupt())?;
             row.get_i64("change_ordinal").map_err(|_| corrupt())?;
         } else if row.contains_key("turn_sequence") || row.contains_key("change_ordinal") {
             return Err(corrupt());
         }
         let evidence: Self = bson::deserialize_from_document(row).map_err(|_| corrupt())?;
-        if evidence.format_version != 1
-            || evidence.id != identity(head, kind, key)
-            || evidence.agent_id != head.agent_id
-            || evidence.incarnation != head.incarnation
-            || evidence.evidence_generation != head.evidence_generation
-            || evidence.kind != kind
-            || evidence.entity_key != key
-            || evidence.through_seq < 1
-            || evidence.through_seq > head.last_seq
-            || evidence.head_revision < 1
-            || evidence.head_revision > head.revision
-        {
+        let row = ProjectionBinding {
+            agent_id: &evidence.agent_id,
+            incarnation: &evidence.incarnation,
+            evidence_generation: &evidence.evidence_generation,
+            through: evidence.through_seq,
+            revision: evidence.head_revision,
+        };
+        let captured = ProjectionBinding {
+            agent_id: &head.agent_id,
+            incarnation: &head.incarnation,
+            evidence_generation: &head.evidence_generation,
+            through: head.last_seq,
+            revision: head.revision,
+        };
+        let identity_matches = evidence.format_version == 1
+            && evidence.id == identity(head, kind, key)
+            && evidence.kind == kind
+            && evidence.entity_key == key;
+        if !retained_evidence_matches(evidence.format_version, &row, &captured, identity_matches) {
             return Err(corrupt());
         }
         Ok(evidence)

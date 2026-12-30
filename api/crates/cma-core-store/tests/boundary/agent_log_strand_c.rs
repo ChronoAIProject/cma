@@ -1631,3 +1631,62 @@ fn projection_binding_rejects_foreign_generation_or_progress() {
     document.insert("unknown", false);
     assert!(Projection::read(document).is_err());
 }
+
+#[test]
+fn projection_evidence_binds_exact_identity_and_bounded_progress() {
+    use cma_core_store::{
+        agent_log_segments::Head,
+        agent_log_storage::publication_evidence::{identity, Evidence},
+    };
+
+    let head = Head {
+        agent_id: "agt_é".into(),
+        format_version: 1,
+        incarnation: "original".into(),
+        revision: 2,
+        active_ordinal: 0,
+        active_start_seq: 1,
+        last_seq: 7,
+        active_count: 7,
+        active_bytes: 100,
+        previous_seal: None,
+        lifetime_count: 7,
+        lifetime_bytes: 100,
+        projection_format: 1,
+        evidence_generation: "gen_é".into(),
+        projection_through: 7,
+        migration_id: "migration".into(),
+        required_reader: "reader".into(),
+    };
+    let id = "6:agt_é:original:6:gen_é:approval:2:é";
+    assert_eq!(identity(&head, "approval", "é"), id);
+    let original = doc! {
+        "_id": id, "format_version": 1_i64, "agent_id": &head.agent_id,
+        "incarnation": &head.incarnation, "evidence_generation": &head.evidence_generation,
+        "kind": "approval", "entity_key": "é", "through_seq": 3_i64, "head_revision": 1_i64,
+        "record": { "type": "approval", "approval_id": "é",
+            "request_sequence": Bson::Null, "turn_sequence": Bson::Null, "epoch": 0_i64 },
+    };
+    let accepted = Evidence::read(&head, "approval", "é", original.clone()).unwrap();
+    assert_eq!((accepted.through_seq, accepted.head_revision), (3, 1));
+    let mut exact = original.clone();
+    exact.insert("through_seq", 7_i64);
+    exact.insert("head_revision", 2_i64);
+    assert!(Evidence::read(&head, "approval", "é", exact).is_ok());
+    for (key, value) in [
+        ("_id", Bson::String("alias".into())),
+        ("through_seq", Bson::Int64(0)),
+        ("through_seq", Bson::Int64(8)),
+        ("head_revision", Bson::Int64(3)),
+        ("evidence_generation", Bson::String("other".into())),
+        ("turn_sequence", Bson::Null),
+    ] {
+        let mut damaged = original.clone();
+        damaged.insert(key, value);
+        assert!(
+            Evidence::read(&head, "approval", "é", damaged).is_err(),
+            "{key}"
+        );
+    }
+    assert!(Evidence::read(&head, "approval", "other", original).is_err());
+}

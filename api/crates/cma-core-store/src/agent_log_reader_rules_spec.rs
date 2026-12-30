@@ -623,4 +623,12 @@ pub open spec fn retained_projection_binding(format: i64, row: &ProjectionBindin
         && embedded as int == head.through as int)
 }
 
+pub open spec fn retained_evidence_binding(format: i64, row: &ProjectionBinding<'_>,
+    head: &ProjectionBinding<'_>, identity_matches: bool, result: bool) -> bool {
+    let stored = (row.agent_id@, row.incarnation@, row.evidence_generation@);
+    let captured = (head.agent_id@, head.incarnation@, head.evidence_generation@);
+    let covered = 1 <= row.through <= head.through && 1 <= row.revision <= head.revision;
+    result == (format == 1 && identity_matches && stored == captured && covered)
+}
+
 }

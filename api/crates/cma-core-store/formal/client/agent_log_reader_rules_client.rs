@@ -990,4 +990,27 @@ pub fn check_retained_projection_binding(format: i64, row: &ProjectionBinding<'_
     assert((accepted ==> row.evidence_generation@ == head.evidence_generation@ && row.revision == head.revision && embedded as int == head.through as int) && exact && !wrong_gen && !lagged && !foreign_format); // checks retained_projection_binding with agent_log_reader_rules_client::check_retained_projection_binding in agent_log_strand_c::projection_binding_rejects_foreign_generation_or_progress
 }
 
+pub fn check_retained_evidence_binding(format: i64, row: &ProjectionBinding<'_>,
+    head: &ProjectionBinding<'_>, same_key: bool) {
+    proof! {
+        reveal_strlit("agent");
+        reveal_strlit("incarnation");
+        reveal_strlit("evidence");
+    }
+    let retained = ProjectionBinding {
+        agent_id: "agent", incarnation: "incarnation", evidence_generation: "evidence",
+        through: 3, revision: 1,
+    };
+    let head_record = ProjectionBinding {
+        agent_id: "agent", incarnation: "incarnation", evidence_generation: "evidence",
+        through: 7, revision: 2,
+    };
+    let accepted = retained_evidence_matches(format, row, head, same_key);
+    let original = retained_evidence_matches(1, &retained, &head_record, true);
+    let exact = retained_evidence_matches(1, &head_record, &head_record, true);
+    let future = retained_evidence_matches(1, &head_record, &retained, true);
+    let foreign = retained_evidence_matches(1, &retained, &head_record, false);
+    assert((accepted ==> same_key && row.agent_id@ == head.agent_id@ && 1 <= row.through <= head.through && 1 <= row.revision <= head.revision) && original && exact && !future && !foreign); // checks retained_evidence_binding with agent_log_reader_rules_client::check_retained_evidence_binding in agent_log_strand_c::projection_evidence_binds_exact_identity_and_bounded_progress
+}
+
 }

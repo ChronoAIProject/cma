@@ -1449,3 +1449,22 @@ pub fn retained_projection_matches(
         && head.through >= 0
         && head.through as u64 == embedded
 }
+
+/// Retained evidence can precede the captured head, but must belong to it.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures retained_evidence_binding(format, row, head, identity_matches, r)))]
+pub fn retained_evidence_matches(
+    format: i64,
+    row: &ProjectionBinding<'_>,
+    head: &ProjectionBinding<'_>,
+    identity_matches: bool,
+) -> bool {
+    format == 1
+        && identity_matches
+        && row.agent_id == head.agent_id
+        && row.incarnation == head.incarnation
+        && row.evidence_generation == head.evidence_generation
+        && row.through >= 1
+        && row.through <= head.through
+        && row.revision >= 1
+        && row.revision <= head.revision
+}

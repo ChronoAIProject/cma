@@ -1,6 +1,11 @@
 //! Domain output evidence shared by publication and invisible bootstrap.
 use super::*;
-use layer2_core::sandbox::{agent_output_index::AgentOutputTool, AgentLogEntry, AgentLogKind};
+use layer2_core::sandbox::{
+    agent_output_index::{
+        AgentOutputChange, AgentOutputTool, AgentToolOutputState, AgentTurnOutputIndex,
+    },
+    AgentLogEntry, AgentLogKind,
+};
 
 const MAX: u64 = 9_007_199_254_740_991;
 
