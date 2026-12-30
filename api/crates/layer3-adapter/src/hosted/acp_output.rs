@@ -291,9 +291,10 @@ impl Bridge {
             return Ok(());
         };
         let mut state = state.lock().await;
-        state
-            .queued
-            .try_for_each(|held| held.validate_session(session, state.boot_equal))?;
+        state.queued.try_for_each(|held| {
+            held.skip_foreign_metadata(session, state.boot_equal)
+                .map(|_| ())
+        })?;
         if state.session.as_deref() == Some(session) {
             state.activated.send_replace(true);
             return Ok(());
@@ -362,10 +363,16 @@ impl Bridge {
         let session = state.session.as_deref().ok_or_else(|| {
             AdapterError::Unavailable(text("output has no verified conversation"))
         })?;
-        held.validate_session(session, state.boot_equal)?;
-        let update = match held.prepared.take() {
-            Some(effect) => effect,
-            None => self.capture_output(&mut held).await?,
+        let update = if let Some(update_kind) =
+            held.skip_foreign_metadata(session, state.boot_equal)?
+        {
+            tracing::warn!(method = "session/update", update_kind, stream = %state.stream, cursor = held.cursor, "skipped foreign ACP metadata");
+            None
+        } else {
+            match held.prepared.take() {
+                Some(effect) => effect,
+                None => self.capture_output(&mut held).await?,
+            }
         };
         let delivery_storage = held
             .decoded

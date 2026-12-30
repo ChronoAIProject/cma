@@ -1,0 +1,7 @@
+--- a/src/hosted/retained_metadata_receipt.rs
++++ b/src/hosted/retained_metadata_receipt.rs
+@@ -27,3 +27,3 @@
+         && actual != active
+-        && (kind == "session_info_update" || kind == "usage_update")
++        && (kind == "session_info_update" || kind == "usage_update" || kind == "plan")
+ }
