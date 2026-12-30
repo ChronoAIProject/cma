@@ -18,7 +18,7 @@ use super::targeted_control;
 use super::{lane_records, records, worker_apply, ApplyError};
 
 mod ended_interrupt;
-#[path = "reconcile_legacy.rs"]
+#[path = "../../../../cma-core-store/src/legacy_command_reconciliation.rs"]
 mod legacy;
 mod published_response;
 pub(super) use ended_interrupt::retire_ended_interrupt;
