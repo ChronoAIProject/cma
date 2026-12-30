@@ -138,3 +138,8 @@ pub(super) async fn advance_publication(
     )
     .await
 }
+
+pub(super) mod aggregate_mirrors;
+
+#[cfg(test)]
+mod aggregate_mirror_tests;

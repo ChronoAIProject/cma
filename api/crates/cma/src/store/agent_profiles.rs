@@ -16,9 +16,8 @@ use super::profiles::{
     PublishError,
 };
 use super::sandbox_mongo::{
-    commit_transaction, i64_field_matches, is_duplicate_key, is_transient, nullable, record_bson,
-    signed, start_transaction, string_field_matches, CommitOutcome, MongoProfileStore,
-    TRANSACTION_ATTEMPTS,
+    commit_transaction, is_duplicate_key, is_transient, start_transaction, CommitOutcome,
+    MongoProfileStore, TRANSACTION_ATTEMPTS,
 };
 
 const KIND: &str = "agent";
@@ -50,26 +49,7 @@ pub(super) fn read_profile(document: &Document) -> Result<AgentProfile, ProfileS
     } else {
         profile.validate()?;
     }
-    let visibility = record_bson(&profile.visibility).map_err(ProfileStoreError::Corrupt)?;
-    let draft_version = signed(profile.draft_version, "agent profile draft version")
-        .map_err(ProfileStoreError::Corrupt)?;
-    let uses_count = signed(profile.uses_count, "agent profile use count")
-        .map_err(ProfileStoreError::Corrupt)?;
-    if !string_field_matches(document, "_id", profile.id.as_str())
-        || !string_field_matches(document, "owner", profile.owner.as_str())
-        || !string_field_matches(document, "name", &profile.name)
-        || !string_field_matches(document, "description", &profile.description)
-        || document.get("visibility") != Some(&visibility)
-        || !string_field_matches(document, "kind", KIND)
-        || !i64_field_matches(document, "uses_count", uses_count)
-        || !i64_field_matches(document, "draft_version", draft_version)
-        || !string_field_matches(document, "updated_at", &profile.updated_at)
-        || document.get("retired_at") != Some(&nullable(profile.retired_at.as_ref()))
-    {
-        return Err(ProfileStoreError::Corrupt(
-            "agent profile query fields disagree with its aggregate".into(),
-        ));
-    }
+    super::profiles::aggregate_mirrors::require_aggregate_mirrors(document, &input(&profile))?;
     Ok(profile)
 }
 
