@@ -1180,7 +1180,7 @@ fn rollout_policy_keeps_exact_cohorts_and_slot_bounds() {
     policy.agents = vec!["agt_0".into(), "agt_0".into()];
     assert!(policy.validate().is_err());
     let default = r#"{"enabled":false,"agents":[],"owners":[],"cohort_seed":"","basis_points":0}"#;
-    let padded = format!("{default:49_152}");
+    let padded = format!("{default:49152}");
     assert_eq!(padded.len(), 49_152);
     assert!(Policy::parse(&padded).is_ok());
     assert!(Policy::parse(&(padded + " ")).is_err());
