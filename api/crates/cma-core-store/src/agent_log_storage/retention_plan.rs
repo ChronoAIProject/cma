@@ -100,22 +100,29 @@ pub fn next_sidecar<'a>(
     while index < sidecars.len() {
         let name = sidecars[index];
         if let Some(field) = sidecar_field(name, global_policy, HEADS, PROJECTIONS) {
+            let next = index + 1;
             proof! {
+                assert(!found);
+                assert(start <= next as int - 1 < sidecars@.len());
                 assert(sidecars@[index as int]@ == name@);
                 assert(name@ != global_policy@);
                 assert(HEADS@ == "agent_log_heads"@);
                 assert(PROJECTIONS@ == "agent_log_projections"@);
                 assert(field@ == (if name@ == HEADS@ || name@ == PROJECTIONS@ { "_id"@ } else { "agent_id"@ }));
-                assert forall |prior: int| start <= prior < index implies sidecars@[prior]@ == global_policy@ by {
+                assert forall |prior: int| start <= prior < next as int - 1 implies sidecars@[prior]@ == global_policy@ by {
                     assert(prior < sidecars.len());
                 }
             }
-            return SidecarStep::Probe {
+            let step = SidecarStep::Probe {
                 collection: name,
                 field,
                 projection: ("_id", 1),
-                next: index + 1,
+                next,
             };
+            proof! {
+                assert(agent_log_retention_step(sidecars@, start, global_policy, found, step));
+            }
+            return step;
         }
         index += 1;
     }
