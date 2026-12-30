@@ -123,4 +123,18 @@ pub open spec fn attempt_outcome_rule(
     }
 }
 
+
+pub open spec fn abort_barrier_envelope_rule(
+    fields: usize,
+    key: Option<&str>,
+    schema: Option<i64>,
+    kind: Option<&str>,
+    admitted: bool,
+) -> bool {
+    admitted == (
+        fields == 8 && key is Some && (key->0)@ == "destructive_ddl"@ && schema == Some(1i64)
+        && kind is Some && (kind->0)@ == "index_abort"@
+    )
+}
+
 } // verus!

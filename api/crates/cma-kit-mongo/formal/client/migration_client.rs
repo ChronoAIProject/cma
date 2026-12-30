@@ -215,7 +215,7 @@ pub fn check_reconciliation_time(seconds: u32, increment: u32) {
 
 } // verus!
 
-use cma_kit_mongo::{manifest_field_allowed, manifest_identity_admitted, read_attempt_outcome};
+use cma_kit_mongo::{abort_barrier_envelope_admitted, manifest_field_allowed, manifest_identity_admitted, read_attempt_outcome};
 
 verus! {
 
@@ -276,6 +276,25 @@ pub fn check_attempt_outcome(name: &str) {
     let malformed = read_attempt_outcome(None);
     let unknown = read_attempt_outcome(Some("Completed"));
     assert((actual is Ok) == (name@ == "running"@ || name@ == "completed"@ || name@ == "failed"@) && (actual is Ok ==> actual == Ok((name, name@ == "completed"@))) && running == Ok(("running", false)) && completed == Ok(("completed", true)) && failed == Ok(("failed", false)) && malformed == Err("migration outcome malformed") && unknown == Err("migration outcome unknown")); // checks attempt_outcome_rule as migration-attempt-outcome with check_attempt_outcome in migration_contract::status_classifies_attempt_outcomes_before_followup_reads
+}
+
+} // verus!
+
+verus! {
+
+pub fn check_abort_barrier_envelope(fields: usize, schema: Option<i64>) {
+    proof {
+        reveal_strlit("runner");
+        reveal_strlit("destructive_ddl");
+        reveal_strlit("index_abort");
+        reveal_strlit("lease");
+    }
+    let actual = abort_barrier_envelope_admitted(fields, Some("destructive_ddl"), schema, Some("index_abort"));
+    let exact = abort_barrier_envelope_admitted(8, Some("destructive_ddl"), Some(1), Some("index_abort"));
+    let extended = abort_barrier_envelope_admitted(9, Some("destructive_ddl"), Some(1), Some("index_abort"));
+    let wrong_key = abort_barrier_envelope_admitted(8, Some("runner"), Some(1), Some("index_abort"));
+    let wrong_kind = abort_barrier_envelope_admitted(8, Some("destructive_ddl"), Some(1), Some("lease"));
+    assert(actual == (fields == 8 && schema == Some(1i64)) && exact && !extended && !wrong_key && !wrong_kind); // checks abort_barrier_envelope_rule as migration-abort-envelope with check_abort_barrier_envelope in migration_contract::migration_preflight_refuses_invalid_lease_and_barrier_before_bootstrap
 }
 
 } // verus!

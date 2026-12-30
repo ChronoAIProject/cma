@@ -180,3 +180,17 @@ pub fn read_attempt_outcome(outcome: Option<&str>) -> super::Result<(&str, bool)
         Err("migration outcome unknown")
     }
 }
+
+/// Rule — The destructive barrier must carry the exact current envelope.
+#[cfg_attr(verus_keep_ghost, verus_spec(admitted => ensures abort_barrier_envelope_rule(fields, key, schema, kind, admitted)))]
+pub fn abort_barrier_envelope_admitted(
+    fields: usize,
+    key: Option<&str>,
+    schema: Option<i64>,
+    kind: Option<&str>,
+) -> bool {
+    fields == 8
+        && matches!(key, Some(name) if name == super::abort::BARRIER)
+        && schema == Some(1)
+        && matches!(kind, Some(name) if name == "index_abort")
+}
