@@ -1,0 +1,7 @@
+--- a/src/hosted/retained_output_identity_spec.rs
++++ b/src/hosted/retained_output_identity_spec.rs
+@@ -31,3 +31,3 @@
+     let next = previous is None || (cursor as int) == (previous->Some_0 as int) + 1;
+-    (allowed ==> stream == expected_stream && cursor > 0 && next)
++    (allowed ==> stream == expected_stream && cursor > 0)
+         && (stream == expected_stream && cursor > 0 && next ==> allowed)

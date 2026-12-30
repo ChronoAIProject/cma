@@ -3100,6 +3100,8 @@ items = [
     "retained_output_identity::SessionIdCheck::String",
     "retained_output_identity::SessionIdCheck::String::0",
     "retained_output_identity::session_id_refusal",
+    "retained_output_identity::retained_output_position_allowed",
+    "retained_output_identity::acknowledged_output_progress",
 ]
 
 [[package.metadata.cma.does_not]]

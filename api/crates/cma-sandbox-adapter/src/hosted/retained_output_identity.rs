@@ -28,3 +28,32 @@ pub fn session_id_refusal(id: SessionIdCheck<'_>, session: &str) -> Option<&'sta
         }
     }
 }
+
+/// Check the stream and the next retained output position before delivery.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures retained_output_position_rule(
+    stream, expected_stream, cursor, previous, allowed
+)))]
+pub fn retained_output_position_allowed(
+    stream: u128,
+    expected_stream: u128,
+    cursor: u64,
+    previous: Option<u64>,
+) -> bool {
+    if stream != expected_stream || cursor == 0 {
+        return false;
+    }
+    match previous {
+        None => true,
+        Some(previous) => previous.checked_add(1) == Some(cursor),
+    }
+}
+
+/// Choose a newer cursor after the acknowledgement has been written.
+#[cfg_attr(verus_keep_ghost, verus_spec(next => ensures acknowledged_output_progress_rule(current, receipt, next)))]
+pub fn acknowledged_output_progress(current: u64, receipt: u64) -> Option<u64> {
+    if receipt > current {
+        Some(receipt)
+    } else {
+        None
+    }
+}

@@ -1,0 +1,7 @@
+--- a/src/hosted/retained_output_identity.rs
++++ b/src/hosted/retained_output_identity.rs
+@@ -53,3 +53,3 @@
+ pub fn acknowledged_output_progress(current: u64, receipt: u64) -> Option<u64> {
+-    if receipt > current {
++    if receipt >= current {
+         Some(receipt)

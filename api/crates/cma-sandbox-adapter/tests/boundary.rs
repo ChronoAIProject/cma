@@ -1,5 +1,7 @@
 #[path = "boundary/cleanup_watch.rs"]
 mod cleanup_watch;
+#[path = "boundary/retained_output_position.rs"]
+mod retained_output_position;
 
 use cma_sandbox_adapter::{
     allocation_create_action, create_disposition, native_pool_write, scheduling_classes,
