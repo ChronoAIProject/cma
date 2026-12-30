@@ -227,11 +227,12 @@ async fn revive_replays_a_dispatched_boot_without_resuming_again() {
 }
 
 use cma_operation_runner::fenced_timeout::{
-    revive::{stop_revive, ReviveRollbackPort},
-    Confirmed,
+    revive::{confirm_revive_stop, stop_revive, ReviveRollbackPort, ReviveStopAuthority},
+    Confirmed, OperationContext, OperationResource, QuiescenceTarget,
 };
 
 struct RecordStop {
+    context: OperationContext,
     calls: Mutex<Vec<&'static str>>,
     resume: Confirmed<Option<&'static str>>,
     original_stopped: bool,
@@ -244,6 +245,12 @@ struct RecordStop {
 impl RecordStop {
     fn record(&self, action: &'static str) {
         self.calls.lock().unwrap().push(action);
+    }
+}
+
+impl ReviveStopAuthority for RecordStop {
+    fn rollback_context(&self) -> &OperationContext {
+        &self.context
     }
 }
 
@@ -318,9 +325,62 @@ impl ReviveRollbackPort for RecordStop {
     }
 }
 
+fn rollback_context() -> OperationContext {
+    use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind, OpExecPhase};
+    use cma_types::SandboxId;
+
+    let mut lease = ActiveOpLease::successor(
+        None,
+        "revive-fixture".into(),
+        MajorOpKind::ReviveSandbox,
+        "member-a".into(),
+        1_000,
+    )
+    .unwrap();
+    lease.phase = OpExecPhase::FencingRollback;
+    OperationContext {
+        sandbox_id: SandboxId("sbx_fixture".into()),
+        resource: OperationResource::Sandbox,
+        lease,
+        owner_epoch: 4,
+        runtime_generation: 5,
+        attempt: 0,
+        quiescence_target: QuiescenceTarget::Allocation {
+            allocation_id: "sbx_fixture".into(),
+            claim: None,
+            controller: None,
+        },
+    }
+}
+
+#[tokio::test]
+async fn confirmed_revive_stop_borrows_the_exact_target_under_its_port_custody() {
+    let port = RecordStop {
+        context: rollback_context(),
+        calls: Mutex::new(Vec::new()),
+        resume: Confirmed::Applied(Some("retained Resume")),
+        original_stopped: false,
+        replacement_stopped: Mutex::new(true),
+        reserve: true,
+        placed: true,
+        stop_confirmed: true,
+    };
+    let stop = confirm_revive_stop(&port, "original")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(stop.target_for(&port.context), Some(&"replacement"));
+    let mut renewed = port.context.clone();
+    renewed.lease.lease_until_ms += 1;
+    assert_eq!(stop.target_for(&renewed), Some(&"replacement"));
+    renewed.owner_epoch = 3;
+    assert_eq!(stop.target_for(&renewed), None);
+}
+
 #[tokio::test]
 async fn revive_rollback_requires_physical_absence() {
     let mut port = RecordStop {
+        context: rollback_context(),
         calls: Mutex::new(Vec::new()),
         resume: Confirmed::StaleFence,
         original_stopped: false,

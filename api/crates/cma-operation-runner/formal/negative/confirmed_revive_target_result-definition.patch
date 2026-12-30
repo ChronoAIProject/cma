@@ -1,0 +1,8 @@
+--- a/src/fenced_timeout/revive_stop_spec.rs
++++ b/src/fenced_timeout/revive_stop_spec.rs
+@@ -14,5 +14,4 @@
+     receipt: &ConfirmedReviveStop<T>, current: &OperationContext, target: Option<&T>,
+ ) -> bool {
+     &&& context_renews_result(current, confirmed_revive_context(receipt), target is Some)
+-    &&& target is Some ==> target->Some_0 == confirmed_revive_target(receipt)
+ }

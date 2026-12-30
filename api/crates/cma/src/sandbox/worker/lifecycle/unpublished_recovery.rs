@@ -1,5 +1,5 @@
 use cma_operation_runner::fenced_timeout::{
-    revive::{stop_revive, ReviveRollbackPort},
+    revive::{confirm_revive_stop, ReviveRollbackPort, ReviveStopAuthority},
     revive_rules::{revive_rollback_claim, ReviveRollbackClaim},
 };
 use std::time::SystemTime;
@@ -274,6 +274,13 @@ struct ReviveRollbackEffects<'a> {
     sandbox: &'a Sandbox,
 }
 
+impl ReviveStopAuthority for ReviveRollbackEffects<'_> {
+    // formal: data — Borrow the same current operation used for all retained permits and provider calls.
+    fn rollback_context(&self) -> &OperationContext {
+        self.ctx
+    }
+}
+
 impl ReviveRollbackPort for ReviveRollbackEffects<'_> {
     type Target = RuntimeAdoptionRequest;
     type Permit = RuntimeTransitionPermit;
@@ -392,7 +399,7 @@ impl SandboxWorker {
             }
         };
         let source = retained_runtime_request(sandbox, binding, &self.config.deployment_id)?;
-        let verified = stop_revive(
+        let verified = confirm_revive_stop(
             &ReviveRollbackEffects {
                 worker: self,
                 store,
@@ -402,7 +409,10 @@ impl SandboxWorker {
             source,
         )
         .await?;
-        Ok(verified.map(|verified| proved(verified.generation)))
+        Ok(verified
+            .as_ref()
+            .and_then(|verified| verified.target_for(ctx))
+            .map(|target| proved(target.generation)))
     }
 
     async fn retained_revive_rollback_permit(

@@ -5,14 +5,20 @@ use crate::sandbox::runtime_update_test_support::native;
 use crate::sandbox::store::NumberedReviveClaim;
 use crate::sandbox::SandboxReviveCause;
 use cma_operation_runner::fenced_timeout::{
-    revive::{confirm_revive_stop, ReviveRollbackPort},
+    revive::{confirm_revive_stop, ReviveRollbackPort, ReviveStopAuthority},
     QuiescenceAuthority, QuiescenceEvidence,
 };
 use layer3_adapter::{RuntimeAdoptionRequest, RuntimeHandle, SandboxSpec};
 
-struct StoppedOriginal;
+struct StoppedOriginal<'a>(&'a OperationContext);
 
-impl ReviveRollbackPort for StoppedOriginal {
+impl ReviveStopAuthority for StoppedOriginal<'_> {
+    fn rollback_context(&self) -> &OperationContext {
+        self.0
+    }
+}
+
+impl ReviveRollbackPort for StoppedOriginal<'_> {
     type Target = RuntimeAdoptionRequest;
     type Permit = ();
     type Error = ();
@@ -110,7 +116,7 @@ async fn retained_revive_rollback_rejects_expired_and_stale_claims_and_replays_o
     )
     .with_expected_image(&source.runtime_version);
     let before = store.sandbox_events(&parked.id, 0, 20).await.unwrap();
-    let stopped = confirm_revive_stop(&predecessor, &StoppedOriginal, target.clone())
+    let stopped = confirm_revive_stop(&StoppedOriginal(&predecessor), target.clone())
         .await
         .unwrap()
         .unwrap();
@@ -152,7 +158,7 @@ async fn retained_revive_rollback_rejects_expired_and_stale_claims_and_replays_o
         before
     );
 
-    let stopped = confirm_revive_stop(&current, &StoppedOriginal, target)
+    let stopped = confirm_revive_stop(&StoppedOriginal(&current), target)
         .await
         .unwrap()
         .unwrap();
