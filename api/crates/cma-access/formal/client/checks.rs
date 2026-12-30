@@ -1,11 +1,11 @@
-use cma_access::{audit::AuditResource, revocations::ExecutionError};
+use cma_access::{audit::AuditResource, binding::BindingLineage, revocations::ExecutionError};
 use cma_runtime_wire::resource_execution_protocol::{Digest, EffectOutcome, ExecutionBasisV1, IndependentAuthorityV1, ProtectedCapability};
 
 use cma_types::{
     resource_access::{
         AccessError, AccessPurpose, CredentialContext, CredentialSource, ResourceActor, ResourceAuthorityObservation, ResourceAuthorizationBasis, ResourceCapability, ResourceOwner, ResourceSelector, ResourceTarget, ShareMode,
     },
-    AgentId, Capability, LaunchId, SandboxId, SubjectId,
+    AgentId, Capability, LaunchId, SandboxId, SubjectId, WorkspaceId, WorktreeId,
 };
 
 verus! {
@@ -979,11 +979,31 @@ pub fn check_ordinary_binding_target(agent_id: AgentId, sandbox_id: SandboxId) {
     assert(hidden.is_none());
 }
 
-pub fn check_binding_lineage() {
-    let wrong_agent_owner = binding_lineage(true, true, true, true, true, false);
+pub fn check_binding_lineage(
+    owner: &ResourceOwner, sandbox: &SandboxId, workspace: &WorkspaceId,
+    worktree: &WorktreeId, agent: &AgentId,
+) {
+    let first = SubjectId("owner-a".to_string());
+    let second = SubjectId("owner-b".to_string());
+    proof { reveal_strlit("owner-a"); reveal_strlit("owner-b"); }
+    let actual = BindingLineage { owner, sandbox, workspace, worktree, agent, agent_owner: &first };
+    let foreign = BindingLineage { owner, sandbox, workspace, worktree, agent, agent_owner: &second };
+    let wrong_agent_owner = binding_lineage(&actual, &foreign);
     assert(!wrong_agent_owner); // checks exact_binding_lineage with check_binding_lineage in binding::binding_lineage_checks_every_parent_and_both_owner_identities
-    let valid = binding_lineage(true, true, true, true, true, true);
+    let valid = binding_lineage(&actual, &actual);
     assert(valid);
+}
+
+pub fn check_exact_binding_caller(subject: &SubjectId, observed: &SubjectId) {
+    let required: &[Capability] = &[Capability::UseBindingConversations];
+    let foreign: &[Capability] = &[Capability::UseOwnSandboxes];
+    assert(required@ =~= seq![Capability::UseBindingConversations]);
+    assert(foreign@ =~= seq![Capability::UseOwnSandboxes]);
+    let accepted = same_binding_caller(subject, subject, required, required);
+    let wrong_grants = same_binding_caller(subject, subject, required, foreign);
+    assert(accepted && !wrong_grants); // checks exact_binding_caller with check_exact_binding_caller in binding::binding_refuses_a_session_with_different_grants
+    let same = same_binding_caller(subject, observed, required, required);
+    assert(same <==> subject.0@ == observed.0@);
 }
 
 pub fn check_deferred_standing() {

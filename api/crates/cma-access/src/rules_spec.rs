@@ -290,9 +290,27 @@ pub open spec fn capacity_preflight_target<T>(
 }
 
 pub open spec fn exact_binding_lineage(
-    owner: bool, sandbox: bool, workspace: bool, worktree: bool, agent: bool, agent_owner: bool, out: bool,
+    actual: &BindingLineage<'_>, expected: &BindingLineage<'_>, out: bool,
 ) -> bool {
-    !out <==> !owner || !sandbox || !workspace || !worktree || !agent || !agent_owner
+    let same_owner = match (actual.owner, expected.owner) {
+        (ResourceOwner::Person { subject: a }, ResourceOwner::Person { subject: b })
+        | (ResourceOwner::Organization { subject: a }, ResourceOwner::Organization { subject: b }) =>
+            a.0@ == b.0@,
+        _ => false,
+    };
+    out <==> same_owner
+        && actual.sandbox.0@ == expected.sandbox.0@
+        && actual.workspace.0@ == expected.workspace.0@
+        && actual.worktree.0@ == expected.worktree.0@
+        && actual.agent.0@ == expected.agent.0@
+        && actual.agent_owner.0@ == expected.agent_owner.0@
+}
+
+pub open spec fn exact_binding_caller(
+    requested: &SubjectId, observed: &SubjectId,
+    requested_grants: Seq<Capability>, observed_grants: Seq<Capability>, out: bool,
+) -> bool {
+    out <==> requested.0@ == observed.0@ && requested_grants == observed_grants
 }
 
 pub open spec fn deferred_standing_result<T, E>(outcome: Result<Option<T>, E>, out: Result<(), DeferredStandingRefusal>) -> bool {

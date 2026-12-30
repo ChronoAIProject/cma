@@ -12,7 +12,7 @@ use cma_types::{
     AgentId, Capability, SandboxId, SubjectId,
 };
 
-use crate::{audit::AuditResource, revocations::ExecutionError};
+use crate::{audit::AuditResource, binding::BindingLineage, revocations::ExecutionError};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -511,16 +511,32 @@ pub fn preflight_target<T>(
     )
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures exact_binding_lineage(owner, sandbox, workspace, worktree, agent, agent_owner, out)))]
-pub fn binding_lineage(
-    owner: bool,
-    sandbox: bool,
-    workspace: bool,
-    worktree: bool,
-    agent: bool,
-    agent_owner: bool,
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures exact_binding_lineage(actual, expected, out)))]
+pub fn binding_lineage(actual: &BindingLineage<'_>, expected: &BindingLineage<'_>) -> bool {
+    let owner_matches = match (actual.owner, expected.owner) {
+        (ResourceOwner::Person { subject: a }, ResourceOwner::Person { subject: b })
+        | (ResourceOwner::Organization { subject: a }, ResourceOwner::Organization { subject: b }) => {
+            same_subject(a, b)
+        }
+        _ => false,
+    };
+    owner_matches
+        && actual.sandbox.as_str() == expected.sandbox.as_str()
+        && actual.workspace.as_str() == expected.workspace.as_str()
+        && actual.worktree.as_str() == expected.worktree.as_str()
+        && actual.agent.as_str() == expected.agent.as_str()
+        && same_subject(actual.agent_owner, expected.agent_owner)
+}
+
+/// Both trusted callers must name the same subject and hold the same grants.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures exact_binding_caller(requested, observed, requested_grants@, observed_grants@, out)))]
+pub fn same_binding_caller(
+    requested: &SubjectId,
+    observed: &SubjectId,
+    requested_grants: &[Capability],
+    observed_grants: &[Capability],
 ) -> bool {
-    owner && sandbox && workspace && worktree && agent && agent_owner
+    same_subject(requested, observed) && requested_grants == observed_grants
 }
 
 // Rule — Only matching lineage may advance the same snapshot and proof.
