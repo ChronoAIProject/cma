@@ -1621,4 +1621,36 @@ pub fn check_profile_revision_lookup_key(profile_id: &str, revision: u32) {
     assert(lookup.0@ == profile_id@ && lookup.1 as int == revision as int);
 }
 
+pub fn check_profile_publication_initial_guard(initial_only: bool) {
+    let initial = profile_publication_initial_guard(true);
+    assert(initial == Some(0)); // checks profile_publication_initial_guard_rule with check_profile_publication_initial_guard in profile_publication_write::publication_write_pins_initial_guard_and_after_image
+    let ordinary = profile_publication_initial_guard(false);
+    assert(ordinary is None);
+    let result = profile_publication_initial_guard(initial_only);
+    assert((result == Some(0)) == initial_only);
+    assert(!initial_only ==> result is None);
+}
+
+pub fn check_profile_publication_miss(exists: bool, conflict: u8, not_found: u8) {
+    let absent = profile_publication_miss(false, 7u8, 9u8);
+    assert(absent == 9); // checks profile_publication_miss_rule with check_profile_publication_miss in profile_publication_write::publication_write_reads_existence_only_after_a_write_miss
+    let found = profile_publication_miss(true, 7u8, 9u8);
+    assert(found == 7);
+    let result = profile_publication_miss(exists, conflict, not_found);
+    assert(exists ==> result == conflict);
+    assert(!exists ==> result == not_found);
+}
+
+pub fn check_profile_publication_revision(revision: u64) {
+    let last = profile_publication_revision(4_294_967_295);
+    assert(last == Some(u32::MAX)); // checks profile_publication_revision_rule with check_profile_publication_revision in profile_publication_write::publication_write_checks_schema_before_revision_and_preserves_refusals
+    let overflow = profile_publication_revision(4_294_967_296);
+    assert(overflow is None);
+    let zero = profile_publication_revision(0);
+    assert(zero == Some(0));
+    let result = profile_publication_revision(revision);
+    assert((result is Some) == (revision <= u32::MAX as u64));
+    assert(result is Some ==> result->Some_0 as int == revision as int);
+}
+
 }

@@ -998,4 +998,22 @@ pub open spec fn profile_revision_lookup_key_rule(
     &&& result.1 as int == revision as int
 }
 
+pub open spec fn profile_publication_initial_guard_rule(initial_only: bool, result: Option<i64>) -> bool {
+    match result {
+        Some(previous) => initial_only && previous == 0,
+        None => !initial_only,
+    }
+}
+
+pub open spec fn profile_publication_miss_rule<E>(exists: bool, conflict: E, not_found: E, result: E) -> bool {
+    (exists ==> result == conflict) && (!exists ==> result == not_found)
+}
+
+pub open spec fn profile_publication_revision_rule(revision: u64, result: Option<u32>) -> bool {
+    match result {
+        Some(number) => number as int == revision as int,
+        None => revision > u32::MAX as u64,
+    }
+}
+
 }

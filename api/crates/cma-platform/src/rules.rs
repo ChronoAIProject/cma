@@ -1890,3 +1890,30 @@ pub fn confirm_retirement_readback<E>(retired_profile_exists: bool, not_found: E
 pub fn profile_revision_lookup_key(profile_id: &str, revision: u32) -> (&str, i64) {
     (profile_id, i64::from(revision))
 }
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures profile_publication_initial_guard_rule(initial_only, result)))]
+pub fn profile_publication_initial_guard(initial_only: bool) -> Option<i64> {
+    if initial_only {
+        Some(0)
+    } else {
+        None
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures profile_publication_miss_rule(exists, conflict, not_found, result)))]
+pub fn profile_publication_miss<E>(exists: bool, conflict: E, not_found: E) -> E {
+    if exists {
+        conflict
+    } else {
+        not_found
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures profile_publication_revision_rule(revision, result)))]
+pub fn profile_publication_revision(revision: u64) -> Option<u32> {
+    if revision <= u32::MAX as u64 {
+        Some(revision as u32)
+    } else {
+        None
+    }
+}

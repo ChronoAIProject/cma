@@ -1,0 +1,8 @@
+diff --git a/src/rules.rs b/src/rules.rs
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1904,3 +1904,3 @@
+ pub fn profile_publication_miss<E>(exists: bool, conflict: E, not_found: E) -> E {
+-    if exists {
++    if !exists {
+         conflict

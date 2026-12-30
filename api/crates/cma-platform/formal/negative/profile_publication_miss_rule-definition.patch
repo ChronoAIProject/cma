@@ -1,0 +1,8 @@
+diff --git a/src/rules_spec.rs b/src/rules_spec.rs
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1008,3 +1008,3 @@
+ pub open spec fn profile_publication_miss_rule<E>(exists: bool, conflict: E, not_found: E, result: E) -> bool {
+-    (exists ==> result == conflict) && (!exists ==> result == not_found)
++    exists ==> result == conflict
+ }
