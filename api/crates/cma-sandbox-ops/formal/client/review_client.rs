@@ -115,6 +115,17 @@ pub fn check_capability_selection_rule() {
     assert(result == (Capabilities { conversation: Some(Capability::Conversation), snapshot: Some(Capability::Snapshot), steer: None, interrupt: Some(Capability::Interrupt), usage: Some(Capability::Usage), resources: Some(Capability::Resources) }));
 }
 
+pub fn check_takeover_runtime_ready_rule() {
+    let failed = takeover_runtime_ready(true, Some(Err(())));
+    assert(!failed); // checks takeover_runtime_ready_rule with review_client::check_takeover_runtime_ready_rule in takeover_runtime_ready_rule
+    let missing = takeover_runtime_ready(true, None);
+    assert(!missing);
+    let hydrated = takeover_runtime_ready(true, Some(Ok(())));
+    assert(hydrated);
+    let fresh = takeover_runtime_ready(false, None);
+    assert(fresh);
+}
+
 pub fn check_sandbox_spec_choices_rule() {
     let result = sandbox_spec_choices(true, false, true);
     assert(result == (true,false,false)); // checks sandbox_spec_choices_rule with review_client::check_sandbox_spec_choices_rule in review_contracts::sandbox_spec_choices_rule

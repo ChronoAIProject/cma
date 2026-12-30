@@ -1460,6 +1460,98 @@ fn runtime_authority_fixture() -> (layer2_core::sandbox::Sandbox, layer3_adapter
 }
 
 #[test]
+fn takeover_runtime_ready_rule() {
+    use cma_sandbox_ops::review_rules::takeover_runtime_ready;
+
+    assert!(takeover_runtime_ready(false, None));
+    assert!(takeover_runtime_ready(true, Some(Ok(()))));
+    assert!(!takeover_runtime_ready(true, Some(Err(()))));
+    assert!(!takeover_runtime_ready(true, None));
+}
+
+#[tokio::test]
+async fn direct_open_requires_successful_takeover_hydration() {
+    use cma_sandbox_ops::runtime_attachment::direct_open_runtime;
+    use layer2_core::sandbox::store::InMemorySandboxStore;
+    use layer3_adapter::{
+        AdapterCapabilities, AdapterError, AgentOpenRequest, ConversationChannel,
+        ConversationUpdate, ResourceReading, RetainedRuntimeAuthority, RuntimeAdoptionRequest,
+        RuntimeHandle, SandboxAdapter, SandboxSpec,
+    };
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct HydrationPort {
+        calls: AtomicUsize,
+        available: bool,
+    }
+
+    #[async_trait::async_trait]
+    impl SandboxAdapter for HydrationPort {
+        fn capabilities(&self) -> AdapterCapabilities {
+            AdapterCapabilities::default()
+        }
+
+        async fn hydrate_retained_runtime(
+            &self,
+            request: &RuntimeAdoptionRequest,
+            boot: Option<&str>,
+            _: &dyn RetainedRuntimeAuthority,
+        ) -> layer3_adapter::Result<()> {
+            self.calls.fetch_add(1, Ordering::Relaxed);
+            assert_eq!(request.handle.as_str(), "agent-sandbox:fixture");
+            assert_eq!(request.generation, 1);
+            assert_eq!(boot, None);
+            if self.available {
+                Ok(())
+            } else {
+                Err(AdapterError::Unavailable("fixture hydration failure".into()))
+            }
+        }
+
+        async fn provision(&self, _: &SandboxSpec) -> layer3_adapter::Result<RuntimeHandle> {
+            panic!("direct Open cannot provision")
+        }
+
+        async fn reconnect_agent(
+            &self,
+            _: &RuntimeHandle,
+            _: u64,
+            _: &AgentOpenRequest,
+            _: &str,
+            _: tokio::sync::mpsc::Sender<ConversationUpdate>,
+        ) -> layer3_adapter::Result<ConversationChannel> {
+            panic!("direct Open cannot reconnect")
+        }
+
+        async fn resources(&self, _: &RuntimeHandle) -> layer3_adapter::Result<ResourceReading> {
+            panic!("direct Open cannot read usage")
+        }
+
+        async fn teardown(&self, _: &RuntimeHandle) -> layer3_adapter::Result<()> {
+            panic!("direct Open cannot tear down a runtime")
+        }
+    }
+
+    let (mut sandbox, process) = runtime_authority_fixture();
+    sandbox.runtime.as_mut().unwrap().runtime_id = "agent-sandbox:fixture".into();
+    let store = InMemorySandboxStore::default();
+    let identity = (process.generation, process.boot_id.as_str(), process.home_identity.as_str());
+    for (takeover, available, ready, calls) in [
+        (false, false, true, 0),
+        (true, false, false, 1),
+        (true, true, true, 1),
+    ] {
+        let adapter = HydrationPort { calls: AtomicUsize::new(0), available };
+        let runtime = direct_open_runtime(&adapter, "test", &store, &sandbox, identity, takeover).await;
+        assert_eq!(
+            runtime,
+            ready.then(|| RuntimeHandle::new("agent-sandbox:fixture")),
+        );
+        assert_eq!(adapter.calls.load(Ordering::Relaxed), calls);
+    }
+}
+
+#[test]
 fn public_bound_process_refusal_order() {
     use cma_sandbox_ops::runtime_attachment::validate_bound_inspection;
     use layer3_adapter::{

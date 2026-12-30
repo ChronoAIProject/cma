@@ -256,6 +256,15 @@ pub struct LaunchOptions {
     pub own_credential: bool,
 }
 
+// Rule — A qualified direct Open handle is usable on takeover only after hydration succeeds.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures takeover_runtime_ready_rule(takeover, hydration, result)))]
+pub fn takeover_runtime_ready(takeover: bool, hydration: Option<Result<(), ()>>) -> bool {
+    match (takeover, hydration) {
+        (false, _) | (true, Some(Ok(_))) => true,
+        _ => false,
+    }
+}
+
 // Rule — Preserve the profile's exact reasoning effort and credential model; only an explicitly autonomous profile receives autonomous execution permission.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures launch_options_rule(effort, autonomous, own_credential, result)))]
 pub fn launch_options(effort: Effort, autonomous: bool, own_credential: bool) -> LaunchOptions {

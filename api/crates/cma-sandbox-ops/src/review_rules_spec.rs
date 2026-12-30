@@ -77,6 +77,11 @@ pub open spec fn runtime_observation_handle_rule(no_list: bool, requested: &str,
 }
 
 verus! {
+pub open spec fn takeover_runtime_ready_rule(takeover: bool, hydration: Option<Result<(), ()>>, result: bool) -> bool {
+    let successful = match hydration { Some(Ok(_)) => true, _ => false };
+    result == (!takeover || successful)
+}
+
 pub open spec fn launch_options_rule(effort: Effort, autonomous: bool, own_credential: bool, result: LaunchOptions) -> bool {
     result.effort == effort && result.own_credential == own_credential
         && (result.permission == LaunchPermission::Autonomous <==> autonomous)

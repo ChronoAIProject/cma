@@ -474,7 +474,7 @@ pub async fn hydrate_bound_runtime(
 
 /// Returns a ready handle for direct `StartAgent` Open on fresh or takeover
 /// attempts, hydrating cold-replica adapter state on takeover when needed.
-// formal: blocked — Async hydration and legacy binding projection apply the proved fresh direct Open qualification; takeover hydration effect remains open | fresh_open_rule
+// formal: blocked — Async hydration produces the outcome used by takeover_runtime_ready before returning a handle from fresh_open_ready | direct_open_requires_successful_takeover_hydration
 pub async fn direct_open_runtime(
     adapter: &dyn SandboxAdapter,
     deployment: &str,
@@ -489,13 +489,19 @@ pub async fn direct_open_runtime(
         expected_boot_id,
         expected_home_identity,
     )?;
-    if takeover {
-        let binding = sandbox.runtime.as_ref()?;
-        hydrate_bound_runtime(adapter, deployment, store, sandbox, binding, false)
-            .await
-            .ok()?;
-    }
-    Some(handle)
+    let hydration = if takeover {
+        match sandbox.runtime.as_ref() {
+            Some(binding) => Some(
+                hydrate_bound_runtime(adapter, deployment, store, sandbox, binding, false)
+                    .await
+                    .map_err(|_| ()),
+            ),
+            None => None,
+        }
+    } else {
+        None
+    };
+    review_rules::takeover_runtime_ready(takeover, hydration).then_some(handle)
 }
 
 // formal: blocked — Async numbered adapter request publishes the supplied Open and its attachment | public_attachment_refusals_are_distinct
