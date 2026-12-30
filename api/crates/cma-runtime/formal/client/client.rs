@@ -6,6 +6,7 @@ use cma_runtime::proxy_path::*;
 use vstd::prelude::*;
 use vstd::string::StringSliceAdditionalSpecFns;
 
+mod filesystem_rules_client;
 mod home_binding_client;
 mod observed_owner_client;
 
