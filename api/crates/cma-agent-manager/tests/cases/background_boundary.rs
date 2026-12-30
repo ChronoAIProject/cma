@@ -83,7 +83,7 @@ async fn yielded_and_timed_out_attempts_keep_distinct_waits_and_remain_pending()
         .contains(&(work.next_run_at() - yielded)));
     assert!(!work.wake_idle());
 
-    let timed_out = work.run(|| pending::<Result<(), _>>()).await.unwrap_err();
+    let timed_out = work.run(pending::<Result<(), _>>).await.unwrap_err();
     assert!(timed_out
         .to_string()
         .contains("resumable background deadline exceeded"));
