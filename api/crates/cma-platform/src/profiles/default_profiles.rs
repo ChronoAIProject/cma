@@ -1,55 +1,59 @@
 //! Deterministic deployment-owned profiles created on a fresh database.
 
-use cma_platform::profiles::default_metadata::{
-    default_publication_matches, default_revision_matches, published_profile, SEEDED_AT,
+use async_trait::async_trait;
+use cma_types::{
+    AgentProfileId, SandboxProfileId, ServiceId, StoreError, SubjectId, WorkspaceProfileId,
 };
-use cma_platform::profiles::document_encoding::revision_key;
-use layer2_core::profiles::{
-    AgentProfile, AgentProfileContent, AgentProfileRef, AgentProfileRevision, AgentProvider,
-    ModelAccess, PermissionLevel, ProfileCapacityBounds, ProfileStoreError, ProfileVisibility,
-    SandboxProfile, SandboxProfileContent, SandboxProfileRevision, ThinkingEffort,
-    WorkspaceLocation, WorkspaceProfile, WorkspaceProfileContent, WorkspaceProfileRef,
-    WorkspaceProfileRevision,
-};
-use layer2_core::{
-    AgentProfileId, SandboxProfileId, StoreError, SubjectId, WorkspaceProfileId,
-    DEFAULT_AGENT_PROFILE_ID, DEFAULT_PROFILE_REVISION, DEFAULT_SANDBOX_PROFILE_ID,
-    DEFAULT_WORKSPACE_PROFILE_ID,
-};
-use mongodb::bson::{doc, Document};
+use mongodb::bson::{doc, Bson, Document};
 use mongodb::Collection;
 use serde::de::DeserializeOwned;
 
-use super::profile_documents::revision_document;
-use super::sandbox_mongo::{read_record, require_version, MongoProfileStore};
-use super::{agent_profiles, sandbox_profiles, workspace_profiles};
+use crate::platform::{
+    DEFAULT_AGENT_PROFILE_ID, DEFAULT_PROFILE_REVISION, DEFAULT_SANDBOX_PROFILE_ID,
+    DEFAULT_WORKSPACE_PROFILE_ID,
+};
 
-pub(super) const SYSTEM_OWNER: &str = "system";
+use super::default_metadata::{
+    default_publication_matches, default_revision_matches, published_profile, SEEDED_AT,
+};
+use super::document_encoding::{revision_document, revision_key};
+use super::{
+    AgentProfile, AgentProfileContent, AgentProfileRef, AgentProfileRevision, AgentProvider,
+    ModelAccess, PermissionLevel, ProfileCapacityBounds, ProfileError, ProfileStoreError,
+    ProfileVisibility, PublicValueScanner, SandboxProfile, SandboxProfileContent,
+    SandboxProfileRevision, ThinkingEffort, WorkspaceLocation, WorkspaceProfile,
+    WorkspaceProfileContent, WorkspaceProfileRef, WorkspaceProfileRevision,
+};
+
+pub const SYSTEM_OWNER: &str = "system";
 const DEFAULT_MAX_WORKSPACES: u8 = 4;
 const DEFAULT_MAX_AGENTS_PER_WORKSPACE: u8 = 4;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct DefaultProfileSpec {
+pub struct DefaultProfileSpec {
     pub cpu_millis: u32,
     pub memory_mib: u32,
     pub agent_model: String,
     pub agent_effort: ThinkingEffort,
 }
 
-struct DefaultProfileRecords {
-    agent: AgentProfile,
-    agent_revision: AgentProfileRevision,
-    workspace: WorkspaceProfile,
-    workspace_revision: WorkspaceProfileRevision,
-    sandbox: SandboxProfile,
-    sandbox_revision: SandboxProfileRevision,
+pub struct DefaultProfileRecords {
+    pub agent: AgentProfile,
+    pub agent_revision: AgentProfileRevision,
+    pub workspace: WorkspaceProfile,
+    pub workspace_revision: WorkspaceProfileRevision,
+    pub sandbox: SandboxProfile,
+    pub sandbox_revision: SandboxProfileRevision,
 }
 
 impl DefaultProfileSpec {
-    async fn records(
+    /// Build the deployment-owned records in dependency order.
+    // Open proof — Bind each default field and child revision to the supplied deployment configuration.
+    pub async fn records(
         &self,
         bounds: ProfileCapacityBounds,
-        scanner: &dyn layer2_core::profiles::PublicValueScanner,
+        scanner: &dyn PublicValueScanner,
+        baseline_services: &[&str],
     ) -> Result<DefaultProfileRecords, StoreError> {
         let owner = SubjectId::new(SYSTEM_OWNER);
         let agent = AgentProfile {
@@ -119,9 +123,9 @@ impl DefaultProfileSpec {
                 runtime_image: None,
                 cpu_millis: self.cpu_millis,
                 memory_mib: self.memory_mib,
-                service_scopes: crate::config::REQUIRED_BASELINE_SERVICES
+                service_scopes: baseline_services
                     .iter()
-                    .map(|id| layer2_core::ServiceId::new(*id))
+                    .map(|id| ServiceId::new(*id))
                     .collect(),
                 agent_provider: AgentProvider::Codex,
                 model_access: ModelAccess::ChronoaiManaged,
@@ -154,69 +158,112 @@ impl DefaultProfileSpec {
     }
 }
 
-impl MongoProfileStore {
-    pub(crate) async fn seed_default_profiles(
+/// Bootstrap effects supplied by the application that owns the Mongo schema.
+#[async_trait]
+pub trait DefaultProfileBackend: Sync {
+    async fn insert_seed(
+        &self,
+        collection: &Collection<Document>,
+        filter: Document,
+        update: Document,
+    ) -> mongodb::error::Result<()>;
+    async fn find_seed(
+        &self,
+        collection: &Collection<Document>,
+        filter: Document,
+    ) -> mongodb::error::Result<Option<Document>> {
+        collection.find_one(filter).await
+    }
+
+    fn require_version(&self, document: &Document) -> Result<(), String>;
+    fn read_record<T: DeserializeOwned>(&self, document: &Document) -> Result<T, String>;
+    fn log_held_document(&self, collection: &str, id: Option<&Bson>);
+    fn replace_held_profiles(&self, held: Vec<String>);
+}
+
+/// Collections and typed codecs for one kind of deployment-owned profile.
+pub struct DefaultProfileKind<'a, Profile, Revision> {
+    pub profiles: &'a Collection<Document>,
+    pub revisions: &'a Collection<Document>,
+    pub encode_profile: fn(&Profile) -> Result<Document, ProfileStoreError>,
+    pub read_profile: fn(&Document) -> Result<Profile, ProfileStoreError>,
+    pub read_revision: fn(&Document) -> Result<Revision, ProfileStoreError>,
+}
+
+pub struct DefaultProfileBootstrap<'a, B> {
+    pub backend: &'a B,
+    pub agent: DefaultProfileKind<'a, AgentProfile, AgentProfileRevision>,
+    pub workspace: DefaultProfileKind<'a, WorkspaceProfile, WorkspaceProfileRevision>,
+    pub sandbox: DefaultProfileKind<'a, SandboxProfile, SandboxProfileRevision>,
+    pub schema_version: i64,
+    pub baseline_services: &'a [&'a str],
+    pub contain_documents: bool,
+}
+
+impl<B: DefaultProfileBackend> DefaultProfileBootstrap<'_, B> {
+    // Open proof — Preserve the per-kind aggregate and revision write plan before verification.
+    pub async fn seed_default_profiles(
         &self,
         spec: &DefaultProfileSpec,
         bounds: ProfileCapacityBounds,
-        scanner: &dyn layer2_core::profiles::PublicValueScanner,
+        scanner: &dyn PublicValueScanner,
     ) -> Result<(), StoreError> {
-        let records = spec.records(bounds, scanner).await?;
+        let records = spec
+            .records(bounds, scanner, self.baseline_services)
+            .await?;
         let documents = [
             (
-                &self.agent_profiles,
+                self.agent.profiles,
                 published_profile(
-                    agent_profiles::document(&records.agent).map_err(profile_store_error)?,
+                    (self.agent.encode_profile)(&records.agent).map_err(profile_store_error)?,
                 ),
             ),
             (
-                &self.agent_revisions,
+                self.agent.revisions,
                 revision_document(
                     records.agent.id.as_str(),
                     DEFAULT_PROFILE_REVISION,
                     &records.agent_revision,
+                    self.schema_version,
                 )
                 .map_err(profile_store_error)?,
             ),
             (
-                &self.workspace_profiles,
+                self.workspace.profiles,
                 published_profile(
-                    workspace_profiles::document(&records.workspace)
+                    (self.workspace.encode_profile)(&records.workspace)
                         .map_err(profile_store_error)?,
                 ),
             ),
             (
-                &self.workspace_revisions,
+                self.workspace.revisions,
                 revision_document(
                     records.workspace.id.as_str(),
                     DEFAULT_PROFILE_REVISION,
                     &records.workspace_revision,
+                    self.schema_version,
                 )
                 .map_err(profile_store_error)?,
             ),
             (
-                &self.sandbox_profiles,
+                self.sandbox.profiles,
                 published_profile(
-                    sandbox_profiles::document(&records.sandbox).map_err(profile_store_error)?,
+                    (self.sandbox.encode_profile)(&records.sandbox).map_err(profile_store_error)?,
                 ),
             ),
             (
-                &self.sandbox_revisions,
+                self.sandbox.revisions,
                 revision_document(
                     records.sandbox.id.as_str(),
                     DEFAULT_PROFILE_REVISION,
                     &records.sandbox_revision,
+                    self.schema_version,
                 )
                 .map_err(profile_store_error)?,
             ),
         ];
         for (collection, document) in documents {
-            insert_if_absent(
-                &self.client.database(&collection.namespace().db),
-                collection,
-                &document,
-            )
-            .await?;
+            insert_if_absent(self.backend, collection, &document).await?;
         }
         if self.verify_default_profiles(&records).await? {
             tracing::info!("deployment-owned default profiles are ready");
@@ -224,70 +271,80 @@ impl MongoProfileStore {
         Ok(())
     }
 
-    pub(crate) async fn verify_seeded_profiles(
+    // Open proof — Preserve verification and containment ordering after record construction.
+    pub async fn verify_seeded_profiles(
         &self,
         spec: &DefaultProfileSpec,
         bounds: ProfileCapacityBounds,
-        scanner: &dyn layer2_core::profiles::PublicValueScanner,
+        scanner: &dyn PublicValueScanner,
     ) -> Result<(), StoreError> {
-        let records = spec.records(bounds, scanner).await?;
+        let records = spec
+            .records(bounds, scanner, self.baseline_services)
+            .await?;
         self.verify_default_profiles(&records).await?;
         Ok(())
     }
 
+    // Open proof — Preserve each pair's health and the ordered contained profile IDs.
     async fn verify_default_profiles(
         &self,
         expected: &DefaultProfileRecords,
     ) -> Result<bool, StoreError> {
         let agent = verify_profile(
-            &self.agent_profiles,
+            self.agent.profiles,
             expected.agent.id.as_str(),
             &expected.agent,
-            agent_profiles::read_profile,
+            self.agent.read_profile,
             |profile| &mut profile.uses_count,
-            self.startup_document_containment,
+            self.contain_documents,
+            self.backend,
         )
         .await?;
         let agent_revision = verify_revision(
-            &self.agent_revisions,
+            self.agent.revisions,
             expected.agent.id.as_str(),
             &expected.agent_revision,
-            agent_profiles::read_revision,
-            self.startup_document_containment,
+            self.agent.read_revision,
+            self.contain_documents,
+            self.backend,
         )
         .await?;
         let workspace = verify_profile(
-            &self.workspace_profiles,
+            self.workspace.profiles,
             expected.workspace.id.as_str(),
             &expected.workspace,
-            workspace_profiles::read_profile,
+            self.workspace.read_profile,
             |profile| &mut profile.uses_count,
-            self.startup_document_containment,
+            self.contain_documents,
+            self.backend,
         )
         .await?;
         let workspace_revision = verify_revision(
-            &self.workspace_revisions,
+            self.workspace.revisions,
             expected.workspace.id.as_str(),
             &expected.workspace_revision,
-            workspace_profiles::read_revision,
-            self.startup_document_containment,
+            self.workspace.read_revision,
+            self.contain_documents,
+            self.backend,
         )
         .await?;
         let sandbox = verify_profile(
-            &self.sandbox_profiles,
+            self.sandbox.profiles,
             expected.sandbox.id.as_str(),
             &expected.sandbox,
-            sandbox_profiles::read_profile,
+            self.sandbox.read_profile,
             |profile| &mut profile.uses_count,
-            self.startup_document_containment,
+            self.contain_documents,
+            self.backend,
         )
         .await?;
         let sandbox_revision = verify_revision(
-            &self.sandbox_revisions,
+            self.sandbox.revisions,
             expected.sandbox.id.as_str(),
             &expected.sandbox_revision,
-            sandbox_profiles::read_revision,
-            self.startup_document_containment,
+            self.sandbox.read_revision,
+            self.contain_documents,
+            self.backend,
         )
         .await?;
         let held: Vec<_> = [
@@ -303,17 +360,14 @@ impl MongoProfileStore {
         .map(|(id, _)| id.to_string())
         .collect();
         let healthy = held.is_empty();
-        if self.startup_document_containment {
-            *self
-                .held_default_profiles
-                .write()
-                .expect("default Profile holds") = held;
+        if self.contain_documents {
+            self.backend.replace_held_profiles(held);
         }
         Ok(healthy)
     }
 }
 
-fn profile_invalid(error: layer2_core::profiles::ProfileError) -> StoreError {
+fn profile_invalid(error: ProfileError) -> StoreError {
     StoreError::Malformed(format!("default profile configuration is invalid: {error}"))
 }
 
@@ -325,7 +379,7 @@ fn profile_store_error(error: ProfileStoreError) -> StoreError {
 }
 
 async fn insert_if_absent(
-    database: &mongodb::Database,
+    backend: &impl DefaultProfileBackend,
     collection: &Collection<Document>,
     document: &Document,
 ) -> Result<(), StoreError> {
@@ -333,22 +387,19 @@ async fn insert_if_absent(
         .get("_id")
         .cloned()
         .ok_or_else(|| StoreError::Malformed("default profile document has no id".into()))?;
-    cma_service_migrations::update(
-        database,
-        collection.name(),
-        doc! { "_id": id },
-        doc! { "$setOnInsert": document },
-        true,
-        false,
-    )
-    .await
-    .map(|_| ())
-    .map_err(|error| {
-        StoreError::Unavailable(format!(
-            "seed {} default profile document: {error}",
-            collection.name()
-        ))
-    })
+    backend
+        .insert_seed(
+            collection,
+            doc! { "_id": id },
+            doc! { "$setOnInsert": document },
+        )
+        .await
+        .map_err(|error| {
+            StoreError::Unavailable(format!(
+                "seed {} default profile document: {error}",
+                collection.name()
+            ))
+        })
 }
 
 async fn verify_profile<T: PartialEq + DeserializeOwned>(
@@ -358,11 +409,12 @@ async fn verify_profile<T: PartialEq + DeserializeOwned>(
     decode: fn(&Document) -> Result<T, ProfileStoreError>,
     usage: fn(&mut T) -> &mut u64,
     contain_documents: bool,
+    backend: &impl DefaultProfileBackend,
 ) -> Result<bool, StoreError> {
-    let document = required_document(collection, id).await?;
+    let document = required_document(backend, collection, id).await?;
     if !default_publication_matches(&document) {
         if contain_documents {
-            return hold_default_metadata(collection, &document, |record| {
+            return hold_default_metadata(backend, collection, &document, |record| {
                 default_profile_matches(record, expected, usage)
             });
         }
@@ -370,7 +422,7 @@ async fn verify_profile<T: PartialEq + DeserializeOwned>(
             "deployment default {id} disagrees with this process configuration"
         )));
     }
-    let Some(actual) = decode_default(collection, id, &document, decode)? else {
+    let Some(actual) = decode_default(backend, collection, id, &document, decode)? else {
         return Ok(false);
     };
     if default_profile_matches(actual, expected, usage) {
@@ -381,7 +433,8 @@ async fn verify_profile<T: PartialEq + DeserializeOwned>(
     )))
 }
 
-fn default_profile_matches<T: PartialEq>(
+/// Compare deployment configuration while allowing the current usage counter.
+pub fn default_profile_matches<T: PartialEq>(
     mut actual: T,
     expected: &T,
     usage: fn(&mut T) -> &mut u64,
@@ -397,18 +450,21 @@ async fn verify_revision<T: PartialEq + DeserializeOwned>(
     expected: &T,
     decode: fn(&Document) -> Result<T, ProfileStoreError>,
     contain_documents: bool,
+    backend: &impl DefaultProfileBackend,
 ) -> Result<bool, StoreError> {
     let id = revision_key(profile_id, DEFAULT_PROFILE_REVISION);
-    let document = required_document(collection, &id).await?;
+    let document = required_document(backend, collection, &id).await?;
     if !default_revision_matches(&document, profile_id) {
         if contain_documents {
-            return hold_default_metadata(collection, &document, |record: T| &record == expected);
+            return hold_default_metadata(backend, collection, &document, |record: T| {
+                &record == expected
+            });
         }
         return Err(StoreError::Malformed(format!(
             "deployment default revision {id} disagrees with this process configuration"
         )));
     }
-    let Some(actual) = decode_default(collection, &id, &document, decode)? else {
+    let Some(actual) = decode_default(backend, collection, &id, &document, decode)? else {
         return Ok(false);
     };
     if &actual == expected {
@@ -420,34 +476,42 @@ async fn verify_revision<T: PartialEq + DeserializeOwned>(
 }
 
 fn hold_default_metadata<T: DeserializeOwned>(
+    backend: &impl DefaultProfileBackend,
     collection: &Collection<Document>,
     document: &Document,
     matches: impl FnOnce(T) -> bool,
 ) -> Result<bool, StoreError> {
-    require_version(document).map_err(StoreError::Malformed)?;
+    backend
+        .require_version(document)
+        .map_err(StoreError::Malformed)?;
     if document.contains_key("account_erasure_retained")
-        || read_record::<T>(document).is_ok_and(|record| !matches(record))
+        || backend
+            .read_record::<T>(document)
+            .is_ok_and(|record| !matches(record))
     {
         return Err(StoreError::Malformed(
             "deployment default payload conflicts with process configuration".into(),
         ));
     }
-    super::schema::log_held_document(collection.name(), document.get("_id"));
+    backend.log_held_document(collection.name(), document.get("_id"));
     Ok(false)
 }
 
 fn decode_default<T: DeserializeOwned>(
+    backend: &impl DefaultProfileBackend,
     collection: &Collection<Document>,
     id: &str,
     document: &Document,
     decode: fn(&Document) -> Result<T, ProfileStoreError>,
 ) -> Result<Option<T>, StoreError> {
-    require_version(document).map_err(StoreError::Malformed)?;
+    backend
+        .require_version(document)
+        .map_err(StoreError::Malformed)?;
     match decode(document) {
         Ok(record) => Ok(Some(record)),
         Err(ProfileStoreError::Corrupt(_))
             if !document.contains_key("account_erasure_retained")
-                && read_record::<T>(document).is_err() =>
+                && backend.read_record::<T>(document).is_err() =>
         {
             tracing::error!(
                 collection = collection.name(),
@@ -462,16 +526,13 @@ fn decode_default<T: DeserializeOwned>(
 }
 
 async fn required_document(
+    backend: &impl DefaultProfileBackend,
     collection: &Collection<Document>,
     id: &str,
 ) -> Result<Document, StoreError> {
-    collection
-        .find_one(doc! { "_id": id })
+    backend
+        .find_seed(collection, doc! { "_id": id })
         .await
         .map_err(|error| StoreError::Unavailable(error.to_string()))?
         .ok_or_else(|| StoreError::Malformed(format!("default profile document {id} is missing")))
 }
-
-#[cfg(test)]
-#[path = "default_profiles_tests.rs"]
-mod tests;

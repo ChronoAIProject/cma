@@ -8,6 +8,7 @@ mod availability;
 mod common;
 mod connections;
 pub mod default_metadata;
+pub mod default_profiles;
 mod digest;
 pub mod document_encoding;
 pub mod draft_mutation;

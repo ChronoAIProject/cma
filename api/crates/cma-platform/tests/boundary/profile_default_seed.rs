@@ -1,5 +1,25 @@
-use super::*;
-use layer2_core::profiles::PublicValueTestScanner;
+use std::sync::Mutex;
+
+use cma_platform::platform::{
+    DEFAULT_AGENT_PROFILE_ID, DEFAULT_PROFILE_REVISION, DEFAULT_SANDBOX_PROFILE_ID,
+    DEFAULT_WORKSPACE_PROFILE_ID,
+};
+use cma_platform::profiles::{
+    default_profiles::{
+        default_profile_matches, DefaultProfileBackend, DefaultProfileBootstrap,
+        DefaultProfileKind, DefaultProfileSpec, SYSTEM_OWNER,
+    },
+    AgentProfileRef, PermissionLevel, ProfileCapacityBounds, ProfileStoreError, ProfileVisibility,
+    PublicValueTestScanner, ThinkingEffort, WorkspaceProfileRef,
+};
+use cma_types::{ServiceId, StoreError};
+use mongodb::{
+    bson::{doc, Bson, Document},
+    Collection, Database,
+};
+use serde::de::DeserializeOwned;
+
+const BASELINE_SERVICES: &[&str] = &["chrono-llm-public", "ornn-api"];
 
 fn bounds() -> ProfileCapacityBounds {
     ProfileCapacityBounds {
@@ -19,11 +39,11 @@ async fn records_are_public_deterministic_and_reference_each_other() {
         agent_effort: ThinkingEffort::High,
     };
     let first = spec
-        .records(bounds(), &PublicValueTestScanner([]))
+        .records(bounds(), &PublicValueTestScanner([]), BASELINE_SERVICES)
         .await
         .unwrap();
     let second = spec
-        .records(bounds(), &PublicValueTestScanner([]))
+        .records(bounds(), &PublicValueTestScanner([]), BASELINE_SERVICES)
         .await
         .unwrap();
     assert_eq!(first.agent, second.agent);
@@ -43,7 +63,7 @@ async fn records_are_public_deterministic_and_reference_each_other() {
             .draft
             .service_scopes
             .iter()
-            .map(layer2_core::ServiceId::as_str)
+            .map(ServiceId::as_str)
             .collect::<Vec<_>>(),
         ["chrono-llm-public", "ornn-api"]
     );
@@ -72,7 +92,7 @@ async fn used_default_profiles_remain_valid_without_accepting_configuration_drif
         agent_effort: ThinkingEffort::High,
     };
     let expected = spec
-        .records(bounds(), &PublicValueTestScanner([]))
+        .records(bounds(), &PublicValueTestScanner([]), BASELINE_SERVICES)
         .await
         .unwrap();
     for count in [1, 10, i64::MAX as u64] {
@@ -124,7 +144,172 @@ async fn deployment_reservation_must_fit_publication_bounds() {
         agent_effort: ThinkingEffort::High,
     };
     assert!(spec
-        .records(bounds(), &PublicValueTestScanner([]))
+        .records(bounds(), &PublicValueTestScanner([]), BASELINE_SERVICES)
         .await
         .is_err());
+}
+
+#[derive(Debug, PartialEq)]
+enum Operation {
+    Insert(String, Document, Document),
+    Find(String, Document),
+}
+
+#[derive(Default)]
+struct BootstrapRecorder(Mutex<Vec<Operation>>);
+
+#[async_trait::async_trait]
+impl DefaultProfileBackend for BootstrapRecorder {
+    async fn insert_seed(
+        &self,
+        collection: &Collection<Document>,
+        filter: Document,
+        update: Document,
+    ) -> mongodb::error::Result<()> {
+        self.0
+            .lock()
+            .unwrap()
+            .push(Operation::Insert(collection.name().into(), filter, update));
+        Ok(())
+    }
+
+    async fn find_seed(
+        &self,
+        collection: &Collection<Document>,
+        filter: Document,
+    ) -> mongodb::error::Result<Option<Document>> {
+        self.0
+            .lock()
+            .unwrap()
+            .push(Operation::Find(collection.name().into(), filter));
+        Ok(None)
+    }
+
+    fn require_version(&self, _: &Document) -> Result<(), String> {
+        unreachable!("a missing document cannot be checked")
+    }
+
+    fn read_record<T: DeserializeOwned>(&self, _: &Document) -> Result<T, String> {
+        unreachable!("a missing document cannot be decoded")
+    }
+
+    fn log_held_document(&self, _: &str, _: Option<&Bson>) {
+        unreachable!("a missing document cannot be held")
+    }
+
+    fn replace_held_profiles(&self, _: Vec<String>) {
+        unreachable!("a missing document stops verification")
+    }
+}
+
+fn kind<'a, P, R>(
+    profiles: &'a Collection<Document>,
+    revisions: &'a Collection<Document>,
+    encode_profile: fn(&P) -> Result<Document, ProfileStoreError>,
+) -> DefaultProfileKind<'a, P, R> {
+    DefaultProfileKind {
+        profiles,
+        revisions,
+        encode_profile,
+        read_profile: |_| unreachable!("a missing profile cannot be decoded"),
+        read_revision: |_| unreachable!("a missing revision cannot be decoded"),
+    }
+}
+
+fn collections(database: &Database, names: [&str; 2]) -> [Collection<Document>; 2] {
+    names.map(|name| database.collection(name))
+}
+
+#[tokio::test]
+async fn bootstrap_inserts_all_six_documents_before_the_first_verification_read() {
+    let database = mongodb::Client::with_uri_str("mongodb://127.0.0.1:1")
+        .await
+        .unwrap()
+        .database("bootstrap_boundary");
+    let [agents, agent_revisions] = collections(&database, ["agents", "agent_revisions"]);
+    let [workspaces, workspace_revisions] =
+        collections(&database, ["workspaces", "workspace_revisions"]);
+    let [sandboxes, sandbox_revisions] = collections(&database, ["sandboxes", "sandbox_revisions"]);
+    let backend = BootstrapRecorder::default();
+    let bootstrap = DefaultProfileBootstrap {
+        backend: &backend,
+        agent: kind(
+            &agents,
+            &agent_revisions,
+            |p: &cma_platform::profiles::AgentProfile| {
+                Ok(doc! { "_id": p.id.as_str(), "typed_codec": "agent" })
+            },
+        ),
+        workspace: kind(
+            &workspaces,
+            &workspace_revisions,
+            |p: &cma_platform::profiles::WorkspaceProfile| {
+                Ok(doc! { "_id": p.id.as_str(), "typed_codec": "workspace" })
+            },
+        ),
+        sandbox: kind(
+            &sandboxes,
+            &sandbox_revisions,
+            |p: &cma_platform::profiles::SandboxProfile| {
+                Ok(doc! { "_id": p.id.as_str(), "typed_codec": "sandbox" })
+            },
+        ),
+        schema_version: 7,
+        baseline_services: BASELINE_SERVICES,
+        contain_documents: true,
+    };
+    let spec = DefaultProfileSpec {
+        cpu_millis: 1_000,
+        memory_mib: 1_024,
+        agent_model: "model-a".into(),
+        agent_effort: ThinkingEffort::High,
+    };
+    assert!(matches!(
+        bootstrap.seed_default_profiles(&spec, bounds(), &PublicValueTestScanner([])).await,
+        Err(StoreError::Malformed(message))
+        if message == format!("default profile document {DEFAULT_AGENT_PROFILE_ID} is missing")
+    ));
+    let operations = backend.0.into_inner().unwrap();
+    let (first_read, writes) = operations.split_last().unwrap();
+    assert_eq!(
+        first_read,
+        &Operation::Find("agents".into(), doc! { "_id": DEFAULT_AGENT_PROFILE_ID })
+    );
+    let expected = [
+        ("agents", DEFAULT_AGENT_PROFILE_ID, "agent"),
+        ("agent_revisions", DEFAULT_AGENT_PROFILE_ID, ""),
+        ("workspaces", DEFAULT_WORKSPACE_PROFILE_ID, "workspace"),
+        ("workspace_revisions", DEFAULT_WORKSPACE_PROFILE_ID, ""),
+        ("sandboxes", DEFAULT_SANDBOX_PROFILE_ID, "sandbox"),
+        ("sandbox_revisions", DEFAULT_SANDBOX_PROFILE_ID, ""),
+    ];
+    assert_eq!(writes.len(), expected.len());
+    for (operation, (name, profile_id, codec)) in writes.iter().zip(expected) {
+        let Operation::Insert(collection, filter, update) = operation else {
+            panic!("expected an insert in {name}");
+        };
+        assert_eq!(collection, name);
+        let id = if codec.is_empty() {
+            format!("{profile_id}:0000000001")
+        } else {
+            profile_id.to_owned()
+        };
+        assert_eq!(filter, &doc! { "_id": &id });
+        assert_eq!(update.len(), 1);
+        let row = update.get_document("$setOnInsert").unwrap();
+        assert_eq!(row.get_str("_id").unwrap(), id);
+        if codec.is_empty() {
+            assert_eq!(row.get_i64("document_schema_version").unwrap(), 7);
+            assert_eq!(row.get_i64("revision").unwrap(), 1);
+            assert_eq!(row.get_str("profile_id").unwrap(), profile_id);
+            assert!(row.get_document("record").is_ok());
+        } else {
+            assert_eq!(row.get_str("typed_codec").unwrap(), codec);
+            assert_eq!(row.get_i64("last_revision").unwrap(), 1);
+            assert_eq!(
+                row.get_str("latest_published_at").unwrap(),
+                "2026-09-05T00:00:00Z"
+            );
+        }
+    }
 }

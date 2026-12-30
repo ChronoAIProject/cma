@@ -104,7 +104,7 @@ mod connection_recovery_activity;
 mod contention;
 mod cooperative_budget;
 pub(crate) mod creation_outcomes;
-mod default_profiles;
+use cma_platform::profiles::default_profiles;
 pub mod directory;
 mod durability;
 mod empty_discovery;

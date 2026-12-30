@@ -1,17 +1,23 @@
 //! Bind Platform profile storage to CMA's schema and guarded transactions.
 
 use cma_platform::profiles::{
+    default_profiles::{
+        DefaultProfileBackend, DefaultProfileBootstrap, DefaultProfileKind, DefaultProfileSpec,
+    },
     mongo_documents::MongoProfileDocuments,
     mongo_operator::MongoProfileAdmin,
     mongo_profiles,
     operator_inventory::InventorySource,
     publication_write::{self, PublicationSchema},
-    retirement, ProfileAdminQuery, ProfileAdminStore, ProfileAdminSummary, ProfileLocator,
-    ProfilePage, ProfileStoreError,
+    retirement, ProfileAdminQuery, ProfileAdminStore, ProfileAdminSummary, ProfileCapacityBounds,
+    ProfileLocator, ProfilePage, ProfileStoreError, PublicValueScanner,
 };
 use futures_util::future::BoxFuture;
-use layer2_core::ids::SubjectId;
-use mongodb::{bson::Document, ClientSession, Collection};
+use layer2_core::{ids::SubjectId, StoreError};
+use mongodb::{
+    bson::{Bson, Document},
+    ClientSession, Collection,
+};
 use serde::{de::DeserializeOwned, Serialize};
 
 use super::{
@@ -288,6 +294,95 @@ impl ProfileAdminStore for MongoProfileStore {
                 DOCUMENT_SCHEMA_VERSION,
                 require_version,
             )
+            .await
+    }
+}
+
+#[async_trait::async_trait]
+impl DefaultProfileBackend for MongoProfileStore {
+    async fn insert_seed(
+        &self,
+        collection: &Collection<Document>,
+        filter: Document,
+        update: Document,
+    ) -> mongodb::error::Result<()> {
+        let database = self.client.database(&collection.namespace().db);
+        cma_service_migrations::update(&database, collection.name(), filter, update, true, false)
+            .await
+    }
+
+    fn require_version(&self, document: &Document) -> Result<(), String> {
+        require_version(document)
+    }
+
+    fn read_record<T: DeserializeOwned>(&self, document: &Document) -> Result<T, String> {
+        read_record(document)
+    }
+
+    fn log_held_document(&self, collection: &str, id: Option<&Bson>) {
+        super::schema::log_held_document(collection, id);
+    }
+
+    fn replace_held_profiles(&self, held: Vec<String>) {
+        *self
+            .held_default_profiles
+            .write()
+            .expect("default Profile holds") = held;
+    }
+}
+
+impl MongoProfileStore {
+    fn default_profile_bootstrap(&self) -> DefaultProfileBootstrap<'_, Self> {
+        use super::{agent_profiles, sandbox_profiles, workspace_profiles};
+
+        DefaultProfileBootstrap {
+            backend: self,
+            agent: DefaultProfileKind {
+                profiles: &self.agent_profiles,
+                revisions: &self.agent_revisions,
+                encode_profile: agent_profiles::document,
+                read_profile: agent_profiles::read_profile,
+                read_revision: agent_profiles::read_revision,
+            },
+            workspace: DefaultProfileKind {
+                profiles: &self.workspace_profiles,
+                revisions: &self.workspace_revisions,
+                encode_profile: workspace_profiles::document,
+                read_profile: workspace_profiles::read_profile,
+                read_revision: workspace_profiles::read_revision,
+            },
+            sandbox: DefaultProfileKind {
+                profiles: &self.sandbox_profiles,
+                revisions: &self.sandbox_revisions,
+                encode_profile: sandbox_profiles::document,
+                read_profile: sandbox_profiles::read_profile,
+                read_revision: sandbox_profiles::read_revision,
+            },
+            schema_version: DOCUMENT_SCHEMA_VERSION,
+            baseline_services: crate::config::REQUIRED_BASELINE_SERVICES,
+            contain_documents: self.startup_document_containment,
+        }
+    }
+
+    pub(crate) async fn seed_default_profiles(
+        &self,
+        spec: &DefaultProfileSpec,
+        bounds: ProfileCapacityBounds,
+        scanner: &dyn PublicValueScanner,
+    ) -> Result<(), StoreError> {
+        self.default_profile_bootstrap()
+            .seed_default_profiles(spec, bounds, scanner)
+            .await
+    }
+
+    pub(crate) async fn verify_seeded_profiles(
+        &self,
+        spec: &DefaultProfileSpec,
+        bounds: ProfileCapacityBounds,
+        scanner: &dyn PublicValueScanner,
+    ) -> Result<(), StoreError> {
+        self.default_profile_bootstrap()
+            .verify_seeded_profiles(spec, bounds, scanner)
             .await
     }
 }
