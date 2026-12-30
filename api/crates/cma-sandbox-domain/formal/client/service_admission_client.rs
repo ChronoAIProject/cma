@@ -40,8 +40,15 @@ pub fn check_sandbox_name_prefix(value: &str) {
         assert(encode_utf8("éx"@).len() == 3);
         assert(0 <= short@.len() <= 2);
         if short@.len() < 2 {
-            assert(short@.len() == 0 || short@.len() == 1);
-            assert(encode_utf8(short@).len() <= 2);
+            assert(short@ == "éx"@.take(short@.len() as int));
+            if short@.len() == 0 {
+                assert(short@ =~= Seq::<char>::empty());
+                assert(encode_utf8(short@).len() == 0);
+            } else {
+                assert(short@.len() == 1);
+                assert("éx"@.take(1) =~= first);
+                assert(encode_utf8(short@).len() == 2);
+            }
             assert(encode_scalar("éx"@[short@.len() as int] as u32).len() <= 2);
         }
     }
