@@ -1143,13 +1143,16 @@ struct OperationTiming {
     refuse_postproof: bool,
     grant_cap: Mutex<Option<(bool, Instant)>>,
     initial_grant_cap: Mutex<Option<Instant>>,
+    challenge_entered: tokio::sync::Notify,
     rounds: Mutex<Vec<(&'static str, u128)>>,
 }
 
 impl OperationTiming {
     async fn round(&self, name: &'static str, latency: Duration) {
         let start = Instant::now();
-        tokio::time::sleep(latency).await;
+        if !latency.is_zero() {
+            tokio::time::sleep(latency).await;
+        }
         self.rounds
             .lock()
             .unwrap()
@@ -1169,6 +1172,7 @@ impl SandboxEpochReceiver for TimedOperationReceiver {
         handle: &RuntimeHandle,
         owner: &SandboxTransportOwner,
     ) -> Result<SandboxOwnerChallenge, SandboxStoreError> {
+        self.timing.challenge_entered.notify_one();
         self.timing.round("challenge", self.timing.wire).await;
         self.port.challenge(handle, owner).await
     }
@@ -1201,6 +1205,7 @@ fn timed_revive(
         refuse_postproof,
         grant_cap: Mutex::default(),
         initial_grant_cap: Mutex::default(),
+        challenge_entered: tokio::sync::Notify::new(),
         rounds: Mutex::default(),
     });
     let parent = active_parent();
@@ -1446,40 +1451,27 @@ async fn operation_keeps_a_held_reply_through_two_renewals_at_regional_latency()
 
 #[tokio::test(start_paused = true)]
 async fn revive_acquisition_cannot_use_a_grant_refreshed_after_challenge_start() {
-    for refresh_after_start in [true, false] {
+    for (grant_margin_ms, refresh_at_start_plus_one) in [(1, false), (0, false), (0, true)] {
         let (harness, ctx, timing) = timed_revive(0, false, 0);
         let scope = harness.scope("member-a");
-        let started = Instant::now();
-        if refresh_after_start {
-            // This grant covers the local deadline but fails the conservative
-            // remote expiry one millisecond before the challenge reply bound.
-            *timing.initial_grant_cap.lock().unwrap() =
-                Some(started + LEASE + timing.wire - Duration::from_millis(1));
-        }
+        let challenge_start = Instant::now();
+        let remote_bound = challenge_start + timing.wire + LEASE;
+        *timing.initial_grant_cap.lock().unwrap() =
+            Some(remote_bound + Duration::from_millis(grant_margin_ms));
         let confirm = harness.custody.confirm_operation(&scope, &ctx);
         let refresh = async {
-            if refresh_after_start {
-                loop {
-                    if timing
-                        .rounds
-                        .lock()
-                        .unwrap()
-                        .iter()
-                        .any(|(name, _)| *name == "challenge")
-                    {
-                        break;
-                    }
-                    tokio::time::sleep(Duration::from_millis(1)).await;
-                }
-                // The read has returned and the challenge is now in flight.
+            timing.challenge_entered.notified().await;
+            assert_eq!(Instant::now(), challenge_start);
+            if refresh_at_start_plus_one {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+                assert_eq!(Instant::now(), challenge_start + Duration::from_millis(1));
+                // The challenge's reply will arrive 79 ms after this refresh.
                 *timing.initial_grant_cap.lock().unwrap() = None;
             }
         };
         let (result, ()) = tokio::join!(confirm, refresh);
-        assert_eq!(result.unwrap().is_some(), !refresh_after_start);
-        assert_eq!(
-            confirmations(&harness.port).len(),
-            usize::from(!refresh_after_start)
-        );
+        let accepted = grant_margin_ms > 0;
+        assert_eq!(result.unwrap().is_some(), accepted);
+        assert_eq!(confirmations(&harness.port).len(), usize::from(accepted));
     }
 }
