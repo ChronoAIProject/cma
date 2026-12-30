@@ -129,12 +129,12 @@ impl AgentChannelUsageState {
             self.active_bindings.len(),
             self.first_used_at.is_some(),
             self.last_changed_at.is_some(),
-        )            || !ordered_usage(
-                &self.first_used_at,
-                &self.last_used_at,
-                &self.creation.agent_created_at,
-                self.last_changed_at.as_deref(),
-            )
+        ) || !ordered_usage(
+            &self.first_used_at,
+            &self.last_used_at,
+            &self.creation.agent_created_at,
+            self.last_changed_at.as_deref(),
+        )
         {
             return Err(corrupt());
         }

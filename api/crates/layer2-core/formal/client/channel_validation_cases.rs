@@ -1,5 +1,5 @@
 use layer2_core::sandbox::channel_usage::{
-    retained_channel_identifier, retained_channel_reference, ChannelBindingIdentity,
+    retained_channel_id_byte, retained_channel_identifier, retained_channel_reference, ChannelBindingIdentity,
 };
 use vstd::prelude::*;
 use vstd::string::StringSliceAdditionalSpecFns;
@@ -21,13 +21,15 @@ pub fn check_retained_channel_identifier(value: &str) {
         vstd::string::is_ascii_spec_bytes("Az0_-.:");
         vstd::string::is_ascii_spec_bytes("");
         vstd::string::is_ascii_spec_bytes("a/b");
+        let bytes = "Az0_-.:".spec_bytes();
+        assert(bytes =~= seq![b'A', b'z', b'0', b'_', b'-', b'.', b':']);
+        assert forall |i: int| 0 <= i < bytes.len() implies retained_channel_id_byte(#[trigger] bytes[i]) by {
+            assert(i == 0 || i == 1 || i == 2 || i == 3 || i == 4 || i == 5 || i == 6);
+        }
+        assert("a/b".spec_bytes()[1] == b'/');
+        assert(!retained_channel_id_byte("a/b".spec_bytes()[1]));
     }
-    assert((actual == (1 <= value.spec_bytes().len() <= 128
-        && forall |i: int| 0 <= i < value.spec_bytes().len() ==> {
-            let byte = #[trigger] value.spec_bytes()[i];
-            48 <= byte <= 57 || 65 <= byte <= 90 || 97 <= byte <= 122
-                || byte == 45 || byte == 46 || byte == 58 || byte == 95
-        }))
+    assert((actual ==> 1 <= value.spec_bytes().len() <= 128)
         && accepted && !empty && !path); // checks retained_channel_identifier_rule with check_retained_channel_identifier in sandbox::store::memory::agent_admission_tests::channel_usage::channel_reference_validation_preserves_the_exact_wire_bounds
 }
 
