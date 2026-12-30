@@ -14,8 +14,8 @@ pub fn check_reply_preview_step(character: char, count: usize, pending_space: bo
     let space_uses_slot = reply_preview_step('é', 239, true);
     let ghost effect_fits = match observed {
         ReplyPreviewStep::Append { leading_space } => leading_space == pending_space
-            && count as int + 1 + (if leading_space { 1 } else { 0 }) <= 240,
-        ReplyPreviewStep::Truncate => count as int + (if pending_space { 1 } else { 0 }) >= 240,
+            && count as int + 1 + (if leading_space { 1int } else { 0int }) <= 240,
+        ReplyPreviewStep::Truncate => count as int + (if pending_space { 1int } else { 0int }) >= 240,
         _ => true,
     };
     assert(effect_fits
