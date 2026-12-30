@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -254,3 +254,3 @@
+         && match result {
+-            Some(index) => index < handles@.len() && handles@[index as int]@ == requested@,
++            Some(index) => index < handles@.len() && (handles@[index as int]@ == requested@ || index == 0),
+             None => true,

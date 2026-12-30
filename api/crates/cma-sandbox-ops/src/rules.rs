@@ -393,6 +393,27 @@ pub fn history_digest_valid(digest: &[u8]) -> bool {
     true
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum SettingsReadFailure {
+    RuntimeUnavailable(String),
+    Other(String),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum SettingsStoreFailure {
+    Unavailable(String),
+    Malformed(String),
+}
+
+// Rule — Only runtime unavailability is retryable. Preserve the original detail in either result.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures policy_settings_error_rule(failure, result)))]
+pub fn policy_settings_error(failure: SettingsReadFailure) -> SettingsStoreFailure {
+    match failure {
+        SettingsReadFailure::RuntimeUnavailable(detail) => SettingsStoreFailure::Unavailable(detail),
+        SettingsReadFailure::Other(detail) => SettingsStoreFailure::Malformed(detail),
+    }
+}
+
 // Rule — A reusable proof has unconsumed capacity, is fresh, and covers the requested Sandbox.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures proof_current_rule(remaining, fresh, exact, sandbox, result)))]
 pub fn proof_current(remaining: usize, fresh: bool, exact: Option<&str>, sandbox: &str) -> bool {
@@ -1013,6 +1034,42 @@ pub fn byte_prefix(message: &[u8], prefix: &[u8]) -> bool {
         index += 1;
     }
     true
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum InspectionGeneration {
+    Recorded(u64),
+    Discover { no_list: bool },
+}
+
+// Rule — Use the recorded generation as-is. A missing generation on a native handle permits only a named observation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures inspection_generation_rule(recorded, handle, result)))]
+pub fn inspection_generation(recorded: Option<u64>, handle: &[u8]) -> InspectionGeneration {
+    match recorded {
+        Some(generation) => InspectionGeneration::Recorded(generation),
+        None => InspectionGeneration::Discover {
+            no_list: byte_prefix(handle, b"agent-sandbox:"),
+        },
+    }
+}
+
+// Rule — Select the earliest observation with the exact requested handle, if present.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures first_observed_handle_rule(handles, requested, result)))]
+pub fn first_observed_handle(handles: &[&str], requested: &str) -> Option<usize> {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 <= index <= handles.len(),
+            forall|i: int| 0 <= i < index ==> #[trigger] handles@[i]@ != requested@,
+        decreases handles.len() - index,
+    ))]
+    while index < handles.len() {
+        if handles[index] == requested {
+            return Some(index);
+        }
+        index += 1;
+    }
+    None
 }
 
 // Rule — Reinspect after revocation, a cache miss, or a mutation identity refusal; all other Open results retain their original outcome.

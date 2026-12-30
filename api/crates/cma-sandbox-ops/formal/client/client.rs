@@ -97,6 +97,13 @@ pub fn check_history_digest_rule() {
     assert(!result); // checks history_digest_rule with check_history_digest_rule in history_digest_rule
 }
 
+pub fn check_policy_settings_error_rule(detail: String, other: String) {
+    let retryable = policy_settings_error(SettingsReadFailure::RuntimeUnavailable(detail));
+    assert((match retryable { SettingsStoreFailure::Unavailable(text) => text@ == detail@, _ => false }));
+    let malformed = policy_settings_error(SettingsReadFailure::Other(other));
+    assert((match malformed { SettingsStoreFailure::Malformed(text) => text@ == other@, _ => false })); // checks policy_settings_error_rule with check_policy_settings_error_rule in policy_cases::policy_settings_error_rule
+}
+
 pub fn check_proof_current_rule() {
     let result = proof_current(1, true, Some("a"), "b");
     assert(!result); // checks proof_current_rule with check_proof_current_rule in proof_current_rule
@@ -321,6 +328,18 @@ pub fn check_byte_prefix_rule(message: &[u8]) {
     assert(same);
     let result = byte_prefix(b"runtime", b"runtime:");
     assert(!result); // checks byte_prefix_rule with check_byte_prefix_rule in byte_prefix_rule
+}
+
+pub fn check_inspection_generation_rule() {
+    let known = inspection_generation(Some(0), b"agent-sandbox:");
+    assert(matches!(known, InspectionGeneration::Recorded(0))); // checks inspection_generation_rule with check_inspection_generation_rule in inspection_generation_rule
+}
+
+pub fn check_first_observed_handle_rule<'a>(rows: &[&'a str], requested: &str)
+    requires rows@.len() == 1, rows@[0]@ != requested@,
+{
+    let refused = first_observed_handle(rows, requested);
+    assert(refused.is_none()); // checks first_observed_handle_rule with check_first_observed_handle_rule in first_observed_handle_rule
 }
 
 pub fn check_fresh_open_recheck_rule(message: &[u8]) {

@@ -64,9 +64,24 @@ pub open spec fn observation_action_rule(no_list: bool, kind: ObservationKind, e
         ObservationAction::Fleet => !no_list && (kind == ObservationKind::MissingPort || kind == ObservationKind::Unsupported),
     }
 }
+pub open spec fn runtime_observation_handle_rule(no_list: bool, requested: &str, observed: RuntimeObservationResult, result: ObservationAction) -> bool {
+    match result {
+        ObservationAction::Exact => match observed { RuntimeObservationResult::Found(handle) => requested@ == handle@, _ => false },
+        ObservationAction::WrongHandle => match observed { RuntimeObservationResult::Found(handle) => requested@ != handle@, _ => false },
+        ObservationAction::Empty => observed is Empty,
+        ObservationAction::OriginalError => observed is OtherError || (observed is Unsupported && no_list),
+        ObservationAction::Unavailable => observed is MissingPort && no_list,
+        ObservationAction::Fleet => !no_list && (observed is MissingPort || observed is Unsupported),
+    }
+}
 }
 
 verus! {
+pub open spec fn takeover_runtime_ready_rule(takeover: bool, hydration: Option<Result<(), ()>>, result: bool) -> bool {
+    let successful = match hydration { Some(Ok(_)) => true, _ => false };
+    result == (!takeover || successful)
+}
+
 pub open spec fn launch_options_rule(effort: Effort, autonomous: bool, own_credential: bool, result: LaunchOptions) -> bool {
     result.effort == effort && result.own_credential == own_credential
         && (result.permission == LaunchPermission::Autonomous <==> autonomous)
