@@ -1381,4 +1381,29 @@ pub fn check_stored_concurrency_settings(grouped: ConcurrencySettings, open_limi
     assert(actual.agent_open_concurrency == open_limit);
 }
 
+
+pub fn check_settings_write_revision(expected: u64, has_changes: bool) {
+    let bootstrap = settings_write_revision(0, true);
+    assert(bootstrap is Some && bootstrap->Some_0.upsert); // checks settings_write_revision_rule with check_settings_write_revision in settings_write::settings_write_pins_revision_filter_upsert_and_attribution
+    assert(bootstrap->Some_0.expected == 0);
+    assert(bootstrap->Some_0.attribution_revision == Some(1));
+    let update = settings_write_revision(4, true);
+    assert(update is Some && !update->Some_0.upsert);
+    assert(update->Some_0.expected == 4);
+    assert(update->Some_0.attribution_revision == Some(5));
+    let last = settings_write_revision(9_223_372_036_854_775_807, false);
+    assert(last is Some && last->Some_0.expected == i64::MAX);
+    assert(last->Some_0.attribution_revision is None);
+    let refused = settings_write_revision(9_223_372_036_854_775_808, true);
+    assert(refused is None);
+
+    let planned = settings_write_revision(expected, has_changes);
+    assert((planned is Some) <==> expected <= 9_223_372_036_854_775_807);
+    assert(planned is Some ==> planned->Some_0.expected as int == expected as int);
+    assert(planned is Some ==> planned->Some_0.upsert == (expected == 0));
+    assert(planned is Some ==> (planned->Some_0.attribution_revision is Some) == has_changes);
+    assert(planned is Some && planned->Some_0.attribution_revision is Some ==>
+        planned->Some_0.attribution_revision->Some_0 as int == expected as int + 1);
+}
+
 }

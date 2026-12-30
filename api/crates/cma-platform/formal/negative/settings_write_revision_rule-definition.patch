@@ -1,0 +1,9 @@
+diff --git a/src/rules_spec.rs b/src/rules_spec.rs
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -862,4 +862,4 @@
+         let plan = result->Some_0;
+         &&& plan.expected as int == expected_revision as int
+-        &&& plan.upsert <==> expected_revision == 0
++        &&& plan.upsert ==> expected_revision == 0
+         &&& (plan.attribution_revision is Some) <==> has_changes

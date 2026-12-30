@@ -1,0 +1,9 @@
+diff --git a/src/rules.rs b/src/rules.rs
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1681,4 +1681,4 @@
+             None
+         },
+-        upsert: expected_revision == 0,
++        upsert: expected_revision == 1,
+     })

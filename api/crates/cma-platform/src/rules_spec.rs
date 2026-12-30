@@ -853,4 +853,19 @@ pub open spec fn stored_concurrency_settings_rule(
     &&& result.agent_open_concurrency == open_limit
 }
 
+
+pub open spec fn settings_write_revision_rule(
+    expected_revision: u64, has_changes: bool, result: Option<SettingsWriteRevision>,
+) -> bool {
+    &&& (result is Some) <==> expected_revision as int <= i64::MAX as int
+    &&& result is Some ==> {
+        let plan = result->Some_0;
+        &&& plan.expected as int == expected_revision as int
+        &&& plan.upsert <==> expected_revision == 0
+        &&& (plan.attribution_revision is Some) <==> has_changes
+        &&& plan.attribution_revision is Some ==>
+            plan.attribution_revision->Some_0 as int == expected_revision as int + 1
+    }
+}
+
 }

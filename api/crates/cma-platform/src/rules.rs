@@ -1655,3 +1655,31 @@ pub fn stored_concurrency_settings(
         agent_open_concurrency: open_limit,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct SettingsWriteRevision {
+    pub expected: i64,
+    pub attribution_revision: Option<u64>,
+    pub upsert: bool,
+}
+
+/// Choose the stored revision guard and attribution for a settings write.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures settings_write_revision_rule(expected_revision, has_changes, result)))]
+pub fn settings_write_revision(
+    expected_revision: u64,
+    has_changes: bool,
+) -> Option<SettingsWriteRevision> {
+    if expected_revision > i64::MAX as u64 {
+        return None;
+    }
+    Some(SettingsWriteRevision {
+        expected: expected_revision as i64,
+        attribution_revision: if has_changes {
+            Some(expected_revision + 1)
+        } else {
+            None
+        },
+        upsert: expected_revision == 0,
+    })
+}
