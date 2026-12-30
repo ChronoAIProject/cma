@@ -80,6 +80,32 @@ pub open spec fn quota_rule(
     }
 }
 
+pub open spec fn profile_command_kind_rule(bytes: &[u8], result: Option<ProfileCommandKind>) -> bool {
+    let valid_bytes = 1 <= bytes@.len() <= 4096
+        && (forall|i: int| 0 <= i < bytes@.len() ==> #[trigger] bytes@[i] != 0);
+    let has_newline = exists|i: int| 0 <= i < bytes@.len() && #[trigger] bytes@[i] == b'\n';
+    match result {
+        None => !valid_bytes,
+        Some(ProfileCommandKind::SingleLine) => valid_bytes && !has_newline,
+        Some(ProfileCommandKind::Multiline) => valid_bytes && has_newline,
+    }
+}
+
+pub open spec fn profile_command_admission_rule<E>(
+    kind: Option<ProfileCommandKind>, complete_heredoc: bool, refusal: E, result: Result<(), E>,
+) -> bool {
+    let accepted = kind == Some(ProfileCommandKind::SingleLine)
+        || (kind == Some(ProfileCommandKind::Multiline) && complete_heredoc);
+    (accepted ==> result == Ok(())) && (!accepted ==> result == Err(refusal))
+}
+
+pub open spec fn internal_profile_visibility_rule<E>(
+    internal: bool, private: bool, refusal: E, result: Result<(), E>,
+) -> bool {
+    (internal && !private ==> result == Err(refusal))
+        && ((!internal || private) ==> result == Ok(()))
+}
+
 pub open spec fn repository_visibility_rule(
     private: bool, disabled: bool, strict: bool, public: bool, result: bool,
 ) -> bool {

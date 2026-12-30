@@ -8,7 +8,9 @@ use super::common::{
     validate_metadata, AgentProfileRef, ProfileError, ProfileVisibility, WorkspaceProfileRef,
 };
 use super::content_digest;
-use super::validation::{validate_command, validate_workspace_name, MAX_COMMAND_BYTES};
+use super::validation::{
+    validate_command, validate_internal_visibility, validate_workspace_name, MAX_COMMAND_BYTES,
+};
 
 const AFTER_CREDENTIALS: &str = "# cma:after-credentials\n";
 
@@ -238,12 +240,7 @@ pub struct WorkspaceProfile {
 
 impl WorkspaceProfile {
     pub fn validate(&self) -> Result<(), ProfileError> {
-        if self.internal && self.visibility != ProfileVisibility::Private {
-            return Err(ProfileError::new(
-                "internal_profile_must_be_private",
-                "visibility",
-            ));
-        }
+        validate_internal_visibility(self.internal, self.visibility)?;
         validate_metadata(&self.name, &self.description)?;
         self.draft.validate()
     }

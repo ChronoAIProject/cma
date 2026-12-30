@@ -10,7 +10,7 @@ use super::common::{
     validate_metadata, ProfileError, ProfileVisibility, SandboxProfileRef, WorkspaceProfileRef,
 };
 use super::content_digest;
-use super::validation::validate_commands;
+use super::validation::{validate_commands, validate_internal_visibility};
 use super::{PublicValueScanError, PublicValueScanner};
 
 const RESERVED_ENVIRONMENT_NAMES: &[&str] = &["PATH", "HOME"];
@@ -231,12 +231,7 @@ pub struct SandboxProfile {
 impl SandboxProfile {
     pub fn validate(&self, bounds: ProfileCapacityBounds) -> Result<(), ProfileError> {
         self.availability.validate(self.visibility)?;
-        if self.internal && self.visibility != ProfileVisibility::Private {
-            return Err(ProfileError::new(
-                "internal_profile_must_be_private",
-                "visibility",
-            ));
-        }
+        validate_internal_visibility(self.internal, self.visibility)?;
         validate_metadata(&self.name, &self.description)?;
         self.draft.validate(bounds)?;
         Ok(())

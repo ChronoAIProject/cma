@@ -4,6 +4,7 @@ use crate::ids::{AgentProfileId, SkillId, SubjectId};
 
 use super::common::{validate_metadata, AgentProfileRef, ProfileError, ProfileVisibility};
 use super::content_digest;
+use super::validation::validate_internal_visibility;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -105,12 +106,7 @@ pub struct AgentProfile {
 
 impl AgentProfile {
     pub fn validate(&self) -> Result<(), ProfileError> {
-        if self.internal && self.visibility != ProfileVisibility::Private {
-            return Err(ProfileError::new(
-                "internal_profile_must_be_private",
-                "visibility",
-            ));
-        }
+        validate_internal_visibility(self.internal, self.visibility)?;
         validate_metadata(&self.name, &self.description)?;
         self.draft.validate()
     }

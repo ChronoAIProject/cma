@@ -515,6 +515,114 @@ fn model_listing_count_includes_unselectable_rows() {
 }
 
 #[test]
+fn profile_commands_preserve_byte_and_heredoc_boundaries() {
+    use cma_platform::profiles::{validate_command, ProfileError};
+
+    for command in [
+        "é".repeat(2048),
+        "cat <<'END' > data\r\nbody\r\nEND\r\n".into(),
+        "cat <<-\u{2003}\"END\"\n\tbody\n\tEND".into(),
+        "cat <<\u{2003}END\nbody\nEND".into(),
+        "cat <<'\n'".into(),
+    ] {
+        assert_eq!(validate_command(&command), Ok(()), "{command:?}");
+    }
+    for command in [
+        String::new(),
+        "é".repeat(2048) + "a",
+        "cat <<END\n\0\nEND".into(),
+        "echo first\necho second".into(),
+        "cat <<END\n\tEND".into(),
+        "cat <<-END\n END".into(),
+        "cat <<'END\nEND".into(),
+        "cat <<''\n\n".into(),
+        "END\ncat <<END".into(),
+        "cat <<FIRST <<SECOND\nSECOND".into(),
+    ] {
+        assert_eq!(
+            validate_command(&command),
+            Err(ProfileError::new("invalid_command", "commands")),
+            "{command:?}"
+        );
+    }
+}
+
+#[test]
+fn internal_profiles_require_private_visibility() {
+    use cma_platform::profiles::{
+        AgentProfile, ProfileCapacityBounds, ProfileError, ProfileVisibility, SandboxProfile,
+        WorkspaceProfile,
+    };
+
+    let make = |id, draft| {
+        json!({
+            "internal": true,
+            "id": id,
+            "owner": "publisher",
+            "name": "Research",
+            "description": "",
+            "visibility": "public",
+            "draft": draft,
+            "draft_version": 1,
+            "created_at": "2026-01-02T03:04:05Z",
+            "updated_at": "2026-01-02T03:04:05Z"
+        })
+    };
+    let mut agent: AgentProfile = serde_json::from_value(make(
+        "agp_privacy",
+        json!({"thinking_effort": "high", "permission_level": "guarded"}),
+    ))
+    .unwrap();
+    let mut workspace: WorkspaceProfile = serde_json::from_value(make(
+        "wsp_privacy",
+        json!({"location": {"type": "directory", "name": "research"}, "name": "research"}),
+    ))
+    .unwrap();
+    let mut sandbox: SandboxProfile = serde_json::from_value(make(
+        "sbp_privacy",
+        serde_json::to_value(sandbox_content()).unwrap(),
+    ))
+    .unwrap();
+    let bounds = ProfileCapacityBounds {
+        min_cpu_millis: 100,
+        max_cpu_millis: 8_000,
+        min_memory_mib: 128,
+        max_memory_mib: 16_384,
+    };
+    for result in [
+        agent.validate(),
+        workspace.validate(),
+        sandbox.validate(bounds),
+    ] {
+        assert_eq!(
+            result,
+            Err(ProfileError::new(
+                "internal_profile_must_be_private",
+                "visibility"
+            ))
+        );
+    }
+    agent.visibility = ProfileVisibility::Private;
+    workspace.visibility = ProfileVisibility::Private;
+    sandbox.visibility = ProfileVisibility::Private;
+    sandbox.availability.warmup_count = 0;
+    assert_eq!(
+        sandbox.validate(bounds),
+        Err(ProfileError::new(
+            "invalid_warmup_count",
+            "availability.warmup_count"
+        ))
+    );
+    sandbox.availability.warmup_count = 1;
+    assert_eq!(agent.validate(), Ok(()));
+    assert_eq!(workspace.validate(), Ok(()));
+    assert_eq!(sandbox.validate(bounds), Ok(()));
+    agent.internal = false;
+    agent.visibility = ProfileVisibility::Public;
+    assert_eq!(agent.validate(), Ok(()));
+}
+
+#[test]
 fn workspace_name_requires_an_ascii_letter_or_digit_first() {
     use cma_platform::profiles::validate_workspace_name;
     assert_eq!(validate_workspace_name("7.repo-a_b"), Ok(()));

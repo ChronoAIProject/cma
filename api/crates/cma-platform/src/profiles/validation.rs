@@ -1,18 +1,35 @@
-use super::ProfileError;
+use super::{ProfileError, ProfileVisibility};
+pub(super) use crate::rules::MAX_COMMAND_BYTES;
+use crate::rules::{
+    classify_profile_command, require_internal_profile_privacy, require_profile_command,
+    ProfileCommandKind,
+};
 
-pub const MAX_COMMAND_BYTES: usize = 4_096;
-
+// Open proof — Bind the line and token observations in contains_complete_heredoc to the byte classification and command admission rules.
 pub fn validate_command(command: &str) -> Result<(), ProfileError> {
-    if command.is_empty()
-        || command.len() > MAX_COMMAND_BYTES
-        || command.contains('\0')
-        || (command.contains('\n') && !contains_complete_heredoc(command))
-    {
-        return Err(ProfileError::new("invalid_command", "commands"));
-    }
-    Ok(())
+    let kind = classify_profile_command(command.as_bytes());
+    let complete_heredoc =
+        matches!(kind, Some(ProfileCommandKind::Multiline)) && contains_complete_heredoc(command);
+    require_profile_command(
+        kind,
+        complete_heredoc,
+        ProfileError::new("invalid_command", "commands"),
+    )
 }
 
+// formal: core — Project the two visibility alternatives and return the typed profile refusal. | rules::require_internal_profile_privacy
+pub(super) fn validate_internal_visibility(
+    internal: bool,
+    visibility: ProfileVisibility,
+) -> Result<(), ProfileError> {
+    require_internal_profile_privacy(
+        internal,
+        matches!(visibility, ProfileVisibility::Private),
+        ProfileError::new("internal_profile_must_be_private", "visibility"),
+    )
+}
+
+// Open proof — Prove delimiter extraction and matching after std::str line and whitespace splitting.
 fn contains_complete_heredoc(command: &str) -> bool {
     let lines: Vec<_> = command.lines().collect();
     lines.iter().enumerate().any(|(line_index, line)| {

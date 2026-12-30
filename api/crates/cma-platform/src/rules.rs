@@ -157,6 +157,71 @@ pub fn effective_quota(
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const MAX_COMMAND_BYTES: usize = 4_096;
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum ProfileCommandKind {
+    SingleLine,
+    Multiline,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures profile_command_kind_rule(bytes, result)))]
+pub fn classify_profile_command(bytes: &[u8]) -> Option<ProfileCommandKind> {
+    if bytes.is_empty() || bytes.len() > MAX_COMMAND_BYTES {
+        return None;
+    }
+    let mut index = 0;
+    let mut multiline = false;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= bytes.len(),
+            0 < bytes.len() <= MAX_COMMAND_BYTES,
+            forall|i: int| 0 <= i < index ==> #[trigger] bytes@[i] != 0,
+            multiline <==> exists|i: int| 0 <= i < index && #[trigger] bytes@[i] == b'\n',
+        decreases bytes.len() - index,
+    ))]
+    while index < bytes.len() {
+        match bytes[index] {
+            0 => return None,
+            b'\n' => multiline = true,
+            _ => {}
+        }
+        index += 1;
+    }
+    Some(if multiline {
+        ProfileCommandKind::Multiline
+    } else {
+        ProfileCommandKind::SingleLine
+    })
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures profile_command_admission_rule(kind, complete_heredoc, refusal, result)))]
+pub fn require_profile_command<E>(
+    kind: Option<ProfileCommandKind>,
+    complete_heredoc: bool,
+    refusal: E,
+) -> Result<(), E> {
+    match kind {
+        Some(ProfileCommandKind::SingleLine) => Ok(()),
+        Some(ProfileCommandKind::Multiline) if complete_heredoc => Ok(()),
+        _ => Err(refusal),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures internal_profile_visibility_rule(internal, private, refusal, result)))]
+pub fn require_internal_profile_privacy<E>(
+    internal: bool,
+    private: bool,
+    refusal: E,
+) -> Result<(), E> {
+    if internal && !private {
+        Err(refusal)
+    } else {
+        Ok(())
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures repository_visibility_rule(private, disabled, strict, public, result)))]
 pub fn repository_visible(private: bool, disabled: bool, strict: bool, public: bool) -> bool {
     !(private || disabled || (strict && !public))

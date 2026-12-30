@@ -10,6 +10,55 @@ use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 
+pub fn check_profile_command_kind(bytes: &[u8]) {
+    let plain_bytes: &[u8] = &[b'x'; 1];
+    assert(plain_bytes@ =~= seq![b'x']);
+    let plain = classify_profile_command(plain_bytes);
+    assert(plain == Some(ProfileCommandKind::SingleLine)); // checks profile_command_kind_rule with check_profile_command_kind in profile_commands_preserve_byte_and_heredoc_boundaries
+    let multiline_bytes: &[u8] = &[b'\n'; 1];
+    assert(multiline_bytes@ =~= seq![b'\n']);
+    assert(multiline_bytes@[0] == b'\n');
+    assert(forall|i: int| 0 <= i < multiline_bytes@.len() ==> #[trigger] multiline_bytes@[i] != 0);
+    assert(exists|i: int| 0 <= i < multiline_bytes@.len() && #[trigger] multiline_bytes@[i] == b'\n');
+    let multiline = classify_profile_command(multiline_bytes);
+    assert(multiline == Some(ProfileCommandKind::Multiline));
+    let nul_bytes: &[u8] = &[0u8; 1];
+    assert(nul_bytes@ =~= seq![0u8]);
+    assert(nul_bytes@[0] == 0);
+    let with_nul = classify_profile_command(nul_bytes);
+    assert(with_nul is None);
+    let result = classify_profile_command(bytes);
+    assert(result is Some ==> 0 < bytes@.len() <= 4096);
+    assert(result is Some ==> forall|i: int| 0 <= i < bytes@.len() ==> #[trigger] bytes@[i] != 0);
+    assert(result == Some(ProfileCommandKind::Multiline) ==>
+        exists|i: int| 0 <= i < bytes@.len() && #[trigger] bytes@[i] == b'\n');
+}
+
+pub fn check_profile_command_admission(kind: Option<ProfileCommandKind>, complete: bool) {
+    let unclosed = require_profile_command(Some(ProfileCommandKind::Multiline), false, 8u8);
+    assert(unclosed == Err(8)); // checks profile_command_admission_rule with check_profile_command_admission in profile_commands_preserve_byte_and_heredoc_boundaries
+    let closed = require_profile_command(Some(ProfileCommandKind::Multiline), true, 8u8);
+    assert(closed == Ok(()));
+    let single = require_profile_command(Some(ProfileCommandKind::SingleLine), false, 8u8);
+    assert(single == Ok(()));
+    let invalid = require_profile_command(None, true, 8u8);
+    assert(invalid == Err(8));
+    let result = require_profile_command(kind, complete, 8u8);
+    assert(kind is None ==> result == Err(8));
+    assert(kind == Some(ProfileCommandKind::Multiline) ==> (result == Ok(())) == complete);
+}
+
+pub fn check_internal_profile_visibility(internal: bool, private: bool) {
+    let refused = require_internal_profile_privacy(true, false, 9u8);
+    assert(refused == Err(9)); // checks internal_profile_visibility_rule with check_internal_profile_visibility in internal_profiles_require_private_visibility
+    let service = require_internal_profile_privacy(true, true, 9u8);
+    assert(service == Ok(()));
+    let public = require_internal_profile_privacy(false, false, 9u8);
+    assert(public == Ok(()));
+    let result = require_internal_profile_privacy(internal, private, 9u8);
+    assert((result == Err(9)) <==> internal && !private);
+}
+
 pub fn check_switch_version_advance(
     epoch: u128, revision: i64, expected_epoch: u128, expected_revision: i64,
 ) {
