@@ -3,21 +3,39 @@ use vstd::prelude::*;
 
 verus! {
 
+proof fn single_ascii_token(value: &[u8], kind: GitHubTokenKind)
+    requires value@ =~= b"a"@,
+    ensures github_token_grammar(value,kind),
+{
+    assert(value@.len() == 1 && value@[0] == b'a');
+    assert forall|i:int| 0 <= i < value@.len() implies github_token_byte(#[trigger] value@[i],kind) by {
+        assert(i == 0);
+    }
+}
+
 pub fn check_github_token() {
     let parent = github_token_valid(b"..", GitHubTokenKind::RepositoryComponent);
     assert(!parent); // checks github_token_result with check_github_token in github_provider_tokens_pin_path_and_scope_grammar
-    let scope = github_token_valid(b"a", GitHubTokenKind::Scope);
+    let a: &[u8] = b"a";
+    single_ascii_token(a, GitHubTokenKind::Scope);
+    let scope = github_token_valid(a, GitHubTokenKind::Scope);
     assert(scope);
-    let invalid = github_token_valid(b"x/y", GitHubTokenKind::BrowserId);
+    let bad: &[u8] = b"x/y";
+    assert(bad@.len() == 3 && bad@[1] == b'/');
+    assert(!github_token_byte(bad@[1],GitHubTokenKind::BrowserId));
+    assert(exists|i:int| 0 <= i < bad@.len() && !github_token_byte(#[trigger] bad@[i],GitHubTokenKind::BrowserId));
+    let invalid = github_token_valid(bad, GitHubTokenKind::BrowserId);
     assert(!invalid);
 }
 
 pub fn check_github_account(id: u64) {
     let absent = github_account_valid(0, b"a");
     assert(!absent); // checks github_account_result with check_github_account in github_account_read_keeps_optional_live_observation
-    let present = github_account_valid(7, b"a");
+    let login: &[u8] = b"a";
+    single_ascii_token(login,GitHubTokenKind::AccountLogin);
+    let present = github_account_valid(7, login);
     assert(present);
-    let value = github_account_valid(id, b"a");
+    let value = github_account_valid(id, login);
     assert(id != 0 ==> value);
 }
 
@@ -40,8 +58,13 @@ pub fn check_github_scope_set() {
     let scopes: [&[u8]; 101] = [b"a"; 101];
     let over = github_scope_set_valid(&scopes);
     assert(!over); // checks github_scope_set_result with check_github_scope_set in github_scope_header_preserves_typed_refusals
-    let one: [&[u8]; 1] = [b"a"];
-    assert(one@[0]@ =~= b"a"@);
+    let scope: &[u8] = b"a";
+    single_ascii_token(scope,GitHubTokenKind::Scope);
+    let one: [&[u8]; 1] = [scope];
+    assert(one@[0] == scope);
+    assert forall|i:int| 0 <= i < 1 implies github_token_grammar(#[trigger] one@[i],GitHubTokenKind::Scope) by {
+        assert(i == 0);
+    }
     let exact = github_scope_set_valid(&one);
     assert(exact);
 }
