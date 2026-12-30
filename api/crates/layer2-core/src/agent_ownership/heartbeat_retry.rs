@@ -280,6 +280,40 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn transient_retry_keeps_the_first_failure_cutoff_and_final_latch() {
+        let now = Instant::now();
+        let started = now - Duration::from_millis(100);
+        let budget = Duration::from_millis(2_000);
+        let boundary = now + budget;
+        let before = boundary - Duration::from_nanos(1);
+
+        for (failures, final_attempted, confirmed_until, expected_count, expected_wake) in [
+            (0, false, boundary, 1, now + Duration::from_millis(250)),
+            (0, false, before, 1, now + Duration::from_millis(150)),
+            (1, false, before, 2, now + Duration::from_millis(500)),
+            (
+                u32::MAX,
+                false,
+                before,
+                u32::MAX,
+                now + Duration::from_secs(1),
+            ),
+            (1, true, started, 2, started),
+        ] {
+            let mut episode = Episode {
+                generation: 1,
+                started,
+                confirmed_until,
+                failures,
+                final_attempted,
+            };
+            assert_eq!(episode.unavailable(now), expected_wake);
+            assert_eq!(episode.failures, expected_count);
+            assert_eq!(episode.final_attempted, final_attempted);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn final_immediate_failure_waits_for_deadline_instead_of_failing_early() {
         let mut retry = RetryState::new();
         let now = Instant::now();
