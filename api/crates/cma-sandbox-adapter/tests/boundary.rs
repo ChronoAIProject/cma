@@ -614,3 +614,121 @@ fn retained_output_identity_keeps_distinct_refusals() {
         assert_eq!(session_id_refusal(id, "live"), expected);
     }
 }
+
+fn snapshot_request_fixture() -> cma_sandbox_adapter::HomeSnapshotRequest {
+    use cma_sandbox_adapter::{
+        HomeSnapshotRequest, HomeVolumeAttachment, HomeVolumePolicy, HomeVolumeReceipt,
+        HomeVolumeRequest,
+    };
+    HomeSnapshotRequest {
+        capture_id: "capture-é".into(),
+        epoch: 0x0102_0304_0506_0708,
+        home: HomeVolumeAttachment {
+            request: HomeVolumeRequest {
+                volume_id: "home-one".into(),
+                sandbox_id: "sbx_one".into(),
+                policy: HomeVolumePolicy {
+                    mode: Default::default(),
+                    storage_class: "test-home".into(),
+                    capacity_gib: 4,
+                    template_name: "seed".into(),
+                    template_generation: "seed-uid".into(),
+                },
+                scope: None,
+            },
+            receipt: HomeVolumeReceipt {
+                native_authority: None,
+                volume_id: "home-one".into(),
+                request_sha256: "2b309f645f5ad226edb8b520f6152d94a8e60b63156d2fac8a6e79dc7a588be6"
+                    .into(),
+                storage_reference: "disk-one".into(),
+                storage_generation: "disk-uid".into(),
+            },
+        },
+        snapshot_class: "snapshot-class".into(),
+    }
+}
+
+#[test]
+fn snapshot_request_digest_pins_legacy_fields_and_utf8_widths() {
+    use cma_sandbox_adapter::AdapterError;
+
+    let mut request = snapshot_request_fixture();
+    request.validate().unwrap();
+    assert_eq!(
+        request.computed_sha256(),
+        "917bf5e2f5866882e195f1896bb31ea3704c7664ed77194dfd5d37f597e8fea8"
+    );
+    let mut header = request.clone();
+    header.capture_id = format!("{}a", "é".repeat(126));
+    header.snapshot_class = "c".repeat(253);
+    header.validate().unwrap();
+    let bad_capture =
+        AdapterError::Rejected("home snapshot authority does not match its capture".into());
+    header.capture_id.push('b');
+    assert_eq!(header.validate().unwrap_err(), bad_capture);
+    header.capture_id.pop();
+    header.snapshot_class.push('c');
+    assert_eq!(header.validate().unwrap_err(), bad_capture);
+    header.snapshot_class = "class\u{0080}name".into();
+    assert_eq!(header.validate().unwrap_err(), bad_capture);
+    header.snapshot_class = "snapshot-class".into();
+    header.epoch = 0;
+    assert_eq!(header.validate().unwrap_err(), bad_capture);
+
+    request.home.receipt.request_sha256 = "stale".into();
+    assert_eq!(
+        request.computed_sha256(),
+        "b1088b9dec9b9b8ed428111a3115b5091d02b54d310ad4383b61109c55f2fd90"
+    );
+    request.epoch = 0;
+    assert_eq!(
+        request.validate().unwrap_err(),
+        AdapterError::Rejected("home storage receipt does not match its allocation".into())
+    );
+}
+
+#[test]
+fn snapshot_receipt_requires_source_authority_and_exact_provider_fields() {
+    use cma_sandbox_adapter::{AdapterError, HomeSnapshotReceipt};
+
+    let mut request = snapshot_request_fixture();
+    let receipt = HomeSnapshotReceipt {
+        capture_id: "capture-é".into(),
+        request_sha256: "917bf5e2f5866882e195f1896bb31ea3704c7664ed77194dfd5d37f597e8fea8".into(),
+        snapshot_reference: format!("{}a", "é".repeat(126)),
+        snapshot_generation: "generation".into(),
+    };
+    receipt.validate_for(&request).unwrap();
+    let bad_receipt =
+        AdapterError::Rejected("home snapshot authority does not match its capture".into());
+    for invalid in [
+        HomeSnapshotReceipt {
+            capture_id: "another-capture".into(),
+            ..receipt.clone()
+        },
+        HomeSnapshotReceipt {
+            request_sha256: "f".repeat(64),
+            ..receipt.clone()
+        },
+        HomeSnapshotReceipt {
+            snapshot_reference: "é".repeat(127),
+            ..receipt.clone()
+        },
+        HomeSnapshotReceipt {
+            snapshot_generation: " gen".into(),
+            ..receipt.clone()
+        },
+    ] {
+        assert_eq!(invalid.validate_for(&request).unwrap_err(), bad_receipt);
+    }
+    request.home.receipt.request_sha256.clear();
+    let bad_source_receipt = HomeSnapshotReceipt {
+        capture_id: "wrong".into(),
+        ..receipt
+    };
+    assert_eq!(
+        bad_source_receipt.validate_for(&request).unwrap_err(),
+        AdapterError::Rejected("home storage receipt does not match its allocation".into()),
+    );
+}

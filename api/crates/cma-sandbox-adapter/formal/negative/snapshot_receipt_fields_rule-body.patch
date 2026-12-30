@@ -1,0 +1,4 @@
+--- a/src/home_snapshot/validation.rs
++++ b/src/home_snapshot/validation.rs
+@@ -34 +33,0 @@
+-        && receipt.request_digest == request_digest

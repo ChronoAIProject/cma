@@ -1,0 +1,5 @@
+--- a/src/home_snapshot/digest_spec.rs
++++ b/src/home_snapshot/digest_spec.rs
+@@ -10 +10 @@
+-        + framed_u64(fields.capture_id.spec_bytes())
++        + framed_u64(fields.snapshot_class.spec_bytes())

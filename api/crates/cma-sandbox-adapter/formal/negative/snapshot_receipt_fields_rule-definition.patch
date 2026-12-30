@@ -1,0 +1,5 @@
+--- a/src/home_snapshot/validation_spec.rs
++++ b/src/home_snapshot/validation_spec.rs
+@@ -17 +17 @@
+-    &&& (receipt.capture_id@, receipt.request_digest@) == (capture_id@, request_digest@)
++    &&& receipt.capture_id@ == capture_id@
