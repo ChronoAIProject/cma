@@ -1,0 +1,116 @@
+//! BSON formats and captured-head binding for retained projection evidence.
+
+use layer2_core::sandbox::{
+    agent_output_index::{AgentOutputChange, AgentToolOutputState, AgentTurnOutputIndex},
+    store::SandboxStoreError,
+    AgentLogTurnFacts, AgentTranscriptRole,
+};
+use mongodb::bson::{self, Document};
+use serde::{Deserialize, Serialize};
+
+use crate::agent_log_segments::{corrupt, Head};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Evidence {
+    #[serde(rename = "_id")]
+    pub id: String,
+    pub format_version: i64,
+    pub agent_id: String,
+    pub incarnation: String,
+    pub evidence_generation: String,
+    pub kind: String,
+    pub entity_key: String,
+    pub through_seq: i64,
+    pub head_revision: i64,
+    pub record: EvidenceRecord,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_sequence: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub change_ordinal: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum EvidenceRecord {
+    TurnOutput {
+        index: AgentTurnOutputIndex,
+    },
+    OutputChange {
+        change: AgentOutputChange,
+    },
+    ToolOutput {
+        tool: AgentToolOutputState,
+    },
+    Turn {
+        facts: Box<AgentLogTurnFacts>,
+    },
+    Message {
+        sequence: u64,
+        turn_sequence: u64,
+        role: AgentTranscriptRole,
+    },
+    Queued {
+        sequence: u64,
+        #[serde(deserialize_with = "crate::agent_log_segments::required_nullable")]
+        consumed_by: Option<u64>,
+    },
+    Approval {
+        approval_id: String,
+        #[serde(deserialize_with = "crate::agent_log_segments::required_nullable")]
+        request_sequence: Option<u64>,
+        #[serde(deserialize_with = "crate::agent_log_segments::required_nullable")]
+        turn_sequence: Option<u64>,
+        epoch: u64,
+    },
+    Operation {
+        operation_sequence: u64,
+        sequence: u64,
+    },
+}
+
+pub fn identity(head: &Head, kind: &str, key: &str) -> String {
+    format!(
+        "{}:{}:{}:{}:{}:{kind}:{}:{key}",
+        head.agent_id.len(),
+        head.agent_id,
+        head.incarnation,
+        head.evidence_generation.len(),
+        head.evidence_generation,
+        key.len()
+    )
+}
+
+impl Evidence {
+    /// Decode the wire row and bind it to the captured head before checking its payload.
+    // formal: blocked — Decode the original BSON record and its seek fields. | BSON | agent_log_strand_c::projection_evidence_binds_exact_identity_and_bounded_progress
+    pub fn read(
+        head: &Head,
+        kind: &str,
+        key: &str,
+        row: Document,
+    ) -> Result<Self, SandboxStoreError> {
+        if kind == "output_change" {
+            row.get_i64("turn_sequence").map_err(|_| corrupt())?;
+            row.get_i64("change_ordinal").map_err(|_| corrupt())?;
+        } else if row.contains_key("turn_sequence") || row.contains_key("change_ordinal") {
+            return Err(corrupt());
+        }
+        let evidence: Self = bson::deserialize_from_document(row).map_err(|_| corrupt())?;
+        if evidence.format_version != 1
+            || evidence.id != identity(head, kind, key)
+            || evidence.agent_id != head.agent_id
+            || evidence.incarnation != head.incarnation
+            || evidence.evidence_generation != head.evidence_generation
+            || evidence.kind != kind
+            || evidence.entity_key != key
+            || evidence.through_seq < 1
+            || evidence.through_seq > head.last_seq
+            || evidence.head_revision < 1
+            || evidence.head_revision > head.revision
+        {
+            return Err(corrupt());
+        }
+        Ok(evidence)
+    }
+}
