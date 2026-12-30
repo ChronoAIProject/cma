@@ -154,7 +154,6 @@ pub type SandboxNativePool = cma_sandbox_domain::home_native::SandboxNativePool<
 >;
 mod home_recovery;
 mod home_restore;
-mod home_restore_records;
 pub use home_restore::{
     SandboxHomeRestore, SandboxHomeRestoreAttestation, SandboxHomeRestoreEvidence,
     SandboxHomeRestoreEvidenceKind, SandboxHomeRestoreReceipt, SandboxSupersededHome,

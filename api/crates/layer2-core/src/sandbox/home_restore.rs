@@ -2,10 +2,13 @@
 use super::SandboxModelError;
 use crate::seconds_from_rfc3339;
 
-pub use super::home_restore_records::{
+pub use cma_sandbox_domain::home_restore_records::{
     SandboxHomeRestore, SandboxHomeRestoreAttestation, SandboxHomeRestoreEvidence,
-    SandboxHomeRestoreEvidenceKind, SandboxHomeRestoreReceipt, SandboxSupersededHome,
+    SandboxHomeRestoreEvidenceKind, SandboxHomeRestoreReceipt,
 };
+pub type SandboxSupersededHome = cma_sandbox_domain::home_restore_records::SandboxSupersededHome<
+    layer3_adapter::agent_sandbox::NativePoolClaimRequest,
+>;
 
 impl super::Sandbox {
     pub(super) fn validate_home_restore(&self) -> Result<(), SandboxModelError> {
@@ -41,9 +44,7 @@ impl super::Sandbox {
     }
 }
 
-fn identifier(value: &str) -> bool {
-    super::home_restore_records::identifier(value)
-}
+use cma_sandbox_domain::home_restore_records::identifier;
 
 fn invalid() -> SandboxModelError {
     SandboxModelError::invalid_value("sandbox.home_restore")

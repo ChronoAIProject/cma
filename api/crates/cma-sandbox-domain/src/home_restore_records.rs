@@ -2,8 +2,11 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{SandboxHome, SandboxModelError};
-use crate::{seconds_from_rfc3339, AgentId, SubjectId, WorkspaceId, WorktreeId};
+use cma_types::{seconds_from_rfc3339, AgentId, SubjectId, WorkspaceId, WorktreeId};
+
+use crate::binding::validation::valid_sha256;
+use crate::home::SandboxHome;
+use crate::SandboxModelError;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -66,21 +69,22 @@ pub struct SandboxHomeRestoreReceipt {
 /// Retain the full old allocation authority for later reviewed disposal.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct SandboxSupersededHome {
+pub struct SandboxSupersededHome<Request> {
     pub restore_id: String,
-    pub home: Box<SandboxHome>,
+    pub home: Box<SandboxHome<Request>>,
     pub home_identity: String,
     pub source_generation: u64,
     pub superseded_at: String,
 }
 
 impl SandboxHomeRestore {
+    // formal: open — Prove validation of restore ID, backup, operator, exact storage-generation attestation, and receipt.
     pub fn validate(&self) -> Result<(), SandboxModelError> {
         if [&self.restore_id, &self.backup_id, &self.operation_id]
             .into_iter()
             .any(|value| !identifier(value))
             || !identifier(self.requested_by.as_str())
-            || !digest(&self.key_sha256)
+            || !valid_sha256(&self.key_sha256)
             || seconds_from_rfc3339(&self.requested_at).is_none()
             || seconds_from_rfc3339(&self.evidence.observed_at).is_none()
             || self
@@ -114,8 +118,9 @@ impl SandboxHomeRestore {
 }
 
 impl SandboxHomeRestoreReceipt {
+    // formal: open — Prove positive source generation, exact digest and disjoint unique receipt IDs.
     fn validate(&self) -> Result<(), SandboxModelError> {
-        if !digest(&self.inventory_sha256)
+        if !valid_sha256(&self.inventory_sha256)
             || !identifier(&self.home_identity)
             || self.source_generation == 0
             || seconds_from_rfc3339(&self.restored_to).is_none()
@@ -137,6 +142,7 @@ impl SandboxHomeRestoreReceipt {
     }
 }
 
+// formal: open — Prove uniqueness and identifier validation over each retained value.
 fn unique<T: PartialEq + std::fmt::Display>(values: &[T]) -> bool {
     values
         .iter()
@@ -144,18 +150,12 @@ fn unique<T: PartialEq + std::fmt::Display>(values: &[T]) -> bool {
         .all(|(i, value)| identifier(&value.to_string()) && !values[..i].contains(value))
 }
 
-pub(super) fn identifier(value: &str) -> bool {
+// formal: open — Prove byte bound, exact trimmed text and absence of controls.
+pub fn identifier(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 512
         && value.trim() == value
         && !value.chars().any(char::is_control)
-}
-
-fn digest(value: &str) -> bool {
-    value.len() == 64
-        && value
-            .bytes()
-            .all(|v| v.is_ascii_hexdigit() && !v.is_ascii_uppercase())
 }
 
 fn invalid() -> SandboxModelError {
