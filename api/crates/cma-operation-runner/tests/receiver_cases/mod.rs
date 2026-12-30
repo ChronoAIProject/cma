@@ -9,16 +9,17 @@ use cma_operation_runner::receiver::{
     provisioning_create, provisioning_readback, receiver_challenge_admission,
     receiver_custody_retry, receiver_grant_matches, receiver_native_claim_matches,
     receiver_operation_expiry, receiver_operation_renews, receiver_readback_plan,
-    receiver_remaining_ms, receiver_retry_batch, receiver_runtime_binding, require_retryable,
+    receiver_remaining_ms, receiver_retry_batch, receiver_runtime_binding,
+    renewed_receiver_deadline, renewed_receiver_matches, require_retryable,
     retirement_grace_elapsed, retirement_timer_action, revive_dispatch_read, revive_receiver_read,
     takeover_read, worker_receiver_authorizes, worker_unbound_create_authorizes, CachedReceiver,
     ChallengeAdmission, DrainCause, DrainRevocation, HandoffFailure, IdleReopenRead,
     ImageRollbackRead, ImageUpdateLaunchRead, ImageUpdateReceiverPlan, PresentReceiver,
-    ProviderPermit, ProviderReplayRead, ReceiverChallenge, ReceiverClaimIdentity,
-    ReceiverGrantCustody, ReceiverGrantObservation, ReceiverIdentity, ReceiverNativeClaim,
-    ReceiverReadback, ReceiverReadbackPlan, ReceiverRetryBatch, RetainedReceiver,
-    RetirementTimerAction, ReviveFrom, ReviveReceiverRead, RollbackAnchor, TakeoverRead,
-    TakeoverTarget, WorkerReceiverAuthority, RETRIES_PER_PASS,
+    ProviderPermit, ProviderReplayRead, ReceiverAcknowledgement, ReceiverChallenge,
+    ReceiverClaimIdentity, ReceiverGrantCustody, ReceiverGrantObservation, ReceiverIdentity,
+    ReceiverNativeClaim, ReceiverReadback, ReceiverReadbackPlan, ReceiverRetryBatch,
+    RetainedReceiver, RetirementTimerAction, ReviveFrom, ReviveReceiverRead, RollbackAnchor,
+    TakeoverRead, TakeoverTarget, WorkerReceiverAuthority, RETRIES_PER_PASS,
 };
 use cma_sandbox_domain::{
     lease::{ActiveOpLease, MajorOpKind, OpExecPhase},
@@ -1230,5 +1231,57 @@ fn worker_unbound_create_rejects_claim_controller_and_expiry() {
         TakeoverTarget::AgentSlot,
     ] {
         assert!(!worker_unbound_create_authorizes(provision, target, true));
+    }
+}
+
+#[test]
+fn renewed_receiver_keeps_exact_acknowledgement_and_placement() {
+    let pin = || ReceiverAcknowledgement {
+        protocol: 1,
+        member: "member",
+        epoch: 3,
+        sandbox: "sandbox",
+        receiver: RetainedReceiver {
+            generation: 2,
+            identity: ReceiverIdentity {
+                runtime: "runtime",
+                boot: "boot",
+                home: "home",
+            },
+        },
+    };
+    assert!(renewed_receiver_matches(true, pin(), pin()));
+    assert!(!renewed_receiver_matches(false, pin(), pin()));
+    for observed in [
+        ReceiverAcknowledgement {
+            protocol: 2,
+            ..pin()
+        },
+        ReceiverAcknowledgement { epoch: 4, ..pin() },
+        ReceiverAcknowledgement {
+            member: "other",
+            ..pin()
+        },
+        ReceiverAcknowledgement {
+            sandbox: "other",
+            ..pin()
+        },
+        ReceiverAcknowledgement {
+            receiver: RetainedReceiver {
+                generation: 3,
+                ..pin().receiver
+            },
+            ..pin()
+        },
+    ] {
+        assert!(!renewed_receiver_matches(true, pin(), observed));
+    }
+}
+
+#[test]
+fn renewed_receiver_deadline_requires_both_live_windows() {
+    assert_eq!(renewed_receiver_deadline(true, true, 11), Some(11));
+    for (previous, renewed) in [(true, false), (false, true), (false, false)] {
+        assert_eq!(renewed_receiver_deadline(previous, renewed, 11), None);
     }
 }

@@ -661,6 +661,48 @@ pub fn worker_unbound_create_authorizes(
         )
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ReceiverAcknowledgement<'a> {
+    pub protocol: u32,
+    pub member: &'a str,
+    pub epoch: u64,
+    pub sandbox: &'a str,
+    pub receiver: RetainedReceiver<'a>,
+}
+
+/// Rule — A renewed acknowledgement must match the pinned handle and owner under live placement.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures renewed_receiver_identity_result(placed, pinned, renewed, result)))]
+pub fn renewed_receiver_matches(
+    placed: bool,
+    pinned: ReceiverAcknowledgement<'_>,
+    renewed: ReceiverAcknowledgement<'_>,
+) -> bool {
+    placed
+        && pinned.protocol == renewed.protocol
+        && pinned.member == renewed.member
+        && pinned.epoch == renewed.epoch
+        && pinned.sandbox == renewed.sandbox
+        && pinned.receiver.generation == renewed.receiver.generation
+        && pinned.receiver.identity.runtime == renewed.receiver.identity.runtime
+        && pinned.receiver.identity.boot == renewed.receiver.identity.boot
+        && pinned.receiver.identity.home == renewed.receiver.identity.home
+}
+
+/// Rule — Both the previous and renewed deadlines must still be live.
+/// Return the exact renewed deadline, including an unchanged deadline.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures renewed_receiver_deadline_result(previous_live, renewed_live, deadline, result)))]
+pub fn renewed_receiver_deadline<D>(
+    previous_live: bool,
+    renewed_live: bool,
+    deadline: D,
+) -> Option<D> {
+    if previous_live && renewed_live {
+        Some(deadline)
+    } else {
+        None
+    }
+}
+
 /// Rule — A live revive may use an allocation or the original runtime and home with a different boot.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures revive_replacement_result(kind, phase, generation, source, replacement, result)))]
 pub fn matches_revive_replacement(

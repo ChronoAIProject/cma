@@ -2,6 +2,22 @@ use cma_sandbox_domain::lease::lease_facts;
 
 verus! {
 
+pub open spec fn renewed_receiver_identity_result(placed: bool, pinned: ReceiverAcknowledgement<'_>,
+    renewed: ReceiverAcknowledgement<'_>, matched: bool) -> bool {
+    let identity = |value: ReceiverAcknowledgement<'_>|
+        (value.protocol, value.member@, value.epoch, value.sandbox@, value.receiver.generation,
+            value.receiver.identity.runtime@, value.receiver.identity.boot@, value.receiver.identity.home@);
+    matched <==> placed && identity(pinned) == identity(renewed)
+}
+
+pub open spec fn renewed_receiver_deadline_result<D>(previous_live: bool, renewed_live: bool,
+    deadline: D, result: Option<D>) -> bool {
+    match result {
+        Some(until) => until == deadline && previous_live && renewed_live,
+        None => !previous_live || !renewed_live,
+    }
+}
+
 pub open spec fn worker_receiver_authority_result(operation: MajorOpKind, member: &str,
     epoch: u64, sandbox: &str, retained: Option<RetainedReceiver<'_>>,
     observed: WorkerReceiverAuthority<'_>, result: bool) -> bool {

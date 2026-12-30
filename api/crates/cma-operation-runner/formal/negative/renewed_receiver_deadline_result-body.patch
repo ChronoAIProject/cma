@@ -1,0 +1,7 @@
+--- a/src/receiver.rs
++++ b/src/receiver.rs
+@@ -698,3 +698,3 @@
+ ) -> Option<D> {
+-    if previous_live && renewed_live {
++    if renewed_live {
+         Some(deadline)

@@ -1,4 +1,5 @@
 use cma_operation_runner::receiver::{
+    renewed_receiver_deadline, renewed_receiver_matches, ReceiverAcknowledgement,
     worker_receiver_authorizes, worker_unbound_create_authorizes, RetainedReceiver, WorkerReceiverAuthority,
     cached_receiver_matches, CachedReceiver,
     image_rollback_read, provider_permit_replay, provider_replay_read, ImageRollbackRead, ProviderPermit, ProviderReplayRead, RollbackAnchor,
@@ -12,6 +13,57 @@ use cma_operation_runner::receiver::{
 use cma_sandbox_domain::{lease::OpExecPhase, ownership::OwnershipError};
 
 verus! {
+
+pub fn check_renewed_receiver_identity(placed: bool, pinned: ReceiverAcknowledgement<'_>,
+    renewed: ReceiverAcknowledgement<'_>) {
+    let refused = renewed_receiver_matches(true,
+        ReceiverAcknowledgement {
+            protocol: 1, member: "member", epoch: 3, sandbox: "sandbox",
+            receiver: RetainedReceiver {
+                generation: 2, identity: ReceiverIdentity { runtime: "runtime", boot: "boot", home: "home" },
+            },
+        },
+        ReceiverAcknowledgement {
+            protocol: 2, member: "member", epoch: 3, sandbox: "sandbox",
+            receiver: RetainedReceiver {
+                generation: 2, identity: ReceiverIdentity { runtime: "runtime", boot: "boot", home: "home" },
+            },
+        });
+    assert(!refused); // checks renewed_receiver_identity_result with check_renewed_receiver_identity in receiver_cases::renewed_receiver_keeps_exact_acknowledgement_and_placement
+    let matched = renewed_receiver_matches(true,
+        ReceiverAcknowledgement {
+            protocol: 1, member: "member", epoch: 3, sandbox: "sandbox",
+            receiver: RetainedReceiver {
+                generation: 2, identity: ReceiverIdentity { runtime: "runtime", boot: "boot", home: "home" },
+            },
+        },
+        ReceiverAcknowledgement {
+            protocol: 1, member: "member", epoch: 3, sandbox: "sandbox",
+            receiver: RetainedReceiver {
+                generation: 2, identity: ReceiverIdentity { runtime: "runtime", boot: "boot", home: "home" },
+            },
+        });
+    assert(matched);
+    let ghost old = pinned;
+    let ghost now = renewed;
+    let admitted = renewed_receiver_matches(placed, pinned, renewed);
+    assert(admitted <==> placed && old.protocol == now.protocol && old.member@ == now.member@
+        && old.epoch == now.epoch && old.sandbox@ == now.sandbox@
+        && old.receiver.generation == now.receiver.generation
+        && old.receiver.identity.runtime@ == now.receiver.identity.runtime@
+        && old.receiver.identity.boot@ == now.receiver.identity.boot@
+        && old.receiver.identity.home@ == now.receiver.identity.home@);
+}
+
+pub fn check_renewed_receiver_deadline(previous: bool, renewed: bool, until: u64) {
+    let expired = renewed_receiver_deadline(false, true, 11u64);
+    assert(expired is None); // checks renewed_receiver_deadline_result with check_renewed_receiver_deadline in receiver_cases::renewed_receiver_deadline_requires_both_live_windows
+    let live = renewed_receiver_deadline(true, true, 11u64);
+    assert(live == Some(11u64));
+    let result = renewed_receiver_deadline(previous, renewed, until);
+    assert((result is Some) <==> previous && renewed);
+    assert(result is Some ==> result == Some(until));
+}
 
 pub fn check_worker_receiver_authority(operation: MajorOpKind, member: &str, epoch: u64,
     sandbox: &str, retained: Option<RetainedReceiver<'_>>, observed: WorkerReceiverAuthority<'_>) {

@@ -3,8 +3,9 @@ use std::sync::Arc;
 use std::task::Poll;
 
 use cma_operation_runner::receiver::{
-    worker_receiver_authorizes, worker_unbound_create_authorizes, ReceiverIdentity,
-    RetainedReceiver, TakeoverTarget, WorkerReceiverAuthority,
+    renewed_receiver_deadline, renewed_receiver_matches, worker_receiver_authorizes,
+    worker_unbound_create_authorizes, ReceiverAcknowledgement, ReceiverIdentity, RetainedReceiver,
+    TakeoverTarget, WorkerReceiverAuthority,
 };
 use layer2_core::agent_ownership::ScopedCandidate;
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
@@ -370,18 +371,42 @@ pub(in crate::sandbox) async fn with_confirmed_sandbox_receiver<F: Future>(
     .await)
 }
 
+// formal: core — Project the exact wire acknowledgement and sample both live deadlines. | receiver::renewed_receiver_matches
 fn validate_renewed_receiver(
     pinned: &ConfirmedSandboxReceiver,
     renewed: &ConfirmedSandboxReceiver,
     previous: Instant,
     placed: bool,
 ) -> Option<Instant> {
-    (placed
-        && renewed.handle == pinned.handle
-        && renewed.acknowledgement == pinned.acknowledgement
-        && Instant::now() < previous
-        && Instant::now() < renewed.valid_until)
-        .then_some(renewed.valid_until)
+    if !renewed_receiver_matches(
+        placed,
+        receiver_acknowledgement(pinned),
+        receiver_acknowledgement(renewed),
+    ) {
+        return None;
+    }
+    let previous_live = Instant::now() < previous;
+    let renewed_live = previous_live && Instant::now() < renewed.valid_until;
+    renewed_receiver_deadline(previous_live, renewed_live, renewed.valid_until)
+}
+
+// formal: no decision — Copy the exact wire owner and runtime identity into the runner observation.
+fn receiver_acknowledgement(receiver: &ConfirmedSandboxReceiver) -> ReceiverAcknowledgement<'_> {
+    let owner = &receiver.acknowledgement.owner;
+    ReceiverAcknowledgement {
+        protocol: owner.protocol,
+        member: &owner.instance_id,
+        epoch: owner.epoch,
+        sandbox: &owner.runtime.sandbox_id,
+        receiver: RetainedReceiver {
+            generation: owner.runtime.generation,
+            identity: ReceiverIdentity {
+                runtime: receiver.handle.as_str(),
+                boot: &owner.runtime.boot_id,
+                home: &owner.runtime.home_identity,
+            },
+        },
+    }
 }
 
 async fn send_while_authorized<F, R, Fut>(
