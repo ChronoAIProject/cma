@@ -73,6 +73,13 @@ impl FakeStore {
 
 #[async_trait::async_trait]
 impl WarmPoolV2Store for FakeStore {
+    async fn pending_claim_diagnostics(
+        &self,
+        _: &str,
+    ) -> Result<Vec<crate::store::outbox_debts::PoolClaimDiagnostic>, WarmPoolV2StoreError> {
+        Ok(Vec::new())
+    }
+
     async fn bootstrap_seed_lane_releases(
         &self,
         _: Option<&str>,

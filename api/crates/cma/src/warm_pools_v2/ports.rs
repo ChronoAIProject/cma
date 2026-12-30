@@ -18,6 +18,8 @@ use layer3_adapter::agent_sandbox::{
 };
 use tokio::sync::Notify;
 
+use crate::store::outbox_debts::PoolClaimDiagnostic;
+
 /// Failures a Warm Pool v2 controller reports with its operation identity.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum WarmPoolV2Error {
@@ -150,6 +152,11 @@ pub(crate) enum AdminAdmission {
 /// write is one guarded transaction that re-checks its expected fence.
 #[async_trait]
 pub(crate) trait PoolStore: Send + Sync {
+    /// Read a bounded sample of outstanding claim guards for this pool.
+    async fn pending_claim_diagnostics(
+        &self,
+        pool_id: &str,
+    ) -> Result<Vec<PoolClaimDiagnostic>, WarmPoolV2Error>;
     /// Idempotently seed the `agent` and `machine` lane release records.
     async fn seed_lane_releases(&self, now_ms: i64) -> Result<(), WarmPoolV2Error>;
     async fn lane_releases(&self, shards: &[u16]) -> Result<Vec<LaneRelease>, WarmPoolV2Error>;
