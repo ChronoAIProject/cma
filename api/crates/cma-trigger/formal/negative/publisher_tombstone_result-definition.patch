@@ -1,0 +1,8 @@
+--- a/src/trigger_definition_document_rules_spec.rs
++++ b/src/trigger_definition_document_rules_spec.rs
+@@ -15,3 +15,4 @@
+ ) -> bool {
+-    accepted == (!deleted || owner@ == deleted_account@ && version is Some && version->0 >= 1)
++    (accepted || deleted && owner@ == deleted_account@ && version == Some(1))
++        == (!deleted || owner@ == deleted_account@ && version is Some && version->0 >= 1)
+ }

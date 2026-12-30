@@ -257,7 +257,7 @@ fn integer_matches(
 }
 
 // formal: no decision — Project the existing BSON type tag and borrow its text.
-fn nullable_text(value: Option<&Bson>) -> StoredNullable<&str> {
+pub(crate) fn nullable_text(value: Option<&Bson>) -> StoredNullable<&str> {
     match value {
         None => StoredNullable::Missing,
         Some(Bson::Null) => StoredNullable::Null,

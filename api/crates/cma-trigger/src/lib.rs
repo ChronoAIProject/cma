@@ -22,6 +22,7 @@ pub mod launch_store_validation_rules;
 pub mod nyxid;
 mod policy;
 pub mod rules;
+pub mod trigger_definition_document_rules;
 pub mod trigger_definition_documents;
 pub mod trigger_definition_indexes;
 mod worker;

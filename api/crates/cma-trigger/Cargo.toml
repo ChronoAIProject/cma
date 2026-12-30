@@ -48,6 +48,19 @@ draft = false
 check = "exports"
 text = "Encode and verify schema-v1 BSON Trigger definitions and immutable revisions."
 items = [
+    "trigger_definition_document_rules",
+    "trigger_definition_document_rules::archive_projection_matches",
+    "trigger_definition_document_rules::publisher_tombstone_valid",
+    "trigger_definition_document_rules::revision_fence",
+    "trigger_definition_document_rules::RevisionFenceFlag",
+    "trigger_definition_document_rules::RevisionFenceFlag::Missing",
+    "trigger_definition_document_rules::RevisionFenceFlag::Disabled",
+    "trigger_definition_document_rules::RevisionFenceFlag::Enabled",
+    "trigger_definition_document_rules::RevisionFenceFlag::InvalidType",
+    "trigger_definition_document_rules::RevisionFenceTime",
+    "trigger_definition_document_rules::RevisionFenceTime::Missing",
+    "trigger_definition_document_rules::RevisionFenceTime::DateTime",
+    "trigger_definition_document_rules::RevisionFenceTime::InvalidType",
     "trigger_definition_documents",
     "trigger_definition_documents::StoredTrigger",
     "trigger_definition_documents::StoredTrigger::trigger",

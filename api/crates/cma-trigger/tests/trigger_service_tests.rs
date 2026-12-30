@@ -224,6 +224,92 @@ async fn launch_store_documents_require_exact_nullable_fields() {
 }
 
 #[tokio::test]
+async fn trigger_documents_preserve_legacy_archive_and_tombstone_boundaries() {
+    use cma_trigger::trigger_definition_documents::{
+        read_revision, read_trigger, revision_document, trigger_document,
+    };
+    use layer2_core::trigger_domain::test_support::trigger;
+    use mongodb::bson::{Bson, DateTime};
+
+    let seed = seed_profiles(Visibilities::default(), true).await;
+    let mut definition = trigger(seed.owner, seed.target);
+    let mut revision = definition.publish(NOW.into()).unwrap();
+    let mut stored = trigger_document(&definition, 1).unwrap();
+    assert_eq!(stored.get("archived_at"), Some(&Bson::Null));
+    assert_eq!(read_trigger(&stored).unwrap().trigger, definition);
+    stored.remove("archived_at");
+    assert_eq!(read_trigger(&stored).unwrap().trigger, definition);
+    stored.insert("mutation_version", 0_i64);
+    let definition_mismatch = "Trigger query fields disagree with its aggregate";
+    assert_eq!(
+        read_trigger(&stored).err(),
+        Some(TriggerStoreError::Corrupt(definition_mismatch.into()))
+    );
+    stored.insert("mutation_version", 1_i64);
+    stored.insert("archived_at", NOW);
+    assert_eq!(
+        read_trigger(&stored).err(),
+        Some(TriggerStoreError::Corrupt(definition_mismatch.into()))
+    );
+    stored.insert("archived_at", Bson::Int64(1));
+    assert_eq!(
+        read_trigger(&stored).err(),
+        Some(TriggerStoreError::Corrupt(definition_mismatch.into()))
+    );
+
+    let mut published = revision_document(&definition, &revision).unwrap();
+    assert_eq!(read_revision(&published).unwrap().revision, revision);
+    let bad_fence = "invalid publisher erasure fence authority";
+    published.insert("account_erasure_fenced", false);
+    assert_eq!(read_revision(&published).unwrap().revision, revision);
+    published.insert("account_erasure_fenced_at", DateTime::from_millis(1));
+    assert_eq!(
+        read_revision(&published).err(),
+        Some(TriggerStoreError::Corrupt(bad_fence.into()))
+    );
+    published.insert("account_erasure_fenced", true);
+    assert_eq!(read_revision(&published).unwrap().revision, revision);
+    published.insert("account_erasure_fenced_at", Bson::Null);
+    assert_eq!(
+        read_revision(&published).err(),
+        Some(TriggerStoreError::Corrupt(bad_fence.into()))
+    );
+
+    revision.erase_publisher();
+    let mut tombstone = revision_document(&definition, &revision).unwrap();
+    let bad_tombstone = "invalid publisher tombstone authority";
+    tombstone.insert("mutation_version", 1_i64);
+    assert_eq!(
+        read_revision(&tombstone).err(),
+        Some(TriggerStoreError::Corrupt(bad_tombstone.into()))
+    );
+    tombstone.insert("owner", "deleted-account");
+    assert_eq!(read_revision(&tombstone).unwrap().revision, revision);
+    for invalid in [Bson::Int64(0), Bson::Int32(1), Bson::Null] {
+        tombstone.insert("mutation_version", invalid);
+        assert_eq!(
+            read_revision(&tombstone).err(),
+            Some(TriggerStoreError::Corrupt(bad_tombstone.into()))
+        );
+    }
+    tombstone.remove("mutation_version");
+    assert_eq!(
+        read_revision(&tombstone).err(),
+        Some(TriggerStoreError::Corrupt(bad_tombstone.into()))
+    );
+
+    definition.archive(NOW.into()).unwrap();
+    let mut archived = trigger_document(&definition, 1).unwrap();
+    assert_eq!(archived.get_str("archived_at").unwrap(), NOW);
+    assert_eq!(read_trigger(&archived).unwrap().trigger, definition);
+    archived.remove("archived_at");
+    assert_eq!(
+        read_trigger(&archived).err(),
+        Some(TriggerStoreError::Corrupt(definition_mismatch.into()))
+    );
+}
+
+#[tokio::test]
 async fn collections_require_publish_authority_while_owner_operations_use_ownership() {
     let seed = seed_profiles(Visibilities::default(), true).await;
     let definitions = Arc::new(trigger_store(&seed));

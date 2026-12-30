@@ -1,0 +1,10 @@
+--- a/src/trigger_definition_document_rules_spec.rs
++++ b/src/trigger_definition_document_rules_spec.rs
+@@ -23,5 +23,5 @@
+     let unfenced = (flag is Missing || flag is Disabled) && time is Missing;
+-    &&& (result == Some(true)) == fenced
++    &&& (result == Some(true) || (result is None && fenced)) == fenced
+     &&& (result == Some(false)) == unfenced
+-    &&& (result is None) == (!fenced && !unfenced)
++    &&& (result is None && !fenced) == (!fenced && !unfenced)
+ }

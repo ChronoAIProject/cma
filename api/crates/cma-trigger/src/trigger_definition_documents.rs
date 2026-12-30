@@ -5,7 +5,15 @@ use mongodb::bson::{doc, Bson, Document};
 
 use cma_kit_mongo::{read_record, record_bson, require_version, signed, unsigned};
 
-use crate::launch_store_document_rules::{stored_integer_field_matches, stored_text_field_matches};
+use crate::launch_store_document_rules::{
+    launch_mutation_version_positive, stored_integer_field_matches, stored_nullable_text_matches,
+    stored_text_field_matches,
+};
+use crate::launch_store_documents::nullable_text;
+use crate::trigger_definition_document_rules::{
+    archive_projection_matches, publisher_tombstone_valid, revision_fence, RevisionFenceFlag,
+    RevisionFenceTime,
+};
 
 const DOCUMENT_SCHEMA_VERSION: i64 = 1;
 
@@ -57,6 +65,7 @@ pub fn trigger_document(
     })
 }
 
+// formal: blocked — mongodb::bson::Document and Serde decode the retained aggregate. archive_projection_matches checks the legacy archive field. | launch_mutation_version_positive
 pub fn read_trigger(document: &Document) -> Result<StoredTrigger, TriggerStoreError> {
     require_version(document, DOCUMENT_SCHEMA_VERSION).map_err(TriggerStoreError::Corrupt)?;
     let trigger: Trigger =
@@ -67,7 +76,7 @@ pub fn read_trigger(document: &Document) -> Result<StoredTrigger, TriggerStoreEr
     let mutation_version = integer_field(document, "mutation_version")?;
     let latest = trigger.latest_revision();
     let expected_availability = encode(&trigger.availability)?;
-    if mutation_version == 0
+    if !launch_mutation_version_positive(mutation_version)
         || !string_field_matches(document, "_id", trigger.id.as_str())
         || !string_field_matches(document, "owner", trigger.owner.as_str())
         || !i64_field_matches(
@@ -76,31 +85,36 @@ pub fn read_trigger(document: &Document) -> Result<StoredTrigger, TriggerStoreEr
             storage_integer(trigger.draft_version, "trigger draft version")?,
         )
         || document.get("availability") != Some(&expected_availability)
-        || document.get("public_id")
-            != Some(&optional_id(
-                trigger.public_id.as_ref().map(PublicTriggerId::as_str),
-            ))
+        || !stored_nullable_text_matches(
+            nullable_text(document.get("public_id")),
+            trigger.public_id.as_ref().map(PublicTriggerId::as_str),
+        )
         || !string_field_matches(document, "updated_at", &trigger.updated_at)
-        || document.get("retired_at") != Some(&optional_id(trigger.retired_at.as_deref()))
-        || document.get("archived_at").unwrap_or(&Bson::Null)
-            != &optional_id(trigger.archived_at.as_deref())
+        || !stored_nullable_text_matches(
+            nullable_text(document.get("retired_at")),
+            trigger.retired_at.as_deref(),
+        )
+        || !archive_projection_matches(
+            nullable_text(document.get("archived_at")),
+            trigger.archived_at.as_deref(),
+        )
         || !i64_field_matches(
             document,
             "latest_revision",
             storage_integer(trigger.revisions.len() as u64, "latest Trigger revision")?,
         )
-        || document.get("latest_sandbox_profile_id")
-            != Some(&optional_id(
-                latest.map(|row| row.content.target.sandbox_profile.id.as_str()),
-            ))
-        || document.get("latest_workspace_profile_id")
-            != Some(&optional_id(
-                latest.map(|row| row.content.target.workspace_profile.id.as_str()),
-            ))
-        || document.get("latest_agent_profile_id")
-            != Some(&optional_id(
-                latest.map(|row| row.content.target.agent_profile.id.as_str()),
-            ))
+        || !stored_nullable_text_matches(
+            nullable_text(document.get("latest_sandbox_profile_id")),
+            latest.map(|row| row.content.target.sandbox_profile.id.as_str()),
+        )
+        || !stored_nullable_text_matches(
+            nullable_text(document.get("latest_workspace_profile_id")),
+            latest.map(|row| row.content.target.workspace_profile.id.as_str()),
+        )
+        || !stored_nullable_text_matches(
+            nullable_text(document.get("latest_agent_profile_id")),
+            latest.map(|row| row.content.target.agent_profile.id.as_str()),
+        )
         || !counter_matches(document, "launches_total", trigger.stats.launches_total)?
         || !counter_matches(
             document,
@@ -142,6 +156,7 @@ pub fn revision_document(
     })
 }
 
+// formal: blocked — mongodb::bson::Document and Serde decode the retained revision and its fence. | publisher_tombstone_valid
 pub fn read_revision(document: &Document) -> Result<StoredRevision, TriggerStoreError> {
     require_version(document, DOCUMENT_SCHEMA_VERSION).map_err(TriggerStoreError::Corrupt)?;
     let revision: TriggerRevision =
@@ -153,13 +168,12 @@ pub fn read_revision(document: &Document) -> Result<StoredRevision, TriggerStore
     let trigger_id = string_field(document, "trigger_id")?;
     let public_id = PublicTriggerId(string_field(document, "public_id")?);
     let owner = string_field(document, "owner")?;
-    if revision.publisher_deleted
-        && (owner != layer2_core::DELETED_ACCOUNT_SUBJECT
-            || document
-                .get_i64("mutation_version")
-                .ok()
-                .is_none_or(|value| value < 1))
-    {
+    if !publisher_tombstone_valid(
+        revision.publisher_deleted,
+        &owner,
+        layer2_core::DELETED_ACCOUNT_SUBJECT,
+        document.get_i64("mutation_version").ok(),
+    ) {
         return Err(TriggerStoreError::Corrupt(
             "invalid publisher tombstone authority".into(),
         ));
@@ -198,17 +212,22 @@ pub fn read_revision(document: &Document) -> Result<StoredRevision, TriggerStore
     })
 }
 
+// formal: blocked — mongodb::bson::Document supplies the stored flag and timestamp types. | revision_fence
 pub fn revision_fenced(row: &Document) -> Result<bool, TriggerStoreError> {
-    match (
-        row.get("account_erasure_fenced"),
-        row.get("account_erasure_fenced_at"),
-    ) {
-        (None | Some(Bson::Boolean(false)), None) => Ok(false),
-        (Some(Bson::Boolean(true)), Some(Bson::DateTime(_))) => Ok(true),
-        _ => Err(TriggerStoreError::Corrupt(
-            "invalid publisher erasure fence authority".into(),
-        )),
-    }
+    let flag = match row.get("account_erasure_fenced") {
+        None => RevisionFenceFlag::Missing,
+        Some(Bson::Boolean(false)) => RevisionFenceFlag::Disabled,
+        Some(Bson::Boolean(true)) => RevisionFenceFlag::Enabled,
+        Some(_) => RevisionFenceFlag::InvalidType,
+    };
+    let time = match row.get("account_erasure_fenced_at") {
+        None => RevisionFenceTime::Missing,
+        Some(Bson::DateTime(_)) => RevisionFenceTime::DateTime,
+        Some(_) => RevisionFenceTime::InvalidType,
+    };
+    revision_fence(flag, time).ok_or_else(|| {
+        TriggerStoreError::Corrupt("invalid publisher erasure fence authority".into())
+    })
 }
 
 pub fn revision_key(trigger_id: &str, revision: u32) -> String {

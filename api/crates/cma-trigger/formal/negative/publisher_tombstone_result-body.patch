@@ -1,0 +1,7 @@
+--- a/src/trigger_definition_document_rules.rs
++++ b/src/trigger_definition_document_rules.rs
+@@ -26,3 +26,3 @@
+ ) -> bool {
+-    !deleted || (owner == deleted_account && matches!(version, Some(value) if value >= 1))
++    !deleted || (owner == deleted_account && matches!(version, Some(value) if value > 1))
+ }

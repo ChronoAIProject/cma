@@ -9,6 +9,7 @@ mod launch_store_document_client;
 mod launch_store_event_log_client;
 mod launch_store_transaction_client;
 mod launch_store_validation_client;
+mod trigger_definition_document_client;
 
 mod authority_client;
 mod github_client;

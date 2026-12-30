@@ -1,0 +1,7 @@
+--- a/src/trigger_definition_document_rules.rs
++++ b/src/trigger_definition_document_rules.rs
+@@ -13,3 +13,3 @@
+     match observed {
+-        StoredNullable::Missing => expected.is_none(),
++        StoredNullable::Missing => false,
+         other => stored_nullable_text_matches(other, expected),

@@ -1,0 +1,7 @@
+--- a/src/trigger_definition_document_rules_spec.rs
++++ b/src/trigger_definition_document_rules_spec.rs
+@@ -5,3 +5,3 @@
+ ) -> bool {
+-    matches == match observed {
++    (matches || observed is Missing && expected is None) == match observed {
+         StoredNullable::Missing | StoredNullable::Null => expected is None,
