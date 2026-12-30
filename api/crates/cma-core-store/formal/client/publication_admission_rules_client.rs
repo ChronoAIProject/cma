@@ -82,14 +82,20 @@ pub fn receipt_preflight_bounds_the_stored_position(identity: (&str, &str))
         assert(""@ =~= Seq::<char>::empty());
         assert(encode_utf8(Seq::<char>::empty()).len() == 0) by (compute);
     }
-    let valid = receipt(AdmissionKind::Rollover, None, 9_007_199_254_740_991, identity);
-    let overflow = receipt(AdmissionKind::Rollover, None, 9_007_199_254_740_992, identity);
     let mut missing_key = receipt(AdmissionKind::Rollover, None, 8, identity);
     missing_key.request.key = "";
+    let empty = receipt_inputs_fit(&missing_key);
+    assert(!empty); // checks publication_receipt_inputs with publication_admission_rules_client::receipt_preflight_bounds_the_stored_position in agent_log_strand_c::publication_admission_preserves_the_wire_record
+}
+
+pub fn receipt_preflight_refuses_the_first_out_of_range_sequence(identity: (&str, &str))
+    requires identity.0.spec_bytes().len() == 1, identity.1.spec_bytes().len() == 64
+{
+    let valid = receipt(AdmissionKind::Rollover, None, 9_007_199_254_740_991, identity);
+    let overflow = receipt(AdmissionKind::Rollover, None, 9_007_199_254_740_992, identity);
     let okay = receipt_inputs_fit(&valid);
     let too_far = receipt_inputs_fit(&overflow);
-    let empty = receipt_inputs_fit(&missing_key);
-    assert(okay && !too_far && !empty); // checks publication_receipt_inputs with publication_admission_rules_client::receipt_preflight_bounds_the_stored_position in agent_log_strand_c::publication_admission_preserves_the_wire_record
+    assert(okay && !too_far);
 }
 
 pub fn receipt_binds_identity_and_capacity_recovery_authority(identity: (&str, &str))
