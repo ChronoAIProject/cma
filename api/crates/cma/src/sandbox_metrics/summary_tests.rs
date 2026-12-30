@@ -111,16 +111,11 @@ fn live(owner: &str, at: f64, vals: [f64; 3], disk_capacity: f64) -> LiveReading
 }
 
 fn acc_with(metrics: [Aggregate; 3], expected: f64) -> Accumulator {
-    Accumulator {
-        allocation: AllocatedPeriod {
-            uptime_seconds: expected,
-            disk_retained_seconds: expected,
-            complete: true,
-            ..Default::default()
-        },
-        metrics,
-        ..Default::default()
-    }
+    let mut accumulator = Accumulator::default();
+    accumulator.allocation.uptime_seconds = expected;
+    accumulator.allocation.disk_retained_seconds = expected;
+    accumulator.metrics = metrics;
+    accumulator
 }
 
 fn row(id: &str, running: bool, metrics: [Aggregate; 3], at: u64) -> (Row, [Aggregate; 3]) {
