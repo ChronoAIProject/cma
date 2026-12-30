@@ -563,7 +563,8 @@ fn publication_witness_is_bounded_and_strictly_ordered() {
 #[test]
 fn current_publication_binds_the_agent_and_source_position() {
     use cma_core_store::agent_log_reader_rules::{
-        publication_position_matches, PublicationPosition, PublicationResultPosition,
+        publication_position_matches, publication_witness_eligible, PublicationPosition,
+        PublicationResultPosition,
     };
 
     let receipt = PublicationPosition {
@@ -580,33 +581,28 @@ fn current_publication_binds_the_agent_and_source_position() {
         last_seq: 9,
         active_ordinal: 2,
     };
-    let check = |format, head: &PublicationPosition<'_>, revision, last_seq, agent| {
+    let check = |head: &PublicationPosition<'_>, revision, last_seq, agent| {
         publication_position_matches(
-            format,
             &receipt,
             head,
             PublicationResultPosition { revision, last_seq },
             agent,
         )
     };
-    let current = ("agt", "original", 5, 9);
-    assert!(check(2, &head, Some(5), Some(9), current));
-    assert!(!check(1, &head, Some(5), Some(9), current));
-    assert!(!check(2, &head, None, Some(9), current));
-    assert!(!check(
-        2,
-        &head,
-        Some(5),
-        Some(9),
-        ("agt", "original", 5, 10)
-    ));
-    assert!(!check(2, &head, Some(5), Some(9), ("agt", "other", 5, 9)));
+    let current = ("original", 5, 9);
+    assert!(publication_witness_eligible(2, "agt", "agt"));
+    assert!(!publication_witness_eligible(1, "agt", "agt"));
+    assert!(!publication_witness_eligible(2, "foreign", "agt"));
+    assert!(check(&head, Some(5), Some(9), current));
+    assert!(!check(&head, None, Some(9), current));
+    assert!(!check(2, &head, Some(5), Some(9), ("original", 5, 10)));
+    assert!(!check(&head, Some(5), Some(9), ("other", 5, 9)));
     head.head_revision = 3;
-    assert!(!check(2, &head, Some(5), Some(9), current));
+    assert!(!check(&head, Some(5), Some(9), current));
     head.head_revision = 7;
     head.active_ordinal = 3;
-    assert!(!check(2, &head, Some(5), Some(9), current));
+    assert!(!check(&head, Some(5), Some(9), current));
     head.active_ordinal = 2;
     head.agent = "foreign";
-    assert!(!check(2, &head, Some(5), Some(9), current));
+    assert!(!check(&head, Some(5), Some(9), current));
 }

@@ -1,6 +1,6 @@
 --- a/src/agent_log_reader_rules.rs
 +++ b/src/agent_log_reader_rules.rs
-@@ -524,3 +524,3 @@
+@@ -527,3 +527,3 @@
          && receipt.incarnation == certified.incarnation
 -        && receipt.head_revision <= certified.head_revision
 +        && receipt.head_revision == certified.head_revision

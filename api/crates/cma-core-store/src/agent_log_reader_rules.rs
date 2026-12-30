@@ -505,26 +505,29 @@ pub struct PublicationResultPosition {
     pub last_seq: Option<u64>,
 }
 
+/// Only the full-Agent witness format for this Agent can enter validation.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures publication_witness_owner(format, owner, agent, r)))]
+pub fn publication_witness_eligible(format: i64, owner: &str, agent: &str) -> bool {
+    format == 2 && owner == agent
+}
+
 /// A publication may predate an audit revision, but it must name the same
 /// incarnation and source position and attest the exact current Agent.
 #[cfg_attr(verus_keep_ghost, verus_spec(r =>
-    ensures current_publication_position(format, receipt, certified, result, agent, r)
+    ensures current_publication_position(receipt, certified, result, agent, r)
 ))]
 pub fn publication_position_matches(
-    format: i64,
     receipt: &PublicationPosition<'_>,
     certified: &PublicationPosition<'_>,
     result: PublicationResultPosition,
-    agent: (&str, &str, u64, u64),
+    agent: (&str, u64, u64),
 ) -> bool {
-    format == 2
-        && receipt.agent == agent.0
-        && receipt.incarnation == agent.1
+    receipt.incarnation == agent.0
         && receipt.agent == certified.agent
         && receipt.incarnation == certified.incarnation
         && receipt.head_revision <= certified.head_revision
         && receipt.last_seq == certified.last_seq
         && receipt.active_ordinal == certified.active_ordinal
-        && result.revision == Some(agent.2)
-        && result.last_seq == Some(agent.3)
+        && result.revision == Some(agent.1)
+        && result.last_seq == Some(agent.2)
 }

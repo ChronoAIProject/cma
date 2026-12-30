@@ -1,7 +1,7 @@
 --- a/src/agent_log_reader_rules_spec.rs
 +++ b/src/agent_log_reader_rules_spec.rs
-@@ -250,3 +250,3 @@
-     let identity = (id, incarnation);
--    accepted == (format == 2 && identity == (receipt.agent, receipt.incarnation)
-+    accepted ==> (format == 2 && identity == (receipt.agent, receipt.incarnation)
-         && identity == (head.agent, head.incarnation)
+@@ -254,3 +254,3 @@
+     let (incarnation, revision, last_seq) = agent;
+-    accepted == (receipt.agent@ == head.agent@
++    accepted ==> (receipt.agent@ == head.agent@
+         && (receipt.incarnation@, head.incarnation@) == (incarnation@, incarnation@)

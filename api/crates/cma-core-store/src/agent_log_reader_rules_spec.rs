@@ -243,13 +243,17 @@ pub open spec fn publication_witness_order(newest: i64, witness: i64, result: bo
     result == (newest as int - witness as int > 0)
 }
 
-pub open spec fn current_publication_position(format: i64, receipt: &PublicationPosition<'_>,
+pub open spec fn publication_witness_owner(format: i64, owner: &str, agent: &str,
+    accepted: bool) -> bool {
+    accepted == (format == 2 && owner@ == agent@)
+}
+
+pub open spec fn current_publication_position(receipt: &PublicationPosition<'_>,
     head: &PublicationPosition<'_>, result: PublicationResultPosition,
-    agent: (&str, &str, u64, u64), accepted: bool) -> bool {
-    let (id, incarnation, revision, last_seq) = agent;
-    let identity = (id, incarnation);
-    accepted == (format == 2 && identity == (receipt.agent, receipt.incarnation)
-        && identity == (head.agent, head.incarnation)
+    agent: (&str, u64, u64), accepted: bool) -> bool {
+    let (incarnation, revision, last_seq) = agent;
+    accepted == (receipt.agent@ == head.agent@
+        && (receipt.incarnation@, head.incarnation@) == (incarnation@, incarnation@)
         && (receipt.last_seq, receipt.active_ordinal) == (head.last_seq, head.active_ordinal)
         && receipt.head_revision <= head.head_revision
         && (result.revision, result.last_seq) == (Some(revision), Some(last_seq)))

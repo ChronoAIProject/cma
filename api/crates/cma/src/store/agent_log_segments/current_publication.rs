@@ -3,7 +3,8 @@
 use cma_core_store::{
     agent_log_reader_rules::{
         bounded_read_bytes, publication_position_matches, publication_witness_count,
-        publication_witness_is_older, PublicationPosition, PublicationResultPosition,
+        publication_witness_eligible, publication_witness_is_older, PublicationPosition,
+        PublicationResultPosition,
     },
     agent_log_storage::current_publication_rows,
 };
@@ -119,8 +120,11 @@ fn require_binding(
 ) -> Result<(), SandboxStoreError> {
     receipt.validate()?;
     head.validate()?;
-    if !publication_position_matches(
+    if !publication_witness_eligible(
         receipt.format_version,
+        &receipt.agent_id,
+        current.id.as_str(),
+    ) || !publication_position_matches(
         &PublicationPosition {
             agent: &receipt.agent_id,
             incarnation: &receipt.incarnation,
@@ -140,7 +144,6 @@ fn require_binding(
             last_seq: u64::try_from(receipt.last_seq).ok(),
         },
         (
-            current.id.as_str(),
             &super::incarnation(current),
             current.revision,
             current.conversation.last_seq,

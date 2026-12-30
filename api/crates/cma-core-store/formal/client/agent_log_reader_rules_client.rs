@@ -360,7 +360,29 @@ pub fn check_publication_witness_order(newest: i64, witness: i64) {
     assert((older <==> newest > witness) && prior && !duplicate && !ahead); // checks publication_witness_order with agent_log_reader_rules_client::check_publication_witness_order in agent_log_strand_c::publication_witness_is_bounded_and_strictly_ordered
 }
 
-pub fn check_current_publication_position() {
+pub fn check_publication_witness_owner(format: i64, owner: &str, agent: &str) {
+    proof! {
+        reveal_strlit("agt");
+        reveal_strlit("foreign");
+    }
+    let valid = publication_witness_eligible(format, owner, agent);
+    let current = publication_witness_eligible(2, "agt", "agt");
+    let old_format = publication_witness_eligible(1, "agt", "agt");
+    let foreign = publication_witness_eligible(2, "foreign", "agt");
+    assert((valid <==> (format == 2 && owner@ == agent@)) && current && !old_format && !foreign); // checks publication_witness_owner with agent_log_reader_rules_client::check_publication_witness_owner in agent_log_strand_c::current_publication_binds_the_agent_and_source_position
+}
+
+pub fn check_current_publication_position(receipt_input: &PublicationPosition<'_>,
+    head_input: &PublicationPosition<'_>, incarnation: &str, revision: u64, last_seq: u64) {
+    proof! {
+        reveal_strlit("agt");
+        reveal_strlit("original");
+        reveal_strlit("other");
+    }
+    let supplied = publication_position_matches(
+        receipt_input, head_input, PublicationResultPosition { revision: Some(revision), last_seq: Some(last_seq) },
+        (incarnation, revision, last_seq),
+    );
     let receipt = PublicationPosition {
         agent: "agt", incarnation: "original", head_revision: 4, last_seq: 9, active_ordinal: 2,
     };
@@ -368,23 +390,23 @@ pub fn check_current_publication_position() {
         agent: "agt", incarnation: "original", head_revision: 7, last_seq: 9, active_ordinal: 2,
     };
     let current = publication_position_matches(
-        2, &receipt, &head, PublicationResultPosition { revision: Some(5), last_seq: Some(9) },
-        ("agt", "original", 5, 9),
+        &receipt, &head, PublicationResultPosition { revision: Some(5), last_seq: Some(9) },
+        ("original", 5, 9),
     );
-    let old_format = publication_position_matches(
-        1, &receipt, &head, PublicationResultPosition { revision: Some(5), last_seq: Some(9) },
-        ("agt", "original", 5, 9),
+    let other_incarnation = publication_position_matches(
+        &receipt, &head, PublicationResultPosition { revision: Some(5), last_seq: Some(9) },
+        ("other", 5, 9),
     );
     let advanced_agent = publication_position_matches(
-        2, &receipt, &head, PublicationResultPosition { revision: Some(5), last_seq: Some(9) },
-        ("agt", "original", 5, 10),
+        &receipt, &head, PublicationResultPosition { revision: Some(5), last_seq: Some(9) },
+        ("original", 5, 10),
     );
     head.head_revision = 3;
     let ahead = publication_position_matches(
-        2, &receipt, &head, PublicationResultPosition { revision: Some(5), last_seq: Some(9) },
-        ("agt", "original", 5, 9),
+        &receipt, &head, PublicationResultPosition { revision: Some(5), last_seq: Some(9) },
+        ("original", 5, 9),
     );
-    assert(current && !old_format && !advanced_agent && !ahead); // checks current_publication_position with agent_log_reader_rules_client::check_current_publication_position in agent_log_strand_c::current_publication_binds_the_agent_and_source_position
+    assert((supplied ==> receipt_input.head_revision <= head_input.head_revision && receipt_input.last_seq == head_input.last_seq && receipt_input.active_ordinal == head_input.active_ordinal && receipt_input.agent@ == head_input.agent@) && current && !other_incarnation && !advanced_agent && !ahead); // checks current_publication_position with agent_log_reader_rules_client::check_current_publication_position in agent_log_strand_c::current_publication_binds_the_agent_and_source_position
 }
 
 }
