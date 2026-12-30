@@ -75,7 +75,7 @@ pub struct AgentStartupClaim {
     pub startup_open_payload: Option<layer3_adapter::wire::v4::OpenAgentCompletePayload>,
 }
 
-pub use crate::sandbox::agent_startup_ready::AgentStartupReady;
+pub use cma_sandbox_domain::agent_startup_ready::AgentStartupReady;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AgentStartupPublication {

@@ -132,7 +132,7 @@ impl AgentCleanupDebt {
     }
 }
 
-pub use super::original_open_receipt::OriginalOpenReceipt;
+pub use cma_sandbox_domain::original_open_receipt::OriginalOpenReceipt;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

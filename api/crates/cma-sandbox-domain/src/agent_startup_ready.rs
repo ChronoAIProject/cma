@@ -1,4 +1,4 @@
-use crate::ids::AgentId;
+use cma_types::AgentId;
 
 /// Verified outcome of opening the original Agent and its Worktree.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
