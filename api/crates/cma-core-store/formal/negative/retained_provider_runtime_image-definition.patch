@@ -1,7 +1,0 @@
---- a/src/retained_provider_readback/rules_spec.rs
-+++ b/src/retained_provider_readback/rules_spec.rs
-@@ -33,3 +33,3 @@
-     ) -> bool {
--        accepted == (stored matches Some(image) && image@ == expected@)
-+        accepted ==> (stored matches Some(image) && image@ == expected@)
-     }

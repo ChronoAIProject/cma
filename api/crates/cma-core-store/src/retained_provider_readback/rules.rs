@@ -76,12 +76,3 @@ pub fn provider_permit_matches(
         && permit.controller_uid == expected.controller_uid
         && !permit.resource_version.is_empty()
 }
-
-/// The image must be present as the exact stored string.
-#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures stored_runtime_image_binding(stored, expected, accepted)))]
-pub fn runtime_image_matches(stored: Option<&str>, expected: &str) -> bool {
-    match stored {
-        Some(image) => image == expected,
-        None => false,
-    }
-}

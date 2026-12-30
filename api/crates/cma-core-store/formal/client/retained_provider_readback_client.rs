@@ -1,6 +1,6 @@
 use cma_core_store::retained_provider_readback::rules::{
-    provider_permit_matches, retained_provider_counters_match, runtime_image_matches,
-    ExpectedProviderPermit, PermitAction, ProviderPermit, StoredCounter,
+    provider_permit_matches, retained_provider_counters_match, ExpectedProviderPermit,
+    PermitAction, ProviderPermit, StoredCounter,
 };
 use vstd::prelude::*;
 
@@ -77,15 +77,5 @@ verus! {
         let blank = provider_permit_matches(&blank_version, &required);
         let opposite = provider_permit_matches(&wrong_action, &required);
         assert((accepted ==> permit.operation_id@ == expected.operation_id@ && permit.action == expected.action && permit.runtime_id@ == expected.runtime_id@ && expected.generation == Some(permit.generation) && permit.controller_uid@ == expected.controller_uid@ && permit.resource_version@.len() > 0) && exact && !blank && !opposite); // checks provider_permit_binding as retained_provider_permit_binding with retained_provider_readback_client::check_provider_permit_binding in retained_provider_readback::retained_forward_permit_binds_provider_authority
-    }
-
-    pub fn check_stored_runtime_image_binding(stored: Option<&str>, expected: &str) {
-        reveal_strlit("image-v1");
-        reveal_strlit("image-v2");
-        let accepted = runtime_image_matches(stored, expected);
-        let exact = runtime_image_matches(Some("image-v1"), "image-v1");
-        let different = runtime_image_matches(Some("image-v2"), "image-v1");
-        let missing = runtime_image_matches(None, "image-v1");
-        assert((accepted ==> stored matches Some(image) && image@ == expected@) && exact && !different && !missing); // checks stored_runtime_image_binding as retained_provider_runtime_image with retained_provider_readback_client::check_stored_runtime_image_binding in retained_provider_readback::retained_runtime_image_is_an_exact_bson_string
     }
 }
