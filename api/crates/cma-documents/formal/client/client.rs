@@ -2954,3 +2954,73 @@ pub fn check_complete_artifact_ancestry(agent: Option<u64>, workspace: Option<u6
 
 
 }
+
+use crate::deliverable_runtime_authority::{
+    deliverable_runtime_authority, DeliverableRuntimeBinding, DeliverableRuntimeIdentity,
+};
+
+verus! {
+
+pub fn check_deliverable_runtime_authority() {
+    let runtime = DeliverableRuntimeBinding {
+        boot_id: Some("boot-original"), runtime_id: "runtime", runtime_version: "1",
+        provision_generation: Some(7), bound_at: "original-binding",
+    };
+    let old = DeliverableRuntimeIdentity {
+        sandbox_id: "sandbox", sandbox_created_at: "initial-sandbox",
+        workspace_id: "workspace", worktree_id: "worktree",
+        agent_created_at: "initial-agent", creation_fingerprint: "creation",
+        conversation: Some("native"), runtime: Some(runtime),
+    };
+    let replaced = DeliverableRuntimeIdentity {
+        runtime: Some(DeliverableRuntimeBinding { boot_id: Some("boot-new"), ..runtime }),
+        ..old
+    };
+    let exact = deliverable_runtime_authority(old, old);
+    let changed = deliverable_runtime_authority(old, replaced);
+    assert(exact && !changed); // checks deliverable_runtime_authority_result with check_deliverable_runtime_authority in deliverable_runtime_identity_preserves_each_binding_field
+}
+
+pub fn check_deliverable_runtime_authority_fields(
+    requested: DeliverableRuntimeIdentity<'_>, observed: DeliverableRuntimeIdentity<'_>,
+) {
+    let accepted = deliverable_runtime_authority(requested, observed);
+    assert(accepted ==> requested.workspace_id@ == observed.workspace_id@
+        && requested.worktree_id@ == observed.worktree_id@
+        && requested.sandbox_id@ == observed.sandbox_id@
+        && requested.sandbox_created_at@ == observed.sandbox_created_at@
+        && requested.agent_created_at@ == observed.agent_created_at@
+        && requested.creation_fingerprint@ == observed.creation_fingerprint@);
+    if let (Some(wanted), Some(found)) = (requested.runtime, observed.runtime) {
+        assert(accepted ==> wanted.provision_generation == found.provision_generation
+            && wanted.runtime_id@ == found.runtime_id@
+            && wanted.runtime_version@ == found.runtime_version@
+            && wanted.bound_at@ == found.bound_at@);
+    } else {
+        assert(!accepted);
+    }
+}
+
+}
+
+verus! {
+
+pub fn check_deliverable_task_identity(stored: &str, requested: &str, turn: u64)
+    requires stored@ != requested@,
+{
+    use crate::deliverable_receipt::deliverable_task_identity;
+    let unrelated = deliverable_task_identity(stored, turn, requested, turn);
+    assert(!unrelated); // checks deliverable_task_identity_result with check_deliverable_task_identity in deliverable_task_receipt_requires_exact_identity_and_next_revision
+    let exact = deliverable_task_identity("task", 17, "task", 17);
+    let different_turn = deliverable_task_identity("task", 17, "task", 18);
+    assert(exact && !different_turn);
+}
+
+pub fn check_deliverable_task_revision() {
+    use crate::deliverable_receipt::deliverable_task_revision;
+    let last_valid = deliverable_task_revision(u64::MAX - 1);
+    let exhausted = deliverable_task_revision(u64::MAX);
+    assert(last_valid == Some(u64::MAX) && exhausted is None); // checks deliverable_task_revision_result with check_deliverable_task_revision in deliverable_task_receipt_requires_exact_identity_and_next_revision
+}
+
+}

@@ -4501,3 +4501,125 @@ fn fenced_delete_request_boundary() {
         Err(Unavailable)
     );
 }
+
+#[test]
+fn deliverable_runtime_identity_preserves_each_binding_field() {
+    use cma_documents::deliverable_runtime_authority::{
+        deliverable_runtime_authority, DeliverableRuntimeBinding, DeliverableRuntimeIdentity,
+    };
+    let binding = DeliverableRuntimeBinding {
+        boot_id: Some("boot-1"),
+        runtime_id: "runtime",
+        runtime_version: "1",
+        provision_generation: Some(7),
+        bound_at: "first-binding",
+    };
+    let origin = DeliverableRuntimeIdentity {
+        sandbox_id: "sandbox",
+        sandbox_created_at: "first-sandbox",
+        workspace_id: "workspace",
+        worktree_id: "worktree",
+        agent_created_at: "first-agent",
+        creation_fingerprint: "fingerprint",
+        conversation: Some("native"),
+        runtime: Some(binding),
+    };
+    assert!(deliverable_runtime_authority(origin, origin));
+    let historic = DeliverableRuntimeIdentity {
+        runtime: Some(DeliverableRuntimeBinding {
+            boot_id: None,
+            provision_generation: None,
+            ..binding
+        }),
+        ..origin
+    };
+    assert!(deliverable_runtime_authority(historic, historic));
+
+    for changed in [
+        DeliverableRuntimeIdentity {
+            sandbox_id: "other",
+            ..origin
+        },
+        DeliverableRuntimeIdentity {
+            sandbox_created_at: "second",
+            ..origin
+        },
+        DeliverableRuntimeIdentity {
+            workspace_id: "other",
+            ..origin
+        },
+        DeliverableRuntimeIdentity {
+            worktree_id: "other",
+            ..origin
+        },
+        DeliverableRuntimeIdentity {
+            agent_created_at: "second",
+            ..origin
+        },
+        DeliverableRuntimeIdentity {
+            creation_fingerprint: "new",
+            ..origin
+        },
+        DeliverableRuntimeIdentity {
+            conversation: None,
+            ..origin
+        },
+        DeliverableRuntimeIdentity {
+            conversation: Some("another"),
+            ..origin
+        },
+        DeliverableRuntimeIdentity {
+            runtime: None,
+            ..origin
+        },
+    ] {
+        assert!(!deliverable_runtime_authority(origin, changed));
+    }
+    for changed in [
+        DeliverableRuntimeBinding {
+            boot_id: Some("boot-2"),
+            ..binding
+        },
+        DeliverableRuntimeBinding {
+            boot_id: None,
+            ..binding
+        },
+        DeliverableRuntimeBinding {
+            runtime_id: "other",
+            ..binding
+        },
+        DeliverableRuntimeBinding {
+            runtime_version: "2",
+            ..binding
+        },
+        DeliverableRuntimeBinding {
+            provision_generation: Some(8),
+            ..binding
+        },
+        DeliverableRuntimeBinding {
+            bound_at: "second-binding",
+            ..binding
+        },
+    ] {
+        assert!(!deliverable_runtime_authority(
+            origin,
+            DeliverableRuntimeIdentity {
+                runtime: Some(changed),
+                ..origin
+            },
+        ));
+    }
+}
+
+#[test]
+fn deliverable_task_receipt_requires_exact_identity_and_next_revision() {
+    use cma_documents::deliverable_receipt::{
+        deliverable_task_identity, deliverable_task_revision,
+    };
+    assert!(deliverable_task_identity("task-a", 42, "task-a", 42));
+    assert!(!deliverable_task_identity("task-a", 42, "task-b", 42));
+    assert!(!deliverable_task_identity("task-a", 42, "task-a", 43));
+    assert_eq!(deliverable_task_revision(0), Some(1));
+    assert_eq!(deliverable_task_revision(u64::MAX - 1), Some(u64::MAX));
+    assert_eq!(deliverable_task_revision(u64::MAX), None);
+}

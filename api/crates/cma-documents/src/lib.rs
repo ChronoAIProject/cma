@@ -14,6 +14,8 @@ pub mod agent_artifact_records;
 pub mod agent_artifact_requests;
 pub mod agent_artifact_store_page;
 pub mod agent_artifact_transaction;
+pub mod agent_artifacts;
+pub mod answer_deliverables;
 pub mod deliverable_integrity;
 pub mod deliverable_lookup;
 pub mod deliverable_path_policy;
@@ -22,6 +24,7 @@ pub mod deliverable_receipt;
 pub mod deliverable_reference;
 pub mod deliverable_reference_rules;
 pub mod deliverable_status;
+pub mod deliverable_runtime_authority;
 pub mod document_artifacts;
 #[cfg(feature = "storage")]
 pub mod document_storage;

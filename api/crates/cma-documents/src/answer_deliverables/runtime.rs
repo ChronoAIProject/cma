@@ -1,39 +1,67 @@
 use super::*;
-use crate::sandbox::agent_access::AgentAccessError;
-use crate::sandbox::agent_access_tool::AgentAccessToolAuthenticator;
-use crate::{Authorization, Capability};
-use cma_documents::deliverable_path_policy::{
+use crate::deliverable_path_policy::{
     deliverable_fallback, deliverable_home_offset, deliverable_path_route, DeliverablePathRoute,
 };
+use cma_types::{Authorization, Caller, Capability, SubjectId};
 
-impl AnswerDeliverableService {
-    pub async fn describe_for_agent(
+use crate::deliverable_runtime_authority::{
+    deliverable_runtime_authority, DeliverableRuntimeIdentity,
+};
+
+pub struct DeliverableRuntimeRequester<'a> {
+    pub owner: &'a SubjectId,
+    pub agent_id: &'a AgentId,
+    pub identity: DeliverableRuntimeIdentity<'a>,
+}
+
+pub struct DeliverableRuntimeLineage<'a> {
+    pub worktree_path: &'a str,
+    pub identity: DeliverableRuntimeIdentity<'a>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeliverableRuntimeRefusal {
+    NotFound,
+    Unavailable,
+}
+
+#[async_trait::async_trait]
+pub trait DeliverableRuntimeAuth: Send + Sync {
+    type Identity: Eq + Send + Sync;
+    async fn authenticate(
         &self,
-        auth: &dyn AgentAccessToolAuthenticator,
+        credential: &str,
+    ) -> Result<Self::Identity, DeliverableRuntimeRefusal>;
+    fn requester<'a>(&self, identity: &'a Self::Identity) -> DeliverableRuntimeRequester<'a>;
+}
+
+impl<P: DeliverablePorts> AnswerDeliverableService<P> {
+    // formal: blocked — Runtime authentication and lineage reads are awaited. The runtime authority rule compares the retained keys before reading the resource.
+    pub async fn describe_for_agent<A: DeliverableRuntimeAuth + ?Sized>(
+        &self,
+        auth: &A,
         capability: &str,
         resource: DeliverableResource,
-    ) -> Result<DeliverableDescription, DeliverableError> {
+    ) -> Result<DeliverableDescription, Error<P>> {
         if matches!(resource, DeliverableResource::Document { .. }) {
             return Err(DeliverableError::Invalid);
         }
-        let requester = auth
+        let identity = auth
             .authenticate(capability)
             .await
-            .map_err(authority_error)?;
+            .map_err(authority_error::<P>)?;
+        let requester = auth.requester(&identity);
         let caller = Caller::new(
             requester.owner.clone(),
             Authorization::new([Capability::UseOwnSandboxes]),
         );
-        let lineage = self.reads.lineage(&caller, &requester.agent_id).await?;
-        if lineage.agent.created_at != requester.creation.agent_created_at
-            || lineage.agent.creation_fingerprint != requester.creation.creation_fingerprint
-            || lineage.agent.conversation.conversation_id.as_ref() != Some(&requester.conversation)
-            || lineage.agent.workspace_id != requester.creation.workspace_id
-            || lineage.agent.worktree_id != requester.creation.worktree_id
-            || lineage.sandbox.id != requester.sandbox_id
-            || lineage.sandbox.created_at != requester.creation.sandbox_created_at
-            || lineage.sandbox.runtime.as_ref() != Some(&requester.runtime)
-        {
+        let lineage = self
+            .reads
+            .lineage(&caller, requester.agent_id)
+            .await
+            .map_err(DeliverableError::Answer)?;
+        let lineage = self.reads.runtime_lineage(&lineage);
+        if !deliverable_runtime_authority(requester.identity, lineage.identity) {
             return Err(DeliverableError::NotFound);
         }
         let access = DeliverableAccess {
@@ -46,19 +74,19 @@ impl AnswerDeliverableService {
             DeliverableResource::LiveFile { path } => {
                 Box::pin(self.describe_agent_file(
                     &access,
-                    &requester.agent_id,
-                    &lineage.worktree,
+                    requester.agent_id,
+                    lineage.worktree_path,
                     &path,
                 ))
                 .await?
             }
-            resource => Box::pin(self.describe(&access, &requester.agent_id, resource)).await?,
+            resource => Box::pin(self.describe(&access, requester.agent_id, resource)).await?,
         };
         if auth
             .authenticate(capability)
             .await
-            .map_err(authority_error)?
-            != requester
+            .map_err(authority_error::<P>)?
+            != identity
         {
             return Err(DeliverableError::NotFound);
         }
@@ -66,7 +94,7 @@ impl AnswerDeliverableService {
     }
 }
 
-impl AnswerDeliverableService {
+impl<P: DeliverablePorts> AnswerDeliverableService<P> {
     /// An Agent works inside its own worktree and is not told that worktree's
     /// home-relative prefix, so it naturally names a file it produced relative
     /// to its working directory, as `./name`, or by its absolute path. Accept
@@ -77,19 +105,19 @@ impl AnswerDeliverableService {
     // formal: blocked — Self::describe awaits authorized runtime file I/O. The proved route and fallback require the original ASCII prefix and the observed first read result.
     async fn describe_agent_file(
         &self,
-        access: &DeliverableAccess<'_>,
+        access: &DeliverableAccess<'_, Context<P>>,
         agent: &AgentId,
-        worktree: &crate::sandbox::Worktree,
+        worktree_path: &str,
         path: &str,
-    ) -> Result<DeliverableDescription, DeliverableError> {
-        use crate::sandbox::workspace::SANDBOX_HOME;
+    ) -> Result<DeliverableDescription, Error<P>> {
+        let sandbox_home = P::sandbox_home();
         let live = |path: String| DeliverableResource::LiveFile { path };
-        let root = SANDBOX_HOME.trim_end_matches('/');
+        let root = sandbox_home.trim_end_matches('/');
         let relative =
-            match deliverable_path_route(path.as_bytes(), SANDBOX_HOME.as_bytes(), root.as_bytes())
+            match deliverable_path_route(path.as_bytes(), sandbox_home.as_bytes(), root.as_bytes())
             {
                 DeliverablePathRoute::RefuseRoot => {
-                    return Err(DeliverableError::File(AgentFileError::Invalid));
+                    return Err(DeliverableError::File(P::invalid_file_path()));
                 }
                 DeliverablePathRoute::HomeRelative(offset) => {
                     return Box::pin(self.describe(access, agent, live(path[offset..].to_owned())))
@@ -100,15 +128,13 @@ impl AnswerDeliverableService {
         // Each candidate read can hold substantial verification state while pending.
         let first = Box::pin(self.describe(access, agent, live(relative.to_owned()))).await;
         let Some(offset) =
-            deliverable_home_offset(worktree.path.as_bytes(), SANDBOX_HOME.as_bytes())
+            deliverable_home_offset(worktree_path.as_bytes(), sandbox_home.as_bytes())
         else {
             return first;
         };
-        let prefix = &worktree.path[offset..];
-        let not_found = matches!(
-            &first,
-            Err(DeliverableError::File(AgentFileError::NotFound))
-        );
+        let prefix = &worktree_path[offset..];
+        let not_found = matches!(&first, Err(DeliverableError::File(error))
+            if P::file_failure(error) == ObservedDeliverableFailure::FileMissing);
         if deliverable_fallback(relative.as_bytes(), Some(prefix.as_bytes()), not_found) {
             Box::pin(self.describe(access, agent, live(format!("{prefix}/{relative}")))).await
         } else {
@@ -117,10 +143,9 @@ impl AnswerDeliverableService {
     }
 }
 
-fn authority_error(error: AgentAccessError) -> DeliverableError {
-    if matches!(error, AgentAccessError::Unavailable) {
-        DeliverableError::Unavailable
-    } else {
-        DeliverableError::NotFound
+fn authority_error<P: DeliverablePorts>(error: DeliverableRuntimeRefusal) -> Error<P> {
+    match error {
+        DeliverableRuntimeRefusal::Unavailable => DeliverableError::Unavailable,
+        DeliverableRuntimeRefusal::NotFound => DeliverableError::NotFound,
     }
 }

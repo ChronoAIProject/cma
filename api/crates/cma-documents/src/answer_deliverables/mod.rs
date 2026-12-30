@@ -1,70 +1,44 @@
-use cma_documents::{deliverable_reference as types, media};
+use crate::{deliverable_reference as types, media};
+mod ports;
 mod runtime;
 mod task_receipts;
+pub use ports::*;
+pub use runtime::{
+    DeliverableRuntimeAuth, DeliverableRuntimeLineage, DeliverableRuntimeRefusal,
+    DeliverableRuntimeRequester,
+};
+pub use task_receipts::{
+    DeliverableTask, DeliverableTaskAgent, DeliverableTaskSave, DeliverableTaskStore,
+};
 pub use types::{
     AnswerDeliverable, AnswerDeliverableReading, AnswerDeliverables, DeliverableDescription,
     DeliverableReference, DeliverableResource, DeliverableStatus,
 };
 
-use super::agent_filesystem::{AgentFileError, AgentFileService};
-use super::{agent_artifacts::AgentArtifactService, AgentReadError, AgentReadService};
+use crate::agent_artifacts::{AgentArtifactService, ArtifactAccess};
 use crate::document_artifacts::{DocumentError, DocumentService};
-use crate::resource_access::{CallerContext, ResourceAccessError};
-use crate::{AgentId, Caller};
-use cma_documents::deliverable_integrity::{
+
+use crate::deliverable_integrity::{
     deliverable_length_agrees, deliverable_media_agrees, deliverable_metadata_agrees,
     deliverable_payload_agrees, DeliverableIdentity,
 };
-use cma_documents::deliverable_lookup::first_matching_reference;
-use cma_documents::deliverable_read_target::{
+use crate::deliverable_lookup::first_matching_reference;
+use crate::deliverable_read_target::{
     deliverable_file_read_limit, deliverable_receipt_path_agrees, deliverable_revision_cursor,
     deliverable_revision_index,
 };
-use cma_documents::deliverable_status::{
+use crate::deliverable_status::{
     deliverable_read_status, deliverable_revision_status, ObservedDeliverableFailure,
 };
+use cma_types::AgentId;
 use std::sync::Arc;
 
-pub struct DeliverableAccess<'a> {
-    pub caller: &'a Caller,
-    pub context: Option<&'a CallerContext>,
-    pub credential: Option<&'a str>,
-    pub document_token: Option<&'a str>,
-}
-
-#[derive(Debug, thiserror::Error)]
-pub enum DeliverableError {
-    #[error(transparent)]
-    Answer(#[from] AgentReadError),
-    #[error(transparent)]
-    Artifact(#[from] ResourceAccessError),
-    #[error(transparent)]
-    Document(#[from] DocumentError),
-    #[error(transparent)]
-    File(#[from] AgentFileError),
-    #[error("This resource capability is unavailable")]
-    Unavailable,
-    #[error("Invalid deliverable reference")]
-    Invalid,
-    #[error("Deliverable is not part of this final answer")]
-    NotFound,
-    #[error("Deliverable bytes differ from the referenced version")]
-    Changed,
-}
-
-impl From<types::InvalidDeliverableReference> for DeliverableError {
-    // formal: no decision — Convert the reference codec's single refusal to the existing service error.
-    fn from(_: types::InvalidDeliverableReference) -> Self {
-        Self::Invalid
-    }
-}
-
-pub struct AnswerDeliverableService {
-    reads: Arc<AgentReadService>,
-    artifacts: Arc<AgentArtifactService>,
+pub struct AnswerDeliverableService<P: DeliverablePorts> {
+    reads: Arc<P::Reads>,
+    artifacts: Arc<AgentArtifactService<P::Artifacts>>,
     documents: Option<Arc<DocumentService>>,
-    files: Option<Arc<AgentFileService>>,
-    task_store: Option<Arc<dyn super::store::AgentStore>>,
+    files: Option<Arc<P::Files>>,
+    task_store: Option<Arc<P::Tasks>>,
 }
 
 struct VerifiedContent {
@@ -73,8 +47,11 @@ struct VerifiedContent {
     native_media_type: Option<&'static str>,
 }
 
-impl AnswerDeliverableService {
-    pub fn new(reads: Arc<AgentReadService>, artifacts: Arc<AgentArtifactService>) -> Arc<Self> {
+impl<P: DeliverablePorts> AnswerDeliverableService<P> {
+    pub fn new(
+        reads: Arc<P::Reads>,
+        artifacts: Arc<AgentArtifactService<P::Artifacts>>,
+    ) -> Arc<Self> {
         Arc::new(Self {
             reads,
             artifacts,
@@ -94,7 +71,7 @@ impl AnswerDeliverableService {
         })
     }
 
-    pub fn with_files(self: &Arc<Self>, files: Arc<AgentFileService>) -> Arc<Self> {
+    pub fn with_files(self: &Arc<Self>, files: Arc<P::Files>) -> Arc<Self> {
         Arc::new(Self {
             reads: self.reads.clone(),
             artifacts: self.artifacts.clone(),
@@ -104,10 +81,7 @@ impl AnswerDeliverableService {
         })
     }
 
-    pub fn with_task_store(
-        self: &Arc<Self>,
-        store: Arc<dyn super::store::AgentStore>,
-    ) -> Arc<Self> {
+    pub fn with_task_store(self: &Arc<Self>, store: Arc<P::Tasks>) -> Arc<Self> {
         Arc::new(Self {
             reads: self.reads.clone(),
             artifacts: self.artifacts.clone(),
@@ -119,15 +93,23 @@ impl AnswerDeliverableService {
 
     pub async fn describe(
         &self,
-        access: &DeliverableAccess<'_>,
+        access: &DeliverableAccess<'_, Context<P>>,
         agent: &AgentId,
         resource: DeliverableResource,
-    ) -> Result<DeliverableDescription, DeliverableError> {
-        self.reads.read(access.caller, agent).await?;
+    ) -> Result<DeliverableDescription, Error<P>> {
+        self.reads
+            .check_agent(access.caller, agent)
+            .await
+            .map_err(DeliverableError::Answer)?;
         let reference = match &resource {
             DeliverableResource::LiveFile { path } => {
-                let (receipt, bytes) = self
-                    .file(access, agent, path, layer3_adapter::MAX_AGENT_FILE_BYTES)
+                let (size_bytes, sha256, bytes) = self
+                    .file(
+                        access,
+                        agent,
+                        path,
+                        cma_runtime_wire::agent_filesystem::MAX_AGENT_FILE_BYTES,
+                    )
                     .await?;
                 let media_type = media::verified(path, &bytes).into();
                 DeliverableReference {
@@ -135,15 +117,16 @@ impl AnswerDeliverableService {
                     name: types::file_name(path.rsplit('/').next().unwrap_or("deliverable")),
                     resource,
                     media_type,
-                    size_bytes: receipt.size_bytes,
-                    sha256: receipt.sha256,
+                    size_bytes,
+                    sha256,
                 }
             }
             DeliverableResource::AgentArtifact { id } => {
                 let (metadata, _) = self
                     .artifacts
                     .read(access.caller, access.context, access.credential, agent, id)
-                    .await?;
+                    .await
+                    .map_err(DeliverableError::Artifact)?;
                 DeliverableReference {
                     agent_id: agent.clone(),
                     resource,
@@ -186,22 +169,25 @@ impl AnswerDeliverableService {
 
     pub async fn list(
         &self,
-        access: &DeliverableAccess<'_>,
+        access: &DeliverableAccess<'_, Context<P>>,
         agent: &AgentId,
         answer: u64,
-    ) -> Result<AnswerDeliverables, DeliverableError> {
+    ) -> Result<AnswerDeliverables, Error<P>> {
         let (reading, references) = self.references(access, agent, answer).await?;
-        let turn_sequence = reading.turn_sequence;
+        let turn_sequence = self.reads.answer_turn(&reading);
         let mut items = Vec::new();
         for reference in references {
-            let status = status(self.metadata(access, agent, &reference).await);
+            let status = status::<P>(self.metadata(access, agent, &reference).await);
             items.push(AnswerDeliverable {
                 id: reference.id()?,
                 reference,
                 status,
             });
         }
-        self.reads.validate_final_answer(&reading).await?;
+        self.reads
+            .validate_final_answer(&reading)
+            .await
+            .map_err(DeliverableError::Answer)?;
         Ok(AnswerDeliverables {
             agent_id: agent.clone(),
             answer_id: format!("event:{answer}"),
@@ -212,11 +198,11 @@ impl AnswerDeliverableService {
 
     pub async fn inspect(
         &self,
-        access: &DeliverableAccess<'_>,
+        access: &DeliverableAccess<'_, Context<P>>,
         agent: &AgentId,
         answer: u64,
         delivery: &str,
-    ) -> Result<AnswerDeliverable, DeliverableError> {
+    ) -> Result<AnswerDeliverable, Error<P>> {
         Ok(self
             .read_item(access, agent, answer, delivery, true)
             .await?
@@ -226,26 +212,29 @@ impl AnswerDeliverableService {
     // formal: blocked — The final-answer and artifact/file ports are awaited. The proved lookup selects the earliest matching encoded delivery ID before reading bytes.
     pub async fn read_item(
         &self,
-        access: &DeliverableAccess<'_>,
+        access: &DeliverableAccess<'_, Context<P>>,
         agent: &AgentId,
         answer: u64,
         delivery: &str,
         verify: bool,
-    ) -> Result<AnswerDeliverableReading, DeliverableError> {
+    ) -> Result<AnswerDeliverableReading, Error<P>> {
         let (reading, references) = self.references(access, agent, answer).await?;
-        let reference = lookup_reference(references, delivery)?;
-        let status = status(if verify {
+        let reference = lookup_reference::<P>(references, delivery)?;
+        let status = status::<P>(if verify {
             self.bytes(access, agent, &reference)
                 .await
                 .map(|content| content.status)
         } else {
             self.metadata(access, agent, &reference).await
         });
-        self.reads.validate_final_answer(&reading).await?;
+        self.reads
+            .validate_final_answer(&reading)
+            .await
+            .map_err(DeliverableError::Answer)?;
         Ok(AnswerDeliverableReading {
             agent_id: agent.clone(),
             answer_id: format!("event:{answer}"),
-            turn_sequence: reading.turn_sequence,
+            turn_sequence: self.reads.answer_turn(&reading),
             item: AnswerDeliverable {
                 id: reference.id()?,
                 reference,
@@ -256,10 +245,10 @@ impl AnswerDeliverableService {
 
     async fn metadata(
         &self,
-        access: &DeliverableAccess<'_>,
+        access: &DeliverableAccess<'_, Context<P>>,
         agent: &AgentId,
         reference: &DeliverableReference,
-    ) -> Result<DeliverableStatus, DeliverableError> {
+    ) -> Result<DeliverableStatus, Error<P>> {
         let (name, media_type, size_bytes, sha256, status) = match &reference.resource {
             DeliverableResource::LiveFile { path } => {
                 self.files
@@ -272,14 +261,16 @@ impl AnswerDeliverableService {
                         agent,
                         path,
                     )
-                    .await?;
+                    .await
+                    .map_err(DeliverableError::File)?;
                 return Ok(DeliverableStatus::Unchecked);
             }
             DeliverableResource::AgentArtifact { id } => {
                 let metadata = self
                     .artifacts
                     .metadata(access.caller, access.context, access.credential, agent, id)
-                    .await?;
+                    .await
+                    .map_err(DeliverableError::Artifact)?;
                 (
                     metadata.name,
                     metadata.media_type,
@@ -337,32 +328,35 @@ impl AnswerDeliverableService {
     // formal: blocked — The final-answer and artifact/file ports are awaited. Documents selects the first matching reference before the verified content read.
     pub async fn download(
         &self,
-        access: &DeliverableAccess<'_>,
+        access: &DeliverableAccess<'_, Context<P>>,
         agent: &AgentId,
         answer: u64,
         delivery: &str,
-    ) -> Result<(DeliverableReference, Vec<u8>), DeliverableError> {
+    ) -> Result<(DeliverableReference, Vec<u8>), Error<P>> {
         let (reading, references) = self.references(access, agent, answer).await?;
-        let mut reference = lookup_reference(references, delivery)?;
+        let mut reference = lookup_reference::<P>(references, delivery)?;
         let content = self.bytes(access, agent, &reference).await?;
         if let Some(media_type) = content.native_media_type {
             reference.media_type = media_type.into();
         }
-        self.reads.validate_final_answer(&reading).await?;
+        self.reads
+            .validate_final_answer(&reading)
+            .await
+            .map_err(DeliverableError::Answer)?;
         Ok((reference, content.bytes))
     }
 
     async fn references(
         &self,
-        access: &DeliverableAccess<'_>,
+        access: &DeliverableAccess<'_, Context<P>>,
         agent: &AgentId,
         answer: u64,
     ) -> Result<
         (
-            super::agent_reads::AgentFinalAnswer,
+            <P::Reads as DeliverableAnswerReads<Context<P>>>::Answer,
             Vec<DeliverableReference>,
         ),
-        DeliverableError,
+        Error<P>,
     > {
         let reading = self
             .reads
@@ -373,20 +367,21 @@ impl AnswerDeliverableService {
                 agent,
                 answer,
             )
-            .await?;
-        let references = types::references(&reading.message.content, agent)?;
+            .await
+            .map_err(DeliverableError::Answer)?;
+        let references = types::references(self.reads.answer_content(&reading), agent)?;
         Ok((reading, references))
     }
 
     async fn bytes(
         &self,
-        access: &DeliverableAccess<'_>,
+        access: &DeliverableAccess<'_, Context<P>>,
         agent: &AgentId,
         reference: &DeliverableReference,
-    ) -> Result<VerifiedContent, DeliverableError> {
+    ) -> Result<VerifiedContent, Error<P>> {
         let (bytes, status) = match &reference.resource {
             DeliverableResource::LiveFile { path } => {
-                let (_, bytes) = self
+                let (_, _, bytes) = self
                     .file(
                         access,
                         agent,
@@ -395,7 +390,10 @@ impl AnswerDeliverableService {
                     )
                     .await
                     .map_err(|error| match error {
-                        DeliverableError::File(AgentFileError::TooLarge) => {
+                        DeliverableError::File(ref error)
+                            if P::file_failure(error)
+                                == ObservedDeliverableFailure::FileTooLarge =>
+                        {
                             DeliverableError::Changed
                         }
                         error => error,
@@ -406,7 +404,8 @@ impl AnswerDeliverableService {
                 let (_, bytes) = self
                     .artifacts
                     .read(access.caller, access.context, access.credential, agent, id)
-                    .await?;
+                    .await
+                    .map_err(DeliverableError::Artifact)?;
                 (bytes, DeliverableStatus::Ready)
             }
             DeliverableResource::Document { id, revision } => {
@@ -451,11 +450,11 @@ impl AnswerDeliverableService {
 
     async fn file(
         &self,
-        access: &DeliverableAccess<'_>,
+        access: &DeliverableAccess<'_, Context<P>>,
         agent: &AgentId,
         path: &str,
         max_bytes: u64,
-    ) -> Result<(layer3_adapter::AgentFileReadReceipt, Vec<u8>), DeliverableError> {
+    ) -> Result<(u64, String, Vec<u8>), Error<P>> {
         let files = self.files.as_ref().ok_or(DeliverableError::Unavailable)?;
         let receipt = files
             .read(
@@ -466,24 +465,23 @@ impl AnswerDeliverableService {
                 path,
                 max_bytes,
             )
-            .await?;
-        if !deliverable_receipt_path_agrees(path, &receipt.path) {
+            .await
+            .map_err(DeliverableError::File)?;
+        let (actual_path, size_bytes, sha256) = files.receipt(&receipt);
+        if !deliverable_receipt_path_agrees(path, actual_path) {
             return Err(DeliverableError::Invalid);
         }
-        let bytes = receipt
-            .content()
-            .map_err(layer3_adapter::AdapterError::from)
-            .map_err(AgentFileError::from)?;
-        Ok((receipt, bytes))
+        let bytes = files.content(&receipt).map_err(DeliverableError::File)?;
+        Ok((size_bytes, sha256.into(), bytes))
     }
 }
 
 // formal: blocked — DeliverableReference::id serializes and hashes each observed reference.
 // Documents selects the first matching index before the temporary list is dropped.
-fn lookup_reference(
+fn lookup_reference<P: DeliverablePorts>(
     mut references: Vec<DeliverableReference>,
     delivery: &str,
-) -> Result<DeliverableReference, DeliverableError> {
+) -> Result<DeliverableReference, Error<P>> {
     let index = first_matching_reference(references.len(), |index| {
         references[index].id().is_ok_and(|id| id == delivery)
     })
@@ -492,21 +490,20 @@ fn lookup_reference(
 }
 
 // formal: blocked — Layer 2 reader errors expose file and resource-access failure variants. Documents maps the observed variant to the public status.
-fn status(result: Result<DeliverableStatus, DeliverableError>) -> DeliverableStatus {
-    use crate::resource_access::AccessError;
+fn status<P: DeliverablePorts>(result: Result<DeliverableStatus, Error<P>>) -> DeliverableStatus {
     use ObservedDeliverableFailure::*;
     deliverable_read_status(result.map_err(|error| match error {
         DeliverableError::Changed => ContentChanged,
-        DeliverableError::File(AgentFileError::NotFound) => FileMissing,
-        DeliverableError::File(AgentFileError::TooLarge) => FileTooLarge,
-        DeliverableError::File(AgentFileError::NotReady) => FileNotReady,
-        DeliverableError::File(AgentFileError::Access(ResourceAccessError::Access(
-            AccessError::NotFound | AccessError::Forbidden,
-        ))) => FileAccessRefused,
+        DeliverableError::File(error) => P::file_failure(&error),
         DeliverableError::Document(DocumentError::NotFound) => DocumentMissing,
-        DeliverableError::Artifact(ResourceAccessError::Access(
-            AccessError::NotFound | AccessError::Forbidden,
-        )) => ArtifactAccessRefused,
+        DeliverableError::Artifact(error) if P::artifact_refused(&error) => ArtifactAccessRefused,
         _ => Other,
     }))
 }
+
+type Context<P> = <<P as DeliverablePorts>::Artifacts as ArtifactAccess>::Context;
+type Error<P> = DeliverableError<
+    <<P as DeliverablePorts>::Reads as DeliverableAnswerReads<Context<P>>>::Error,
+    <<P as DeliverablePorts>::Artifacts as ArtifactAccess>::Error,
+    <<P as DeliverablePorts>::Files as DeliverableFiles<Context<P>>>::Error,
+>;

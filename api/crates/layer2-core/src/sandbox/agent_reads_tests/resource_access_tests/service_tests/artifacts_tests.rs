@@ -149,7 +149,7 @@ async fn artifact_page_refuses_a_repeated_lookahead() {
 struct RepeatedArtifactLookahead(Arc<InMemorySandboxStore>);
 
 #[async_trait::async_trait]
-impl AgentArtifactStore for RepeatedArtifactLookahead {
+impl AgentArtifactStore<ResourceAccessService> for RepeatedArtifactLookahead {
     async fn publish_artifact(
         &self,
         request: &ArtifactPublication,
@@ -461,7 +461,7 @@ struct BufferedArtifacts {
     gate_read: bool,
 }
 #[async_trait::async_trait]
-impl AgentArtifactStore for BufferedArtifacts {
+impl AgentArtifactStore<ResourceAccessService> for BufferedArtifacts {
     async fn publish_artifact(
         &self,
         request: &ArtifactPublication,

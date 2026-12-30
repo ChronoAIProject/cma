@@ -1,85 +1,71 @@
-use cma_documents::agent_artifact_admission::has_artifact_capacity;
-use cma_documents::agent_artifact_store_page::{artifact_store_page, artifact_store_row_matches};
+use std::collections::HashMap;
 
 use super::*;
-use crate::resource_access::{ResourceAccessError, ResourceAccessStoreError};
-use crate::sandbox::agent_artifacts::*;
+use crate::{
+    agent_artifact_admission::has_artifact_capacity,
+    agent_artifact_store_page::{artifact_store_row_matches, ArtifactStorePage},
+};
 
-#[async_trait]
-impl AgentArtifactStore for InMemorySandboxStore {
-    async fn agent_artifact_metadata(
-        &self,
-        binding: &ArtifactBinding,
-        id: &str,
-    ) -> Result<Option<StoredAgentArtifactMetadata>, ResourceAccessStoreError> {
-        Ok(self
-            .lock()
-            .agent_artifacts
-            .get(id)
-            .filter(|row| &row.binding == binding)
-            .map(StoredAgentArtifact::metadata_record))
-    }
+// formal: blocked — HashMap::get supplies the retained row. Binding determines whether its metadata belongs to this read.
+pub fn artifact_metadata_from_table<A: ArtifactAudit>(
+    rows: &HashMap<String, StoredAgentArtifact<A>>,
+    binding: &ArtifactBinding,
+    id: &str,
+) -> Option<StoredAgentArtifactMetadata<A>> {
+    rows.get(id)
+        .filter(|row| &row.binding == binding)
+        .map(StoredAgentArtifact::metadata_record)
+}
 
-    async fn publish_artifact(
-        &self,
-        request: &ArtifactPublication,
-    ) -> Result<StoredAgentArtifact, ResourceAccessError> {
-        let mut state = self.lock();
-        let snapshot = super::resource_access::snapshot(&state, &request.target())?;
-        request.validate_snapshot(&snapshot)?;
-        if let Some(old) = state.agent_artifacts.get(&request.record().metadata.id) {
-            return request.replay(old.clone());
-        }
-        let count = state
-            .agent_artifacts
-            .values()
-            .filter(|value| value.binding.agent_id == request.record().binding.agent_id)
-            .count();
-        if !has_artifact_capacity(count as u64) {
-            return Err(ResourceAccessStoreError::Capacity.into());
-        }
-        request.record().content()?;
-        request.require_current()?;
-        state.agent_artifacts.insert(
-            request.record().metadata.id.clone(),
-            request.record().clone(),
-        );
-        Ok(request.record().clone())
+/// Run the insert under the lock that supplied the live snapshot.
+pub fn publish_to_artifact_table<A: ArtifactAccess>(
+    rows: &mut HashMap<String, StoredAgentArtifact<A::Audit>>,
+    snapshot: &A::Snapshot,
+    request: &ArtifactPublication<A>,
+) -> Result<StoredAgentArtifact<A::Audit>, A::Error> {
+    request.validate_snapshot(snapshot)?;
+    if let Some(old) = rows.get(&request.record().metadata.id) {
+        return request.replay(old.clone());
     }
-    // formal: blocked — The in-memory lock and allocator supply stored rows. Documents gives the exclusive selection and lookahead bound; sorting retains ID order.
-    async fn agent_artifacts(
-        &self,
-        binding: &ArtifactBinding,
-        page: &ArtifactPageRequest,
-    ) -> Result<Vec<StoredAgentArtifactMetadata>, ResourceAccessStoreError> {
-        page.validate()?;
-        let page = artifact_store_page(page.limit, page.cursor.as_deref());
-        let state = self.lock();
-        let mut rows: Vec<_> = state
-            .agent_artifacts
-            .values()
-            .filter(|row| {
-                artifact_store_row_matches(&row.binding == binding, &row.metadata.id, page.cursor)
-            })
-            .map(StoredAgentArtifact::metadata_record)
-            .collect();
-        rows.sort_by(|a, b| a.metadata.id.cmp(&b.metadata.id));
-        rows.truncate(page.take);
-        Ok(rows)
+    let count = rows
+        .values()
+        .filter(|value| value.binding.agent_id == request.record().binding.agent_id)
+        .count();
+    if !has_artifact_capacity(count as u64) {
+        return Err(A::StoreError::from(ArtifactStoreFailure::Capacity).into());
     }
-    async fn agent_artifact(
-        &self,
-        binding: &ArtifactBinding,
-        id: &str,
-    ) -> Result<Option<StoredAgentArtifact>, ResourceAccessStoreError> {
-        #[cfg(test)]
-        self.artifact_body_reads
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        Ok(self
-            .lock()
-            .agent_artifacts
-            .get(id)
-            .filter(|row| &row.binding == binding)
-            .cloned())
-    }
+    request.record().content()?;
+    request.require_current()?;
+    rows.insert(
+        request.record().metadata.id.clone(),
+        request.record().clone(),
+    );
+    Ok(request.record().clone())
+}
+
+// formal: blocked — HashMap::values supplies retained rows. The proved page rules bound selection and lookahead before truncation.
+pub fn artifact_page_from_table<A: ArtifactAudit>(
+    rows: &HashMap<String, StoredAgentArtifact<A>>,
+    binding: &ArtifactBinding,
+    page: ArtifactStorePage<'_>,
+) -> Vec<StoredAgentArtifactMetadata<A>> {
+    let mut rows: Vec<_> = rows
+        .values()
+        .filter(|row| {
+            artifact_store_row_matches(&row.binding == binding, &row.metadata.id, page.cursor)
+        })
+        .map(StoredAgentArtifact::metadata_record)
+        .collect();
+    rows.sort_by(|a, b| a.metadata.id.cmp(&b.metadata.id));
+    rows.truncate(page.take);
+    rows
+}
+
+// formal: blocked — HashMap::get supplies the retained row. Binding determines whether its bytes belong to this read.
+pub fn artifact_from_table<A: ArtifactAudit>(
+    rows: &HashMap<String, StoredAgentArtifact<A>>,
+    binding: &ArtifactBinding,
+    id: &str,
+) -> Option<StoredAgentArtifact<A>> {
+    rows.get(id).filter(|row| &row.binding == binding).cloned()
 }

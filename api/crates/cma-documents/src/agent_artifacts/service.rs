@@ -1,59 +1,54 @@
 use std::{sync::Arc, time::SystemTime};
 
-use cma_documents::agent_artifact_admission::valid_artifact_publication_key;
-use cma_documents::agent_artifact_authority::{
-    permits_artifact_publication, ArtifactPublicationActor,
-};
-use cma_documents::agent_artifact_policy::{validate_artifact_lookup, validate_artifact_page_row};
-use cma_documents::rules::{page_cursor, page_window};
+use crate::agent_artifact_admission::valid_artifact_publication_key;
+use crate::agent_artifact_authority::{permits_artifact_publication, ArtifactPublicationActor};
+use crate::agent_artifact_policy::{validate_artifact_lookup, validate_artifact_page_row};
+use crate::rules::{page_cursor, page_window};
 
 use super::*;
-use crate::resource_access::{
-    AccessError, AccessPurpose, AuthorizedResource, CallerContext, ResourceAccessError,
-    ResourceAccessService, ResourceAccessStoreError, ResourceActor, ResourceCapability,
-    ResourceTarget,
+use cma_types::{
+    resource_access::{
+        AccessError, AccessPurpose, ResourceActor, ResourceCapability, ResourceTarget,
+    },
+    AgentId, Caller,
 };
-use crate::{AgentId, Caller};
 
-pub struct AgentArtifactService {
-    store: Arc<dyn AgentArtifactStore>,
-    access: Arc<ResourceAccessService>,
+pub struct AgentArtifactService<A: ArtifactAccess> {
+    store: Arc<dyn AgentArtifactStore<A>>,
+    access: Arc<A>,
 }
-impl AgentArtifactService {
+impl<A: ArtifactAccess> AgentArtifactService<A> {
     // formal: blocked — AgentArtifactStore::agent_artifact_metadata and the live authority recheck are awaited. The proved lookup rule binds the requested ID to the returned row.
     pub async fn metadata(
         &self,
         caller: &Caller,
-        context: Option<&CallerContext>,
+        context: Option<&A::Context>,
         credential: Option<&str>,
         id: &AgentId,
         artifact_id: &str,
-    ) -> Result<AgentArtifactMetadata, ResourceAccessError> {
-        tokio::time::timeout(ArtifactPublication::LIFETIME, async {
+    ) -> Result<AgentArtifactMetadata, A::Error> {
+        tokio::time::timeout(ArtifactPublication::<A>::LIFETIME, async {
             let authorized = self.authorize(caller, context, credential, id).await?;
             if !valid_artifact_id(artifact_id) {
-                return Err(ResourceAccessStoreError::NotFound.into());
+                return Err(A::StoreError::from(ArtifactStoreFailure::NotFound).into());
             }
-            let binding = ArtifactBinding::from_snapshot(&authorized.snapshot)?;
+            let binding = ArtifactBinding::from_snapshot(self.access.snapshot(&authorized))?;
             let row = self
                 .store
                 .agent_artifact_metadata(&binding, artifact_id)
                 .await?
-                .ok_or(ResourceAccessStoreError::NotFound)?;
+                .ok_or(A::StoreError::from(ArtifactStoreFailure::NotFound))?;
             row.validate()?;
             validate_artifact_lookup(&row.metadata.id, artifact_id, row.binding == binding)
-                .map_err(|_| ResourceAccessStoreError::Corrupt)?;
+                .map_err(|_| A::StoreError::from(ArtifactStoreFailure::Corrupt))?;
             self.finish(&authorized, id).await?;
             Ok(row.metadata)
         })
         .await
-        .map_err(|_| ResourceAccessStoreError::Unavailable)?
+        .map_err(|_| A::StoreError::from(ArtifactStoreFailure::Unavailable))?
     }
 
-    pub fn new(
-        store: Arc<dyn AgentArtifactStore>,
-        access: Arc<ResourceAccessService>,
-    ) -> Arc<Self> {
+    pub fn new(store: Arc<dyn AgentArtifactStore<A>>, access: Arc<A>) -> Arc<Self> {
         Arc::new(Self { store, access })
     }
 
@@ -63,25 +58,25 @@ impl AgentArtifactService {
     pub async fn publish(
         &self,
         caller: &Caller,
-        context: Option<&CallerContext>,
+        context: Option<&A::Context>,
         credential: Option<&str>,
         agent_id: &AgentId,
         key: &str,
         body: PublishAgentArtifact,
-    ) -> Result<AgentArtifactMetadata, ResourceAccessError> {
+    ) -> Result<AgentArtifactMetadata, A::Error> {
         let started_at = SystemTime::now();
-        let deadline = tokio::time::Instant::now() + ArtifactPublication::LIFETIME;
+        let deadline = tokio::time::Instant::now() + ArtifactPublication::<A>::LIFETIME;
         if !valid_artifact_publication_key(key.as_bytes()) {
-            return Err(ResourceAccessStoreError::Invalid.into());
+            return Err(A::StoreError::from(ArtifactStoreFailure::Invalid).into());
         }
-        let bytes = body.content().map_err(ResourceAccessStoreError::from)?;
+        let bytes = body.content().map_err(A::StoreError::from)?;
         let target = ResourceTarget::Agent {
             agent_id: agent_id.clone(),
         };
         let (authorized, actor) = if let Some(context) = context {
-            let caller_matches = caller == &context.caller;
-            let valid_principal = caller_matches && context.validate_principal();
-            let actor = match &context.actor {
+            let caller_matches = caller == self.access.caller(context);
+            let valid_principal = caller_matches && self.access.valid_principal(context);
+            let actor = match self.access.actor(context) {
                 ResourceActor::Human { subject } => {
                     ArtifactPublicationActor::Human(subject.as_str())
                 }
@@ -114,7 +109,7 @@ impl AgentArtifactService {
                         AccessPurpose::Mutation { started_at },
                     )
                     .await?,
-                context.actor.clone(),
+                self.access.actor(context).clone(),
             )
         } else {
             (
@@ -126,14 +121,18 @@ impl AgentArtifactService {
                 },
             )
         };
-        let binding = ArtifactBinding::from_snapshot(&authorized.snapshot)?;
-        let authorization =
-            authorized.authorization_audit(&actor, &target, ResourceCapability::ManageSharing)?;
+        let binding = ArtifactBinding::from_snapshot(self.access.snapshot(&authorized))?;
+        let authorization = self.access.audit(
+            &authorized,
+            &actor,
+            &target,
+            ResourceCapability::ManageSharing,
+        )?;
         let id = format!(
             "art_{}",
             super::types::digest(
                 &serde_json::to_vec(&("agent-artifact-v1", &binding, key,))
-                    .map_err(|_| ResourceAccessStoreError::Invalid)?
+                    .map_err(|_| A::StoreError::from(ArtifactStoreFailure::Invalid))?
             )
         );
         let record = StoredAgentArtifact {
@@ -144,7 +143,7 @@ impl AgentArtifactService {
                 media_type: body.media_type,
                 size_bytes: bytes.len() as u64,
                 sha256: super::types::digest(&bytes),
-                created_at: authorization.captured_at.clone(),
+                created_at: authorization.fields().captured_at.into(),
             },
             binding,
             authorization,
@@ -152,13 +151,14 @@ impl AgentArtifactService {
         };
         record.content()?;
         let publication = ArtifactPublication {
+            access: self.access.clone(),
             authorized,
             record,
             deadline,
         };
         let value = tokio::time::timeout_at(deadline, self.store.publish_artifact(&publication))
             .await
-            .map_err(|_| ResourceAccessStoreError::Unavailable)??;
+            .map_err(|_| A::StoreError::from(ArtifactStoreFailure::Unavailable))??;
         Ok(value.metadata)
     }
 
@@ -166,36 +166,36 @@ impl AgentArtifactService {
     pub async fn list(
         &self,
         caller: &Caller,
-        context: Option<&CallerContext>,
+        context: Option<&A::Context>,
         credential: Option<&str>,
         id: &AgentId,
         page: &ArtifactPageRequest,
-    ) -> Result<super::super::store::Page<AgentArtifactMetadata>, ResourceAccessError> {
-        tokio::time::timeout(ArtifactPublication::LIFETIME, async {
+    ) -> Result<A::Page, A::Error> {
+        tokio::time::timeout(ArtifactPublication::<A>::LIFETIME, async {
             let authorized = self.authorize(caller, context, credential, id).await?;
-            page.validate().map_err(ResourceAccessStoreError::from)?;
-            let binding = ArtifactBinding::from_snapshot(&authorized.snapshot)?;
+            page.validate().map_err(A::StoreError::from)?;
+            let binding = ArtifactBinding::from_snapshot(self.access.snapshot(&authorized))?;
             let rows = self.store.agent_artifacts(&binding, page).await?;
             let limit = usize::from(page.limit);
-            let cursor_at =
-                page_cursor(rows.len(), limit).map_err(|_| ResourceAccessStoreError::Corrupt)?;
+            let cursor_at = page_cursor(rows.len(), limit)
+                .map_err(|_| A::StoreError::from(ArtifactStoreFailure::Corrupt))?;
             let mut previous = page.cursor.as_deref();
             for row in &rows {
                 row.validate()?;
                 validate_artifact_page_row(&row.metadata.id, previous, row.binding == binding)
-                    .map_err(|_| ResourceAccessStoreError::Corrupt)?;
+                    .map_err(|_| A::StoreError::from(ArtifactStoreFailure::Corrupt))?;
                 previous = Some(&row.metadata.id);
             }
             let next = cursor_at.map(|index| rows[index].metadata.id.clone());
             let (rows, _) = page_window(rows, limit);
             self.finish(&authorized, id).await?;
-            Ok(super::super::store::Page {
+            Ok(self.access.page(AgentArtifactPage {
                 items: rows.into_iter().map(|row| row.metadata).collect(),
                 next,
-            })
+            }))
         })
         .await
-        .map_err(|_| ResourceAccessStoreError::Unavailable)?
+        .map_err(|_| A::StoreError::from(ArtifactStoreFailure::Unavailable))?
     }
 
     /// Returns buffered verified bytes only after the original authority and
@@ -204,44 +204,44 @@ impl AgentArtifactService {
     pub async fn read(
         &self,
         caller: &Caller,
-        context: Option<&CallerContext>,
+        context: Option<&A::Context>,
         credential: Option<&str>,
         id: &AgentId,
         artifact_id: &str,
-    ) -> Result<(AgentArtifactMetadata, Vec<u8>), ResourceAccessError> {
-        tokio::time::timeout(ArtifactPublication::LIFETIME, async {
+    ) -> Result<(AgentArtifactMetadata, Vec<u8>), A::Error> {
+        tokio::time::timeout(ArtifactPublication::<A>::LIFETIME, async {
             let authorized = self.authorize(caller, context, credential, id).await?;
             if !valid_artifact_id(artifact_id) {
-                return Err(ResourceAccessStoreError::NotFound.into());
+                return Err(A::StoreError::from(ArtifactStoreFailure::NotFound).into());
             }
-            let binding = ArtifactBinding::from_snapshot(&authorized.snapshot)?;
+            let binding = ArtifactBinding::from_snapshot(self.access.snapshot(&authorized))?;
             let row = self
                 .store
                 .agent_artifact(&binding, artifact_id)
                 .await?
-                .ok_or(ResourceAccessStoreError::NotFound)?;
+                .ok_or(A::StoreError::from(ArtifactStoreFailure::NotFound))?;
             validate_artifact_lookup(&row.metadata.id, artifact_id, row.binding == binding)
-                .map_err(|_| ResourceAccessStoreError::Corrupt)?;
+                .map_err(|_| A::StoreError::from(ArtifactStoreFailure::Corrupt))?;
             let bytes = row.content()?;
             self.finish(&authorized, id).await?;
             Ok((row.metadata, bytes))
         })
         .await
-        .map_err(|_| ResourceAccessStoreError::Unavailable)?
+        .map_err(|_| A::StoreError::from(ArtifactStoreFailure::Unavailable))?
     }
 
     async fn authorize(
         &self,
         caller: &Caller,
-        context: Option<&CallerContext>,
+        context: Option<&A::Context>,
         credential: Option<&str>,
         id: &AgentId,
-    ) -> Result<AuthorizedResource, ResourceAccessError> {
+    ) -> Result<A::Authority, A::Error> {
         let target = ResourceTarget::Agent {
             agent_id: id.clone(),
         };
         if let Some(context) = context {
-            if caller != &context.caller {
+            if caller != self.access.caller(context) {
                 return Err(AccessError::NotFound.into());
             }
             self.access
@@ -259,11 +259,7 @@ impl AgentArtifactService {
                 .await
         }
     }
-    async fn finish(
-        &self,
-        authorized: &AuthorizedResource,
-        id: &AgentId,
-    ) -> Result<(), ResourceAccessError> {
+    async fn finish(&self, authorized: &A::Authority, id: &AgentId) -> Result<(), A::Error> {
         let current = self
             .access
             .current_read_snapshot(
@@ -275,9 +271,9 @@ impl AgentArtifactService {
             )
             .await?;
         if ArtifactBinding::from_snapshot(&current)?
-            != ArtifactBinding::from_snapshot(&authorized.snapshot)?
+            != ArtifactBinding::from_snapshot(self.access.snapshot(authorized))?
         {
-            return Err(ResourceAccessStoreError::Conflict.into());
+            return Err(A::StoreError::from(ArtifactStoreFailure::Conflict).into());
         }
         Ok(())
     }

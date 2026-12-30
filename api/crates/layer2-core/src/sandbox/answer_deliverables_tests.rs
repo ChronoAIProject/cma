@@ -762,7 +762,7 @@ async fn agent_deliverable_paths_resolve_within_the_agents_own_worktree() {
     });
     let describe = |path: &str| {
         service.describe_for_agent(
-            &auth,
+            &auth as &dyn crate::sandbox::agent_access_tool::AgentAccessToolAuthenticator,
             "capability",
             DeliverableResource::LiveFile { path: path.into() },
         )

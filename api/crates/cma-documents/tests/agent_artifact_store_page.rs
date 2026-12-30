@@ -19,3 +19,109 @@ fn storage_page_excludes_other_bindings_and_repeated_cursors() {
     assert!(!artifact_store_row_matches(false, "art_b", Some("art_a")));
     assert!(!artifact_store_row_matches(false, "art_b", None));
 }
+
+#[test]
+fn retained_artifact_table_returns_only_the_requested_binding_and_lookahead() {
+    use cma_documents::agent_artifacts::{
+        artifact_from_table, artifact_metadata_from_table, artifact_page_from_table,
+        AgentArtifactMetadata, ArtifactAudit, ArtifactAuditFields, ArtifactBinding,
+        ArtifactStoreFailure, StoredAgentArtifact,
+    };
+    use cma_types::{
+        resource_access::{ResourceActor, ResourceCapability, ResourceOwner, ResourceTarget},
+        AgentId, SandboxId, SubjectId, WorkspaceId, WorktreeId,
+    };
+    use std::collections::HashMap;
+
+    #[derive(Clone)]
+    struct Audit {
+        target: ResourceTarget,
+        owner: ResourceOwner,
+        actor: ResourceActor,
+        sandbox: SandboxId,
+    }
+
+    impl ArtifactAudit for Audit {
+        type Error = ArtifactStoreFailure;
+
+        fn fields(&self) -> ArtifactAuditFields<'_> {
+            ArtifactAuditFields {
+                target: &self.target,
+                owner: &self.owner,
+                actor: &self.actor,
+                sandbox_id: &self.sandbox,
+                sandbox_created_at: "2026-01-01T00:00:00Z",
+                capability: ResourceCapability::ManageSharing,
+                captured_at: "2026-01-01T00:00:00Z",
+            }
+        }
+
+        fn validate(&self) -> Result<(), Self::Error> {
+            Ok(())
+        }
+    }
+
+    let subject = SubjectId::new("fixture");
+    let binding = ArtifactBinding {
+        sandbox_id: SandboxId("sandbox".into()),
+        sandbox_created_at: "2026-01-01T00:00:00Z".into(),
+        workspace_id: WorkspaceId("workspace".into()),
+        workspace_created_at: "2026-01-01T00:00:00Z".into(),
+        worktree_id: WorktreeId("worktree".into()),
+        worktree_identity_sha256: "worktree-identity".into(),
+        agent_id: AgentId("agent".into()),
+        agent_created_at: "2026-01-01T00:00:00Z".into(),
+        owner: ResourceOwner::Person {
+            subject: subject.clone(),
+        },
+    };
+    let audit = Audit {
+        target: ResourceTarget::Agent {
+            agent_id: binding.agent_id.clone(),
+        },
+        owner: binding.owner.clone(),
+        actor: ResourceActor::Human { subject },
+        sandbox: binding.sandbox_id.clone(),
+    };
+    let mut different = binding.clone();
+    different.agent_created_at = "2026-01-02T00:00:00Z".into();
+    let rows: HashMap<_, _> = [
+        ("art_f", &binding),
+        ("art_c", &binding),
+        ("art_b", &different),
+        ("art_a", &binding),
+        ("art_d", &binding),
+    ]
+    .into_iter()
+    .map(|(id, binding)| {
+        (
+            id.to_owned(),
+            StoredAgentArtifact {
+                metadata: AgentArtifactMetadata {
+                    id: id.into(),
+                    agent_id: binding.agent_id.clone(),
+                    name: "report.txt".into(),
+                    media_type: "text/plain".into(),
+                    size_bytes: 7,
+                    sha256: "fixture-digest".into(),
+                    created_at: "2026-01-01T00:00:00Z".into(),
+                },
+                binding: binding.clone(),
+                content_base64: "retained bytes".into(),
+                authorization: audit.clone(),
+            },
+        )
+    })
+    .collect();
+    let page = artifact_page_from_table(&rows, &binding, artifact_store_page(1, Some("art_a")));
+    let ids: Vec<_> = page.iter().map(|row| row.metadata.id.as_str()).collect();
+    assert_eq!(ids, ["art_c", "art_d"]);
+    assert!(artifact_metadata_from_table(&rows, &binding, "art_b").is_none());
+    assert!(artifact_from_table(&rows, &binding, "art_b").is_none());
+    assert_eq!(
+        artifact_from_table(&rows, &different, "art_b")
+            .unwrap()
+            .content_base64,
+        "retained bytes"
+    );
+}
