@@ -1672,7 +1672,7 @@ fn pinned_agent_roster_uses_original_slots_and_stops_at_the_first_refusal() {
 
     fn revision(id: &str) -> AgentProfileRevision {
         AgentProfileRevision {
-            profile_id: AgentProfileId::new(id),
+            profile_id: AgentProfileId(id.to_owned()),
             revision: 1,
             digest: "fixture".into(),
             published_at: "2026-01-01T00:00:00Z".into(),
