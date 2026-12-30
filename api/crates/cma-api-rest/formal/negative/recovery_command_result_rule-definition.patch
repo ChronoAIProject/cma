@@ -1,0 +1,7 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -208,3 +208,3 @@
+     &&& (timed.is_ok() ==> timed == Ok(result))
+-    &&& (timed.is_err() ==> result == Err(unavailable))
++    &&& (timed.is_err() ==> result.is_err())
+ }

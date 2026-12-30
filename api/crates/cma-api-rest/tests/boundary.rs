@@ -422,7 +422,7 @@ async fn account_deletion_problem_preserves_exact_http_metadata() {
     }
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn capacity_recovery_rejects_scoped_credentials_and_foreign_request_identity() {
     use std::{
         sync::{
@@ -446,12 +446,14 @@ async fn capacity_recovery_rejects_scoped_credentials_and_foreign_request_identi
             CapacityRecoveryDisposition,
         },
     };
+    use tokio::sync::oneshot;
     use tower::ServiceExt;
 
     #[derive(Default)]
     struct RecoveryCommands {
         status_calls: AtomicUsize,
         status_refusal: std::sync::Mutex<Option<RecoveryError>>,
+        status_wait: std::sync::Mutex<Option<oneshot::Receiver<()>>>,
     }
 
     #[async_trait::async_trait]
@@ -469,6 +471,10 @@ async fn capacity_recovery_rejects_scoped_credentials_and_foreign_request_identi
                 assert_eq!(request.failure_seq, 7);
             }
             self.status_calls.fetch_add(1, Ordering::Relaxed);
+            let status_wait = self.status_wait.lock().unwrap().take();
+            if let Some(wait) = status_wait {
+                wait.await.unwrap();
+            }
             if let Some(error) = self.status_refusal.lock().unwrap().take() {
                 return Err(error);
             }
@@ -608,6 +614,44 @@ async fn capacity_recovery_rejects_scoped_credentials_and_foreign_request_identi
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(service.status_calls.load(Ordering::Relaxed), 2);
 
+    let (release_status, wait) = oneshot::channel();
+    *service.status_wait.lock().unwrap() = Some(wait);
+    let live = CredentialSource::Independent {
+        expires_at: Some(SystemTime::now() + Duration::from_secs(60)),
+    };
+    let response = tokio::time::timeout(
+        Duration::from_secs(120),
+        router.clone().oneshot(request(None, Some(live), false)),
+    )
+    .await
+    .expect("the command must stop when the credential expires")
+    .unwrap();
+    assert_eq!(service.status_calls.load(Ordering::Relaxed), 3);
+    assert!(
+        release_status.is_closed(),
+        "the pending status command must be dropped"
+    );
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        response.headers()[header::CACHE_CONTROL],
+        "private, no-store"
+    );
+    assert_eq!(
+        response.headers()[header::CONTENT_TYPE],
+        "application/problem+json"
+    );
+    let body = to_bytes(response.into_body(), 4_096).await.unwrap();
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
+        json!({
+            "type": "https://spec.chrono-ai.fun/cma/1.0/problems/capacity-recovery",
+            "title": "capacity recovery",
+            "status": 503,
+            "code": "capacity_recovery_unavailable",
+            "detail": "Retry the unchanged original request to reconcile its outcome.",
+        }),
+    );
+
     for (refusal, status, code, detail) in [
         (RecoveryError::Unauthorized, 404, "capacity_recovery_unavailable", "Agent recovery is unavailable."),
         (RecoveryError::Disabled, 409, "capacity_recovery_disabled", "New capacity recovery admission is disabled."),
@@ -617,26 +661,265 @@ async fn capacity_recovery_rejects_scoped_credentials_and_foreign_request_identi
         (RecoveryError::InvalidEvidence, 409, "capacity_recovery_conflict", "Current recovery prerequisites do not permit this operation."),
         (RecoveryError::Disposition(CapacityRecoveryDisposition::ParentNotReady), 409, "capacity_recovery_conflict", "Current recovery prerequisites do not permit this operation."),
     ] {
-        *service.status_refusal.lock().unwrap() = Some(refusal);
-        let response = router.clone().oneshot(request(None, None, false)).await.unwrap();
-        assert_eq!(response.status().as_u16(), status);
-        assert_eq!(response.headers()[header::CONTENT_TYPE], "application/problem+json");
-        let body = to_bytes(response.into_body(), 4_096).await.unwrap();
-        assert_eq!(serde_json::from_slice::<serde_json::Value>(&body).unwrap(), json!({
-            "type": "https://spec.chrono-ai.fun/cma/1.0/problems/capacity-recovery",
-            "title": "capacity recovery",
-            "status": status,
-            "code": code,
-            "detail": detail,
-        }));
+        let live = CredentialSource::Independent {
+            expires_at: Some(SystemTime::now() + Duration::from_secs(60)),
+        };
+        for source in [None, Some(live)] {
+            *service.status_refusal.lock().unwrap() = Some(refusal.clone());
+            let response = router
+                .clone()
+                .oneshot(request(None, source, false))
+                .await
+                .unwrap();
+            assert_eq!(response.status().as_u16(), status);
+            assert_eq!(
+                response.headers()[header::CONTENT_TYPE],
+                "application/problem+json",
+            );
+            let body = to_bytes(response.into_body(), 4_096).await.unwrap();
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
+                json!({
+                    "type": "https://spec.chrono-ai.fun/cma/1.0/problems/capacity-recovery",
+                    "title": "capacity recovery",
+                    "status": status,
+                    "code": code,
+                    "detail": detail,
+                }),
+            );
+        }
     }
+}
+
+#[test]
+fn admin_admission_command_preserves_authority_service_and_json_precedence() {
+    use cma_api_rest::plan_admin_admission_command;
+    use cma_types::CoreError;
+
+    for service in [None, Some("exact service")] {
+        for body in [None, Some((41u64, "exact reason"))] {
+            assert_eq!(
+                plan_admin_admission_command(
+                    Err(CoreError::Forbidden),
+                    service,
+                    body,
+                    "service unavailable",
+                    "invalid body",
+                ),
+                Err(CoreError::Forbidden),
+            );
+        }
+    }
+    let run = |service, body| {
+        plan_admin_admission_command(Ok(()), service, body, "service unavailable", "invalid body")
+    };
+    assert_eq!(
+        run(None, None),
+        Err(CoreError::RuntimeUnavailable("service unavailable".into()))
+    );
+    assert_eq!(
+        run(None, Some((41, "exact reason"))),
+        Err(CoreError::RuntimeUnavailable("service unavailable".into()))
+    );
+    assert_eq!(
+        run(Some("exact service"), None),
+        Err(CoreError::InvalidRequest("invalid body".into()))
+    );
+    assert_eq!(
+        run(Some("exact service"), Some((41, "exact reason"))),
+        Ok(("exact service", (41, "exact reason")))
+    );
+}
+
+#[test]
+fn activity_cursor_binds_the_filter_and_preserves_the_exact_position() {
+    use cma_api_rest::{
+        activity_cursor_evidence, activity_cursor_position, activity_filter_query, ActivityCursor,
+    };
+    use cma_types::{ActivityAction, ActivityChannel, ActivityQuery, ActivityResult, SubjectId};
+
+    let query = ActivityQuery {
+        actor: Some(SubjectId::new("operator")),
+        action: Some(ActivityAction::Read),
+        result: Some(ActivityResult::Refused),
+        channel: Some(ActivityChannel::Web),
+        recorded_from: Some("2026-01-01T00:00:00Z".into()),
+        recorded_before: Some("2026-02-01T00:00:00Z".into()),
+        exclude_successful_reads: true,
+        requests_only: true,
+        limit: 2,
+        cursor: Some("123:act_fixture".into()),
+    };
+    assert_eq!(
+        activity_filter_query(query.clone()),
+        ActivityQuery {
+            limit: 50,
+            cursor: None,
+            ..query.clone()
+        },
+    );
+    let cursor = "v2:filtré:123:act_fixture";
+    assert_eq!(
+        activity_cursor_evidence(cursor.as_bytes()),
+        ActivityCursor::Versioned {
+            binding: "filtré".as_bytes(),
+            position_start: 11,
+        },
+    );
+    assert_eq!(
+        activity_cursor_position(
+            &query,
+            "filtré".as_bytes(),
+            activity_cursor_evidence(cursor.as_bytes()),
+        ),
+        Some(11),
+    );
+    assert_eq!(
+        activity_cursor_position(
+            &query,
+            b"other",
+            activity_cursor_evidence(cursor.as_bytes())
+        ),
+        None,
+    );
+    assert_eq!(
+        activity_cursor_evidence(b"v2::"),
+        ActivityCursor::Versioned {
+            binding: b"",
+            position_start: 4
+        },
+    );
+    assert_eq!(
+        activity_cursor_evidence(b"v2:binding"),
+        ActivityCursor::Malformed
+    );
+    assert_eq!(
+        activity_cursor_evidence(b"V2:binding:"),
+        ActivityCursor::Legacy
+    );
+    assert_eq!(
+        activity_cursor_position(&query, b"", ActivityCursor::Legacy),
+        None
+    );
+    assert_eq!(
+        activity_cursor_position(&ActivityQuery::default(), b"", ActivityCursor::Legacy),
+        Some(0),
+    );
+    assert_eq!(
+        activity_cursor_position(&ActivityQuery::default(), b"", ActivityCursor::Malformed),
+        None,
+    );
+}
+
+#[test]
+fn native_endpoint_requires_canonical_authority_and_local_plain_http() {
+    use cma_api_rest::{native_endpoint_allowed, NativeEndpointFacts, NativeEndpointIp};
+
+    let endpoint = b"https://gateway.example/mcp";
+    let https = NativeEndpointFacts {
+        normalized: endpoint,
+        host: Some("gateway.example"),
+        host_ip: None,
+        scheme: "https",
+        username: "",
+        password: None,
+        query: None,
+        fragment: None,
+        port: None,
+    };
+    assert!(native_endpoint_allowed(endpoint, https));
+    let max = [b'a'; 2_048];
+    let oversized = [b'a'; 2_049];
+    for (text, accepted) in [(&max[..], true), (&oversized[..], false)] {
+        let facts = NativeEndpointFacts {
+            normalized: text,
+            ..https
+        };
+        assert_eq!(native_endpoint_allowed(text, facts), accepted);
+    }
+
+    let mut localhost_v6 = [0; 16];
+    localhost_v6[15] = 1;
+    let mut remote_v6 = localhost_v6;
+    remote_v6[15] = 2;
+    let mut mapped = localhost_v6;
+    mapped[10] = 255;
+    mapped[11] = 255;
+    mapped[12] = 127;
+
+    use NativeEndpointIp::{V4, V6};
+    for (host, host_ip, accepted) in [
+        ("127.0.0.1", Some(V4([127, 0, 0, 1])), true),
+        ("127.255.255.254", Some(V4([127, 255, 255, 254])), true),
+        ("126.255.255.255", Some(V4([126, 255, 255, 255])), false),
+        ("128.0.0.1", Some(V4([128, 0, 0, 1])), false),
+        ("[::1]", Some(V6(localhost_v6)), true),
+        ("[::2]", Some(V6(remote_v6)), false),
+        ("[::ffff:7f00:1]", Some(V6(mapped)), false),
+        ("localhost", None, false),
+    ] {
+        let text = format!("http://{host}/mcp");
+        let facts = NativeEndpointFacts {
+            normalized: text.as_bytes(),
+            host: Some(host),
+            scheme: "http",
+            host_ip,
+            ..https
+        };
+        assert_eq!(
+            native_endpoint_allowed(text.as_bytes(), facts),
+            accepted,
+            "{host}"
+        );
+    }
+    for invalid in [
+        NativeEndpointFacts {
+            normalized: b"https://other.example/mcp",
+            ..https
+        },
+        NativeEndpointFacts {
+            host: None,
+            ..https
+        },
+        NativeEndpointFacts {
+            scheme: "ftp",
+            ..https
+        },
+        NativeEndpointFacts {
+            username: "user",
+            ..https
+        },
+        NativeEndpointFacts {
+            password: Some(""),
+            ..https
+        },
+        NativeEndpointFacts {
+            query: Some(""),
+            ..https
+        },
+        NativeEndpointFacts {
+            fragment: Some(""),
+            ..https
+        },
+        NativeEndpointFacts {
+            port: Some(0),
+            ..https
+        },
+    ] {
+        assert!(!native_endpoint_allowed(endpoint, invalid));
+    }
+    let nonzero = NativeEndpointFacts {
+        port: Some(1),
+        ..https
+    };
+    assert!(native_endpoint_allowed(endpoint, nonzero));
 }
 
 #[test]
 fn recovery_receipt_preserves_key_and_admitted_retry_time() {
     use cma_api_rest::{
         recovery_receipt_key, recovery_receipt_retry_at, recovery_unrecorded_commit,
-        RecoveryReceiptPhase, RecoveryUnrecordedCommit,
+        RecoveryReceiptPhase, RecoveryRequestIdentity, RecoveryUnrecordedCommit,
     };
 
     assert_eq!(
@@ -649,10 +932,39 @@ fn recovery_receipt_preserves_key_and_admitted_retry_time() {
     );
 
     let key = Some("capacity-recovery:recorded");
-    assert_eq!(recovery_receipt_key(key, true, true), key);
-    assert_eq!(recovery_receipt_key(key, false, true), None);
-    assert_eq!(recovery_receipt_key(key, true, false), None);
-    assert_eq!(recovery_receipt_key::<&str>(None, true, true), None);
+    let original = RecoveryRequestIdentity {
+        agent_id: "agent",
+        creation_key: "original",
+        creation_fingerprint: "fingerprint",
+        failure_seq: 7,
+        requested_at: "2026-01-01T00:00:00Z",
+    };
+    assert_eq!(recovery_receipt_key(key, original, original), key);
+    for recorded in [
+        RecoveryRequestIdentity {
+            agent_id: "other",
+            ..original
+        },
+        RecoveryRequestIdentity {
+            creation_key: "other",
+            ..original
+        },
+        RecoveryRequestIdentity {
+            creation_fingerprint: "other",
+            ..original
+        },
+        RecoveryRequestIdentity {
+            failure_seq: 8,
+            ..original
+        },
+        RecoveryRequestIdentity {
+            requested_at: "2026-01-01T00:00:01Z",
+            ..original
+        },
+    ] {
+        assert_eq!(recovery_receipt_key(key, original, recorded), None);
+    }
+    assert_eq!(recovery_receipt_key::<&str>(None, original, original), None);
 
     let ready_at = "2026-01-01T00:01:00Z";
     assert_eq!(
@@ -1681,11 +1993,35 @@ fn creation_lookup_refuses_invalid_shape_before_wrong_deployment() {
         lookup.identity(&owner, &deployment).unwrap().operation,
         Operation::AgentBootstrap
     );
-    lookup.idempotency_key = "with whitespace".into();
-    assert!(matches!(
-        lookup.identity(&owner, &elsewhere),
-        Err(IdentityError::Invalid)
-    ));
+    for key in ["!".into(), "~".repeat(255)] {
+        lookup.idempotency_key = key;
+        let identity = lookup.identity(&owner, &deployment).unwrap();
+        assert_eq!(identity.key, lookup.idempotency_key);
+        assert_eq!(identity.operation, Operation::AgentBootstrap);
+        assert!(matches!(
+            lookup.identity(&owner, &elsewhere),
+            Err(IdentityError::Mismatch)
+        ));
+    }
+    for key in [
+        "".into(),
+        " ".into(),
+        "\x7f".into(),
+        "é".into(),
+        "~".repeat(256),
+    ] {
+        lookup.idempotency_key = key;
+        for expected in [&deployment, &elsewhere] {
+            assert!(
+                matches!(
+                    lookup.identity(&owner, expected),
+                    Err(IdentityError::Invalid)
+                ),
+                "key={:?}",
+                lookup.idempotency_key
+            );
+        }
+    }
 }
 
 #[test]
@@ -2275,18 +2611,23 @@ fn privacy_export_preserves_continuation_and_byte_bound() {
 
     let agent = "agt_fixture";
     let complete = (Some(3), Some(5), Some(9));
-    let cursor = |(turn, after, through), valid| {
-        export_continuation(agent, turn, after, through, 17, valid)
+    let cursor = |(turn, after, through), limit| {
+        export_continuation(agent, turn, after, through, limit)
     };
-    assert_eq!(cursor(complete, true), Some((agent, 3, 5, 9, 17)));
-    assert_eq!(cursor(complete, false), None);
+    assert_eq!(cursor(complete, 1), Some((agent, 3, 5, 9, 1)));
+    assert_eq!(cursor(complete, 32), Some((agent, 3, 5, 9, 32)));
+    assert_eq!(cursor(complete, 0), None);
+    assert_eq!(cursor(complete, 33), None);
     for incomplete in [
         (None, Some(5), Some(9)),
         (Some(3), None, Some(9)),
         (Some(3), Some(5), None),
         (None, None, None),
+        (Some(0), Some(5), Some(9)),
+        (Some(3), Some(5), Some(5)),
+        (Some(3), Some(5), Some(4)),
     ] {
-        assert_eq!(cursor(incomplete, true), None);
+        assert_eq!(cursor(incomplete, 17), None);
     }
 
     const LIMIT: usize = 1024 * 1024;
@@ -2339,4 +2680,34 @@ fn recovery_receipts_require_every_original_request_field() {
     ] {
         assert!(!same_recovery_request(original, changed));
     }
+}
+
+#[test]
+fn relocated_http_rules_preserve_boundary_values() {
+    use cma_api_rest::{
+        diagnostic_correlation, http_observation_method, retained_context_route,
+        retired_image_edge_probe,
+    };
+
+    assert!(retired_image_edge_probe(Some("edge")));
+    for query in [None, Some(""), Some("EDGE"), Some("edge="), Some("edge&x=1")] {
+        assert!(!retired_image_edge_probe(query));
+    }
+    for method in ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"] {
+        assert_eq!(http_observation_method(method), method);
+    }
+    for method in ["CONNECT", "TRACE", "", "get"] {
+        assert_eq!(http_observation_method(method), "OTHER");
+    }
+
+    let route = "/api/v1/cmaeg/bindings/{binding_id}/conversations/{conversation_id}/events/{event_id}";
+    assert!(retained_context_route("GET", route));
+    assert!(!retained_context_route("HEAD", route));
+    assert!(!retained_context_route("GET", "/other"));
+    let value = b"0123456789abcdef0123456789abcdef";
+    assert_eq!(diagnostic_correlation(Some(value), None), Some(value.as_slice()));
+    assert_eq!(diagnostic_correlation(Some(value), Some(value)), None);
+    assert_eq!(diagnostic_correlation(Some(&value[..31]), None), None);
+    assert_eq!(diagnostic_correlation(Some(b"0123456789ABCDEF0123456789ABCDEF"), None), None);
+    assert_eq!(diagnostic_correlation(None, None), None);
 }

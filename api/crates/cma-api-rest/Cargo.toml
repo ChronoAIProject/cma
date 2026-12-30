@@ -17,6 +17,7 @@ test-support = []
 cma-connections = { path = "../cma-connections" }
 cma-trigger.workspace = true
 cma-types = { workspace = true }
+cma-conversation-domain = { workspace = true }
 cma-runtime-policy = { workspace = true }
 metrics = { workspace = true }
 # For the terminal plane's raw input, which arrives base64-encoded because a
@@ -25,6 +26,8 @@ base64 = { workspace = true }
 async-trait = { workspace = true }
 axum = { workspace = true }
 futures-util = { workspace = true }
+governor = { workspace = true }
+http-body = { workspace = true }
 layer2-core = { workspace = true }
 # Parses JSON media types for the profile extractor that inspects one buffered
 # body twice: once structurally for a safe field path and once through Serde's
@@ -47,6 +50,10 @@ uuid = { workspace = true }
 zeroize = { workspace = true }
 
 [dev-dependencies]
+http-body-util = { workspace = true }
+metrics-exporter-prometheus = { workspace = true }
+tracing-subscriber = { workspace = true, features = ["json"] }
+tokio = { workspace = true, features = ["test-util"] }
 tower = { version = "0.5", features = ["util"] }
 
 [lints.rust]
@@ -1313,6 +1320,28 @@ items = [
     "parse_entity_tag",
     "parse_entity_tag_list",
     "rest::discovery_router",
+    "rest::discovery_documents",
+    "rest::image_manager_retirement",
+    "rest::image_manager_retirement::REST_LINKS",
+    "rest::image_manager_retirement::mount",
+    "rest::image_manager_retirement::rest_links",
+    "rest::OpenApiCache",
+    "rest::OpenApiCache::new",
+    "rest::OpenApiCache::warm",
+    "rest::openapi::focused_document",
+    "rest::openapi::focused_operations",
+    "rest::telemetry",
+    "rest::telemetry::browser",
+    "rest::telemetry::browser::initialize",
+    "rest::telemetry::browser::router",
+    "rest::telemetry::http",
+    "rest::telemetry::http::ContextRuntimePolicy",
+    "rest::telemetry::http::ContextRuntimePolicy::0",
+    "rest::telemetry::http::observe",
+    "retired_image_edge_probe",
+    "http_observation_method",
+    "retained_context_route",
+    "diagnostic_correlation",
     "rest::openapi",
     "rest::openapi::AGENT_MANAGER_RESOURCE_OPERATIONS",
     "rest::openapi::HTTP_METHODS",
@@ -1469,7 +1498,6 @@ items = [
     "creation_key::LookupFacts::method",
     "creation_key::LookupFacts::operation_id",
     "creation_key::LookupFacts::path",
-    "creation_key::LookupFacts::valid_key",
     "creation_key::LookupFacts::version",
     "creation_key::LookupFacts::wire_digest",
     "creation_key::creation_period",
@@ -1507,6 +1535,33 @@ items = [
     "reservation::reservation_action",
     "reservation::stored_reservation_action",
     "resolve_verified_caller",
+    "native_endpoint_allowed",
+    "ActivityCursor",
+    "ActivityCursor::Legacy",
+    "ActivityCursor::Malformed",
+    "ActivityCursor::Versioned",
+    "ActivityCursor::Versioned::binding",
+    "ActivityCursor::Versioned::position_start",
+    "activity_cursor_evidence",
+    "activity_cursor_position",
+    "activity_filter_query",
+    "plan_admin_admission_command",
+    "NativeEndpointFacts",
+    "NativeEndpointFacts::normalized",
+    "NativeEndpointFacts::host",
+    "NativeEndpointFacts::host_ip",
+    "NativeEndpointFacts::scheme",
+    "NativeEndpointFacts::username",
+    "NativeEndpointFacts::password",
+    "NativeEndpointFacts::query",
+    "NativeEndpointFacts::fragment",
+    "NativeEndpointFacts::port",
+    "NativeEndpointIp",
+    "NativeEndpointIp::V4",
+    "NativeEndpointIp::V4::0",
+    "NativeEndpointIp::V6",
+    "NativeEndpointIp::V6::0",
+    "recovery_command_result",
     "RecoveryReceiptPhase",
     "RecoveryReceiptPhase::Admitted",
     "RecoveryReceiptPhase::Attaching",

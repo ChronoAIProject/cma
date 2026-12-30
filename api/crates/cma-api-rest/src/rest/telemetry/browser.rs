@@ -1,4 +1,5 @@
 //! A bounded, anonymous diagnostic receiver, independent of auth and Mongo.
+use crate::rest::BrowserFault;
 use axum::{
     extract::{Request, State},
     http::StatusCode,
@@ -7,10 +8,9 @@ use axum::{
     Router,
 };
 use governor::{Quota, RateLimiter};
-use layer1_public::rest::BrowserFault;
 use std::{num::NonZeroU32, sync::Arc};
 type Budget = governor::DefaultDirectRateLimiter;
-pub(crate) fn initialize() {
+pub fn initialize() {
     for kind in [
         "uncaught_error",
         "unhandled_rejection",
@@ -22,11 +22,11 @@ pub(crate) fn initialize() {
     }
     metrics::counter!("cma_browser_fault_reports_limited_total").absolute(0);
 }
-pub(crate) fn router() -> Router {
+pub fn router() -> Router {
     let budget = Arc::new(RateLimiter::direct(Quota::per_second(
         NonZeroU32::new(20).unwrap(),
     )));
-    layer1_public::rest::browser_telemetry_router(|fault: BrowserFault| {
+    crate::rest::browser_telemetry_router(|fault: BrowserFault| {
         metrics::counter!("cma_browser_fault_reports_total", "kind" => fault.as_str()).increment(1);
     })
     .layer(middleware::from_fn_with_state(budget, limit))

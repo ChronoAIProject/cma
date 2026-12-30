@@ -68,12 +68,18 @@ pub use cma_api_conversation::responses;
 #[path = "../../cma-api-conversation/src/responses/mod.rs"]
 pub mod responses;
 #[cfg(not(test))]
+#[path = "rest_facade.rs"]
 pub mod rest;
 #[cfg(test)]
 #[path = "../../cma-api-rest/src/rest/mod.rs"]
 pub mod rest;
 #[cfg(not(test))]
 pub use cma_api_rest::stream_telemetry;
+#[cfg(test)]
+use cma_api_rest::{
+    cached_document, diagnostic_correlation, http_observation_method, retained_context_route,
+    retired_image_edge_probe,
+};
 #[cfg(test)]
 #[path = "../../cma-api-rest/src/stream_telemetry.rs"]
 pub mod stream_telemetry;
@@ -133,14 +139,16 @@ use cma_api_rest::{
 };
 #[cfg(test)]
 use cma_api_rest::{
-    owner_redemption_allowed, recovery_credential_allowed, recovery_request_allowed,
-    retain_recovery_deadline, ResourceCredentialClass,
+    activity_cursor_evidence, activity_cursor_position, activity_filter_query,
+    native_endpoint_allowed, owner_redemption_allowed, plan_admin_admission_command,
+    recovery_command_result, recovery_credential_allowed, recovery_request_allowed,
+    retain_recovery_deadline, NativeEndpointFacts, NativeEndpointIp, ResourceCredentialClass,
 };
 #[cfg(test)]
 use cma_api_rest::{
     recovery_problem_metadata, recovery_receipt_key, recovery_receipt_retry_at,
-    recovery_unrecorded_commit, same_recovery_request, RecoveryReceiptPhase, RecoveryRefusal,
-    RecoveryRequestIdentity, RecoveryUnrecordedCommit,
+    recovery_unrecorded_commit, RecoveryReceiptPhase, RecoveryRefusal, RecoveryRequestIdentity,
+    RecoveryUnrecordedCommit,
 };
 
 #[cfg(test)]

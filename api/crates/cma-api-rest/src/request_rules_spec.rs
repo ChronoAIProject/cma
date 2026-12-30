@@ -202,6 +202,99 @@ pub open spec fn recovery_request_rule(
     result <==> (evidence_valid && path == agent)
 }
 
+pub open spec fn admin_admission_command_rule<S, T>(
+    authority: Result<(), CoreError>, service: Option<S>, body: Option<T>,
+    unavailable: &str, invalid: &str, result: Result<(S, T), CoreError>,
+) -> bool {
+    &&& (result.is_ok() <==> authority.is_ok() && service.is_some() && body.is_some())
+    &&& (result.is_ok() ==> result == Ok((service.unwrap(), body.unwrap())))
+    &&& (authority.is_err() ==> result == Err(authority.unwrap_err()))
+    &&& (authority.is_ok() && service.is_none() ==> match result {
+        Err(CoreError::RuntimeUnavailable(message)) => message@ == unavailable@,
+        _ => false,
+    })
+    &&& (authority.is_ok() && service.is_some() && body.is_none() ==> match result {
+        Err(CoreError::InvalidRequest(message)) => message@ == invalid@,
+        _ => false,
+    })
+}
+
+pub open spec fn activity_filter_query_rule(query: ActivityQuery, result: ActivityQuery) -> bool {
+    &&& result.actor == query.actor
+    &&& result.action == query.action
+    &&& result.result == query.result
+    &&& result.channel == query.channel
+    &&& result.recorded_from == query.recorded_from
+    &&& result.recorded_before == query.recorded_before
+    &&& result.exclude_successful_reads == query.exclude_successful_reads
+    &&& result.requests_only == query.requests_only
+    &&& result.limit == 50
+    &&& result.cursor.is_none()
+}
+
+pub open spec fn activity_cursor_versioned(cursor: Seq<u8>) -> bool {
+    cursor.len() >= 3 && cursor[0] == b'v' && cursor[1] == b'2' && cursor[2] == b':'
+}
+
+pub open spec fn activity_cursor_separator(cursor: Seq<u8>, index: int) -> bool {
+    3 <= index < cursor.len() && cursor[index] == b':'
+        && (forall|i: int| 3 <= i < index ==> #[trigger] cursor[i] != b':')
+}
+
+pub open spec fn activity_cursor_evidence_rule(cursor: Seq<u8>, result: ActivityCursor) -> bool {
+    &&& (result is Legacy <==> !activity_cursor_versioned(cursor))
+    &&& (result is Malformed <==> activity_cursor_versioned(cursor)
+        && !(exists|i: int| 3 <= i < cursor.len() && #[trigger] cursor[i] == b':'))
+    &&& match result {
+        ActivityCursor::Versioned { binding, position_start } => {
+            let index = position_start as int - 1;
+            activity_cursor_versioned(cursor) && activity_cursor_separator(cursor, index)
+                && binding@ == cursor.subrange(3, index)
+        },
+        _ => true,
+    }
+}
+
+pub open spec fn activity_cursor_position_rule(
+    query: ActivityQuery, filter: Seq<u8>, evidence: ActivityCursor, result: Option<usize>,
+) -> bool {
+    let legacy = !query.requests_only && query.channel.is_none() && query.result.is_none()
+        && query.recorded_from.is_none() && query.recorded_before.is_none();
+    let versioned_position = match evidence {
+        ActivityCursor::Versioned { binding, position_start } if binding@ == filter =>
+            Some(position_start),
+        _ => None,
+    };
+    &&& (result.is_some() <==> (evidence is Legacy && legacy) || versioned_position.is_some())
+    &&& (result.is_some() && evidence is Legacy ==> result == Some(0))
+    &&& (versioned_position.is_some() ==> result == versioned_position)
+}
+
+pub open spec fn native_endpoint_loopback(ip: Option<NativeEndpointIp>) -> bool {
+    match ip {
+        Some(NativeEndpointIp::V4(octets)) => octets@[0] == 127,
+        Some(NativeEndpointIp::V6(octets)) => octets@ =~= seq![0u8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1],
+        None => false,
+    }
+}
+
+pub open spec fn native_endpoint_rule(endpoint: Seq<u8>, facts: NativeEndpointFacts, result: bool) -> bool {
+    let destination = endpoint.len() <= 2048 && endpoint == facts.normalized@ && facts.host.is_some();
+    let transport = facts.scheme@ == "https"@ || facts.scheme@ == "http"@ && native_endpoint_loopback(facts.host_ip);
+    let undecorated = facts.password.is_none() && facts.query.is_none() && facts.fragment.is_none()
+        && facts.port != Some(0);
+    &&& (result ==> destination && transport && undecorated)
+    &&& (result ==> facts.username@.len() == 0)
+    &&& (destination && transport && undecorated && facts.username@.len() == 0 ==> result)
+}
+
+pub open spec fn recovery_command_result_rule<T, E, Timeout>(
+    timed: Result<Result<T, E>, Timeout>, unavailable: E, result: Result<T, E>,
+) -> bool {
+    &&& (timed.is_ok() ==> timed == Ok(result))
+    &&& (timed.is_err() ==> result == Err(unavailable))
+}
+
 pub open spec fn recovery_request_identity(request: RecoveryRequestIdentity) -> (Seq<char>, Seq<char>, Seq<char>, int, Seq<char>) {
     (request.agent_id@, request.creation_key@, request.creation_fingerprint@,
      request.failure_seq as int, request.requested_at@)
@@ -214,9 +307,10 @@ pub open spec fn recovery_request_identity_rule(
 }
 
 pub open spec fn recovery_receipt_key_rule<T>(
-    key: Option<T>, request_matches: bool, evidence_valid: bool, result: Option<T>,
+    key: Option<T>, original: RecoveryRequestIdentity, recorded: RecoveryRequestIdentity, result: Option<T>,
 ) -> bool {
-    &&& (result.is_some() <==> key.is_some() && request_matches && evidence_valid)
+    &&& (result.is_some() <==> key.is_some()
+        && recovery_request_identity(original) == recovery_request_identity(recorded))
     &&& (result.is_some() ==> result == key)
 }
 
@@ -354,10 +448,11 @@ pub open spec fn export_continuation_rule<T>(
     after: Option<u64>,
     through: Option<u64>,
     limit: u16,
-    valid: bool,
     result: Option<(T, u64, u64, u64, u16)>,
 ) -> bool {
-    &&& (result.is_some() <==> valid && turn.is_some() && after.is_some() && through.is_some())
+    &&& (result.is_some() <==> turn.is_some() && turn.unwrap() > 0
+        && after.is_some() && through.is_some() && after.unwrap() < through.unwrap()
+        && 1 <= limit <= 32)
     &&& (result.is_some() ==> result.unwrap() == (agent, turn.unwrap(), after.unwrap(), through.unwrap(), limit))
 }
 
@@ -804,6 +899,30 @@ pub open spec fn entry_cookie_selection_rule(field: Seq<u8>, name: Seq<u8>, resu
         && entry_cookie_member_value(field.subrange(a, b), name, result.unwrap()@)
         && (forall|earlier: int, last: int| #[trigger] entry_cookie_segment(field, earlier, last)
             && earlier < a ==> !entry_cookie_has_name(field.subrange(earlier, last), name)))
+}
+
+pub open spec fn retired_image_edge_rule(query: Option<&str>, refused: bool) -> bool {
+    refused <==> query.is_some() && query.unwrap()@ == "edge"@
+}
+
+pub open spec fn http_observation_method_rule(method: &str, label: &str) -> bool {
+    let methods = set!["GET"@, "POST"@, "PUT"@, "PATCH"@, "DELETE"@, "HEAD"@, "OPTIONS"@];
+    &&& (methods.contains(method@) ==> label@ == method@)
+    &&& (!methods.contains(method@) ==> label@ == "OTHER"@)
+}
+
+pub open spec fn retained_context_route_rule(method: &str, route: &str, allowed: bool) -> bool {
+    allowed <==> method@ == "GET"@
+        && route@ == "/api/v1/cmaeg/bindings/{binding_id}/conversations/{conversation_id}/events/{event_id}"@
+}
+
+pub open spec fn diagnostic_correlation_rule(
+    first: Option<&[u8]>, second: Option<&[u8]>, selected: Option<&[u8]>,
+) -> bool {
+    let unique = first.is_some() && second.is_none();
+    let valid = first.is_some() && lower_hex_rule(first.unwrap()@, 32, true);
+    &&& (selected.is_some() <==> unique && valid)
+    &&& (selected.is_some() ==> selected == first)
 }
 
 }

@@ -447,6 +447,171 @@ pub fn check_recovery_deadline<T>(value: T) {
     assert(expired.is_err() && unbounded.is_ok() && unbounded.unwrap().is_none());
 }
 
+pub fn check_admin_admission_command<S, T>(
+    authority: Result<(), cma_types::CoreError>,
+    service: Option<S>,
+    body: Option<T>,
+    unavailable: &str,
+    invalid: &str,
+) {
+    use cma_api_rest::plan_admin_admission_command;
+    use cma_types::CoreError;
+
+    let ghost authority_in = authority;
+    let ghost service_in = service;
+    let ghost body_in = body;
+    let received = plan_admin_admission_command(authority, service, body, unavailable, invalid);
+    assert(authority_in.is_err() ==> received == Err(authority_in.unwrap_err())); // checks admin_admission_command_rule with check_admin_admission_command in admin_admission_command_preserves_authority_service_and_json_precedence
+    assert(received.is_ok() <==> authority_in.is_ok() && service_in.is_some() && body_in.is_some());
+    assert(received.is_ok() ==> received == Ok((service_in.unwrap(), body_in.unwrap())));
+    assert(authority_in.is_ok() && service_in.is_none() ==> match received {
+        Err(CoreError::RuntimeUnavailable(message)) => message@ == unavailable@,
+        _ => false,
+    });
+    assert(authority_in.is_ok() && service_in.is_some() && body_in.is_none() ==> match received {
+        Err(CoreError::InvalidRequest(message)) => message@ == invalid@,
+        _ => false,
+    });
+
+    let ready = plan_admin_admission_command(Ok(()), Some(13u8), Some(29u16), unavailable, invalid);
+    let forbidden = plan_admin_admission_command::<u8, u16>(Err(CoreError::Forbidden), None, None, unavailable, invalid);
+    assert(ready == Ok((13u8, 29u16)) && forbidden == Err(CoreError::Forbidden));
+}
+
+pub fn check_activity_filter_query(query: cma_types::ActivityQuery) {
+    use cma_api_rest::activity_filter_query;
+    use cma_types::{ActivityAction, ActivityChannel, ActivityQuery, ActivityResult};
+
+    let ghost original = query;
+    let binding = activity_filter_query(query);
+    assert(binding.actor == original.actor && binding.action == original.action); // checks activity_filter_query_rule with check_activity_filter_query in activity_cursor_binds_the_filter_and_preserves_the_exact_position
+    assert(binding.result == original.result && binding.channel == original.channel);
+    assert(binding.recorded_from == original.recorded_from && binding.recorded_before == original.recorded_before);
+    assert(binding.requests_only == original.requests_only && binding.exclude_successful_reads == original.exclude_successful_reads);
+    assert(binding.limit == 50 && binding.cursor.is_none());
+
+    let mut example = ActivityQuery::default();
+    example.action = Some(ActivityAction::Read);
+    example.channel = Some(ActivityChannel::Web);
+    example.result = Some(ActivityResult::Refused);
+    example.requests_only = true;
+    example.limit = 200;
+    let actual = activity_filter_query(example);
+    assert(actual.action == Some(ActivityAction::Read) && actual.channel == Some(ActivityChannel::Web));
+    assert(actual.result == Some(ActivityResult::Refused) && actual.requests_only);
+    assert(actual.limit == 50 && actual.cursor.is_none());
+}
+
+pub fn check_activity_cursor_evidence(cursor: &[u8]) {
+    use cma_api_rest::{activity_cursor_evidence, ActivityCursor};
+
+    let evidence = activity_cursor_evidence(cursor);
+    match evidence {
+        ActivityCursor::Versioned { binding, position_start } => {
+            assert(binding@ == cursor@.subrange(3, position_start as int - 1)); // checks activity_cursor_evidence_rule with check_activity_cursor_evidence in activity_cursor_binds_the_filter_and_preserves_the_exact_position
+            assert(4 <= position_start <= cursor@.len());
+            assert(cursor@[position_start as int - 1] == b':');
+            assert(forall|i: int| 3 <= i < position_start as int - 1 ==> #[trigger] cursor@[i] != b':');
+        }
+        ActivityCursor::Legacy => {
+            assert(cursor@.len() < 3 || cursor@[0] != b'v' || cursor@[1] != b'2' || cursor@[2] != b':');
+        }
+        ActivityCursor::Malformed => {
+            assert(forall|i: int| 3 <= i < cursor@.len() ==> #[trigger] cursor@[i] != b':');
+        }
+    }
+
+    let position = activity_cursor_evidence(&[b'v', b'2', b':', b':', b'p']);
+    assert(match position {
+        ActivityCursor::Versioned { binding, position_start } => binding@.len() == 0 && position_start == 4,
+        _ => false,
+    });
+    let malformed = activity_cursor_evidence(&[b'v', b'2', b':']);
+    assert(malformed is Malformed);
+}
+
+pub fn check_activity_cursor_position(query: &cma_types::ActivityQuery, filter: &[u8], binding: &[u8], start: usize) {
+    use cma_api_rest::{activity_cursor_position, ActivityCursor};
+    use cma_types::ActivityQuery;
+
+    let versioned = activity_cursor_position(query, filter, ActivityCursor::Versioned { binding, position_start: start });
+    assert(binding@ == filter@ ==> versioned == Some(start));
+    assert(binding@ != filter@ ==> versioned.is_none()); // checks activity_cursor_position_rule with check_activity_cursor_position in activity_cursor_binds_the_filter_and_preserves_the_exact_position
+    let legacy = activity_cursor_position(query, filter, ActivityCursor::Legacy);
+    assert(legacy.is_some() ==> legacy == Some(0) && !query.requests_only
+        && query.channel.is_none() && query.result.is_none()
+        && query.recorded_from.is_none() && query.recorded_before.is_none());
+
+    let mut example = ActivityQuery::default();
+    let open = activity_cursor_position(&example, &[b'a'], ActivityCursor::Legacy);
+    assert(open == Some(0));
+    example.requests_only = true;
+    let refused = activity_cursor_position(&example, &[b'a'], ActivityCursor::Legacy);
+    let matched = activity_cursor_position(&example, &[b'a'], ActivityCursor::Versioned { binding: &[b'a'], position_start: 5 });
+    assert(refused.is_none() && matched == Some(5));
+}
+
+pub fn check_native_endpoint(endpoint: &[u8], facts: cma_api_rest::NativeEndpointFacts) {
+    use cma_api_rest::{native_endpoint_allowed, NativeEndpointFacts, NativeEndpointIp};
+
+    let accepted = native_endpoint_allowed(endpoint, facts);
+    let ghost local = match facts.host_ip {
+        Some(NativeEndpointIp::V4(ip)) => ip@[0] == 127,
+        Some(NativeEndpointIp::V6(ip)) => ip@ =~= seq![0u8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1],
+        None => false,
+    };
+    assert(accepted ==> endpoint@.len() <= 2048
+        && endpoint@ == facts.normalized@ && facts.host.is_some());
+    assert(accepted ==> facts.scheme@ == "https"@ || (facts.scheme@ == "http"@ && local));
+    assert(accepted ==> facts.username@.len() == 0); // checks native_endpoint_rule with check_native_endpoint in native_endpoint_requires_canonical_authority_and_local_plain_http
+    assert(accepted ==> facts.password.is_none() && facts.query.is_none()
+        && facts.fragment.is_none() && facts.port != Some(0));
+    assert(endpoint@.len() <= 2048 && endpoint@ == facts.normalized@ && facts.host.is_some()
+        && (facts.scheme@ == "https"@ || facts.scheme@ == "http"@ && local)
+        && facts.username@.len() == 0 && facts.password.is_none() && facts.query.is_none()
+        && facts.fragment.is_none() && facts.port != Some(0) ==> accepted);
+
+    let https = NativeEndpointFacts {
+        normalized: b"https://example.test/", host: Some("example.test"), host_ip: None,
+        scheme: "https", username: "", password: None, query: None, fragment: None, port: None,
+    };
+    let http = NativeEndpointFacts {
+        normalized: b"http://127.42.0.1/", host: Some("127.42.0.1"),
+        host_ip: Some(NativeEndpointIp::V4([127, 42, 0, 1])), scheme: "http", ..https
+    };
+    let remote = NativeEndpointFacts {
+        normalized: b"http://192.0.2.1/", host: Some("192.0.2.1"),
+        host_ip: Some(NativeEndpointIp::V4([192, 0, 2, 1])), ..http
+    };
+    let named = NativeEndpointFacts {
+        normalized: b"https://user@example.test/", username: "user", ..https
+    };
+    let valid = native_endpoint_allowed(https.normalized, https);
+    let loopback = native_endpoint_allowed(http.normalized, http);
+    let rejected_remote = native_endpoint_allowed(remote.normalized, remote);
+    let rejected_named = native_endpoint_allowed(named.normalized, named);
+    proof {
+        reveal_strlit("");
+        reveal_strlit("user");
+    }
+    assert(valid && loopback && !rejected_remote && !rejected_named);
+}
+
+pub fn check_recovery_command_result<T, E, Timeout>(timed: Result<Result<T, E>, Timeout>, unavailable: E) {
+    use cma_api_rest::recovery_command_result;
+
+    let ghost completed = timed;
+    let ghost timeout_error = unavailable;
+    let response = recovery_command_result(timed, unavailable);
+    assert(completed.is_err() ==> response == Err(timeout_error)); // checks recovery_command_result_rule with check_recovery_command_result in capacity_recovery_rejects_scoped_credentials_and_foreign_request_identity
+    assert(completed.is_ok() ==> Ok(response) == completed);
+
+    let success = recovery_command_result(Ok::<_, ()>(Ok(37u8)), 503u16);
+    let refused = recovery_command_result(Ok::<_, ()>(Err::<u8, _>(409u16)), 503u16);
+    let timed_out = recovery_command_result(Err::<Result<u8, u16>, _>(()), 503u16);
+    assert(success == Ok(37u8) && refused == Err(409u16) && timed_out == Err(503u16));
+}
+
 pub fn check_recovery_request(path: &[u8], agent: &[u8], valid: bool) {
     use cma_api_rest::recovery_request_allowed;
 
@@ -462,18 +627,27 @@ pub fn check_recovery_request(path: &[u8], agent: &[u8], valid: bool) {
 }
 
 pub fn check_recovery_receipt_key<T>(
-    key: Option<T>, request_matches: bool, evidence_valid: bool,
+    key: Option<T>, original: cma_api_rest::RecoveryRequestIdentity, recorded: cma_api_rest::RecoveryRequestIdentity,
 ) {
-    use cma_api_rest::recovery_receipt_key;
-    let ghost original = key;
-    let chosen = recovery_receipt_key(key, request_matches, evidence_valid);
-    assert(chosen.is_some() ==> request_matches && evidence_valid && chosen == original); // checks recovery_receipt_key_rule with check_recovery_receipt_key in recovery_receipt_preserves_key_and_admitted_retry_time
-
-    let valid = recovery_receipt_key(Some(73u8), true, true);
-    let foreign = recovery_receipt_key(Some(73u8), false, true);
-    let invalid = recovery_receipt_key(Some(73u8), true, false);
-    let missing = recovery_receipt_key::<u8>(None, true, true);
-    assert(valid == Some(73u8) && foreign.is_none() && invalid.is_none() && missing.is_none());
+    use cma_api_rest::{recovery_receipt_key, RecoveryRequestIdentity};
+    let ghost supplied = key;
+    let ghost same = original.agent_id@ == recorded.agent_id@
+        && original.creation_key@ == recorded.creation_key@
+        && original.creation_fingerprint@ == recorded.creation_fingerprint@
+        && original.failure_seq == recorded.failure_seq
+        && original.requested_at@ == recorded.requested_at@;
+    let chosen = recovery_receipt_key(key, original, recorded);
+    assert(chosen.is_some() ==> same && chosen == supplied); // checks recovery_receipt_key_rule with check_recovery_receipt_key in recovery_receipt_preserves_key_and_admitted_retry_time
+    assert(same ==> chosen == supplied);
+    let request = RecoveryRequestIdentity {
+        agent_id: "agent", creation_key: "original", creation_fingerprint: "fingerprint",
+        failure_seq: 7, requested_at: "2026-01-01T00:00:00Z",
+    };
+    let changed = RecoveryRequestIdentity { failure_seq: 8, ..request };
+    let valid = recovery_receipt_key(Some(73u8), request, request);
+    let foreign = recovery_receipt_key(Some(73u8), request, changed);
+    let missing = recovery_receipt_key::<u8>(None, request, request);
+    assert(valid == Some(73u8) && foreign.is_none() && missing.is_none());
 }
 
 pub fn check_recovery_receipt_retry<T>(phase: cma_api_rest::RecoveryReceiptPhase, ready_at: T) {
@@ -729,18 +903,46 @@ pub fn check_creation_key(key: &[u8]) {
 }
 
 pub fn check_creation_lookup(facts: cma_api_rest::creation_key::LookupFacts) {
-    use cma_api_rest::creation_key::{lookup_operation, IdentityError};
+    use cma_api_rest::creation_key::{lookup_operation, IdentityError, LookupFacts};
     let identity = lookup_operation(facts, &0u8, 0u8, 1u8, 2u8);
+    let ghost key_bytes = vstd::utf8::encode_utf8(facts.key@);
+    let ghost visible = 1 <= key_bytes.len() <= 255
+        && (forall|i: int| 0 <= i < key_bytes.len() ==> b'!' <= #[trigger] key_bytes[i] <= b'~');
+    assert(!visible ==> identity == Err(IdentityError::Invalid)); // checks lookup_operation_rule with check_creation_lookup in creation_lookup_refuses_invalid_shape_before_wrong_deployment
+    assert(identity == Err(IdentityError::Mismatch) ==> visible && facts.deployment@ != facts.expected_deployment@);
     if let Ok(identity) = identity {
-        assert(identity.key == facts.key && identity.wire_digest == facts.wire_digest);
+        assert(visible && identity.key == facts.key && identity.wire_digest == facts.wire_digest);
         assert(identity.owner == &0u8 && identity.algorithm == 0 && identity.deployment == facts.deployment);
+        assert(facts.path@ == "/api/v1/sandboxes"@ ==> identity.operation == 1);
+        assert(facts.path@ == "/api/v1/agents"@ ==> identity.operation == 2);
     }
-    let mut invalid_facts = facts;
-    invalid_facts.version = 0;
-    let invalid = lookup_operation(invalid_facts, &0u8, 0u8, 1u8, 2u8);
-    assert(invalid == Err(IdentityError::Invalid)); // checks lookup_operation_rule with check_creation_lookup in creation_lookup_refuses_invalid_shape_before_wrong_deployment
+    let deployment = &[b'a'; 64];
+    let elsewhere = &[b'b'; 64];
+    let example = LookupFacts {
+        version: 1, method: "POST", path: "/api/v1/sandboxes", deployment,
+        expected_deployment: deployment, wire_digest: deployment, key: "!", claim_id: None,
+        operation_id: None,
+    };
+    let invalid = lookup_operation(
+        LookupFacts { key: "", expected_deployment: elsewhere, ..example },
+        &0u8, 0u8, 1u8, 2u8,
+    );
+    let exact = lookup_operation(example, &0u8, 0u8, 1u8, 2u8);
+    proof {
+        reveal_strlit("");
+        reveal_strlit("!");
+        reveal_with_fuel(vstd::utf8::encode_utf8, 2);
+        assert("!"@[0] == '!');
+        assert("!"@.drop_first() =~= Seq::<char>::empty());
+        assert((33u32 & 0x7f) == 33u32) by (bit_vector);
+        assert(vstd::utf8::encode_scalar(33) =~= seq![b'!']);
+        assert(vstd::utf8::encode_utf8("!"@) =~= seq![b'!']);
+        assert(deployment@ =~= Seq::new(64, |i: int| b'a'));
+        assert(cma_api_rest::lower_hex_rule(deployment@, 64, true));
+    }
+    assert(invalid == Err(IdentityError::Invalid));
+    assert(exact is Ok && exact->Ok_0.operation == 1 && exact->Ok_0.key == "!");
 }
-
 
 pub fn check_request_id(bytes: &[u8]) {
     let valid = cma_api_rest::canonical_request_id(bytes);
@@ -1518,17 +1720,19 @@ pub fn check_management_audit<T>(
 verus! {
 
 pub fn check_export_continuation<T>(
-    agent: T, turn: Option<u64>, after: Option<u64>, through: Option<u64>, limit: u16, valid: bool,
+    agent: T, turn: Option<u64>, after: Option<u64>, through: Option<u64>, limit: u16,
 ) {
     use cma_api_rest::export_continuation;
     let ghost original = agent;
-    let cursor = export_continuation(agent, turn, after, through, limit, valid);
-    assert(cursor.is_some() <==> valid && turn.is_some() && after.is_some() && through.is_some());
+    let cursor = export_continuation(agent, turn, after, through, limit);
+    assert(cursor.is_some() ==> 1 <= limit <= 32
+        && turn.is_some() && turn.unwrap() > 0
+        && after.is_some() && through.is_some() && after.unwrap() < through.unwrap());
     assert(cursor.is_some() ==> cursor.unwrap() == (original, turn.unwrap(), after.unwrap(), through.unwrap(), limit)); // checks export_continuation_rule with check_export_continuation in privacy_export_preserves_continuation_and_byte_bound
-    let accepted = export_continuation(4u8, Some(3), Some(5), Some(9), 17, true);
-    let missing = export_continuation(4u8, Some(3), None, Some(9), 17, true);
-    let rejected = export_continuation(4u8, Some(3), Some(5), Some(9), 17, false);
-    assert(accepted == Some((4u8, 3u64, 5u64, 9u64, 17u16)));
+    let accepted = export_continuation(4u8, Some(3), Some(5), Some(9), 32);
+    let missing = export_continuation(4u8, Some(3), None, Some(9), 17);
+    let rejected = export_continuation(4u8, Some(3), Some(5), Some(5), 17);
+    assert(accepted == Some((4u8, 3u64, 5u64, 9u64, 32u16)));
     assert(missing.is_none() && rejected.is_none());
 }
 
@@ -1601,6 +1805,55 @@ pub fn check_recovery_request_identity(
         ..request
     });
     assert(same && !changed_time);
+}
+
+pub fn check_retired_image_edge(query: Option<&str>) {
+    use cma_api_rest::retired_image_edge_probe;
+    let refused = retired_image_edge_probe(query);
+    assert(refused <==> query.is_some() && query.unwrap()@ == "edge"@); // checks retired_image_edge_rule with check_retired_image_edge in relocated_http_rules_preserve_boundary_values
+    let exact = retired_image_edge_probe(Some("edge"));
+    let absent = retired_image_edge_probe(None);
+    assert(exact && !absent);
+}
+
+pub fn check_http_observation_method(method: &str) {
+    use cma_api_rest::http_observation_method;
+    let label = http_observation_method(method);
+    assert(method@ == "GET"@ || method@ == "POST"@ || method@ == "PUT"@
+        || method@ == "PATCH"@ || method@ == "DELETE"@ || method@ == "HEAD"@
+        || method@ == "OPTIONS"@ ==> label@ == method@); // checks http_observation_method_rule with check_http_observation_method in relocated_http_rules_preserve_boundary_values
+    let exact = http_observation_method("HEAD");
+    let unclassified = http_observation_method("CONNECT");
+    assert(exact@ == "HEAD"@ && unclassified@ == "OTHER"@);
+}
+
+pub fn check_retained_context_route(method: &str, route: &str) {
+    use cma_api_rest::retained_context_route;
+    let allowed = retained_context_route(method, route);
+    assert(allowed ==> method@ == "GET"@); // checks retained_context_route_rule with check_retained_context_route in relocated_http_rules_preserve_boundary_values
+    let route = "/api/v1/cmaeg/bindings/{binding_id}/conversations/{conversation_id}/events/{event_id}";
+    let exact = retained_context_route("GET", route);
+    let wrong_method = retained_context_route("POST", route);
+    assert(exact && !wrong_method);
+}
+
+pub fn check_diagnostic_correlation(first: Option<&[u8]>, second: Option<&[u8]>) {
+    use cma_api_rest::diagnostic_correlation;
+    let selected = diagnostic_correlation(first, second);
+    assert(selected.is_some() ==> second.is_none() && selected == first); // checks diagnostic_correlation_rule with check_diagnostic_correlation in relocated_http_rules_preserve_boundary_values
+    if let Some(bytes) = selected {
+        assert(bytes@.len() == 32);
+        assert(forall|i: int| 0 <= i < bytes@.len() ==>
+            b'0' <= #[trigger] bytes@[i] <= b'9' || b'a' <= bytes@[i] <= b'f');
+    }
+    let input: &[u8] = &[b'a'; 32];
+    let exact = diagnostic_correlation(Some(input), None);
+    let absent_value = diagnostic_correlation(None, None);
+    proof {
+        assert(input@ =~= Seq::new(32, |_i: int| b'a'));
+        assert(forall|i: int| 0 <= i < 32 ==> #[trigger] input@[i] == b'a');
+    }
+    assert(exact == Some(input) && absent_value.is_none());
 }
 
 }

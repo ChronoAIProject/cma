@@ -648,7 +648,7 @@ name = "cma-api-rest"
 manifest = "api/crates/cma-api-rest/Cargo.toml"
 service = "agent-manager"
 layer = "api-rest"
-allow = ["cma-connections", "cma-trigger", "cma-runtime-policy", "cma-types"]
+allow = ["cma-conversation-domain", "cma-connections", "cma-trigger", "cma-runtime-policy", "cma-types"]
 
 [[packages]]
 id = "cma-api-tools"

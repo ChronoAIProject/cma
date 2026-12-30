@@ -219,10 +219,13 @@ async fn recorded_resume_exposes_only_the_original_receipt_and_admitted_retry_ti
     changed_time.validate().unwrap();
     assert_eq!(changed_time.request.key().unwrap(), original.key().unwrap());
 
+    let mut missing_key = admitted.clone();
+    missing_key.request.creation_key.clear();
+    assert!(missing_key.request.key().is_err());
     let mut invalid = admitted;
     invalid.revision = 0;
     assert!(invalid.validate().is_err());
-    for work in [foreign, changed_time, invalid] {
+    for work in [foreign, changed_time, missing_key, invalid] {
         *commands.result.lock().unwrap() = Ok(CommitOutcome::Recorded(work));
         let (status, problem) = response(&router, request("resume", json!(original))).await;
         assert_eq!(status, StatusCode::CONFLICT);
@@ -230,7 +233,7 @@ async fn recorded_resume_exposes_only_the_original_receipt_and_admitted_retry_ti
         assert!(problem.get("operation_key").is_none());
         assert!(problem.get("retry_at").is_none());
     }
-    assert_eq!(*commands.calls.lock().unwrap(), ["resume"; 4]);
+    assert_eq!(*commands.calls.lock().unwrap(), ["resume"; 5]);
 }
 
 #[tokio::test]

@@ -48,6 +48,10 @@ zeroize = { workspace = true }
 
 [dev-dependencies]
 cma-trigger.workspace = true
+governor = { workspace = true }
+http-body = { workspace = true }
+http-body-util = { workspace = true }
+metrics-exporter-prometheus = { workspace = true }
 tracing-subscriber = { workspace = true, features = ["json"] }
 reqwest = { workspace = true }
 tokio-tungstenite = { workspace = true }
@@ -877,6 +881,22 @@ items = [
     "rest::openapi::document",
     "rest::openapi_cache",
     "rest::openapi_cache::warm",
+    "rest::discovery_documents",
+    "rest::image_manager_retirement",
+    "rest::image_manager_retirement::REST_LINKS",
+    "rest::image_manager_retirement::mount",
+    "rest::image_manager_retirement::rest_links",
+    "rest::OpenApiCache",
+    "rest::OpenApiCache::new",
+    "rest::OpenApiCache::warm",
+    "rest::telemetry",
+    "rest::telemetry::browser",
+    "rest::telemetry::browser::initialize",
+    "rest::telemetry::browser::router",
+    "rest::telemetry::http",
+    "rest::telemetry::http::ContextRuntimePolicy",
+    "rest::telemetry::http::ContextRuntimePolicy::0",
+    "rest::telemetry::http::observe",
     "rest::pagination",
     "rest::pagination::PageParams",
     "rest::pagination::PageParams::cursor",

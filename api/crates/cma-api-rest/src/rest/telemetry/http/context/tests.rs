@@ -83,14 +83,14 @@ fn runtime_policy_toggles_manager_context_observation_per_read() {
         Read::start(&mut request, route)
     };
     assert!(start(ROUTE).is_none());
-    crate::runtime_policy::install_test_policy(
+    install_test_policy(
         &cell,
         epoch,
         1,
         [(RuntimeSwitchKey::GatewayContextDiagnostics, true)],
     );
     assert!(start(ROUTE).is_none());
-    crate::runtime_policy::install_test_policy(
+    install_test_policy(
         &cell,
         epoch,
         2,
@@ -98,7 +98,7 @@ fn runtime_policy_toggles_manager_context_observation_per_read() {
     );
     let existing = start(ROUTE).unwrap();
     assert!(start("/other").is_none());
-    crate::runtime_policy::install_test_policy(&cell, epoch, 3, []);
+    install_test_policy(&cell, epoch, 3, []);
     assert!(start(ROUTE).is_none());
     assert_eq!(existing.hash.len(), 64);
 }
@@ -175,7 +175,7 @@ async fn cancellation_before_and_after_handler_entry_has_distinct_timings() {
                     next.run(request).await
                 })),
             )
-            .layer(from_fn(crate::telemetry::http::observe))
+            .layer(from_fn(super::super::tests::observe))
             .layer(axum::Extension(Enabled(true)));
         {
             let future = app.oneshot(Request::builder()
@@ -260,39 +260,6 @@ fn false_diagnostic_option_does_not_observe_even_a_valid_header() {
         .is_none());
 }
 
-#[test]
-fn diagnostic_configuration_defaults_off_independently_of_buffered_reads() {
-    use crate::config::FeatureFlags;
-    for value in [None, Some("false"), Some("true")] {
-        let flags = FeatureFlags::from_lookup(&mut |key| {
-            Ok(if key == "CHRONO_CMAEG_CONTEXT_DIAGNOSTICS_ENABLED" {
-                value.map(str::to_owned)
-            } else {
-                None
-            })
-        })
-        .unwrap();
-        assert_eq!(flags.context_diagnostics, value == Some("true"));
-        assert!(!flags.retained_context_lookup);
-    }
-    let flags = FeatureFlags::from_lookup(&mut |key| {
-        Ok((key == "CHRONO_CMAEG_RETAINED_CONTEXT_LOOKUP_ENABLED").then(|| "true".into()))
-    })
-    .unwrap();
-    assert!(flags.retained_context_lookup);
-    assert!(!flags.context_diagnostics);
-    for invalid in ["", "TRUE", "1", "private-invalid-option"] {
-        let error = FeatureFlags::from_lookup(&mut |key| {
-            Ok((key == "CHRONO_CMAEG_CONTEXT_DIAGNOSTICS_ENABLED").then(|| invalid.into()))
-        })
-        .unwrap_err();
-        assert_eq!(
-            error,
-            "CHRONO_CMAEG_CONTEXT_DIAGNOSTICS_ENABLED must be true or false"
-        );
-    }
-}
-
 #[tokio::test]
 async fn disabled_middleware_keeps_headers_context_and_logs_unchanged() {
     use axum::{middleware::from_fn, routing::get, Router};
@@ -322,7 +289,7 @@ async fn disabled_middleware_keeps_headers_context_and_logs_unchanged() {
                     axum::http::StatusCode::NOT_FOUND
                 }),
             )
-            .layer(from_fn(crate::telemetry::http::observe));
+            .layer(from_fn(super::super::tests::observe));
         let app = match enabled {
             Some(value) => app.layer(axum::Extension(Enabled(value))),
             None => app,
@@ -340,4 +307,28 @@ async fn disabled_middleware_keeps_headers_context_and_logs_unchanged() {
         assert_eq!(response.status(), axum::http::StatusCode::NOT_FOUND);
         assert!(logs.records().is_empty());
     }
+}
+
+fn install_test_policy(
+    cell: &cma_runtime_policy::SnapshotCell,
+    epoch: uuid::Uuid,
+    revision: i64,
+    switches: impl IntoIterator<Item = (RuntimeSwitchKey, bool)>,
+) {
+    use cma_runtime_policy::{RegistryV1, Revision, Scope, SnapshotVersion, ValidatedSnapshot};
+    let mut values = RegistryV1::defaults(Scope::AgentManager);
+    for (key, enabled) in switches {
+        values.insert(key, enabled);
+    }
+    cell.install(
+        ValidatedSnapshot::from_effective(
+            SnapshotVersion::v1(epoch, Revision::new(revision).unwrap()),
+            Scope::AgentManager,
+            values,
+        )
+        .unwrap(),
+        std::time::Instant::now(),
+        std::time::Duration::ZERO,
+    )
+    .unwrap();
 }

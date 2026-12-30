@@ -4,7 +4,7 @@ use tower::ServiceExt;
 
 #[tokio::test]
 async fn retired_requests_return_the_rest_problem() {
-    let app = mount(crate::rest_router(Router::new()));
+    let app = mount(Router::new());
     for path in [
         "/api/image-manager",
         "/api/image-manager/",
@@ -29,6 +29,7 @@ async fn retired_requests_return_the_rest_problem() {
                 "application/problem+json"
             );
             assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+            assert_eq!(response.headers()[header::LINK], REST_LINKS);
             let bytes = body::to_bytes(response.into_body(), 4096).await.unwrap();
             if method == "HEAD" {
                 assert!(bytes.is_empty());
@@ -43,7 +44,7 @@ async fn retired_requests_return_the_rest_problem() {
 
 #[tokio::test]
 async fn older_web_and_edge_builds_see_the_retired_capability() {
-    let app = mount(crate::rest_router(Router::new()));
+    let app = mount(Router::new());
     let response = app
         .clone()
         .oneshot(Request::get(CAPABILITY).body(Body::empty()).unwrap())

@@ -1,8 +1,11 @@
 --- a/src/request_rules.rs
 +++ b/src/request_rules.rs
-@@ -929,3 +929,3 @@
+@@ -1650,7 +1650,7 @@
+         assert(entry_cookie_member_value(member@, name@, value@));
+         assert(entry_cookie_has_name(member@, name@));
      }
 -    Some(value)
--}
 +    Some(body)
-+}
+ }
+
+ /// The retired Image Manager capability refuses the exact edge probe.

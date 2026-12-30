@@ -1,6 +1,9 @@
 //! Policy over values extracted from HTTP request parts.
 
-use cma_types::{resource_access::ResourceActor, Authorization, Caller, SubjectId};
+use cma_types::{
+    resource_access::ResourceActor, ActivityQuery, Authorization, Caller, CoreError, SubjectId,
+    DEFAULT_ACTIVITY_LIMIT,
+};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -397,6 +400,162 @@ pub fn retain_recovery_deadline<T>(
     }
 }
 
+/// Authorize an admission command and retain its service and parsed body.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures admin_admission_command_rule(
+    authority, service, body, unavailable, invalid, result
+)))]
+pub fn plan_admin_admission_command<S, T>(
+    authority: Result<(), CoreError>,
+    service: Option<S>,
+    body: Option<T>,
+    unavailable: &str,
+    invalid: &str,
+) -> Result<(S, T), CoreError> {
+    match (authority, service, body) {
+        (Err(refusal), _, _) => Err(refusal),
+        (Ok(()), None, _) => Err(CoreError::RuntimeUnavailable(unavailable.to_owned())),
+        (Ok(()), Some(_), None) => Err(CoreError::InvalidRequest(invalid.to_owned())),
+        (Ok(()), Some(service), Some(body)) => Ok((service, body)),
+    }
+}
+
+/// Use every activity filter when identifying a page, ignoring only its size and cursor.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures activity_filter_query_rule(query, result)))]
+pub fn activity_filter_query(mut query: ActivityQuery) -> ActivityQuery {
+    query.limit = DEFAULT_ACTIVITY_LIMIT;
+    query.cursor = None;
+    query
+}
+
+/// Cursor evidence before checking it against the current activity filters.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ActivityCursor<'a> {
+    Legacy,
+    Versioned { binding: &'a [u8], position_start: usize },
+    Malformed,
+}
+
+/// Read the exact binding and position boundary of a versioned activity cursor.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures activity_cursor_evidence_rule(cursor@, result)))]
+pub fn activity_cursor_evidence(cursor: &[u8]) -> ActivityCursor<'_> {
+    if cursor.len() < 3 || cursor[0] != b'v' || cursor[1] != b'2' || cursor[2] != b':' {
+        return ActivityCursor::Legacy;
+    }
+    let mut end = 3;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant 3 <= end <= cursor.len(),
+            activity_cursor_versioned(cursor@),
+            forall|i: int| 3 <= i < end ==> #[trigger] cursor@[i] != b':',
+        decreases cursor.len() - end
+    ))]
+    while end < cursor.len() {
+        if cursor[end] == b':' {
+            return ActivityCursor::Versioned {
+                binding: &cursor[3..end],
+                position_start: end + 1,
+            };
+        }
+        end += 1;
+    }
+    ActivityCursor::Malformed
+}
+
+/// Select the original cursor position only when the current activity query permits it.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures activity_cursor_position_rule(
+    *query, filter@, evidence, result
+)))]
+pub fn activity_cursor_position(
+    query: &ActivityQuery,
+    filter: &[u8],
+    evidence: ActivityCursor<'_>,
+) -> Option<usize> {
+    match evidence {
+        ActivityCursor::Versioned { binding, position_start }
+            if crate::entity_tag_equal(binding, filter) => Some(position_start),
+        ActivityCursor::Legacy
+            if !query.requests_only
+                && query.channel.is_none()
+                && query.result.is_none()
+                && query.recorded_from.is_none()
+                && query.recorded_before.is_none() =>
+        {
+            Some(0)
+        }
+        _ => None,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+const MAX_NATIVE_ENDPOINT_BYTES: usize = 2_048;
+
+/// The numeric address parsed from the URL's host.
+#[derive(Clone, Copy)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum NativeEndpointIp {
+    V4([u8; 4]),
+    V6([u8; 16]),
+}
+
+/// Parsed URL fields used to validate a configured native-tool endpoint.
+#[derive(Clone, Copy)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct NativeEndpointFacts<'a> {
+    pub normalized: &'a [u8],
+    pub host: Option<&'a str>,
+    pub host_ip: Option<NativeEndpointIp>,
+    pub scheme: &'a str,
+    pub username: &'a str,
+    pub password: Option<&'a str>,
+    pub query: Option<&'a str>,
+    pub fragment: Option<&'a str>,
+    pub port: Option<u16>,
+}
+
+/// Require a canonical, bounded HTTPS endpoint or a local HTTP endpoint.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_endpoint_rule(endpoint@, facts, result)))]
+pub fn native_endpoint_allowed(endpoint: &[u8], facts: NativeEndpointFacts<'_>) -> bool {
+    // RFC 1122 §3.2.1.3 reserves 127/8; RFC 4291 §2.5.3 defines ::1.
+    let loopback = match facts.host_ip {
+        Some(NativeEndpointIp::V4(octets)) => octets[0] == 127,
+        Some(NativeEndpointIp::V6(octets)) => {
+            let expected: &[u8] = &[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1];
+            let accepted = crate::entity_tag_equal(&octets, expected);
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(expected@ =~= seq![0u8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]);
+                assert(accepted == native_endpoint_loopback(Some(NativeEndpointIp::V6(octets))));
+            }
+            accepted
+        }
+        None => false,
+    };
+    endpoint.len() <= MAX_NATIVE_ENDPOINT_BYTES
+        && crate::entity_tag_equal(endpoint, facts.normalized)
+        && facts.host.is_some()
+        && (facts.scheme == "https" || (facts.scheme == "http" && loopback))
+        && facts.username.is_empty()
+        && facts.password.is_none()
+        && facts.query.is_none()
+        && facts.fragment.is_none()
+        // IANA reserves transport port 0. See RFC 6335 §6.
+        && !matches!(facts.port, Some(0))
+}
+
+/// Preserve a completed command's result and use the supplied refusal on timeout.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures recovery_command_result_rule(
+    timed, unavailable, result
+)))]
+pub fn recovery_command_result<T, E, Timeout>(
+    timed: Result<Result<T, E>, Timeout>,
+    unavailable: E,
+) -> Result<T, E> {
+    match timed {
+        Ok(command) => command,
+        Err(_) => Err(unavailable),
+    }
+}
+
 /// Require the body to identify the Agent in the path and have valid recovery evidence.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures recovery_request_rule(
     path@, agent@, evidence_valid, result
@@ -440,16 +599,16 @@ pub enum RecoveryReceiptPhase {
     Superseded,
 }
 
-/// Expose the exact operation key only for the original request with valid work evidence.
+/// Retain the exact operation key for the original request before work validation.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures recovery_receipt_key_rule(
-    key, request_matches, evidence_valid, result
+    key, original, recorded, result
 )))]
 pub fn recovery_receipt_key<T>(
     key: Option<T>,
-    request_matches: bool,
-    evidence_valid: bool,
+    original: RecoveryRequestIdentity<'_>,
+    recorded: RecoveryRequestIdentity<'_>,
 ) -> Option<T> {
-    if request_matches && evidence_valid {
+    if key.is_some() && same_recovery_request(original, recorded) {
         key
     } else {
         None
@@ -705,7 +864,7 @@ pub fn export_role(owner: bool) -> &'static str {
 
 /// Preserve a source continuation only when it is complete and validated.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures export_continuation_rule(
-    agent, turn, after, through, limit, valid, result
+    agent, turn, after, through, limit, result
 )))]
 pub fn export_continuation<T>(
     agent: T,
@@ -713,10 +872,12 @@ pub fn export_continuation<T>(
     after: Option<u64>,
     through: Option<u64>,
     limit: u16,
-    valid: bool,
 ) -> Option<(T, u64, u64, u64, u16)> {
-    match (valid, turn, after, through) {
-        (true, Some(turn), Some(after), Some(through)) => Some((agent, turn, after, through, limit)),
+    if !cma_conversation_domain::transcript_page::valid_transcript_page(turn, after, through, limit) {
+        return None;
+    }
+    match (turn, after, through) {
+        (Some(turn), Some(after), Some(through)) => Some((agent, turn, after, through, limit)),
         _ => None,
     }
 }
@@ -1459,4 +1620,51 @@ pub fn named_entry_cookie_member<'a>(member: &'a [u8], name: &[u8]) -> Option<&'
         assert(entry_cookie_has_name(member@, name@));
     }
     Some(value)
+}
+
+/// The retired Image Manager capability refuses the exact edge probe.
+#[cfg_attr(verus_keep_ghost, verus_spec(refused => ensures retired_image_edge_rule(query, refused)))]
+pub fn retired_image_edge_probe(query: Option<&str>) -> bool {
+    query == Some("edge")
+}
+
+/// Preserve the bounded HTTP method labels used by request metrics.
+#[cfg_attr(verus_keep_ghost, verus_spec(label => ensures http_observation_method_rule(method, label)))]
+pub fn http_observation_method(method: &str) -> &'static str {
+    if method == "GET" {
+        "GET"
+    } else if method == "POST" {
+        "POST"
+    } else if method == "PUT" {
+        "PUT"
+    } else if method == "PATCH" {
+        "PATCH"
+    } else if method == "DELETE" {
+        "DELETE"
+    } else if method == "HEAD" {
+        "HEAD"
+    } else if method == "OPTIONS" {
+        "OPTIONS"
+    } else {
+        "OTHER"
+    }
+}
+
+/// Observe only a GET on the retained event context route.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures retained_context_route_rule(method, route, allowed)))]
+pub fn retained_context_route(method: &str, route: &str) -> bool {
+    method == "GET"
+        && route == "/api/v1/cmaeg/bindings/{binding_id}/conversations/{conversation_id}/events/{event_id}"
+}
+
+/// Select offered correlation bytes only for a single exact lowercase hexadecimal value.
+#[cfg_attr(verus_keep_ghost, verus_spec(selected => ensures diagnostic_correlation_rule(first, second, selected)))]
+pub fn diagnostic_correlation<'a>(
+    first: Option<&'a [u8]>,
+    second: Option<&[u8]>,
+) -> Option<&'a [u8]> {
+    match first {
+        Some(bytes) if lower_hex_bytes(bytes, 32) && second.is_none() => Some(bytes),
+        _ => None,
+    }
 }
