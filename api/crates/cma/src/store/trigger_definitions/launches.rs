@@ -24,9 +24,41 @@ mod event_log;
 mod handoffs;
 pub(super) mod input_protocol;
 mod queries;
-mod transactions;
 use cma_trigger::launch_store_validation as validation;
 mod visitor_quota;
+
+mod transactions {
+    use std::future::Future;
+
+    use cma_trigger::launch_store_transactions;
+    use layer2_core::trigger_domain::LaunchStoreError;
+    use mongodb::{bson::Timestamp, ClientSession};
+
+    use super::MongoTriggerDefinitionStore;
+    use crate::store::sandbox_mongo::wait_for_reconciliation;
+
+    pub(super) use launch_store_transactions::{no_operation_time, still_unknown};
+
+    pub(super) async fn snapshot_session(
+        store: &MongoTriggerDefinitionStore,
+        at: Timestamp,
+    ) -> Result<ClientSession, LaunchStoreError> {
+        launch_store_transactions::snapshot_session(&store.client, at).await
+    }
+
+    pub(super) async fn reconcile<T, F>(
+        context: &'static str,
+        commit_error: mongodb::error::Error,
+        future: F,
+    ) -> Result<T, LaunchStoreError>
+    where
+        T: Send + 'static,
+        F: Future<Output = Result<T, LaunchStoreError>> + Send + 'static,
+    {
+        launch_store_transactions::reconcile(commit_error, wait_for_reconciliation(context, future))
+            .await
+    }
+}
 
 pub(in crate::store) const LAUNCHES: &str = "trigger_launches";
 pub(super) const LAUNCH_EVENTS: &str = "trigger_launch_events";

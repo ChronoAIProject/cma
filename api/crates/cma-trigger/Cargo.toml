@@ -56,6 +56,17 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Open Launch readback snapshots and preserve the existing ambiguous commit outcomes."
+items = [
+    "launch_store_transactions",
+    "launch_store_transactions::no_operation_time",
+    "launch_store_transactions::reconcile",
+    "launch_store_transactions::snapshot_session",
+    "launch_store_transactions::still_unknown",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Validate durable Launch admissions, updates, events, and handoff identity before persistence."
 items = [
     "launch_store_validation",
