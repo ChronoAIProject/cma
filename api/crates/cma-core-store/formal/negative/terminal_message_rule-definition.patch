@@ -1,0 +1,7 @@
+--- a/src/conversation_terminal_text/rules_spec.rs
++++ b/src/conversation_terminal_text/rules_spec.rs
+@@ -26,3 +26,3 @@
+         &&& ((result == MessageChange::Insert) <==> existing.is_none())
+-        &&& ((result == MessageChange::Retain) <==> (existing.is_some() && existing.unwrap()@ == text@))
++        &&& ((result == MessageChange::Retain) <==> (existing.is_some()))
+     }

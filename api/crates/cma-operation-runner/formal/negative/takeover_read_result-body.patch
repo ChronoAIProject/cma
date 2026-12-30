@@ -1,0 +1,7 @@
+--- a/src/receiver.rs
++++ b/src/receiver.rs
+@@ -38,3 +38,3 @@
+ pub fn takeover_read(operation: MajorOpKind, target: TakeoverTarget) -> TakeoverRead {
+-    if matches!(operation, MajorOpKind::ReviveSandbox) {
++    if matches!(operation, MajorOpKind::ReviveSandbox) && !matches!(target, TakeoverTarget::RetainedRuntime) {
+         return TakeoverRead::Revive;

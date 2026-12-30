@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/staged_evidence/rules.rs
++++ b/src/agent_log_storage/staged_evidence/rules.rs
+@@ -48,3 +48,3 @@
+         BatchWrite::Replace {
+-            filter: ("_id", key),
++            filter: ("agent_id", key),
+             upsert: true,

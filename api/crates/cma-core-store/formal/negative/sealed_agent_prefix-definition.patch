@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -37,3 +37,3 @@
+ pub open spec fn sealed_agent_prefix(after: u64, through: u64, active: u64, result: bool) -> bool {
+-    result == (after as int + 1 <= through < active)
++    result ==> (after as int + 1 <= through < active)
+ }

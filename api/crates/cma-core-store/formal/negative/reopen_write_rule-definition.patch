@@ -1,0 +1,9 @@
+--- a/src/conversation_reopen_fence/rules_spec.rs
++++ b/src/conversation_reopen_fence/rules_spec.rs
+@@ -3,4 +3,4 @@
+         match result {
+-            ReopenPlan::Stale => !current,
+-            ReopenPlan::AgentThenSandbox(restart) => current && owner_restart == Some(restart),
++            ReopenPlan::Stale => !current && owner_restart.is_none(),
++            ReopenPlan::AgentThenSandbox(restart) => owner_restart == Some(restart),
+             ReopenPlan::Sandbox => current && owner_restart.is_none(),

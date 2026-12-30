@@ -1,0 +1,13 @@
+--- a/src/ownership.rs
++++ b/src/ownership.rs
+@@ -708,8 +708,7 @@
+         | AuthorityRetirementState::Retiring
+         | AuthorityRetirementState::RetryExpired
+         | AuthorityRetirementState::Unpublished => AuthorityRetirement::Continue,
+-        AuthorityRetirementState::Expired | AuthorityRetirementState::Revoked => {
+-            AuthorityRetirement::Refuse
+-        }
++        AuthorityRetirementState::Expired => AuthorityRetirement::Continue,
++        AuthorityRetirementState::Revoked => AuthorityRetirement::Refuse,
+     }
+ }

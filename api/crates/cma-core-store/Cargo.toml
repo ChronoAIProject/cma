@@ -6,15 +6,21 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+async-trait.workspace = true
 cma-kit-mongo = { path = "../cma-kit-mongo" }
+cma-operation-runner.workspace = true
+cma-runtime-wire = { path = "../cma-runtime-wire" }
 cma-sandbox-domain.workspace = true
+cma-types.workspace = true
 futures-util.workspace = true
 layer2-core.workspace = true
 layer3-adapter.workspace = true
+metrics.workspace = true
 mongodb.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 uuid.workspace = true
@@ -34,6 +40,10 @@ draft = false
 [[package.metadata.cma.does]]
 check = "person"
 text = "Own persisted Agent log segment formats, delayed title metadata, retirement archive evidence, and bounded core object storage operations."
+
+[[package.metadata.cma.does]]
+check = "person"
+text = "Use CoreStore for Agent command and lane records, bounded ledger reads, and writes on a caller-owned session."
 
 [[package.metadata.cma.does_not]]
 check = "person"

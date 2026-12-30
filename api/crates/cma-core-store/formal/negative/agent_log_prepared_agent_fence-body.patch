@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/write_plan.rs
++++ b/src/agent_log_storage/write_plan.rs
+@@ -68,3 +68,3 @@
+         agent_revision: ("revision", agent),
+-        head_revision: ("agent_log_head_revision", head),
++        head_revision: ("agent_log_head_revision", agent),
+         update: "$set",

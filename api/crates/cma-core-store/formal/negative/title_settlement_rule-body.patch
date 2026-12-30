@@ -1,0 +1,11 @@
+--- a/src/agent_title_state/mutation/rules.rs
++++ b/src/agent_title_state/mutation/rules.rs
+@@ -108,7 +108,7 @@
+         Effect::Unresolved => {
+             matches!(source, Source::Fallback) && matches!(requested.mode, ClaimMode::FallbackOnly)
+         }
+-        Effect::Accepted(accepted) => matches!(source, Source::Generated) && accepted == proposed,
++        Effect::Accepted(accepted) => matches!(source, Source::Generated) && accepted != proposed,
+     };
+     if !effect_permits
+         || !lease_matches

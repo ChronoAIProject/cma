@@ -1,0 +1,7 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -22,3 +22,3 @@
+     match failure {
+-        HandoffFailure::ReceiverUnavailable(detail) => result == Ok(OwnershipError::Unavailable(detail)),
++        HandoffFailure::ReceiverUnavailable(_) => result is Ok,
+         HandoffFailure::Ownership(error) =>

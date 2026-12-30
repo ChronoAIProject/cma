@@ -4,7 +4,7 @@ use crate::store::agent_log_telemetry::ScanCaller;
 use crate::store::agent_ownership::admission::{store_deadline, AdmittedOpenError};
 use crate::store::transaction_terminal::{run_admitted, GuardedTerminal as _};
 use layer2_core::ids::AgentId;
-use layer2_core::sandbox::agent_io::{CommandClaim, InterruptBindReject};
+use layer2_core::sandbox::agent_io::InterruptBindReject;
 use layer2_core::sandbox::agent_live_skills::AgentSkillInstallStatus;
 use layer2_core::sandbox::store::{
     AgentConversationMutation, AgentConversationStore, SandboxStoreError,
@@ -42,6 +42,7 @@ mod checkpoint_tests;
 #[cfg(test)]
 pub(super) use checkpoint_tests::partial as partial_checkpoint;
 use cma_core_store::cleanup_admission;
+use cma_core_store::conversation_interrupt_timing::classify_write_admission;
 mod implementation;
 mod interrupt_timing;
 pub(super) use implementation::validate_mutation;
@@ -120,23 +121,6 @@ impl From<TransactionLogError> for ApplyError {
             TransactionLogError::Domain(error) => Self::Domain(error),
             TransactionLogError::Driver(error) => Self::Driver(error),
         }
-    }
-}
-
-fn classify_write_admission<'a>(
-    claim: Option<&'a CommandClaim>,
-    first: Option<&AgentLogKind>,
-) -> (&'static str, Timing<'a>) {
-    match (claim, first) {
-        (
-            Some(claim),
-            Some(AgentLogKind::OperationDeliveryChanged {
-                operation: AgentOperationKind::Interrupt,
-                state: AgentOperationDelivery::DispatchFenced,
-                ..
-            }),
-        ) => ("agent_interrupt", Timing::new(Some(claim))),
-        _ => ("agent_conversation", Timing::new(None)),
     }
 }
 
@@ -398,7 +382,7 @@ async fn replace_agent(
     );
     if let Some(value) = exact_checkpoint {
         value
-            .install(row, &mut fields)
+            .install(row, &mut fields, publication::checkpoint_lease_record)
             .map_err(ApplyError::Domain)?;
     }
     fields.insert("agent_log_integrity_v1", integrity);

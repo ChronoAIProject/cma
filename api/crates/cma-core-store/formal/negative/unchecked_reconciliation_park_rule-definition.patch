@@ -1,0 +1,10 @@
+diff --git a/src/agent_commands/reconciliation_park/rules_spec.rs b/src/agent_commands/reconciliation_park/rules_spec.rs
+--- a/src/agent_commands/reconciliation_park/rules_spec.rs
++++ b/src/agent_commands/reconciliation_park/rules_spec.rs
+@@ -8,4 +8,4 @@
+     ) -> bool {
+-        eligible <==> parked == Some(true) && (checked != Some(true)
+-            || match recheck { Some(stored) => stored@ != reason@, None => true })
++        !eligible ==> parked != Some(true) || (checked == Some(true)
++            && match recheck { Some(stored) => stored@ == reason@, None => false })
+     }

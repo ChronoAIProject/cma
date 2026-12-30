@@ -1,0 +1,9 @@
+--- a/src/conversation_terminal_text/rules_spec.rs
++++ b/src/conversation_terminal_text/rules_spec.rs
+@@ -3,4 +3,4 @@
+         match result {
+-            Some(turn) => current == Some(turn) && next != Some(turn),
+-            None => current.is_none() || current == next,
++            Some(turn) => current == Some(turn),
++            None => current.is_none(),
+         }

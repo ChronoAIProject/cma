@@ -1,0 +1,9 @@
+--- a/src/receiver.rs
++++ b/src/receiver.rs
+@@ -318,3 +318,5 @@
+ pub fn receiver_operation_renews(observed: ReceiverClaim<'_>, expected: ReceiverClaim<'_>) -> bool {
+-    receiver_claim_context_matches(observed, expected)
++    observed.sandbox == expected.sandbox
++        && observed.generation == expected.generation
++        && observed.attempt == expected.attempt
+         && observed.epoch == expected.epoch

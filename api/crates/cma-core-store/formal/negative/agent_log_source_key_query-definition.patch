@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/read_plan_spec.rs
++++ b/src/agent_log_storage/read_plan_spec.rs
+@@ -70,3 +70,3 @@
+     plan.field@ == "agent_id"@ && plan.id@ == agent_id@
+-        && plan.suffix@ == "\0"@ && plan.index@ == index@
++        && plan.index@ == index@
+         && agent_log_presence_query(snapshot, plan.presence)

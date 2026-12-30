@@ -23,7 +23,8 @@ pub(super) async fn current(
     store
         .bindings
         .conversation_authority(request.command.binding.as_ref(), session)
-        .await?;
+        .await
+        .map_err(crate::store::bindings::command_fence_error)?;
     let (agent_row, agent, parent, policy_row, commands) = super::super::control_resources::read(
         store,
         &request.command.envelope.agent_id,

@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/publication_admission/rules.rs
++++ b/src/agent_log_storage/publication_admission/rules.rs
+@@ -99,3 +99,3 @@
+     encoded.push_str(":");
+-    encoded.push_str(&unsigned_decimal_text(key.as_bytes().len() as u64));
++    encoded.push_str(&unsigned_decimal_text(agent.as_bytes().len() as u64));
+     encoded.push_str(":");

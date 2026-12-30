@@ -7,7 +7,7 @@ use layer2_core::StoreError;
 use mongodb::bson::{doc, Document};
 use mongodb::Database;
 
-pub(super) const DOCUMENT_SCHEMA_VERSION: i64 = 1;
+pub(super) use cma_core_store::DOCUMENT_SCHEMA_VERSION;
 mod audit;
 pub(super) mod floor_indexes;
 pub(in crate::store) mod index_contract_v1;

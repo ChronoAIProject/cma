@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -203,3 +203,3 @@
+     let sequence = head as int + offset as int + 1;
+-    &&& (result is Some) == (sequence <= u64::MAX)
++    &&& (result is Some) ==> (sequence <= u64::MAX)
+     &&& (result matches Some(assigned) ==> assigned as int == sequence)

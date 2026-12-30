@@ -1,5 +1,4 @@
 use super::*;
-use report::Entry;
 
 #[tokio::test(start_paused = true)]
 async fn timeout_logs_completed_and_active_phase_timings() {

@@ -734,15 +734,21 @@ dependencies = [
 name = "cma-core-store"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "cma-kit-mongo",
+ "cma-operation-runner",
+ "cma-runtime-wire",
  "cma-sandbox-domain",
+ "cma-types",
  "futures-util",
  "layer2-core",
  "layer3-adapter",
+ "metrics",
  "mongodb",
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "thiserror 2.0.21",
  "tokio",
  "tracing",
  "uuid",
@@ -884,7 +890,11 @@ version = "0.1.0"
 dependencies = [
  "cma-operation",
  "cma-runtime-wire",
+ "cma-sandbox-contract",
  "cma-sandbox-domain",
+ "cma-types",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

@@ -1,0 +1,7 @@
+--- a/src/agent_commands/reconcile_head_lookup_spec.rs
++++ b/src/agent_commands/reconcile_head_lookup_spec.rs
+@@ -7,3 +7,3 @@
+         match result {
+-            HeadLookup::Reject => count > maximum,
++            HeadLookup::Reject => count >= maximum,
+             HeadLookup::Empty => count == 0,

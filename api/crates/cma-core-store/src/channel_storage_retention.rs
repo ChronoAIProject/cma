@@ -36,11 +36,25 @@ pub async fn required(
     sandbox: Option<&Document>,
     session: Option<&mut ClientSession>,
 ) -> Result<bool, mongodb::error::Error> {
+    required_with_allocations(
+        || cma_kit_mongo::majority_collection(database, "bridge_allocations"),
+        sandbox_id,
+        sandbox,
+        session,
+    )
+    .await
+}
+
+pub(crate) async fn required_with_allocations(
+    allocations: impl FnOnce() -> Collection<Document>,
+    sandbox_id: &str,
+    sandbox: Option<&Document>,
+    session: Option<&mut ClientSession>,
+) -> Result<bool, mongodb::error::Error> {
     if sandbox.is_some_and(has_marker) {
         return Ok(true);
     }
-    let allocations: Collection<Document> =
-        cma_kit_mongo::majority_collection(database, "bridge_allocations");
+    let allocations = allocations();
     let mut target = root_allocation_filter();
     target.insert("record.placement.target.sandbox_id", sandbox_id);
     let query = allocations.find_one(doc! { "$or": [

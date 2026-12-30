@@ -1,0 +1,5 @@
+--- a/src/ownership_spec.rs
++++ b/src/ownership_spec.rs
+@@ -419,1 +419,1 @@
+-    &&& (result is Err ==> result->Err_0 is Stale)
++    &&& (row is Exact && result is Err ==> result->Err_0 is Stale)

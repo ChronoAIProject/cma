@@ -1,0 +1,7 @@
+--- a/src/segment_indexed_capture/rules_spec.rs
++++ b/src/segment_indexed_capture/rules_spec.rs
+@@ -33,3 +33,3 @@
+     pub open spec fn capture_text_length_rule(expected: u32, text: &[u8], result: bool) -> bool {
+-        result <==> text@.len() == expected
++        result <==> text@.len() <= expected
+     }

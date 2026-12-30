@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/inactivity/rules_spec.rs
++++ b/src/agent_log_storage/inactivity/rules_spec.rs
+@@ -41,3 +41,3 @@
+         && plan.stages@[2]@ == "$limit"@ && plan.stages@[3]@ == "$project"@
+-        && plan.sort.0@ == "seq"@ && plan.sort.1 == 1 && plan.limit == 128
++        && plan.sort.0@ == "seq"@ && plan.sort.1 == 1
+         && dormant_metadata(plan.metadata) && dormant_size_projection(plan.bytes)

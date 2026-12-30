@@ -1,0 +1,7 @@
+--- a/src/receiver_maintenance.rs
++++ b/src/receiver_maintenance.rs
+@@ -106,3 +106,3 @@
+         MembershipRefresh::Unconfirmed | MembershipRefresh::Unavailable => {
+-            MembershipRefreshAction::RetryAfterMs(250)
++            MembershipRefreshAction::RetryAfterMs(251)
+         }

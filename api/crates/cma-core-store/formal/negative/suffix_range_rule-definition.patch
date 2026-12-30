@@ -1,0 +1,7 @@
+--- a/src/segment_response_suffix/rules_spec.rs
++++ b/src/segment_response_suffix/rules_spec.rs
+@@ -26,3 +26,3 @@
+                 && bound as int <= budget && (bound == head || bound as int == budget),
+-            SuffixRange::Fallback => !is_closed && (tail > head || tail as int > budget),
++            SuffixRange::Fallback => !is_closed && (tail >= head || tail as int >= budget),
+         }

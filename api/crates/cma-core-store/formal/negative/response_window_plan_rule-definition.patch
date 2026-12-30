@@ -1,0 +1,7 @@
+--- a/src/segment_response_window/rules_spec.rs
++++ b/src/segment_response_window/rules_spec.rs
+@@ -15,3 +15,3 @@
+             WindowPlan::HeaderOnly => verified_prefix && turn.is_none(),
+-            WindowPlan::Conflict => verified_prefix && turn.is_some() && (turn.unwrap() == 0 || head < turn.unwrap()),
++            WindowPlan::Conflict => verified_prefix && turn.is_some() && (turn.unwrap() <= 1 || head < turn.unwrap()),
+             WindowPlan::Read { turn: start, after, limit } => verified_prefix && turn == Some(start)

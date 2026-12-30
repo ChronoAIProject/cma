@@ -1,0 +1,6 @@
+--- a/src/lease.rs
++++ b/src/lease.rs
+@@ -272,1 +272,2 @@
+-        expected.6 = OpExecPhase::FencingRollback;
++        expected.6 = OpExecPhase::FencingRollback;
++        expected.3 = self.admitted_fence;

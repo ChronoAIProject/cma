@@ -1,0 +1,7 @@
+--- a/src/outbox_debt_state_spec.rs
++++ b/src/outbox_debt_state_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn debt_counter_ceiling(attempts: u64, revision: Option<u64>, exhausted: bool) -> bool {
+-    exhausted == (attempts == 9223372036854775807u64 || revision == Some(9223372036854775807u64))
++    attempts == 9223372036854775807u64 || exhausted == (attempts == 9223372036854775807u64 || revision == Some(9223372036854775807u64))
+ }

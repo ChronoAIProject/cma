@@ -1,0 +1,7 @@
+--- a/src/segment_output_page/rules.rs
++++ b/src/segment_output_page/rules.rs
+@@ -17,3 +17,3 @@
+ pub fn output_page(from: u64, limit: u16, maximum: u16, changes: u64) -> OutputPage {
+-    if limit == 0 || limit > maximum || from > changes {
++    if limit == 0 || from > changes {
+         return OutputPage::Invalid;
