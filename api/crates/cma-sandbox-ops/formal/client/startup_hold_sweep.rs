@@ -5,7 +5,7 @@ verus! {
 
 pub fn check_hold_wake_deadline_rule(permit: Option<u64>, probe: i128, reselect: i128, search: i128) {
     let wake = hold_wake_deadline(ProbeDeadlines::Closed { permit, probe, reselect, search });
-    assert((wake.is_none() <==> permit.is_some()) && (wake == Some(ProbeDeadline::Search) <==> permit.is_none() && search >= probe && search >= reselect)); // checks hold_wake_deadline_rule with check_hold_wake_deadline_rule in startup_hold_sweep::wake_and_closed_count_follow_entry_state
+    assert((wake.is_none() <==> permit.is_some()) && (wake == Some(ProbeDeadline::Search) <==> permit.is_none() && search >= probe && search >= reselect)); // checks hold_wake_deadline_rule with startup_hold_sweep::check_hold_wake_deadline_rule in startup_hold_sweep::wake_and_closed_count_follow_entry_state
     let ready = hold_wake_deadline(ProbeDeadlines::Closed { permit: None, probe: 7, reselect: 8, search: 9 });
     assert(ready == Some(ProbeDeadline::Search));
     let reserved = hold_wake_deadline(ProbeDeadlines::Closed { permit: Some(2), probe: 7, reselect: 8, search: 9 });
@@ -16,7 +16,7 @@ pub fn check_hold_wake_deadline_rule(permit: Option<u64>, probe: i128, reselect:
 
 pub fn check_count_closed_holds_rule(closed: &[bool]) {
     let total = count_closed_holds(closed);
-    assert(total <= closed.len()); // checks count_closed_holds_rule with check_count_closed_holds_rule in startup_hold_sweep::wake_and_closed_count_follow_entry_state
+    assert(total <= closed.len()); // checks count_closed_holds_rule with startup_hold_sweep::check_count_closed_holds_rule in startup_hold_sweep::wake_and_closed_count_follow_entry_state
     proof { reveal_with_fuel(closed_count, 5); }
     let count = count_closed_holds(&[true, false, true]);
     assert(count == 2);
@@ -38,7 +38,7 @@ pub fn check_first_hold_deadline_rule(floor: i128, ceiling: i128) {
             }
         }
     }
-    assert((floor <= ceiling ==> result == Some(0)) && (floor > ceiling ==> result.is_none())); // checks first_hold_deadline_rule with check_first_hold_deadline_rule in startup_hold_sweep::discovery_uses_earliest_unreserved_due_wake
+    assert((floor <= ceiling ==> result == Some(0)) && (floor > ceiling ==> result.is_none())); // checks first_hold_deadline_rule with startup_hold_sweep::check_first_hold_deadline_rule in startup_hold_sweep::discovery_uses_earliest_unreserved_due_wake
     let one: &[Option<i128>] = &[None, Some(5)];
     let equal = first_hold_deadline(one, Some(5), None);
     proof {
@@ -52,7 +52,7 @@ pub fn check_first_hold_deadline_rule(floor: i128, ceiling: i128) {
 
 pub fn check_hold_refresh_selection_rule(deadlines: &[Option<i128>], now: i128) {
     let selected = select_hold_refreshes(deadlines, now);
-    assert(selected@.len() <= 8); // checks hold_refresh_selection_rule with check_hold_refresh_selection_rule in startup_hold_sweep::refresh_uses_deadline_order_and_the_eight_entry_cap
+    assert(selected@.len() <= 8); // checks hold_refresh_selection_rule with startup_hold_sweep::check_hold_refresh_selection_rule in startup_hold_sweep::refresh_uses_deadline_order_and_the_eight_entry_cap
     let one: &[Option<i128>] = &[Some(3)];
     let due = select_hold_refreshes(one, 3);
     proof {
@@ -83,7 +83,7 @@ pub fn check_hold_refresh_selection_rule(deadlines: &[Option<i128>], now: i128) 
 
 pub fn check_hold_offset_rule(seconds: u64, nanos: u32, before: bool) {
     let actual = signed_hold_offset(seconds, nanos, before);
-    assert(if before { actual as int == -(seconds as int * 1_000_000_000 + nanos as int) } else { actual as int == seconds as int * 1_000_000_000 + nanos as int }); // checks hold_offset_rule with check_hold_offset_rule in startup_hold_sweep::discovery_uses_earliest_unreserved_due_wake
+    assert(if before { actual as int == -(seconds as int * 1_000_000_000 + nanos as int) } else { actual as int == seconds as int * 1_000_000_000 + nanos as int }); // checks hold_offset_rule with startup_hold_sweep::check_hold_offset_rule in startup_hold_sweep::discovery_uses_earliest_unreserved_due_wake
     let equal = signed_hold_offset(0, 0, false);
     assert(equal == 0);
     let past = signed_hold_offset(1, 7, true);
