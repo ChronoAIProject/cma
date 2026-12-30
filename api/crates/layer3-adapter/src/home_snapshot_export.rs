@@ -4,9 +4,7 @@ use std::collections::BTreeSet;
 
 use sha2::{Digest, Sha256};
 
-use crate::{
-    AdapterError, HomeSnapshotRequest, Result, WriterState,
-};
+use crate::{AdapterError, Result, WriterState};
 
 pub use cma_runtime_wire::home_snapshot_export::{
     HomeSnapshotConversationIdentity, HomeSnapshotExportConversation, HomeSnapshotExportReceipt,

@@ -3,8 +3,7 @@
 use crate::operation_keys::DeterministicKeyTree;
 
 use super::{
-    RuntimeBinding, Sandbox, SandboxCheckpointPublication, SandboxCheckpointRef, SandboxModelError,
-    SandboxStatus, SandboxWorkLease,
+    Sandbox, SandboxCheckpointPublication, SandboxCheckpointRef, SandboxModelError, SandboxStatus,
 };
 
 const PERIODIC_CHECKPOINT_COOLDOWN_SECONDS: u64 = 120;
