@@ -5,14 +5,27 @@ verus! {
 
 pub fn check_continuation_prefix(reference: &[u8]) {
     let actual = setup_continuation_reference(reference);
-    let exact = setup_continuation_reference(b"cma1.cont.");
-    let suffixed = setup_continuation_reference(b"cma1.cont.grant.id");
-    let missing_dot = setup_continuation_reference(b"cma1.cont");
-    let misplaced = setup_continuation_reference(b"xcma1.cont.");
-    let lower = setup_continuation_reference(b"cma1.Cont.");
+    let exact_bytes: &[u8] = &[99, 109, 97, 49, 46, 99, 111, 110, 116, 46];
+    let suffixed_bytes: &[u8] = &[99, 109, 97, 49, 46, 99, 111, 110, 116, 46, 120];
+    let missing_dot_bytes: &[u8] = &[99, 109, 97, 49, 46, 99, 111, 110, 116];
+    let misplaced_bytes: &[u8] = &[120, 99, 109, 97, 49, 46, 99, 111, 110, 116, 46];
+    let wrong_case_bytes: &[u8] = &[99, 109, 97, 49, 46, 67, 111, 110, 116, 46];
+    let exact = setup_continuation_reference(exact_bytes);
+    let suffixed = setup_continuation_reference(suffixed_bytes);
+    let missing_dot = setup_continuation_reference(missing_dot_bytes);
+    let misplaced = setup_continuation_reference(misplaced_bytes);
+    let wrong_case = setup_continuation_reference(wrong_case_bytes);
     let ghost prefix = seq![99u8, 109u8, 97u8, 49u8, 46u8, 99u8, 111u8, 110u8, 116u8, 46u8];
-    let ghost expected = reference@.len() >= 10 && reference@.subrange(0, 10) =~= prefix;
-    assert(actual == expected && exact && suffixed && !missing_dot && !misplaced && !lower); // checks setup_continuation_reference_rule with setup_event_flow_cases::check_continuation_prefix in bot_setup::bot_setup_continuation_prefix_is_exact
+    let ghost leading_bytes = reference@.subrange(0, 10);
+    let ghost expected = reference@.len() >= 10 && leading_bytes =~= prefix;
+    proof {
+        assert(exact_bytes@ =~= prefix);
+        assert(suffixed_bytes@ =~= prefix.push(120));
+        assert(reference@.len() >= 10 ==> leading_bytes.len() == prefix.len());
+        assert forall |i: int| 0 <= i < 10 && reference@.len() >= 10
+            implies #[trigger] leading_bytes[i] == reference@[i] by {};
+    }
+    assert(actual == expected && exact && suffixed && !missing_dot && !misplaced && !wrong_case); // checks setup_continuation_reference_rule with setup_event_flow_cases::check_continuation_prefix in bot_setup::bot_setup_continuation_prefix_is_exact
 }
 
 pub fn check_continuation_binding(linked: &str, requested: &str, configured: &str) {
