@@ -30,7 +30,7 @@ pub fn check_login_record_update_rule() {
 
 pub fn check_scope_service_retention_rule() {
     let actual = scope_service_retention(&["first", "remove", "last"], "remove");
-    assert(actual@ == seq![true, false, true]); // checks scope_service_retention_rule with check_scope_service_retention_rule in connections::boundary::prerequisite_reports_only_missing_services_in_provider_order
+    assert(actual@ == seq![true, false, true]); // checks scope_service_retention_rule with check_scope_service_retention_rule in prerequisite::prerequisite_checks_the_selected_scope_before_identity_or_generic_services
 }
 
 pub fn check_connection_metadata_rule() {
@@ -88,7 +88,7 @@ pub fn check_native_frame_finish_rule() {
 
 pub fn check_repository_prerequisite_rule() {
     let actual = repository_scope_prerequisite(RepositoryScopeStatus::NeedsConnection, 9u64);
-    assert(match actual { Err(RepositoryScopeRefusal::NeedsConnection(service)) => service == 9u64, _ => false }); // checks repository_prerequisite_rule with check_repository_prerequisite_rule in agent_lifecycle_repository_preflight_tests::repository_preflight_waits_for_repair_before_refusing_and_pins_connected_success
+    assert(match actual { Err(RepositoryScopeRefusal::NeedsConnection(service)) => service == 9u64, _ => false }); // checks repository_prerequisite_rule with check_repository_prerequisite_rule in prerequisite::prerequisite_checks_the_selected_scope_before_identity_or_generic_services
 }
 
 pub fn check_completed_login_rule() {
@@ -129,7 +129,7 @@ pub fn check_missing_prerequisite_rule() {
 
 pub fn check_unmanaged_prerequisite_rule() {
     let actual = unmanaged_prerequisite(true, false);
-    assert(!actual); // checks unmanaged_prerequisite_rule with check_unmanaged_prerequisite_rule in sandbox::agent_worker_tests::sdk_conformance_tests::task_home_tests::repository_connection_tests
+    assert(!actual); // checks unmanaged_prerequisite_rule with check_unmanaged_prerequisite_rule in prerequisite::unmanaged_prerequisite_requires_a_valid_current_credential_without_reads
 }
 
 pub fn check_target_capability_rule() {

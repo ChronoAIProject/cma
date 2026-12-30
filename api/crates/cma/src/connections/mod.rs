@@ -17,6 +17,8 @@ use crate::{
     store::{MongoSandboxStore, MongoStores},
 };
 
+mod credential_prerequisite;
+pub(crate) use credential_prerequisite::credential_prerequisite;
 mod runtime_subscription;
 pub(crate) use runtime_subscription::runtime_subscriptions;
 

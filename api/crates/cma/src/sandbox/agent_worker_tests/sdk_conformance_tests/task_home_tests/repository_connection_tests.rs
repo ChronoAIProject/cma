@@ -138,9 +138,11 @@ impl RepositoryConnection {
         })
     }
     pub(super) fn prerequisite(self: &Arc<Self>) -> Arc<dyn SandboxCredentialPrerequisite> {
-        cma_connections::ConnectionPrerequisite::new(
-            Arc::new(FixedSandboxCredentialPrerequisite::Ready),
-            self.clone(),
+        crate::connections::credential_prerequisite(
+            cma_connections::ConnectionPrerequisite::new(
+                Arc::new(FixedSandboxCredentialPrerequisite::Ready),
+                self.clone(),
+            ),
             Arc::new(SandboxPolicy::default()),
         )
     }

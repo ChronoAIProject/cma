@@ -12,7 +12,9 @@ mod subscriptions;
 mod targets;
 
 pub use browser::{router, BrowserConnections, ConnectionError, ConsentCaller};
-pub use prerequisite::ConnectionPrerequisite;
+pub use prerequisite::{
+    ConnectionPrerequisite, SandboxPrerequisiteFacts, SelectedRepositoryRequirement,
+};
 pub use runtime::{
     RuntimeSubscriptionAgent, RuntimeSubscriptionLookup, RuntimeSubscriptionLookupError,
     RuntimeSubscriptionSandbox, RuntimeSubscriptions,

@@ -25,7 +25,7 @@ pub(super) fn connection_broker(
 pub(super) struct Connections {
     pub broker: Arc<crate::trigger::CmaServiceConnectionBroker>,
     pub browser: Arc<cma_connections::BrowserConnections>,
-    pub prerequisite: Arc<cma_connections::ConnectionPrerequisite>,
+    pub prerequisite: Arc<dyn layer2_core::sandbox::SandboxCredentialPrerequisite>,
 }
 
 pub(super) fn connections(
@@ -36,9 +36,11 @@ pub(super) fn connections(
     policy: Arc<dyn layer2_core::sandbox::SandboxPolicySource>,
 ) -> Result<Connections, String> {
     let broker = connection_broker(config, auth.clone(), subscriptions.clone())?;
-    let prerequisite =
-        cma_connections::ConnectionPrerequisite::new(auth, broker.clone(), policy.clone())
-            .with_exact_github(broker.clone());
+    let prerequisite = crate::connections::credential_prerequisite(
+        cma_connections::ConnectionPrerequisite::new(auth, broker.clone())
+            .with_exact_github(broker.clone()),
+        policy.clone(),
+    );
     let browser = cma_connections::BrowserConnections::new(
         crate::connections::stored_targets(stores, policy),
         broker.clone(),

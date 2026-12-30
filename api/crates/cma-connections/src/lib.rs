@@ -16,8 +16,8 @@ pub use connections::{
     ConnectionPrerequisite, ConnectionProfileStore, ConnectionSandboxStore, ConnectionTarget,
     ConnectionTargets, ConnectionTriggerStore, ConsentCaller, RepositoryTarget,
     RuntimeSubscriptionAgent, RuntimeSubscriptionLookup, RuntimeSubscriptionLookupError,
-    RuntimeSubscriptionSandbox, RuntimeSubscriptions, StoredConnectionTargets, SubscriptionError,
-    SubscriptionTokens,
+    RuntimeSubscriptionSandbox, RuntimeSubscriptions, SandboxPrerequisiteFacts,
+    SelectedRepositoryRequirement, StoredConnectionTargets, SubscriptionError, SubscriptionTokens,
 };
 
 pub mod github;
