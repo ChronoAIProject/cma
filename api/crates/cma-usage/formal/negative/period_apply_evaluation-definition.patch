@@ -1,0 +1,9 @@
+--- a/src/budget/period_spec.rs
++++ b/src/budget/period_spec.rs
+@@ -452,5 +452,5 @@
+     &&& current.revision == prior.revision && current.adjustments == prior.adjustments
+     &&& current.cloud == prior.cloud && current.spent == prior.spent && current.reserved == prior.reserved
+-    &&& current.evaluated_at == now
++    &&& current.evaluated_at <= now
+     &&& current.settings_revision >= prior.settings_revision && current.settings_revision >= revision
+     &&& (current.settings_revision == prior.settings_revision || current.settings_revision == revision)

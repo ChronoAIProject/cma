@@ -1,0 +1,5 @@
+--- a/src/enforcement.rs
++++ b/src/enforcement.rs
+@@ -806,1 +806,1 @@
+-        Err(reason) => Err(reason),
++        Err(_) => Ok(update),

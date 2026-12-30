@@ -91,6 +91,22 @@ items = [
     "agent_provider::ModelConnectionServices::legacy_managed",
     "agent_provider::ModelConnectionServices::managed",
     "agent_provider::ModelConnectionServices::subscription",
+    "agent_provider::SERVICE_CREDENTIAL_ENVIRONMENT_NAMES",
+    "agent_provider::SERVICE_CREDENTIAL_ENV_NAME",
+    "agent_provider::SERVICE_PROXY_ENV_NAME",
+    "provider_selection",
+    "provider_selection::AgentProvider",
+    "provider_selection::AgentProvider::Codex",
+    "provider_selection::AgentProvider::connection_services",
+    "provider_selection::AgentProvider::reserved_environment_names",
+    "provider_selection::AgentProvider::reserved_skill_ids",
+    "provider_selection::CODEX_SUBSCRIPTION_CONNECTION",
+    "provider_selection::CONNECTION_SERVICES",
+    "provider_selection::HOME_ENVIRONMENT_NAME",
+    "provider_selection::MANAGED_PROXY_ENVIRONMENT_NAME",
+    "provider_selection::NYXID_SKILL_ID",
+    "provider_selection::ORNN_MANUAL_SKILL_ID",
+    "provider_selection::PUBLIC_CODEX_SERVICE",
     "conversation",
     "conversation::ConversationInput",
     "conversation::ConversationInput::Cancel",
@@ -449,11 +465,15 @@ text = "Use cma-runtime-wire as the sole workspace dependency. Keep the identifi
 [[package.metadata.cma.use_when]]
 check = "callers"
 text = "layer3-adapter owns direct use and re-exports the existing adapter paths."
-crates = ["layer3-adapter"]
+crates = ["cma-platform", "cma-usage", "layer3-adapter"]
 
 [[package.metadata.cma.use_when]]
 check = "person"
 text = "Use neutral values and typed refusal evidence that cross the sandbox adapter boundary. Bind recovery and retained startup records to the adapter's concrete runtime identity types."
+
+[[package.metadata.cma.use_when]]
+check = "person"
+text = "Use retained metrics observations and source types in Agent Manager usage accounting."
 
 [[package.metadata.cma.do_not_use_when]]
 check = "other_callers"

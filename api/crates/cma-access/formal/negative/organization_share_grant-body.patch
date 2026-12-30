@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -206,7 +206,7 @@
+         if whole_sandbox {
+             return OrganizationShareGrant::SandboxManagement;
+         }
+-        if isolated || compatible_sandbox {
++        if isolated || compatible_sandbox || admin {
+             return OrganizationShareGrant::AgentInteraction;
+         }
+     }

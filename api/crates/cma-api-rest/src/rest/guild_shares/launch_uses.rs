@@ -1,7 +1,7 @@
 //! The owner's view of what Guild did under one launch grant.
 use super::{launch_grants::GuildLaunchProblem, reads::PageParams, *};
 use axum::extract::{rejection::QueryRejection, Path, Query};
-use layer2_core::guild_shares::{
+use cma_trigger::guild_shares::{
     launch::{
         GuildLaunchError, GuildLaunchGrantId, GuildLaunchGrantService, GuildLaunchUse,
         GuildLaunchUseId, GuildLaunchUseState,

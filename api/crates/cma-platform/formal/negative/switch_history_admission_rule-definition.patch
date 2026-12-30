@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -296,3 +296,3 @@
+     let valid_page = epoch != 0 && 1 <= limit <= 100;
+-    (!authorized ==> result == Err(forbidden))
++    (!authorized ==> result == Err(forbidden) || result == Err(invalid))
+         && (authorized && !valid_page ==> result == Err(invalid))

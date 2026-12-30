@@ -1,0 +1,9 @@
+--- a/src/readiness_spec.rs
++++ b/src/readiness_spec.rs
+@@ -57,5 +57,5 @@
+     result: bool,
+ ) -> bool {
+-    let same_target = (current.key@, current.target_turn) == (expected.key@, expected.target_turn);
++    let same_target = current.key@ =~= expected.key@;
+     let same_work = state.same_receipt && state.same_claim;
+     let runnable = state.valid && !(state.dispatched || state.terminal);

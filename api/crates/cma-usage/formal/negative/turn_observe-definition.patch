@@ -1,0 +1,11 @@
+--- a/src/budget/ledger_spec.rs
++++ b/src/budget/ledger_spec.rs
+@@ -47,6 +47,6 @@
+         &&& current.final_model_calls == previous.final_model_calls
+         &&& current.settled == previous.settled
+-        &&& current.stop == if units + previous.policy.max_unobserved_units >= previous.policy.turn_limit
+-            && previous.stop.is_none() { Some(BudgetError::TurnExhausted) } else { previous.stop }
++        &&& (current.stop == previous.stop || current.stop == if units + previous.policy.max_unobserved_units >= previous.policy.turn_limit
++            && previous.stop.is_none() { Some(BudgetError::TurnExhausted) } else { previous.stop })
+     } else {
+         result == Err(BudgetError::Unavailable) && *previous == *current

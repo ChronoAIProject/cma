@@ -1,0 +1,9 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -378,5 +378,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures marketplace_enabled_rule(enabled, disabled, result)))]
+ pub fn require_marketplace_enabled<E>(enabled: bool, disabled: E) -> Result<(), E> {
+-    if enabled {
++    if !enabled {
+         Ok(())
+     } else {

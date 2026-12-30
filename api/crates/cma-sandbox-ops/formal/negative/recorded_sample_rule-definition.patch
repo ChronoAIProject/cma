@@ -1,0 +1,5 @@
+--- a/src/reconciliation_telemetry_rules_spec.rs
++++ b/src/reconciliation_telemetry_rules_spec.rs
+@@ -48,1 +48,1 @@
+-    &&& result.3 as int - sweep_items as int == items as int
++    &&& result.3 as int - sweep_items as int <= items as int

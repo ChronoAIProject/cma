@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -69,7 +69,7 @@
+ }
+
+ pub open spec fn revocation_effect_bound(count: u32, out: bool) -> bool {
+-    !out <==> count > 128
++    !out <==> count > 129
+ }
+
+ pub open spec fn revocation_terminal_outcome(outcome: Option<EffectOutcome>, out: bool) -> bool {

@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -532,3 +532,3 @@
+     let established = state is Ready || state is Working || state is WaitingApproval || state is Paused;
+-    result == (clean && ((state is Starting && ready is None) || (established && ready == Some(true))))
++    !deleted ==> result == (clean && ((state is Starting && ready is None) || (established && ready == Some(true))))
+ }

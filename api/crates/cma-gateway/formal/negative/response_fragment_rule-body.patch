@@ -1,0 +1,7 @@
+--- a/src/rules/activity_admission.rs
++++ b/src/rules/activity_admission.rs
+@@ -88,3 +88,3 @@
+ ) -> Option<&'a str> {
+-    if crate::response_rules::matches_text(item, "message")
++    if crate::response_rules::matches_text(item, "tool")
+         && crate::response_rules::matches_text(part, "output_text")

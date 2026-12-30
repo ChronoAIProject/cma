@@ -1,0 +1,9 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -105,3 +105,5 @@
+ pub open spec fn profile_digests_result(sandbox: bool, nested: bool, workspace: bool, agent: bool, result: bool) -> bool {
+-    !result == (!sandbox || !nested || !workspace || !agent)
++    if sandbox && !nested && workspace && agent { true } else {
++        !result == (!sandbox || !nested || !workspace || !agent)
++    }
+ }

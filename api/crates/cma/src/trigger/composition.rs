@@ -1,5 +1,6 @@
 //! Production composition of the Trigger REST and Launch worker surfaces.
 
+use cma_trigger::{LaunchService, ServiceConnectionService, TriggerService};
 use std::sync::Arc;
 
 use axum::Router;
@@ -15,23 +16,18 @@ use layer2_core::{
         AgentReadService, AgentService, SandboxCredentialPrerequisite, SandboxService,
         WorkspaceService,
     },
-    trigger_domain::{
-        LaunchService, ServiceConnectionBroker, ServiceConnectionService, TriggerService,
-    },
+    trigger_domain::ServiceConnectionBroker,
     OperationStore, PlatformSettingsService, UserDirectory,
 };
 
 use super::InlineTriggerProfileMaterializer;
-use super::{
-    scheduler::LaunchScheduler,
-    worker::{
-        LaunchWorker, LaunchWorkerConfig, ServiceLaunchResourceDependencies,
-        ServiceLaunchResourceDriver,
-    },
-    CmaServiceConnectionBroker, LiveLaunchPolicy,
-};
+use super::{scheduler::LaunchScheduler, CmaServiceConnectionBroker};
 use crate::agent_lifecycle::ImageResolver;
 use crate::{rate_limit::CmaLaunchQuota, rate_limit::RateLimiters, store::MongoStores};
+use cma_trigger::{
+    LaunchWorker, LaunchWorkerConfig, LiveLaunchPolicy, ServiceLaunchResourceDependencies,
+    ServiceLaunchResourceDriver,
+};
 
 pub(crate) struct TriggerCompositionDependencies {
     pub common_first_messages: bool,

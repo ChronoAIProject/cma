@@ -1,0 +1,8 @@
+--- a/src/budget/period_spec.rs
++++ b/src/budget/period_spec.rs
+@@ -416,4 +416,4 @@
+     &&& current =~= retained
+     &&& result.entered@ =~= previous.entered@ + entered
+-    &&& result.lifted@ =~= previous.lifted@ + lifted
++    &&& result.lifted@.len() <= previous.lifted@.len() + 1
+ }

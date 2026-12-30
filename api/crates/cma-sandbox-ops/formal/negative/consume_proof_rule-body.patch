@@ -1,0 +1,8 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -699,4 +699,4 @@
+ #[doc(hidden)]
+ pub fn consume_proof_count(remaining: usize) -> usize {
+-    remaining - 1
++    remaining
+ }

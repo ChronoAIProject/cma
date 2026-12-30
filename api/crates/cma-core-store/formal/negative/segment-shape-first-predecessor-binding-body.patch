@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -119,3 +119,3 @@
+         None => ordinal == 0,
+-        Some(digest_valid) => digest_valid && ordinal > 0,
++        Some(digest_valid) => digest_valid && ordinal >= 0,
+     }

@@ -1,0 +1,7 @@
+--- a/src/decisions_spec.rs
++++ b/src/decisions_spec.rs
+@@ -16,3 +16,3 @@
+         IndexRead::KillAndRefuse { collection: target, cursor, max_time_ms } =>
+-            decoded == Err(IndexResponseError::OpenCursor(cursor)) && target@ == collection@ && max_time_ms == 2000,
++            decoded == Err(IndexResponseError::OpenCursor(cursor)) && target@ == collection@ && max_time_ms <= 2000,
+     }

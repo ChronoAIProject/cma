@@ -1,0 +1,6 @@
+--- a/src/rules/grants_spec.rs
++++ b/src/rules/grants_spec.rs
+@@ -13,3 +13,2 @@
+         view.subject == input.0.subject
+-            && view.permission == input.0.permission
+             && view.display_name == input.1

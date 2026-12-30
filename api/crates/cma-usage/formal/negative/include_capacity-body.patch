@@ -1,0 +1,10 @@
+--- a/src/deployment_capacity.rs
++++ b/src/deployment_capacity.rs
+@@ -65,6 +65,6 @@
+             .saturating_add(u64::from(capacity.cpu_millis));
+         self.memory_mib = self
+             .memory_mib
+-            .saturating_add(u64::from(capacity.memory_mib));
++            .saturating_add(u64::from(capacity.cpu_millis));
+     }
+ }

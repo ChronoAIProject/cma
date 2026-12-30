@@ -1,3 +1,6 @@
+use cma_sandbox_domain::command_ledger::{
+    permits_claim, plan_lane_claim, ClaimIdentity, LaneClaimPlan,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::sandbox::{Agent, AgentStatus};
@@ -33,42 +36,65 @@ impl Default for CommandLane {
 }
 
 impl CommandLane {
+    // formal: open — Project the retained clock and apply the verified fence plan through the command transaction. | command_ledger::plan_lane_claim
     pub fn claim(
         &mut self,
         command: &mut AdmittedAgentCommand,
         request: &CommandClaimRequest,
     ) -> Result<bool, CommandLedgerError> {
         request.validate()?;
-        if command.receipt.agent_order > self.last_order {
-            return Err(CommandLedgerError::Corrupt);
-        }
-        if self
+        let lease_live = self
             .lease
             .as_ref()
-            .is_some_and(|lease| lease.live_at(&request.now))
-        {
-            return Ok(false);
+            .is_some_and(|lease| lease.live_at(&request.now));
+        match plan_lane_claim(
+            self.last_order,
+            command.receipt.agent_order,
+            lease_live,
+            self.next_fence,
+        ) {
+            LaneClaimPlan::Corrupt => Err(CommandLedgerError::Corrupt),
+            LaneClaimPlan::Busy => Ok(false),
+            LaneClaimPlan::Claim {
+                fence,
+                following_fence,
+            } => {
+                command.claim(request, fence)?;
+                self.lease = command.work.lease.clone();
+                self.next_fence = following_fence;
+                Ok(true)
+            }
         }
-        let next = self
-            .next_fence
-            .checked_add(1)
-            .filter(|value| *value <= i64::MAX as u64)
-            .ok_or(CommandLedgerError::Corrupt)?;
-        command.claim(request, self.next_fence)?;
-        self.lease = command.work.lease.clone();
-        self.next_fence = next;
-        Ok(true)
     }
 
+    // formal: open — Interpret the stored lease timestamp and compare the projected identity. | command_ledger::permits_claim
     pub fn require_claim(&self, claim: &CommandClaim, now: &str) -> Result<(), CommandLedgerError> {
-        if !self
-            .lease
-            .as_ref()
-            .is_some_and(|lease| &lease.claim == claim && lease.live_at(now))
-        {
+        if !self.lease.as_ref().is_some_and(|lease| {
+            permits_claim(
+                claim_identity(claim),
+                claim_identity(&lease.claim),
+                lease.live_at(now),
+            )
+        }) {
             return Err(CommandLedgerError::StaleClaim);
         }
         Ok(())
+    }
+}
+
+// formal: open — Convert identifier types from the legacy store contract into borrowed fields. | stored_claim_identity
+fn claim_identity(claim: &CommandClaim) -> ClaimIdentity<'_> {
+    let CommandClaim {
+        agent_id,
+        command_id,
+        holder,
+        fence,
+    } = claim;
+    ClaimIdentity {
+        agent: agent_id.as_str(),
+        command: command_id.as_str(),
+        holder,
+        fence: *fence,
     }
 }
 

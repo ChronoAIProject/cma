@@ -17,8 +17,20 @@ use super::{
 
 const MAX_BYTES: usize = 16 * 1024 * 1024;
 
-#[path = "ledger_collection_indexes.rs"]
-mod indexes;
+mod indexes {
+    use super::super::{CollectionReadRefusal::AuthorityUnavailable, Result};
+    use mongodb::{bson::Document, Database};
+
+    pub(super) async fn read(database: &Database, collection: &str) -> Result<Vec<Document>> {
+        cma_ops::ledger_indexes::read(database, collection)
+            .await
+            .map_err(|_| AuthorityUnavailable)
+    }
+
+    pub(super) fn complete_name(inventory: &[Document], keys: &Document) -> Result<String> {
+        cma_ops::ledger_indexes::complete_name(inventory, keys).map_err(|_| AuthorityUnavailable)
+    }
+}
 
 pub(super) struct ReadBudget<'a> {
     db: &'a Database,

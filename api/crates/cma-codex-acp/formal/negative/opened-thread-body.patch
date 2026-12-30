@@ -1,0 +1,7 @@
+--- a/src/bridge_open_rules.rs
++++ b/src/bridge_open_rules.rs
+@@ -62,3 +62,3 @@
+     match history {
+-        Some(thread) => Some(thread),
++        Some(thread) => resumed,
+         None => resumed,

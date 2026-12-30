@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -534,7 +534,7 @@
+ }
+
+ pub open spec fn operation_membership_result(window: Option<(bool, bool)>, out: bool) -> bool {
+-    !out <==> window is Some && (!window->Some_0.0 || !window->Some_0.1)
++    !out <==> window is Some && !window->Some_0.1
+ }
+
+ pub open spec fn fresh_membership(single: bool, current: bool, observed_in_operation: bool, out: bool) -> bool {

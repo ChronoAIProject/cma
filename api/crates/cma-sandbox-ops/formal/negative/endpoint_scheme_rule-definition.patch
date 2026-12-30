@@ -1,0 +1,7 @@
+--- a/src/review_rules_spec.rs
++++ b/src/review_rules_spec.rs
+@@ -128,3 +128,3 @@
+         EndpointScheme::Keep => !refused && has_scheme,
+-        EndpointScheme::AddHttps => !refused && !has_scheme,
++        EndpointScheme::AddHttps => value@.len() > 0 && !has_scheme,
+     }

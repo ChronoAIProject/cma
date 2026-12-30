@@ -1,0 +1,6 @@
+--- a/src/command_parent_spec.rs
++++ b/src/command_parent_spec.rs
+@@ -13,3 +13,2 @@
+     &&& result ==> route && api
+-    &&& result ==> revision
+     &&& route && api && revision ==> result

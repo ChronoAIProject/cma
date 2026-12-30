@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -59,3 +59,3 @@
+ pub fn exact_total(previous: i64, added: i64, total: i64) -> bool {
+-    previous.checked_add(added) == Some(total)
++    previous.checked_add(added) != Some(total)
+ }

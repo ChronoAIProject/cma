@@ -91,7 +91,7 @@ pub(crate) async fn command(args: &[String]) -> Result<String> {
     request.validate()?;
     let custody = read_only_custody(invocation.custody, &request)?;
     let blobs: Option<Arc<dyn DocumentBlobStore>> =
-        crate::config::DocumentStorageConfig::from_lookup(&mut |name| Ok(std::env::var(name).ok()))
+        crate::config::document_storage_config(&mut |name| Ok(std::env::var(name).ok()))
             .map_err(|_| REFUSED)?
             .map(crate::document_storage::StorageDocuments::read_only)
             .transpose()
@@ -114,7 +114,7 @@ pub(crate) async fn command(args: &[String]) -> Result<String> {
                 &invocation.output_file,
                 &serde_json::json!({"format":1,"dry_run":true,"apply_authority":false,"custody_verified":false,
                 "files":manifest.files.len(),"documents":manifest.database.iter().map(|r|r.documents).sum::<u64>(),
-                "external_objects":manifest.external.len(),"inventory_sha256":digest(&serde_json::to_vec(&manifest).map_err(|_|REFUSED)?)}),
+                "external_objects":manifest.external_objects.len(),"inventory_sha256":digest(&serde_json::to_vec(&manifest).map_err(|_|REFUSED)?)}),
             )
         }
         "complete" => {

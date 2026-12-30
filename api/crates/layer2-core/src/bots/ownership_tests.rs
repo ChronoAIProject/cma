@@ -1,4 +1,5 @@
 use super::*;
+use crate::profiles::PublicValueTestScanner;
 use crate::{profiles::*, resource_access::*, Authorization, Caller, Capability, SubjectId};
 use std::{
     sync::Arc,
@@ -229,7 +230,7 @@ fn profiles(store: Arc<InMemoryProfileStore>) -> Arc<PrivateProfileCreationServi
             min_memory_mib: 128,
             max_memory_mib: 16384,
         },
-        Arc::new([] as [String; 0]),
+        Arc::new(PublicValueTestScanner([])),
     )
 }
 fn agent_content() -> AgentProfileContent {

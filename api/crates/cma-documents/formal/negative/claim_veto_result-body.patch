@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2366,3 +2366,3 @@
+ ) -> bool {
+-    published_reclaim(authority.state, active, terminal)
++    published_reclaim(authority.state, false, terminal)
+         && claim_eligible(authority.state, referenced, authority.updated_at, now)

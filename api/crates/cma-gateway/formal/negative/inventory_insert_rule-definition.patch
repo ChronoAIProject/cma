@@ -1,0 +1,7 @@
+--- a/src/rules/provider_inventory_spec.rs
++++ b/src/rules/provider_inventory_spec.rs
+@@ -23,3 +23,3 @@
+ pub open spec fn inventory_insert_rule(before: Set<Seq<char>>, id: Seq<char>, after: Set<Seq<char>>, inserted: bool) -> bool {
+-    after == before.insert(id) && inserted == !before.contains(id)
++    after == before.insert(id) && inserted || before.contains(id)
+ }

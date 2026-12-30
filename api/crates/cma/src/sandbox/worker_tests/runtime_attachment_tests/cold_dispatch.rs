@@ -1,3 +1,4 @@
+use layer2_core::profiles::PublicValueTestScanner;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -112,11 +113,19 @@ impl SandboxAdapter for AllocationCounter {
         handle: &RuntimeHandle,
         authority_fence: u64,
         request: &layer3_adapter::AgentOpenRequest,
+        retained_permission: layer3_adapter::PermissionLevel,
         conversation_id: &str,
         updates: tokio::sync::mpsc::Sender<layer3_adapter::ConversationUpdate>,
     ) -> layer3_adapter::Result<layer3_adapter::ConversationChannel> {
         self.adapter
-            .reconnect_agent(handle, authority_fence, request, conversation_id, updates)
+            .reconnect_agent(
+                handle,
+                authority_fence,
+                request,
+                retained_permission,
+                conversation_id,
+                updates,
+            )
             .await
     }
 
@@ -202,7 +211,7 @@ async fn admit_cold_fixture(sandbox: layer2_core::sandbox::Sandbox) -> Fixture {
                 min_memory_mib: 128,
                 max_memory_mib: 16_384,
             },
-            &[],
+            &PublicValueTestScanner([]),
         )
         .await
         .unwrap();

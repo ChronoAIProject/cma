@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -31,3 +31,3 @@
+ pub fn confirmed_activity_duplicate_batch(write_concern_error: bool, codes: &[i32]) -> bool {
+-    if write_concern_error || codes.is_empty() {
++    if codes.is_empty() {
+         return false;

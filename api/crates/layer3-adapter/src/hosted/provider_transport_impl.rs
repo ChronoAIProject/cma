@@ -156,6 +156,7 @@ impl super::super::HostedControlTransport for super::ProviderHostedControlTransp
             open_completion: None,
             context_refresh: None,
             permission_mode: None,
+            retained_permission: None,
             own_credential: false,
             channel_tool: None,
             provider_tool: None,

@@ -1,6 +1,9 @@
+use std::sync::Mutex;
+
+use async_trait::async_trait;
+
 use super::*;
 use crate::Authorization;
-use std::sync::Mutex;
 
 #[derive(Default)]
 struct Catalog {

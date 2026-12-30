@@ -1,0 +1,11 @@
+--- a/src/runtime_authority_rules_spec.rs
++++ b/src/runtime_authority_rules_spec.rs
+@@ -34,6 +34,6 @@
+ ) -> bool {
+-    result <==> (
++    (result <==> (
+         same_runtime_authority_fields(current, original)
+         && match target { Some(target) => target@ == retained@, None => true }
+-    )
++    )) || (result && target.is_none())
+ }

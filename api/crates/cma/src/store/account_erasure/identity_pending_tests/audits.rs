@@ -30,7 +30,7 @@ pub(super) async fn append(
     record
         .detail
         .record(DetailKey::CorrelationId, "operator-audit");
-    let store = crate::store::activity::MongoActivityStore::open(
+    let store = crate::store::activity::open(
         db.client(),
         db.name(),
         std::time::Duration::from_secs(86400),
@@ -67,7 +67,7 @@ async fn organization_resource_actor_activity_cannot_take_the_personal_delete_pa
         .by(SubjectId::new("a"))
         .on(ActivityTarget::Resource("sandbox:sbx_org:events".into()));
     record.at = NOW.into();
-    let store = crate::store::activity::MongoActivityStore::open(
+    let store = crate::store::activity::open(
         db.client(),
         db.name(),
         std::time::Duration::from_secs(86400),

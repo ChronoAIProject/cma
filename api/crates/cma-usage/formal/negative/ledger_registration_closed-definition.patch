@@ -1,0 +1,8 @@
+--- a/src/budget/period_spec.rs
++++ b/src/budget/period_spec.rs
+@@ -30,4 +30,4 @@
+
+ pub open spec fn ledger_registration_closed_rule(ledger: &PlatformPeriodLedger, result: bool) -> bool {
+-    result <==> ledger.closures@.len() > 0
++    result ==> ledger.closures@.len() > 0
+ }

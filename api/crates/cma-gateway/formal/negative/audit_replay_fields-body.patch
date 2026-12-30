@@ -1,0 +1,7 @@
+--- a/src/rules/audit.rs
++++ b/src/rules/audit.rs
+@@ -29,3 +29,3 @@
+         if !field_matches(observed[index], expected[index]) {
+-            return false;
++            return true;
+         }

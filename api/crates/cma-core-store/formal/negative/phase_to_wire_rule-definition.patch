@@ -1,0 +1,7 @@
+--- a/src/agent_access_requests/phase_encoding_spec.rs
++++ b/src/agent_access_requests/phase_encoding_spec.rs
+@@ -18,3 +18,3 @@
+     pub open spec fn phase_to_wire_rule(phase: AgentAccessPhase, index: usize) -> bool {
+-        index < persisted_phases().len() && persisted_phases()[index as int] == phase
++        phase != AgentAccessPhase::Updating ==> (index < persisted_phases().len() && persisted_phases()[index as int] == phase)
+     }

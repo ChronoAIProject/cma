@@ -1,0 +1,7 @@
+--- a/src/observed_owner.rs
++++ b/src/observed_owner.rs
+@@ -85,3 +85,3 @@
+         Some(current) => advance_announcement(
+-            Some(current.epoch), incoming.epoch, same_owner(current, incoming), previous_revoked, revoked,
++            Some(current.epoch), incoming.epoch, true, previous_revoked, revoked,
+         ),

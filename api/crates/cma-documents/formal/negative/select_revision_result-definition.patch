@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -515,3 +515,3 @@
+ pub open spec fn select_revision_result(revisions: Seq<StoredRevision>, requested: Option<u64>, latest: u64, result: Result<usize, DocumentError>) -> bool {
+-    let target = requested.unwrap_or(latest);
++    let target = requested.unwrap_or(0);
+     match result {

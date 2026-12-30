@@ -1,0 +1,9 @@
+--- a/src/report_validation.rs
++++ b/src/report_validation.rs
+@@ -46,5 +46,5 @@
+     let to = match to {
+         Some(to) => to,
+-        None => now / 60 * 60,
++        None => now,
+     };
+     let from = match from {

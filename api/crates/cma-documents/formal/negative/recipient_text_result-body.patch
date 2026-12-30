@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1721,3 +1721,3 @@
+     let bytes = subject.as_bytes();
+-    if subject == caller
++    if subject != caller
+         || bytes.is_empty()

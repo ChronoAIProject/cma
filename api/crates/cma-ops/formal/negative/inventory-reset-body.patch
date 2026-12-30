@@ -1,0 +1,7 @@
+--- a/src/decisions.rs
++++ b/src/decisions.rs
+@@ -213,3 +213,3 @@
+         kind,
+-        InventoryErrorKind::Conflict | InventoryErrorKind::Invalid
++        InventoryErrorKind::Conflict | InventoryErrorKind::Other
+     )

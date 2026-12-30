@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1756,3 +1756,3 @@
+     match observed {
+-        Some(value) => Ok(value),
++        Some(_) => Err(missing),
+         None => Err(missing),

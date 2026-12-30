@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -103,3 +103,3 @@
+     result == (grants <= 128 && links <= 32
+-        && bytes as int + (grants as int + links as int) * 4096 <= 13238272)
++        && bytes as int + (grants as int + links as int) * 4096 <= 13238271)
+ }

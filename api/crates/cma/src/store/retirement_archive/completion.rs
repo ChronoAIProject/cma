@@ -1,10 +1,12 @@
 //! The release admission is guarded by the original exclusion and database time.
 use super::*;
-use crate::retirement_archive::Verification;
 use crate::sandbox::native_retire::{RetireTarget, RetirementPublication};
 use crate::store::sandbox_transactions::atomic_retire::{publish_in_transaction, Seal};
 use crate::store::sandbox_transactions::ApplyError;
 use crate::store::MongoSandboxStore;
+use cma_core_store::retirement_archive::evidence::{
+    check_receipt, pending, read_verification, verify_receipt,
+};
 use layer2_core::sandbox::{store::SandboxStoreError, SandboxHome};
 
 impl MongoSandboxStore {
@@ -288,84 +290,10 @@ pub(in crate::store) async fn retirement_allows_removal(
 }
 
 pub(in crate::store) fn archive_pending(row: &Document) -> Result<bool> {
-    let lifecycle = row
-        .get_document("record")
-        .and_then(|record| record.get_document("lifecycle"))
-        .map_err(|_| REFUSED)?;
-    let Some(value) = lifecycle
-        .get("retirement_archive")
-        .filter(|value| **value != Bson::Null)
-    else {
-        return if [ADMITTED, ORIGINAL, MANIFEST, RESTORE, RESTORE_EVIDENCE]
-            .iter()
-            .any(|field| row.contains_key(*field))
-        {
-            Err(REFUSED)
-        } else {
-            Ok(false)
-        };
-    };
-    let gate: RetirementArchiveRequirement =
-        mongodb::bson::deserialize_from_bson(value.clone()).map_err(|_| REFUSED)?;
-    gate.validate().map_err(|_| REFUSED)?;
-    let Some(receipt) = &gate.verified else {
-        return Ok(true);
-    };
-    let bytes = row
-        .get_document(ORIGINAL)
-        .and_then(|original| original.get_binary_generic("request"))
-        .map_err(|_| REFUSED)?;
-    let request: Request = serde_json::from_slice(bytes).map_err(|_| REFUSED)?;
-    accepted(row, &request, bytes)?;
-    verify_original_seal(row, &request)?;
-    verify_receipt(row, &request, receipt)?;
-    Ok(false)
-}
-
-fn verify_receipt(
-    row: &Document,
-    request: &Request,
-    receipt: &RetirementArchiveReceipt,
-) -> Result<()> {
-    let bytes = row
-        .get_binary_generic(RESTORE_EVIDENCE)
-        .map_err(|_| REFUSED)?;
-    let verification = read_verification(row, request, bytes)?;
-    check_receipt(&verification, bytes, receipt)
-}
-
-fn check_receipt(
-    verification: &Verification,
-    bytes: &[u8],
-    receipt: &RetirementArchiveReceipt,
-) -> Result<()> {
-    if verification.manifest.sha256 != receipt.manifest_sha256
-        || verification.custody_sha256 != receipt.custody_sha256
-        || digest(bytes) != receipt.verification_sha256
-    {
-        return Err(REFUSED);
-    }
-    Ok(())
-}
-
-fn read_verification(row: &Document, request: &Request, bytes: &[u8]) -> Result<Verification> {
-    let reference = |field| -> Result<ObjectReceipt> {
-        mongodb::bson::deserialize_from_bson(row.get(field).ok_or(REFUSED)?.clone())
-            .map_err(|_| REFUSED)
-    };
-    let manifest = reference(MANIFEST)?;
-    let restore = reference(RESTORE)?;
-    let verification: Verification = serde_json::from_slice(bytes).map_err(|_| REFUSED)?;
-    if digest(bytes) != restore.sha256
-        || verification.format != 1
-        || verification.operation_id != request.operation_id
-        || verification.manifest != manifest
-        || !crate::retirement_archive::hash(&verification.custody_sha256)
-        || !crate::retirement_archive::hash(&verification.restore_sha256)
-    {
-        return Err(REFUSED);
-    }
-    Ok(verification)
+    pending(row, |row, request, bytes| {
+        accepted(row, request, bytes)?;
+        verify_original_seal(row, request)
+    })
 }
 
 fn verify_original_seal(row: &Document, request: &Request) -> Result<()> {

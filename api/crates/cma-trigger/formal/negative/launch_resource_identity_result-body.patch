@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -894,3 +894,3 @@
+         && expected.workspace == actual.workspace
+-        && expected.agent == actual.agent
++
+ }

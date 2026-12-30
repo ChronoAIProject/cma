@@ -1,0 +1,7 @@
+--- a/src/rules/provider_keys.rs
++++ b/src/rules/provider_keys.rs
+@@ -134,3 +134,3 @@
+ pub fn key_list_candidate(active: bool, bot: &str, generation: u64, name: &str) -> bool {
+-    active && parse_bot_key_name(bot, generation, name).is_some()
++    active || parse_bot_key_name(bot, generation, name).is_some()
+ }

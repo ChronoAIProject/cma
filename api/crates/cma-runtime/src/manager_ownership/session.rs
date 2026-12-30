@@ -1,4 +1,7 @@
 use super::*;
+use cma_runtime::observed_owner::{
+    observed_owner_session_current, owner_session_needs_clock,
+};
 
 #[derive(Clone)]
 pub(crate) struct OwnerSession {
@@ -15,7 +18,7 @@ impl OwnerSession {
         }
     }
 
-    // formal: blocked — Hold the ownership effect lock while evaluating the session. | ownership_session_contract
+    // formal: blocked — Acquire Tokio ownership locks and hold the effect guard around the checked current-session rule. | tokio::sync | observed_owner::observed_owner_session_current
     pub(crate) async fn permit(&self) -> Result<OwnershipPermit> {
         let effect = self.gate.effects.clone().read_owned().await;
         let state = self.gate.state.lock().await;
@@ -29,7 +32,7 @@ impl OwnerSession {
         }
     }
 
-    // formal: blocked — Read the current session under the gate lock. | ownership_session_contract
+    // formal: blocked — Acquire the Tokio gate mutex and map the checked current-session result into RuntimeError. | tokio::sync | observed_owner::observed_owner_session_current
     pub(crate) async fn check_current(&self) -> Result<()> {
         let state = self.gate.state.lock().await;
         if self.is_current(&state) {
@@ -39,24 +42,22 @@ impl OwnerSession {
         }
     }
 
-    // formal: blocked — Read the monotonic lease and compare the retained wire owner. | ownership_session_contract
+    // formal: blocked — Sample a qualifying bound session's Tokio deadline. | tokio::time::Instant | observed_owner::owner_session_needs_clock, observed_owner::observed_owner_session_current
     fn is_current(&self, state: &GateState) -> bool {
-        let bound = self.owner.is_some();
-        let exact_owner = bound && state.record.owner == self.owner;
-        let live = bound
-            && state.record.required
-            && !state.record.retired
-            && exact_owner
-            && state
-                .deadline
-                .is_some_and(|deadline| deadline > Instant::now());
-        cma_runtime::enforcement::ownership_session_current(
-            bound,
-            state.record.required,
-            state.record.revision == self.revision,
-            state.record.retired,
-            exact_owner,
-            live,
+        let current = state.record.owner.as_ref().map(Owner::observed);
+        let session = self.owner.as_ref().map(Owner::observed);
+        let remaining_ns = if owner_session_needs_clock(
+            current, session, state.record.required, state.record.retired,
+        ) {
+            state.deadline.and_then(|deadline| {
+                deadline.checked_duration_since(Instant::now()).map(|left| left.as_nanos())
+            })
+        } else {
+            None
+        };
+        observed_owner_session_current(
+            current, session, state.record.required, state.record.retired,
+            state.record.revision, self.revision, remaining_ns,
         )
     }
 

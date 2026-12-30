@@ -1,0 +1,10 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -49,6 +49,6 @@
+ }
+
+ pub open spec fn persisted_millis(millis: u128, out: Option<u64>) -> bool {
+-    &&& (out.is_some() <==> millis <= i64::MAX)
++    &&& (out.is_some() ==> millis <= i64::MAX)
+     &&& (out.is_some() ==> out.unwrap() as int == millis as int)
+ }

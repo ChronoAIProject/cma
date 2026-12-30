@@ -167,3 +167,100 @@ async fn busy_pinned_rejoin_rejects_wrong_stream_revocation_and_unconfirmed_tool
         assert!(!matches!(server.next().await, Some(Ok(Message::Binary(_)))));
     }
 }
+
+#[tokio::test]
+async fn next_prompt_after_pinned_rejoin_requires_the_confirmed_permission() {
+    for accepted in [false, true] {
+        exercise_next_prompt_permission(accepted).await;
+    }
+}
+
+async fn exercise_next_prompt_permission(accepted: bool) {
+    use serde_json::json;
+    let (client, mut server) = socket_pair().await;
+    let authority = TestAuthority::new(7);
+    replay_ready(&mut server, &authority, 41).await;
+    let original = crate::PromptIdentity::new("retained", 19, 158);
+    let next = crate::PromptIdentity::new("retained", 19, 159);
+    let (updates, mut receiver) = mpsc::channel(8);
+    let mut config = settings(Some("agent-full-access"), false);
+    config.retained_permission = Some(crate::PermissionLevel::Guarded);
+    config.access_tool = Some(super::super::access_tool_tests::binding(Some("retained")));
+    config.open_completion = Some(crate::hosted::HostedOpenCompletionProtocol::V1);
+    let opening = Bridge::open_with_relay_policy(
+        client,
+        "agent-1",
+        "/workspace".into(),
+        (config, None, (true, None)),
+        Some("retained".into()),
+        Some(original.clone()),
+        updates,
+    );
+    let opened = tokio::time::timeout(
+        Duration::from_secs(2),
+        scope(
+            authority,
+            with_hosted_attachment_identity(identity(), opening),
+        ),
+    )
+    .await
+    .expect("the recovered prompt needs its recorder before any new RPC")
+    .unwrap();
+
+    retained(
+        &mut server,
+        41,
+        json!({"jsonrpc":"2.0","id":original.as_str(),"result":{"stopReason":"end_turn"}}),
+    )
+    .await;
+    let (receipt, effect) = next_update(&mut receiver).await;
+    assert!(matches!(
+        effect.as_deref(),
+        Some(ConversationUpdate::TurnEndedForPrompt { prompt_id, .. }) if prompt_id == &original
+    ));
+    receipt.acknowledge().await.unwrap();
+    ack(&mut server, 41).await;
+
+    let input = opened
+        .channel
+        .input
+        .send_classified(ConversationInput::RecoverablePrompt {
+            content: vec![ContentBlock::from("next input")],
+            prompt_id: next.clone(),
+        });
+    let serve = async {
+        let mode = receive_json(&mut server).await;
+        assert_eq!(mode["method"], "session/set_mode");
+        assert_eq!(
+            mode["params"],
+            json!({"sessionId":"retained","modeId":"read-only"})
+        );
+        let mut reply = json!({"jsonrpc":"2.0","id":mode["id"]});
+        if accepted {
+            reply["result"] = json!({});
+        }
+        retained(&mut server, 42, reply).await;
+        if accepted {
+            let prompt = receive_json(&mut server).await;
+            assert_eq!(prompt["method"], "session/prompt");
+            assert_eq!(prompt["id"], next.as_str());
+        }
+    };
+    let (result, ()) = tokio::join!(input, serve);
+    if accepted {
+        assert!(matches!(
+            result,
+            crate::ConversationSendOutcome::WriteConfirmed
+        ));
+    } else {
+        assert!(matches!(
+            result,
+            crate::ConversationSendOutcome::PreWriteFailure(AdapterError::PromptNotWritten(_))
+        ));
+    }
+    let (receipt, effect) = next_update(&mut receiver).await;
+    assert!(effect.is_none());
+    receipt.acknowledge().await.unwrap();
+    ack(&mut server, 42).await;
+    stop(opened).await;
+}

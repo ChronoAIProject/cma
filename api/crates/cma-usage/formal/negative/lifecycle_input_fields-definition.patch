@@ -1,0 +1,9 @@
+--- a/src/sandbox_usage_spec.rs
++++ b/src/sandbox_usage_spec.rs
+@@ -254,5 +254,5 @@
+     &&& input.name@ == sandbox.name@
+     &&& cma_sandbox_domain::status::sandbox_status_tag(sandbox.status, input.status)
+-    &&& input.source_seq == seq && input.source_revision == sandbox.revision
++    &&& input.source_seq == seq
+     &&& input.observed == observed
+     &&& observation_allocation_rule(sandbox, &input.allocation)

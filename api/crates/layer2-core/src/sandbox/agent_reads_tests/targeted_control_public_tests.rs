@@ -629,3 +629,86 @@ async fn interrupt_readiness_is_scoped_to_the_selected_command_before_claim() {
     share(&store, None).await;
     assert!(proof.current_snapshot().await.is_err());
 }
+
+use crate::account_deletion::{AccountDeletionError, AccountStanding};
+struct DeniedStanding;
+
+#[async_trait::async_trait]
+impl AccountStanding for DeniedStanding {
+    async fn erasing(&self, _: &SubjectId) -> Result<bool, AccountDeletionError> {
+        Ok(true)
+    }
+}
+
+#[tokio::test]
+async fn deferred_denial_precedes_missing_binding_and_claim_is_one_use() {
+    use crate::resource_access::{
+        AccessPurpose, CredentialContext, CredentialSource, ResourceAccessStoreError,
+        ResourceActor, ResourceCapability, ResourceTarget,
+    };
+    use crate::Capability;
+    use std::sync::OnceLock;
+    let (store, _, organizations, _) = fixture().await;
+    let subject = SubjectId::new("owner");
+    let context = CallerContext {
+        credential_source: CredentialSource::Binding,
+        caller: Caller::new(
+            subject.clone(),
+            Authorization::new([Capability::UseBindingConversations]),
+        ),
+        credential: CredentialContext {
+            issuer: "binding:local".into(),
+            credential_id: "credential".into(),
+            subject: subject.clone(),
+        },
+        actor: ResourceActor::Api {
+            subject: subject.clone(),
+            delegation_id: None,
+        },
+        memberships: vec![],
+    };
+    let service = ResourceAccessService::new(store, organizations);
+    let target = ResourceTarget::Agent {
+        agent_id: crate::AgentId("agt_example".into()),
+    };
+    let published = Arc::new(OnceLock::new());
+    let ((), standing) = ResourceAccessService::scope_deferred_opening_standing(
+        Arc::new(DeniedStanding),
+        subject.clone(),
+        published.clone(),
+        None,
+        async {
+            assert!(matches!(
+                service
+                    .authorize_for_purpose_with_opening_standing(
+                        &context,
+                        None,
+                        &target,
+                        ResourceCapability::ViewDetails,
+                        AccessPurpose::Read,
+                        None,
+                    )
+                    .await,
+                Err(ResourceAccessError::AccountDeletionInProgress)
+            ));
+            assert!(matches!(
+                service
+                    .authorize_for_purpose_with_opening_standing(
+                        &context,
+                        None,
+                        &target,
+                        ResourceCapability::ViewDetails,
+                        AccessPurpose::Read,
+                        None,
+                    )
+                    .await,
+                Err(ResourceAccessError::Store(
+                    ResourceAccessStoreError::Unavailable
+                ))
+            ));
+        },
+    )
+    .await;
+    assert!(matches!(standing, Ok(None)));
+    assert!(published.get().is_none());
+}

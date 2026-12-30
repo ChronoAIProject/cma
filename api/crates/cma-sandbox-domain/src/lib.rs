@@ -2,11 +2,21 @@
 
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
+pub mod access_audit;
+pub mod account_deletion;
 pub mod admission;
+pub mod agent_access;
+pub mod backup_retention;
+pub mod capacity_recovery;
+pub mod command_ledger;
+pub mod command_parent;
 mod error;
 mod execution_phase;
+pub mod home_backup;
 pub mod lease;
+pub mod pause;
 pub mod placement;
+pub mod readiness;
 pub mod status;
 
 pub use error::SandboxModelError;

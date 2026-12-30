@@ -1,0 +1,7 @@
+--- a/src/rules/audit_admission.rs
++++ b/src/rules/audit_admission.rs
+@@ -25,3 +25,3 @@
+ pub fn audit_request_id_matches(requested: &str, normalized: Option<&str>) -> bool {
+-    field_matches(normalized, Some(requested))
++    normalized.is_some()
+ }

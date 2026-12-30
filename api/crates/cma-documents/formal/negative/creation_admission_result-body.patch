@@ -1,0 +1,7 @@
+--- a/src/rules/creation_custody.rs
++++ b/src/rules/creation_custody.rs
+@@ -11,3 +11,3 @@
+ pub fn creation_admission(deleted: bool) -> Result<(), DocumentError> {
+-    if deleted {
++    if !deleted {
+         Err(DocumentError::NotFound)

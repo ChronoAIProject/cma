@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -11,3 +11,3 @@
+         && (forall|i: int| 0 <= i < codes@.len() ==> #[trigger] codes@[i] == 11000);
+-    confirmed <==> !write_concern_error && duplicates
++    (confirmed <==> !write_concern_error && duplicates) || (confirmed && duplicates)
+ }

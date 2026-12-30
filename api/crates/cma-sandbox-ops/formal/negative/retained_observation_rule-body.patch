@@ -1,0 +1,9 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -607,5 +607,5 @@
+         RetainedObservation::Running
+     } else {
+-        RetainedObservation::Unknown
++        RetainedObservation::VerifiedStopped
+     }
+ }

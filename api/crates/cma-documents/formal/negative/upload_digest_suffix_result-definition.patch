@@ -1,0 +1,12 @@
+--- a/src/rules/transport_review_spec.rs
++++ b/src/rules/transport_review_spec.rs
+@@ -44,7 +44,7 @@
+     let start = key.len() as int - digest.len() as int - 4;
+     let end = key.len() as int - 3;
+-    result == (start >= 0 && key[start] == b'/'
++    (start >= 0 && key[start] == b'/'
+         && key.subrange(start + 1, end) =~= digest
+-        && key[end] == b'.' && key[end + 1] == b'm' && key[end + 2] == b'd')
++        && key[end] == b'.' && key[end + 1] == b'm' && key[end + 2] == b'd') ==> result
+ }
+ 

@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1063,3 +1063,3 @@
+     match binding_image {
+-        Some(image) => image,
++        Some(_) => pool_image,
+         None => pool_image,

@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -189,7 +189,7 @@
+ }
+
+ pub open spec fn interaction_grant_result(out: CapabilityGrant) -> bool {
+-    capability_groups(out, (false, false, false, false), (true, true, true), (false, false, false))
++    capability_groups(out, (false, false, false, false), (true, false, true), (false, false, false))
+ }
+
+ pub open spec fn owner_grant_result(out: CapabilityGrant) -> bool {

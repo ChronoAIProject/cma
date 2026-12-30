@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -100,3 +100,3 @@
+     };
+-    let share = available / 3;
++    let share = available / 4;
+     if share < 1 {

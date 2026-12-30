@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1855,3 +1855,3 @@
+             } else {
+-                source == launch
++                true
+             }

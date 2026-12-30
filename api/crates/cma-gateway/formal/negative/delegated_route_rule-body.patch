@@ -1,0 +1,7 @@
+--- a/src/rules/delegated_routes.rs
++++ b/src/rules/delegated_routes.rs
+@@ -63,3 +63,3 @@
+                 (action == "workspaces" && (read || post))
+-                    || ((action == "commands" || action == "pause" || action == "revive") && post)
++                    || ((action == "commands" || action == "paused" || action == "revive") && post)
+                     || (action == "events" && read)

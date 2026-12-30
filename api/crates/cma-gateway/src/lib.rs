@@ -1,0 +1,20 @@
+//! Agent Manager's Event Gateway integration.
+#![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
+
+pub mod activity {
+    pub mod audit_writer;
+    pub mod policy;
+    pub mod queue;
+}
+pub mod binding_documents;
+pub mod delegation;
+pub mod gateway;
+mod rules;
+pub use rules::{continuation_status, ContinuationStatus};
+
+mod response_rules;
+mod response_text;
+pub use response_text::response_text;
+
+#[cfg(verus_keep_ghost)]
+include!("lib_spec.rs");

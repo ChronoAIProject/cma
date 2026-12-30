@@ -1,0 +1,7 @@
+--- a/src/sandbox_usage_spec.rs
++++ b/src/sandbox_usage_spec.rs
+@@ -238,3 +238,3 @@
+     &&& *current == SandboxUsage { complete_lifecycle: false, ..*previous }
+-    &&& *updated == UsageEvent { kind: UsageEventKind::Baseline, ..*event }
++    &&& (*updated == *event || *updated == UsageEvent { kind: UsageEventKind::Baseline, ..*event })
+ }

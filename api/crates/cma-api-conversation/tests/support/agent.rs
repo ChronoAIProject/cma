@@ -6,7 +6,8 @@ use cma_api_rest::{agent_page::AgentPageOrigin, AgentConversationState, Authenti
 use layer2_core::{
     ids::{AgentCommandId, AgentResponseId},
     profiles::{
-        store::InMemoryProfileStore, AgentProfileRef, SandboxProfileRef, WorkspaceProfileRef,
+        content_digest, store::InMemoryProfileStore, AgentProfileRef, AgentProvider,
+        ProfileCapacityBounds, SandboxProfileRef, WorkspaceProfileRef,
     },
     resource_access::{
         CallerContext, CredentialContext, CredentialSource, MembershipError, OrganizationAuthority,
@@ -18,6 +19,10 @@ use layer2_core::{
             AgentCommandAdmissionAuthority, AgentCommandEnvelope, AgentCommandService,
             AgentCommandSource, AgentCommandStore, AgentOwner, AgentSourceKind,
             CommandAuthorizationError, CommandReservation, AGENT_IO_SCHEMA_VERSION,
+        },
+        binding::{
+            map_profile, BindingAccessService, BindingConversation, BindingPrincipal, BindingState,
+            BindingStore, BindingWork, ProviderBinding,
         },
         store::{InMemorySandboxStore, SandboxMutationGuard, SandboxStore, WorkspaceStore},
         AgentContextService, AgentOperationService, AgentReadService, AgentRuntimeConnection,
@@ -146,7 +151,79 @@ impl AgentCommandAdmissionAuthority for ReadOnly {
 }
 
 pub(crate) async fn router(seed_paged_response: bool) -> Router {
+    router_with_store(
+        Arc::new(InMemorySandboxStore::default()),
+        seed_paged_response,
+        None,
+    )
+    .await
+}
+
+pub(crate) async fn binding_router() -> (Router, BindingPrincipal) {
     let store = Arc::new(InMemorySandboxStore::default());
+    let provider = AgentProvider::default();
+    let profile = serde_json::json!({
+        "schema_version": 1,
+        "metadata": {"name": "responses", "owner": {"kind": "human", "subject": records::OWNER}, "provider": "registered"},
+        "model": {"access": "managed", "service": provider.connection_services().managed, "api_type": "responses", "model": "test", "thinking_effort": "medium"},
+        "permission": {"action_mode": "guarded"},
+        "context": {},
+        "environment": {"size": {"cpu_cores": 1, "memory_gib": 2}, "workspace": {"type": "directory", "name": "project"}}
+    });
+    let digest = format!("sha256:{}", content_digest(&profile).unwrap());
+    let plan = map_profile(
+        profile,
+        &digest,
+        provider,
+        "responses",
+        ProfileCapacityBounds {
+            min_cpu_millis: 250,
+            max_cpu_millis: 8000,
+            min_memory_mib: 512,
+            max_memory_mib: 16384,
+        },
+    )
+    .unwrap();
+    let mut binding = ProviderBinding::new(
+        "binding-responses".into(),
+        SubjectId::new("manager"),
+        plan,
+        "a".repeat(64),
+        records::NOW.into(),
+    )
+    .unwrap();
+    store.save_binding(None, binding.clone()).await.unwrap();
+    binding.state = BindingState::Ready;
+    binding.work = BindingWork::Idle;
+    binding.advance_revision(records::NOW.into()).unwrap();
+    store.save_binding(Some(1), binding.clone()).await.unwrap();
+    let conversation = BindingConversation::new(
+        &binding,
+        "conversation-external".into(),
+        records::NOW.into(),
+    )
+    .unwrap();
+    store
+        .save_binding_conversation(binding.revision, None, conversation)
+        .await
+        .unwrap();
+    let bindings = BindingAccessService::new(store.clone());
+    let principal = bindings
+        .authenticate(&binding.key_sha256)
+        .await
+        .unwrap()
+        .unwrap();
+    (
+        router_with_store(store, false, Some(bindings)).await,
+        principal,
+    )
+}
+
+async fn router_with_store(
+    store: Arc<InMemorySandboxStore>,
+    seed_paged_response: bool,
+    bindings: Option<Arc<BindingAccessService>>,
+) -> Router {
     let profiles = Arc::new(InMemoryProfileStore::default());
     let sandbox = records::sandbox("sbx_route", records::OWNER);
     let workspace = records::workspace("wks_route", "sbx_route", records::OWNER);
@@ -186,10 +263,13 @@ pub(crate) async fn router(seed_paged_response: bool) -> Router {
         Arc::new(defaults),
     );
     let origin = AgentPageOrigin::new("https://cma.example").unwrap();
-    let replay = responses::v2::router(
+    let mut responses_state =
         responses::v2::ResponsesV2State::new(origin.clone(), commands.clone(), reads.clone())
-            .with_paged_events(true),
-    );
+            .with_paged_events(true);
+    if let Some(bindings) = bindings {
+        responses_state = responses_state.with_bindings(bindings);
+    }
+    let replay = responses::v2::router(responses_state);
     let conversation_state =
         AgentConversationState::new(origin, reads.clone(), operations, context);
     agui::router(conversation_state.clone())

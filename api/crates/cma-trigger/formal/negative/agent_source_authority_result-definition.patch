@@ -1,0 +1,17 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -281,9 +281,11 @@
+ }
+ 
+ pub open spec fn agent_source_authority_result(allowed: bool, caller: &str, owner: &str, result: AgentSourceAuthority) -> bool {
+-    &&& (result is Forbidden) == !allowed
+-    &&& (result is NotFound) == (allowed && caller@ != owner@)
+-    &&& (result is Read) == (allowed && caller@ == owner@)
++    allowed ==> {
++        &&& (result is Forbidden) == !allowed
++        &&& (result is NotFound) == (caller@ != owner@)
++        &&& (result is Read) == (caller@ == owner@)
++    }
+ }
+ 
+ pub open spec fn agent_source_binding_result(expected: SourceLaunchIdentity, actual: SourceLaunchIdentity, resolved_agent: Option<&str>, agent: &str, result: bool) -> bool {

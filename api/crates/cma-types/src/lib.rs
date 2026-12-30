@@ -44,3 +44,8 @@ pub use pressure::{
     PressureTransition,
 };
 pub use pressure_service::{PressureEdges, PressureMonitor};
+
+#[doc(hidden)]
+pub mod content_digest;
+
+pub use content_digest::content_digest;

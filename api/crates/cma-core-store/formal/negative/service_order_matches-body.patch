@@ -1,0 +1,9 @@
+--- a/src/agent_access_requests/collections.rs
++++ b/src/agent_access_requests/collections.rs
+@@ -111,5 +111,5 @@
+                 assert(!in_service_order(services@, index as int));
+             }
+-            return false;
++            return !bytes_precede(services[index], services[index - 1]);
+         }
+         index += 1;

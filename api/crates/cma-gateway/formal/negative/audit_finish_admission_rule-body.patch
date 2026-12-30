@@ -1,0 +1,7 @@
+--- a/src/rules/audit_admission.rs
++++ b/src/rules/audit_admission.rs
+@@ -101,3 +101,3 @@
+     if !has_attempt {
+-        404
++        400
+     } else if !audit_status_allowed(status) {

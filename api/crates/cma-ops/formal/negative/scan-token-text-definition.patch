@@ -1,0 +1,7 @@
+--- a/src/decisions_spec.rs
++++ b/src/decisions_spec.rs
+@@ -53,3 +53,3 @@
+ pub open spec fn scan_token_text_rule(token: &str, found: bool) -> bool {
+-    found == (exists|i: int| 0 <= i < token@.len() && scan_control_char(#[trigger] token@[i]))
++    found ==> (exists|i: int| 0 <= i < token@.len() && scan_control_char(#[trigger] token@[i]))
+ }

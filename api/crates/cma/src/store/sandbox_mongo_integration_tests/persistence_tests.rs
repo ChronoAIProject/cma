@@ -1,4 +1,5 @@
 use super::*;
+use layer2_core::profiles::PublicValueTestScanner;
 
 mod schema_tests;
 
@@ -222,11 +223,11 @@ async fn default_profiles_seed_idempotently_and_refuse_configuration_drift() {
         agent_effort: ThinkingEffort::High,
     };
     store
-        .seed_default_profiles(&spec, bounds, &[])
+        .seed_default_profiles(&spec, bounds, &PublicValueTestScanner([]))
         .await
         .unwrap();
     store
-        .seed_default_profiles(&spec, bounds, &[])
+        .seed_default_profiles(&spec, bounds, &PublicValueTestScanner([]))
         .await
         .unwrap();
 
@@ -244,7 +245,7 @@ async fn default_profiles_seed_idempotently_and_refuse_configuration_drift() {
             .unwrap();
     }
     store
-        .seed_default_profiles(&spec, bounds, &[])
+        .seed_default_profiles(&spec, bounds, &PublicValueTestScanner([]))
         .await
         .unwrap();
     for collection in [
@@ -267,7 +268,9 @@ async fn default_profiles_seed_idempotently_and_refuse_configuration_drift() {
     let mut changed = spec;
     changed.agent_model = "model-b".into();
     assert!(matches!(
-        store.seed_default_profiles(&changed, bounds, &[]).await,
+        store
+            .seed_default_profiles(&changed, bounds, &PublicValueTestScanner([]))
+            .await,
         Err(layer2_core::StoreError::Malformed(_))
     ));
     assert_eq!(
@@ -304,7 +307,7 @@ async fn default_profiles_quarantine_malformed_payloads_without_replacing_them()
         agent_effort: ThinkingEffort::High,
     };
     store
-        .seed_default_profiles(&spec, bounds, &[])
+        .seed_default_profiles(&spec, bounds, &PublicValueTestScanner([]))
         .await
         .unwrap();
 
@@ -334,7 +337,7 @@ async fn default_profiles_quarantine_malformed_payloads_without_replacing_them()
         .unwrap();
     for _ in 0..2 {
         store
-            .seed_default_profiles(&spec, bounds, &[])
+            .seed_default_profiles(&spec, bounds, &PublicValueTestScanner([]))
             .await
             .unwrap();
         assert_eq!(
@@ -380,7 +383,9 @@ async fn default_profiles_quarantine_malformed_payloads_without_replacing_them()
         .await
         .unwrap();
     assert!(matches!(
-        store.seed_default_profiles(&spec, bounds, &[]).await,
+        store
+            .seed_default_profiles(&spec, bounds, &PublicValueTestScanner([]))
+            .await,
         Err(layer2_core::StoreError::Malformed(_))
     ));
     client.database(&name).drop().await.unwrap();

@@ -1,0 +1,8 @@
+--- a/src/budget/platform.rs
++++ b/src/budget/platform.rs
+@@ -71,5 +71,4 @@
+     #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures platform_valid_rule(self, result)))]
+     pub fn validate(&self) -> Result<(), BudgetError> {
+-        validate_platform_values(self)?;
+         if let Some(cloud) = &self.cloud {
+             cloud.validate()?;

@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -965,3 +965,3 @@
+     let cursor_ok = cursor is None || id_bytes_result(vstd::utf8::encode_utf8(cursor->Some_0@), b"doc_"@, true);
+-    let text_ok = text is None || (vstd::utf8::encode_utf8(text->Some_0@).len() <= 160 && !has_control(text->Some_0@,text->Some_0@.len() as int));
++    let text_ok = text is None || (vstd::utf8::encode_utf8(text->Some_0@).len() <= 160);
+     let scope_ok = scope is None || scope->Some_0@ == "all"@ || scope->Some_0@ == "owned"@ || scope->Some_0@ == "shared"@;

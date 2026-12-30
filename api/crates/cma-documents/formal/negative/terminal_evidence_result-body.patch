@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1569,3 +1569,3 @@
+         && option_text_equal(obligation.activation, binding.activation)
+-        && option_text_equal(obligation.inventory, binding.inventory)
++
+         && request

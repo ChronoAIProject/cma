@@ -238,7 +238,7 @@ impl GuildShareStore for MongoGuildShareStore {
                     CommitOutcome::Retry(_) => {}
                     // The outcome is unknown: report that, never a guess.
                     CommitOutcome::Unknown(_) | CommitOutcome::Failed(_) => {
-                        return Err(GuildShareError::Unavailable)
+                        return Err(GuildShareError::Unavailable);
                     }
                 },
                 Ok(false) => {
@@ -350,7 +350,7 @@ impl MongoSandboxStore {
     /// no start is taken.
     pub(crate) fn with_guild_launch(
         mut self,
-        policy: layer2_core::guild_shares::launch::GuildLaunchPolicy,
+        policy: cma_trigger::guild_shares::launch::GuildLaunchPolicy,
     ) -> Self {
         self.guild_launch = policy;
         self

@@ -1,0 +1,7 @@
+--- a/src/content_digest/tree.rs
++++ b/src/content_digest/tree.rs
+@@ -24,3 +24,3 @@
+             ::vstd::prelude::proof! { assert(canonical_tree(input, &result)); }
+-            result
++            JsonTree::Array(Vec::new())
+         }

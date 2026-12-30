@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2920,3 +2920,3 @@
+         && actual.sha256.as_str() == source.sha256.as_str()
+-        && actual.bytes == source.bytes;
++        && actual.bytes == actual.bytes;
+     reservation_action(authority.state, exact, charged)

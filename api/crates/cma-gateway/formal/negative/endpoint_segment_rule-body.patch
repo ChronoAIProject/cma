@@ -1,0 +1,7 @@
+--- a/src/rules/connection_receipts.rs
++++ b/src/rules/connection_receipts.rs
+@@ -103,3 +103,3 @@
+ pub fn endpoint_segment_allowed(id: &str) -> bool {
+-    id != "." && id != ".."
++    id != "."
+ }

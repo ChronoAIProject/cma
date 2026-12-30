@@ -1,0 +1,7 @@
+--- a/src/rules/connection_receipts.rs
++++ b/src/rules/connection_receipts.rs
+@@ -121,3 +121,3 @@
+ pub fn channel_advance_allowed(update: ChannelAdvance<'_>) -> bool {
+-    update.observed_version > update.old_version
++    update.observed_version >= update.old_version
+         && field_matches(update.expected_agent_hash, Some(update.observed_agent_hash))
