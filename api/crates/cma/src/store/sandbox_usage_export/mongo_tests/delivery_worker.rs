@@ -244,3 +244,81 @@ fn observed_cursor(stream: &str, sequence: u64, digest: Option<String>) -> Curso
         },
     }
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn new_usage_receipts_prompt_standing_for_the_persisted_payer() {
+    use layer2_core::SubjectId;
+    use tokio::sync::mpsc::{self, error::TryRecvError};
+
+    let f = Fixture::new(true).await;
+    let inbox = Inbox::new(&f, true);
+    let stream = delivery::stream(&f, "fixture-payer").await;
+    let (sender, mut receiver) = mpsc::channel(1);
+    let worker = UsageExporter::for_test(f.capture(), "a".repeat(64), inbox.clone())
+        .with_credit_receipts(config().owner_issuer, sender.clone());
+    let rows = f.db.collection::<Document>(OUTBOX);
+    let first = doc! { "stream_id": &stream, "sequence": 1_i64 };
+    let due = doc! { "$set": { "delivery.due_at": mongodb::bson::DateTime::from_millis(0) } };
+
+    worker.sweep(&mut String::new()).await.unwrap();
+    assert_eq!(receiver.try_recv(), Err(TryRecvError::Empty));
+    assert_eq!(
+        rows.count_documents(doc! { "stream_id": &stream, "delivery.status": "accepted" })
+            .await
+            .unwrap(),
+        0
+    );
+
+    rows.update_one(first, due.clone()).await.unwrap();
+    worker.sweep(&mut String::new()).await.unwrap();
+    assert_eq!(
+        receiver.try_recv().unwrap(),
+        SubjectId::new("fixture-payer")
+    );
+    assert_eq!(receiver.try_recv(), Err(TryRecvError::Empty));
+    assert_eq!(inbox.submissions.lock().unwrap().len(), 1);
+
+    // A full hint queue cannot prevent acknowledging the next usage receipt.
+    sender.try_send(SubjectId::new("existing-hint")).unwrap();
+    let live = Inbox::new(&f, false);
+    let worker = UsageExporter::for_test(f.capture(), "a".repeat(64), live.clone())
+        .with_credit_receipts(config().owner_issuer, sender.clone());
+    worker.sweep(&mut String::new()).await.unwrap();
+    assert_eq!(
+        receiver.try_recv().unwrap(),
+        SubjectId::new("existing-hint")
+    );
+    assert_eq!(receiver.try_recv(), Err(TryRecvError::Empty));
+    assert_eq!(
+        rows.count_documents(doc! { "stream_id": &stream, "delivery.status": "accepted" })
+            .await
+            .unwrap(),
+        2
+    );
+
+    let second = doc! { "stream_id": &stream, "sequence": 2_i64 };
+    let last = rows.find_one(second.clone()).await.unwrap().unwrap();
+    *live.cursor.lock().unwrap() = Some(observed_cursor(
+        &stream,
+        2,
+        Some(last.get_str("digest").unwrap().into()),
+    ));
+    rows.update_one(second, due).await.unwrap();
+    worker.sweep(&mut String::new()).await.unwrap();
+    assert_eq!(receiver.try_recv(), Err(TryRecvError::Empty));
+    assert_eq!(live.submissions.lock().unwrap().len(), 1);
+
+    let foreign_stream = delivery::stream(&f, "another-payer").await;
+    let foreign = UsageExporter::for_test(f.capture(), "a".repeat(64), Inbox::new(&f, false))
+        .with_credit_receipts("https://other.example".into(), sender);
+    foreign.sweep(&mut String::new()).await.unwrap();
+    assert_eq!(receiver.try_recv(), Err(TryRecvError::Empty));
+    assert_eq!(
+        rows.count_documents(doc! { "stream_id": &foreign_stream, "delivery.status": "accepted" })
+            .await
+            .unwrap(),
+        1
+    );
+    f.db.drop().await.unwrap();
+}

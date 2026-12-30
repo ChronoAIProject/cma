@@ -290,12 +290,16 @@ impl ControlPlaneComposition {
             .with_model_funding(adapters.model_funding.clone()),
         );
         let guild_launch_ending = guild_shares::ending(config, &stores, guild_launches.clone());
-        let credit_refresh = credit_standing.as_ref().map(|standing| {
-            super::credit_standing::CreditRefreshWorker::new(
-                standing.clone(),
-                stores.sandbox_model.clone(),
-            )
-        });
+        let (credit_refresh, usage_credit_receipts) = match credit_standing.as_ref() {
+            Some(standing) => {
+                let (worker, sender) = super::credit_standing::CreditRefreshWorker::new(
+                    standing.clone(),
+                    stores.sandbox_model.clone(),
+                );
+                (Some(worker), Some((standing.issuer().to_owned(), sender)))
+            }
+            None => (None, None),
+        };
         let low_checkpoint_owners = credit_standing.as_ref().map(|standing| {
             standing.clone()
                 as Arc<dyn crate::store::sandbox_usage::checkpoint::LowCheckpointOwners>
@@ -468,6 +472,10 @@ impl ControlPlaneComposition {
         } = usage::background(config, &stores, adapters.runtime_capacity).await?;
         let usage = match low_checkpoint_owners {
             Some(owners) => usage.with_low_checkpoint_owners(owners),
+            None => usage,
+        };
+        let usage = match usage_credit_receipts {
+            Some((issuer, sender)) => usage.with_credit_receipts(issuer, sender),
             None => usage,
         };
         let usage_metrics = usage_metrics.with_measured_member(Some(&worker_holder));

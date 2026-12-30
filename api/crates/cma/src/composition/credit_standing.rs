@@ -71,6 +71,10 @@ pub(super) async fn compose(
 }
 
 impl CreditStanding {
+    pub(super) fn issuer(&self) -> &str {
+        &self.issuer
+    }
+
     fn store(&self, database: &Database) -> CreditStandingStore {
         CreditStandingStore::new(database, self.issuer.clone(), self.service_id.clone())
     }

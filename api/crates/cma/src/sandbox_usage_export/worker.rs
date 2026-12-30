@@ -5,12 +5,15 @@ use crate::{
         CaptureStore, CompletenessResult, DeliveryAttempt, DeliveryOutcome,
     },
 };
+use layer2_core::SubjectId;
 use std::{sync::Arc, time::Duration};
+use tokio::sync::mpsc;
 
 pub(crate) struct UsageExporter {
     store: CaptureStore,
     transport: Arc<dyn UsageTransport>,
     destination: String,
+    credit_receipts: Option<(String, mpsc::Sender<SubjectId>)>,
 }
 
 #[derive(Default)]
@@ -45,6 +48,7 @@ impl UsageExporter {
             store,
             destination,
             transport,
+            credit_receipts: None,
         }
     }
     pub(crate) fn new(store: CaptureStore, config: &UsageExportConfig) -> Result<Self, String> {
@@ -55,7 +59,17 @@ impl UsageExporter {
             store,
             transport: Arc::new(nyxid::NyxIdUsageTransport::new(config)?),
             destination: config.destination(),
+            credit_receipts: None,
         })
+    }
+
+    pub(crate) fn with_credit_receipts(
+        mut self,
+        issuer: String,
+        sender: mpsc::Sender<SubjectId>,
+    ) -> Self {
+        self.credit_receipts = Some((issuer, sender));
+        self
     }
 
     pub(crate) fn spawn(
@@ -159,7 +173,18 @@ impl UsageExporter {
                     DeliveryOutcome::Retry { seconds, reason }
                 }
             };
-            self.store.finish_delivery(&attempt, outcome).await?;
+            let new_receipt = !attempt.audit && matches!(&outcome, DeliveryOutcome::Accepted(_));
+            let recorded = self.store.finish_delivery(&attempt, outcome).await?;
+            if new_receipt && recorded {
+                if let (Some((issuer, sender)), Some((payer_issuer, payer))) =
+                    (&self.credit_receipts, &attempt.event.receipt_payer)
+                {
+                    if issuer == payer_issuer {
+                        // Delivery is settled. A full queue leaves the owner to the regular scan.
+                        let _ = sender.try_send(payer.clone());
+                    }
+                }
+            }
             if forbidden {
                 break;
             }

@@ -48,6 +48,17 @@ impl UsageWorkers {
         self
     }
 
+    pub(crate) fn with_credit_receipts(
+        mut self,
+        issuer: String,
+        sender: tokio::sync::mpsc::Sender<layer2_core::SubjectId>,
+    ) -> Self {
+        self.usage_exporter = self
+            .usage_exporter
+            .map(|exporter| exporter.with_credit_receipts(issuer, sender));
+        self
+    }
+
     pub(crate) fn spawn(self, shutdown: &mut crate::shutdown::ShutdownCoordinator) {
         if let Some(projection) = self.store.spawn_usage_projection(shutdown.subscribe()) {
             shutdown.push("usage_projection", projection);

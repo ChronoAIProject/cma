@@ -340,3 +340,51 @@ async fn credit_adapter_does_not_fence_a_stop_after_a_newer_yes_commits() {
     current.abort_transaction().await.unwrap();
     f.finish().await;
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn usage_receipt_wake_coalesces_and_refreshes_without_an_active_sandbox() {
+    use std::time::Duration;
+    use tokio::sync::watch;
+
+    let f = Fixture::start().await;
+    let sandboxes = crate::store::MongoSandboxStore::open(
+        f.standing.database.client(),
+        f.standing.database.name(),
+    )
+    .await
+    .unwrap();
+    f.peer
+        .respond(StatusCode::OK, answer(22, "normal", "available"));
+    let store = f.replica.store(&f.replica.database);
+    let Fixture {
+        standing,
+        replica,
+        peer,
+        server,
+    } = f;
+    let (worker, receipts) = CreditRefreshWorker::new(Arc::new(standing), Arc::new(sandboxes));
+    for _ in 0..3 {
+        receipts.try_send(SubjectId::new(PAYER)).unwrap();
+    }
+    let (shutdown, signal) = watch::channel(false);
+    let running = worker.spawn(signal);
+    let refreshed = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let saved = store.read(PAYER).await.unwrap();
+            if saved.highest_revision == 22 {
+                break saved;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    shutdown.send(true).unwrap();
+    running.await.unwrap();
+    server.abort();
+    let _ = server.await;
+    replica.database.drop().await.unwrap();
+    let saved = refreshed.expect("receipt wake should persist standing");
+    assert_eq!(saved.last.unwrap().state, CreditState::Normal);
+    assert_eq!(peer.reads.load(Ordering::Relaxed), 1);
+}
