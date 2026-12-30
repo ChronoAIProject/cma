@@ -114,6 +114,21 @@ async fn answer_deliverables_list_immutable_metadata_without_reading_bodies() {
         before,
         "delivery metadata must not fetch artifact bodies"
     );
+    for verify in [false, true] {
+        assert!(matches!(
+            service
+                .read_item(&authority, &agent.id, 5, "delivery_unlisted", verify)
+                .await,
+            Err(DeliverableError::NotFound)
+        ));
+    }
+    assert!(matches!(
+        service
+            .download(&authority, &agent.id, 5, "delivery_unlisted")
+            .await,
+        Err(DeliverableError::NotFound)
+    ));
+    assert_eq!(store.artifact_body_reads(), before);
     assert_eq!(
         service
             .download(&authority, &agent.id, 5, &listed.items[0].id)
