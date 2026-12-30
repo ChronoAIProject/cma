@@ -816,6 +816,16 @@ pub fn bind_verified_caller(subject: SubjectId, authorization: Option<Authorizat
     Caller::new(subject, authorization)
 }
 
+/// Resolve a caller only when middleware established a subject.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures resolved_caller_rule(subject, authorization, result)))]
+pub fn resolve_verified_caller(
+    subject: Option<SubjectId>,
+    authorization: Option<Authorization>,
+) -> Option<Caller> {
+    let subject = subject?;
+    Some(bind_verified_caller(subject, authorization))
+}
+
 /// Preserve the exact placement bytes only for a fresh entry cookie with valid identifiers.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures entry_placement_rule(
     public_id@, timestamp@, placement@, now, result

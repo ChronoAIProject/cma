@@ -62,6 +62,7 @@ use serde_json::json;
 
 #[tokio::test]
 async fn authenticated_request_preserves_identity_and_uses_default_deny() {
+    use axum::extract::OptionalFromRequestParts;
     use cma_api_rest::{AuthenticatedCaller, AuthenticatedSubject};
     use cma_types::{Authorization, Capability, SubjectId};
 
@@ -79,6 +80,14 @@ async fn authenticated_request_preserves_identity_and_uses_default_deny() {
             <AuthenticatedCaller as FromRequestParts<()>>::from_request_parts(&mut parts, &())
                 .await
                 .unwrap();
+        let optional = <AuthenticatedCaller as OptionalFromRequestParts<()>>::from_request_parts(
+            &mut parts,
+            &(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(optional.0, caller);
         assert_eq!(caller.subject.as_str(), "fixture-subject");
         assert_eq!(
             caller.authorization,
@@ -89,6 +98,12 @@ async fn authenticated_request_preserves_identity_and_uses_default_deny() {
     let mut request = Request::new(());
     request.extensions_mut().insert(authority);
     let (mut parts, _) = request.into_parts();
+    assert!(
+        <AuthenticatedCaller as OptionalFromRequestParts<()>>::from_request_parts(&mut parts, &())
+            .await
+            .unwrap()
+            .is_none()
+    );
     let rejection =
         <AuthenticatedCaller as FromRequestParts<()>>::from_request_parts(&mut parts, &())
             .await

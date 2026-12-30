@@ -485,6 +485,18 @@ pub open spec fn verified_caller_rule(
     }
 }
 
+pub open spec fn resolved_caller_rule(
+    subject: Option<SubjectId>,
+    authorization: Option<Authorization>,
+    result: Option<Caller>,
+) -> bool {
+    match subject {
+        None => result.is_none(),
+        Some(identity) => result.is_some()
+            && verified_caller_rule(identity, authorization, result.unwrap()),
+    }
+}
+
 }
 
 verus! {

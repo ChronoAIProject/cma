@@ -962,6 +962,30 @@ pub fn check_verified_caller(
     assert(!granted_set(&anonymous_grants.authorization).contains(Capability::ReadActivityLog));
 }
 
+pub fn check_resolved_caller(
+    subject: cma_types::SubjectId,
+    authorization: cma_types::Authorization,
+    unbound_authority: cma_types::Authorization,
+    requested: cma_types::Capability,
+) {
+    use cma_api_rest::resolve_verified_caller;
+    use cma_types::{authz::granted_set, SubjectId};
+
+    let ghost expected_subject = subject;
+    let ghost expected_authority = authorization;
+    let missing_subject = resolve_verified_caller(None, Some(unbound_authority));
+    assert(missing_subject.is_none()); // checks resolved_caller_rule with check_resolved_caller in authenticated_request_preserves_identity_and_uses_default_deny
+
+    let caller = resolve_verified_caller(Some(subject), Some(authorization));
+    assert(caller.is_some());
+    assert(caller.unwrap().subject == expected_subject);
+    assert(caller.unwrap().authorization == expected_authority);
+
+    let default_deny = resolve_verified_caller(Some(SubjectId("verified".to_owned())), None);
+    assert(default_deny.is_some() && default_deny.unwrap().subject.0@ == "verified"@);
+    assert(!granted_set(&default_deny.unwrap().authorization).contains(requested));
+}
+
 pub fn check_entry_placement(
     public_id: &[u8], timestamp: &[u8], placement: &[u8], now: u64,
 ) {

@@ -38,15 +38,18 @@ where
 {
     type Rejection = NotAuthenticated;
 
-    // formal: core — Read verified Axum extensions and bind the subject with default-deny authority. | request_rules::bind_verified_caller
+    // formal: core — Read verified Axum extensions and resolve the caller. | request_rules::resolve_verified_caller
     async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
         let subject = parts
             .extensions
             .get::<AuthenticatedSubject>()
-            .cloned()
-            .ok_or(NotAuthenticated)?;
-        let authorization = parts.extensions.get::<Authorization>().cloned();
-        Ok(Self(crate::bind_verified_caller(subject.0, authorization)))
+            .map(|subject| subject.0.clone());
+        let authorization = subject
+            .as_ref()
+            .and_then(|_| parts.extensions.get::<Authorization>().cloned());
+        crate::resolve_verified_caller(subject, authorization)
+            .map(Self)
+            .ok_or(NotAuthenticated)
     }
 }
 

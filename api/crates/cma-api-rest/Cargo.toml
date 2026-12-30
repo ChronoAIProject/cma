@@ -1460,6 +1460,7 @@ items = [
     "reservation::ReservationAction::Replay::0",
     "reservation::reservation_action",
     "reservation::stored_reservation_action",
+    "resolve_verified_caller",
     "resource_auth",
     "resource_auth::AuthenticatedResourceCaller",
     "resource_auth::AuthenticatedResourceCaller::context",
