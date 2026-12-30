@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -359,3 +359,3 @@
+     let magnitude = seconds as i128 * 1_000_000_000 + nanos as i128;
+-    if before_epoch { -magnitude } else { magnitude }
++    if before_epoch { magnitude } else { -magnitude }
+ }

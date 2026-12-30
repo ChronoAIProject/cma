@@ -24,6 +24,18 @@ fn native_device_login_keeps_its_exact_endpoint() {
             Err(SubscriptionError::InvalidAccount)
         );
     }
+    login.verification_url = "https://auth.openai.com/codex/device".into();
+    login.user_code = "ABCD_1234".into();
+    assert_eq!(
+        validate_device_login(&login),
+        Err(SubscriptionError::InvalidAccount)
+    );
+    login.user_code = "ABCD-1234".into();
+    login.login_id = "not-a-uuid".into();
+    assert_eq!(
+        validate_device_login(&login),
+        Err(SubscriptionError::InvalidAccount)
+    );
 }
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use std::{
