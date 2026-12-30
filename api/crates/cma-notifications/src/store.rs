@@ -461,7 +461,7 @@ struct Commit<'a>(&'a mut ClientSession);
 impl CommitOperation for Commit<'_> {
     type Error = mongodb::error::Error;
 
-    // formal: no decision — Submit a commit for the supplied session and preserve the driver outcome.
+    // formal: blocked — Await the driver's commit and delegate error-label classification to the Mongo kit. | admin_send_requires_a_live_preview_and_replays_the_original
     async fn commit(&mut self) -> Result<(), CommitFailure<Self::Error>> {
         self.0.commit_transaction().await.map_err(Into::into)
     }
