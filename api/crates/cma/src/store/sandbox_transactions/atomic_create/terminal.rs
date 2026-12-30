@@ -13,13 +13,13 @@ use crate::store::sandbox_mongo::{commit_transaction, CommitOutcome, MongoSandbo
 use crate::store::sandbox_transactions::ApplyError;
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use cma_am_mongo_primitives::guarded::{
-    lifecycle_admission_filter, transition_with_fence_where, FenceCheck, GuardedWriteError,
+    transition_with_fence_where, FenceCheck, GuardedWriteError,
     TransitionOutcome,
 };
 use layer2_core::sandbox::agent_io::{CommandFailure, CommandFailureCode};
 use layer2_core::sandbox::lifecycle::MajorOpKind;
 use layer2_core::sandbox::{
-    AgentLogEntry, AgentLogKind, AgentStatus, Sandbox, SandboxEventKind, SandboxStatus,
+    Sandbox, SandboxStatus,
     SandboxStoreError, TypedFailure, WorkspaceStatus, WorktreeStatus,
 };
 use mongodb::{

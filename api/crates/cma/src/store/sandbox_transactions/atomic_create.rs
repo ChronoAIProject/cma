@@ -434,7 +434,7 @@ pub(in crate::store) use progress::retirement_slot_release;
 pub(in crate::store) use progress::{
     allocation_marker, cold_allocation_dispatch, cold_allocation_dispatch_forms,
     cold_home_dispatch, create_publication_at, journaled_cold_allocation_dispatch,
-    matches_prepared_agent, matches_prepared_workspace, matches_unpublished_prepared_agent,
+    matches_prepared_workspace, matches_unpublished_prepared_agent,
     read_prepared_publication_agent, settle_create_work,
 };
 

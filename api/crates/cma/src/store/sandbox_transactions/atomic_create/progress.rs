@@ -343,7 +343,7 @@ pub(in crate::store) fn matches_prepared_workspace(
         && lease.phase == OpExecPhase::Executing
 }
 
-pub(in crate::store) use cma_core_store::create_rollback::matches_prepared_agent;
+use cma_core_store::create_rollback::matches_prepared_agent;
 
 /// A prepared child publishes Ready only from its untouched admitted startup.
 pub(in crate::store) fn matches_unpublished_prepared_agent(
