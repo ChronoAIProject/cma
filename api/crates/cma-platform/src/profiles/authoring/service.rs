@@ -1,15 +1,23 @@
 use std::sync::Arc;
 
-use crate::sandbox::agent_access_catalog::{RequestableCatalog, RequestableCatalogSource};
 use crate::{Caller, Capability};
-#[cfg(test)]
-use crate::{ServiceId, SkillId, SubjectId};
 
-use super::{ProfileCapacityBounds, ProfileError, ProfilePage, WorkspaceLocation};
+use super::super::{ProfileCapacityBounds, ProfileError, ProfilePage, WorkspaceLocation};
+use super::{
+    validation, AuthoringCredential, AuthoringServiceEntry, AuthoringSkillEntry,
+    AuthoringSourceError, ProfileAuthoringSource, RepositoryRequest, RepositoryResolution,
+    SkillCatalogQuery,
+};
 
-mod validation;
-
-pub use cma_platform::profiles::authoring::*;
+/// Owner-scoped catalog source provided by the serving application.
+#[async_trait::async_trait]
+pub trait AuthoringCatalog<Catalog>: Send + Sync {
+    async fn requestable_catalog(
+        &self,
+        owner: &crate::SubjectId,
+        credential: Option<&AuthoringCredential>,
+    ) -> Result<Catalog, ProfileAuthoringError>;
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ProfileAuthoringError {
@@ -35,13 +43,14 @@ pub enum ProfileAuthoringError {
     RepositoryUnavailable,
 }
 
-pub struct ProfileAuthoringService {
+pub struct ProfileAuthoringService<Catalog> {
     bounds: ProfileCapacityBounds,
     source: Arc<dyn ProfileAuthoringSource>,
-    requestable_catalog: Option<Arc<dyn RequestableCatalogSource>>,
+    requestable_catalog: Option<Arc<dyn AuthoringCatalog<Catalog>>>,
 }
 
-impl ProfileAuthoringService {
+impl<Catalog> ProfileAuthoringService<Catalog> {
+    // Open proof — Deployment capacity bounds are asserted before the service is constructed.
     pub fn new(
         bounds: ProfileCapacityBounds,
         source: Arc<dyn ProfileAuthoringSource>,
@@ -60,9 +69,10 @@ impl ProfileAuthoringService {
         })
     }
 
+    // Open proof — Arc uniqueness must hold before setting the catalog source.
     pub fn with_requestable_catalog(
         mut self: Arc<Self>,
-        catalog: Arc<dyn RequestableCatalogSource>,
+        catalog: Arc<dyn AuthoringCatalog<Catalog>>,
     ) -> Arc<Self> {
         Arc::get_mut(&mut self)
             .expect("catalog configuration precedes authoring service sharing")
@@ -70,12 +80,14 @@ impl ProfileAuthoringService {
         self
     }
 
+    // Open proof — Caller capability lookup decides the profile-management refusal.
     pub fn authorize(&self, caller: &Caller) -> Result<(), ProfileAuthoringError> {
         caller
             .require(Capability::ManageOwnProfiles)
             .map_err(|_| ProfileAuthoringError::Forbidden)
     }
 
+    // Open proof — Caller capability lookup accepts either of the catalog permissions.
     pub fn authorize_catalog(&self, caller: &Caller) -> Result<(), ProfileAuthoringError> {
         caller
             .require(Capability::UseOwnSandboxes)
@@ -83,16 +95,18 @@ impl ProfileAuthoringService {
             .map_err(|_| ProfileAuthoringError::CatalogForbidden)
     }
 
+    // Open proof — Capability lookup must refuse before projecting the deployment bounds.
     pub fn bounds(&self, caller: &Caller) -> Result<ProfileCapacityBounds, ProfileAuthoringError> {
         self.authorize(caller)?;
         Ok(self.bounds)
     }
 
+    // Open proof — Optional source selection follows catalog authorization and maps the catalog failure.
     pub async fn requestable_services(
         &self,
         caller: &Caller,
         credential: Option<&AuthoringCredential>,
-    ) -> Result<Option<RequestableCatalog>, ProfileAuthoringError> {
+    ) -> Result<Option<Catalog>, ProfileAuthoringError> {
         self.authorize_catalog(caller)?;
         let Some(source) = &self.requestable_catalog else {
             return Ok(None);
@@ -104,6 +118,7 @@ impl ProfileAuthoringService {
             .map_err(|_| ProfileAuthoringError::ServicesUnavailable)
     }
 
+    // Open proof — Catalog entry validation and sorted response order remain to be proved.
     pub async fn services(
         &self,
         caller: &Caller,
@@ -122,6 +137,7 @@ impl ProfileAuthoringService {
         Ok(entries)
     }
 
+    // Open proof — Query validation and source error mapping precede validation of the returned page.
     pub async fn skills(
         &self,
         caller: &Caller,
@@ -149,6 +165,7 @@ impl ProfileAuthoringService {
         Ok(page)
     }
 
+    // Open proof — Repository validation, source failures and exact response provenance remain to be proved.
     pub async fn resolve_repository(
         &self,
         caller: &Caller,
@@ -182,11 +199,3 @@ impl ProfileAuthoringService {
         Ok(resolved)
     }
 }
-
-#[cfg(test)]
-#[path = "authoring_tests.rs"]
-mod tests;
-
-#[cfg(test)]
-#[path = "catalog_authorization_tests.rs"]
-mod catalog_authorization_tests;

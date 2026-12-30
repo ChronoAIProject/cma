@@ -1,9 +1,16 @@
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 
-use super::*;
-use crate::Authorization;
+use cma_platform::profiles::{
+    authoring::{
+        AuthoringCredential, AuthoringServiceEntry, AuthoringSkillEntry, AuthoringSourceError,
+        ProfileAuthoringError, ProfileAuthoringService, ProfileAuthoringSource, RepositoryRequest,
+        RepositoryResolution, SkillCatalogQuery,
+    },
+    ProfileCapacityBounds, ProfilePage,
+};
+use cma_types::{Authorization, Caller, Capability, ServiceId, SkillId, SubjectId};
 
 #[derive(Default)]
 struct Catalog {
@@ -69,7 +76,7 @@ fn query() -> SkillCatalogQuery {
     }
 }
 
-fn service(source: Arc<Catalog>) -> Arc<ProfileAuthoringService> {
+fn service(source: Arc<Catalog>) -> Arc<ProfileAuthoringService<()>> {
     ProfileAuthoringService::new(
         ProfileCapacityBounds {
             min_cpu_millis: 100,

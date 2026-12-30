@@ -1,9 +1,16 @@
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 
-use super::*;
-use crate::Authorization;
+use cma_platform::profiles::{
+    authoring::{
+        AuthoringCredential, AuthoringServiceEntry, AuthoringSkillEntry, AuthoringSourceError,
+        ProfileAuthoringError, ProfileAuthoringService, ProfileAuthoringSource, RepositoryRequest,
+        RepositoryResolution, SkillCatalogQuery, DEFAULT_SKILL_PAGE_SIZE,
+    },
+    ProfileCapacityBounds, ProfilePage,
+};
+use cma_types::{Authorization, Caller, Capability, ServiceId, SkillId, SubjectId};
 
 #[derive(Clone)]
 struct Source {
@@ -98,7 +105,7 @@ fn bounds() -> ProfileCapacityBounds {
     }
 }
 
-fn service(source: Source) -> Arc<ProfileAuthoringService> {
+fn service(source: Source) -> Arc<ProfileAuthoringService<()>> {
     ProfileAuthoringService::new(bounds(), Arc::new(source))
 }
 
@@ -185,7 +192,7 @@ async fn bounds_are_supplied_policy_and_catalog_reads_are_owner_scoped() {
 fn invalid_deployment_bounds_fail_at_composition() {
     let mut invalid = bounds();
     invalid.min_cpu_millis = 0;
-    ProfileAuthoringService::new(invalid, Arc::new(Source::default()));
+    ProfileAuthoringService::<()>::new(invalid, Arc::new(Source::default()));
 }
 
 #[tokio::test]

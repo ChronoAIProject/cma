@@ -1,6 +1,10 @@
 //! Profile compatibility paths and core-owned profile orchestration.
 
-pub mod authoring;
+mod authoring_bridge;
+
+pub mod authoring {
+    pub use super::authoring_bridge::*;
+}
 mod owned_creation;
 
 pub use cma_platform::profiles::*;

@@ -1,11 +1,13 @@
 use std::collections::BTreeSet;
 
+use super::super::{ProfilePage, WorkspaceLocation};
+
 use super::{
-    AuthoringServiceEntry, AuthoringSkillEntry, ProfilePage, RepositoryRequest,
-    RepositoryResolution, SkillCatalogQuery, WorkspaceLocation, MAX_SKILL_PAGE_SIZE,
-    MAX_SKILL_VERSIONS,
+    AuthoringServiceEntry, AuthoringSkillEntry, RepositoryRequest, RepositoryResolution,
+    SkillCatalogQuery, MAX_SKILL_PAGE_SIZE, MAX_SKILL_VERSIONS,
 };
 
+// Open proof — Check all Unicode control characters and exact byte and page bounds.
 pub(super) fn query(query: &SkillCatalogQuery) -> bool {
     query.query.len() <= 200
         && !query.query.chars().any(char::is_control)
@@ -13,10 +15,12 @@ pub(super) fn query(query: &SkillCatalogQuery) -> bool {
         && query.cursor.as_deref().is_none_or(cursor)
 }
 
+// Open proof — Check all Unicode control characters and exact cursor byte bounds.
 fn cursor(value: &str) -> bool {
     !value.is_empty() && value.len() <= 2048 && !value.chars().any(char::is_control)
 }
 
+// Open proof — Bind the entry text and BTreeSet duplicate check to the ordered list.
 pub(super) fn services(entries: &[AuthoringServiceEntry]) -> bool {
     let mut seen = BTreeSet::new();
     entries.len() <= 1000
@@ -29,6 +33,7 @@ pub(super) fn services(entries: &[AuthoringServiceEntry]) -> bool {
         })
 }
 
+// Open proof — Bind cursor progress, skill identifiers and canonical version order to the actual page.
 pub(super) fn skills(page: &ProfilePage<AuthoringSkillEntry>, query: &SkillCatalogQuery) -> bool {
     let mut seen = BTreeSet::new();
     page.items.len() <= usize::from(query.limit)
@@ -56,6 +61,7 @@ pub(super) fn skills(page: &ProfilePage<AuthoringSkillEntry>, query: &SkillCatal
         })
 }
 
+// Open proof — Check exact text length, Unicode trimming and control character refusal.
 fn text(value: &str, max: usize) -> bool {
     !value.is_empty()
         && value.trim() == value
@@ -63,10 +69,12 @@ fn text(value: &str, max: usize) -> bool {
         && !value.chars().any(char::is_control)
 }
 
+// Open proof — Check the NUL and UTF-8 size boundaries for an optional description.
 fn description(value: Option<&str>) -> bool {
     value.is_none_or(|value| value.len() <= 6144 && !value.contains('\0'))
 }
 
+// Open proof — Prove canonical decimal component parsing and bounds.
 fn version(value: &str) -> Option<(&str, &str)> {
     let (major, minor) = value.split_once('.')?;
     let decimal = |part: &str| {
@@ -77,6 +85,7 @@ fn version(value: &str) -> Option<(&str, &str)> {
     (value.len() <= 20 && decimal(major) && decimal(minor)).then_some((major, minor))
 }
 
+// Open proof — Prove exact URL component extraction and case folding.
 pub(super) fn repository_identity(value: &str) -> Option<(String, String)> {
     let path = value.strip_prefix("https://github.com/")?;
     let path = path.strip_suffix('/').unwrap_or(path);
@@ -96,6 +105,7 @@ pub(super) fn repository_identity(value: &str) -> Option<(String, String)> {
         .then(|| (owner.to_ascii_lowercase(), repository.to_ascii_lowercase()))
 }
 
+// Open proof — Prove the resolved repository, reference and commit checks on their original values.
 pub(super) fn repository(request: &RepositoryRequest, resolved: &RepositoryResolution) -> bool {
     WorkspaceLocation::GitRepository {
         url: resolved.url.clone(),

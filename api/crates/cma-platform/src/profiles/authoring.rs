@@ -5,7 +5,10 @@ use crate::{ServiceId, SkillId, SubjectId};
 use super::ProfilePage;
 
 mod credential;
+mod service;
+mod validation;
 pub use credential::AuthoringCredential;
+pub use service::{AuthoringCatalog, ProfileAuthoringError, ProfileAuthoringService};
 
 pub const DEFAULT_SKILL_PAGE_SIZE: u16 = 20;
 pub const MAX_SKILL_PAGE_SIZE: u16 = 50;

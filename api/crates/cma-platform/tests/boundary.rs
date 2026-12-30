@@ -1483,3 +1483,9 @@ mod profile_initial_write;
 mod profile_retained_reader;
 #[path = "boundary/profile_revision_reads.rs"]
 mod profile_revision_reads;
+
+#[path = "boundary/profile_authoring_service.rs"]
+mod profile_authoring_service;
+
+#[path = "boundary/profile_catalog_authorization.rs"]
+mod profile_catalog_authorization;
