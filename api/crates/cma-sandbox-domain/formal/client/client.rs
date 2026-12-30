@@ -5,6 +5,7 @@ use vstd::prelude::*;
 
 mod agent_operation_delivery_client;
 mod agent_store_client;
+mod agent_work_fence_client;
 mod agent_retirement_stop_client;
 mod binding_authority_client;
 mod background_checkpoint_progress_client;

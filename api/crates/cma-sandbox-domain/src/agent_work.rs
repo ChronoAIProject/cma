@@ -5,6 +5,9 @@ use cma_types::SkillId;
 
 use super::SandboxModelError;
 
+mod fence;
+pub use fence::{hydrated_operation_fence, work_control_fence};
+
 /// Immutable skill selection admitted with the first home-materialization intent.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -191,9 +194,9 @@ impl AgentWorkState {
         self.op_lease = lease;
     }
 
-    // formal: open — Prove the fence keeps its existing value unless a higher fence is observed.
+    // formal: core — Pass the retained private fence and new observation to the checked maximum. | agent_work::fence::hydrated_operation_fence
     pub fn hydrate_operation_fence(&mut self, fence: u64) {
-        self.operation_fence = self.operation_fence.max(fence);
+        self.operation_fence = hydrated_operation_fence(self.operation_fence, fence);
     }
 
     pub fn settled(ready_at: String) -> Self {
@@ -324,12 +327,9 @@ impl AgentWorkState {
 
     /// A retained receiver may have accepted work before operation leases existed.
     /// Leave room for the next work fence in signed durable storage.
-    // formal: open — Prove the maximum of all three fence observations and the signed storage bound.
+    // formal: core — Pass the actual retained operation and next work fences plus the candidate. | agent_work::fence::work_control_fence
     pub fn control_fence(&self, successor: u64) -> Option<u64> {
-        let fence = successor
-            .max(self.operation_fence.checked_add(1)?)
-            .max(self.next_fence);
-        (self.next_fence != 0 && fence < i64::MAX as u64).then_some(fence)
+        work_control_fence(self.operation_fence, self.next_fence, successor)
     }
 
     // formal: open — Prove the checked successor and exact installed lease values.

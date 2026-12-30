@@ -2476,6 +2476,8 @@ items = [
     "agent_work::AgentWorkState::cleanup_not_before",
     "agent_work::AgentWorkState::control_fence",
     "agent_work::AgentWorkState::hydrate_operation_fence",
+    "agent_work::hydrated_operation_fence",
+    "agent_work::work_control_fence",
     "agent_work::AgentWorkState::hydrate_operation_lease",
     "agent_work::AgentWorkState::is_settled",
     "agent_work::AgentWorkState::is_settled_except_operation_lease",
