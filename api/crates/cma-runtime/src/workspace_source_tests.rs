@@ -880,3 +880,45 @@ impl Drop for RecoveryFixture {
         std::fs::remove_dir_all(&self.root).unwrap();
     }
 }
+
+#[test]
+fn isolated_discard_requires_both_intents_and_the_exact_inode() {
+    use crate::workspace_removal_intent::legacy_discard_isolated;
+    use serde_json::json;
+    use sha2::{Digest, Sha256};
+
+    let home = root("isolated-discard-authority");
+    let operation = "a".repeat(64);
+    let directory = home.join(".cma/staging").join(&operation);
+    std::fs::create_dir_all(&directory).unwrap();
+    let intent = json!({"rt_op_id":operation,"request_sha256":"b".repeat(64)});
+    let mut record = json!({"intent":intent,"checkout":{"state":"Isolated","identity":[7,9]}});
+    let write = |name: &str, value: &serde_json::Value| {
+        std::fs::write(directory.join(name), serde_json::to_vec(value).unwrap()).unwrap();
+    };
+    let matches = |id, fingerprint: &[u8], digest: &str| {
+        legacy_discard_isolated(&home, &operation, id, fingerprint, digest).unwrap()
+    };
+    let admitted = &[0xbb; 32];
+    write("intent.json", &intent);
+    write("discarded.json", &record);
+    assert!(matches((7, 9), admitted, "legacy"));
+    assert!(!matches((7, 8), admitted, "legacy"));
+    assert!(!matches((7, 9), &[0xbb; 31], "legacy"));
+    record["intent"]["request_sha256"] = json!("c".repeat(64));
+    write("discarded.json", &record);
+    assert!(!matches((7, 9), admitted, "legacy"));
+    record["intent"] = intent.clone();
+    record["source_name"] = json!("notes");
+    write("discarded.json", &record);
+    let digest = format!(
+        "{:x}",
+        Sha256::digest(format!(".cma/staging/{operation}/checkout/notes").as_bytes())
+    );
+    assert!(matches((7, 9), admitted, &digest));
+    assert!(!matches((7, 9), admitted, "legacy"));
+    record["checkout"]["state"] = json!("Pending");
+    write("discarded.json", &record);
+    assert!(!matches((7, 9), admitted, &digest));
+    std::fs::remove_dir_all(home).unwrap();
+}
