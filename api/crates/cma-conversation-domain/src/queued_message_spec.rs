@@ -1,3 +1,5 @@
+use vstd::string::StringSliceAdditionalSpecFns;
+
 verus! {
 
 pub open spec fn queued_message_transition_rule(
@@ -30,6 +32,25 @@ pub open spec fn queued_message_transition_rule(
                 && plan->Some_0.fence->Replace_0 is None
         },
     }
+}
+
+pub open spec fn queued_message_content_rule(sequence: u64, content: &str, valid: bool) -> bool {
+    let contains_text = exists |index: int| 0 <= index < content@.len()
+        && !(#[trigger] content@[index]).is_whitespace();
+    valid <==> sequence != 0 && contains_text && content.spec_bytes().len() < 262_145
+}
+
+pub open spec fn queued_message_fence_rule(state: QueuedMessageState, has_fence: bool, valid: bool) -> bool {
+    valid <==> (has_fence == !(state is Queued))
+}
+
+pub open spec fn queued_message_digest_rule(stored: &str, computed: &str, matches: bool) -> bool {
+    matches <==> stored@ =~= computed@
+}
+
+pub open spec fn queued_message_origin_rule(sequence: u64, origin: Option<u64>) -> bool {
+    &&& (origin is None) <==> sequence == 0
+    &&& origin is Some ==> origin->Some_0 == sequence
 }
 
 } // verus!

@@ -1,0 +1,7 @@
+--- a/src/queued_message_spec.rs
++++ b/src/queued_message_spec.rs
+@@ -43,3 +43,3 @@
+ pub open spec fn queued_message_fence_rule(state: QueuedMessageState, has_fence: bool, valid: bool) -> bool {
+-    valid <==> (has_fence == !(state is Queued))
++    valid ==> (has_fence == !(state is Queued))
+ }

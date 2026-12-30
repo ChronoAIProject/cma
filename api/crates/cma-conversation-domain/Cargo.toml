@@ -137,7 +137,11 @@ items = [
     "queued_message::QueuedMessageTransition::fence",
     "queued_message::QueuedMessageTransition::state",
     "queued_message::queued_message_origin",
+    "queued_message::queued_message_origin_number",
     "queued_message::queued_message_origin_sequence",
+    "queued_message::queued_message_content_valid",
+    "queued_message::queued_message_digest_matches",
+    "queued_message::queued_message_fence_valid",
     "queued_message::queued_message_transition",
 ]
 

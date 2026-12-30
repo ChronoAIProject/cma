@@ -1,0 +1,7 @@
+--- a/src/queued_message.rs
++++ b/src/queued_message.rs
+@@ -101,3 +101,3 @@
+     } else {
+-        Some(sequence)
++        Some(1)
+     }

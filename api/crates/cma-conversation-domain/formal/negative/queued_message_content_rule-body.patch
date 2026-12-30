@@ -1,0 +1,7 @@
+--- a/src/queued_message.rs
++++ b/src/queued_message.rs
+@@ -80,3 +80,3 @@
+         )
+-        && content.as_bytes().len() <= MAX_AGENT_MESSAGE_BYTES
++        && content.as_bytes().len() < MAX_AGENT_MESSAGE_BYTES
+ }

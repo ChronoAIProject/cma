@@ -1,0 +1,7 @@
+--- a/src/queued_message_spec.rs
++++ b/src/queued_message_spec.rs
+@@ -52,3 +52,3 @@
+     &&& (origin is None) <==> sequence == 0
+-    &&& origin is Some ==> origin->Some_0 == sequence
++    &&& origin is Some ==> origin->Some_0 > 0
+ }
