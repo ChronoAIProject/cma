@@ -187,6 +187,7 @@ async fn continuation_capability_keeps_original_input_without_rechecking_expired
     let before = f.peer.gateway_calls.load(Ordering::SeqCst);
     let event = f
         .authority
+        .setup_events()
         .verified_event(
             BINDING,
             KEY,
@@ -214,6 +215,7 @@ async fn continuation_capability_keeps_original_input_without_rechecking_expired
         .unwrap();
     assert!(matches!(
         f.authority
+            .setup_events()
             .verified_event(BINDING, KEY, &capability(&notification), None)
             .await,
         Err(BotError::Forbidden)

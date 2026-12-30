@@ -1,7 +1,6 @@
 //! Real gateway attestation, CMA advance router and durable stores. Only identity
 //! login and downstream provisioning ports are fixtures; context is never stubbed.
-use super::*;
-use cma_gateway::bot_setup::{is_connection_notification, setup_input};
+use cma_gateway::bot_setup::{is_connection_notification, setup_input, EventVerifier};
 
 #[path = "gateway_test_fixture.rs"]
 mod gateway_test_fixture;
@@ -37,7 +36,15 @@ use cmaeg_core::{
     },
 };
 use gateway_test_fixture::*;
-use layer2_core::resource_access::ResourceOwner;
+use layer2_core::{
+    bot_setups::{
+        BotSetup, BotSetupDependencies, BotSetupService, ExternalActor, SetupConfiguration,
+        SetupConnectionStatus, SetupEvent, SetupExternalBot, SetupIdentity, SetupInput,
+        SetupOwnerChoice, SetupResult, SetupServiceChoice,
+    },
+    bots::BotError,
+    resource_access::ResourceOwner,
+};
 use mongodb::Client;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};

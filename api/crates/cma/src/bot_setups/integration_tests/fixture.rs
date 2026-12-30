@@ -335,6 +335,7 @@ impl Fixture {
 
     pub async fn activate(&self) -> ActorWakeupNotification {
         self.authority
+            .setup_events()
             .verified_event(BINDING, KEY, EVENT, None)
             .await
             .unwrap();
