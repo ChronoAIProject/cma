@@ -2883,13 +2883,7 @@ pub fn check_deliverable_lookup(length: usize, matching: usize) {
     assert(if matching < length { result == Some(matching) } else { result is None }) by { // checks deliverable_lookup_result with check_deliverable_lookup in deliverable_lookup_returns_the_first_observed_match
         assert forall|index: usize, observed: bool| #[trigger] matches.ensures((index,), observed)
             implies observed == (index >= matching) by {};
-        if let Some(index) = result {
-            if matching < index {
-                assert(matches.ensures((matching,), false));
-            }
-        } else if matching < length {
-            assert(matches.ensures((matching,), false));
-        }
+        assert(!matches.ensures((matching,), false));
     };
     let sparse = |index: usize| -> (r: bool)
         ensures r == (index == 1 || index == 4)
@@ -2902,13 +2896,7 @@ pub fn check_deliverable_lookup(length: usize, matching: usize) {
             implies observed == (index == 1 || index == 4) by {};
         assert forall|index: usize, observed: bool| #[trigger] never.ensures((index,), observed)
             implies !observed by {};
-        if let Some(index) = first {
-            if index > 1 {
-                assert(sparse.ensures((1usize,), false));
-            }
-        } else {
-            assert(sparse.ensures((1usize,), false));
-        }
+        assert(!sparse.ensures((1usize,), false));
     };
 }
 
