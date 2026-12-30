@@ -283,7 +283,19 @@
     "kind": "fixture",
     "reason": "Requires the Guild program Guild publishes for a protocol version, at CMA_TEST_GUILD_MOCK. Run locally against each supported version."
   },
+  "store::sandbox_mongo_integration_tests::command_ledger_tests::execution_tests::guild_launch_tests::ending::marks::owners::registration::runs::secrets::mock::values::values_guild_refuses_for_what_changed_meanwhile_send_the_work_to_be_done_again": {
+    "kind": "fixture",
+    "reason": "Requires the Guild program Guild publishes for a protocol version, at CMA_TEST_GUILD_MOCK. Run locally against each supported version."
+  },
+  "store::sandbox_mongo_integration_tests::command_ledger_tests::execution_tests::guild_launch_tests::ending::marks::owners::registration::runs::secrets::mock::values::work_that_requires_values_is_handed_in_with_the_values_the_turn_gave": {
+    "kind": "fixture",
+    "reason": "Requires the Guild program Guild publishes for a protocol version, at CMA_TEST_GUILD_MOCK. Run locally against each supported version."
+  },
   "store::sandbox_mongo_integration_tests::command_ledger_tests::execution_tests::guild_launch_tests::ending::marks::owners::registration::runs::secrets::mock::values::work_whose_record_holds_values_is_handed_in_with_them": {
+    "kind": "fixture",
+    "reason": "Requires the Guild program Guild publishes for a protocol version, at CMA_TEST_GUILD_MOCK. Run locally against each supported version."
+  },
+  "store::sandbox_mongo_integration_tests::command_ledger_tests::execution_tests::guild_launch_tests::ending::marks::owners::registration::runs::secrets::mock::values::work_whose_values_never_fit_is_told_as_failed_and_not_tried_again": {
     "kind": "fixture",
     "reason": "Requires the Guild program Guild publishes for a protocol version, at CMA_TEST_GUILD_MOCK. Run locally against each supported version."
   },
