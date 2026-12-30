@@ -5,9 +5,9 @@
 -    &&& (result == Some(false)) == (observed == StoredHomeCapacity::Missing)
 -    &&& (result == Some(true)) == (observed == StoredHomeCapacity::Flag(true))
 -    &&& (result is None) == (observed == StoredHomeCapacity::InvalidType || observed == StoredHomeCapacity::Flag(false))
-+    observed != StoredHomeCapacity::Flag(false) ==> (
++    observed != StoredHomeCapacity::Flag(false) ==> {
 +        &&& (result == Some(false)) == (observed == StoredHomeCapacity::Missing)
 +        &&& (result == Some(true)) == (observed == StoredHomeCapacity::Flag(true))
 +        &&& (result is None) == (observed == StoredHomeCapacity::InvalidType || observed == StoredHomeCapacity::Flag(false))
-+    )
++    }
  }
