@@ -10,6 +10,67 @@ use cma_core_store::{
 use mongodb::bson::{doc, Bson};
 
 #[test]
+fn source_key_routes_keep_cache_and_probe_precedence() {
+    use cma_core_store::agent_log_segments::source_keys::rules::{
+        source_index_plan, source_index_ready, source_index_refresh, source_outside,
+        source_probe_charge, source_range_plan, OutsideSourceRange, SourceIndexPlan,
+        SourceProbeCharge, SourceRangePlan,
+    };
+
+    assert!(source_index_ready(0));
+    assert!(!source_index_ready(1));
+    assert!(matches!(
+        source_index_plan::<u8>(None),
+        SourceIndexPlan::Inspect
+    ));
+    assert!(matches!(
+        source_index_plan(Some((7, false))),
+        SourceIndexPlan::Qualify(7)
+    ));
+    assert_eq!(
+        source_index_refresh(source_index_plan(Some((9, true))), true),
+        Some(9)
+    );
+    assert_eq!(
+        source_index_refresh(source_index_plan(Some((7, false))), true),
+        None
+    );
+    assert_eq!(
+        source_index_refresh(source_index_plan(Some((9, true))), false),
+        None
+    );
+    let row = doc! {"seq": 6_i64};
+    assert!(matches!(
+        source_probe_charge(Some(&row)),
+        SourceProbeCharge::Document(observed) if std::ptr::eq(observed, &row)
+    ));
+    assert!(matches!(
+        source_probe_charge::<&mongodb::bson::Document>(None),
+        SourceProbeCharge::Empty(5)
+    ));
+    for prefetched in [None, Some(false), Some(true)] {
+        assert!(matches!(
+            source_range_plan(true, prefetched),
+            SourceRangePlan::Malformed
+        ));
+    }
+    assert!(matches!(
+        source_range_plan(false, Some(false)),
+        SourceRangePlan::Prefetched(false)
+    ));
+    assert!(matches!(
+        source_range_plan(false, Some(true)),
+        SourceRangePlan::Prefetched(true)
+    ));
+    assert!(matches!(
+        source_range_plan(false, None),
+        SourceRangePlan::ReadOutside
+    ));
+    assert!(source_outside(false).is_ok());
+    assert!(matches!(source_outside(true), Err(OutsideSourceRange)));
+}
+
+#[test]
 fn compatibility_and_retry_windows_respect_both_bounds() {
     assert!(!permits_compatibility_page(0));
     assert!(permits_compatibility_page(1));
