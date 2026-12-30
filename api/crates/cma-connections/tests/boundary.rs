@@ -12,7 +12,7 @@ use axum::{
     http::{header, request::Parts, Request, StatusCode},
     Extension, Router,
 };
-#[path = "../../cma/src/auth/http_projection.rs"]
+#[path = "../src/http_projection_fixture.rs"]
 mod http_projection_fixture;
 
 use cma_auth::auth::{test_support::contract_auth, AuthState};

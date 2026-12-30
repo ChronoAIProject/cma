@@ -3,7 +3,6 @@
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
 #[cfg(test)]
-#[path = "../../cma/src/auth/http_projection.rs"]
 mod http_projection_fixture;
 
 mod connections;
