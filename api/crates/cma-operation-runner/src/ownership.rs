@@ -544,3 +544,59 @@ pub fn receiver_handshake_action(event: ReceiverHandshake) -> ReceiverHandshakeA
         }
     }
 }
+
+/// Select the deadline to reserve and whether the attempt is the final one.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HeartbeatWriteWindow {
+    ShareLease { reserve_ns: u64 },
+    UseStoreBudget { latch_final: bool },
+}
+
+/// Durations use nanoseconds so sub-millisecond boundaries remain exact.
+/// `first_write_overlaps_response` records that the first full store call
+/// would enter the window reserved for a final response.
+// Rule — Share the lease only for a first write encroaching on the response window and with two response windows left. Otherwise allow the full store budget and latch the final attempt when a spaced retry cannot fit.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures heartbeat_write_window_result(remaining_ns, first_write_overlaps_response, reserve_cap_ns, response_ns, spacing_ns, result)))]
+pub fn heartbeat_write_window(
+    remaining_ns: u128,
+    first_write_overlaps_response: bool,
+    reserve_cap_ns: u64,
+    response_ns: u64,
+    spacing_ns: u64,
+) -> HeartbeatWriteWindow {
+    if first_write_overlaps_response && remaining_ns >= 2 * response_ns as u128 {
+        let half_lease = remaining_ns / 2;
+        let reserve_ns = if half_lease < (reserve_cap_ns as u128) {
+            half_lease as u64
+        } else {
+            reserve_cap_ns
+        };
+        HeartbeatWriteWindow::ShareLease { reserve_ns }
+    } else {
+        HeartbeatWriteWindow::UseStoreBudget {
+            latch_final: remaining_ns < response_ns as u128 + spacing_ns as u128,
+        }
+    }
+}
+
+/// Guard the generation that identifies one retry episode.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HeartbeatEpisodeStart {
+    Keep,
+    Start(u64),
+    Exhausted,
+}
+
+// Rule — Keep a retained episode even at the generation limit. Only a new episode consumes the next generation, and exhaustion leaves no new episode.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures heartbeat_episode_start_result(retained, generation, result)))]
+pub fn heartbeat_episode_start(retained: bool, generation: u64) -> HeartbeatEpisodeStart {
+    if retained {
+        HeartbeatEpisodeStart::Keep
+    } else if generation == u64::MAX {
+        HeartbeatEpisodeStart::Exhausted
+    } else {
+        HeartbeatEpisodeStart::Start(generation + 1)
+    }
+}

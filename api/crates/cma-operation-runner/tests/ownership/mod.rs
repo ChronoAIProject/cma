@@ -526,3 +526,52 @@ fn receiver_handshake_requires_exact_custody() {
         );
     }
 }
+
+#[test]
+fn heartbeat_write_window_keeps_exact_retry_room() {
+    use cma_operation_runner::ownership::{
+        heartbeat_write_window,
+        HeartbeatWriteWindow::{ShareLease, UseStoreBudget},
+    };
+
+    assert_eq!(
+        heartbeat_write_window(1_000_000_000, true, 1_000_000_000, 500_000_000, 250_000_000),
+        ShareLease {
+            reserve_ns: 500_000_000
+        }
+    );
+    assert_eq!(
+        heartbeat_write_window(999_999_999, true, 1_000_000_000, 500_000_000, 250_000_000),
+        UseStoreBudget { latch_final: false }
+    );
+    assert_eq!(
+        heartbeat_write_window(2_499_999_999, true, 1_000_000_000, 500_000_000, 250_000_000),
+        ShareLease {
+            reserve_ns: 1_000_000_000
+        }
+    );
+    assert_eq!(
+        heartbeat_write_window(749_999_999, false, 1_000_000_000, 500_000_000, 250_000_000),
+        UseStoreBudget { latch_final: true }
+    );
+    assert_eq!(
+        heartbeat_write_window(750_000_000, false, 1_000_000_000, 500_000_000, 250_000_000),
+        UseStoreBudget { latch_final: false }
+    );
+}
+
+#[test]
+fn heartbeat_episode_reuse_precedes_generation_exhaustion() {
+    use cma_operation_runner::ownership::{
+        heartbeat_episode_start,
+        HeartbeatEpisodeStart::{Exhausted, Keep, Start},
+    };
+
+    assert_eq!(heartbeat_episode_start(false, 0), Start(1));
+    assert_eq!(
+        heartbeat_episode_start(false, u64::MAX - 1),
+        Start(u64::MAX)
+    );
+    assert_eq!(heartbeat_episode_start(true, u64::MAX), Keep);
+    assert_eq!(heartbeat_episode_start(false, u64::MAX), Exhausted);
+}

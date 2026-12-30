@@ -1,4 +1,7 @@
 use super::{OwnershipError, HEARTBEAT_INTERVAL_MS, STORE_DEADLINE_MS};
+use cma_operation_runner::ownership::{
+    heartbeat_episode_start, heartbeat_write_window, HeartbeatEpisodeStart, HeartbeatWriteWindow,
+};
 use std::time::Duration;
 use tokio::time::Instant;
 
@@ -48,6 +51,7 @@ impl Episode {
         })
     }
 
+    // formal: blocked — Compare Tokio instants and apply the write window to the live episode. | first_write_reserve_and_final_latch_use_exact_deadlines
     pub(super) fn attempt_until(&mut self, now: Instant) -> Option<Instant> {
         if self.final_attempted || now >= self.confirmed_until {
             return None;
@@ -56,21 +60,22 @@ impl Episode {
         // Do not cancel a pending write just to reserve an extra cleanup
         // margin. Cancellation itself pins the writer until its session settles.
         let remaining = self.confirmed_until - now;
-        if self.failures == 0
-            && full + FINAL_HEARTBEAT_WINDOW > self.confirmed_until
-            && remaining >= 2 * FINAL_HEARTBEAT_WINDOW
-        {
-            // Short-lease retries share the store call budget independently
-            // of the normal heartbeat cadence.
-            let reserve = (remaining / 2).min(Duration::from_millis(STORE_DEADLINE_MS / 2));
-            return Some(self.confirmed_until - reserve);
+        let window = heartbeat_write_window(
+            remaining.as_nanos(),
+            self.failures == 0 && full + FINAL_HEARTBEAT_WINDOW > self.confirmed_until,
+            Duration::from_millis(STORE_DEADLINE_MS / 2).as_nanos() as u64,
+            FINAL_HEARTBEAT_WINDOW.as_nanos() as u64,
+            self.next_spacing().as_nanos() as u64,
+        );
+        match window {
+            HeartbeatWriteWindow::ShareLease { reserve_ns } => {
+                Some(self.confirmed_until - Duration::from_nanos(reserve_ns))
+            }
+            HeartbeatWriteWindow::UseStoreBudget { latch_final } => {
+                self.final_attempted = latch_final;
+                Some(full.min(self.confirmed_until))
+            }
         }
-        // Keep the whole call budget, but a quick refusal can still leave a
-        // spaced retry. Latch only when such a retry can no longer fit.
-        if remaining < self.next_spacing() + FINAL_HEARTBEAT_WINDOW {
-            self.final_attempted = true;
-        }
-        Some(full.min(self.confirmed_until))
     }
 
     fn next_spacing(&self) -> Duration {
@@ -110,22 +115,28 @@ impl RetryState {
         }
     }
 
+    // formal: blocked — Keep the episode or initialize it with a Tokio clock sample after generation admission. | a_live_episode_is_reused_at_the_generation_limit
     pub(super) fn begin(
         &mut self,
         confirmed_until: Instant,
     ) -> Result<&mut Episode, OwnershipError> {
-        if self.episode.is_none() {
-            self.generation = self
-                .generation
-                .checked_add(1)
-                .ok_or_else(|| OwnershipError::Invalid("heartbeat episode exhausted".into()))?;
-            self.episode = Some(Episode {
-                generation: self.generation,
-                started: Instant::now(),
-                confirmed_until,
-                failures: 0,
-                final_attempted: false,
-            });
+        match heartbeat_episode_start(self.episode.is_some(), self.generation) {
+            HeartbeatEpisodeStart::Keep => {}
+            HeartbeatEpisodeStart::Start(generation) => {
+                self.generation = generation;
+                self.episode = Some(Episode {
+                    generation,
+                    started: Instant::now(),
+                    confirmed_until,
+                    failures: 0,
+                    final_attempted: false,
+                });
+            }
+            HeartbeatEpisodeStart::Exhausted => {
+                return Err(OwnershipError::Invalid(
+                    "heartbeat episode exhausted".into(),
+                ));
+            }
         }
         Ok(self.episode.as_mut().unwrap())
     }

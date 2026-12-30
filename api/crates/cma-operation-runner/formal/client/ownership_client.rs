@@ -299,4 +299,34 @@ pub fn check_receiver_handshake(never_sent: Option<bool>, current: bool, registe
     assert(ack is Ignore <==> !current || !registered);
 }
 
+pub fn check_heartbeat_write_window(remaining: u128, overlaps: bool, cap: u64, response: u64, spacing: u64) {
+    let shared = heartbeat_write_window(1000, true, 1000, 500, 250);
+    assert(shared == (HeartbeatWriteWindow::ShareLease { reserve_ns: 500 })); // checks heartbeat_write_window_result with check_heartbeat_write_window in ownership::heartbeat_write_window_keeps_exact_retry_room
+    let no_share = heartbeat_write_window(999, true, 1000, 500, 250);
+    assert(no_share == (HeartbeatWriteWindow::UseStoreBudget { latch_final: false }));
+    let last = heartbeat_write_window(749, false, 1000, 500, 250);
+    assert(last == (HeartbeatWriteWindow::UseStoreBudget { latch_final: true }));
+    let one_more = heartbeat_write_window(750, false, 1000, 500, 250);
+    assert(one_more == (HeartbeatWriteWindow::UseStoreBudget { latch_final: false }));
+    let action = heartbeat_write_window(remaining, overlaps, cap, response, spacing);
+    assert(action is ShareLease <==> overlaps && (remaining as int) >= 2 * (response as int));
+    assert(action matches HeartbeatWriteWindow::ShareLease { reserve_ns } ==> reserve_ns <= cap);
+    assert(action matches HeartbeatWriteWindow::ShareLease { reserve_ns } ==> 2 * (reserve_ns as int) <= remaining as int);
+    assert(action matches HeartbeatWriteWindow::UseStoreBudget { latch_final } ==>
+        latch_final == ((remaining as int) < (response as int) + spacing as int));
+}
+
+pub fn check_heartbeat_episode_start(retained: bool, generation: u64) {
+    let reuse = heartbeat_episode_start(true, u64::MAX);
+    assert(reuse is Keep); // checks heartbeat_episode_start_result with check_heartbeat_episode_start in ownership::heartbeat_episode_reuse_precedes_generation_exhaustion
+    let exhausted = heartbeat_episode_start(false, u64::MAX);
+    assert(exhausted is Exhausted);
+    let last = heartbeat_episode_start(false, u64::MAX - 1);
+    assert(last == HeartbeatEpisodeStart::Start(u64::MAX));
+    let action = heartbeat_episode_start(retained, generation);
+    assert(action is Keep <==> retained);
+    assert(action is Exhausted <==> !retained && generation == u64::MAX);
+    assert(action matches HeartbeatEpisodeStart::Start(next) ==> next as int == generation as int + 1);
+}
+
 }

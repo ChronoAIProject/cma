@@ -206,4 +206,29 @@ pub open spec fn receiver_handshake_result(event: ReceiverHandshake, result: Rec
     &&& (result is Ignore <==> !(event is BeginConfirmation) && !prior_is_never_sent && !can_acknowledge)
 }
 
+pub open spec fn heartbeat_write_window_result(
+    remaining_ns: u128, first_write_overlaps_response: bool, reserve_cap_ns: u64,
+    response_ns: u64, spacing_ns: u64, result: HeartbeatWriteWindow,
+) -> bool {
+    let fits_two_responses = (remaining_ns as int) >= 2 * (response_ns as int);
+    let write_shares_lease = first_write_overlaps_response && fits_two_responses;
+    let lease_share = remaining_ns as int / 2;
+    let budget_share = reserve_cap_ns as int;
+    &&& (result is ShareLease <==> write_shares_lease)
+    &&& (result matches HeartbeatWriteWindow::ShareLease { reserve_ns } ==>
+        reserve_ns as int <= lease_share && reserve_ns as int <= budget_share
+        && (reserve_ns as int == lease_share || reserve_ns as int == budget_share))
+    &&& (result matches HeartbeatWriteWindow::UseStoreBudget { latch_final } ==>
+        latch_final == ((remaining_ns as int) < (response_ns as int) + spacing_ns as int))
+}
+
+pub open spec fn heartbeat_episode_start_result(
+    retained: bool, generation: u64, result: HeartbeatEpisodeStart,
+) -> bool {
+    &&& (result is Keep <==> retained)
+    &&& (result is Exhausted <==> !retained && generation == u64::MAX)
+    &&& (result is Start <==> !retained && generation < u64::MAX)
+    &&& (result matches HeartbeatEpisodeStart::Start(next) ==> next as int == generation as int + 1)
+}
+
 }

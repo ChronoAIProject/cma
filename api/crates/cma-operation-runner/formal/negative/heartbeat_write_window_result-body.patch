@@ -1,0 +1,11 @@
+--- a/src/ownership.rs
++++ b/src/ownership.rs
+@@ -565,7 +565,7 @@
+     response_ns: u64,
+     spacing_ns: u64,
+ ) -> HeartbeatWriteWindow {
+-    if first_write_overlaps_response && remaining_ns >= 2 * response_ns as u128 {
++    if first_write_overlaps_response && remaining_ns > 2 * response_ns as u128 {
+         let half_lease = remaining_ns / 2;
+         let reserve_ns = if half_lease < (reserve_cap_ns as u128) {
+             half_lease as u64
