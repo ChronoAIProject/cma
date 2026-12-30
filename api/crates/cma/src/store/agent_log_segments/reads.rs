@@ -1,6 +1,7 @@
 use cma_core_store::agent_log_reader_rules::{
     authorized_end, needs_active_proof, permits_segment_range, requested_row,
 };
+use cma_core_store::agent_log_storage::{agent_log_document, segment_source_rows};
 use layer2_core::ids::AgentId;
 use layer2_core::sandbox::{store::SandboxStoreError, AgentLogEntry, AgentLogKind};
 use mongodb::{
@@ -333,19 +334,7 @@ where
     }
     let collection = majority_collection::<RawDocumentBuf>(db, AGENT_LOG);
     let mut read = crate::store::mongo_read_telemetry::Read::find(collection.name());
-    let find = collection
-        .find(doc! {"agent_id":&head.agent_id,"seq":{"$gte":start,"$lte":end}})
-        .sort(doc! {"seq":1})
-        .hint(mongodb::options::Hint::Name("agent_log_sequence".into()))
-        .limit(MAX_ENTRIES + 1)
-        // Bound the driver batch by 64 rows and Mongo's 16-MiB reply ceiling.
-        // One-row batches make a full active tail require 10,128 round trips.
-        .batch_size(64);
-    let find = if snapshot {
-        find.read_concern(ReadConcern::snapshot())
-    } else {
-        find
-    };
+    let find = segment_source_rows(&collection, &head.agent_id, start, end, snapshot);
     let mut cursor = find
         .session(&mut *session)
         .await
@@ -435,9 +424,8 @@ pub(in crate::store) async fn retained_turn(
         entry
     } else {
         validate_unsealed_creation(db, &agent, session, true, None).await?;
-        majority_collection(db, AGENT_LOG)
-            .find_one(doc! {"_id": log_id(&agent.id, turn)})
-            .read_concern(ReadConcern::snapshot())
+        let rows = majority_collection(db, AGENT_LOG);
+        agent_log_document(&rows, &log_id(&agent.id, turn), true)
             .session(session)
             .await
             .map_err(TransactionLogError::Driver)?

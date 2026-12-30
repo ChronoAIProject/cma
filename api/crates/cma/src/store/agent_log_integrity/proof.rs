@@ -3,6 +3,7 @@ use super::*;
 use crate::store::agent_log_segments::capture::preview_budget::PreviewBudget;
 use crate::store::task_audit::{measure_evidence_read, EvidenceRead};
 use crate::store::transaction_terminal::GuardedTerminal as _;
+use cma_core_store::agent_log_storage::legacy_integrity_point;
 
 pub(super) async fn validate_summary(
     store: &MongoSandboxStore,
@@ -285,17 +286,7 @@ pub(super) async fn point_read(
 ) -> Result<Option<RawDocumentBuf>, TransactionLogError> {
     let mut observation = crate::store::mongo_read_telemetry::Read::find(store.agent_log.name());
     let collection = store.agent_log.clone_with_type::<RawDocumentBuf>();
-    let find = collection.find_one(filter);
-    let find = if id_only {
-        find.projection(doc! { "_id": 1 })
-    } else {
-        find
-    };
-    let find = if snapshot {
-        find.read_concern(mongodb::options::ReadConcern::snapshot())
-    } else {
-        find
-    };
+    let find = legacy_integrity_point(&collection, filter, id_only, snapshot);
     let raw = measure_evidence_read(EvidenceRead::LegacyIntegrityPoint, find.session(session))
         .await
         .map_err(TransactionLogError::Driver)?;

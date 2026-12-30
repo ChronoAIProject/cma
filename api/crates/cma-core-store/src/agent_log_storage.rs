@@ -1,15 +1,18 @@
 //! Database-handle operations for retained Agent log and audit evidence.
 
+use std::time::Duration;
+
 use futures_util::TryStreamExt;
 use layer2_core::sandbox::store::SandboxStoreError;
 use mongodb::{
-    bson::{doc, Bson, Document},
+    bson::{doc, Bson, Document, RawDocumentBuf},
+    options::{Collation, Hint, ReadConcern},
     ClientSession, Collection, Database,
 };
 
 use crate::{
     agent_log_reader_rules::{audit_batch_acknowledged, old_agent_for_sidecars, sidecar_field},
-    agent_log_segments::{EVIDENCE, HEADS, PROJECTIONS},
+    agent_log_segments::{EVIDENCE, HEADS, MAX_ENTRIES, PROJECTIONS},
 };
 
 /// Retain an Agent if its aggregate or any per-Agent segment sidecar carries
@@ -114,4 +117,115 @@ pub fn require_complete_audit_batch(
         ));
     }
     Ok(())
+}
+
+/// Read an Agent aggregate or original log row by stored identity.
+// formal: blocked — Query the exact Agent identity with the caller's read concern. | MongoDB driver | Agent log snapshot tests
+pub fn agent_log_document<'a>(
+    source: &'a Collection<Document>,
+    row_id: &str,
+    snapshot: bool,
+) -> mongodb::action::FindOne<'a, Document> {
+    let find = source.find_one(doc! { "_id": row_id });
+    if snapshot {
+        find.read_concern(ReadConcern::snapshot())
+    } else {
+        find
+    }
+}
+
+/// Legacy integrity can read just the identity when it needs an existence witness.
+// formal: blocked — Project only the identity for existence checks. | MongoDB driver | Agent log integrity tests
+pub fn legacy_integrity_point<'a>(
+    source: &'a Collection<RawDocumentBuf>,
+    filter: Document,
+    id_only: bool,
+    snapshot: bool,
+) -> mongodb::action::FindOne<'a, RawDocumentBuf> {
+    let find = source.find_one(filter);
+    let find = if id_only {
+        find.projection(doc! { "_id": 1 })
+    } else {
+        find
+    };
+    if snapshot {
+        find.read_concern(ReadConcern::snapshot())
+    } else {
+        find
+    }
+}
+
+/// Read at most one row beyond the validated segment bound for corruption detection.
+// formal: blocked — Use the original ordered, indexed range and bounded reply batch. | MongoDB driver | Agent log range tests
+pub fn segment_source_rows<'a>(
+    source: &'a Collection<RawDocumentBuf>,
+    agent_id: &str,
+    start: i64,
+    end: i64,
+    snapshot: bool,
+) -> mongodb::action::Find<'a, RawDocumentBuf> {
+    let find = source
+        .find(doc! { "agent_id": agent_id, "seq": { "$gte": start, "$lte": end } })
+        .sort(doc! { "seq": 1 })
+        .hint(Hint::Name("agent_log_sequence".into()))
+        .limit(MAX_ENTRIES + 1)
+        // Bound both the number of rows per driver batch and Mongo's reply size.
+        .batch_size(64);
+    if snapshot {
+        find.read_concern(ReadConcern::snapshot())
+    } else {
+        find
+    }
+}
+
+/// Under simple collation [id, id + NUL) contains exactly the supplied Agent identity.
+// formal: blocked — Keep the binary key interval and the caller's qualified index. | BSON and MongoDB driver | Agent log source-key tests
+pub fn malformed_source_key<'a>(
+    source: &'a Collection<Document>,
+    agent_id: &str,
+    index: &str,
+    snapshot: bool,
+) -> mongodb::action::FindOne<'a, Document> {
+    source_presence(
+        source
+            .find_one(doc! { "agent_id": agent_id })
+            .hint(Hint::Name(index.into()))
+            .min(doc! { "agent_id": agent_id })
+            .max(doc! { "agent_id": format!("{agent_id}\0") }),
+        snapshot,
+    )
+}
+
+/// An existence probe checks both sides of the captured Agent sequence domain.
+// formal: blocked — Query only sequences below one or above the captured head. | BSON and MongoDB driver | Agent log source-bound tests
+pub fn outside_source_range<'a>(
+    source: &'a Collection<Document>,
+    agent_id: &str,
+    last_seq: i64,
+    snapshot: bool,
+) -> mongodb::action::FindOne<'a, Document> {
+    source_presence(
+        source
+            .find_one(doc! { "agent_id": agent_id, "$or": [
+                { "seq": { "$lt": 1_i64 } }, { "seq": { "$gt": last_seq } },
+            ] })
+            .hint(Hint::Name("agent_log_sequence".into())),
+        snapshot,
+    )
+}
+
+// formal: blocked — Limit both source probes to a five-second existence check. | MongoDB driver | Agent log source-bound tests
+fn source_presence(
+    find: mongodb::action::FindOne<'_, Document>,
+    snapshot: bool,
+) -> mongodb::action::FindOne<'_, Document> {
+    let find = find
+        .collation(Collation::builder().locale("simple").build())
+        .projection(doc! { "_id": 0, "found": { "$literal": true } })
+        .max_time(Duration::from_secs(5));
+    if snapshot {
+        find.read_concern(ReadConcern::snapshot())
+    } else {
+        find
+    }
 }
