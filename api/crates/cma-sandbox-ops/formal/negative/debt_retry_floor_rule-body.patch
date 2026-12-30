@@ -1,5 +1,6 @@
 --- a/src/outbox_finality_rules.rs
 +++ b/src/outbox_finality_rules.rs
-@@ -104,1 +104,1 @@
+@@ -104,1 +104,2 @@
 -    due.max(floor)
-+    due.max(floor).saturating_add(1)
++    let due = due.max(floor);
++    if due == i64::MAX { due } else { due + 1 }
