@@ -637,6 +637,58 @@ fn reconfirmation_after_expiry_wakes_and_invalidates_the_previous_scope() {
     assert!(!refreshed.work_scope().unwrap().accepts(&candidate));
 }
 
+#[tokio::test(start_paused = true)]
+async fn lifecycle_wake_advances_once_per_confirmed_local_generation() {
+    use layer2_core::agent_ownership::test_support::MemoryOwnershipStore;
+    use tokio::sync::Notify;
+
+    let store = Arc::new(MemoryOwnershipStore::default());
+    let coordinator = OwnershipCoordinator::register(store.clone(), member("a"))
+        .await
+        .unwrap();
+    let router = Arc::new(ShardRouter::new("a".into()));
+    let lifecycle = Arc::new(Notify::new());
+    let (stop, shutdown) = watch::channel(false);
+    let updates = tokio::spawn({
+        let router = router.clone();
+        let coordinator = coordinator.clone();
+        let lifecycle = lifecycle.clone();
+        async move {
+            router
+                .run_membership_updates(&coordinator, &[], Some(&lifecycle), shutdown)
+                .await;
+        }
+    });
+    tokio::time::timeout(Duration::from_millis(100), lifecycle.notified())
+        .await
+        .unwrap();
+    let first = router.snapshot(Instant::now()).unwrap();
+
+    tokio::time::advance(Duration::from_secs(1)).await;
+    coordinator.maintain().await.unwrap();
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), lifecycle.notified())
+            .await
+            .is_err()
+    );
+    let renewed = router.snapshot(Instant::now()).unwrap();
+    assert_eq!(renewed.routing_generation, first.routing_generation);
+    assert!(renewed.sample_sequence() > first.sample_sequence());
+
+    let _peer = OwnershipCoordinator::register(store, member("b"))
+        .await
+        .unwrap();
+    coordinator.maintain().await.unwrap();
+    tokio::time::timeout(Duration::from_millis(100), lifecycle.notified())
+        .await
+        .unwrap();
+    let changed = router.snapshot(Instant::now()).unwrap();
+    assert!(changed.routing_generation > renewed.routing_generation);
+    stop.send_replace(true);
+    updates.await.unwrap();
+    assert!(router.snapshot(Instant::now()).is_none());
+}
+
 #[test]
 fn unchanged_identities_reuse_assignments_and_a_same_generation_change_withdraws() {
     let now = Instant::now();
