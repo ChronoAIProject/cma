@@ -231,8 +231,7 @@ async fn lifecycle_event_from_document_with(
         UsageObservation::Lifecycle,
         prefetched_usage,
     )
-    .await
-    .map_err(UsageRecordError::into_transaction)?;
+    .await?;
     Ok(sandbox)
 }
 
@@ -248,12 +247,12 @@ impl From<TransactionEventError> for UsageRecordError {
     }
 }
 
-impl UsageRecordError {
-    // formal: no decision — Project the internal conflict cause to the existing public conflict.
-    fn into_transaction(self) -> TransactionEventError {
-        match self {
-            Self::Conflict(_) => TransactionEventError::Domain(SandboxStoreError::Conflict),
-            Self::Transaction(error) => error,
+impl From<UsageRecordError> for TransactionEventError {
+    // formal: no decision — Retain the existing public error for either internal conflict cause.
+    fn from(error: UsageRecordError) -> Self {
+        match error {
+            UsageRecordError::Conflict(_) => Self::Domain(SandboxStoreError::Conflict),
+            UsageRecordError::Transaction(error) => error,
         }
     }
 }
@@ -296,7 +295,7 @@ pub(super) async fn record(
     )
     .await
     .map(|_| ())
-    .map_err(UsageRecordError::into_transaction)
+    .map_err(TransactionEventError::from)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -353,7 +352,7 @@ pub(super) async fn record_collections(
         None,
     )
     .await
-    .map_err(UsageRecordError::into_transaction)
+    .map_err(TransactionEventError::from)
 }
 
 async fn load_previous_state(

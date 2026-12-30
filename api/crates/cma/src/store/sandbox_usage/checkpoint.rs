@@ -274,10 +274,7 @@ pub(in crate::store) async fn checkpoint(
     at: &str,
     funded: bool,
 ) -> Result<(), TransactionEventError> {
-    match checkpoint_in(store, session, id, at, funded, None)
-        .await
-        .map_err(UsageRecordError::into_transaction)?
-    {
+    match checkpoint_in(store, session, id, at, funded, None).await? {
         UsageCheckpointOutcome::Recorded(_) | UsageCheckpointOutcome::Unchanged => Ok(()),
         UsageCheckpointOutcome::Superseded => {
             Err(TransactionEventError::Domain(SandboxStoreError::Conflict))
