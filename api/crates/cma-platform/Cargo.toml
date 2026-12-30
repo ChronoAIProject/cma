@@ -1179,6 +1179,7 @@ items = [
     "rules::SettingsWriteRevision::upsert",
     "rules::settings_write_revision",
     "rules::stored_settings_revision",
+    "rules::settings_readback_revision",
     "rules::availability_refusal",
     "rules::budget_has_required_policies",
     "rules::budget_model_count_allowed",

@@ -868,4 +868,10 @@ pub open spec fn settings_write_revision_rule(
     }
 }
 
+
+pub open spec fn settings_readback_revision_rule(stored: Option<u64>, result: u64) -> bool {
+    &&& stored is None ==> result == 0
+    &&& stored is Some ==> result == stored->Some_0
+}
+
 }

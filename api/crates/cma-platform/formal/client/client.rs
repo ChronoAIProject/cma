@@ -1406,4 +1406,18 @@ pub fn check_settings_write_revision(expected: u64, has_changes: bool) {
         planned->Some_0.attribution_revision->Some_0 as int == expected as int + 1);
 }
 
+
+pub fn check_settings_readback_revision(stored: Option<u64>) {
+    let absent = settings_readback_revision(None);
+    assert(absent == 0); // checks settings_readback_revision_rule with check_settings_readback_revision in settings_read::settings_reads_preserve_absence_validation_and_revision_readback
+    let current = settings_readback_revision(Some(5));
+    assert(current == 5);
+    let last = settings_readback_revision(Some(9_223_372_036_854_775_807));
+    assert(last == 9_223_372_036_854_775_807);
+
+    let actual = settings_readback_revision(stored);
+    assert(stored is None ==> actual == 0);
+    assert(stored is Some ==> actual == stored->Some_0);
+}
+
 }

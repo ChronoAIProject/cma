@@ -1683,3 +1683,9 @@ pub fn settings_write_revision(
         upsert: expected_revision == 0,
     })
 }
+
+/// Report revision zero when no settings row has been written.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures settings_readback_revision_rule(stored, result)))]
+pub fn settings_readback_revision(stored: Option<u64>) -> u64 {
+    stored.unwrap_or(0)
+}
