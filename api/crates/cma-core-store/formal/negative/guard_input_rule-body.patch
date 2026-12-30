@@ -1,0 +1,7 @@
+--- a/src/command_records/rules.rs
++++ b/src/command_records/rules.rs
+@@ -46,3 +46,3 @@
+ pub fn guard_input(has_input: bool, terminal: bool, dispatched: bool) -> bool {
+-    has_input && !terminal && !dispatched
++    has_input && !terminal
+ }

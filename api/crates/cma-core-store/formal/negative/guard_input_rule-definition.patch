@@ -1,0 +1,7 @@
+--- a/src/command_records/rules_spec.rs
++++ b/src/command_records/rules_spec.rs
+@@ -26,3 +26,3 @@
+     pub open spec fn guard_input_rule(has_input: bool, terminal: bool, dispatched: bool) -> bool {
+-        has_input && !(terminal || dispatched)
++        has_input && !terminal
+     }

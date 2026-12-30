@@ -1,0 +1,9 @@
+--- a/src/command_records/rules_spec.rs
++++ b/src/command_records/rules_spec.rs
+@@ -12,4 +12,4 @@
+         match result {
+-            Some(status) => nested.is_some() && nested.unwrap()@ == outer@ && status@ == compatible,
+-            None => nested.is_none() || nested.unwrap()@ != outer@,
++            Some(status) => nested.is_some() && status@ == compatible,
++            None => nested.is_none(),
+         }

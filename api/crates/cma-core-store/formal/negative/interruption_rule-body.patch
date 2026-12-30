@@ -1,0 +1,7 @@
+--- a/src/command_records/rules.rs
++++ b/src/command_records/rules.rs
+@@ -38,3 +38,3 @@
+     matches!(fence, Some(fence) if fence >= 1)
+-        && matches!(cursor, Some(cursor) if cursor >= 0 && cursor as u64 >= admitted_cursor)
++        && matches!(cursor, Some(cursor) if cursor >= 0 && cursor as u64 > admitted_cursor)
+         && time_valid

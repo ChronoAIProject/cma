@@ -1,0 +1,7 @@
+--- a/src/command_records/rules.rs
++++ b/src/command_records/rules.rs
+@@ -17,3 +17,3 @@
+     let nested = nested?;
+-    if nested != outer {
++    if nested == outer {
+         return None;
