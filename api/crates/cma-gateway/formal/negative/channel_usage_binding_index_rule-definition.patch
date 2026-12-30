@@ -1,0 +1,9 @@
+--- a/src/rules/channel_usage_spec.rs
++++ b/src/rules/channel_usage_spec.rs
+@@ -30,5 +30,5 @@
+     observed: Option<Option<&str>>, expected: Option<&str>, result: bool,
+ ) -> bool {
+-    result <==> match expected {
++    result ==> match expected {
+         None => observed is None,
+         Some(id) => match observed {

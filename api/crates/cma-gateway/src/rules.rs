@@ -7,6 +7,7 @@ pub mod binding_index;
 pub mod binding_key_rules;
 pub mod bot_setup_rules;
 pub mod bot_worker_rules;
+pub mod channel_usage;
 pub mod cleanup_mutation;
 pub mod connection_receipts;
 pub mod delegated_admission;

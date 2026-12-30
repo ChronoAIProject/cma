@@ -1,0 +1,9 @@
+--- a/src/rules/channel_usage.rs
++++ b/src/rules/channel_usage.rs
+@@ -10,5 +10,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures channel_usage_revision_rule(revision, result)))]
+ pub fn state_revision(revision: u64) -> Option<i64> {
+-    if revision == 0 {
++    if revision == 1 {
+         None
+     } else {

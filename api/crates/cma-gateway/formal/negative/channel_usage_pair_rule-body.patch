@@ -1,0 +1,9 @@
+--- a/src/rules/channel_usage.rs
++++ b/src/rules/channel_usage.rs
+@@ -26,5 +26,5 @@
+         (Some(state), Some(latest)) => Ok(Some((state, latest))),
+         (None, None) => Ok(None),
+-        _ => Err("channel usage document or index is inconsistent"),
++        _ => Ok(None),
+     }
+ }

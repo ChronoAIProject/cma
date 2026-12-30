@@ -20,6 +20,9 @@ mod binding_fence_cases;
 #[path = "request_activity_client.rs"]
 mod request_activity_cases;
 
+#[path = "channel_usage_client.rs"]
+mod channel_usage_cases;
+
 #[path = "response_cases.rs"]
 mod response;
 

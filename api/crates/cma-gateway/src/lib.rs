@@ -14,6 +14,7 @@ pub mod binding_store;
 pub mod bot_setup;
 pub mod bot_worker;
 pub mod channel_storage_retention;
+pub mod channel_usage_records;
 pub mod cleanup_admission;
 pub mod delegation;
 pub mod gateway;

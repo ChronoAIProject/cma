@@ -22,6 +22,7 @@ mod binding_diagnostics;
 mod binding_documents;
 mod bot_setup;
 mod bot_worker;
+mod channel_usage_records;
 mod cleanup;
 mod connection_inventory;
 mod legacy_finalization;

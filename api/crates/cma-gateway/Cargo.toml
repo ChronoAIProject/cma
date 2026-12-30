@@ -373,6 +373,26 @@ items = [
     "gateway::profile::snapshot",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Encode retained Agent Channel usage and read its validated state and history in the caller's session."
+items = [
+    "channel_usage_records",
+    "channel_usage_records::event_document",
+    "channel_usage_records::state_document",
+    "channel_usage_records::read_event",
+    "channel_usage_records::read_state",
+    "channel_usage_records::retained_usage_state",
+    "channel_usage_records::event_indexes",
+    "channel_usage_records::ChannelUsageRecords",
+    "channel_usage_records::ChannelUsageRecords::new",
+    "channel_usage_records::ChannelUsageRecords::read_retained_state",
+    "channel_usage_records::ChannelUsageRecords::read_history",
+    "channel_usage_records::UsageError",
+    "channel_usage_records::UsageError::Driver",
+    "channel_usage_records::UsageError::Domain",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep Event Gateway service code, public routing, cross-domain transactions, and credential issuance authority outside this crate."

@@ -1,0 +1,41 @@
+verus! {
+
+pub open spec fn channel_usage_revision_rule(revision: u64, result: Option<i64>) -> bool {
+    match result {
+        Some(value) => 1 <= revision <= i64::MAX as u64 && value as int == revision as int,
+        None => revision == 0 || revision > i64::MAX as u64,
+    }
+}
+
+pub open spec fn channel_usage_pair_rule<S, E>(
+    state: Option<S>, latest: Option<E>, result: Result<Option<(S, E)>, &'static str>,
+) -> bool {
+    match result {
+        Ok(Some((value, event))) => state == Some(value) && latest == Some(event),
+        Ok(None) => state is None && latest is None,
+        Err(reason) => ((state is None) != (latest is None))
+            && reason@ == "channel usage document or index is inconsistent"@,
+    }
+}
+
+pub open spec fn channel_usage_index_rule(
+    schema: Option<i64>, expected_schema: i64, revision: Option<i64>, expected_revision: i64,
+    active: Option<bool>, expected_active: Option<bool>, result: bool,
+) -> bool {
+    result <==> (schema == Some(expected_schema)
+        && revision == Some(expected_revision) && active == expected_active)
+}
+
+pub open spec fn channel_usage_binding_index_rule(
+    observed: Option<Option<&str>>, expected: Option<&str>, result: bool,
+) -> bool {
+    result <==> match expected {
+        None => observed is None,
+        Some(id) => match observed {
+            Some(Some(value)) => value@ == id@,
+            _ => false,
+        },
+    }
+}
+
+}

@@ -1,0 +1,9 @@
+--- a/src/rules/channel_usage.rs
++++ b/src/rules/channel_usage.rs
+@@ -50,5 +50,5 @@
+     match observed {
+         Some(Some(id)) => super::audit::field_matches(Some(id), expected),
+-        Some(None) => false,
++        Some(None) => expected.is_none(),
+         None => expected.is_none(),
+     }

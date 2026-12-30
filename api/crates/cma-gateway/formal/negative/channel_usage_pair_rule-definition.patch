@@ -1,0 +1,10 @@
+--- a/src/rules/channel_usage_spec.rs
++++ b/src/rules/channel_usage_spec.rs
+@@ -14,6 +14,5 @@
+         Ok(Some((value, event))) => state == Some(value) && latest == Some(event),
+         Ok(None) => state is None && latest is None,
+-        Err(reason) => ((state is None) != (latest is None))
+-            && reason@ == "channel usage document or index is inconsistent"@,
++        Err(reason) => reason@ == "channel usage document or index is inconsistent"@,
+     }
+ }

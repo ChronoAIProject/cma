@@ -1,20 +1,67 @@
-use super::*;
-use crate::store::sandbox_mongo::{read_record, record_bson, DOCUMENT_SCHEMA_VERSION};
-use layer2_core::sandbox::store::{channel_usage_cursor, channel_usage_page};
+//! Persist immutable Agent Channel usage records through a caller-owned session.
+use crate::rules::{
+    audit::{field_matches, replay_fields_match},
+    channel_usage::{
+        binding_index_matches, channel_index_fields_match, retained_usage_pair, state_revision,
+    },
+};
+use cma_kit_mongo::record_bson;
+use layer2_core::{
+    sandbox::{
+        channel_usage::{ChannelUsageEvent, StoredAgentChannelUsage},
+        store::{
+            channel_usage_cursor, channel_usage_page, AgentChannelUsageSnapshot, Page, PageRequest,
+            SandboxStoreError,
+        },
+    },
+    AgentId,
+};
 use mongodb::{
+    bson::{doc, Bson, Document},
     options::{IndexOptions, ReadConcern},
-    Collection, IndexModel,
+    ClientSession, Collection, IndexModel,
 };
 
-fn corrupt() -> SandboxStoreError {
-    SandboxStoreError::Corrupt("channel usage document or index is inconsistent".into())
+#[derive(Debug)]
+pub enum UsageError {
+    Driver(mongodb::error::Error),
+    Domain(SandboxStoreError),
 }
 
-pub(super) fn event_document(event: &ChannelUsageEvent) -> Result<Document, SandboxStoreError> {
+impl From<mongodb::error::Error> for UsageError {
+    // formal: no decision — Carry the driver error into the session result.
+    fn from(value: mongodb::error::Error) -> Self {
+        Self::Driver(value)
+    }
+}
+
+impl From<SandboxStoreError> for UsageError {
+    // formal: no decision — Carry the domain error into the session result.
+    fn from(value: SandboxStoreError) -> Self {
+        Self::Domain(value)
+    }
+}
+
+// formal: no decision — Carry the retained record corruption reason.
+fn corrupt_reason(reason: &str) -> SandboxStoreError {
+    SandboxStoreError::Corrupt(reason.into())
+}
+
+// formal: no decision — Construct the retained record corruption with its existing message.
+fn corrupt() -> SandboxStoreError {
+    corrupt_reason("channel usage document or index is inconsistent")
+}
+
+// Proof open — The field projection and optional introduced binding are written into the BSON envelope.
+pub fn event_document(
+    event: &ChannelUsageEvent,
+    schema_version: i64,
+) -> Result<Document, SandboxStoreError> {
     event.validate()?;
+    let revision = event.after.revision as i64;
     let mut document = doc! {
-        "_id":&event.operation_id, "document_schema_version":DOCUMENT_SCHEMA_VERSION,
-        "agent_id":event.after.creation.agent_id.as_str(), "revision":event.after.revision as i64,
+        "_id":&event.operation_id, "document_schema_version":schema_version,
+        "agent_id":event.after.creation.agent_id.as_str(), "revision":revision,
         "digest":event.digest(), "record":record_bson(event).map_err(|_| corrupt())?,
     };
     if let Some(binding) = event.change.introduced_binding() {
@@ -23,158 +70,219 @@ pub(super) fn event_document(event: &ChannelUsageEvent) -> Result<Document, Sand
     Ok(document)
 }
 
-pub(in crate::store) fn read_event(
+// formal: blocked — Decode the retained event and compare its index. | mongodb::bson::Document and Serde decoding | rules::channel_usage::channel_index_fields_match and binding_index_matches and rules::audit::replay_fields_match prove the typed fields, optional binding and ordered text comparison. | channel_usage_records::channel_usage_event_index_requires_exact_typed_fields
+pub fn read_event(
     document: &Document,
+    schema_version: i64,
+    decode: fn(&Document) -> Result<ChannelUsageEvent, String>,
 ) -> Result<ChannelUsageEvent, SandboxStoreError> {
-    let event: ChannelUsageEvent = read_record(document).map_err(|_| corrupt())?;
-    let expected = event_document(&event)?;
-    if expected
-        .iter()
-        .any(|(key, value)| key != "record" && document.get(key) != Some(value))
-        || document.contains_key("binding_id") != expected.contains_key("binding_id")
+    let event: ChannelUsageEvent = decode(document).map_err(|_| corrupt())?;
+    let expected = event_document(&event, schema_version)?;
+    let observed = event_index_text(document);
+    let retained = event_index_text(&expected);
+    if !channel_index_fields_match(
+        document.get_i64("document_schema_version").ok(),
+        schema_version,
+        document.get_i64("revision").ok(),
+        event.after.revision as i64,
+        None,
+        None,
+    ) || !replay_fields_match(&observed, &retained)
+        || !binding_index_matches(
+            document.get("binding_id").map(Bson::as_str),
+            expected.get_str("binding_id").ok(),
+        )
     {
         return Err(corrupt());
     }
     Ok(event)
 }
 
-pub(super) fn state_document(
+// formal: no decision — Project event index text in the fixed order used for comparison.
+fn event_index_text(row: &Document) -> [Option<&str>; 3] {
+    [
+        row.get_str("_id").ok(),
+        row.get_str("agent_id").ok(),
+        row.get_str("digest").ok(),
+    ]
+}
+
+// formal: blocked — Validate and encode the retained state. | mongodb::bson::doc! and the Layer 2 Serde aggregate | rules::channel_usage::state_revision proves the exact positive BSON long. | channel_usage_records::channel_usage_state_requires_a_positive_bson_long
+pub fn state_document(
     stored: &StoredAgentChannelUsage,
+    schema_version: i64,
 ) -> Result<Document, SandboxStoreError> {
     stored.state.validate()?;
-    if stored.state.revision == 0 {
-        return Err(corrupt());
-    }
+    let revision = state_revision(stored.state.revision).ok_or_else(corrupt)?;
     Ok(doc! {
-        "_id":stored.state.creation.agent_id.as_str(), "document_schema_version":DOCUMENT_SCHEMA_VERSION,
-        "revision":stored.state.revision as i64, "active":stored.state.summary().active,
+        "_id":stored.state.creation.agent_id.as_str(), "document_schema_version":schema_version,
+        "revision":revision, "active":!stored.state.active_bindings.is_empty(),
         "record":record_bson(stored).map_err(|_| corrupt())?,
     })
 }
 
-pub(in crate::store) fn read_state(
+// formal: blocked — Decode the retained state and compare its index. | mongodb::bson::Document and Serde decoding | rules::channel_usage::state_revision and channel_index_fields_match and rules::audit::field_matches prove the valid revision and exact index comparison. | channel_usage_records::channel_usage_state_requires_a_positive_bson_long
+pub fn read_state(
     document: &Document,
+    schema_version: i64,
+    decode: fn(&Document) -> Result<StoredAgentChannelUsage, String>,
 ) -> Result<StoredAgentChannelUsage, SandboxStoreError> {
-    let stored = read_record(document).map_err(|_| corrupt())?;
-    let expected = state_document(&stored)?;
-    if expected
-        .iter()
-        .any(|(key, value)| key != "record" && document.get(key) != Some(value))
-    {
+    let stored = decode(document).map_err(|_| corrupt())?;
+    let expected = state_document(&stored, schema_version)?;
+    if !channel_index_fields_match(
+        document.get_i64("document_schema_version").ok(),
+        schema_version,
+        document.get_i64("revision").ok(),
+        stored.state.revision as i64,
+        document.get_bool("active").ok(),
+        expected.get_bool("active").ok(),
+    ) || !field_matches(
+        document.get_str("_id").ok(),
+        Some(stored.state.creation.agent_id.as_str()),
+    ) {
         return Err(corrupt());
     }
     Ok(stored)
 }
 
-pub(in crate::store) async fn read_snapshot(
-    store: &MongoSandboxStore,
+/// Validate the state and latest event read together for the requested Agent.
+// formal: blocked — Compare the retained state with its latest event and requested identity. | Layer 2 ChannelUsageEvent contains Serde records and validates its content digest | rules::channel_usage::retained_usage_pair proves the paired, empty and partial cases. rules::audit::field_matches checks the exact Agent identity after the Layer 2 retained event validator. | channel_usage_records::channel_usage_readback_requires_both_records_and_the_requested_agent
+pub fn retained_usage_state(
+    stored: Option<StoredAgentChannelUsage>,
+    latest: Option<ChannelUsageEvent>,
     id: &AgentId,
-    session: &mut ClientSession,
-) -> Result<AgentChannelUsageSnapshot, UsageError> {
-    let provenance = crate::store::agent_provenance::read_snapshot(store, id, session).await?;
-    let state = match read_retained_state(store, id, session, false).await? {
-        Some(stored) => stored.state,
-        None => AgentChannelUsageState::empty(provenance.creation_provenance(id)?),
-    };
-    let snapshot = AgentChannelUsageSnapshot {
-        provenance,
-        state,
-        task_status: Default::default(),
-    };
-    snapshot.validate(id)?;
-    Ok(snapshot)
-}
-
-/// History belongs to its original Agent incarnation, even after removal.
-/// Reading it supplies no current resource access or dispatch authority.
-pub(super) async fn read_retained_state(
-    store: &MongoSandboxStore,
-    id: &AgentId,
-    session: &mut ClientSession,
-    snapshot: bool,
-) -> Result<Option<StoredAgentChannelUsage>, UsageError> {
-    // Snapshot sessions add atClusterTime without overriding an inherited
-    // majority level in the driver. Each read must select snapshot explicitly;
-    // transaction callers leave their concern to start_transaction instead.
-    let query = store.agent_channel_usage.find_one(doc! {"_id":id.as_str()});
-    let query = if snapshot {
-        query.read_concern(ReadConcern::snapshot())
-    } else {
-        query
-    };
-    let stored = query
-        .session(&mut *session)
-        .await?
-        .as_ref()
-        .map(read_state)
-        .transpose()?;
-    let query = store
-        .channel_usage_events
-        .find_one(doc! {"agent_id":id.as_str()})
-        .sort(doc! {"revision":-1});
-    let query = if snapshot {
-        query.read_concern(ReadConcern::snapshot())
-    } else {
-        query
-    };
-    let latest = query
-        .session(session)
-        .await?
-        .as_ref()
-        .map(read_event)
-        .transpose()?;
-    match (stored, latest) {
-        (Some(stored), Some(latest)) => {
+) -> Result<Option<StoredAgentChannelUsage>, SandboxStoreError> {
+    match retained_usage_pair(stored, latest).map_err(corrupt_reason)? {
+        Some((stored, latest)) => {
             stored.validate_latest(&latest)?;
-            if &stored.state.creation.agent_id != id {
-                return Err(corrupt().into());
+            if !field_matches(
+                Some(stored.state.creation.agent_id.as_str()),
+                Some(id.as_str()),
+            ) {
+                return Err(corrupt());
             }
             Ok(Some(stored))
         }
-        (None, None) => Ok(None),
-        _ => Err(corrupt().into()),
+        None => Ok(None),
     }
 }
 
-pub(super) async fn read_history(
-    store: &MongoSandboxStore,
-    id: &AgentId,
-    page: &PageRequest,
-    session: &mut ClientSession,
-) -> Result<(AgentChannelUsageSnapshot, Page<ChannelUsageEvent>), UsageError> {
-    let cursor = channel_usage_cursor(page)?;
-    let snapshot = read_snapshot(store, id, session).await?;
-    let preceding = if cursor == 0 {
-        None
-    } else {
-        store
-            .channel_usage_events
-            .find_one(doc! {"agent_id":id.as_str(),"revision":cursor as i64})
+/// Agent Channel history and state collections from the application's MongoDB client.
+pub struct ChannelUsageRecords<'a> {
+    states: &'a Collection<Document>,
+    events: &'a Collection<Document>,
+    schema_version: i64,
+    decode_state: fn(&Document) -> Result<StoredAgentChannelUsage, String>,
+    decode_event: fn(&Document) -> Result<ChannelUsageEvent, String>,
+}
+
+impl<'a> ChannelUsageRecords<'a> {
+    // formal: no decision — Retain the collection and schema handles from the application.
+    pub fn new(
+        states: &'a Collection<Document>,
+        events: &'a Collection<Document>,
+        schema_version: i64,
+        decode_state: fn(&Document) -> Result<StoredAgentChannelUsage, String>,
+        decode_event: fn(&Document) -> Result<ChannelUsageEvent, String>,
+    ) -> Self {
+        Self {
+            states,
+            events,
+            schema_version,
+            decode_state,
+            decode_event,
+        }
+    }
+
+    /// History belongs to its original Agent incarnation, even after removal.
+    /// Reading it supplies no current resource access or dispatch authority.
+    // formal: blocked — Read the state and latest event together. | mongodb::Collection, ClientSession and ReadConcern | rules::channel_usage::retained_usage_pair checks which rows must be present and rules::audit::field_matches checks their requested Agent identity. | channel_usage_records::channel_usage_readback_requires_both_records_and_the_requested_agent
+    pub async fn read_retained_state(
+        &self,
+        id: &AgentId,
+        session: &mut ClientSession,
+        snapshot: bool,
+    ) -> Result<Option<StoredAgentChannelUsage>, UsageError> {
+        // Snapshot sessions add atClusterTime without overriding an inherited
+        // majority level in the driver. Each read must select snapshot explicitly;
+        // transaction callers leave their concern to start_transaction instead.
+        let query = self.states.find_one(doc! {"_id":id.as_str()});
+        let query = if snapshot {
+            query.read_concern(ReadConcern::snapshot())
+        } else {
+            query
+        };
+        let stored = query
             .session(&mut *session)
             .await?
             .as_ref()
-            .map(read_event)
-            .transpose()?
-    };
-    let mut rows = store
-        .channel_usage_events
-        .find(doc! {"agent_id":id.as_str(),"revision":{"$gt":cursor as i64}})
-        .sort(doc! {"revision":1})
-        .limit(i64::from(page.limit) + 1)
-        .session(&mut *session)
-        .await?;
-    let mut events = Vec::new();
-    while rows.advance(&mut *session).await? {
-        events.push(read_event(&rows.deserialize_current()?)?);
+            .map(|row| read_state(row, self.schema_version, self.decode_state))
+            .transpose()?;
+        let query = self
+            .events
+            .find_one(doc! {"agent_id":id.as_str()})
+            .sort(doc! {"revision":-1});
+        let query = if snapshot {
+            query.read_concern(ReadConcern::snapshot())
+        } else {
+            query
+        };
+        let latest = query
+            .session(session)
+            .await?
+            .as_ref()
+            .map(|row| read_event(row, self.schema_version, self.decode_event))
+            .transpose()?;
+        Ok(retained_usage_state(stored, latest, id)?)
     }
-    let page = channel_usage_page(&snapshot, page, preceding.as_ref(), events)?;
-    Ok((snapshot, page))
+
+    // Proof open — Use the same session to read the exclusive revision page and its predecessor, then pass the full lookahead to the Layer 2 validator.
+    pub async fn read_history(
+        &self,
+        snapshot: &AgentChannelUsageSnapshot,
+        page: &PageRequest,
+        session: &mut ClientSession,
+    ) -> Result<Page<ChannelUsageEvent>, UsageError> {
+        let cursor = channel_usage_cursor(page)?;
+        let id = &snapshot.state.creation.agent_id;
+        let preceding = if cursor == 0 {
+            None
+        } else {
+            self.events
+                .find_one(doc! {"agent_id":id.as_str(),"revision":cursor as i64})
+                .session(&mut *session)
+                .await?
+                .as_ref()
+                .map(|row| read_event(row, self.schema_version, self.decode_event))
+                .transpose()?
+        };
+        let mut rows = self
+            .events
+            .find(doc! {"agent_id":id.as_str(),"revision":{"$gt":cursor as i64}})
+            .sort(doc! {"revision":1})
+            .limit(i64::from(page.limit) + 1)
+            .session(&mut *session)
+            .await?;
+        let mut events = Vec::new();
+        while rows.advance(&mut *session).await? {
+            events.push(read_event(
+                &rows.deserialize_current()?,
+                self.schema_version,
+                self.decode_event,
+            )?);
+        }
+        Ok(channel_usage_page(
+            snapshot,
+            page,
+            preceding.as_ref(),
+            events,
+        )?)
+    }
 }
 
-pub(in crate::store) async fn ensure_indexes(
-    collection: &Collection<Document>,
-) -> Result<(), layer2_core::StoreError> {
-    let indexes = [
+// formal: no decision — Supply the three fixed Channel history index definitions to startup.
+pub fn event_indexes() -> [IndexModel; 3] {
+    [
         // Historical-only DrainOriginal use has no synthetic Attach event.
         // This index resolves its exact reference for a later explicit reset.
         IndexModel::builder()
@@ -193,11 +301,5 @@ pub(in crate::store) async fn ensure_indexes(
                     .build(),
             )
             .build(),
-    ];
-    crate::store::schema::startup_indexes(collection, indexes)
-        .await
-        .map(|_| ())
-        .map_err(|_| {
-            layer2_core::StoreError::Unavailable("create channel usage history indexes".into())
-        })
+    ]
 }
