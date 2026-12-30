@@ -48,31 +48,39 @@ impl ProvisioningExecution {
         Ok(())
     }
 
-    #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-        ensures provisioning_execution_successor(current, next, result)
-    ))]
+    // formal: core — Forward both typed execution observations to validate_provisioning_successor.
     pub fn validate_successor(
         current: Option<Self>,
         next: Option<Self>,
     ) -> Result<(), SandboxModelError> {
-        if let Some(current) = current {
-            let Some(next) = next else {
-                return Err(SandboxModelError::InvalidValue {
-                    field: "provisioning.execution",
-                });
-            };
-            if current.command_timeout_seconds != next.command_timeout_seconds
-                || current.total_timeout_seconds != next.total_timeout_seconds
-                || current.clone_depth != next.clone_depth
-            {
-                return Err(SandboxModelError::InvalidValue {
-                    field: "provisioning.execution",
-                });
-            }
+        validate_provisioning_successor(current, next)
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures provisioning_execution_successor(current, next, result)
+))]
+pub fn validate_provisioning_successor(
+    current: Option<ProvisioningExecution>,
+    next: Option<ProvisioningExecution>,
+) -> Result<(), SandboxModelError> {
+    if let Some(current) = current {
+        let Some(next) = next else {
+            return Err(SandboxModelError::InvalidValue {
+                field: "provisioning.execution",
+            });
+        };
+        if current.command_timeout_seconds != next.command_timeout_seconds
+            || current.total_timeout_seconds != next.total_timeout_seconds
+            || current.clone_depth != next.clone_depth
+        {
+            return Err(SandboxModelError::InvalidValue {
+                field: "provisioning.execution",
+            });
         }
-        match next {
-            Some(execution) => execution.validate(),
-            None => Ok(()),
-        }
+    }
+    match next {
+        Some(execution) => execution.validate(),
+        None => Ok(()),
     }
 }
