@@ -1,10 +1,10 @@
 verus! {
 
-pub open spec fn blocking(delivery: AgentOperationDelivery) -> bool {
+pub(super) open spec fn blocking(delivery: AgentOperationDelivery) -> bool {
     matches!(delivery, AgentOperationDelivery::DispatchFenced | AgentOperationDelivery::RecoveryRequired)
 }
 
-pub open spec fn recovery_plan_is(
+pub(super) open spec fn recovery_plan_is(
     kind: AgentOperationKind,
     delivery: AgentOperationDelivery,
     evidence: ReplayEvidence,

@@ -8,9 +8,7 @@
       "package": "cma-types",
       "version": "0.1.0",
       "library": "cma_types",
-      "crate_types": [
-        "lib"
-      ],
+      "crate_types": ["lib"],
       "features": []
     },
     {
@@ -20,9 +18,7 @@
       "package": "cma-runtime-wire",
       "version": "0.1.0",
       "library": "cma_runtime_wire",
-      "crate_types": [
-        "lib"
-      ],
+      "crate_types": ["lib"],
       "features": []
     },
     {
@@ -32,21 +28,7 @@
       "package": "cma-sandbox-contract",
       "version": "0.1.0",
       "library": "cma_sandbox_contract",
-      "crate_types": [
-        "lib"
-      ],
-      "features": []
-    },
-    {
-      "caller": "cma_sandbox_domain",
-      "caller_kind": "lib",
-      "alias": "cma_conversation_types",
-      "package": "cma-conversation-types",
-      "version": "0.1.0",
-      "library": "cma_conversation_types",
-      "crate_types": [
-        "lib"
-      ],
+      "crate_types": ["lib"],
       "features": []
     }
   ]
