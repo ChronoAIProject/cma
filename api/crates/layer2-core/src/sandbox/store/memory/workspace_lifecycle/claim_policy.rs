@@ -1,6 +1,5 @@
 //! Workspace custody and publication decisions delegated to the operation runner.
 
-use crate::sandbox::WorkspaceScheduling as _;
 use crate::sandbox::store::WorkspaceWorkerPolicy as _;
 use super::claims::WorkspaceClaimReadback;
 use super::*;

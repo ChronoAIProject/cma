@@ -1,9 +1,8 @@
-use crate::ids::{AgentCommandId, AgentId, AgentResponseId, LaunchId};
+use crate::ids::{AgentCommandId, AgentResponseId, LaunchId};
 use crate::profiles::content_digest;
 use crate::resource_access::{ResourceOwner, ResourcePolicyFence};
-use crate::sandbox::agent_io::AdmissionIntegrity as _;
 use crate::sandbox::store::{AgentAdmission, SandboxMutationGuard};
-use crate::sandbox::{Agent, AgentOrigin, FirstMessageDelivery, FirstMessagePurpose, Sandbox};
+use crate::sandbox::{Agent, AgentOrigin, FirstMessageDelivery, Sandbox};
 use crate::trigger_domain::Launch;
 use crate::trigger_domain::LaunchInputProtocolPolicy as _;
 use cma_sandbox_domain::trigger_first_message_binding::{

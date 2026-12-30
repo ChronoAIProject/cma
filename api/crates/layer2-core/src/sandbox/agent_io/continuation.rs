@@ -2,7 +2,7 @@
 //! proof schema and revalidate it; ordinary client messages cannot provide it.
 use super::*;
 use crate::{
-    ids::{AgentCommandId, AgentResponseId},
+    ids::AgentResponseId,
     resource_access::{CallerContext, ResourceCapability, ResourceTarget},
 };
 use cma_sandbox_domain::command_parent::{

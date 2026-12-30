@@ -1,7 +1,7 @@
 //! Explicit, immutable admission for never-ready Workspace preparation retries.
 use super::store::SandboxStoreError;
 use super::{Sandbox, SandboxStatus, TypedFailure, Workspace, WorkspaceSource, WorkspaceStatus};
-use crate::{profiles::content_digest, Caller, Capability, SubjectId};
+use crate::{profiles::content_digest, Caller, Capability};
 
 use super::workspace_prepare_recovery::WorkspacePrepareRecovery;
 use super::workspace_prepare_recovery::WorkspacePrepareRecoveryAttempt;
