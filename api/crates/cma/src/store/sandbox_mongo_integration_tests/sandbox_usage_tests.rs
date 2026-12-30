@@ -36,6 +36,7 @@ async fn sandbox_usage_checkpoint_sweep_continues_after_persistent_identity_conf
     let (client, name, store, first) = fixture("usage_sweep_conflict").await;
     let mut second = first.clone();
     second.id = SandboxId("usage-sandbox-z".into());
+    second.name = "fixture-second-usage-sandbox".into();
     second.runtime.as_mut().unwrap().runtime_id = "usage-runtime-z".into();
     assert!(first.id.as_str() < second.id.as_str());
     store.create_sandbox(second.clone()).await.unwrap();
