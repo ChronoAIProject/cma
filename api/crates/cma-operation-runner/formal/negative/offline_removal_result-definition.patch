@@ -1,0 +1,7 @@
+--- a/src/removal_spec.rs
++++ b/src/removal_spec.rs
+@@ -14,3 +14,3 @@
+     let online = !(status is Paused || status is Retired);
+-    !allowed <==> online || parent_owner@ != workspace_owner@
++    !(status is Paused) ==> (!allowed <==> online || parent_owner@ != workspace_owner@)
+ }

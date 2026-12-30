@@ -1,9 +1,39 @@
 use cma_operation_runner::removal::{
-    removal_cascade, removal_child_belongs, removal_child_is_settled, removal_receipt_matches,
-    removal_victims_match, ChildDeleteState, RemovalCascade, RemovalChildScope, RemovalVictims,
+    offline_removal_allowed, removal_cascade, removal_child_belongs, removal_child_is_settled,
+    removal_receipt_matches, removal_request_allowed, removal_victims_match, ChildDeleteState,
+    RemovalCascade, RemovalChildScope, RemovalVictims,
 };
 use cma_runtime_wire::fenced::{FencedReceipt, FencedRequest};
 use cma_runtime_wire::wire::v4::{RemoveWorkspacePayloadWithSlots, RemoveWorkspaceReceipt};
+use cma_sandbox_domain::{
+    lease::MajorOpKind,
+    status::{SandboxStatus, WorkspaceStatus},
+};
+
+#[test]
+fn removal_request_requires_removing_and_the_removal_lease() {
+    use MajorOpKind::{CreateWorkspace, RemoveWorkspace};
+    use WorkspaceStatus::*;
+
+    assert!(removal_request_allowed(Removing, RemoveWorkspace));
+    assert!(!removal_request_allowed(Removing, CreateWorkspace));
+    for status in [Preparing, Ready, Failed, Removed] {
+        assert!(!removal_request_allowed(status, RemoveWorkspace));
+    }
+}
+
+#[test]
+fn offline_removal_requires_a_paused_or_retired_parent_and_matching_owner() {
+    use SandboxStatus::*;
+
+    for status in [Paused, Retired] {
+        assert!(offline_removal_allowed(status, "owner", "owner"));
+        assert!(!offline_removal_allowed(status, "owner", "other"));
+    }
+    for status in [Provisioning, Active, Pausing, Reviving, Rotating, Retiring, Failed] {
+        assert!(!offline_removal_allowed(status, "owner", "owner"));
+    }
+}
 
 #[test]
 fn requires_the_exact_removal_receipt_identity() {
