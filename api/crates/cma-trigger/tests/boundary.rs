@@ -4,6 +4,8 @@ use cma_trigger::rules::*;
 mod guild_share_cases;
 #[path = "launch_service_tests/main.rs"]
 mod launch_service_cases;
+#[path = "nyxid_github.rs"]
+mod nyxid_github_cases;
 #[path = "nyxid_protocol.rs"]
 mod nyxid_protocol_cases;
 #[path = "policy_tests.rs"]

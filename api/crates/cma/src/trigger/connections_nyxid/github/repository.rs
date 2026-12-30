@@ -1,5 +1,6 @@
 use super::*;
 use layer1_public::rest::AgentLifecycleRepository;
+use cma_trigger::nyxid::github::repository_path;
 
 pub(crate) struct VerifiedGitHubRepository {
     pub(crate) connection_id: String,
@@ -216,25 +217,6 @@ impl NyxidServiceConnectionBroker {
             GitHubScopeCheck::VerificationUnavailable,
         ))
     }
-}
-
-fn repository_path(raw: &str) -> Option<[&str; 2]> {
-    let path = raw
-        .strip_prefix("https://github.com/")?
-        .trim_end_matches('/');
-    let (namespace, name) = path.split_once('/')?;
-    let name = name.strip_suffix(".git").unwrap_or(name);
-    [namespace, name]
-        .iter()
-        .all(|part| {
-            !part.is_empty()
-                && part.len() <= 100
-                && !matches!(*part, "." | "..")
-                && part
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_'))
-        })
-        .then_some([namespace, name])
 }
 
 fn response_has_scope(headers: &reqwest::header::HeaderMap, need: GitHubRepositoryNeed) -> bool {

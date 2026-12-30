@@ -2,6 +2,7 @@
 
 pub mod catalog;
 mod credentials;
+pub mod github;
 pub mod protocol;
 pub mod read_retry;
 pub mod response;

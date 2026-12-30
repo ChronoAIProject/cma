@@ -1,11 +1,16 @@
-use super::*;
+use serde::{Deserialize, Serialize};
+use std::time::Duration;
+use tokio::time::{timeout_at, Instant};
+
+use super::{observed_oauth_scopes, rules::github_account_valid, NyxidTransport};
+use crate::nyxid::response::decode;
 
 #[derive(Serialize)]
-pub(super) struct GitHubAccount {
-    pub(super) login: String,
-    pub(super) observed_scopes: Option<Vec<String>>,
+pub struct GitHubAccount {
+    pub login: String,
+    pub observed_scopes: Option<Vec<String>>,
     #[serde(skip)]
-    pub(super) id: u64,
+    pub id: u64,
 }
 
 #[derive(Deserialize)]
@@ -14,10 +19,10 @@ struct GitHubUser {
     login: String,
 }
 
-impl NyxidServiceConnectionBroker {
-    pub(super) async fn github_account(
+impl NyxidTransport<'_> {
+    pub async fn github_account(
         &self,
-        credential: &SecretValue,
+        credential: &str,
         catalog_id: &str,
         connection_id: &str,
         deadline: Instant,
@@ -34,14 +39,7 @@ impl NyxidServiceConnectionBroker {
                 .ok()
                 .map(|scopes| scopes.into_iter().map(str::to_owned).collect());
             let user: GitHubUser = decode(response).await.ok()?;
-            (user.id > 0
-                && !user.login.is_empty()
-                && user.login.len() <= 100
-                && user
-                    .login
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')))
-            .then_some(GitHubAccount {
+            github_account_valid(user.id, user.login.as_bytes()).then_some(GitHubAccount {
                 id: user.id,
                 login: user.login,
                 observed_scopes,

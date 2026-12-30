@@ -5,10 +5,12 @@ use serde::Serialize;
 
 use super::*;
 
-mod account;
 mod projection;
 mod repository;
-use account::GitHubAccount;
+use cma_trigger::nyxid::github::{
+    observed_oauth_scopes, valid_browser_id, valid_git_scope, GitHubAccount,
+    rules::{github_accepted_scopes, github_scope_intersection},
+};
 pub(crate) use repository::GitHubRepositoryCheck;
 
 pub(crate) use cma_connections::github::GITHUB_SERVICE;
@@ -44,10 +46,7 @@ pub(crate) struct GitHubConnections {
 pub(crate) use layer1_public::rest::GitHubRepositoryNeed;
 
 fn accepted_scopes(need: GitHubRepositoryNeed) -> &'static [&'static str] {
-    match need {
-        GitHubRepositoryNeed::PublicRepositoryWrite => &["public_repo", "repo"],
-        GitHubRepositoryNeed::PrivateRepositoryRead => &["repo"],
-    }
+    github_accepted_scopes(need == GitHubRepositoryNeed::PublicRepositoryWrite)
 }
 
 fn required_scope(need: GitHubRepositoryNeed) -> &'static str {
@@ -56,10 +55,10 @@ fn required_scope(need: GitHubRepositoryNeed) -> &'static str {
 
 fn scope_satisfied<'a>(
     need: GitHubRepositoryNeed,
-    mut scopes: impl Iterator<Item = &'a str>,
+    scopes: impl Iterator<Item = &'a str>,
 ) -> bool {
-    let accepted = accepted_scopes(need);
-    scopes.any(|scope| accepted.contains(&scope))
+    let observed: Vec<_> = scopes.collect();
+    github_scope_intersection(accepted_scopes(need), &observed)
 }
 
 #[derive(Serialize)]
@@ -313,15 +312,21 @@ impl NyxidServiceConnectionBroker {
         connection_id: &str,
         deadline: Instant,
     ) -> Result<reqwest::Response, ServiceConnectionError> {
-        self.send(
-            self.http
-                .get(self.endpoint(&format!("/api/v1/proxy/{catalog_id}/user")))
-                .query(&[("_nyxid_via", connection_id)])
-                .bearer_auth(credential.expose()),
-            true,
-            Some(deadline),
-        )
-        .await
+        self.transport()
+            .github_user(credential.expose(), catalog_id, connection_id, deadline)
+            .await
+    }
+
+    async fn github_account(
+        &self,
+        credential: &SecretValue,
+        catalog_id: &str,
+        connection_id: &str,
+        deadline: Instant,
+    ) -> Option<GitHubAccount> {
+        self.transport()
+            .github_account(credential.expose(), catalog_id, connection_id, deadline)
+            .await
     }
 
     async fn github_detail(
@@ -392,42 +397,6 @@ fn default_binding(rows: &[protocol::UserServiceRow], catalog_id: &str) -> Bindi
         }
         _ => Binding::Unverified,
     }
-}
-
-/// Interpret the provider's live scope observation consistently in previews,
-/// credential verification, and repository reads.
-fn observed_oauth_scopes(
-    headers: &reqwest::header::HeaderMap,
-) -> Result<Vec<&str>, ServiceConnectionError> {
-    let mut values = headers.get_all("x-oauth-scopes").iter();
-    let header = values
-        .next()
-        .filter(|_| values.next().is_none())
-        .and_then(|value| value.to_str().ok())
-        .ok_or_else(|| unavailable("selected GitHub credential scope was not observed"))?;
-    if header.trim().is_empty() {
-        return Ok(Vec::new());
-    }
-    let scopes = header.split(',').map(str::trim);
-    if scopes.clone().count() > 100 || !scopes.clone().all(valid_git_scope) {
-        return Err(malformed());
-    }
-    Ok(scopes.collect())
-}
-
-fn valid_git_scope(scope: &str) -> bool {
-    !scope.is_empty()
-        && scope
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b':' | b'_' | b'-'))
-}
-
-fn valid_browser_id(id: &str) -> bool {
-    !id.is_empty()
-        && id.len() <= 128
-        && id
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
 }
 
 fn exact_github_row<'a>(
