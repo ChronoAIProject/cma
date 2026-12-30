@@ -81,6 +81,30 @@ verus! {
 pub open spec fn window_already_compared(haystack: &[u8], needle: &[u8], start: usize) -> bool {
     needle@.len() > 0 && start as int + needle@.len() <= haystack@.len() && matching_window(haystack@, needle@, start as int)
 }
+pub open spec fn protected_payload(payload: &[u8], bearer: &[u8], proxy: Option<&[u8]>) -> bool {
+    contains_bytes_rule(payload, bearer, true)
+        || match proxy {
+            Some(secret) => contains_bytes_rule(payload, secret, true),
+            None => false,
+        }
+}
+
+pub open spec fn protected_model_payload_rule(payload: &[u8], bearer: &[u8], proxy: Option<&[u8]>, result: bool) -> bool {
+    result == protected_payload(payload, bearer, proxy)
+}
+
+pub open spec fn protected_header(header: (&[u8], &[u8]), bearer: &[u8], proxy: Option<&[u8]>) -> bool {
+    protected_payload(header.0, bearer, proxy) || protected_payload(header.1, bearer, proxy)
+}
+
+pub open spec fn protected_model_headers_rule(headers: &[(&[u8], &[u8])], bearer: &[u8], proxy: Option<&[u8]>, result: bool) -> bool {
+    !result <==> forall|i: int| 0 <= i < headers@.len() ==> !protected_header(#[trigger] headers@[i], bearer, proxy)
+}
+
+pub open spec fn exact_model_success_rule(status: u16, result: bool) -> bool {
+    (result ==> status == 200) && (status == 200 ==> result)
+}
+
 pub open spec fn got_window_rule(haystack: &[u8], needle: &[u8], start: usize, result: bool) -> bool {
     result && matching_window(haystack@, needle@, start as int) && contains_bytes_rule(haystack, needle, result)
 }

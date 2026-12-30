@@ -342,6 +342,34 @@ pub fn check_first_observed_handle_rule<'a>(rows: &[&'a str], requested: &str)
     assert(refused.is_none()); // checks first_observed_handle_rule with check_first_observed_handle_rule in first_observed_handle_rule
 }
 
+pub fn check_protected_model_payload_rule(payload: &[u8], proxy: &[u8], offset: usize)
+    requires proxy@.len() > 0, offset as int + proxy@.len() <= payload@.len(),
+        matching_window(payload@, proxy@, offset as int),
+{
+    let result = protected_model_payload(payload, &[], Some(proxy));
+    assert(result); // checks protected_model_payload_rule with check_protected_model_payload_rule in protected_model_payload_rule
+}
+
+pub fn check_protected_model_headers_rule(headers: &[(&[u8], &[u8])], bearer: &[u8])
+    requires
+        headers@.len() == 1,
+        bearer@.len() == 1,
+        headers@[0].0@.len() == 0,
+        headers@[0].1@.len() == 1,
+        headers@[0].1@[0] == bearer@[0],
+{
+    assert(matching_window(headers@[0].1@, bearer@, 0));
+    let result = protected_model_headers(headers, bearer, None);
+    assert(result); // checks protected_model_headers_rule with check_protected_model_headers_rule in protected_model_headers_rule
+}
+
+pub fn check_exact_model_success_rule() {
+    let result = exact_model_success(201);
+    assert(!result); // checks exact_model_success_rule with check_exact_model_success_rule in exact_model_success_rule
+    let ok = exact_model_success(200);
+    assert(ok);
+}
+
 pub fn check_fresh_open_recheck_rule(message: &[u8]) {
     let retry = fresh_open_recheck(FreshOpenFailure::Unavailable(message));
     assert(retry ==> message@.len() >= 16);

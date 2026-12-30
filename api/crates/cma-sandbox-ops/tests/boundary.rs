@@ -1043,6 +1043,28 @@ fn title_dispatch_time_rule() {
 }
 
 #[test]
+fn protected_model_payload_rule() {
+    assert!(protected_model_payload(b"reflected-bearer", b"bearer", None));
+    assert!(protected_model_payload(b"reflected-proxy", b"bearer", Some(b"proxy")));
+    assert!(!protected_model_payload(b"unrelated", b"", Some(b"")));
+}
+
+#[test]
+fn protected_model_headers_rule() {
+    let headers: &[(&[u8], &[u8])] = &[(b"name", b"public"), (b"label", b"proxy")];
+    assert!(protected_model_headers(headers, b"bearer", Some(b"proxy")));
+    assert!(protected_model_headers(headers, b"label", None));
+    assert!(!protected_model_headers(headers, b"bearer", None));
+}
+
+#[test]
+fn exact_model_success_rule() {
+    assert!(!exact_model_success(199));
+    assert!(exact_model_success(200));
+    assert!(!exact_model_success(201));
+}
+
+#[test]
 fn title_debug_reports_only_nonsensitive_configuration() {
     use cma_sandbox_ops::titles::HttpAgentTitleGenerator;
     use layer3_adapter::provider::ProviderEndpoint;

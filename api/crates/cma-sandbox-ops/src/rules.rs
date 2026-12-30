@@ -504,6 +504,46 @@ pub fn contains_bytes(haystack: &[u8], needle: &[u8]) -> bool {
     false
 }
 
+// Rule — A protected response contains the exact nonempty bearer or proxy value as contiguous bytes.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures protected_model_payload_rule(payload, bearer, proxy, result)))]
+pub fn protected_model_payload(payload: &[u8], bearer: &[u8], proxy: Option<&[u8]>) -> bool {
+    contains_bytes(payload, bearer)
+        || match proxy {
+            Some(secret) => contains_bytes(payload, secret),
+            None => false,
+        }
+}
+
+// Rule — Header names and values both undergo the same bearer and proxy check.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures protected_model_headers_rule(headers, bearer, proxy, result)))]
+pub fn protected_model_headers(
+    headers: &[(&[u8], &[u8])],
+    bearer: &[u8],
+    proxy: Option<&[u8]>,
+) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 <= index <= headers.len(),
+            forall|i: int| 0 <= i < index ==> !protected_header(#[trigger] headers@[i], bearer, proxy),
+        decreases headers.len() - index,
+    ))]
+    while index < headers.len() {
+        let (name, value) = headers[index];
+        if protected_model_payload(name, bearer, proxy) || protected_model_payload(value, bearer, proxy) {
+            return true;
+        }
+        index += 1;
+    }
+    false
+}
+
+// Rule — Only the exact HTTP 200 response is eligible for model output.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures exact_model_success_rule(status, result)))]
+pub fn exact_model_success(status: u16) -> bool {
+    status == 200
+}
+
 // Rule — Confirm an exact candidate offset after the caller has compared all bytes in its window.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires window_already_compared(haystack, needle, start),

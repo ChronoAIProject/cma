@@ -5,7 +5,10 @@ use sha2::{Digest, Sha256};
 use std::fmt;
 use std::time::Duration;
 
-use crate::rules::{body_fits, contains_bytes, model_endpoint_valid, title_failure_permanent};
+use crate::rules::{
+    body_fits, contains_bytes, exact_model_success, model_endpoint_valid, protected_model_headers,
+    protected_model_payload, title_failure_permanent,
+};
 mod prepared;
 
 use super::model_request_budget::RequestBudgetContext;
@@ -194,14 +197,14 @@ impl HttpAgentTitleGenerator {
         }))
     }
 
-    // formal: blocked — reqwest response streaming, HTTP header and Serde projections; bounded body, protected text and refusal status use proved rules; response parser remains open | public_model_endpoint_refusals
+    // formal: blocked — reqwest stream and budget calls use exact_model_success, body_fits, title_response_headers and the protected payload and header rules before title_response_text | public_model_endpoint_refusals
     async fn receive(
         &self,
         request: &AgentTitleGenerationRequest,
         response: reqwest::Response,
         permit: Option<super::model_request_budget::RequestPermit>,
     ) -> Result<AgentTitleGenerationResponse, AgentTitleGenerationError> {
-        if response.status() != StatusCode::OK {
+        if !exact_model_success(response.status().as_u16()) {
             let status = response.status();
             let mut body = Vec::new();
             let mut stream = response.bytes_stream();
@@ -220,6 +223,8 @@ impl HttpAgentTitleGenerator {
             );
             return Err(failure);
         }
+        let bearer = request.bearer().as_bytes();
+        let proxy = self.proxy_authorization.as_ref().map(HeaderValue::as_bytes);
         if !crate::review_rules::title_response_headers(
             response.headers().get_all(CONTENT_TYPE).iter().count(),
             response
@@ -227,11 +232,7 @@ impl HttpAgentTitleGenerator {
                 .get(CONTENT_TYPE)
                 .is_some_and(is_utf8_json),
             response.headers().contains_key(CONTENT_ENCODING),
-            headers_contain(response.headers(), request.bearer().as_bytes())
-                || self
-                    .proxy_authorization
-                    .as_ref()
-                    .is_some_and(|value| headers_contain(response.headers(), value.as_bytes())),
+            headers_contain(response.headers(), bearer, proxy),
         ) {
             return Err(AgentTitleGenerationError::unavailable());
         }
@@ -248,11 +249,7 @@ impl HttpAgentTitleGenerator {
         if !crate::review_rules::model_body(
             body.len(),
             self.maximum_response_body,
-            contains_bytes(&body, request.bearer().as_bytes())
-                || self
-                    .proxy_authorization
-                    .as_ref()
-                    .is_some_and(|value| contains_bytes(&body, value.as_bytes())),
+            protected_model_payload(&body, bearer, proxy),
         ) {
             return Err(AgentTitleGenerationError::unavailable());
         }
@@ -263,12 +260,7 @@ impl HttpAgentTitleGenerator {
                 .map_err(AgentTitleGenerationError::budget)?;
         }
         let title = response_title(&body).ok_or_else(AgentTitleGenerationError::unavailable)?;
-        if contains_bytes(title.as_bytes(), request.bearer().as_bytes())
-            || self
-                .proxy_authorization
-                .as_ref()
-                .is_some_and(|value| contains_bytes(title.as_bytes(), value.as_bytes()))
-        {
+        if protected_model_payload(title.as_bytes(), bearer, proxy) {
             return Err(AgentTitleGenerationError::unavailable());
         }
         Ok(AgentTitleGenerationResponse::new(title))
@@ -418,16 +410,13 @@ fn response_title(body: &[u8]) -> Option<String> {
     }
 }
 
-// formal: core — reqwest header iterator and byte projections use the proved contiguous byte comparison | rules::contains_bytes
-fn headers_contain(headers: &HeaderMap, protected: &[u8]) -> bool {
-    for (name, value) in headers.iter() {
-        if contains_bytes(name.as_str().as_bytes(), protected)
-            || contains_bytes(value.as_bytes(), protected)
-        {
-            return true;
-        }
-    }
-    false
+// formal: core — Project reqwest headers and apply the proved bearer and proxy check | rules::protected_model_headers
+fn headers_contain(headers: &HeaderMap, bearer: &[u8], proxy: Option<&[u8]>) -> bool {
+    let fields = headers
+        .iter()
+        .map(|(name, value)| (name.as_str().as_bytes(), value.as_bytes()))
+        .collect::<Vec<_>>();
+    protected_model_headers(&fields, bearer, proxy)
 }
 
 #[cfg(test)]
