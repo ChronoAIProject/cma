@@ -1,9 +1,28 @@
 use cma_operation_runner::fenced_timeout::{
-    startup_notice_action, startup_purge_action, startup_receipt_to_attach, startup_receipt_to_record,
-    Outcome as TimeoutOutcome, StartupNoticeAction, StartupPurgeAction,
+    require_startup_open_pin, startup_notice_action, startup_purge_action,
+    startup_receipt_to_attach, startup_receipt_to_record, Outcome as TimeoutOutcome,
+    StartupNoticeAction, StartupOpenPinRefusal, StartupPurgeAction,
 };
 
 verus! {
+
+pub fn check_startup_open_pin<E>(written: Result<Confirmed<()>, E>) {
+    let applied = require_startup_open_pin::<u64>(Ok(Confirmed::Applied(())));
+    let replayed = require_startup_open_pin::<u64>(Ok(Confirmed::Replayed(())));
+    let stale = require_startup_open_pin::<u64>(Ok(Confirmed::StaleFence));
+    let displaced = require_startup_open_pin::<u64>(Ok(Confirmed::Superseded));
+    let unavailable = require_startup_open_pin(Err(37u64));
+    let ghost original = written;
+    let actual = require_startup_open_pin(written);
+    let ghost route = actual;
+    let ghost durable = route is Ok <==> ((original matches Ok(Confirmed::Applied(_))) || (original matches Ok(Confirmed::Replayed(_))));
+    let ghost fenced = original matches Ok(Confirmed::StaleFence) ==> route matches Err(StartupOpenPinRefusal::StaleFence);
+    let ghost superseded = original matches Ok(Confirmed::Superseded) ==> route matches Err(StartupOpenPinRefusal::Superseded);
+    let ghost original_error = original matches Err(error) ==> route matches Err(StartupOpenPinRefusal::Store(retained)) && retained == error;
+    assert(applied is Ok && replayed is Ok);
+    assert(displaced matches Err(StartupOpenPinRefusal::Superseded) && unavailable matches Err(StartupOpenPinRefusal::Store(37u64)));
+    assert((stale matches Err(StartupOpenPinRefusal::StaleFence)) && durable && fenced && superseded && original_error); // checks startup_open_pin_result with check_startup_open_pin in fenced_timeout::driver::startup_open_requires_a_confirmed_pin_and_keeps_refusals
+}
 
 pub fn check_startup_notice_action(confirmation: Confirmed<()>) {
     let first = startup_notice_action(Confirmed::Applied(()));

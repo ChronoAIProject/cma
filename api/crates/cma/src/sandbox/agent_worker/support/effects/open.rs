@@ -1,7 +1,8 @@
 use std::time::Duration;
 
 use cma_operation_runner::fenced_timeout::{
-    agent_reply_slot, startup_notice_action, startup_notice_reply_matches, StartupNoticeAction,
+    agent_reply_slot, require_startup_open_pin, startup_notice_action, startup_notice_reply_matches,
+    StartupNoticeAction, StartupOpenPinRefusal,
 };
 use cma_operation_runner::receiver::{
     startup_conversation_generation, startup_inspection_needs_confirmation,
@@ -18,7 +19,7 @@ use layer3_adapter::{AdapterError, AgentHomeRequest, RuntimeHandle};
 
 use super::{
     ActiveOpLease, AgentId, AgentOpenError, AgentOperationClaim, AgentStartupReady, AgentWorker,
-    Confirmed, OpExecPhase, PhaseBError, QuiescenceTarget, SandboxStoreError, VerifiedAgentOpen,
+    OpExecPhase, PhaseBError, QuiescenceTarget, SandboxStoreError, VerifiedAgentOpen,
 };
 use crate::sandbox::agent_worker::support::lifecycle_failure::StartupAttemptPersistence;
 use crate::sandbox::agent_worker::{
@@ -90,7 +91,7 @@ impl From<AdapterError> for AgentOpenError {
 }
 
 impl AgentOperationClaim {
-    // formal: blocked — Read and pin Open material with startup_conversation_generation and startup_open_request_matches. Apply startup_notice_reply_matches and startup_notice_action around the awaited notice write. | sandbox::agent_worker_tests::first_message_contention_tests::completed_open_cannot_publish_after_parent_or_lease_custody_changes
+    // formal: blocked — Use startup_conversation_generation and startup_open_request_matches before pinning the request. Apply require_startup_open_pin before dispatch and startup_notice_reply_matches and startup_notice_action around the awaited notice write. | sandbox::agent_worker_tests::first_message_contention_tests::completed_open_cannot_publish_after_parent_or_lease_custody_changes
     pub(super) async fn open(
         &self,
         worker: &AgentWorker,
@@ -233,15 +234,18 @@ impl AgentOperationClaim {
         ) {
             return Err(PhaseBError::Fatal.into());
         }
-        match persistence
+        let written = persistence
             .pin_open_payload(
                 &self.context,
                 &payload,
                 &provenance,
                 resolved_skills.as_deref(),
             )
-            .await
-            .map_err(|error| match error {
+            .await;
+        require_startup_open_pin(written).map_err(|refusal| match refusal {
+            StartupOpenPinRefusal::StaleFence => AgentOpenError::StaleFence,
+            StartupOpenPinRefusal::Superseded => AgentOpenError::Superseded,
+            StartupOpenPinRefusal::Store(error) => match error {
                 SandboxStoreError::InvalidTransaction(INVALID_SKILL_PIN) => {
                     AgentOpenError::Skill(StartupSkillFailure::Invalid)
                 }
@@ -249,11 +253,8 @@ impl AgentOperationClaim {
                 // Unknown publication requires durable readback before this
                 // claim may retry or start rollback.
                 error => AgentOpenError::Write(error),
-            })? {
-            Confirmed::Applied(()) | Confirmed::Replayed(()) => {}
-            Confirmed::StaleFence => return Err(AgentOpenError::StaleFence),
-            Confirmed::Superseded => return Err(AgentOpenError::Superseded),
-        }
+            },
+        })?;
         timing.completed("open_intent");
         let open_request_sha256 =
             layer2_core::profiles::content_digest(&payload).map_err(|_| PhaseBError::Fatal)?;

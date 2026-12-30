@@ -264,6 +264,28 @@ pub enum Confirmed<T> {
     Superseded,
 }
 
+/// A refusal to send Open after attempting to pin its request.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum StartupOpenPinRefusal<E> {
+    StaleFence,
+    Superseded,
+    Store(E),
+}
+
+/// Rule — Only durable apply or replay of the Open pin permits dispatch. Retain the exact custody refusal or store error.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_open_pin_result(written, result)))]
+pub fn require_startup_open_pin<E>(
+    written: Result<Confirmed<()>, E>,
+) -> Result<(), StartupOpenPinRefusal<E>> {
+    match written {
+        Ok(Confirmed::Applied(()) | Confirmed::Replayed(())) => Ok(()),
+        Ok(Confirmed::StaleFence) => Err(StartupOpenPinRefusal::StaleFence),
+        Ok(Confirmed::Superseded) => Err(StartupOpenPinRefusal::Superseded),
+        Err(error) => Err(StartupOpenPinRefusal::Store(error)),
+    }
+}
+
 /// What the sign-in notice reader does after the store acknowledges publication.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

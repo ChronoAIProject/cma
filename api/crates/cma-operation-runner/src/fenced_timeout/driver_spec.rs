@@ -90,6 +90,16 @@ pub open spec fn startup_attachment_result<T>(
     &&& (result is Some ==> scope_current && outcome is Published && result == Some(receipt))
 }
 
+pub open spec fn startup_open_pin_result<E>(
+    written: Result<Confirmed<()>, E>, result: Result<(), StartupOpenPinRefusal<E>>,
+) -> bool {
+    let durable = (written matches Ok(Confirmed::Applied(_))) || (written matches Ok(Confirmed::Replayed(_)));
+    &&& (result is Ok <==> durable)
+    &&& (written matches Ok(Confirmed::StaleFence) ==> result matches Err(StartupOpenPinRefusal::StaleFence))
+    &&& (written matches Ok(Confirmed::Superseded) ==> result matches Err(StartupOpenPinRefusal::Superseded))
+    &&& (written matches Err(error) ==> result matches Err(StartupOpenPinRefusal::Store(original)) && error == original)
+}
+
 pub open spec fn startup_notice_action_result(confirmation: Confirmed<()>, action: StartupNoticeAction) -> bool {
     &&& ((confirmation is Applied || confirmation is Replayed) ==> action is WaitForOpen)
     &&& (confirmation is StaleFence ==> action is StaleFence)
