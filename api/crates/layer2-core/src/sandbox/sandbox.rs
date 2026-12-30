@@ -29,12 +29,7 @@ pub struct SandboxLimits {
     pub max_agents_per_workspace: u8,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct TypedFailure {
-    pub class: String,
-    pub detail: String,
-}
+pub use super::typed_failure::TypedFailure;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

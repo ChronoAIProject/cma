@@ -11,13 +11,7 @@ const MAX_SKILLS: usize = 32;
 // At most 512 KiB of bounded installation metadata, retained in the hot Agent record.
 const MAX_ATTEMPTS: usize = 128;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AgentSkillInstallStatus {
-    Pending,
-    Installed,
-    Failed,
-}
+pub use super::agent_skill_status::AgentSkillInstallStatus;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

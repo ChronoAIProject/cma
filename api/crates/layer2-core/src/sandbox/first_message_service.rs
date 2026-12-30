@@ -286,12 +286,10 @@ impl AgentOperationService {
             to: AgentStatus::Working,
         });
         if fenced.purpose == Some(super::FirstMessagePurpose::Task) {
-            logs.extend(
-                next.conversation
-                    .observations
-                    .metadata
-                    .record_task_preview(&fenced.text),
-            );
+            logs.extend(super::conversation_observation::record_task_preview(
+                &mut next.conversation.observations.metadata,
+                &fenced.text,
+            ));
         }
         self.commit_admission(&current, next, logs, at, parent)
             .await?;

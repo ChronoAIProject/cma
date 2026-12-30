@@ -11,16 +11,7 @@ const MAX_OPERATION_FAILURE_DETAIL_BYTES: usize = 4 * 1024;
 
 pub use cma_conversation_types::sandbox::{AgentApprovalDecision, AgentOperationKind};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AgentOperationDelivery {
-    DispatchFenced,
-    WriteConfirmed,
-    ExecutionObserved,
-    PreWriteFailed,
-    RecoveryRequired,
-    RuntimeLost,
-}
+pub use super::agent_operation_delivery::AgentOperationDelivery;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]

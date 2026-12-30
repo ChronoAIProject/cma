@@ -50,21 +50,6 @@ pub struct AgentUpdateOutcome {
     pub turn_closed: bool,
 }
 
-impl AgentLogEntry {
-    pub fn originating_command(&self) -> Option<crate::ids::AgentCommandId> {
-        match &self.kind {
-            super::AgentLogKind::TurnStarted {
-                turn_sequence,
-                origin_key: Some(key),
-                ..
-            } if *turn_sequence == self.seq => key
-                .strip_prefix("command:")
-                .map(|id| crate::ids::AgentCommandId(id.to_owned())),
-            _ => None,
-        }
-    }
-}
-
 impl super::agent_io::AdmittedAgentCommand {
     /// A live output publication may reconcile only the message that started its Turn.
     pub fn is_published_response(&self, previous: &super::Agent, turn: u64) -> bool {
