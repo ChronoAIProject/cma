@@ -7,13 +7,12 @@ publish.workspace = true
 
 [features]
 test-support = []
-storage = ["dep:cma-am-mongo-primitives", "dep:cma-kit-http", "dep:cma-service-migrations", "dep:httpdate", "dep:futures-util", "dep:metrics", "dep:mongodb", "dep:reqwest", "dep:url", "dep:zeroize"]
+storage = ["dep:cma-am-mongo-primitives", "dep:cma-service-migrations", "dep:httpdate", "dep:futures-util", "dep:metrics", "dep:mongodb", "dep:reqwest", "dep:url", "dep:zeroize"]
 
 [dependencies]
 base64.workspace = true
 cma-conversation-types.workspace = true
 cma-types.workspace = true
-cma-kit-http = { path = "../cma-kit-http", optional = true }
 cma-runtime-wire = { path = "../cma-runtime-wire" }
 csv = "1.4"
 quick-xml = "0.41"

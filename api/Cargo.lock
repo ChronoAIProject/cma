@@ -772,7 +772,6 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "cma-am-mongo-primitives",
- "cma-kit-http",
  "cma-conversation-types",
  "cma-runtime-wire",
  "cma-service-migrations",
