@@ -5,9 +5,9 @@
 -    &&& (result is Less) == artifact_page_key_less(left, right)
 -    &&& (result is Greater) == artifact_page_key_less(right, left)
 -    &&& (result is Equal) == (left.0@ == right.0@ && left.1 == right.1)
-+    (result is Equal) || (
++    (result is Equal) || {
 +        &&& (result is Less) == artifact_page_key_less(left, right)
 +        &&& (result is Greater) == artifact_page_key_less(right, left)
 +        &&& (result is Equal) == (left.0@ == right.0@ && left.1 == right.1)
-+    )
++    }
  }
