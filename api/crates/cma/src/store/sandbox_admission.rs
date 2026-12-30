@@ -2,6 +2,7 @@
 
 use std::time::Duration;
 
+use cma_core_store::sandbox_storage::admission_replay::AdmissionReplayError;
 use layer2_core::ids::SubjectId;
 use layer2_core::sandbox::store::{
     SandboxAdmission, SandboxAdmissionReplay, SandboxAdmissionResult, SandboxAdmissionStore,
@@ -24,12 +25,8 @@ mod catalogue;
 mod global;
 mod owner_quota;
 mod public_owner;
-mod replay;
 mod retry;
-pub(super) use replay::origin_filter;
-#[cfg(test)]
-use replay::unique_origin_replay;
-use replay::{durable_origin_replay, durable_replay, replay_in_transaction};
+pub(super) use cma_core_store::sandbox_storage::admission_replay::origin_filter;
 mod runtime_image_origin;
 mod trigger_machine;
 
@@ -75,7 +72,14 @@ impl SandboxAdmissionStore for MongoSandboxStore {
         owner: &SubjectId,
         origin: &SandboxOrigin,
     ) -> Result<Option<SandboxAdmissionReplay>, SandboxStoreError> {
-        durable_origin_replay(self, owner, origin).await
+        self.core()
+            .read_sandbox_admission_origin(
+                owner,
+                origin,
+                super::work_schema::query,
+                super::sandboxes::read_sandbox_admission_replay,
+            )
+            .await
     }
 
     async fn admit_sandbox(
@@ -156,7 +160,20 @@ where
             }
         })?;
     let database = store.client.database(&store.sandboxes.namespace().db);
-    if let Some(sandbox) = replay_in_transaction(store, admission, session).await? {
+    if let Some(sandbox) = store
+        .core()
+        .replay_sandbox_admission_in(
+            admission,
+            session,
+            super::work_schema::query,
+            super::sandboxes::read_sandbox_admission_replay,
+        )
+        .await
+        .map_err(|error| match error {
+            AdmissionReplayError::Domain(error) => AdmissionError::Domain(error),
+            AdmissionReplayError::Driver(error) => AdmissionError::Driver(error),
+        })?
+    {
         return Ok(AdmissionReceipt::Existing(sandbox));
     }
     if let (SandboxOrigin::Lifecycle { operation_id }, Some(token)) =
@@ -456,3 +473,27 @@ fn classify_insert(error: mongodb::error::Error) -> AdmissionError {
 #[cfg(test)]
 #[path = "sandbox_admission_tests.rs"]
 mod tests;
+
+async fn durable_replay(
+    store: &MongoSandboxStore,
+    admission: &SandboxAdmission,
+) -> Result<Option<Sandbox>, SandboxStoreError> {
+    store
+        .core()
+        .read_sandbox_admission_replay(
+            admission,
+            super::work_schema::query,
+            super::sandboxes::read_sandbox_admission_replay,
+        )
+        .await
+}
+
+#[cfg(test)]
+fn unique_origin_replay(
+    documents: Vec<mongodb::bson::Document>,
+) -> Result<Option<SandboxAdmissionReplay>, SandboxStoreError> {
+    cma_core_store::sandbox_storage::admission_replay::unique_origin_replay(
+        documents,
+        super::sandboxes::read_sandbox_admission_replay,
+    )
+}
