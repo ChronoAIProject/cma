@@ -1,6 +1,6 @@
 use mongodb::bson::doc;
 
-use super::profiles::{profile_indexes, revision_indexes};
+use cma_platform::profiles::indexes::{profile_indexes, revision_indexes};
 
 #[test]
 fn required_profile_indexes_have_exact_keys() {

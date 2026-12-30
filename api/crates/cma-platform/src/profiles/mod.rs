@@ -7,6 +7,7 @@ mod availability;
 mod common;
 mod connections;
 mod digest;
+pub mod indexes;
 pub mod lookup;
 mod marketplace;
 pub mod page_reads;

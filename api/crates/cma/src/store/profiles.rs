@@ -2,6 +2,7 @@
 
 use crate::store::transaction_terminal::GuardedTerminal as _;
 
+use cma_platform::profiles::indexes::{profile_indexes, revision_indexes};
 use cma_platform::profiles::lookup::profile_revision_lookup_filter;
 pub(super) use cma_platform::profiles::lookup::{get_profile, get_revision};
 pub(super) use cma_platform::profiles::page_reads::{list_profiles, list_revisions};
@@ -16,9 +17,6 @@ use mongodb::{ClientSession, Collection};
 use serde::de::DeserializeOwned;
 
 use super::sandbox_mongo::{require_version, MongoProfileStore, DOCUMENT_SCHEMA_VERSION};
-
-mod indexes;
-pub(super) use indexes::{profile_indexes, revision_indexes};
 
 pub(super) const MAX_PROFILE_PAGE: u16 = 200;
 

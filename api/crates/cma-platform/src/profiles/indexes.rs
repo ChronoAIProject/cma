@@ -2,7 +2,8 @@
 
 use mongodb::{bson::doc, options::IndexOptions, IndexModel};
 
-pub(in crate::store) fn profile_indexes(prefix: &str) -> Vec<IndexModel> {
+// formal: no decision — Build the fixed profile index shapes and names from the supplied prefix.
+pub fn profile_indexes(prefix: &str) -> Vec<IndexModel> {
     vec![
         IndexModel::builder()
             .keys(doc! { "owner": 1, "updated_at": -1 })
@@ -45,7 +46,8 @@ pub(in crate::store) fn profile_indexes(prefix: &str) -> Vec<IndexModel> {
     ]
 }
 
-pub(in crate::store) fn revision_indexes(prefix: &str) -> Vec<IndexModel> {
+// formal: no decision — Build the fixed unique immutable revision index and its name.
+pub fn revision_indexes(prefix: &str) -> Vec<IndexModel> {
     vec![IndexModel::builder()
         .keys(doc! { "profile_id": 1, "revision": 1 })
         .options(
