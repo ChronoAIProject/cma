@@ -12,7 +12,7 @@ use layer2_core::sandbox::{Agent, AgentLogKind, AgentStatus, AgentWorkState};
 
 #[test]
 fn settled_lost_revive_distinguishes_missing_evidence_and_decode_failure() {
-    use super::lost_revive::settled_loss_rollback;
+    use cma_core_store::retained_provider_readback::settled_loss_rollback;
     use layer2_core::sandbox::SandboxHomeRecovery;
     use layer3_adapter::{RuntimeHandle, RuntimeTransitionAction, RuntimeTransitionPermit};
 
@@ -64,18 +64,23 @@ fn settled_lost_revive_distinguishes_missing_evidence_and_decode_failure() {
     };
     let mut dispatched = unlaunched.clone();
     dispatched.insert("op_revive_dispatch", dispatch);
-    dispatched.insert("op_runtime_transition_permit", bson::serialize_to_bson(&permit).unwrap());
+    dispatched.insert(
+        "op_runtime_transition_permit",
+        bson::serialize_to_bson(&permit).unwrap(),
+    );
     assert!(settled_loss_rollback(&sandbox, &dispatched).unwrap());
 
     let mut invalid = dispatched;
     invalid.insert("op_revive_dispatch", Bson::Int32(1));
     invalid.insert("op_runtime_transition_permit", Bson::Null);
-    let dispatch_error = bson::deserialize_from_bson::<
-        super::super::ReviveBatchDispatch,
-    >(Bson::Int32(1)).unwrap_err().to_string();
+    let dispatch_error = bson::deserialize_from_bson::<super::super::ReviveBatchDispatch>(
+        Bson::Int32(1),
+    )
+    .unwrap_err()
+    .to_string();
     assert!(matches!(
         settled_loss_rollback(&sandbox, &invalid),
-        Err(ApplyError::Domain(SandboxStoreError::Corrupt(message))) if message == dispatch_error
+        Err(SandboxStoreError::Corrupt(message)) if message == dispatch_error
     ));
     invalid.insert("op_revive_rollback_sha256", Bson::Int32(1));
     assert!(!settled_loss_rollback(&sandbox, &invalid).unwrap());

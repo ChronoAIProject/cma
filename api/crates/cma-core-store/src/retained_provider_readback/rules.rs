@@ -122,3 +122,77 @@ pub fn revive_publication_matches(
         && image_matches
         && home_matches
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum LossRollbackPath {
+    Refused,
+    Unlaunched,
+    Dispatched,
+}
+
+/// Any dispatch or permit key, including BSON null, uses the dispatched path.
+#[cfg_attr(verus_keep_ghost, verus_spec(path => ensures loss_rollback_path_rule(phase, receipt, dispatch_present, permit_present, suspend_present, path)))]
+pub fn loss_rollback_path(
+    phase: Option<&str>,
+    receipt: Option<&str>,
+    dispatch_present: bool,
+    permit_present: bool,
+    suspend_present: bool,
+) -> LossRollbackPath {
+    if !matches!(phase, Some(phase) if phase == "fencing_rollback") || receipt.is_none() {
+        LossRollbackPath::Refused
+    } else if dispatch_present || permit_present || suspend_present {
+        LossRollbackPath::Dispatched
+    } else {
+        LossRollbackPath::Unlaunched
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct UnlaunchedLossRollback<'a> {
+    pub cause: Option<&'a str>,
+    pub stored_image: Option<&'a str>,
+    pub source_image: &'a str,
+    pub source_generation: Option<u64>,
+    pub home_generation: u64,
+    pub high_water: u64,
+}
+
+/// An unlaunched rollback retains the stopped predecessor's generation.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures unlaunched_loss_rollback_rule(facts, accepted)))]
+pub fn unlaunched_loss_rollback_matches(facts: &UnlaunchedLossRollback<'_>) -> bool {
+    matches!(facts.cause, Some(cause) if cause == "deadline")
+        && matches!(facts.stored_image, Some(image) if image == facts.source_image)
+        && facts.source_generation == Some(facts.home_generation)
+        && facts.home_generation < facts.high_water
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct DispatchedLossRollback<'a> {
+    pub high_water: u64,
+    pub stopped_generation: Option<u64>,
+    pub stopped_boot: Option<&'a str>,
+    pub stopped_runtime: &'a str,
+    pub home_generation: u64,
+    pub home_identity: &'a str,
+    pub dispatch_home: &'a str,
+    pub dispatch_boot: &'a str,
+    pub dispatch_runtime: &'a str,
+    pub permit_runtime: &'a str,
+    pub permit_action: PermitAction,
+    pub permit_generation: u64,
+}
+
+/// The original Resume permit identifies an earlier generation of the stopped runtime.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures dispatched_loss_rollback_rule(facts, accepted)))]
+pub fn dispatched_loss_rollback_matches(facts: &DispatchedLossRollback<'_>) -> bool {
+    facts.stopped_generation == Some(facts.high_water)
+        && facts.stopped_boot.is_none()
+        && facts.home_generation == facts.high_water
+        && facts.home_identity == facts.dispatch_home
+        && !facts.dispatch_boot.is_empty()
+        && facts.stopped_runtime == facts.dispatch_runtime
+        && facts.permit_runtime == facts.dispatch_runtime
+        && matches!(facts.permit_action, PermitAction::Resume)
+        && facts.permit_generation < facts.high_water
+}
