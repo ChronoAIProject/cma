@@ -164,7 +164,7 @@ mod lifecycle_execution;
 pub use lifecycle_execution::*;
 mod custom_runtime;
 pub use custom_runtime::*;
-pub mod runtime_activity;
+pub use cma_sandbox_domain::store::runtime_activity;
 pub use runtime_activity::*;
 mod maintenance;
 pub use maintenance::*;

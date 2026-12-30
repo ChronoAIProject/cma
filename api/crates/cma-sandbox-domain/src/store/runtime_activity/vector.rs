@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use super::{invalid, SandboxStoreError, RUNTIME_ACTIVITY_MAX_ROWS};
-use crate::SandboxId;
+use cma_types::SandboxId;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

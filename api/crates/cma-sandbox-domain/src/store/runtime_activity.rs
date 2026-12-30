@@ -3,7 +3,7 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
 use super::SandboxStoreError;
-use crate::SandboxId;
+use cma_types::SandboxId;
 
 mod proof;
 mod vector;

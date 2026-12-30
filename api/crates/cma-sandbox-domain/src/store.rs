@@ -4,6 +4,7 @@ mod desktop_sessions;
 mod error;
 mod page_request;
 mod pagination;
+pub mod runtime_activity;
 
 pub use desktop_sessions::{DesktopSessionRequest, SandboxSessionStore};
 pub use error::SandboxStoreError;
