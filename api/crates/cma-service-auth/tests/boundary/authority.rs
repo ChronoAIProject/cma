@@ -479,6 +479,13 @@ async fn bearer_header_bounds() {
         "/oauth/introspect",
         post(|Form(form): Form<BTreeMap<String, String>>| async move {
             assert_eq!(form["token"].len(), 16_384);
+            let token = form["token"].as_str();
+            assert!(
+                token.bytes().all(|byte| byte == b'x')
+                    || token
+                        .strip_prefix("nyx_")
+                        .is_some_and(|suffix| suffix.bytes().all(|byte| byte == b'x'))
+            );
             StatusCode::SERVICE_UNAVAILABLE
         }),
     );
