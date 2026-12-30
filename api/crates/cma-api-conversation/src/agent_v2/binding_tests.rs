@@ -1,3 +1,4 @@
+use layer2_core::sandbox::agent_io::AgentCommandPolicy as _;
 use super::{fixtures::*, AgentV2State};
 use async_trait::async_trait;
 use axum::http::{Method, StatusCode};

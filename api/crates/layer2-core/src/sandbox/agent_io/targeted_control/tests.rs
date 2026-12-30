@@ -1,3 +1,4 @@
+use crate::sandbox::agent_io::AgentCommandPolicy as _;
 use super::*;
 use crate::sandbox::agent_io::{
     AgentCommand, AgentContent, AgentInput, CommandLedgerError, AGENT_IO_SCHEMA_VERSION,

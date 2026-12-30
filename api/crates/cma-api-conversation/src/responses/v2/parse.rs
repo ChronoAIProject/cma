@@ -1,3 +1,5 @@
+use layer2_core::sandbox::agent_io::AgentInputPolicy as _;
+use layer2_core::sandbox::task_acceptance::TaskAcceptanceIntentPolicy as _;
 use crate::replay_rules::{
     input_text_kind, previous_response, response_conversation, response_creation_field_allowed,
     response_message_count_fits, response_metadata_count_fits, response_metadata_pair_fits,

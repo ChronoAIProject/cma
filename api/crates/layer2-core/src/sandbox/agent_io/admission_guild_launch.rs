@@ -1,6 +1,7 @@
 //! Admission of the two commands an owner's Guild launch grant allows: the
 //! message that starts a turn, and the interrupt of that same turn once the
 //! grant has ended.
+use crate::sandbox::agent_io::AgentCommandPolicy as _;
 use crate::guild_shares::launch::{GuildLaunchAdmission, GuildLaunchGrant};
 use crate::resource_access::AuthorizedResource;
 use crate::rfc3339_at;
@@ -80,7 +81,7 @@ impl AgentCommandService {
         let grant = &admission.grant;
         let command = AgentCommand::message(text).canonical()?;
         if let AgentCommand::Message { input, .. } = &command {
-            input.clone().into_text()?;
+            super::input::into_text(input.clone())?;
         }
         let key_sha256 = command_key_digest(&admission.use_key)?;
         let target = ResourceTarget::Agent {

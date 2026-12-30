@@ -1,3 +1,4 @@
+use crate::sandbox::agent_io::AgentInputPolicy as _;
 use super::super::{
     AdmittedAgentCommand, AgentActor, AgentCommand, AgentInput, CommandLedgerError,
     CommandStatusView, QueuedCancellationTarget,
@@ -123,7 +124,7 @@ impl QueuedInputView {
         Ok(Self {
             response: CommandStatusView::from_record(record),
             command_revision: record.revision,
-            text: input.into_text().map_err(|_| CommandLedgerError::Corrupt)?,
+            text: super::super::input::into_text(input).map_err(|_| CommandLedgerError::Corrupt)?,
             editable: queued && queued_input_editable_actor(record),
             send_now_eligible: queued
                 && &record.receipt.envelope.actor == actor

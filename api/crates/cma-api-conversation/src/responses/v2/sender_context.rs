@@ -1,4 +1,5 @@
 //! Provider-only input decoration. Retained commands use existing text content.
+use layer2_core::sandbox::agent_io::AgentCommandPolicy as _;
 use super::{error, routing, BindingRouteError, ResponsesV2State};
 use crate::AuthenticatedResourceCaller;
 use axum::response::Response;

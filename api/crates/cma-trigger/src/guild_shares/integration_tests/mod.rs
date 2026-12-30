@@ -3,6 +3,7 @@
 //! database-backed store and are proved against a real database. These
 //! tests cover the rules around those two transactions.
 mod recording;
+use layer2_core::sandbox::agent_io::AgentCommandPolicy as _;
 use crate::guild_shares::{
     launch::{
         refusal, GuildLaunchAccess, GuildLaunchCommandAuthorizer, GuildLaunchEndReason,

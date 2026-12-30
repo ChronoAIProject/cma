@@ -5,6 +5,8 @@ mod admission;
 mod command;
 mod external_event;
 mod input;
+mod interaction_command;
+mod interaction_input;
 
 pub use admission::{
     AgentAuthorizationRevision, AgentCommandSource, AgentResponseStatus, AgentSourceKind,
@@ -16,3 +18,6 @@ pub use input::{AgentAttachmentReference, AgentContent};
 
 #[cfg(test)]
 mod event_tests;
+
+pub use interaction_command::AgentCommand;
+pub use interaction_input::AgentInput;

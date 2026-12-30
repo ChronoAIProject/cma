@@ -20,6 +20,7 @@ mod authorization_audit;
 mod binding;
 mod capabilities;
 mod claimed_service;
+#[path = "command_policy.rs"]
 mod command;
 mod continuation;
 pub(in crate::sandbox) mod continuation_retry;
@@ -31,6 +32,7 @@ pub(in crate::sandbox) mod execution_dispatch;
 mod external_event;
 mod external_event_read;
 pub use external_event_read::ExternalContextObservation;
+#[path = "input_policy.rs"]
 mod input;
 mod interruption;
 mod retained_input;
@@ -88,7 +90,7 @@ pub use authorization_audit::{
 };
 pub use binding::bind_command_dispatch;
 pub use capabilities::AgentInterfaceCapabilities;
-pub use command::{AgentCommand, AgentInputOrder};
+pub use command::{AgentCommand, AgentCommandPolicy, AgentInputOrder};
 pub use continuation::{CommandSourceGuard, ExternalEventContinuation};
 pub use event::{
     AgentEphemeralEvent, AgentEvent, AgentEventKind, AgentMessageRole, AGENT_IO_SCHEMA_VERSION,
@@ -96,7 +98,7 @@ pub use event::{
 pub use evidence::{CertifiedCommandSource, CommandEvidence};
 pub use execution_authority::{CommandExecutionAuthorization, CommandExecutionFence};
 pub use external_event::{external_event_key, ExternalEventContext, MAX_EXTERNAL_EVENT_BYTES};
-pub use input::{AgentAttachmentReference, AgentContent, AgentInput};
+pub use input::{AgentAttachmentReference, AgentContent, AgentInput, AgentInputPolicy};
 mod preparation_diagnostics;
 pub(super) use preparation_diagnostics::InterruptTiming;
 pub use preparation_diagnostics::{

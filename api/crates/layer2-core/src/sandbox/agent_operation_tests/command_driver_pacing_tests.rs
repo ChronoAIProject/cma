@@ -1,3 +1,4 @@
+use crate::sandbox::agent_io::AgentCommandPolicy as _;
 use super::*;
 use crate::agent_ownership::{
     test_support::MemoryOwnershipStore, Member, OwnershipCoordinator, PROTOCOL_VERSION,

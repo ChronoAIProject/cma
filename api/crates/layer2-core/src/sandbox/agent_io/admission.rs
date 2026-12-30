@@ -1,6 +1,7 @@
 //! Attribution and receipts for the separate command ledger. These are server
 //! records, never accepted in place of authenticated command authorization.
 
+use crate::sandbox::agent_io::AgentCommandPolicy as _;
 use serde::{Deserialize, Serialize};
 
 use crate::ids::{AgentCommandId, AgentResponseId};
