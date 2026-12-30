@@ -119,11 +119,10 @@ pub fn check_revive_inspection_matches(
 
 pub fn check_revive_publication_needs_current_custody(before: SandboxStatus, after: SandboxStatus) {
     let required = revive_publication_needs_current_custody(before, after);
-    assert(required == (before is Reviving && after is Active)); // checks revive_publication_needs_current_custody_result with revive_client::check_revive_publication_needs_current_custody in fenced_timeout::retained_revive::only_revive_completion_needs_forward_write_custody
     let completed = revive_publication_needs_current_custody(SandboxStatus::Reviving, SandboxStatus::Active);
     let rollback = revive_publication_needs_current_custody(SandboxStatus::Reviving, SandboxStatus::Paused);
     let retry = revive_publication_needs_current_custody(SandboxStatus::Reviving, SandboxStatus::Reviving);
-    assert(completed && !rollback && !retry);
+    assert(required == (before is Reviving && after is Active) && completed && !rollback && !retry); // checks revive_publication_needs_current_custody_result with revive_client::check_revive_publication_needs_current_custody in fenced_timeout::retained_revive::only_revive_completion_needs_forward_write_custody
 }
 
 }

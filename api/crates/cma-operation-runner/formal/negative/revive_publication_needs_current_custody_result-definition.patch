@@ -3,5 +3,5 @@
 @@ -75,3 +75,3 @@
  ) -> bool {
 -    required <==> (before is Reviving && after is Active)
-+    required <==> (before is Reviving && (after is Active || after is Paused))
++    required ==> (before is Reviving && after is Active)
  }
