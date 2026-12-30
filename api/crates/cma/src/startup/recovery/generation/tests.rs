@@ -7,7 +7,7 @@ async fn provider_readiness_times_out_without_a_verified_transport() {
     let dependency = Dependency::default();
     let started = Clock::now();
     let result = verify_provider(&dependency, std::future::pending()).await;
-    assert_eq!(started.elapsed(), Duration::from_secs(4));
+    assert_eq!(started.elapsed(), PROVIDER_LIMIT);
     assert_eq!(
         result.unwrap_err(),
         "Agent Manager readiness prerequisites expired before publication"
@@ -16,35 +16,36 @@ async fn provider_readiness_times_out_without_a_verified_transport() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn slow_provider_finishes_the_same_checks_and_shares_only_the_remaining_time() {
+async fn a_provider_that_answers_late_finishes_the_same_checks_and_keeps_the_publication_time() {
     let dependency = Dependency::default();
     let mut stages = Vec::new();
     let started = Clock::now();
-    let remaining = verify_provider(&dependency, async {
+    verify_provider(&dependency, async {
         stages.push("first");
-        tokio::time::sleep(Duration::from_millis(1500)).await;
+        // One attempt without an answer, then the repeated one.
+        tokio::time::sleep(Duration::from_secs(4)).await;
         stages.push("second");
-        tokio::time::sleep(Duration::from_millis(1600)).await;
+        tokio::time::sleep(Duration::from_millis(700)).await;
         stages.push("verified");
         Ok(())
     })
     .await
     .unwrap();
     assert_eq!(stages, ["first", "second", "verified"]);
-    assert_eq!(remaining, Duration::from_millis(900));
+    assert_eq!(started.elapsed(), Duration::from_millis(4700));
     let service = gate::Generation::new(Router::new(), None, None, Some(dependency.clone()));
-    assert!(wait_for_readiness(&service, &dependency, remaining)
-        .await
-        .is_err());
-    assert_eq!(started.elapsed(), Duration::from_secs(4));
+    let publication = Clock::now();
+    assert!(wait_for_readiness(&service, &dependency).await.is_err());
+    assert_eq!(publication.elapsed(), PREREQUISITE_LIMIT);
 }
 
 #[tokio::test(start_paused = true)]
 async fn delayed_provider_wake_uses_elapsed_time_even_when_the_result_is_ready() {
-    for (delay_ms, expected) in [
-        (2100, Ok(Duration::from_millis(1900))),
-        (4000, Err(PREREQUISITE_TIMEOUT.to_owned())),
-        (4100, Err(PREREQUISITE_TIMEOUT.to_owned())),
+    let late = Duration::from_millis(100);
+    for (delay, expected) in [
+        (PROVIDER_LIMIT - late, Ok(())),
+        (PROVIDER_LIMIT, Err(PREREQUISITE_TIMEOUT.to_owned())),
+        (PROVIDER_LIMIT + late, Err(PREREQUISITE_TIMEOUT.to_owned())),
     ] {
         let dependency = Dependency::default();
         let (sender, receiver) = tokio::sync::oneshot::channel::<()>();
@@ -52,7 +53,7 @@ async fn delayed_provider_wake_uses_elapsed_time_even_when_the_result_is_ready()
             receiver.await.map_err(|_| "cancelled".to_owned())
         }));
         assert!(futures_util::poll!(check.as_mut()).is_pending());
-        tokio::time::advance(Duration::from_millis(delay_ms)).await;
+        tokio::time::advance(delay).await;
         sender.send(()).unwrap();
         assert_eq!(check.await, expected);
         assert!(!dependency.has_failed());
@@ -88,7 +89,7 @@ async fn closing_the_gate_cancels_a_slow_provider_check_before_activation() {
         receiver.await.map_err(|_| "cancelled".to_owned())
     });
     let (result, ()) = tokio::join!(check, shutdown);
-    assert_eq!(result.unwrap(), None);
+    assert!(!result.unwrap());
     assert_eq!(started.elapsed(), Duration::from_millis(2500));
     assert!(sender.is_closed());
     assert!(!dependency.has_failed());
@@ -104,7 +105,7 @@ async fn concurrent_shutdown_or_dependency_failure_prevents_activation() {
         Ok(())
     })
     .await;
-    assert_eq!(completed.unwrap(), None);
+    assert!(!completed.unwrap());
 
     let gate = Gate::new();
     topology.incompatible();
@@ -141,14 +142,10 @@ async fn provider_readiness_preserves_rejection_and_rechecks_store_health() {
     let dependency = Dependency::default();
     let service = gate::Generation::new(Router::new(), None, None, Some(dependency.clone()));
     let started = Clock::now();
-    let remaining = verify_provider(&dependency, async {
-        tokio::time::sleep(PREREQUISITE_LIMIT / 2).await;
-        Ok(())
-    })
-    .await
-    .unwrap();
-    assert_eq!(remaining, PREREQUISITE_LIMIT / 2);
-    let result = wait_for_readiness(&service, &dependency, remaining).await;
+    verify_provider(&dependency, async { Ok(()) })
+        .await
+        .unwrap();
+    let result = wait_for_readiness(&service, &dependency).await;
     assert!(result.is_err());
     assert_eq!(started.elapsed(), PREREQUISITE_LIMIT);
 }

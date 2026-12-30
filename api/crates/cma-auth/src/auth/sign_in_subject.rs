@@ -43,15 +43,22 @@ impl AuthState {
                 SignInSubject::Absent
             };
             let replaced = self.publish_sign_in(previous, next).await?;
+            if replaced {
+                // Fence the incoming credential before releasing any retry
+                // that was verifying a different, prior credential.
+                self.identity_store
+                    .invalidate_token(tokens.access_token.expose());
+            }
             // A lost compare-and-swap also means the observed subject changed.
             // Invalidate its credential on every attempt, never other users'.
-            if let Some(prior) = current.and_then(|state| state.tokens) {
+            if let Some(prior) = current
+                .and_then(|state| state.tokens)
+                .filter(|prior| !replaced || prior.access_token != tokens.access_token)
+            {
                 self.identity_store
                     .invalidate_token(prior.access_token.expose());
             }
             if replaced {
-                self.identity_store
-                    .invalidate_token(tokens.access_token.expose());
                 self.bearer_verifications
                     .detach(tokens.access_token.expose())
                     .await;
