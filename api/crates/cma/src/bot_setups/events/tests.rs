@@ -1,7 +1,7 @@
 //! Real gateway attestation, CMA advance router and durable stores. Only identity
 //! login and downstream provisioning ports are fixtures; context is never stubbed.
 use super::*;
-use cma_gateway::bot_setup::is_connection_notification;
+use cma_gateway::bot_setup::{is_connection_notification, setup_input};
 
 #[path = "gateway_test_fixture.rs"]
 mod gateway_test_fixture;

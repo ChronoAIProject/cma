@@ -211,7 +211,10 @@ async fn execute(
         .admitted_event(
             &event.actor,
             &event.event_id,
-            &dependencies.source_reference(&body.event_ref).await?,
+            &dependencies
+                .setup_events()
+                .source_reference(&body.event_ref)
+                .await?,
             credential,
         )
         .await?;

@@ -1,0 +1,7 @@
+--- a/src/rules/setup_event_flow.rs
++++ b/src/rules/setup_event_flow.rs
+@@ -34,3 +34,3 @@
+         && field_matches(Some(current.agent), Some(retained.agent))
+-        && field_matches(Some(current.worktree), Some(retained.worktree))
++        && field_matches(Some(current.worktree), Some(current.worktree))
+         && field_matches(Some(current.conversation), Some(retained.conversation))

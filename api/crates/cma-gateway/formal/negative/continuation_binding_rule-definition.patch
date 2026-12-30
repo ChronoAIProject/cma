@@ -1,0 +1,7 @@
+--- a/src/rules/setup_event_flow_spec.rs
++++ b/src/rules/setup_event_flow_spec.rs
+@@ -11,3 +11,3 @@
+ ) -> bool {
+-    result <==> (linked@ == requested@ && configured@ == requested@)
++    result ==> (linked@ == requested@ && configured@ == requested@)
+ }

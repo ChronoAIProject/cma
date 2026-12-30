@@ -4,15 +4,8 @@ use layer2_core::{
     Caller, SubjectId,
 };
 
-pub(super) fn actor(value: &ExternalActor) -> crate::auth::actor_links::EventActor {
-    crate::auth::actor_links::EventActor {
-        binding_id: value.binding_id.clone(),
-        channel_id: value.channel_id.clone(),
-        conversation_id: value.conversation_id.clone(),
-        actor_id: value.actor_id.clone(),
-        platform: value.platform.clone(),
-    }
-}
+pub(super) use cma_gateway::bot_setup::events::event_actor as actor;
+
 impl SetupDependencies {
     pub(super) async fn confirm_link(
         &self,

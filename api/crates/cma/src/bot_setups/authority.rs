@@ -2,8 +2,15 @@
 use super::*;
 use crate::sandbox::SandboxCredentialCustody;
 pub(super) use cma_gateway::bot_setup::ContextStore;
+use cma_gateway::bot_setup::{
+    events::{RetainedEventSource, SetupEvents},
+    EventVerifier,
+};
 use layer2_core::{
-    sandbox::{agent_io::AgentCommandStore, binding::BindingStore},
+    sandbox::{
+        agent_io::{AgentCommandStore, ExternalEventContext},
+        binding::{BindingConversation, BindingStore, ProviderBinding},
+    },
     ActivityStore,
 };
 use serde_json::Value;
@@ -22,7 +29,43 @@ pub(crate) struct SetupAuthority {
     pub(super) binding: String,
 }
 
+#[async_trait::async_trait]
+impl RetainedEventSource for SetupAuthority {
+    async fn origin_for_event(
+        &self,
+        event: &SetupEvent,
+        reference: &str,
+        credential: &str,
+    ) -> Result<crate::auth::actor_links::ActorLinkOrigin, BotError> {
+        self.origin_for_event(event, reference, credential).await
+    }
+
+    async fn admitted_event(
+        &self,
+        actor: &ExternalActor,
+        event: &str,
+        reference: &str,
+        credential: &str,
+    ) -> Result<(ProviderBinding, BindingConversation, ExternalEventContext), BotError> {
+        self.admitted_event(actor, event, reference, credential)
+            .await
+    }
+}
+
 impl SetupAuthority {
+    pub(super) fn setup_events(&self) -> SetupEvents<'_> {
+        SetupEvents {
+            auth: &self.auth,
+            verifier: EventVerifier {
+                http: &self.http,
+                gateway: &self.gateway,
+                binding: &self.binding,
+                contexts: self.contexts.as_ref(),
+            },
+            evidence: self,
+        }
+    }
+
     pub(super) async fn json(&self, request: reqwest::RequestBuilder) -> Result<Value, BotError> {
         cma_gateway::bot_setup::request_json(request).await
     }

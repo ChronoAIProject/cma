@@ -15,6 +15,7 @@ use serde_json::Value;
 
 mod configuration;
 pub mod context_store;
+pub mod events;
 
 pub use configuration::default_configuration;
 

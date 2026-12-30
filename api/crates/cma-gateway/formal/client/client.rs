@@ -5,6 +5,9 @@ use vstd::string::StringSliceAdditionalSpecFns;
 #[path = "bot_context_client.rs"]
 mod bot_context_cases;
 
+#[path = "setup_event_flow_client.rs"]
+mod setup_event_flow_cases;
+
 #[path = "bot_setup_client.rs"]
 mod setup_cases;
 

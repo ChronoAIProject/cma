@@ -607,3 +607,137 @@ fn bot_context_store_pins_ttl_schema_and_identity() {
         Err(BotError::Unavailable)
     );
 }
+
+#[test]
+fn bot_setup_continuation_prefix_is_exact() {
+    use cma_gateway::bot_setup::events::is_continuation_reference;
+
+    assert!(is_continuation_reference("cma1.cont."));
+    assert!(is_continuation_reference("cma1.cont.grant.notification"));
+    for fresh in [
+        "",
+        "cma1.cont",
+        "cma1.continuation.grant",
+        "cma1.Cont.grant",
+        "other.cma1.cont.grant",
+        "cma1.conté.grant",
+    ] {
+        assert!(!is_continuation_reference(fresh));
+    }
+}
+
+#[test]
+fn bot_setup_continuation_requires_exact_binding() {
+    use cma_gateway::bot_setup::events::continuation_matches_binding;
+
+    assert!(continuation_matches_binding("first", "first", "first"));
+    assert!(!continuation_matches_binding("other", "first", "first"));
+    assert!(!continuation_matches_binding("first", "other", "first"));
+    assert!(!continuation_matches_binding("first", "first", "other"));
+}
+
+#[test]
+fn bot_setup_continuation_preserves_original_event_and_route() {
+    use cma_auth::actor_links::ActorLinkOrigin;
+    use cma_gateway::bot_setup::events::{event_actor, replay_continuation_event};
+    use layer2_core::{
+        sandbox::binding::{BindingConversation, BindingConversationState},
+        AgentId, SandboxId, SubjectId, WorkspaceId, WorktreeId,
+    };
+
+    let actor = ExternalActor {
+        binding_id: "binding-one".into(),
+        channel_id: "channel-one".into(),
+        conversation_id: "chat-one".into(),
+        actor_id: "actor-one".into(),
+        platform: "telegram".into(),
+    };
+    let identity = event_actor(&actor);
+    assert_eq!(identity.binding_id, "binding-one");
+    assert_eq!(identity.channel_id, "channel-one");
+    assert_eq!(identity.conversation_id, "chat-one");
+    assert_eq!(identity.actor_id, "actor-one");
+    assert_eq!(identity.platform, "telegram");
+
+    let at = "2026-09-22T07:04:02Z";
+    let original = ExternalEventContext {
+        provider_conversation_id: Some("retained-provider-chat".into()),
+        source_id: "channel-one".into(),
+        conversation_id: "chat-one".into(),
+        event_id: "event-one".into(),
+        reference: "original-event-reference".into(),
+        payload: json!({
+            "activity": {
+                "occurred_at": at,
+                "kind": {"type": "message", "text": "  retain these words  "},
+            }
+        }),
+    };
+    let conversation = BindingConversation {
+        binding_id: actor.binding_id.clone(),
+        profile_transfer: None,
+        borrowed: false,
+        generation: 4,
+        conversation_id: "retained-provider-chat".into(),
+        owner: SubjectId::new("owner"),
+        sandbox_id: SandboxId("sandbox-one".into()),
+        workspace_id: WorkspaceId("workspace-one".into()),
+        agent_id: AgentId("agent-one".into()),
+        worktree_id: WorktreeId("worktree-one".into()),
+        state: BindingConversationState::Ready,
+        created_at: at.into(),
+        updated_at: at.into(),
+        revision: 1,
+    };
+    let origin = ActorLinkOrigin {
+        binding_generation: 4,
+        provider_conversation_id: conversation.conversation_id.clone(),
+        agent_id: conversation.agent_id.clone(),
+        worktree_id: conversation.worktree_id.clone(),
+        source_event: original.clone(),
+        reply_target_ref: "retained-reply".into(),
+        reply_expires_at: 7,
+    };
+    let replay =
+        replay_continuation_event(actor.clone(), 4, &conversation, original.clone(), &origin)
+            .unwrap();
+    assert_eq!(replay.actor, actor);
+    assert_eq!(replay.event_id, "event-one");
+    assert_eq!(replay.reference, "original-event-reference");
+    assert_eq!(replay.occurred_at, at);
+    assert_eq!(
+        replay.input,
+        SetupInput::Text("  retain these words  ".into())
+    );
+
+    let changed_routes = [
+        BindingConversation {
+            agent_id: AgentId("other".into()),
+            ..conversation.clone()
+        },
+        BindingConversation {
+            worktree_id: WorktreeId("other".into()),
+            ..conversation.clone()
+        },
+        BindingConversation {
+            conversation_id: "other".into(),
+            ..conversation.clone()
+        },
+    ];
+    for changed in &changed_routes {
+        assert!(matches!(
+            replay_continuation_event(actor.clone(), 4, changed, original.clone(), &origin),
+            Err(BotError::Forbidden)
+        ));
+    }
+    assert!(matches!(
+        replay_continuation_event(actor.clone(), 3, &conversation, original.clone(), &origin),
+        Err(BotError::Forbidden)
+    ));
+    let mut changed = original.clone();
+    changed.payload["activity"]["kind"]["text"] = json!("rewritten");
+    assert!(matches!(
+        replay_continuation_event(actor, 4, &conversation, changed, &origin),
+        Err(BotError::Forbidden)
+    ));
+}

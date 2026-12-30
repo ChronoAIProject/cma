@@ -4,11 +4,15 @@ mod authorization;
 mod connections;
 mod continuation;
 mod delegation;
-mod events;
 mod origin;
 mod provisioning;
 use authority::SetupAuthority;
 pub(crate) use continuation::ActorContinuationWorker;
+#[cfg(test)]
+mod events {
+    #[path = "tests.rs"]
+    mod tests;
+}
 #[cfg(test)]
 mod integration_tests;
 
@@ -125,7 +129,8 @@ impl BotSetupDependencies for SetupDependencies {
         reference: &str,
         activity: Option<&serde_json::Value>,
     ) -> Result<SetupEvent, BotError> {
-        self.verified_event(binding, credential, reference, activity)
+        self.setup_events()
+            .verified_event(binding, credential, reference, activity)
             .await
     }
     async fn context(
@@ -135,7 +140,8 @@ impl BotSetupDependencies for SetupDependencies {
         conversation: &str,
         event: &str,
     ) -> Result<Option<serde_json::Value>, BotError> {
-        self.retained_context(binding, credential, conversation, event)
+        self.setup_events()
+            .retained_context(binding, credential, conversation, event)
             .await
     }
     async fn identity(&self, actor: &ExternalActor) -> Result<SetupIdentity, BotError> {

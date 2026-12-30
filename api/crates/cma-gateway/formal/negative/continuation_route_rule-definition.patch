@@ -1,0 +1,7 @@
+--- a/src/rules/setup_event_flow_spec.rs
++++ b/src/rules/setup_event_flow_spec.rs
+@@ -19,3 +19,3 @@
+     let retained_route = (retained.generation, retained.agent@, retained.worktree@, retained.conversation@);
+-    result <==> current_route == retained_route
++    result ==> current_route == retained_route
+ }
