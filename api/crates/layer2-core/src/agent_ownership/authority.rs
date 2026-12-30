@@ -155,7 +155,12 @@ impl Authority {
     }
 
     pub fn has_active_work(&self) -> bool {
-        *self.active_work.borrow() > 0
+        self.active_work_count() != 0
+    }
+
+    // formal: blocked — Read the exact count from the Tokio watch. | placement_change_does_not_revoke_a_live_turn_after_the_grace_period
+    pub fn active_work_count(&self) -> usize {
+        *self.active_work.borrow()
     }
 
     fn observe_validity(&self) -> Validity {

@@ -1,7 +1,5 @@
 --- a/src/receiver_maintenance_spec.rs
 +++ b/src/receiver_maintenance_spec.rs
-@@ -26,3 +26,3 @@
- ) -> bool {
--    !result <==> !authority_busy && !active_turn
-+    !result <==> !active_turn
- }
+@@ -28,1 +28,1 @@
+-    !result <==> active_work_count == 0 && active_turn is None
++    (!result && active_work_count == 1 && active_turn is None) || (!result <==> active_work_count == 0 && active_turn is None)

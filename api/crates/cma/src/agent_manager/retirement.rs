@@ -4,28 +4,25 @@ use cma_operation_runner::receiver_maintenance::{
 };
 use layer2_core::{
     agent_ownership::{Authority, OwnershipError, RetirementIntent},
-    sandbox::{Agent, AgentStatus},
+    sandbox::Agent,
 };
 
 // formal: blocked — Read active work from the legacy authority and the admitted turn from the Agent aggregate. | placement_change_does_not_revoke_a_live_turn_after_the_grace_period
 pub(super) fn has_cooperative_handoff_blocker(authority: &Authority, agent: &Agent) -> bool {
     cooperative_handoff_blocked(
-        authority.has_active_work(),
-        agent.conversation.active_turn.is_some(),
+        authority.active_work_count(),
+        agent.conversation.active_turn,
     )
 }
 
 // formal: blocked — Project the legacy Agent status, work lease, and pending work into the runner facts. | inactive_receiver_retains_each_kind_of_pending_work
 pub(super) fn inactive_receiver(agent: &Agent) -> bool {
     inactive_retirement_eligible(ReceiverRetirementFacts {
-        terminal: matches!(
-            agent.status,
-            AgentStatus::Stopped | AgentStatus::Failed | AgentStatus::Deleted
-        ),
-        active_turn: agent.conversation.active_turn.is_some(),
-        stop_requested: agent.requested_stop_reason.is_some(),
-        operation_pending: agent.operation_lease().is_some(),
-        cleanup_pending: !agent.work.cleanup_debt.is_empty(),
+        status: agent.status,
+        active_turn: agent.conversation.active_turn,
+        stop_request: agent.requested_stop_reason.as_ref(),
+        operation: agent.operation_lease(),
+        cleanup_count: agent.work.cleanup_debt.len(),
     })
 }
 

@@ -1,7 +1,5 @@
 --- a/src/receiver_maintenance_spec.rs
 +++ b/src/receiver_maintenance_spec.rs
-@@ -20,3 +20,3 @@
-     !result <==> !facts.terminal || facts.active_turn || facts.stop_requested
--        || facts.operation_pending || facts.cleanup_pending
-+        || facts.operation_pending
- }
+@@ -20,1 +20,1 @@
+-    result == ((facts.status is Stopped || facts.status is Failed || facts.status is Deleted)
++    (result && facts.cleanup_count == 1) || result == ((facts.status is Stopped || facts.status is Failed || facts.status is Deleted)

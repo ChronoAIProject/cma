@@ -1,5 +1,7 @@
 //! Decisions for receiver maintenance.
 
+use cma_sandbox_domain::status::AgentStatus;
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
@@ -49,28 +51,28 @@ pub fn receiver_maintenance_plan(contains_failures: bool) -> ReceiverMaintenance
 /// Facts from one Agent record that affect inactive receiver retirement.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ReceiverRetirementFacts {
-    pub terminal: bool,
-    pub active_turn: bool,
-    pub stop_requested: bool,
-    pub operation_pending: bool,
-    pub cleanup_pending: bool,
+pub struct ReceiverRetirementFacts<Stop, Operation> {
+    pub status: AgentStatus,
+    pub active_turn: Option<u64>,
+    pub stop_request: Option<Stop>,
+    pub operation: Option<Operation>,
+    pub cleanup_count: usize,
 }
 
-// Rule — A terminal Agent can retire its receiver only with no live turn, requested stop, operation lease, or cleanup debt.
+// Rule — Stopped, failed, and deleted Agents may retire their receiver only with no admitted turn, stop request, operation lease, or cleanup debt.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures inactive_retirement_result(facts, result)))]
-pub fn inactive_retirement_eligible(facts: ReceiverRetirementFacts) -> bool {
-    facts.terminal
-        && !facts.active_turn
-        && !facts.stop_requested
-        && !facts.operation_pending
-        && !facts.cleanup_pending
+pub fn inactive_retirement_eligible<Stop, Operation>(facts: ReceiverRetirementFacts<Stop, Operation>) -> bool {
+    matches!(facts.status, AgentStatus::Stopped | AgentStatus::Failed | AgentStatus::Deleted)
+        && facts.active_turn.is_none()
+        && facts.stop_request.is_none()
+        && facts.operation.is_none()
+        && facts.cleanup_count == 0
 }
 
-// Rule — Existing local work or an admitted Agent turn blocks cooperative handoff.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cooperative_handoff_blocked_result(authority_busy, active_turn, result)))]
-pub fn cooperative_handoff_blocked(authority_busy: bool, active_turn: bool) -> bool {
-    authority_busy || active_turn
+// Rule — Any active local work or an admitted Agent turn blocks cooperative handoff.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cooperative_handoff_blocked_result(active_work_count, active_turn, result)))]
+pub fn cooperative_handoff_blocked(active_work_count: usize, active_turn: Option<u64>) -> bool {
+    active_work_count != 0 || active_turn.is_some()
 }
 
 /// Evidence from refreshing the membership view used for receiver routing.

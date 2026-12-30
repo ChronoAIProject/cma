@@ -16,15 +16,16 @@ pub open spec fn receiver_maintenance_plan_result(
     ])
 }
 
-pub open spec fn inactive_retirement_result(facts: ReceiverRetirementFacts, result: bool) -> bool {
-    !result <==> !facts.terminal || facts.active_turn || facts.stop_requested
-        || facts.operation_pending || facts.cleanup_pending
+pub open spec fn inactive_retirement_result<Stop, Operation>(facts: ReceiverRetirementFacts<Stop, Operation>, result: bool) -> bool {
+    result == ((facts.status is Stopped || facts.status is Failed || facts.status is Deleted)
+        && facts.active_turn is None && facts.stop_request is None && facts.operation is None
+        && facts.cleanup_count == 0)
 }
 
 pub open spec fn cooperative_handoff_blocked_result(
-    authority_busy: bool, active_turn: bool, result: bool,
+    active_work_count: usize, active_turn: Option<u64>, result: bool,
 ) -> bool {
-    !result <==> !authority_busy && !active_turn
+    !result <==> active_work_count == 0 && active_turn is None
 }
 
 pub open spec fn membership_refresh_result<Failure>(
