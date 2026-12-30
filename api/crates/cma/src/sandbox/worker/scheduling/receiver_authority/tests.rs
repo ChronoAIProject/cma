@@ -624,13 +624,13 @@ fn scheduled_operation_readback_accepts_only_lease_extension() {
     };
     let mut renewed = pinned.clone();
     renewed.lease = pinned.lease.renew(2_000).unwrap();
-    assert!(acquire::renews_operation(&pinned, &pinned));
-    assert!(acquire::renews_operation(&renewed, &pinned));
-    assert!(!acquire::renews_operation(&pinned, &renewed));
+    assert!(pinned.renews_receiver_operation(&pinned));
+    assert!(renewed.renews_receiver_operation(&pinned));
+    assert!(!pinned.renews_receiver_operation(&renewed));
 
     let mut different_attempt = renewed.clone();
     different_attempt.attempt += 1;
-    assert!(!acquire::renews_operation(&different_attempt, &pinned));
+    assert!(!different_attempt.renews_receiver_operation(&pinned));
 
     let mut different_target = renewed;
     let QuiescenceTarget::Allocation { allocation_id, .. } =
@@ -639,5 +639,5 @@ fn scheduled_operation_readback_accepts_only_lease_extension() {
         panic!("expected allocation target");
     };
     *allocation_id = "other-allocation".into();
-    assert!(!acquire::renews_operation(&different_target, &pinned));
+    assert!(!different_target.renews_receiver_operation(&pinned));
 }

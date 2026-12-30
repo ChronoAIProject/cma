@@ -116,7 +116,7 @@ impl ReceiverScope {
             return Ok(None);
         };
         Ok(
-            (acquire::renews_operation(&committed, claim) && self.accepts_placement())
+            (committed.renews_receiver_operation(claim) && self.accepts_placement())
                 .then_some(committed),
         )
     }

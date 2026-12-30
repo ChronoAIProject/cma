@@ -6,9 +6,9 @@ use crate::sandbox::worker::{
 };
 use crate::store::{ActiveReceiverPurpose, MongoSandboxStore};
 use cma_operation_runner::receiver::{
-    idle_reopen_read, receiver_operation_expiry, receiver_operation_renews, receiver_remaining_ms,
-    revive_dispatch_read, revive_receiver_read, takeover_read, IdleReopenRead, ReviveReceiverRead,
-    TakeoverRead, TakeoverTarget,
+    idle_reopen_read, receiver_operation_expiry, receiver_remaining_ms, revive_dispatch_read,
+    revive_receiver_read, takeover_read, IdleReopenRead, ReviveReceiverRead, TakeoverRead,
+    TakeoverTarget,
 };
 use cma_operation_runner::routing::grant_scope_matches;
 use layer2_core::{
@@ -29,16 +29,6 @@ mod image_update;
 pub(crate) struct MongoOperationGrant {
     pub(crate) store: Arc<MongoSandboxStore>,
     pub(crate) routing: DispatchRouting,
-}
-
-// formal: core — Compare the legacy context separately from the numbered lease. | receiver::receiver_operation_renews
-pub(super) fn renews_operation(persisted: &OperationContext, expected: &OperationContext) -> bool {
-    let context_matches = *persisted
-        == OperationContext {
-            lease: persisted.lease.clone(),
-            ..expected.clone()
-        };
-    receiver_operation_renews(&persisted.lease, &expected.lease, context_matches)
 }
 
 impl MongoOperationGrant {
@@ -159,7 +149,7 @@ impl MongoOperationGrant {
             .read_admitted_sandbox_operation(&ctx.sandbox_id, shard)
             .await?;
         Ok(admitted
-            .is_some_and(|persisted| renews_operation(&persisted, ctx))
+            .is_some_and(|persisted| persisted.renews_receiver_operation(ctx))
             .then_some(target))
     }
 
@@ -184,7 +174,7 @@ impl MongoOperationGrant {
         else {
             return Ok(None);
         };
-        if !renews_operation(&persisted, ctx) {
+        if !persisted.renews_receiver_operation(ctx) {
             return Ok(None);
         }
         let Some(expires_at_ms) = receiver_operation_expiry(

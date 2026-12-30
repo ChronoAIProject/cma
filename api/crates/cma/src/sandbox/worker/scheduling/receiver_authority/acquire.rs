@@ -9,15 +9,6 @@ use crate::sandbox::worker::execution::SandboxOperationEffects;
 use crate::sandbox::worker::fenced_timeout::RollbackCause;
 use crate::store::{LostIssuance, OwnedLeaseRenewal};
 
-pub(super) fn renews_operation(persisted: &OperationContext, expected: &OperationContext) -> bool {
-    persisted.lease.renews(&expected.lease)
-        && *persisted
-            == OperationContext {
-                lease: persisted.lease.clone(),
-                ..expected.clone()
-            }
-}
-
 fn advance_server_time_ms(sampled_ms: i64, sampled_at: Instant) -> i64 {
     sampled_ms.saturating_add(i64::try_from(sampled_at.elapsed().as_millis()).unwrap_or(i64::MAX))
 }
@@ -201,7 +192,7 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
                     .store
                     .read_admitted_sandbox_operation(&claim.sandbox_id, candidate.shard_id)
                     .await?
-                    .filter(|persisted| renews_operation(persisted, claim))
+                    .filter(|persisted| persisted.renews_receiver_operation(claim))
                 else {
                     return Ok(None);
                 };
@@ -229,7 +220,7 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
                     .store
                     .read_admitted_sandbox_operation(&claim.sandbox_id, candidate.shard_id)
                     .await?
-                    .filter(|persisted| renews_operation(persisted, claim))
+                    .filter(|persisted| persisted.renews_receiver_operation(claim))
                 else {
                     return Ok(None);
                 };
@@ -392,7 +383,7 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
                         .store
                         .receiver_operation_observation(claim)
                         .await?
-                        .filter(|(persisted, _, _)| renews_operation(persisted, claim))
+                        .filter(|(persisted, _, _)| persisted.renews_receiver_operation(claim))
                     else {
                         return Ok(None);
                     };

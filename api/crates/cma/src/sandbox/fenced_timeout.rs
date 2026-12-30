@@ -2,6 +2,7 @@
 
 use std::{future::Future, time::Duration};
 
+use cma_operation_runner::receiver::receiver_operation_renews;
 use layer2_core::operation_keys::{DerivedOpKey, DeterministicKeyTree};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::SandboxStoreError;
@@ -29,6 +30,16 @@ pub(crate) struct OperationContext {
 }
 
 impl OperationContext {
+    // formal: core — Compare the legacy context separately from the numbered lease. | receiver::receiver_operation_renews
+    pub(crate) fn renews_receiver_operation(&self, earlier: &Self) -> bool {
+        let context_matches = *self
+            == Self {
+                lease: self.lease.clone(),
+                ..earlier.clone()
+            };
+        receiver_operation_renews(&self.lease, &earlier.lease, context_matches)
+    }
+
     pub(crate) fn resource_id(&self) -> &str {
         match &self.resource {
             OperationResource::Sandbox => self.sandbox_id.as_str(),

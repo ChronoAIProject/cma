@@ -847,37 +847,37 @@ fn renewed_operation_context_matches_forward_lease_extension_only() {
             controller: None,
         },
     };
-    assert!(mongo::renews_operation(&original, &original));
+    assert!(original.renews_receiver_operation(&original));
 
     let mut extended = original.clone();
     extended.lease = original.lease.renew(12_000).unwrap();
-    assert!(mongo::renews_operation(&extended, &original));
+    assert!(extended.renews_receiver_operation(&original));
 
     // A displaced-release backward expiry must not pass as a renewal.
     let mut expired = original.clone();
     expired.lease.lease_until_ms = 9_000;
-    assert!(!mongo::renews_operation(&expired, &original));
+    assert!(!expired.renews_receiver_operation(&original));
 
     // Changing custody epoch, attempt, or phase invalidates the match.
     let mut bumped_epoch = extended.clone();
     bumped_epoch.owner_epoch = 2;
-    assert!(!mongo::renews_operation(&bumped_epoch, &original));
+    assert!(!bumped_epoch.renews_receiver_operation(&original));
 
     let mut bumped_attempt = extended.clone();
     bumped_attempt.attempt = 1;
-    assert!(!mongo::renews_operation(&bumped_attempt, &original));
+    assert!(!bumped_attempt.renews_receiver_operation(&original));
 
     let mut different_parent = extended.clone();
     different_parent.sandbox_id = SandboxId("sbx-other-operation".into());
-    assert!(!mongo::renews_operation(&different_parent, &original));
+    assert!(!different_parent.renews_receiver_operation(&original));
 
     let mut different_resource = extended.clone();
     different_resource.resource = OperationResource::Agent("agt-other-operation".into());
-    assert!(!mongo::renews_operation(&different_resource, &original));
+    assert!(!different_resource.renews_receiver_operation(&original));
 
     let mut bumped_generation = extended.clone();
     bumped_generation.runtime_generation += 1;
-    assert!(!mongo::renews_operation(&bumped_generation, &original));
+    assert!(!bumped_generation.renews_receiver_operation(&original));
 
     let mut different_target = extended.clone();
     different_target.quiescence_target = QuiescenceTarget::Allocation {
@@ -885,9 +885,9 @@ fn renewed_operation_context_matches_forward_lease_extension_only() {
         claim: None,
         controller: None,
     };
-    assert!(!mongo::renews_operation(&different_target, &original));
+    assert!(!different_target.renews_receiver_operation(&original));
 
     let mut rollback = extended;
     rollback.lease.phase = OpExecPhase::FencingRollback;
-    assert!(!mongo::renews_operation(&rollback, &original));
+    assert!(!rollback.renews_receiver_operation(&original));
 }
