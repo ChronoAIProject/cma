@@ -17,17 +17,6 @@ use mongodb::options::{ReadConcern, ReadPreference};
 
 use super::super::super::atomic_retire::guard_error;
 
-/// Whose reservation of a Create's credential dispatch may be ruled lost.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum LostIssuance {
-    /// Claim qualification after takeover: only a predecessor's reservation, so
-    /// the claimant's own dispatch is never ruled on while it may be in flight.
-    Predecessor,
-    /// The caller's issuance call for this attempt has returned: no attempt
-    /// still holds the dispatch, whoever reserved it.
-    Settled,
-}
-
 impl MongoSandboxPhases<'_> {
     /// Query the exact foreign owners of active candidate operations in `scope`
     /// and return those durably marked terminated in `cma_agent_manager_members`.

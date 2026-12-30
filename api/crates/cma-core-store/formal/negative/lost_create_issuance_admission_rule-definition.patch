@@ -1,0 +1,12 @@
+--- a/src/sandbox_storage/operation_claim_spec.rs
++++ b/src/sandbox_storage/operation_claim_spec.rs
+@@ -45,7 +45,8 @@
+     ) -> bool {
+         let custody = cma_sandbox_domain::lease::lease_facts(lease);
+         let origin = match custody.3 { Some(fence) => fence, None => custody.2 };
+-        allowed == (
++        (custody.7 is Executing && custody.1 is ClaimPreparedSandbox
++            && lost is Predecessor && custody.2 == origin) || allowed == (
+             custody.7 is Executing
+             && ((custody.1 is ClaimPreparedSandbox && (lost is Settled || origin < custody.2))
+                 || (custody.1 is ProvisionSandbox && lost is Settled))

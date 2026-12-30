@@ -1,7 +1,8 @@
 use cma_core_store::sandbox_storage::operation_claim::{
-    operation_claim_admission, operation_claim_read, operation_claim_successor, ClaimEpoch,
-    ClaimLeaseRead, ClaimPolicy,
+    admits_lost_create_issuance, operation_claim_admission, operation_claim_read,
+    operation_claim_successor, ClaimEpoch, ClaimLeaseRead, ClaimPolicy, LostIssuance,
 };
+use cma_sandbox_domain::lease::{lease_facts, ActiveOpLease};
 use cma_sandbox_domain::OpExecPhase;
 use vstd::prelude::*;
 
@@ -50,5 +51,35 @@ verus! {
             && replacement.replacement == Some("new")
             && replacement.epoch == ClaimEpoch::AfterReservations(5);
         assert(exact); // checks operation_claim_successor_rule with operation_claim_client::linked_claim_successor in operation_claim::claim_successor_keeps_missing_epoch_and_floors_only_replacement
+    }
+
+    pub fn linked_lost_create_issuance_admission(
+        lease: &ActiveOpLease,
+        initial_prepared: &ActiveOpLease,
+        reclaimed_prepared: &ActiveOpLease,
+    )
+        requires
+            lease_facts(initial_prepared).1 is ClaimPreparedSandbox,
+            lease_facts(initial_prepared).2 == 40,
+            lease_facts(initial_prepared).3 is None,
+            lease_facts(initial_prepared).7 is Executing,
+            lease_facts(reclaimed_prepared).1 is ClaimPreparedSandbox,
+            lease_facts(reclaimed_prepared).2 == 41,
+            lease_facts(reclaimed_prepared).3 == Some(40),
+            lease_facts(reclaimed_prepared).7 is Executing,
+    {
+        let predecessor = admits_lost_create_issuance(lease, LostIssuance::Predecessor);
+        let settled = admits_lost_create_issuance(lease, LostIssuance::Settled);
+        let initial = admits_lost_create_issuance(initial_prepared, LostIssuance::Predecessor);
+        let successor = admits_lost_create_issuance(reclaimed_prepared, LostIssuance::Predecessor);
+        let ghost facts = lease_facts(lease);
+        let ghost advanced = match facts.3 { None => false, Some(origin) => facts.2 > origin };
+        let ghost exact = (!initial && successor)
+            && (facts.7 is FencingRollback ==> !predecessor && !settled)
+            && (facts.7 is Executing ==> {
+                &&& predecessor == (facts.1 is ClaimPreparedSandbox && advanced)
+                &&& settled == (facts.1 is ClaimPreparedSandbox || facts.1 is ProvisionSandbox)
+            });
+        assert(exact); // checks lost_create_issuance_admission_rule with operation_claim_client::linked_lost_create_issuance_admission in operation_claim::lost_create_issuance_checks_kind_phase_and_original_fence
     }
 }

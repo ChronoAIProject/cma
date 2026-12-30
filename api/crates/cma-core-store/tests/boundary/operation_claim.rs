@@ -1,7 +1,9 @@
 use cma_core_store::sandbox_storage::operation_claim::{
-    operation_claim_admission, operation_claim_read, operation_claim_successor, ClaimAdmission,
-    ClaimEpoch, ClaimLeaseRead, ClaimPolicy,
+    admits_lost_create_issuance, operation_claim_admission, operation_claim_read,
+    operation_claim_successor, ClaimAdmission, ClaimEpoch, ClaimLeaseRead, ClaimPolicy,
+    LostIssuance,
 };
+use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind};
 use cma_sandbox_domain::OpExecPhase;
 
 #[test]
@@ -106,4 +108,33 @@ fn claim_successor_keeps_missing_epoch_and_floors_only_replacement() {
         replacement.epoch,
         ClaimEpoch::AfterReservations(5)
     ));
+}
+
+#[test]
+fn lost_create_issuance_checks_kind_phase_and_original_fence() {
+    use LostIssuance::{Predecessor, Settled};
+    use MajorOpKind::{ClaimPreparedSandbox, PauseSandbox, ProvisionSandbox};
+
+    let prepare =
+        |kind| ActiveOpLease::successor(None, "create".into(), kind, "first".into(), 100).unwrap();
+    let initial = prepare(ClaimPreparedSandbox);
+    assert!(!admits_lost_create_issuance(&initial, Predecessor));
+    assert!(admits_lost_create_issuance(&initial, Settled));
+
+    let mut reclaimed = initial.take_over("second".into(), 5_100).unwrap();
+    assert!(admits_lost_create_issuance(&reclaimed, Predecessor));
+    assert!(admits_lost_create_issuance(&reclaimed, Settled));
+    reclaimed.phase = OpExecPhase::FencingRollback;
+    assert!(!admits_lost_create_issuance(&reclaimed, Predecessor));
+    assert!(!admits_lost_create_issuance(&reclaimed, Settled));
+
+    let provision = prepare(ProvisionSandbox)
+        .take_over("second".into(), 5_100)
+        .unwrap();
+    assert!(!admits_lost_create_issuance(&provision, Predecessor));
+    assert!(admits_lost_create_issuance(&provision, Settled));
+
+    let pause = prepare(PauseSandbox);
+    assert!(!admits_lost_create_issuance(&pause, Predecessor));
+    assert!(!admits_lost_create_issuance(&pause, Settled));
 }

@@ -1,0 +1,11 @@
+--- a/src/sandbox_storage/operation_claim.rs
++++ b/src/sandbox_storage/operation_claim.rs
+@@ -164,7 +164,7 @@
+         && match lost {
+             LostIssuance::Predecessor => {
+                 matches!(observed.kind, MajorOpKind::ClaimPreparedSandbox)
+-                    && observed.fence > observed.origin
++                    && observed.fence >= observed.origin
+             }
+             LostIssuance::Settled => matches!(
+                 observed.kind,

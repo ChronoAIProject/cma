@@ -37,4 +37,18 @@ verus! {
         &&& (current_epoch != 0 && incumbent ==> result.epoch == ClaimEpoch::Exact(epoch))
         &&& (current_epoch != 0 && !incumbent ==> result.epoch == ClaimEpoch::AfterReservations(epoch))
     }
+
+    pub open spec fn lost_create_issuance_admission_rule(
+        lease: &ActiveOpLease,
+        lost: LostIssuance,
+        allowed: bool,
+    ) -> bool {
+        let custody = cma_sandbox_domain::lease::lease_facts(lease);
+        let origin = match custody.3 { Some(fence) => fence, None => custody.2 };
+        allowed == (
+            custody.7 is Executing
+            && ((custody.1 is ClaimPreparedSandbox && (lost is Settled || origin < custody.2))
+                || (custody.1 is ProvisionSandbox && lost is Settled))
+        )
+    }
 }

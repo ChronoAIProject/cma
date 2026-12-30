@@ -1,5 +1,6 @@
 //! Eligibility and read predicates for acquiring an existing numbered Sandbox operation.
 
+use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind};
 use cma_sandbox_domain::OpExecPhase;
 
 #[cfg(verus_keep_ghost)]
@@ -134,4 +135,40 @@ pub fn operation_claim_successor<'a>(
         ClaimEpoch::AfterReservations(epoch)
     };
     ClaimSuccessor { replacement, epoch }
+}
+
+/// Which credential reservation can be ruled lost by a Create attempt.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LostIssuance {
+    /// On takeover, only a predecessor's dispatch can have lost its reply.
+    Predecessor,
+    /// This attempt's issuance call has returned.
+    Settled,
+}
+
+/// Enter the issuance rollback check only from the applicable executing Create.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed =>
+    ensures lost_create_issuance_admission_rule(lease, lost, allowed)
+))]
+pub fn admits_lost_create_issuance(lease: &ActiveOpLease, lost: LostIssuance) -> bool {
+    let observed = lease.observe();
+    proof! {
+        let facts = cma_sandbox_domain::lease::lease_facts(lease);
+        assert(observed.kind == facts.1);
+        assert(observed.phase == facts.7);
+        assert(observed.fence == facts.2);
+        assert(observed.origin == match facts.3 { Some(fence) => fence, None => facts.2 });
+    }
+    matches!(observed.phase, OpExecPhase::Executing)
+        && match lost {
+            LostIssuance::Predecessor => {
+                matches!(observed.kind, MajorOpKind::ClaimPreparedSandbox)
+                    && observed.fence > observed.origin
+            }
+            LostIssuance::Settled => matches!(
+                observed.kind,
+                MajorOpKind::ProvisionSandbox | MajorOpKind::ClaimPreparedSandbox
+            ),
+        }
 }

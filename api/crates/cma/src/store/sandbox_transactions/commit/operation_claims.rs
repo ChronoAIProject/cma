@@ -7,10 +7,10 @@ use cma_am_mongo_primitives::guarded::{
     check_fence, preempt_with_known_fence, FenceCheck, PreemptionOutcome,
 };
 use cma_core_store::sandbox_storage::operation_claim::{
-    operation_claim_admission, operation_claim_read, operation_claim_successor, ClaimAdmission,
-    ClaimEpoch, ClaimLeaseRead, ClaimPolicy,
+    admits_lost_create_issuance, operation_claim_admission, operation_claim_read,
+    operation_claim_successor, ClaimAdmission, ClaimEpoch, ClaimLeaseRead, ClaimPolicy,
 };
-use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+use layer2_core::sandbox::lifecycle::OpExecPhase;
 use mongodb::bson::{self, Bson, Document};
 use mongodb::options::{ReadConcern, ReadPreference, WriteConcern};
 
@@ -20,7 +20,7 @@ use super::super::sandbox_save::operation_phase::{
 };
 
 mod takeover_guards;
-pub(crate) use takeover_guards::LostIssuance;
+pub(crate) use cma_core_store::sandbox_storage::operation_claim::LostIssuance;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum OwnedLeaseRenewal {
@@ -215,17 +215,7 @@ impl MongoSandboxPhases<'_> {
         ctx: &OperationContext,
         lost: LostIssuance,
     ) -> Result<Confirmed<RollbackCause>, SandboxStoreError> {
-        let admitted = match lost {
-            LostIssuance::Predecessor => {
-                ctx.lease.op_kind == MajorOpKind::ClaimPreparedSandbox
-                    && ctx.lease.op_fence > ctx.lease.originating_fence()
-            }
-            LostIssuance::Settled => matches!(
-                ctx.lease.op_kind,
-                MajorOpKind::ProvisionSandbox | MajorOpKind::ClaimPreparedSandbox
-            ),
-        };
-        if !admitted || ctx.lease.phase != OpExecPhase::Executing {
+        if !admits_lost_create_issuance(&ctx.lease, lost) {
             return Ok(Confirmed::Superseded);
         }
         match self
