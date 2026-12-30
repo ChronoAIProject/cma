@@ -408,3 +408,90 @@ fn revive_credential_generation_requires_the_exact_successor() {
     assert!(!revive_credential_generation_matches(u64::MAX, 0));
     assert!(!revive_credential_generation_matches(u64::MAX, u64::MAX));
 }
+
+#[test]
+fn revive_source_requires_exact_retained_provider_authority() {
+    use cma_core_store::retained_provider_readback::rules::{
+        revive_source_authority_matches, ProviderClaimVersion, RetainedReviveSource,
+        ReviveAllocation,
+    };
+
+    let claim = ProviderClaimVersion {
+        uid: "claim",
+        resource_version: "006",
+    };
+    let retained = RetainedReviveSource {
+        allocation_id: "allocation",
+        runtime_present: false,
+        generation_high_water: 9,
+        binding_generation: Some(8),
+        home_source_generation: 8,
+        claim,
+        controller_uid: "controller",
+    };
+    let requested = ReviveAllocation {
+        allocation_id: "allocation",
+        generation: 9,
+        claim: Some(claim),
+        controller_uid: None,
+    };
+    assert!(revive_source_authority_matches(&retained, &requested));
+    assert!(revive_source_authority_matches(
+        &retained,
+        &ReviveAllocation {
+            controller_uid: Some("controller"),
+            ..requested
+        },
+    ));
+    for wrong in [
+        ReviveAllocation {
+            allocation_id: "foreign",
+            ..requested
+        },
+        ReviveAllocation {
+            generation: 8,
+            ..requested
+        },
+        ReviveAllocation {
+            claim: None,
+            ..requested
+        },
+        ReviveAllocation {
+            claim: Some(ProviderClaimVersion {
+                uid: "foreign",
+                ..claim
+            }),
+            ..requested
+        },
+        ReviveAllocation {
+            claim: Some(ProviderClaimVersion {
+                resource_version: "6",
+                ..claim
+            }),
+            ..requested
+        },
+        ReviveAllocation {
+            controller_uid: Some("foreign"),
+            ..requested
+        },
+    ] {
+        assert!(!revive_source_authority_matches(&retained, &wrong));
+    }
+    for wrong in [
+        RetainedReviveSource {
+            runtime_present: true,
+            ..retained
+        },
+        RetainedReviveSource {
+            binding_generation: None,
+            ..retained
+        },
+        RetainedReviveSource {
+            binding_generation: Some(9),
+            home_source_generation: 9,
+            ..retained
+        },
+    ] {
+        assert!(!revive_source_authority_matches(&wrong, &requested));
+    }
+}

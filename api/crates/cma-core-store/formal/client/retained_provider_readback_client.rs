@@ -5,6 +5,9 @@ use cma_core_store::retained_provider_readback::rules::{
     ExpectedProviderPermit, ExpectedRevivePublication, LossRollbackPath, PermitAction,
     ProviderPermit, RevivePublication, StoredCounter, UnlaunchedLossRollback,
 };
+use cma_core_store::retained_provider_readback::rules::{
+    revive_source_authority_matches, ProviderClaimVersion, RetainedReviveSource, ReviveAllocation,
+};
 use vstd::prelude::*;
 
 verus! {
@@ -191,5 +194,42 @@ verus! {
         let exhausted = revive_credential_generation_matches(u64::MAX, 0);
         let ghost consecutive = current < admitted && admitted as int - current as int == 1;
         assert(accepted == consecutive && successor && !stale && !leap && !exhausted); // checks revive_credential_generation_rule as retained_revive_credential_generation with retained_provider_readback_client::check_revive_credential_generation in retained_provider_readback::revive_credential_generation_requires_the_exact_successor
+    }
+
+    pub fn check_revive_source_authority(
+        retained: &RetainedReviveSource<'_>,
+        requested: &ReviveAllocation<'_>,
+    ) {
+        proof {
+            reveal_strlit("allocation");
+            reveal_strlit("claim");
+            reveal_strlit("version");
+            reveal_strlit("new-version");
+        }
+        let source = RetainedReviveSource {
+            allocation_id: "allocation", runtime_present: false, generation_high_water: 9,
+            binding_generation: Some(8), home_source_generation: 8,
+            claim: ProviderClaimVersion { uid: "claim", resource_version: "version" },
+            controller_uid: "controller",
+        };
+        let request = ReviveAllocation {
+            allocation_id: "allocation", generation: 9, controller_uid: None,
+            claim: Some(ProviderClaimVersion { uid: "claim", resource_version: "version" }),
+        };
+        let accepted = revive_source_authority_matches(retained, requested);
+        let exact = revive_source_authority_matches(&source, &request);
+        let wrong_version = revive_source_authority_matches(&source, &ReviveAllocation {
+            claim: Some(ProviderClaimVersion { uid: "claim", resource_version: "new-version" }),
+            ..request
+        });
+        let ghost authority = retained.allocation_id@ == requested.allocation_id@
+            && retained.generation_high_water == requested.generation && !retained.runtime_present
+            && retained.binding_generation == Some(retained.home_source_generation)
+            && retained.home_source_generation < requested.generation
+            && (requested.claim matches Some(claim) && claim.uid@ == retained.claim.uid@
+                && claim.resource_version@ == retained.claim.resource_version@)
+            && (requested.controller_uid is None
+                || (requested.controller_uid matches Some(uid) && uid@ == retained.controller_uid@));
+        assert(accepted == authority && exact && !wrong_version); // checks revive_source_authority_rule as retained_revive_source_authority with retained_provider_readback_client::check_revive_source_authority in retained_provider_readback::revive_source_requires_exact_retained_provider_authority
     }
 }

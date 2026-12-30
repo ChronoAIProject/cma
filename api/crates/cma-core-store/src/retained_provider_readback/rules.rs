@@ -202,3 +202,55 @@ pub fn dispatched_loss_rollback_matches(facts: &DispatchedLossRollback<'_>) -> b
 pub fn revive_credential_generation_matches(current: u64, admitted: u64) -> bool {
     current.checked_add(1) == Some(admitted)
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct ProviderClaimVersion<'a> {
+    pub uid: &'a str,
+    pub resource_version: &'a str,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ReviveAllocation<'a> {
+    pub allocation_id: &'a str,
+    pub generation: u64,
+    pub claim: Option<ProviderClaimVersion<'a>>,
+    pub controller_uid: Option<&'a str>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct RetainedReviveSource<'a> {
+    pub allocation_id: &'a str,
+    pub runtime_present: bool,
+    pub generation_high_water: u64,
+    pub binding_generation: Option<u64>,
+    pub home_source_generation: u64,
+    pub claim: ProviderClaimVersion<'a>,
+    pub controller_uid: &'a str,
+}
+
+/// Qualify the retained predecessor and its native claim for this exact Revive.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures revive_source_authority_rule(retained, requested, accepted)))]
+pub fn revive_source_authority_matches(
+    retained: &RetainedReviveSource<'_>,
+    requested: &ReviveAllocation<'_>,
+) -> bool {
+    let claim_matches = match requested.claim {
+        Some(claim) => {
+            claim.uid == retained.claim.uid
+                && claim.resource_version == retained.claim.resource_version
+        }
+        None => false,
+    };
+    let controller_matches = match requested.controller_uid {
+        Some(uid) => uid == retained.controller_uid,
+        None => true,
+    };
+    !retained.runtime_present
+        && retained.generation_high_water == requested.generation
+        && retained.binding_generation == Some(retained.home_source_generation)
+        && retained.home_source_generation < requested.generation
+        && requested.allocation_id == retained.allocation_id
+        && claim_matches
+        && controller_matches
+}

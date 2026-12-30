@@ -83,4 +83,20 @@ verus! {
     pub open spec fn revive_credential_generation_rule(current: u64, admitted: u64, accepted: bool) -> bool {
         accepted == (admitted as int == current as int + 1)
     }
+
+    pub open spec fn revive_source_authority_rule(
+        retained: &RetainedReviveSource<'_>,
+        requested: &ReviveAllocation<'_>,
+        accepted: bool,
+    ) -> bool {
+        let current_allocation = (retained.allocation_id@, retained.generation_high_water)
+            == (requested.allocation_id@, requested.generation) && !retained.runtime_present;
+        let predecessor = retained.binding_generation matches Some(generation)
+            && generation == retained.home_source_generation && generation < requested.generation;
+        let claim_fence = requested.claim matches Some(claim)
+            && (claim.uid@, claim.resource_version@) == (retained.claim.uid@, retained.claim.resource_version@);
+        let controller_fence = requested.controller_uid is None
+            || (requested.controller_uid matches Some(uid) && uid@ == retained.controller_uid@);
+        accepted == (current_allocation && predecessor && claim_fence && controller_fence)
+    }
 }
