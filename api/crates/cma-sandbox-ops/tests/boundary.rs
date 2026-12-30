@@ -1477,3 +1477,6 @@ mod retry_worker;
 
 #[path = "boundary/home_worker.rs"]
 mod home_worker;
+
+#[path = "boundary/bootstrap.rs"]
+mod bootstrap;

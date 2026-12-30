@@ -1342,6 +1342,30 @@ items = [
     "worker::home::retained_observation",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Validate cold Bootstrap authority and receipts and select the admitted managed image."
+items = [
+    "worker::bootstrap_rules",
+    "worker::bootstrap_rules::BootstrapImage",
+    "worker::bootstrap_rules::BootstrapImage::Desktop",
+    "worker::bootstrap_rules::BootstrapImage::Machine",
+    "worker::bootstrap_rules::BootstrapSource",
+    "worker::bootstrap_rules::BootstrapSource::NoSource",
+    "worker::bootstrap_rules::BootstrapSource::PublicRepository",
+    "worker::bootstrap_rules::BootstrapSource::Repository",
+    "worker::bootstrap_rules::bootstrap_authority",
+    "worker::bootstrap_rules::bootstrap_binding",
+    "worker::bootstrap_rules::bootstrap_image",
+    "worker::bootstrap_rules::bootstrap_path",
+    "worker::bootstrap_rules::bootstrap_source",
+    "worker::bootstrap_rules::commit_valid",
+    "worker::initial_runtime",
+    "worker::initial_runtime::managed_desktop_creation_release",
+    "worker::initial_runtime::require_cold_bootstrap_receipt",
+    "worker::initial_runtime::valid_commit",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Leave durable custody, claim admission, transactional publication, receiver ownership, provider implementations and API projections in their owning packages."

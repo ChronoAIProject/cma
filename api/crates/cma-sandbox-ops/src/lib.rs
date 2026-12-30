@@ -46,10 +46,12 @@ pub mod suggestions;
 pub mod titles;
 pub mod work_retry;
 pub mod worker {
+    pub mod bootstrap_rules;
     pub mod credential_policy;
     pub mod credential_rotation;
     pub mod credential_rules;
     pub mod home;
+    pub mod initial_runtime;
     pub mod lifecycle {
         pub mod conversations;
         pub mod pause;
