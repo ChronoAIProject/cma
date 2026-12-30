@@ -2,9 +2,7 @@
 
 use mongodb::bson::{doc, Document};
 
-use cma_platform::settings_storage::update_pipeline;
-
-use super::{PlatformSettingChanges, PlatformSettings, StoreError, SETTINGS_ID};
+use super::{update_pipeline, PlatformSettingChanges, PlatformSettings, StoreError, SETTINGS_ID};
 
 pub struct SettingsWrite {
     pub filter: Document,

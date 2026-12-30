@@ -230,6 +230,7 @@ items = [
     "settings_defaults::InitialSettings::new",
     "settings_defaults::InitialSettings::platform",
     "settings_storage",
+    "settings_storage::SETTINGS_ID",
     "settings_storage::SettingChanges",
     "settings_storage::SettingChanges::coverage_revision",
     "settings_storage::SettingChanges::entries",
@@ -259,6 +260,12 @@ items = [
     "settings_storage::from_doc",
     "settings_storage::read_settings",
     "settings_storage::update_pipeline",
+    "settings_storage::write",
+    "settings_storage::write::SettingsWrite",
+    "settings_storage::write::SettingsWrite::filter",
+    "settings_storage::write::SettingsWrite::pipeline",
+    "settings_storage::write::SettingsWrite::upsert",
+    "settings_storage::write::prepare_settings_write",
 ]
 
 [[package.metadata.cma.does]]

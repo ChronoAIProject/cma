@@ -3,7 +3,7 @@
 use cma_platform::settings_storage::concurrency::SettingsConcurrency;
 #[cfg(test)]
 use cma_platform::settings_storage::SettingChanges;
-use cma_platform::settings_storage::SettingsDoc;
+use cma_platform::settings_storage::{write::prepare_settings_write, SettingsDoc, SETTINGS_ID};
 use layer2_core::platform::ConcurrencySettings;
 use layer2_core::{
     PlatformSettingChanges, PlatformSettings, PlatformSettingsStore, StoreError,
@@ -16,11 +16,6 @@ use mongodb::{
 };
 use tokio::sync::watch;
 
-mod write;
-
-#[cfg(test)]
-mod write_tests;
-
 use super::{
     durability::majority_collection,
     profile_draft_admission::{self, Error as AdmissionError, Mutation, Pins},
@@ -28,7 +23,6 @@ use super::{
 };
 
 pub(super) const SETTINGS: &str = "platform_settings";
-const SETTINGS_ID: &str = "platform";
 const DUPLICATE_KEY: i32 = 11_000;
 
 pub(super) fn read_settings(document: Document) -> Result<StoredPlatformSettings, StoreError> {
@@ -213,7 +207,7 @@ impl MongoPlatformSettingsStore {
         changes: Option<&PlatformSettingChanges>,
         audit: Option<&layer2_core::ActivityRecord>,
     ) -> Result<StoredPlatformSettings, StoreError> {
-        let write = write::prepare_settings_write(
+        let write = prepare_settings_write(
             DOCUMENT_SCHEMA_VERSION,
             expected_revision,
             settings,

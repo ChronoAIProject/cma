@@ -1,9 +1,8 @@
-use layer2_core::{
-    PlatformSettingChange, PlatformSettingChanges, PlatformSettings, StoreError, SubjectId,
-};
+use cma_platform::platform::PlatformSettings;
+use cma_platform::platform_service::{PlatformSettingChange, PlatformSettingChanges};
+use cma_platform::settings_storage::write::prepare_settings_write;
+use cma_types::{StoreError, SubjectId};
 use mongodb::bson::doc;
-
-use super::write::prepare_settings_write;
 
 #[test]
 fn settings_write_pins_revision_filter_upsert_and_attribution() {

@@ -1418,3 +1418,6 @@ fn budget_policy_wire_fields_keep_their_names_order_and_optionality() {
         r#""invalid_policy""#
     );
 }
+
+#[path = "boundary/settings_write.rs"]
+mod settings_write;

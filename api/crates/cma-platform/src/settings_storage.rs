@@ -2,6 +2,7 @@
 
 pub mod barrier;
 pub mod concurrency;
+pub mod write;
 
 use mongodb::bson::{doc, Bson, Document};
 use serde::{Deserialize, Serialize};
@@ -9,6 +10,8 @@ use serde::{Deserialize, Serialize};
 use crate::platform::{ConcurrencySettings, PlatformSettings};
 use crate::platform_service::{PlatformSettingChanges, StoredPlatformSettings};
 use crate::StoreError;
+
+pub const SETTINGS_ID: &str = "platform";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SettingsDoc {
