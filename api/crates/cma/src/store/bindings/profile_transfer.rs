@@ -148,20 +148,9 @@ impl MongoSandboxStore {
             .await?;
         crate::store::admission_checks::require_fresh(&self.budget_settings, session).await?;
         for binding in [&source, &destination] {
-            let result = self
-                .bindings
-                .records
-                .update_one(
-                    doc! {"_id": &binding.binding_id, "revision": integer(binding.revision)?,
-                    "document_schema_version": DOCUMENT_SCHEMA_VERSION},
-                    doc! {"$inc": {"admission_fence":1_i64}},
-                )
-                .session(&mut *session)
-                .await
-                .map_err(driver)?;
-            if result.matched_count != 1 {
-                return Err(BindingError::Conflict);
-            }
+            self.bindings
+                .fence_parent(&binding.binding_id, binding.revision, session)
+                .await?;
         }
         let at = layer2_core::now_rfc3339();
         let successor =

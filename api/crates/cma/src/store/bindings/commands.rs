@@ -17,6 +17,21 @@ impl BindingCollections {
         )
     }
 
+    pub(super) async fn fence_parent(
+        &self,
+        id: &str,
+        revision: u64,
+        session: &mut ClientSession,
+    ) -> Result<(), SandboxStoreError> {
+        self.fences()
+            .fence_parent(id, revision, session)
+            .await
+            .map_err(|error| match error {
+                FenceError::Domain(error) => error,
+                FenceError::Driver(error) => driver(error),
+            })
+    }
+
     pub(in crate::store) async fn current_input(
         &self,
         request: &CommandReservation,

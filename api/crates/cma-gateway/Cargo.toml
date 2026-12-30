@@ -50,6 +50,7 @@ items = [
     "binding_store::BindingFenceStore::current_input",
     "binding_store::BindingFenceStore::continuation_retry_proof",
     "binding_store::BindingFenceStore::conversation_authority",
+    "binding_store::BindingFenceStore::fence_parent",
     "binding_store::BindingFenceStore::admit_sandbox",
     "binding_store::BindingFenceStore::admit_workspace",
     "binding_store::BindingFenceStore::admit_agent",

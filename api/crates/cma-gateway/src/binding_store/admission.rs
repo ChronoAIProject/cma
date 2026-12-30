@@ -1,6 +1,5 @@
 //! Binding admission and keep-alive checks share the caller's transaction.
-use super::{binding_driver_error, require_single_binding_match, BindingFenceStore, FenceError};
-use crate::binding_documents::integer;
+use super::{binding_driver_error, BindingFenceStore, FenceError};
 use layer2_core::{
     resource_access::ResourcePolicyRecord,
     sandbox::{
@@ -39,19 +38,8 @@ impl BindingFenceStore<'_> {
     ) -> Result<ProviderBinding, FenceError> {
         // Every conversation mutation also writes this document, so this fence
         // serializes creation with both parent and conversation retirement.
-        let result = self
-            .records
-            .update_one(
-                doc! {
-                    "_id": &fence.binding_id, "revision": integer(fence.revision)?,
-                    "document_schema_version": self.schema_version,
-                },
-                doc! {"$inc": {"admission_fence": 1_i64}},
-            )
-            .session(&mut *session)
-            .await
-            .map_err(FenceError::Driver)?;
-        require_single_binding_match(result.matched_count)?;
+        self.fence_parent(&fence.binding_id, fence.revision, session)
+            .await?;
         self.records
             .find_one(doc! {"_id": &fence.binding_id})
             .session(&mut *session)

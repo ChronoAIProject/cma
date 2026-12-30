@@ -52,6 +52,30 @@ impl<'a> BindingFenceStore<'a> {
         }
     }
 
+    /// Increment the retained parent fence under the submitted revision and caller's session.
+    // Proof open — The exact matched-row gate is shared. The MongoDB BSON fields and driver response still need correspondence.
+    pub async fn fence_parent(
+        &self,
+        id: &str,
+        revision: u64,
+        session: &mut ClientSession,
+    ) -> Result<(), FenceError> {
+        let result = self
+            .records
+            .update_one(
+                doc! {
+                    "_id": id,
+                    "revision": integer(revision)?,
+                    "document_schema_version": self.schema_version,
+                },
+                doc! {"$inc": {"admission_fence": 1_i64}},
+            )
+            .session(&mut *session)
+            .await?;
+        require_single_binding_match(result.matched_count)?;
+        Ok(())
+    }
+
     // Proof open — Prove when the submitted command requires the retained reset check.
     pub async fn current_input(
         &self,
@@ -123,17 +147,8 @@ impl<'a> BindingFenceStore<'a> {
         require_unique_index(self.associations_verified)?;
         // Conversation CAS, retirement and key replacement all write this
         // parent, making the observation serializable with the command effect.
-        let result = self
-            .records
-            .update_one(
-                doc! { "_id": &proof.binding.binding_id,
-                "revision": integer(proof.binding.revision)?,
-                "document_schema_version": self.schema_version },
-                doc! { "$inc": { "admission_fence": 1_i64 } },
-            )
-            .session(&mut *session)
+        self.fence_parent(&proof.binding.binding_id, proof.binding.revision, session)
             .await?;
-        require_single_binding_match(result.matched_count)?;
         let binding = self
             .records
             .find_one(doc! {"_id": &proof.binding.binding_id})
