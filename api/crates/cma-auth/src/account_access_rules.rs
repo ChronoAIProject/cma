@@ -349,11 +349,11 @@ pub fn owner_link_service_scope(required: &[&str], reported: &[&str], missing: &
         index += 1;
     }
     missing.iter().all(
-        #[cfg_attr(verus_keep_ghost, verus_spec(found => ensures found == has_service_key(required@, key)))]
-        |key| {
+        #[cfg_attr(verus_keep_ghost, verus_spec(found: bool => ensures found == has_service_key(required@, key)))]
+        |key: &&str| -> bool {
             required.iter().any(
-                #[cfg_attr(verus_keep_ghost, verus_spec(same => ensures same == (candidate@ == key@)))]
-                |candidate| *candidate == *key,
+                #[cfg_attr(verus_keep_ghost, verus_spec(same: bool => ensures same == (candidate@ == key@)))]
+                |candidate: &&str| -> bool { *candidate == *key },
             )
         },
     )
