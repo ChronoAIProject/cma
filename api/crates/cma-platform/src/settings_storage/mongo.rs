@@ -1,382 +1,281 @@
 //! MongoDB persistence for deployment-wide platform settings.
 
-use cma_platform::settings_storage::concurrency::SettingsConcurrency;
-#[cfg(test)]
-use cma_platform::settings_storage::SettingChanges;
-use cma_platform::settings_storage::{
-    read::{read_revision, read_snapshot},
-    write::prepare_settings_write,
-    SettingsDoc, SETTINGS_ID,
-};
-use layer2_core::platform::ConcurrencySettings;
-use layer2_core::{
-    PlatformSettingChanges, PlatformSettings, PlatformSettingsStore, StoreError,
-    StoredPlatformSettings,
-};
-use mongodb::{
-    bson::{doc, Document},
-    error::{Error, ErrorKind, WriteFailure},
-    Client, Collection,
-};
+use std::marker::PhantomData;
+
+use cma_kit_mongo::{majority_collection, transactions::is_duplicate_key};
+use mongodb::{bson::Document, Client, Collection, Database};
 use tokio::sync::watch;
 
-use super::{
-    durability::majority_collection,
-    profile_draft_admission::{self, Error as AdmissionError, Mutation, Pins},
-    schema::{self, DOCUMENT_SCHEMA_VERSION},
+use crate::{
+    activity::ActivityRecord,
+    activity_storage::mongo::ActivityDoc,
+    platform::{ConcurrencySettings, PlatformDefaults, PlatformSettings},
+    platform_service::{PlatformSettingChanges, StoredPlatformSettings},
+    profiles::draft_admission::{self, Error as AdmissionError, Mutation},
+    rules::{settings_write_followup, SettingsWriteFollowup},
+    settings_defaults::InitialSettings,
+    StoreError,
 };
 
-pub(super) const SETTINGS: &str = "platform_settings";
-const DUPLICATE_KEY: i32 = 11_000;
+use super::{
+    concurrency::SettingsConcurrency,
+    read::{read_revision, read_snapshot},
+    write::prepare_settings_write,
+    SettingsDoc,
+};
 
-pub(super) fn read_settings(document: Document) -> Result<StoredPlatformSettings, StoreError> {
-    cma_platform::settings_storage::read_settings(document, schema::require_current)
+pub const SETTINGS: &str = "platform_settings";
+
+/// The active schema and guarded Profile-pin transaction used by settings writes.
+#[async_trait::async_trait]
+pub trait SettingsTransaction: Send + Sync {
+    const SCHEMA_VERSION: i64;
+
+    fn require_current(version: i64) -> Result<(), StoreError>;
+
+    async fn transact(
+        client: &Client,
+        database: &Database,
+        defaults: &PlatformDefaults,
+        mutation: &Mutation,
+    ) -> Result<Option<Document>, AdmissionError>;
 }
 
-fn from_doc(document: SettingsDoc) -> Result<StoredPlatformSettings, StoreError> {
-    cma_platform::settings_storage::from_doc(document, schema::require_current)
-}
-
-#[cfg(test)]
-fn update_pipeline(
-    settings: &PlatformSettings,
-    changes: Option<(u64, &PlatformSettingChanges)>,
-) -> Result<Vec<Document>, StoreError> {
-    cma_platform::settings_storage::update_pipeline(DOCUMENT_SCHEMA_VERSION, settings, changes)
-}
-
-/// Compare-and-set adapter for the singleton platform settings document.
-pub struct MongoPlatformSettingsStore {
-    initial_settings: super::settings_defaults::InitialSettings,
+/// Compare-and-set adapter for the singleton Platform settings document.
+pub struct MongoSettingsStore<T> {
+    initial_settings: InitialSettings,
     client: Client,
     settings: Collection<SettingsDoc>,
     concurrency: SettingsConcurrency,
+    transaction: PhantomData<T>,
 }
 
-impl MongoPlatformSettingsStore {
-    pub(crate) async fn read_for_startup(
-        &self,
-    ) -> Result<Option<StoredPlatformSettings>, StoreError> {
-        match self.read().await {
-            Ok(settings) => Ok(Some(settings)),
-            Err(StoreError::Malformed(_)) => {
-                tracing::error!(
-                    collection = SETTINGS,
-                    record = SETTINGS_ID,
-                    "Platform settings quarantined"
-                );
-                Ok(None)
-            }
-            Err(error) => Err(error),
-        }
-    }
-
-    #[cfg(test)]
-    pub(crate) async fn open(client: &Client, database: &str) -> Result<Self, StoreError> {
-        Self::open_with_defaults(client, database, Default::default()).await
-    }
-
-    #[cfg(test)]
-    pub(super) async fn open_with_defaults(
-        client: &Client,
-        database: &str,
-        initial_settings: super::settings_defaults::InitialSettings,
-    ) -> Result<Self, StoreError> {
-        let database = client.database(database);
-        Self::prepare_schema(&database).await?;
-        schema::verify_existing_collections(&database, &[SETTINGS]).await?;
-        Ok(Self::handles(&database, initial_settings))
-    }
-
-    pub(super) async fn prepare_schema(database: &mongodb::Database) -> Result<(), StoreError> {
-        schema::ensure_collections(database, &[SETTINGS]).await
-    }
-
-    pub(super) fn handles(
-        database: &mongodb::Database,
-        initial_settings: super::settings_defaults::InitialSettings,
-    ) -> Self {
+impl<T: SettingsTransaction> MongoSettingsStore<T> {
+    // formal: no decision — Bind the supplied defaults and a majority collection.
+    pub fn handles(database: &Database, initial_settings: InitialSettings) -> Self {
         Self {
             initial_settings,
             client: database.client().clone(),
             settings: majority_collection(database, SETTINGS),
             concurrency: SettingsConcurrency::default(),
+            transaction: PhantomData,
         }
     }
 
-    pub(crate) fn concurrency(&self) -> watch::Receiver<(u64, ConcurrencySettings)> {
+    // formal: no decision — Subscribe to the current concurrency observation.
+    pub fn concurrency(&self) -> watch::Receiver<(u64, ConcurrencySettings)> {
         self.concurrency.subscribe()
     }
 
+    // formal: core — Publish the exact settings observation through the existing watch. | rules::observe_settings_concurrency
     fn observe(&self, stored: &StoredPlatformSettings) {
         self.concurrency.observe(stored);
     }
 
-    pub(crate) fn refresh_concurrency(
-        self: std::sync::Arc<Self>,
-        stop: watch::Receiver<bool>,
-    ) -> tokio::task::JoinHandle<()> {
-        tokio::spawn(async move {
-            let stopped = crate::shutdown::signalled(stop);
-            tokio::pin!(stopped);
-            let mut ticks = crate::worker_supervision::idle_discovery_ticker();
-            loop {
-                tokio::select! {
-                    biased;
-                    () = &mut stopped => break,
-                    _ = ticks.tick() => {}
-                }
-                // Local writes publish immediately. Poll once per serving AM for peer writes.
-                match tokio::time::timeout(std::time::Duration::from_secs(1), self.read()).await {
-                    Ok(Ok(_)) => {}
-                    _ => metrics::counter!("cma_concurrency_refresh_failures_total").increment(1),
-                }
-            }
-        })
-    }
-
-}
-
-#[async_trait::async_trait]
-impl PlatformSettingsStore for MongoPlatformSettingsStore {
-    async fn read(&self) -> Result<StoredPlatformSettings, StoreError> {
+    // formal: blocked — MongoDB supplies the BSON settings singleton and the Tokio watch publishes its decoded settings. | rules::settings_readback_revision, rules::observe_settings_concurrency
+    pub async fn read(&self) -> Result<StoredPlatformSettings, StoreError> {
         let stored =
-            read_snapshot(&self.settings, self.initial_settings, schema::require_current)
-                .await?;
+            read_snapshot(&self.settings, self.initial_settings, T::require_current).await?;
         self.observe(&stored);
         Ok(stored)
     }
 
-    async fn replace_audited(
-        &self,
-        expected_revision: u64,
-        settings: &PlatformSettings,
-        changes: &PlatformSettingChanges,
-        audit: &layer2_core::ActivityRecord,
-    ) -> Result<StoredPlatformSettings, StoreError> {
-        self.replace_settings(expected_revision, settings, Some(changes), Some(audit))
-            .await
-    }
-}
-
-impl MongoPlatformSettingsStore {
-    #[cfg(test)]
-    pub(crate) async fn replace(
-        &self,
-        expected_revision: u64,
-        settings: &PlatformSettings,
-    ) -> Result<StoredPlatformSettings, StoreError> {
-        self.replace_settings(expected_revision, settings, None, None)
-            .await
-    }
-
-    #[cfg(test)]
-    pub(crate) async fn replace_with_changes(
-        &self,
-        expected_revision: u64,
-        settings: &PlatformSettings,
-        changes: &PlatformSettingChanges,
-    ) -> Result<StoredPlatformSettings, StoreError> {
-        self.replace_settings(expected_revision, settings, Some(changes), None)
-            .await
-    }
-
-    async fn replace_settings(
+    // formal: blocked — The guarded transaction and MongoDB return the after-image or driver receipt. | rules::settings_write_revision, rules::settings_write_followup
+    pub async fn replace_settings(
         &self,
         expected_revision: u64,
         settings: &PlatformSettings,
         changes: Option<&PlatformSettingChanges>,
-        audit: Option<&layer2_core::ActivityRecord>,
+        audit: Option<&ActivityRecord>,
     ) -> Result<StoredPlatformSettings, StoreError> {
-        let write = prepare_settings_write(
-            DOCUMENT_SCHEMA_VERSION,
-            expected_revision,
-            settings,
-            changes,
-        )?;
+        let write =
+            prepare_settings_write(T::SCHEMA_VERSION, expected_revision, settings, changes)?;
         let database = self.client.database(&self.settings.namespace().db);
-        let mut pins = Pins::defaults(&settings.defaults);
-        let result = profile_draft_admission::transact(
+        let result = T::transact(
             &self.client,
             &database,
-            &mut pins,
+            &settings.defaults,
             &Mutation::Settings {
                 collection: self.settings.clone_with_type::<Document>(),
                 filter: write.filter,
                 pipeline: write.pipeline,
                 upsert: write.upsert,
-                audit: audit
-                    .map(super::activity::ActivityDoc::from_record)
-                    .map(Box::new),
+                audit: audit.map(ActivityDoc::from_record).map(Box::new),
             },
         )
         .await;
-        match result {
-            Ok(Some(document)) => {
-                let stored =
-                    from_doc(mongodb::bson::deserialize_from_document(document).map_err(
-                        |error| StoreError::Malformed(format!("platform settings: {error}")),
-                    )?)?;
+
+        let evidence = result.map_err(|error| match error {
+            AdmissionError::ReferenceUnavailable => None,
+            AdmissionError::Driver(error) => {
+                let conflict =
+                    is_duplicate_key(&error) || draft_admission::is_transaction_conflict(&error);
+                Some((conflict, error))
+            }
+        });
+        match settings_write_followup(evidence) {
+            SettingsWriteFollowup::Decode(document) => {
+                let typed =
+                    mongodb::bson::deserialize_from_document(document).map_err(|error| {
+                        StoreError::Malformed(format!("platform settings: {error}"))
+                    })?;
+                let stored = super::from_doc(typed, T::require_current)?;
                 self.observe(&stored);
                 Ok(stored)
             }
-            Ok(None) => Err(StoreError::RevisionConflict {
+            SettingsWriteFollowup::ReadConflict => Err(StoreError::RevisionConflict {
                 expected: expected_revision,
-                actual: read_revision(&self.settings, schema::require_current).await?,
+                actual: read_revision(&self.settings, T::require_current).await?,
             }),
-            Err(AdmissionError::Driver(error))
-                if is_duplicate_key(&error)
-                    || profile_draft_admission::is_transaction_conflict(&error) =>
-            {
-                Err(StoreError::RevisionConflict {
-                    expected: expected_revision,
-                    actual: read_revision(&self.settings, schema::require_current).await?,
-                })
-            }
-            Err(AdmissionError::ReferenceUnavailable) => Err(StoreError::ReferenceUnavailable(
+            SettingsWriteFollowup::ReferenceUnavailable => Err(StoreError::ReferenceUnavailable(
                 "platform defaults reference an unavailable Profile".into(),
             )),
-            Err(AdmissionError::Driver(error)) => Err(StoreError::Unavailable(format!(
+            SettingsWriteFollowup::Unavailable(error) => Err(StoreError::Unavailable(format!(
                 "replace platform settings: {error}"
             ))),
         }
     }
 }
 
-fn is_duplicate_key(error: &Error) -> bool {
-    match error.kind.as_ref() {
-        ErrorKind::Write(WriteFailure::WriteError(write)) => write.code == DUPLICATE_KEY,
-        ErrorKind::Command(command) => command.code == DUPLICATE_KEY,
-        _ => false,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::activity::{ActivityAction, ActivityOutcome};
+    use mongodb::bson::doc;
 
-    mod transactions {
-        include!("settings_transaction_tests.rs");
+    struct RecordingWrite;
+
+    #[async_trait::async_trait]
+    impl SettingsTransaction for RecordingWrite {
+        const SCHEMA_VERSION: i64 = 5;
+
+        fn require_current(version: i64) -> Result<(), StoreError> {
+            assert_eq!(version, Self::SCHEMA_VERSION);
+            Ok(())
+        }
+
+        async fn transact(
+            _client: &Client,
+            database: &Database,
+            defaults: &PlatformDefaults,
+            mutation: &Mutation,
+        ) -> Result<Option<Document>, AdmissionError> {
+            let Mutation::Settings {
+                collection,
+                filter,
+                pipeline,
+                upsert,
+                audit,
+            } = mutation
+            else {
+                panic!("settings replacement must write the singleton")
+            };
+            assert_eq!(database.name(), "settings_fixture");
+            assert_eq!(collection.name(), "platform_settings");
+            assert_eq!(defaults, &PlatformSettings::default().defaults);
+            assert_eq!(
+                filter,
+                &doc! {"_id":"platform","document_schema_version":5_i64,"revision":0_i64}
+            );
+            assert!(*upsert);
+            assert_eq!(pipeline.len(), 1);
+            let entry = mongodb::bson::serialize_to_document(audit.as_ref().unwrap()).unwrap();
+            assert_eq!(
+                entry
+                    .get_document("record")
+                    .unwrap()
+                    .get_str("action")
+                    .unwrap(),
+                "configure"
+            );
+            let settings = PlatformSettings::default();
+            Ok(Some(
+                mongodb::bson::serialize_to_document(&SettingsDoc {
+                    id: "platform".into(),
+                    document_schema_version: Self::SCHEMA_VERSION,
+                    settings,
+                    concurrency: ConcurrencySettings {
+                        ordinary_relay_requests: Some(3),
+                        ..Default::default()
+                    },
+                    agent_open_concurrency: None,
+                    revision: 1,
+                    setting_changes: None,
+                })
+                .unwrap(),
+            ))
+        }
     }
 
     #[tokio::test]
-    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-    async fn settings_quarantine_preserves_the_record_and_refuses_policy_reads() {
-        use crate::auth::registration::RegistrationCapacity;
-
-        let uri = std::env::var("CHRONO_TEST_MONGODB_URI").unwrap();
-        let client = Client::with_uri_str(uri).await.unwrap();
-        let name = format!("settings_quarantine_{}", uuid::Uuid::new_v4().simple());
-        let database = client.database(&name);
-        let store = MongoPlatformSettingsStore::open(&client, &name)
+    async fn settings_mongo_replacement_sends_default_pins_and_audit_then_publishes_the_returned_row(
+    ) {
+        let client = Client::with_options(mongodb::options::ClientOptions::default()).unwrap();
+        let store = MongoSettingsStore::<RecordingWrite>::handles(
+            &client.database("settings_fixture"),
+            Default::default(),
+        );
+        let mut concurrency = store.concurrency();
+        let audit = ActivityRecord::new(ActivityAction::Configure, ActivityOutcome::Succeeded);
+        let stored = store
+            .replace_settings(
+                0,
+                &PlatformSettings::default(),
+                Some(&Default::default()),
+                Some(&audit),
+            )
             .await
             .unwrap();
-        let rows = database.collection::<Document>(SETTINGS);
-        let broken = doc! {
-            "_id": SETTINGS_ID, "revision": 1_i64,
-            "document_schema_version": DOCUMENT_SCHEMA_VERSION, "settings": "invalid",
-        };
-        rows.insert_one(&broken).await.unwrap();
-        let registrations =
-            crate::store::MongoRegistrationCapacityStore::open(&client, &name, true)
-                .await
-                .unwrap();
-        assert!(!registrations.available().await.unwrap());
-        assert!(!registrations
-            .admit(&layer2_core::SubjectId::new("new-subject"))
-            .await
-            .unwrap());
-        for _ in 0..2 {
-            assert_eq!(store.read_for_startup().await.unwrap(), None);
-            assert!(matches!(store.read().await, Err(StoreError::Malformed(_))));
-            assert_eq!(
-                rows.find_one(doc! {"_id": SETTINGS_ID}).await.unwrap(),
-                Some(broken.clone())
-            );
-        }
-        database.drop().await.unwrap();
+        assert_eq!(stored.revision, 1);
+        assert_eq!(
+            concurrency.borrow_and_update().1.ordinary_relay_requests,
+            Some(3)
+        );
     }
-
-    #[test]
-    fn previous_writer_advancing_revision_masks_last_change() {
-        let settings = PlatformSettings::default();
-        let entries = PlatformSettingChanges::from([(
-            "agent_log_retention".into(),
-            layer2_core::PlatformSettingChange {
-                actor: layer2_core::SubjectId::new("operator-test"),
-                at: "2026-01-02T03:04:05Z".into(),
-                revision: 1,
-            },
-        )]);
-        let metadata = mongodb::bson::serialize_to_bson(&SettingChanges {
-            coverage_revision: 1,
-            entries: entries.clone(),
-        })
-        .unwrap();
-        let current = SettingsDoc {
-            id: SETTINGS_ID.into(),
-            document_schema_version: DOCUMENT_SCHEMA_VERSION,
-            settings,
-            revision: 1,
-            concurrency: Default::default(),
-            agent_open_concurrency: None,
-            setting_changes: Some(metadata),
-        };
-        assert_eq!(from_doc(current.clone()).unwrap().changes, entries);
-        let previous_writer = SettingsDoc {
-            revision: 2,
-            ..current
-        };
-        assert!(from_doc(previous_writer).unwrap().changes.is_empty());
-    }
-
-    #[test]
-    fn stored_settings_validate_revision_and_quote_the_value() {
-        assert!(from_doc(SettingsDoc {
-            id: SETTINGS_ID.into(),
-            document_schema_version: DOCUMENT_SCHEMA_VERSION,
+    #[tokio::test]
+    async fn unrelated_settings_revisions_advance_without_waking_admission() {
+        let client = Client::with_options(mongodb::options::ClientOptions::default()).unwrap();
+        let store = MongoSettingsStore::<RecordingWrite>::handles(
+            &client.database("settings_test"),
+            Default::default(),
+        );
+        let mut receiver = store.concurrency();
+        assert_eq!(*receiver.borrow(), (0, ConcurrencySettings::default()));
+        let mut current = StoredPlatformSettings {
             settings: PlatformSettings::default(),
-            concurrency: Default::default(),
-            agent_open_concurrency: None,
-            revision: -1,
-            setting_changes: None,
-        })
-        .is_err());
-        let pipeline = update_pipeline(&PlatformSettings::default(), None).unwrap();
-        let set = pipeline[0].get_document("$set").unwrap();
-        assert_eq!(
-            set.get_i64("document_schema_version").unwrap(),
-            DOCUMENT_SCHEMA_VERSION
+            revision: 1,
+            changes: Default::default(),
+        };
+        current.settings.concurrency.ordinary_relay_requests = Some(1);
+        store.observe(&current);
+        receiver.borrow_and_update();
+        current.revision = 2;
+        store.observe(&current);
+        assert!(
+            !receiver.has_changed().unwrap(),
+            "an unrelated settings write must not restart preview admission"
         );
-        assert!(set
-            .get_document("settings")
-            .unwrap()
-            .contains_key("$literal"));
-    }
-
-    #[test]
-    fn disabled_settings_pipeline_keeps_the_predecessor_inactivity_shape() {
-        let mut settings = PlatformSettings::default();
-        settings.inactivity.pause_after_seconds = 1_200;
-        let pipeline = update_pipeline(&settings, None).unwrap();
-        let literal = pipeline[0]
-            .get_document("$set")
-            .unwrap()
-            .get_document("settings")
-            .unwrap()
-            .get_document("$literal")
-            .unwrap();
+        assert_eq!(receiver.borrow().0, 2);
+        current.revision = 1;
+        current.settings.concurrency.ordinary_relay_requests = Some(2);
+        store.observe(&current);
+        assert_eq!(receiver.borrow().1.ordinary_relay_requests, Some(1));
+        current.revision = 3;
+        current.settings.concurrency.agent_open_concurrency = Some(12);
+        store.observe(&current);
+        assert!(receiver.has_changed().unwrap());
         assert_eq!(
-            literal.get_document("inactivity").unwrap(),
-            &doc! { "pause_after_seconds": 1_200_i64 }
+            receiver.borrow_and_update().1.agent_open_concurrency,
+            Some(12)
         );
-        assert_eq!(
-            mongodb::bson::deserialize_from_document::<PlatformSettings>(literal.clone()).unwrap(),
-            settings
-        );
+        current.settings.concurrency.agent_open_concurrency = Some(8);
+        store.observe(&current);
+        assert!(!receiver.has_changed().unwrap());
+        assert_eq!(receiver.borrow().1.agent_open_concurrency, Some(12));
+        current.revision = 2;
+        current.settings.concurrency.agent_open_concurrency = Some(3);
+        store.observe(&current);
+        assert!(!receiver.has_changed().unwrap());
+        assert_eq!(receiver.borrow().1.agent_open_concurrency, Some(12));
     }
 }
-
-#[cfg(test)]
-#[path = "settings/concurrency_tests.rs"]
-mod concurrency_tests;

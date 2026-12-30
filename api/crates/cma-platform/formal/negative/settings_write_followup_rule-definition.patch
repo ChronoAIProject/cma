@@ -1,0 +1,15 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1314,6 +1314,7 @@
+         SettingsWriteFollowup::ReferenceUnavailable => evidence == Err(None),
+-        SettingsWriteFollowup::Unavailable(error) => evidence == Err(Some((false, error))),
+-    }
+-}
+-
+-}
++        SettingsWriteFollowup::Unavailable(error) => evidence == Err(Some((false, error)))
++            || evidence == Err(Some((true, error))),
++    }
++}
++
++}

@@ -1746,3 +1746,22 @@ fn draft_pin_reads_keep_fences_and_unresolved_placeholders_distinct() {
     assert_eq!(draft_pin_read(None, false, None), Unresolved);
     assert_eq!(draft_pin_read(Some(None), false, None), ReadRevision);
 }
+
+#[test]
+fn settings_write_distinguishes_readback_and_unavailable_references() {
+    use cma_platform::rules::{settings_write_followup, SettingsWriteFollowup::*};
+    assert_eq!(settings_write_followup::<u64, u8>(Ok(Some(3))), Decode(3));
+    assert_eq!(settings_write_followup::<u64, u8>(Ok(None)), ReadConflict);
+    assert_eq!(
+        settings_write_followup::<u64, u8>(Err(Some((true, 5)))),
+        ReadConflict
+    );
+    assert_eq!(
+        settings_write_followup::<u64, u8>(Err(None)),
+        ReferenceUnavailable
+    );
+    assert_eq!(
+        settings_write_followup::<u64, u8>(Err(Some((false, 9)))),
+        Unavailable(9)
+    );
+}

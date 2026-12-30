@@ -1,0 +1,8 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2443,3 +2443,4 @@
+         Ok(Some(row)) => SettingsWriteFollowup::Decode(row),
+-        Ok(None) | Err(Some((true, _))) => SettingsWriteFollowup::ReadConflict,
++        Ok(None) => SettingsWriteFollowup::ReadConflict,
++        Err(Some((true, error))) => SettingsWriteFollowup::Unavailable(error),
+         Err(None) => SettingsWriteFollowup::ReferenceUnavailable,

@@ -1304,4 +1304,16 @@ pub open spec fn draft_pin_read_rule(
     }
 }
 
+pub open spec fn settings_write_followup_rule<T, E>(
+    evidence: Result<Option<T>, Option<(bool, E)>>, result: SettingsWriteFollowup<T, E>,
+) -> bool {
+    match result {
+        SettingsWriteFollowup::Decode(row) => evidence == Ok(Some(row)),
+        SettingsWriteFollowup::ReadConflict => evidence == Ok(None)
+            || (evidence is Err && evidence->Err_0 is Some && evidence->Err_0->Some_0.0),
+        SettingsWriteFollowup::ReferenceUnavailable => evidence == Err(None),
+        SettingsWriteFollowup::Unavailable(error) => evidence == Err(Some((false, error))),
+    }
+}
+
 }

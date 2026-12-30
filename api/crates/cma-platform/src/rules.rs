@@ -2424,3 +2424,25 @@ pub fn draft_pin_read(
         Some(false) => DraftPinRead::Unresolved,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum SettingsWriteFollowup<T, E> {
+    Decode(T),
+    ReadConflict,
+    ReferenceUnavailable,
+    Unavailable(E),
+}
+
+/// Determine the next effect and carry its original after-image or driver error.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures settings_write_followup_rule(evidence, result)))]
+pub fn settings_write_followup<T, E>(
+    evidence: Result<Option<T>, Option<(bool, E)>>,
+) -> SettingsWriteFollowup<T, E> {
+    match evidence {
+        Ok(Some(row)) => SettingsWriteFollowup::Decode(row),
+        Ok(None) | Err(Some((true, _))) => SettingsWriteFollowup::ReadConflict,
+        Err(None) => SettingsWriteFollowup::ReferenceUnavailable,
+        Err(Some((false, error))) => SettingsWriteFollowup::Unavailable(error),
+    }
+}

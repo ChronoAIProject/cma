@@ -2128,4 +2128,16 @@ pub fn check_draft_pin_read(required: bool, exact: Option<bool>) {
     assert(missing is Unresolved);
 }
 
+pub fn check_settings_write_followup(evidence: Result<Option<u64>, Option<(bool,u8)>>) {
+    let result = settings_write_followup(evidence);
+    assert((result is ReadConflict) == (evidence == Ok(None)
+        || (evidence is Err && evidence->Err_0 is Some && evidence->Err_0->Some_0.0))); // checks settings_write_followup_rule with check_settings_write_followup in settings_write_distinguishes_readback_and_unavailable_references
+    let stored = settings_write_followup::<u64,u8>(Ok(Some(3)));
+    assert(matches!(stored, SettingsWriteFollowup::Decode(3)));
+    let fenced = settings_write_followup::<u64,u8>(Err(None));
+    assert(fenced is ReferenceUnavailable);
+    let unavailable = settings_write_followup::<u64,u8>(Err(Some((false, 9))));
+    assert(matches!(unavailable, SettingsWriteFollowup::Unavailable(9)));
+}
+
 }

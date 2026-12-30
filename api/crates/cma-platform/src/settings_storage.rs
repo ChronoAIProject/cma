@@ -2,6 +2,7 @@
 
 pub mod barrier;
 pub mod concurrency;
+pub mod mongo;
 pub mod read;
 pub mod write;
 
