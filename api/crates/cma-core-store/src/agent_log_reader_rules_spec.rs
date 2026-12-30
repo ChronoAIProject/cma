@@ -307,4 +307,44 @@ pub open spec fn agent_log_gate_write_result(matched: u64, result: bool) -> bool
     result == (matched == 1)
 }
 
+pub open spec fn first_preparation_holder(slots: Seq<PreparationSlotObservation>, index: usize) -> bool {
+    &&& index < slots.len()
+    &&& slots[index as int].holder_matches
+    &&& forall |i: int| 0 <= i < index ==> !(#[trigger] slots[i]).holder_matches
+}
+
+pub open spec fn first_expired_slot(slots: Seq<PreparationSlotObservation>, now: i64, index: usize) -> bool {
+    &&& index < slots.len()
+    &&& slots[index as int].expires_at <= now
+    &&& forall |i: int| 0 <= i < index ==> (#[trigger] slots[i]).expires_at > now
+}
+
+pub open spec fn preparation_slot_selection(slots: Seq<PreparationSlotObservation>,
+    now: i64, capacity: usize, result: PreparationSlotClaim) -> bool {
+    let no_holder = forall |i: int| 0 <= i < slots.len() ==> !(#[trigger] slots[i]).holder_matches;
+    let all_live = forall |i: int| 0 <= i < slots.len() ==> (#[trigger] slots[i]).expires_at > now;
+    match result {
+        PreparationSlotClaim::Reclaim(index) => first_preparation_holder(slots, index)
+            && slots[index as int].fingerprint_matches,
+        PreparationSlotClaim::FingerprintConflict(index) => first_preparation_holder(slots, index)
+            && !slots[index as int].fingerprint_matches,
+        PreparationSlotClaim::ReplaceExpired(index) => no_holder && first_expired_slot(slots, now, index),
+        PreparationSlotClaim::Append => no_holder && all_live && slots.len() < capacity,
+        PreparationSlotClaim::Busy => no_holder && all_live && slots.len() >= capacity,
+    }
+}
+
+pub open spec fn preparation_slot_expiry(now: i64, result: Option<i64>) -> bool {
+    let expiry = now as int + 120_000;
+    &&& (result is None) == (expiry > i64::MAX)
+    &&& (result matches Some(value) ==> value as int == expiry)
+}
+
+pub open spec fn returned_preparation_slot(observed: (&str, i64, i64),
+    requested: (&str, i64, i64), fingerprint_matches: bool, result: bool) -> bool {
+    result == (fingerprint_matches
+        && (observed.0@, observed.1) == (requested.0@, requested.1)
+        && requested.2 as int - observed.2 as int >= 0)
+}
+
 }

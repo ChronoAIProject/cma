@@ -1,0 +1,8 @@
+--- a/src/agent_log_reader_rules.rs
++++ b/src/agent_log_reader_rules.rs
+@@ -715,3 +715,3 @@
+         && observed.1 == requested.1
+-        && observed.2 <= requested.2
+-}
++        && observed.2 < requested.2
++}

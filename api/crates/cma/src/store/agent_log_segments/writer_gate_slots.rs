@@ -5,8 +5,14 @@ use crate::store::agent_log_segments::{
     publication::{self, PublicationIdentity},
     writer_admission::{Admission, AdmissionKind},
 };
-use cma_core_store::agent_log_storage::rollout_slots::{
-    write_claim, write_consumption, write_renewal, SlotClaim, SlotWriteError, LEASE_MILLIS,
+use cma_core_store::{
+    agent_log_reader_rules::{
+        gate_successor_revision, gate_write_matched, preparation_expiry, preparation_slot_matches,
+        select_preparation_slot, PreparationSlotClaim, PreparationSlotObservation,
+    },
+    agent_log_storage::rollout_slots::{
+        write_claim, write_consumption, write_renewal, SlotClaim, SlotWriteError,
+    },
 };
 use mongodb::bson::DateTime;
 
@@ -65,32 +71,41 @@ pub(in crate::store) async fn claim(
     };
     let mut gate = read(database, name, session).await?.ok_or_else(invalid)?;
     let holder = publication::identity(&admission.agent_id, &admission.incarnation, &operation.key);
-    let existing = gate.slots.iter().position(|slot| slot.holder == holder);
-    if existing.is_some_and(|index| gate.slots[index].fingerprint != operation.fingerprint) {
-        return Err(SandboxStoreError::Conflict.into());
-    }
-    let replace = existing.or_else(|| gate.slots.iter().position(|slot| slot.expires_at <= now));
-    if replace.is_none() && gate.slots.len() == limit(name) {
-        return Err(
-            SandboxStoreError::Unavailable("Agent log preparation slots are busy".into()).into(),
-        );
-    }
-    let fence = gate.admission_fence.checked_add(1).ok_or_else(invalid)?;
-    let expires_at = now
-        .timestamp_millis()
-        .checked_add(LEASE_MILLIS)
-        .ok_or_else(invalid)?;
+    let observations: Vec<_> = gate
+        .slots
+        .iter()
+        .map(|slot| PreparationSlotObservation {
+            holder_matches: slot.holder == holder,
+            fingerprint_matches: slot.fingerprint == operation.fingerprint,
+            expires_at: slot.expires_at.timestamp_millis(),
+        })
+        .collect();
+    let (replace, replaced_expiry) =
+        match select_preparation_slot(&observations, now.timestamp_millis(), limit(name)) {
+            PreparationSlotClaim::Reclaim(index) => (Some(index), None),
+            PreparationSlotClaim::ReplaceExpired(index) => {
+                (Some(index), Some(gate.slots[index].expires_at))
+            }
+            PreparationSlotClaim::Append => (None, None),
+            PreparationSlotClaim::FingerprintConflict(_) => {
+                return Err(SandboxStoreError::Conflict.into());
+            }
+            PreparationSlotClaim::Busy => {
+                return Err(SandboxStoreError::Unavailable(
+                    "Agent log preparation slots are busy".into(),
+                )
+                .into());
+            }
+        };
+    let fence = gate_successor_revision(gate.admission_fence).ok_or_else(invalid)?;
+    let expires_at = preparation_expiry(now.timestamp_millis()).ok_or_else(invalid)?;
     let slot = Slot {
         holder,
         fingerprint: operation.fingerprint.clone(),
         fence,
         expires_at: DateTime::from_millis(expires_at),
     };
-    let mut replaced_expiry = None;
     if let Some(index) = replace {
-        if existing.is_none() {
-            replaced_expiry = Some(gate.slots[index].expires_at);
-        }
         gate.slots[index] = slot.clone();
     } else {
         gate.slots.push(slot.clone());
@@ -146,11 +161,8 @@ impl Permit {
         session: &mut ClientSession,
     ) -> Result<Self, TransactionLogError> {
         let mut renewed = self.clone();
-        renewed.slot.expires_at = DateTime::from_millis(
-            now.timestamp_millis()
-                .checked_add(LEASE_MILLIS)
-                .ok_or_else(invalid)?,
-        );
+        renewed.slot.expires_at =
+            DateTime::from_millis(preparation_expiry(now.timestamp_millis()).ok_or_else(invalid)?);
         let result = write_renewal(
             database,
             self.name.as_str(),
@@ -176,7 +188,7 @@ impl Permit {
         let result = write_consumption(database, self.name.as_str(), &self.slot, session)
             .await
             .map_err(slot_write_error)?;
-        if result.matched_count != 1 {
+        if !gate_write_matched(result.matched_count) {
             return Err(SandboxStoreError::Conflict.into());
         }
         Ok(())
@@ -193,10 +205,15 @@ fn returned_permit(
         .slots
         .into_iter()
         .find(|slot| {
-            slot.holder == requested.holder
-                && slot.fingerprint == requested.fingerprint
-                && slot.fence == requested.fence
-                && slot.expires_at <= requested.expires_at
+            preparation_slot_matches(
+                (&slot.holder, slot.fence, slot.expires_at.timestamp_millis()),
+                (
+                    &requested.holder,
+                    requested.fence,
+                    requested.expires_at.timestamp_millis(),
+                ),
+                slot.fingerprint == requested.fingerprint,
+            )
         })
         .ok_or_else(invalid)?;
     Ok(Permit { name, slot })

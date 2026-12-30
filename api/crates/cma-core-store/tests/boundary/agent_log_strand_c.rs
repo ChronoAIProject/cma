@@ -715,3 +715,210 @@ fn rollout_gate_preserves_admission_and_replacement_boundaries() {
     assert!(gate_write_matched(1));
     assert!(!gate_write_matched(2));
 }
+
+#[test]
+fn preparation_slots_respect_holder_precedence_and_exact_expiry() {
+    use cma_core_store::agent_log_reader_rules::{
+        preparation_expiry, preparation_slot_matches, select_preparation_slot,
+        PreparationSlotClaim::*, PreparationSlotObservation,
+    };
+
+    let slot = |holder_matches, fingerprint_matches, expires_at| PreparationSlotObservation {
+        holder_matches,
+        fingerprint_matches,
+        expires_at,
+    };
+    assert_eq!(select_preparation_slot(&[], 5, 1), Append);
+    assert_eq!(
+        select_preparation_slot(&[slot(false, false, 6)], 5, 1),
+        Busy
+    );
+    assert_eq!(
+        select_preparation_slot(&[slot(false, false, 6)], 5, 2),
+        Append
+    );
+    assert_eq!(
+        select_preparation_slot(&[slot(false, false, 5), slot(false, false, 4)], 5, 2),
+        ReplaceExpired(0),
+    );
+    assert_eq!(
+        select_preparation_slot(&[slot(false, false, 6), slot(false, false, 5)], 5, 2),
+        ReplaceExpired(1),
+    );
+    assert_eq!(
+        select_preparation_slot(&[slot(false, false, 5), slot(true, true, 6)], 5, 2),
+        Reclaim(1),
+    );
+    assert_eq!(
+        select_preparation_slot(&[slot(false, false, 5), slot(true, false, 4)], 5, 2),
+        FingerprintConflict(1),
+    );
+    assert_eq!(
+        select_preparation_slot(&[slot(true, false, 5)], 5, 2),
+        FingerprintConflict(0)
+    );
+    assert_eq!(
+        select_preparation_slot(&[slot(true, true, 5)], 5, 1),
+        Reclaim(0)
+    );
+
+    assert_eq!(preparation_expiry(0), Some(120_000));
+    assert_eq!(preparation_expiry(7), Some(120_007));
+    assert_eq!(preparation_expiry(i64::MIN), Some(i64::MIN + 120_000));
+    assert_eq!(preparation_expiry(i64::MAX - 120_000), Some(i64::MAX));
+    assert_eq!(preparation_expiry(i64::MAX - 119_999), None);
+
+    let requested = ("holder-a", 7, 100);
+    assert!(preparation_slot_matches(
+        ("holder-a", 7, 80),
+        requested,
+        true
+    ));
+    assert!(preparation_slot_matches(requested, requested, true));
+    assert!(!preparation_slot_matches(
+        ("holder-a", 7, 101),
+        requested,
+        true
+    ));
+    assert!(!preparation_slot_matches(
+        ("holder-a", 6, 80),
+        requested,
+        true
+    ));
+    assert!(!preparation_slot_matches(
+        ("holder-b", 7, 80),
+        requested,
+        true
+    ));
+    assert!(!preparation_slot_matches(
+        ("holder-a", 7, 80),
+        requested,
+        false
+    ));
+}
+
+#[test]
+fn preparation_slot_commands_preserve_server_time_and_literal_data() {
+    use cma_core_store::agent_log_storage::rollout_slots::{
+        consumption_documents, renewal_documents, Slot, SlotClaim,
+    };
+    use mongodb::bson::{self, spec::BinarySubtype, Binary, DateTime};
+
+    let gate = "agent_log_segments_v1";
+    let old_expiry = DateTime::from_millis(121_000);
+    let new_expiry = DateTime::from_millis(122_000);
+    let slot = Slot {
+        holder: "$$NOW".to_owned(),
+        fingerprint: Binary {
+            subtype: BinarySubtype::Generic,
+            bytes: vec![7; 32],
+        },
+        fence: 9,
+        expires_at: new_expiry,
+    };
+    let encoded = doc! {
+        "holder": "$$NOW", "fingerprint": slot.fingerprint.clone(),
+        "fence": 9_i64, "expires_at": new_expiry,
+    };
+    assert_eq!(bson::serialize_to_document(&slot).unwrap(), encoded);
+    let mut unknown = encoded.clone();
+    unknown.insert("unexpected", true);
+    assert!(bson::deserialize_from_document::<Slot>(unknown).is_err());
+
+    let slots = [slot.clone()];
+    let claim = SlotClaim {
+        gate,
+        revision: 3,
+        admission_fence: 8,
+        replaced_expiry: Some(old_expiry),
+        slots: &slots,
+        slot: &slot,
+    };
+    let expected_claim_pipeline = vec![doc! { "$set": {
+        "slots": { "$map": {
+            "input": { "$literal": [encoded.clone()] }, "as": "slot",
+            "in": { "$cond": [
+                { "$eq": ["$$slot.fence", 9_i64] },
+                { "$mergeObjects": [
+                    "$$slot", { "expires_at": { "$min": [
+                        new_expiry, { "$add": ["$$NOW", 120_000_i64] },
+                    ]}},
+                ] },
+                "$$slot",
+            ] },
+        }},
+        "admission_fence": 9_i64,
+    }}];
+    assert_eq!(
+        claim.documents().unwrap(),
+        (
+            doc! {
+                "_id": gate, "format_version": 1_i64, "revision": 3_i64, "admission_fence": 8_i64,
+                "$expr": { "$and": [
+                    { "$gt": [new_expiry, "$$NOW"] }, { "$lte": [old_expiry, "$$NOW"] },
+                ]},
+            },
+            expected_claim_pipeline.clone()
+        ),
+    );
+    assert_eq!(
+        SlotClaim {
+            replaced_expiry: None,
+            ..claim
+        }
+        .documents()
+        .unwrap(),
+        (
+            doc! {
+                "_id": gate, "format_version": 1_i64, "revision": 3_i64, "admission_fence": 8_i64,
+                "$expr": { "$and": [{ "$gt": [new_expiry, "$$NOW"] }] },
+            },
+            expected_claim_pipeline
+        ),
+    );
+
+    let current = Slot {
+        expires_at: old_expiry,
+        ..slot.clone()
+    };
+    let current_document = doc! {
+        "holder": "$$NOW", "fingerprint": slot.fingerprint.clone(),
+        "fence": 9_i64, "expires_at": old_expiry,
+    };
+    assert_eq!(
+        renewal_documents(gate, &current, &slot).unwrap(),
+        (
+            doc! {
+                "_id": gate, "format_version": 1_i64,
+                "slots": { "$elemMatch": current_document.clone() },
+                "$expr": { "$and": [
+                    { "$gt": [old_expiry, "$$NOW"] },
+                    { "$gte": [new_expiry, old_expiry] },
+                    { "$lte": [old_expiry, { "$add": ["$$NOW", 120_000_i64] }] },
+                ]},
+            },
+            vec![doc! { "$set": { "slots": { "$map": {
+                "input": "$slots", "as": "slot",
+                "in": { "$cond": [
+                    { "$eq": ["$$slot.fence", 9_i64] },
+                    { "$mergeObjects": [
+                        "$$slot", { "expires_at": { "$min": [
+                            new_expiry, { "$add": ["$$NOW", 120_000_i64] },
+                        ]}},
+                    ] },
+                    "$$slot",
+                ] },
+            }}}}]
+        ),
+    );
+    assert_eq!(
+        consumption_documents(gate, &current).unwrap(),
+        (
+            doc! {
+                "_id": gate, "format_version": 1_i64, "slots": { "$elemMatch": current_document },
+                "$expr": { "$gt": [old_expiry, "$$NOW"] },
+            },
+            doc! { "$pull": { "slots": { "holder": "$$NOW", "fence": 9_i64 } } }
+        ),
+    );
+}

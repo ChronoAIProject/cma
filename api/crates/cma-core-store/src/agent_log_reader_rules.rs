@@ -634,3 +634,84 @@ pub fn gate_policy_matches(observed: i64, expected: i64, seed: &str, requested: 
 pub fn gate_write_matched(matched: u64) -> bool {
     matched == 1
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const LEASE_MILLIS: i64 = 120_000;
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct PreparationSlotObservation {
+    pub holder_matches: bool,
+    pub fingerprint_matches: bool,
+    pub expires_at: i64,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PreparationSlotClaim {
+    Reclaim(usize),
+    ReplaceExpired(usize),
+    Append,
+    FingerprintConflict(usize),
+    Busy,
+}
+
+/// A holder's own slot takes precedence over expired slots. Its fingerprint
+/// must match, even if there is space to admit another holder.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures preparation_slot_selection(slots@, now, capacity, r)))]
+pub fn select_preparation_slot(
+    slots: &[PreparationSlotObservation],
+    now: i64,
+    capacity: usize,
+) -> PreparationSlotClaim {
+    let mut first_expired = None;
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= slots.len(),
+            forall |i: int| 0 <= i < index ==> !(#[trigger] slots@[i]).holder_matches,
+            match first_expired {
+                Some(first) => first < index && first_expired_slot(slots@, now, first),
+                None => forall |i: int| 0 <= i < index ==> (#[trigger] slots@[i]).expires_at > now,
+            },
+        decreases slots.len() - index
+    ))]
+    while index < slots.len() {
+        let slot = &slots[index];
+        if slot.holder_matches {
+            return if slot.fingerprint_matches {
+                PreparationSlotClaim::Reclaim(index)
+            } else {
+                PreparationSlotClaim::FingerprintConflict(index)
+            };
+        }
+        if first_expired.is_none() && slot.expires_at <= now {
+            first_expired = Some(index);
+        }
+        index += 1;
+    }
+    if let Some(index) = first_expired {
+        PreparationSlotClaim::ReplaceExpired(index)
+    } else if slots.len() < capacity {
+        PreparationSlotClaim::Append
+    } else {
+        PreparationSlotClaim::Busy
+    }
+}
+
+/// Calculate the requested lease expiry; the database separately caps it.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures preparation_slot_expiry(now, r)))]
+pub fn preparation_expiry(now: i64) -> Option<i64> {
+    now.checked_add(LEASE_MILLIS)
+}
+
+/// Accept the exact requested authority with its requested or capped expiry.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures returned_preparation_slot(observed, requested, fingerprint_matches, r)))]
+pub fn preparation_slot_matches(
+    observed: (&str, i64, i64),
+    requested: (&str, i64, i64),
+    fingerprint_matches: bool,
+) -> bool {
+    observed.0 == requested.0
+        && fingerprint_matches
+        && observed.1 == requested.1
+        && observed.2 <= requested.2
+}

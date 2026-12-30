@@ -9,8 +9,7 @@ use mongodb::{
 use serde::{Deserialize, Serialize};
 
 use super::AGENT_LOG_GATES;
-
-pub const LEASE_MILLIS: i64 = 120_000;
+use crate::agent_log_reader_rules::LEASE_MILLIS;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

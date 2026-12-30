@@ -486,4 +486,58 @@ pub fn check_agent_log_gate_write_result(matched: u64) {
     assert((result ==> matched == 1) && one && !absent && !plural); // checks agent_log_gate_write_result with agent_log_reader_rules_client::check_agent_log_gate_write_result in agent_log_strand_c::rollout_gate_preserves_admission_and_replacement_boundaries
 }
 
+pub fn check_preparation_slot_selection(slots: &[PreparationSlotObservation],
+    expired_then_own: &[PreparationSlotObservation], expired_then_conflict: &[PreparationSlotObservation],
+    live: &[PreparationSlotObservation], expired: &[PreparationSlotObservation], now: i64, capacity: usize)
+    requires
+        expired_then_own@.len() == 2,
+        !expired_then_own@[0].holder_matches, expired_then_own@[0].expires_at == 5,
+        expired_then_own@[1].holder_matches, expired_then_own@[1].fingerprint_matches,
+        expired_then_conflict@.len() == 2,
+        !expired_then_conflict@[0].holder_matches, expired_then_conflict@[0].expires_at == 5,
+        expired_then_conflict@[1].holder_matches, !expired_then_conflict@[1].fingerprint_matches,
+        live@.len() == 1, !live@[0].holder_matches, live@[0].expires_at == 6,
+        expired@.len() == 2,
+        !expired@[0].holder_matches, expired@[0].expires_at == 5,
+        !expired@[1].holder_matches, expired@[1].expires_at == 4,
+{
+    let selected = select_preparation_slot(slots, now, capacity);
+    let own = select_preparation_slot(expired_then_own, 5, 2);
+    let conflict = select_preparation_slot(expired_then_conflict, 5, 2);
+    let first = select_preparation_slot(expired, 5, 2);
+    let spare = select_preparation_slot(live, 5, 2);
+    let busy = select_preparation_slot(live, 5, 1);
+    assert(((selected is Append) ==> slots@.len() < capacity)
+        && own == PreparationSlotClaim::Reclaim(1)
+        && conflict == PreparationSlotClaim::FingerprintConflict(1)
+        && first == PreparationSlotClaim::ReplaceExpired(0)
+        && spare is Append && busy is Busy); // checks preparation_slot_selection with agent_log_reader_rules_client::check_preparation_slot_selection in agent_log_strand_c::preparation_slots_respect_holder_precedence_and_exact_expiry
+}
+
+pub fn check_preparation_slot_expiry(now: i64) {
+    let result = preparation_expiry(now);
+    let expiry = preparation_expiry(7);
+    let last = preparation_expiry(i64::MAX - 120_000);
+    let overflow = preparation_expiry(i64::MAX - 119_999);
+    assert((result matches Some(value) ==> value as int - now as int == 120_000)
+        && expiry == Some(120_007) && last == Some(i64::MAX) && overflow is None); // checks preparation_slot_expiry with agent_log_reader_rules_client::check_preparation_slot_expiry in agent_log_strand_c::preparation_slots_respect_holder_precedence_and_exact_expiry
+}
+
+pub fn check_returned_preparation_slot(observed: (&str, i64, i64),
+    requested: (&str, i64, i64), fingerprint_matches: bool) {
+    proof! {
+        reveal_strlit("holder-a");
+        reveal_strlit("holder-b");
+    }
+    let result = preparation_slot_matches(observed, requested, fingerprint_matches);
+    let capped = preparation_slot_matches(("holder-a", 7, 80), ("holder-a", 7, 100), true);
+    let exact = preparation_slot_matches(("holder-a", 7, 100), ("holder-a", 7, 100), true);
+    let ahead = preparation_slot_matches(("holder-a", 7, 101), ("holder-a", 7, 100), true);
+    let stale = preparation_slot_matches(("holder-a", 6, 80), ("holder-a", 7, 100), true);
+    let foreign = preparation_slot_matches(("holder-b", 7, 80), ("holder-a", 7, 100), true);
+    let fingerprint = preparation_slot_matches(("holder-a", 7, 80), ("holder-a", 7, 100), false);
+    assert((result ==> observed.0@ == requested.0@ && observed.1 == requested.1 && observed.2 <= requested.2 && fingerprint_matches)
+        && capped && exact && !ahead && !stale && !foreign && !fingerprint); // checks returned_preparation_slot with agent_log_reader_rules_client::check_returned_preparation_slot in agent_log_strand_c::preparation_slots_respect_holder_precedence_and_exact_expiry
+}
+
 }
