@@ -17,6 +17,7 @@ async fn credit_owner_scan_pages_distinct_payers_and_rediscovers_late_activation
         })
         .collect::<Vec<_>>();
     rows.extend([
+        doc! { "_id": "bad-owner-0", "name": "bad-owner-0", "owner": ["aaa"], "status": "active" },
         doc! { "_id": "bravo-0", "name": "bravo-0", "owner": "bravo", "status": "active", "retired_at": Bson::Null },
         doc! { "_id": "aardvark-0", "name": "aardvark-0", "owner": "aardvark", "status": "reviving" },
         doc! { "_id": "charlie-0", "name": "charlie-0", "owner": "charlie", "status": "paused" },

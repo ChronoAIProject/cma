@@ -144,6 +144,9 @@ impl MongoSandboxStore {
             .sandboxes
             .find(doc! {
                 "owner": { "$gt": after },
+                // The aggregation $type tests the field itself, including arrays.
+                // https://www.mongodb.com/docs/manual/reference/operator/aggregation/type/
+                "$expr": { "$eq": [{ "$type": "$owner" }, "string"] },
                 "status": SandboxStatus::Active.as_str(),
                 "retired_at": Bson::Null,
             })
