@@ -3,8 +3,9 @@ use super::{setup_input, EventVerifier};
 use crate::rules::{
     audit::field_matches,
     setup_event_flow::{
-        continuation_binding_matches, continuation_route_matches, setup_continuation_reference,
-        ContinuationRoute,
+        continuation_binding_matches, continuation_event_identity_matches,
+        continuation_route_matches, continuation_timestamp, setup_continuation_reference,
+        ContinuationEventIdentity, ContinuationRoute,
     },
 };
 use cma_auth::{
@@ -195,7 +196,7 @@ pub fn event_actor(value: &ExternalActor) -> EventActor {
 }
 
 /// Replay only the original admitted event under the same retained Agent route.
-// formal: blocked — Project the original input and its timestamp after checking the retained route. | cma-auth ActorLinkOrigin, Layer 2 ExternalEventContext and serde_json | continuation_route_matches proves all four route observations. The full original source event must remain equal, and setup_input reads the original kind. | bot_setup::bot_setup_continuation_preserves_original_event_and_route
+// formal: blocked — Replay the original admitted event. | serde_json::Value equality and field projection | setup_event_flow::{continuation_route_matches, continuation_event_identity_matches, continuation_timestamp} prove the retained route, event identity and timestamp selection. rules::bot_setup_rules::setup_input_plan proves the kind selection. | bot_setup::bot_setup_continuation_preserves_original_event_and_route
 pub fn replay_continuation_event(
     actor: ExternalActor,
     binding_generation: u64,
@@ -215,20 +216,38 @@ pub fn replay_continuation_event(
         worktree: origin.worktree_id.as_str(),
         conversation: &origin.provider_conversation_id,
     };
-    if !continuation_route_matches(current, retained) || source != origin.source_event {
+    if !continuation_route_matches(current, retained)
+        || !continuation_event_identity_matches(
+            event_identity(&source),
+            event_identity(&origin.source_event),
+        )
+    {
         return Err(BotError::Forbidden);
     }
 
     // Login completion replays the signed input and timestamp.
     let activity = &source.payload["activity"];
+    let occurred_at = continuation_timestamp(
+        source.payload == origin.source_event.payload,
+        activity["occurred_at"].as_str(),
+    )
+    .ok_or(BotError::Forbidden)?;
     Ok(SetupEvent {
         actor,
         event_id: source.event_id,
         reference: source.reference,
-        occurred_at: activity["occurred_at"]
-            .as_str()
-            .ok_or(BotError::Forbidden)?
-            .into(),
+        occurred_at: occurred_at.into(),
         input: setup_input(&activity["kind"])?,
     })
+}
+
+// formal: no decision — Borrow all five text fields of the admitted event identity.
+fn event_identity(event: &ExternalEventContext) -> ContinuationEventIdentity<'_> {
+    ContinuationEventIdentity {
+        provider_conversation: event.provider_conversation_id.as_deref(),
+        source: &event.source_id,
+        conversation: &event.conversation_id,
+        event: &event.event_id,
+        reference: &event.reference,
+    }
 }

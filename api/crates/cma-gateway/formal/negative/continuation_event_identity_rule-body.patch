@@ -1,0 +1,8 @@
+--- a/src/rules/setup_event_flow.rs
++++ b/src/rules/setup_event_flow.rs
+@@ -72,5 +72,4 @@
+         && field_matches(Some(current.conversation), Some(retained.conversation))
+         && field_matches(Some(current.event), Some(retained.event))
+-        && field_matches(Some(current.reference), Some(retained.reference))
+ }
+ 

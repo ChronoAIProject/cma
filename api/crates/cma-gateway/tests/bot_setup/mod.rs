@@ -734,6 +734,49 @@ fn bot_setup_continuation_preserves_original_event_and_route() {
         replay_continuation_event(actor.clone(), 3, &conversation, original.clone(), &origin),
         Err(BotError::Forbidden)
     ));
+    for changed in [
+        ExternalEventContext {
+            provider_conversation_id: None,
+            ..original.clone()
+        },
+        ExternalEventContext {
+            source_id: "other".into(),
+            ..original.clone()
+        },
+        ExternalEventContext {
+            conversation_id: "other".into(),
+            ..original.clone()
+        },
+        ExternalEventContext {
+            event_id: "other".into(),
+            ..original.clone()
+        },
+        ExternalEventContext {
+            reference: "other".into(),
+            ..original.clone()
+        },
+    ] {
+        assert!(matches!(
+            replay_continuation_event(actor.clone(), 4, &conversation, changed, &origin),
+            Err(BotError::Forbidden)
+        ));
+    }
+    let mut missing_timestamp = original.clone();
+    missing_timestamp.payload["activity"]["occurred_at"] = json!(null);
+    let origin_without_timestamp = ActorLinkOrigin {
+        source_event: missing_timestamp.clone(),
+        ..origin.clone()
+    };
+    assert!(matches!(
+        replay_continuation_event(
+            actor.clone(),
+            4,
+            &conversation,
+            missing_timestamp,
+            &origin_without_timestamp
+        ),
+        Err(BotError::Forbidden)
+    ));
     let mut changed = original.clone();
     changed.payload["activity"]["kind"]["text"] = json!("rewritten");
     assert!(matches!(

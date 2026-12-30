@@ -49,4 +49,41 @@ pub fn check_continuation_route(current: ContinuationRoute, retained: Continuati
     assert(actual == equal && accepted && !generation && !agent && !worktree && !conversation); // checks continuation_route_rule with setup_event_flow_cases::check_continuation_route in bot_setup::bot_setup_continuation_preserves_original_event_and_route
 }
 
+pub fn check_continuation_event_identity(
+    current: ContinuationEventIdentity, retained: ContinuationEventIdentity,
+) {
+    let ghost same_provider = match (current.provider_conversation, retained.provider_conversation) {
+        (Some(left), Some(right)) => left@ == right@,
+        (None, None) => true,
+        _ => false,
+    };
+    let ghost equal = same_provider && current.source@ == retained.source@
+        && current.conversation@ == retained.conversation@ && current.event@ == retained.event@
+        && current.reference@ == retained.reference@;
+    let actual = continuation_event_identity_matches(current, retained);
+    let identity = ContinuationEventIdentity {
+        provider_conversation: Some("external"), source: "source", conversation: "chat",
+        event: "event", reference: "retained",
+    };
+    let accepted = continuation_event_identity_matches(identity, identity);
+    let refused = continuation_event_identity_matches(
+        ContinuationEventIdentity { reference: "new", ..identity },
+        identity,
+    );
+    assert(actual == equal && accepted && !refused); // checks continuation_event_identity_rule with setup_event_flow_cases::check_continuation_event_identity in bot_setup::bot_setup_continuation_preserves_original_event_and_route
+}
+
+pub fn check_continuation_timestamp(matches: bool, timestamp: Option<&str>) {
+    let actual = continuation_timestamp(matches, timestamp);
+    let accepted = continuation_timestamp(true, Some("2026-09-22T07:04:02Z"));
+    let changed = continuation_timestamp(false, Some("2026-09-22T07:04:02Z"));
+    let missing = continuation_timestamp(true, None);
+    assert((match (matches, timestamp, actual) {
+        (true, Some(given), Some(replayed)) => replayed@ == given@,
+        (false, _, None) | (true, None, None) => true,
+        _ => false,
+    }) && (accepted matches Some(value) && value@ == "2026-09-22T07:04:02Z"@)
+        && changed is None && missing is None); // checks continuation_timestamp_rule with setup_event_flow_cases::check_continuation_timestamp in bot_setup::bot_setup_continuation_preserves_original_event_and_route
+}
+
 }

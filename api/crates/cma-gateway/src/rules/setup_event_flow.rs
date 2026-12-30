@@ -51,3 +51,38 @@ pub fn continuation_route_matches(
         && field_matches(Some(current.worktree), Some(retained.worktree))
         && field_matches(Some(current.conversation), Some(retained.conversation))
 }
+
+/// Exact provider and transport identity retained with the original activity.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct ContinuationEventIdentity<'a> {
+    pub provider_conversation: Option<&'a str>,
+    pub source: &'a str,
+    pub conversation: &'a str,
+    pub event: &'a str,
+    pub reference: &'a str,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures continuation_event_identity_rule(current, retained, result)))]
+pub fn continuation_event_identity_matches(
+    current: ContinuationEventIdentity<'_>,
+    retained: ContinuationEventIdentity<'_>,
+) -> bool {
+    field_matches(
+        current.provider_conversation,
+        retained.provider_conversation,
+    ) && field_matches(Some(current.source), Some(retained.source))
+        && field_matches(Some(current.conversation), Some(retained.conversation))
+        && field_matches(Some(current.event), Some(retained.event))
+        && field_matches(Some(current.reference), Some(retained.reference))
+}
+
+/// Use the timestamp only when the original JSON payload is unchanged.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures continuation_timestamp_rule(payload_matches, timestamp, result)))]
+pub fn continuation_timestamp(payload_matches: bool, timestamp: Option<&str>) -> Option<&str> {
+    if payload_matches {
+        timestamp
+    } else {
+        None
+    }
+}
