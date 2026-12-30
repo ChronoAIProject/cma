@@ -103,7 +103,7 @@ fn identity(
     owner: &SubjectId,
     agent: &AgentId,
     sequence: u64,
-) -> Result<String, serde_json::Error> {
+) -> Result<String, layer2_core::profiles::ProfileError> {
     layer2_core::profiles::content_digest(&(owner, agent, sequence))
 }
 
