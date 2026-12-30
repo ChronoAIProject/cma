@@ -21,6 +21,18 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("rules_spec.rs");
 
+// Ordinary Rust erases these proof hints. The specification imports Verus's macro.
+mod proof_annotations {
+    #[allow(unused_macros)]
+    macro_rules! proof {
+        ($($tokens:tt)*) => {};
+    }
+    pub(super) use proof;
+}
+
+#[allow(unused_imports)]
+use proof_annotations::*;
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum OpeningTask<T> {
     Pending(T),
@@ -602,6 +614,11 @@ pub fn erasure_operation_observed(required: Option<&str>, operations: &[String])
     ))]
     while index < operations.len() {
         if operations[index].as_str() == required {
+            proof! {
+                assert(operations@[index as int]@ == required@);
+                assert(exists |i: int| 0 <= i < operations@.len()
+                    && (#[trigger] operations@[i])@ == required@);
+            }
             return true;
         }
         index += 1;

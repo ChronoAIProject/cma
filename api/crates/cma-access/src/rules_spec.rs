@@ -1,4 +1,5 @@
 use cma_runtime_wire::resource_execution_protocol::{digest_text, number, opaque_id_text};
+use vstd::prelude::proof;
 
 verus! {
 

@@ -108,6 +108,12 @@ pub fn check_erasure_operation_observed() {
     let mut operations = Vec::new();
     operations.push("done".to_string());
     operations.push("last".to_string());
+    assert(operations@.len() == 2 && operations@[0]@ == "done"@ && operations@[1]@ == "last"@);
+    assert forall |i: int| 0 <= i < operations@.len() implies
+        (#[trigger] operations@[i])@ != "missing"@ by {
+        assert(i == 0 || i == 1);
+    };
+    assert(exists |i: int| 0 <= i < operations@.len() && (#[trigger] operations@[i])@ == "last"@);
     let missing = erasure_operation_observed(Some("missing"), operations.as_slice());
     assert(!missing); // checks erasure_operation_observed_result with check_erasure_operation_observed in execution_erasure::family_evidence_checks_generation_and_required_operations
     let observed = erasure_operation_observed(Some("last"), operations.as_slice());
