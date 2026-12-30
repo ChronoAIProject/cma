@@ -1861,3 +1861,21 @@ fn bound_profile_revisions_keep_the_exact_identity_and_missing_refusal() {
     assert_eq!(source.workspace(None), Err(ProfileStoreError::NotFound));
     assert_eq!(source.sandbox(None), Err(ProfileStoreError::NotFound));
 }
+
+#[test]
+fn bot_pin_plan_keeps_the_exact_read_order_and_coordinates() {
+    use cma_platform::rules::{bot_profile_pins, BotProfilePin};
+
+    assert_eq!(
+        bot_profile_pins(
+            ("sandbox", 1, "sd"),
+            ("workspace", 2, "wd"),
+            ("agent", 3, "ad")
+        ),
+        [
+            BotProfilePin::Sandbox(("sandbox", 1, "sd")),
+            BotProfilePin::Workspace(("workspace", 2, "wd")),
+            BotProfilePin::Agent(("agent", 3, "ad")),
+        ]
+    );
+}

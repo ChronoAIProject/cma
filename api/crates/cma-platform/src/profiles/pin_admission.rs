@@ -5,7 +5,7 @@ use mongodb::{
     ClientSession, Database,
 };
 
-use crate::rules::profile_pin_digest_matches;
+use crate::rules::{bot_profile_pins, profile_pin_digest_matches, BotProfilePin};
 
 use super::{
     AgentProfileRevision, ProfileStoreError, SandboxProfileRevision, WorkspaceProfileRevision,
@@ -27,6 +27,7 @@ pub struct ProfilePinAdmission<'a> {
 
 impl ProfilePinAdmission<'_> {
     /// Validate the supplied Sandbox, Workspace and Agent pins in their caller order.
+    // formal: blocked — The MongoDB driver supplies each revision and fence receipt. | rules::bot_profile_pins, rules::profile_pin_digest_matches
     pub async fn bot_profiles(
         &self,
         sandbox: (&str, u32, &str),
@@ -34,13 +35,23 @@ impl ProfilePinAdmission<'_> {
         agent: (&str, u32, &str),
         session: &mut ClientSession,
     ) -> mongodb::error::Result<bool> {
-        Ok(self
-            .sandbox(sandbox.0, sandbox.1, Some(sandbox.2), session)
-            .await?
-            && self
-                .workspace(workspace.0, workspace.1, Some(workspace.2), session)
-                .await?
-            && self.agent(agent.0, agent.1, Some(agent.2), session).await?)
+        for pin in bot_profile_pins(sandbox, workspace, agent) {
+            let available = match pin {
+                BotProfilePin::Sandbox((id, revision, digest)) => {
+                    self.sandbox(id, revision, Some(digest), session).await?
+                }
+                BotProfilePin::Workspace((id, revision, digest)) => {
+                    self.workspace(id, revision, Some(digest), session).await?
+                }
+                BotProfilePin::Agent((id, revision, digest)) => {
+                    self.agent(id, revision, Some(digest), session).await?
+                }
+            };
+            if !available {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     // formal: blocked — MongoDB session reads supply the exact revision and fence evidence. | rules::profile_pin_digest_matches

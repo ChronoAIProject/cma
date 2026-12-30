@@ -76,6 +76,7 @@ pub async fn owned_initial_profile(
 
 // formal: core — Borrow every content field and every skill field in the stored order. | rules::agent_profile_content_matches
 fn content_matches(expected: &AgentProfileContent, observed: &AgentProfileContent) -> bool {
+    // formal: no decision — Borrow each skill's source, identifier and version in stored order.
     fn skills(content: &AgentProfileContent) -> Vec<(u8, &str, Option<&str>)> {
         content
             .skills
@@ -89,6 +90,7 @@ fn content_matches(expected: &AgentProfileContent, observed: &AgentProfileConten
             )
             .collect()
     }
+    // formal: no decision — Borrow the original scalar content fields and carry the supplied skill view.
     fn view<'a>(
         content: &'a AgentProfileContent,
         skills: &'a [(u8, &'a str, Option<&'a str>)],

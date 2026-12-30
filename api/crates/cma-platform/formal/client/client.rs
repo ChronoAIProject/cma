@@ -2232,4 +2232,15 @@ pub fn check_required_bound_profile(content: u64, missing: u8) {
     assert(exact == Ok(21));
 }
 
+pub fn check_bot_profile_pins(
+    sandbox: (&str, u32, &str), workspace: (&str, u32, &str), agent: (&str, u32, &str),
+) {
+    let reads = bot_profile_pins(sandbox, workspace, agent);
+    assert(reads@[0] == BotProfilePin::Sandbox(sandbox)); // checks bot_profile_pin_order with check_bot_profile_pins in bot_pin_plan_keeps_the_exact_read_order_and_coordinates
+    assert(reads@[1] == BotProfilePin::Workspace(workspace));
+    assert(reads@[2] == BotProfilePin::Agent(agent));
+    let literal = bot_profile_pins(("s", 1, "sd"), ("w", 2, "wd"), ("a", 3, "ad"));
+    assert(literal@[1] == BotProfilePin::Workspace(("w", 2, "wd")));
+}
+
 }

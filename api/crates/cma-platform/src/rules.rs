@@ -2567,3 +2567,25 @@ pub fn require_bound_profile<T, E>(content: Option<T>, missing: E) -> Result<T, 
         None => Err(missing),
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum BotProfilePin<'a> {
+    Sandbox((&'a str, u32, &'a str)),
+    Workspace((&'a str, u32, &'a str)),
+    Agent((&'a str, u32, &'a str)),
+}
+
+/// Inherited Sandbox and Workspace reads precede the declared Agent pin.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures bot_profile_pin_order(sandbox, workspace, agent, result@)))]
+pub fn bot_profile_pins<'a>(
+    sandbox: (&'a str, u32, &'a str),
+    workspace: (&'a str, u32, &'a str),
+    agent: (&'a str, u32, &'a str),
+) -> [BotProfilePin<'a>; 3] {
+    [
+        BotProfilePin::Sandbox(sandbox),
+        BotProfilePin::Workspace(workspace),
+        BotProfilePin::Agent(agent),
+    ]
+}

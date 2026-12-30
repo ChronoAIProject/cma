@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1383,3 +1383,3 @@
+     &&& reads.len() == 3
+-    &&& reads[0] == BotProfilePin::Sandbox(sandbox)
++    &&& reads[0] is Sandbox
+     &&& reads[1] == BotProfilePin::Workspace(workspace)

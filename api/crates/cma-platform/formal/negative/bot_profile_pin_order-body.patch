@@ -1,0 +1,8 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2586,4 +2586,4 @@
+     [
++        BotProfilePin::Workspace(workspace),
+         BotProfilePin::Sandbox(sandbox),
+-        BotProfilePin::Workspace(workspace),
+         BotProfilePin::Agent(agent),

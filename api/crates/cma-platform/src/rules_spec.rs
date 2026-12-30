@@ -1374,4 +1374,16 @@ pub open spec fn required_bound_profile<T, E>(
     }
 }
 
+pub open spec fn bot_profile_pin_order<'a>(
+    sandbox: (&'a str, u32, &'a str),
+    workspace: (&'a str, u32, &'a str),
+    agent: (&'a str, u32, &'a str),
+    reads: Seq<BotProfilePin<'a>>,
+) -> bool {
+    &&& reads.len() == 3
+    &&& reads[0] == BotProfilePin::Sandbox(sandbox)
+    &&& reads[1] == BotProfilePin::Workspace(workspace)
+    &&& reads[2] == BotProfilePin::Agent(agent)
+}
+
 }
