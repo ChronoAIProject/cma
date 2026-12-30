@@ -47,7 +47,7 @@ fn only_a_pending_preparation_attempt_records_terminal_failure() {
         detail: "saved failure detail".into(),
     };
     assert!(record_failed_preparation_attempt(&mut workspace, &failure).is_ok());
-    workspace.work.prepare_recovery = Some(WorkspacePrepareRecovery {
+    workspace.work.prepare_recovery = Some(Box::new(WorkspacePrepareRecovery {
         binding_sha256: "b".repeat(64),
         original: WorkspaceRequest::new(
             "workspace:workspace-original:prepare:v1",
@@ -56,7 +56,7 @@ fn only_a_pending_preparation_attempt_records_terminal_failure() {
             RuntimeWorkspaceSource::Init,
         ),
         attempts: Vec::new(),
-    });
+    }));
     assert!(matches!(
         record_failed_preparation_attempt(&mut workspace, &failure),
         Err(SandboxStoreError::WorkspaceRecoveryConflict),
