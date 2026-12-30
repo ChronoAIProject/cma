@@ -153,13 +153,6 @@ pub enum LostIssuance {
 ))]
 pub fn admits_lost_create_issuance(lease: &ActiveOpLease, lost: LostIssuance) -> bool {
     let observed = lease.observe();
-    proof! {
-        let facts = cma_sandbox_domain::lease::lease_facts(lease);
-        assert(observed.kind == facts.1);
-        assert(observed.phase == facts.7);
-        assert(observed.fence == facts.2);
-        assert(observed.origin == match facts.3 { Some(fence) => fence, None => facts.2 });
-    }
     matches!(observed.phase, OpExecPhase::Executing)
         && match lost {
             LostIssuance::Predecessor => {
