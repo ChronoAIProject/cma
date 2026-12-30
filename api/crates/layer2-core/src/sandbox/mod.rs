@@ -88,7 +88,7 @@ mod agent_worktree_recovery;
 pub mod answer_deliverables;
 mod owner_agent_restart;
 pub use agent_service::{AgentRestartControl, AgentRestartObservation, AgentRestartService};
-pub pub(crate) use cma_sandbox_domain::work_retry;
+pub use cma_sandbox_domain::work_retry;
 pub use agent_worktree_recovery::{
     plan_agent_worktree_recovery, worktree_add_cleanup_debt, AgentWorktreeRecovery,
     AgentWorktreeRecoveryContext, AgentWorktreeRecoveryMutation,
