@@ -94,7 +94,18 @@ pub fn check_created_routes(expected: &str, actual: &[String]) {
 }
 
 
-pub fn check_cleanup_route_key() {
+pub fn check_cleanup_route_key(mut discovered: Vec<String>, retained: Option<&str>) {
+    let ghost before = discovered@;
+    append_cleanup_route_key(&mut discovered, retained);
+    let ghost after = discovered@;
+    let ghost ordered = before.len() <= after.len()
+        && (forall |index: int| 0 <= index < before.len() ==> after[index] == before[index]);
+    let ghost exact = match retained {
+        Some(key) if !(exists |index: int| 0 <= index < before.len() && before[index]@ == key@) =>
+            after.len() == before.len() + 1 && after[before.len() as int]@ == key@,
+        _ => after == before,
+    };
+
     let mut keys = vec!["listed".to_owned()];
     append_cleanup_route_key(&mut keys, Some("retained"));
     let ghost appended = keys@.len() == 2 && keys@[0]@ == "listed"@ && keys@[1]@ == "retained"@;
@@ -102,7 +113,7 @@ pub fn check_cleanup_route_key() {
     append_cleanup_route_key(&mut keys, None);
     proof { reveal_strlit("listed"); reveal_strlit("retained"); }
     let ghost kept = keys@.len() == 2 && keys@[0]@ == "listed"@ && keys@[1]@ == "retained"@;
-    assert(appended && kept); // checks cleanup_route_key_rule with worker_cases::check_cleanup_route_key in bot_worker::cleanup_sends_discovered_then_missing_retained_route_keys
+    assert(ordered && exact && appended && kept); // checks cleanup_route_key_rule with worker_cases::check_cleanup_route_key in bot_worker::cleanup_sends_discovered_then_missing_retained_route_keys
 }
 
 }
