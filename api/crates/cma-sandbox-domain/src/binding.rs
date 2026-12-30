@@ -4,6 +4,7 @@ pub mod endpoint;
 #[path = "sandbox/binding/error.rs"]
 pub mod error;
 pub mod profile;
+mod profile_rules;
 pub mod retained_authority;
 pub mod transfer_identity;
 pub mod validation;
