@@ -6,6 +6,7 @@ mod agent_log_publication;
 mod agent_reply_preview;
 pub mod checkpoint;
 mod sequence;
+pub mod task_template;
 mod title_sanitize;
 
 pub use agent_log_publication::AgentLogPublicationIdentity;

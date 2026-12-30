@@ -18,6 +18,7 @@ pub fn compile_task_template(
     id: &str,
     version: u32,
     fields: &BTreeMap<String, String>,
+    max_message_bytes: usize,
 ) -> Result<String, TaskTemplateError> {
     let error = |code| TaskTemplateError::new(code, None);
     if ![1, 2].contains(&version) && (id, version) != ("website", 3) {
@@ -58,7 +59,7 @@ pub fn compile_task_template(
                 Some(name),
             ));
         }
-        if value.len() > super::MAX_FIRST_MESSAGE_BYTES {
+        if value.len() > max_message_bytes {
             return Err(error("task_template_message_too_large"));
         }
     }
@@ -102,12 +103,8 @@ pub fn compile_task_template(
         ),
         _ => unreachable!("template id was validated"),
     };
-    if message.len() > super::MAX_FIRST_MESSAGE_BYTES {
+    if message.len() > max_message_bytes {
         return Err(error("task_template_message_too_large"));
     }
     Ok(message)
 }
-
-#[cfg(test)]
-#[path = "task_template_tests.rs"]
-mod tests;

@@ -39,7 +39,26 @@ pub mod task_acceptance;
 #[cfg(test)]
 mod task_acceptance_tests;
 pub mod task_experience;
-pub mod task_template;
+pub mod task_template {
+    use std::collections::BTreeMap;
+
+    pub use cma_conversation_domain::task_template::TaskTemplateError;
+
+    pub fn compile_task_template(
+        id: &str,
+        version: u32,
+        fields: &BTreeMap<String, String>,
+    ) -> Result<String, TaskTemplateError> {
+        cma_conversation_domain::task_template::compile_task_template(
+            id,
+            version,
+            fields,
+            super::MAX_FIRST_MESSAGE_BYTES,
+        )
+    }
+}
+#[cfg(test)]
+mod task_template_tests;
 pub use agent_preferences::{AgentInstructionPolicy, AgentPreferences, AgentPreferencesUpdate};
 mod agent_settings_authority;
 pub use agent_live_skills::{AgentSkillInstallStatus, AgentSkillInstallation};
