@@ -21,9 +21,10 @@ verus! {
     }
 
 pub open spec fn startup_receiver_operation_rule(
-    is_sandbox: bool, executing: bool, create_or_revive: bool, result: bool,
+    is_sandbox: bool, phase: OpExecPhase, kind: MajorOpKind, result: bool,
 ) -> bool {
-    result == (is_sandbox && executing && create_or_revive)
+    result == (is_sandbox && phase is Executing
+        && (kind is ProvisionSandbox || kind is ClaimPreparedSandbox || kind is ReviveSandbox))
 }
 
 pub open spec fn startup_receiver_opt_in_rule(

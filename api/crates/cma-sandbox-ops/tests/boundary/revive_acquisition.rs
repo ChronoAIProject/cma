@@ -49,11 +49,18 @@ fn startup_receiver_needs_executing_sandbox_and_live_coverage() {
         startup_receiver_operation, startup_receiver_opt_in, STARTUP_RECEIVER_REFRESH_MS,
     };
 
+    use cma_sandbox_domain::lease::{
+        MajorOpKind::{ClaimPreparedSandbox, PauseSandbox, ProvisionSandbox, ReviveSandbox},
+        OpExecPhase::{Executing, FencingRollback},
+    };
+
     assert_eq!(STARTUP_RECEIVER_REFRESH_MS, 4_000);
-    assert!(startup_receiver_operation(true, true, true));
-    assert!(!startup_receiver_operation(true, false, true));
-    assert!(!startup_receiver_operation(true, true, false));
-    assert!(!startup_receiver_operation(false, true, true));
+    for kind in [ProvisionSandbox, ClaimPreparedSandbox, ReviveSandbox] {
+        assert!(startup_receiver_operation(true, Executing, kind));
+        assert!(!startup_receiver_operation(true, FencingRollback, kind));
+        assert!(!startup_receiver_operation(false, Executing, kind));
+    }
+    assert!(!startup_receiver_operation(true, Executing, PauseSandbox));
     assert!(!startup_receiver_opt_in(true, 3_999));
     assert!(!startup_receiver_opt_in(false, 4_000));
     assert!(startup_receiver_opt_in(true, 4_000));

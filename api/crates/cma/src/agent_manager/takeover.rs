@@ -58,13 +58,8 @@ impl CustodyRequest<'_> {
         };
         startup_receiver_operation(
             ctx.resource == OperationResource::Sandbox,
-            ctx.lease.phase == OpExecPhase::Executing,
-            matches!(
-                ctx.lease.op_kind,
-                MajorOpKind::ProvisionSandbox
-                    | MajorOpKind::ClaimPreparedSandbox
-                    | MajorOpKind::ReviveSandbox
-            ),
+            ctx.lease.phase,
+            ctx.lease.op_kind,
         )
     }
 

@@ -2,6 +2,6 @@
 +++ b/src/revive_acquisition_spec.rs
 @@ -25,3 +25,3 @@
  ) -> bool {
--    result == (is_sandbox && executing && create_or_revive)
-+    result ==> (is_sandbox && executing && create_or_revive)
- }
+-    result == (is_sandbox && phase is Executing
++    result ==> (is_sandbox && phase is Executing
+         && (kind is ProvisionSandbox || kind is ClaimPreparedSandbox || kind is ReviveSandbox))

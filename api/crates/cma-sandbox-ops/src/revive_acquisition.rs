@@ -1,5 +1,7 @@
 //! Admission and refresh decisions for a late Revive receiver.
 
+use cma_sandbox_domain::lease::{MajorOpKind, OpExecPhase};
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -60,16 +62,19 @@ pub fn admits_late_revive_acquisition(
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const STARTUP_RECEIVER_REFRESH_MS: u64 = 4_000;
 
-/// Rule — Only a fenced, executing Create or Revive can request the startup offer.
+/// Rule — Only an executing Sandbox provision, prepared claim or Revive can request the startup offer.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
-    startup_receiver_operation_rule(is_sandbox, executing, create_or_revive, result)
+    startup_receiver_operation_rule(is_sandbox, phase, kind, result)
 ))]
-pub fn startup_receiver_operation(
-    is_sandbox: bool,
-    executing: bool,
-    create_or_revive: bool,
-) -> bool {
-    is_sandbox && executing && create_or_revive
+pub fn startup_receiver_operation(is_sandbox: bool, phase: OpExecPhase, kind: MajorOpKind) -> bool {
+    is_sandbox
+        && matches!(phase, OpExecPhase::Executing)
+        && matches!(
+            kind,
+            MajorOpKind::ProvisionSandbox
+                | MajorOpKind::ClaimPreparedSandbox
+                | MajorOpKind::ReviveSandbox
+        )
 }
 
 /// Rule — Request the startup offer only when the visible grant reaches the refresh floor.

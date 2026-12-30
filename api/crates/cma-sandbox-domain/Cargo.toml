@@ -686,6 +686,11 @@ text = "Use the shared lifecycle, admission, placement, authorization, capacity,
 crates = ["cma-access", "cma-core-store", "cma-conversation-service", "cma-operation-runner", "cma-ops", "cma-pools", "cma-usage", "layer2-core"]
 
 [[package.metadata.cma.use_when]]
+check = "callers"
+text = "Use the retained operation kind and execution phase to qualify a Sandbox startup receiver."
+crates = ["cma-sandbox-ops"]
+
+[[package.metadata.cma.use_when]]
 check = "person"
 text = "Read recorded lifecycle status for Agent Manager usage metering and report filters."
 
