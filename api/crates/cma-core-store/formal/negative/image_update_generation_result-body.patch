@@ -1,0 +1,5 @@
+--- a/src/sandbox_transactions/image_update_permit.rs
++++ b/src/sandbox_transactions/image_update_permit.rs
+@@ -307,1 +307,1 @@
+-            Self::StartAnchor => PermitGeneration::StoppedTarget,
++            Self::StartAnchor => PermitGeneration::Target,

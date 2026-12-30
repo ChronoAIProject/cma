@@ -11,8 +11,8 @@ use cma_am_mongo_primitives::guarded::{
 };
 pub(crate) use cma_core_store::sandbox_transactions::image_update_permit::ImageUpdateEffect;
 use cma_core_store::sandbox_transactions::image_update_permit::{
-    predecessor_matches, replay_stored_permit, transition_predecessor, PredecessorIdentity,
-    TransitionIdentity,
+    predecessor_matches, replay_stored_permit, rollback_reservation_valid, transition_predecessor,
+    PermitGeneration, PredecessorIdentity, TransitionIdentity,
 };
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer3_adapter::{RetainedStartupPolicyPredecessor, RuntimeTransitionPermit};
@@ -270,18 +270,16 @@ pub(super) fn validate_permit(
     effect: ImageUpdateEffect,
     permit: Option<&ImageUpdatePermit>,
 ) -> Result<(), ApplyError> {
-    let generation = match effect {
-        ImageUpdateEffect::SuspendOriginal
-        | ImageUpdateEffect::SuspendRollbackSource
-        | ImageUpdateEffect::StartTarget => target.original_provider_generation(sandbox)?,
-        ImageUpdateEffect::SuspendTarget => target.generation,
-        ImageUpdateEffect::StartAnchor => {
+    let generation = match effect.generation_source() {
+        PermitGeneration::Original => target.original_provider_generation(sandbox)?,
+        PermitGeneration::Target => target.generation,
+        PermitGeneration::StoppedTarget => {
             rollback
                 .ok_or_else(conflict)?
                 .target_finality
                 .suspended_generation
         }
-        ImageUpdateEffect::SuspendAnchor => rollback.ok_or_else(conflict)?.generation,
+        PermitGeneration::Anchor => rollback.ok_or_else(conflict)?.generation,
     };
     let uid = sandbox
         .lifecycle
@@ -373,8 +371,7 @@ pub(super) fn read_rollback(
         .map(|value| {
             let leg = bson::deserialize_from_bson::<ImageUpdateRollback>(value.clone())
                 .map_err(|error| corrupt(error.to_string()))?;
-            if Some(leg.generation) != target.generation.checked_add(1)
-                || leg.deadline_at_ms <= 0
+            if !rollback_reservation_valid(target.generation, leg.generation, leg.deadline_at_ms)
                 || !leg
                     .target_finality
                     .matches(target, target.original_provider_generation(sandbox)?)

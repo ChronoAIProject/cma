@@ -117,6 +117,13 @@ items = [
     "sandbox_transactions::image_update_permit::PredecessorIdentity::generation",
     "sandbox_transactions::image_update_permit::PredecessorIdentity::home",
     "sandbox_transactions::image_update_permit::predecessor_matches",
+    "sandbox_transactions::image_update_permit::PermitGeneration",
+    "sandbox_transactions::image_update_permit::PermitGeneration::Original",
+    "sandbox_transactions::image_update_permit::PermitGeneration::Target",
+    "sandbox_transactions::image_update_permit::PermitGeneration::StoppedTarget",
+    "sandbox_transactions::image_update_permit::PermitGeneration::Anchor",
+    "sandbox_transactions::image_update_permit::ImageUpdateEffect::generation_source",
+    "sandbox_transactions::image_update_permit::rollback_reservation_valid",
 ]
 
 [[package.metadata.cma.does_not]]

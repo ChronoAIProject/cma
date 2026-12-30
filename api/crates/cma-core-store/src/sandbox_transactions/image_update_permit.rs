@@ -285,3 +285,33 @@ pub fn predecessor_matches(
         && observed.home == expected.home
         && observed_image == image
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum PermitGeneration {
+    Original,
+    Target,
+    StoppedTarget,
+    Anchor,
+}
+
+impl ImageUpdateEffect {
+    /// Identify the exact provider generation that can receive the effect.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures image_update_generation_result(self, result)))]
+    pub fn generation_source(self) -> PermitGeneration {
+        match self {
+            Self::SuspendOriginal | Self::SuspendRollbackSource | Self::StartTarget => {
+                PermitGeneration::Original
+            }
+            Self::SuspendTarget => PermitGeneration::Target,
+            Self::StartAnchor => PermitGeneration::StoppedTarget,
+            Self::SuspendAnchor => PermitGeneration::Anchor,
+        }
+    }
+}
+
+/// The reserved rollback generation must be the immediate successor and have a positive deadline.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures image_update_rollback_bounds_result(target, reserved, deadline, result)))]
+pub fn rollback_reservation_valid(target: u64, reserved: u64, deadline: i64) -> bool {
+    target.checked_add(1) == Some(reserved) && deadline > 0
+}

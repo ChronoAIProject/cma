@@ -104,4 +104,15 @@ pub open spec fn image_update_predecessor_result(
         }))
 }
 
+
+pub open spec fn image_update_generation_result(effect: ImageUpdateEffect, source: PermitGeneration) -> bool {
+    &&& (source is Target) == (effect is SuspendTarget)
+    &&& (source is StoppedTarget) == (effect is StartAnchor)
+    &&& (source is Anchor) == (effect is SuspendAnchor)
+}
+
+pub open spec fn image_update_rollback_bounds_result(target: u64, reserved: u64, deadline: i64, result: bool) -> bool {
+    result == (reserved as int == target as int + 1 && deadline > 0)
+}
+
 }

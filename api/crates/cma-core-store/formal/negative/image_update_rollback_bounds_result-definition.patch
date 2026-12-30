@@ -1,0 +1,6 @@
+--- a/src/sandbox_transactions/image_update_permit_spec.rs
++++ b/src/sandbox_transactions/image_update_permit_spec.rs
+@@ -115,1 +115,2 @@
+-    result == (reserved as int == target as int + 1 && deadline > 0)
++    result == (reserved as int == target as int + 1 && deadline > 0)
++        || (result && reserved as int == target as int + 1 && deadline == 0)

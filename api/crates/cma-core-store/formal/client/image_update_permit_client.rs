@@ -1,5 +1,6 @@
 use cma_core_store::sandbox_transactions::image_update_permit::{
-    predecessor_matches, replay_stored_permit, transition_predecessor, ImageUpdateEffect,
+    predecessor_matches, replay_stored_permit, rollback_reservation_valid, transition_predecessor,
+    ImageUpdateEffect,
     PermitDeadline, PermitRoute, PredecessorIdentity, RefreshFields, TransitionIdentity,
 };
 use cma_sandbox_domain::lease::{MajorOpKind, OpExecPhase};
@@ -125,6 +126,28 @@ fn predecessor_checks_home_and_selects_image(expected: PredecessorIdentity, vers
     let checked_version = predecessor_matches(retained, wrong_version, "old", 8, "new", "old");
     let identity = predecessor_matches(expected, retained, "old", 8, "new", "old");
     assert(exact_target && exact_original && !wrong_image && !wrong_home && (checked_version <==> version@ == "8"@) && (identity ==> retained.home@ == expected.home@ && retained.uid@ == expected.uid@ && retained.generation == expected.generation)); // checks image_update_predecessor_result with image_update_permit_client::predecessor_checks_home_and_selects_image in image_update_permit::predecessor_retains_home_and_original_or_target_image
+}
+
+
+fn generation_tracks_the_provider_leg(effect: ImageUpdateEffect) {
+    let source = effect.generation_source();
+    let suspend_original = ImageUpdateEffect::SuspendOriginal.generation_source();
+    let suspend_rollback_source = ImageUpdateEffect::SuspendRollbackSource.generation_source();
+    let start_target = ImageUpdateEffect::StartTarget.generation_source();
+    let stop_target = ImageUpdateEffect::SuspendTarget.generation_source();
+    let start_anchor = ImageUpdateEffect::StartAnchor.generation_source();
+    let stop_anchor = ImageUpdateEffect::SuspendAnchor.generation_source();
+    assert((source is Original) <==> (effect is SuspendOriginal || effect is SuspendRollbackSource || effect is StartTarget));
+    assert(suspend_original is Original && suspend_rollback_source is Original && start_target is Original && stop_target is Target && start_anchor is StoppedTarget && stop_anchor is Anchor); // checks image_update_generation_result with image_update_permit_client::generation_tracks_the_provider_leg in image_update_permit::generation_source_is_exact_for_all_six_provider_legs
+}
+
+fn rollback_bounds_require_the_next_generation_and_positive_deadline(target: u64, reserved: u64, cutoff: i64) {
+    let result = rollback_reservation_valid(target, reserved, cutoff);
+    let positive = rollback_reservation_valid(u64::MAX - 1, u64::MAX, 1);
+    let expired = rollback_reservation_valid(7, 8, 0);
+    let gap = rollback_reservation_valid(7, 9, 1);
+    let overflow = rollback_reservation_valid(u64::MAX, 0, 1);
+    assert((result <==> (reserved as int == target as int + 1 && cutoff > 0)) && positive && !expired && !gap && !overflow); // checks image_update_rollback_bounds_result with image_update_permit_client::rollback_bounds_require_the_next_generation_and_positive_deadline in image_update_permit::rollback_reservation_requires_exact_successor_and_positive_deadline
 }
 
 }

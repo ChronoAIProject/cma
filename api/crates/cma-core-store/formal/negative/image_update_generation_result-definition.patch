@@ -1,0 +1,5 @@
+--- a/src/sandbox_transactions/image_update_permit_spec.rs
++++ b/src/sandbox_transactions/image_update_permit_spec.rs
+@@ -110,1 +110,1 @@
+-    &&& (source is StoppedTarget) == (effect is StartAnchor)
++    &&& (source is StoppedTarget) ==> (effect is StartAnchor)

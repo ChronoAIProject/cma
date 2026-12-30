@@ -232,3 +232,41 @@ fn predecessor_retains_home_and_original_or_target_image() {
         ));
     }
 }
+
+#[test]
+fn generation_source_is_exact_for_all_six_provider_legs() {
+    use cma_core_store::sandbox_transactions::image_update_permit::PermitGeneration;
+    use ImageUpdateEffect::*;
+
+    for effect in [SuspendOriginal, SuspendRollbackSource, StartTarget] {
+        assert!(matches!(
+            effect.generation_source(),
+            PermitGeneration::Original
+        ));
+    }
+    assert!(matches!(
+        SuspendTarget.generation_source(),
+        PermitGeneration::Target
+    ));
+    assert!(matches!(
+        StartAnchor.generation_source(),
+        PermitGeneration::StoppedTarget
+    ));
+    assert!(matches!(
+        SuspendAnchor.generation_source(),
+        PermitGeneration::Anchor
+    ));
+}
+
+#[test]
+fn rollback_reservation_requires_exact_successor_and_positive_deadline() {
+    use cma_core_store::sandbox_transactions::image_update_permit::rollback_reservation_valid;
+
+    assert!(rollback_reservation_valid(7, 8, 1));
+    assert!(rollback_reservation_valid(u64::MAX - 1, u64::MAX, 1));
+    assert!(!rollback_reservation_valid(7, 8, 0));
+    assert!(!rollback_reservation_valid(7, 8, -1));
+    assert!(!rollback_reservation_valid(7, 7, 1));
+    assert!(!rollback_reservation_valid(7, 9, 1));
+    assert!(!rollback_reservation_valid(u64::MAX, 0, 1));
+}
