@@ -397,6 +397,12 @@ async fn metadata_rejects_foreign_duplicate_and_unsafe_broker_rows() {
     long_name.display_name = Some("x".repeat(257));
     let mut control_name = metadata();
     control_name.display_name = Some("GitHub\nprivate".into());
+    let mut unicode_control = metadata();
+    unicode_control.display_name = Some("GitHub\u{85}private".into());
+    let mut blank_name = metadata();
+    blank_name.display_name = Some("\u{2003}\u{3000}".into());
+    let mut over_bytes = metadata();
+    over_bytes.display_name = Some("é".repeat(129));
     for rows in [
         vec![foreign],
         vec![metadata(), metadata()],
@@ -404,6 +410,9 @@ async fn metadata_rejects_foreign_duplicate_and_unsafe_broker_rows() {
         vec![unexpected_url],
         vec![long_name],
         vec![control_name],
+        vec![unicode_control],
+        vec![blank_name],
+        vec![over_bytes],
     ] {
         fixture.broker.state.lock().unwrap().descriptions = rows;
         assert!(matches!(
@@ -414,6 +423,41 @@ async fn metadata_rejects_foreign_duplicate_and_unsafe_broker_rows() {
             Err(ServiceConnectionServiceError::Corrupt(_))
         ));
     }
+    for url in [
+        "http://nyx.example/services".to_owned(),
+        "https://".to_owned(),
+        "https://nyx.example/services?secret=token".to_owned(),
+        "https://nyx.example/services#fragment".to_owned(),
+        format!("https://nyx.example/{}", "x".repeat(2048)),
+    ] {
+        let mut invalid = metadata();
+        invalid.connection_mode = ServiceConnectionMode::Manual;
+        invalid.setup_url = Some(url);
+        fixture.broker.state.lock().unwrap().descriptions = vec![invalid];
+        assert_eq!(
+            fixture
+                .service
+                .describe_launch_services(&fixture.caller, &fixture.launch.id)
+                .await,
+            Err(ServiceConnectionServiceError::Corrupt(
+                "service connection metadata was not usable".into()
+            ))
+        );
+    }
+    let mut permitted = metadata();
+    permitted.display_name = Some("é".repeat(128));
+    permitted.connection_mode = ServiceConnectionMode::Manual;
+    let base = "https://nyx.example/";
+    permitted.setup_url = Some(format!("{base}{}", "x".repeat(2048 - base.len())));
+    fixture.broker.state.lock().unwrap().descriptions = vec![permitted.clone()];
+    assert_eq!(
+        fixture
+            .service
+            .describe_launch_services(&fixture.caller, &fixture.launch.id)
+            .await
+            .unwrap(),
+        vec![permitted]
+    );
     fixture.broker.state.lock().unwrap().descriptions.clear();
     assert!(fixture
         .service
@@ -426,6 +470,7 @@ async fn metadata_rejects_foreign_duplicate_and_unsafe_broker_rows() {
 struct RecordingStore {
     store: Arc<InMemoryLaunchStore>,
     calls: HandoffCalls,
+    concurrent_state: Mutex<Option<BrokerHandoffState>>,
 }
 
 #[async_trait]
@@ -538,6 +583,16 @@ impl ServiceConnectionStore for RecordingStore {
             .lock()
             .unwrap()
             .push(HandoffCall::Save(expected, value.state));
+        let concurrent_state = self.concurrent_state.lock().unwrap().take();
+        if let Some(state) = concurrent_state {
+            let mut concurrent = value;
+            concurrent.state = state;
+            let concurrent = self.store.save_handoff(expected, concurrent).await?;
+            return Err(LaunchStoreError::Conflict {
+                expected,
+                actual: concurrent.revision,
+            });
+        }
         self.store.save_handoff(expected, value).await
     }
 }
@@ -549,14 +604,15 @@ async fn recorded_handoff_reads_precede_creation_and_fenced_refresh() {
     let store = Arc::new(RecordingStore {
         store: fixture.store.clone(),
         calls: calls.clone(),
+        concurrent_state: Mutex::new(None),
     });
-    let service = ServiceConnectionService::new(store, fixture.broker.clone());
+    let service = ServiceConnectionService::new(store.clone(), fixture.broker.clone());
     let subject = &fixture.caller.subject;
     let launch = &fixture.launch.id;
     let github = ServiceId::new("github");
-    let request = request(&fixture, "github", "recorded-intent");
+    let creation = request(&fixture, "github", "recorded-intent");
     let created = service
-        .create(&fixture.caller, request.clone())
+        .create(&fixture.caller, creation.clone())
         .await
         .unwrap();
     assert_eq!(
@@ -569,7 +625,7 @@ async fn recorded_handoff_reads_precede_creation_and_fenced_refresh() {
         ]
     );
     assert_eq!(
-        service.create(&fixture.caller, request).await.unwrap(),
+        service.create(&fixture.caller, creation).await.unwrap(),
         created
     );
     assert_eq!(
@@ -595,7 +651,7 @@ async fn recorded_handoff_reads_precede_creation_and_fenced_refresh() {
         std::mem::take(&mut *calls.lock().unwrap()),
         [
             HandoffCall::Read(subject.clone(), created.id.clone()),
-            HandoffCall::Poll(subject.clone(), github),
+            HandoffCall::Poll(subject.clone(), github.clone()),
             HandoffCall::Save(1, BrokerHandoffState::Satisfied)
         ]
     );
@@ -609,5 +665,30 @@ async fn recorded_handoff_reads_precede_creation_and_fenced_refresh() {
     assert_eq!(
         std::mem::take(&mut *calls.lock().unwrap()),
         [HandoffCall::Read(subject.clone(), created.id)]
+    );
+
+    let second = service
+        .create(
+            &fixture.caller,
+            request(&fixture, "github", "recorded-conflict"),
+        )
+        .await
+        .unwrap();
+    calls.lock().unwrap().clear();
+    *store.concurrent_state.lock().unwrap() = Some(BrokerHandoffState::Failed);
+    let refreshed = service
+        .read_and_refresh(&fixture.caller, &second.id)
+        .await
+        .unwrap();
+    assert_eq!(refreshed.state, BrokerHandoffState::Failed);
+    assert_eq!(refreshed.revision, 2);
+    assert_eq!(
+        std::mem::take(&mut *calls.lock().unwrap()),
+        [
+            HandoffCall::Read(subject.clone(), second.id.clone()),
+            HandoffCall::Poll(subject.clone(), github),
+            HandoffCall::Save(1, BrokerHandoffState::Satisfied),
+            HandoffCall::Read(subject.clone(), second.id),
+        ]
     );
 }

@@ -1,10 +1,10 @@
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 
 use layer2_core::{
-    Authorization, Caller, Capability, Page, PublicIdentity, RegisteredUser, StoreError, SubjectId,
-    UserDirectory, UserDirectoryStore,
+    Authorization, Caller, Capability, LaunchId, Page, PublicIdentity, RegisteredUser, StoreError,
+    SubjectId, UserDirectory, UserDirectoryStore,
 };
 
 use cma_trigger::*;
@@ -293,6 +293,157 @@ async fn statistics_refuse_unknown_placements_and_counter_drift() {
     let error = service.statistics(&owner, &clean.id).await.unwrap_err();
     assert_eq!(error.code(), "stored_trigger_corrupt");
     assert!(error.to_string().contains("do not match"));
+}
+
+struct StatisticsStore {
+    rows: Vec<LaunchPlacementStats>,
+    reads: Mutex<Vec<TriggerId>>,
+}
+
+#[async_trait]
+impl LaunchStore for StatisticsStore {
+    async fn placement_stats(
+        &self,
+        trigger_id: &TriggerId,
+    ) -> Result<Vec<LaunchPlacementStats>, LaunchStoreError> {
+        self.reads.lock().unwrap().push(trigger_id.clone());
+        Ok(self.rows.clone())
+    }
+
+    async fn admit_launch(
+        &self,
+        _: LaunchAdmission,
+    ) -> Result<LaunchAdmissionResult, LaunchStoreError> {
+        panic!("unexpected admission")
+    }
+
+    async fn launch_by_command(
+        &self,
+        _: &SubjectId,
+        _: &PublicTriggerId,
+        _: &str,
+    ) -> Result<Option<Launch>, LaunchStoreError> {
+        panic!("unexpected command lookup")
+    }
+
+    async fn launch(
+        &self,
+        _: &LaunchId,
+        _: &SubjectId,
+    ) -> Result<Option<Launch>, LaunchStoreError> {
+        panic!("unexpected Launch lookup")
+    }
+
+    async fn list_launches(
+        &self,
+        _: &SubjectId,
+        _: &LaunchPageRequest,
+    ) -> Result<LaunchPage, LaunchStoreError> {
+        panic!("unexpected Launch listing")
+    }
+
+    async fn commit_launch(&self, _: LaunchCommit) -> Result<Launch, LaunchStoreError> {
+        panic!("unexpected commit")
+    }
+
+    async fn launch_events(
+        &self,
+        _: &LaunchId,
+        _: &SubjectId,
+        _: u64,
+        _: u16,
+    ) -> Result<Vec<LaunchEvent>, LaunchStoreError> {
+        panic!("unexpected event read")
+    }
+
+    async fn due_launches(&self, _: &str, _: u16) -> Result<Vec<LaunchId>, LaunchStoreError> {
+        panic!("unexpected work read")
+    }
+
+    async fn claim_launch(
+        &self,
+        _: &LaunchId,
+        _: &str,
+        _: String,
+        _: String,
+    ) -> Result<Option<Launch>, LaunchStoreError> {
+        panic!("unexpected claim")
+    }
+}
+
+#[tokio::test]
+async fn statistics_preserve_store_row_refusals_and_owner_scope() {
+    let seed = seed_profiles(Visibilities::default(), true).await;
+    let definitions = Arc::new(trigger_store(&seed));
+    let owner = publisher(seed.owner.clone());
+    let setup = TriggerService::new(
+        definitions.clone(),
+        Arc::new(InMemoryLaunchStore::new(definitions.clone())),
+        directory(Ok(None)),
+    );
+    let trigger = setup.create(&owner, content(seed.target)).await.unwrap();
+    let placement = setup
+        .create_placement(
+            &owner,
+            &trigger.id,
+            "https://example.com/placement".into(),
+            "Placement".into(),
+        )
+        .await
+        .unwrap();
+    let row = |placement_id, launches_total, agents_ready_total| LaunchPlacementStats {
+        placement_id,
+        launches_total,
+        agents_ready_total,
+    };
+    let cases = [
+        (
+            vec![
+                row(Some(placement.id.clone()), 2, 1),
+                row(Some(placement.id.clone()), 2, 1),
+                row(None, 0, 1),
+            ],
+            "Launch statistics contain a duplicate placement row",
+        ),
+        (
+            vec![
+                row(Some(placement.id.clone()), 2, 1),
+                row(Some(placement.id.clone()), 0, 1),
+            ],
+            "placement ready-Agent count exceeds its Launch count",
+        ),
+        (
+            vec![
+                row(None, 2, 1),
+                row(Some(PlacementId("plc_foreign".into())), 2, 1),
+                row(None, 2, 1),
+            ],
+            "Launch statistics reference unknown placement plc_foreign",
+        ),
+        (
+            vec![row(None, 2, 1), row(None, 2, 1)],
+            "Launch statistics contain duplicate unattributed rows",
+        ),
+    ];
+    for (rows, expected) in cases {
+        let store = Arc::new(StatisticsStore {
+            rows,
+            reads: Mutex::new(Vec::new()),
+        });
+        let service = TriggerService::new(definitions.clone(), store.clone(), directory(Ok(None)));
+        assert_eq!(
+            service
+                .statistics(&publisher(SubjectId::new("stranger")), &trigger.id)
+                .await,
+            Err(TriggerServiceError::NotFound)
+        );
+        assert!(store.reads.lock().unwrap().is_empty());
+        assert_eq!(
+            service.statistics(&owner, &trigger.id).await,
+            Err(TriggerServiceError::Corrupt(expected.into()))
+        );
+        assert_eq!(*store.reads.lock().unwrap(), vec![trigger.id.clone()]);
+    }
 }
 
 #[tokio::test]

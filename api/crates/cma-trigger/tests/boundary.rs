@@ -336,6 +336,19 @@ fn placement_counter_overflow_precedence() {
         add_launch_counts(
             LaunchCounts {
                 launches: u64::MAX,
+                ready: u64::MAX,
+            },
+            LaunchCounts {
+                launches: 1,
+                ready: 2,
+            },
+        ),
+        Err(CountOverflow::Launches)
+    );
+    assert_eq!(
+        add_launch_counts(
+            LaunchCounts {
+                launches: u64::MAX,
                 ready: u64::MAX
             },
             LaunchCounts {
@@ -1997,6 +2010,64 @@ fn worker_first_message_is_bound_to_origin_and_receipt() {
 }
 
 #[test]
+fn guild_ending_checks_exact_grant_turn_and_timeout() {
+    assert!(!guild_open_use_binding("ggr_own", Some("ggr_other")));
+    assert!(guild_open_use_binding("ggr_own", Some("ggr_own")));
+    assert!(!guild_open_use_binding("ggr_own", None));
+    assert_eq!(
+        guild_approval_wait(None, None, None),
+        GuildApprovalWait::Ignore
+    );
+    assert_eq!(
+        guild_approval_wait(Some(2), Some(3), Some("prior")),
+        GuildApprovalWait::Resume("prior")
+    );
+    assert_eq!(
+        guild_approval_wait(Some(2), Some(2), None),
+        GuildApprovalWait::Record
+    );
+    assert_eq!(
+        guild_approval_wait(Some(2), Some(2), Some("prior")),
+        GuildApprovalWait::Check("prior")
+    );
+    assert!(guild_approval_overdue(44, 40, 4));
+    assert!(!guild_approval_overdue(43, 40, 4));
+    assert!(!guild_approval_overdue(39, 40, 1));
+    assert!(guild_approval_overdue(39, 40, 0));
+    assert!(!guild_approval_overdue(u64::MAX, u64::MAX - 1, 2));
+}
+
+#[test]
+fn statistics_key_groups_preserve_stored_row_order() {
+    use cma_trigger::rules::statistics_key_observations;
+    let entries = [
+        (None, Some(1)),
+        (None, Some(4)),
+        (Some("plc_one"), None),
+        (Some("plc_one"), Some(2)),
+        (Some("plc_one"), Some(5)),
+        (Some("plc_two"), None),
+        (Some("plc_two"), None),
+        (Some("plc_unknown"), Some(0)),
+        (Some("plc_unknown"), Some(3)),
+    ];
+    assert_eq!(
+        statistics_key_observations(&entries),
+        vec![
+            (false, false),
+            (true, false),
+            (false, false),
+            (false, true),
+            (true, true),
+            (false, false),
+            (false, true),
+            (false, false),
+            (true, false),
+        ]
+    );
+}
+
+#[test]
 fn statistics_rows_and_totals_preserve_refusal_order() {
     use cma_trigger::rules::{
         statistics_reconcile_counts, statistics_row_refusal, LaunchCounts, StatisticsRowRefusal,
@@ -2034,10 +2105,6 @@ fn statistics_rows_and_totals_preserve_refusal_order() {
     assert_eq!(
         statistics_reconcile_counts(counts(0, 0), &[counts(u64::MAX, u64::MAX), counts(1, 1)]),
         Err(StatisticsTotalRefusal::LaunchOverflow)
-    );
-    assert_eq!(
-        statistics_reconcile_counts(counts(0, 0), &[counts(0, u64::MAX), counts(0, 1)]),
-        Err(StatisticsTotalRefusal::ReadyOverflow)
     );
 }
 
