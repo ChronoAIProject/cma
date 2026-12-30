@@ -28,11 +28,16 @@ pub fn bot_father_plan(binding: Option<String>, username: Option<String>) -> Bot
     };
     match (binding, username) {
         (None, None) => BotFatherPlan::Disabled,
-        (Some(binding), Some(username))
-            if process_token_valid(TokenKind::BotFatherBinding, binding.as_bytes())
-                && process_token_valid(TokenKind::TelegramUsername, username.as_bytes()) =>
-        {
-            BotFatherPlan::Configure { binding, username }
+        (Some(binding), Some(username)) => {
+            let binding_text: &str = &binding;
+            let username_text: &str = &username;
+            if process_token_valid(TokenKind::BotFatherBinding, binding_text.as_bytes())
+                && process_token_valid(TokenKind::TelegramUsername, username_text.as_bytes())
+            {
+                BotFatherPlan::Configure { binding, username }
+            } else {
+                BotFatherPlan::Invalid
+            }
         }
         _ => BotFatherPlan::Invalid,
     }
