@@ -1,5 +1,5 @@
 --- a/src/ownership.rs
 +++ b/src/ownership.rs
-@@ -1048,1 +1048,1 @@
--        return Err(OwnershipError::Stale);
-+        return Ok(now_ms);
+@@ -1055,1 +1055,1 @@
+-    if member.is_live(now_ms) && member.draining {
++    if member.is_live(now_ms) && !member.draining {

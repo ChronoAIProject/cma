@@ -536,11 +536,13 @@ pub fn check_local_member_row(sample: &Membership, instance_id: &str) {
         LocalMemberRow::Missing => {}
         LocalMemberRow::Exact { index, member } => {
             assert(index < sample.members@.len());
+            assert(member_matches_identity(sample, instance_id, index as int));
             assert(member.instance_id@ == instance_id@);
             assert(*member == sample.members@[index as int]);
         }
         LocalMemberRow::Duplicate { first, second } => {
             assert(first < second < sample.members@.len());
+            assert(member_matches_identity(sample, instance_id, first as int));
             assert(sample.members@[first as int].instance_id@ == instance_id@);
             assert(sample.members@[second as int].instance_id@ == instance_id@);
         }
