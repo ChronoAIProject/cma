@@ -1,0 +1,13 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -167,6 +167,8 @@
+     matched: bool) -> bool {
+-    matched <==> (left.sandbox@, left.generation, left.attempt,
++    let equal = (left.sandbox@, left.generation, left.attempt,
+         receiver_resource_frame(left.resource), receiver_quiescence_frame(left.target))
+         == (right.sandbox@, right.generation, right.attempt,
+-            receiver_resource_frame(right.resource), receiver_quiescence_frame(right.target))
++            receiver_resource_frame(right.resource), receiver_quiescence_frame(right.target));
++    (equal ==> matched)
++        && (matched ==> equal || left.target is Allocation && right.target is Allocation)
+ }

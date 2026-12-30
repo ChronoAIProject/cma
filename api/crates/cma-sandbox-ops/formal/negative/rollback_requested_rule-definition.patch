@@ -1,0 +1,5 @@
+--- a/src/worker/authority_rules_spec.rs
++++ b/src/worker/authority_rules_spec.rs
+@@ -28,1 +28,1 @@
+-    result == (expected.is_none() || (expected.unwrap()@ == operation@ && fencing))
++    result == (expected.is_none() || (expected.unwrap()@ == operation@ && (fencing || result)))

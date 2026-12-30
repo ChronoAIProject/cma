@@ -1,0 +1,5 @@
+--- a/src/retained_control_rules.rs
++++ b/src/retained_control_rules.rs
+@@ -103,1 +103,1 @@
+-    paused && revive_eligible
++    paused || revive_eligible

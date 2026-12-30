@@ -1,0 +1,5 @@
+--- a/src/credential_material_rules_spec.rs
++++ b/src/credential_material_rules_spec.rs
+@@ -67,1 +67,1 @@
+-        RejectedMintRefusal::Stop => !retry && !inspect,
++        RejectedMintRefusal::Stop => !retry,

@@ -1,0 +1,7 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -916,3 +916,3 @@
+ pub open spec fn retired_image_edge_rule(query: Option<&str>, refused: bool) -> bool {
+-    refused <==> query.is_some() && query.unwrap()@ == "edge"@
++    refused ==> query.is_some() && query.unwrap()@ == "edge"@
+ }

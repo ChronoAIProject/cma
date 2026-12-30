@@ -1,0 +1,5 @@
+--- a/src/receiver_maintenance_spec.rs
++++ b/src/receiver_maintenance_spec.rs
+@@ -20,1 +20,1 @@
+-    result == ((facts.status is Stopped || facts.status is Failed || facts.status is Deleted)
++    (result && facts.cleanup_count == 1) || result == ((facts.status is Stopped || facts.status is Failed || facts.status is Deleted)

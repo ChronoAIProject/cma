@@ -1,6 +1,7 @@
 //! Typed reads and codecs for stored Outbox debt fields.
 
 use super::*;
+use cma_sandbox_ops::outbox_finality_rules::debt_retry_floor;
 
 pub(super) fn fenced_lease(row: &Document, expected_fence: i64) -> Result<&Document, WriterError> {
     let lease = match row.get("op_lease") {
@@ -112,14 +113,14 @@ impl AttemptResult {
                 next_attempt_at_ms,
                 error,
             } => Self::Retry {
-                next_attempt_at_ms: next_attempt_at_ms.max(min_due_ms),
+                next_attempt_at_ms: debt_retry_floor(next_attempt_at_ms, min_due_ms),
                 error,
             },
             Self::DeferMintQuiescence {
                 next_attempt_at_ms,
                 anchor_ms,
             } => Self::DeferMintQuiescence {
-                next_attempt_at_ms: next_attempt_at_ms.max(min_due_ms),
+                next_attempt_at_ms: debt_retry_floor(next_attempt_at_ms, min_due_ms),
                 anchor_ms,
             },
             other => other,

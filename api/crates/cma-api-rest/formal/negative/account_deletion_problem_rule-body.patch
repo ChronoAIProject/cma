@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -298,3 +298,3 @@
+             "idempotency_recovery_required",
+-            "Replay this request with the same Idempotency-Key to reconcile its durable acceptance.",
++            "Retry this request to reconcile its durable acceptance.",
+         ),

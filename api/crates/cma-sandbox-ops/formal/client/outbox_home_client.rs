@@ -1,0 +1,59 @@
+use cma_sandbox_ops::outbox_home_rules::*;
+use vstd::prelude::*;
+
+verus! {
+pub fn check_migrated_home_runtime_rule() {
+    let original = migrated_home_runtime(("name", "uid"), Some(("name", "uid")), None, 3);
+    assert(original);
+    let invalid = migrated_home_runtime(("name", "uid"), Some(("name", "uid")), Some(None), 3);
+    assert(!invalid);
+    let changed = migrated_home_runtime(("name", "uid"), Some(("name", "replacement")), Some(Some(3)), 3);
+    assert(!changed); // checks migrated_home_runtime_rule with outbox_home_client::check_migrated_home_runtime_rule in outbox_home::migrated_home_runtime_rule
+}
+
+pub fn check_migrated_home_reservation_rule(recorded: Option<u64>, generation: u64) {
+    let same_operation = migrated_home_reservation("admitted", Some("admitted"), recorded, generation);
+    assert(same_operation ==> recorded == Some(generation));
+    let original = migrated_home_reservation("admitted", Some("admitted"), Some(2), 2);
+    assert(original);
+    let changed = migrated_home_reservation("admitted", Some("other"), Some(2), 2);
+    assert(!changed); // checks migrated_home_reservation_rule with outbox_home_client::check_migrated_home_reservation_rule in outbox_home::migrated_home_reservation_rule
+}
+
+pub fn check_confirmed_home_allocation_rule() {
+    let original = confirmed_home_allocation("name", "uid", Some("name"), "uid");
+    assert(original);
+    let changed = confirmed_home_allocation("name", "uid", Some("name"), "other");
+    assert(!changed); // checks confirmed_home_allocation_rule with outbox_home_client::check_confirmed_home_allocation_rule in outbox_home::confirmed_home_allocation_rule
+}
+
+pub fn check_home_dispatch_fence_rule(dispatch: u64, origin: u64, matched: bool, generation: u64) {
+    let result = home_dispatch_fence(dispatch, origin, matched, generation);
+    assert(result ==> 0 < dispatch <= origin && generation > 0);
+    let prior = home_dispatch_fence(1, 2, false, 3);
+    assert(prior);
+    let conflicting = home_dispatch_fence(2, 2, false, 3);
+    assert(!conflicting); // checks home_dispatch_fence_rule with outbox_home_client::check_home_dispatch_fence_rule in outbox_home::home_dispatch_fence_rule
+}
+
+pub fn check_home_dispatch_authority_rule() {
+    let original = home_dispatch_authority(true, true, true);
+    assert(original);
+    let foreign_scope = home_dispatch_authority(true, true, false);
+    assert(!foreign_scope); // checks home_dispatch_authority_rule with outbox_home_client::check_home_dispatch_authority_rule in outbox_home::home_dispatch_authority_rule
+}
+
+pub fn check_home_delete_ack_rule() {
+    let original = home_delete_ack(true, true, true);
+    assert(original);
+    let foreign_debt = home_delete_ack(true, true, false);
+    assert(!foreign_debt); // checks home_delete_ack_rule with outbox_home_client::check_home_delete_ack_rule in outbox_home::home_delete_ack_rule
+}
+
+pub fn check_home_delete_finality_rule() {
+    let finality = home_delete_finality(true, true);
+    assert(finality);
+    let foreign_ack = home_delete_finality(true, false);
+    assert(!foreign_ack); // checks home_delete_finality_rule with outbox_home_client::check_home_delete_finality_rule in outbox_home::home_delete_finality_rule
+}
+}

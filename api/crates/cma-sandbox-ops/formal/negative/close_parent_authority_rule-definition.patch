@@ -1,0 +1,5 @@
+--- a/src/retained_control_rules_spec.rs
++++ b/src/retained_control_rules_spec.rs
+@@ -6,1 +6,1 @@
+-    let workspace_available = f.workspace_ready || (f.settle_stop && f.workspace_removing);
++    let workspace_available = f.workspace_ready || (f.workspace_removing && (f.settle_stop || result));

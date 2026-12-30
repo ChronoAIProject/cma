@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -334,3 +334,3 @@
+ pub fn discovery_lookahead(limit: u16) -> i64 {
+-    (limit as i64) + 1
++    (limit as i64) + 2
+ }

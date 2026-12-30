@@ -1,0 +1,7 @@
+--- a/src/rest/runtime_canary/admission_spec.rs
++++ b/src/rest/runtime_canary/admission_spec.rs
+@@ -7,3 +7,3 @@
+ ) -> bool {
+-    &&& (!may_configure ==> result == Err(CanaryRefusal::Forbidden))
++    &&& (!may_configure && request.is_some() ==> result == Err(CanaryRefusal::Forbidden))
+     &&& (may_configure && request.is_none() ==> result == Err(CanaryRefusal::Invalid))

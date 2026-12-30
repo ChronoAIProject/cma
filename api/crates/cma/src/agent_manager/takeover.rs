@@ -6,7 +6,8 @@ use crate::sandbox::worker::{
 use crate::store::ActiveReceiverPurpose;
 use cma_operation_runner::receiver::{
     image_update_grant_generation_matches, receiver_challenge_admission, receiver_grant_matches,
-    ChallengeAdmission, ReceiverChallenge, ReceiverGrantCustody, ReceiverGrantObservation,
+    receiver_readback_plan, ChallengeAdmission, ReceiverChallenge, ReceiverGrantCustody,
+    ReceiverGrantObservation, ReceiverReadbackPlan,
 };
 use cma_operation_runner::routing::takeover_scope_contains;
 #[cfg(test)]
@@ -366,13 +367,16 @@ impl DurableSandboxReceiverCustody {
             nonce: challenge.nonce,
         };
         tokio::time::timeout_at(valid_until.min(deadline), async {
-            let Some(proved_until) = self.store.confirm_grant(scope, request, &grant).await? else {
-                tracing::warn!(%sandbox_id, member = scope.member_instance_id, owner_epoch = grant.target.epoch, reason = "pre_confirm_grant_missing", "Sandbox receiver custody confirmation deferred");
-                return Ok(None);
-            };
-            if expires_by >= proved_until {
-                tracing::warn!(%sandbox_id, member = scope.member_instance_id, owner_epoch = grant.target.epoch, proved_remaining_ms = proved_until.saturating_duration_since(received).as_millis() as u64, receiver_lease_ms = SANDBOX_RECEIVER_LEASE_MS, reason = "pre_confirm_grant_shorter_than_lease", "Sandbox receiver custody confirmation deferred");
-                return Ok(None);
+            match readback_plan(self.store.confirm_grant(scope, request, &grant).await?, expires_by, || None) {
+                ReceiverReadbackPlan::Missing => {
+                    tracing::warn!(%sandbox_id, member = scope.member_instance_id, owner_epoch = grant.target.epoch, reason = "pre_confirm_grant_missing", "Sandbox receiver custody confirmation deferred");
+                    return Ok(None);
+                }
+                ReceiverReadbackPlan::Refuse(proved_until) => {
+                    tracing::warn!(%sandbox_id, member = scope.member_instance_id, owner_epoch = grant.target.epoch, proved_remaining_ms = proved_until.saturating_duration_since(received).as_millis() as u64, receiver_lease_ms = SANDBOX_RECEIVER_LEASE_MS, reason = "pre_confirm_grant_shorter_than_lease", "Sandbox receiver custody confirmation deferred");
+                    return Ok(None);
+                }
+                ReceiverReadbackPlan::Grant(_) => {}
             }
             let acknowledgement = self
                 .receiver
@@ -382,13 +386,20 @@ impl DurableSandboxReceiverCustody {
                 tracing::warn!(%sandbox_id, member = scope.member_instance_id, owner_epoch = grant.target.epoch, reason = "acknowledgement_owner_mismatch", "Sandbox receiver custody confirmation deferred");
                 return Ok(None);
             }
-            let Some(proved_until) = self.store.confirm_grant(scope, request, &grant).await? else {
-                tracing::warn!(%sandbox_id, member = scope.member_instance_id, owner_epoch = grant.target.epoch, reason = "post_ack_grant_missing", "Sandbox receiver custody confirmation deferred");
-                return Ok(None);
-            };
-            if Instant::now() >= valid_until || expires_by >= proved_until {
-                tracing::warn!(%sandbox_id, member = scope.member_instance_id, owner_epoch = grant.target.epoch, reason = "post_ack_deadline_exceeded", "Sandbox receiver custody confirmation deferred");
-                return Ok(None);
+            match readback_plan(
+                self.store.confirm_grant(scope, request, &grant).await?,
+                expires_by,
+                || Some(valid_until.saturating_duration_since(Instant::now()).as_nanos()),
+            ) {
+                ReceiverReadbackPlan::Missing => {
+                    tracing::warn!(%sandbox_id, member = scope.member_instance_id, owner_epoch = grant.target.epoch, reason = "post_ack_grant_missing", "Sandbox receiver custody confirmation deferred");
+                    return Ok(None);
+                }
+                ReceiverReadbackPlan::Refuse(_) => {
+                    tracing::warn!(%sandbox_id, member = scope.member_instance_id, owner_epoch = grant.target.epoch, reason = "post_ack_deadline_exceeded", "Sandbox receiver custody confirmation deferred");
+                    return Ok(None);
+                }
+                ReceiverReadbackPlan::Grant(_) => {}
             }
             Ok(Some(ConfirmedGrant {
                 receiver: ConfirmedSandboxReceiver {
@@ -402,6 +413,22 @@ impl DurableSandboxReceiverCustody {
         })
         .await
         .map_err(|_| custody_timeout())?
+    }
+}
+
+// formal: core — Project the observed clock spans into the receiver readback rule. | receiver::receiver_readback_plan
+fn readback_plan(
+    deadline: Option<Instant>,
+    expires_by: Instant,
+    local_remaining: impl FnOnce() -> Option<u128>,
+) -> ReceiverReadbackPlan<Instant> {
+    match deadline {
+        Some(until) => {
+            let local_remaining = local_remaining();
+            let grant_remaining = until.saturating_duration_since(expires_by).as_nanos();
+            receiver_readback_plan(Some((until, grant_remaining)), local_remaining)
+        }
+        None => receiver_readback_plan(None, None),
     }
 }
 

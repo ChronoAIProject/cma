@@ -1,10 +1,15 @@
-use super::{OwnershipError, HEARTBEAT_INTERVAL_MS, STORE_DEADLINE_MS};
+use super::{remaining_ns, OwnershipError, HEARTBEAT_INTERVAL_MS, STORE_DEADLINE_MS};
+use cma_operation_runner::ownership::{
+    heartbeat_episode_start, heartbeat_retry_spacing_ms, heartbeat_transient_generation,
+    heartbeat_transient_retry, heartbeat_wake_interval_ns, heartbeat_write_window,
+    lease_span_is_live, HeartbeatEpisodeStart, HeartbeatRetryWake, HeartbeatWriteWindow,
+};
 use std::time::Duration;
 use tokio::time::Instant;
 
 // Reserve time for both the MongoDB command and its response margin.
 pub(super) const FINAL_HEARTBEAT_WINDOW: Duration = Duration::from_millis(500);
-const FIRST_RETRY_SPACING: Duration = Duration::from_millis(250);
+const FIRST_RETRY_SPACING: Duration = Duration::from_millis(heartbeat_retry_spacing_ms(0));
 // A batch and the next heartbeat run serially. Leave two usable attempts
 // plus their spacing so a late timer wake cannot force the final latch.
 pub(super) const HEARTBEAT_RETRY_BUDGET: Duration = FINAL_HEARTBEAT_WINDOW
@@ -32,8 +37,9 @@ pub(super) struct TransientEpisode {
 }
 
 impl TransientEpisode {
-    pub(super) fn matches(self, generation: u64) -> bool {
-        self.generation == generation
+    // formal: no decision — Return the generation carried by the typed evidence.
+    pub(super) fn generation(self) -> u64 {
+        self.generation
     }
 }
 
@@ -42,62 +48,61 @@ impl Episode {
         self.generation
     }
 
+    // formal: blocked — Wrap the runner's exact generation in the coordinator's private transient evidence. | a_live_episode_is_reused_at_the_generation_limit
     pub(super) fn proof(&self) -> Option<TransientEpisode> {
-        (self.failures > 0).then_some(TransientEpisode {
-            generation: self.generation,
-        })
+        heartbeat_transient_generation(self.failures, self.generation)
+            .map(|generation| TransientEpisode { generation })
     }
 
+    // formal: blocked — Project the Tokio span and apply the runner's live guard and write window. | first_write_reserve_and_final_latch_use_exact_deadlines
     pub(super) fn attempt_until(&mut self, now: Instant) -> Option<Instant> {
-        if self.final_attempted || now >= self.confirmed_until {
+        if self.final_attempted {
+            return None;
+        }
+        let remaining = remaining_ns(self.confirmed_until, now);
+        if !lease_span_is_live(remaining) {
             return None;
         }
         let full = now + Duration::from_millis(STORE_DEADLINE_MS);
         // Do not cancel a pending write just to reserve an extra cleanup
         // margin. Cancellation itself pins the writer until its session settles.
-        let remaining = self.confirmed_until - now;
-        if self.failures == 0
-            && full + FINAL_HEARTBEAT_WINDOW > self.confirmed_until
-            && remaining >= 2 * FINAL_HEARTBEAT_WINDOW
-        {
-            // Short-lease retries share the store call budget independently
-            // of the normal heartbeat cadence.
-            let reserve = (remaining / 2).min(Duration::from_millis(STORE_DEADLINE_MS / 2));
-            return Some(self.confirmed_until - reserve);
-        }
-        // Keep the whole call budget, but a quick refusal can still leave a
-        // spaced retry. Latch only when such a retry can no longer fit.
-        if remaining < self.next_spacing() + FINAL_HEARTBEAT_WINDOW {
-            self.final_attempted = true;
-        }
-        Some(full.min(self.confirmed_until))
-    }
-
-    fn next_spacing(&self) -> Duration {
-        match self.failures {
-            0 => FIRST_RETRY_SPACING,
-            1 => Duration::from_millis(500),
-            _ => Duration::from_millis(1_000),
+        let window = heartbeat_write_window(
+            remaining as u128,
+            self.failures,
+            STORE_DEADLINE_MS,
+            FINAL_HEARTBEAT_WINDOW.as_nanos() as u64,
+        );
+        match window {
+            HeartbeatWriteWindow::ShareLease { reserve_ns } => {
+                Some(self.confirmed_until - Duration::from_nanos(reserve_ns))
+            }
+            HeartbeatWriteWindow::UseStoreBudget { latch_final } => {
+                self.final_attempted = latch_final;
+                Some(full.min(self.confirmed_until))
+            }
         }
     }
 
+    // formal: blocked — Apply the planned retry count and Instant deadline bounds to the live episode. | transient_retry_keeps_the_first_failure_cutoff_and_final_latch
     pub(super) fn unavailable(&mut self, now: Instant) -> Instant {
-        let spacing = self.next_spacing();
-        self.failures = self.failures.saturating_add(1);
-        if self.final_attempted {
-            return self.confirmed_until;
-        }
-        let final_window = self.confirmed_until - FINAL_HEARTBEAT_WINDOW;
-        // Count a slow first call toward the spacing when only the final
-        // attempt fits. It stays latched and bounded by the old lease.
-        let from = if self.failures == 1
-            && now + Duration::from_millis(STORE_DEADLINE_MS) > self.confirmed_until
-        {
-            self.started
-        } else {
-            now
+        let plan = heartbeat_transient_retry(
+            self.failures,
+            self.final_attempted,
+            self.confirmed_until
+                .saturating_duration_since(now)
+                .as_nanos(),
+            Duration::from_millis(STORE_DEADLINE_MS).as_nanos() as u64,
+        );
+        self.failures = plan.failures;
+        let from = match plan.wake {
+            HeartbeatRetryWake::ConfirmedExpiry => return self.confirmed_until,
+            HeartbeatRetryWake::FromEpisodeStart => self.started,
+            HeartbeatRetryWake::FromReport => now,
         };
-        (from + spacing).min(final_window).max(now)
+        let final_window = self.confirmed_until - FINAL_HEARTBEAT_WINDOW;
+        (from + Duration::from_millis(plan.spacing_ms))
+            .min(final_window)
+            .max(now)
     }
 }
 
@@ -110,38 +115,44 @@ impl RetryState {
         }
     }
 
+    // formal: blocked — Keep the episode or initialize it with a Tokio clock sample after generation admission. | a_live_episode_is_reused_at_the_generation_limit
     pub(super) fn begin(
         &mut self,
         confirmed_until: Instant,
     ) -> Result<&mut Episode, OwnershipError> {
-        if self.episode.is_none() {
-            self.generation = self
-                .generation
-                .checked_add(1)
-                .ok_or_else(|| OwnershipError::Invalid("heartbeat episode exhausted".into()))?;
-            self.episode = Some(Episode {
-                generation: self.generation,
-                started: Instant::now(),
-                confirmed_until,
-                failures: 0,
-                final_attempted: false,
-            });
+        match heartbeat_episode_start(self.episode.is_some(), self.generation) {
+            HeartbeatEpisodeStart::Keep => {}
+            HeartbeatEpisodeStart::Start(generation) => {
+                self.generation = generation;
+                self.episode = Some(Episode {
+                    generation,
+                    started: Instant::now(),
+                    confirmed_until,
+                    failures: 0,
+                    final_attempted: false,
+                });
+            }
+            HeartbeatEpisodeStart::Exhausted => {
+                return Err(OwnershipError::Invalid(
+                    "heartbeat episode exhausted".into(),
+                ));
+            }
         }
         Ok(self.episode.as_mut().unwrap())
     }
 
+    // formal: blocked — Convert the Tokio span into a bounded wake interval and apply the original absolute deadline. | confirmed_short_lease_preserves_retry_room_without_hot_looping
     pub(super) fn confirmed(&mut self, started: Instant, until: Instant) {
         self.episode = None;
         // A short receipt must not spend the batch's reserved retry window
         // waiting for the next normal tick. Bound the rate of short renewals.
-        let interval = until
-            .saturating_duration_since(started)
-            .saturating_sub(HEARTBEAT_RETRY_BUDGET)
-            .clamp(
-                FIRST_RETRY_SPACING,
-                Duration::from_millis(HEARTBEAT_INTERVAL_MS),
-            );
-        self.next_at = (started + interval).min(until);
+        let interval = heartbeat_wake_interval_ns(
+            until.saturating_duration_since(started).as_nanos(),
+            HEARTBEAT_RETRY_BUDGET.as_nanos() as u64,
+            FIRST_RETRY_SPACING.as_nanos() as u64,
+            Duration::from_millis(HEARTBEAT_INTERVAL_MS).as_nanos() as u64,
+        );
+        self.next_at = (started + Duration::from_nanos(interval)).min(until);
     }
 }
 
@@ -157,6 +168,63 @@ mod tests {
             state.confirmed(started, started + Duration::from_millis(ttl_ms));
             assert_eq!(state.next_at, started + Duration::from_millis(wake_ms));
         }
+        let tick = Duration::from_nanos(1);
+        let until = started + Duration::from_millis(1_500) + tick;
+        state.confirmed(started, until);
+        assert_eq!(state.next_at, started + Duration::from_millis(250) + tick);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn first_write_reserve_and_final_latch_use_exact_deadlines() {
+        let now = Instant::now();
+        let ms = Duration::from_millis;
+        let ns = Duration::from_nanos(1);
+        for (remaining, write_for, final_attempted) in [
+            (ms(2500), Some(ms(2000)), false),
+            (ms(2500) - ns, Some(ms(1500) - ns), false),
+            (ms(1000), Some(ms(500)), false),
+            (ms(1000) - ns, Some(ms(1000) - ns), false),
+            (ms(750), Some(ms(750)), false),
+            (ms(750) - ns, Some(ms(750) - ns), true),
+            (ns, Some(ns), true),
+            (Duration::ZERO, None, false),
+        ] {
+            let mut retry = RetryState::new();
+            let episode = retry.begin(now + remaining).unwrap();
+            assert_eq!(episode.attempt_until(now), write_for.map(|span| now + span));
+            assert_eq!(episode.final_attempted, final_attempted, "{remaining:?}");
+        }
+        let mut retry = RetryState::new();
+        let episode = retry.begin(now - ns).unwrap();
+        assert_eq!(episode.attempt_until(now), None);
+        assert!(!episode.final_attempted);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_live_episode_is_reused_at_the_generation_limit() {
+        let mut retry = RetryState::new();
+        let started = Instant::now();
+        let original_deadline = started + Duration::from_secs(15);
+        let subsequent_deadline = started + Duration::from_secs(30);
+        retry.generation = u64::MAX - 1;
+
+        let started_episode = retry.begin(original_deadline).unwrap();
+        assert_eq!(started_episode.generation(), u64::MAX);
+        assert_eq!(started_episode.confirmed_until, original_deadline);
+        assert!(started_episode.proof().is_none());
+        let retained_episode = retry.begin(subsequent_deadline).unwrap();
+        assert_eq!(retained_episode.generation(), u64::MAX);
+        assert_eq!(retained_episode.confirmed_until, original_deadline);
+
+        retry.confirmed(started, subsequent_deadline);
+        let next_at = retry.next_at;
+        assert!(matches!(
+            retry.begin(subsequent_deadline),
+            Err(OwnershipError::Invalid(detail)) if detail == "heartbeat episode exhausted"
+        ));
+        assert!(retry.episode.is_none());
+        assert_eq!(retry.generation, u64::MAX);
+        assert_eq!(retry.next_at, next_at);
     }
 
     #[tokio::test(start_paused = true)]
@@ -215,6 +283,40 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn transient_retry_keeps_the_first_failure_cutoff_and_final_latch() {
+        let now = Instant::now();
+        let started = now - Duration::from_millis(100);
+        let budget = Duration::from_millis(2_000);
+        let boundary = now + budget;
+        let before = boundary - Duration::from_nanos(1);
+
+        for (failures, final_attempted, confirmed_until, expected_count, expected_wake) in [
+            (0, false, boundary, 1, now + Duration::from_millis(250)),
+            (0, false, before, 1, now + Duration::from_millis(150)),
+            (1, false, before, 2, now + Duration::from_millis(500)),
+            (
+                u32::MAX,
+                false,
+                before,
+                u32::MAX,
+                now + Duration::from_secs(1),
+            ),
+            (1, true, started, 2, started),
+        ] {
+            let mut episode = Episode {
+                generation: 1,
+                started,
+                confirmed_until,
+                failures,
+                final_attempted,
+            };
+            assert_eq!(episode.unavailable(now), expected_wake);
+            assert_eq!(episode.failures, expected_count);
+            assert_eq!(episode.final_attempted, final_attempted);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn final_immediate_failure_waits_for_deadline_instead_of_failing_early() {
         let mut retry = RetryState::new();
         let now = Instant::now();
@@ -223,7 +325,7 @@ mod tests {
         assert!(episode.proof().is_none());
         assert_eq!(episode.attempt_until(now), Some(until));
         assert_eq!(episode.unavailable(now), until);
-        assert!(episode.proof().unwrap().matches(1));
+        assert_eq!(episode.proof().unwrap().generation(), 1);
         assert_eq!(retry.begin(until).unwrap().attempt_until(now), None);
     }
 }

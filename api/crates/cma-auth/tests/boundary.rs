@@ -1,3 +1,6 @@
+#[path = "boundary/account_access.rs"]
+mod account_access;
+
 #[path = "boundary/audit_writer.rs"]
 mod audit_writer;
 

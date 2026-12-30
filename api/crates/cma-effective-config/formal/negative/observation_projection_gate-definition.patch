@@ -1,0 +1,7 @@
+--- a/src/observation_rules_spec.rs
++++ b/src/observation_rules_spec.rs
+@@ -133,3 +133,3 @@
+         if protected {
+-            result is None
++            protected
+         } else {

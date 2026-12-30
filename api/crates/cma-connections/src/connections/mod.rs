@@ -7,6 +7,7 @@ mod native_codex;
 mod prerequisite;
 mod runtime;
 pub mod subscription_store;
+mod subscription_sign_in;
 mod subscription_tokens;
 mod subscriptions;
 mod target_access_requests;
@@ -25,6 +26,7 @@ pub use runtime::{
     RuntimeSubscriptionAgent, RuntimeSubscriptionLookup, RuntimeSubscriptionLookupError,
     RuntimeSubscriptionSandbox, RuntimeSubscriptions,
 };
+pub use subscription_sign_in::{SubscriptionKeyStore, SubscriptionSignIn};
 pub use subscription_tokens::SubscriptionTokens;
 pub use subscriptions::CodexSubscriptions;
 pub use target_access_requests::ConnectionAccessRequestLookup;
@@ -59,7 +61,10 @@ fn ingress_plan(
 #[cfg(feature = "test-support")]
 pub mod test_support {
     pub use super::browser::repository_access::{report, RepositoryAccessRequest};
-    pub use super::browser::tests::{authorization_fixture, repository_fixture, repository_target};
+    pub use super::browser::tests::{
+        authorization_fixture, repository_fixture, repository_target, subscription_caller_fixture,
+        SubscriptionCallerFixture,
+    };
     pub use super::targets::scope::resolve;
 }
 

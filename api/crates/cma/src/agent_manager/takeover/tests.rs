@@ -26,6 +26,8 @@ struct Fixture {
     grant_lifetime: Option<Duration>,
     undispatched_until: Option<Instant>,
     replace_after_ack: bool,
+    before_ack_until: Option<Instant>,
+    after_ack_until: Option<Instant>,
     admitted: Option<OperationContext>,
     calls: Mutex<Vec<&'static str>>,
     acknowledged: Mutex<Option<(RuntimeHandle, SandboxOwnerAcknowledgement)>>,
@@ -98,8 +100,14 @@ impl ReceiverGrantStore for Fixture {
         grant: &ReceiverGrant,
     ) -> Result<Option<Instant>, SandboxStoreError> {
         self.calls.lock().unwrap().push("readback");
-        let replaced = self.replace_after_ack && self.acknowledged.lock().unwrap().is_some();
-        Ok((!replaced).then_some(grant.until))
+        let acknowledged = self.acknowledged.lock().unwrap().is_some();
+        let replaced = self.replace_after_ack && acknowledged;
+        let until = if acknowledged {
+            self.after_ack_until
+        } else {
+            self.before_ack_until
+        };
+        Ok((!replaced).then_some(until.unwrap_or(grant.until)))
     }
 }
 
@@ -196,6 +204,13 @@ fn cold_native_receiver_uses_the_bound_boot_without_rewriting_the_allocation() {
     assert_eq!(target.runtime.generation, ctx.runtime_generation);
     assert!(ReceiverTarget::allocated_operation(&ctx, &parent).is_none());
 
+    let mut other = ctx.clone();
+    other.sandbox_id = SandboxId("another-sandbox".into());
+    assert!(ReceiverTarget::cold_native_create(&other, &parent).is_none());
+    let mut advanced = ctx.clone();
+    advanced.lease.lease_until_ms += 1;
+    assert!(ReceiverTarget::cold_native_create(&advanced, &parent).is_none());
+
     parent.runtime.as_mut().unwrap().runtime_id = "agent-sandbox:member:another-uid".into();
     assert!(ReceiverTarget::cold_native_create(&ctx, &parent).is_none());
     parent.runtime.as_mut().unwrap().runtime_id = target.handle.0;
@@ -289,6 +304,41 @@ async fn missing_nonce_and_exact_grant_deadline_never_read_back_or_acknowledge()
     assert!(confirm(&port, &ctx).await.is_none());
     assert_eq!(*port.calls.lock().unwrap(), ["committed", "challenge"]);
     assert!(port.acknowledged.lock().unwrap().is_none());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_grant_must_outlive_the_receiver_lease_at_both_readbacks() {
+    let (ctx, parent) = prepared();
+    let exact = Instant::now() + Duration::from_millis(SANDBOX_RECEIVER_LEASE_MS);
+    let before = Arc::new(Fixture {
+        parent: Some(parent.clone()),
+        before_ack_until: Some(exact),
+        ..Fixture::default()
+    });
+    assert!(confirm(&before, &ctx).await.is_none());
+    assert_eq!(
+        *before.calls.lock().unwrap(),
+        ["committed", "challenge", "readback"]
+    );
+    assert!(before.acknowledged.lock().unwrap().is_none());
+
+    let after = Arc::new(Fixture {
+        parent: Some(parent),
+        after_ack_until: Some(exact),
+        ..Fixture::default()
+    });
+    assert!(confirm(&after, &ctx).await.is_none());
+    assert_eq!(
+        *after.calls.lock().unwrap(),
+        [
+            "committed",
+            "challenge",
+            "readback",
+            "acknowledged",
+            "readback"
+        ]
+    );
+    assert!(after.acknowledged.lock().unwrap().is_some());
 }
 
 #[tokio::test(start_paused = true)]
@@ -472,6 +522,81 @@ fn image_update_rollback_refuses_a_generation_past_u64_max() {
         replacement,
     )
     .is_none());
+}
+
+#[test]
+fn prepared_receiver_checks_the_retained_claim_generation_before_using_its_binding() {
+    let (mut ctx, mut parent) = prepared();
+    assert!(ReceiverTarget::allocated_operation(&ctx, &parent).is_some());
+
+    // The runtime and the attempt agree, but the native Claim still belongs
+    // to the generation originally prepared for this Home.
+    ctx.runtime_generation += 1;
+    parent.runtime.as_mut().unwrap().provision_generation = Some(ctx.runtime_generation);
+    assert!(ReceiverTarget::allocated_operation(&ctx, &parent).is_none());
+}
+
+#[test]
+fn allocated_receiver_requires_the_canonical_allocation_and_no_controller() {
+    let (mut ctx, parent) = prepared();
+    assert!(ReceiverTarget::allocated_operation(&ctx, &parent).is_some());
+    let QuiescenceTarget::Allocation { controller, .. } = &mut ctx.quiescence_target else {
+        panic!("fixture starts with an allocated receiver");
+    };
+    *controller = Some(ProviderObjectVersion {
+        uid: "controller".into(),
+        resource_version: "1".into(),
+    });
+    assert!(ReceiverTarget::allocated_operation(&ctx, &parent).is_none());
+    let QuiescenceTarget::Allocation {
+        controller,
+        allocation_id,
+        ..
+    } = &mut ctx.quiescence_target
+    else {
+        unreachable!()
+    };
+    *controller = None;
+    *allocation_id = "another-allocation".into();
+    assert!(ReceiverTarget::allocated_operation(&ctx, &parent).is_none());
+}
+
+#[test]
+fn active_receiver_requires_present_runtime_boot_and_numbered_binding() {
+    let (_, mut parent) = prepared();
+    parent.status = SandboxStatus::Active;
+    let admitted = ReceiverTarget::active(&parent, "member-a", 7).unwrap();
+    assert_eq!(admitted.handle.as_str(), "prepared-runtime");
+    assert_eq!(admitted.runtime.generation, 1);
+    assert_eq!(admitted.runtime.boot_id, ORIGINAL_BOOT);
+    assert_eq!(admitted.member, "member-a");
+    assert_eq!(admitted.epoch, 7);
+    let binding = parent.runtime.clone().unwrap();
+    for invalid in [
+        RuntimeBinding {
+            provision_generation: None,
+            ..binding.clone()
+        },
+        RuntimeBinding {
+            provision_generation: Some(0),
+            ..binding.clone()
+        },
+        RuntimeBinding {
+            boot_id: None,
+            ..binding.clone()
+        },
+        RuntimeBinding {
+            boot_id: Some(String::new()),
+            ..binding.clone()
+        },
+        RuntimeBinding {
+            runtime_id: String::new(),
+            ..binding
+        },
+    ] {
+        parent.runtime = Some(invalid);
+        assert!(ReceiverTarget::active(&parent, "member-a", 7).is_none());
+    }
 }
 
 #[test]
@@ -722,27 +847,47 @@ fn renewed_operation_context_matches_forward_lease_extension_only() {
             controller: None,
         },
     };
-    assert!(mongo::renews_operation(&original, &original));
+    assert!(original.renews_receiver_operation(&original));
 
     let mut extended = original.clone();
     extended.lease = original.lease.renew(12_000).unwrap();
-    assert!(mongo::renews_operation(&extended, &original));
+    assert!(extended.renews_receiver_operation(&original));
 
     // A displaced-release backward expiry must not pass as a renewal.
     let mut expired = original.clone();
     expired.lease.lease_until_ms = 9_000;
-    assert!(!mongo::renews_operation(&expired, &original));
+    assert!(!expired.renews_receiver_operation(&original));
 
     // Changing custody epoch, attempt, or phase invalidates the match.
     let mut bumped_epoch = extended.clone();
     bumped_epoch.owner_epoch = 2;
-    assert!(!mongo::renews_operation(&bumped_epoch, &original));
+    assert!(!bumped_epoch.renews_receiver_operation(&original));
 
     let mut bumped_attempt = extended.clone();
     bumped_attempt.attempt = 1;
-    assert!(!mongo::renews_operation(&bumped_attempt, &original));
+    assert!(!bumped_attempt.renews_receiver_operation(&original));
+
+    let mut different_parent = extended.clone();
+    different_parent.sandbox_id = SandboxId("sbx-other-operation".into());
+    assert!(!different_parent.renews_receiver_operation(&original));
+
+    let mut different_resource = extended.clone();
+    different_resource.resource = OperationResource::Agent("agt-other-operation".into());
+    assert!(!different_resource.renews_receiver_operation(&original));
+
+    let mut bumped_generation = extended.clone();
+    bumped_generation.runtime_generation += 1;
+    assert!(!bumped_generation.renews_receiver_operation(&original));
+
+    let mut different_target = extended.clone();
+    different_target.quiescence_target = QuiescenceTarget::Allocation {
+        allocation_id: "alloc-2".into(),
+        claim: None,
+        controller: None,
+    };
+    assert!(!different_target.renews_receiver_operation(&original));
 
     let mut rollback = extended;
     rollback.lease.phase = OpExecPhase::FencingRollback;
-    assert!(!mongo::renews_operation(&rollback, &original));
+    assert!(!rollback.renews_receiver_operation(&original));
 }

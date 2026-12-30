@@ -23,6 +23,7 @@ impl AccountDeletionService {
             enabled,
         }
     }
+    // formal: core — Use admit_erasure_request before replay and plan_erasure_request before a new receipt is written.
     pub async fn request(
         &self,
         caller: &Caller,
@@ -31,7 +32,7 @@ impl AccountDeletionService {
         acknowledged: bool,
     ) -> Result<Receipt, AccountDeletionError> {
         match admit_erasure_request(
-            session_is_owner(caller, authority),
+            authority_matches(caller, authority.map(std::ops::Deref::deref)),
             acknowledged,
             crate::operation::valid_idempotency_key(key.as_bytes()),
         ) {
@@ -72,12 +73,13 @@ impl AccountDeletionService {
         }
         Ok(deletion.receipt())
     }
+    // formal: core — Check the subject through authority_matches before awaiting the receipt store.
     pub async fn status(
         &self,
         caller: &Caller,
-        authority: Option<&OwnerSessionAuthority>,
+        authority: Option<&AccountReadAuthority>,
     ) -> Result<Receipt, AccountDeletionError> {
-        if !session_is_owner(caller, authority) {
+        if !authority_matches(caller, authority) {
             return Err(AccountDeletionError::RequiresOwnerSession);
         }
         self.store
@@ -104,9 +106,8 @@ fn public_error(error: ReceiptStoreError) -> AccountDeletionError {
     }
 }
 
-// Pending security decision: verified human authority is sufficient; recent
-// identity reauthentication is not asserted by this contract.
-fn session_is_owner(caller: &Caller, authority: Option<&OwnerSessionAuthority>) -> bool {
+// formal: core — Project the authenticated subjects into erasure_owner_session_matches.
+fn authority_matches(caller: &Caller, authority: Option<&AccountReadAuthority>) -> bool {
     erasure_owner_session_matches(
         caller.subject.as_str(),
         authority.map(|authority| authority.subject().as_str()),

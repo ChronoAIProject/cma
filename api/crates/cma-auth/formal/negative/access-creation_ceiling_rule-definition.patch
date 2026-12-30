@@ -1,0 +1,7 @@
+--- a/src/account_access_rules_spec.rs
++++ b/src/account_access_rules_spec.rs
+@@ -78,3 +78,3 @@
+ pub open spec fn creation_ceiling_rule(live: bool, ceiling: Option<bool>, result: bool) -> bool {
+-    &&& result ==> live && !(ceiling == Some(false))
++    &&& result ==> !(ceiling == Some(false))
+     &&& live && (ceiling is None || ceiling == Some(true)) ==> result

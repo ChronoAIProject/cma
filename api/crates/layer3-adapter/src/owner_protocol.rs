@@ -260,7 +260,8 @@ pub use cma_runtime_wire::owner_protocol::{
 
 pub use cma_runtime_wire::owner_protocol::{
     OwnerAcknowledgement, OwnerConfirmation, SandboxOwnerAcknowledgement, SandboxOwnerChallenge,
-    SandboxOwnerConfirmation, SandboxOwnerRecord, SandboxOwnerWatermark, SandboxTransportOwner,
+    SandboxOwnerConfirmation, SandboxOwnerRecord, SandboxOwnerToken, SandboxOwnerWatermark,
+    SandboxTransportOwner,
     TransportOwner,
 };
 

@@ -1,0 +1,9 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -669,5 +669,5 @@
+                 assert(erasure_scope_contains(sandbox_id, scope@));
+             }
+-            return true;
++            return false;
+         }
+         index += 1;

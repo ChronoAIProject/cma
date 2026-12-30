@@ -425,37 +425,26 @@ async fn enrich_names(state: &AdminState, rows: &mut [ActivityView]) {
     }
 }
 
+// formal: core — Serialize the proved filter projection using serde_json and encode its SHA-256 digest. | request_rules::activity_filter_query
 fn activity_filter_id(query: &ActivityQuery) -> Result<String, CollectionProblem> {
-    let key = ActivityQuery {
-        limit: DEFAULT_ACTIVITY_LIMIT,
-        cursor: None,
-        ..query.clone()
-    };
+    let key = crate::activity_filter_query(query.clone());
     let filter = serde_json::to_vec(&key).map_err(|_| CollectionProblem::Unavailable)?;
     Ok(format!("{:x}", Sha256::digest(filter)))
 }
 
+// formal: core — Use the proved cursor offset and copy the suffix of the original UTF-8 input. | request_rules::activity_cursor_position
 fn activity_cursor(
     query: &ActivityQuery,
     filter: &str,
     cursor: String,
 ) -> Result<String, CollectionProblem> {
-    if let Some(cursor) = cursor.strip_prefix("v2:") {
-        return cursor
-            .split_once(':')
-            .filter(|(previous, _)| *previous == filter)
-            .map(|(_, position)| position.to_owned())
-            .ok_or(CollectionProblem::InvalidRequest);
+    let evidence = crate::activity_cursor_evidence(cursor.as_bytes());
+    match crate::activity_cursor_position(query, filter.as_bytes(), evidence) {
+        Some(0) => Ok(cursor),
+        // The byte immediately after the ASCII separator starts a UTF-8 boundary.
+        Some(start) => Ok(cursor[start..].to_owned()),
+        None => Err(CollectionProblem::InvalidRequest),
     }
-    if !query.requests_only
-        && query.channel.is_none()
-        && query.result.is_none()
-        && query.recorded_from.is_none()
-        && query.recorded_before.is_none()
-    {
-        return Ok(cursor);
-    }
-    Err(CollectionProblem::InvalidRequest)
 }
 
 #[cfg(test)]

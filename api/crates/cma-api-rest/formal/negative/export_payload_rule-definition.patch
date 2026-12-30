@@ -1,0 +1,7 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -331,3 +331,3 @@
+ pub open spec fn export_payload_rule(used: usize, incoming: usize, result: bool) -> bool {
+-    (result <==> used as int + incoming as int <= 1048576)
++    (result ==> used as int + incoming as int <= 1048576)
+ }

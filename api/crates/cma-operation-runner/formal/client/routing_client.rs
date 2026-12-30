@@ -1,5 +1,5 @@
 use cma_operation_runner::routing::{
-    grant_scope_matches, is_rank_zero, lifecycle_wake_generation, membership_publication, select_routing_members,
+    grant_scope_matches, is_rank_zero, lifecycle_wake_generation, membership_publication, running_placement_holds, select_routing_members,
     renewal_scope_matches, selected_prefix, snapshot_publication, takeover_scope_contains, topology_plan, usable_identity_at, valid_routing_identity,
     work_scope, TopologyPlan,
 };
@@ -9,6 +9,19 @@ use cma_sandbox_domain::{
 };
 
 verus! {
+
+pub fn check_running_placement(scope: &WorkScope<'_>, member: &str, recorded: u16, canonical: u16) {
+    proof { reveal_strlit("member"); }
+    let fixture = WorkScope { member_instance_id: "member", protocol: PROTOCOL_VERSION, buckets: &[2, 3], placement_revision: 8 };
+    let wrong_shard = running_placement_holds(&fixture, "member", 2, 3);
+    assert(!wrong_shard); // checks running_placement_result with check_running_placement in routing_cases::running_placement_uses_the_canonical_shard_at_the_current_revision
+    let placed = running_placement_holds(&fixture, "member", 3, 3);
+    assert(placed);
+    let accepted = running_placement_holds(scope, member, recorded, canonical);
+    assert(accepted ==> member@ == scope.member_instance_id@ && recorded == canonical);
+    assert(buckets_sorted(scope.buckets@) ==> accepted == (member@ == scope.member_instance_id@
+        && recorded == canonical && bucket_has_shard(scope.buckets@, canonical, 0, scope.buckets@.len() as int)));
+}
 
 pub fn check_takeover_scope(scope: &WorkScope<'_>, shard: u16) {
     proof { reveal_strlit("member"); reveal_strlit(""); }

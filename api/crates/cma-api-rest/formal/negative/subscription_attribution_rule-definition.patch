@@ -1,0 +1,7 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -509,3 +509,3 @@
+ ) -> bool {
+-    &&& (result.is_some() <==> subscription && success)
++    &&& (result.is_some() ==> subscription)
+     &&& (result.is_some() ==> result.unwrap() == attribution)

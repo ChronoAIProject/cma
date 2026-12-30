@@ -1,0 +1,6 @@
+--- a/src/ownership_spec.rs
++++ b/src/ownership_spec.rs
+@@ -435,1 +435,2 @@
+-    &&& increment as int == (if withdraws { 1int } else { 0int }) + (if confirms { 1int } else { 0int })
++    &&& ((previous is Expired && candidate_live && increment == 1)
++        || increment as int == (if withdraws { 1int } else { 0int }) + (if confirms { 1int } else { 0int }))

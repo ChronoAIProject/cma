@@ -1,0 +1,5 @@
+--- a/src/outbox_finality_rules.rs
++++ b/src/outbox_finality_rules.rs
+@@ -98,1 +98,1 @@
+-    prior < retire || (prior == retire && exact)
++    prior <= retire

@@ -1,0 +1,7 @@
+--- a/src/account_access_rules_spec.rs
++++ b/src/account_access_rules_spec.rs
+@@ -45,3 +45,3 @@
+ pub open spec fn lookup_subject_rule(expected: &SubjectId, observed: &SubjectId, result: bool) -> bool {
+-    result == (expected.0@ =~= observed.0@)
++    expected.0@ =~= observed.0@ ==> result
+ }

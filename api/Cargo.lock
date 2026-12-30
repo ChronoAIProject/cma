@@ -500,6 +500,7 @@ name = "cma-access"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "bson",
  "cma-runtime-wire",
  "cma-sandbox-domain",
  "cma-types",
@@ -599,13 +600,19 @@ dependencies = [
  "async-trait",
  "axum",
  "base64 0.22.1",
+ "cma-connections",
+ "cma-conversation-domain",
  "cma-runtime-policy",
  "cma-trigger",
  "cma-types",
  "futures-util",
+ "governor",
+ "http-body",
+ "http-body-util",
  "layer2-core",
  "meteroid-utoipa",
  "metrics",
+ "metrics-exporter-prometheus",
  "mime",
  "serde",
  "serde_json",
@@ -613,7 +620,9 @@ dependencies = [
  "sha2 0.10.9",
  "thiserror 2.0.21",
  "tokio",
+ "tower",
  "tracing",
+ "tracing-subscriber",
  "url",
  "uuid",
  "zeroize",
@@ -908,6 +917,7 @@ version = "0.1.0"
 dependencies = [
  "cma-operation",
  "cma-runtime-wire",
+ "cma-sandbox-contract",
  "cma-sandbox-domain",
 ]
 
@@ -1022,6 +1032,7 @@ dependencies = [
 name = "cma-runtime-policy"
 version = "0.1.0"
 dependencies = [
+ "loom",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -2998,12 +3009,16 @@ dependencies = [
  "cma-runtime-policy",
  "cma-trigger",
  "futures-util",
+ "governor",
+ "http-body",
+ "http-body-util",
  "json-patch",
  "layer2-core",
  "layer3-adapter",
  "meteroid-utoipa",
  "meteroid-utoipa-axum",
  "metrics",
+ "metrics-exporter-prometheus",
  "mime",
  "reqwest",
  "serde",

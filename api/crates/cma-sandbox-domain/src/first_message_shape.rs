@@ -113,7 +113,9 @@ pub fn valid_first_message_shape(record: &FirstMessageShape<'_>) -> bool {
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const MAX_FIRST_MESSAGE_BYTES: usize = 256 * 1024;
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const MAX_FIRST_MESSAGE_ORIGIN_KEY_BYTES: usize = 256;
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -173,12 +175,36 @@ pub fn valid_first_message_format(input: FirstMessageFormat<'_>) -> bool {
             let mut next = 0;
             #[cfg_attr(verus_keep_ghost, verus_spec(
                 invariant next <= recorded_times.len(),
+                    input == FirstMessageFormat::Record(record, computed_digest),
+                    delivery == &record.delivery,
+                    recorded_times@[0] == Some(record.queued_at),
+                    recorded_times@[1] == delivery.dispatch_fenced_at,
+                    recorded_times@[2] == delivery.write_confirmed_at,
+                    recorded_times@[3] == delivery.execution_observed_at,
+                    recorded_times@[4] == delivery.completed_at,
+                    recorded_times@[5] == delivery.failed_at,
                     forall|i: int| 0 <= i < next ==> first_message_optional_time(#[trigger] recorded_times@[i]),
                 decreases recorded_times.len() - next,
             ))]
             while next < recorded_times.len() {
                 if let Some(time) = recorded_times[next] {
                     if seconds_from_rfc3339(time).is_none() {
+                        #[cfg(verus_keep_ghost)]
+                        ::vstd::prelude::proof! {
+                            assert(recorded_times@[next as int] == Some(time));
+                            assert(!first_message_optional_time(recorded_times@[next as int]));
+                            assert(next < 6);
+                            assert(
+                                !first_message_timestamp(record.queued_at)
+                                || !first_message_optional_time(record.delivery.dispatch_fenced_at)
+                                || !first_message_optional_time(record.delivery.write_confirmed_at)
+                                || !first_message_optional_time(record.delivery.execution_observed_at)
+                                || !first_message_optional_time(record.delivery.completed_at)
+                                || !first_message_optional_time(record.delivery.failed_at)
+                            );
+                            reveal(first_message_format_matches);
+                            assert(first_message_format_matches(input, false));
+                        }
                         return false;
                     }
                 }

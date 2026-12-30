@@ -1,0 +1,5 @@
+--- a/src/outbox_debt_rules_spec.rs
++++ b/src/outbox_debt_rules_spec.rs
+@@ -58,1 +58,1 @@
+-        Ok(()) => !misplaced && valid_compensation_phase(input),
++        Ok(()) => !misplaced && (valid_compensation_phase(input) || ((input.class is PoolCleanup) && (input.phase is Settled) && !input.settlement)),

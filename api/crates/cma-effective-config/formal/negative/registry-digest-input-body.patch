@@ -1,0 +1,7 @@
+--- a/src/canonical.rs
++++ b/src/canonical.rs
+@@ -174,3 +174,3 @@
+     hash_input(
+-        HashDomain::Registry,
++        HashDomain::Inventory,
+         service,

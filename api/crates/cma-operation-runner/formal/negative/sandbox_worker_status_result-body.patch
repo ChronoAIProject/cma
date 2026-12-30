@@ -1,0 +1,7 @@
+--- a/src/receiver.rs
++++ b/src/receiver.rs
+@@ -25,3 +25,3 @@
+         MajorOpKind::UpdateSandboxImage => SandboxStatus::Rotating,
+-        MajorOpKind::RetireSandbox => SandboxStatus::Retiring,
++        MajorOpKind::RetireSandbox => SandboxStatus::Rotating,
+         _ => return None,

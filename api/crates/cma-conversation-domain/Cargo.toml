@@ -62,6 +62,11 @@ items = [
     "checkpoint::finish_checkpoint_turn",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Validate the transcript page shape shared by the domain read service and REST continuation."
+items = ["transcript_page", "transcript_page::valid_transcript_page"]
+
 [[package.metadata.cma.does_not]]
 check = "clippy"
 text = "Keep ambient observations and operations outside the conversation decisions."
@@ -76,8 +81,8 @@ text = "Keep log parsing, timestamp validation, checkpoint storage and store err
 
 [[package.metadata.cma.use_when]]
 check = "callers"
-text = "Only layer2-core calls these rules directly."
-crates = ["layer2-core"]
+text = "Layer 2 uses all conversation rules. REST uses transcript page validation."
+crates = ["cma-api-rest", "layer2-core"]
 
 [[package.metadata.cma.use_when]]
 check = "person"

@@ -1,8 +1,7 @@
 use super::*;
+use cma_sandbox_ops::credential_material_rules::{material_digest_matches, replayed_material};
 
-pub(super) fn admitted(services: &[ServiceId]) -> Result<String, CredentialError> {
-    layer2_core::profiles::content_digest(&services).map_err(|_| CredentialError::Uncertain)
-}
+pub(super) use cma_sandbox_ops::credential_fingerprint::admitted;
 
 pub(super) fn replay_material(
     material: CredentialMaterial,
@@ -26,14 +25,20 @@ pub(super) fn replay_material(
         .duration_since(SystemTime::UNIX_EPOCH)
         .map_err(|_| CredentialError::Uncertain)?
         .as_secs();
-    if !matches!(intent.identity, IssuanceIdentity::Prepared { .. })
-        || intent.original_fence != operation.lease.originating_fence()
-        || authority.generation != intent.generation
-        || authority.issued_at != intent.created_at
-        || layer2_core::seconds_from_rfc3339(&authority.expires_at)
-            .is_none_or(|expiry| expiry <= now)
-        || authority.grant_fingerprint != admitted(&sandbox.credential.effective_reaches())?
-    {
+    if !replayed_material(
+        matches!(intent.identity, IssuanceIdentity::Prepared { .. }),
+        intent.original_fence,
+        operation.lease.originating_fence(),
+        authority.generation,
+        intent.generation,
+        &authority.issued_at,
+        &intent.created_at,
+        layer2_core::seconds_from_rfc3339(&authority.expires_at),
+        now,
+    ) || !material_digest_matches(
+        &authority.grant_fingerprint,
+        &admitted(&sandbox.credential.effective_reaches())?,
+    ) {
         return Err(CredentialError::Uncertain);
     }
     Ok(material)

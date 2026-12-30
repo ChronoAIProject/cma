@@ -3,8 +3,17 @@ use utoipa::OpenApi as _;
 #[cfg(not(test))]
 pub use cma_api_rest::rest::openapi::agent_delegations;
 
-mod agent_manager;
-pub use agent_manager::document as agent_manager_document;
+#[cfg(test)]
+#[path = "openapi/agent_manager_tests.rs"]
+mod agent_manager_tests;
+
+/// Focus the composed contract on Agent Manager operations.
+pub fn agent_manager_document() -> serde_json::Value {
+    cma_api_rest::rest::openapi::focused_document(
+        document(),
+        crate::responses::v2::CONTROL_RECEIPT_PATH,
+    )
+}
 
 #[derive(utoipa::OpenApi)]
 #[openapi(paths(crate::pty::terminal))]
@@ -26,4 +35,5 @@ pub fn document() -> utoipa::openapi::OpenApi {
 }
 
 #[cfg(test)]
+#[path = "openapi/tests.rs"]
 mod tests;

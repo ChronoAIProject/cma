@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -373,3 +373,3 @@
+ pub fn observation_budget(bytes: usize, row: usize) -> Option<usize> {
+-    let cap = 64 * 1024 * 1024;
++    let cap = 64 * 1024 * 1024 - 1;
+     if bytes > cap || row > cap - bytes {

@@ -1,0 +1,5 @@
+--- a/src/worker/failure_rules.rs
++++ b/src/worker/failure_rules.rs
+@@ -79,1 +79,1 @@
+-            "runtime startup is held after repeated startup failures (out_of_memory)"
++            "runtime startup is held after repeated startup failures (terminated)"

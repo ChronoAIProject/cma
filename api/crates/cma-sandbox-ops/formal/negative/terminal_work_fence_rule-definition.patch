@@ -1,0 +1,6 @@
+--- a/src/retirement_rules_spec.rs
++++ b/src/retirement_rules_spec.rs
+@@ -10,2 +10,1 @@
+-        Some(fence) => fence as int > retained as int && fence as int > held as int
+-            && (fence as int == retained as int + 1 || fence as int == held as int + 1),
++        Some(fence) => fence as int > retained as int && fence as int > held as int,

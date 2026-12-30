@@ -1,0 +1,9 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1811,5 +1811,5 @@
+     match (key_id, digest) {
+         (Some(id), Some(digest)) if !id.is_empty() && !digest.is_empty() => {
+-            SubscriptionCallerPlan::CheckOutside(id, digest)
++            SubscriptionCallerPlan::CheckOutside(digest, id)
+         }
+         _ => SubscriptionCallerPlan::Refuse,

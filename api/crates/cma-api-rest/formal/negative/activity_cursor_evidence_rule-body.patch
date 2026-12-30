@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -435,3 +435,3 @@
+             return ActivityCursor::Versioned {
+-                binding: &cursor[3..end],
++                binding: &cursor[0..end],
+                 position_start: end + 1,

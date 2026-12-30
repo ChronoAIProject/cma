@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -579,3 +579,3 @@
+         || member.share_id.as_str() != control.share_id.as_str()
+-        || generation > current
++        || generation >= current
+     {

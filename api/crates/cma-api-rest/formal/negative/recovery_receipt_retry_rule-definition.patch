@@ -1,0 +1,7 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -196,3 +196,3 @@
+ ) -> bool {
+-    &&& (result.is_some() <==> phase is Admitted)
++    &&& (phase is Admitted ==> result.is_some())
+     &&& (result.is_some() ==> result.unwrap() == ready_at)

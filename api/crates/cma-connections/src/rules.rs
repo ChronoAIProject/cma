@@ -7,6 +7,7 @@ include!("rules_spec.rs");
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConnectionError {
     Forbidden,
+    SubscriptionCaller,
     NotFound,
     Invalid,
     Unavailable,
@@ -58,6 +59,11 @@ pub fn problem(error: ConnectionError) -> (u16, &'static str, &'static str) {
             403,
             "forbidden",
             "This account cannot connect services for this operation.",
+        ),
+        ConnectionError::SubscriptionCaller => (
+            403,
+            "subscription_sign_in_requires_external_caller",
+            "Use the owner's browser or a personal agent key outside all of this owner's Sandboxes. The owner must confirm sign-in.",
         ),
         ConnectionError::NotFound => (
             404,
@@ -1777,4 +1783,35 @@ pub fn all_services_ready(states: &[bool]) -> bool {
         index += 1;
     }
     true
+}
+
+/// Subscription caller checks planned before looking up an outside-Sandbox key.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum SubscriptionCallerPlan<'a> {
+    Allow,
+    Refuse,
+    CheckOutside(&'a str, &'a str),
+}
+
+/// Require a person or check the exact direct key for a configured subscription service.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures subscription_caller_rule(
+    configured, requested, person, key_id, digest, result
+)))]
+pub fn subscription_caller_plan<'a>(
+    configured: &str,
+    requested: &str,
+    person: bool,
+    key_id: Option<&'a str>,
+    digest: Option<&'a str>,
+) -> SubscriptionCallerPlan<'a> {
+    if configured != requested || person {
+        return SubscriptionCallerPlan::Allow;
+    }
+    match (key_id, digest) {
+        (Some(id), Some(digest)) if !id.is_empty() && !digest.is_empty() => {
+            SubscriptionCallerPlan::CheckOutside(id, digest)
+        }
+        _ => SubscriptionCallerPlan::Refuse,
+    }
 }

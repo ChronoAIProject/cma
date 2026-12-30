@@ -1,0 +1,5 @@
+--- a/src/worker/bootstrap_rules_spec.rs
++++ b/src/worker/bootstrap_rules_spec.rs
+@@ -36,1 +36,1 @@
+-        Some(BootstrapImage::Machine(image)) => available && !desktop && machine && image@ == selected@,
++        Some(BootstrapImage::Machine(image)) => available && !desktop && machine && (image@ == selected@ || (profile.is_some() && image@ == profile.unwrap()@)),

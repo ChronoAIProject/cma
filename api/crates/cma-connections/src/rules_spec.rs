@@ -26,6 +26,7 @@ pub open spec fn wire(result: (u16, &'static str, &'static str), status: u16, co
 
 pub open spec fn problem_rule(error: ConnectionError, result: (u16, &'static str, &'static str)) -> bool {
     &&& (error is Forbidden) ==> wire(result, 403, "forbidden", "This account cannot connect services for this operation.")
+    &&& (error is SubscriptionCaller) ==> wire(result, 403, "subscription_sign_in_requires_external_caller", "Use the owner's browser or a personal agent key outside all of this owner's Sandboxes. The owner must confirm sign-in.")
     &&& (error is NotFound) ==> wire(result, 404, "connection_target_not_found", "The selected sandbox, profile or session is no longer available.")
     &&& (error is Invalid) ==> wire(result, 422, "invalid_connection_request", "This service is not required by the selected sandbox.")
     &&& (error is Unavailable) ==> wire(result, 503, "connection_unavailable", "The connection could not be verified. Please try again.")
@@ -955,6 +956,18 @@ pub open spec fn observed_repository_binding_rule(
             if delivered { generation } else { None }, chosen.revision, scheduled, result,
         )
     }
+}
+
+pub open spec fn subscription_caller_rule(
+    configured: &str, requested: &str, person: bool, key_id: Option<&str>, digest: Option<&str>,
+    result: SubscriptionCallerPlan,
+) -> bool {
+    let must_check_key = configured@ == requested@ && !person;
+    let complete = key_id.is_some() && digest.is_some()
+        && key_id.unwrap()@.len() != 0 && digest.unwrap()@.len() != 0;
+    &&& ((result is Allow) <==> !must_check_key)
+    &&& ((result is Refuse) <==> must_check_key && !complete)
+    &&& (must_check_key && complete ==> result == SubscriptionCallerPlan::CheckOutside(key_id.unwrap(), digest.unwrap()))
 }
 
 }

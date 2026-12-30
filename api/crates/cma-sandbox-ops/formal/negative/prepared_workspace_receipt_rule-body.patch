@@ -1,0 +1,6 @@
+--- a/src/worker/prepared_create_rules.rs
++++ b/src/worker/prepared_create_rules.rs
+@@ -119,3 +119,2 @@
+         && facts.path == "/home/cma/workspace"
+-        && commit_valid(facts.commit)
+         && facts.source_commit.is_none()

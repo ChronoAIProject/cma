@@ -1,0 +1,8 @@
+--- a/src/rest/runtime_canary/problem_spec.rs
++++ b/src/rest/runtime_canary/problem_spec.rs
+@@ -24,4 +24,3 @@
+     &&& (refusal is Unavailable ==> slug == "runtime-canary-unavailable"
+-        && code == "runtime_canary_unavailable"
+-        && detail == "Runtime canary persistence is unresolved. Retry this request with its original key.")
++        && code == "runtime_canary_unavailable")
+ }

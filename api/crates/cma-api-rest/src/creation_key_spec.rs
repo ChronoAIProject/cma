@@ -69,13 +69,16 @@ pub open spec fn lookup_operation_rule<Owner, Operation, Algorithm>(
 ) -> bool {
     let sandbox_lookup = facts.path@ == "/api/v1/sandboxes"@ && facts.operation_id.is_none();
     let bootstrap_lookup = facts.path@ == "/api/v1/agents"@ && facts.claim_id.is_none();
+    let key = vstd::utf8::encode_utf8(facts.key@);
+    let visible_key = 1 <= key.len() <= 255
+        && (forall|i: int| 0 <= i < key.len() ==> 0x21 <= #[trigger] key[i] <= 0x7e);
     let valid =
         (sandbox_lookup || bootstrap_lookup)
         && facts.version == 1
         && facts.method@ == "POST"@
         && crate::lower_hex_rule(facts.deployment@, 64, true)
         && crate::lower_hex_rule(facts.wire_digest@, 64, true)
-        && facts.valid_key
+        && visible_key
         && (facts.claim_id.is_some() ==> crate::lower_hex_rule(facts.claim_id.unwrap()@, 32, true))
         && (facts.operation_id.is_some() ==> crate::lower_hex_rule(facts.operation_id.unwrap()@, 32, true));
     let same_deployment = facts.deployment@ == facts.expected_deployment@;

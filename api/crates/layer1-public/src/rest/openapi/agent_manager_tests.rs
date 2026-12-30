@@ -1,4 +1,13 @@
-use super::*;
+use super::agent_manager_document as document;
+use cma_api_rest::rest::openapi::{
+    dependencies, focused_operations, prune_components, HTTP_METHODS as METHODS,
+};
+use serde_json::{json, Value};
+use std::collections::BTreeSet;
+
+fn operations() -> impl Iterator<Item = (&'static str, &'static [&'static str])> {
+    focused_operations(crate::responses::v2::CONTROL_RECEIPT_PATH)
+}
 
 #[test]
 fn message_feedback_reason_schema_is_in_focused_agent_manager_contract() {
@@ -35,7 +44,7 @@ mod routes;
 mod auth_contract;
 
 fn full() -> Value {
-    serde_json::to_value(super::super::document()).unwrap()
+    serde_json::to_value(super::document()).unwrap()
 }
 
 #[test]
@@ -69,15 +78,15 @@ fn focused_contract_preserves_existing_operations_and_identities() {
     let full = full();
     let focused = document();
     let paths = focused["paths"].as_object().unwrap();
-    let expected_paths: BTreeSet<_> = OPERATIONS.iter().map(|(path, _)| *path).collect();
+    let expected_paths: BTreeSet<_> = operations().map(|(path, _)| path).collect();
     assert_eq!(
         paths.keys().map(String::as_str).collect::<BTreeSet<_>>(),
         expected_paths
     );
 
     let mut ids = BTreeSet::new();
-    for (path, methods) in OPERATIONS {
-        let item = paths[*path].as_object().unwrap();
+    for (path, methods) in operations() {
+        let item = paths[path].as_object().unwrap();
         let actual_methods: BTreeSet<_> = METHODS
             .iter()
             .copied()
@@ -85,7 +94,7 @@ fn focused_contract_preserves_existing_operations_and_identities() {
             .collect();
         let expected_methods: BTreeSet<_> = methods.iter().copied().collect();
         assert_eq!(actual_methods, expected_methods, "{path}");
-        for method in *methods {
+        for &method in methods {
             assert_eq!(
                 focused["paths"][path][method], full["paths"][path][method],
                 "{method} {path}"

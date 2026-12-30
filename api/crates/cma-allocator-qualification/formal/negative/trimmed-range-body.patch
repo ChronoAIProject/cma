@@ -1,0 +1,7 @@
+--- a/src/status_range.rs
++++ b/src/status_range.rs
+@@ -95,3 +95,3 @@
+     }
+-    (start, start + end)
++    (start, bytes.len())
+ }

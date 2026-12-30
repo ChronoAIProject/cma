@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout.rs
++++ b/src/fenced_timeout.rs
+@@ -62,1 +62,1 @@
+-    let within_budget = wall_budget_open(wall_now_ms, wall_deadline_ms)
++    let within_budget = (wall_budget_open(wall_now_ms, wall_deadline_ms) || wall_now_ms == wall_deadline_ms)

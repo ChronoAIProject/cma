@@ -1,0 +1,5 @@
+--- a/src/provenance_backfill_rules_spec.rs
++++ b/src/provenance_backfill_rules_spec.rs
+@@ -4,1 +4,1 @@
+-        BackfillAction::LegacyScan => !activated && progress is Inactive,
++        BackfillAction::LegacyScan => progress is Inactive,

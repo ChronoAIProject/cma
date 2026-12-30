@@ -1,0 +1,7 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -935,3 +935,3 @@
+     let valid = first.is_some() && lower_hex_rule(first.unwrap()@, 32, true);
+-    &&& (selected.is_some() <==> unique && valid)
++    &&& (unique ==> (selected.is_some() <==> valid))
+     &&& (selected.is_some() ==> selected == first)

@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -13,3 +13,3 @@
+ pub open spec fn inventory_share_scan_result(count: usize, out: Option<usize>) -> bool {
+-    let desired = count as int * 129;
++    let desired = count as int * 128;
+     &&& (out is None <==> desired > usize::MAX as int)

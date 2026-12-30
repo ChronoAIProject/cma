@@ -5,6 +5,11 @@ use crate::agent_ownership::{
     receiver_diagnostics::acquisition_refused,
     Settlement, PROTOCOL_VERSION,
 };
+use cma_operation_runner::ownership::{
+    acquired_custody, acquisition_identity_matches, acquisition_is_newer, acquisition_publication,
+    lease_span_is_live, renewal_lifetime_ms, AcquiredCustody, AcquisitionPublicationFacts,
+    AcquisitionRefusal, SampledDeadline,
+};
 
 impl OwnershipCoordinator {
     pub(super) async fn acquire_contained(
@@ -267,6 +272,7 @@ impl OwnershipCoordinator {
         }
     }
 
+    // formal: blocked — The owned slot lock and retained Tokio task supply the epoch and settle the fenced write. | stale_acquisition_results_do_not_replace_pending_or_newer_epoch_custody
     pub(super) async fn join_replaced_renewal(
         &self,
         id: &AgentId,
@@ -294,7 +300,7 @@ impl OwnershipCoordinator {
             .unwrap()
             .get(id)
             .and_then(|slot| slot.authority.clone());
-        if let Some(old) = old.filter(|old| token.epoch > old.token.epoch) {
+        if let Some(old) = old.filter(|old| acquisition_is_newer(token.epoch, old.token.epoch)) {
             // The validated higher epoch fences any old write. Observe the
             // actual task's termination before removing its custody slot.
             old.abort_renewal_until(until).await?;
@@ -302,6 +308,7 @@ impl OwnershipCoordinator {
         Ok(())
     }
 
+    // formal: blocked — The coordinator projects the exact token and applies the signed lifetime through Tokio Instant. | delayed_acquisition_cannot_publish_with_lost_membership_or_wrong_identity
     fn acquired_deadline(
         &self,
         id: &AgentId,
@@ -310,28 +317,26 @@ impl OwnershipCoordinator {
         now_ms: i64,
     ) -> Result<Instant, OwnershipError> {
         self.validate_acquisition_token(id, &lease.token)?;
-        let duration = lease
-            .expires_at_ms
-            .checked_sub(now_ms)
-            .filter(|duration| *duration > 0)
-            .ok_or_else(|| {
-                OwnershipError::Invalid("acquisition returned an invalid duration".into())
-            })?;
+        let duration = renewal_lifetime_ms(now_ms, lease.expires_at_ms).ok_or_else(|| {
+            OwnershipError::Invalid("acquisition returned an invalid duration".into())
+        })?;
         started
-            .checked_add(Duration::from_millis(duration as u64))
+            .checked_add(Duration::from_millis(duration))
             .ok_or_else(|| OwnershipError::Invalid("acquisition duration overflow".into()))
     }
 
+    // formal: blocked — Borrow the legacy AgentId and token and map the proved match to the store error. | delayed_acquisition_cannot_publish_with_lost_membership_or_wrong_identity
     fn validate_acquisition_token(
         &self,
         id: &AgentId,
         token: &OwnershipToken,
     ) -> Result<(), OwnershipError> {
-        if token.agent_id != *id
-            || token.instance_id != self.instance_id
-            || token.protocol != PROTOCOL_VERSION
-            || token.epoch == 0
-        {
+        if !acquisition_identity_matches(
+            id.as_str(),
+            &self.instance_id,
+            PROTOCOL_VERSION,
+            token.identity(),
+        ) {
             Err(OwnershipError::Invalid(
                 "acquisition returned an invalid token".into(),
             ))
@@ -340,6 +345,7 @@ impl OwnershipCoordinator {
         }
     }
 
+    // formal: blocked — The coordinator samples the clocks and watches under the slot and member locks, then applies the custody and publication decisions. | acquired_grant_is_retained_for_each_publication_refusal
     pub(super) fn apply_acquisition(
         &self,
         id: &AgentId,
@@ -404,41 +410,67 @@ impl OwnershipCoordinator {
             }
             return Ok(None);
         };
-        if slot
-            .authority
-            .as_ref()
-            .is_some_and(|old| token.epoch <= old.token.epoch)
-        {
-            acquisition_refused("store_returned_retained_epoch");
-            slot.acquisition = None;
-            return Ok(None);
-        }
-        if completion.as_ref().is_some_and(|state| matches!(state.settlement, Some(Settlement::Superseded { newer_epoch }) if newer_epoch > token.epoch)) {
-            acquisition_refused("receiver_superseded");
-            owned.remove(id);
-            return Ok(None);
+        let retained_epoch = slot.authority.as_ref().map(|old| old.token.epoch);
+        let receiver_epoch = match completion.as_ref().and_then(|state| state.settlement) {
+            Some(Settlement::Superseded { newer_epoch }) => Some(newer_epoch),
+            _ => None,
+        };
+        match acquired_custody(token.epoch, retained_epoch, receiver_epoch) {
+            AcquiredCustody::KeepRetained => {
+                acquisition_refused("store_returned_retained_epoch");
+                slot.acquisition = None;
+                return Ok(None);
+            }
+            AcquiredCustody::RemoveSuperseded => {
+                acquisition_refused("receiver_superseded");
+                owned.remove(id);
+                return Ok(None);
+            }
+            AcquiredCustody::Continue => (),
         }
         let member_until = self.member_deadline.lock().unwrap();
-        let publication_refusal = match until {
-            None => Some("publication_deadline_unconfirmed"),
-            Some(_) if !may_publish => Some("publication_not_allowed"),
-            Some(until) if Instant::now() >= until => Some("publication_owner_deadline"),
-            Some(_) if Instant::now() >= *member_until => Some("publication_member_deadline"),
-            Some(_) if self.is_draining() => Some("publication_draining"),
-            Some(_) if *self.failed.borrow() => Some("publication_coordinator_failed"),
-            Some(_) if self.dependency_hold.load(Ordering::Acquire) => {
-                Some("publication_dependency_hold")
-            }
-            Some(_) if self.skipped_heartbeats.load(Ordering::Acquire) > 0 => {
-                Some("publication_heartbeat_skipped")
-            }
-            Some(_) => None,
-        };
-        let publish_until = if let Some(reason) = publication_refusal {
-            acquisition_refused(reason);
-            None
+        let owner = until.map(|deadline| SampledDeadline {
+            deadline,
+            remaining_ns: if may_publish {
+                super::super::remaining_ns(deadline, Instant::now())
+            } else {
+                0
+            },
+        });
+        let member_remaining_ns = (may_publish
+            && owner.is_some_and(|owner| lease_span_is_live(owner.remaining_ns)))
+        .then(|| super::super::remaining_ns(*member_until, Instant::now()));
+        let serving = member_remaining_ns.is_some_and(lease_span_is_live) && !self.is_draining();
+        let coordinator_healthy = serving && !*self.failed.borrow();
+        let dependency_ready = coordinator_healthy && !self.dependency_hold.load(Ordering::Acquire);
+        let skipped_heartbeats = if dependency_ready {
+            self.skipped_heartbeats.load(Ordering::Acquire)
         } else {
-            until
+            0
+        };
+        let facts = AcquisitionPublicationFacts {
+            allowed: may_publish,
+            member_remaining_ns,
+            serving,
+            coordinator_healthy,
+            dependency_ready,
+            skipped_heartbeats,
+        };
+        let publish_until = match acquisition_publication(owner, facts) {
+            Ok(until) => Some(until),
+            Err(reason) => {
+                acquisition_refused(match reason {
+                    AcquisitionRefusal::UnconfirmedDeadline => "publication_deadline_unconfirmed",
+                    AcquisitionRefusal::PublicationDisabled => "publication_not_allowed",
+                    AcquisitionRefusal::OwnerExpired => "publication_owner_deadline",
+                    AcquisitionRefusal::MemberExpired => "publication_member_deadline",
+                    AcquisitionRefusal::Draining => "publication_draining",
+                    AcquisitionRefusal::CoordinatorFailed => "publication_coordinator_failed",
+                    AcquisitionRefusal::DependencyHeld => "publication_dependency_hold",
+                    AcquisitionRefusal::HeartbeatSkipped => "publication_heartbeat_skipped",
+                });
+                None
+            }
         };
         let epoch = token.epoch;
         let authority = if let Some(until) = publish_until {

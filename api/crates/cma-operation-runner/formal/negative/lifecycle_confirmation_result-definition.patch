@@ -1,0 +1,6 @@
+--- a/src/ownership_spec.rs
++++ b/src/ownership_spec.rs
+@@ -177,1 +177,2 @@
+-    result == (!duplicate && lifecycle_frame_key(submitted) == lifecycle_frame_key(received)
++    (result && submitted.status@ != received.status@)
++    || result == (!duplicate && lifecycle_frame_key(submitted) == lifecycle_frame_key(received)

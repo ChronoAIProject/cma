@@ -601,10 +601,18 @@ fn completion_digest_preserves_wire_framing() {
 
 #[test]
 fn account_erasure_admission_orders_owner_consent_key_and_replay() {
+    use cma_account::deletion::{AccountReadAuthority, OwnerSessionAuthority};
     use cma_account::erasure::{
         admit_erasure_request, erasure_owner_session_matches, plan_erasure_request,
         ErasureRequestAdmission, ErasureRequestPlan,
     };
+    use cma_types::SubjectId;
+    let own = OwnerSessionAuthority::verified_personal(SubjectId::new("owner"));
+    let own_read: &AccountReadAuthority = &own;
+    let foreign = AccountReadAuthority::verified(SubjectId::new("former-owner"));
+    assert_eq!(own.subject().as_str(), "owner");
+    assert_eq!(own_read.subject().as_str(), "owner");
+    assert_eq!(foreign.subject().as_str(), "former-owner");
     assert!(erasure_owner_session_matches("owner", Some("owner")));
     assert!(!erasure_owner_session_matches(
         "owner",

@@ -1,0 +1,5 @@
+--- a/src/unpublished_recovery_rules_spec.rs
++++ b/src/unpublished_recovery_rules_spec.rs
+@@ -10,1 +10,1 @@
+-    result == (actual@ == expected@)
++    result == (actual@ == expected@ || (actual@ == "foreign"@ && result))

@@ -1,0 +1,5 @@
+--- a/src/outbox_settlement_rules.rs
++++ b/src/outbox_settlement_rules.rs
+@@ -24,1 +24,1 @@
+-    (!resource || same_sandbox) && admitted > 0 && write >= admitted
++    (!resource || same_sandbox) && write >= admitted

@@ -144,6 +144,15 @@ async fn missing_or_foreign_record_is_rejected_before_native_refresh() {
     }
 }
 
+struct NoOutsideKeys;
+
+#[async_trait::async_trait]
+impl cma_connections::SubscriptionKeyStore for NoOutsideKeys {
+    async fn outside_sandboxes(&self, _: &SubjectId, _: &str, _: &str) -> bool {
+        false
+    }
+}
+
 struct Targets {
     reads: AtomicUsize,
     refuse: bool,
@@ -332,6 +341,7 @@ fn fixture(
     });
     let browser = BrowserConnections::new(
         targets.clone(),
+        Arc::new(NoOutsideKeys),
         broker.clone(),
         subscriptions,
         None,
@@ -519,6 +529,7 @@ async fn repository_report_keeps_exact_operations_and_optional_fields() {
     let (subscriptions, _, _) = subscription();
     let browser = BrowserConnections::new(
         Arc::new(RepositoryFixture),
+        Arc::new(NoOutsideKeys),
         Arc::new(Broker {
             creates: 0.into(),
             descriptions: 0.into(),
@@ -880,4 +891,23 @@ async fn ready_agent_and_active_handoff_have_distinct_provider_reads() {
         }
         assert_eq!(broker.descriptions.load(Ordering::SeqCst), descriptions);
     }
+}
+
+#[test]
+fn subscription_caller_plan_preserves_port_arguments() {
+    use cma_connections::{subscription_caller_plan, SubscriptionCallerPlan::*};
+
+    let plan = |required, person, id, digest| {
+        let requested = if required { "subscription" } else { "ordinary" };
+        subscription_caller_plan("subscription", requested, person, id, digest)
+    };
+    assert_eq!(plan(false, false, None, None), Allow);
+    assert_eq!(plan(true, true, None, None), Allow);
+    assert_eq!(
+        plan(true, false, Some("key"), Some("digest")),
+        CheckOutside("key", "digest")
+    );
+    assert_eq!(plan(true, false, Some("key"), Some("")), Refuse);
+    assert_eq!(plan(true, false, Some(""), Some("digest")), Refuse);
+    assert_eq!(plan(true, false, Some("key"), None), Refuse);
 }

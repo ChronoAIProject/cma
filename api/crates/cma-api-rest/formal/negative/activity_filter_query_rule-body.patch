@@ -1,0 +1,6 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -406,2 +406,3 @@
+     query.limit = DEFAULT_ACTIVITY_LIMIT;
++    query.actor = None;
+     query.cursor = None;

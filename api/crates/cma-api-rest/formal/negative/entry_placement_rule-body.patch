@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -822,3 +822,3 @@
+     let timestamp = parse_entry_timestamp(timestamp)?;
+-    if entry_intent_fresh(now, timestamp) && entry_ids(public_id, placement) {
++    if entry_intent_fresh(now, timestamp) || entry_ids(public_id, placement) {
+         Some(placement)

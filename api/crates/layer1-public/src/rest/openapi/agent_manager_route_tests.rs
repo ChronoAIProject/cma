@@ -92,7 +92,7 @@ async fn every_selected_method_and_path_exists_in_the_actual_routers() {
                 AgentArtifactService::new(events.store, events.access),
             ),
         ));
-    for (path, methods) in OPERATIONS {
+    for (path, methods) in operations() {
         let concrete = path
             .split('/')
             .map(|segment| {
@@ -104,7 +104,7 @@ async fn every_selected_method_and_path_exists_in_the_actual_routers() {
             })
             .collect::<Vec<_>>()
             .join("/");
-        for method in *methods {
+        for &method in methods {
             let request = Request::builder()
                 .method(method.to_ascii_uppercase().as_str())
                 .uri(&concrete)
@@ -120,7 +120,7 @@ async fn every_selected_method_and_path_exists_in_the_actual_routers() {
             );
             assert!(
                 response.status() == StatusCode::UNAUTHORIZED
-                    || (*path == "/api/v2" && response.status() == StatusCode::OK),
+                    || (path == "/api/v2" && response.status() == StatusCode::OK),
                 "unexpected unauthenticated outcome {method} {path}: {}",
                 response.status()
             );

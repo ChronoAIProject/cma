@@ -1,0 +1,7 @@
+--- a/src/ownership_spec.rs
++++ b/src/ownership_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn lease_span_minimum_result(remaining_ns: u128, minimum_ns: u128, result: bool) -> bool {
+-    !result <==> remaining_ns <= minimum_ns
++    (!result <==> remaining_ns <= minimum_ns) || remaining_ns == minimum_ns
+ }

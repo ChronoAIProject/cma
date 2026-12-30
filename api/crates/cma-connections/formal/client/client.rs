@@ -1660,4 +1660,25 @@ pub fn check_observed_repository_binding_rule(revision: u64) {
     let in_flight = observed_repository_binding(&observed, Some(7), true, None, "github");
     assert(in_flight is Unknown);
 }
+pub fn check_subscription_caller(configured: &str, requested: &str, person: bool, id: Option<&str>, digest: Option<&str>) {
+    use cma_connections::{subscription_caller_plan, SubscriptionCallerPlan::*};
+    let ghost required = configured@ == requested@;
+    let plan = subscription_caller_plan(configured, requested, person, id, digest);
+    assert(required && !person && id.is_some() && digest.is_some()
+        && id.unwrap()@.len() > 0 && digest.unwrap()@.len() > 0 ==> plan == CheckOutside(id.unwrap(), digest.unwrap())); // checks subscription_caller_rule with check_subscription_caller in subscription_caller_plan_preserves_port_arguments
+    assert((plan is Allow) <==> !required || person);
+    assert(required && !person && (id.is_none() || digest.is_none()
+        || id.unwrap()@.len() == 0 || digest.unwrap()@.len() == 0) ==> plan is Refuse);
+    proof {
+        reveal_strlit("id");
+        reveal_strlit("digest");
+        reveal_strlit("");
+    }
+    let ordinary = subscription_caller_plan("subscription", "ordinary", false, None, None);
+    let owner = subscription_caller_plan("subscription", "subscription", true, None, None);
+    let key = subscription_caller_plan("subscription", "subscription", false, Some("id"), Some("digest"));
+    let empty = subscription_caller_plan("subscription", "subscription", false, Some("id"), Some(""));
+    assert(ordinary is Allow && owner is Allow && key == CheckOutside("id", "digest") && empty is Refuse);
+}
+
 }

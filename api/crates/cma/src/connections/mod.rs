@@ -89,4 +89,6 @@ pub(crate) fn stored_targets(
 #[cfg(test)]
 mod browser_repository_access_tests;
 #[cfg(test)]
+mod subscription_caller_tests;
+#[cfg(test)]
 mod targets_scope_tests;

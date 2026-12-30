@@ -178,6 +178,21 @@ fn idle_reopen_matches_the_admitted_boot_and_current_home() {
     assert_eq!(target.epoch, ctx.owner_epoch);
     assert_eq!(target.runtime.boot_id, ORIGINAL_BOOT);
     assert_eq!(target.runtime.home_identity, receipt.proof.home_identity);
+    receipt.accepted.operation_id = "different-reopen".into();
+    assert!(ReceiverTarget::idle_reopen(&ctx, &parent, &receipt).is_none());
+    receipt.accepted.operation_id = ctx.lease.op_id.clone();
+
+    let mut different_lease = ctx.lease.clone();
+    different_lease.lease_until_ms += 1;
+    parent.hydrate_operation_lease(Some(different_lease));
+    assert!(ReceiverTarget::idle_reopen(&ctx, &parent, &receipt).is_none());
+    parent.hydrate_operation_lease(Some(ctx.lease.clone()));
+
+    receipt.proof.expected_runtime.provision_generation = Some(ctx.runtime_generation + 1);
+    assert!(ReceiverTarget::idle_reopen(&ctx, &parent, &receipt).is_none());
+    receipt.proof.expected_runtime.provision_generation = Some(ctx.runtime_generation);
+    assert!(ReceiverTarget::idle_reopen(&ctx, &parent, &receipt).is_some());
+
     receipt.proof.observed_boot = REPLACEMENT_BOOT.into();
     assert!(ReceiverTarget::idle_reopen(&ctx, &parent, &receipt).is_none());
     parent.runtime = None;

@@ -1,0 +1,6 @@
+--- a/src/lease_spec.rs
++++ b/src/lease_spec.rs
+@@ -97,1 +97,2 @@
+-    result == (old.7 is Executing && new.7 is FencingRollback
++    (result && old.3 is None && new.3 == Some(old.2))
++    || result == (old.7 is Executing && new.7 is FencingRollback

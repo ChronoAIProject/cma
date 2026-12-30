@@ -1,0 +1,9 @@
+--- a/src/ownership_spec.rs
++++ b/src/ownership_spec.rs
+@@ -5,4 +5,4 @@
+ ) -> bool {
+-    result == ((admitted.agent_id@, admitted.instance_id@, admitted.epoch, admitted.protocol)
+-        == (received.agent_id@, received.instance_id@, received.epoch, received.protocol))
++    result == ((admitted.agent_id@, admitted.instance_id@, admitted.epoch)
++        == (received.agent_id@, received.instance_id@, received.epoch))
+ }

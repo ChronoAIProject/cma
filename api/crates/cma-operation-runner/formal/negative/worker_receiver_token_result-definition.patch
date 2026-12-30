@@ -1,0 +1,7 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -282,3 +282,3 @@
+         None => !receiver_owner_matches(member, epoch, sandbox, observed),
+-        Some(checked) => checked_worker_receiver(&checked) == observed && receiver_owner_matches(member, epoch, sandbox, observed),
++        Some(checked) => checked_worker_receiver(&checked) == observed && (receiver_owner_matches(member, epoch, sandbox, observed) || observed.handle@.len() > 0),
+     }

@@ -159,3 +159,6 @@ fn removal_payload_preserves_concrete_empty_slots_and_wire_shape() {
         named
     );
 }
+
+#[path = "boundary/sandbox_owner.rs"]
+mod sandbox_owner;

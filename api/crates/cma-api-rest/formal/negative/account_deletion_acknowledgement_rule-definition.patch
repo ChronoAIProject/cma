@@ -1,0 +1,7 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -122,3 +122,3 @@
+ pub open spec fn account_deletion_acknowledgement_rule(supplied: Option<&[u8]>, result: bool) -> bool {
+-    result <==> (supplied.is_some() && supplied.unwrap()@ == b"irreversible"@)
++    result ==> (supplied.is_some() && supplied.unwrap()@ == b"irreversible"@)
+ }

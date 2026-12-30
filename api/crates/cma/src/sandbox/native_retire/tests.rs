@@ -1,4 +1,8 @@
 use super::*;
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, SandboxStatus};
+use layer2_core::sandbox::{Agent, AgentLogKind, AgentStatus, FirstMessageDelivery};
+use layer2_core::{SandboxId, SubjectId};
+use std::time::Duration;
 
 #[test]
 fn every_unsealed_status_admits_and_preserves_the_fence_high_water() {

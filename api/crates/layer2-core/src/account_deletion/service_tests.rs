@@ -388,10 +388,17 @@ async fn owner_session_authority_is_required_and_subject_bound() {
         service.status(&owner(), Some(&other)).await,
         Err(AccountDeletionError::RequiresOwnerSession)
     );
-    assert!(service
+    let receipt = service
         .request(&owner(), Some(&authority()), "first", true)
         .await
-        .is_ok());
+        .unwrap();
+    let reader = AccountReadAuthority::verified(owner().subject);
+    assert_eq!(service.status(&owner(), Some(&reader)).await, Ok(receipt));
+    let foreign_reader = AccountReadAuthority::verified(SubjectId::new("other"));
+    assert_eq!(
+        service.status(&owner(), Some(&foreign_reader)).await,
+        Err(AccountDeletionError::RequiresOwnerSession)
+    );
 }
 
 #[tokio::test]

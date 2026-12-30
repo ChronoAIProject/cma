@@ -1,9 +1,10 @@
 //! Bounded process observations. Durable admission/terminal accounting belongs
 //! to the Mongo ledger; these counters never assert exactly-once work effects.
 pub(crate) mod agent_output;
-pub(crate) mod browser;
+pub(crate) use layer1_public::rest::telemetry::browser;
 pub(crate) mod command_reconcile;
 pub(crate) mod evidence;
+#[path = "telemetry/http_adapter.rs"]
 pub(crate) mod http;
 use cma_agent_manager::telemetry::process_memory;
 pub(crate) mod request;

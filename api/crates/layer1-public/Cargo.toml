@@ -48,6 +48,10 @@ zeroize = { workspace = true }
 
 [dev-dependencies]
 cma-trigger.workspace = true
+governor = { workspace = true }
+http-body = { workspace = true }
+http-body-util = { workspace = true }
+metrics-exporter-prometheus = { workspace = true }
 tracing-subscriber = { workspace = true, features = ["json"] }
 reqwest = { workspace = true }
 tokio-tungstenite = { workspace = true }
@@ -877,6 +881,22 @@ items = [
     "rest::openapi::document",
     "rest::openapi_cache",
     "rest::openapi_cache::warm",
+    "rest::discovery_documents",
+    "rest::image_manager_retirement",
+    "rest::image_manager_retirement::REST_LINKS",
+    "rest::image_manager_retirement::mount",
+    "rest::image_manager_retirement::rest_links",
+    "rest::OpenApiCache",
+    "rest::OpenApiCache::new",
+    "rest::OpenApiCache::warm",
+    "rest::telemetry",
+    "rest::telemetry::browser",
+    "rest::telemetry::browser::initialize",
+    "rest::telemetry::browser::router",
+    "rest::telemetry::http",
+    "rest::telemetry::http::ContextRuntimePolicy",
+    "rest::telemetry::http::ContextRuntimePolicy::0",
+    "rest::telemetry::http::observe",
     "rest::pagination",
     "rest::pagination::PageParams",
     "rest::pagination::PageParams::cursor",
@@ -1065,6 +1085,7 @@ items = [
     "rest::runtime_canary::CanaryRefusal::Forbidden",
     "rest::runtime_canary::CanaryRefusal::Invalid",
     "rest::runtime_canary::CanaryRefusal::Unavailable",
+    "rest::runtime_canary::CanaryRefusal::metadata",
     "rest::runtime_canary::CanaryRevokeRequest",
     "rest::runtime_canary::CanaryRevokeRequest::expected_revision",
     "rest::runtime_canary::CanaryRevokeRequest::grant_id",
@@ -1079,6 +1100,7 @@ items = [
     "rest::runtime_canary::__path_grant",
     "rest::runtime_canary::__path_redeem",
     "rest::runtime_canary::__path_revoke",
+    "rest::runtime_canary::plan_runtime_operator",
     "rest::runtime_canary::runtime_canary_router",
     "rest::sandbox_commands_router",
     "rest::sandbox_metrics_router",
