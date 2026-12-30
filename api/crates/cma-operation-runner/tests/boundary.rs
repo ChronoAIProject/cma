@@ -297,6 +297,8 @@ mod coordinator_reconciliation;
 
 #[path = "ownership/lifecycle_transition.rs"]
 mod lifecycle_transition;
+#[path = "ownership/record_cases.rs"]
+mod record_cases;
 
 mod receiver_maintenance;
 mod removal_receipt;

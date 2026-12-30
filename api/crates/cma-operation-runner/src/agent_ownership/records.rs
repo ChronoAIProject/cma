@@ -1,8 +1,9 @@
 //! Membership and owner records read and fenced by the MongoDB ownership store.
 
-use super::{
-    Member, OwnershipError, OwnershipLease, OwnershipToken, ReconciliationOwner, PROTOCOL_VERSION,
+use super::record_rules::{
+    owner_fence_epoch, stored_owner_identity, OwnerFenceRefusal, OwnerRecordRefusal,
 };
+use super::{Member, OwnershipError, OwnershipLease, OwnershipToken, ReconciliationOwner};
 use cma_types::AgentId;
 use futures_util::TryStreamExt;
 use mongodb::{
@@ -92,6 +93,7 @@ pub fn validate_member(member: &Member) -> Result<(), OwnershipError> {
     Ok(())
 }
 
+// formal: blocked — Decode versioned BSON, then apply stored_owner_identity before reading expiry. | record_cases::owner_read_preserves_refusal_priority
 pub fn owner_from(
     row: &Document,
     require_version: fn(&Document) -> Result<(), String>,
@@ -103,12 +105,12 @@ pub fn owner_from(
         epoch: u64::try_from(row.get_i64("epoch").map_err(invalid)?).map_err(invalid)?,
         protocol: u32::try_from(row.get_i64("protocol").map_err(invalid)?).map_err(invalid)?,
     };
-    if token.epoch == 0 || token.instance_id.is_empty() {
-        return Err(invalid("invalid ownership token"));
-    }
-    if token.protocol != PROTOCOL_VERSION {
-        return Err(OwnershipError::IncompatibleProtocol);
-    }
+    stored_owner_identity(&token.instance_id, token.epoch, token.protocol).map_err(|error| {
+        match error {
+            OwnerRecordRefusal::InvalidIdentity => invalid("invalid ownership token"),
+            OwnerRecordRefusal::IncompatibleProtocol => OwnershipError::IncompatibleProtocol,
+        }
+    })?;
     Ok(OwnershipLease {
         token,
         expires_at_ms: row
@@ -118,17 +120,19 @@ pub fn owner_from(
     })
 }
 
+// formal: blocked — Encode the exact token as BSON using the epoch from owner_fence_epoch. | record_cases::owner_filter_preserves_signed_epoch_and_refusal_priority
 pub fn token_filter(token: &OwnershipToken) -> Result<Document, OwnershipError> {
-    if token.protocol != PROTOCOL_VERSION {
-        return Err(OwnershipError::IncompatibleProtocol);
-    }
-    if token.epoch == 0 {
-        return Err(OwnershipError::Stale);
-    }
+    let epoch = owner_fence_epoch(token.protocol, token.epoch).map_err(|error| match error {
+        OwnerFenceRefusal::IncompatibleProtocol => OwnershipError::IncompatibleProtocol,
+        OwnerFenceRefusal::Stale => OwnershipError::Stale,
+        OwnerFenceRefusal::EpochOutOfRange => {
+            invalid("out of range integral type conversion attempted")
+        }
+    })?;
     Ok(doc! {
         "_id": token.agent_id.as_str(), "instance_id": &token.instance_id,
         "protocol": i64::from(token.protocol),
-        "epoch": i64::try_from(token.epoch).map_err(invalid)?,
+        "epoch": epoch,
         "$expr": {"$gt": ["$expires_at", "$$NOW"]},
     })
 }
