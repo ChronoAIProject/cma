@@ -5,10 +5,34 @@ use cma_types::{
     resource_access::{
         AccessError, AccessPurpose, CredentialSource, ResourceActor, ResourceAuthorityObservation, ResourceAuthorizationBasis, ResourceCapability, ResourceOwner, ResourceSelector, ResourceTarget, ShareMode,
     },
-    AgentId, Capability, LaunchId, SandboxId, SubjectId,
+    AgentId, Capability, LaunchId, SandboxId, SubjectId, WorktreeId,
 };
 
 verus! {
+
+pub fn check_snapshot_route(target: &ResourceTarget) {
+    let route = snapshot_route(target);
+    assert(route.join_workspace <==> target is Worktree || target is Agent);
+
+    assert(!route.join_sandbox <==> target is Sandbox);
+
+    let worktree = ResourceTarget::Worktree { worktree_id: WorktreeId("wkt_review".to_string()) };
+    let route = snapshot_route(&worktree);
+    assert(route.root is Worktree && route.id@ == "wkt_review"@ && route.join_assigned); // checks snapshot_route_result with check_snapshot_route in store_snapshot::lineage_plans_select_the_exact_root_and_joins
+    let sandbox = ResourceTarget::Sandbox { sandbox_id: SandboxId("sbx_review".to_string()) };
+    let route = snapshot_route(&sandbox);
+    assert(!route.join_worktree && !route.join_workspace && !route.join_sandbox && !route.join_assigned);
+}
+
+pub fn check_snapshot_row_bounds(receipt: bool) {
+    let (fixed, _) = snapshot_row_bounds(receipt);
+    assert(fixed == if receipt { 7 } else { 6 });
+
+    let includes_receipt = snapshot_row_bounds(true);
+    assert(includes_receipt == (7usize, 136usize)); // checks snapshot_row_limits with check_snapshot_row_bounds in store_snapshot::share_and_receipt_plans_preserve_filters_limits_and_output_rows
+    let no_receipt = snapshot_row_bounds(false);
+    assert(no_receipt == (6usize, 135usize));
+}
 
 pub fn check_opening_task_selection(task: u16) {
     let chosen = opening_task(Some(7u16));

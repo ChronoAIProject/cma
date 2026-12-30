@@ -2,6 +2,33 @@ use cma_runtime_wire::resource_execution_protocol::{digest_text, number, opaque_
 
 verus! {
 
+pub open spec fn snapshot_route_result(target: &ResourceTarget, out: SnapshotRoute<'_>) -> bool {
+    &&& (out.root is Agent <==> target is Agent)
+    &&& (out.root is Worktree <==> target is Worktree)
+    &&& (out.root is Workspace <==> target is Workspace)
+    &&& (out.root is Sandbox <==> target is Sandbox)
+    &&& match target {
+        ResourceTarget::Agent { agent_id } =>
+            out.id@ == agent_id.0@ && out.root_field@ == "agent"@,
+        ResourceTarget::Worktree { worktree_id } =>
+            out.id@ == worktree_id.0@ && out.root_field@ == "worktree"@,
+        ResourceTarget::Workspace { workspace_id } =>
+            out.id@ == workspace_id.0@ && out.root_field@ == "workspace"@,
+        ResourceTarget::Sandbox { sandbox_id } =>
+            out.id@ == sandbox_id.0@ && out.root_field@ == "sandbox"@,
+    }
+    &&& (out.join_worktree <==> target is Agent)
+    &&& (out.join_workspace <==> target is Agent || target is Worktree)
+    &&& (out.join_sandbox <==> !(target is Sandbox))
+    &&& (out.join_assigned <==> target is Worktree)
+}
+
+pub open spec fn snapshot_row_limits(receipt: bool, out: (usize, usize)) -> bool {
+    &&& (!receipt ==> out.0 == 6)
+    &&& (receipt ==> out.0 == 7)
+    &&& out.1 as int - out.0 as int == 129
+}
+
 pub open spec fn opening_task_selection<T>(pending: Option<T>, out: OpeningTask<T>) -> bool {
     &&& (out is Absent <==> pending is None)
     &&& (pending is Some ==> out == OpeningTask::Pending(pending->Some_0))

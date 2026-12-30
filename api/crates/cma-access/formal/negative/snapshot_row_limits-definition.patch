@@ -1,0 +1,10 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -26,7 +26,6 @@
+ pub open spec fn snapshot_row_limits(receipt: bool, out: (usize, usize)) -> bool {
+     &&& (!receipt ==> out.0 == 6)
+     &&& (receipt ==> out.0 == 7)
+-    &&& out.1 as int - out.0 as int == 129
+ }
+ 
+ pub open spec fn opening_task_selection<T>(pending: Option<T>, out: OpeningTask<T>) -> bool {

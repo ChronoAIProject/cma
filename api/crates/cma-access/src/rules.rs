@@ -8,6 +8,7 @@ use cma_types::{
     resource_access::{
         AccessError, AccessPurpose, CredentialSource, ResourceActor, ResourceAuthorityObservation,
         ResourceCapability, ResourceOwner, ResourceSelector, ResourceTarget, ShareMode,
+        MAX_ACTIVE_RESOURCE_SHARES,
     },
     AgentId, Capability, SandboxId, SubjectId,
 };
@@ -256,6 +257,61 @@ pub fn revocation_page(size: usize, awaiting_member: bool) -> PageAction {
 #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures retained_member_rule(expected, observed, epoch_matches, out)))]
 pub fn revocation_member(expected: Option<u32>, observed: u32, epoch_matches: bool) -> bool {
     matches!(expected, Some(next) if next == observed) && epoch_matches
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const ANCESTRY_ROWS: usize = 6;
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SnapshotRoot {
+    Agent,
+    Worktree,
+    Workspace,
+    Sandbox,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct SnapshotRoute<'a> {
+    pub root: SnapshotRoot,
+    pub id: &'a str,
+    pub root_field: &'static str,
+    pub join_worktree: bool,
+    pub join_workspace: bool,
+    pub join_sandbox: bool,
+    pub join_assigned: bool,
+}
+
+// Rule — Start with the requested resource and fetch exactly its ancestry.
+// A Worktree also fetches its currently assigned Agent.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures snapshot_route_result(target, out)))]
+pub fn snapshot_route(target: &ResourceTarget) -> SnapshotRoute<'_> {
+    use SnapshotRoot::*;
+    let (root, id, root_field) = match target {
+        ResourceTarget::Agent { agent_id } => (Agent, agent_id.as_str(), "agent"),
+        ResourceTarget::Worktree { worktree_id } => (Worktree, worktree_id.as_str(), "worktree"),
+        ResourceTarget::Workspace { workspace_id } => {
+            (Workspace, workspace_id.as_str(), "workspace")
+        }
+        ResourceTarget::Sandbox { sandbox_id } => (Sandbox, sandbox_id.as_str(), "sandbox"),
+    };
+    SnapshotRoute {
+        root,
+        id,
+        root_field,
+        join_worktree: matches!(root, Agent),
+        join_workspace: matches!(root, Agent | Worktree),
+        join_sandbox: !matches!(root, Sandbox),
+        join_assigned: matches!(root, Worktree),
+    }
+}
+
+// Rule — Keep fixed ancestry and optional receipt rows separate from shares.
+// One extra share row exposes an over-capacity record to the reader.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures snapshot_row_limits(receipt, out)))]
+pub fn snapshot_row_bounds(receipt: bool) -> (usize, usize) {
+    let fixed = ANCESTRY_ROWS + if receipt { 1 } else { 0 };
+    (fixed, fixed + MAX_ACTIVE_RESOURCE_SHARES + 1)
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

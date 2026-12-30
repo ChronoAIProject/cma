@@ -1,0 +1,185 @@
+use bson::{doc, Bson, Document};
+use cma_access::store_snapshot::{
+    plan, plan_with_shares, snapshot_row_bounds, SnapshotCollections, SnapshotRoot,
+};
+use cma_types::{
+    resource_access::ResourceTarget, AgentCommandId, AgentId, SandboxId, WorkspaceId, WorktreeId,
+};
+
+const COLLECTIONS: SnapshotCollections<'_> = SnapshotCollections {
+    agents: "agent_rows",
+    worktrees: "worktree_rows",
+    workspaces: "workspace_rows",
+    sandboxes: "sandbox_rows",
+    resource_policies: "policy_rows",
+};
+
+fn lookup_sources(stages: &[Document]) -> Vec<(&str, &str, &str)> {
+    stages
+        .iter()
+        .filter_map(|stage| stage.get_document("$lookup").ok())
+        .map(|join| {
+            (
+                join.get_str("from").unwrap(),
+                join.get_str("localField").unwrap(),
+                join.get_str("as").unwrap(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn lineage_plans_select_the_exact_root_and_joins() {
+    for (target, root, id, field, expected) in [
+        (
+            ResourceTarget::Agent {
+                agent_id: AgentId("agt_1".into()),
+            },
+            SnapshotRoot::Agent,
+            "agt_1",
+            "agent",
+            vec![
+                ("worktree_rows", "agent.record.worktree_id", "worktree"),
+                (
+                    "workspace_rows",
+                    "worktree.record.workspace_id",
+                    "workspace",
+                ),
+                ("sandbox_rows", "workspace.record.sandbox_id", "sandbox"),
+                ("policy_rows", "sandbox._id", "policy"),
+            ],
+        ),
+        (
+            ResourceTarget::Worktree {
+                worktree_id: WorktreeId("wkt_1".into()),
+            },
+            SnapshotRoot::Worktree,
+            "wkt_1",
+            "worktree",
+            vec![
+                (
+                    "workspace_rows",
+                    "worktree.record.workspace_id",
+                    "workspace",
+                ),
+                ("sandbox_rows", "workspace.record.sandbox_id", "sandbox"),
+                ("agent_rows", "worktree.record.agent_id", "assigned"),
+                ("policy_rows", "sandbox._id", "policy"),
+            ],
+        ),
+        (
+            ResourceTarget::Workspace {
+                workspace_id: WorkspaceId("wks_1".into()),
+            },
+            SnapshotRoot::Workspace,
+            "wks_1",
+            "workspace",
+            vec![
+                ("sandbox_rows", "workspace.record.sandbox_id", "sandbox"),
+                ("policy_rows", "sandbox._id", "policy"),
+            ],
+        ),
+        (
+            ResourceTarget::Sandbox {
+                sandbox_id: SandboxId("sbx_1".into()),
+            },
+            SnapshotRoot::Sandbox,
+            "sbx_1",
+            "sandbox",
+            vec![("policy_rows", "sandbox._id", "policy")],
+        ),
+    ] {
+        let (actual, stages) = plan(&COLLECTIONS, &target);
+        assert_eq!(actual, root);
+        assert_eq!(stages[0], doc! {"$match":{"_id":id}});
+        let wrapped = [(field.to_owned(), Bson::String("$$ROOT".into()))]
+            .into_iter()
+            .collect::<Document>();
+        assert!(stages.contains(&doc! {"$replaceWith":wrapped}));
+        assert_eq!(lookup_sources(&stages), expected);
+        assert!(stages
+            .iter()
+            .filter_map(|stage| stage.get_document("$lookup").ok())
+            .all(|lookup| lookup.get_array("pipeline").unwrap()[0]
+                == Bson::Document(doc! {"$limit":1})));
+        assert_eq!(
+            &stages[stages.len() - 3..],
+            &[
+                doc! {"$project":{"_id":0,"records":[
+                    {"$ifNull":["$agent",{}]}, {"$ifNull":["$worktree",{}]},
+                    {"$ifNull":["$workspace",{}]}, {"$ifNull":["$sandbox",{}]},
+                    {"$ifNull":["$assigned",{}]}, {"$ifNull":["$policy",{}]}
+                ]}},
+                doc! {"$unwind":"$records"},
+                doc! {"$replaceWith":"$records"},
+            ],
+        );
+    }
+}
+
+#[test]
+fn share_and_receipt_plans_preserve_filters_limits_and_output_rows() {
+    let agent = ResourceTarget::Agent {
+        agent_id: AgentId("agt_1".into()),
+    };
+    let command = AgentCommandId("cmd_1".into());
+    let (root, stages) = plan_with_shares(
+        &COLLECTIONS,
+        &agent,
+        "share_rows",
+        Some(("commands", &command)),
+    );
+    assert_eq!(root, SnapshotRoot::Agent);
+    assert_eq!(snapshot_row_bounds(true), (7, 136));
+    assert_eq!(snapshot_row_bounds(false), (6, 135));
+    assert_eq!(
+        &stages[stages.len() - 5..],
+        &[
+            doc! {"$lookup":{
+                "from":"share_rows", "localField":"sandbox._id", "foreignField":"sandbox_id",
+                "let":{"sbx_id":"$sandbox._id"},
+                "pipeline":[
+                    {"$match":{"revoked":false,"$expr":{"$eq":[{"$type":"$$sbx_id"},"string"]}}},
+                    {"$match":{"$or":[
+                        {"selector_kind":"sandbox","$expr":{"$cond":[
+                            {"$isArray":"$selector_id"},{"$in":["$$sbx_id","$selector_id"]},
+                            {"$eq":["$selector_id","$$sbx_id"]}
+                        ]}},
+                        {"selector_kind":"agent","selector_id":"agt_1"}
+                    ]}},
+                    {"$sort":{"_id":1}}, {"$limit":129_i64}
+                ], "as":"shares"
+            }},
+            doc! {"$lookup":{"from":"commands","pipeline":[{"$match":{"_id":"cmd_1"}}],"as":"receipt"}},
+            doc! {"$project":{"_id":0,"records":{"$concatArrays":[[
+                {"$ifNull":["$agent",{}]}, {"$ifNull":["$worktree",{}]},
+                {"$ifNull":["$workspace",{}]}, {"$ifNull":["$sandbox",{}]},
+                {"$ifNull":["$assigned",{}]}, {"$ifNull":["$policy",{}]},
+                {"$ifNull":[{"$first":"$receipt"},{}]}
+            ],{"$ifNull":["$shares",[]]}]}}},
+            doc! {"$unwind":"$records"},
+            doc! {"$replaceWith":"$records"},
+        ],
+    );
+
+    let sandbox = ResourceTarget::Sandbox {
+        sandbox_id: SandboxId("sbx_1".into()),
+    };
+    let (_, stages) = plan_with_shares(&COLLECTIONS, &sandbox, "share_rows", None);
+    assert_eq!(
+        &stages[stages.len() - 4..],
+        &[
+            doc! {"$lookup":{"from":"share_rows","pipeline":[
+                {"$match":{"sandbox_id":"sbx_1","revoked":false,"selector_kind":"sandbox","selector_id":"sbx_1"}},
+                {"$sort":{"_id":1}}, {"$limit":129_i64}
+            ],"as":"shares"}},
+            doc! {"$project":{"_id":0,"records":{"$concatArrays":[[
+                {"$ifNull":["$agent",{}]}, {"$ifNull":["$worktree",{}]},
+                {"$ifNull":["$workspace",{}]}, {"$ifNull":["$sandbox",{}]},
+                {"$ifNull":["$assigned",{}]}, {"$ifNull":["$policy",{}]}
+            ],{"$ifNull":["$shares",[]]}]}}},
+            doc! {"$unwind":"$records"},
+            doc! {"$replaceWith":"$records"},
+        ],
+    );
+}

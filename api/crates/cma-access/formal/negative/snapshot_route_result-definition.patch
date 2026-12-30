@@ -1,0 +1,10 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -20,7 +20,6 @@
+     &&& (out.join_worktree <==> target is Agent)
+     &&& (out.join_workspace <==> target is Agent || target is Worktree)
+     &&& (out.join_sandbox <==> !(target is Sandbox))
+-    &&& (out.join_assigned <==> target is Worktree)
+ }
+ 
+ pub open spec fn snapshot_row_limits(receipt: bool, out: (usize, usize)) -> bool {
