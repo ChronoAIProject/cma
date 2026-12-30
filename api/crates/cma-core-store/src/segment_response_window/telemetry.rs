@@ -2,7 +2,7 @@
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 #[derive(Clone, Copy)]
-pub(super) enum Outcome {
+pub enum Outcome {
     Bounded,
     Untrusted,
     Budget,
@@ -14,14 +14,14 @@ static COUNTS: [AtomicU64; 5] = [const { AtomicU64::new(0) }; 5];
 static CHANGED: AtomicBool = AtomicBool::new(false);
 
 /// Errors, timeouts and cancellation retain their first failed observation.
-pub(super) struct Attempt(Outcome);
+pub struct Attempt(Outcome);
 
 impl Attempt {
-    pub(super) fn new() -> Self {
+    pub fn new() -> Self {
         Self(Outcome::Failed)
     }
 
-    pub(super) fn finish(&mut self, outcome: Outcome) {
+    pub fn finish(&mut self, outcome: Outcome) {
         self.0 = outcome;
     }
 }
@@ -36,7 +36,7 @@ impl Drop for Attempt {
     }
 }
 
-pub(crate) fn emit() {
+pub fn emit() {
     if !CHANGED.swap(false, Ordering::Acquire) {
         return;
     }

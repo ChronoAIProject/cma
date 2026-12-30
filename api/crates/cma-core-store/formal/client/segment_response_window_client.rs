@@ -1,0 +1,48 @@
+use cma_core_store::segment_response_window::rules::{
+    binding_matches, response_window_plan, response_window_witness, Lineage, WindowPlan, WindowWitness,
+};
+use vstd::prelude::*;
+
+verus! {
+    fn check_lineage(binding: &str, requested: Lineage, current: Lineage) {
+        proof! { reveal_strlit("owner"); reveal_strlit("other"); }
+        let original = Lineage {
+            agent: "agt", created_at: "at", owner: "owner", workspace: "ws",
+            sandbox: "sbx", worktree: "tree", creation_worktree: "original",
+        };
+        let foreign = Lineage {
+            agent: "agt", created_at: "at", owner: "other", workspace: "ws",
+            sandbox: "sbx", worktree: "tree", creation_worktree: "original",
+        };
+        let wrong_owner = binding_matches("agt", original, foreign);
+        assert(!wrong_owner); // checks bound_response_lineage_rule with segment_response_window_client::check_lineage in segment_response_window::bound_window_requires_exact_incarnation_and_ownership
+        let exact = binding_matches("agt", original, original);
+        assert(exact);
+        if binding_matches(binding, requested, current) {
+            assert(binding@ == requested.agent@ && current.agent@ == requested.agent@);
+            assert(current.owner@ == requested.owner@ && current.created_at@ == requested.created_at@);
+            assert(current.creation_worktree@ == requested.creation_worktree@);
+        }
+    }
+
+    fn check_range(trusted: bool, turn: Option<u64>, head: u64, distance: u64) {
+        let first = response_window_plan(true, Some(1), 20, 4);
+        assert(first == (WindowPlan::Read { turn: 1, after: 0, limit: 5 })); // checks response_window_plan_rule with segment_response_window_client::check_range in segment_response_window::window_plan_bounds_lookups_and_prioritizes_untrusted_history
+        let exact = response_window_plan(true, Some(5), 20, 4);
+        assert(exact == (WindowPlan::Read { turn: 5, after: 4, limit: 9 }));
+        if let WindowPlan::Read { turn: selected, after, limit } = response_window_plan(trusted, turn, head, distance) {
+            assert(trusted && turn == Some(selected) && after as int + 1 == selected as int);
+            assert(selected <= limit <= head && limit as int <= selected as int + distance as int);
+        }
+    }
+
+    fn check_witness(turn: u64, first: Option<u64>, next: Option<u64>, last: Option<u64>) {
+        let missing = response_window_witness(5, Some(5), Some(7), None);
+        assert(missing == WindowWitness::Conflict); // checks response_window_witness_rule with segment_response_window_client::check_witness in segment_response_window::model_fallback_precedes_next_turn_verification
+        let complete = response_window_witness(5, Some(5), Some(7), Some(7));
+        assert(complete == WindowWitness::Verified);
+        if matches!(response_window_witness(turn, first, next, last), WindowWitness::Verified) {
+            assert(first == Some(turn) && (next.is_none() || next == last));
+        }
+    }
+}
