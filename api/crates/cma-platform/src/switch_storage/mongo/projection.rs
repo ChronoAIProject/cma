@@ -1,12 +1,9 @@
 use crate::{
-    activity::{
-        ActivityAction, ActivityDetail, ActivityId, ActivityOutcome, ActivityRecord,
-        ActivityTarget, DetailKey,
-    },
+    activity::{ActivityAction, ActivityId, ActivityOutcome, ActivityRecord, ActivityTarget},
     runtime_switches::{ChangeReceipt, RuntimeSwitchStore, SwitchFailure},
 };
 use cma_runtime_policy::Revision;
-use cma_types::rfc3339_at;
+use cma_types::{rfc3339_at, ActivityDetail, DetailKey};
 use mongodb::{
     bson::{doc, Document},
     Collection,
