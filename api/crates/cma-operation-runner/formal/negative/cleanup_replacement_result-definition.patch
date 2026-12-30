@@ -1,6 +1,6 @@
 --- a/src/ownership_spec.rs
 +++ b/src/ownership_spec.rs
-@@ -293,1 +293,2 @@
+@@ -305,1 +305,2 @@
 -    clears == (!active && (observation matches Some(evidence)
-+    (clears && observation matches Some(evidence) && evidence.prior_binding@ == evidence.observed_binding@)
++    (clears && (observation matches Some(evidence) && evidence.prior_binding@ == evidence.observed_binding@))
 +    || clears == (!active && (observation matches Some(evidence)

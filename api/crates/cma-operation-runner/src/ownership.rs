@@ -796,15 +796,25 @@ pub struct CleanupReplacement {
 // clear inactive cleanup history. An in-flight attempt keeps its history.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cleanup_replacement_result(active, observation, result)))]
 pub fn cleanup_replacement_clears(active: bool, observation: Option<CleanupReplacement>) -> bool {
-    !active
-        && match observation {
-            Some(evidence) => {
-                evidence.confirmed
-                    && evidence.prior_binding != evidence.observed_binding
-                    && evidence.observed_epoch >= evidence.prior_epoch
-            }
-            None => false,
+    let Some(evidence) = observation else {
+        return false;
+    };
+    if active || !evidence.confirmed || evidence.observed_epoch < evidence.prior_epoch {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= 32,
+            cleanup_binding_prefix(evidence.prior_binding@, evidence.observed_binding@, index as int),
+        decreases 32 - index,
+    ))]
+    while index < 32 {
+        if evidence.prior_binding[index] != evidence.observed_binding[index] {
+            return true;
         }
+        index += 1;
+    }
+    false
 }
 
 /// Receiver cleanup history retained independently of an active attempt.

@@ -1,4 +1,5 @@
 --- a/src/ownership.rs
 +++ b/src/ownership.rs
-@@ -795,1 +794,0 @@
--                    && evidence.prior_binding != evidence.observed_binding
+@@ -811,1 +811,1 @@
+-    while index < 32 {
++    while index < 31 {

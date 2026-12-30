@@ -295,12 +295,16 @@ pub open spec fn retry_expiry_mark_result(
     &&& (result is Some ==> result == evidence)
 }
 
+pub open spec fn cleanup_binding_prefix(prior: Seq<u8>, observed: Seq<u8>, end: int) -> bool {
+    forall|index: int| 0 <= index < end ==> #[trigger] prior[index] == observed[index]
+}
+
 pub open spec fn cleanup_replacement_result(
     active: bool, observation: Option<CleanupReplacement>, clears: bool,
 ) -> bool {
     clears == (!active && (observation matches Some(evidence)
-        && evidence.prior_binding@ != evidence.observed_binding@ && evidence.confirmed
-        && evidence.prior_epoch <= evidence.observed_epoch))
+        && !cleanup_binding_prefix(evidence.prior_binding@, evidence.observed_binding@, 32)
+        && evidence.confirmed && evidence.prior_epoch <= evidence.observed_epoch))
 }
 
 pub open spec fn cleanup_history_result<Binding>(
