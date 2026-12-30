@@ -8,10 +8,8 @@ use super::{
     Sandbox, SandboxCheckpointPublication, SandboxCheckpointRef, SandboxModelError, SandboxStatus,
 };
 
-const PERIODIC_CHECKPOINT_COOLDOWN_SECONDS: u64 = 120;
-
 use crate::checkpoint_capture_records::{
-    checkpoint_save_metadata_preserved, CheckpointCaptureWork,
+    checkpoint_allows_admission, checkpoint_cooldown_elapsed, checkpoint_save_metadata_preserved, CheckpointCaptureWork,
 };
 pub use crate::checkpoint_capture_records::{
     SandboxCheckpointCapture, SandboxCheckpointCapturePhase,
@@ -19,24 +17,17 @@ pub use crate::checkpoint_capture_records::{
 
 impl<Request: ProviderRequest> Sandbox<Request> {
     /// Only a confirmed writer release starts the next periodic capture's cooldown.
+    // formal: core — Parse the original times and preserve an absent completion separately. | checkpoint_capture_records::checkpoint_cooldown_elapsed
     pub fn checkpoint_capture_cooldown_elapsed(&self, at: &str) -> bool {
-        let Some(now) = cma_types::seconds_from_rfc3339(at) else {
-            return false;
-        };
-        self.lifecycle
-            .checkpoint_capture_completed_at
-            .as_deref()
-            .is_none_or(|completed| {
-                cma_types::seconds_from_rfc3339(completed)
-                    .and_then(|completed| {
-                        completed.checked_add(PERIODIC_CHECKPOINT_COOLDOWN_SECONDS)
-                    })
-                    .is_some_and(|ready| now >= ready)
-            })
+        checkpoint_cooldown_elapsed(
+            cma_types::seconds_from_rfc3339(at),
+            self.lifecycle.checkpoint_capture_completed_at.as_deref().map(cma_types::seconds_from_rfc3339),
+        )
     }
 
+    // formal: core — Check admission with the original status and retained writer hold. | checkpoint_capture_records::checkpoint_allows_admission
     pub fn accepts_agent_and_workspace_admission(&self) -> bool {
-        self.status == SandboxStatus::Active && self.lifecycle.checkpoint_capture.is_none()
+        checkpoint_allows_admission(self.status, self.lifecycle.checkpoint_capture.as_ref())
     }
 
     /// Generic writes preserve the independently acquired checkpoint authority.

@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::provision::SandboxWorkLease;
 use crate::runtime_binding::{same_runtime_binding, RuntimeBinding};
-use crate::SandboxModelError;
+use crate::{SandboxModelError, SandboxStatus};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -168,4 +168,32 @@ pub fn checkpoint_save_metadata_preserved(
             (Some(current), Some(next)) => current == next,
             _ => false,
         }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+const PERIODIC_CHECKPOINT_COOLDOWN_SECONDS: u64 = 120;
+
+/// Keep the historical distinction between an absent completion and a malformed stored time.
+#[cfg_attr(verus_keep_ghost, verus_spec(ready => ensures checkpoint_cooldown_rule(now, completed, ready)))]
+pub fn checkpoint_cooldown_elapsed(now: Option<u64>, completed: Option<Option<u64>>) -> bool {
+    let Some(now) = now else {
+        return false;
+    };
+    match completed {
+        None => true,
+        Some(Some(completed)) => match completed.checked_add(PERIODIC_CHECKPOINT_COOLDOWN_SECONDS) {
+            Some(ready) => now >= ready,
+            None => false,
+        },
+        Some(None) => false,
+    }
+}
+
+/// A retained writer hold prevents Agent or Workspace admission even on an active Sandbox.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures checkpoint_admission_rule(status, capture, allowed)))]
+pub fn checkpoint_allows_admission(
+    status: SandboxStatus,
+    capture: Option<&SandboxCheckpointCapture>,
+) -> bool {
+    matches!(status, SandboxStatus::Active) && capture.is_none()
 }

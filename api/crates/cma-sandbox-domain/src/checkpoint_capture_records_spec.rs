@@ -48,4 +48,18 @@ pub open spec fn checkpoint_save_metadata_rule(
         && completion(current_completion) == completion(next_completion)
 }
 
+
+pub open spec fn checkpoint_cooldown_rule(
+    now: Option<u64>, completed: Option<Option<u64>>, ready: bool,
+) -> bool {
+    ready == (now is Some
+        && (completed is None || (completed->0 is Some && now->0 as int - completed->0->0 as int >= 120)))
+}
+
+pub open spec fn checkpoint_admission_rule(
+    status: SandboxStatus, capture: Option<&SandboxCheckpointCapture>, allowed: bool,
+) -> bool {
+    allowed == (status is Active && capture is None)
+}
+
 } // verus!

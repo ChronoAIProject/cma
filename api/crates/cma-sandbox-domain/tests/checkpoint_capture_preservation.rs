@@ -87,3 +87,31 @@ fn ordinary_save_preserves_epoch_and_exact_completion() {
         Some("2026-12-30T10:00:00+00:00"),
     ));
 }
+
+#[test]
+fn checkpoint_cooldown_requires_a_full_interval() {
+    use cma_sandbox_domain::checkpoint_capture_records::checkpoint_cooldown_elapsed;
+    assert!(!checkpoint_cooldown_elapsed(None, None));
+    assert!(checkpoint_cooldown_elapsed(Some(0), None));
+    assert!(!checkpoint_cooldown_elapsed(Some(120), Some(None)));
+    assert!(!checkpoint_cooldown_elapsed(Some(129), Some(Some(10))));
+    assert!(checkpoint_cooldown_elapsed(Some(130), Some(Some(10))));
+    assert!(!checkpoint_cooldown_elapsed(Some(u64::MAX), Some(Some(u64::MAX - 119))));
+    assert!(checkpoint_cooldown_elapsed(Some(u64::MAX), Some(Some(u64::MAX - 120))));
+}
+
+#[test]
+fn checkpoint_writer_custody_prevents_resource_admission() {
+    use cma_sandbox_domain::checkpoint_capture_records::checkpoint_allows_admission;
+    use cma_sandbox_domain::status::SandboxStatus;
+    let capture: SandboxCheckpointCapture = serde_json::from_value(serde_json::json!({
+        "capture_id": "capture", "started_at": "time",
+        "runtime": {"runtime_id": "handle", "runtime_version": "image", "bound_at": "time"},
+        "checkpoint_epoch": 1, "phase": "resume_writers",
+        "work": {"ready_at": "time", "next_fence": 1, "attempts": 0}
+    })).unwrap();
+    assert!(checkpoint_allows_admission(SandboxStatus::Active, None));
+    assert!(!checkpoint_allows_admission(SandboxStatus::Active, Some(&capture)));
+    assert!(!checkpoint_allows_admission(SandboxStatus::Paused, None));
+    assert!(!checkpoint_allows_admission(SandboxStatus::Retiring, Some(&capture)));
+}

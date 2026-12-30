@@ -1,3 +1,5 @@
+use cma_sandbox_domain::checkpoint_capture_records::{checkpoint_allows_admission, checkpoint_cooldown_elapsed};
+use cma_sandbox_domain::status::SandboxStatus;
 use cma_sandbox_domain::checkpoint_capture_records::{
     checkpoint_capture_preserved, checkpoint_save_metadata_preserved, CheckpointCaptureWork,
     SandboxCheckpointCapture, SandboxCheckpointCapturePhase,
@@ -52,6 +54,25 @@ pub fn check_checkpoint_save_metadata(
     let changed_epoch = checkpoint_save_metadata_preserved(None, None, 7, 8, Some("at"), Some("at"));
     let removed_completion = checkpoint_save_metadata_preserved(None, None, 7, 7, Some("at"), None);
     assert(exact && !changed_epoch && !removed_completion);
+}
+
+
+pub fn check_checkpoint_cooldown(now: Option<u64>, completed: Option<Option<u64>>) {
+    let ready = checkpoint_cooldown_elapsed(now, completed);
+    assert(ready ==> now is Some); // checks checkpoint_cooldown_rule with checkpoint_capture_preservation_client::check_checkpoint_cooldown in checkpoint_capture_preservation::checkpoint_cooldown_requires_a_full_interval
+    let early = checkpoint_cooldown_elapsed(Some(119), Some(Some(0)));
+    let at_boundary = checkpoint_cooldown_elapsed(Some(120), Some(Some(0)));
+    let no_completion = checkpoint_cooldown_elapsed(Some(0), None);
+    let invalid_stored = checkpoint_cooldown_elapsed(Some(120), Some(None));
+    assert(!early && at_boundary && no_completion && !invalid_stored);
+}
+
+pub fn check_checkpoint_admission(capture: &SandboxCheckpointCapture, status: SandboxStatus) {
+    let held = checkpoint_allows_admission(status, Some(capture));
+    assert(!held); // checks checkpoint_admission_rule with checkpoint_capture_preservation_client::check_checkpoint_admission in checkpoint_capture_preservation::checkpoint_writer_custody_prevents_resource_admission
+    let idle = checkpoint_allows_admission(SandboxStatus::Active, None);
+    let paused = checkpoint_allows_admission(SandboxStatus::Paused, None);
+    assert(idle && !paused);
 }
 
 } // verus!

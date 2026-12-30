@@ -1,0 +1,9 @@
+--- a/src/checkpoint_capture_records_spec.rs
++++ b/src/checkpoint_capture_records_spec.rs
+@@ -53,5 +53,4 @@
+     now: Option<u64>, completed: Option<Option<u64>>, ready: bool,
+ ) -> bool {
+-    ready == (now is Some
+-        && (completed is None || (completed->0 is Some && now->0 as int - completed->0->0 as int >= 120)))
++    ready == (now is None || completed is None || (completed->0 is Some && now->0 as int - completed->0->0 as int >= 120))
+ }
