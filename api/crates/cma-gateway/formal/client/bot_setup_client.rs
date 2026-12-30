@@ -135,4 +135,54 @@ pub fn check_setup_configuration(agents: usize, workspaces: usize) {
     assert(valid is Ok && agent_exact && workspace_exact && model_exact); // checks setup_configuration_rule with setup_cases::check_setup_configuration in bot_setup::setup_configuration_preserves_profile_and_managed_access_precedence
 }
 
+pub fn check_admitted_setup_binding(configured: &str, actor: &str, stored: &str) {
+    let actual = admitted_setup_binding(configured, actor, stored);
+    let agreed = admitted_setup_binding("binding", "binding", "binding");
+    let foreign_actor = admitted_setup_binding("binding", "other", "binding");
+    let stored_elsewhere = admitted_setup_binding("binding", "binding", "other");
+    proof {
+        reveal_strlit("binding");
+        reveal_strlit("other");
+    }
+    assert((actual == (configured@ == stored@ && actor@ == stored@)) && agreed && !foreign_actor && !stored_elsewhere); // checks admitted_setup_binding_rule with setup_cases::check_admitted_setup_binding in bot_setup::setup_admitted_event_requires_exact_retained_evidence
+}
+
+pub fn check_admitted_setup_event(
+    expected: SetupEventEvidence,
+    observed: SetupEventEvidence,
+    actor_kind: Option<&str>,
+    activity_kind: Option<&str>,
+    event_kind: Option<&str>,
+) {
+    let actual = admitted_setup_event(expected, observed, actor_kind, activity_kind, event_kind);
+    let evidence = SetupEventEvidence {
+        reference: "event-ref",
+        channel: "channel",
+        conversation: "conversation",
+        event: "event",
+        actor: Some("actor"),
+        platform: Some("telegram"),
+    };
+    let wrong_platform = SetupEventEvidence {
+        platform: Some("other"),
+        ..evidence
+    };
+    let human = admitted_setup_event(evidence, evidence, Some("human"), None, None);
+    let ready = admitted_setup_event(evidence, evidence, Some("system"), Some("event"), Some("gateway.connection.ready"));
+    let system = admitted_setup_event(evidence, evidence, Some("system"), Some("event"), Some("other"));
+    let foreign = admitted_setup_event(evidence, wrong_platform, Some("human"), None, None);
+    proof {
+        reveal_strlit("system");
+        reveal_strlit("human");
+        reveal_strlit("gateway.connection.ready");
+        reveal_strlit("other");
+        reveal_strlit("telegram");
+    }
+    let ghost preserves_context = observed.reference@ == expected.reference@
+        && observed.channel@ == expected.channel@
+        && observed.conversation@ == expected.conversation@
+        && observed.event@ == expected.event@;
+    assert((actual ==> preserves_context) && human && ready && !system && !foreign); // checks admitted_setup_event_rule with setup_cases::check_admitted_setup_event in bot_setup::setup_admitted_event_requires_exact_retained_evidence
+}
+
 }

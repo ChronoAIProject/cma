@@ -2,11 +2,120 @@ use axum::{
     body::Body, extract::State, http::StatusCode, response::Response, routing::get, Router,
 };
 use cma_gateway::bot_setup::{
-    is_connection_notification, request_json, setup_input, ContextStore, EventVerifier,
+    is_connection_notification, request_json, request_reply_target, require_admitted_binding,
+    require_admitted_event, setup_input, ContextStore, EventVerifier,
 };
-use layer2_core::{bot_setups::SetupInput, bots::BotError};
+use layer2_core::{
+    bot_setups::{ExternalActor, SetupInput},
+    bots::BotError,
+    sandbox::agent_io::ExternalEventContext,
+};
 use serde_json::{json, Value};
 use std::sync::Mutex;
+
+#[tokio::test]
+async fn setup_reply_target_uses_the_admitted_reference_and_decodes_the_wire_reply() {
+    use axum::{extract::Path, http::HeaderMap, routing::post, Json};
+
+    let app = Router::new().route(
+        "/v1/events/{reference}/reply-target",
+        post(
+            |Path(reference): Path<String>, headers: HeaderMap, Json(body): Json<Value>| async move {
+                assert_eq!(headers["authorization"], "Bearer fixture-credential");
+                assert_eq!(body, json!({}));
+                match reference.as_str() {
+                    "event-ref" => (
+                        StatusCode::OK,
+                        Json(json!({"reply_target_ref": "reply-ref", "expires_at": 900})),
+                    ),
+                    "incomplete" => (StatusCode::OK, Json(json!({"reply_target_ref": "reply-ref"}))),
+                    _ => (StatusCode::UNAUTHORIZED, Json(json!({}))),
+                }
+            },
+        ),
+    );
+    let (base, server) = serve(app).await;
+    let client = reqwest::Client::new();
+    let target = request_reply_target(&client, &base, "event-ref", "fixture-credential")
+        .await
+        .unwrap();
+    assert_eq!(target.reply_target_ref, "reply-ref");
+    assert_eq!(target.expires_at, 900);
+    assert!(matches!(
+        request_reply_target(&client, &base, "incomplete", "fixture-credential").await,
+        Err(BotError::Unavailable)
+    ));
+    assert!(matches!(
+        request_reply_target(&client, &base, "refused", "fixture-credential").await,
+        Err(BotError::Forbidden)
+    ));
+    server.abort();
+}
+
+#[test]
+fn setup_admitted_event_requires_exact_retained_evidence() {
+    let actor = ExternalActor {
+        binding_id: "binding".into(),
+        channel_id: "channel".into(),
+        conversation_id: "conversation".into(),
+        actor_id: "actor".into(),
+        platform: "telegram".into(),
+    };
+    assert!(require_admitted_binding("binding", &actor, "binding").is_ok());
+    for (configured, stored) in [("other", "binding"), ("binding", "other")] {
+        assert!(matches!(
+            require_admitted_binding(configured, &actor, stored),
+            Err(BotError::Forbidden)
+        ));
+    }
+    let foreign = ExternalActor {
+        binding_id: "other".into(),
+        ..actor.clone()
+    };
+    assert!(matches!(
+        require_admitted_binding("binding", &foreign, "binding"),
+        Err(BotError::Forbidden)
+    ));
+
+    let mut source = ExternalEventContext {
+        provider_conversation_id: Some("provider-conversation".into()),
+        source_id: "channel".into(),
+        conversation_id: "conversation".into(),
+        event_id: "event".into(),
+        reference: "event-ref".into(),
+        payload: json!({
+            "activity": {
+                "actor": {"id": "actor", "kind": "human"},
+                "source": {"platform": "telegram"},
+                "kind": {"type": "message"}
+            }
+        }),
+    };
+    let check = |source: &ExternalEventContext| {
+        require_admitted_event(&actor, "event", "event-ref", source)
+    };
+    assert!(check(&source).is_ok());
+
+    let mut mismatches: [ExternalEventContext; 7] = std::array::from_fn(|_| source.clone());
+    mismatches[0].reference = "other-ref".into();
+    mismatches[1].source_id = "other-channel".into();
+    mismatches[2].conversation_id = "provider-conversation".into();
+    mismatches[3].event_id = "other-event".into();
+    mismatches[4].payload["activity"]["actor"]["id"] = json!("other-actor");
+    mismatches[5].payload["activity"]["source"]["platform"] = json!("other-platform");
+    mismatches[6].payload["activity"]["actor"]["id"] = json!(null);
+    for mismatch in &mismatches {
+        assert!(matches!(check(mismatch), Err(BotError::Forbidden)));
+    }
+
+    source.payload["activity"]["actor"]["kind"] = json!("system");
+    assert!(matches!(check(&source), Err(BotError::Forbidden)));
+    source.payload["activity"]["kind"] =
+        json!({"type": "event", "ce": {"type": "gateway.connection.ready"}});
+    assert!(check(&source).is_ok());
+    source.payload["activity"]["kind"]["ce"]["type"] = json!("gateway.connection.ready ");
+    assert!(matches!(check(&source), Err(BotError::Forbidden)));
+}
 
 #[tokio::test]
 async fn setup_transport_enforces_status_and_exact_stream_budget() {

@@ -1,4 +1,5 @@
 //! Decide Bot setup transport bounds and authenticated notification tags.
+use super::audit::field_matches;
 use crate::response_rules::matches_text;
 
 #[cfg(verus_keep_ghost)]
@@ -45,6 +46,42 @@ pub fn setup_notification(actor: Option<&str>, kind: Option<&str>, event: Option
     matches_text(actor, "system")
         && matches_text(kind, "event")
         && matches_text(event, "gateway.connection.ready")
+}
+
+// Rule — The stored binding must be the same one named by both setup and actor.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures admitted_setup_binding_rule(configured, actor, stored, result)))]
+pub fn admitted_setup_binding(configured: &str, actor: &str, stored: &str) -> bool {
+    stored == actor && stored == configured
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct SetupEventEvidence<'a> {
+    pub reference: &'a str,
+    pub channel: &'a str,
+    pub conversation: &'a str,
+    pub event: &'a str,
+    pub actor: Option<&'a str>,
+    pub platform: Option<&'a str>,
+}
+
+// Rule — Retain exact sender and source evidence, permitting human and connection-ready actors.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures admitted_setup_event_rule(expected, observed, actor_kind, activity_kind, event_kind, result)))]
+pub fn admitted_setup_event(
+    expected: SetupEventEvidence<'_>,
+    observed: SetupEventEvidence<'_>,
+    actor_kind: Option<&str>,
+    activity_kind: Option<&str>,
+    event_kind: Option<&str>,
+) -> bool {
+    observed.reference == expected.reference
+        && observed.channel == expected.channel
+        && observed.conversation == expected.conversation
+        && observed.event == expected.event
+        && field_matches(observed.actor, expected.actor)
+        && (matches_text(actor_kind, "human")
+            || setup_notification(actor_kind, activity_kind, event_kind))
+        && field_matches(observed.platform, expected.platform)
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

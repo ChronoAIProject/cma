@@ -1,13 +1,14 @@
 //! Bot setup event transport, attestation evidence and retained context.
 use crate::rules::bot_setup_rules::{
-    setup_actor, setup_configuration_policy, setup_context_allowed, setup_input_plan,
-    setup_notification, setup_read_budget, setup_reference, setup_response, SetupActor,
-    SetupInputPlan, SetupResponse,
+    admitted_setup_binding, admitted_setup_event, setup_actor, setup_configuration_policy,
+    setup_context_allowed, setup_input_plan, setup_notification, setup_read_budget,
+    setup_reference, setup_response, SetupActor, SetupEventEvidence, SetupInputPlan, SetupResponse,
 };
 use layer2_core::{
     bot_setups::{ExternalActor, SetupConfiguration, SetupEvent, SetupInput},
     bots::BotError,
     profiles::{ModelAccess, ProfileCapacityBounds, ProfileError, ProfileVisibility},
+    sandbox::agent_io::ExternalEventContext,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -166,6 +167,58 @@ pub fn is_connection_notification(activity: &serde_json::Value) -> bool {
     )
 }
 
+/// Require the binding read by the caller to belong to the configured setup and actor.
+// formal: core — Project the actor binding and adapt the verified outcome to Layer 2 BotError. | rules::bot_setup_rules::admitted_setup_binding
+pub fn require_admitted_binding(
+    configured: &str,
+    actor: &ExternalActor,
+    stored: &str,
+) -> Result<(), BotError> {
+    if admitted_setup_binding(configured, &actor.binding_id, stored) {
+        Ok(())
+    } else {
+        Err(BotError::Forbidden)
+    }
+}
+
+/// Compare an already admitted command's event with the requested setup event and sender.
+// formal: core — Project the Layer 2 event and Serde JSON fields into the verified comparison. | rules::bot_setup_rules::admitted_setup_event
+pub fn require_admitted_event(
+    actor: &ExternalActor,
+    event: &str,
+    reference: &str,
+    source: &ExternalEventContext,
+) -> Result<(), BotError> {
+    let activity = &source.payload["activity"];
+    let expected = SetupEventEvidence {
+        reference,
+        channel: &actor.channel_id,
+        conversation: &actor.conversation_id,
+        event,
+        actor: Some(&actor.actor_id),
+        platform: Some(&actor.platform),
+    };
+    let observed = SetupEventEvidence {
+        reference: &source.reference,
+        channel: &source.source_id,
+        conversation: &source.conversation_id,
+        event: &source.event_id,
+        actor: activity["actor"]["id"].as_str(),
+        platform: activity["source"]["platform"].as_str(),
+    };
+    if admitted_setup_event(
+        expected,
+        observed,
+        activity["actor"]["kind"].as_str(),
+        activity["kind"]["type"].as_str(),
+        activity["kind"]["ce"]["type"].as_str(),
+    ) {
+        Ok(())
+    } else {
+        Err(BotError::Forbidden)
+    }
+}
+
 // Proof open — Prove the exact input variant, retained strings and refusal before serde_json and command formatting.
 pub fn setup_input(kind: &serde_json::Value) -> Result<SetupInput, BotError> {
     match setup_input_plan(
@@ -209,6 +262,28 @@ pub async fn request_json(request: reqwest::RequestBuilder) -> Result<serde_json
         bytes.extend_from_slice(&chunk);
     }
     serde_json::from_slice(&bytes).map_err(|_| BotError::Unavailable)
+}
+
+/// The reply destination and expiry returned by the Gateway for one event.
+#[derive(Deserialize)]
+pub struct ReplyTarget {
+    pub reply_target_ref: String,
+    pub expires_at: u64,
+}
+
+/// Request a reply target for an already admitted event using the caller's client.
+// Proof open — Prove request and reply field projection around reqwest and Serde. The status and stream bounds are verified in request_json.
+pub async fn request_reply_target(
+    http: &reqwest::Client,
+    gateway: &str,
+    reference: &str,
+    credential: &str,
+) -> Result<ReplyTarget, BotError> {
+    let request = http
+        .post(format!("{gateway}/v1/events/{reference}/reply-target"))
+        .bearer_auth(credential)
+        .json(&serde_json::json!({}));
+    serde_json::from_value(request_json(request).await?).map_err(|_| BotError::Unavailable)
 }
 
 /// Validate the one-hierarchy managed configuration with the caller's existing profile bounds.

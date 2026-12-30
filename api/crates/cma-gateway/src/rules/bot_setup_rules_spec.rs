@@ -23,6 +23,25 @@ pub open spec fn setup_notification_rule(actor: Option<&str>, kind: Option<&str>
     result == (names == (Some("system"@), Some("event"@), Some("gateway.connection.ready"@)))
 }
 
+pub open spec fn admitted_setup_binding_rule(configured: &str, actor: &str, stored: &str, result: bool) -> bool {
+    result == (configured@ == actor@ && actor@ == stored@)
+}
+
+pub open spec fn admitted_setup_event_rule(
+    expected: SetupEventEvidence, observed: SetupEventEvidence,
+    actor_kind: Option<&str>, activity_kind: Option<&str>, event_kind: Option<&str>, result: bool,
+) -> bool {
+    let actor_tags = (field_text(actor_kind), field_text(activity_kind), field_text(event_kind));
+    result == (
+        (observed.reference@, observed.channel@, observed.conversation@, observed.event@)
+            == (expected.reference@, expected.channel@, expected.conversation@, expected.event@)
+        && field_text(observed.actor) == field_text(expected.actor)
+        && field_text(observed.platform) == field_text(expected.platform)
+        && (actor_tags.0 == Some("human"@)
+            || actor_tags == (Some("system"@), Some("event"@), Some("gateway.connection.ready"@)))
+    )
+}
+
 pub open spec fn setup_input_rule(
     kind: Option<&str>, text: Option<&str>, name: Option<&str>, arguments: Option<&str>,
     block: Option<&str>, action: Option<&str>, result: SetupInputPlan,

@@ -5,14 +5,7 @@ use layer2_core::sandbox::{
     agent_io::{external_event_key, ExternalEventContext},
     binding::{BindingConversation, BindingConversationAuthority, ProviderBinding},
 };
-use serde::Deserialize;
 use sha2::{Digest, Sha256};
-
-#[derive(Deserialize)]
-struct ReplyTarget {
-    reply_target_ref: String,
-    expires_at: u64,
-}
 
 impl SetupAuthority {
     pub(super) async fn origin_for_event(
@@ -24,19 +17,13 @@ impl SetupAuthority {
         let (binding, conversation, source_event) = self
             .admitted_event(&event.actor, &event.event_id, reference, credential)
             .await?;
-        let target: ReplyTarget = serde_json::from_value(
-            self.json(
-                self.http
-                    .post(format!(
-                        "{}/v1/events/{reference}/reply-target",
-                        self.gateway
-                    ))
-                    .bearer_auth(credential)
-                    .json(&serde_json::json!({})),
-            )
-            .await?,
+        let target = cma_gateway::bot_setup::request_reply_target(
+            &self.http,
+            &self.gateway,
+            reference,
+            credential,
         )
-        .map_err(|_| BotError::Unavailable)?;
+        .await?;
         // The binding may be rotated/reconfigured while the gateway is read.
         let (current, route, _) = self
             .admitted_event(&event.actor, &event.event_id, reference, credential)
@@ -69,9 +56,11 @@ impl SetupAuthority {
             .await
             .map_err(|_| BotError::Unavailable)?
             .ok_or(BotError::Forbidden)?;
-        if binding.binding_id != actor.binding_id || binding.binding_id != self.binding {
-            return Err(BotError::Forbidden);
-        }
+        cma_gateway::bot_setup::require_admitted_binding(
+            &self.binding,
+            actor,
+            &binding.binding_id,
+        )?;
         let key = external_event_key(
             &format!("binding:{}", binding.binding_id),
             &actor.conversation_id,
@@ -88,17 +77,7 @@ impl SetupAuthority {
             .command
             .external_event()
             .ok_or(BotError::Forbidden)?;
-        if source.reference != reference
-            || source.source_id != actor.channel_id
-            || source.conversation_id != actor.conversation_id
-            || source.event_id != event
-            || source.payload["activity"]["actor"]["id"].as_str() != Some(&actor.actor_id)
-            || (source.payload["activity"]["actor"]["kind"].as_str() != Some("human")
-                && !cma_gateway::bot_setup::is_connection_notification(&source.payload["activity"]))
-            || source.payload["activity"]["source"]["platform"].as_str() != Some(&actor.platform)
-        {
-            return Err(BotError::Forbidden);
-        }
+        cma_gateway::bot_setup::require_admitted_event(actor, event, reference, source)?;
         let conversation = store
             .binding_conversation_for_agent(
                 &binding.binding_id,

@@ -116,8 +116,14 @@ items = [
     "bot_setup::EventVerifier::contexts",
     "bot_setup::EventVerifier::verify",
     "bot_setup::is_connection_notification",
+    "bot_setup::require_admitted_binding",
+    "bot_setup::require_admitted_event",
     "bot_setup::setup_input",
     "bot_setup::request_json",
+    "bot_setup::ReplyTarget",
+    "bot_setup::ReplyTarget::reply_target_ref",
+    "bot_setup::ReplyTarget::expires_at",
+    "bot_setup::request_reply_target",
     "bot_setup::validate_configuration",
 ]
 
