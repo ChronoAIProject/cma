@@ -57,4 +57,21 @@ verus! {
             CohortCommand::Observe => inserted && dispatched,
         }
     }
+
+    pub open spec fn audit_snapshot_recheck_rule<T>(
+        report: T, expected: CollectionIdentity, observed: CollectionIdentity, result: Result<T, &str>,
+    ) -> bool {
+        let same_collection = expected.subtype == observed.subtype && expected.bytes@ =~= observed.bytes@;
+        match result {
+            Ok(output) => same_collection && output == report,
+            Err(label) => !same_collection && label@ == "invalid_snapshot"@,
+        }
+    }
+
+    pub open spec fn audit_snapshot_abort_rule<T, E>(
+        sample: Result<T, &str>, aborted: Result<(), E>, result: Result<T, &str>,
+    ) -> bool {
+        &&& aborted.is_ok() ==> result == sample
+        &&& aborted.is_err() ==> (result matches Err(label) && label@ == "database"@)
+    }
 }

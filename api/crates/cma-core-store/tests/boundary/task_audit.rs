@@ -592,3 +592,45 @@ async fn private_audit_timeout_never_publishes_an_artifact() {
     );
     assert!(port.payload.into_inner().unwrap().is_empty());
 }
+
+#[test]
+fn snapshot_recheck_compares_subtype_and_every_byte() {
+    use cma_core_store::task_audit::cohort_rules::{audit_snapshot_recheck, CollectionIdentity};
+
+    let identity = CollectionIdentity {
+        subtype: 4,
+        bytes: &[21; 16],
+    };
+    let mut changed_tail = [21; 16];
+    changed_tail[15] = 52;
+    assert_eq!(audit_snapshot_recheck(41, identity, identity), Ok(41));
+    for observation in [
+        CollectionIdentity {
+            subtype: 3,
+            ..identity
+        },
+        CollectionIdentity {
+            bytes: &changed_tail,
+            ..identity
+        },
+        CollectionIdentity {
+            bytes: &changed_tail[..15],
+            ..identity
+        },
+    ] {
+        assert_eq!(
+            audit_snapshot_recheck(41, identity, observation),
+            Err("invalid_snapshot")
+        );
+    }
+}
+
+#[test]
+fn failed_snapshot_abort_overrides_the_sample_result() {
+    use cma_core_store::task_audit::cohort_rules::audit_snapshot_abort;
+
+    for sample in [Ok(41), Err("invalid_snapshot")] {
+        assert_eq!(audit_snapshot_abort(sample, Ok::<(), u8>(())), sample);
+        assert_eq!(audit_snapshot_abort(sample, Err(7u8)), Err("database"));
+    }
+}

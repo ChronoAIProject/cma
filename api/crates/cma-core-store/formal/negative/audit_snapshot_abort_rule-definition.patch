@@ -1,0 +1,10 @@
+--- a/src/task_audit/cohort_rules_spec.rs
++++ b/src/task_audit/cohort_rules_spec.rs
+@@ -72,6 +72,6 @@
+         sample: Result<T, &str>, aborted: Result<(), E>, result: Result<T, &str>,
+     ) -> bool {
+         &&& aborted.is_ok() ==> result == sample
+-        &&& aborted.is_err() ==> (result matches Err(label) && label@ == "database"@)
++        &&& aborted.is_err() ==> result == sample
+     }
+ }

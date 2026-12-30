@@ -383,4 +383,30 @@ verus! {
                 || (phase == CliCodec::Report && label@ == "invalid_snapshot"@)),
         });
     }
+
+    fn snapshot_recheck<T>(report: T, expected: CollectionIdentity, observed: CollectionIdentity) {
+        let changed_subtype = audit_snapshot_recheck(41u64,
+            CollectionIdentity { subtype: 4, bytes: expected.bytes },
+            CollectionIdentity { subtype: 3, bytes: expected.bytes });
+        assert(changed_subtype matches Err(label) && label@ == "invalid_snapshot"@); // checks audit_snapshot_recheck_rule with task_audit_client::snapshot_recheck in task_audit::snapshot_recheck_compares_subtype_and_every_byte
+        let same = audit_snapshot_recheck(report, expected, expected);
+        assert(same == Ok(report));
+        let actual = audit_snapshot_recheck(report, expected, observed);
+        assert(actual.is_ok() == (
+            expected.subtype == observed.subtype
+                && expected.bytes@.len() == observed.bytes@.len()
+                && forall|i: int| 0 <= i < expected.bytes@.len() ==> #[trigger] expected.bytes@[i] == observed.bytes@[i]
+        ));
+        assert(actual.is_ok() ==> actual.unwrap() == report);
+    }
+
+    fn snapshot_abort<T, E>(sample: Result<T, &'static str>, aborted: Result<(), E>) {
+        let lost = audit_snapshot_abort::<u64, u8>(Err("invalid_snapshot"), Err(4u8));
+        assert(lost matches Err(label) && label@ == "database"@); // checks audit_snapshot_abort_rule with task_audit_client::snapshot_abort in task_audit::failed_snapshot_abort_overrides_the_sample_result
+        let restored = audit_snapshot_abort(Ok(41u64), Ok::<(), u8>(()));
+        assert(restored == Ok(41u64));
+        let actual = audit_snapshot_abort(sample, aborted);
+        assert(aborted.is_ok() ==> actual == sample);
+        assert(aborted.is_err() ==> (actual matches Err(label) && label@ == "database"@));
+    }
 }
