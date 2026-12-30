@@ -1,4 +1,5 @@
 pub mod authority_rules;
+pub mod conversation_identity;
 pub mod endpoint;
 #[path = "sandbox/binding/error.rs"]
 pub mod error;
@@ -27,4 +28,3 @@ use model::{
 use profile::{BindingFieldRefusal, BindingProfilePlan};
 use reprovision::{BindingPreparationIntent, BindingPreparationReceipt};
 use retained_authority::{BindingGenerationGuard, ConversationResetFormat};
-use transfer_records::ProfileTransferReceipt;

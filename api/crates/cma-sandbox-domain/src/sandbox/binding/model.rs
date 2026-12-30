@@ -329,38 +329,7 @@ impl ProviderBinding {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum BindingConversationState {
-    Provisioning,
-    Ready,
-    Failed,
-    Retiring,
-    Retired,
-}
-
-/// A generation-scoped external identifier has exactly one durable Agent/Worktree
-/// pair, even when admission is retried after an unknown store result.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct BindingConversation {
-    pub binding_id: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub profile_transfer: Option<Box<super::ProfileTransferReceipt>>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub borrowed: bool,
-    pub generation: u64,
-    pub conversation_id: String,
-    pub owner: SubjectId,
-    pub sandbox_id: SandboxId,
-    pub workspace_id: WorkspaceId,
-    pub agent_id: AgentId,
-    pub worktree_id: WorktreeId,
-    pub state: BindingConversationState,
-    pub created_at: String,
-    pub updated_at: String,
-    pub revision: u64,
-}
+pub use super::conversation_identity::{BindingConversation, BindingConversationState};
 
 impl BindingConversation {
     // formal: open — Prove the exact borrowed or new conversation identity and state.

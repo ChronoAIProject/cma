@@ -4490,3 +4490,11 @@ items = [
     "binding::transfer_identity::same_transfer_request",
     "binding::transfer_identity::same_transfer_receipt",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Compare full retained binding conversations including their original transfer evidence."
+items = [
+    "binding::conversation_identity",
+    "binding::conversation_identity::same_binding_conversation",
+]
