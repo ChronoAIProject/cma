@@ -1,5 +1,5 @@
 use cma_gateway::channel_usage_records::{
-    event_document, read_event, read_state, retained_usage_state, state_document,
+    event_document, history_documents, read_event, read_state, retained_usage_state, state_document,
 };
 use layer2_core::{
     resource_access::{ResourceActor, ResourceOwner, ResourcePolicyFence},
@@ -9,12 +9,12 @@ use layer2_core::{
             ChannelBindingChangeReason, ChannelBindingReference, ChannelUsageChange,
             ChannelUsageEvent, ChannelUsageMutation, StoredAgentChannelUsage,
         },
-        store::SandboxStoreError,
+        store::{PageRequest, SandboxStoreError},
         AgentCreationOrigin, AgentCreationProvenance, AgentOrigin,
     },
     AgentId, SandboxId, SubjectId, WorkspaceId, WorktreeId,
 };
-use mongodb::bson::{self, Bson, Document};
+use mongodb::bson::{self, doc, Bson, Document};
 use serde::de::DeserializeOwned;
 
 const AT: &str = "2026-09-05T00:01:00Z";
@@ -200,5 +200,33 @@ fn channel_usage_readback_requires_both_records_and_the_requested_agent() {
     assert_eq!(
         retained_usage_state(Some(state), Some(event), &AgentId("agent-two".into())),
         Err(inconsistent())
+    );
+}
+
+#[test]
+fn channel_usage_history_page_pins_predecessor_and_lookahead() {
+    let id = AgentId("agent-one".into());
+    let first = PageRequest::new(1, None).unwrap();
+    assert_eq!(
+        history_documents(&id, &first).unwrap(),
+        (
+            None,
+            doc! {"agent_id":"agent-one","revision":{"$gt":0_i64}},
+            2
+        ),
+    );
+    let page = PageRequest::new(10, Some("7".into())).unwrap();
+    assert_eq!(
+        history_documents(&id, &page).unwrap(),
+        (
+            Some(doc! {"agent_id":"agent-one","revision":7_i64}),
+            doc! {"agent_id":"agent-one","revision":{"$gt":7_i64}},
+            11,
+        ),
+    );
+    let invalid = PageRequest::new(1, Some("07".into())).unwrap();
+    assert_eq!(
+        history_documents(&id, &invalid),
+        Err(SandboxStoreError::InvalidPage)
     );
 }

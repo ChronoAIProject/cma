@@ -53,3 +53,10 @@ pub fn binding_index_matches(observed: Option<Option<&str>>, expected: Option<&s
         None => expected.is_none(),
     }
 }
+
+// Rule — A nonzero cursor has a predecessor and each page reads one lookahead row.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures channel_usage_window_rule(cursor, limit, result)))]
+pub fn history_window(cursor: i64, limit: u16) -> (Option<i64>, i64) {
+    let preceding = if cursor == 0 { None } else { Some(cursor) };
+    (preceding, limit as i64 + 1)
+}

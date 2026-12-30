@@ -2,7 +2,8 @@
 use crate::rules::{
     audit::{field_matches, replay_fields_match},
     channel_usage::{
-        binding_index_matches, channel_index_fields_match, retained_usage_pair, state_revision,
+        binding_index_matches, channel_index_fields_match, history_window, retained_usage_pair,
+        state_revision,
     },
 };
 use cma_kit_mongo::record_bson;
@@ -236,31 +237,31 @@ impl<'a> ChannelUsageRecords<'a> {
         Ok(retained_usage_state(stored, latest, id)?)
     }
 
-    // Proof open — Use the same session to read the exclusive revision page and its predecessor, then pass the full lookahead to the Layer 2 validator.
+    // formal: blocked — Read the page and its optional predecessor on the caller’s session. | mongodb::Collection, ClientSession and Cursor | rules::channel_usage::history_window proves predecessor selection and the exact one-row lookahead. | channel_usage_records::channel_usage_history_page_pins_predecessor_and_lookahead
     pub async fn read_history(
         &self,
         snapshot: &AgentChannelUsageSnapshot,
         page: &PageRequest,
         session: &mut ClientSession,
     ) -> Result<Page<ChannelUsageEvent>, UsageError> {
-        let cursor = channel_usage_cursor(page)?;
-        let id = &snapshot.state.creation.agent_id;
-        let preceding = if cursor == 0 {
-            None
-        } else {
-            self.events
-                .find_one(doc! {"agent_id":id.as_str(),"revision":cursor as i64})
+        let (preceding, filter, limit) =
+            history_documents(&snapshot.state.creation.agent_id, page)?;
+        let preceding = match preceding {
+            None => None,
+            Some(filter) => self
+                .events
+                .find_one(filter)
                 .session(&mut *session)
                 .await?
                 .as_ref()
                 .map(|row| read_event(row, self.schema_version, self.decode_event))
-                .transpose()?
+                .transpose()?,
         };
         let mut rows = self
             .events
-            .find(doc! {"agent_id":id.as_str(),"revision":{"$gt":cursor as i64}})
+            .find(filter)
             .sort(doc! {"revision":1})
-            .limit(i64::from(page.limit) + 1)
+            .limit(limit)
             .session(&mut *session)
             .await?;
         let mut events = Vec::new();
@@ -278,6 +279,21 @@ impl<'a> ChannelUsageRecords<'a> {
             events,
         )?)
     }
+}
+
+/// Build the exact predecessor and ascending page filters used by Channel history.
+// formal: blocked — Render the exclusive revision filter and optional predecessor to BSON. | mongodb::bson::doc! and the Layer 2 cursor decoder | rules::channel_usage::history_window proves the exact predecessor and lookahead. | channel_usage_records::channel_usage_history_page_pins_predecessor_and_lookahead
+pub fn history_documents(
+    id: &AgentId,
+    page: &PageRequest,
+) -> Result<(Option<Document>, Document, i64), SandboxStoreError> {
+    let cursor = channel_usage_cursor(page)? as i64;
+    let (preceding, limit) = history_window(cursor, page.limit);
+    Ok((
+        preceding.map(|revision| doc! {"agent_id":id.as_str(),"revision":revision}),
+        doc! {"agent_id":id.as_str(),"revision":{"$gt":cursor}},
+        limit,
+    ))
 }
 
 // formal: no decision — Supply the three fixed Channel history index definitions to startup.

@@ -384,6 +384,7 @@ items = [
     "channel_usage_records::read_state",
     "channel_usage_records::retained_usage_state",
     "channel_usage_records::event_indexes",
+    "channel_usage_records::history_documents",
     "channel_usage_records::ChannelUsageRecords",
     "channel_usage_records::ChannelUsageRecords::new",
     "channel_usage_records::ChannelUsageRecords::read_retained_state",

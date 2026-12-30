@@ -1,4 +1,4 @@
-use cma_gateway::channel_usage::{binding_index_matches, channel_index_fields_match, retained_usage_pair, state_revision};
+use cma_gateway::channel_usage::{binding_index_matches, channel_index_fields_match, history_window, retained_usage_pair, state_revision};
 use vstd::prelude::*;
 
 verus! {
@@ -65,6 +65,15 @@ pub fn check_channel_usage_binding_index(observed: Option<Option<&str>>, expecte
         Some(None) => false,
     };
     assert(actual == same && exact && !changed && !unexpected && absent && !malformed); // checks channel_usage_binding_index_rule with channel_usage_cases::check_channel_usage_binding_index in channel_usage_records::channel_usage_event_index_requires_exact_typed_fields
+}
+
+pub fn check_channel_usage_window(cursor: i64, limit: u16) {
+    let (prior, count) = history_window(cursor, limit);
+    let initial = history_window(0, 1);
+    let next = history_window(7, 10);
+    let maximum = history_window(i64::MAX, u16::MAX);
+    assert(prior == (if cursor == 0 { None } else { Some(cursor) }) && count as int == (limit as int + 1)
+        && initial == (None, 2_i64) && next == (Some(7_i64), 11_i64) && maximum == (Some(i64::MAX), 65_536_i64)); // checks channel_usage_window_rule with channel_usage_cases::check_channel_usage_window in channel_usage_records::channel_usage_history_page_pins_predecessor_and_lookahead
 }
 
 }

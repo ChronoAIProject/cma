@@ -1,0 +1,7 @@
+--- a/src/rules/channel_usage.rs
++++ b/src/rules/channel_usage.rs
+@@ -60,3 +60,3 @@
+     let preceding = if cursor == 0 { None } else { Some(cursor) };
+-    (preceding, limit as i64 + 1)
++    (preceding, limit as i64)
+ }

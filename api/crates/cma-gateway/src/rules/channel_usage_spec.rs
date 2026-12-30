@@ -38,4 +38,12 @@ pub open spec fn channel_usage_binding_index_rule(
     }
 }
 
+pub open spec fn channel_usage_window_rule(
+    cursor: i64, limit: u16, result: (Option<i64>, i64),
+) -> bool {
+    ((result.0 is None) <==> (cursor == 0))
+        && ((result.0 is Some) ==> result.0 == Some(cursor))
+        && result.1 as int - limit as int == 1
+}
+
 }
