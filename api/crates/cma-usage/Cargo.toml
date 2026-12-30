@@ -123,6 +123,23 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Prepare fenced report retirement and bounded cleanup."
+items = [
+    "report_retirement",
+    "report_retirement::ChildFamily", "report_retirement::ChildFamily::Rows",
+    "report_retirement::ChildFamily::Charts", "report_retirement::ChildFamily::Derived",
+    "report_retirement::ChildFamily::Contributors", "report_retirement::SweepBatch",
+    "report_retirement::SweepBatch::count", "report_retirement::SweepBatch::remaining",
+    "report_retirement::SweepBatch::exhausted", "report_retirement::GENERATION_FIELD",
+    "report_retirement::VIEW_KIND", "report_retirement::report_retirement_fenced",
+    "report_retirement::report_sweep_batch", "report_retirement::report_sweep_order",
+    "report_retirement::retired_state", "report_retirement::retirement_fence",
+    "report_retirement::retirement_write", "report_retirement::server_seconds",
+    "report_retirement::sweep_succeeded",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Own usage ledger records, allocation measurements and budget and admission rules."
 items = [
     "admission",

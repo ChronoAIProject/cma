@@ -79,3 +79,7 @@ pub use usage_export::measured_rebuild_rules::{
     rebuild_delay, rebuild_head_allows, rebuild_manifest_matches, rebuild_minute,
     RebuildCoordinateError, RebuildScope,
 };
+pub use report_retirement_rules::{
+    report_retired_state, report_retirement_fenced, report_sweep_batch, report_sweep_order, report_sweep_receipt,
+    ChildFamily, SweepBatch,
+};

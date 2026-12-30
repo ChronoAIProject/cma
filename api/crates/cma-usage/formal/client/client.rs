@@ -8,6 +8,7 @@ mod completeness_publication;
 mod allocated_delivery;
 mod report_authority;
 mod report_snapshot;
+mod report_retirement;
 mod allocated_custody;
 mod allocated_projection;
 mod inventory;

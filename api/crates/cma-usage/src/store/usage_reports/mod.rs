@@ -12,6 +12,7 @@ pub use projection_manifest::ProjectionManifest;
 mod projection_reads;
 mod ranked_buckets;
 mod reports;
+pub mod retirement;
 mod rows;
 mod total_projection;
 

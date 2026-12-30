@@ -1,0 +1,7 @@
+--- a/src/report_retirement_rules.rs
++++ b/src/report_retirement_rules.rs
+@@ -73,3 +73,3 @@
+ pub fn report_retirement_fenced(matched: u64) -> bool {
+-    matched == 1
++    matched > 0
+ }

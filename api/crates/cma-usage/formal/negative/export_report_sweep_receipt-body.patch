@@ -1,0 +1,7 @@
+--- a/src/report_retirement_rules.rs
++++ b/src/report_retirement_rules.rs
+@@ -66,3 +66,3 @@
+ ) -> bool {
+-    !write_errors && !concern_error && count == Some(expected)
++    !write_errors && count == Some(expected)
+ }

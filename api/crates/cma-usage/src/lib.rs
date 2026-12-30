@@ -25,6 +25,10 @@ pub mod completeness_contract;
 pub mod deployment_capacity;
 pub mod limits;
 pub mod report_authority_rules;
+#[allow(dead_code)]
+mod report_retirement_rules;
+#[cfg(feature = "reporting")]
+pub use store::usage_reports::retirement as report_retirement;
 pub mod report_snapshot;
 #[cfg(feature = "reporting")]
 pub mod report_trace;

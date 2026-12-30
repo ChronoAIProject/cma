@@ -1,0 +1,7 @@
+--- a/src/report_retirement_rules.rs
++++ b/src/report_retirement_rules.rs
+@@ -31,3 +31,3 @@
+     [
+-        Some(Rows),
++        Some(Charts),
+         Some(Charts),

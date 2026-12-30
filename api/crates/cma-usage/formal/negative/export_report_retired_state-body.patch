@@ -1,0 +1,7 @@
+--- a/src/report_retirement_rules.rs
++++ b/src/report_retirement_rules.rs
+@@ -10,3 +10,3 @@
+     if retained_view {
+-        "view_retired"
++        "retired"
+     } else {

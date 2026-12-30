@@ -4,7 +4,7 @@ use layer2_core::sandbox_metrics::{
     MetricsStore, RefreshState, ReportStatus, ReportView, Scope, ViewRefresh, ViewSelection,
 };
 
-pub(super) const VIEW_KIND: &str = "retained_view_v1";
+pub(super) use cma_usage::report_retirement::VIEW_KIND;
 
 pub(super) fn check_view_pointer(pointer: &Document, scope: &Scope) -> Result<()> {
     if pointer.get_i64("document_schema_version").ok()

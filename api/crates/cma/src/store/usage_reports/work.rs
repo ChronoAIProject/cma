@@ -1,5 +1,6 @@
 use super::{aggregate_projections, *};
 use crate::store::transaction_scope as tx;
+use cma_usage::report_retirement::server_seconds;
 use layer2_core::sandbox_metrics::{Report, ReportStatus, Row, Sort};
 use mongodb::options::ReturnDocument;
 pub(crate) struct ReportLease {
@@ -300,9 +301,6 @@ impl ReportLease {
         "$expr":{"$and":[{"$gt":["$lease_until",server_seconds()]},
             {"$gt":["$logical_expires_at",server_seconds()]}]}}
     }
-}
-pub(super) fn server_seconds() -> Document {
-    doc! {"$toLong":{"$divide":[{"$toLong":"$$NOW"},1000_i64]}}
 }
 #[cfg(test)]
 pub(super) fn row_document(report: &Report, row: &Row) -> Result<Document> {

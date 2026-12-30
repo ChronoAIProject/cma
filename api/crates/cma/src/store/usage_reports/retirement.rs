@@ -1,9 +1,13 @@
-use super::{work::server_seconds, *};
+use super::*;
+use cma_usage::report_retirement::{
+    report_retirement_fenced, report_sweep_batch, report_sweep_order, retired_state,
+    retirement_fence, retirement_write, sweep_succeeded, ChildFamily,
+};
 use mongodb::{bson::Bson, ClientSession};
 
 pub(super) const SLOT: &str = "report_cleanup";
 const SWEEP_SECONDS: u64 = 30;
-const CHILD_BATCH: i64 = 64;
+const CHILD_BATCH: u8 = 64;
 
 impl ReportingStore {
     pub(crate) async fn prune_cache(&self, at: u64) -> Result<()> {
@@ -32,6 +36,7 @@ impl ReportingStore {
         self.release(SLOT, &holder).await
     }
 
+    // formal: blocked — MongoDB applies the exact parent fence in a session. report_sweep_order and report_sweep_batch govern child deletion. | report_retirement::retirement_keeps_exact_parent_and_delete_receipt
     async fn prune_one(&self, at: u64, holder: &str) -> Result<()> {
         // Older binaries armed a delayed TTL on reserved unprojected parents.
         // Disarm the earliest such parent as part of each bounded maintenance tick.
@@ -83,30 +88,24 @@ impl ReportingStore {
                         .session(&mut *session)
                         .await
                         .map_err(tx::mongo)?;
-                    if touched.matched_count != 1 {
+                    if !report_retirement_fenced(touched.matched_count) {
                         return Ok(());
                     }
 
-                    let families = [
-                        (ROWS, doc! {"report_id":id}),
-                        (CHARTS, doc! {"report_id":id}),
-                    ];
-                    // Keep contributor discovery until no derived projection remains.
-                    let projections = [
-                        (
-                            aggregate_projections::COLLECTION,
-                            doc! {"report_id":id,"kind":{"$ne":"contributor"}},
-                        ),
-                        (
-                            aggregate_projections::COLLECTION,
-                            doc! {"report_id":id,"kind":"contributor"},
-                        ),
-                    ];
                     let mut remaining = CHILD_BATCH;
-                    for (collection, filter) in families
-                        .into_iter()
-                        .chain(projections.into_iter().take(if projected { 2 } else { 0 }))
-                    {
+                    for family in report_sweep_order(projected).into_iter().flatten() {
+                        let (collection, filter) = match family {
+                            ChildFamily::Rows => (ROWS, doc! {"report_id":id}),
+                            ChildFamily::Charts => (CHARTS, doc! {"report_id":id}),
+                            ChildFamily::Derived => (
+                                aggregate_projections::COLLECTION,
+                                doc! {"report_id":id,"kind":{"$ne":"contributor"}},
+                            ),
+                            ChildFamily::Contributors => (
+                                aggregate_projections::COLLECTION,
+                                doc! {"report_id":id,"kind":"contributor"},
+                            ),
+                        };
                         if !store
                             .sweep_children(collection, filter, &mut remaining, session)
                             .await?
@@ -132,18 +131,19 @@ impl ReportingStore {
         .await
     }
 
+    // formal: blocked — MongoDB cursor and command supply the children and write receipt. report_sweep_batch and report_sweep_receipt govern progress. | report_retirement::retirement_keeps_exact_parent_and_delete_receipt
     async fn sweep_children(
         &self,
         collection: &str,
         filter: Document,
-        remaining: &mut i64,
+        remaining: &mut u8,
         session: &mut ClientSession,
     ) -> tx::Result<bool> {
         let mut cursor = self
             .collection(collection)
             .find(filter.clone())
             .projection(doc! {"_id":1})
-            .limit(*remaining + 1)
+            .limit(i64::from(*remaining) + 1)
             .max_time(DB_DEADLINE)
             .session(&mut *session)
             .await
@@ -162,10 +162,9 @@ impl ReportingStore {
                     .ok_or_else(|| tx::domain(MetricsError::Unavailable))?,
             );
         }
-        let saw_all = ids.len() as i64 <= *remaining;
-        ids.truncate(*remaining as usize);
+        let batch = report_sweep_batch(ids.len(), *remaining);
+        ids.truncate(batch.count);
         if !ids.is_empty() {
-            let count = ids.len() as i64;
             let mut exact = filter;
             exact.insert("_id", doc! {"$in":ids});
             let reply = self.db
@@ -173,67 +172,24 @@ impl ReportingStore {
                 .session(&mut *session)
                 .await
                 .map_err(tx::mongo)?;
-            if reply
-                .get_array("writeErrors")
-                .is_ok_and(|errors| !errors.is_empty())
-                || reply.contains_key("writeConcernError")
-                || reply
-                    .get_i64("n")
-                    .or_else(|_| reply.get_i32("n").map(i64::from))
-                    .ok()
-                    != Some(count)
-            {
+            if !sweep_succeeded(&reply, batch.count as i64) {
                 return Err(tx::domain(MetricsError::Unavailable));
             }
-            *remaining -= count;
+            *remaining = batch.remaining;
         }
-        Ok(saw_all)
+        Ok(batch.exhausted)
     }
 
+    // formal: blocked — MongoDB evaluates the two deadlines under the retained parent fence. report_retired_state selects the stored terminal state. | report_retirement::retirement_keeps_exact_parent_and_delete_receipt
     pub(super) async fn retire_expired_report(&self, candidate: &Document) -> Result<bool> {
         // An indexed selection supplies candidates only. Match the actual
         // generation, state, projection and server-time deadline before retiring.
-        let mut filter = retirement_fence(candidate)?;
-        filter.insert(
-            "$expr",
-            doc! {"$or":[
-                {"$lte":["$logical_expires_at",server_seconds()]},
-                {"$and":[{"$eq":["$kind",views::VIEW_KIND]},
-                    {"$lte":[{"$ifNull":["$retire_after",i64::MAX]},server_seconds()]}]},
-            ]},
-        );
+        let (filter, update) = retirement_write(candidate)?;
         let updated = self
             .collection(JOBS)
-            .update_one(
-                filter,
-                vec![doc! {"$set":{
-                    "state":retired_state(candidate),"expires_at":Bson::Null,"cleanup_at":"$$NOW",
-                }}],
-            )
+            .update_one(filter, update)
             .await
             .map_err(unavailable)?;
-        Ok(updated.matched_count == 1)
-    }
-}
-
-fn retirement_fence(job: &Document) -> Result<Document> {
-    Ok(doc! {
-        "_id":job.get_str("_id").map_err(unavailable)?,
-        "state":job.get_str("state").map_err(unavailable)?,
-        "reserved":true,
-        "generation":job.get_i64("generation").map_err(unavailable)?,
-        "kind":job.get("kind").cloned().unwrap_or_else(|| doc! {"$exists":false}.into()),
-        aggregate_projections::GENERATION_FIELD:job
-            .get(aggregate_projections::GENERATION_FIELD)
-            .cloned()
-            .unwrap_or_else(|| doc! {"$exists":false}.into()),
-    })
-}
-
-fn retired_state(job: &Document) -> &'static str {
-    if job.get_str("kind").ok() == Some(views::VIEW_KIND) {
-        "view_retired"
-    } else {
-        "retired"
+        Ok(report_retirement_fenced(updated.matched_count))
     }
 }
