@@ -1528,3 +1528,6 @@ fn public_retained_journal_requires_the_exact_home() {
         None
     );
 }
+
+#[path = "boundary/review_contracts.rs"]
+mod review_contracts;
