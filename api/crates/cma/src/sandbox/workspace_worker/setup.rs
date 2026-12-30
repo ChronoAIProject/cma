@@ -1,7 +1,7 @@
 use super::*;
 use cma_operation_runner::workspace::attempt::{
-    initialization_request_allowed, prepare_initialization, setup_timeouts, InitializationAttempt,
-    InitializationPort,
+    initialization_request_allowed, inspection_retry, prepare_initialization, setup_timeouts,
+    InitializationAttempt, InitializationPort,
 };
 use cma_operation_runner::workspace::runtime::{classify_runtime_initialization, RuntimeReply};
 use cma_operation_runner::workspace::{
@@ -292,9 +292,7 @@ impl InitializationPort for WorkspaceInitialization<'_> {
             Err(mut error) => {
                 // Without a settled parent retirement, an earlier send can still
                 // have staged or published the checkout.
-                if error.class != "workspace_parent_retired" {
-                    error.retryable = true;
-                }
+                error.retryable = inspection_retry(error.class, error.retryable);
                 return Ok(Err(error.observed(super::observations::INSPECTION_FAILURE)));
             }
         };

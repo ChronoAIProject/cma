@@ -111,3 +111,9 @@ pub async fn prepare_initialization<P: InitializationPort>(
         None => Ok(FenceExpired),
     }
 }
+
+/// Rule — Retry a runtime inspection failure unless it already conclusively reports retirement.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures inspection_retry_result(class, retryable, result)))]
+pub fn inspection_retry(class: &str, retryable: bool) -> bool {
+    retryable || class != "workspace_parent_retired"
+}

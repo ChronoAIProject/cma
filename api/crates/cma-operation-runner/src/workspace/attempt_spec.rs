@@ -20,4 +20,8 @@ pub open spec fn setup_timeouts_result(
         && setup_limit_result(total, budget, timeouts.total_seconds)
 }
 
+pub open spec fn inspection_retry_result(class: &str, retryable: bool, result: bool) -> bool {
+    !result <==> !retryable && class@ == "workspace_parent_retired"@
+}
+
 }

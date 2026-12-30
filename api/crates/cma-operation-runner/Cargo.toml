@@ -294,6 +294,7 @@ items = [
     "workspace::attempt::SetupTimeouts::command_seconds",
     "workspace::attempt::SetupTimeouts::total_seconds",
     "workspace::attempt::initialization_request_allowed",
+    "workspace::attempt::inspection_retry",
     "workspace::attempt::setup_timeouts",
     "workspace::Attempt",
     "workspace::Attempt::authority_fence",

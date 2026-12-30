@@ -189,3 +189,12 @@ fn initialization_request_keeps_the_admitted_kind_and_limits() {
         },
     );
 }
+
+#[test]
+fn inspection_retry_requires_conclusive_retirement_to_stop() {
+    use cma_operation_runner::workspace::attempt::inspection_retry;
+    assert!(!inspection_retry("workspace_parent_retired", false));
+    assert!(inspection_retry("workspace_parent_retired", true));
+    assert!(inspection_retry("workspace_dependency_unavailable", false));
+    assert!(inspection_retry("workspace_parent_retired_extra", false));
+}
