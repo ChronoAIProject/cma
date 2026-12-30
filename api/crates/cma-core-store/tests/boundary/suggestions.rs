@@ -122,3 +122,115 @@ fn stored_document_keeps_answer_creation_and_deadline_distinct() {
     assert_eq!(unpinned.get("deadline_ms"), Some(&Bson::Null));
     assert_eq!(decode(&unpinned).unwrap(), work);
 }
+
+fn parent_fence_input(
+    revision: u64,
+    generation: Option<u64>,
+) -> cma_core_store::suggestions::parent::ParentFenceInput<'static> {
+    use cma_core_store::suggestions::parent::ParentFenceInput;
+
+    ParentFenceInput {
+        sandbox: "sbx_one",
+        owner: "tenant",
+        revision,
+        generation,
+        versions: doc! {"$in": [1_i64, 3_i64]},
+    }
+}
+
+#[test]
+fn parent_fence_preserves_the_ordered_guard_and_update() {
+    use cma_core_store::suggestions::parent::parent_fence_write;
+    use mongodb::bson::serialize_to_vec;
+
+    let fence = parent_fence_write(parent_fence_input(9, Some(5))).unwrap();
+    assert_eq!(fence.sandbox, "sbx_one");
+    assert_eq!(fence.generation, 5);
+    let predicate = doc! {
+        "record.id":"sbx_one",
+        "document_schema_version":{"$in":[1_i64,3_i64]},
+        "owner":"tenant", "record.owner":"tenant",
+        "status":"active", "record.status":"active",
+        "revision":9_i64, "record.revision":9_i64,
+        "ledger_maintenance":{"$exists":false},
+        "channel_reuse_cleanup_execution":{"$exists":false},
+    };
+    assert_eq!(
+        serialize_to_vec(&fence.predicate).unwrap(),
+        serialize_to_vec(&predicate).unwrap()
+    );
+    let update = doc! {"$inc":{"suggestion_completion_fence":1_i64}};
+    assert_eq!(
+        serialize_to_vec(&fence.update).unwrap(),
+        serialize_to_vec(&update).unwrap()
+    );
+
+    assert_eq!(
+        parent_fence_write(
+            "sbx_one",
+            "tenant",
+            i64::MAX as u64 + 1,
+            None,
+            versions.clone()
+        )
+        .err(),
+        Some(ParentFenceRefusal::InvalidRevision)
+    );
+    assert_eq!(
+        parent_fence_write(parent_fence_input(i64::MAX as u64, None)).err(),
+        Some(ParentFenceRefusal::MissingGeneration)
+    );
+    let largest = parent_fence_write(parent_fence_input(i64::MAX as u64, Some(5))).unwrap();
+    assert_eq!(
+        largest.predicate.get_i64("record.revision").unwrap(),
+        i64::MAX
+    );
+}
+
+#[tokio::test]
+async fn parent_fence_writes_once_on_the_original_session() {
+    use cma_core_store::CoreStore;
+    use mongodb::Client;
+
+    let client = Client::with_options(mongodb::options::ClientOptions::default()).unwrap();
+    let core = CoreStore::new(client.database("suggestion_fixture"));
+    let mut session = client.start_session().await.unwrap();
+    let original_session = std::ptr::addr_of!(session);
+    let mut writes = 0;
+    let refused = core
+        .fence_suggestion_parent(
+            parent_fence_input(9, None),
+            &mut session,
+            async |_, _, _| {
+                writes += 1;
+                Ok::<_, ParentFenceRefusal>(true)
+            },
+        )
+        .await;
+    assert_eq!(refused, Err(ParentFenceRefusal::MissingGeneration));
+    assert_eq!(writes, 0);
+    for applied in [false, true] {
+        let result = core
+            .fence_suggestion_parent(
+                parent_fence_input(9, Some(5)),
+                &mut session,
+                async |collection, session, fence| {
+                    writes += 1;
+                    assert_eq!(
+                        collection.namespace().to_string(),
+                        "suggestion_fixture.sandboxes"
+                    );
+                    assert_eq!(std::ptr::from_ref(session), original_session);
+                    assert_eq!(fence.generation, 5);
+                    assert_eq!(
+                        fence.update,
+                        doc! {"$inc":{"suggestion_completion_fence":1_i64}}
+                    );
+                    Ok::<_, ParentFenceRefusal>(applied)
+                },
+            )
+            .await;
+        assert_eq!(result, Ok(applied));
+    }
+    assert_eq!(writes, 2);
+}

@@ -38,4 +38,37 @@ verus! {
             Some(deadline) => plan.deadline_ms.is_some() && suggestion_signed_rule(deadline, plan.deadline_ms.unwrap()),
         }
     }
+
+    pub open spec fn suggestion_parent_fence_rule<D>(
+        sandbox: &str,
+        owner: &str,
+        revision: u64,
+        generation: Option<u64>,
+        versions: D,
+        result: Result<ParentFencePlan<D>, ParentFenceRefusal>,
+    ) -> bool {
+        let representable = revision as int <= i64::MAX as int;
+        match result {
+            Err(ParentFenceRefusal::InvalidRevision) => !representable,
+            Err(ParentFenceRefusal::MissingGeneration) => representable && generation.is_none(),
+            Ok(plan) => {
+                &&& representable && generation == Some(plan.generation)
+                &&& plan.sandbox@ == sandbox@
+                &&& plan.predicate@ =~= seq![
+                    ("record.id", ParentFencePredicate::Text(sandbox)),
+                    ("document_schema_version", ParentFencePredicate::Schema(versions)),
+                    ("owner", ParentFencePredicate::Text(owner)),
+                    ("record.owner", ParentFencePredicate::Text(owner)),
+                    ("status", ParentFencePredicate::Text("active")),
+                    ("record.status", ParentFencePredicate::Text("active")),
+                    ("revision", ParentFencePredicate::Revision(revision as i64)),
+                    ("record.revision", ParentFencePredicate::Revision(revision as i64)),
+                    ("ledger_maintenance", ParentFencePredicate::Exists(false)),
+                    ("channel_reuse_cleanup_execution", ParentFencePredicate::Exists(false)),
+                ]
+                &&& plan.increment_field@ == "suggestion_completion_fence"@
+                &&& plan.increment == 1
+            },
+        }
+    }
 }

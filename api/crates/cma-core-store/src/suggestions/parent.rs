@@ -1,41 +1,69 @@
-use super::*;
-use cma_am_mongo_primitives::guarded::{
-    side_write_with_generation_where, RuntimeGenerationField, TransitionOutcome,
-};
-use context::ContextError;
-use layer2_core::sandbox::Sandbox;
+//! Write-fence suggestion completion against the captured Sandbox.
 
-pub(super) async fn fence(
-    store: &MongoSandboxStore,
-    work: &SuggestionWork,
-    parent: &Sandbox,
-    session: &mut ClientSession,
-) -> Result<bool, ContextError> {
-    let revision =
-        i64::try_from(parent.revision).map_err(|error| ContextError::Domain(unavailable(error)))?;
-    let generation = parent
-        .runtime
-        .as_ref()
-        .and_then(|runtime| runtime.provision_generation)
-        .ok_or_else(|| ContextError::Domain(unavailable("suggestion has no Sandbox generation")))?;
-    let result = side_write_with_generation_where(
-        &store.sandboxes,
-        session,
-        parent.id.as_str(),
-        RuntimeGenerationField::SandboxProvision,
-        generation,
-        doc! {
-            "record.id":parent.id.as_str(),
-            "document_schema_version":crate::store::work_schema::versions(),
-            "owner":work.owner.as_str(), "record.owner":work.owner.as_str(),
-            "status":"active", "record.status":"active",
-            "revision":revision, "record.revision":revision,
-            "ledger_maintenance":{"$exists":false},
-            "channel_reuse_cleanup_execution":{"$exists":false},
-        },
-        doc! {"$inc": {"suggestion_completion_fence": 1_i64}},
-    )
-    .await
-    .map_err(context::guard_error)?;
-    Ok(result == TransitionOutcome::Applied)
+use super::rules::{suggestion_parent_fence, ParentFencePredicate, ParentFenceRefusal};
+use crate::CoreStore;
+use mongodb::{
+    bson::{doc, Bson, Document},
+    ClientSession, Collection,
+};
+
+pub struct ParentFenceInput<'a> {
+    pub sandbox: &'a str,
+    pub owner: &'a str,
+    pub revision: u64,
+    pub generation: Option<u64>,
+    pub versions: Document,
+}
+
+pub struct ParentFenceWrite<'a> {
+    pub sandbox: &'a str,
+    pub generation: u64,
+    pub predicate: Document,
+    pub update: Document,
+}
+
+// formal: blocked — MongoDB BSON encodes the ordered predicates and increment from the verified parent fence plan. | suggestions::rules::suggestion_parent_fence
+pub fn parent_fence_write<'a>(
+    input: ParentFenceInput<'a>,
+) -> Result<ParentFenceWrite<'a>, ParentFenceRefusal> {
+    let plan = suggestion_parent_fence(
+        input.sandbox,
+        input.owner,
+        input.revision,
+        input.generation,
+        input.versions,
+    )?;
+    let mut predicate = Document::new();
+    for (field, value) in plan.predicate {
+        let encoded = match value {
+            ParentFencePredicate::Text(text) => Bson::String(text.to_owned()),
+            ParentFencePredicate::Revision(revision) => Bson::Int64(revision),
+            ParentFencePredicate::Schema(versions) => Bson::Document(versions),
+            ParentFencePredicate::Exists(exists) => Bson::Document(doc! {"$exists": exists}),
+        };
+        predicate.insert(field, encoded);
+    }
+    Ok(ParentFenceWrite {
+        sandbox: plan.sandbox,
+        generation: plan.generation,
+        predicate,
+        update: doc! { "$inc": { (plan.increment_field): plan.increment } },
+    })
+}
+
+impl CoreStore {
+    // formal: blocked — MongoDB ClientSession and the guarded-write callback apply the exact parent fence to the owned collection. | suggestions::rules::suggestion_parent_fence
+    pub async fn fence_suggestion_parent<'a, E: From<ParentFenceRefusal>>(
+        &self,
+        input: ParentFenceInput<'a>,
+        session: &mut ClientSession,
+        write: impl AsyncFnOnce(
+            Collection<Document>,
+            &mut ClientSession,
+            ParentFenceWrite<'a>,
+        ) -> Result<bool, E>,
+    ) -> Result<bool, E> {
+        let fence = parent_fence_write(input)?;
+        write(self.sandboxes(), session, fence).await
+    }
 }
