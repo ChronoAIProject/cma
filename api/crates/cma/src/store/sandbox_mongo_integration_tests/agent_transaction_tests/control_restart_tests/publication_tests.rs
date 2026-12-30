@@ -234,14 +234,7 @@ async fn publish_ready(segmented: bool) {
         .await
         .unwrap();
     let publication = authority
-        .run(store.publish_scoped_restart_ready(
-            &claimed,
-            &lease,
-            &dispatch,
-            &acknowledgement,
-            layer3_adapter::RetainedChoiceRestore::NotAttempted,
-            &at,
-        ))
+        .run(store.publish_scoped_restart_ready(&claimed, &lease, &dispatch, &acknowledgement, &at))
         .await
         .unwrap();
     admin

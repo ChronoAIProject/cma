@@ -378,7 +378,6 @@ impl AgentWorker {
                 &ready_lease,
                 &dispatch,
                 &acknowledgement,
-                restored_choices,
                 &layer2_core::now_rfc3339(),
             )
             .await;
@@ -393,6 +392,10 @@ impl AgentWorker {
                     self.dependencies
                         .registry
                         .recover_lost_publication(&attachment)
+                        .await;
+                } else {
+                    store
+                        .record_restart_choices(agent, &dispatch, lease.op_fence, restored_choices)
                         .await;
                 }
                 return Ok(Outcome::Published);

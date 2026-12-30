@@ -232,11 +232,7 @@ impl super::AgentWorker {
                     ))
                 })?;
             }
-            if !witness.agent.settings_pending() {
-                store
-                    .record_retained_choice_restore(&witness, channel.input.restored_choices())
-                    .await?;
-            }
+            let restored = channel.input.restored_choices();
             registry
                 .attach_verified_runtime(
                     &witness,
@@ -245,6 +241,11 @@ impl super::AgentWorker {
                     self.dependencies.updates.clone(),
                 )
                 .map_err(|_| SandboxStoreError::Conflict)?;
+            if !witness.agent.settings_pending() {
+                store
+                    .record_advisory_choice_restore(&witness, restored)
+                    .await;
+            }
         }
         if !authority.is_current() || !records_attachment(registry, target, &authority.token, fence)
         {
@@ -298,7 +299,11 @@ impl super::AgentWorker {
             receipt.authority_fence,
         );
         retained_settings.reopened_before_attach =
-            runtime_reopened && observed.agent.conversation.active_turn.is_none();
+            crate::store::retained_choice_warning::restore_choices_on_native_reopen(
+                runtime_reopened,
+                observed.retained_choices_already_applied,
+                observed.agent.conversation.active_turn.is_some(),
+            );
         let identity = HostedAttachmentIdentity {
             runtime: runtime.clone(),
             slot: options.slot.clone(),

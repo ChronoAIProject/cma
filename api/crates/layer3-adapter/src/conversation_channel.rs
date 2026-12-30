@@ -502,6 +502,16 @@ fn incomplete_delivery(state: &AtomicU8, detail: &str) -> ConversationSendOutcom
     }
 }
 
+#[cfg(feature = "test-support")]
+impl ConversationInputSender {
+    /// Carry a simulated provider acknowledgement in an integration fixture.
+    #[doc(hidden)]
+    // formal: no decision — Reuse the input's existing restore observation field.
+    pub fn with_fixture_restored_choices(self, restored: crate::RetainedChoiceRestore) -> Self {
+        self.with_restored_choices(restored)
+    }
+}
+
 /// Bidirectional attachment to one ACP conversation.
 #[derive(Debug)]
 pub struct ConversationChannel {

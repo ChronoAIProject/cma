@@ -314,8 +314,8 @@ function SessionSettingsForm({
       {saved?.retained_choice_warning && !editor.pending ? (
         <AsyncStatus as="p" live="polite">
           {saved.retained_choice_warning === 'model_and_effort'
-            ? 'The Agent could not restore the saved model and reasoning effort. Choose another model to apply new settings.'
-            : 'The Agent could not restore the saved reasoning effort. Choose a supported effort to apply new settings.'}
+            ? 'This Agent could not use the saved model and reasoning effort. It runs with its original model. Choose another model, or restart the Agent to try again.'
+            : 'This Agent could not use the saved reasoning effort. Choose another one, or restart the Agent to try again.'}
         </AsyncStatus>
       ) : null}
       {alert ? (

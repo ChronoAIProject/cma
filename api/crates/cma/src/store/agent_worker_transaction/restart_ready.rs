@@ -136,7 +136,6 @@ impl MongoSandboxStore {
         lease: &layer2_core::sandbox::lifecycle::ActiveOpLease,
         dispatch: &PinnedRestartDispatch,
         acknowledgement: &crate::sandbox::agent_process_proof::DurableAgentControlReceipt,
-        restored_choices: layer3_adapter::RetainedChoiceRestore,
         at: &str,
     ) -> Result<cma_am_mongo_primitives::guarded::TransitionOutcome, SandboxStoreError> {
         use crate::sandbox::agent_process_proof::DurableAgentControlReceipt;
@@ -333,10 +332,6 @@ impl MongoSandboxStore {
                             "stream_id": dispatch.stream_id.map(|id| id.to_string()),
                         };
                         fields.insert("runtime_attachment", &runtime_attachment);
-                        crate::store::retained_choice_warning::add_publication_fields(
-                            &ready, &runtime_attachment, restored_choices, &mut fields,
-                        )?;
-
                         let receipt = record_bson(acknowledgement).map_err(SandboxStoreError::Corrupt)?;
                         fields.insert("agent_restart_finality", receipt.clone());
                         fields.insert(SETTLED_RESTART_DISPATCH, &pinned);

@@ -42,13 +42,13 @@ impl Bridge {
         session: &str,
         settings: &crate::RetainedAgentSettings,
         prompt: &str,
-        catalogue_retry: &mut bool,
+        retry_available: &mut bool,
     ) -> crate::Result<Option<crate::RetainedChoiceRestore>> {
         self.validate_instructions(prompt).await?;
         self.apply_instructions(session, prompt, async {
             self.restore_mode(session, permission_mode(settings.permission), None)
                 .await?;
-            self.restore_loaded_choices(session, settings, catalogue_retry)
+            self.restore_loaded_choices(session, settings, retry_available)
                 .await
         })
         .await

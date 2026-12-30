@@ -69,7 +69,7 @@ it('shows the retained runtime warning while keeping the saved settings editable
   );
   expect(
     await screen.findByText(
-      'The Agent could not restore the saved model and reasoning effort. Choose another model to apply new settings.',
+      'This Agent could not use the saved model and reasoning effort. It runs with its original model. Choose another model, or restart the Agent to try again.',
     ),
   ).toBeVisible();
   expect(chip()).toBeEnabled();

@@ -140,24 +140,38 @@ async fn loaded_model_catalogue_refusal_is_retried_once_then_owner_can_change_mo
 }
 
 #[tokio::test]
-async fn loaded_choices_distinguish_unsupported_effort_from_an_unacknowledged_write() {
-    for (source, detail, accepted) in [
+async fn loaded_choices_retry_old_and_new_error_replies_but_require_an_acknowledgement() {
+    use crate::RetainedChoiceRestore::{EffortRefused, ModelAndEffortRefused};
+    for (source, error, expected, use_retry_on_model) in [
         (
             "session/set_model",
-            "Unsupported reasoning effort xhigh for fixture-model",
-            true,
+            Some(
+                json!({"code":-32603,"message":"Internal error","data":{"details":"Unsupported reasoning effort xhigh for fixture-model"}}),
+            ),
+            Some(ModelAndEffortRefused),
+            false,
         ),
         (
             "session/set_config_option",
-            "Unsupported reasoning effort: xhigh",
-            true,
-        ),
-        (
-            "session/set_model",
-            "Session held-conversation not found",
+            Some(json!({"code":-32602,"message":"Invalid params"})),
+            Some(EffortRefused),
             false,
         ),
-        ("session/set_model", "", false),
+        (
+            "session/set_config_option",
+            Some(
+                json!({"code":-32602,"message":"Invalid params","data":{"details":"Unsupported reasoning effort: xhigh"}}),
+            ),
+            Some(EffortRefused),
+            false,
+        ),
+        (
+            "session/set_config_option",
+            Some(json!({"code":-32602,"message":"Invalid params"})),
+            Some(EffortRefused),
+            true,
+        ),
+        ("session/set_model", None, None, false),
     ] {
         let mut config = configured("access");
         config.retained_settings = Some(confirmed(crate::PermissionLevel::Guarded));
@@ -176,8 +190,15 @@ async fn loaded_choices_distinguish_unsupported_effort_from_an_unacknowledged_wr
             restore(&mut server, "session/resume").await;
             let mode = selected_mode(&mut server, "read-only").await;
             respond(&mut server, &mode, json!({})).await;
-            let model = receive_json(&mut server).await;
+            let mut model = receive_json(&mut server).await;
             assert_eq!(model["method"], "session/set_model");
+            if use_retry_on_model {
+                send_json(&mut server, json!({"jsonrpc":"2.0","id":model["id"],"error":{"code":-32603,"message":"Internal error"}})).await;
+                let retry = receive_json(&mut server).await;
+                assert_eq!(retry["method"], model["method"]);
+                assert_eq!(retry["params"], model["params"]);
+                model = retry;
+            }
             let refused = if source == "session/set_config_option" {
                 respond(&mut server, &model, json!({})).await;
                 receive_json(&mut server).await
@@ -185,26 +206,55 @@ async fn loaded_choices_distinguish_unsupported_effort_from_an_unacknowledged_wr
                 model
             };
             assert_eq!(refused["method"], source);
-            let mut reply = json!({"jsonrpc":"2.0","id":refused["id"]});
-            if !detail.is_empty() {
-                let (code, message) = if accepted {
-                    (-32602, "Invalid params")
-                } else {
-                    (-32603, "Internal error")
-                };
-                reply["error"] = json!({"code":code,"message":message,"data":{"details":detail}});
+            if let Some(error) = error {
+                send_json(
+                    &mut server,
+                    json!({"jsonrpc":"2.0","id":refused["id"],"error":error}),
+                )
+                .await;
+                if !use_retry_on_model {
+                    let retry = receive_json(&mut server).await;
+                    assert_eq!(retry["method"], source);
+                    assert_eq!(retry["params"], refused["params"]);
+                    send_json(
+                        &mut server,
+                        json!({"jsonrpc":"2.0","id":retry["id"],"error":error}),
+                    )
+                    .await;
+                }
+            } else {
+                send_json(&mut server, json!({"jsonrpc":"2.0","id":refused["id"]})).await;
             }
-            send_json(&mut server, reply).await;
             no_more_requests(&mut server).await;
         };
-        let result = open_retained(config, serve, client).await;
-        if accepted {
-            assert!(result.is_ok(), "{source} {detail}: {result:?}");
+        let serving = tokio::spawn(serve);
+        let (updates, _receiver) = mpsc::channel(8);
+        let result = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            Bridge::open(
+                client,
+                "agent-1",
+                "/workspace".into(),
+                config,
+                Some(HELD.into()),
+                updates,
+            ),
+        )
+        .await
+        .expect("the returned error must settle the handshake");
+        if let Some(expected) = expected {
+            let opened = result.expect("an error reply still permits the confirmed channel");
+            assert_eq!(opened.channel.input.restored_choices(), expected);
+            stop(opened).await;
         } else {
             assert!(
                 matches!(result, Err(AdapterError::Unavailable(_))),
-                "{source} {detail}: {result:?}"
+                "{source}: a response without an acknowledgement must fail the attach"
             );
         }
+        tokio::time::timeout(std::time::Duration::from_secs(2), serving)
+            .await
+            .expect("fixture closes its connection")
+            .unwrap();
     }
 }
