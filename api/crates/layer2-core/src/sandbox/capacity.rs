@@ -5,12 +5,7 @@ use super::{service, SandboxService, SandboxServiceError, SandboxStatus};
 use crate::platform_service::SandboxQuotaOverride;
 use crate::{Caller, Capability};
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct SandboxQuotaUsage {
-    pub active: u64,
-    pub retiring_charged: u64,
-    pub retiring_released: u64,
-}
+pub use super::quota_usage::SandboxQuotaUsage;
 
 #[derive(Debug, Clone)]
 pub struct SandboxCapacitySnapshot {

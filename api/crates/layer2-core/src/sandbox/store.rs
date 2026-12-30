@@ -178,41 +178,9 @@ mod lifecycle_agent_validation;
 mod lifecycle_event_validation;
 mod lifecycle_execution_validation;
 
-pub const MAX_PAGE_SIZE: u16 = {
-    assert!(crate::MAX_PAGE_SIZE <= u16::MAX as u32);
-    crate::MAX_PAGE_SIZE as u16
-};
+mod page_request;
+pub use page_request::{Page, PageRequest, MAX_PAGE_SIZE};
 pub const MAX_AGENT_LOG_BATCH_SIZE: usize = 64;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PageRequest {
-    pub limit: u16,
-    pub cursor: Option<String>,
-}
-
-impl PageRequest {
-    pub fn new(limit: u16, cursor: Option<String>) -> Result<Self, SandboxStoreError> {
-        // Sandbox stores retain the cursor for the owning endpoint to interpret.
-        crate::PageRequest::new(u32::from(limit), None)
-            .map_err(|_| SandboxStoreError::InvalidPage)?;
-        Ok(Self { limit, cursor })
-    }
-}
-
-impl Default for PageRequest {
-    fn default() -> Self {
-        Self {
-            limit: MAX_PAGE_SIZE,
-            cursor: None,
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Page<T> {
-    pub items: Vec<T>,
-    pub next: Option<String>,
-}
 
 #[async_trait]
 pub trait WorkspaceStore: Send + Sync {

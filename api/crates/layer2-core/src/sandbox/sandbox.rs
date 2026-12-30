@@ -31,14 +31,7 @@ pub struct SandboxLimits {
 
 pub use cma_sandbox_domain::typed_failure::TypedFailure;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SandboxLifecycleBlocker {
-    NotActive,
-    NotPaused,
-    CheckpointInProgress,
-    WorkInProgress,
-}
+pub use super::lifecycle_blocker::SandboxLifecycleBlocker;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
