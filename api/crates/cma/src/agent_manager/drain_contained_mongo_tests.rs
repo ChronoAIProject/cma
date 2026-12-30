@@ -53,7 +53,7 @@ async fn fixture(
 ) {
     let uri = std::env::var(uri_variable).expect("test requires a disposable Mongo replica set");
     let name = format!("cma_manager_drain_{}", uuid::Uuid::new_v4().simple());
-    let mut options = ClientOptions::parse(uri).await.unwrap();
+    let mut options = ClientOptions::parse(&uri).await.unwrap();
     options.app_name = Some(name.clone());
     options.retry_reads = Some(false);
     options.retry_writes = Some(false);
