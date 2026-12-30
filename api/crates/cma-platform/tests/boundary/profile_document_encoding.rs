@@ -1,8 +1,8 @@
-use super::{profile_document, revision_document, revision_key, ProfileDocumentInput};
-use layer2_core::{
-    ids::SubjectId,
-    profiles::{store::ProfileStoreError, ProfileVisibility},
+use cma_platform::profiles::document_encoding::{
+    profile_document, revision_document, revision_key, ProfileDocumentInput,
 };
+use cma_platform::profiles::{store::ProfileStoreError, ProfileVisibility};
+use cma_types::SubjectId;
 use mongodb::bson::{doc, Bson};
 use serde::Serialize;
 

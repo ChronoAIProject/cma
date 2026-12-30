@@ -7,13 +7,13 @@ use serde::de::DeserializeOwned;
 use serde::Serialize;
 
 use super::sandbox_mongo::{
-    nullable, read_record, record_bson, require_version, signed, DOCUMENT_SCHEMA_VERSION,
+    read_record, record_bson, require_version, signed, DOCUMENT_SCHEMA_VERSION,
 };
 
 #[path = "profile_retained_reader.rs"]
 mod retained_reader;
 
-mod encoding;
+use cma_platform::profiles::document_encoding as encoding;
 
 pub(in crate::store) use encoding::revision_key;
 pub(super) use encoding::ProfileDocumentInput;
