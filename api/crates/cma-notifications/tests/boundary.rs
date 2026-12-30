@@ -415,8 +415,8 @@ fn notification_indexes_separate_receipts_by_channel_and_credential_class() {
     assert_eq!(state, "notification_user_state");
     assert_eq!(receipts, "notification_receipts");
     assert!(state_indexes.is_empty());
-    let [receipt_identity] = receipt_indexes.as_slice() else {
-        panic!("expected one receipt identity index");
+    let [receipt_identity, receipt_expiry] = receipt_indexes.as_slice() else {
+        panic!("expected the receipt identity and TTL indexes");
     };
     let fields: Vec<_> = receipt_identity
         .keys
@@ -435,6 +435,83 @@ fn notification_indexes_separate_receipts_by_channel_and_credential_class() {
     let options = receipt_identity.options.as_ref().unwrap();
     assert_eq!(options.unique, Some(true));
     assert_eq!(options.expire_after, None);
+    assert_eq!(receipt_expiry.keys, mongodb::bson::doc! {"expires_at": 1});
+    assert_eq!(
+        receipt_expiry.options.as_ref().unwrap().expire_after,
+        Some(std::time::Duration::ZERO)
+    );
+}
+
+#[test]
+fn presentation_write_is_bound_to_the_visible_item_and_presenter() {
+    assert_eq!(
+        retained_item_audience("direct", Some("ada"), None),
+        Some(Audience::Direct("ada"))
+    );
+    assert_eq!(
+        retained_item_audience("broadcast", None, Some(40)),
+        Some(Audience::Broadcast(40))
+    );
+    assert_eq!(
+        retained_item_audience("broadcast", Some("ada"), Some(40)),
+        None
+    );
+    let item = Visibility {
+        audience: Audience::Direct("ada"),
+        withdrawn: false,
+        expires_at: 90,
+    };
+    let browser = CredentialClass::PersonBrowser;
+    assert_eq!(
+        plan_admin_presentation_write(item, "item-1", "item-1", "ada", None, 55, browser),
+        Some(AdminPresentationWrite {
+            recipient: "ada",
+            cause: "item-1",
+            channel: "in_app",
+            credential_class: "person_browser",
+            first_at_millis: 55,
+            expires_at_millis: 90,
+        })
+    );
+    assert_eq!(
+        plan_admin_presentation_write(
+            item,
+            "item-1",
+            "item-1",
+            "ada",
+            None,
+            54,
+            CredentialClass::Key
+        )
+        .unwrap()
+        .credential_class,
+        "key"
+    );
+    assert!(
+        plan_admin_presentation_write(item, "item-1", "wrong", "ada", None, 55, browser).is_none()
+    );
+    assert!(
+        plan_admin_presentation_write(item, "item-1", "item-1", "ben", None, 55, browser).is_none()
+    );
+    assert!(
+        plan_admin_presentation_write(item, "item-1", "item-1", "ada", None, 90, browser).is_none()
+    );
+    let withdrawn = Visibility {
+        withdrawn: true,
+        ..item
+    };
+    assert!(
+        plan_admin_presentation_write(withdrawn, "item-1", "item-1", "ada", None, 55, browser)
+            .is_none()
+    );
+    assert_eq!(
+        cma_notifications::service::committed_presentation(55, true),
+        Ok(Some(55))
+    );
+    assert_eq!(
+        cma_notifications::service::committed_presentation(55, false),
+        Err(SendError::Unavailable)
+    );
 }
 
 #[test]

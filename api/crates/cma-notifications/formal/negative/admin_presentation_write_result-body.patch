@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -270,3 +270,3 @@
+         first_at_millis: now_millis,
+-        expires_at_millis: item.expires_at,
++        expires_at_millis: now_millis,
+     })

@@ -104,6 +104,12 @@ pub open spec fn committed_admin_preview_result(
     }
 }
 
+pub open spec fn committed_presentation_result(
+    first_at: i64, committed: bool, result: Result<Option<i64>, SendError>,
+) -> bool {
+    result == if committed { Ok(Some(first_at)) } else { Err(SendError::Unavailable) }
+}
+
 pub open spec fn retained_admin_preview_result(
     administrator: &str, preview_id: &str, requested: AdminTarget<'_>,
     retained: Option<StoredAdminPreview<'_>>, now: i64,

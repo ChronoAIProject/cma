@@ -82,6 +82,43 @@ pub open spec fn presentation_result(
     }
 }
 
+pub open spec fn retained_item_audience_result(
+    kind: &str, subject: Option<&str>, cutoff: Option<i64>, result: Option<Audience<'_>>,
+) -> bool {
+    let direct = kind@ == "direct"@ && subject is Some && cutoff is None;
+    let broadcast = kind@ == "broadcast"@ && cutoff is Some && subject is None;
+    match result {
+        None => !direct && !broadcast,
+        Some(Audience::Direct(actual)) => direct && actual@ == (subject->Some_0)@,
+        Some(Audience::Broadcast(actual)) => broadcast && actual == cutoff->Some_0,
+    }
+}
+
+pub open spec fn admin_presentation_write_result(
+    item: Visibility<'_>, item_id: &str, requested_id: &str, subject: &str,
+    registration: Option<Registration<'_>>, now_millis: i64, class: CredentialClass,
+    result: Option<AdminPresentationWrite<'_>>,
+) -> bool {
+    let visible_item = item_id@ == requested_id@ && !item.withdrawn && now_millis < item.expires_at
+        && audience_member(item.audience, subject, registration);
+    match result {
+        None => !visible_item,
+        Some(write) => {
+            &&& visible_item
+            &&& write.recipient@ == subject@
+            &&& write.cause@ == item_id@
+            &&& write.channel@ == "in_app"@
+            &&& if class is PersonBrowser {
+                write.credential_class@ == "person_browser"@
+            } else {
+                write.credential_class@ == "key"@
+            }
+            &&& write.first_at_millis == now_millis
+            &&& write.expires_at_millis == item.expires_at
+        },
+    }
+}
+
 pub open spec fn same_audience(first: Audience<'_>, second: Audience<'_>) -> bool {
     match (first, second) {
         (Audience::Direct(subject), Audience::Direct(other)) => subject@ == other@,

@@ -22,7 +22,7 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
 
 [package.metadata.cma]
 side = "agent-manager"
-layer = "layer2"
+layer = "helper"
 role = "domain"
 draft = false
 
@@ -50,6 +50,11 @@ items = [
     "rules::PresentationTimes", "rules::PresentationTimes::browser", "rules::PresentationTimes::key",
     "rules::Presentation", "rules::Presentation::Missing", "rules::Presentation::Retain",
     "rules::Presentation::Record", "rules::plan_presentation",
+    "rules::retained_item_audience", "rules::AdminPresentationWrite",
+    "rules::AdminPresentationWrite::recipient", "rules::AdminPresentationWrite::cause",
+    "rules::AdminPresentationWrite::channel", "rules::AdminPresentationWrite::credential_class",
+    "rules::AdminPresentationWrite::first_at_millis", "rules::AdminPresentationWrite::expires_at_millis",
+    "rules::plan_admin_presentation_write",
     "rules::AudienceCount", "rules::AudienceCount::audience", "rules::AudienceCount::recipients",
     "rules::ConfirmedPreview", "rules::ConfirmedPreview::administrator", "rules::ConfirmedPreview::count",
     "rules::ConfirmedPreview::expires_at", "rules::AdminSend", "rules::AdminSend::Forbidden",
@@ -76,7 +81,7 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Preview and send one administrator notification through an owned, fenced MongoDB transaction."
+text = "Preview, send and acknowledge administrator notifications through owned, fenced MongoDB transactions."
 items = [
     "service", "service::AdminAudience", "service::AdminAudience::Direct", "service::AdminAudience::Broadcast",
     "service::AdminAudience::target", "service::AdminAudience::at",
@@ -122,9 +127,12 @@ items = [
     "service::SendObservation::FailedBody", "service::SendContinuation",
     "service::SendContinuation::Complete", "service::SendContinuation::Retry",
     "service::SendContinuation::Refused", "service::send_continuation",
+    "service::committed_presentation",
     "store", "store::AdminAuthority", "store::AdminAuthority::fence", "store::AdminAuthority::count",
+    "store::AdminAuthority::registration",
     "store::MongoNotifications", "store::MongoNotifications::new", "store::MongoNotifications::preview_admin",
-    "store::MongoNotifications::send_admin", "store::notification_indexes",
+    "store::MongoNotifications::send_admin", "store::MongoNotifications::present_admin_item",
+    "store::notification_indexes",
 ]
 
 [[package.metadata.cma.does_not]]
@@ -143,4 +151,9 @@ text = "Operate the in-app inbox or implement a notification service port."
 [[package.metadata.cma.do_not_use_when]]
 check = "other_callers"
 text = "A producer declares its delivery port in the crate that owns the committed event."
+instead = ["cma-agent-manager"]
+
+[[package.metadata.cma.do_not_use_when]]
+check = "person"
+text = "Use Agent Manager composition to connect authentication and event owners to Notifications."
 instead = ["cma-agent-manager"]

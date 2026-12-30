@@ -215,6 +215,63 @@ pub fn plan_presentation(
     }
 }
 
+/// Decode an item audience from the fields retained by the owner.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures retained_item_audience_result(kind, subject, cutoff, result)
+))]
+pub fn retained_item_audience<'a>(
+    kind: &str,
+    subject: Option<&'a str>,
+    cutoff: Option<i64>,
+) -> Option<Audience<'a>> {
+    match (subject, cutoff) {
+        (Some(subject), None) if kind == "direct" => Some(Audience::Direct(subject)),
+        (None, Some(cutoff)) if kind == "broadcast" => Some(Audience::Broadcast(cutoff)),
+        _ => None,
+    }
+}
+
+/// The exact key and server times for an administrator item's presentation.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Eq, PartialEq)]
+pub struct AdminPresentationWrite<'a> {
+    pub recipient: &'a str,
+    pub cause: &'a str,
+    pub channel: &'static str,
+    pub credential_class: &'static str,
+    pub first_at_millis: i64,
+    pub expires_at_millis: i64,
+}
+
+/// Admit a receipt only for the requested, visible item and its authenticated recipient.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures admin_presentation_write_result(item, item_id, requested_id, subject, registration, now_millis, class, result)
+))]
+pub fn plan_admin_presentation_write<'a>(
+    item: Visibility<'_>,
+    item_id: &'a str,
+    requested_id: &str,
+    subject: &'a str,
+    registration: Option<Registration<'_>>,
+    now_millis: i64,
+    class: CredentialClass,
+) -> Option<AdminPresentationWrite<'a>> {
+    if requested_id != item_id || !visible(item, subject, registration, now_millis) {
+        return None;
+    }
+    Some(AdminPresentationWrite {
+        recipient: subject,
+        cause: item_id,
+        channel: "in_app",
+        credential_class: match class {
+            CredentialClass::PersonBrowser => "person_browser",
+            CredentialClass::Key => "key",
+        },
+        first_at_millis: now_millis,
+        expires_at_millis: item.expires_at,
+    })
+}
+
 /// A count for an audience read through a particular registration cutoff.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

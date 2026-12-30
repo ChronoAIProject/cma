@@ -12,6 +12,46 @@ use vstd::prelude::*;
 
 verus! {
 
+pub fn check_retained_item_audience() {
+    let direct = retained_item_audience("direct", Some("ada"), None);
+    let broadcast = retained_item_audience("broadcast", None, Some(40));
+    let mixed = retained_item_audience("broadcast", Some("ada"), Some(40));
+    let wrong_tag = retained_item_audience("unknown", None, Some(40));
+    let ghost direct_is_ada = match direct {
+        Some(Audience::Direct(subject)) => subject@ == "ada"@,
+        _ => false,
+    };
+    assert(direct_is_ada
+        && broadcast == Some(Audience::Broadcast(40)) && mixed is None && wrong_tag is None); // checks retained_item_audience_result with notifications::check_retained_item_audience in presentation_write_is_bound_to_the_visible_item_and_presenter
+}
+
+pub fn check_admin_presentation_write() {
+    let item = Visibility { audience: Audience::Direct("ada"), withdrawn: false, expires_at: 90 };
+    let browser = CredentialClass::PersonBrowser;
+    let first = plan_admin_presentation_write(item, "item-1", "item-1", "ada", None, 55, browser);
+    let key = plan_admin_presentation_write(item, "item-1", "item-1", "ada", None, 54, CredentialClass::Key);
+    let wrong_item = plan_admin_presentation_write(item, "item-1", "wrong", "ada", None, 55, browser);
+    let foreign = plan_admin_presentation_write(item, "item-1", "item-1", "ben", None, 55, browser);
+    let expired = plan_admin_presentation_write(item, "item-1", "item-1", "ada", None, 90, browser);
+    let ghost exact_browser = match first {
+        Some(write) => write.recipient@ == "ada"@ && write.cause@ == "item-1"@
+            && write.channel@ == "in_app"@ && write.credential_class@ == "person_browser"@
+            && write.first_at_millis == 55 && write.expires_at_millis == 90,
+        None => false,
+    };
+    let ghost exact_key = match key {
+        Some(write) => write.credential_class@ == "key"@ && write.first_at_millis == 54,
+        None => false,
+    };
+    assert(exact_browser && exact_key && wrong_item is None && foreign is None && expired is None); // checks admin_presentation_write_result with notifications::check_admin_presentation_write in presentation_write_is_bound_to_the_visible_item_and_presenter
+}
+
+pub fn check_committed_presentation() {
+    let confirmed = cma_notifications::service::committed_presentation(55, true);
+    let uncertain = cma_notifications::service::committed_presentation(55, false);
+    assert(confirmed == Ok(Some(55)) && uncertain == Err(SendError::Unavailable)); // checks committed_presentation_result with notifications::check_committed_presentation in presentation_write_is_bound_to_the_visible_item_and_presenter
+}
+
 pub fn check_notification_state_schema() {
     let schema = notification_state_schema();
     let ghost names = schema.read_state@ == "notification_user_state"@

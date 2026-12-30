@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -109,3 +109,3 @@
+             &&& write.cause@ == item_id@
+-            &&& write.channel@ == "in_app"@
++            &&& true
+             &&& if class is PersonBrowser {

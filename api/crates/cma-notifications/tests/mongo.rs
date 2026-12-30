@@ -8,7 +8,7 @@ use std::{
 
 use async_trait::async_trait;
 use cma_notifications::{
-    rules::Audience,
+    rules::{Audience, CredentialClass},
     service::{AdminAudience, AdminMessage, NotificationLink, RecipientStanding, SendError},
     store::{notification_indexes, AdminAuthority, MongoNotifications},
 };
@@ -77,6 +77,18 @@ impl AdminAuthority for Authority {
                 self.last_broadcast_cutoff.store(cutoff, Ordering::SeqCst);
                 self.recipients.load(Ordering::SeqCst)
             }
+        })
+    }
+
+    async fn registration(
+        &self,
+        subject: &SubjectId,
+        _: &mut ClientSession,
+    ) -> mongodb::error::Result<Option<(String, i64)>> {
+        Ok(match subject.as_str() {
+            "recipient" => Some(("recipient".into(), 0)),
+            "late" => Some(("late".into(), i64::MAX)),
+            _ => None,
         })
     }
 }
@@ -784,5 +796,156 @@ async fn presentation_receipt_index_keeps_browser_and_key_unique() {
         41
     );
     assert_eq!(receipts.count_documents(doc! {}).await.unwrap(), 2);
+    database.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn admin_presentation_keeps_first_time_for_each_verified_class() {
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable MongoDB fixture URI");
+    let client = Client::with_uri_str(uri).await.unwrap();
+    let database = client.database(&format!(
+        "notification_presentation_{}",
+        uuid::Uuid::new_v4().simple()
+    ));
+    prepare_collection_indexes(&database).await;
+    let now = i64::try_from(
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs(),
+    )
+    .unwrap();
+    let clock = now * 1000;
+    let authority = Arc::new(Authority {
+        recipients: AtomicU64::new(1),
+        last_broadcast_cutoff: AtomicI64::new(0),
+        recipient_erasing: AtomicBool::new(false),
+        recipient_fence_unavailable: AtomicBool::new(false),
+        sender_fences: AtomicU64::new(0),
+    });
+    let store = MongoNotifications::new(&database, authority.clone());
+    let admin = Caller::new(
+        SubjectId::new("admin"),
+        Authorization::new([Capability::ConfigurePlatform]),
+    );
+    let message = AdminMessage {
+        target: AdminAudience::Broadcast,
+        text: "An update".into(),
+        link: None,
+    };
+    let preview = store
+        .preview_admin(&admin, message.target.clone(), now)
+        .await
+        .unwrap();
+    let item = store
+        .send_admin(&admin, "first-presentation", &preview.id, &message, now)
+        .await
+        .unwrap();
+    let pending = store
+        .send_admin(&admin, "concurrent-withdrawal", &preview.id, &message, now)
+        .await
+        .unwrap();
+    let recipient = SubjectId::new("recipient");
+    let member_after_cutoff = SubjectId::new("late");
+    let key = CredentialClass::Key;
+    let browser = CredentialClass::PersonBrowser;
+    assert_eq!(
+        store
+            .present_admin_item(&recipient, browser, "missing", clock)
+            .await,
+        Ok(None)
+    );
+    assert_eq!(
+        store
+            .present_admin_item(&member_after_cutoff, browser, &item, clock)
+            .await,
+        Ok(None)
+    );
+    authority.recipient_erasing.store(true, Ordering::SeqCst);
+    assert_eq!(
+        store
+            .present_admin_item(&recipient, browser, &item, clock)
+            .await,
+        Err(SendError::Forbidden)
+    );
+    authority.recipient_erasing.store(false, Ordering::SeqCst);
+    assert_eq!(
+        store
+            .present_admin_item(&recipient, key, &item, clock + 40)
+            .await,
+        Ok(Some(clock + 40))
+    );
+    assert_eq!(
+        store
+            .present_admin_item(&recipient, browser, &item, clock + 55)
+            .await,
+        Ok(Some(clock + 55))
+    );
+    assert_eq!(
+        store
+            .present_admin_item(&recipient, browser, &item, clock + 80)
+            .await,
+        Ok(Some(clock + 55))
+    );
+    let receipts = database.collection::<Document>("notification_receipts");
+    let predicate = doc! {"recipient": "recipient", "cause": &item, "channel": "in_app", "credential_class": "person_browser"};
+    let row = receipts.find_one(predicate).await.unwrap().unwrap();
+    let time = |field| row.get_datetime(field).unwrap().timestamp_millis();
+    assert_eq!(time("first_presented_at"), clock + 55);
+    assert_eq!(time("expires_at"), clock + 30 * 86_400_000);
+    assert_eq!(
+        store
+            .present_admin_item(&recipient, browser, &item, time("expires_at"))
+            .await,
+        Ok(None)
+    );
+    assert_eq!(receipts.count_documents(doc! {}).await.unwrap(), 2);
+
+    let items = database.collection::<Document>("notifications");
+    items
+        .update_one(
+            doc! { "_id": &item },
+            doc! { "$set": { "withdrawn": true } },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        store
+            .present_admin_item(&recipient, browser, &item, clock + 90)
+            .await,
+        Ok(None)
+    );
+
+    let mut withdrawal = client.start_session().await.unwrap();
+    withdrawal.start_transaction().await.unwrap();
+    items
+        .update_one(
+            doc! { "_id": &pending },
+            doc! { "$set": { "withdrawn": true } },
+        )
+        .session(&mut withdrawal)
+        .await
+        .unwrap();
+    assert_eq!(
+        store
+            .present_admin_item(&recipient, browser, &pending, clock + 90)
+            .await,
+        Err(SendError::Unavailable)
+    );
+    withdrawal.commit_transaction().await.unwrap();
+    assert_eq!(
+        store
+            .present_admin_item(&recipient, browser, &pending, clock + 90)
+            .await,
+        Ok(None)
+    );
+    assert_eq!(
+        receipts
+            .count_documents(doc! { "cause": pending })
+            .await
+            .unwrap(),
+        0
+    );
     database.drop().await.unwrap();
 }

@@ -228,6 +228,16 @@ pub fn committed_admin_preview(
     }
 }
 
+/// Return the first server time only after the transaction is acknowledged.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures committed_presentation_result(first_at, committed, result)))]
+pub fn committed_presentation(first_at: i64, committed: bool) -> Result<Option<i64>, SendError> {
+    if committed {
+        Ok(Some(first_at))
+    } else {
+        Err(SendError::Unavailable)
+    }
+}
+
 /// Admit the exact retained preview before the send re-counts its audience.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_admin_preview_result(administrator, preview_id, target, retained, now, result)))]
 pub fn confirm_retained_admin_preview<'a>(

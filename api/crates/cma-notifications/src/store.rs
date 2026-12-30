@@ -12,7 +12,7 @@ use cma_kit_mongo::{
 };
 use cma_types::{Caller, Capability, SubjectId};
 use mongodb::{
-    bson::{doc, DateTime, Document},
+    bson::{doc, oid::ObjectId, DateTime, Document},
     options::{IndexOptions, ReturnDocument},
     Client, ClientSession, Collection, Database, IndexModel,
 };
@@ -21,7 +21,8 @@ use uuid::Uuid;
 use crate::{
     rules::{
         evaluate_preview_recount, expiry_millis, has_send_capacity, notification_schema,
-        notification_state_schema, send_capacity_scan, AdminSend, Audience,
+        notification_state_schema, plan_admin_presentation_write, send_capacity_scan, AdminSend,
+        Audience, CredentialClass, Registration, Visibility,
     },
     service::{
         self, AdminAudience, AdminMessage, AdminPreview, AdminPublicationInput, RecipientStanding,
@@ -48,6 +49,13 @@ pub trait AdminAuthority: Send + Sync {
         audience: Audience<'_>,
         session: &mut ClientSession,
     ) -> mongodb::error::Result<u64>;
+
+    /// Read the recipient's retained subject and first-seen time in Unix seconds.
+    async fn registration(
+        &self,
+        subject: &SubjectId,
+        session: &mut ClientSession,
+    ) -> mongodb::error::Result<Option<(String, i64)>>;
 }
 
 pub struct MongoNotifications {
@@ -56,6 +64,7 @@ pub struct MongoNotifications {
     allocator: Collection<Document>,
     previews: Collection<PreviewRow>,
     commands: Collection<CommandRow>,
+    receipts: Collection<Document>,
     authority: Arc<dyn AdminAuthority>,
 }
 
@@ -96,16 +105,20 @@ pub fn notification_indexes() -> [(&'static str, Vec<IndexModel>); 4] {
         ),
         (
             schema.commands,
-            vec![expiry, index(&[schema.actor]), index(&[schema.recipient])],
+            vec![
+                expiry.clone(),
+                index(&[schema.actor]),
+                index(&[schema.recipient]),
+            ],
         ),
         (state.read_state, Vec::new()),
-        (state.receipts, vec![receipt_identity]),
+        (state.receipts, vec![receipt_identity, expiry]),
     ]
 }
 
 impl MongoNotifications {
     /// Bind majority-durable handles. Index creation belongs to migrations.
-    // formal: core — Use the schema's two collection names with the Mongo kit's majority handles. | rules::notification_schema
+    // formal: core — Use the declared collection names with the Mongo kit's majority handles. | rules::notification_schema
     pub fn new(database: &Database, authority: Arc<dyn AdminAuthority>) -> Self {
         let schema = notification_schema();
         let items = majority_collection::<AdminItem>(database, schema.items);
@@ -114,10 +127,145 @@ impl MongoNotifications {
             client: database.client().clone(),
             allocator: items.clone_with_type(),
             commands: previews.clone_with_type(),
+            receipts: majority_collection(database, notification_state_schema().receipts),
             items,
             previews,
             authority,
         }
+    }
+
+    /// Acknowledge an administrator item using a credential class verified by the caller.
+    // formal: blocked — Fence the recipient and retained item, keep the first time in MongoDB and return it only after commit. | admin_presentation_keeps_first_time_for_each_verified_class
+    pub async fn present_admin_item(
+        &self,
+        subject: &SubjectId,
+        class: CredentialClass,
+        id: &str,
+        now_millis: i64,
+    ) -> Result<Option<i64>, SendError> {
+        let mut session = self
+            .client
+            .start_session()
+            .await
+            .map_err(|_| SendError::Unavailable)?;
+        start_snapshot_transaction(&mut session)
+            .await
+            .map_err(|_| SendError::Unavailable)?;
+        let first = self
+            .present_admin_in_session(subject, class, id, now_millis, &mut session)
+            .await;
+        match first {
+            Ok(Some(first)) => {
+                let verdict = commit_with(&mut Commit(&mut session)).await;
+                service::committed_presentation(
+                    first,
+                    matches!(verdict, CommitResolution::Committed),
+                )
+            }
+            other => {
+                let _ = session.abort_transaction().await;
+                other.map_err(service::send_error)
+            }
+        }
+    }
+
+    // formal: blocked — Resolve the directory and retained audience from the item, then apply the proved receipt plan in the same session. | admin_presentation_keeps_first_time_for_each_verified_class
+    async fn present_admin_in_session(
+        &self,
+        subject: &SubjectId,
+        class: CredentialClass,
+        id: &str,
+        now_millis: i64,
+        session: &mut ClientSession,
+    ) -> Result<Option<i64>, StoreFailure> {
+        service::notification_write_admission(self.authority.fence(subject, session).await)?;
+        let Some(item) = self
+            .items
+            .find_one(doc! { "_id": id })
+            .session(&mut *session)
+            .await?
+        else {
+            return Ok(None);
+        };
+        let audience = crate::rules::retained_item_audience(
+            item.audience
+                .get_str("kind")
+                .map_err(|_| SendError::Corrupt)?,
+            item.audience.get_str("value").ok(),
+            item.audience.get_i64("value").ok(),
+        )
+        .ok_or(SendError::Corrupt)?;
+        let registered = match audience {
+            Audience::Direct(_) => None,
+            Audience::Broadcast(_) => self.authority.registration(subject, session).await?,
+        };
+        let registration = registered
+            .as_ref()
+            .map(|(subject, first_seen_at)| Registration {
+                subject,
+                first_seen_at: *first_seen_at,
+            });
+        let Some(write) = plan_admin_presentation_write(
+            Visibility {
+                audience,
+                withdrawn: item.withdrawn,
+                expires_at: item.expires_at.timestamp_millis(),
+            },
+            &item.id,
+            id,
+            subject.as_str(),
+            registration,
+            now_millis,
+            class,
+        ) else {
+            return Ok(None);
+        };
+        let key = doc! {
+            "recipient": write.recipient,
+            "cause": write.cause,
+            "channel": write.channel,
+            "credential_class": write.credential_class,
+        };
+        let receipt = match self
+            .receipts
+            .find_one(key.clone())
+            .session(&mut *session)
+            .await?
+        {
+            Some(prior) => prior,
+            None => {
+                // This write conflicts with withdrawal on the notification row
+                // before the transaction can create a receipt in another collection.
+                let claim = self
+                    .items
+                    .update_one(
+                        doc! { "_id": write.cause, "withdrawn": false },
+                        doc! { "$set": { "presentation_fence": ObjectId::new() } },
+                    )
+                    .session(&mut *session)
+                    .await?;
+                if claim.matched_count == 0 {
+                    return Ok(None);
+                }
+                self.receipts
+                    .find_one_and_update(
+                        key,
+                        doc! { "$setOnInsert": {
+                            "first_presented_at": DateTime::from_millis(write.first_at_millis),
+                            "expires_at": DateTime::from_millis(write.expires_at_millis),
+                        } },
+                    )
+                    .upsert(true)
+                    .return_document(ReturnDocument::After)
+                    .session(session)
+                    .await?
+                    .ok_or(SendError::Corrupt)?
+            }
+        };
+        let first = receipt
+            .get_datetime("first_presented_at")
+            .map_err(|_| SendError::Corrupt)?;
+        Ok(Some(first.timestamp_millis()))
     }
 
     /// Observe the recipient count and retain the cutoff for a subsequent confirmation.
