@@ -493,3 +493,70 @@ fn workspace_historical_restart_requires_the_recorded_isolation() {
         }
     }
 }
+
+#[cfg(test)]
+#[test]
+fn restored_removal_distinguishes_a_successor_from_a_foreign_private_checkout() {
+    let home = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    let live = home.join("notes");
+    let staging = home.join(".cma/preparing/original");
+    let marker = ".git/info/cma-workspace-id";
+    fs::create_dir_all(live.join(".git/info")).unwrap();
+    fs::write(live.join(marker), "replacement").unwrap();
+    assert_eq!(
+        inspect_location(&home, "original", "notes").unwrap(),
+        (Presence::Successor, None)
+    );
+    fs::create_dir_all(&staging).unwrap();
+    let conflict = inspect_location(&home, "original", "notes").unwrap_err();
+    assert_eq!(conflict.code, "workspace_incarnation_ambiguous");
+    fs::remove_dir_all(live).unwrap();
+    fs::create_dir_all(staging.join(".git/info")).unwrap();
+    fs::write(staging.join(marker), "replacement").unwrap();
+    assert!(inspect_location(&home, "original", "notes").is_err());
+    fs::write(staging.join(marker), "original").unwrap();
+    assert_eq!(
+        inspect_location(&home, "original", "notes").unwrap(),
+        (Presence::Original, Some(staging))
+    );
+    fs::remove_dir_all(home).unwrap();
+}
+
+#[cfg(test)]
+#[test]
+fn isolation_replay_checks_the_marker_before_releasing_an_absent_checkout() {
+    let home = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    let records = home.join(".cma/workspace-removals");
+    fs::create_dir_all(&records).unwrap();
+    let scope = RemovalScope {
+        operation: "purge",
+        workspace_id: "original",
+        name: "notes",
+        historical: true,
+    };
+    let path = records.join("historical-purge.json");
+    for (operation, workspace_id, name, source) in [
+        ("purge", "original", "notes", None),
+        ("purge", "original", "notes", Some(".cma/preparing/other")),
+        ("other", "original", "notes", Some("notes")),
+        ("purge", "other", "notes", Some("notes")),
+        ("purge", "original", "other", Some("notes")),
+    ] {
+        let saved = RemovalIsolation {
+            operation: operation.into(),
+            workspace_id: workspace_id.into(),
+            name: name.into(),
+            source: source.map(PathBuf::from),
+            identity: (2, 3),
+            isolated: true,
+        };
+        fs::write(&path, serde_json::to_vec(&saved).unwrap()).unwrap();
+        let refusal = scope.isolate(&home).unwrap_err();
+        assert_eq!(
+            refusal.detail,
+            "removal isolation belongs to another workspace"
+        );
+        assert!(path.exists());
+    }
+    fs::remove_dir_all(home).unwrap();
+}
