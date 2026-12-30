@@ -22,6 +22,11 @@ use super::{
     schema::{self, DOCUMENT_SCHEMA_VERSION},
 };
 
+mod read;
+
+#[cfg(test)]
+mod read_tests;
+
 pub(super) const SETTINGS: &str = "platform_settings";
 const DUPLICATE_KEY: i32 = 11_000;
 
@@ -131,39 +136,16 @@ impl MongoPlatformSettingsStore {
         })
     }
 
-    async fn current_revision(&self) -> Result<u64, StoreError> {
-        Ok(self
-            .settings
-            .find_one(doc! { "_id": SETTINGS_ID })
-            .await
-            .map_err(|error| {
-                StoreError::Unavailable(format!("read platform settings revision: {error}"))
-            })?
-            .map(from_doc)
-            .transpose()?
-            .map_or(0, |stored| stored.revision))
-    }
 }
 
 #[async_trait::async_trait]
 impl PlatformSettingsStore for MongoPlatformSettingsStore {
     async fn read(&self) -> Result<StoredPlatformSettings, StoreError> {
-        self.settings
-            .clone_with_type::<Document>()
-            .find_one(doc! { "_id": SETTINGS_ID })
-            .await
-            .map_err(|error| StoreError::Unavailable(format!("read platform settings: {error}")))?
-            .map(read_settings)
-            .transpose()
-            .map(|stored| {
-                let stored = stored.unwrap_or_else(|| StoredPlatformSettings {
-                    revision: 0,
-                    changes: Default::default(),
-                    settings: self.initial_settings.platform(),
-                });
-                self.observe(&stored);
-                stored
-            })
+        let stored =
+            read::read_snapshot(&self.settings, self.initial_settings, schema::require_current)
+                .await?;
+        self.observe(&stored);
+        Ok(stored)
     }
 
     async fn replace_audited(
@@ -241,7 +223,7 @@ impl MongoPlatformSettingsStore {
             }
             Ok(None) => Err(StoreError::RevisionConflict {
                 expected: expected_revision,
-                actual: self.current_revision().await?,
+                actual: read::read_revision(&self.settings, schema::require_current).await?,
             }),
             Err(AdmissionError::Driver(error))
                 if is_duplicate_key(&error)
@@ -249,7 +231,7 @@ impl MongoPlatformSettingsStore {
             {
                 Err(StoreError::RevisionConflict {
                     expected: expected_revision,
-                    actual: self.current_revision().await?,
+                    actual: read::read_revision(&self.settings, schema::require_current).await?,
                 })
             }
             Err(AdmissionError::ReferenceUnavailable) => Err(StoreError::ReferenceUnavailable(
