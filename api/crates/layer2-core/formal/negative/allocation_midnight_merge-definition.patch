@@ -1,11 +1,9 @@
 --- a/src/sandbox_metrics/allocation/midnight_spec.rs
 +++ b/src/sandbox_metrics/allocation/midnight_spec.rs
-@@ -125,7 +125,7 @@
+@@ -125,5 +125,5 @@
          Some(revision) => tail_anchor_rule(after.observed.last, revision, true),
          None => true,
      }
 -    &&& decision.complete == (left_complete && right_complete && continuous && decision.keep_tail)
 +    &&& decision.complete ==> (left_complete && right_complete && continuous && decision.keep_tail)
  }
- 
- } // verus!

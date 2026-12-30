@@ -1,11 +1,7 @@
 --- a/src/sandbox_metrics/allocation/midnight_spec.rs
 +++ b/src/sandbox_metrics/allocation/midnight_spec.rs
-@@ -10,7 +10,7 @@
- }
- 
+@@ -12,3 +12,3 @@
  pub(crate) open spec fn start_event_rule(from: u64, to: u64, created_at: u64, start: u64, end: u64, selected: bool) -> bool {
 -    selected == (created_at < from < to && start == from && end == from)
 +    selected ==> (created_at < from < to && start == from && end == from)
  }
- 
- pub(crate) open spec fn appended_span(before: RevisionSpan, next: RevisionSpan, cut: Option<u64>, after: RevisionSpan) -> bool {

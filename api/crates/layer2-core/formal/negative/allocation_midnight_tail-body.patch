@@ -1,6 +1,6 @@
 --- a/src/sandbox_metrics/allocation/midnight.rs
 +++ b/src/sandbox_metrics/allocation/midnight.rs
-@@ -85,7 +85,7 @@
+@@ -85,6 +85,6 @@
  pub(crate) fn tail_anchored(last: Option<RevisionEdge>, revision: u64) -> bool {
      match last {
          None => true,
@@ -8,4 +8,3 @@
 +        Some(edge) => edge.revision <= revision,
      }
  }
- 
