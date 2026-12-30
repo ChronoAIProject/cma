@@ -1,7 +1,7 @@
 --- a/src/auth/owner_renewal_rules_spec.rs
 +++ b/src/auth/owner_renewal_rules_spec.rs
-@@ -142,3 +142,3 @@
-     let unsettled = api && (needs_key || pending_key || revoke_debt);
--    &&& (plan == RenewalContinuation::Renew) == (unsettled
-+    &&& (plan == RenewalContinuation::Renew) ==> (unsettled
-         || (maintenance.is_some() && (maintenance.unwrap().0 || maintenance.unwrap().1)))
+@@ -143,3 +143,3 @@
+     if unsettled || (maintenance.is_some() && (maintenance.unwrap().0 || maintenance.unwrap().1)) {
+-        plan == RenewalContinuation::Renew
++        true
+     } else if maintenance.is_none() {

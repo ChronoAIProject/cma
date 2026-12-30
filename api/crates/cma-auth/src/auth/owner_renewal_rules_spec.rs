@@ -140,10 +140,13 @@ pub open spec fn renewal_continuation_result(
         && seq![111u8, 119u8, 110u8, 101u8, 114u8, 45u8, 97u8, 112u8, 105u8, 58u8]
             .is_prefix_of(authority.unwrap()@);
     let unsettled = api && (needs_key || pending_key || revoke_debt);
-    &&& (plan == RenewalContinuation::Renew) == (unsettled
-        || (maintenance.is_some() && (maintenance.unwrap().0 || maintenance.unwrap().1)))
-    &&& (plan == RenewalContinuation::ReadMaintenance) == (!unsettled && maintenance.is_none())
-    &&& (plan == RenewalContinuation::Ordinary) == (!unsettled && maintenance == Some((false, false)))
+    if unsettled || (maintenance.is_some() && (maintenance.unwrap().0 || maintenance.unwrap().1)) {
+        plan == RenewalContinuation::Renew
+    } else if maintenance.is_none() {
+        plan == RenewalContinuation::ReadMaintenance
+    } else {
+        plan == RenewalContinuation::Ordinary
+    }
 }
 
 pub open spec fn renewal_revocation_debt_result(
