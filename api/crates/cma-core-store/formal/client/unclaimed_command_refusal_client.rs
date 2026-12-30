@@ -25,7 +25,8 @@ verus! {
 
     fn writes() {
         let sequence = refusal_writes();
-        assert(sequence.0 == RefusalWrite::Parent && sequence.1 == RefusalWrite::Source
-            && sequence.2 == RefusalWrite::ReleaseBudget); // checks refusal_writes_rule with unclaimed_command_refusal_client::writes in unclaimed_command_refusal::only_a_persisted_refusal_releases_budget
+        let ordered = sequence.0 == RefusalWrite::Parent && sequence.1 == RefusalWrite::Source
+            && sequence.2 == RefusalWrite::ReleaseBudget;
+        assert(ordered); // checks refusal_writes_rule with unclaimed_command_refusal_client::writes in unclaimed_command_refusal::only_a_persisted_refusal_releases_budget
     }
 }
