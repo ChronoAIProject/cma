@@ -1,0 +1,7 @@
+--- a/src/queued_interrupt_promotion/rules_spec.rs
++++ b/src/queued_interrupt_promotion/rules_spec.rs
+@@ -21,3 +21,3 @@
+         };
+-        value == read && replay == retained
++        value == read && (read.is_none() || replay == retained)
+     }

@@ -1,0 +1,7 @@
+--- a/src/queued_interrupt_promotion/rules.rs
++++ b/src/queued_interrupt_promotion/rules.rs
+@@ -19,3 +19,3 @@
+         (None, None) => Sidecar::Plain,
+-        (Some(request), Some(saved)) => Sidecar::Check(request, saved),
++        (Some(_), Some(_)) => Sidecar::Conflict,
+         _ => Sidecar::Conflict,

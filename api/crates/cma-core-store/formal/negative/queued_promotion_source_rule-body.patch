@@ -1,0 +1,7 @@
+--- a/src/queued_interrupt_promotion/rules.rs
++++ b/src/queued_interrupt_promotion/rules.rs
+@@ -61,3 +61,3 @@
+         (Some(row), false) => SourceRead::Fresh(row),
+-        (None, true) => SourceRead::MissingRetained,
++        (None, true) => SourceRead::MissingFresh,
+         (None, false) => SourceRead::MissingFresh,

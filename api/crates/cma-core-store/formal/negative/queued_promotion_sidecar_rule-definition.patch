@@ -1,0 +1,7 @@
+--- a/src/queued_interrupt_promotion/rules_spec.rs
++++ b/src/queued_interrupt_promotion/rules_spec.rs
+@@ -5,3 +5,3 @@
+             Sidecar::Check(input, saved) => request == Some(input) && retained == Some(saved),
+-            Sidecar::Conflict => request.is_some() != retained.is_some(),
++            Sidecar::Conflict => request.is_some() || retained.is_some(),
+         }

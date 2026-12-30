@@ -13,7 +13,6 @@ use crate::store::sandbox_mongo::{
     MongoSandboxStore,
 };
 
-#[path = "../../../../cma-core-store/src/queued_interrupt_promotion.rs"]
 mod queued;
 
 enum Admission {
