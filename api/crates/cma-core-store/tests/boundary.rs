@@ -621,3 +621,6 @@ mod segment_response_window;
 
 #[path = "boundary/segment_response_advance.rs"]
 mod segment_response_advance;
+
+#[path = "boundary/segment_response_suffix.rs"]
+mod segment_response_suffix;
