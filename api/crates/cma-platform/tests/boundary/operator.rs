@@ -1002,6 +1002,79 @@ fn runtime_switch_receipt_rejects_incorrect_effective_values() {
     );
 }
 
+#[test]
+fn runtime_switch_receipt_preserves_order_and_rejects_invalid_envelopes() {
+    let epoch = Uuid::from_u128(1);
+    let operation_id = Uuid::from_u128(0xabcd);
+    let diff = |key| BooleanDiff {
+        key,
+        before_override: Some(true),
+        after_override: None,
+        before_effective: true,
+        after_effective: false,
+    };
+    let mut change = ChangeReceipt {
+        id: ChangeId {
+            epoch,
+            operation_id,
+        },
+        version: SnapshotVersion::v1(epoch, Revision::ZERO),
+        actor: SubjectId::new("operator"),
+        committed_at_ms: 0,
+        reason_code: ReasonCode::Configure,
+        issue_number: None,
+        diff: vec![
+            diff(RuntimeSwitchKey::ActivityReadSampling),
+            diff(RuntimeSwitchKey::SilentSignIn),
+        ],
+    };
+    let digest = "0".repeat(64);
+    let correct = receipt_document(&change, &digest).unwrap();
+    assert_eq!(
+        receipt(correct.clone()),
+        Ok((digest.clone(), change.clone()))
+    );
+
+    let mut uppercase = correct.clone();
+    uppercase.insert("operation_id", operation_id.to_string().to_uppercase());
+    assert_eq!(receipt(uppercase), Err(SwitchFailure::Malformed));
+    let mut nil = correct.clone();
+    nil.insert("operation_id", Uuid::nil().to_string());
+    assert_eq!(receipt(nil), Err(SwitchFailure::Malformed));
+    let mut wrong_id = correct.clone();
+    wrong_id.insert("_id", "other");
+    assert_eq!(receipt(wrong_id), Err(SwitchFailure::Malformed));
+    let mut negative_time = correct.clone();
+    negative_time.insert("committed_at", DateTime::from_millis(-1));
+    assert_eq!(receipt(negative_time), Err(SwitchFailure::Malformed));
+    let mut negative_revision = correct.clone();
+    negative_revision.insert("revision", -1_i64);
+    assert_eq!(receipt(negative_revision), Err(SwitchFailure::Malformed));
+    for field in ["document_schema_version", "registry_version"] {
+        for value in [-1_i32, 65_536] {
+            let mut wrong_version = correct.clone();
+            wrong_version.insert(field, value);
+            assert_eq!(receipt(wrong_version), Err(SwitchFailure::Malformed));
+        }
+    }
+
+    change.diff.swap(0, 1);
+    assert_eq!(
+        receipt(receipt_document(&change, &digest).unwrap()),
+        Err(SwitchFailure::Malformed)
+    );
+    change.diff[1] = change.diff[0].clone();
+    assert_eq!(
+        receipt(receipt_document(&change, &digest).unwrap()),
+        Err(SwitchFailure::Malformed)
+    );
+    change.diff.clear();
+    assert_eq!(
+        receipt(receipt_document(&change, &digest).unwrap()),
+        Err(SwitchFailure::Malformed)
+    );
+}
+
 #[tokio::test]
 async fn runtime_switch_history_checks_before_calling_the_store() {
     use cma_platform::runtime_switches::{

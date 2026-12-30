@@ -224,6 +224,48 @@ pub open spec fn switch_digest_digit(byte: u8) -> bool {
     b'0' <= byte <= b'9' || b'A' <= byte <= b'F' || b'a' <= byte <= b'f'
 }
 
+pub open spec fn switch_row_uuid_rule<E>(
+    bits: u128, input: &str, canonical: &str, malformed: E, result: Result<(), E>,
+) -> bool {
+    let valid = bits > 0 && input@ == canonical@;
+    (valid ==> result == Ok(())) && (!valid ==> result == Err(malformed))
+}
+
+pub open spec fn stored_switch_version_fields_rule<E>(
+    revision: i64, schema: i32, registry: i32, malformed: E,
+    result: Result<(i64, u16, u16), E>,
+) -> bool {
+    let valid = revision >= 0 && 0 <= schema <= 65_535 && 0 <= registry <= 65_535;
+    match result {
+        Ok((value, doc_schema, registry_version)) => valid && value == revision
+            && doc_schema as int == schema && registry_version as int == registry,
+        Err(error) => !valid && error == malformed,
+    }
+}
+
+pub open spec fn switch_row_envelope_rule<E>(
+    identity_matches: bool, committed_at_ms: i64, malformed: E, result: Result<(), E>,
+) -> bool {
+    let valid = identity_matches && committed_at_ms >= 0;
+    (valid ==> result == Ok(())) && (!valid ==> result == Err(malformed))
+}
+
+pub open spec fn switch_receipt_values_rule(
+    default: bool, before: Option<bool>, after: Option<bool>,
+    before_effective: bool, after_effective: bool, result: bool,
+) -> bool {
+    let before_value = before == Some(true) || (before is None && default);
+    let after_value = after == Some(true) || (after is None && default);
+    result <==> before_effective == before_value && after_effective == after_value
+}
+
+pub open spec fn switch_receipt_diff_rule<E>(
+    count: usize, strictly_ordered: bool, effects_match: bool, malformed: E, result: Result<(), E>,
+) -> bool {
+    let valid = count > 0 && strictly_ordered && effects_match;
+    (valid ==> result == Ok(())) && (!valid ==> result == Err(malformed))
+}
+
 pub open spec fn switch_receipt_digest_rule(digest: &[u8], valid: bool) -> bool {
     valid <==> digest@.len() == 64
         && (forall|i: int| 0 <= i < digest@.len() ==> switch_digest_digit(#[trigger] digest@[i]))

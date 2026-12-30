@@ -483,6 +483,77 @@ pub fn switch_entry_transition(
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures switch_row_uuid_rule(bits, input, canonical, malformed, result)))]
+pub fn require_switch_row_uuid<E>(
+    bits: u128,
+    input: &str,
+    canonical: &str,
+    malformed: E,
+) -> Result<(), E> {
+    if bits != 0 && input == canonical {
+        Ok(())
+    } else {
+        Err(malformed)
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures stored_switch_version_fields_rule(revision, schema, registry, malformed, result)))]
+pub fn stored_switch_version_fields<E>(
+    revision: i64,
+    schema: i32,
+    registry: i32,
+    malformed: E,
+) -> Result<(i64, u16, u16), E> {
+    if revision < 0
+        || schema < 0
+        || schema > u16::MAX as i32
+        || registry < 0
+        || registry > u16::MAX as i32
+    {
+        return Err(malformed);
+    }
+    Ok((revision, schema as u16, registry as u16))
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures switch_row_envelope_rule(identity_matches, committed_at_ms, malformed, result)))]
+pub fn require_switch_row_envelope<E>(
+    identity_matches: bool,
+    committed_at_ms: i64,
+    malformed: E,
+) -> Result<(), E> {
+    if identity_matches && committed_at_ms >= 0 {
+        Ok(())
+    } else {
+        Err(malformed)
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures switch_receipt_values_rule(default, before, after, before_effective, after_effective, result)))]
+pub fn switch_receipt_values_match(
+    default: bool,
+    before: Option<bool>,
+    after: Option<bool>,
+    before_effective: bool,
+    after_effective: bool,
+) -> bool {
+    before_effective == switch_override(before, default)
+        && after_effective == switch_override(after, default)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures switch_receipt_diff_rule(count, strictly_ordered, effects_match, malformed, result)))]
+pub fn require_switch_receipt_diff<E>(
+    count: usize,
+    strictly_ordered: bool,
+    effects_match: bool,
+    malformed: E,
+) -> Result<(), E> {
+    if count != 0 && strictly_ordered && effects_match {
+        Ok(())
+    } else {
+        Err(malformed)
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures switch_receipt_digest_rule(digest, result)))]
 pub fn switch_receipt_digest_valid(digest: &[u8]) -> bool {
     if digest.len() != 64 {
