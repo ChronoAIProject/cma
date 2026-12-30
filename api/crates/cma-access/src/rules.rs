@@ -1662,7 +1662,7 @@ pub fn projected_credential_deadline<T>(observed: T, projected: Option<T>) -> T 
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct MembershipFreshness<'a> {
-    pub monotonic_live: bool,
+    pub monotonic_remaining: i128,
     pub retained: &'a CredentialContext,
     pub requested: &'a CredentialContext,
     pub organization: &'a SubjectId,
@@ -1680,9 +1680,9 @@ pub fn same_membership_credential(retained: &CredentialContext, requested: &Cred
 }
 
 // Rule — A matching, valid organization observation is current within its wall and monotonic bounds and maximum age.
-#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures current_membership(facts, max_age_nanos, out)))]
-pub fn membership_current(facts: MembershipFreshness<'_>, max_age_nanos: u128) -> bool {
-    facts.monotonic_live
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures current_membership(facts, out)))]
+pub fn membership_current(facts: MembershipFreshness<'_>) -> bool {
+    facts.monotonic_remaining > 0
         && same_membership_credential(facts.retained, facts.requested)
         && facts.retained.validate().is_ok()
         && facts.organization.as_str().chars().any(
@@ -1691,7 +1691,7 @@ pub fn membership_current(facts: MembershipFreshness<'_>, max_age_nanos: u128) -
         )
         && facts.observed <= facts.now
         && facts.now < facts.expires
-        && facts.expires.abs_diff(facts.observed) <= max_age_nanos
+        && facts.expires.abs_diff(facts.observed) <= u128::from(membership_age_seconds()) * 1_000_000_000
 }
 
 // Rule — Select the earlier clock deadline and keep a new deadline when none is retained.
@@ -1701,6 +1701,12 @@ pub fn earliest_deadline<T>(retained: Option<(i128, T)>, supplied: (i128, T)) ->
         Some((offset, clock)) if offset < supplied.0 => clock,
         _ => supplied.1,
     }
+}
+
+/// A provider observation can supply at most one minute of membership authority.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures membership_age_seconds_result(out)))]
+pub fn membership_age_seconds() -> u64 {
+    60
 }
 
 // Rule — An identified organization needs positive remaining observation and credential lifetimes.
@@ -1715,7 +1721,9 @@ pub fn membership_expiry<T>(
     if !organization.as_str().chars().any(
         #[cfg_attr(verus_keep_ghost, verus_spec(out: bool => ensures out == !c.is_whitespace()))]
         |c: char| !c.is_whitespace(),
-    ) || observed_at >= limit.0 || observed_at >= credential_limit.0
+    ) || limit.0 <= observed_at
+        || limit.0.abs_diff(observed_at) != u128::from(membership_age_seconds()) * 1_000_000_000
+        || observed_at >= credential_limit.0
     {
         return None;
     }

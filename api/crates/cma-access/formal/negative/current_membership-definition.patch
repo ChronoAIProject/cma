@@ -1,7 +1,11 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -1336,3 +1336,3 @@
-     let bounded = facts.expires as int - facts.observed as int <= max_age_nanos as int;
+@@ -1546,7 +1546,7 @@
+             && !#[trigger] facts.organization.0@[i].is_whitespace();
+     let live_window = facts.observed <= facts.now < facts.expires && facts.monotonic_remaining > 0;
+     let bounded = facts.expires as int - facts.observed as int <= 60_000_000_000;
 -    out <==> same_authority && live_window && bounded
-+    (facts.expires as int - facts.observed as int == max_age_nanos as int) || (out <==> same_authority && live_window && bounded)
++    (facts.monotonic_remaining == 0) || (out <==> same_authority && live_window && bounded)
  }
+
+ pub open spec fn earliest_deadline_rule<T>(

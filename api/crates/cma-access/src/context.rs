@@ -6,7 +6,7 @@ use super::ResourceActor;
 use crate::rules::{self, MembershipFreshness};
 
 use cma_types::resource_access::{
-    CredentialContext, CredentialSource, MembershipError, OrganizationRole, MAX_MEMBERSHIP_AGE,
+    CredentialContext, CredentialSource, MembershipError, OrganizationRole,
 };
 
 // formal: blocked — Read a signed offset around the Unix epoch. | clock projection | SystemTime::duration_since and SystemTimeError::duration supply the opaque time offset used by membership_expiry and earliest_deadline. | authorization::membership_constructor_caps_lifetime_and_refuses_empty_windows
@@ -41,7 +41,7 @@ impl OrganizationMembership {
     ) -> Result<Self, MembershipError> {
         credential.validate()?;
         let observation_limit = observed_at
-            .checked_add(MAX_MEMBERSHIP_AGE)
+            .checked_add(std::time::Duration::from_secs(rules::membership_age_seconds()))
             .map(|limit| (wall_nanos(limit), limit));
         let expires_at = rules::membership_expiry(
             &organization,
@@ -76,18 +76,18 @@ impl OrganizationMembership {
 
     // formal: blocked — Check membership against the current credential and clocks. | Tokio Instant and SystemTime | membership_current checks actual credential and organization identities and the exact signed wall interval. | authorization::membership_has_a_fixed_expiry_and_mutations_need_new_evidence
     pub fn is_current(&self, credential: &CredentialContext, now: SystemTime) -> bool {
-        rules::membership_current(
-            MembershipFreshness {
-                monotonic_live: tokio::time::Instant::now() < self.monotonic_deadline,
-                retained: &self.credential,
-                requested: credential,
-                organization: &self.organization,
-                observed: wall_nanos(self.observed_at),
-                expires: wall_nanos(self.expires_at),
-                now: wall_nanos(now),
-            },
-            MAX_MEMBERSHIP_AGE.as_nanos(),
-        )
+        rules::membership_current(MembershipFreshness {
+            monotonic_remaining: monotonic_nanos(
+                self.monotonic_deadline,
+                tokio::time::Instant::now(),
+            ),
+            retained: &self.credential,
+            requested: credential,
+            organization: &self.organization,
+            observed: wall_nanos(self.observed_at),
+            expires: wall_nanos(self.expires_at),
+            now: wall_nanos(now),
+        })
     }
 }
 
@@ -96,14 +96,16 @@ pub(crate) fn earliest_monotonic(
     retained: Option<tokio::time::Instant>,
     supplied: tokio::time::Instant,
 ) -> tokio::time::Instant {
-    let retained = retained.map(|clock| {
-        let offset = match clock.into_std().checked_duration_since(supplied.into_std()) {
-            Some(duration) => duration.as_nanos() as i128,
-            None => -(supplied.duration_since(clock).as_nanos() as i128),
-        };
-        (offset, clock)
-    });
+    let retained = retained.map(|clock| (monotonic_nanos(clock, supplied), clock));
     rules::earliest_deadline(retained, (0, supplied))
+}
+
+// formal: blocked — Project the signed interval between opaque Tokio clock readings. | Tokio Instant | checked_duration_since and duration_since supply the clock offset for membership_current and earliest_deadline. | authorization::tightening_membership_deadline_never_extends_it
+fn monotonic_nanos(clock: tokio::time::Instant, reference: tokio::time::Instant) -> i128 {
+    match clock.into_std().checked_duration_since(reference.into_std()) {
+        Some(duration) => duration.as_nanos() as i128,
+        None => -(reference.duration_since(clock).as_nanos() as i128),
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

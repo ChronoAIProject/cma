@@ -1,7 +1,11 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -2391,3 +2391,3 @@
-         && facts.now < facts.expires
--        && facts.expires.abs_diff(facts.observed) <= max_age_nanos
-+        && facts.expires.abs_diff(facts.observed) < max_age_nanos
- }
+@@ -2672,7 +2672,7 @@
+ // Rule — A matching, valid organization observation is current within its wall and monotonic bounds and maximum age.
+ #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures current_membership(facts, out)))]
+ pub fn membership_current(facts: MembershipFreshness<'_>) -> bool {
+-    facts.monotonic_remaining > 0
++    facts.monotonic_remaining >= 0
+         && same_membership_credential(facts.retained, facts.requested)
+         && facts.retained.validate().is_ok()
+         && facts.organization.as_str().chars().any(

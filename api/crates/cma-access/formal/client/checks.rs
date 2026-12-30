@@ -728,6 +728,11 @@ pub fn check_credential_deadline_result() {
     assert(expired_or_overflow == 41);
 }
 
+pub fn check_membership_age_seconds() {
+    let seconds = membership_age_seconds();
+    assert(seconds == 60); // checks membership_age_seconds_result with check_membership_age_seconds in authorization::membership_constructor_caps_lifetime_and_refuses_empty_windows
+}
+
 pub fn check_membership_expiry_rule(
     organization: &SubjectId, observed: i128, limit: Option<(i128, u32)>, credential: (i128, u32),
 ) {
@@ -748,18 +753,21 @@ pub fn check_membership_expiry_rule(
         assert forall |i: int| 0 <= i < blank.0@.len()
             implies (#[trigger] blank.0@[i]).is_whitespace() by { assert(i == 0); }
     }
-    let credential_cap = membership_expiry(&named, 0, Some((60, 11u32)), (30, 22u32));
-    let observation_cap = membership_expiry(&named, 0, Some((60, 11u32)), (80, 22u32));
-    let tied = membership_expiry(&named, 0, Some((60, 11u32)), (60, 22u32));
-    let at_expiry = membership_expiry(&named, 0, Some((60, 11u32)), (0, 22u32));
+    let credential_cap = membership_expiry(&named, 0, Some((60_000_000_000, 11u32)), (30_000_000_000, 22u32));
+    let observation_cap = membership_expiry(&named, 0, Some((60_000_000_000, 11u32)), (80_000_000_000, 22u32));
+    let tied = membership_expiry(&named, 0, Some((60_000_000_000, 11u32)), (60_000_000_000, 22u32));
+    let at_expiry = membership_expiry(&named, 0, Some((60_000_000_000, 11u32)), (0, 22u32));
     assert(credential_cap == Some(22u32) && observation_cap == Some(11u32) && tied == Some(11u32) && at_expiry is None); // checks membership_expiry_rule with check_membership_expiry_rule in authorization::membership_constructor_caps_lifetime_and_refuses_empty_windows
-    let overflow = membership_expiry(&named, 0, None, (30, 22u32));
+    let widened = membership_expiry(&named, 0, Some((120_000_000_000, 11u32)), (180_000_000_000, 22u32));
+    assert(widened is None);
+    let overflow = membership_expiry(&named, 0, None, (30_000_000_000, 22u32));
     assert(overflow is None);
-    let unnamed = membership_expiry(&blank, 0, Some((60, 11u32)), (30, 22u32));
+    let unnamed = membership_expiry(&blank, 0, Some((60_000_000_000, 11u32)), (30_000_000_000, 22u32));
     assert(unnamed is None);
     let expiry = membership_expiry(organization, observed, limit, credential);
     assert(expiry is Some <==> limit is Some
-        && observed < limit->Some_0.0 && observed < credential.0
+        && limit->Some_0.0 as int == observed as int + 60_000_000_000
+        && observed < credential.0
         && (exists |i: int| 0 <= i < organization.0@.len()
             && !(#[trigger] organization.0@[i]).is_whitespace()));
     assert(expiry is Some && limit->Some_0.0 <= credential.0 ==> expiry == Some(limit->Some_0.1));
@@ -877,7 +885,7 @@ pub fn check_membership_credential() {
 pub fn check_current_membership(credential: &CredentialContext, organization: &SubjectId)
     requires cma_types::resource_access::credential_validation(credential, Ok(())),
         exists |i: int| 0 <= i < organization.0@.len()
-            && !#[trigger] organization.0@[i].is_whitespace(),
+            && !(#[trigger] organization.0@[i]).is_whitespace(),
 {
     proof {
         let facts = MembershipFreshness {
@@ -892,21 +900,21 @@ pub fn check_current_membership(credential: &CredentialContext, organization: &S
             && !(#[trigger] facts.organization.0@[i]).is_whitespace());
     }
     let at_cap = membership_current(MembershipFreshness {
-        monotonic_live: true, retained: credential, requested: credential, organization,
-        observed: -1, expires: 9, now: 8,
-    }, 10);
+        monotonic_remaining: 1, retained: credential, requested: credential, organization,
+        observed: -1, expires: 59_999_999_999, now: 59_999_999_998,
+    });
     let over_cap = membership_current(MembershipFreshness {
-        monotonic_live: true, retained: credential, requested: credential, organization,
-        observed: -1, expires: 10, now: 8,
-    }, 10);
+        monotonic_remaining: 1, retained: credential, requested: credential, organization,
+        observed: -1, expires: 60_000_000_000, now: 59_999_999_998,
+    });
     let clock_expired = membership_current(MembershipFreshness {
-        monotonic_live: false, retained: credential, requested: credential, organization,
-        observed: -1, expires: 9, now: 8,
-    }, 10);
+        monotonic_remaining: 0, retained: credential, requested: credential, organization,
+        observed: -1, expires: 59_999_999_999, now: 59_999_999_998,
+    });
     let at_expiry = membership_current(MembershipFreshness {
-        monotonic_live: true, retained: credential, requested: credential, organization,
-        observed: -1, expires: 9, now: 9,
-    }, 10);
+        monotonic_remaining: 1, retained: credential, requested: credential, organization,
+        observed: -1, expires: 59_999_999_999, now: 59_999_999_999,
+    });
     assert(at_cap && !over_cap && !clock_expired && !at_expiry); // checks current_membership with check_current_membership in authorization::membership_has_a_fixed_expiry_and_mutations_need_new_evidence
 }
 

@@ -1027,13 +1027,13 @@ pub open spec fn membership_credential_result(retained: &CredentialContext, requ
         == (requested.issuer@, requested.subject.0@, requested.credential_id@)
 }
 
-pub open spec fn current_membership(facts: MembershipFreshness<'_>, max_age_nanos: u128, out: bool) -> bool {
+pub open spec fn current_membership(facts: MembershipFreshness<'_>, out: bool) -> bool {
     let same_authority = membership_credential_result(facts.retained, facts.requested, true)
         && cma_types::resource_access::credential_validation(facts.retained, Ok(()))
         && exists |i: int| 0 <= i < facts.organization.0@.len()
             && !#[trigger] facts.organization.0@[i].is_whitespace();
-    let live_window = facts.observed <= facts.now < facts.expires && facts.monotonic_live;
-    let bounded = facts.expires as int - facts.observed as int <= max_age_nanos as int;
+    let live_window = facts.observed <= facts.now < facts.expires && facts.monotonic_remaining > 0;
+    let bounded = facts.expires as int - facts.observed as int <= 60_000_000_000;
     out <==> same_authority && live_window && bounded
 }
 
@@ -1045,6 +1045,10 @@ pub open spec fn earliest_deadline_rule<T>(
     &&& (!retained_is_earlier ==> out == supplied.1)
 }
 
+pub open spec fn membership_age_seconds_result(out: u64) -> bool {
+    out == 60
+}
+
 pub open spec fn membership_expiry_rule<T>(
     organization: &SubjectId, observed_at: i128, observation_limit: Option<(i128, T)>,
     credential_limit: (i128, T), out: Option<T>,
@@ -1052,7 +1056,8 @@ pub open spec fn membership_expiry_rule<T>(
     let live = (exists |i: int| 0 <= i < organization.0@.len()
         && !(#[trigger] organization.0@[i]).is_whitespace())
         && observation_limit is Some
-        && observed_at < observation_limit->Some_0.0 && observed_at < credential_limit.0;
+        && observation_limit->Some_0.0 as int == observed_at as int + 60_000_000_000
+        && observed_at < credential_limit.0;
     &&& (out is Some <==> live)
     &&& (live && observation_limit->Some_0.0 <= credential_limit.0
         ==> out == Some(observation_limit->Some_0.1))
