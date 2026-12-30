@@ -661,3 +661,6 @@ mod conversation_checkpoint_storage;
 
 #[path = "boundary/reconciliation_park.rs"]
 mod reconciliation_park;
+
+#[path = "boundary/conversation_reopen_fence.rs"]
+mod conversation_reopen_fence;

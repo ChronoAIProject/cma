@@ -19,6 +19,7 @@ pub mod conversation_checkpoint_storage;
 pub mod conversation_interrupt_timing;
 pub mod conversation_pending_approvals;
 pub mod conversation_receipt_replay;
+pub mod conversation_reopen_fence;
 pub mod conversation_terminal_text;
 mod core_store;
 pub mod create_rollback;

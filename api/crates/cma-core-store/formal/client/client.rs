@@ -10,6 +10,7 @@ mod conversation_checkpoint_storage_client;
 mod conversation_interrupt_timing_client;
 mod conversation_pending_approvals_client;
 mod conversation_receipt_replay_client;
+mod conversation_reopen_fence_client;
 mod conversation_terminal_text_client;
 mod create_rollback_client;
 mod creation_evidence_client;
