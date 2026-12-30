@@ -132,11 +132,12 @@ async fn refused_receiver_send_emits_no_dispatch_witness() {
     let now = Instant::now();
     let handle = RuntimeHandle::new("fixture-runtime");
     let other_handle = RuntimeHandle::new("other-runtime");
-    for (expires, placed, send_handle) in [
-        (now, true, &handle),
-        (now + Duration::from_secs(1), false, &handle),
-        (now + Duration::from_secs(1), true, &other_handle),
+    for (expires, placed, send_handle, expected_placement_reads) in [
+        (now, true, &handle, 1),
+        (now + Duration::from_secs(1), false, &handle, 1),
+        (now + Duration::from_secs(1), true, &other_handle, 0),
     ] {
+        let placement_reads = Cell::new(0);
         let receiver = ConfirmedSandboxReceiver {
             handle: handle.clone(),
             acknowledgement: SandboxOwnerAcknowledgement {
@@ -147,13 +148,17 @@ async fn refused_receiver_send_emits_no_dispatch_witness() {
         let output = send_while_authorized(
             &receiver,
             send_handle,
-            || placed,
+            || {
+                placement_reads.set(placement_reads.get() + 1);
+                placed
+            },
             || panic!("refused receiver emitted an acceptance witness"),
             async { panic!("refused receiver polled its effect") },
             |_| async { panic!("refused receiver started a renewal") },
         )
         .await;
         assert_eq!(output, None::<()>);
+        assert_eq!(placement_reads.get(), expected_placement_reads);
     }
 }
 
