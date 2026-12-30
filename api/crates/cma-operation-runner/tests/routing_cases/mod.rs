@@ -220,7 +220,7 @@ fn takeover_scope_requires_current_protocol_identity_and_bucket() {
         buckets: &[4, 2, 9],
         ..scope()
     };
-    assert!(takeover_scope_contains(&historical, 4));
+    assert!(!takeover_scope_contains(&historical, 4));
 }
 
 #[test]
