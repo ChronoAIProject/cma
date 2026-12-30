@@ -6,4 +6,4 @@
 -            output is Ok && output->Ok_0 is Conflict,
 +        SandboxStoreError::Conflict => output is Ok && output->Ok_0 is Conflict,
 +        SandboxStoreError::Duplicate => output is Ok,
-         SandboxStoreError::Corrupt(detail) =>
+         SandboxStoreError::Corrupt(detail) => match output {

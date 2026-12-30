@@ -44,6 +44,11 @@ pub fn check_orphan_parents(agent: AgentIdentity<'_>, workspace: WorkspaceIdenti
     let row = AgentIdentity { id: "agt", owner: "owner", sandbox_id: "sbx", workspace_id: "ws", worktree_id: "wt", revision: 1 };
     let space = WorkspaceIdentity { id: "ws", owner: "owner", sandbox_id: "sbx", revision: 1 };
     let branch = WorktreeIdentity { id: "wt", owner: "owner", sandbox_id: "sbx", workspace_id: "ws", assigned_agent: Some("agt"), revision: 1 };
+    proof {
+        reveal_strlit("owner");
+        reveal_strlit("sbx");
+        assert("owner"@[0] == 'o' && "sbx"@[0] == 's');
+    }
     let valid = orphan_parents_match(row, space, branch);
     let wrong_space = WorkspaceIdentity { revision: 0, ..space };
     let invalid = orphan_parents_match(row, wrong_space, branch);
