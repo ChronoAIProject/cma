@@ -68,11 +68,15 @@ impl SandboxMaintenanceStore for InMemorySandboxStore {
                 request.requested_at,
             );
         }
-        if current.profile.always_on == Some(true) {
+        let preference = cma_sandbox_domain::pause::keep_alive_policy(
+            current.profile.always_on,
+            request.auto_pause_enabled,
+        );
+        if preference == cma_sandbox_domain::pause::KeepAlivePolicy::ExplicitKeepAlive {
             return Ok(SandboxMaintenanceOutcome::NotEligible);
         }
         let activities = live_agent_activities(&state, &current.id, &request.requested_at)?;
-        if request.auto_pause_enabled {
+        if preference == cma_sandbox_domain::pause::KeepAlivePolicy::CurrentGlobalPolicy {
             return persist_application(
                 &mut state,
                 plan_inactivity_pause(&current, &activities, &request, proved_empty)?,
@@ -131,11 +135,15 @@ impl SandboxMaintenanceStore for InMemorySandboxStore {
         if !request.cause.honours_keep_alive() {
             return preview_application(&current, &activities, &request, proved_empty);
         }
-        if current.profile.always_on == Some(true) {
+        let preference = cma_sandbox_domain::pause::keep_alive_policy(
+            current.profile.always_on,
+            request.auto_pause_enabled,
+        );
+        if preference == cma_sandbox_domain::pause::KeepAlivePolicy::ExplicitKeepAlive {
             return Ok(SandboxMaintenanceOutcome::NotEligible);
         }
         let activities = live_agent_activities(&state, &current.id, &request.requested_at)?;
-        if request.auto_pause_enabled {
+        if preference == cma_sandbox_domain::pause::KeepAlivePolicy::CurrentGlobalPolicy {
             return preview_application(&current, &activities, &request, proved_empty);
         }
         if let crate::sandbox::SandboxCredentialSource::Binding { binding_id, .. } =
@@ -247,7 +255,9 @@ fn inactivity_work_busy(
         .workspaces
         .values()
         .any(|workspace| workspace.sandbox_id == sandbox.id && !workspace.work_is_settled());
-    if workspace_busy || !activities.is_empty() {
+    if workspace_busy
+        || !cma_sandbox_domain::pause::owner_session_probe_required(false, activities.len())
+    {
         return Ok(workspace_busy);
     }
     let observed = crate::seconds_from_rfc3339(observed_at).ok_or(

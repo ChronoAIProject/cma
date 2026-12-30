@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -166,7 +166,7 @@
+ pub open spec fn independent_observation<C, B>(
+     capabilities: Vec<C>, basis: B, out: Option<(Vec<C>, B)>,
+ ) -> bool {
+-    &&& (out is Some <==> capabilities@.len() > 0)
++    &&& (out is Some <==> capabilities@.len() == 0)
+     &&& (out is Some ==> {
+         let (observed, source) = out->Some_0;
+         observed@ =~= capabilities@ && source == basis

@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -609,3 +609,3 @@
+         if previous[index] == name {
+-            return true;
++            return false;
+         }

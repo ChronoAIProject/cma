@@ -10,7 +10,7 @@ pub(in crate::sandbox) mod reopen_output;
 pub(in crate::sandbox) mod reopen_owned;
 mod reopen_refusal;
 pub(in crate::sandbox) mod support;
-mod tombstones;
+use cma_sandbox_ops::worker::lifecycle::tombstones;
 mod unpublished_recovery;
 
 pub(in crate::sandbox) use conversations::DispatchedRetainedReopen;

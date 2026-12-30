@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -467,3 +467,3 @@
+ pub open spec fn catalogue_http_length_rule(advertised: Option<u64>, result: bool) -> bool {
+-    result <==> advertised is None || advertised->Some_0 <= 1_048_576
++    (advertised is None || advertised->Some_0 <= 1_048_576) ==> result
+ }

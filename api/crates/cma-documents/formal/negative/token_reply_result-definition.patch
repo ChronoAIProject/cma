@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1290,3 +1290,3 @@
+ pub open spec fn token_reply_result(token: &str, seconds: u64, result: Result<(), DocumentError>) -> bool {
+-    let valid = 1 <= vstd::utf8::encode_utf8(token@).len() <= 16384 && 120 <= seconds <= 86400;
++    let valid = 1 <= vstd::utf8::encode_utf8(token@).len() <= 16384 && 119 <= seconds <= 86400;
+     result == if valid { Ok(()) } else { Err(DocumentError::Unavailable) }

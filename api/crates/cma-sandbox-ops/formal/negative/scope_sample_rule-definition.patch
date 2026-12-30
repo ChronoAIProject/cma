@@ -1,0 +1,5 @@
+--- a/src/reconciliation_telemetry_rules_spec.rs
++++ b/src/reconciliation_telemetry_rules_spec.rs
+@@ -70,1 +70,1 @@
+-            &&& result.items as int == samples[1].items as int + samples[8].items as int
++            &&& result.items as int <= samples[1].items as int + samples[8].items as int

@@ -1,8 +1,9 @@
 use super::support_tests::*;
 use async_trait::async_trait;
 use axum::http::{header, Method, StatusCode};
+use cma_trigger::LaunchPolicy;
 use layer2_core::sandbox::{SandboxCredentialPrerequisite, SandboxCredentialPrerequisiteError};
-use layer2_core::trigger_domain::{LaunchAdmissionPolicy, LaunchPolicy, LaunchStoreError};
+use layer2_core::trigger_domain::{LaunchAdmissionPolicy, LaunchStoreError};
 use layer2_core::SubjectId;
 use std::sync::{
     atomic::{AtomicUsize, Ordering},

@@ -65,7 +65,7 @@ pub fn render_config(options: &RuntimeOptions, config: &CodexConfig) -> crate::R
     let base_url = toml_string(config.managed_base_url.trim_end_matches('/'))?;
     let wire_api = toml_string(&config.managed_wire_api);
     let wire_api = wire_api?;
-    let environment_name = super::home::MANAGED_PROXY_ENVIRONMENT_NAME;
+    let environment_name = cma_sandbox_contract::provider_selection::MANAGED_PROXY_ENVIRONMENT_NAME;
     Ok(format!(
         "model = {model}\n\
          model_provider = \"cma\"\n\

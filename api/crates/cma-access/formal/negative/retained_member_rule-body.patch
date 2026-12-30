@@ -1,0 +1,8 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1,4 +1,4 @@
+     frozen_epoch: Generation,
+ ) -> bool {
+-    matches!(expected, Some(next) if next == observed) && member_epoch.get() == frozen_epoch.get()
++    matches!(expected, Some(next) if next == observed)
+ }

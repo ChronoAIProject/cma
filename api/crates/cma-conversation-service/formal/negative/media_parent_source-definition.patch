@@ -1,0 +1,6 @@
+--- a/src/media_continuations/media_source_policy_spec.rs
++++ b/src/media_continuations/media_source_policy_spec.rs
+@@ -17,3 +17,2 @@
+     &&& result ==> root_event && current_revision
+-    &&& result ==> binding_prefix.is_prefix_of(authority)
+     &&& root_event && current_revision && binding_prefix.is_prefix_of(authority) ==> result

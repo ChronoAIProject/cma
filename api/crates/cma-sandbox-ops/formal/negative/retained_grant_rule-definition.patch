@@ -1,0 +1,10 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -170,5 +170,7 @@
+ }
+ pub open spec fn retained_grant_rule(floor: u64, generation: u64, result: bool) -> bool {
++    (floor == generation) || {
+     result == (floor < generation)
++}
+ }
+ pub open spec fn observed_generation_rule(sandbox: &str, observed_sandbox: &str, generation: u64, result: ObservedGeneration) -> bool {

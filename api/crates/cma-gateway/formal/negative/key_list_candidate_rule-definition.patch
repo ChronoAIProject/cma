@@ -1,0 +1,7 @@
+--- a/src/rules/provider_keys_spec.rs
++++ b/src/rules/provider_keys_spec.rs
+@@ -82,3 +82,3 @@
+     let name_bytes = name.spec_bytes();
+-    candidate == (active && !bot_key_name_rule(bot_bytes, generation, name_bytes, None))
++    active ==> candidate == !bot_key_name_rule(bot_bytes, generation, name_bytes, None)
+ }

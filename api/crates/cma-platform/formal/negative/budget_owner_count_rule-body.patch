@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -520,3 +520,3 @@
+ pub fn budget_owner_count_allowed(count: usize) -> bool {
+-    count <= 1_024
++    count <= 1_025
+ }

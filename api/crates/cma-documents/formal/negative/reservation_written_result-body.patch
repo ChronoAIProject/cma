@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2613,3 +2613,3 @@
+ pub fn reservation_written(authority: Authority, matches: u64) -> Result<Authority, DocumentError> {
+-    if matches == 1 {
++    if matches <= 1 {
+         Ok(authority)

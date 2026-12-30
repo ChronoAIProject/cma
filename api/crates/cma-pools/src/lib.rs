@@ -3,7 +3,9 @@
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
 pub mod canary_key;
+pub use warm_pool::lease::custody;
 mod prepared_pass;
+pub mod promotion_writes;
 mod proof_annotations;
 pub mod released_runtime;
 mod runtime_image;

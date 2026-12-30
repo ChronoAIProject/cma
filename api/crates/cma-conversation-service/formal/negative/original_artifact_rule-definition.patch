@@ -1,0 +1,7 @@
+--- a/src/media_continuations/continuation_policy_spec.rs
++++ b/src/media_continuations/continuation_policy_spec.rs
+@@ -6,3 +6,3 @@
+     let preserves_file = requested_file == stored_file && requested.source_digest@ == stored.file.source_digest@;
+-    let has_original_content = stored.original && stored.text_digest.is_none() && stored.content_digest@ == requested.source_digest@;
++    let has_original_content = stored.original && stored.text_digest.is_none();
+     &&& result ==> preserves_file

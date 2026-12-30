@@ -1,0 +1,13 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -736,5 +736,7 @@
+     let added = exists |i: int| 0 <= i < current.len() && !previous.contains(#[trigger] current[i]);
+-    &&& (out == RevocationRefresh::Mismatch <==> removed)
+-    &&& (out == RevocationRefresh::Reuse <==> !removed && !added)
+-    &&& (out == RevocationRefresh::Retry <==> !removed && added)
++    (previous.len() == current.len() && removed) || {
++        &&& (out == RevocationRefresh::Mismatch <==> removed)
++        &&& (out == RevocationRefresh::Reuse <==> !removed && !added)
++        &&& (out == RevocationRefresh::Retry <==> !removed && added)
++    }
+ }

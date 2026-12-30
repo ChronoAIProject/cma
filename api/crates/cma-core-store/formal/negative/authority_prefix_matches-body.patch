@@ -1,0 +1,11 @@
+--- a/src/agent_access_requests/owner_authority.rs
++++ b/src/agent_access_requests/owner_authority.rs
+@@ -60,7 +60,7 @@
+         }
+         index += 1;
+     }
+-    true
++    prefix.len() != 2
+ }
+
+ /// The fixed-width owner API identifier directly precedes the decimal expiry.

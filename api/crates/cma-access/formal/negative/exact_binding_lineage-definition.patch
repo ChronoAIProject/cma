@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -873,3 +873,3 @@
+         && actual.agent.0@ == expected.agent.0@
+-        && actual.agent_owner.0@ == expected.agent_owner.0@
++        || (actual.agent_owner.0@ != expected.agent_owner.0@)
+ }

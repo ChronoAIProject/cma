@@ -832,6 +832,7 @@ items = [
     "agent_skill_install::AgentSkillUpgradeRefusal::RetentionFull",
     "agent_skill_install::AgentSkillUpgradeRefusal::code",
     "agent_skill_install::MAX_AGENT_SKILL_UPGRADE_PREPARATION_ATTEMPTS",
+    "agent_skill_install::skill_operation_id",
     "checkpoint",
     "checkpoint::CheckpointReceipt",
     "checkpoint::CheckpointReceipt::epoch",
@@ -1314,6 +1315,7 @@ items = [
     "home_volume::HomeVolumeRequest::validate",
     "home_volume::HomeVolumeRequest::volume_id",
     "home_volume::HomeVolumeScope",
+    "home_volume::HomeVolumeScope::as_str",
     "home_volume::HomeVolumeScope::from_authority",
     "home_volume::HomeVolumeScope::validate",
     "prepared_agent_status",
@@ -1929,7 +1931,7 @@ text = "Limit workspace dependencies to cma-resource-execution-protocol. Validat
 [[package.metadata.cma.use_when]]
 check = "callers"
 text = "Direct callers are limited to the packages listed here."
-crates = ["cma-operation-runner", "cma-runtime", "cma-sandbox-contract", "layer3-adapter"]
+crates = ["cma-access", "cma-operation-runner", "cma-platform", "cma-runtime", "cma-sandbox-contract", "layer3-adapter"]
 
 [[package.metadata.cma.use_when]]
 check = "person"

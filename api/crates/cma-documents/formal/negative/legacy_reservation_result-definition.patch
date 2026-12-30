@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1159,3 +1159,3 @@
+ pub open spec fn legacy_reservation_result(marker: Option<bool>, charged: bool, enabled: bool, result: Result<Option<bool>,DocumentError>) -> bool {
+-    let bad = marker is Some && (marker == Some(false) || !charged);
++    let bad = marker is Some && (marker == Some(false));
+     result == if bad { Err(DocumentError::Corrupt) } else if enabled { Ok(Some(marker is Some)) } else { Ok(None) }

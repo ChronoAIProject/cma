@@ -1,0 +1,5 @@
+--- a/src/reconciliation_telemetry_rules_spec.rs
++++ b/src/reconciliation_telemetry_rules_spec.rs
+@@ -53,1 +53,1 @@
+-        None => nanos as int >= (u64::MAX as int + 1) * NANOS_PER_SECOND as int,
++        None => true,

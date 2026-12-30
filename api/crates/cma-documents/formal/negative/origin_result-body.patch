@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -425,3 +425,3 @@
+         None => true,
+-        Some((valid, matching)) => valid && matching,
++        Some((valid, matching)) => valid || matching,
+     }

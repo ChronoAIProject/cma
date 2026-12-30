@@ -8,6 +8,7 @@ use axum::{
     middleware, Router,
 };
 use layer2_core::profiles::ProfileCapacityBounds;
+use layer2_core::profiles::PublicValueTestScanner;
 use layer2_core::sandbox::{
     desktop_creation::DesktopCreationService, AgentRuntimeConnection, AgentRuntimeError,
     AgentRuntimeRegistry, AgentRuntimeTarget, FixedSandboxCredentialPrerequisite, SandboxPolicy,
@@ -134,7 +135,7 @@ impl LifecycleHarness {
             },
             config.agent_manager_sandbox_capacity,
             None,
-            Arc::new([] as [String; 0]),
+            Arc::new(PublicValueTestScanner([])),
             operations.clone(),
             None,
             Some(desktop),

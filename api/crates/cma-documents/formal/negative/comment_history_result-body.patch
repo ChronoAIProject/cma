@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1880,3 +1880,3 @@
+     while i < comments.len() {
+-        if select_revision(rows, Some(comments[i]), 0).is_err() {
++        if select_revision(rows, Some(comments[i]), 0).is_ok() {
+             return false;

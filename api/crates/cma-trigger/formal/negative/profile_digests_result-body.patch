@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -315,3 +315,3 @@
+ ) -> bool {
+-    sandbox && nested && workspace && agent
++    sandbox && workspace && agent
+ }

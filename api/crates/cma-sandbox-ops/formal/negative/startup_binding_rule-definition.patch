@@ -1,0 +1,10 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -28,5 +28,7 @@
+ }
+ pub open spec fn startup_binding_rule(runtime: &str, process: Option<&str>, generation: Option<u64>, r: Option<u64>) -> bool {
++    (generation == Some(0)) || {
+     r == if runtime@.len() > 0 && process.is_some() && process.unwrap()@.len() > 0 && generation.is_some() && generation.unwrap() > 0 { generation } else { None }
++}
+ }
+ pub open spec fn runtime_identity_rule(sandbox: &str, runtime: &str, generation: u64, observed_sandbox: &str, observed_runtime: &str, observed_generation: u64, r: bool) -> bool {

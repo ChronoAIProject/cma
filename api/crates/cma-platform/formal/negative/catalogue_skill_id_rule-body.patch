@@ -1,0 +1,11 @@
+--- a/src/profile_authoring/skills.rs
++++ b/src/profile_authoring/skills.rs
+@@ -219,7 +219,7 @@
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures catalogue_skill_id_rule(id, result)))]
+ pub fn valid_skill_id(id: &str) -> bool {
+-    crate::rules::skill_id(id.as_bytes())
++    crate::rules::skill_id(b"A")
+ }
+
+ /// A literal canonical decimal major.minor release.

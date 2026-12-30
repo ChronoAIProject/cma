@@ -1,0 +1,7 @@
+--- a/src/prompt_routing.rs
++++ b/src/prompt_routing.rs
+@@ -64,3 +64,3 @@
+ pub fn prompt_frame_size(params_bytes: Option<usize>, method_bytes: usize) -> usize {
+-    params_bytes.unwrap_or(0) + method_bytes
++    params_bytes.unwrap_or(1) + method_bytes
+ }

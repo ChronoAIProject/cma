@@ -2,6 +2,10 @@
 
 use cma_runtime::admission::home_binding_valid;
 use cma_runtime::enforcement::{self, GenerationReclaim, InstallationEvidence};
+use cma_runtime::home_binding::{
+    initial_binding_matches, plan_home_binding, HomeBindingIdentity, HomeBindingObservation,
+    HomeBindingStep,
+};
 use cma_runtime_wire::runtime_status::RuntimeStatusRequest;
 use serde::{Deserialize, Serialize};
 
@@ -30,6 +34,16 @@ struct RestoreMarker {
 }
 
 impl Binding {
+    // formal: decision-free — Borrow the four exact identity fields into the comparison record.
+    fn identity(&self) -> HomeBindingIdentity<'_> {
+        (
+            self.version,
+            &self.sandbox_id,
+            &self.home_identity,
+            self.runtime_generation,
+        )
+    }
+
     pub(crate) fn validate_inventory(bytes: &[u8], config: &RuntimeConfig) -> Result<()> {
         Self::decode_inventory(bytes, config).map(|_| ())
     }
@@ -67,7 +81,7 @@ impl Binding {
         })
     }
 
-    // formal: blocked — Project configured and persisted home authority into the binding rule. | home_binding_contract
+    // formal: blocked — Project the Serde home binding and validated runtime wire identity into the checked binding rule. | home_binding_contract
     fn validate(&self, config: &RuntimeConfig) -> Result<()> {
         let expected = Self::new(config)?;
         if !home_binding_valid(
@@ -93,7 +107,7 @@ impl Binding {
         Ok(())
     }
 
-    // formal: blocked — Project the persisted record and restore marker into the authority rule. | installation_authority_contract
+    // formal: blocked — Project Serde install variants and restore markers into the checked installation authority rule. | installation_authority_contract
     pub(crate) fn installation_ready(&self, record: Option<&InstallRecord>) -> Result<bool> {
         let evidence = match record {
             Some(InstallRecord::Completed { .. }) => InstallationEvidence::Completed,
@@ -111,24 +125,39 @@ impl Binding {
     }
 }
 
-// formal: blocked — Verify and publish the mounted home binding around the generation decision. | generation_reclaim_contract
+// formal: blocked — std::fs and serde_json read and persist the binding in the order chosen by home_binding::plan_home_binding and generation_reclaim. | home_binding_plan_contract
 pub(crate) fn initialize(config: &RuntimeConfig) -> Result<Option<Binding>> {
-    if config.home_identity.is_none() {
-        return Ok(None);
-    }
-    let existing = io::read(config)?;
-    let mut binding = match existing {
-        Some(binding) => binding,
-        None => {
-            if crate::install_state::inspect(config)?.is_some() || !io::uninitialized(config)? {
+    let mut step = plan_home_binding(HomeBindingObservation::Configuration {
+        bound: config.home_identity.is_some(),
+    });
+    let mut binding = loop {
+        step = match step {
+            HomeBindingStep::Unbound => return Ok(None),
+            HomeBindingStep::ReadBinding => {
+                plan_home_binding(HomeBindingObservation::Binding(io::read(config)?))
+            }
+            HomeBindingStep::Reuse(binding) => break binding,
+            HomeBindingStep::InspectInstallation => {
+                plan_home_binding(HomeBindingObservation::Installation {
+                    present: crate::install_state::inspect(config)?.is_some(),
+                })
+            }
+            HomeBindingStep::InspectDirectory => {
+                plan_home_binding(HomeBindingObservation::Directory {
+                    uninitialized: io::uninitialized(config)?,
+                })
+            }
+            HomeBindingStep::Create => {
+                let binding = Binding::new(config)?;
+                io::publish(config, &binding, true)?;
+                break binding;
+            }
+            HomeBindingStep::Refuse => {
                 return Err(invalid(
                     "an existing runtime home has no durable ownership binding",
                 ));
             }
-            let binding = Binding::new(config)?;
-            io::publish(config, &binding, true)?;
-            binding
-        }
+        };
     };
     binding.validate(config)?;
     match enforcement::generation_reclaim(config.generation, binding.runtime_generation) {
@@ -166,11 +195,19 @@ pub(crate) fn verify(config: &RuntimeConfig) -> Result<Option<Binding>> {
 }
 
 /// Initial publication recovery must never reuse restored or advanced authority.
-// formal: blocked — Verify the durable home and compare with the expected unrestored binding. | initial_generation_contract
+// formal: blocked — std::fs and serde_json read the binding before home_binding::initial_binding_matches and initial_home_generation. | initial_binding_identity_contract
 pub(crate) fn verify_initial(config: &RuntimeConfig) -> Result<()> {
-    if !enforcement::initial_home_generation(config.generation)
-        || verify(config)?.as_ref() != Some(&Binding::new(config)?)
-    {
+    if !enforcement::initial_home_generation(config.generation) {
+        return Err(invalid("home is not an initial un-restored binding"));
+    }
+    let observed = verify(config)?;
+    let expected = Binding::new(config)?;
+    if !initial_binding_matches(
+        observed
+            .as_ref()
+            .map(|binding| (binding.identity(), binding.restore.is_some())),
+        expected.identity(),
+    ) {
         return Err(invalid("home is not an initial un-restored binding"));
     }
     Ok(())

@@ -1,0 +1,4 @@
+--- a/src/revocation_status_rules_spec.rs
++++ b/src/revocation_status_rules_spec.rs
+@@ -71,1 +70,0 @@
+-        &&& before.ancestry@ == after.ancestry@

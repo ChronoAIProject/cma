@@ -1,4 +1,5 @@
 use super::*;
+use layer2_core::profiles::PublicValueTestScanner;
 use layer2_core::profiles::{
     content_digest, EnvironmentVariable, ProfileCapacityBounds, SandboxProfile, SandboxProfileStore,
 };
@@ -142,7 +143,7 @@ async fn agent_detail_agrees_with_the_public_revision_route_for_the_pinned_profi
             min_memory_mib: 256,
             max_memory_mib: 8_192,
         };
-        let scanner: [String; 0] = [];
+        let scanner = PublicValueTestScanner([]);
         profiles
             .publish_sandbox_profile(&profile.id, 1, NOW.into(), bounds, &scanner)
             .await

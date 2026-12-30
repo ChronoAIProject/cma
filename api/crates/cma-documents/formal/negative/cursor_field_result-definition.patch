@@ -1,0 +1,7 @@
+--- a/src/rules/reclamation_checks_spec.rs
++++ b/src/rules/reclamation_checks_spec.rs
+@@ -28,3 +28,3 @@
+ pub open spec fn cursor_field_result<T>(field: DecodedField<T>, result: Result<Option<T>, DocumentError>) -> bool {
+-    &&& (result == Ok(None)) == (field is Missing)
++    &&& (result == Ok(None)) ==> (field is Missing)
+     &&& (result == Err(DocumentError::Corrupt)) == (field is Malformed)

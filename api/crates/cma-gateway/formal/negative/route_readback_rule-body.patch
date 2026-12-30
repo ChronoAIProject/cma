@@ -1,0 +1,7 @@
+--- a/src/rules/provider_inventory.rs
++++ b/src/rules/provider_inventory.rs
+@@ -133,3 +133,3 @@
+     if !valid_provider_id(route.id.as_str()) {
+-        RouteReadback::InvalidId
++        RouteReadback::CustodyMismatch
+     } else if !matches_route(route, bot, held) {

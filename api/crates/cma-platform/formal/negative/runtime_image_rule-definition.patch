@@ -1,0 +1,17 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -152,5 +152,5 @@
+ pub open spec fn runtime_image_rule(input: Seq<u8>, result: bool) -> bool {
+     let repository_end = input.len() as int - 72;
+-    result <==> {
++    let allowed = {
+         &&& 1 <= repository_end <= 2048
+         &&& runtime_image_header(input, repository_end)
+@@ -158,5 +158,6 @@
+         &&& forall|i: int| 0 < i < repository_end && #[trigger] input[i] == b'/' ==> input[i - 1] != b'/'
+         &&& forall|i: int| repository_end + 8 <= i < input.len() ==> lowercase_hex(#[trigger] input[i])
+-    }
++    };
++    allowed ==> result
+ }
+ 

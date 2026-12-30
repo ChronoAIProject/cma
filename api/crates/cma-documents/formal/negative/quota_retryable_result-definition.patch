@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -458,3 +458,3 @@
+ pub open spec fn quota_retryable_result(transient: bool, code: Option<i32>, result: bool) -> bool {
+-    result == (transient || code == Some(11000))
++    result == (transient || code == Some(11001))
+ }

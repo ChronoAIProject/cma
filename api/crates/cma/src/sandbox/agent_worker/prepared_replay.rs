@@ -77,7 +77,7 @@ pub(in crate::sandbox) mod transfer_fixture {
                         min_memory_mib: 128,
                         max_memory_mib: 16_384,
                     },
-                    &[],
+                    &layer2_core::profiles::PublicValueTestScanner([]),
                 )
                 .await
                 .unwrap();

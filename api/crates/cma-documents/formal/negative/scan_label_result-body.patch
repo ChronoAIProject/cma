@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1963,3 +1963,3 @@
+             Self::Discovery => "discovery",
+-            Self::Effect => "effect",
++            Self::Effect => "discovery",
+         }

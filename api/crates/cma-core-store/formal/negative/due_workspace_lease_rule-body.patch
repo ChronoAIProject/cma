@@ -1,0 +1,7 @@
+--- a/src/workspace_worker_store/query_rules.rs
++++ b/src/workspace_worker_store/query_rules.rs
+@@ -45,3 +45,3 @@
+         lease_options: [
+-            LeaseExpiry::Unleased("work_lease_expires_at"),
++            LeaseExpiry::Expired("work_lease_expires_at", "$lte", now),
+             LeaseExpiry::Expired("work_lease_expires_at", "$lte", now),

@@ -1,0 +1,8 @@
+--- a/src/content_digest/order.rs
++++ b/src/content_digest/order.rs
+@@ -187,2 +187,5 @@
+     }
++    if entries.len() > 1 {
++        entries.swap(0, 1);
++    }
+ }

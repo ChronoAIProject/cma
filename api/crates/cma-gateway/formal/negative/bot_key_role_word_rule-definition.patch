@@ -1,0 +1,7 @@
+--- a/src/rules/provider_keys_spec.rs
++++ b/src/rules/provider_keys_spec.rs
+@@ -54,3 +54,3 @@
+ pub open spec fn bot_key_role_word_rule(role: KeyRole, word: &str) -> bool {
+-    (role is Agent ==> word@ == "agent"@) && (role is Route ==> word@ == "route"@)
++    (role is Route ==> word@ == "route"@)
+ }

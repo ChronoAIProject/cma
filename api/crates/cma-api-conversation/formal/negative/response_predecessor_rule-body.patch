@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -378,3 +378,3 @@
+     };
+-    if turn == 0 || turn > i64::MAX as u64 || has_answer_context {
++    if turn == 0 || turn > i64::MAX as u64 + 1 || has_answer_context {
+         return Err(InvalidResponsePredecessor);

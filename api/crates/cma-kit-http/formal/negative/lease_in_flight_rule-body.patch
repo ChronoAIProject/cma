@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -645,3 +645,3 @@
+ pub fn lease_in_flight(owners: usize) -> u32 {
+-    let count = owners.saturating_sub(1);
++    let count = owners;
+     if count > u32::MAX as usize {

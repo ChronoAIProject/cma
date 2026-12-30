@@ -1,0 +1,6 @@
+--- a/src/retained_exclusions_spec.rs
++++ b/src/retained_exclusions_spec.rs
+@@ -148,2 +148 @@
+-    &&& (result is Some) == archive_output_witness(input@, output@, positions@)
+-    &&& result matches Some(ordered) ==> ordered@ == output@ && archive_same_paths(input@, ordered@)
++    (input@.len() == 0 && output@.len() == 0) ==> (result is Some) == (positions@.len() == 0)

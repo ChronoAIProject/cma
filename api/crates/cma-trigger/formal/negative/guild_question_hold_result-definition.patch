@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -396,3 +396,3 @@
+ pub open spec fn guild_question_hold_result(held: bool, halted: bool, fence: u64, result: bool) -> bool {
+-    !result == (!held || halted || fence == 0)
++    !halted ==> !result == (!held || fence == 0)
+ }

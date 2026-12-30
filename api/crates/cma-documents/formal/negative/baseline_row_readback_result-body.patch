@@ -1,0 +1,9 @@
+--- a/src/rules/baseline_review.rs
++++ b/src/rules/baseline_review.rs
+@@ -226,5 +226,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures baseline_row_readback_result(exact, result)))]
+ pub fn baseline_row_readback(exact: bool) -> Result<(), DocumentError> {
+-    if exact {
++    if !exact {
+         Ok(())
+     } else {

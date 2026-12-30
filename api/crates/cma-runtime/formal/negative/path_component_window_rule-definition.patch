@@ -1,0 +1,6 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -35,3 +35,2 @@
+     let exact = path_window(left@, left_start as int, right@, right_start as int, count as int);
+-    &&& (matched ==> count as int <= left@.len())
+     &&& (matched && count as int <= left@.len() ==> exact)

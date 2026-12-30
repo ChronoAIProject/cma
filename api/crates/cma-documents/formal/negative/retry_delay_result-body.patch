@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1693,3 +1693,3 @@
+     }
+-    Some(requested?.min(3_600_000_000_000) as u64)
++    Some(requested?.min(3_600_000_000_001) as u64)
+ }

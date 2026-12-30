@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -660,3 +660,3 @@
+     let remainder = scaled % 100;
+-    let round_up = if remainder > 50 || (remainder == 50 && floor % 2 == 1) { 1 } else { 0 };
++    let round_up = if remainder >= 50 { 1 } else { 0 };
+     let revised = age + floor + round_up;

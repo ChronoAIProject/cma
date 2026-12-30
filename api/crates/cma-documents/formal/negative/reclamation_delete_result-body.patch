@@ -1,0 +1,12 @@
+--- a/src/rules/reclamation_review.rs
++++ b/src/rules/reclamation_review.rs
+@@ -61,5 +61,8 @@
+     match observed {
+         Ok(receipt) => ReclamationDelete::Settle(receipt),
+-        Err((reason, delay)) => ReclamationDelete::Defer { reason, delay },
++        Err((reason, _)) => ReclamationDelete::Defer {
++            reason,
++            delay: None,
++        },
+     }
+ }

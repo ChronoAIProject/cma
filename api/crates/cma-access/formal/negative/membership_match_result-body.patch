@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1406,7 +1406,7 @@
+                         evidence@, organization, credential, evidence@.len() as int, Some(earlier),
+                     ));
+                 }
+-                return Some((earlier, false));
++                return Some((earlier, true));
+             }
+             first = Some(index);
+         }

@@ -1,0 +1,7 @@
+--- a/src/review_rules.rs
++++ b/src/review_rules.rs
+@@ -479,3 +479,3 @@
+ pub fn model_body(bytes: usize, maximum: usize, protected: bool) -> bool {
+-    bytes <= maximum && !protected
++    bytes <= maximum
+ }

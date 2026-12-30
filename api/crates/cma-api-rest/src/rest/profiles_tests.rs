@@ -1,3 +1,4 @@
+use layer2_core::profiles::PublicValueTestScanner;
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex},
@@ -158,7 +159,10 @@ fn settings_service(store: Arc<MemorySettingsStore>) -> Arc<PlatformSettingsServ
 }
 
 fn fixture_with_settings(marketplace_enabled: bool) -> (Router, Arc<MemorySettingsStore>) {
-    fixture_with_scanner(marketplace_enabled, Arc::new(["SECRET_TOKEN".into()]))
+    fixture_with_scanner(
+        marketplace_enabled,
+        Arc::new(PublicValueTestScanner(["SECRET_TOKEN".into()])),
+    )
 }
 
 fn fixture_with_scanner(
@@ -179,7 +183,12 @@ pub(super) fn fixture_with_public_scanner(
 }
 
 pub(super) fn fixture_with_operations(operations: Arc<dyn OperationStore>) -> Router {
-    fixture_with_ports(true, Arc::new(["SECRET_TOKEN".into()]), operations).0
+    fixture_with_ports(
+        true,
+        Arc::new(PublicValueTestScanner(["SECRET_TOKEN".into()])),
+        operations,
+    )
+    .0
 }
 
 pub(super) fn fixture_with_profile_store<S>(profiles: Arc<S>) -> Router
@@ -201,7 +210,7 @@ where
                 min_memory_mib: 256,
                 max_memory_mib: 8_192,
             },
-            public_value_scanner: Arc::new(["SECRET_TOKEN".into()]),
+            public_value_scanner: Arc::new(PublicValueTestScanner(["SECRET_TOKEN".into()])),
         },
     ))
 }

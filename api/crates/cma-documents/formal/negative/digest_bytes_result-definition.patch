@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -696,3 +696,3 @@
+ pub open spec fn digest_bytes_result(value: Seq<u8>, result: bool) -> bool {
+-    hex_result(value, 64, result)
++    hex_result(value, 63, result)
+ }

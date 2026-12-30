@@ -1,0 +1,7 @@
+--- a/src/report_validation.rs
++++ b/src/report_validation.rs
+@@ -468,3 +468,3 @@
+ ) -> Result<(Range, u64), QueryRefusal> {
+-    let window = report_window_and_step(from, to, now, requested_step)?;
++    let window = report_window_and_step(to, from, now, requested_step)?;
+     validate_report_identity(filters)?;

@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -515,3 +515,3 @@
+ pub fn budget_model_count_allowed(count: usize) -> bool {
+-    count <= 64
++    count <= 65
+ }

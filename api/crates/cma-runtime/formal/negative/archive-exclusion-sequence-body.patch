@@ -1,0 +1,6 @@
+--- a/src/retained_exclusions.rs
++++ b/src/retained_exclusions.rs
+@@ -101,0 +102,3 @@
++    if !entries.is_empty() {
++        return paths;
++    }

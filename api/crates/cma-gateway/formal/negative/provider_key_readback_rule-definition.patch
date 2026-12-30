@@ -1,0 +1,7 @@
+--- a/src/rules/provider_inventory_spec.rs
++++ b/src/rules/provider_inventory_spec.rs
+@@ -58,3 +58,3 @@
+         KeyReadback::InvalidId => !id,
+-        KeyReadback::Forbidden => id && !(admissible && (agent || (route && route_restricted))),
++        KeyReadback::Forbidden => !(admissible && (agent || (route && route_restricted))),
+     }

@@ -1,16 +1,18 @@
 //! MongoDB persistence for deployment-wide platform settings.
 
+#[cfg(test)]
+use cma_platform::settings_storage::SettingChanges;
+use cma_platform::settings_storage::SettingsDoc;
 use layer2_core::platform::ConcurrencySettings;
 use layer2_core::{
     PlatformSettingChanges, PlatformSettings, PlatformSettingsStore, StoreError,
     StoredPlatformSettings,
 };
 use mongodb::{
-    bson::{doc, Bson, Document},
+    bson::{doc, Document},
     error::{Error, ErrorKind, WriteFailure},
     Client, Collection,
 };
-use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 
 use super::{
@@ -23,87 +25,19 @@ pub(super) const SETTINGS: &str = "platform_settings";
 const SETTINGS_ID: &str = "platform";
 const DUPLICATE_KEY: i32 = 11_000;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-struct SettingsDoc {
-    #[serde(rename = "_id")]
-    id: String,
-    document_schema_version: i64,
-    settings: PlatformSettings,
-    #[serde(default)]
-    concurrency: layer2_core::platform::ConcurrencySettings,
-    #[serde(default)]
-    agent_open_concurrency: Option<u16>,
-    revision: i64,
-    #[serde(default)]
-    setting_changes: Option<Bson>,
-}
-
-#[derive(Serialize, Deserialize)]
-struct SettingChanges {
-    coverage_revision: u64,
-    entries: PlatformSettingChanges,
-}
-
 pub(super) fn read_settings(document: Document) -> Result<StoredPlatformSettings, StoreError> {
-    let document = mongodb::bson::deserialize_from_document(document)
-        .map_err(|error| StoreError::Malformed(format!("platform settings: {error}")))?;
-    let stored = from_doc(document)?;
-    stored
-        .settings
-        .validate()
-        .map_err(|error| StoreError::Malformed(error.to_string()))?;
-    Ok(stored)
+    cma_platform::settings_storage::read_settings(document, schema::require_current)
 }
 
-fn from_doc(mut document: SettingsDoc) -> Result<StoredPlatformSettings, StoreError> {
-    schema::require_current(document.document_schema_version)?;
-    document.settings.concurrency = document.concurrency;
-    document.settings.concurrency.agent_open_concurrency = document.agent_open_concurrency;
-    let revision = u64::try_from(document.revision).map_err(|_| {
-        StoreError::Malformed("platform settings revision must not be negative".into())
-    })?;
-    let changes = match document.setting_changes {
-        Some(Bson::Document(metadata)) => {
-            mongodb::bson::deserialize_from_document::<SettingChanges>(metadata)
-                .ok()
-                .filter(|metadata| metadata.coverage_revision == revision)
-                .map(|metadata| metadata.entries)
-                .unwrap_or_default()
-        }
-        _ => Default::default(),
-    };
-    Ok(StoredPlatformSettings {
-        revision,
-        settings: document.settings,
-        changes,
-    })
+fn from_doc(document: SettingsDoc) -> Result<StoredPlatformSettings, StoreError> {
+    cma_platform::settings_storage::from_doc(document, schema::require_current)
 }
 
 fn update_pipeline(
     settings: &PlatformSettings,
     changes: Option<(u64, &PlatformSettingChanges)>,
 ) -> Result<Vec<Document>, StoreError> {
-    let concurrency = mongodb::bson::serialize_to_bson(&settings.concurrency)
-        .map_err(|error| StoreError::Malformed(format!("platform concurrency: {error}")))?;
-    let agent_open_concurrency = settings.concurrency.agent_open_concurrency.map(i32::from);
-    let settings = mongodb::bson::serialize_to_bson(settings)
-        .map_err(|error| StoreError::Malformed(format!("platform settings: {error}")))?;
-    let mut set = doc! {
-        "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-        "settings": { "$literal": settings },
-        "concurrency": { "$literal": concurrency },
-        "agent_open_concurrency": { "$literal": agent_open_concurrency },
-        "revision": { "$add": [{ "$ifNull": ["$revision", 0_i64] }, 1_i64] },
-    };
-    if let Some((revision, entries)) = changes {
-        let metadata = mongodb::bson::serialize_to_bson(&SettingChanges {
-            coverage_revision: revision,
-            entries: entries.clone(),
-        })
-        .map_err(|error| StoreError::Malformed(format!("platform setting changes: {error}")))?;
-        set.insert("setting_changes", doc! { "$literal": metadata });
-    }
-    Ok(vec![doc! { "$set": set }])
+    cma_platform::settings_storage::update_pipeline(DOCUMENT_SCHEMA_VERSION, settings, changes)
 }
 
 /// Compare-and-set adapter for the singleton platform settings document.

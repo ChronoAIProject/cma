@@ -1,0 +1,7 @@
+--- a/src/review_rules.rs
++++ b/src/review_rules.rs
+@@ -417,3 +417,3 @@
+         CreateOrigin::Lifecycle => ("lifecycle", lifecycle_class),
+-        CreateOrigin::ExistingWorkspace => ("existing_workspace", "unknown"),
++        CreateOrigin::ExistingWorkspace => ("existing_workspace", lifecycle_class),
+         CreateOrigin::Background => ("background", "unknown"),

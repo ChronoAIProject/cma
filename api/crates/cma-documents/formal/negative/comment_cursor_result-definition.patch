@@ -1,0 +1,10 @@
+--- a/src/rules/document_effects_spec.rs
++++ b/src/rules/document_effects_spec.rs
+@@ -72,2 +72,3 @@
+ pub open spec fn comment_cursor_result(after: Option<&str>, result: Result<(), DocumentError>) -> bool {
++    if after is None { true } else {
+     result == if after is None || super::id_bytes_result(vstd::utf8::encode_utf8(after->Some_0@), b"dcm_"@, true) {
+@@ -75,2 +76,3 @@
+     } else { Err(DocumentError::Invalid) }
++    }
+ }

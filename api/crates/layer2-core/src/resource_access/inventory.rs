@@ -7,6 +7,71 @@ use super::*;
 use crate::sandbox::store::{Page, PageRequest};
 use crate::sandbox::{Agent, AgentListQuery};
 use crate::{Authorization, Capability, SubjectId};
+use cma_access::inventory_memberships::InventoryMembershipSource;
+
+#[async_trait::async_trait]
+impl InventoryMembershipSource for ResourceAccessService {
+    type Error = ResourceAccessError;
+
+    async fn organization_choices(
+        &self,
+        context: &CallerContext,
+        credential: Option<&str>,
+    ) -> Result<Vec<OrganizationChoice>, Self::Error> {
+        ResourceAccessService::organization_choices(self, context, credential).await
+    }
+
+    async fn inventory_context(
+        &self,
+        context: &CallerContext,
+        credential: Option<&str>,
+        organization: &SubjectId,
+    ) -> Result<CallerContext, Self::Error> {
+        ResourceAccessService::inventory_context(self, context, credential, organization).await
+    }
+
+    fn is_not_member(error: &Self::Error) -> bool {
+        matches!(
+            error,
+            ResourceAccessError::Membership(MembershipError::NotMember)
+        )
+    }
+
+    fn require_inventory_membership(
+        &self,
+        context: &CallerContext,
+        organization: &SubjectId,
+    ) -> Result<(), Self::Error> {
+        ResourceAccessService::require_inventory_membership(self, context, organization)
+    }
+}
+
+impl ResourceAccessService {
+    pub(crate) async fn observation_memberships(
+        &self,
+        held: &AuthorizedResource,
+        target: &ResourceTarget,
+        context: &CallerContext,
+        credential: Option<&str>,
+    ) -> Result<(), ResourceAccessError> {
+        cma_access::observation::observation_memberships(
+            self.organizations.as_ref(),
+            cma_access::observation::HeldObservation {
+                decision: &held.decision,
+                binding: held.binding.is_some(),
+                scope: || {
+                    held.snapshot
+                        .scope(target)
+                        .map_err(ResourceAccessError::from)
+                },
+                shares: &held.snapshot.shares,
+            },
+            context,
+            credential,
+        )
+        .await
+    }
+}
 
 impl ResourceAccessSnapshot {
     /// Aggregate discovery requires a covering explicit incoming grant even if

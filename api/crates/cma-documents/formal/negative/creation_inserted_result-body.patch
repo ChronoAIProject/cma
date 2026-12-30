@@ -1,0 +1,7 @@
+--- a/src/rules/creation_custody.rs
++++ b/src/rules/creation_custody.rs
+@@ -21,3 +21,3 @@
+ pub fn creation_inserted<T>(inserted: bool, view: T) -> Option<T> {
+-    if inserted {
++    if !inserted {
+         Some(view)

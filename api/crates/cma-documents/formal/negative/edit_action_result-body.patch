@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2856,3 +2856,3 @@
+         replay_fingerprint(fingerprint, requested)?;
+-        return Ok(EditAction::Replay);
++        return Ok(EditAction::Apply);
+     }

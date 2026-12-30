@@ -1,0 +1,7 @@
+--- a/src/review_rules.rs
++++ b/src/review_rules.rs
+@@ -600,3 +600,3 @@
+ pub fn title_request_model(requested: &str, deployed: &str) -> bool {
+-    !requested.is_empty() && requested == deployed
++    !requested.is_empty() && (requested == deployed || !deployed.is_empty())
+ }

@@ -1,0 +1,6 @@
+--- a/src/mutation_subject_spec.rs
++++ b/src/mutation_subject_spec.rs
+@@ -24,3 +24,2 @@
+ pub open spec fn mutation_subject_operation_rule(subject: MutationSubject<'_>, operation: JournalOperation) -> bool {
+-    &&& (subject is OpenAgent ==> operation is AgentOpen)
+     &&& (subject is CloseAgent ==> operation is AgentClose)

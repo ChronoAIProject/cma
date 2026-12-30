@@ -8,7 +8,7 @@ use cma_runtime_wire::wire::v4::MutationRefusal;
 
 pub(super) use cma_runtime::enforcement::encode_fence as encode;
 
-// formal: blocked — Translate the checked fence decoder's refusal into the ledger error. | fence_decoding_contract
+// formal: blocked — Convert the checked fence decoding refusal into the ledger RuntimeError. | fence_decoding_contract
 pub(super) fn decode(value: &[u8]) -> Result<u64> {
     enforcement::decode_fence(value).ok_or_else(super::invalid)
 }
@@ -36,7 +36,7 @@ pub(crate) enum MutationScope {
 }
 
 impl MutationScope {
-    // formal: blocked — Project scope identities and serialize the checked tagged scope. | mutation_scope_id_contract
+    // formal: blocked — Validate scope identifiers with the checked rule before Serde JSON encodes the tagged key. | mutation_scope_id_contract
     pub(super) fn key(&self) -> Result<String> {
         match self {
             Self::Workspace { workspace } if !mutation_scope_id(workspace) => return Err(invalid()),
@@ -50,31 +50,38 @@ impl MutationScope {
         serde_json::to_string(self).map_err(|_| invalid())
     }
 
+    // formal: blocked — Project the tagged scope and satisfy the ordered lookup requests from SQLite. | parent_barriers_contract
     pub(super) fn parent_barriers(&self, db: &Connection) -> Result<[i64; 2]> {
-        let barrier = |parent: Self| -> Result<i64> {
-            let state: Option<(i64, bool)> = db
-                .query_row(
-                    "SELECT barrier,blocked FROM mutation_scopes WHERE scope=?",
-                    [parent.key()?],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
-                )
-                .optional()
-                .map_err(|_| storage_error())?;
-            match state {
-                Some((_, true)) => Err(parent_superseded()),
-                Some((barrier, false)) => Ok(barrier),
-                None => Ok(0),
-            }
+        use cma_runtime::admission::{parent_barriers, LedgerScope, ParentRead};
+
+        let scope = match self {
+            Self::Sandbox => LedgerScope::Sandbox,
+            Self::Workspace { .. } => LedgerScope::Workspace,
+            Self::Credential => LedgerScope::Credential,
+            Self::AgentSlot { workspace, .. } => LedgerScope::AgentSlot(workspace),
         };
-        match self {
-            Self::Sandbox => Ok([0, 0]),
-            Self::Workspace { .. } | Self::Credential => Ok([barrier(Self::Sandbox)?, 0]),
-            Self::AgentSlot { workspace, .. } => Ok([
-                barrier(Self::Sandbox)?,
-                barrier(Self::Workspace {
-                    workspace: workspace.clone(),
-                })?,
-            ]),
+        let read = |parent: Self| {
+            db.query_row(
+                "SELECT barrier,blocked FROM mutation_scopes WHERE scope=?",
+                [parent.key()?],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()
+            .map_err(|_| storage_error())
+        };
+        let mut sandbox = None;
+        let mut workspace = None;
+        loop {
+            match parent_barriers(scope, sandbox, workspace) {
+                ParentRead::Sandbox => sandbox = Some(read(Self::Sandbox)?),
+                ParentRead::Workspace(key) => {
+                    workspace = Some(read(Self::Workspace {
+                        workspace: key.to_owned(),
+                    })?);
+                }
+                ParentRead::Superseded => return Err(parent_superseded()),
+                ParentRead::Ready(root, local) => return Ok([root, local]),
+            }
         }
     }
 }
@@ -95,7 +102,7 @@ pub(crate) enum MutationLifetime {
 }
 
 impl MutationLifetime {
-    // formal: blocked — Project the mutation lifetime and construct the ledger error. | ledger_binding_contract
+    // formal: blocked — Project Home and Runtime binding fields and convert the checked refusal into RuntimeError. | ledger_binding_contract
     pub(super) fn binding(&self, generation: [u8; 8]) -> Result<([u8; 8], Option<&str>)> {
         let boot = match self {
             Self::Home => None,
@@ -105,7 +112,7 @@ impl MutationLifetime {
     }
 }
 
-// formal: blocked — Read the scoped fence from SQLite and map the stale fence refusal. | fence_refusal_contract
+// formal: blocked — Read the scoped fence through rusqlite and convert the checked refusal to the wire error. | fence_refusal_contract
 pub(super) fn check_fence(db: &Connection, scope: &str, accepted: u64) -> Fenced<u64> {
     let current = read_fence(db, scope)?;
     if let Some(current_fence) = stale_fence(accepted, current) {
@@ -114,7 +121,7 @@ pub(super) fn check_fence(db: &Connection, scope: &str, accepted: u64) -> Fenced
     Ok(Ok(current))
 }
 
-// formal: blocked — Read and decode the scoped fence from SQLite. | fence_decoding_contract
+// formal: core — Read the optional SQLite row and preserve the checked absence or decode result. | enforcement::read_stored_fence
 fn read_fence(db: &Connection, scope: &str) -> Result<u64> {
     let current: Option<Vec<u8>> = db
         .query_row(
@@ -124,7 +131,50 @@ fn read_fence(db: &Connection, scope: &str) -> Result<u64> {
         )
         .optional()
         .map_err(|_| storage_error())?;
-    Ok(current.as_deref().map(decode).transpose()?.unwrap_or(0))
+    enforcement::read_stored_fence(current.as_deref()).ok_or_else(invalid)
+}
+
+#[cfg(test)]
+#[test]
+fn stored_fence_sqlite_absence_and_malformed_row_are_distinct() {
+    let db = Connection::open_in_memory().unwrap();
+    db.execute_batch("CREATE TABLE mutation_scopes(scope TEXT PRIMARY KEY, current_fence BLOB)")
+        .unwrap();
+    assert_eq!(read_fence(&db, "scope").unwrap(), 0);
+
+    for invalid_bytes in [b"".as_slice(), &[7], &[0; 8], &[1; 9]] {
+        db.execute(
+            "INSERT OR REPLACE INTO mutation_scopes VALUES (?, ?)",
+            params!["scope", invalid_bytes],
+        )
+        .unwrap();
+        assert_eq!(
+            read_fence(&db, "scope").unwrap_err().code,
+            "mutation_ledger_invalid"
+        );
+    }
+
+    db.execute(
+        "UPDATE mutation_scopes SET current_fence=? WHERE scope=?",
+        params![7u64.to_be_bytes().as_slice(), "scope"],
+    )
+    .unwrap();
+    assert_eq!(read_fence(&db, "scope").unwrap(), 7);
+
+    for invalid_type in [
+        rusqlite::types::Value::Null,
+        rusqlite::types::Value::Integer(7),
+    ] {
+        db.execute(
+            "UPDATE mutation_scopes SET current_fence=? WHERE scope=?",
+            params![invalid_type, "scope"],
+        )
+        .unwrap();
+        assert_eq!(
+            read_fence(&db, "scope").unwrap_err().code,
+            "mutation_ledger_storage_hold"
+        );
+    }
 }
 
 impl Ledger {
@@ -236,7 +286,7 @@ impl Ledger {
     }
 }
 
-// formal: blocked — Apply the ledger disposition in the open SQLite transaction. | ledger_begin_contract
+// formal: blocked — Read and update a rusqlite transaction using the checked ledger entry disposition. | ledger_begin_contract
 fn begin_in_tx(db: &Connection, permit: &MutationPermit) -> Result<MutationEntry> {
     let (state, outcome) = ring::read_outcome(db, permit)?;
     match begin_ledger_entry(state, outcome.is_some()) {
@@ -254,7 +304,7 @@ fn begin_in_tx(db: &Connection, permit: &MutationPermit) -> Result<MutationEntry
     }
 }
 
-// formal: blocked — Refuse zero before consulting scoped and historical authority in SQLite. | fence_refusal_contract
+// formal: blocked — Read rusqlite scope and historical witnesses around the checked zero and stale fence gates. | fence_refusal_contract
 pub(super) fn check_admission<'a>(
     db: &Connection,
     scope: &str,
@@ -306,28 +356,7 @@ pub(super) fn verify_workspace_admission(
     }
 }
 
-/// Bootstrap and batch restore reestablish runtime state on the currently
-/// verified receiver. Their original request remains bound to the same Home.
-// formal: blocked — Project the runtime mutation and SQLite bindings into the receiver rule. | receiver_reexecution_contract
-pub(super) fn allow_receiver_reexecution(
-    mutation: &Mutation,
-    prior: (&[u8], Option<&str>),
-    next: (&[u8], Option<&str>),
-    accepted: u64,
-    current: u64,
-) -> bool {
-    enforcement::allow_receiver_reexecution(
-        matches!(mutation.scope, MutationScope::Sandbox),
-        mutation.action.as_bytes(),
-        accepted,
-        current,
-        prior.0,
-        next.0,
-        prior.1.is_some() && next.1.is_some() && next.1 != prior.1,
-    )
-}
-
-// formal: blocked — Reserve storage and apply the checked reset in SQLite. | receiver_reset_contract
+// formal: blocked — Reserve disk space through the filesystem callback before binding the verified receipt projection to rusqlite. | receiver_update_contract
 pub(super) fn rebind_receiver(
     db: &Connection,
     scope: &str,
@@ -338,17 +367,27 @@ pub(super) fn rebind_receiver(
 ) -> Result<()> {
     // A Started effect still needs reconciliation. Retained terminal receipts
     // were specific to the earlier receiver and cannot be replayed on this one.
-    let state = enforcement::rebind_state(state).ok_or_else(|| {
-        RuntimeError::rejected(
-            "runtime_mutation_outcome_unknown",
-            "resolve the earlier receiver's indeterminate effect before reexecution",
-        )
-    })?;
-    require_reserve()?;
+    let update =
+        enforcement::receiver_update(scope, operation, binding, state).ok_or_else(|| {
+            RuntimeError::rejected(
+                "runtime_mutation_outcome_unknown",
+                "resolve the earlier receiver's indeterminate effect before reexecution",
+            )
+        })?;
+    let update = enforcement::reserve_receiver(update, require_reserve())?;
     db.execute(
-        "UPDATE mutation_receipts SET generation=?,boot_id=?,state=?,terminal_rank=NULL,outcome=NULL
+        "UPDATE mutation_receipts SET generation=?,boot_id=?,state=?,terminal_rank=?,outcome=?
          WHERE scope=? AND operation=?",
-        params![binding.0, binding.1, state, scope, operation],
-    ).map_err(|_| storage_error())?;
+        params![
+            update.generation,
+            update.boot_id,
+            update.state,
+            update.terminal_rank,
+            update.outcome,
+            update.scope,
+            update.operation,
+        ],
+    )
+    .map_err(|_| storage_error())?;
     Ok(())
 }

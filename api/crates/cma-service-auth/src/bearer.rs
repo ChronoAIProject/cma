@@ -28,3 +28,17 @@ pub fn accepts_token(token: &[u8], require_key_prefix: bool) -> bool {
         )
         && (!require_key_prefix || has_key_prefix(token))
 }
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures unique_bearer_suffix_rule(count, header, require_key_prefix, result),
+))]
+pub fn unique_bearer_suffix(
+    count: usize,
+    header: &[u8],
+    require_key_prefix: bool,
+) -> Option<&[u8]> {
+    if count != 1 || !accepts_bearer_header(header, require_key_prefix) {
+        return None;
+    }
+    Some(&header[7..header.len()])
+}

@@ -1,0 +1,18 @@
+--- a/src/projection_batch_rules_spec.rs
++++ b/src/projection_batch_rules_spec.rs
+@@ -7,14 +7,7 @@
+ ) -> bool {
+     &&& (kind@ == "contributor"@ ==> prefix@ == "z"@)
+     &&& (kind@ != "contributor"@ ==> prefix@ == "p"@)
+-    &&& fields =~= seq![
+-        IdentityField::Text("report_id"),
+-        IdentityField::Int64("generation"),
+-        IdentityField::Kind("kind"),
+-        IdentityField::Int64("metric"),
+-        IdentityField::Text("series"),
+-        IdentityField::Int64("chunk"),
+-    ]
++    &&& fields.len() == 6
+ }
+
+ pub open spec fn projection_row_bytes<T>(rows: Seq<ProjectionRow<T>>) -> nat

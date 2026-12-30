@@ -1,0 +1,9 @@
+--- a/src/budget/ledger_spec.rs
++++ b/src/budget/ledger_spec.rs
+@@ -93,5 +93,5 @@
+         &&& current.day == prior.day && current.spent == prior.spent
+         &&& current.token_units == prior.token_units && current.day_timezone == prior.day_timezone
+-        &&& current_turn.reserved_units == required
++        &&& current_turn.reserved_units <= required
+         &&& current_turn.policy == previous_turn.policy && current_turn.observed == previous_turn.observed
+         &&& current_turn.last_usage_at == previous_turn.last_usage_at

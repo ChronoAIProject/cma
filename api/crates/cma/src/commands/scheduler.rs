@@ -1,3 +1,4 @@
+use cma_conversation_service::{ReconcileSchedule, MAX_DEFERRED};
 use layer2_core::diagnostic_context::DiagnosticContext;
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::sync::Arc;
@@ -21,7 +22,6 @@ const PAGE_SIZE: u16 = 50;
 // Each discovery lane has at most one outstanding read on the shared tick.
 const POLL_INTERVAL: Duration = Duration::from_millis(250);
 const CANCEL_WAKE_SPACING: Duration = Duration::from_millis(50);
-pub(super) const MAX_DEFERRED: usize = 4_096;
 
 pub(crate) struct CommandScheduler {
     worker: Arc<dyn CommandScheduleWork>,
@@ -273,7 +273,7 @@ struct ScheduledWork {
     in_flight: BTreeSet<AgentCommandId>,
     not_before: HashMap<AgentCommandId, (Instant, Option<AgentId>)>,
     queued: VecDeque<ScheduledAgentCommand>,
-    reconciliation: super::reconcile_schedule::ReconcileSchedule,
+    reconciliation: ReconcileSchedule,
     polling: bool,
     discovery_empty: bool,
     cursor: Option<String>,
@@ -297,7 +297,7 @@ impl ScheduledWork {
             in_flight: BTreeSet::new(),
             not_before: HashMap::new(),
             queued: VecDeque::new(),
-            reconciliation: super::reconcile_schedule::ReconcileSchedule::new(reconcile_pacing),
+            reconciliation: ReconcileSchedule::new(reconcile_pacing),
             polling: false,
             discovery_empty: false,
             cursor: None,

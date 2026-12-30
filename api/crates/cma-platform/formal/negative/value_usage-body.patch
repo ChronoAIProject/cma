@@ -1,0 +1,9 @@
+--- a/src/budget.rs
++++ b/src/budget.rs
+@@ -148,5 +148,5 @@
+             .ok_or(BudgetError::Unavailable)?;
+         let output_units = output
+-            .checked_mul(self.output_token_units)
++            .checked_mul(self.input_token_units)
+             .ok_or(BudgetError::Unavailable)?;
+         let valued = input_units

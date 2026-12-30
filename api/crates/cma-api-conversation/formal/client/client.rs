@@ -24,11 +24,220 @@ use cma_api_conversation::{
     ReplayRefusal, ResponseOptionRefusal, TailHeader, TailRefusal,
 };
 use cma_api_conversation::{decimal_value, parse_decimal, parse_decimal_bytes, response_id_fields};
+use cma_api_conversation::{
+    previous_response, response_conversation, response_creation_field_allowed,
+    response_message_count_fits, response_model, response_predecessor, response_true_flag,
+    InvalidResponseModel, InvalidResponsePredecessor, PreviousResponseRefusal,
+    ResponseConversationRefusal,
+};
+use cma_api_conversation::{indexed_event_count, IndexedReplayCounts};
+use cma_api_conversation::{
+    conversation_id, first_unsupported_response_field, response_metadata_fits, response_nonblank,
+    response_text_parts, DecodedConversation, DecodedInputMessage, DecodedInputPart,
+    DecodedMessageText, DecodedResponseInput, DecodedResponseOptions, response_create_plan,
+    ResponseCreateRefusal,
+};
 use std::cmp::Ordering;
 use vstd::prelude::*;
 use vstd::string::{is_ascii_spec_bytes, StringSliceAdditionalSpecFns};
 
 verus! {
+    pub fn check_indexed_event_count(counts: &IndexedReplayCounts, includes_tools: bool) {
+        let above = IndexedReplayCounts {
+            messages: 0,
+            nonempty_messages: 0,
+            text_deltas: 9_007_199_254_740_992u64,
+            finished_deltas: 0,
+            open_text_bytes: 0,
+            tool_starts: u64::MAX,
+            tool_finishes: u64::MAX,
+        };
+        let refused = indexed_event_count(&above, false);
+        assert(refused.is_none()); // checks indexed_event_count_rule with check_indexed_event_count in text_and_tool_frames_keep_their_ids_and_order_across_every_indexed_resume
+        let at_ceiling = IndexedReplayCounts { text_deltas: 9_007_199_254_740_991u64, ..above };
+        let accepted = indexed_event_count(&at_ceiling, false);
+        assert(accepted == Some(9_007_199_254_740_991u64));
+        let tool_overflow = indexed_event_count(&at_ceiling, true);
+        assert(tool_overflow.is_none());
+
+        let mixed = IndexedReplayCounts {
+            messages: 3,
+            nonempty_messages: 2,
+            text_deltas: 7,
+            finished_deltas: 1,
+            open_text_bytes: 8,
+            tool_starts: 4,
+            tool_finishes: 3,
+        };
+        let visible = indexed_event_count(&mixed, true);
+        assert(visible == Some(39));
+        let hidden = indexed_event_count(&mixed, false);
+        assert(hidden == Some(25));
+
+        let overflowing_prefix = IndexedReplayCounts {
+            nonempty_messages: 1,
+            text_deltas: u64::MAX,
+            finished_deltas: u64::MAX,
+            ..above
+        };
+        let overflow = indexed_event_count(&overflowing_prefix, false);
+        assert(overflow.is_none());
+        let excessive_finished = IndexedReplayCounts { finished_deltas: 27, ..mixed };
+        let underflow = indexed_event_count(&excessive_finished, true);
+        assert(underflow.is_none());
+
+        let result = indexed_event_count(counts, includes_tools);
+        let ghost prefix = 5 * counts.messages as int + counts.nonempty_messages as int
+            + counts.text_deltas as int + if counts.open_text_bytes != 0 { 2int } else { 0int };
+        if let Some(frames) = result {
+            assert(frames <= 9_007_199_254_740_991u64);
+            assert(prefix <= u64::MAX as int && counts.finished_deltas as int <= prefix);
+            if includes_tools {
+                assert(frames as int + counts.finished_deltas as int
+                    == prefix + 2 * counts.tool_starts as int + 2 * counts.tool_finishes as int);
+            } else {
+                assert(frames as int + counts.finished_deltas as int == prefix);
+            }
+        } else if !includes_tools {
+            assert(prefix > u64::MAX as int || counts.finished_deltas as int > prefix
+                || prefix > counts.finished_deltas as int + 9_007_199_254_740_991int);
+        }
+    }
+
+    pub fn check_previous_response(non_null: bool, body: bool, path: bool) {
+        let alias = previous_response(true, false, true);
+        assert(alias == Err(PreviousResponseRefusal::ConversationConflict)); // checks previous_response_rule with check_previous_response in responses_v2_previous_response_and_conversation_keep_typed_refusal_order
+        let unsupported = previous_response(true, false, false);
+        assert(unsupported == Err(PreviousResponseRefusal::Unsupported));
+        let absent = previous_response(false, true, true);
+        assert(absent.is_ok());
+
+        let result = previous_response(non_null, body, path);
+        assert(result.is_ok() == !non_null);
+        if non_null && (body || path) {
+            assert(result == Err(PreviousResponseRefusal::ConversationConflict));
+        }
+    }
+
+    pub fn check_response_conversation(body: Option<Option<&str>>, path: Option<&str>) {
+        proof! {
+            reveal_strlit("agt_one");
+            reveal_strlit("agt_two");
+        }
+        let conflict = response_conversation(Some(Some("agt_one")), Some("agt_two"));
+        assert(conflict == Err(ResponseConversationRefusal::AliasMismatch)); // checks response_conversation_rule with check_response_conversation in responses_v2_previous_response_and_conversation_keep_typed_refusal_order
+        let omitted = response_conversation(None, Some("agt_one"));
+        assert(omitted == Ok("agt_one"));
+        let invalid = response_conversation(Some(None), Some("agt_one"));
+        assert(invalid == Err(ResponseConversationRefusal::Invalid));
+        let missing = response_conversation(None, None);
+        assert(missing == Err(ResponseConversationRefusal::Required));
+
+        let selected = response_conversation(body, path);
+        if let Ok(id) = selected {
+            if let Some(path_id) = path {
+                assert(id@ == path_id@);
+            }
+            if let Some(Some(requested)) = body {
+                assert(id == requested);
+            }
+        }
+        assert((selected == Err(ResponseConversationRefusal::Required)) == (body.is_none() && path.is_none()));
+        assert((selected == Err(ResponseConversationRefusal::Invalid)) == (body == Some(None)));
+    }
+
+    pub fn check_response_predecessor(decoded: Option<Option<u64>>, has_answer_context: bool) {
+        let too_large = response_predecessor(Some(Some(9_223_372_036_854_775_808u64)), false);
+        assert(too_large == Err(InvalidResponsePredecessor)); // checks response_predecessor_rule with check_response_predecessor in responses_v2_predecessor_must_fit_a_positive_signed_turn_without_an_answer
+        let last = response_predecessor(Some(Some(9_223_372_036_854_775_807u64)), false);
+        assert(last == Ok(Some(9_223_372_036_854_775_807u64)));
+        let mixed = response_predecessor(Some(Some(1)), true);
+        assert(mixed == Err(InvalidResponsePredecessor));
+        let append = response_predecessor(None, true);
+        assert(append == Ok(None));
+
+        let result = response_predecessor(decoded, has_answer_context);
+        assert((result == Ok(None)) == decoded.is_none());
+        if let Ok(Some(turn)) = result {
+            assert(!has_answer_context && 0 < turn <= i64::MAX as u64);
+            assert(decoded == Some(Some(turn)));
+        }
+    }
+
+    pub fn check_response_message_count(count: usize) {
+        let multiple = response_message_count_fits(2);
+        assert(!multiple); // checks response_message_count_rule with check_response_message_count in responses_v2_checks_decoded_metadata_and_message_before_turn_order
+        let single = response_message_count_fits(1);
+        assert(single);
+        let empty = response_message_count_fits(0);
+        assert(!empty);
+
+        let accepted = response_message_count_fits(count);
+        assert(accepted == (count == 1));
+    }
+
+    pub fn check_response_creation_field(field: &str) {
+        proof! {
+            reveal_strlit("previous_response_ids");
+            reveal_strlit("previous_response_id");
+            reveal_strlit("conversation");
+            reveal_strlit("input");
+            reveal_strlit("stream");
+            reveal_strlit("metadata");
+            reveal_strlit("event_context");
+            reveal_strlit("answer_context");
+            reveal_strlit("after_turn_sequence");
+            reveal_strlit("task_acceptance");
+            reveal_strlit("model");
+            reveal_strlit("store");
+        }
+        let unknown = response_creation_field_allowed("previous_response_ids");
+        assert(!unknown); // checks response_creation_field_rule with check_response_creation_field in responses_v2_creation_shape_keeps_field_and_flag_refusals
+        let conversation = response_creation_field_allowed("conversation");
+        assert(conversation);
+
+        let accepted = response_creation_field_allowed(field);
+        if accepted {
+            assert(field@.len() >= 5);
+            assert(field@ != "previous_response_ids"@);
+        }
+    }
+
+    pub fn check_response_flag(decoded: Option<Option<bool>>, required: bool) {
+        let absent_stream = response_true_flag(None, true);
+        assert(!absent_stream); // checks response_flag_rule with check_response_flag in responses_v2_creation_shape_keeps_field_and_flag_refusals
+        let absent_store = response_true_flag(None, false);
+        assert(absent_store);
+        let false_store = response_true_flag(Some(Some(false)), false);
+        assert(!false_store);
+        let nonboolean = response_true_flag(Some(None), false);
+        assert(!nonboolean);
+        let true_stream = response_true_flag(Some(Some(true)), true);
+        assert(true_stream);
+
+        let accepted = response_true_flag(decoded, required);
+        if let Some(value) = decoded {
+            assert(accepted == (value == Some(true)));
+        } else {
+            assert(accepted == !required);
+        }
+    }
+
+    pub fn check_response_model(decoded: Option<Option<u64>>) {
+        let invalid = response_model::<u64>(Some(None));
+        assert(invalid == Err(InvalidResponseModel)); // checks response_model_rule with check_response_model in responses_v2_creation_shape_keeps_field_and_flag_refusals
+        let omitted = response_model::<u64>(None);
+        assert(omitted == Ok(None));
+        let named = response_model(Some(Some(5u64)));
+        assert(named == Ok(Some(5)));
+
+        let result = response_model(decoded);
+        assert(result.is_err() == (decoded == Some(None)));
+        if let Ok(Some(model)) = result {
+            assert(decoded == Some(Some(model)));
+        }
+    }
+
     pub fn check_agent_tail_read(event_wake: bool, follow: bool, after: u64, head: u64, catch_up: bool) {
         let pending = agent_tail_read(true, true, 12, 12, true);
         assert(pending == AgentTailRead::Read); // checks agent_tail_read_rule with check_agent_tail_read in lagged_subscription_recovers_durably_then_reports_gap
@@ -646,46 +855,52 @@ verus! {
     }
 
     pub fn check_binding_resolution(
-        subject: &str, owner_subject: &str, same_authorization: bool,
+        subject: &str, owner_subject: &str, grants: &[u8], owner_grants: &[u8],
         generation: u64, expected: Option<u64>, requested: u64, event: Option<u64>,
     ) {
         proof! {
             reveal_strlit("owner");
             reveal_strlit("other");
         }
-        let owner = StoredBindingOwner { subject: "owner", generation: 7 };
+        let wanted = [2u8, 4u8];
+        let different = [2u8, 7u8];
+        let owner = StoredBindingOwner { subject: "owner", authorization: &wanted, generation: 7 };
         let foreign = binding_resolution(
-            BindingCaller { subject: "other", same_authorization: true },
+            BindingCaller { subject: "other", authorization: &wanted },
             owner, Some(7), 23u64, Some(91u64),
         );
         assert(foreign.is_err());
         let stale = binding_resolution(
-            BindingCaller { subject: "owner", same_authorization: true },
-            StoredBindingOwner { subject: "owner", generation: 7 }, Some(6), 23u64, Some(91u64),
+            BindingCaller { subject: "owner", authorization: &wanted },
+            StoredBindingOwner { subject: "owner", authorization: &wanted, generation: 7 },
+            Some(6), 23u64, Some(91u64),
         );
         assert(stale.is_err());
         let different_authority = binding_resolution(
-            BindingCaller { subject: "owner", same_authorization: false },
-            StoredBindingOwner { subject: "owner", generation: 7 }, Some(7), 23u64, Some(91u64),
+            BindingCaller { subject: "owner", authorization: &different },
+            StoredBindingOwner { subject: "owner", authorization: &wanted, generation: 7 },
+            Some(7), 23u64, Some(91u64),
         );
-        assert(different_authority.is_err());
+        assert(different_authority.is_err()); // checks binding_resolution_rule with check_binding_resolution in binding_conceals_matching_subject_with_a_different_capability_set
         let exact = binding_resolution(
-            BindingCaller { subject: "owner", same_authorization: true },
-            StoredBindingOwner { subject: "owner", generation: 7 }, Some(7), 23u64, Some(91u64),
+            BindingCaller { subject: "owner", authorization: &wanted },
+            StoredBindingOwner { subject: "owner", authorization: &wanted, generation: 7 },
+            Some(7), 23u64, Some(91u64),
         );
-        assert(exact == Ok(BindingResolution::ResolveThenBind(23, 91))); // checks binding_resolution_rule with check_binding_resolution in binding_aliases_and_agent_ids_share_receipts_and_conceal_foreign_conversations
+        assert(exact == Ok(BindingResolution::ResolveThenBind(23, 91)));
         let direct = binding_resolution::<u64, u64>(
-            BindingCaller { subject: "owner", same_authorization: true },
-            StoredBindingOwner { subject: "owner", generation: 7 }, None, 23, None,
+            BindingCaller { subject: "owner", authorization: &wanted },
+            StoredBindingOwner { subject: "owner", authorization: &wanted, generation: 7 },
+            None, 23, None,
         );
         assert(direct == Ok(BindingResolution::Resolve(23)));
 
         let plan = binding_resolution(
-            BindingCaller { subject, same_authorization },
-            StoredBindingOwner { subject: owner_subject, generation },
+            BindingCaller { subject, authorization: grants },
+            StoredBindingOwner { subject: owner_subject, authorization: owner_grants, generation },
             expected, requested, event,
         );
-        assert(plan.is_ok() == (subject@ == owner_subject@ && same_authorization
+        assert(plan.is_ok() == (subject@ == owner_subject@ && grants@ == owner_grants@
             && (expected.is_none() || expected == Some(generation))));
         if plan.is_ok() {
             if let Some(original) = event {
@@ -1066,5 +1281,139 @@ verus! {
                     _ => true,
                 } by { assert(!model_turn_matches(rows@[i], turn)); }
         }
+    }
+
+    pub fn check_response_nonblank(text: Option<&str>) {
+        proof! {
+            reveal_strlit("");
+            reveal_strlit("a");
+            assert(!"a"@[0].is_whitespace());
+            assert(exists|i: int| 0 <= i < "a"@.len() && !(#[trigger] "a"@[i]).is_whitespace());
+        }
+        let absent = response_nonblank(None);
+        assert(absent.is_none());
+        let empty = response_nonblank(Some(""));
+        assert(empty.is_none()); // checks response_nonblank_rule with check_response_nonblank in responses_v2_rejects_shapes_and_later_invalid_values
+        let kept = response_nonblank(Some("a"));
+        assert(kept == Some("a"));
+        let observed = response_nonblank(text);
+        if let Some(original) = observed {
+            assert(text == Some(original));
+            assert(exists|i: int| 0 <= i < original@.len() && !(#[trigger] original@[i]).is_whitespace());
+        } else if let Some(original) = text {
+            assert(forall|i: int| 0 <= i < original@.len() ==> (#[trigger] original@[i]).is_whitespace());
+        }
+    }
+
+    pub fn check_conversation_shape() {
+        proof! {
+            reveal_strlit("agent");
+            assert(!"agent"@[0].is_whitespace());
+            assert(exists|i: int| 0 <= i < "agent"@.len() && !(#[trigger] "agent"@[i]).is_whitespace());
+        }
+        let too_many = conversation_id(DecodedConversation::Object {fields: 2, id: Some("agent")});
+        assert(too_many.is_none()); // checks conversation_shape_rule with check_conversation_shape in responses_v2_rejects_shapes_and_later_invalid_values
+        let no_string = conversation_id(DecodedConversation::Object {fields: 1, id: None});
+        assert(no_string.is_none());
+        let exact = conversation_id(DecodedConversation::Object {fields: 1, id: Some("agent")});
+        assert(exact == Some("agent"));
+    }
+
+    pub fn check_response_field_coverage() {
+        proof! {
+            reveal_strlit("input"); reveal_strlit("unknown"); reveal_strlit("extra");
+            reveal_strlit("conversation"); reveal_strlit("previous_response_id");
+            reveal_strlit("stream"); reveal_strlit("metadata"); reveal_strlit("event_context");
+            reveal_strlit("answer_context"); reveal_strlit("after_turn_sequence");
+            reveal_strlit("task_acceptance"); reveal_strlit("model"); reveal_strlit("store");
+        }
+        let unsupported = ["input", "unknown", "extra"];
+        let bad = first_unsupported_response_field(&unsupported);
+        assert(unsupported@[0] == "input" && unsupported@[1] == "unknown" && unsupported@[2] == "extra");
+        assert(bad == Some(1)); // checks first_response_field_rule with check_response_field_coverage in responses_v2_rejects_shapes_and_later_invalid_values
+        let accepted = ["input", "stream"];
+        let allowed = first_unsupported_response_field(&accepted);
+        assert(accepted@[0] == "input" && accepted@[1] == "stream");
+        assert(allowed.is_none());
+    }
+
+    pub fn check_response_metadata_coverage(pairs: &[(usize, usize)]) {
+        let invalid = [(64usize, 512usize), (1usize, 513usize)];
+        let bad = response_metadata_fits(&invalid);
+        assert(invalid@[1].1 == 513);
+        assert(!bad); // checks response_metadata_rule with check_response_metadata_coverage in responses_v2_rejects_shapes_and_later_invalid_values
+        let valid = [(64usize, 512usize), (1usize, 2usize)];
+        let allowed = response_metadata_fits(&valid);
+        assert(valid@[0] == (64usize, 512usize) && valid@[1] == (1usize, 2usize));
+        assert forall|i: int| 0 <= i < valid@.len() implies
+            (#[trigger] valid@[i]).0 <= 64 && valid@[i].1 <= 512 by {
+                if i == 0 { assert(valid@[i] == valid@[0]); }
+                else { assert(valid@[i] == valid@[1]); }
+            }
+        assert(allowed);
+        let accepted = response_metadata_fits(pairs);
+        if accepted {
+            assert(pairs@.len() <= 16);
+            assert forall|i: int| 0 <= i < pairs@.len() implies
+                (#[trigger] pairs@[i]).0 <= 64 && pairs@[i].1 <= 512 by {};
+        }
+    }
+
+    pub fn check_response_create_plan() {
+        proof! {
+            reveal_strlit("agent");
+            reveal_strlit("model");
+            assert(!"model"@[0].is_whitespace());
+            assert(exists|i: int| 0 <= i < "model"@.len() && !(#[trigger] "model"@[i]).is_whitespace());
+        }
+        let fields = [];
+        let missing_stream = response_create_plan(DecodedResponseOptions {
+            fields: &fields, has_previous_response: false, path_agent: Some("agent"),
+            conversation: None, stream: None, model: Some(None), store: Some(Some(false)),
+        });
+        assert(matches!(missing_stream, Err(ResponseCreateRefusal::Stream))); // checks response_create_plan_rule with check_response_create_plan in responses_v2_rejects_shapes_and_later_invalid_values
+        let invalid_model = response_create_plan(DecodedResponseOptions {
+            fields: &fields, has_previous_response: false, path_agent: Some("agent"),
+            conversation: None, stream: Some(Some(true)), model: Some(None), store: Some(Some(false)),
+        });
+        assert(matches!(invalid_model, Err(ResponseCreateRefusal::Model)));
+        let valid = response_create_plan(DecodedResponseOptions {
+            fields: &fields, has_previous_response: false, path_agent: Some("agent"),
+            conversation: None, stream: Some(Some(true)), model: Some(Some("model")), store: None,
+        });
+        assert(match valid {
+            Ok(plan) => plan.agent == "agent" && plan.model == Some("model"),
+            Err(_) => false,
+        });
+    }
+
+    pub fn check_response_text_coverage() {
+        proof! { reveal_strlit("user"); reveal_strlit("input_text"); }
+        let first = DecodedInputPart { fields: 2, kind: Some("input_text"), text: Some("one") };
+        let second = DecodedInputPart { fields: 2, kind: Some("input_text"), text: Some("two") };
+        let invalid = DecodedInputPart { fields: 2, kind: Some("input_text"), text: None };
+        let parts = [first, invalid];
+        let message = DecodedInputMessage { fields: 2, role: Some("user"), kind: None,
+            content: DecodedMessageText::Parts(&parts) };
+        let bad = response_text_parts(DecodedResponseInput::Messages { count: 1, first: Some(message) });
+        assert(parts@[1] == invalid);
+        assert(bad.is_none()); // checks response_text_parts_rule with check_response_text_coverage in responses_v2_rejects_shapes_and_later_invalid_values
+        let accepted_parts = [first, second];
+        let accepted = DecodedInputMessage { fields: 2, role: Some("user"), kind: None,
+            content: DecodedMessageText::Parts(&accepted_parts) };
+        let exact = response_text_parts(DecodedResponseInput::Messages { count: 1, first: Some(accepted) });
+        assert(accepted_parts@[0] == first && accepted_parts@[1] == second);
+        assert forall|i: int| 0 <= i < accepted_parts@.len() implies {
+            let part = #[trigger] accepted_parts@[i];
+            part.fields == 2 && part.kind == Some("input_text") && part.text.is_some()
+        } by {
+            if i == 0 { assert(accepted_parts@[i] == first); }
+            else { assert(accepted_parts@[i] == second); }
+        }
+        assert(exact.is_some());
+        assert(exact.unwrap()@[0] == "one" && exact.unwrap()@[1] == "two");
+        assert(exact.unwrap()@ =~= seq!["one", "two"]);
+        let many = response_text_parts(DecodedResponseInput::Messages { count: 2, first: Some(accepted) });
+        assert(many.is_none());
     }
 }

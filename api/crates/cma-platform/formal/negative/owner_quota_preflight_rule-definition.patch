@@ -1,0 +1,9 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -214,5 +214,5 @@
+     let valid_revision = revision is None || revision->Some_0 < 9_007_199_254_740_991;
+     match result {
+-        Ok(chosen) => valid_owner && valid_revision && store == Some(chosen),
++        Ok(chosen) => valid_owner && store == Some(chosen),
+         Err(OwnerQuotaRefusal::InvalidOwner) => !valid_owner,
+         Err(OwnerQuotaRefusal::InvalidRevision) => valid_owner && !valid_revision,

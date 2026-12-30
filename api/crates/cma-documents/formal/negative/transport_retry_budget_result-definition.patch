@@ -1,0 +1,7 @@
+--- a/src/rules/http_spec.rs
++++ b/src/rules/http_spec.rs
+@@ -24,3 +24,3 @@
+ pub open spec fn transport_retry_budget_result(remaining_nanos: u128, result: bool) -> bool {
+-    result == (remaining_nanos >= 3_000_000_000)
++    remaining_nanos >= 3_000_000_000 ==> result
+ }

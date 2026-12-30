@@ -559,13 +559,9 @@ fn operator_pause_idle_now_requires_complete_pinned_roster() {
             assert_eq!(ordinary.outcome, SandboxMaintenanceOutcome::NotEligible);
             assert_eq!(ordinary.refusal, Some(InactivityPauseRefusal::PolicyGrace));
             let durable = Arc::new(
-                crate::store::activity::MongoActivityStore::open(
-                    &client,
-                    &name,
-                    std::time::Duration::from_secs(86400),
-                )
-                .await
-                .unwrap(),
+                crate::store::activity::open(&client, &name, std::time::Duration::from_secs(86400))
+                    .await
+                    .unwrap(),
             );
             let probe = Arc::new(IntentProbe {
                 durable: durable.clone(),

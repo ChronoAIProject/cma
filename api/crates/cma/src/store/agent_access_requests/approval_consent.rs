@@ -105,6 +105,7 @@ pub(super) async fn read_parent(
             "_id": sandbox.id.as_str(),
             "owner": sandbox.owner.as_str(),
             "revision": revision,
+            "document_schema_version": DOCUMENT_SCHEMA_VERSION,
         }))
         .projection(doc! { CONSENTS: 1 })
         .session(session)

@@ -1,0 +1,7 @@
+--- a/src/permission_selection.rs
++++ b/src/permission_selection.rs
+@@ -27,3 +27,3 @@
+ pub fn translate_observed_permission(outcome: Option<&str>, option: Option<&str>) -> &'static str {
+-    let selected = matches!(outcome, Some(value) if value == "selected");
++    let selected = matches!(outcome, Some(value) if value != "selected");
+     translate_permission_selection(selected, option)

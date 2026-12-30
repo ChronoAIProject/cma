@@ -1,0 +1,7 @@
+--- a/src/rules/mongo_write_spec.rs
++++ b/src/rules/mongo_write_spec.rs
+@@ -21,3 +21,3 @@
+     &&& (result is AbortAndRetry) == (staged == Err(WriteFailure::Driver { confirmed_retry: true }))
+-    &&& staged == Ok(false) ==> result == DocumentWriteAction::AbortAndReturn(Ok(false))
++    &&& staged == Ok(false) ==> result is AbortAndReturn
+     &&& staged == Err(WriteFailure::Driver { confirmed_retry: false })

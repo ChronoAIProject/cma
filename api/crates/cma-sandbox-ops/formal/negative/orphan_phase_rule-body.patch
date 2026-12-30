@@ -1,0 +1,9 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -745,5 +745,5 @@
+         matches!(
+             self,
+-            Self::OrphanInventory | Self::OrphanAuthority | Self::Runtimes | Self::HomeInventory
++            Self::Inventory | Self::OrphanInventory | Self::OrphanAuthority | Self::Runtimes | Self::HomeInventory
+         )
+     }

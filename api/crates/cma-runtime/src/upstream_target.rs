@@ -1,7 +1,9 @@
 use axum::http::Uri;
-use cma_runtime::admission::github_route_matches;
-use cma_runtime::enforcement::{exact_bytes, platform_service_matches, unique_platform_service};
-use cma_runtime::proxy_path::{has_percent, unsafe_path};
+use cma_runtime::proxy_path::unsafe_path;
+use cma_runtime::upstream_route::{
+    managed_query_pair, platform_endpoint, platform_path, select_platform_service, PlatformPath,
+    PlatformService,
+};
 
 use crate::failure::{Result, RuntimeError};
 
@@ -69,89 +71,68 @@ impl TargetBase {
         )
     }
 
-    // formal: blocked — Parse and build the service URL around the proved selector rules. | platform_service_contract
+    // formal: blocked — http::Uri and url::Url materialize the exact platform_path, select_platform_service and platform_endpoint plans. | platform_route_path_contract
     pub(crate) fn join_selected_platform(
         &self,
         uri: &Uri,
         route: &cma_runtime_wire::runtime::GithubCredentialRoute,
     ) -> Result<url::Url> {
-        if unsafe_path(uri.path()) {
-            return self.join(uri);
-        }
-        let path = uri.path().trim_start_matches('/');
-        let proxy_path = path
-            .strip_prefix("api/v1/proxy/")
-            .or_else(|| path.strip_prefix("proxy/"));
-        let Some(proxy_path) = proxy_path else {
-            if has_percent(path.as_bytes()) {
-                return Err(unproved_service());
-            }
-            return self.join(uri);
+        let (named, selector, suffix, query) = match platform_path(uri.path(), uri.query()) {
+            PlatformPath::Ordinary => return self.join(uri),
+            PlatformPath::Unproved => return Err(unproved_service()),
+            PlatformPath::Selected {
+                named,
+                selector,
+                suffix,
+                query,
+            } => (named, selector, suffix, query),
         };
-        let (named, path) = match proxy_path.strip_prefix("s/") {
-            Some(path) => (true, path),
-            None => (false, proxy_path),
-        };
-        let (selector, suffix) = path.split_once('/').unwrap_or((path, ""));
-        let (prefix, service_id) = if github_route_matches(
-            selector.as_bytes(),
+        let services: Vec<_> = route
+            .other_services
+            .iter()
+            .map(|service| PlatformService {
+                slug: &service.slug,
+                service_id: &service.service_id,
+                catalog: service.catalog_id.as_deref(),
+            })
+            .collect();
+        let selected = select_platform_service(
+            selector,
             named,
-            route.catalog_id.as_bytes(),
-            route.service_id.as_bytes(),
-        ) {
-            (
-                format!("/api/v1/proxy/{}", route.catalog_id),
-                route.service_id.as_str(),
-            )
-        } else {
-            let mut services = route.other_services.iter().filter(|service| {
-                platform_service_matches(
-                    selector.as_bytes(),
-                    named,
-                    service.slug.as_bytes(),
-                    service.service_id.as_bytes(),
-                    service.catalog_id.as_deref().map(str::as_bytes),
-                )
-            });
-            let service = unique_platform_service(services.next(), services.next())
-                .ok_or_else(unproved_service)?;
-            let prefix = match &service.catalog_id {
-                Some(catalog) => format!("/api/v1/proxy/{catalog}"),
-                None => format!("/api/v1/proxy/s/{}", service.slug),
-            };
-            (prefix, service.service_id.as_str())
-        };
-        let mut endpoint = format!("/{suffix}");
-        if let Some(query) = uri.query() {
-            endpoint.push('?');
-            endpoint.push_str(query);
-        }
+            (&route.catalog_id, &route.service_id),
+            &services,
+        )
+        .ok_or_else(unproved_service)?;
+        let (base, endpoint) = platform_endpoint(
+            self.base_path.as_bytes(),
+            &selected,
+            suffix,
+            query.map(str::as_bytes),
+        );
+        let endpoint = std::str::from_utf8(&endpoint).map_err(|_| unproved_service())?;
         self.join_selected(
             &endpoint.parse().map_err(|_| unproved_service())?,
-            format!("{}{prefix}", self.base_path),
-            service_id,
+            String::from_utf8(base).map_err(|_| unproved_service())?,
+            selected.service_id,
         )
     }
 
-    // formal: blocked — Read decoded URL query pairs before attaching the proved service selector. | exact_bytes_contract
+    // formal: blocked — url::Url decodes the query pairs and appends the exact managed_query_pair. | managed_query_pair_contract
     fn join_selected(&self, uri: &Uri, base_path: String, service_id: &str) -> Result<url::Url> {
         let mut target = Self {
             url: self.url.clone(),
             base_path,
         }
         .join(uri)?;
-        if target
-            .query_pairs()
-            .any(|(key, _)| exact_bytes(key.as_bytes(), b"_nyxid_via"))
-        {
+        let keys: Vec<_> = target.query_pairs().map(|(key, _)| key).collect();
+        let key_bytes: Vec<_> = keys.iter().map(|key| key.as_bytes()).collect();
+        let Some((key, value)) = managed_query_pair(&key_bytes, service_id) else {
             return Err(RuntimeError::rejected(
                 "proxy_github_selector_supplied",
                 "service connection selection is managed by the Sandbox",
             ));
-        }
-        target
-            .query_pairs_mut()
-            .append_pair("_nyxid_via", service_id);
+        };
+        target.query_pairs_mut().append_pair(key, value);
         Ok(target)
     }
 }

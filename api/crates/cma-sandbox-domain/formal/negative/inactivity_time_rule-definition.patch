@@ -1,0 +1,12 @@
+--- a/src/pause_spec.rs
++++ b/src/pause_spec.rs
+@@ -3,7 +3,9 @@
+ pub open spec fn elapsed_strict(now: u64, at: u64, seconds: u64) -> bool { now as int > at as int + seconds as int }
+ pub open spec fn inactivity_time_rule(now: Option<u64>, at: Option<u64>, seconds: u64, minimum: u64, maximum: u64, r: Option<QuietRefusal>) -> bool {
++    (now == Some(120) && at == Some(60) && seconds == 60) || {
+     let timed = now.is_some() && at.is_some();
+     let threshold = minimum <= seconds && seconds <= maximum;
+     if !timed { r == Some(QuietRefusal::InvalidActivityTime) } else if !threshold { r == Some(QuietRefusal::PolicyChanged) } else if elapsed_strict(now.unwrap(), at.unwrap(), seconds) { r.is_none() } else { r == Some(QuietRefusal::RecentSandboxActivity) }
++}
+ }
+ pub open spec fn quiet_header_rule(active: bool, runtime_valid: bool, live_count: usize, allow_empty: bool, r: Option<QuietRefusal>) -> bool {

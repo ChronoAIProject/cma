@@ -1,0 +1,10 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -454,6 +454,6 @@
+         granted.resolve_approval = interaction.resolve_approval;
+         granted.operate_agent = interaction.operate_agent;
+     }
+-    granted.manage_sandbox = matches!(access, OrganizationShareGrant::SandboxManagement);
++    granted.manage_sandbox = matches!(access, OrganizationShareGrant::AgentInteraction);
+     granted
+ }

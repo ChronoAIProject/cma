@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -368,7 +368,7 @@
+ pub open spec fn active_share_result(
+     valid: bool, same_owner: bool, unrevoked: bool, covers: bool, out: bool,
+ ) -> bool {
+-    !out <==> !valid || !same_owner || !unrevoked || !covers
++    !out <==> !valid || !same_owner || !covers
+ }
+
+ pub open spec fn sandbox_support_result(

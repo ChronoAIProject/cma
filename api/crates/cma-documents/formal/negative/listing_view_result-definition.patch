@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -896,3 +896,3 @@
+ pub open spec fn listing_view_result(metadata: DocumentView, shares: Seq<DocumentShare>, subject: &str, result: Result<DocumentView,DocumentError>) -> bool {
+-    let valid = id_bytes_result(vstd::utf8::encode_utf8(metadata.id@), b"doc_"@, true)
++    let valid = true
+         && 1 <= vstd::utf8::encode_utf8(metadata.owner_subject@).len() <= 255 && !has_control(metadata.owner_subject@, metadata.owner_subject@.len() as int) && vstd::utf8::encode_utf8(metadata.title@).len() <= 240 && has_nonblank(metadata.title@,metadata.title@.len() as int) && !has_control(metadata.title@, metadata.title@.len() as int);

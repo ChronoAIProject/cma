@@ -7,6 +7,9 @@
 //! committed state and falls back to the full 3-RTT `tx_promote_lane_candidate_impl`.
 
 use cma_am_mongo_primitives::guarded::lifecycle_admission_filter;
+use cma_pools::promotion_writes::{
+    distinct_predecessor, plan_drain, plan_writes, valid_request, PromotionWrite,
+};
 use cma_pools::warm_pool::{select_promotion_lease, PromotionLeaseAction};
 use layer2_core::warm_pool::{WarmPoolMode, WarmPoolStatus, LANE_RELEASE_ACTIVE_STATUS};
 use mongodb::{
@@ -42,10 +45,11 @@ impl MongoWarmPoolV2Store {
         input: &PromoteLaneCandidateInput,
         current_lane: &LaneReleaseDoc,
     ) -> Result<Option<LanePromotionOutcome>, WarmPoolV2StoreError> {
-        if input.candidate_pool_id.is_empty()
-            || input.owner_member.is_empty()
-            || input.cooldown_ms < 0
-        {
+        if !valid_request(
+            &input.candidate_pool_id,
+            &input.owner_member,
+            input.cooldown_ms,
+        ) {
             return Ok(None);
         }
         // Only take the speculative 2-RTT path for same-owner promotions where
@@ -97,17 +101,13 @@ impl MongoWarmPoolV2Store {
             "candidate": Bson::Null,
             "updated_at_ms": input.now_ms,
         };
-        let superseded_drain = superseded_pool_id
-            .as_deref()
-            .filter(|old| *old != input.candidate_pool_id.as_str())
-            .map(|old| {
-                let eligible_after = input
-                    .now_ms
-                    .checked_add(input.cooldown_ms)
-                    .ok_or(WarmPoolV2StoreError::Invalid("retire_eligible_after_ms"))?;
-                Ok::<(&str, i64), WarmPoolV2StoreError>((old, eligible_after))
-            })
-            .transpose()?;
+        let superseded_drain =
+            distinct_predecessor(superseded_pool_id.as_deref(), &input.candidate_pool_id)
+                .map(|old| {
+                    plan_drain(old, (), input.now_ms, input.cooldown_ms)
+                        .map_err(|_| WarmPoolV2StoreError::Invalid("retire_eligible_after_ms"))
+                })
+                .transpose()?;
 
         promoted_release.op_lease = Some(lease.clone());
         if promoted_release.validate().is_err() {
@@ -120,58 +120,57 @@ impl MongoWarmPoolV2Store {
         let now_ms = input.now_ms;
         let build_models = || -> Result<(Vec<WriteModel>, i64), WarmPoolV2StoreError> {
             let mut models: Vec<WriteModel> = Vec::with_capacity(3);
-            models.push(
-                UpdateOneModel::builder()
-                    .namespace(lane_ns.clone())
-                    .filter(lane_filter.clone())
-                    .update(doc! { "$set": lane_set.clone() })
-                    .build()
-                    .into(),
-            );
-            models.push(
-                UpdateOneModel::builder()
-                    .namespace(targets_ns.clone())
-                    .filter(doc! {
-                        "_id": &input.candidate_pool_id,
-                        "status": WarmPoolStatus::Preparing.as_str(),
-                        "mode": WarmPoolMode::LaneDefault.as_str(),
-                        "lane_machine": lane_machine,
-                        "image": &active_image,
-                    })
-                    .update(doc! {
-                        "$set": {
-                            "status": WarmPoolStatus::Active.as_str(),
-                            "updated_at_ms": now_ms,
-                        }
-                    })
-                    .build()
-                    .into(),
-            );
-            if let Some((old_pool_id, eligible_after)) = superseded_drain {
-                models.push(
-                    UpdateOneModel::builder()
+            for write in plan_writes(Some(WarmPoolStatus::Preparing), superseded_drain)
+                .into_iter()
+                .flatten()
+            {
+                let model = match write {
+                    PromotionWrite::PublishLane => UpdateOneModel::builder()
+                        .namespace(lane_ns.clone())
+                        .filter(lane_filter.clone())
+                        .update(doc! { "$set": lane_set.clone() })
+                        .build(),
+                    PromotionWrite::Activate { from, to } => UpdateOneModel::builder()
                         .namespace(targets_ns.clone())
                         .filter(doc! {
-                            "_id": old_pool_id,
+                            "_id": &input.candidate_pool_id,
+                            "status": from.as_str(),
+                            "mode": WarmPoolMode::LaneDefault.as_str(),
+                            "lane_machine": lane_machine,
+                            "image": &active_image,
+                        })
+                        .update(doc! {
+                            "$set": { "status": to.as_str(), "updated_at_ms": now_ms }
+                        })
+                        .build(),
+                    PromotionWrite::Drain {
+                        pool,
+                        to,
+                        target_replicas,
+                        revision_delta,
+                    } => UpdateOneModel::builder()
+                        .namespace(targets_ns.clone())
+                        .filter(doc! {
+                            "_id": pool.pool_id,
                             "status": {
                                 "$in": [
                                     WarmPoolStatus::Preparing.as_str(),
                                     WarmPoolStatus::Active.as_str(),
-                                ]
+                                ],
                             },
                         })
                         .update(doc! {
                             "$set": {
-                                "status": WarmPoolStatus::Draining.as_str(),
-                                "target_replicas": 0_i64,
-                                "retire_eligible_after_ms": eligible_after,
+                                "status": to.as_str(),
+                                "target_replicas": target_replicas,
+                                "retire_eligible_after_ms": pool.eligible_after_ms,
                                 "updated_at_ms": now_ms,
                             },
-                            "$inc": { "revision": 1_i64 },
+                            "$inc": { "revision": revision_delta },
                         })
-                        .build()
-                        .into(),
-                );
+                        .build(),
+                };
+                models.push(model.into());
             }
             let expected = i64::try_from(models.len())
                 .map_err(|_| WarmPoolV2StoreError::Invalid("promote_bulk_len"))?;

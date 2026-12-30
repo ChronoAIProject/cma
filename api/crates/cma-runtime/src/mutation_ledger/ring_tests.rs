@@ -493,3 +493,25 @@ async fn v4_retained_receipt_uses_the_serialized_origin_key_and_current_fence() 
     assert_eq!(envelope, FencedReceipt::new(2, receipt));
     ledger.close().await.unwrap();
 }
+
+#[tokio::test]
+async fn v4_replay_retains_first_rank_after_a_later_admission() {
+    let fixture = Fixture::new();
+    let ledger = fixture.open(true).await;
+    let scope = slot("rank");
+    let first = mutation(scope.clone(), 1, "mutate");
+    let second = mutation(scope, 2, "mutate");
+    let first_permit = permit(&ledger, 1, first.clone()).await;
+    let second_permit = permit(&ledger, 2, second).await;
+    assert_eq!(first_permit.admission_rank, 1);
+    assert_eq!(second_permit.admission_rank, 2);
+
+    let first_replay = permit(&ledger, 2, first).await;
+    assert_eq!(first_replay.admission_rank, 1);
+    assert_eq!(first_replay.accepted_fence(), 2);
+    assert!(matches!(
+        ledger.begin_mutation(&first_replay).await.unwrap().unwrap(),
+        MutationEntry::New,
+    ));
+    ledger.close().await.unwrap();
+}

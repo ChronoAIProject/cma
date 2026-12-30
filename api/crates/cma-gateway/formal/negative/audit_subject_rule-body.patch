@@ -1,0 +1,7 @@
+--- a/src/rules/audit_admission.rs
++++ b/src/rules/audit_admission.rs
+@@ -123,3 +123,3 @@
+     let bytes = value.as_bytes();
+-    !bytes.is_empty() && bytes.len() <= 256 && has_no_edge_space(value) && !contains_control(value)
++    !bytes.is_empty() && bytes.len() <= 257 && has_no_edge_space(value) && !contains_control(value)
+ }

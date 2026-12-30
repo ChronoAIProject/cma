@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -649,3 +649,3 @@
+ pub open spec fn retry_commit_result(retryable: bool, unknown: bool, result: bool) -> bool {
+-    !result == (!retryable && !unknown)
++    !result == (!retryable)
+ }

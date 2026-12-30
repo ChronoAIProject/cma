@@ -1,3 +1,5 @@
+use cma_runtime::admission::{journal_replay, journal_subject, JournalKey};
+use cma_runtime::mutation_subject::{same_ordinary_mutation_subject, MutationSubject};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -31,6 +33,43 @@ pub(crate) enum Subject {
     },
 }
 
+impl Subject {
+    // formal: no decision — Project each Serde variant to the matching borrowed subject tag and fields.
+    pub(crate) fn observed(&self) -> MutationSubject<'_> {
+        match self {
+            Self::AddWorktree {
+                workspace,
+                name,
+                base,
+            } => MutationSubject::AddWorktree {
+                workspace,
+                name,
+                base,
+            },
+            Self::RemoveWorktree { workspace, name } => {
+                MutationSubject::RemoveWorktree { workspace, name }
+            }
+            Self::InstallAgentSkill { .. } => MutationSubject::InstallAgentSkill,
+            Self::CreateAgentHome { agent_id } => {
+                MutationSubject::CreateAgentHome { agent: agent_id }
+            }
+            Self::OpenAgent {
+                agent_id,
+                cwd,
+                home,
+            } => MutationSubject::OpenAgent {
+                agent: agent_id,
+                cwd,
+                home,
+            },
+            Self::CloseAgent { agent_id } => MutationSubject::CloseAgent { agent: agent_id },
+            Self::RemoveAgentHome { agent_id } => {
+                MutationSubject::RemoveAgentHome { agent: agent_id }
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Operation {
@@ -40,23 +79,84 @@ pub(crate) struct Operation {
     pub subject: Subject,
 }
 
-impl PartialEq for Operation {
-    fn eq(&self, other: &Self) -> bool {
-        self.operation_id == other.operation_id
-            && self.request_sha256 == other.request_sha256
-            && self.payload_sha256 == other.payload_sha256
-            && match (&self.subject, &other.subject) {
-                (
-                    Subject::InstallAgentSkill { request: a },
-                    Subject::InstallAgentSkill { request: b },
-                ) => {
-                    a.has_valid_sha256()
-                        && b.has_valid_sha256()
-                        && a.request_sha256 == b.request_sha256
-                }
-                (a, b) => a == b,
-            }
+// formal: blocked — Borrow the Serde subject fields and observe the wire request digest calculation. | journal_subject_contract
+fn skill(subject: &Subject) -> Option<(&[u8], bool)> {
+    match subject {
+        Subject::InstallAgentSkill { request } => Some((
+            request.request_sha256.as_bytes(),
+            request.has_valid_sha256(),
+        )),
+        _ => None,
     }
+}
+
+impl PartialEq for Operation {
+    // formal: core — Project journal keys, ordinary subjects, and the checked wire digests of Skill requests. | mutation_subject::same_ordinary_mutation_subject
+    fn eq(&self, other: &Self) -> bool {
+        let same_fields = journal_replay(
+            JournalKey::Mutation(
+                self.operation_id.as_bytes(),
+                self.request_sha256.as_bytes(),
+                self.payload_sha256.as_bytes(),
+            ),
+            JournalKey::Mutation(
+                other.operation_id.as_bytes(),
+                other.request_sha256.as_bytes(),
+                other.payload_sha256.as_bytes(),
+            ),
+            true,
+        );
+        if !same_fields {
+            return false;
+        }
+        let disk = skill(&self.subject);
+        let incoming = skill(&other.subject);
+        journal_subject(
+            same_ordinary_mutation_subject(self.subject.observed(), other.subject.observed()),
+            disk,
+            incoming,
+        )
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn operation_equality_uses_the_observed_subject_fields() {
+    let original = Operation {
+        operation_id: "open".into(),
+        request_sha256: "request".into(),
+        payload_sha256: "payload".into(),
+        subject: Subject::OpenAgent {
+            agent_id: "agent-1".into(),
+            cwd: "/workspace/one".into(),
+            home: "/agents/one".into(),
+        },
+    };
+    assert_eq!(original, original.clone());
+    for (agent, cwd, home) in [
+        ("agent-2", "/workspace/one", "/agents/one"),
+        ("agent-1", "/workspace/two", "/agents/one"),
+        ("agent-1", "/workspace/one", "/agents/two"),
+    ] {
+        let changed = Operation {
+            subject: Subject::OpenAgent {
+                agent_id: agent.into(),
+                cwd: cwd.into(),
+                home: home.into(),
+            },
+            ..original.clone()
+        };
+        assert_ne!(original, changed);
+    }
+    assert_ne!(
+        original,
+        Operation {
+            subject: Subject::CloseAgent {
+                agent_id: "agent-1".into(),
+            },
+            ..original.clone()
+        }
+    );
 }
 
 impl Operation {

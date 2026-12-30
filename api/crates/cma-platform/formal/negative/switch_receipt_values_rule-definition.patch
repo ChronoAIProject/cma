@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -258,3 +258,3 @@
+     let after_value = after == Some(true) || (after is None && default);
+-    result <==> before_effective == before_value && after_effective == after_value
++    (before_effective == before_value && after_effective == after_value) ==> result
+ }

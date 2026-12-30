@@ -1,0 +1,10 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -240,6 +240,5 @@
+     actual: u64, expected: u64, result: Result<(), (u64, u64)>,
+ ) -> bool {
+-    (actual == expected ==> result == Ok(()))
+-        && (actual != expected ==> result == Err((expected, actual)))
++    actual == expected ==> result == Ok(())
+ }
+ 

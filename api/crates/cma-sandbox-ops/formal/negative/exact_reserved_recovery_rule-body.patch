@@ -1,0 +1,8 @@
+--- a/src/runtime_authority_rules.rs
++++ b/src/runtime_authority_rules.rs
+@@ -86,4 +86,3 @@
+ ) -> bool {
+-    runtime_authority_fields_match(current, original)
+-        && crate::rules::reserved_recovery_image_matches(target, retained)
++    crate::rules::reserved_recovery_image_matches(target, retained)
+ }

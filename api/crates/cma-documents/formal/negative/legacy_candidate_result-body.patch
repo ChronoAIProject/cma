@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1969,3 +1969,3 @@
+ pub fn legacy_candidate(marker: Option<bool>, mature: bool) -> Result<bool, DocumentError> {
+-    if marker == Some(false) {
++    if marker == Some(true) {
+         Err(DocumentError::Corrupt)

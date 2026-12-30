@@ -1,0 +1,6 @@
+--- a/src/media_continuations/attestation_policy_spec.rs
++++ b/src/media_continuations/attestation_policy_spec.rs
+@@ -9,3 +9,2 @@
+ pub open spec fn parent_binding_rule(requested: &str, granted: &str, result: bool) -> bool {
+-    &&& result ==> requested@ == granted@
+     &&& requested@ == granted@ ==> result

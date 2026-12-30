@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -334,3 +334,3 @@
+         &&& base <= millis
+-        &&& five_rotated_bits(attempt, seed, (millis - base) as u64)
++        &&& (attempt <= 5 ==> five_rotated_bits(attempt, seed, (millis - base) as u64))
+     }

@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1297,3 +1297,3 @@
+         Err(error) => Err(error),
+-        Ok(None) => Err(DocumentError::Conflict),
++        Ok(None) => Err(DocumentError::NotFound),
+         Ok(Some(receipt)) => Ok(receipt),

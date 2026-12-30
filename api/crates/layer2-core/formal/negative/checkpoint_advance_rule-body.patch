@@ -1,0 +1,9 @@
+--- a/src/sandbox/model_credit/funding_phase.rs
++++ b/src/sandbox/model_credit/funding_phase.rs
+@@ -106,5 +106,5 @@
+     observed: &PhaseState,
+ ) -> bool {
+-    if !exact || before_version >= observed_version {
++    if !exact || before_version > observed_version {
+         return false;
+     }

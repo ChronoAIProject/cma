@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2064,3 +2064,3 @@
+     let user = hit?;
+-    Some(exact_recipient(user, erasing))
++    if erasing { None } else { Some(Some(user)) }
+ }

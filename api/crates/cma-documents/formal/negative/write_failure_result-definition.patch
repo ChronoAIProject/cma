@@ -1,0 +1,7 @@
+--- a/src/rules/mongo_write_spec.rs
++++ b/src/rules/mongo_write_spec.rs
+@@ -8,3 +8,3 @@
+     &&& (result == Ok(())) == (failure == (WriteFailure::Driver { confirmed_retry: true }))
+-    &&& (failure == (WriteFailure::Driver { confirmed_retry: false })) ==> result == Err(DocumentError::Unavailable)
++    &&& (failure == (WriteFailure::Driver { confirmed_retry: false })) ==> result is Err
+     &&& match failure {

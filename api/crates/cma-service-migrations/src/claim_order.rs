@@ -80,7 +80,7 @@ pub fn observes_completed_lease(
         CompletionLock::Idle {
             holder_empty,
             no_pending_effect,
-        } => holder_empty && no_pending_effect,
+        } => idle_observation(holder_empty, Some(!no_pending_effect)),
         CompletionLock::Active {
             different_manifest,
             checksum_matches,
@@ -88,4 +88,58 @@ pub fn observes_completed_lease(
         } => current > completed && different_manifest && checksum_matches && has_holder,
         CompletionLock::Invalid => false,
     }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ClaimObservation {
+    PrerequisiteCompleted(bool),
+    UnknownHistoryPresent(bool),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures super::claim_observation_rule(observation, result),
+))]
+pub fn check_claim_observation(observation: ClaimObservation) -> crate::Result<()> {
+    match observation {
+        ClaimObservation::PrerequisiteCompleted(false) => {
+            Err("migration prerequisite is incomplete")
+        }
+        ClaimObservation::UnknownHistoryPresent(true) => {
+            Err("unknown migration history or checksum; older migrator refused")
+        }
+        ClaimObservation::PrerequisiteCompleted(true)
+        | ClaimObservation::UnknownHistoryPresent(false) => Ok(()),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures super::claim_readback_rule(fence, started, result),
+))]
+pub fn claim_readback<T>(fence: Option<i64>, started: Option<T>) -> crate::Result<(i64, T)> {
+    let fence = fence.ok_or("invalid migration fence")?;
+    let started = started.ok_or("invalid migration clock")?;
+    Ok((fence, started))
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures super::prepared_followup_rule(ready, active_is_null, pending, result),
+))]
+pub fn observes_prepared_followup(
+    ready: bool,
+    active_is_null: bool,
+    pending: Option<bool>,
+) -> bool {
+    match pending {
+        Some(pending) => active_is_null && idle_observation(ready, Some(pending)),
+        None => false,
+    }
+}
+
+// Shared idle check. The completed-attempt observer supplies holder absence;
+// the follow-up supplies completed schema inspection.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures super::idle_observation_rule(qualified, pending, result),
+))]
+pub fn idle_observation(qualified: bool, pending: Option<bool>) -> bool {
+    qualified && matches!(pending, Some(false))
 }

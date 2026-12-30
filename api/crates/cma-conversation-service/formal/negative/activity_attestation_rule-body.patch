@@ -1,0 +1,6 @@
+--- a/src/media_continuations/attestation_policy.rs
++++ b/src/media_continuations/attestation_policy.rs
+@@ -53,3 +53,2 @@
+         && observed.conversation_id == Some(expected.conversation_id)
+-        && observed.reference == Some(expected.reference)
+ }

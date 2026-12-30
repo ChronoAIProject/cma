@@ -1,0 +1,7 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -44,3 +44,3 @@
+     {
+-        return false;
++        return true;
+     }

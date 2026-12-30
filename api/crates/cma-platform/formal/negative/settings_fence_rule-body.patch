@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -972,3 +972,3 @@
+ pub fn settings_fence_matched(matched: u64) -> bool {
+-    matched == 1
++    matched <= 1
+ }

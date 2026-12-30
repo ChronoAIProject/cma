@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -324,3 +324,3 @@
+     }
+-    if role == "home" && !roles.home {
++    if role == "home" {
+         roles.home = true;

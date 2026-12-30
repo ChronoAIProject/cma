@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2596,3 +2596,3 @@
+     let compatible = if let Some((generation, reservation)) = fence {
+-        authority.generation == generation && authority.reservation.as_str() == reservation
++        authority.generation == generation
+     } else {

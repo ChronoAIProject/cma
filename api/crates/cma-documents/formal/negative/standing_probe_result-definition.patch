@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1256,3 +1256,3 @@
+         StandingProbe::Authoritative(value) => fresh && port == Some(value),
+-        StandingProbe::Cached(value) => !fresh && port == Some(value),
++        StandingProbe::Cached(value) => port == Some(value),
+     }

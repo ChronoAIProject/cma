@@ -230,7 +230,7 @@ struct PausedRefresh {
 impl Fetcher for PausedRefresh {
     fn fetch<'a>(&'a self, _: &'a str, _: usize) -> FetchFuture<'a> {
         Box::pin(async move {
-            if self.calls.fetch_add(1, Ordering::Relaxed) != 0 {
+            if self.calls.fetch_add(1, Ordering::Relaxed) == 1 {
                 self.refresh_started.notify_one();
                 self.finish_refresh.notified().await;
             }
@@ -280,6 +280,13 @@ async fn cache_uses_fresh_keys_during_refresh_and_refuses_unknown_keys_during_co
     assert_eq!(starter.await.unwrap().unwrap_err(), Outcome::UnknownKey);
     assert_eq!(join.await.unwrap_err(), Outcome::UnknownKey);
     assert_eq!(fetcher.calls.load(Ordering::Relaxed), 2);
+
+    advance(Duration::from_millis(59_999)).await;
+    cache.keys_for(ENDPOINT, "known").await.unwrap();
+    assert_eq!(fetcher.calls.load(Ordering::Relaxed), 2);
+    advance(Duration::from_millis(1)).await;
+    cache.keys_for(ENDPOINT, "known").await.unwrap();
+    assert_eq!(fetcher.calls.load(Ordering::Relaxed), 3);
 }
 
 #[test]

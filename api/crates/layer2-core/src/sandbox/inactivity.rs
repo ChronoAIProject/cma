@@ -3,6 +3,10 @@
 use std::collections::BTreeSet;
 use std::sync::{Mutex, OnceLock};
 
+use cma_sandbox_domain::pause::{
+    complete_conversation, inactivity_time_refusal, quiet_agent, quiet_header, quiet_log,
+    roster_entry_valid, LogEvidence, QuietRefusal,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::ids::{AgentId, SandboxId};
@@ -177,17 +181,19 @@ pub(super) fn inactivity_pause_refusal(
     now: &str,
     pause_after_seconds: u64,
 ) -> Option<InactivityPauseRefusal> {
-    let Some((now, at)) =
-        seconds_from_rfc3339(now).zip(seconds_from_rfc3339(&sandbox.last_activity_at))
-    else {
+    let observed = seconds_from_rfc3339(now);
+    if let Some(refusal) = inactivity_time_refusal(
+        observed,
+        seconds_from_rfc3339(&sandbox.last_activity_at),
+        pause_after_seconds,
+        MIN_PAUSE_AFTER_SECONDS,
+        MAX_PAUSE_AFTER_SECONDS,
+    ) {
+        return Some(quiet_refusal(refusal));
+    }
+    let Some(now) = observed else {
         return Some(Refusal::InvalidActivityTime);
     };
-    if !(MIN_PAUSE_AFTER_SECONDS..=MAX_PAUSE_AFTER_SECONDS).contains(&pause_after_seconds) {
-        return Some(Refusal::PolicyChanged);
-    }
-    if now <= at.saturating_add(pause_after_seconds) {
-        return Some(Refusal::RecentSandboxActivity);
-    }
     quiet_pause_refusal(sandbox, live_agents, now, pause_after_seconds)
 }
 
@@ -209,22 +215,20 @@ fn quiet_pause_refusal(
     now: u64,
     idle_after_seconds: u64,
 ) -> Option<InactivityPauseRefusal> {
-    if sandbox.status != SandboxStatus::Active {
-        return Some(Refusal::SandboxNotActive);
-    }
-    if !sandbox.runtime.as_ref().is_some_and(|runtime| {
-        !runtime.runtime_id.trim().is_empty()
-            && !runtime.runtime_version.trim().is_empty()
-            && seconds_from_rfc3339(&runtime.bound_at).is_some()
-    }) {
-        return Some(Refusal::InvalidRuntime);
-    }
-    if live_agents.is_empty() {
-        return Some(Refusal::NoLiveAgents);
+    let active = sandbox.status == SandboxStatus::Active;
+    let runtime_valid = active
+        && sandbox.runtime.as_ref().is_some_and(|runtime| {
+            !runtime.runtime_id.trim().is_empty()
+                && !runtime.runtime_version.trim().is_empty()
+                && seconds_from_rfc3339(&runtime.bound_at).is_some()
+        });
+    if let Some(refusal) = quiet_header(active, runtime_valid, live_agents.len(), false) {
+        return Some(quiet_refusal(refusal));
     }
     let mut agent_ids = BTreeSet::new();
     for activity in live_agents {
-        if activity.sandbox_id != sandbox.id || !agent_ids.insert(&activity.agent_id) {
+        let distinct = activity.sandbox_id == sandbox.id && agent_ids.insert(&activity.agent_id);
+        if !roster_entry_valid(sandbox.id.as_str(), activity.sandbox_id.as_str(), distinct) {
             return Some(Refusal::InvalidAgentSet);
         }
         if let Some(refusal) = agent_pause_refusal(activity, now, idle_after_seconds) {
@@ -239,42 +243,31 @@ fn agent_pause_refusal(
     now: u64,
     idle_after_seconds: u64,
 ) -> Option<InactivityPauseRefusal> {
-    if !matches!(activity.status, AgentStatus::Ready | AgentStatus::Paused) {
-        return Some(Refusal::AgentNotQuiet);
+    if let Some(refusal) = quiet_agent(
+        matches!(activity.status, AgentStatus::Ready | AgentStatus::Paused),
+        complete_conversation_identity(activity),
+        activity.active_turn,
+        activity.work_pending,
+        activity.stop_requested,
+        activity.queued_messages_present,
+        activity.external_activity_present,
+        activity.open_terminal_or_desktop_session,
+    ) {
+        return Some(quiet_refusal(refusal));
     }
-    if !complete_conversation_identity(activity) {
-        return Some(Refusal::MissingConversation);
-    }
-    if activity.active_turn.is_some()
-        || activity.work_pending
-        || activity.stop_requested
-        || activity.queued_messages_present
-    {
-        return Some(Refusal::PendingAgentWork);
-    }
-    if activity.external_activity_present {
-        return Some(Refusal::PendingCommand);
-    }
-    if activity.open_terminal_or_desktop_session {
-        return Some(Refusal::OpenSession);
-    }
-    let Some(newest) = &activity.newest_log else {
-        return Some(Refusal::MissingLogEvidence);
-    };
-    let Some(appended_at) = seconds_from_rfc3339(&newest.appended_at) else {
-        return Some(Refusal::InvalidLogEvidence);
-    };
-    if newest.agent_id != activity.agent_id || newest.seq != activity.last_seq {
-        return Some(Refusal::InvalidLogEvidence);
-    }
-    let activity_at = match newest.activity_at.as_deref() {
-        Some(time) => match seconds_from_rfc3339(time) {
-            Some(time) if time <= appended_at => time,
-            _ => return Some(Refusal::InvalidLogEvidence),
-        },
-        None => appended_at,
-    };
-    (now <= activity_at.saturating_add(idle_after_seconds)).then_some(Refusal::RecentAgentActivity)
+    quiet_log(
+        activity.agent_id.as_str(),
+        activity.last_seq,
+        activity.newest_log.as_ref().map(|newest| LogEvidence {
+            agent: newest.agent_id.as_str(),
+            seq: newest.seq,
+            appended_at: seconds_from_rfc3339(&newest.appended_at),
+            activity_at: newest.activity_at.as_deref().map(seconds_from_rfc3339),
+        }),
+        now,
+        idle_after_seconds,
+    )
+    .map(quiet_refusal)
 }
 
 /// Pause eligibility under a platform spend stop (decision 26). Every live
@@ -291,13 +284,17 @@ pub fn is_platform_stop_pause_candidate(
     if !live_agents.is_empty() {
         return is_quiet_pause_candidate(sandbox, live_agents, now, 0);
     }
-    seconds_from_rfc3339(now).is_some()
-        && sandbox.status == SandboxStatus::Active
+    if seconds_from_rfc3339(now).is_none() {
+        return false;
+    }
+    let active = sandbox.status == SandboxStatus::Active;
+    let runtime_valid = active
         && sandbox.runtime.as_ref().is_some_and(|runtime| {
             !runtime.runtime_id.trim().is_empty()
                 && !runtime.runtime_version.trim().is_empty()
                 && seconds_from_rfc3339(&runtime.bound_at).is_some()
-        })
+        });
+    quiet_header(active, runtime_valid, live_agents.len(), true).is_none()
 }
 
 /// The fixed owner-facing reason for a pause under a platform spend stop.
@@ -312,15 +309,31 @@ pub fn inactivity_pause_notice(pause_after_seconds: u64) -> String {
 }
 
 fn complete_conversation_identity(activity: &SandboxAgentActivity) -> bool {
-    matches!(
-        (
-            activity.conversation_id.as_deref(),
-            activity.runtime_generation,
-        ),
-        (Some(conversation_id), Some(generation))
-            if !conversation_id.trim().is_empty()
-                && conversation_id.len() <= 512
-                && generation > 0
-                && activity.last_seq > 0
+    complete_conversation(
+        activity
+            .conversation_id
+            .as_deref()
+            .map(|id| (!id.trim().is_empty(), id.len())),
+        activity.runtime_generation,
+        activity.last_seq,
     )
+}
+
+fn quiet_refusal(refusal: QuietRefusal) -> Refusal {
+    match refusal {
+        QuietRefusal::SandboxNotActive => Refusal::SandboxNotActive,
+        QuietRefusal::InvalidRuntime => Refusal::InvalidRuntime,
+        QuietRefusal::NoLiveAgents => Refusal::NoLiveAgents,
+        QuietRefusal::AgentNotQuiet => Refusal::AgentNotQuiet,
+        QuietRefusal::MissingConversation => Refusal::MissingConversation,
+        QuietRefusal::PendingAgentWork => Refusal::PendingAgentWork,
+        QuietRefusal::PendingCommand => Refusal::PendingCommand,
+        QuietRefusal::OpenSession => Refusal::OpenSession,
+        QuietRefusal::MissingLogEvidence => Refusal::MissingLogEvidence,
+        QuietRefusal::InvalidLogEvidence => Refusal::InvalidLogEvidence,
+        QuietRefusal::RecentAgentActivity => Refusal::RecentAgentActivity,
+        QuietRefusal::InvalidActivityTime => Refusal::InvalidActivityTime,
+        QuietRefusal::PolicyChanged => Refusal::PolicyChanged,
+        QuietRefusal::RecentSandboxActivity => Refusal::RecentSandboxActivity,
+    }
 }
