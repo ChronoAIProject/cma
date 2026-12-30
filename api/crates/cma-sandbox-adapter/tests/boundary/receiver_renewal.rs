@@ -224,40 +224,34 @@ fn revive_requires_admitted_target_and_distinct_streams() {
 #[test]
 fn revive_transport_falls_back_only_for_an_incomplete_control_binding() {
     use cma_sandbox_adapter::receiver_renewal::reusable_native_binding;
-    assert!(reusable_native_binding(
-        false,
-        true,
-        true,
-        Some("container"),
-        Some(0)
-    ));
+    assert!(reusable_native_binding(false, true, true, Some(9), Some(0)));
     assert!(!reusable_native_binding(false, true, true, None, Some(0)));
     assert!(!reusable_native_binding(
         false,
         true,
         true,
-        Some(""),
+        Some(0),
         Some(0)
     ));
     assert!(!reusable_native_binding(
         false,
         true,
         true,
-        Some("container"),
+        Some(9),
         Some(-1)
     ));
     assert!(!reusable_native_binding(
         false,
         true,
         false,
-        Some("container"),
+        Some(9),
         Some(0)
     ));
     assert!(reusable_native_binding(
         true,
         false,
         false,
-        Some("container"),
+        Some(9),
         Some(0)
     ));
 }
