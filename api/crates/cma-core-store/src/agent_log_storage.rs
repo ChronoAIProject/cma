@@ -304,3 +304,25 @@ pub fn legacy_source_rows<'a>(
     }
     find
 }
+
+/// Read the two newest witnesses covered by the captured publication head.
+// formal: blocked — Preserve the original index, bound, order and driver deadline. | MongoDB driver | current_publication_uses_unique_head_lookup_and_refuses_index_drift_or_ambiguity
+pub fn current_publication_rows<'a>(
+    source: &'a Collection<Document>,
+    agent_id: &str,
+    incarnation: &str,
+    revision: i64,
+    index: &str,
+) -> mongodb::action::Find<'a, Document> {
+    source
+        .find(doc! {
+            "agent_id": agent_id,
+            "incarnation": incarnation,
+            "head_revision": { "$lte": revision },
+        })
+        .sort(doc! { "head_revision": -1 })
+        .hint(Hint::Name(index.into()))
+        .limit(-2)
+        .batch_size(2)
+        .max_time(Duration::from_millis(1000))
+}

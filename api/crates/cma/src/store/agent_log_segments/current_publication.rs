@@ -1,12 +1,8 @@
 //! Positive current-state evidence; never an admission or runtime permission.
 //! An audit-only head revision may reuse an otherwise identical full-Agent witness.
-use std::time::Duration;
-
+use cma_core_store::agent_log_storage::current_publication_rows;
 use layer2_core::sandbox::{store::SandboxStoreError, Agent};
-use mongodb::{
-    bson::{self, doc},
-    options::Hint,
-};
+use mongodb::bson;
 
 use super::{
     capture::{self, CapturedFormat},
@@ -61,19 +57,16 @@ pub(in crate::store) async fn capture(
     }
     let head = source.active_head();
     let publications = collection(store, PUBLICATIONS);
-    let mut rows = publications
-        .find(doc! {
-            "agent_id":current.id.as_str(),"incarnation":&head.incarnation,
-            "head_revision":{"$lte":head.revision},
-        })
-        .sort(doc! {"head_revision":-1})
-        .hint(Hint::Name(INDEX.into()))
-        .limit(-2)
-        .batch_size(2)
-        .max_time(Duration::from_millis(1000))
-        .session(scope.session())
-        .await
-        .map_err(TransactionLogError::Driver)?;
+    let mut rows = current_publication_rows(
+        &publications,
+        current.id.as_str(),
+        &head.incarnation,
+        head.revision,
+        INDEX,
+    )
+    .session(scope.session())
+    .await
+    .map_err(TransactionLogError::Driver)?;
     let mut receipt: Option<Publication> = None;
     let mut seen = 0;
     while let Some(row) = rows.next(scope.session()).await {
