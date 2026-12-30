@@ -93,7 +93,7 @@ pub fn next_sidecar<'a>(
     }
     let mut index = start;
     #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant start <= index,
+        invariant !found, start <= index,
             forall |i: int| start <= i < index && i < sidecars.len() ==> sidecars@[i]@ == global_policy@,
         decreases sidecars.len() as int - index as int
     ))]
