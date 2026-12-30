@@ -6,6 +6,10 @@ use cma_am_mongo_primitives::guarded::{
     check_fence, FenceCheck, GuardedWriteError, TransitionOutcome,
 };
 use cma_am_mongo_primitives::guarded_update;
+use cma_core_store::sandbox_transactions::retirement_publication::{
+    retirement_seal_identity, retirement_seal_released, retirement_stage, RetirementSealIdentity,
+    RetirementStage,
+};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, SandboxStatus};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{Sandbox, SandboxEventKind};
@@ -193,13 +197,18 @@ impl Seal {
             receipt: mongodb::bson::deserialize_from_document(receipt.clone()).map_err(corrupt)?,
             debts: mongodb::bson::deserialize_from_document(debts.clone()).map_err(corrupt)?,
         };
-        if seal.receipt.sandbox_id != *sandbox_id
-            || seal.receipt.owner != *owner
-            || lease.op_kind != MajorOpKind::RetireSandbox
-            || seal.receipt.op_id != lease.op_id
-            || !(1..=lease.op_fence).contains(&seal.receipt.op_fence)
-            || seal.receipt.op_fence != retirement_origin_fence(row, lease)?
-            || row.get_bool("owner_slot_released").ok() != Some(true)
+        let receipt = RetirementSealIdentity {
+            sandbox: seal.receipt.sandbox_id.as_str(),
+            owner: seal.receipt.owner.as_str(),
+            operation: &seal.receipt.op_id,
+            fence: seal.receipt.op_fence,
+        };
+        if !retirement_seal_identity(receipt, sandbox_id.as_str(), owner.as_str(), lease)
+            || !retirement_seal_released(
+                seal.receipt.op_fence,
+                retirement_origin_fence(row, lease)?,
+                row.get_bool("owner_slot_released").ok(),
+            )
         {
             return Err(corrupt("retirement seal lineage disagrees"));
         }
@@ -248,21 +257,12 @@ pub(in crate::store) async fn publish_in_transaction(
         FenceCheck::StaleFence => return Ok(StaleFence),
         FenceCheck::Superseded => return Ok(Superseded),
     }
-    let Some(lease) = parent
-        .lease
-        .as_ref()
-        .filter(|lease| lease.op_kind == MajorOpKind::RetireSandbox && lease.op_id == target.op_id)
+    let Some((lease, stage)) = retirement_stage(parent.status, parent.lease.as_ref(), target.op_id)
     else {
         return Ok(Superseded);
     };
-    if !matches!(
-        parent.status,
-        SandboxStatus::Retiring | SandboxStatus::Retired
-    ) {
-        return Ok(Superseded);
-    }
     let seal = Seal::read(&parent.row, target.sandbox_id, target.owner, lease)?;
-    if parent.status == SandboxStatus::Retired {
+    if matches!(stage, RetirementStage::ReplayDeadline) {
         return Ok(Retired {
             purge_after: parent
                 .aggregate

@@ -1,0 +1,5 @@
+--- a/src/sandbox_transactions/retirement_publication.rs
++++ b/src/sandbox_transactions/retirement_publication.rs
+@@ -31,1 +31,1 @@
+-    if !matches!(observed.kind, MajorOpKind::RetireSandbox) || observed.id != requested_op {
++    if !matches!(observed.kind, MajorOpKind::RetireSandbox) {

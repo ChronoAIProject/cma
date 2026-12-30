@@ -1,0 +1,6 @@
+--- a/src/sandbox_transactions/retirement_publication_spec.rs
++++ b/src/sandbox_transactions/retirement_publication_spec.rs
+@@ -13,1 +13,2 @@
+-        _ => result is None,
++        Some(retained) if lease_facts(retained).1 is RetireSandbox => true,
++        _ => result is None,

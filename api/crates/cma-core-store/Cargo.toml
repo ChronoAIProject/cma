@@ -44,6 +44,24 @@ text = "Own persisted Agent log segment formats, delayed title metadata, retirem
 check = "person"
 text = "Use CoreStore for Agent command and lane records, bounded ledger reads, and writes on a caller-owned session."
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify a persisted retirement operation and seal for terminal publication under the caller's session."
+items = [
+    "sandbox_transactions::retirement_publication",
+    "sandbox_transactions::retirement_publication::RetirementStage",
+    "sandbox_transactions::retirement_publication::RetirementStage::CheckFinality",
+    "sandbox_transactions::retirement_publication::RetirementStage::ReplayDeadline",
+    "sandbox_transactions::retirement_publication::RetirementSealIdentity",
+    "sandbox_transactions::retirement_publication::RetirementSealIdentity::sandbox",
+    "sandbox_transactions::retirement_publication::RetirementSealIdentity::owner",
+    "sandbox_transactions::retirement_publication::RetirementSealIdentity::operation",
+    "sandbox_transactions::retirement_publication::RetirementSealIdentity::fence",
+    "sandbox_transactions::retirement_publication::retirement_stage",
+    "sandbox_transactions::retirement_publication::retirement_seal_identity",
+    "sandbox_transactions::retirement_publication::retirement_seal_released",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep service readiness, migration scheduling and transactions involving multiple domain owners in the application."

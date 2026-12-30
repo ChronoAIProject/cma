@@ -1,0 +1,5 @@
+--- a/src/sandbox_transactions/retirement_publication_spec.rs
++++ b/src/sandbox_transactions/retirement_publication_spec.rs
+@@ -20,1 +20,1 @@
+-    result <==> (lease_facts(lease).1 is RetireSandbox && receipt.sandbox@ == sandbox@
++    result ==> (lease_facts(lease).1 is RetireSandbox && receipt.sandbox@ == sandbox@

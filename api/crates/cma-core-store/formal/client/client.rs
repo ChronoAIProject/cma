@@ -29,6 +29,7 @@ mod reconciliation_reason_client;
 mod executing_home_recovery_client;
 mod pool_claim_parent_client;
 mod pause_publication_client;
+mod retirement_publication_client;
 mod sandbox_colors_client;
 mod sandbox_events_client;
 mod sandbox_transaction_validation_client;

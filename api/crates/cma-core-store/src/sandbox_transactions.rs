@@ -7,6 +7,8 @@ mod channel_reuse;
 pub mod pause_publication;
 #[doc(hidden)]
 pub mod pause_source;
+#[doc(hidden)]
+pub mod retirement_publication;
 mod workspace_ready;
 
 #[derive(Debug)]

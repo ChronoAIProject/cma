@@ -24,6 +24,8 @@ mod operation_claim;
 mod pause_suspend_source;
 #[path = "boundary/pause_publication.rs"]
 mod pause_publication;
+#[path = "boundary/retirement_publication.rs"]
+mod retirement_publication;
 #[path = "boundary/pool_claim_parent.rs"]
 mod pool_claim_parent;
 
