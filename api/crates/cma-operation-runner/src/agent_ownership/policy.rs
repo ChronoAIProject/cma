@@ -1,3 +1,6 @@
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
 /// Immutable for one process incarnation. Existing constructors select Legacy.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum MaintenancePolicy {
@@ -6,7 +9,7 @@ pub enum MaintenancePolicy {
     ContainFailures,
 }
 
-#[cfg_attr(verus_keep_ghost, vstd::prelude::verus_verify)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RetirementIntent {
     Cooperative,
