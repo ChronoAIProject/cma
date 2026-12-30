@@ -1,0 +1,7 @@
+--- a/src/command_bulk_reservation/rules.rs
++++ b/src/command_bulk_reservation/rules.rs
+@@ -19,3 +19,3 @@
+         BulkFailure::IncompatibleServer => true,
+-        BulkFailure::Command(code) => code == 59,
++        BulkFailure::Command(code) => code == 60,
+         BulkFailure::Other => false,

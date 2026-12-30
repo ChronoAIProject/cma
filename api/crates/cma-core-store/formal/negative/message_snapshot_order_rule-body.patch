@@ -1,0 +1,7 @@
+--- a/src/conversation_message_store/rules.rs
++++ b/src/conversation_message_store/rules.rs
+@@ -22,3 +22,3 @@
+     match row {
+-        Some(row) => Some((AgentRow(row), CheckpointRow(row))),
++        Some(_) => None,
+         None => None,

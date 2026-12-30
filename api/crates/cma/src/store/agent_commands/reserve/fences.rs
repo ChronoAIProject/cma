@@ -1,8 +1,15 @@
 use crate::store::agent_access_requests::grant::read_sandbox_for_access_grant;
 use crate::store::sandboxes::read_sandbox;
+use cma_core_store::command_reservation_fence::{
+    parent_read,
+    rules::{
+        parent_fence, write_matched, AdmissionCaller, ParentFencePlan, ParentReader, ParentState,
+        StoredOwner,
+    },
+};
 use layer2_core::sandbox::agent_io::{AgentCommand, CommandLedgerError, CommandReservation};
 use layer2_core::sandbox::Sandbox;
-use mongodb::bson::{Bson, Document};
+use mongodb::bson::Document;
 
 use super::ApplyError;
 
@@ -10,22 +17,11 @@ pub(super) fn read_reservation_parent(
     parent_row: &Document,
     expected: Option<u64>,
 ) -> Result<Sandbox, ApplyError> {
-    let parent = if let Some(expected) = expected {
-        let current = match parent_row.get("op_lease") {
-            None | Some(Bson::Null) => 0,
-            Some(Bson::Document(lease)) => match lease.get("op_fence") {
-                Some(Bson::Int32(value)) if *value > 0 => *value as u64,
-                Some(Bson::Int64(value)) if *value > 0 => *value as u64,
-                _ => return Err(CommandLedgerError::Corrupt.into()),
-            },
-            _ => return Err(CommandLedgerError::Corrupt.into()),
-        };
-        if current != expected {
-            return Err(CommandLedgerError::StaleClaim.into());
-        }
-        read_sandbox_for_access_grant(parent_row)
-    } else {
-        read_sandbox(parent_row)
+    let parent = match parent_read(parent_row, expected) {
+        ParentReader::Ordinary => read_sandbox(parent_row),
+        ParentReader::AccessGrant => read_sandbox_for_access_grant(parent_row),
+        ParentReader::Corrupt => return Err(CommandLedgerError::Corrupt.into()),
+        ParentReader::StaleClaim => return Err(CommandLedgerError::StaleClaim.into()),
     };
     parent.map_err(|_| CommandLedgerError::Corrupt.into())
 }
@@ -59,7 +55,7 @@ pub(super) fn require_admission_fence(
     sandbox_revision: u64,
 ) -> Result<(), ApplyError> {
     let (matched, driver_code) = match &result {
-        Ok(update) if update.matched_count == 1 => return Ok(()),
+        Ok(update) if write_matched(update.matched_count) => return Ok(()),
         Ok(_) => (Some(false), None),
         Err(error) => (
             None,
@@ -91,26 +87,48 @@ pub(super) fn prepare_parent_fence(
     request: &CommandReservation,
     ctx: ParentFenceContext<'_>,
 ) -> Result<Option<Document>, ApplyError> {
-    let need_write = ctx.pending_startup
-        || !matches!(request.envelope.command, AgentCommand::Message { .. })
-        || ctx.sandbox_fence.is_some()
-        || ctx.parent.status != layer2_core::sandbox::SandboxStatus::Active
-        || ctx.parent.in_flight_operation().is_some()
-        || ctx.parent.lifecycle.pending_followup_update.is_some()
-        || !matches!(
+    let state = ParentState {
+        startup_pending: ctx.pending_startup,
+        is_message: matches!(request.envelope.command, AgentCommand::Message { .. }),
+        has_lease_fence: ctx.sandbox_fence.is_some(),
+        sandbox_active: ctx.parent.status == layer2_core::sandbox::SandboxStatus::Active,
+        operation_in_flight: ctx.parent.in_flight_operation().is_some(),
+        followup_pending: ctx.parent.lifecycle.pending_followup_update.is_some(),
+        agent_available: matches!(
             ctx.agent.status,
             layer2_core::sandbox::AgentStatus::Ready
                 | layer2_core::sandbox::AgentStatus::Working
                 | layer2_core::sandbox::AgentStatus::WaitingApproval
-        )
-        || ctx.policy_row.is_some()
-        || request.envelope.actor.ordinary_subject() != Some(&ctx.parent.owner);
-    if need_write {
-        if crate::store::work_schema::require(ctx.parent_row).is_err()
-            || ctx
-                .parent_row
-                .contains_key(crate::store::work_claim_authority::LEDGER_MAINTENANCE_FIELD)
-        {
+        ),
+        has_policy: ctx.policy_row.is_some(),
+        schema_supported: crate::store::work_schema::require(ctx.parent_row).is_ok(),
+        maintenance: ctx
+            .parent_row
+            .contains_key(crate::store::work_claim_authority::LEDGER_MAINTENANCE_FIELD),
+    };
+    let caller = request
+        .envelope
+        .actor
+        .ordinary_subject()
+        .map(|subject| AdmissionCaller(subject.as_str()));
+    match parent_fence(state, caller, StoredOwner(ctx.parent.owner.as_str())) {
+        ParentFencePlan::Read => Ok(None),
+        ParentFencePlan::Write => {
+            let parent_revision =
+                crate::store::sandbox_mongo::signed(ctx.parent.revision, "Sandbox revision")
+                    .map_err(|_| CommandLedgerError::Corrupt)?;
+            let filter = crate::store::work_schema::query(
+                crate::store::work_claim_authority::without_ledger_maintenance(
+                    mongodb::bson::doc! {
+                        "_id": ctx.parent.id.as_str(),
+                        "document_schema_version": crate::store::sandbox_mongo::DOCUMENT_SCHEMA_VERSION,
+                        "revision": parent_revision,
+                    },
+                ),
+            );
+            Ok(Some(filter))
+        }
+        ParentFencePlan::RefuseWrite => {
             log_fence_refusal(
                 "sandbox_write_fence",
                 request,
@@ -119,37 +137,21 @@ pub(super) fn prepare_parent_fence(
                 Some(false),
                 None,
             );
-            return Err(CommandLedgerError::Conflict.into());
+            Err(CommandLedgerError::Conflict.into())
         }
-        let parent_revision =
-            crate::store::sandbox_mongo::signed(ctx.parent.revision, "Sandbox revision")
-                .map_err(|_| CommandLedgerError::Corrupt)?;
-        let filter = crate::store::work_schema::query(
-            crate::store::work_claim_authority::without_ledger_maintenance(mongodb::bson::doc! {
-                "_id": ctx.parent.id.as_str(),
-                "document_schema_version": crate::store::sandbox_mongo::DOCUMENT_SCHEMA_VERSION,
-                "revision": parent_revision,
-            }),
-        );
-        return Ok(Some(filter));
+        ParentFencePlan::RefuseRead => {
+            tracing::info!(
+                agent_hash = %request.admission_agent_hash(),
+                condition = "sandbox_read_fence",
+                expected_agent_revision = request.expected_agent_revision,
+                observed_agent_revision = ctx.agent.revision,
+                expected_sandbox_revision = request.parent.expected_revision,
+                observed_sandbox_revision = ctx.parent.revision,
+                "Command admission sandbox state refused"
+            );
+            Err(CommandLedgerError::Conflict.into())
+        }
     }
-    if crate::store::work_schema::require(ctx.parent_row).is_err()
-        || ctx
-            .parent_row
-            .contains_key(crate::store::work_claim_authority::LEDGER_MAINTENANCE_FIELD)
-    {
-        tracing::info!(
-            agent_hash = %request.admission_agent_hash(),
-            condition = "sandbox_read_fence",
-            expected_agent_revision = request.expected_agent_revision,
-            observed_agent_revision = ctx.agent.revision,
-            expected_sandbox_revision = request.parent.expected_revision,
-            observed_sandbox_revision = ctx.parent.revision,
-            "Command admission sandbox state refused"
-        );
-        return Err(CommandLedgerError::Conflict.into());
-    }
-    Ok(None)
 }
 
 #[test]
@@ -202,7 +204,7 @@ pub(in crate::store::agent_commands) async fn exercise_retained_sandbox_fences()
     use crate::store::sandbox_mongo_integration_tests::command_ledger_tests::request;
     use layer2_core::sandbox::agent_io::{AgentCommandStore as _, CommandReservationResult};
     use layer2_core::sandbox::store::SandboxStore as _;
-    use mongodb::bson::doc;
+    use mongodb::bson::{doc, Bson};
 
     let (client, name, store) = database().await;
     let parent = active_sandbox("sbx_retained_fences");

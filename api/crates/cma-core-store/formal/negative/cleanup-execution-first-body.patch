@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -346,3 +346,3 @@
+ ) -> CleanupGate {
+-    if executing {
++    if executing && !has_command_claim {
+         CleanupGate::Refused

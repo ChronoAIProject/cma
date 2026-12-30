@@ -1,0 +1,7 @@
+--- a/src/command_authorization_audit/rules.rs
++++ b/src/command_authorization_audit/rules.rs
+@@ -50,3 +50,3 @@
+     } else {
+-        Some(limit - 1)
++        Some(limit)
+     }

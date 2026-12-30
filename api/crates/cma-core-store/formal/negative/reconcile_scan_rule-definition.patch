@@ -1,0 +1,9 @@
+--- a/src/command_reconcile_heads/rules_spec.rs
++++ b/src/command_reconcile_heads/rules_spec.rs
+@@ -4,4 +4,4 @@
+             HeadScan::Empty => count == 0,
+-            HeadScan::Read => 1 <= count <= maximum,
+-            HeadScan::TooMany => count > maximum,
++            HeadScan::Read => 1 <= count <= maximum as int + 1,
++            HeadScan::TooMany => count > maximum as int + 1,
+         }

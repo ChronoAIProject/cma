@@ -1,0 +1,9 @@
+--- a/src/conversation_admission/rules_spec.rs
++++ b/src/conversation_admission/rules_spec.rs
+@@ -42,4 +42,4 @@
+         match result {
+-            ParentAuthority::Settings(fence) => settings == Some(fence),
+-            ParentAuthority::Execution(fence) => settings.is_none() && execution == Some(fence),
++            ParentAuthority::Settings(fence) => settings == Some(fence) && execution.is_none(),
++            ParentAuthority::Execution(fence) => execution == Some(fence),
+             ParentAuthority::PersonalOwner =>

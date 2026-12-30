@@ -1,0 +1,7 @@
+--- a/src/command_review_page/rules_spec.rs
++++ b/src/command_review_page/rules_spec.rs
+@@ -22,3 +22,3 @@
+             Some(order) => limit < scanned && last == Some(order),
+-            None => limit >= scanned || last.is_none(),
++            None => true,
+         }

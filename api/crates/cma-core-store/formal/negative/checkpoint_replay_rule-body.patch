@@ -1,0 +1,7 @@
+--- a/src/conversation_checkpoint_replay/rules.rs
++++ b/src/conversation_checkpoint_replay/rules.rs
+@@ -53,3 +53,3 @@
+         Some((true, true, value)) => Replay::Exact(value),
+-        Some((true, false, _)) => Replay::Conflict,
++        Some((true, false, _)) => Replay::Missing,
+         _ => Replay::Missing,

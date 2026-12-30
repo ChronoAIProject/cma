@@ -1,0 +1,7 @@
+--- a/src/command_authorization_audit/rules.rs
++++ b/src/command_authorization_audit/rules.rs
+@@ -35,3 +35,3 @@
+     };
+-    row_id == audit_id && row_command == command_id && row_version == Some(version)
++    row_id == audit_id && row_command != command_id && row_version == Some(version)
+ }

@@ -1,0 +1,7 @@
+--- a/src/command_authorization_audit/rules.rs
++++ b/src/command_authorization_audit/rules.rs
+@@ -18,3 +18,3 @@
+ pub fn audit_schema_is_current(observed: Option<i64>, expected: i64) -> bool {
+-    observed == Some(expected)
++    observed.is_some()
+ }

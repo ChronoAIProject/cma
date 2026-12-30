@@ -1,0 +1,7 @@
+--- a/src/command_bulk_reservation/rules_spec.rs
++++ b/src/command_bulk_reservation/rules_spec.rs
+@@ -18,3 +18,3 @@
+     pub open spec fn bulk_claim_rule(claim: ClaimWrite, result: bool) -> bool {
+-        result <==> (claim == ClaimWrite::Inserted || claim == ClaimWrite::Updated(Some(1u64)))
++        result ==> (claim == ClaimWrite::Inserted || claim == ClaimWrite::Updated(Some(1u64)))
+     }

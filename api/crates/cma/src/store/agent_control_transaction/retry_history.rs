@@ -1,3 +1,8 @@
+use cma_core_store::control_retry_history::rules::{
+    marker_matches, retry_append, reuse_summary, witness_matches, Append, ExpectedMarker,
+    StoredMarker, Trusted,
+};
+
 use super::*;
 use crate::store::{
     agent_log_integrity::{
@@ -14,6 +19,7 @@ use mongodb::{
 };
 use std::time::Instant;
 
+// formal: core — Reuse the exact retained failure or append at the next sequence. | control_retry_history::rules::retry_append
 pub(super) fn retry_logs(
     agent: &Agent,
     next: &mut Agent,
@@ -28,9 +34,11 @@ pub(super) fn retry_logs(
             } if *op_kind == lease.op_kind && op_id == &lease.op_id
                 && *originating_fence == lease.originating_fence() && failure.class == failure_class)
     });
-    if same {
-        return Ok(Vec::new());
-    }
+    let sequence = match retry_append(same, agent.conversation.last_seq) {
+        Append::AlreadyRecorded => return Ok(Vec::new()),
+        Append::At(sequence) => sequence,
+        Append::Exhausted => return Err(SandboxStoreError::SequenceConflict),
+    };
     let detail = match failure_class {
         layer2_core::sandbox::store::AGENT_RUNTIME_LEDGER_HOLD => {
             layer2_core::sandbox::store::AGENT_RUNTIME_LEDGER_HOLD_DETAIL
@@ -40,11 +48,7 @@ pub(super) fn retry_logs(
         }
         _ => "The cleanup receiver refused the numbered operation. Cleanup remains pending.",
     };
-    next.conversation.last_seq = agent
-        .conversation
-        .last_seq
-        .checked_add(1)
-        .ok_or(SandboxStoreError::SequenceConflict)?;
+    next.conversation.last_seq = sequence;
     Ok(vec![AgentLogEntry {
         agent_id: agent.id.clone(),
         seq: next.conversation.last_seq,
@@ -63,6 +67,7 @@ pub(super) fn retry_logs(
 
 // The same guarded publication binds the normalized observed marker and its raw
 // head hash. Any missing or changed witness requires a complete scan.
+// formal: core — Validate the stored marker before comparing the two retained witnesses. | control_retry_history::rules::marker_matches | control_retry_history::rules::witness_matches
 fn retained_retry_hash_matches(
     agent: &Agent,
     lease: &ActiveOpLease,
@@ -78,20 +83,35 @@ fn retained_retry_hash_matches(
     };
     let sequence = signed(agent.conversation.last_seq, "retry sequence")
         .map_err(SandboxStoreError::Corrupt)?;
-    Ok(
-        retry.get_str("operation_id").ok() == Some(lease.op_id.as_str())
-            && retry.get_i64("originating_fence").ok()
-                == i64::try_from(lease.originating_fence()).ok()
-            && retry.get_i64("published_tail_seq").ok() == Some(sequence)
-            && retry.get("published_tail_digest")
-                == Some(&Bson::Binary(publication::result_digest(tail)?))
-            && retry
-                .get_binary_generic("published_raw_tail_hash")
-                .is_ok_and(|hash| hash.as_slice() == proof.head_hash)
-            && proof.head_seq == agent.conversation.last_seq,
-    )
+    if !marker_matches(
+        ExpectedMarker {
+            operation: lease.op_id.as_str(),
+            fence: i64::try_from(lease.originating_fence()).ok(),
+            sequence,
+        },
+        StoredMarker {
+            operation: retry.get_str("operation_id").ok(),
+            fence: retry.get_i64("originating_fence").ok(),
+            sequence: retry.get_i64("published_tail_seq").ok(),
+        },
+    ) {
+        return Ok(false);
+    }
+    let normalized = retry.get("published_tail_digest")
+        == Some(&Bson::Binary(publication::result_digest(tail)?));
+    let raw = normalized
+        && retry
+            .get_binary_generic("published_raw_tail_hash")
+            .is_ok_and(|hash| hash.as_slice() == proof.head_hash);
+    Ok(witness_matches(
+        normalized,
+        raw,
+        agent.conversation.last_seq,
+        proof.head_seq,
+    ))
 }
 
+// formal: core — Reuse only an exact trusted summary, or scan the complete current history. | control_retry_history::rules::reuse_summary
 pub(super) async fn legacy_history(
     store: &MongoSandboxStore,
     agent: &Agent,
@@ -110,17 +130,19 @@ pub(super) async fn legacy_history(
         && retained_retry_hash_matches(agent, lease, row, observed_tail)
             .map_err(TransactionLogError::Domain)?
     {
-        match trusted_summary_and_tail_at_head(store, agent, row, session).await {
-            Ok(Some((summary, tail))) => {
-                if tail.as_ref() != observed_tail {
-                    return Err(TransactionLogError::Domain(
-                        SandboxStoreError::SequenceConflict,
-                    ));
-                }
-                return Ok((summary, None));
-            }
-            Ok(None) | Err(TransactionLogError::Domain(SandboxStoreError::Corrupt(_))) => {}
+        let retained = match trusted_summary_and_tail_at_head(store, agent, row, session).await {
+            Ok(found) => found.map(|(summary, tail)| (tail.as_ref() == observed_tail, summary)),
+            Err(TransactionLogError::Domain(SandboxStoreError::Corrupt(_))) => None,
             Err(error) => return Err(error),
+        };
+        match reuse_summary(retained) {
+            Trusted::Reuse(summary) => return Ok((summary, None)),
+            Trusted::Conflict => {
+                return Err(TransactionLogError::Domain(
+                    SandboxStoreError::SequenceConflict,
+                ))
+            }
+            Trusted::Scan => {}
         }
     }
     let caller = if legacy_capacity_hint(agent, row, pending, retained_marker) {

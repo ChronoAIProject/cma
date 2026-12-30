@@ -1,3 +1,4 @@
+use cma_core_store::conversation_message_store;
 use layer2_core::sandbox::store::AgentMessageCheckpoint;
 use layer2_core::sandbox::AgentUpdateOutcome;
 
@@ -56,14 +57,14 @@ impl AgentConversationStore for MongoSandboxStore {
         &self,
         id: &AgentId,
     ) -> Result<Option<layer2_core::sandbox::store::AgentMessageSnapshot>, SandboxStoreError> {
-        checkpoint::load_snapshot(self, id).await
+        conversation_message_store::load_snapshot(&self.agents, id, read_agent).await
     }
 
     async fn agent_message_checkpoint(
         &self,
         id: &AgentId,
     ) -> Result<Option<AgentMessageCheckpoint>, SandboxStoreError> {
-        checkpoint::load(self, id).await
+        conversation_message_store::load_checkpoint(&self.agents, id, read_agent).await
     }
 
     async fn commit_agent_reopen_update(
@@ -92,80 +93,20 @@ impl AgentConversationStore for MongoSandboxStore {
         next: AgentMessageCheckpoint,
         mutation: Option<AgentConversationMutation>,
     ) -> Result<AgentUpdateOutcome, SandboxStoreError> {
-        checkpoint::commit(
-            self,
+        conversation_message_store::commit_live(
             current,
             previous,
             next,
             mutation,
-            checkpoint::Authority::Live,
+            |current, previous, next, mutation, authority| {
+                checkpoint::commit(self, current, previous, next, mutation, authority)
+            },
         )
         .await
     }
 }
 
-pub(in crate::store) fn validate_mutation(
-    current: &Agent,
-    actual_last_seq: u64,
-    mutation: &AgentConversationMutation,
-) -> Result<(), SandboxStoreError> {
-    let count = u64::try_from(mutation.agent_logs.len())
-        .map_err(|_| SandboxStoreError::SequenceConflict)?;
-    let next_revision = mutation
-        .expected_agent_revision
-        .checked_add(1)
-        .ok_or(SandboxStoreError::Conflict)?;
-    let next_last_seq = mutation
-        .expected_last_seq
-        .checked_add(count)
-        .ok_or(SandboxStoreError::SequenceConflict)?;
-
-    if seconds_from_rfc3339(&mutation.appended_at).is_none()
-        || mutation.runtime_generation == 0
-        || mutation.agent_logs.is_empty()
-        || !current.status.is_live()
-        || !mutation.agent.status.is_live()
-        || current.revision != mutation.expected_agent_revision
-        || mutation.agent.revision != next_revision
-        || current.conversation.last_seq != mutation.expected_last_seq
-        || actual_last_seq != mutation.expected_last_seq
-        || mutation.agent.conversation.last_seq != next_last_seq
-        || current.conversation.conversation_id != mutation.agent.conversation.conversation_id
-        || InterruptBindReject::RuntimeGeneration.when(
-            current.conversation.runtime_generation != Some(mutation.runtime_generation)
-                || mutation.agent.conversation.runtime_generation
-                    != Some(mutation.runtime_generation),
-        )
-        || immutable_fields_changed(current, &mutation.agent)
-        || mutation.agent.validate_conversation().is_err()
-    {
-        return Err(SandboxStoreError::Conflict);
-    }
-    Ok(())
-}
-
-fn immutable_fields_changed(current: &Agent, next: &Agent) -> bool {
-    current.id != next.id
-        || current.worktree_id != next.worktree_id
-        || current.workspace_id != next.workspace_id
-        || current.sandbox_id != next.sandbox_id
-        || current.owner != next.owner
-        || current.creation_key != next.creation_key
-        || current.creation_fingerprint != next.creation_fingerprint
-        || current.profile != next.profile
-        || current.capabilities != next.capabilities
-        || (current.work != next.work
-            && !layer2_core::sandbox::agent_live_skills::is_install_admission(current, next))
-        || current.failure != next.failure
-        || current.title != next.title
-        || current.created_at != next.created_at
-        || current.ready_at != next.ready_at
-        || current.stopped_at != next.stopped_at
-        || current.requested_stop_reason != next.requested_stop_reason
-        || current.stop_reason != next.stop_reason
-        || current.deleted_at != next.deleted_at
-        || current.origin != next.origin
-}
+pub(in crate::store) use cma_core_store::conversation_mutation_validation::validate_mutation;
 
 #[cfg(test)]
 pub(super) mod mongo_cases {

@@ -1,0 +1,7 @@
+--- a/src/restart_rollback_stop/rules_spec.rs
++++ b/src/restart_rollback_stop/rules_spec.rs
+@@ -30,3 +30,3 @@
+             && 0 < e.settled_revision <= lease.revision;
+-        if result { eligible } else { !eligible }
++        if result { eligible || e.response_authority == e.write_fence } else { !eligible }
+     }

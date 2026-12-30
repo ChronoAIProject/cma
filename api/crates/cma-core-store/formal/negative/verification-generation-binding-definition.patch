@@ -1,0 +1,6 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -64,2 +64,3 @@
+         let binding = (1u32, operation@, payload@, descriptor);
++        manifest.generation@ == observed.manifest.generation@ ==>
+         accepted == (binding == (observed.format, observed.operation@, observed.payload_digest@, recorded)

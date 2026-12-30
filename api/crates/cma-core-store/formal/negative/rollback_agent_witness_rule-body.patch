@@ -1,0 +1,7 @@
+--- a/src/restart_rollback_stop/rules.rs
++++ b/src/restart_rollback_stop/rules.rs
+@@ -65,3 +65,3 @@
+         && !witness.home.is_empty()
+-        && witness.processes == 0
++        && witness.processes <= 1
+ }

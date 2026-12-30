@@ -1,6 +1,14 @@
+use cma_core_store::command_worker_claim::{
+    check_parent,
+    rules::{
+        interrupt_claim, interrupt_writes, observed_claim, InterruptWrites, ObservedCommand,
+        SelectedCommand,
+    },
+    select_ready,
+};
 use layer2_core::sandbox::agent_io::{
-    command_ready_for_claim, AdmittedAgentCommand, AgentCommand, CommandAuthorizationAudit,
-    CommandClaim, CommandClaimRequest, CommandLane, CommandLedgerError, InterruptBindReject,
+    AdmittedAgentCommand, AgentCommand, CommandAuthorizationAudit, CommandClaim,
+    CommandClaimRequest, CommandLane, CommandLedgerError, InterruptBindReject,
 };
 use layer2_core::{sandbox::Agent, AgentId};
 use mongodb::bson::{doc, Bson, Document};
@@ -194,9 +202,16 @@ async fn claim_next(
     else {
         return Ok(None);
     };
-    if observed.is_some_and(|(id, revision)| {
-        id != &command.receipt.envelope.command_id || *revision != command.revision
-    }) {
+    if !observed_claim(
+        observed.map(|(id, revision)| ObservedCommand {
+            id: id.as_str(),
+            revision: *revision,
+        }),
+        SelectedCommand {
+            id: command.receipt.envelope.command_id.as_str(),
+            revision: command.revision,
+        },
+    ) {
         return Ok(None);
     }
     let revision = command.revision;
@@ -248,10 +263,11 @@ pub(super) async fn claim_interrupt(
         now: layer2_core::now_rfc3339(),
         expires_at: observed.queue_deadline.clone(),
     };
-    if command != *observed
-        || !matches!(command.receipt.envelope.command, AgentCommand::Interrupt)
-        || command.queue_expired(&request.now)
-        || !lane.claim(&mut command, &request)?
+    if !interrupt_claim(
+        command == *observed,
+        matches!(command.receipt.envelope.command, AgentCommand::Interrupt),
+        command.queue_expired(&request.now),
+    ) || !lane.claim(&mut command, &request)?
     {
         return Err(CommandLedgerError::StaleClaim.into());
     }
@@ -283,35 +299,6 @@ async fn select_next(
     Ok(select_ready(ordered, agent, now))
 }
 
-fn select_ready(
-    mut ordered: Vec<(AdmittedAgentCommand, Document)>,
-    agent: Option<&Agent>,
-    now: &str,
-) -> Option<(AdmittedAgentCommand, Document)> {
-    // The priority key already includes the durable agent order.
-    ordered.sort_by_key(|(command, _)| command.queue_priority());
-    let mut message_held = false;
-    for (command, row) in ordered {
-        if agent.is_some_and(|agent| command.predates_owner_restart(agent)) {
-            continue;
-        }
-        message_held |= command.holds_message_order(now);
-        if message_held
-            && matches!(
-                command.receipt.envelope.command,
-                AgentCommand::Message { .. }
-            )
-        {
-            continue;
-        }
-        if !command_ready_for_claim(&command, agent, now) {
-            continue;
-        }
-        return Some((command, row));
-    }
-    None
-}
-
 pub(super) async fn load_agent(
     store: &MongoSandboxStore,
     id: &AgentId,
@@ -328,6 +315,7 @@ pub(super) async fn load_agent(
         .map_err(|_| CommandLedgerError::Corrupt.into())
 }
 
+// formal: core — Check a missing parent only if its guarded update did not match. | command_worker_claim::rules::parent_fence
 pub(super) async fn fence_parent(
     store: &MongoSandboxStore,
     agent: Option<&Agent>,
@@ -335,16 +323,23 @@ pub(super) async fn fence_parent(
 ) -> Result<bool, ApplyError> {
     // An orphan command remains claimable for terminal refusal.
     let Some(agent) = agent else { return Ok(true) };
-    if write_parent_fence(store, agent, session).await? {
-        return Ok(true);
-    }
-    Ok(store
-        .sandboxes
-        .find_one(doc! { "_id": agent.sandbox_id.as_str() })
-        .projection(doc! { "_id": 1 })
-        .session(session)
-        .await?
-        .is_none())
+    check_parent(
+        session,
+        |session| async move {
+            let matched = write_parent_fence(store, agent, &mut *session).await?;
+            Ok((session, matched))
+        },
+        |session| async move {
+            Ok(store
+                .sandboxes
+                .find_one(doc! { "_id": agent.sandbox_id.as_str() })
+                .projection(doc! { "_id": 1 })
+                .session(session)
+                .await?
+                .is_none())
+        },
+    )
+    .await
 }
 
 pub(super) async fn write_parent_fence(
@@ -370,6 +365,7 @@ pub(super) async fn write_parent_fence(
 
 /// The pending Stop has a dispatch, so it cannot release an unexecuted budget.
 /// A matched-count failure must abort the whole transaction, including the audit.
+// formal: core — Interpret the exact ordered MongoDB command, lane and audit results. | command_worker_claim::rules::interrupt_writes
 pub(in crate::store) async fn write_interrupt(
     store: &MongoSandboxStore,
     command: &AdmittedAgentCommand,
@@ -391,19 +387,21 @@ pub(in crate::store) async fn write_interrupt(
         write(store, command, expected_revision, lane, session).await?;
         return super::audit::append(store, audit, session).await;
     };
-    for index in [0, 1] {
-        if !result
+    let matched = |index| {
+        result
             .update_results
             .get(&index)
-            .is_some_and(|r| r.matched_count == 1)
-        {
-            return Err(CommandLedgerError::Conflict.into());
-        }
+            .map(|row| row.matched_count)
+    };
+    match interrupt_writes(
+        matched(0),
+        matched(1),
+        result.insert_results.contains_key(&2),
+    ) {
+        InterruptWrites::Conflict => Err(CommandLedgerError::Conflict.into()),
+        InterruptWrites::MissingAudit => Err(CommandLedgerError::Corrupt.into()),
+        InterruptWrites::Applied => Ok(()),
     }
-    if !result.insert_results.contains_key(&2) {
-        return Err(CommandLedgerError::Corrupt.into());
-    }
-    Ok(())
 }
 
 fn lane_update(

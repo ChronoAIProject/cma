@@ -1,0 +1,8 @@
+--- a/src/command_bulk_reservation/rules_spec.rs
++++ b/src/command_bulk_reservation/rules_spec.rs
+@@ -12,4 +12,3 @@
+             None => forall |i: int| 0 <= i < acked.len() ==> #[trigger] acked[i],
+-            Some(first) => first < acked.len() && !acked[first as int]
+-                && (forall |i: int| 0 <= i < first ==> #[trigger] acked[i]),
++            Some(first) => first < acked.len() && !acked[first as int],
+         }

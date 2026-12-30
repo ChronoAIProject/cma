@@ -1,0 +1,7 @@
+--- a/src/queued_input_edit/rules_spec.rs
++++ b/src/queued_input_edit/rules_spec.rs
+@@ -26,3 +26,3 @@
+             None => i64::MAX as int <= last as int,
+-            Some(value) => value as int == last as int + 1 && value as int <= i64::MAX as int,
++            Some(value) => (last as int) <= value as int <= last as int + 1 && value as int <= i64::MAX as int,
+         }

@@ -1,0 +1,7 @@
+--- a/src/conversation_admission/rules.rs
++++ b/src/conversation_admission/rules.rs
+@@ -52,3 +52,3 @@
+ pub fn execution_probe<T>(execution: Option<T>, has_guard: bool) -> Option<T> {
+-    if has_guard {
++    if !has_guard {
+         execution

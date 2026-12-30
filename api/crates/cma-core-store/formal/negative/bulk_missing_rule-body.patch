@@ -1,0 +1,7 @@
+--- a/src/command_bulk_reservation/rules.rs
++++ b/src/command_bulk_reservation/rules.rs
+@@ -41,3 +41,3 @@
+         if !acked[index] {
+-            return Some(index);
++            return Some(0);
+         }

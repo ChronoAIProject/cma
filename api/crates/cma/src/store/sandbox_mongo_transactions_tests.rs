@@ -1,4 +1,4 @@
-use super::acknowledged_abort_reply;
+use super::{acknowledged_abort_reply, is_transaction_write_conflict};
 
 #[test]
 fn abort_custody_requires_an_unqualified_success_reply() {
@@ -20,5 +20,49 @@ fn abort_custody_requires_an_unqualified_success_reply() {
         doc! {"ok":1.0,"writeConcernError":{"code":64}},
     ] {
         assert!(!acknowledged_abort_reply(&reply));
+    }
+}
+
+#[test]
+fn retry_requires_a_confirmed_command_or_write_conflict() {
+    use mongodb::{
+        bson::{deserialize_from_document, doc},
+        error::{Error, ErrorKind, WriteFailure},
+    };
+
+    let transient = "TransientTransactionError";
+    let unknown = "UnknownTransactionCommitResult";
+    for (code, labels, expected) in [
+        (112, &[][..], false),
+        (112, &[transient][..], true),
+        (112, &[unknown][..], false),
+        (112, &[transient, unknown][..], false),
+        (113, &[transient][..], false),
+        (11_000, &[][..], false),
+    ] {
+        let evidence = doc! {
+            "code": code, "codeName": "Fixture", "errmsg": "synthetic failure",
+            "errorLabels": labels,
+        };
+        let concern = deserialize_from_document(evidence.clone()).unwrap();
+        let error = Error::from(ErrorKind::Write(WriteFailure::WriteConcernError(concern)));
+        assert!(!is_transaction_write_conflict(&error));
+
+        let command = deserialize_from_document(evidence.clone()).unwrap();
+        let write = deserialize_from_document(evidence).unwrap();
+        for kind in [
+            ErrorKind::Command(command),
+            ErrorKind::Write(WriteFailure::WriteError(write)),
+        ] {
+            // Keep the driver label set while supplying each original kind.
+            let mut error = error.clone();
+            *error.kind = kind;
+            assert_eq!(
+                is_transaction_write_conflict(&error),
+                expected,
+                "code {code}, labels {labels:?}, kind {:?}",
+                error.kind
+            );
+        }
     }
 }

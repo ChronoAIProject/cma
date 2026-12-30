@@ -1,0 +1,7 @@
+--- a/src/command_lookup/rules_spec.rs
++++ b/src/command_lookup/rules_spec.rs
+@@ -40,3 +40,3 @@
+             && stored.operation.is_some() && stored.operation.unwrap()@ == expected.operation@;
+-        result <==> stored.interrupt && expected.turn > 0 && expected.generation > 0
++        result ==> stored.interrupt && expected.turn > 0 && expected.generation > 0
+             && exact && (stored.dispatch_generation.is_some() ==> stored.dispatch_generation.unwrap() == expected.generation)

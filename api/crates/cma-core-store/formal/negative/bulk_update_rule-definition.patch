@@ -1,0 +1,7 @@
+--- a/src/command_bulk_reservation/rules_spec.rs
++++ b/src/command_bulk_reservation/rules_spec.rs
+@@ -6,3 +6,3 @@
+     pub open spec fn bulk_update_rule(matched: Option<u64>, result: bool) -> bool {
+-        result <==> matched == Some(1u64)
++        result ==> matched == Some(1u64)
+     }

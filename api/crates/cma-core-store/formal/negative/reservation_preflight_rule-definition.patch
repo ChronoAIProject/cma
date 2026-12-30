@@ -1,0 +1,7 @@
+--- a/src/command_reservation/rules_spec.rs
++++ b/src/command_reservation/rules_spec.rs
+@@ -3,3 +3,3 @@
+         let (first, second, last) = result;
+-        first == Preflight::RequireNonChannel && second == Preflight::Validate && last == Preflight::RequireCurrentAuthority
++        last == Preflight::RequireCurrentAuthority
+     }

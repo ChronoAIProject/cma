@@ -1,0 +1,7 @@
+--- a/src/conversation_message_store/rules_spec.rs
++++ b/src/conversation_message_store/rules_spec.rs
+@@ -2,3 +2,3 @@
+     pub open spec fn message_snapshot_key_rule(id: &str, result: (&str, &str)) -> bool {
+-        result.0@ == "_id"@ && result.1@ == id@
++        result.1@ == id@
+     }

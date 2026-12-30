@@ -3,9 +3,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use layer2_core::ids::AgentId;
-use layer2_core::sandbox::agent_io::{
-    AdmittedAgentCommand, AgentResponseStatus, CommandLedgerError,
-};
+use layer2_core::sandbox::agent_io::{AdmittedAgentCommand, CommandLedgerError};
 use layer2_core::sandbox::Agent;
 use mongodb::bson::{doc, Document};
 use mongodb::ClientSession;
@@ -13,9 +11,18 @@ use mongodb::ClientSession;
 use super::super::native_retirement_action::bulk_batch::{
     RetirementWriteBatch, WriteCheck, WriteErrorClass,
 };
-use super::super::sandbox_mongo::{read_record, signed, MongoSandboxStore};
+use super::super::sandbox_mongo::{
+    read_record, signed, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION,
+};
 use super::super::sandbox_transactions::atomic_retire::retire_prefetch::PrefetchedCommandSettlement;
 use super::{lane_records, records, ApplyError};
+use cma_core_store::retirement_command_settlement::{
+    interrupt_write,
+    rules::{
+        budget_matches, release_unexecuted, retirement_cutoff, retirement_lane, retirement_target,
+        BudgetTarget, LanePlan, StoredBudget,
+    },
+};
 
 pub(in crate::store) struct RetiredAgentSettlement<'a> {
     pub previous_agent: &'a Agent,
@@ -62,11 +69,12 @@ pub(in crate::store) async fn plan_retired_agents_batch(
     let mut active_turn_agent_indices = Vec::new();
     for (idx, target) in agents.iter().enumerate() {
         let agent = target.previous_agent;
-        if target.op_id.is_empty()
-            || target.event_cursor < agent.conversation.last_seq
-            || (agent.conversation.active_turn.is_some()
-                && target.event_cursor == agent.conversation.last_seq)
-        {
+        if !retirement_target(
+            target.op_id,
+            agent.conversation.last_seq,
+            target.event_cursor,
+            agent.conversation.active_turn.is_some(),
+        ) {
             return Err(CommandLedgerError::Invalid.into());
         }
         if let Some(turn) = agent.conversation.active_turn {
@@ -110,13 +118,15 @@ pub(in crate::store) async fn plan_retired_agents_batch(
         let target = by_id
             .get(command.receipt.envelope.agent_id.as_str())
             .ok_or(CommandLedgerError::Corrupt)?;
-        if command.receipt.event_cursor > target.event_cursor
-            || command
+        if !retirement_cutoff(
+            command.receipt.event_cursor,
+            command
                 .work
                 .dispatch
                 .as_ref()
-                .is_some_and(|dispatch| dispatch.operation_sequence > target.event_cursor)
-        {
+                .map(|dispatch| dispatch.operation_sequence),
+            target.event_cursor,
+        ) {
             return Err(CommandLedgerError::Conflict.into());
         }
         grouped
@@ -155,24 +165,27 @@ pub(in crate::store) async fn plan_retired_agents_batch(
                 "at": at,
             };
             for mut command in commands {
-                if command.receipt.agent_order > lane.last_order {
-                    return Err(CommandLedgerError::Corrupt.into());
-                }
-                if lane.lease.as_ref().is_some_and(|lease| {
+                let holds_lease = lane.lease.as_ref().is_some_and(|lease| {
                     lease.claim.command_id == command.receipt.envelope.command_id
-                }) {
-                    lane.lease = None;
+                });
+                match retirement_lane(command.receipt.agent_order, lane.last_order, holds_lease) {
+                    LanePlan::Keep => {}
+                    LanePlan::Release => lane.lease = None,
+                    LanePlan::Corrupt => return Err(CommandLedgerError::Corrupt.into()),
                 }
                 stage_command_interrupt(store, &mut command, &evidence, batch)?;
-                if command.work.dispatch.is_none() {
-                    let needs_release = prefetched_budgets.as_ref().is_none_or(|budgets| {
+                let dispatched = command.work.dispatch.is_some();
+                let budget = if dispatched {
+                    None
+                } else {
+                    prefetched_budgets.as_ref().map(|budgets| {
                         let key =
                             format!("command:{}", command.receipt.envelope.command_id.as_str());
                         budgets.contains_key(&key)
-                    });
-                    if needs_release {
-                        unexecuted_commands.push(command);
-                    }
+                    })
+                };
+                if release_unexecuted(dispatched, budget) {
+                    unexecuted_commands.push(command);
                 }
             }
             batch.push_update_one(
@@ -249,11 +262,20 @@ fn verify_prefetched_turn_budget(
         runtime_generation: Option<u64>,
     }
     let lineage: TurnBudgetLineage = read_record(row).map_err(|_| CommandLedgerError::Corrupt)?;
-    if lineage.owner != agent.owner
-        || lineage.agent_id != agent.id
-        || lineage.turn_sequence != Some(turn)
-        || lineage.runtime_generation != agent.conversation.runtime_generation
-    {
+    if !budget_matches(
+        BudgetTarget {
+            owner: agent.owner.as_str(),
+            agent: agent.id.as_str(),
+            turn,
+            generation: agent.conversation.runtime_generation,
+        },
+        StoredBudget {
+            owner: lineage.owner.as_str(),
+            agent: lineage.agent_id.as_str(),
+            turn: lineage.turn_sequence,
+            generation: lineage.runtime_generation,
+        },
+    ) {
         return Err(CommandLedgerError::StaleClaim.into());
     }
     Ok(())
@@ -265,34 +287,11 @@ fn stage_command_interrupt(
     evidence: &Document,
     batch: &mut RetirementWriteBatch,
 ) -> Result<(), ApplyError> {
-    let revision =
-        signed(command.revision, "command revision").map_err(|_| CommandLedgerError::Corrupt)?;
-    command.revision = command
-        .revision
-        .checked_add(1)
-        .ok_or(CommandLedgerError::Corrupt)?;
-    command.status = AgentResponseStatus::Cancelled;
-    command.work.lease = None;
-    command.work.failure = None;
-    let mut fields = records::document(command)?;
-    fields.remove("_id");
-    records::set_status(&mut fields, records::INTERRUPTED)?;
-    fields.insert("interruption", evidence.clone());
+    let (filter, update) = interrupt_write(command, evidence, DOCUMENT_SCHEMA_VERSION)?;
     batch.push_update_one(
         store.agent_commands.namespace(),
-        doc! {
-            "_id": command.receipt.envelope.command_id.as_str(),
-            "revision": revision,
-            "status": { "$in": records::UNFINISHED },
-            "channel_history_seal": { "$exists": false },
-        },
-        doc! {
-            "$set": fields,
-            "$unset": {
-                "model_budget_failure": "",
-                "admission_capacity_failure": "",
-            },
-        },
+        filter,
+        update,
         false,
         WriteCheck::MatchedOneCommand,
         WriteErrorClass::Default,

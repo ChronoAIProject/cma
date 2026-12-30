@@ -1,11 +1,15 @@
+use cma_core_store::queued_input_edit::{
+    apply_receipt, binding,
+    rules::{
+        lane_contains, next_order, observe, same_fingerprint, source_advanced, ExpectedFingerprint,
+        Observation, QueuedWrite, RetainedFingerprint,
+    },
+};
 use layer2_core::sandbox::agent_io::{
     AgentResponseStatus, CommandAuthorizationAudit, CommandAuthorizationEffect, CommandLedgerError,
-    QueuedInputBinding, QueuedInputOutcome, QueuedInputReservation,
+    QueuedInputOutcome, QueuedInputReservation,
 };
-use mongodb::{
-    bson::{doc, Document},
-    ClientSession,
-};
+use mongodb::{bson::doc, ClientSession};
 
 use super::super::queued_cancellation::fences;
 use super::super::{audit, lane_records, records, worker_apply, ApplyError};
@@ -29,21 +33,27 @@ pub(super) async fn apply(
             let record = records::read(document)?;
             request.cancellation.command.replay(record.clone())?;
             let binding = binding(document)?.ok_or(CommandLedgerError::IdempotencyConflict)?;
-            if binding.request_fingerprint != request.fingerprint()? {
+            let expected = request.fingerprint()?;
+            if !same_fingerprint(
+                ExpectedFingerprint(expected.as_str()),
+                RetainedFingerprint(binding.request_fingerprint.as_str()),
+            ) {
                 return Err(CommandLedgerError::IdempotencyConflict);
             }
             Ok::<_, CommandLedgerError>((record, binding))
         })
         .transpose()?;
-    let Some((agent, parent, _)) =
+    let current =
         fences::current_with_observation(store, &request.cancellation, session, |agent, parent| {
             request
                 .cancellation
                 .current_observation_matches(agent, parent)
         })
-        .await?
-    else {
-        return Ok(QueuedInputOutcome::StaleObservation);
+        .await?;
+    let (agent, parent, retained) = match observe(current, retained) {
+        Observation::Stale => return Ok(QueuedInputOutcome::StaleObservation),
+        Observation::Fresh((agent, parent, _)) => (agent, parent, None),
+        Observation::Replay((agent, parent, _), retained) => (agent, parent, Some(retained)),
     };
     if let Some((record, binding)) = retained {
         let response = store
@@ -69,7 +79,10 @@ pub(super) async fn apply(
         .transpose()?
         .ok_or(CommandLedgerError::NotFound)?;
     request.cancellation.validate_source(&agent, &response)?;
-    if request.cancellation.target.expected_command_revision < response.revision {
+    if source_advanced(
+        request.cancellation.target.expected_command_revision,
+        response.revision,
+    ) {
         // A committed source write excludes older in-flight cancellation or
         // dispatch. The source revision can never return to the old intent.
         fences::source(store, &response, session).await?;
@@ -83,18 +96,14 @@ pub(super) async fn apply(
         .await?
         .ok_or(CommandLedgerError::Corrupt)?;
     let mut lane = lane_records::read(&document, agent.id.as_str())?;
-    if lane.last_order < response.receipt.agent_order {
+    if !lane_contains(lane.last_order, response.receipt.agent_order) {
         return Err(CommandLedgerError::Corrupt.into());
     }
     let revision = response.revision;
     request.revise(&mut response, &mut lane)?;
     // Allocate the terminal receipt in the same lane value used for release;
     // writing a stale lane afterward would lose this order or a newer lease.
-    lane.last_order = lane
-        .last_order
-        .checked_add(1)
-        .filter(|order| *order <= i64::MAX as u64)
-        .ok_or(CommandLedgerError::Corrupt)?;
+    lane.last_order = next_order(lane.last_order).ok_or(CommandLedgerError::Corrupt)?;
     let mut record =
         request
             .cancellation
@@ -102,39 +111,50 @@ pub(super) async fn apply(
             .record(lane.last_order, agent.conversation.last_seq, None)?;
     record.status = AgentResponseStatus::Completed;
     let result = request.bind(record, response)?;
-    fences::resources(store, &agent, &parent, None, session).await?;
-    worker_apply::write(store, &result.response, revision, &lane, session).await?;
-    if let Some(evidence) = &request.cancellation.command.admission_audit {
-        audit::append(
-            store,
-            &CommandAuthorizationAudit::new(
-                &result.record,
-                CommandAuthorizationEffect::Admission,
-                vec![evidence.clone()],
-            )?,
-            session,
-        )
-        .await?;
-    }
-    let mut document = records::document(&result.record)?;
-    document.insert(
-        "queued_input_edit",
-        record_bson(&result.binding).map_err(|_| CommandLedgerError::Corrupt)?,
-    );
-    store
-        .agent_commands
-        .insert_one(document)
-        .session(session)
-        .await?;
+    apply_receipt(
+        session,
+        request.cancellation.command.admission_audit.as_ref(),
+        |session, step| {
+            let (agent, parent, result, lane) = (&agent, &parent, &result, &lane);
+            async move {
+                match step {
+                    QueuedWrite::Resources => {
+                        fences::resources(store, agent, parent, None, session).await?
+                    }
+                    QueuedWrite::SourceAndLane => {
+                        worker_apply::write(store, &result.response, revision, lane, session)
+                            .await?
+                    }
+                    QueuedWrite::Audit(evidence) => {
+                        audit::append(
+                            store,
+                            &CommandAuthorizationAudit::new(
+                                &result.record,
+                                CommandAuthorizationEffect::Admission,
+                                vec![evidence.clone()],
+                            )?,
+                            session,
+                        )
+                        .await?;
+                    }
+                    QueuedWrite::Receipt => {
+                        let mut document = records::document(&result.record)?;
+                        document.insert(
+                            "queued_input_edit",
+                            record_bson(&result.binding)
+                                .map_err(|_| CommandLedgerError::Corrupt)?,
+                        );
+                        store
+                            .agent_commands
+                            .insert_one(document)
+                            .session(&mut *session)
+                            .await?;
+                    }
+                }
+                Ok::<_, ApplyError>(session)
+            }
+        },
+    )
+    .await?;
     Ok(QueuedInputOutcome::Applied(Box::new(result)))
-}
-
-fn binding(document: &Document) -> Result<Option<QueuedInputBinding>, CommandLedgerError> {
-    document
-        .get("queued_input_edit")
-        .map(|value| {
-            mongodb::bson::deserialize_from_bson(value.clone())
-                .map_err(|_| CommandLedgerError::Corrupt)
-        })
-        .transpose()
 }

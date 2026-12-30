@@ -1,0 +1,7 @@
+--- a/src/command_authorization_audit/rules_spec.rs
++++ b/src/command_authorization_audit/rules_spec.rs
+@@ -18,3 +18,3 @@
+         row_id.is_some() && row_id.unwrap()@ == audit_id@
+-            && row_command.is_some() && row_command.unwrap()@ == command_id@
++            && row_command.is_some() && row_command.unwrap()@.len() == command_id@.len()
+             && row_version == Some(version)

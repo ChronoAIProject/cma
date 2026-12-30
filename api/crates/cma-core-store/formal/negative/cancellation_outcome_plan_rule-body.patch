@@ -1,0 +1,7 @@
+--- a/src/command_lookup/rules.rs
++++ b/src/command_lookup/rules.rs
+@@ -89,3 +89,3 @@
+     match (completed, field) {
+-        (true, OutcomeField::Document) => OutcomePlan::Validate,
++        (true, OutcomeField::Document) => OutcomePlan::Absent,
+         (true, _) => OutcomePlan::Repair,

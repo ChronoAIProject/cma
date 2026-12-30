@@ -1,0 +1,7 @@
+--- a/src/segment_response_window/rules_spec.rs
++++ b/src/segment_response_window/rules_spec.rs
+@@ -4,3 +4,3 @@
+             requested.sandbox@, requested.worktree@, requested.creation_worktree@);
+-        let observed = (snapshot.agent@, snapshot.created_at@, snapshot.owner@, snapshot.workspace@,
++        let observed = (snapshot.agent@, snapshot.created_at@, requested.owner@, snapshot.workspace@,
+             snapshot.sandbox@, snapshot.worktree@, snapshot.creation_worktree@);

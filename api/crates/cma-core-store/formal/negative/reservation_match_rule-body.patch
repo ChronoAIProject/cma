@@ -1,0 +1,7 @@
+--- a/src/command_reservation_fence/rules.rs
++++ b/src/command_reservation_fence/rules.rs
+@@ -100,3 +100,3 @@
+ pub fn write_matched(count: u64) -> bool {
+-    count == 1
++    count <= 1
+ }

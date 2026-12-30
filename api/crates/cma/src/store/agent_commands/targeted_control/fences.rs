@@ -1,10 +1,15 @@
+use cma_core_store::command_reservation_fence::rules::write_matched;
+use cma_core_store::targeted_control_fence::{
+    advance_response_fence, fence_resources,
+    rules::{output_fence, ResourceFence, RevisionMode},
+};
 use layer2_core::sandbox::agent_io::{
     validate_command_reservation_policy, AdmittedAgentCommand, CommandLedgerError,
     TargetedControlReservation,
 };
 use layer2_core::sandbox::{Agent, Sandbox};
 use mongodb::{
-    bson::{doc, Bson, Document},
+    bson::{doc, Document},
     ClientSession,
 };
 
@@ -52,32 +57,31 @@ pub(super) async fn current(
             )
         })
         .flatten();
-    let earliest = |a: Option<u64>, b: Option<u64>| a.into_iter().chain(b).min();
-    let observed_floor = earliest(text_floor, presentation);
-    request.validate_current_with_output_advance(
-        &agent,
-        &parent,
-        observed_floor.is_some_and(|floor| {
-            (floor..agent.revision).contains(&request.observed_agent_revision)
-        }),
-    )?;
+    let mode = match request.revision_policy {
+        ControlRevisionPolicy::PublicCancel => RevisionMode::PublicCancel,
+        ControlRevisionPolicy::PairedInterrupt => RevisionMode::PairedInterrupt,
+        ControlRevisionPolicy::Exact => RevisionMode::Exact,
+    };
+    let observed = output_fence(
+        mode,
+        text_floor,
+        presentation,
+        request.observed_agent_revision,
+        agent.revision,
+    );
+    request.validate_current_with_output_advance(&agent, &parent, observed.observed_advance)?;
     let policy = policy_row
         .as_ref()
         .map(crate::store::resource_access::read_inventory_policy)
         .transpose()
         .map_err(|_| CommandLedgerError::Corrupt)?;
     validate_command_reservation_policy(&request.command, &parent, policy.as_ref())?;
-    let fresh_floor = match request.revision_policy {
-        ControlRevisionPolicy::PublicCancel => earliest(text_floor, presentation),
-        ControlRevisionPolicy::PairedInterrupt => presentation,
-        ControlRevisionPolicy::Exact => None,
-    };
     Ok((
         agent,
         agent_row,
         parent,
-        fresh_floor,
-        presentation.is_some(),
+        observed.fresh_floor,
+        observed.has_presentation,
         commands,
     ))
 }
@@ -90,66 +94,70 @@ pub(super) async fn resources(
     parent: &Sandbox,
     session: &mut ClientSession,
 ) -> Result<(), ApplyError> {
-    let mut agent_filter = envelope_filter(agent, agent_row).map_err(|_| {
-        trace_rejection(
-            request,
-            "resources_agent",
-            CommandLedgerError::Corrupt.into(),
-        )
-    })?;
-    agent_filter.insert("record.created_at", &agent.created_at);
-    let result = store
-        .agents
-        .update_one(
-            agent_filter,
-            doc! { "$inc": { "agent_command_admission_fence": 1_i64 } },
-        )
-        .session(&mut *session)
-        .await
-        .map_err(|error| trace_rejection(request, "resources_agent", error.into()))?;
-    if result.matched_count != 1 {
-        return Err(trace_rejection(
-            request,
-            "resources_agent",
-            CommandLedgerError::Conflict.into(),
-        ));
-    }
-    let parent_revision =
-        signed(parent.revision, "resource revision").map_err(|_| CommandLedgerError::Corrupt)?;
-    let result = store
-        .sandboxes
-        .update_one(
-            crate::store::work_schema::query(doc! {
-                "_id": parent.id.as_str(),
-                "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-                "revision": parent_revision,
-                "record.created_at": &parent.created_at,
-            }),
-            doc! { "$inc": { "agent_command_admission_fence": 1_i64 } },
-        )
-        .session(&mut *session)
-        .await
-        .map_err(|error| trace_rejection(request, "resources_parent", error.into()))?;
-    if result.matched_count != 1 {
-        return Err(trace_rejection(
-            request,
-            "resources_parent",
-            CommandLedgerError::Conflict.into(),
-        ));
-    }
-    Ok(())
+    fence_resources(session, |session, resource| async move {
+        match resource {
+            ResourceFence::Agent => {
+                let mut agent_filter = envelope_filter(agent, agent_row).map_err(|_| {
+                    trace_rejection(
+                        request,
+                        "resources_agent",
+                        CommandLedgerError::Corrupt.into(),
+                    )
+                })?;
+                agent_filter.insert("record.created_at", &agent.created_at);
+                let result = store
+                    .agents
+                    .update_one(
+                        agent_filter,
+                        doc! { "$inc": { "agent_command_admission_fence": 1_i64 } },
+                    )
+                    .session(&mut *session)
+                    .await
+                    .map_err(|error| trace_rejection(request, "resources_agent", error.into()))?;
+                if !write_matched(result.matched_count) {
+                    return Err(trace_rejection(
+                        request,
+                        "resources_agent",
+                        CommandLedgerError::Conflict.into(),
+                    ));
+                }
+            }
+            ResourceFence::Sandbox => {
+                let parent_revision = signed(parent.revision, "resource revision")
+                    .map_err(|_| CommandLedgerError::Corrupt)?;
+                let result = store
+                    .sandboxes
+                    .update_one(
+                        crate::store::work_schema::query(doc! {
+                            "_id": parent.id.as_str(),
+                            "document_schema_version": DOCUMENT_SCHEMA_VERSION,
+                            "revision": parent_revision,
+                            "record.created_at": &parent.created_at,
+                        }),
+                        doc! { "$inc": { "agent_command_admission_fence": 1_i64 } },
+                    )
+                    .session(&mut *session)
+                    .await
+                    .map_err(|error| trace_rejection(request, "resources_parent", error.into()))?;
+                if !write_matched(result.matched_count) {
+                    return Err(trace_rejection(
+                        request,
+                        "resources_parent",
+                        CommandLedgerError::Conflict.into(),
+                    ));
+                }
+            }
+        }
+        Ok(session)
+    })
+    .await
 }
 
 pub(super) fn response(
     response: &AdmittedAgentCommand,
     row: &Document,
 ) -> Result<(u64, Document), ApplyError> {
-    let previous = match row.get("explicit_control_admission_fence") {
-        None => 0,
-        Some(Bson::Int64(value)) if *value > 0 => *value,
-        _ => return Err(CommandLedgerError::Corrupt.into()),
-    };
-    let next = previous.checked_add(1).ok_or(CommandLedgerError::Corrupt)?;
+    let next = advance_response_fence(row).ok_or(CommandLedgerError::Corrupt)?;
     let revision =
         signed(response.revision, "response revision").map_err(|_| CommandLedgerError::Corrupt)?;
     let dispatch = record_bson(&response.work.dispatch).map_err(|_| CommandLedgerError::Corrupt)?;
@@ -161,5 +169,5 @@ pub(super) fn response(
         "response_id": response.receipt.response_id.as_ref().map(|id| id.as_str()),
         "record.work.dispatch": dispatch,
     };
-    Ok((next as u64, filter))
+    Ok((next, filter))
 }

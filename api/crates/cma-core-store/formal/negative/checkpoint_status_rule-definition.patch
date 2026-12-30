@@ -1,0 +1,7 @@
+--- a/src/conversation_checkpoint_replay/rules_spec.rs
++++ b/src/conversation_checkpoint_replay/rules_spec.rs
+@@ -28,3 +28,3 @@
+     pub open spec fn checkpoint_status_rule(live: bool, capacity: bool, failed: bool, result: bool) -> bool {
+-        !result <==> (!live && (!capacity || !failed))
++        !result ==> (!live && (!capacity || !failed))
+     }

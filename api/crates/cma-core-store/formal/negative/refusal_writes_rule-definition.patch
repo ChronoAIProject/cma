@@ -1,0 +1,7 @@
+--- a/src/unclaimed_command_refusal/rules_spec.rs
++++ b/src/unclaimed_command_refusal/rules_spec.rs
+@@ -10,3 +10,3 @@
+     pub open spec fn refusal_writes_rule(steps: (RefusalWrite, RefusalWrite, RefusalWrite)) -> bool {
+-        steps.0 == RefusalWrite::Parent && steps.1 == RefusalWrite::Source
++        (steps.0 == RefusalWrite::Parent || steps.1 == RefusalWrite::Parent)
+             && steps.2 == RefusalWrite::ReleaseBudget

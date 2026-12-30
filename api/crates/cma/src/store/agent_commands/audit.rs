@@ -1,4 +1,4 @@
-use futures_util::TryStreamExt;
+use cma_core_store::command_authorization_audit::{self as audit_store, AuditAppendError};
 use layer2_core::ids::AgentCommandId;
 use layer2_core::sandbox::agent_io::{
     AgentCommandAuditStore, CommandAuthorizationAudit, CommandLedgerError,
@@ -7,34 +7,17 @@ use layer2_core::sandbox::store::{Page, PageRequest};
 use mongodb::bson::{doc, Document};
 use mongodb::{ClientSession, Collection, IndexModel};
 
-use super::super::sandbox_mongo::{
-    read_record, record_bson, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION,
-};
+use super::super::sandbox_mongo::{MongoSandboxStore, DOCUMENT_SCHEMA_VERSION};
 use super::ApplyError;
 
 pub(in crate::store) fn document(
     audit: &CommandAuthorizationAudit,
 ) -> Result<Document, CommandLedgerError> {
-    audit.validate()?;
-    Ok(doc! {
-        "_id": &audit.id,
-        "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-        "command_id": audit.command_id.as_str(),
-        "record": record_bson(audit).map_err(|_| CommandLedgerError::Corrupt)?,
-    })
+    audit_store::document(audit, DOCUMENT_SCHEMA_VERSION)
 }
 
 pub(super) fn read(value: &Document) -> Result<CommandAuthorizationAudit, CommandLedgerError> {
-    let audit: CommandAuthorizationAudit =
-        read_record(value).map_err(|_| CommandLedgerError::Corrupt)?;
-    let expected = document(&audit)?;
-    if expected
-        .iter()
-        .any(|(key, field)| key != "record" && value.get(key) != Some(field))
-    {
-        return Err(CommandLedgerError::Corrupt);
-    }
-    Ok(audit)
+    audit_store::read(value, DOCUMENT_SCHEMA_VERSION)
 }
 
 pub(in crate::store) async fn append(
@@ -42,12 +25,17 @@ pub(in crate::store) async fn append(
     audit: &CommandAuthorizationAudit,
     session: &mut ClientSession,
 ) -> Result<(), ApplyError> {
-    store
-        .command_authorization_audits
-        .insert_one(document(audit)?)
-        .session(session)
-        .await?;
-    Ok(())
+    audit_store::append(
+        &store.command_authorization_audits,
+        audit,
+        DOCUMENT_SCHEMA_VERSION,
+        session,
+    )
+    .await
+    .map_err(|error| match error {
+        AuditAppendError::Invalid(error) => ApplyError::Domain(error),
+        AuditAppendError::Driver(error) => ApplyError::Driver(error),
+    })
 }
 
 pub(in crate::store) async fn ensure_indexes(
@@ -73,32 +61,12 @@ impl AgentCommandAuditStore for MongoSandboxStore {
         command_id: &AgentCommandId,
         page: &PageRequest,
     ) -> Result<Page<CommandAuthorizationAudit>, CommandLedgerError> {
-        PageRequest::new(page.limit, page.cursor.clone())
-            .map_err(|_| CommandLedgerError::Invalid)?;
-        let mut filter = doc! { "command_id": command_id.as_str() };
-        if let Some(cursor) = &page.cursor {
-            filter.insert("_id", doc! { "$gt": cursor });
-        }
-        let values: Vec<_> = self
-            .command_authorization_audits
-            .find(filter)
-            .sort(doc! { "_id": 1 })
-            .limit(i64::from(page.limit) + 1)
-            .await
-            .map_err(|_| CommandLedgerError::Unavailable)?
-            .try_collect()
-            .await
-            .map_err(|_| CommandLedgerError::Unavailable)?;
-        let mut items: Vec<_> = values.iter().map(read).collect::<Result<_, _>>()?;
-        if items.iter().any(|item| &item.command_id != command_id) {
-            return Err(CommandLedgerError::Corrupt);
-        }
-        let next = if items.len() > usize::from(page.limit) {
-            items.truncate(usize::from(page.limit));
-            items.last().map(|item| item.id.clone())
-        } else {
-            None
-        };
-        Ok(Page { items, next })
+        audit_store::page(
+            &self.command_authorization_audits,
+            command_id,
+            page,
+            DOCUMENT_SCHEMA_VERSION,
+        )
+        .await
     }
 }

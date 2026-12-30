@@ -1,0 +1,7 @@
+--- a/src/retirement_command_settlement/rules_spec.rs
++++ b/src/retirement_command_settlement/rules_spec.rs
+@@ -6,3 +6,3 @@
+     pub open spec fn retirement_cutoff_rule(admitted: u64, dispatch: Option<u64>, cutoff: u64) -> bool {
+-        !(cutoff < admitted || (dispatch.is_some() && cutoff < dispatch.unwrap()))
++        !(cutoff < admitted)
+     }

@@ -1,0 +1,7 @@
+--- a/src/segment_response_boundary/rules_spec.rs
++++ b/src/segment_response_boundary/rules_spec.rs
+@@ -7,3 +7,3 @@
+             BoundaryScan::BoundaryOutsideBson =>
+-                turn != through && turn as int <= maximum && through as int > maximum,
++                turn != through && through as int > maximum,
+             BoundaryScan::Read { turn: lower, through: upper } =>

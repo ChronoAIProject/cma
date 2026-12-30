@@ -1,0 +1,7 @@
+--- a/src/command_reconcile_heads/rules.rs
++++ b/src/command_reconcile_heads/rules.rs
+@@ -59,3 +59,3 @@
+         StoredCoordinate::Integer(value) => Some(Some(coordinate(Some(value))?)),
+-        StoredCoordinate::Invalid => None,
++        StoredCoordinate::Invalid => Some(None),
+     }

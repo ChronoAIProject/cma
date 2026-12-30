@@ -1,0 +1,7 @@
+--- a/src/conversation_mutation_validation/rules.rs
++++ b/src/conversation_mutation_validation/rules.rs
+@@ -30,3 +30,3 @@
+     };
+-    let Some(last) = expected.last.checked_add(events) else {
++    let Some(last) = expected.last.checked_add(0) else {
+         return Advance::SequenceConflict;

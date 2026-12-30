@@ -1,0 +1,7 @@
+--- a/src/retirement_command_settlement/rules_spec.rs
++++ b/src/retirement_command_settlement/rules_spec.rs
+@@ -10,3 +10,3 @@
+     pub open spec fn retirement_lane_rule(order: u64, last: u64, holds_lease: bool, result: LanePlan) -> bool {
+-        &&& ((result == LanePlan::Corrupt) <==> (order > last))
++        &&& (result == LanePlan::Corrupt ==> order > last)
+         &&& ((result == LanePlan::Release) <==> (order <= last && holds_lease))

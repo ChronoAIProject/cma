@@ -1,0 +1,7 @@
+--- a/src/command_lane/rules.rs
++++ b/src/command_lane/rules.rs
+@@ -55,3 +55,3 @@
+         && lease.fence != 0
+-        && lease.fence < next_fence
++        && lease.fence <= next_fence
+         && lease.expiry_valid

@@ -1,0 +1,7 @@
+--- a/src/direct_command_snapshot/rules_spec.rs
++++ b/src/direct_command_snapshot/rules_spec.rs
+@@ -24,3 +24,3 @@
+                 Some(value) => count.is_some() && value as int == count.unwrap() as int,
+-                None => count.is_none() || count.unwrap() < 0,
++                None => true,
+             }

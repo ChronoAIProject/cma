@@ -1,0 +1,6 @@
+--- a/src/undispatched_control/rules_spec.rs
++++ b/src/undispatched_control/rules_spec.rs
+@@ -24,3 +24,2 @@
+             && agent_operation.is_some() && parent_operation.is_some()
+-            && agent_operation.unwrap()@ == parent_operation.unwrap()@
+     }

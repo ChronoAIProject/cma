@@ -1,0 +1,7 @@
+--- a/src/restart_rollback_stop/rules_spec.rs
++++ b/src/restart_rollback_stop/rules_spec.rs
+@@ -6,3 +6,3 @@
+     pub open spec fn rollback_closure_match_rule(closed: &str, stored: &str, result: bool) -> bool {
+-        result <==> closed@ == stored@
++        result ==> closed@ == stored@
+     }

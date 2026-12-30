@@ -1,0 +1,7 @@
+--- a/src/conversation_checkpoint_replay/rules.rs
++++ b/src/conversation_checkpoint_replay/rules.rs
+@@ -10,3 +10,3 @@
+     match saved {
+-        Some((update, lease)) if update == request => Some(lease),
++        Some((_, lease)) => Some(lease),
+         _ => None,

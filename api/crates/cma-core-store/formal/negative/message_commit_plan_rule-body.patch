@@ -1,0 +1,7 @@
+--- a/src/conversation_message_store/rules.rs
++++ b/src/conversation_message_store/rules.rs
+@@ -49,3 +49,3 @@
+             platform_lock: mutation,
+-            prepare_adoption: mutation,
++            prepare_adoption: false,
+             expect_agent_on_readback: true,

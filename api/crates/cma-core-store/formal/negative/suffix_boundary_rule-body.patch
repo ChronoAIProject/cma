@@ -1,0 +1,8 @@
+--- a/src/segment_response_suffix/rules.rs
++++ b/src/segment_response_suffix/rules.rs
+@@ -75,4 +75,3 @@
+         Some(next) => Some(next),
+-        None if bound == head => Some(bound),
+-        None => None,
++        None => Some(bound),
+     }

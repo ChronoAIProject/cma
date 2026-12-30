@@ -1,0 +1,7 @@
+--- a/src/retirement_command_settlement/rules.rs
++++ b/src/retirement_command_settlement/rules.rs
+@@ -29,3 +29,3 @@
+ pub fn retirement_lane(order: u64, last: u64, holds_lease: bool) -> LanePlan {
+-    if order > last {
++    if order > last && !holds_lease {
+         LanePlan::Corrupt

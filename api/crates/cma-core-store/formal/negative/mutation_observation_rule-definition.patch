@@ -1,0 +1,7 @@
+--- a/src/conversation_mutation_validation/rules_spec.rs
++++ b/src/conversation_mutation_validation/rules_spec.rs
+@@ -18,3 +18,3 @@
+             == (true, true, true, true, true) && input.generation > 0;
+-        result == (comparable && (current.cursor, current.actual_last, replacement.cursor) == (expected, expected.last, candidate))
++        current.actual_last != expected.last || result == (comparable && (current.cursor, replacement.cursor) == (expected, candidate))
+     }

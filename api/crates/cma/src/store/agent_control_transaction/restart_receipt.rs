@@ -1,15 +1,11 @@
-//! An accepted restart outlives the Agent's current control workflow.
+//! Transaction adapters for retained restart acceptance and attachment evidence.
 use layer2_core::sandbox::{
-    store::{
-        AgentControlStoreError, AgentRestartAcceptance, AgentRuntimeLineage, SandboxStoreError,
-    },
+    store::{AgentControlStoreError, AgentRuntimeLineage, SandboxStoreError},
     Agent, AgentLogEntry, AgentStatus,
 };
-use layer2_core::OperationClaim;
 use layer3_adapter::{AgentOpenRequest, RuntimeStatusRequest};
-use mongodb::bson::{doc, spec::BinarySubtype, Binary, Bson, Document};
+use mongodb::bson::{doc, Bson, Document};
 use mongodb::{options::ReadConcern, ClientSession, Collection};
-use sha2::{Digest, Sha256};
 
 use crate::store::{
     agent_log::{log_id, read_entry},
@@ -18,9 +14,27 @@ use crate::store::{
     agents::read_agent,
     durability::majority_collection,
     operation::OPERATIONS,
-    sandbox_mongo::{MongoSandboxStore, DOCUMENT_SCHEMA_VERSION},
+    sandbox_mongo::MongoSandboxStore,
     sandboxes::read_sandbox,
 };
+
+use crate::store::sandbox_mongo::DOCUMENT_SCHEMA_VERSION;
+pub(super) use cma_core_store::restart_acceptance_receipt::{key, operation_id};
+use layer2_core::{sandbox::store::AgentRestartAcceptance, OperationClaim};
+
+pub(super) fn encode(
+    claim: &OperationClaim,
+    acceptance: &AgentRestartAcceptance,
+) -> Result<Document, AgentControlStoreError> {
+    cma_core_store::restart_acceptance_receipt::encode(claim, acceptance, DOCUMENT_SCHEMA_VERSION)
+}
+
+pub(super) fn decode(
+    claim: &OperationClaim,
+    row: &Document,
+) -> Result<AgentRestartAcceptance, AgentControlStoreError> {
+    cma_core_store::restart_acceptance_receipt::decode(claim, row, DOCUMENT_SCHEMA_VERSION)
+}
 
 const HISTORICAL_RUNTIME: &str = "restart_runtime";
 
@@ -161,118 +175,6 @@ pub(super) fn records(store: &MongoSandboxStore) -> Collection<Document> {
     )
 }
 
-pub(super) fn key(claim: &OperationClaim) -> Document {
-    doc! {
-        "subject": claim.subject().as_str(),
-        "operation": claim.operation(),
-        "key": claim.key(),
-    }
-}
-
-pub(super) fn operation_id(claim: &OperationClaim) -> String {
-    let mut hash = Sha256::new();
-    hash.update(b"cma.agent.restart.operation.v1\0");
-    for value in [claim.subject().as_str(), claim.operation(), claim.key()] {
-        hash.update((value.len() as u64).to_be_bytes());
-        hash.update(value.as_bytes());
-    }
-    format!("arst_{:x}", hash.finalize())
-}
-
-pub(super) fn encode(
-    claim: &OperationClaim,
-    acceptance: &AgentRestartAcceptance,
-) -> Result<Document, AgentControlStoreError> {
-    let outcome = serde_json::to_vec(acceptance).map_err(|_| corrupt())?;
-    Ok(doc! {
-        "_id": key(claim),
-        "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-        "fingerprint": binary(claim.fingerprint().to_vec()),
-        "outcome": binary(outcome),
-    })
-}
-
-pub(super) fn decode(
-    claim: &OperationClaim,
-    row: &Document,
-) -> Result<AgentRestartAcceptance, AgentControlStoreError> {
-    if row.get_document("_id").ok() != Some(&key(claim))
-        || row.get_i64("document_schema_version").ok() != Some(DOCUMENT_SCHEMA_VERSION)
-    {
-        return Err(corrupt());
-    }
-    if row
-        .get_binary_generic("fingerprint")
-        .map_err(|_| corrupt())?
-        .as_slice()
-        != claim.fingerprint()
-    {
-        return Err(AgentControlStoreError::Conflict);
-    }
-    let acceptance = decode_outcome(row.get_binary_generic("outcome").map_err(|_| corrupt())?)?;
-    if acceptance.operation_id != operation_id(claim) {
-        return Err(corrupt());
-    }
-    Ok(acceptance)
-}
-
-fn decode_outcome(bytes: &[u8]) -> Result<AgentRestartAcceptance, AgentControlStoreError> {
-    if let Ok(acceptance) = serde_json::from_slice::<AgentRestartAcceptance>(bytes) {
-        if acceptance.source.is_some() {
-            return Ok(acceptance);
-        }
-    }
-
-    let mut outcome: serde_json::Value = serde_json::from_slice(bytes).map_err(|_| corrupt())?;
-    let source = outcome
-        .as_object_mut()
-        .and_then(|record| record.get_mut("source"))
-        .ok_or_else(corrupt)?;
-    let historical = source.as_object().ok_or_else(corrupt)?;
-    if historical.len() != 7
-        || historical
-            .get("conversation_id")
-            .and_then(|value| value.as_str())
-            .is_none_or(str::is_empty)
-        || ["runtime", "predecessor_open", "predecessor_close"]
-            .iter()
-            .any(|field| {
-                !historical
-                    .get(*field)
-                    .is_some_and(serde_json::Value::is_object)
-            })
-        || [
-            "worktree_revision",
-            "workspace_revision",
-            "sandbox_revision",
-        ]
-        .iter()
-        .any(|field| {
-            historical
-                .get(*field)
-                .and_then(serde_json::Value::as_u64)
-                .is_none_or(|revision| revision == 0)
-        })
-    {
-        return Err(corrupt());
-    }
-    // The public acceptance can replay its original metadata. Historical
-    // Open and Close DTOs supply no typed Stop authority for a new effect.
-    *source = serde_json::Value::Null;
-    serde_json::from_value(outcome).map_err(|_| corrupt())
-}
-
-fn binary(bytes: Vec<u8>) -> Binary {
-    Binary {
-        subtype: BinarySubtype::Generic,
-        bytes,
-    }
-}
-
-fn corrupt() -> AgentControlStoreError {
-    AgentControlStoreError::Corrupt("stored Agent restart acceptance is invalid".into())
-}
-
 pub(super) fn decode_recorded_open(
     value: &Bson,
     agent: &Agent,
@@ -322,7 +224,15 @@ mod tests {
     use super::*;
     use crate::store::agent_log_segments::mongo_tests::fixtures;
     use layer3_adapter::{AgentProcessAction, AgentSlot, RuntimeOptions};
+    use mongodb::bson::{spec::BinarySubtype, Binary};
     use std::time::{Duration, SystemTime};
+
+    fn binary(bytes: Vec<u8>) -> Binary {
+        Binary {
+            subtype: BinarySubtype::Generic,
+            bytes,
+        }
+    }
 
     #[test]
     fn historical_acceptance_replays_the_original_outcome_metadata() {

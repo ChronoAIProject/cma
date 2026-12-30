@@ -1,0 +1,7 @@
+--- a/src/retirement_command_settlement/rules.rs
++++ b/src/retirement_command_settlement/rules.rs
+@@ -15,3 +15,3 @@
+ pub fn retirement_cutoff(admitted: u64, dispatch: Option<u64>, cutoff: u64) -> bool {
+-    admitted <= cutoff && !matches!(dispatch, Some(sequence) if sequence > cutoff)
++    admitted <= cutoff
+ }

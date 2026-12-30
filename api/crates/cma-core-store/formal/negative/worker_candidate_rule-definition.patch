@@ -1,0 +1,7 @@
+--- a/src/command_worker_claim/rules_spec.rs
++++ b/src/command_worker_claim/rules_spec.rs
+@@ -4,3 +4,3 @@
+         match result {
+-            Candidate::Skip {message_held} => (stale || (message && retained)) && message_held == retained,
++            Candidate::Skip {message_held} => stale || (message && retained && message_held == retained),
+             Candidate::Check {message_held} => !stale && !(message && retained) && message_held == retained,

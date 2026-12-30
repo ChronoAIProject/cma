@@ -1,0 +1,8 @@
+--- a/src/retirement_command_settlement/rules.rs
++++ b/src/retirement_command_settlement/rules.rs
+@@ -65,4 +65,3 @@
+ pub fn budget_matches(target: BudgetTarget<'_>, stored: StoredBudget<'_>) -> bool {
+-    stored.owner == target.owner
+-        && stored.agent == target.agent
++    stored.agent == target.agent
+         && stored.turn == Some(target.turn)

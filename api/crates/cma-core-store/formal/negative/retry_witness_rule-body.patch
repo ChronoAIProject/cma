@@ -1,0 +1,7 @@
+--- a/src/control_retry_history/rules.rs
++++ b/src/control_retry_history/rules.rs
+@@ -51,3 +51,3 @@
+ pub fn witness_matches(normalized: bool, raw: bool, expected: u64, certified: u64) -> bool {
+-    normalized && raw && expected == certified
++    normalized && expected == certified
+ }

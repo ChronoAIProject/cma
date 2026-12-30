@@ -1,0 +1,7 @@
+--- a/src/segment_response_suffix/rules_spec.rs
++++ b/src/segment_response_suffix/rules_spec.rs
+@@ -34,3 +34,3 @@
+         match result {
+-            Some(through) => next == Some(through) || (next.is_none() && through == bound && bound == head),
++            Some(through) => next == Some(through) || (next.is_none() && through == bound),
+             None => next.is_none() && bound != head,

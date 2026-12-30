@@ -1,5 +1,8 @@
 //! Collapse command writes across distinct collections into one ordered
 //! MongoDB 8.0 `bulkWrite` RTT with clean sequential fallback on older servers.
+use cma_core_store::command_bulk_reservation::rules::{
+    claim_sealed, first_missing, one_update, ClaimWrite,
+};
 use layer2_core::sandbox::agent_io::{CommandLedgerError, CommandReservation};
 use mongodb::bson::{doc, Document};
 use mongodb::error::{
@@ -16,8 +19,6 @@ use super::super::super::sandbox_mongo::{
 use super::super::retry::OperationClaimWrite;
 use super::super::ApplyError;
 use super::fences::{log_fence_refusal, require_admission_fence};
-
-const COMMAND_NOT_FOUND: i32 = 59;
 
 pub(super) enum OrderWrite {
     Update { previous_order: i64, order: i64 },
@@ -101,24 +102,14 @@ pub(super) async fn commit_writes(
     }
 }
 
-/// Only an unsupported command allows sequential fallback in this transaction.
+// formal: core — Execute the ordered write through the existing transaction session. | command_bulk_reservation::rules::sequential_fallback
 pub(in crate::store::agent_commands) async fn try_ordered_writes(
     store: &MongoSandboxStore,
     models: Vec<WriteModel>,
     session: &mut ClientSession,
 ) -> Result<Option<VerboseBulkWriteResult>, Error> {
-    match store
-        .client
-        .bulk_write(models)
-        .ordered(true)
-        .verbose_results()
-        .session(session)
+    cma_core_store::command_bulk_reservation::try_ordered_writes(&store.client, models, session)
         .await
-    {
-        Ok(result) => Ok(Some(result)),
-        Err(error) if is_bulk_write_unsupported(&error) => Ok(None),
-        Err(error) => Err(error),
-    }
 }
 
 fn build_models(
@@ -264,6 +255,7 @@ fn build_models(
     (models, fenced_updates, insert_indices, op_claim_index)
 }
 
+// formal: core — The first missed fence wins before insert acknowledgement or claim sealing. | command_bulk_reservation::rules::first_missing | command_bulk_reservation::rules::claim_sealed
 fn verify_verbose(
     verbose: &VerboseBulkWriteResult,
     fenced_updates: &[FencedUpdate],
@@ -272,40 +264,40 @@ fn verify_verbose(
     op_claim_is_insert: bool,
     writes: &ReservationWrites<'_>,
 ) -> Result<bool, ApplyError> {
-    for fence in fenced_updates {
-        let matched = verbose
+    let matched = |index| {
+        verbose
             .update_results
-            .get(&fence.index)
-            .is_some_and(|result| result.matched_count == 1);
-        if !matched {
-            log_fence_refusal(
-                fence.condition,
-                writes.request,
-                writes.agent_revision,
-                writes.parent_revision,
-                Some(false),
-                None,
-            );
-            return Err(CommandLedgerError::Conflict.into());
-        }
-    }
-    if insert_indices
+            .get(&index)
+            .map(|row| row.matched_count)
+    };
+    let acknowledgements: Vec<_> = fenced_updates
         .iter()
-        .any(|index| !verbose.insert_results.contains_key(index))
-    {
+        .map(|fence| one_update(matched(fence.index)))
+        .collect();
+    if let Some(position) = first_missing(&acknowledgements) {
+        log_fence_refusal(
+            fenced_updates[position].condition,
+            writes.request,
+            writes.agent_revision,
+            writes.parent_revision,
+            Some(false),
+            None,
+        );
+        return Err(CommandLedgerError::Conflict.into());
+    }
+    let inserted: Vec<_> = insert_indices
+        .iter()
+        .map(|index| verbose.insert_results.contains_key(index))
+        .collect();
+    if first_missing(&inserted).is_some() {
         return Err(CommandLedgerError::Corrupt.into());
     }
-    let op_sealed = if op_claim_is_insert {
-        op_claim_index.is_some()
-    } else {
-        op_claim_index.is_some_and(|index| {
-            verbose
-                .update_results
-                .get(&index)
-                .is_some_and(|result| result.matched_count == 1)
-        })
+    let claim = match op_claim_index {
+        None => ClaimWrite::Absent,
+        Some(_) if op_claim_is_insert => ClaimWrite::Inserted,
+        Some(index) => ClaimWrite::Updated(matched(index)),
     };
-    Ok(op_sealed)
+    Ok(claim_sealed(claim))
 }
 
 fn map_bulk_error(
@@ -329,11 +321,12 @@ fn map_bulk_error(
                 if fence.index >= limit {
                     break;
                 }
-                if !partial
-                    .update_results
-                    .get(&fence.index)
-                    .is_some_and(|result| result.matched_count == 1)
-                {
+                if !one_update(
+                    partial
+                        .update_results
+                        .get(&fence.index)
+                        .map(|row| row.matched_count),
+                ) {
                     log_fence_refusal(
                         fence.condition,
                         writes.request,
@@ -385,17 +378,6 @@ fn map_bulk_error(
         );
     }
     ApplyError::Driver(error)
-}
-
-fn is_bulk_write_unsupported(error: &Error) -> bool {
-    matches!(
-        error.kind.as_ref(),
-        ErrorKind::IncompatibleServer { .. }
-            | ErrorKind::Command(mongodb::error::CommandError {
-                code: COMMAND_NOT_FOUND,
-                ..
-            })
-    )
 }
 
 async fn apply_sequential(

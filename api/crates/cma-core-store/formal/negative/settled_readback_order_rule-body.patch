@@ -1,0 +1,7 @@
+--- a/src/command_settlement_readback/rules.rs
++++ b/src/command_settlement_readback/rules.rs
+@@ -31,3 +31,3 @@
+ pub fn readback_order(command_id: &str) -> (CausalSession, PrimaryMajorityRead<'_>) {
+-    (CausalSession, PrimaryMajorityRead { command_id })
++    (CausalSession, PrimaryMajorityRead { command_id: "" })
+ }

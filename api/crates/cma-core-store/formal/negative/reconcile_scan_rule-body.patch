@@ -1,0 +1,7 @@
+--- a/src/command_reconcile_heads/rules.rs
++++ b/src/command_reconcile_heads/rules.rs
+@@ -19,3 +19,3 @@
+         HeadScan::Empty
+-    } else if count <= maximum {
++    } else if count < maximum {
+         HeadScan::Read

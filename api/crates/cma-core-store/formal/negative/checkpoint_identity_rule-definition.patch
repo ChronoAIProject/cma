@@ -1,0 +1,7 @@
+--- a/src/conversation_checkpoint_replay/rules_spec.rs
++++ b/src/conversation_checkpoint_replay/rules_spec.rs
+@@ -40,3 +40,3 @@
+     pub open spec fn checkpoint_identity_rule(expected: ExpectedIdentity, stored: StoredIdentity, result: bool) -> bool {
+-        result == (checkpoint_identity_value(expected.0) == checkpoint_identity_value(stored.0))
++        expected.0.next_fence != stored.0.next_fence || result == (checkpoint_identity_value(expected.0) == checkpoint_identity_value(stored.0))
+     }

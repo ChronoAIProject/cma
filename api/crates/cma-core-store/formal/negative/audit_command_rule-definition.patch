@@ -1,0 +1,7 @@
+--- a/src/command_authorization_audit/rules_spec.rs
++++ b/src/command_authorization_audit/rules_spec.rs
+@@ -23,3 +23,3 @@
+     pub open spec fn audit_command_rule(expected: &str, observed: &str) -> bool {
+-        expected@ == observed@
++        expected@.len() == observed@.len()
+     }

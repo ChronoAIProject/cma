@@ -1,6 +1,10 @@
 //! Durable command/response reservation in an additive ledger. No runtime input
 //! is issued here; unknown commits are recovered by the same idempotency key.
 
+use cma_core_store::{
+    command_lookup::{self, Lookup},
+    command_reconcile_heads as reconcile_heads, command_reservation,
+};
 use layer2_core::ids::AgentCommandId;
 use layer2_core::sandbox::agent_io::{
     AdmittedAgentCommand, AdmittedQueuedInterrupt, AgentCommandStore, CommandLedgerError,
@@ -18,11 +22,12 @@ mod control_resources;
 mod indexes;
 mod interrupting_message;
 pub(in crate::store) mod lane_records;
+#[cfg(test)]
+mod lane_records_tests;
 mod pickup;
 pub(in crate::store) mod queued_cancellation;
 mod queued_input;
 pub(in crate::store) mod reconcile;
-mod reconcile_heads;
 pub(super) mod reconcile_park;
 pub(in crate::store) mod reconcile_readback;
 pub(in crate::store) mod records;
@@ -103,30 +108,22 @@ impl MongoSandboxStore {
             .is_none())
     }
 
+    // formal: core — Run ordered preflight, then hold the message guard for the existing guarded retry. | command_reservation::rules::preflight | command_reservation::rules::reservation_path | command_reservation::rules::wake_for
     async fn reserve_guarded_command(
         &self,
         request: CommandReservation,
         guard: reserve::ReservationGuard<'_>,
     ) -> Result<CommandReservationResult, CommandLedgerError> {
         let mut observation = crate::telemetry::work::Admission::new("reserve_command");
-        let result = async {
-            request.require_non_channel()?;
-            request.validate()?;
-            request.require_current_authority()?;
-            // Local period-row writers are scheduled for the whole retry loop
-            // (concurrency rule 5); the guard drops with this block, before
-            // the admission telemetry below is recorded.
-            let _platform = match request.envelope.command {
-                layer2_core::sandbox::agent_io::AgentCommand::Message { .. } => {
-                    self.platform_write_guard().await
-                }
-                _ => None,
-            };
-            retry::reserve_command(self, &request, guard).await
-        }
+        let result = command_reservation::reserve_guarded(
+            &request,
+            guard,
+            || self.platform_write_guard(),
+            |guard| retry::reserve_command(self, &request, guard),
+        )
         .await;
         observation.reservation(&result);
-        if matches!(&result, Ok(CommandReservationResult::Created(_))) {
+        if command_reservation::should_notify(&result) {
             self.notify_agent_command_admitted_for_sandbox(&request.parent.sandbox_id);
         }
         result
@@ -161,13 +158,16 @@ impl MongoSandboxStore {
     }
 }
 
+// formal: core — Classify an owner review candidate from retained dispatch and marker evidence. | command_review_page::rules::eligible
 pub(super) fn command_requires_review(
     command: &AdmittedAgentCommand,
     row: &mongodb::bson::Document,
 ) -> bool {
-    !command.status.is_terminal()
-        && command.work.dispatch.is_some()
-        && reconcile_park::requires_review(row)
+    cma_core_store::command_review_page::rules::eligible(
+        command.status.is_terminal(),
+        command.work.dispatch.is_some(),
+        reconcile_park::requires_review(row),
+    )
 }
 
 fn response_lookup_failure(error: mongodb::error::Error) -> CommandLedgerError {
@@ -322,11 +322,11 @@ impl AgentCommandStore for MongoSandboxStore {
         scope: &str,
         key_sha256: &str,
     ) -> Result<Option<AdmittedAgentCommand>, CommandLedgerError> {
-        let row = self
-            .agent_commands
-            .find_one(doc! { "scope": scope, "key_sha256": key_sha256 })
-            .await
-            .map_err(|_| CommandLedgerError::Unavailable)?;
+        let row = command_lookup::find(
+            &self.agent_commands,
+            Lookup::Admission { scope, key_sha256 },
+        )
+        .await?;
         targeted_control::read_optional_command(self, row).await
     }
 
@@ -343,11 +343,7 @@ impl AgentCommandStore for MongoSandboxStore {
         &self,
         key: &str,
     ) -> Result<Option<AdmittedAgentCommand>, CommandLedgerError> {
-        let row = self
-            .agent_commands
-            .find_one(doc! { "external_event_key": key })
-            .await
-            .map_err(|_| CommandLedgerError::Unavailable)?;
+        let row = command_lookup::find(&self.agent_commands, Lookup::ExternalEvent(key)).await?;
         targeted_control::read_optional_command(self, row).await
     }
 
@@ -433,11 +429,7 @@ impl AgentCommandStore for MongoSandboxStore {
         &self,
         id: &AgentCommandId,
     ) -> Result<Option<AdmittedAgentCommand>, CommandLedgerError> {
-        let row = self
-            .agent_commands
-            .find_one(doc! { "_id": id.as_str() })
-            .await
-            .map_err(|_| CommandLedgerError::Unavailable)?;
+        let row = command_lookup::find(&self.agent_commands, Lookup::Id(id.as_str())).await?;
         targeted_control::read_optional_command(self, row).await
     }
 
@@ -516,7 +508,7 @@ impl AgentCommandStore for MongoSandboxStore {
 
 #[cfg(test)]
 mod mongo_contracts {
-    use super::{lane_records, retry_tests, startup_tests};
+    use super::{lane_records_tests, retry_tests, startup_tests};
     use layer2_core::sandbox::{Agent, AgentStatus, AgentStopReason};
     use mongodb::bson::{doc, Document};
 
@@ -578,6 +570,6 @@ mod mongo_contracts {
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn settle_unfinished_covers_historical_and_canonical_states() {
-        lane_records::exercise_destructive_settlement().await;
+        lane_records_tests::exercise_destructive_settlement().await;
     }
 }

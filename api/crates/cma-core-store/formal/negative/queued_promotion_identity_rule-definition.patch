@@ -1,0 +1,7 @@
+--- a/src/queued_interrupt_promotion/rules_spec.rs
++++ b/src/queued_interrupt_promotion/rules_spec.rs
+@@ -10,3 +10,3 @@
+     pub open spec fn queued_promotion_identity_rule(expected: ExpectedSource, retained: RetainedSource, result: bool) -> bool {
+-        result == ((expected.0.response@, expected.0.command@, expected.0.revision)
++        expected.0.revision != retained.0.revision || result == ((expected.0.response@, expected.0.command@, expected.0.revision)
+             == (retained.0.response@, retained.0.command@, retained.0.revision))

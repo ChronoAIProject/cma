@@ -1,0 +1,7 @@
+--- a/src/targeted_control_fence/rules_spec.rs
++++ b/src/targeted_control_fence/rules_spec.rs
+@@ -29,3 +29,3 @@
+             ResponseFenceField::Invalid => result.is_none(),
+-            ResponseFenceField::Integer(value) => if 0 < value < i64::MAX {
++            ResponseFenceField::Integer(value) => if 0 <= value < i64::MAX {
+                 result.is_some() && result.unwrap() as int == value as int + 1

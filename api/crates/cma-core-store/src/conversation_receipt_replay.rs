@@ -1,0 +1,47 @@
+//! Exact legacy receipt comparison after collecting the authoritative snapshot.
+use layer2_core::sandbox::{store::SandboxStoreError, AgentLogEntry};
+
+mod rules;
+
+#[cfg(verus_keep_ghost)]
+include!("conversation_receipt_replay/client_exports_spec.rs");
+
+// formal: core — The caller retains rows at or after the original receipt's first sequence. | conversation_receipt_replay::rules::receipt_includes
+pub fn includes(sequence: u64, first: u64) -> bool {
+    rules::receipt_includes(sequence, first)
+}
+
+// formal: core — Compare the original receipt's tail and each observed log entry in order. | conversation_receipt_replay::rules::receipt_progress
+pub fn logs_match(
+    logs: &[AgentLogEntry],
+    receipt: &[AgentLogEntry],
+    head: u64,
+) -> Result<bool, SandboxStoreError> {
+    if !rules::receipt_tail_matches(
+        head,
+        receipt.last().map(|entry| entry.seq),
+        logs.len(),
+        receipt.len(),
+    ) {
+        return Ok(false);
+    }
+    let mut state = rules::ReceiptState::Exact;
+    for (observed, expected) in logs.iter().zip(receipt) {
+        state = rules::receipt_progress(
+            state,
+            rules::ReceiptRow {
+                observed: observed.seq,
+                expected: expected.seq,
+                content_matches: observed.seq == expected.seq && observed == expected,
+            },
+        );
+        if state != rules::ReceiptState::Exact {
+            break;
+        }
+    }
+    match state {
+        rules::ReceiptState::Exact => Ok(true),
+        rules::ReceiptState::Missing => Ok(false),
+        rules::ReceiptState::Conflicting => Err(SandboxStoreError::SequenceConflict),
+    }
+}

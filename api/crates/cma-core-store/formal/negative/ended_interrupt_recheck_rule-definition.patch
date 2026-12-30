@@ -1,0 +1,7 @@
+--- a/src/ended_interrupt_settlement/rules_spec.rs
++++ b/src/ended_interrupt_settlement/rules_spec.rs
+@@ -6,3 +6,3 @@
+     pub open spec fn ended_interrupt_recheck_rule(blocked: bool, changed_turn: bool, result: bool) -> bool {
+-        !result <==> (blocked && !changed_turn)
++        !result ==> (blocked && !changed_turn)
+     }

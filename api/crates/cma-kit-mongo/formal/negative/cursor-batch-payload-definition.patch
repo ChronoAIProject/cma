@@ -1,0 +1,10 @@
+--- a/src/index_inventory/rules_spec.rs
++++ b/src/index_inventory/rules_spec.rs
+@@ -17,5 +17,6 @@
+                     &&& #[trigger] read.ensures((), batch)
+                     &&& match batch {
+-                        Some(rows) => batch_entries_rule(Some(rows@), result),
++                        Some(rows) => batch_entries_rule(Some(rows@), result)
++                            || result == Ok(Seq::empty()),
+                         None => batch_entries_rule(None, result),
+                     }

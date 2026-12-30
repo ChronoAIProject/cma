@@ -1,0 +1,7 @@
+--- a/src/command_reconcile_heads/rules.rs
++++ b/src/command_reconcile_heads/rules.rs
+@@ -72,3 +72,3 @@
+     let stored = stored_parent?;
+-    if parent.is_empty() || stored != parent || observed_shard != Some(expected_shard) {
++    if parent.is_empty() || stored != parent || observed_shard.is_none() {
+         return None;

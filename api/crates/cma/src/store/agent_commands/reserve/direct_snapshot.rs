@@ -2,6 +2,9 @@
 //! Fetches lineage, policy absence, active-share absence, account-deletion
 //! standing, outer idempotency claim, command ledger, and queue state together.
 
+use cma_core_store::direct_command_snapshot::rules::{
+    row_plan, snapshot_admission, waiting, Admission, SnapshotFacts,
+};
 use layer2_core::sandbox::agent_io::{AgentCommand, DirectPersonalCommandRequest};
 use mongodb::bson::{doc, Bson, Document, RawDocumentBuf};
 use mongodb::ClientSession;
@@ -60,6 +63,7 @@ pub(super) struct LoadedDirectSnapshot {
     pub(super) waiting: u64,
 }
 
+// formal: core — Read the snapshot and apply exact row, standing and queue proofs before admission. | direct_command_snapshot::rules::row_plan | direct_command_snapshot::rules::snapshot_admission | direct_command_snapshot::rules::waiting
 pub(super) async fn load(
     store: &MongoSandboxStore,
     request: &DirectPersonalCommandRequest,
@@ -68,17 +72,14 @@ pub(super) async fn load(
 ) -> Result<DirectSnapshot, mongodb::error::Error> {
     let include_segmented = store.segment_logs.observed();
     let base_len = DIRECT_FIELDS.len();
-    let expected_len = if include_segmented {
-        base_len + SEGMENTED_FIELDS.len()
-    } else {
-        base_len
-    };
-    let tail_witness_index = include_segmented.then_some(expected_len - 1);
+    let plan = row_plan(include_segmented);
+    let expected_len = plan.rows;
+    let tail_witness_index = plan.tail;
     let pipeline = build_pipeline(store, request, scope, include_segmented);
     let mut cursor = store
         .agents
         .aggregate(pipeline)
-        .batch_size(expected_len as u32 + 1)
+        .batch_size(plan.batch)
         .session(&mut *session)
         .await?;
     let mut documents = Vec::with_capacity(expected_len);
@@ -114,31 +115,26 @@ pub(super) async fn load(
     };
     // Preserve strict standing-first refusal precedence before inspecting
     // idempotency replays, shares, or missing lineage rows.
-    if !account_deletion_row.is_empty() {
-        return Ok(DirectSnapshot::AccountDeletionInProgress);
+    match snapshot_admission(SnapshotFacts {
+        account_deletion: !account_deletion_row.is_empty(),
+        outer_claim: !op_claim_row.is_empty(),
+        existing_command: !existing_row.is_empty(),
+        explicit_policy: !policy_row.is_empty(),
+        active_share: !any_share_row.is_empty(),
+        agent: !agent_row.is_empty(),
+        worktree: !worktree_row.is_empty(),
+        workspace: !workspace_row.is_empty(),
+        sandbox: !parent_row.is_empty(),
+    }) {
+        Admission::AccountDeletion => return Ok(DirectSnapshot::AccountDeletionInProgress),
+        Admission::Fallback => return Ok(DirectSnapshot::Fallback),
+        Admission::Eligible => {}
     }
-    if !op_claim_row.is_empty()
-        || !existing_row.is_empty()
-        || !policy_row.is_empty()
-        || !any_share_row.is_empty()
-        || agent_row.is_empty()
-        || worktree_row.is_empty()
-        || workspace_row.is_empty()
-        || parent_row.is_empty()
-    {
+    let Some(waiting) = waiting(
+        waiting_doc.is_empty(),
+        waiting_doc.get("n").and_then(records::integer),
+    ) else {
         return Ok(DirectSnapshot::Fallback);
-    }
-    let waiting = if waiting_doc.is_empty() {
-        0
-    } else {
-        let Some(count) = waiting_doc
-            .get("n")
-            .and_then(records::integer)
-            .and_then(|count| u64::try_from(count).ok())
-        else {
-            return Ok(DirectSnapshot::Fallback);
-        };
-        count
     };
     let log_source = match segmented_docs {
         Some(docs) => {

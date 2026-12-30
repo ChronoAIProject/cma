@@ -1,0 +1,7 @@
+--- a/src/queued_cancellation_apply/rules_spec.rs
++++ b/src/queued_cancellation_apply/rules_spec.rs
+@@ -23,3 +23,3 @@
+     pub open spec fn stale_source_writes_rule(result: (StaleSourceWrite, StaleSourceWrite)) -> bool {
+-        result.0 == StaleSourceWrite::Source && result.1 == StaleSourceWrite::Resources
++        result.0 == StaleSourceWrite::Source || result.1 == StaleSourceWrite::Source
+     }

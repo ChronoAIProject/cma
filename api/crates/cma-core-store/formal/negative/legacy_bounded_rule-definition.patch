@@ -1,0 +1,7 @@
+--- a/src/legacy_command_reconciliation/rules_spec.rs
++++ b/src/legacy_command_reconciliation/rules_spec.rs
+@@ -4,3 +4,3 @@
+     ) -> bool {
+-        result <==> message && !first && dispatch < turn && turn as int - dispatch as int == 1 && dispatch <= head
++        result ==> message && !first && dispatch < turn && turn as int - dispatch as int == 1 && dispatch <= head
+     }

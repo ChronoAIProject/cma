@@ -1,0 +1,7 @@
+--- a/src/command_records/rules.rs
++++ b/src/command_records/rules.rs
+@@ -66,3 +66,3 @@
+ ) -> bool {
+-    failed && !dispatched && legacy_failure && sidecar_tag_matches
++    failed && !dispatched && legacy_failure
+ }

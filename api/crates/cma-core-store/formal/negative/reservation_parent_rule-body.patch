@@ -1,0 +1,7 @@
+--- a/src/command_reservation_fence/rules.rs
++++ b/src/command_reservation_fence/rules.rs
+@@ -31,3 +31,3 @@
+         LeaseField::Absent => 0,
+-        LeaseField::Integer(value) if value > 0 => value as u64,
++        LeaseField::Integer(value) if value >= 0 => value as u64,
+         _ => return ParentReader::Corrupt,

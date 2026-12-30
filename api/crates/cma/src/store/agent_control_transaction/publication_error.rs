@@ -1,5 +1,9 @@
 //! Preserve the control error of a legacy semantic refusal separately from log storage failures.
 
+use cma_core_store::control_publication_error::rules::{
+    control_failure, log_failure, ControlFailure, LogFailure, Publication, StorageFailure,
+};
+
 use super::super::{store_error, ApplyError};
 use crate::store::agent_log_integrity::TransactionLogError;
 use layer2_core::sandbox::store::{AgentControlStoreError, SandboxStoreError};
@@ -23,23 +27,40 @@ impl From<SandboxStoreError> for PublicationError {
 }
 
 impl PublicationError {
+    // formal: core — Carry the driver's original error and map the two control refusals. | control_publication_error::rules::control_failure
     pub(in crate::store) fn into_control(self) -> ApplyError {
-        match self {
-            Self::LegacyTurnUnsettled
-            | Self::Log(TransactionLogError::Domain(SandboxStoreError::AgentLogCapacityExceeded)) => {
+        let publication = match self {
+            Self::LegacyTurnUnsettled => Publication::LegacyTurnUnsettled,
+            Self::LegacyConflict => Publication::LegacyConflict,
+            Self::Log(error) => Publication::Log(match error {
+                TransactionLogError::Domain(SandboxStoreError::AgentLogCapacityExceeded) => {
+                    StorageFailure::Capacity
+                }
+                TransactionLogError::Domain(error) => StorageFailure::Domain(error),
+                TransactionLogError::Driver(error) => StorageFailure::Driver(error),
+            }),
+        };
+        match control_failure(publication) {
+            ControlFailure::TurnUnsettled => {
                 ApplyError::Domain(AgentControlStoreError::RestartTurnUnsettled)
             }
-            Self::LegacyConflict => ApplyError::Domain(AgentControlStoreError::Conflict),
-            Self::Log(TransactionLogError::Domain(error)) => ApplyError::Domain(store_error(error)),
-            Self::Log(TransactionLogError::Driver(error)) => ApplyError::Driver(error),
+            ControlFailure::Conflict => ApplyError::Domain(AgentControlStoreError::Conflict),
+            ControlFailure::Domain(error) => ApplyError::Domain(store_error(error)),
+            ControlFailure::Driver(error) => ApplyError::Driver(error),
         }
     }
 
+    // formal: core — Preserve the log error exactly and map the two legacy refusals. | control_publication_error::rules::log_failure
     pub(in crate::store) fn into_log(self) -> TransactionLogError {
-        match self {
-            Self::LegacyTurnUnsettled => SandboxStoreError::SequenceConflict.into(),
-            Self::LegacyConflict => SandboxStoreError::Conflict.into(),
-            Self::Log(error) => error,
+        let publication = match self {
+            Self::LegacyTurnUnsettled => Publication::LegacyTurnUnsettled,
+            Self::LegacyConflict => Publication::LegacyConflict,
+            Self::Log(error) => Publication::Log(error),
+        };
+        match log_failure(publication) {
+            LogFailure::SequenceConflict => SandboxStoreError::SequenceConflict.into(),
+            LogFailure::Conflict => SandboxStoreError::Conflict.into(),
+            LogFailure::Unchanged(error) => error,
         }
     }
 }

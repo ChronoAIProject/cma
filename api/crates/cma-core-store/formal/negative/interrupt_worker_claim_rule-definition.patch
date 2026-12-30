@@ -1,0 +1,7 @@
+--- a/src/command_worker_claim/rules_spec.rs
++++ b/src/command_worker_claim/rules_spec.rs
+@@ -18,3 +18,3 @@
+     pub open spec fn interrupt_worker_claim_rule(same: bool, interrupt: bool, expired: bool, result: bool) -> bool {
+-        !result <==> (!same || !interrupt || expired)
++        !result ==> (!same || !interrupt || expired)
+     }

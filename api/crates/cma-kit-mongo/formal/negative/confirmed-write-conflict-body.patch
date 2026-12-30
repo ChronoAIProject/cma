@@ -1,0 +1,9 @@
+--- a/src/transactions/rules.rs
++++ b/src/transactions/rules.rs
+@@ -139,5 +139,5 @@
+     matches!(
+         source,
+-        DriverCodeSource::Command(112) | DriverCodeSource::Write(112)
++        DriverCodeSource::Command(112) | DriverCodeSource::Write(113)
+     ) && confirmed_retry
+ }

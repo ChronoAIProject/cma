@@ -1,0 +1,7 @@
+--- a/src/conversation_admission/rules.rs
++++ b/src/conversation_admission/rules.rs
+@@ -13,3 +13,3 @@
+ ) -> bool {
+-    settings != Some(false) && execution != Some(false) && trigger != Some(false)
++    settings != Some(false) && execution != Some(false)
+ }

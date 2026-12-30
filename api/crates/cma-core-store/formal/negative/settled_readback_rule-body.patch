@@ -1,0 +1,7 @@
+--- a/src/command_settlement_readback/rules.rs
++++ b/src/command_settlement_readback/rules.rs
+@@ -15,3 +15,3 @@
+ ) -> bool {
+-    terminal && revision >= expected_revision && receipt_matches && dispatch_matches
++    terminal && revision >= expected_revision && receipt_matches
+ }

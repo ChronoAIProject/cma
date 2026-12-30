@@ -1,0 +1,275 @@
+use vstd::arithmetic::power::pow;
+use vstd::prelude::proof;
+
+verus! {
+    pub open spec fn page_limit_rule(limit: u32, valid: bool) -> bool {
+        valid == (1 <= limit <= 256)
+    }
+
+    pub open spec fn page_addition_rule(
+        bytes: usize, size: usize, rows: usize, limit: u32, result: Result<usize, PageRefusal>,
+    ) -> bool {
+        let total = bytes as int + size as int;
+        &&& (result == Err(PageRefusal::Bytes) <==> total > 4_194_304)
+        &&& (result == Err(PageRefusal::Rows) <==> total <= 4_194_304 && rows >= limit)
+        &&& ((exists |sum: usize| result == Ok(sum) && sum as int == total)
+            <==> total <= 4_194_304 && rows < limit)
+    }
+
+    pub open spec fn range_count_rule(first: i64, last: i64, count: i64, valid: bool) -> bool {
+        let span = last as int - first as int;
+        valid <==> i64::MIN as int <= span && count as int == 1 + span
+    }
+
+    pub open spec fn lower_hex_digit(byte: u8) -> bool {
+        (48 <= byte && byte <= 57) || (97 <= byte && byte <= 102)
+    }
+
+    pub open spec fn lower_hex_rule(bytes: Seq<u8>, valid: bool) -> bool {
+        valid == (bytes.len() == 64 && forall |i: int| 0 <= i < bytes.len() ==> lower_hex_digit(bytes[i]))
+    }
+
+    pub(crate) open spec fn archive_root_registration(
+        before: ArchiveRoots, role: &str, absolute: bool, inode: u64, after: Option<ArchiveRoots>,
+    ) -> bool {
+        let known = role@ == "home"@ || role@ == "state"@ || role@ == "transfer"@ || role@ == "attachments"@;
+        let duplicate = role@ == "home"@ && before.home || role@ == "state"@ && before.state
+            || role@ == "transfer"@ && before.transfer || role@ == "attachments"@ && before.attachments;
+        &&& (after.is_some() == (known && !duplicate && absolute && inode > 0))
+        &&& match after {
+            Some(registered) => {
+                &&& registered.home == (before.home || role@ == "home"@)
+                &&& registered.state == (before.state || role@ == "state"@)
+                &&& registered.transfer == (before.transfer || role@ == "transfer"@)
+                &&& registered.attachments == (before.attachments || role@ == "attachments"@)
+            },
+            None => true,
+        }
+    }
+
+    pub(crate) open spec fn archive_roots_complete_rule(roles: ArchiveRoots, complete: bool) -> bool {
+        complete == ((roles.home, roles.state, roles.transfer) == (true, true, true))
+    }
+
+    pub(crate) open spec fn exclusion_names_request(
+        expected: ExclusionBinding<'_>, observed: ExclusionBinding<'_>, format: u32,
+    ) -> bool {
+        let request = (expected.operation@, expected.sandbox@, expected.source@,
+            expected.cohort@, expected.home@);
+        format == 1 && request == (observed.operation@, observed.sandbox@, observed.source@,
+            observed.cohort@, observed.home@)
+    }
+
+    #[verifier::prophetic]
+    pub(crate) open spec fn exclusion_receipt_rule<E, F: FnOnce() -> Result<bool, E>>(
+        expected: ExclusionBinding<'_>, observed: ExclusionBinding<'_>,
+        evidence: ExclusionEvidence<'_>, roots_match: F, result: Result<bool, E>,
+    ) -> bool {
+        let names_request = exclusion_names_request(expected, observed, evidence.format);
+        let same_intent = (expected.intent@, expected.epoch) == (observed.intent@, observed.epoch);
+        let valid_window = evidence.qualified <= evidence.now < evidence.expires
+            && evidence.expires as int - evidence.qualified as int <= 86_400;
+        let has_physical_evidence = lower_hex_rule(evidence.writer_matrix@, true)
+            && lower_hex_rule(evidence.provider_finality@, true)
+            && lower_hex_rule(evidence.physical_fence@, true);
+        &&& (!names_request ==> result == Ok(false))
+        &&& (names_request ==> exists |roots: Result<bool, E>| #[trigger] roots_match.ensures((), roots)
+            && match roots {
+                Err(error) => result == Err(error),
+                Ok(same_roots) => result == Ok(same_roots && same_intent && valid_window && has_physical_evidence),
+            })
+    }
+
+    pub(crate) open spec fn archive_verification_rule(
+        operation: &str, manifest: ArchiveObjectIdentity<'_>, payload: &str,
+        observed: ArchiveVerification<'_>, accepted: bool,
+    ) -> bool {
+        let descriptor = (manifest.key@, manifest.generation@, manifest.digest@, manifest.bytes);
+        let recorded = (observed.manifest.key@, observed.manifest.generation@,
+            observed.manifest.digest@, observed.manifest.bytes);
+        let binding = (1u32, operation@, payload@, descriptor);
+        accepted == (binding == (observed.format, observed.operation@, observed.payload_digest@, recorded)
+            && lower_hex_rule(observed.custody_digest@, true)
+            && lower_hex_rule(observed.restore_digest@, true))
+    }
+
+    pub open spec fn leaf_window_rule(offset: i64, length: usize, window: Option<(usize, usize)>) -> bool {
+        let start = offset as int * 32;
+        let end = start + 32;
+        &&& (window.is_some() <==> offset >= 0 && end <= length)
+        &&& match window {
+            Some((first, past_last)) => first as int == start && past_last as int == end,
+            None => true,
+        }
+    }
+
+    pub open spec fn agent_version_rule(version: Option<i64>, known: bool) -> bool {
+        known == (exists |tag: i64| version == Some(tag) && 1 <= tag <= 2)
+    }
+
+    pub(crate) open spec fn segment_digest_shape_rule(generic: bool, bytes: usize, valid: bool) -> bool {
+        valid == (generic && bytes as int * 8 == 256)
+    }
+
+    pub(crate) open spec fn segment_predecessor_rule(ordinal: i64, predecessor: Option<bool>, valid: bool) -> bool {
+        let first = ordinal == 0 && predecessor.is_none();
+        let linked = ordinal > 0 && predecessor == Some(true);
+        valid == (first || linked)
+    }
+
+    pub open spec fn adjacent_segments(previous: SegmentEnd<'_>, next: SegmentStart<'_>) -> bool {
+        &&& next.agent@ == previous.agent@
+        &&& next.incarnation@ == previous.incarnation@
+        &&& next.ordinal as int == previous.ordinal as int + 1
+        &&& next.first_sequence as int == previous.last_sequence as int + 1
+    }
+
+    #[verifier::prophetic]
+    pub open spec fn segment_link_rule<F: FnOnce() -> bool>(
+        previous: SegmentEnd<'_>, next: SegmentStart<'_>, predecessor: F, linked: bool,
+    ) -> bool {
+        if adjacent_segments(previous, next) {
+            exists |matches: bool| #[trigger] predecessor.ensures((), matches)
+                && (linked == (matches
+                    && next.prefix_bytes as int == previous.prefix_bytes as int + next.segment_bytes as int))
+        } else {
+            !linked
+        }
+    }
+
+    pub open spec fn title_eligibility_rule(settled: bool, next_at: Option<i64>, now: i64, valid: bool) -> bool {
+        let waiting = exists |at: i64| next_at == Some(at) && now < at;
+        valid == !(settled || waiting)
+    }
+
+    pub open spec fn title_count_rule(raw: i64, max: u32, result: Option<u32>) -> bool {
+        &&& (result == None <==> raw < 0 || raw > max)
+        &&& ((exists |count: u32| result == Some(count) && count as int == raw)
+            <==> 0 <= raw && raw <= max)
+    }
+
+    pub open spec fn bit_at(value: u64, bit: u64) -> u64 {
+        (value >> bit) & 1
+    }
+
+    pub open spec fn rotated_source(attempt: u32, bit: u64) -> u64 {
+        ((64 + bit - attempt as int % 64) % 64) as u64
+    }
+
+    pub open spec fn five_rotated_bits(attempt: u32, seed: u64, result: u64) -> bool {
+        &&& result < 32
+        &&& forall |i: u64| i < 5 ==> #[trigger] bit_at(result, i) == bit_at(seed, rotated_source(attempt, i))
+    }
+
+    pub open spec fn admission_delay_rule(attempt: u32, seed: u64, millis: u64) -> bool {
+        let doubles = if attempt >= 5 { 4nat } else { (attempt - 1) as nat };
+        let base = (5 * pow(2, doubles)) as u64;
+        &&& 5 <= millis && millis <= 111
+        &&& base <= millis
+        &&& five_rotated_bits(attempt, seed, (millis - base) as u64)
+    }
+
+    pub open spec fn commit_plan_rule<T>(observation: CommitObservation<T>, plan: CommitPlan<T>) -> bool {
+        &&& (plan == CommitPlan::Committed <==> observation == CommitObservation::Acknowledged)
+        &&& (plan == CommitPlan::NotCommitted <==> observation == CommitObservation::Rejected)
+        &&& (plan == CommitPlan::Unknown <==> observation == CommitObservation::Ambiguous(None))
+        &&& match observation {
+            CommitObservation::Ambiguous(Some(at)) => plan == CommitPlan::ReadSnapshotAt(at),
+            _ => true,
+        }
+    }
+
+    pub open spec fn commit_evidence_rule(
+        expected: Option<CommitReceipt<'_>>, observed: Option<CommitReceipt<'_>>, confirmed: bool,
+    ) -> bool {
+        confirmed == match (expected, observed) {
+            (None, _) => true,
+            (Some(requested), Some(stored)) =>
+                requested.manifest@ == stored.manifest@
+                && requested.custody@ == stored.custody@
+                && requested.verification@ == stored.verification@,
+            (Some(_), None) => false,
+        }
+    }
+
+    pub open spec fn same_receipt_fields(expected: ReceiptFields<'_>, observed: ReceiptFields<'_>) -> bool {
+        &&& expected.manifest@ == observed.manifest@
+        &&& expected.custody@ == observed.custody@
+    }
+
+    pub open spec fn archive_without_gate_rule(has_markers: bool, pending: Option<bool>) -> bool {
+        &&& pending.is_none() == has_markers
+        &&& pending != Some(true)
+    }
+
+    #[verifier::prophetic]
+    pub open spec fn archive_receipt_rule<F: FnOnce() -> bool>(
+        expected: ReceiptFields<'_>, observed: ReceiptFields<'_>, read: F, accepted: bool,
+    ) -> bool {
+        if same_receipt_fields(expected, observed) {
+            read.ensures((), accepted)
+        } else {
+            !accepted
+        }
+    }
+
+    #[verifier::prophetic]
+    pub open spec fn archive_release_rule<E, F: FnOnce() -> Result<(), E>>(
+        source: Result<(), E>, receipt: F, result: Result<bool, E>,
+    ) -> bool {
+        match source {
+            Err(reason) => result == Err(reason),
+            Ok(()) => exists |read: Result<(), E>| #[trigger] receipt.ensures((), read) && match read {
+                Ok(()) => result == Ok(false),
+                Err(reason) => result == Err(reason),
+            },
+        }
+    }
+
+    pub open spec fn cleanup_gate_rule(executing: bool, admission_closed: bool, has_command_claim: bool, result: CleanupGate) -> bool {
+        &&& (result == CleanupGate::Refused) == executing
+        &&& (result == CleanupGate::CheckLegacyMutation) == (!executing && admission_closed && !has_command_claim)
+    }
+
+    pub open spec fn new_operation_rule(previous: Option<u64>, next: u64, result: bool) -> bool {
+        result == (previous != Some(next))
+    }
+
+    pub open spec fn queued_sequence(previous: Seq<u64>, sequence: u64) -> bool {
+        exists |i: int| 0 <= i < previous.len() && previous[i] == sequence
+    }
+
+    pub open spec fn queued_input_already_admitted(previous: Seq<u64>, next: Seq<u64>, result: bool) -> bool {
+        result == (forall |i: int| 0 <= i < next.len() ==> queued_sequence(previous, next[i]))
+    }
+
+    pub open spec fn legacy_cleanup_compatible(operation: Option<NewOperation>, active_turn: Option<u64>, keeps_queue: bool, adds_first_message: bool, logs_turn_start: bool, logs_owner_message: bool, result: bool) -> bool {
+        let new_input = match operation { Some(op) => op.sends_message, None => false };
+        let active_control = exists |op: NewOperation|
+            operation == Some(op) && !op.sends_message && active_turn == Some(op.turn_sequence);
+        let introduces_work = new_input || !keeps_queue || adds_first_message || logs_turn_start;
+        result == (!introduces_work && (logs_owner_message ==> active_control))
+    }
+
+    pub open spec fn marker_presence_rule(markers: Seq<bool>, result: bool) -> bool {
+        result == (exists |i: int| 0 <= i < markers.len() && markers[i])
+    }
+
+    pub open spec fn census_has_namespace(previous: Seq<&str>, name: &str) -> bool {
+        exists |i: int| 0 <= i < previous.len() && previous[i]@ == name@
+    }
+
+    #[verifier::prophetic]
+    pub open spec fn historical_namespace_rule<F: FnOnce() -> bool>(
+        formerly_owned: bool, documents: u64, bytes: u64, no_objects: bool,
+        empty_digest: F, compatible: bool,
+    ) -> bool {
+        &&& (formerly_owned ==> compatible)
+        &&& (!formerly_owned && (documents > 0 || bytes > 0) ==> !compatible)
+        &&& (!formerly_owned && documents == 0 && bytes == 0 ==>
+            exists |canonical: bool| #[trigger] empty_digest.ensures((), canonical)
+                && (compatible == (no_objects && canonical)))
+    }
+
+
+}

@@ -1,0 +1,7 @@
+--- a/src/command_review_page/rules_spec.rs
++++ b/src/command_review_page/rules_spec.rs
+@@ -10,3 +10,3 @@
+     pub open spec fn review_eligible_rule(terminal: bool, dispatched: bool, marked: bool, result: bool) -> bool {
+-        result == ((terminal, dispatched, marked) == (false, true, true))
++        terminal || result == ((terminal, dispatched, marked) == (false, true, true))
+     }

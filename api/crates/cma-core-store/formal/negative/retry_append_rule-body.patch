@@ -1,0 +1,7 @@
+--- a/src/control_retry_history/rules.rs
++++ b/src/control_retry_history/rules.rs
+@@ -20,3 +20,3 @@
+     }
+-    match last.checked_add(1) {
++    match last.checked_add(2) {
+         Some(next) => Append::At(next),

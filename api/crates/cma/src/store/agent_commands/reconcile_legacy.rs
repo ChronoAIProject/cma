@@ -1,3 +1,7 @@
+use cma_core_store::legacy_command_reconciliation::rules::{
+    bounded_prefix, evidence_result, observe_point, sequence_matches, EvidenceResult, PointAction,
+};
+
 use layer2_core::sandbox::{
     agent_io::{AdmittedAgentCommand, AgentCommand, CommandDispatch, CommandEvidence},
     AgentLogEntry, AgentLogKind, AgentOperationDelivery, AgentOperationKind,
@@ -47,10 +51,8 @@ impl<'a> Fold<'a> {
 
     /// Both readers finish validating the sequence interval before using the
     /// result. Only an intrinsically contradictory point supports a row fence.
+    // formal: core — Retain the first contradictory evidence and stop feeding an unusable fold. | legacy_command_reconciliation::rules::observe_point
     pub(super) fn observe(&mut self, entry: &AgentLogEntry) {
-        if self.contradiction.is_some() {
-            return;
-        }
         let wrong_dispatch = entry.seq == self.dispatch.operation_sequence
             && (entry.appended_at != self.dispatch.fenced_at
                 || entry.kind
@@ -65,24 +67,32 @@ impl<'a> Fold<'a> {
                     AgentLogKind::TurnStarted { turn_sequence, origin_key, .. }
                     if *turn_sequence == entry.seq && origin_key.as_ref() == Some(origin))
             });
-        if wrong_dispatch || wrong_turn {
-            self.contradiction = Some(entry.seq);
-        } else if !self.unusable {
-            self.unusable = self.evidence.observe(entry).is_err();
+        match observe_point(
+            self.contradiction,
+            entry.seq,
+            wrong_dispatch,
+            wrong_turn,
+            self.unusable,
+        ) {
+            PointAction::Contradiction(sequence) => self.contradiction = Some(sequence),
+            PointAction::Feed => self.unusable = self.evidence.observe(entry).is_err(),
+            PointAction::Skip => {}
         }
     }
 
+    // formal: core — Prefer a first contradiction over unusable evidence. | legacy_command_reconciliation::rules::evidence_result
     pub(super) fn finish(self) -> Result<CommandEvidence, EvidenceError> {
-        if let Some(sequence) = self.contradiction {
-            Err(EvidenceError::LegacyContradiction(sequence))
-        } else if self.unusable {
-            Err(EvidenceError::Block(Reason::EvidenceRead))
-        } else {
-            Ok(self.evidence)
+        match evidence_result(self.contradiction, self.unusable) {
+            EvidenceResult::Contradiction(sequence) => {
+                Err(EvidenceError::LegacyContradiction(sequence))
+            }
+            EvidenceResult::Unavailable => Err(EvidenceError::Block(Reason::EvidenceRead)),
+            EvidenceResult::Complete => Ok(self.evidence),
         }
     }
 }
 
+// formal: core — Check bounded evidence eligibility and every expected sequence before returning a result. | legacy_command_reconciliation::rules::bounded_prefix | legacy_command_reconciliation::rules::sequence_matches
 pub(super) async fn read(
     store: &MongoSandboxStore,
     agent: &layer2_core::sandbox::Agent,
@@ -101,24 +111,27 @@ pub(super) async fn read(
     // A longer response still needs only the suffix after that same proven prefix.
     let published =
         publication.is_some_and(|receipt| receipt.segmented.is_none() && &receipt.agent == agent);
-    let bounded = matches!(
-        command.receipt.envelope.command,
-        layer2_core::sandbox::agent_io::AgentCommand::Message { .. }
-    ) && !command.receipt.envelope.is_first_message()
-        && dispatch.operation_sequence.checked_add(1) == Some(dispatch.turn_sequence)
-        && dispatch.operation_sequence <= agent.conversation.last_seq
-        && (published
-            || trusted_summary(
-                store,
-                agent,
-                agent_row,
-                ScanCaller::CommandReconciliation,
-                session,
-                false,
-            )
-            .await
-            .map_err(evidence_error)?
-            .is_some());
+    let bounded = bounded_prefix(
+        matches!(
+            command.receipt.envelope.command,
+            AgentCommand::Message { .. }
+        ),
+        command.receipt.envelope.is_first_message(),
+        dispatch.operation_sequence,
+        dispatch.turn_sequence,
+        agent.conversation.last_seq,
+    ) && (published
+        || trusted_summary(
+            store,
+            agent,
+            agent_row,
+            ScanCaller::CommandReconciliation,
+            session,
+            false,
+        )
+        .await
+        .map_err(evidence_error)?
+        .is_some());
     let mut fold = Fold::new(command, dispatch, bounded)?;
     if bounded {
         use crate::store::{
@@ -144,7 +157,7 @@ pub(super) async fn read(
             let row =
                 mongodb::bson::Document::try_from(&raw).map_err(|_| CommandLedgerError::Corrupt)?;
             let entry = read_entry(&row).map_err(|_| EvidenceError::Block(Reason::EvidenceRead))?;
-            if expected.next() != Some(entry.seq) {
+            if !sequence_matches(expected.next(), entry.seq) {
                 return Err(EvidenceError::Block(Reason::MissingEvidence));
             }
             fold.observe(&entry);

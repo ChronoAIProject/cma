@@ -429,7 +429,9 @@ dependencies = [
  "cma-am-auth",
  "cma-am-mongo-primitives",
  "cma-am-reporting",
+ "cma-core-store",
  "cma-effective-config",
+ "cma-kit-mongo",
  "cma-kit-telemetry",
  "cma-qualification",
  "cma-runtime-policy",
@@ -521,6 +523,7 @@ name = "cma-am-mongo-primitives"
 version = "0.1.0"
 dependencies = [
  "bson",
+ "cma-kit-mongo",
  "mongodb",
  "serde",
  "tokio",
@@ -574,6 +577,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "cma-core-store"
+version = "0.1.0"
+dependencies = [
+ "cma-kit-mongo",
+ "futures-util",
+ "layer2-core",
+ "layer3-adapter",
+ "mongodb",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "cma-effective-config"
 version = "0.1.0"
 dependencies = [
@@ -608,6 +628,17 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "url",
+ "uuid",
+]
+
+[[package]]
+name = "cma-kit-mongo"
+version = "0.1.0"
+dependencies = [
+ "bson",
+ "mongodb",
+ "serde",
+ "tokio",
  "uuid",
 ]
 

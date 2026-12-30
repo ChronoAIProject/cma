@@ -1,0 +1,7 @@
+--- a/src/restart_rollback_stop/rules.rs
++++ b/src/restart_rollback_stop/rules.rs
+@@ -9,3 +9,3 @@
+ pub fn closure_needed(restarting: bool, deleting: bool) -> bool {
+-    restarting && deleting
++    restarting || deleting
+ }

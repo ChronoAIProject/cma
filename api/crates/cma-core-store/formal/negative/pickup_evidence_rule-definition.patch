@@ -1,0 +1,7 @@
+--- a/src/command_interrupt_pickup/rules_spec.rs
++++ b/src/command_interrupt_pickup/rules_spec.rs
+@@ -12,3 +12,3 @@
+             Some((checked, current)) => command == Some(checked) && lane == Some(current),
+-            None => command.is_none() || lane.is_none(),
++            None => true,
+         }

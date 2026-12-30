@@ -1,0 +1,7 @@
+--- a/src/targeted_control_fence/rules.rs
++++ b/src/targeted_control_fence/rules.rs
+@@ -70,3 +70,3 @@
+         ResponseFenceField::Absent => 0,
+-        ResponseFenceField::Integer(value) if value > 0 => value,
++        ResponseFenceField::Integer(value) if value >= 0 => value,
+         _ => return None,

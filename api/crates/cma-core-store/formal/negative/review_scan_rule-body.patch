@@ -1,0 +1,7 @@
+--- a/src/command_review_page/rules.rs
++++ b/src/command_review_page/rules.rs
+@@ -12,3 +12,3 @@
+     } else {
+-        Some((after as i64, limit as i64 + 1))
++        Some((after as i64, limit as i64))
+     }

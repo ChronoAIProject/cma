@@ -1,5 +1,9 @@
 use super::*;
 use crate::store::agent_commands::audit;
+use cma_core_store::ended_interrupt_settlement::rules::{
+    accepts_audit, accepts_current_command, accepts_recheck, accepts_target_response,
+    next_revision, AuditEvidence, CommandEvidence, TargetEvidence,
+};
 use layer2_core::sandbox::{
     agent_io::{
         AgentCommand, AgentOwner, CommandAuthorizationEffect, CommandFailure, CommandFailureCode,
@@ -11,6 +15,7 @@ use layer2_core::sandbox::{
 /// Called by the normal conversation writer after it has fenced the current
 /// owner. Only the exact expired Stop and the corresponding Agent operation
 /// may change. Its response and budget retain their own terminal evidence.
+// formal: core — Require the retained command, audit and target evidence before the current transaction can write. | ended_interrupt_settlement::rules::accepts_current_command | ended_interrupt_settlement::rules::accepts_recheck | ended_interrupt_settlement::rules::accepts_audit | ended_interrupt_settlement::rules::accepts_target_response | ended_interrupt_settlement::rules::next_revision
 pub(in crate::store::agent_commands) async fn retire_ended_interrupt(
     store: &MongoSandboxStore,
     agent: &Agent,
@@ -49,19 +54,27 @@ pub(in crate::store::agent_commands) async fn retire_ended_interrupt(
     }
     let mut command = records::read(&row)?;
     let dispatch = command.work.dispatch.as_ref().ok_or(Conflict)?;
-    if command.receipt.envelope.command != AgentCommand::Interrupt
-        || command.receipt.envelope.owner
-            != (AgentOwner::Person {
+    if !accepts_current_command(CommandEvidence {
+        interrupt: command.receipt.envelope.command == AgentCommand::Interrupt,
+        person_owner: command.receipt.envelope.owner
+            == (AgentOwner::Person {
                 subject: agent.owner.clone(),
-            })
-        || command.receipt.event_cursor < operation.turn_sequence
-        || command.receipt.event_cursor >= operation.sequence
-        || (reconcile_park::blocked(&row)
-            && !matches!(
+            }),
+        event_cursor: command.receipt.event_cursor,
+        turn: operation.turn_sequence,
+        operation: operation.sequence,
+    }) {
+        return Err(Conflict.into());
+    }
+    let blocked = reconcile_park::blocked(&row);
+    if !accepts_recheck(
+        blocked,
+        blocked
+            && matches!(
                 reconcile_park::stop_response_recheck(&row),
                 Some(Reason::StopResponseTurnChanged)
-            ))
-    {
+            ),
+    ) {
         return Err(Conflict.into());
     }
     // Only guarded dispatches check the active turn inside the ordered writer.
@@ -76,19 +89,21 @@ pub(in crate::store::agent_commands) async fn retire_ended_interrupt(
         .await?
         .ok_or(Conflict)?;
     let audit = audit::read(&audit)?;
-    if audit.effect
-        != (CommandAuthorizationEffect::Dispatch {
-            dispatch: dispatch.clone(),
-        })
-        || audit.agent_id != agent.id
-        || audit.owner != command.receipt.envelope.owner
-        || audit.actor != command.receipt.envelope.actor
-        || audit.source != command.receipt.envelope.source
-        || audit.credential_authority != command.receipt.envelope.authorization
-        || audit.command_revision > command.revision
-        || audit.command_kind != operation.intent.kind()
-        || audit.resources[0].sandbox_id != agent.sandbox_id
-    {
+    if !accepts_audit(AuditEvidence {
+        dispatch: audit.effect
+            == (CommandAuthorizationEffect::Dispatch {
+                dispatch: dispatch.clone(),
+            }),
+        agent: audit.agent_id == agent.id,
+        owner: audit.owner == command.receipt.envelope.owner,
+        actor: audit.actor == command.receipt.envelope.actor,
+        source: audit.source == command.receipt.envelope.source,
+        credential: audit.credential_authority == command.receipt.envelope.authorization,
+        audit_revision: audit.command_revision,
+        command_revision: command.revision,
+        command_kind: audit.command_kind == operation.intent.kind(),
+        sandbox: audit.resources[0].sandbox_id == agent.sandbox_id,
+    }) {
         return Err(Conflict.into());
     }
     let agent_row = store
@@ -122,13 +137,17 @@ pub(in crate::store::agent_commands) async fn retire_ended_interrupt(
             AgentLogKind::TurnFailed { .. } => AgentResponseStatus::Failed,
             _ => return Err(Conflict.into()),
         };
-        if binding.agent_created_at != agent.created_at
-            || (response.status.is_terminal() && response.status != expected_status)
-            || response.work.dispatch.as_ref().is_none_or(|d| {
-                d.runtime_generation != operation.runtime_generation
-                    || d.operation_sequence >= operation.sequence
-            })
-        {
+        if !accepts_target_response(TargetEvidence {
+            same_agent: binding.agent_created_at == agent.created_at,
+            terminal_agrees: !response.status.is_terminal() || response.status == expected_status,
+            dispatch: response
+                .work
+                .dispatch
+                .as_ref()
+                .map(|dispatch| (dispatch.runtime_generation, dispatch.operation_sequence)),
+            generation: operation.runtime_generation,
+            operation: operation.sequence,
+        }) {
             return Err(Conflict.into());
         }
     } else if targeted_control::binding(&row)?.is_some() {
@@ -148,7 +167,7 @@ pub(in crate::store::agent_commands) async fn retire_ended_interrupt(
         return Err(Conflict.into());
     }
     let revision = command.revision;
-    command.revision = revision.checked_add(1).ok_or(CommandLedgerError::Corrupt)?;
+    command.revision = next_revision(revision).ok_or(CommandLedgerError::Corrupt)?;
     command.status = AgentResponseStatus::Failed;
     command.work.failure = Some(CommandFailure {
         code: CommandFailureCode::TargetTurnChanged,

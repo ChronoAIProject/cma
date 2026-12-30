@@ -22,9 +22,18 @@ mod advance;
 mod boundary;
 mod indexed;
 mod suffix;
-mod telemetry;
-pub(crate) use telemetry::emit;
-use telemetry::{Attempt, Outcome};
+pub(crate) use cma_core_store::segment_response_window::telemetry::emit;
+use cma_core_store::{
+    segment_response_suffix::rules::suffix_boundary,
+    segment_response_window::{
+        lineage,
+        rules::{
+            binding_matches, response_window_plan, response_window_witness, WindowPlan,
+            WindowWitness,
+        },
+        telemetry::{Attempt, Outcome},
+    },
+};
 
 impl MongoSandboxStore {
     pub(crate) fn with_bounded_response_reads(mut self, enabled: bool) -> Self {
@@ -162,15 +171,11 @@ impl MongoSandboxStore {
             .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
         let (head, captured) = read_response_head(self, &agent.id, &mut session).await?;
         if let Some(binding) = binding {
-            if binding.agent_id != agent.id
-                || captured.id != agent.id
-                || captured.created_at != agent.created_at
-                || captured.owner != agent.owner
-                || captured.workspace_id != agent.workspace_id
-                || captured.sandbox_id != agent.sandbox_id
-                || captured.worktree_id != agent.worktree_id
-                || captured.creation_worktree_id() != agent.creation_worktree_id()
-            {
+            if !binding_matches(
+                binding.agent_id.as_str(),
+                lineage(agent),
+                lineage(&captured),
+            ) {
                 return Err(SandboxStoreError::CommandOutputMismatch);
             }
             super::agent_log_store::verify_command_at(self, binding, &head, &mut session).await?;
@@ -191,29 +196,28 @@ impl MongoSandboxStore {
             source: None,
             advanced: advanced.then(|| captured.clone()),
         };
-        if !head.trusted {
+        let mut entries = Vec::new();
+        let read_plan =
+            response_window_plan(head.trusted, turn_sequence, head.last_seq, MAX_ENTRIES - 1);
+        if read_plan == WindowPlan::Untrusted {
             attempt.finish(Outcome::Untrusted);
             return Ok(fallback());
         }
-        let mut entries = Vec::new();
-        if let Some(turn) = turn_sequence {
-            if turn == 0 || turn > head.last_seq {
-                return Err(SandboxStoreError::SequenceConflict);
-            }
-            let through = head.last_seq.min(turn.saturating_add(MAX_ENTRIES - 1));
-            let next_turn =
-                boundary::next_turn(self, &agent.id, turn, through, &mut session).await?;
-            if next_turn.is_none() && through != head.last_seq {
-                attempt.finish(Outcome::Budget);
-                return Ok(fallback());
-            }
+        if read_plan == WindowPlan::Conflict {
+            return Err(SandboxStoreError::SequenceConflict);
+        }
+        if let WindowPlan::Read { turn, after, limit } = read_plan {
+            let next_turn = boundary::next_turn(self, &agent.id, turn, limit, &mut session).await?;
             // The witness belongs to this response's proof; payloads after it
             // must not spend this response's budget or force lifetime fallback.
-            let through = next_turn.unwrap_or(through);
+            let Some(through) = suffix_boundary(next_turn, limit, head.last_seq) else {
+                attempt.finish(Outcome::Budget);
+                return Ok(fallback());
+            };
             let Some(window) = read_bounded(
                 self,
                 &agent.id,
-                turn - 1,
+                after,
                 through,
                 &head,
                 &mut session,
@@ -224,23 +228,26 @@ impl MongoSandboxStore {
                 attempt.finish(Outcome::Budget);
                 return Ok(fallback());
             };
-            if !window.first().is_some_and(|entry| {
-                matches!(&entry.kind,
-                AgentLogKind::TurnStarted { turn_sequence, model: Some(_), .. }
-                    if *turn_sequence == turn)
-            }) {
-                // A historical TurnStarted without a retained model needs its
-                // preceding settings history. Today's model is not evidence.
-                attempt.finish(Outcome::Model);
-                return Ok(fallback());
-            }
-            if next_turn.is_some()
-                && !window.last().is_some_and(|entry| {
-                    matches!(entry.kind, AgentLogKind::TurnStarted { turn_sequence, .. }
-                        if turn_sequence == through)
-                })
-            {
-                return Err(SandboxStoreError::SequenceConflict);
+            let first = window.first().and_then(|entry| match &entry.kind {
+                AgentLogKind::TurnStarted {
+                    turn_sequence,
+                    model: Some(_),
+                    ..
+                } => Some(*turn_sequence),
+                _ => None,
+            });
+            let last = window.last().and_then(|entry| match entry.kind {
+                AgentLogKind::TurnStarted { turn_sequence, .. } => Some(turn_sequence),
+                _ => None,
+            });
+            match response_window_witness(turn, first, next_turn, last) {
+                WindowWitness::MissingModel => {
+                    // A historical turn without a retained model needs its preceding settings history.
+                    attempt.finish(Outcome::Model);
+                    return Ok(fallback());
+                }
+                WindowWitness::Conflict => return Err(SandboxStoreError::SequenceConflict),
+                WindowWitness::Verified => {}
             }
             entries = window;
         }

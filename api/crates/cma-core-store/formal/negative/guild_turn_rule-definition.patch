@@ -1,0 +1,7 @@
+--- a/src/command_guild_turn/rules_spec.rs
++++ b/src/command_guild_turn/rules_spec.rs
+@@ -3,3 +3,3 @@
+         match result {
+-            None => lookup == Lookup::OtherCommand || active.is_none() || active.unwrap() > i64::MAX as u64,
++            None => true,
+             Some(turn) => lookup != Lookup::OtherCommand && active.is_some() && turn as int == active.unwrap() as int,

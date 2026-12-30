@@ -1,0 +1,7 @@
+--- a/src/command_lane/rules.rs
++++ b/src/command_lane/rules.rs
+@@ -15,3 +15,3 @@
+ pub fn decode_counters(last: i64, next: Option<i64>) -> Option<(u64, u64)> {
+-    let next = next.unwrap_or(1);
++    let next = next.unwrap_or(2);
+     if last < 1 || next < 1 {

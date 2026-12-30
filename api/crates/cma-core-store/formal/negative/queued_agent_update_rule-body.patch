@@ -1,0 +1,7 @@
+--- a/src/queued_cancellation_fence/rules.rs
++++ b/src/queued_cancellation_fence/rules.rs
+@@ -17,3 +17,3 @@
+     match prepared {
+-        Some(update) => AgentUpdate::Prepared(update),
++        Some(_) => AgentUpdate::AddFence,
+         None => AgentUpdate::AddFence,

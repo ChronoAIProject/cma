@@ -1,0 +1,7 @@
+--- a/src/conversation_checkpoint_replay/rules.rs
++++ b/src/conversation_checkpoint_replay/rules.rs
+@@ -37,3 +37,3 @@
+ pub fn anchor_allows(required: bool, saved: Option<u64>, requested: u64) -> bool {
+-    !required || matches!(saved, Some(anchor) if anchor >= requested)
++    !required || matches!(saved, Some(anchor) if anchor <= requested)
+ }

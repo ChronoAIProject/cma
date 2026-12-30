@@ -1,0 +1,7 @@
+--- a/src/ended_interrupt_settlement/rules_spec.rs
++++ b/src/ended_interrupt_settlement/rules_spec.rs
+@@ -10,3 +10,3 @@
+     pub open spec fn ended_interrupt_audit_rule(e: AuditEvidence, result: bool) -> bool {
+-        !result <==> (!e.dispatch || !e.agent || !e.owner || !e.actor || !e.source || !e.credential
++        result ==> !(!e.dispatch || !e.agent || !e.owner || !e.actor || !e.source || !e.credential
+             || e.audit_revision > e.command_revision || !e.command_kind || !e.sandbox)

@@ -1,8 +1,8 @@
 //! Conversation publication and capacity settlement share one atomic writer.
 use super::*;
 use layer2_core::agent_ownership::OwnershipToken;
-use layer2_core::sandbox::{store::AgentMessageCheckpoint, AgentStatus, AgentUpdateOutcome};
-use mongodb::bson::{Bson, Document, Timestamp};
+use layer2_core::sandbox::{store::AgentMessageCheckpoint, AgentUpdateOutcome};
+use mongodb::bson::{Document, Timestamp};
 use mongodb::options::ReadConcern;
 
 #[cfg(test)]
@@ -277,115 +277,11 @@ fn command_error(error: crate::store::agent_commands::ApplyError) -> ApplyError 
     }
 }
 
-fn saved_checkpoint_lease<'a>(row: &'a Document, update_id: &str) -> Option<&'a Bson> {
-    row.get_document(checkpoint::LEASE_FIELD)
-        .ok()
-        .filter(|record| record.get_str("update_id").ok() == Some(update_id))
-        .and_then(|record| record.get("lease"))
-}
-
-pub(super) fn checkpoint_lease_record(row: &Document, update_id: &str) -> Document {
-    let lease = saved_checkpoint_lease(row, update_id)
-        .or_else(|| row.get("op_lease"))
-        .unwrap_or(&Bson::Null);
-    doc! {"update_id": update_id, "lease": lease}
-}
-
-#[derive(Clone, Copy)]
-pub(in crate::store) struct ReplayAuthority<'a> {
-    pub expected: &'a Agent,
-    pub capacity: bool,
-    pub repair_anchor: bool,
-}
-
-pub(in crate::store) fn require_checkpoint_replay(
-    authority: ReplayAuthority<'_>,
-    actual: &Agent,
-    row: &Document,
-    saved: &AgentMessageCheckpoint,
-    request: &AgentMessageCheckpoint,
-) -> Result<(), SandboxStoreError> {
-    let expected = authority.expected;
-    let current_lease = row.get("op_lease").unwrap_or(&Bson::Null);
-    let same_lease = match saved_checkpoint_lease(row, &saved.update_id) {
-        Some(saved_lease) => saved_lease == current_lease,
-        // Older checkpoints have no saved lease. Historical rows have no
-        // operation document. A settled operation must still match the
-        // originating Agent's durable fence.
-        None => match current_lease {
-            Bson::Null => expected.operation_fence() == 0 && expected.operation_lease().is_none(),
-            Bson::Document(settled) if settled.len() == 1 && expected.operation_fence() > 0 => {
-                let captured = expected.operation_fence();
-                match settled.get("op_fence") {
-                    Some(Bson::Int64(fence)) => u64::try_from(*fence) == Ok(captured),
-                    Some(Bson::Int32(fence)) => u64::try_from(*fence) == Ok(captured),
-                    _ => false,
-                }
-            }
-            _ => false,
-        },
-    };
-    if !same_lease
-        || expected.id != actual.id
-        || expected.created_at != actual.created_at
-        || expected.creation_key != actual.creation_key
-        || expected.creation_fingerprint != actual.creation_fingerprint
-        || expected.work.next_fence != actual.work.next_fence
-        || expected.status != actual.status
-        || !(actual.status.is_live()
-            || (authority.capacity && actual.status == AgentStatus::Failed))
-        || expected.requested_stop_reason != actual.requested_stop_reason
-        || expected.conversation.conversation_id != actual.conversation.conversation_id
-        || expected.conversation.runtime_generation != actual.conversation.runtime_generation
-        || expected.conversation.turn_timeout != actual.conversation.turn_timeout
-        || expected.conversation.active_turn != actual.conversation.active_turn
-        || !(saved.matches(actual)
-            || (authority.repair_anchor && saved.reanchored(actual).as_ref() == Some(request)))
-        || (!request.outcome.turn_closed
-            && actual
-                .conversation
-                .turn_timeout
-                .as_ref()
-                .is_some_and(|timeout| timeout.blocks_dispatch()))
-        || (request.outcome.turn_closed && request.after_seq != actual.conversation.last_seq)
-    {
-        return Err(SandboxStoreError::Conflict);
-    }
-    Ok(())
-}
+pub(in crate::store) use cma_core_store::conversation_checkpoint_replay::{
+    replay, replay_at_anchor, require_checkpoint_replay, ReplayAuthority,
+};
 
 pub(super) use super::admission::require_current_replay;
-
-pub(in crate::store) fn replay(
-    actual: Option<&AgentMessageCheckpoint>,
-    next: &AgentMessageCheckpoint,
-) -> Result<Option<AgentUpdateOutcome>, SandboxStoreError> {
-    match actual.filter(|value| value.update_id == next.update_id) {
-        Some(recorded)
-            if recorded.update_fingerprint == next.update_fingerprint
-                && recorded.native_conversation_id == next.native_conversation_id
-                && recorded.runtime_generation == next.runtime_generation
-                && recorded.active_turn == next.active_turn
-                && recorded.output == next.output
-                && recorded.outcome == next.outcome =>
-        {
-            Ok(Some(recorded.outcome.clone()))
-        }
-        Some(_) => Err(SandboxStoreError::Conflict),
-        None => Ok(None),
-    }
-}
-
-pub(in crate::store) fn replay_at_anchor(
-    actual: Option<&AgentMessageCheckpoint>,
-    next: &AgentMessageCheckpoint,
-    require_anchor: bool,
-) -> Result<Option<AgentUpdateOutcome>, SandboxStoreError> {
-    if require_anchor && actual.is_none_or(|value| value.after_seq < next.after_seq) {
-        return Ok(None);
-    }
-    replay(actual, next)
-}
 
 pub(super) async fn reconcile_checkpoint(
     store: &MongoSandboxStore,

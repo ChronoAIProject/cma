@@ -1,0 +1,7 @@
+--- a/src/queued_input_edit/rules.rs
++++ b/src/queued_input_edit/rules.rs
+@@ -44,3 +44,3 @@
+ pub fn lane_contains(last: u64, source_order: u64) -> bool {
+-    source_order <= last
++    source_order >= last
+ }

@@ -1,0 +1,9 @@
+--- a/src/conversation_admission/rules_spec.rs
++++ b/src/conversation_admission/rules_spec.rs
+@@ -20,4 +20,4 @@
+         match result {
+-            Some(target) => has_guard && execution == Some(target),
+-            None => execution.is_none() || !has_guard,
++            Some(target) => execution == Some(target),
++            None => execution.is_none(),
+         }

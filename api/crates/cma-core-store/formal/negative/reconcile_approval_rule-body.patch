@@ -1,0 +1,7 @@
+--- a/src/command_reconcile_heads/rules.rs
++++ b/src/command_reconcile_heads/rules.rs
+@@ -89,3 +89,3 @@
+ pub fn working_without_approval(working: bool, approval: ApprovalField) -> bool {
+-    working && matches!(approval, ApprovalField::Absent)
++    working
+ }

@@ -1,0 +1,7 @@
+--- a/src/command_guild_turn/rules.rs
++++ b/src/command_guild_turn/rules.rs
+@@ -21,3 +21,3 @@
+     match active {
+-        Some(turn) if turn <= i64::MAX as u64 => Some(turn as i64),
++        Some(turn) if turn < i64::MAX as u64 => Some(turn as i64),
+         _ => None,

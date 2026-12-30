@@ -1,0 +1,7 @@
+--- a/src/queued_input_edit/rules_spec.rs
++++ b/src/queued_input_edit/rules_spec.rs
+@@ -16,3 +16,3 @@
+     pub open spec fn queued_edit_revision_rule(expected: u64, source: u64) -> bool {
+-        !(source <= expected)
++        source >= expected
+     }

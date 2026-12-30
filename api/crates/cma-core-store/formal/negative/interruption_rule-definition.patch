@@ -1,0 +1,7 @@
+--- a/src/command_records/rules_spec.rs
++++ b/src/command_records/rules_spec.rs
+@@ -21,3 +21,3 @@
+         fence.is_some() && 0 < fence.unwrap()
+-            && cursor.is_some() && admitted_cursor as int <= cursor.unwrap() as int
++            && cursor.is_some() && admitted_cursor as int <= cursor.unwrap() as int + 1
+             && time_valid && !has_failure

@@ -1,0 +1,7 @@
+--- a/src/command_worker_claim/rules_spec.rs
++++ b/src/command_worker_claim/rules_spec.rs
+@@ -14,3 +14,3 @@
+     pub open spec fn observed_worker_claim_rule(observed: Option<ObservedCommand>, selected: SelectedCommand, result: bool) -> bool {
+-        !result <==> (observed.is_some() && (observed.unwrap().id@, observed.unwrap().revision) != (selected.id@, selected.revision))
++        !result ==> (observed.is_some() && (observed.unwrap().id@, observed.unwrap().revision) != (selected.id@, selected.revision))
+     }

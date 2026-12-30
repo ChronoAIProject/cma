@@ -1,0 +1,9 @@
+--- a/src/targeted_control_fence/rules_spec.rs
++++ b/src/targeted_control_fence/rules_spec.rs
+@@ -4,5 +4,3 @@
+             None => text.is_none() && presentation.is_none(),
+-            Some(floor) => (text == Some(floor) || presentation == Some(floor))
+-                && (text.is_none() || floor <= text.unwrap())
+-                && (presentation.is_none() || floor <= presentation.unwrap()),
++            Some(floor) => (text == Some(floor) || presentation == Some(floor)),
+         }

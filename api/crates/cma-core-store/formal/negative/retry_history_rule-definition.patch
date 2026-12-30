@@ -1,0 +1,7 @@
+--- a/src/control_retry_history/rules_spec.rs
++++ b/src/control_retry_history/rules_spec.rs
+@@ -20,3 +20,3 @@
+         match result {
+-            Trusted::Scan => read.is_none(),
++            Trusted::Scan => read.is_none() || !read.unwrap().0,
+             Trusted::Conflict => read.is_some() && !read.unwrap().0,

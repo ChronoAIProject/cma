@@ -1,0 +1,8 @@
+--- a/src/undispatched_control/rules.rs
++++ b/src/undispatched_control/rules.rs
+@@ -47,4 +47,3 @@
+     };
+-    agent == parent
+-        && parent_available
++    parent_available
+         && profile_matches

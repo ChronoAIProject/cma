@@ -1,4 +1,11 @@
 use crate::store::transaction_terminal::GuardedTerminal as _;
+use cma_core_store::conversation_admission::{
+    enforce,
+    rules::{
+        commit_admission, execution_probe, fences_current, parent_authority, parent_read,
+        ParentAuthority, ParentRead,
+    },
+};
 use layer2_core::sandbox::agent_io::InterruptBindReject;
 use layer2_core::sandbox::store::{
     validate_agent_conversation_admission, AgentConversationMutation, SandboxStoreError,
@@ -15,43 +22,52 @@ pub(super) async fn require_current(
     mutation: &AgentConversationMutation,
     session: &mut ClientSession,
 ) -> Result<(), SandboxStoreError> {
-    if mutation
+    let settings = mutation
         .settings_fence
         .as_ref()
-        .is_some_and(|fence| fence.require_current().is_err())
-        || mutation
+        .map(|fence| fence.require_current().is_ok());
+    // Keep the checks in their original order and avoid later clocks once a fence refuses.
+    let execution = if settings == Some(false) {
+        None
+    } else {
+        mutation
             .execution_fence
             .as_ref()
-            .is_some_and(|fence| fence.require_current().is_err())
-        || mutation
+            .map(|fence| fence.require_current().is_ok())
+    };
+    let trigger = if settings == Some(false) || execution == Some(false) {
+        None
+    } else {
+        mutation
             .trigger_execution_fence
             .as_ref()
-            .is_some_and(|fence| fence.require_current().is_err())
-    {
-        InterruptBindReject::Authorization.record();
-        let _ = session.abort_guarded().await;
-        return Err(SandboxStoreError::Conflict);
-    }
+            .map(|fence| fence.require_current().is_ok())
+    };
+    let current = fences_current(settings, execution, trigger);
+    let claimed = mutation.command_claim.is_some();
+    let dispatches_prompt = matches!(
+        mutation.agent_logs.first(),
+        Some(AgentLogKind::OperationDeliveryChanged {
+            operation: AgentOperationKind::SendMessage,
+            state: AgentOperationDelivery::DispatchFenced,
+            ..
+        })
+    );
     // The member fence may have been written long before this commit. Keep
     // an unstarted prompt retryable instead of publishing an uncertain send.
-    if mutation.command_claim.is_some()
-        && matches!(
-            mutation.agent_logs.first(),
-            Some(AgentLogKind::OperationDeliveryChanged {
-                operation: AgentOperationKind::SendMessage,
-                state: AgentOperationDelivery::DispatchFenced,
-                ..
-            })
-        )
-        && layer2_core::agent_ownership::execution_authority()
-            .is_some_and(|owner| !owner.can_start_prompt())
-    {
-        let _ = session.abort_guarded().await;
-        return Err(SandboxStoreError::Unavailable(
-            "prompt dispatch requires a renewed lease".into(),
-        ));
-    }
-    Ok(())
+    let can_start_prompt = if current && claimed && dispatches_prompt {
+        layer2_core::agent_ownership::execution_authority().map(|owner| owner.can_start_prompt())
+    } else {
+        None
+    };
+    enforce(
+        commit_admission(current, claimed, dispatches_prompt, can_start_prompt),
+        || InterruptBindReject::Authorization.record(),
+        || async move {
+            let _ = session.abort_guarded().await;
+        },
+    )
+    .await
 }
 
 pub(super) async fn validate_and_fence(
@@ -62,24 +78,35 @@ pub(super) async fn validate_and_fence(
 ) -> Result<(), ApplyError> {
     use super::super::resource_access::{read_execution_snapshot, ReadError};
 
-    let execution_snapshot = match (&mutation.execution_fence, &mutation.admission_guard) {
-        (Some(fence), Some(_)) => {
-            match read_execution_snapshot(store, &fence.target(), session).await {
-                Ok(snapshot) => Some(snapshot),
-                Err(ReadError::Domain(_)) => None,
-                Err(ReadError::Driver(error)) => return Err(ApplyError::Driver(error)),
-            }
+    let execution_snapshot = if let Some(fence) = execution_probe(
+        mutation.execution_fence.as_ref(),
+        mutation.admission_guard.is_some(),
+    ) {
+        match read_execution_snapshot(store, &fence.target(), session).await {
+            Ok(snapshot) => Some(snapshot),
+            Err(ReadError::Domain(_)) => None,
+            Err(ReadError::Driver(error)) => return Err(ApplyError::Driver(error)),
         }
-        _ => None,
+    } else {
+        None
     };
-    let parent = match (&execution_snapshot, &mutation.admission_guard) {
-        (Some(snapshot), Some(guard)) if snapshot.lineage.sandbox.id == guard.sandbox_id => {
-            Some(snapshot.lineage.sandbox.clone())
-        }
+    let parent = match parent_read(
+        mutation
+            .admission_guard
+            .as_ref()
+            .map(|guard| guard.sandbox_id.as_str()),
+        execution_snapshot.as_ref().map(|snapshot| {
+            (
+                snapshot.lineage.sandbox.id.as_str(),
+                &snapshot.lineage.sandbox,
+            )
+        }),
+    ) {
+        ParentRead::Reuse(parent) => Some(parent.clone()),
         // Preserve the direct parent's missing or corrupt result on a rejected lineage.
-        (_, Some(guard)) => store
+        ParentRead::Read(guard_id) => store
             .sandboxes
-            .find_one(doc! { "_id": guard.sandbox_id.as_str() })
+            .find_one(doc! { "_id": guard_id })
             .session(&mut *session)
             .await
             .map_err(ApplyError::Driver)?
@@ -87,7 +114,7 @@ pub(super) async fn validate_and_fence(
             .map(read_sandbox)
             .transpose()
             .map_err(ApplyError::Domain)?,
-        (_, None) => None,
+        ParentRead::Absent => None,
     };
     validate_agent_conversation_admission(current, parent.as_ref(), mutation)
         .inspect_err(|_| InterruptBindReject::ParentFence.record())
@@ -95,53 +122,63 @@ pub(super) async fn validate_and_fence(
     let Some(mut parent) = parent else {
         return Ok(());
     };
-    if let Some(fence) = &mutation.settings_fence {
-        let snapshot = read_execution_snapshot(store, fence.target(), session)
-            .await
-            .map_err(|error| match error {
-                ReadError::Driver(error) => ApplyError::Driver(error),
-                ReadError::Domain(_) => ApplyError::Domain(SandboxStoreError::Conflict),
-            })?;
-        fence
-            .validate_snapshot(&snapshot)
-            .map_err(|_| ApplyError::Domain(SandboxStoreError::Conflict))?;
-    } else if let Some(fence) = &mutation.execution_fence {
-        store
-            .bindings
-            .conversation_authority(fence.binding_authority(), session)
-            .await
-            .map_err(ApplyError::from)
-            .inspect_err(|error| {
-                if matches!(error, ApplyError::Domain(_)) {
-                    InterruptBindReject::Authorization.record();
-                }
-            })?;
-        let snapshot = execution_snapshot.ok_or_else(|| {
-            InterruptBindReject::Authorization.record();
-            ApplyError::Domain(SandboxStoreError::Conflict)
-        })?;
-        fence
-            .validate_snapshot(&snapshot)
-            .inspect_err(|_| InterruptBindReject::Authorization.record())
-            .map_err(|_| ApplyError::Domain(SandboxStoreError::Conflict))?;
-    } else if mutation.command_claim.is_some() && mutation.trigger_execution_fence.is_none() {
-        let policy = store
-            .resource_policies
-            .find_one(doc! { "_id": parent.id.as_str() })
-            .session(&mut *session)
-            .await
-            .map_err(ApplyError::Driver)?;
-        if let Some(document) = policy {
-            let personal = super::super::resource_access::read_inventory_policy(&document)
-                .and_then(|policy| policy.personal_owner_of(&parent))
-                .map_err(|error| {
-                    ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string()))
+    match parent_authority(
+        mutation.settings_fence.as_ref(),
+        mutation.execution_fence.as_ref(),
+        mutation.command_claim.is_some(),
+        mutation.trigger_execution_fence.is_some(),
+    ) {
+        ParentAuthority::Settings(fence) => {
+            let snapshot = read_execution_snapshot(store, fence.target(), session)
+                .await
+                .map_err(|error| match error {
+                    ReadError::Driver(error) => ApplyError::Driver(error),
+                    ReadError::Domain(_) => ApplyError::Domain(SandboxStoreError::Conflict),
                 })?;
-            if !personal {
+            fence
+                .validate_snapshot(&snapshot)
+                .map_err(|_| ApplyError::Domain(SandboxStoreError::Conflict))?;
+        }
+        ParentAuthority::Execution(fence) => {
+            store
+                .bindings
+                .conversation_authority(fence.binding_authority(), session)
+                .await
+                .map_err(ApplyError::from)
+                .inspect_err(|error| {
+                    if matches!(error, ApplyError::Domain(_)) {
+                        InterruptBindReject::Authorization.record();
+                    }
+                })?;
+            let snapshot = execution_snapshot.ok_or_else(|| {
                 InterruptBindReject::Authorization.record();
-                return Err(ApplyError::Domain(SandboxStoreError::Conflict));
+                ApplyError::Domain(SandboxStoreError::Conflict)
+            })?;
+            fence
+                .validate_snapshot(&snapshot)
+                .inspect_err(|_| InterruptBindReject::Authorization.record())
+                .map_err(|_| ApplyError::Domain(SandboxStoreError::Conflict))?;
+        }
+        ParentAuthority::PersonalOwner => {
+            let policy = store
+                .resource_policies
+                .find_one(doc! { "_id": parent.id.as_str() })
+                .session(&mut *session)
+                .await
+                .map_err(ApplyError::Driver)?;
+            if let Some(document) = policy {
+                let personal = super::super::resource_access::read_inventory_policy(&document)
+                    .and_then(|policy| policy.personal_owner_of(&parent))
+                    .map_err(|error| {
+                        ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string()))
+                    })?;
+                if !personal {
+                    InterruptBindReject::Authorization.record();
+                    return Err(ApplyError::Domain(SandboxStoreError::Conflict));
+                }
             }
         }
+        ParentAuthority::None => {}
     }
     let expected_revision = parent.revision;
     let mut fields = None;

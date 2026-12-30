@@ -1,15 +1,10 @@
-use std::time::Duration;
+use cma_core_store::command_settlement_readback::{read, READBACK_BUDGET};
+use layer2_core::sandbox::agent_io::AdmittedAgentCommand;
+use mongodb::bson::Timestamp;
 
-use layer2_core::sandbox::agent_io::{AdmittedAgentCommand, CommandLedgerError};
-use mongodb::{
-    bson::{doc, Timestamp},
-    options::{ReadConcern, ReadPreference},
-};
-
-use super::{records, MongoSandboxStore};
+use super::MongoSandboxStore;
+use crate::store::sandbox_mongo::DOCUMENT_SCHEMA_VERSION;
 use crate::telemetry::command_reconcile::{self, SettlementConfirmation};
-
-const READBACK_BUDGET: Duration = Duration::from_secs(2);
 
 /// A durable terminal state can come from a peer while the local commit is
 /// uncertain. Use this observation for logging only.
@@ -20,7 +15,18 @@ pub(in crate::store) async fn observe(
     operation_time: Option<Timestamp>,
 ) {
     let id = &expected.receipt.envelope.command_id;
-    match tokio::time::timeout(READBACK_BUDGET, read(store, expected, operation_time)).await {
+    match tokio::time::timeout(
+        READBACK_BUDGET,
+        read(
+            &store.client,
+            &store.agent_commands,
+            expected,
+            operation_time,
+            DOCUMENT_SCHEMA_VERSION,
+        ),
+    )
+    .await
+    {
         Ok(Ok(Some(command))) => command_reconcile::settled(
             id,
             transaction_attempt,
@@ -37,36 +43,4 @@ pub(in crate::store) async fn observe(
                 "Dispatched command settlement readback timed out");
         }
     }
-}
-
-async fn read(
-    store: &MongoSandboxStore,
-    expected: &AdmittedAgentCommand,
-    operation_time: Option<Timestamp>,
-) -> Result<Option<AdmittedAgentCommand>, CommandLedgerError> {
-    let mut session = store
-        .client
-        .start_session()
-        .causal_consistency(true)
-        .await
-        .map_err(|_| CommandLedgerError::Unavailable)?;
-    if let Some(at) = operation_time {
-        session.advance_operation_time(at);
-    }
-    let row = store
-        .agent_commands
-        .find_one(doc! { "_id": expected.receipt.envelope.command_id.as_str() })
-        .read_concern(ReadConcern::majority())
-        .selection_criteria(ReadPreference::Primary.into())
-        .max_time(READBACK_BUDGET)
-        .session(&mut session)
-        .await
-        .map_err(|_| CommandLedgerError::Unavailable)?;
-    let command = row.as_ref().map(records::read).transpose()?;
-    Ok(command.filter(|command| {
-        command.status.is_terminal()
-            && command.revision >= expected.revision
-            && command.receipt == expected.receipt
-            && command.work.dispatch == expected.work.dispatch
-    }))
 }

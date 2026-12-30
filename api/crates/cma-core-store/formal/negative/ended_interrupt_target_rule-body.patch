@@ -1,0 +1,7 @@
+--- a/src/ended_interrupt_settlement/rules.rs
++++ b/src/ended_interrupt_settlement/rules.rs
+@@ -76,3 +76,3 @@
+         && matches!(evidence.dispatch, Some((generation, sequence))
+-            if generation == evidence.generation && sequence < evidence.operation)
++            if generation != evidence.generation && sequence < evidence.operation)
+ }

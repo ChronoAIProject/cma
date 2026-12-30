@@ -1,0 +1,7 @@
+--- a/src/command_worker_claim/rules_spec.rs
++++ b/src/command_worker_claim/rules_spec.rs
+@@ -10,3 +10,3 @@
+     pub open spec fn worker_parent_fence_rule(matched: bool, result: Parent) -> bool {
+-        (result == Parent::Current) <==> matched
++        matched ==> result == Parent::Current
+     }

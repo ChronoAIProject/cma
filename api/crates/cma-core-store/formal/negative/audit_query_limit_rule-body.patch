@@ -1,0 +1,7 @@
+--- a/src/command_authorization_audit/rules.rs
++++ b/src/command_authorization_audit/rules.rs
+@@ -9,3 +9,3 @@
+ pub fn audit_query_limit(limit: u16, maximum: u16) -> Option<i64> {
+-    if limit == 0 || limit > maximum {
++    if limit == 0 || limit >= maximum {
+         return None;

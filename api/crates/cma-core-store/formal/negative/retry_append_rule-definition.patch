@@ -1,0 +1,7 @@
+--- a/src/control_retry_history/rules_spec.rs
++++ b/src/control_retry_history/rules_spec.rs
+@@ -5,3 +5,3 @@
+             Append::Exhausted => !duplicate && last == u64::MAX,
+-            Append::At(next) => !duplicate && next as int == last as int + 1,
++            Append::At(next) => !duplicate && last as int <= next as int <= last as int + 1,
+         }

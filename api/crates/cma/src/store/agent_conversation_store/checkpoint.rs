@@ -10,124 +10,33 @@ use layer2_core::sandbox::AgentUpdateOutcome;
 use mongodb::bson::{Bson, Document};
 
 use super::*;
-use crate::store::sandbox_mongo::{commit_checkpoint, record_bson};
+use crate::store::sandbox_mongo::commit_checkpoint;
 use crate::telemetry::agent_output::terminal::{
     commit_confirmed, commit_is_observed, commit_retry, commit_started,
 };
 use layer3_adapter::terminal_observation::Outcome;
 use tokio::time::Instant;
 
-pub(in crate::store) const FIELD: &str = "agent_message_checkpoint";
-pub(super) const LEASE_FIELD: &str = "agent_message_checkpoint_lease";
+use cma_core_store::conversation_message_store;
+pub(in crate::store) use cma_core_store::conversation_message_store::Authority;
 
-#[derive(Clone, Copy)]
-pub(in crate::store) enum Publication<'a> {
-    Live(&'a AgentMessageCheckpoint),
-    Settlement(&'a AgentMessageCheckpoint),
-}
+pub(super) use cma_core_store::conversation_checkpoint_storage::LEASE_FIELD;
+pub(in crate::store) use cma_core_store::conversation_checkpoint_storage::{
+    carry_fields, read, reopened_stream, set_field, Publication, FIELD,
+};
 
-impl Publication<'_> {
-    pub(in crate::store) fn install(
-        self,
-        row: &Document,
-        fields: &mut Document,
-    ) -> Result<(), SandboxStoreError> {
-        match self {
-            Self::Live(value) => {
-                fields.insert(
-                    LEASE_FIELD,
-                    publication::checkpoint_lease_record(row, &value.update_id),
-                );
-                set_field(fields, value)
-            }
-            Self::Settlement(value) => set_field(fields, value),
-        }
-    }
-}
-
-pub(in crate::store) fn set_field(
-    fields: &mut Document,
-    value: &AgentMessageCheckpoint,
-) -> Result<(), SandboxStoreError> {
-    value.validate()?;
-    let encoded = record_bson(value).map_err(SandboxStoreError::Corrupt)?;
-    fields.insert(FIELD, encoded);
-    Ok(())
-}
-
-pub(in super::super) fn carry_fields(
+pub(in crate::store) fn finish_published_text(
     row: &Document,
     current: &Agent,
-    next: &Agent,
-    fields: &mut Document,
+    next: &mut Agent,
+    logs: &mut Vec<AgentLogEntry>,
 ) -> Result<(), SandboxStoreError> {
-    if let Some(checkpoint) = read(row)?.and_then(|value| value.advance(current, next)) {
-        fields.insert(
-            FIELD,
-            record_bson(&checkpoint).map_err(SandboxStoreError::Corrupt)?,
-        );
-    }
-    Ok(())
-}
-
-pub(in crate::store) fn read(
-    row: &Document,
-) -> Result<Option<AgentMessageCheckpoint>, SandboxStoreError> {
-    let Some(value) = row.get(FIELD) else {
-        return Ok(None);
-    };
-    let checkpoint: AgentMessageCheckpoint = mongodb::bson::deserialize_from_bson(value.clone())
-        .map_err(|_| SandboxStoreError::Corrupt("invalid agent message checkpoint".into()))?;
-    checkpoint.validate()?;
-    Ok(Some(checkpoint))
-}
-
-/// Only output that carries into the verified successor can pin its attachment.
-pub(in crate::store) fn reopened_stream(
-    row: &Document,
-    current: &Agent,
-    next: &Agent,
-    target_generation: u64,
-) -> Result<Option<String>, SandboxStoreError> {
-    Ok(read(row)?
-        .and_then(|checkpoint| checkpoint.advance(current, next))
-        .filter(|checkpoint| {
-            checkpoint.runtime_generation == target_generation && checkpoint.matches(next)
-        })
-        .and_then(|checkpoint| checkpoint.output)
-        .map(|output| output.stream_id))
-}
-
-mod published_text;
-
-pub(in crate::store) use published_text::finish_published_text;
-
-pub(super) async fn load(
-    store: &MongoSandboxStore,
-    id: &AgentId,
-) -> Result<Option<AgentMessageCheckpoint>, SandboxStoreError> {
-    Ok(load_snapshot(store, id)
-        .await?
-        .and_then(|snapshot| snapshot.checkpoint))
-}
-
-pub(super) async fn load_snapshot(
-    store: &MongoSandboxStore,
-    id: &AgentId,
-) -> Result<Option<layer2_core::sandbox::store::AgentMessageSnapshot>, SandboxStoreError> {
-    store
-        .agents
-        .find_one(doc! { "_id": id.as_str() })
-        .await
-        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
-        .as_ref()
-        .map(|row| {
-            Ok(layer2_core::sandbox::store::AgentMessageSnapshot {
-                agent: read_agent(row)?,
-                checkpoint: read(row)?,
-            })
-        })
-        .transpose()
+    cma_core_store::conversation_terminal_text::finish_published_text(
+        || read(row),
+        current,
+        next,
+        logs,
+    )
 }
 
 pub(super) async fn carry(
@@ -142,14 +51,6 @@ pub(super) async fn carry(
         write(store, next, carried.as_ref(), session).await?;
     }
     Ok(())
-}
-
-pub(in crate::store) enum Authority {
-    Live,
-    StaleTurn,
-    TurnPolicy,
-    Reopen(Box<layer2_core::sandbox::store::AgentReopenGuard>),
-    Capacity(Box<layer2_core::sandbox::store::AgentConversationCapacitySettlement>),
 }
 
 // Allocate the transaction future before the caller starts polling it. Boxing
@@ -191,21 +92,20 @@ async fn commit_inner(
     if let Some(mutation) = &mutation {
         ensure_append_batch_size(mutation.agent_logs.len())?;
     }
+    let plan = conversation_message_store::plan(&authority, mutation.is_some());
     let acquire = || async {
         let writer = store.agent_writes.lock(&current.id).await;
-        let platform = match &mutation {
-            Some(mutation) => store.conversation_platform_guard(mutation).await,
-            None => None,
+        let platform = match (plan.platform_lock, &mutation) {
+            (true, Some(mutation)) => store.conversation_platform_guard(mutation).await,
+            _ => None,
         };
         (writer, platform)
     };
     let mut preflight = Some(acquire().await);
-    let adoption = match (&authority, mutation.as_ref()) {
-        (Authority::Live, Some(mutation)) => {
-            Box::pin(scoped::adoption::prepare(store, mutation, Some(&next)))
-                .await
-                .map_err(before_commit)?
-        }
+    let adoption = match (plan.prepare_adoption, mutation.as_ref()) {
+        (true, Some(mutation)) => Box::pin(scoped::adoption::prepare(store, mutation, Some(&next)))
+            .await
+            .map_err(before_commit)?,
         _ => None,
     };
     let member = owner
@@ -356,13 +256,12 @@ async fn commit_inner(
                     _ => None,
                 };
                 let observed = commit_is_observed();
-                let expected =
-                    (matches!(authority, Authority::Live) || capacity.is_some()).then(|| {
-                        mutation
-                            .as_ref()
-                            .map_or(&current, |mutation| &mutation.agent)
-                            .clone()
-                    });
+                let expected = plan.expect_agent_on_readback.then(|| {
+                    mutation
+                        .as_ref()
+                        .map_or(&current, |mutation| &mutation.agent)
+                        .clone()
+                });
                 let reanchor = mutation.is_none()
                     && previous
                         .as_ref()

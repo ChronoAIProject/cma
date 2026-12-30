@@ -1,0 +1,7 @@
+--- a/src/undispatched_control/rules.rs
++++ b/src/undispatched_control/rules.rs
+@@ -75,3 +75,3 @@
+         WorkspaceState::Available => StopGate::Allowed,
+-        WorkspaceState::Preparing if local_claim => StopGate::RequireUndispatched,
++        WorkspaceState::Preparing => StopGate::RequireUndispatched,
+         _ => StopGate::Denied,

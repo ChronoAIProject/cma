@@ -1,0 +1,7 @@
+--- a/src/command_worker_claim/rules.rs
++++ b/src/command_worker_claim/rules.rs
+@@ -85,3 +85,3 @@
+ pub fn interrupt_writes(command: Option<u64>, lane: Option<u64>, audit: bool) -> InterruptWrites {
+-    if command != Some(1) || lane != Some(1) {
++    if command != Some(1) && lane != Some(1) {
+         InterruptWrites::Conflict

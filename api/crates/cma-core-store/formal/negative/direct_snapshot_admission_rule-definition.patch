@@ -1,0 +1,7 @@
+--- a/src/direct_command_snapshot/rules_spec.rs
++++ b/src/direct_command_snapshot/rules_spec.rs
+@@ -15,3 +15,3 @@
+             Admission::AccountDeletion => facts.account_deletion,
+-            Admission::Fallback => !facts.account_deletion && (!ancestry || ambiguity),
++            Admission::Fallback => facts.account_deletion || !ancestry || ambiguity,
+             Admission::Eligible => !facts.account_deletion && ancestry && !ambiguity,

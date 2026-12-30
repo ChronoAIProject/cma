@@ -1,0 +1,7 @@
+--- a/src/command_control_resources/rules.rs
++++ b/src/command_control_resources/rules.rs
+@@ -18,3 +18,3 @@
+     match observed {
+-        None => Row::Missing,
++        None => Row::Empty,
+         Some((true, _)) => Row::Empty,

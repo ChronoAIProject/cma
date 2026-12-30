@@ -1,0 +1,7 @@
+--- a/src/undispatched_control/rules_spec.rs
++++ b/src/undispatched_control/rules_spec.rs
+@@ -81,3 +81,3 @@
+         (eligible && stopping) && (same_lease && stop_lease && executing)
+-            && claimed_revision == observed_revision
++            && claimed_revision <= observed_revision
+     }

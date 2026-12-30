@@ -1,0 +1,7 @@
+--- a/src/retry/rules_spec.rs
++++ b/src/retry/rules_spec.rs
+@@ -10,3 +10,3 @@
+         &&& (plan == None <==> attempt == 0)
+-        &&& (plan == Some(attempt) <==> attempt > 0)
++        &&& (plan == Some(1usize) <==> attempt > 0)
+     }

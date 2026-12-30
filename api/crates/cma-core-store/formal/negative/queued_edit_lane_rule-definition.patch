@@ -1,0 +1,7 @@
+--- a/src/queued_input_edit/rules_spec.rs
++++ b/src/queued_input_edit/rules_spec.rs
+@@ -20,3 +20,3 @@
+     pub open spec fn queued_edit_lane_rule(last: u64, source_order: u64) -> bool {
+-        !(last < source_order)
++        last <= source_order
+     }

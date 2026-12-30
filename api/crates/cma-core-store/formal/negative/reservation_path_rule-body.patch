@@ -1,0 +1,7 @@
+--- a/src/command_reservation/rules.rs
++++ b/src/command_reservation/rules.rs
+@@ -40,3 +40,3 @@
+ pub fn reservation_path(message: bool) -> ReservationPath {
+-    if message {
++    if !message {
+         ReservationPath::LockPlatformThenReserve

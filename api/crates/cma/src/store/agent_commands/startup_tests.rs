@@ -2,7 +2,7 @@ use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use mongodb::bson::{doc, Bson};
 
 pub(super) async fn exercise_startup_release() {
-    use super::{lane_records::configure_test_budget, records, ApplyError};
+    use super::{lane_records_tests::configure_test_budget, records, ApplyError};
     use crate::store::sandbox_maintenance::mongo_integration_tests::{
         active_sandbox, database, insert_agent, ready_agent,
     };

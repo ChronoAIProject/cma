@@ -1,0 +1,7 @@
+--- a/src/retirement_command_settlement/rules.rs
++++ b/src/retirement_command_settlement/rules.rs
+@@ -41,3 +41,3 @@
+ pub fn release_unexecuted(dispatched: bool, prefetched: Option<bool>) -> bool {
+-    !dispatched && prefetched != Some(false)
++    prefetched != Some(false)
+ }

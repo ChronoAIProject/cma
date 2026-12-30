@@ -1,0 +1,7 @@
+--- a/src/conversation_checkpoint_storage/rules_spec.rs
++++ b/src/conversation_checkpoint_storage/rules_spec.rs
+@@ -8,3 +8,3 @@
+     pub open spec fn reopened_stream_rule(runtime: u64, expected: u64, matching_checkpoint: bool, result: bool) -> bool {
+-        !result <==> (runtime != expected || !matching_checkpoint)
++        !result ==> (runtime != expected || !matching_checkpoint)
+     }

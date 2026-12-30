@@ -1,0 +1,7 @@
+--- a/src/restart_rollback_stop/rules.rs
++++ b/src/restart_rollback_stop/rules.rs
+@@ -15,3 +15,3 @@
+ pub fn closure_matches(closed: &str, stored: &str) -> bool {
+-    closed == stored
++    closed != stored
+ }

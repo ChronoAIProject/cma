@@ -1,0 +1,7 @@
+--- a/src/command_lookup/rules_spec.rs
++++ b/src/command_lookup/rules_spec.rs
+@@ -16,3 +16,3 @@
+             Sidecar::Corrupt => !cancel && (outcome || recheck),
+-            Sidecar::Absent => !cancel && !outcome && !recheck,
++            Sidecar::Absent => !cancel && !recheck,
+         }

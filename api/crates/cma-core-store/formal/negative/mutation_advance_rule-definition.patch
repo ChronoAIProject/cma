@@ -1,0 +1,7 @@
+--- a/src/conversation_mutation_validation/rules_spec.rs
++++ b/src/conversation_mutation_validation/rules_spec.rs
+@@ -9,3 +9,3 @@
+                 && next.revision as int == expected.revision as int + 1
+-                && next.last as int == expected.last as int + events.unwrap() as int,
++                && expected.last as int <= next.last as int <= expected.last as int + events.unwrap() as int,
+         }

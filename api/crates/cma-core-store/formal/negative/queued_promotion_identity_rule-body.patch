@@ -1,0 +1,6 @@
+--- a/src/queued_interrupt_promotion/rules.rs
++++ b/src/queued_interrupt_promotion/rules.rs
+@@ -43,3 +43,2 @@
+         && expected.0.command == retained.0.command
+-        && expected.0.revision == retained.0.revision
+ }

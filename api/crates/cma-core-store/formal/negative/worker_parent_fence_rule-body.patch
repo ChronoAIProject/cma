@@ -1,0 +1,7 @@
+--- a/src/command_worker_claim/rules.rs
++++ b/src/command_worker_claim/rules.rs
+@@ -37,3 +37,3 @@
+ pub fn parent_fence(matched: bool) -> Parent {
+-    if matched {
++    if !matched {
+         Parent::Current

@@ -1,0 +1,7 @@
+--- a/src/undispatched_control/rules_spec.rs
++++ b/src/undispatched_control/rules_spec.rs
+@@ -4,3 +4,3 @@
+     ) -> bool {
+-        (receipts, cleanup) == (Some(0usize), Some(0usize)) && !has_witness
++        receipts == Some(0usize) && (cleanup.is_none() || cleanup == Some(0usize)) && !has_witness
+     }

@@ -39,7 +39,9 @@ allow = [
     "cma-am-auth",
     "cma-am-mongo-primitives",
     "cma-am-reporting",
+    "cma-core-store",
     "cma-effective-config",
+    "cma-kit-mongo",
     "cma-kit-telemetry",
     "cma-qualification",
     "cma-runtime-policy",
@@ -72,7 +74,7 @@ name = "cma-am-mongo-primitives"
 manifest = "api/crates/cma-am-mongo-primitives/Cargo.toml"
 service = "agent-manager"
 layer = "helper"
-allow = []
+allow = ["cma-kit-mongo"]
 
 [[packages]]
 id = "cma-am-reporting"
@@ -91,6 +93,14 @@ layer = "runtime-bridge"
 allow = []
 
 [[packages]]
+id = "cma-core-store"
+name = "cma-core-store"
+manifest = "api/crates/cma-core-store/Cargo.toml"
+service = "agent-manager"
+layer = "core"
+allow = ["cma-kit-mongo", "layer2-core", "layer3-adapter"]
+
+[[packages]]
 id = "cma-effective-config"
 name = "cma-effective-config"
 manifest = "api/crates/cma-effective-config/Cargo.toml"
@@ -105,6 +115,14 @@ manifest = "api/crates/cma-journey-probe/Cargo.toml"
 service = "tool"
 layer = "probe"
 allow = ["cma-qualification"]
+
+[[packages]]
+id = "cma-kit-mongo"
+name = "cma-kit-mongo"
+manifest = "api/crates/cma-kit-mongo/Cargo.toml"
+service = "shared"
+layer = "helper"
+allow = []
 
 [[packages]]
 id = "cma-kit-telemetry"

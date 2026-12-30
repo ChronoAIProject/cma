@@ -3,6 +3,10 @@
 use super::{restart::ROLLBACK_STOP_FINALITY, restart_publication, ApplyError, ControlSnapshot};
 use crate::sandbox::agent_process_proof::DurableAgentControlReceipt;
 use crate::store::agent_control_receipt::RESTART_PREDECESSOR_FIELD;
+use cma_core_store::restart_rollback_stop::rules::{
+    closure_matches, closure_needed, valid_agent_witness, valid_rollback_fence, AgentEvidence,
+    LeaseEvidence, RollbackEvidence, StopWitness,
+};
 use layer2_core::sandbox::{
     lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase},
     store::{
@@ -17,12 +21,16 @@ use serde::Deserialize;
 pub(in crate::store) const TEARDOWN: &str = "control_restart_teardown_v1";
 
 /// Delete retains the verified closure that preceded an unfinished Restart.
+// formal: core — Preserve predecessor closure only for Restart to Delete and the exact completed Stop time. | restart_rollback_stop::rules::closure_needed | restart_rollback_stop::rules::closure_matches
 pub(super) fn preserve_closed_stop(
     current: &ControlSnapshot,
     previous: Option<&ActiveOpLease>,
     next: &mut Agent,
 ) -> Result<(), ApplyError> {
-    if current.agent.status != AgentStatus::Restarting || next.status != AgentStatus::Deleting {
+    if !closure_needed(
+        current.agent.status == AgentStatus::Restarting,
+        next.status == AgentStatus::Deleting,
+    ) {
         return Ok(());
     }
     let conflict = || ApplyError::Domain(AgentControlStoreError::Conflict);
@@ -43,7 +51,7 @@ pub(super) fn preserve_closed_stop(
         .get_document(RESTART_PREDECESSOR_FIELD)
         .map_err(|_| conflict())?;
     let stopped_at = predecessor.get_str("stopped_at").map_err(|_| conflict())?;
-    if stopped_at != source.stop.completed_at.as_str() {
+    if !closure_matches(source.stop.completed_at.as_str(), stopped_at) {
         return Err(conflict());
     }
     next.stopped_at = Some(stopped_at.to_owned());
@@ -79,6 +87,7 @@ struct SettledRestart {
 }
 
 /// Qualify the zero-process receipt issued at the higher rollback authority.
+// formal: core — Decode the retained witness, then require exact Agent and rollback authority facts. | restart_rollback_stop::rules::valid_agent_witness | restart_rollback_stop::rules::valid_rollback_fence
 pub(in crate::store) fn read_rollback_stop_evidence(
     row: &Document,
     agent: &Agent,
@@ -110,40 +119,57 @@ pub(in crate::store) fn read_rollback_stop_evidence(
     let action = lease
         .effect_keys(agent.id.as_str())
         .supervisor_operation_key(restart_publication::RESTART_ROLLBACK_STOP);
-    if agent.status != AgentStatus::Stopped
-        || agent.stop_reason != Some(AgentStopReason::Owner)
-        || agent.requested_stop_reason.is_some()
-        || agent.operation_lease().is_some()
-        || agent.operation_fence() != lease.op_fence
-        || agent.stopped_at.as_deref() != Some(witness.completed_at.as_str())
-        || layer2_core::seconds_from_rfc3339(&witness.completed_at).is_none()
-        || witness.conversation_id.trim().is_empty()
-        || agent.conversation.conversation_id.as_deref() != Some(witness.conversation_id.as_str())
-        || lease.op_kind != MajorOpKind::RestartAgent
-        || lease.phase != OpExecPhase::FencingRollback
-        || lease.op_id.is_empty()
-        || lease.originating_fence() == 0
-        || reservation.operation_id != lease.op_id
-        || reservation.originating_fence != lease.originating_fence()
-        || reservation.write_fence < reservation.originating_fence
-        || reservation.write_fence.checked_add(1) != Some(reservation.authority_fence)
-        || reservation.authority_fence != lease.op_fence
-        || reservation.action_key != action.as_str()
-        || settled.operation_id != lease.op_id
-        || settled.op_fence != lease.op_fence
-        || settled.observation_generation == 0
-        || settled.observation_generation > agent.revision
-        || response.authority_fence != reservation.authority_fence
-        || response.receipt.rt_op_id != action.as_str()
-        || response.receipt.slot.as_str() != agent.id.as_str()
-        || response.receipt.live_processes != 0
-        || provenance.originating_fence != reservation.originating_fence
-        || provenance.workspace_id.as_deref() != Some(agent.workspace_id.as_str())
-        || runtime.sandbox_id != agent.sandbox_id.as_str()
-        || runtime.generation == 0
-        || runtime.boot_id.is_empty()
-        || runtime.home_identity.is_empty()
-    {
+    let eligible = valid_agent_witness(
+        AgentEvidence {
+            stopped: agent.status == AgentStatus::Stopped,
+            owner_stop: agent.stop_reason == Some(AgentStopReason::Owner),
+            pending_stop: agent.requested_stop_reason.is_some(),
+            active_lease: agent.operation_lease().is_some(),
+            stopped_at: agent.stopped_at.as_deref(),
+            conversation: agent.conversation.conversation_id.as_deref(),
+            workspace: agent.workspace_id.as_str(),
+            sandbox: agent.sandbox_id.as_str(),
+            slot: agent.id.as_str(),
+        },
+        StopWitness {
+            completed_at: &witness.completed_at,
+            time_valid: layer2_core::seconds_from_rfc3339(&witness.completed_at).is_some(),
+            conversation: &witness.conversation_id,
+            conversation_nonblank: !witness.conversation_id.trim().is_empty(),
+            workspace: provenance.workspace_id.as_deref(),
+            sandbox: &runtime.sandbox_id,
+            slot: response.receipt.slot.as_str(),
+            runtime_generation: runtime.generation,
+            boot: &runtime.boot_id,
+            home: &runtime.home_identity,
+            processes: response.receipt.live_processes,
+        },
+    ) && valid_rollback_fence(
+        LeaseEvidence {
+            restart: lease.op_kind == MajorOpKind::RestartAgent,
+            rollback: lease.phase == OpExecPhase::FencingRollback,
+            operation: &lease.op_id,
+            current_fence: agent.operation_fence(),
+            fence: lease.op_fence,
+            originating_fence: lease.originating_fence(),
+            action: action.as_str(),
+            revision: agent.revision,
+        },
+        RollbackEvidence {
+            reserved_operation: &reservation.operation_id,
+            reserved_origin: reservation.originating_fence,
+            write_fence: reservation.write_fence,
+            reserved_authority: reservation.authority_fence,
+            reserved_action: &reservation.action_key,
+            settled_operation: &settled.operation_id,
+            settled_fence: settled.op_fence,
+            settled_revision: settled.observation_generation,
+            response_authority: response.authority_fence,
+            response_action: &response.receipt.rt_op_id,
+            provenance_origin: provenance.originating_fence,
+        },
+    );
+    if !eligible {
         return Err(conflict());
     }
     Ok(Some((

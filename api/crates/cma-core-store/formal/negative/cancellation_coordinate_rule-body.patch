@@ -1,0 +1,7 @@
+--- a/src/command_lookup/rules.rs
++++ b/src/command_lookup/rules.rs
+@@ -63,3 +63,3 @@
+     match value {
+-        Some(value) if value > 0 => Some(value as u64),
++        Some(value) if value > 1 => Some(value as u64),
+         _ => None,
