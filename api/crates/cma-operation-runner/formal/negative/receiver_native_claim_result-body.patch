@@ -1,6 +1,6 @@
 --- a/src/receiver.rs
 +++ b/src/receiver.rs
-@@ -418,3 +418,2 @@
-         && observed.pool_and_home_match
--        && observed.stored_generation == observed.receipt_generation
-         && match (observed.stored.sandbox_name, observed.receipt.sandbox_name) {
+@@ -508,3 +508,2 @@
+         && observed.stored.name == observed.receipt.name
+-        && native_claim_request_ids_match(observed.stored_request, observed.receipt_request)
+         && observed.provider_policies_match

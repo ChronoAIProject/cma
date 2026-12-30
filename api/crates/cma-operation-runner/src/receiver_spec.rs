@@ -341,15 +341,15 @@ pub open spec fn revive_operation_renewal_result(observed: &ActiveOpLease, expec
 }
 
 pub open spec fn idle_reopen_receipt_result(status: SandboxStatus, stored: Option<&ActiveOpLease>,
-    requested: &ActiveOpLease, receipt_parent: &str, parent: &str, owner_match: bool,
+    requested: &ActiveOpLease, receipt_parent: &str, parent: &str, owners: (&str, &str),
     operation_id: &str, result: bool) -> bool {
     let lease = lease_facts(requested);
     let exact = match stored {
         Some(current) => lease_facts(current) == lease,
         None => false,
     };
-    let admitted = (status, lease.1, owner_match) == (SandboxStatus::Reviving, MajorOpKind::ReviveSandbox, true);
-    result <==> admitted && exact && (receipt_parent@, operation_id@) == (parent@, lease.0)
+    let admitted = (status, lease.1) == (SandboxStatus::Reviving, MajorOpKind::ReviveSandbox);
+    result <==> admitted && exact && (receipt_parent@, operation_id@, owners.0@) == (parent@, lease.0, owners.1@)
 }
 
 pub open spec fn idle_reopen_binding_result(expected: ReceiverIdentity<'_>, actual: ReceiverIdentity<'_>,
@@ -386,6 +386,15 @@ pub open spec fn receiver_readback_result<D>(observed: ReceiverReadback<D>, loca
     }
 }
 
+pub open spec fn native_claim_request_ids_result(stored: NativeClaimRequestIds<'_>,
+    receipt: NativeClaimRequestIds<'_>, matched: bool) -> bool {
+    let pool = |value: NativeClaimRequestIds<'_>| (value.pool_name@, value.pool_uid@,
+        value.template_name@, value.template_uid@, value.configuration@);
+    let home = |value: NativeClaimRequestIds<'_>| (value.volume@, value.sandbox@,
+        match value.scope { Some(scope) => Some(scope@), None => None });
+    matched <==> (pool(stored), home(stored)) == (pool(receipt), home(receipt))
+}
+
 pub open spec fn receiver_native_claim_result(observed: ReceiverNativeClaim<'_>, admitted: bool) -> bool {
     let stored = observed.stored;
     let receipt = observed.receipt;
@@ -396,7 +405,8 @@ pub open spec fn receiver_native_claim_result(observed: ReceiverNativeClaim<'_>,
     };
     let exact_claim = (stored.uid@, observed.stored_version@) == (observed.expected_uid@, observed.expected_version@)
         && (stored.uid@, stored.name@) == (receipt.uid@, receipt.name@)
-        && same_sandbox && observed.pool_and_home_match;
+        && same_sandbox && observed.provider_policies_match
+        && native_claim_request_ids_result(observed.stored_request, observed.receipt_request, true);
     let prepared_generation = observed.operation is ClaimPreparedSandbox;
     admitted <==> exact_claim && observed.stored_generation == observed.receipt_generation
         && (!prepared_generation || observed.stored_generation == observed.expected_generation)

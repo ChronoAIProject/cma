@@ -1,3 +1,4 @@
+use cma_operation_runner::receiver::{native_claim_request_ids_match, NativeClaimRequestIds};
 use cma_operation_runner::receiver::{
     advance_receiver_server_time, cold_rollback_step, ColdRollbackEvidence, ColdRollbackRead, displaced_claim_action, sandbox_worker_status, DisplacedClaimAction,
     provider_entry, provider_startup_window_ms, provider_startup_window_required, ProviderEntry,
@@ -612,18 +613,18 @@ pub fn check_revive_operation_renewal(observed: &ActiveOpLease, expected: &Activ
 }
 
 pub fn check_idle_reopen_receipt(status: SandboxStatus, stored: Option<&ActiveOpLease>, requested: &ActiveOpLease,
-    receipt_parent: &str, parent: &str, owner_match: bool, operation_id: &str)
+    receipt_parent: &str, parent: &str, owners: (&str, &str), operation_id: &str)
     requires lease_facts(requested).1 is ReviveSandbox, lease_facts(requested).0 == "reopen"@,
 {
-    proof { reveal_strlit("reopen"); reveal_strlit("sandbox"); }
+    proof { reveal_strlit("reopen"); reveal_strlit("sandbox"); reveal_strlit("o"); reveal_strlit("x"); }
     let foreign = idle_reopen_receipt_matches(SandboxStatus::Reviving, Some(requested), requested,
-        "sandbox", "sandbox", false, "reopen");
+        "sandbox", "sandbox", ("x", "o"), "reopen");
     assert(!foreign); // checks idle_reopen_receipt_result with check_idle_reopen_receipt in receiver_cases::idle_reopen_requires_the_exact_receipt_and_lease
     let exact = idle_reopen_receipt_matches(SandboxStatus::Reviving, Some(requested), requested,
-        "sandbox", "sandbox", true, "reopen");
+        "sandbox", "sandbox", ("o", "o"), "reopen");
     assert(exact);
-    let admitted = idle_reopen_receipt_matches(status, stored, requested, receipt_parent, parent, owner_match, operation_id);
-    assert(admitted == (status is Reviving && owner_match && receipt_parent@ == parent@ && operation_id@ == "reopen"@
+    let admitted = idle_reopen_receipt_matches(status, stored, requested, receipt_parent, parent, owners, operation_id);
+    assert(admitted == (status is Reviving && owners.0@ == owners.1@ && receipt_parent@ == parent@ && operation_id@ == "reopen"@
         && match stored { Some(lease) => lease_facts(lease) == lease_facts(requested), None => false }));
 }
 
@@ -668,28 +669,66 @@ pub fn check_receiver_readback(observed: ReceiverReadback<u64>, local_live: bool
     });
 }
 
+pub fn fixture_native_request_ids() -> NativeClaimRequestIds<'static> {
+    NativeClaimRequestIds {
+        pool_name: "pool", pool_uid: "pu", template_name: "template", template_uid: "tu",
+        configuration: "configuration", volume: "volume", sandbox: "sandbox", scope: None,
+    }
+}
+
+pub fn check_native_claim_request_ids(stored: NativeClaimRequestIds<'_>, receipt: NativeClaimRequestIds<'_>) {
+    proof { reveal_strlit("volume"); reveal_strlit("different"); }
+    let fixture = fixture_native_request_ids();
+    let other = NativeClaimRequestIds { volume: "different", ..fixture };
+    let foreign = native_claim_request_ids_match(fixture, other);
+    assert(!foreign); // checks native_claim_request_ids_result with check_native_claim_request_ids in receiver_cases::native_claim_request_keeps_exact_pool_template_volume_and_scope
+    let exact = native_claim_request_ids_match(fixture, fixture);
+    assert(exact);
+    let matched = native_claim_request_ids_match(stored, receipt);
+    assert(matched ==> stored.volume@ == receipt.volume@ && stored.sandbox@ == receipt.sandbox@
+        && stored.pool_uid@ == receipt.pool_uid@ && stored.pool_name@ == receipt.pool_name@
+        && stored.template_uid@ == receipt.template_uid@ && stored.template_name@ == receipt.template_name@
+        && stored.configuration@ == receipt.configuration@);
+    assert(matched ==> match (stored.scope, receipt.scope) {
+        (Some(stored), Some(receipt)) => stored@ == receipt@,
+        (None, None) => true,
+        _ => false,
+    });
+}
+
 pub fn check_receiver_native_claim(observed: ReceiverNativeClaim<'_>) {
-    proof { reveal_strlit("claim"); reveal_strlit("uid"); reveal_strlit("v1"); }
+    proof { reveal_strlit("claim"); reveal_strlit("uid"); reveal_strlit("v1"); reveal_strlit("volume"); reveal_strlit("different"); }
+    let fixture = fixture_native_request_ids();
+    let different_home = receiver_native_claim_matches(ReceiverNativeClaim {
+        stored: ReceiverClaimIdentity { uid: "uid", name: "claim", sandbox_name: None },
+        receipt: ReceiverClaimIdentity { uid: "uid", name: "claim", sandbox_name: None },
+        expected_uid: "uid", stored_version: "v1", expected_version: "v1",
+        stored_request: fixture,
+        receipt_request: NativeClaimRequestIds { volume: "different", ..fixture },
+        provider_policies_match: true, stored_generation: 1, receipt_generation: 1,
+        expected_generation: 1, operation: MajorOpKind::ClaimPreparedSandbox,
+    });
+    assert(!different_home); // checks receiver_native_claim_result with check_receiver_native_claim in receiver_cases::native_receiver_claim_pins_prepared_generation_and_exact_receipt
     let different_receipt = receiver_native_claim_matches(ReceiverNativeClaim {
         stored: ReceiverClaimIdentity { uid: "uid", name: "claim", sandbox_name: None },
         receipt: ReceiverClaimIdentity { uid: "uid", name: "claim", sandbox_name: None },
         expected_uid: "uid", stored_version: "v1", expected_version: "v1",
-        pool_and_home_match: true, stored_generation: 1, receipt_generation: 2,
+        stored_request: fixture, receipt_request: fixture, provider_policies_match: true, stored_generation: 1, receipt_generation: 2,
         expected_generation: 1, operation: MajorOpKind::UpdateSandboxImage,
     });
-    assert(!different_receipt); // checks receiver_native_claim_result with check_receiver_native_claim in receiver_cases::native_receiver_claim_pins_prepared_generation_and_exact_receipt
+    assert(!different_receipt);
     let changed = receiver_native_claim_matches(ReceiverNativeClaim {
         stored: ReceiverClaimIdentity { uid: "uid", name: "claim", sandbox_name: None },
         receipt: ReceiverClaimIdentity { uid: "uid", name: "claim", sandbox_name: None },
         expected_uid: "uid", stored_version: "v1", expected_version: "v1",
-        pool_and_home_match: true, stored_generation: 1, receipt_generation: 1, expected_generation: 2, operation: MajorOpKind::ClaimPreparedSandbox,
+        stored_request: fixture, receipt_request: fixture, provider_policies_match: true, stored_generation: 1, receipt_generation: 1, expected_generation: 2, operation: MajorOpKind::ClaimPreparedSandbox,
     });
     assert(!changed);
     let historical = receiver_native_claim_matches(ReceiverNativeClaim {
         stored: ReceiverClaimIdentity { uid: "uid", name: "claim", sandbox_name: None },
         receipt: ReceiverClaimIdentity { uid: "uid", name: "claim", sandbox_name: None },
         expected_uid: "uid", stored_version: "v1", expected_version: "v1",
-        pool_and_home_match: true, stored_generation: 1, receipt_generation: 1, expected_generation: 2, operation: MajorOpKind::UpdateSandboxImage,
+        stored_request: fixture, receipt_request: fixture, provider_policies_match: true, stored_generation: 1, receipt_generation: 1, expected_generation: 2, operation: MajorOpKind::UpdateSandboxImage,
     });
     assert(historical);
     let ghost snapshot = observed;
@@ -697,7 +736,7 @@ pub fn check_receiver_native_claim(observed: ReceiverNativeClaim<'_>) {
     assert(accepted ==> snapshot.stored.uid@ == snapshot.expected_uid@
         && snapshot.stored_version@ == snapshot.expected_version@
         && snapshot.stored.uid@ == snapshot.receipt.uid@ && snapshot.stored.name@ == snapshot.receipt.name@
-        && snapshot.pool_and_home_match && snapshot.stored_generation == snapshot.receipt_generation);
+        && snapshot.provider_policies_match && snapshot.stored_generation == snapshot.receipt_generation);
     assert(accepted && snapshot.operation is ClaimPreparedSandbox ==> snapshot.stored_generation == snapshot.expected_generation);
     let ghost same_sandbox = match (snapshot.stored.sandbox_name, snapshot.receipt.sandbox_name) {
         (Some(stored), Some(receipt)) => stored@ == receipt@,
@@ -705,9 +744,22 @@ pub fn check_receiver_native_claim(observed: ReceiverNativeClaim<'_>) {
         _ => false,
     };
     assert(accepted ==> same_sandbox);
-    assert(!accepted ==> !same_sandbox || snapshot.stored.uid@ != snapshot.expected_uid@
+    let ghost stored_request = snapshot.stored_request;
+    let ghost receipt_request = snapshot.receipt_request;
+    let ghost request_matches =
+        (stored_request.pool_name@, stored_request.pool_uid@, stored_request.template_name@,
+            stored_request.template_uid@, stored_request.configuration@, stored_request.volume@, stored_request.sandbox@)
+        == (receipt_request.pool_name@, receipt_request.pool_uid@, receipt_request.template_name@,
+            receipt_request.template_uid@, receipt_request.configuration@, receipt_request.volume@, receipt_request.sandbox@)
+        && match (stored_request.scope, receipt_request.scope) {
+            (Some(before), Some(after)) => before@ == after@,
+            (None, None) => true,
+            _ => false,
+        };
+    assert(accepted ==> request_matches);
+    assert(!accepted ==> !same_sandbox || !request_matches || snapshot.stored.uid@ != snapshot.expected_uid@
         || snapshot.stored_version@ != snapshot.expected_version@ || snapshot.stored.uid@ != snapshot.receipt.uid@
-        || snapshot.stored.name@ != snapshot.receipt.name@ || !snapshot.pool_and_home_match
+        || snapshot.stored.name@ != snapshot.receipt.name@ || !snapshot.provider_policies_match
         || snapshot.stored_generation != snapshot.receipt_generation
         || (snapshot.operation is ClaimPreparedSandbox && snapshot.stored_generation != snapshot.expected_generation));
 }

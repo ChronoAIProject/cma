@@ -324,21 +324,21 @@ pub fn receiver_operation_renews(
 }
 
 /// Rule — Only the exact live Revive lease and its accepted receipt may reopen the retained receiver.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures idle_reopen_receipt_result(status, stored, requested, receipt_parent, parent, owner_match, operation_id, result)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures idle_reopen_receipt_result(status, stored, requested, receipt_parent, parent, owners, operation_id, result)))]
 pub fn idle_reopen_receipt_matches(
     status: SandboxStatus,
     stored: Option<&ActiveOpLease>,
     requested: &ActiveOpLease,
     receipt_parent: &str,
     parent: &str,
-    owner_match: bool,
+    owners: (&str, &str),
     operation_id: &str,
 ) -> bool {
     let lease = requested.observe();
     matches!(status, SandboxStatus::Reviving)
         && matches!(lease.kind, MajorOpKind::ReviveSandbox)
         && receipt_parent == parent
-        && owner_match
+        && owners.0 == owners.1
         && operation_id == lease.id
         && match stored {
             Some(current) => current.renews(requested) && requested.renews(current),
@@ -451,13 +451,48 @@ pub struct ReceiverClaimIdentity<'a> {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct NativeClaimRequestIds<'a> {
+    pub pool_name: &'a str,
+    pub pool_uid: &'a str,
+    pub template_name: &'a str,
+    pub template_uid: &'a str,
+    pub configuration: &'a str,
+    pub volume: &'a str,
+    pub sandbox: &'a str,
+    pub scope: Option<&'a str>,
+}
+
+/// Rule — The receipt must retain each stored pool, template and Home allocation identifier.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_claim_request_ids_result(stored, receipt, result)))]
+pub fn native_claim_request_ids_match(
+    stored: NativeClaimRequestIds<'_>,
+    receipt: NativeClaimRequestIds<'_>,
+) -> bool {
+    stored.pool_name == receipt.pool_name
+        && stored.pool_uid == receipt.pool_uid
+        && stored.template_name == receipt.template_name
+        && stored.template_uid == receipt.template_uid
+        && stored.configuration == receipt.configuration
+        && stored.volume == receipt.volume
+        && stored.sandbox == receipt.sandbox
+        && match (stored.scope, receipt.scope) {
+            (Some(stored), Some(receipt)) => stored == receipt,
+            (None, None) => true,
+            _ => false,
+        }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct ReceiverNativeClaim<'a> {
     pub stored: ReceiverClaimIdentity<'a>,
     pub receipt: ReceiverClaimIdentity<'a>,
     pub expected_uid: &'a str,
     pub stored_version: &'a str,
     pub expected_version: &'a str,
-    pub pool_and_home_match: bool,
+    pub stored_request: NativeClaimRequestIds<'a>,
+    pub receipt_request: NativeClaimRequestIds<'a>,
+    pub provider_policies_match: bool,
     pub stored_generation: u64,
     pub receipt_generation: u64,
     pub expected_generation: u64,
@@ -471,7 +506,8 @@ pub fn receiver_native_claim_matches(observed: ReceiverNativeClaim<'_>) -> bool 
         && observed.stored_version == observed.expected_version
         && observed.stored.uid == observed.receipt.uid
         && observed.stored.name == observed.receipt.name
-        && observed.pool_and_home_match
+        && native_claim_request_ids_match(observed.stored_request, observed.receipt_request)
+        && observed.provider_policies_match
         && observed.stored_generation == observed.receipt_generation
         && match (observed.stored.sandbox_name, observed.receipt.sandbox_name) {
             (Some(stored), Some(receipt)) => stored == receipt,

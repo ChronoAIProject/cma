@@ -465,6 +465,7 @@ items = [
     "HomeVolumeRequest::validate",
     "HomeVolumeRequest::volume_id",
     "HomeVolumeScope",
+    "HomeVolumeScope::as_str",
     "HomeVolumeScope::from_authority",
     "HomeVolumeScope::validate",
     "HomeVolumeStore",

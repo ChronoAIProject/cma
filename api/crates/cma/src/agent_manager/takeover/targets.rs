@@ -5,7 +5,8 @@ use cma_operation_runner::receiver::{
     allocated_receiver_home_matches, cold_receiver_parent_matches, idle_reopen_binding_matches,
     idle_reopen_receipt_matches, image_update_home_eligible, image_update_replacement_generation,
     matches_revive_replacement, receiver_native_claim_matches, receiver_runtime_binding,
-    ReceiverClaimIdentity, ReceiverIdentity, ReceiverNativeClaim, ReviveFrom,
+    NativeClaimRequestIds, ReceiverClaimIdentity, ReceiverIdentity, ReceiverNativeClaim,
+    ReviveFrom,
 };
 use layer2_core::{
     sandbox::{
@@ -18,6 +19,26 @@ use layer3_adapter::{
     wire::v4::RuntimeIdentity,
     HomeVolumeAttachment, RuntimeHandle,
 };
+
+// formal: no decision — Borrow the exact identifiers from the persisted provider request.
+fn native_claim_request_ids(
+    request: &layer3_adapter::agent_sandbox::NativePoolClaimRequest,
+) -> NativeClaimRequestIds<'_> {
+    NativeClaimRequestIds {
+        pool_name: &request.pool.name,
+        pool_uid: &request.pool.uid,
+        template_name: &request.pool.template_name,
+        template_uid: &request.pool.template_uid,
+        configuration: &request.pool.config_sha256,
+        volume: &request.home.volume_id,
+        sandbox: &request.home.sandbox_id,
+        scope: request
+            .home
+            .scope
+            .as_ref()
+            .map(layer3_adapter::HomeVolumeScope::as_str),
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ReceiverTarget {
@@ -142,7 +163,7 @@ impl ReceiverTarget {
             &ctx.lease,
             receipt.sandbox_id.as_str(),
             ctx.sandbox_id.as_str(),
-            receipt.owner == sandbox.owner,
+            (receipt.owner.as_str(), sandbox.owner.as_str()),
             &receipt.accepted.operation_id,
         ) {
             return None;
@@ -312,8 +333,13 @@ impl ReceiverTarget {
                     expected_uid: &expected.uid,
                     stored_version: &stored.resource_version,
                     expected_version: &expected.resource_version,
-                    pool_and_home_match: stored.request.pool == authority.claim.request.pool
-                        && stored.request.home == authority.claim.request.home,
+                    stored_request: native_claim_request_ids(&stored.request),
+                    receipt_request: native_claim_request_ids(&authority.claim.request),
+                    provider_policies_match: stored.request.pool.spec
+                        == authority.claim.request.pool.spec
+                        && stored.request.pool.pod_policy
+                            == authority.claim.request.pool.pod_policy
+                        && stored.request.home.policy == authority.claim.request.home.policy,
                     stored_generation: stored.request.runtime_generation,
                     receipt_generation: authority.claim.request.runtime_generation,
                     expected_generation: ctx.runtime_generation,

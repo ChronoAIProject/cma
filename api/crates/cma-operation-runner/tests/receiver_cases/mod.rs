@@ -30,6 +30,7 @@ use cma_operation_runner::receiver::{
     ReviveReceiverRead, RollbackAnchor, TakeoverRead, TakeoverTarget, WorkerLeaseAcquisition,
     WorkerReceiverAuthority, WorkerReclaim, RETRIES_PER_PASS,
 };
+use cma_operation_runner::receiver::{native_claim_request_ids_match, NativeClaimRequestIds};
 use cma_runtime_wire::owner_protocol::SandboxOwnerToken;
 use cma_sandbox_domain::{
     lease::{ActiveOpLease, MajorOpKind, OpExecPhase},
@@ -1178,6 +1179,70 @@ fn anchored_receiver_requires_exact_generation() {
     assert!(anchored_receiver_generation_matches(u64::MAX, u64::MAX));
 }
 
+fn native_request_ids() -> NativeClaimRequestIds<'static> {
+    NativeClaimRequestIds {
+        pool_name: "pool",
+        pool_uid: "pool-uid",
+        template_name: "template",
+        template_uid: "template-uid",
+        configuration: "configuration",
+        volume: "volume",
+        sandbox: "sandbox",
+        scope: Some("provider-scope"),
+    }
+}
+
+#[test]
+fn native_claim_request_keeps_exact_pool_template_volume_and_scope() {
+    let stored = native_request_ids();
+    assert!(native_claim_request_ids_match(stored, stored));
+    for changed in [
+        NativeClaimRequestIds {
+            pool_name: "other",
+            ..stored
+        },
+        NativeClaimRequestIds {
+            pool_uid: "other",
+            ..stored
+        },
+        NativeClaimRequestIds {
+            template_name: "other",
+            ..stored
+        },
+        NativeClaimRequestIds {
+            template_uid: "other",
+            ..stored
+        },
+        NativeClaimRequestIds {
+            configuration: "other",
+            ..stored
+        },
+        NativeClaimRequestIds {
+            volume: "other",
+            ..stored
+        },
+        NativeClaimRequestIds {
+            sandbox: "other",
+            ..stored
+        },
+        NativeClaimRequestIds {
+            scope: Some("other"),
+            ..stored
+        },
+        NativeClaimRequestIds {
+            scope: None,
+            ..stored
+        },
+    ] {
+        assert!(!native_claim_request_ids_match(stored, changed));
+    }
+    let historical = NativeClaimRequestIds {
+        scope: None,
+        ..stored
+    };
+    assert!(native_claim_request_ids_match(historical, historical));
+}
+
 #[test]
 fn native_receiver_claim_pins_prepared_generation_and_exact_receipt() {
     let claim = || ReceiverClaimIdentity {
@@ -1191,7 +1256,9 @@ fn native_receiver_claim_pins_prepared_generation_and_exact_receipt() {
         expected_uid: "uid",
         stored_version: "1",
         expected_version: "1",
-        pool_and_home_match: true,
+        stored_request: native_request_ids(),
+        receipt_request: native_request_ids(),
+        provider_policies_match: true,
         stored_generation: 1,
         receipt_generation: 1,
         expected_generation: 1,
@@ -1201,6 +1268,13 @@ fn native_receiver_claim_pins_prepared_generation_and_exact_receipt() {
     assert!(!receiver_native_claim_matches(ReceiverNativeClaim {
         operation: MajorOpKind::UpdateSandboxImage,
         receipt_generation: 2,
+        ..observed()
+    }));
+    assert!(!receiver_native_claim_matches(ReceiverNativeClaim {
+        receipt_request: NativeClaimRequestIds {
+            volume: "different-volume",
+            ..native_request_ids()
+        },
         ..observed()
     }));
     for changed in [
@@ -1217,7 +1291,7 @@ fn native_receiver_claim_pins_prepared_generation_and_exact_receipt() {
             ..observed()
         },
         ReceiverNativeClaim {
-            pool_and_home_match: false,
+            provider_policies_match: false,
             ..observed()
         },
         ReceiverNativeClaim {
@@ -1296,16 +1370,16 @@ fn idle_reopen_requires_the_exact_receipt_and_lease() {
             &lease,
             receipt_parent,
             "sandbox",
-            owner,
+            (owner, "owner"),
             operation,
         )
     };
-    assert!(matches(Some(&lease), "sandbox", true, "reopen"));
-    assert!(!matches(Some(&lease), "sandbox", false, "reopen"));
-    assert!(!matches(Some(&lease), "other", true, "reopen"));
-    assert!(!matches(Some(&lease), "sandbox", true, "other"));
-    assert!(!matches(Some(&newer), "sandbox", true, "reopen"));
-    assert!(!matches(None, "sandbox", true, "reopen"));
+    assert!(matches(Some(&lease), "sandbox", "owner", "reopen"));
+    assert!(!matches(Some(&lease), "sandbox", "foreign-owner", "reopen"));
+    assert!(!matches(Some(&lease), "other", "owner", "reopen"));
+    assert!(!matches(Some(&lease), "sandbox", "owner", "other"));
+    assert!(!matches(Some(&newer), "sandbox", "owner", "reopen"));
+    assert!(!matches(None, "sandbox", "owner", "reopen"));
 }
 
 #[test]
