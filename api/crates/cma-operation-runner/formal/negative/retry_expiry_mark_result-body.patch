@@ -1,0 +1,5 @@
+--- a/src/ownership.rs
++++ b/src/ownership.rs
+@@ -771,1 +771,1 @@
+-        Some(mark) if mark.generation == generation && mark.deadline_delta_ns == 0 => Some(mark),
++        Some(mark) if mark.deadline_delta_ns == 0 => Some(mark),

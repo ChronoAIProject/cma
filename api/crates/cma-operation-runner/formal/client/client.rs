@@ -729,3 +729,8 @@ include!("workspace_client.rs");
 include!("removal_client.rs");
 
 include!("agent_create_end_client.rs");
+include!("fenced_timeout_client.rs");
+
+include!("ownership_client.rs");
+
+include!("receiver_maintenance_client.rs");

@@ -1,0 +1,7 @@
+--- a/src/ownership_spec.rs
++++ b/src/ownership_spec.rs
+@@ -31,3 +31,3 @@
+     let delta = expires_ms as int - sample_ms as int;
+-    &&& (result is Some <==> 0 < delta <= i64::MAX as int)
++    &&& (result is Some <==> 0 <= delta <= i64::MAX as int)
+     &&& (result matches Some(lifetime) ==> sample_ms as int + lifetime as int == expires_ms as int)

@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout_spec.rs
++++ b/src/fenced_timeout_spec.rs
+@@ -90,1 +90,1 @@
+-    result == (allocation || slot || retained)
++    (result && (facts matches RollbackFinality::RetainedRuntime { operation: MajorOpKind::ReviveSandbox, .. })) || result == (allocation || slot || retained)

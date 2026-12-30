@@ -20,6 +20,51 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Output {
 }
 
 #[tokio::test(start_paused = true)]
+async fn legacy_challenge_refuses_wrong_owner_and_expired_store_deadline() {
+    use layer3_adapter::{owner_protocol::TransportAuthority, AdapterError};
+
+    for (reply, stage) in [
+        (Reply::DifferentToken("agent"), "receiver_same_token"),
+        (Reply::DifferentToken("instance"), "receiver_same_token"),
+        (Reply::DifferentToken("epoch"), "receiver_same_token"),
+        (Reply::DifferentToken("protocol"), "receiver_same_token"),
+        (Reply::ExpiredDeadline, "receiver_store_deadline"),
+    ] {
+        let fixture = Fixture::new(1).await;
+        let owner = &fixture.owners[0];
+        *fixture.store.reply.lock().unwrap() = reply;
+        let output = Output::default();
+        let subscriber = tracing_subscriber::fmt()
+            .json()
+            .without_time()
+            .with_writer(output.clone())
+            .finish();
+        let _guard = tracing::subscriber::set_default(subscriber);
+
+        assert!(matches!(
+            owner.renew_for_challenge().await,
+            Err(AdapterError::Rejected(detail))
+                if detail == "Agent Manager transport ownership is stale or unavailable"
+        ));
+        assert!(!owner.is_current());
+        assert_eq!(fixture.store.calls.load(Ordering::SeqCst), 1);
+        let captured = String::from_utf8(output.0.lock().unwrap().clone()).unwrap();
+        let decisions: Vec<_> = captured
+            .lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+            .filter_map(|event| event["fields"]["stage"].as_str().map(str::to_owned))
+            .filter(|stage| {
+                matches!(
+                    stage.as_str(),
+                    "receiver_same_token" | "receiver_store_deadline"
+                )
+            })
+            .collect();
+        assert_eq!(decisions, [stage]);
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn containment_reports_one_typed_transition_without_raw_error_or_identity() {
     for timeout in [false, true] {
         let fixture = Fixture::new(2).await;

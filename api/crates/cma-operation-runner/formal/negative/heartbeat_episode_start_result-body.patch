@@ -1,0 +1,11 @@
+--- a/src/ownership.rs
++++ b/src/ownership.rs
+@@ -592,7 +592,7 @@
+ // Rule — Keep a retained episode even at the generation limit. Only a new episode consumes the next generation, and exhaustion leaves no new episode.
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures heartbeat_episode_start_result(retained, generation, result)))]
+ pub fn heartbeat_episode_start(retained: bool, generation: u64) -> HeartbeatEpisodeStart {
+-    if retained {
++    if retained && generation < u64::MAX {
+         HeartbeatEpisodeStart::Keep
+     } else if generation == u64::MAX {
+         HeartbeatEpisodeStart::Exhausted

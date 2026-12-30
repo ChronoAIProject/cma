@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout.rs
++++ b/src/fenced_timeout.rs
+@@ -13,1 +13,1 @@
+-    matches!(phase, OpExecPhase::FencingRollback)
++    matches!(phase, OpExecPhase::Executing)
