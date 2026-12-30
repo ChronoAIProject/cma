@@ -1136,7 +1136,7 @@ pub fn preferred_reconciliation_defer(
     let Ok(Some(preferred)) = preference else {
         return false;
     };
-    if preferred.instance_id == local_member {
+    if preferred.instance_id.as_str() == local_member {
         return false;
     }
     let projected =
