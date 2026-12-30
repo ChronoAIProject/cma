@@ -117,3 +117,28 @@ impl MeasuredInput {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retained_manifest_keeps_exact_wire_bytes() {
+        let bytes = concat!(
+            r#"{"version":1,"retained_from":null,"input":{"stream":{"id":"stream","source_stream":"source","#,
+            r#""source_epoch":"epoch","namespace":"namespace","owner":"owner","owner_issuer":"issuer","#,
+            r#""sandbox_id":"sandbox","capture_start":120,"tracking_started_at":61,"next_minute":180,"#,
+            r#""replay_minute":120,"replay_turn":false,"sequence":0,"previous_digest":null},"minute":120,"#,
+            r#""replay":false,"mapping_revision":7,"captures":[],"bindings":[],"bridges":[],"expected":{"#,
+            r#""sandbox_id":"sandbox","owner":"owner","bucket_start":120,"compute":[],"home":[]},"resource":{"#,
+            r#""runtime_id":null,"runtime_generation":null,"home_id":null,"home_generation":null},"#,
+            r#""hold":null,"predecessor":null},"frozen":null,"hold":"fixture_hold","rejected_samples":[],"#,
+            r#""rejected_sample_bits":[]}"#,
+        );
+        let manifest: Manifest = serde_json::from_str(bytes).unwrap();
+        assert_eq!(serde_json::to_string(&manifest).unwrap(), bytes);
+        assert_eq!(manifest.input.mapping_revision, 7);
+        assert_eq!(manifest.input.expected.bucket_start, 120);
+        assert_eq!(manifest.hold.as_deref(), Some("fixture_hold"));
+    }
+}
