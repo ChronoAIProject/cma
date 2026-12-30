@@ -53,12 +53,14 @@ async fn live_owner_context_recovery(target_only: bool) {
         }
     })
     .with_settings_support(Arc::new(ContextSupport));
-    let runtimes: Arc<dyn AgentRuntimeRegistry> = if target_only {
-        Arc::new(TargetOnlyReconnect(registry.clone()))
+    let operations = if target_only {
+        AgentOperationService::new(
+            store.clone(),
+            Arc::new(TargetOnlyReconnect(registry.clone())),
+        )
     } else {
-        registry.clone()
+        AgentOperationService::new(store.clone(), registry.clone())
     };
-    let operations = AgentOperationService::new(store.clone(), runtimes);
     let previous = owner
         .run(async {
             let witness = store
