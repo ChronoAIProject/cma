@@ -18,6 +18,7 @@ cma-sandbox-domain.workspace = true
 cma-types.workspace = true
 futures-util.workspace = true
 metrics.workspace = true
+mongodb.workspace = true
 serde.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
@@ -1867,6 +1868,17 @@ items = [
     "agent_ownership::qualification::agent_digest",
     "agent_ownership::qualification_owner_digest",
     "agent_ownership::receiver_diagnostics",
+    "agent_ownership::renewal_diagnostics",
+    "agent_ownership::renewal_diagnostics::RenewalDiagnostic",
+    "agent_ownership::renewal_diagnostics::RenewalDiagnostic::backoff_completed",
+    "agent_ownership::renewal_diagnostics::RenewalDiagnostic::driver_error",
+    "agent_ownership::renewal_diagnostics::RenewalDiagnostic::finish",
+    "agent_ownership::renewal_diagnostics::RenewalDiagnostic::for_batch",
+    "agent_ownership::renewal_diagnostics::RenewalDiagnostic::new",
+    "agent_ownership::renewal_diagnostics::RenewalDiagnostic::observe_admission",
+    "agent_ownership::renewal_diagnostics::RenewalDiagnostic::phase",
+    "agent_ownership::renewal_diagnostics::RenewalDiagnostic::start_attempt",
+    "agent_ownership::renewal_diagnostics::RenewalDiagnostic::token",
     "agent_ownership::receiver_diagnostics::Correlation",
     "agent_ownership::receiver_diagnostics::Correlation::agent_sha256",
     "agent_ownership::receiver_diagnostics::Correlation::epoch",

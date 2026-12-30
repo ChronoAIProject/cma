@@ -1,10 +1,10 @@
-use layer2_core::agent_ownership::OwnershipToken;
+use super::OwnershipToken;
 use mongodb::error::{Error, ErrorKind, WriteFailure, TRANSIENT_TRANSACTION_ERROR};
 use sha2::{Digest, Sha256};
 use std::time::Duration;
 use tokio::time::Instant;
 
-pub(super) struct RenewalDiagnostic<'a> {
+pub struct RenewalDiagnostic<'a> {
     token: &'a OwnershipToken,
     batch: Option<&'a [OwnershipToken]>,
     phase: &'static str,
@@ -21,7 +21,7 @@ struct RenewalTiming {
 }
 
 impl<'a> RenewalDiagnostic<'a> {
-    pub(super) fn new(token: &'a OwnershipToken) -> Self {
+    pub fn new(token: &'a OwnershipToken) -> Self {
         Self {
             token,
             batch: None,
@@ -32,22 +32,22 @@ impl<'a> RenewalDiagnostic<'a> {
         }
     }
 
-    pub(super) fn for_batch(tokens: &'a [OwnershipToken]) -> Self {
+    pub fn for_batch(tokens: &'a [OwnershipToken]) -> Self {
         // The batch has already passed Chunk::new's nonempty and member checks.
         let mut diagnostic = Self::new(&tokens[0]);
         diagnostic.batch = Some(tokens);
         diagnostic
     }
 
-    pub(super) fn token(&self) -> &'a OwnershipToken {
+    pub fn token(&self) -> &'a OwnershipToken {
         self.token
     }
 
-    pub(super) fn phase(&mut self, phase: &'static str) {
+    pub fn phase(&mut self, phase: &'static str) {
         self.phase = phase;
     }
 
-    pub(super) fn observe_admission(&mut self, started: Instant, deadline: Instant) {
+    pub fn observe_admission(&mut self, started: Instant, deadline: Instant) {
         self.timing = Some(RenewalTiming {
             started,
             deadline,
@@ -56,19 +56,19 @@ impl<'a> RenewalDiagnostic<'a> {
         });
     }
 
-    pub(super) fn start_attempt(&mut self) {
+    pub fn start_attempt(&mut self) {
         if let Some(timing) = &mut self.timing {
             timing.attempts += 1;
         }
     }
 
-    pub(super) fn backoff_completed(&mut self, elapsed: Duration) {
+    pub fn backoff_completed(&mut self, elapsed: Duration) {
         if let Some(timing) = &mut self.timing {
             timing.backoff += elapsed;
         }
     }
 
-    pub(super) fn driver_error(&mut self, error: &Error) {
+    pub fn driver_error(&mut self, error: &Error) {
         let (kind, code) = match error.kind.as_ref() {
             ErrorKind::Command(error) => ("command", Some(error.code)),
             ErrorKind::Write(WriteFailure::WriteError(error)) => ("write", Some(error.code)),
@@ -101,7 +101,7 @@ impl<'a> RenewalDiagnostic<'a> {
         });
     }
 
-    pub(super) fn finish(&mut self, outcome: Option<&'static str>) {
+    pub fn finish(&mut self, outcome: Option<&'static str>) {
         self.finished = true;
         self.emit_timing(outcome.unwrap_or("completed"));
         if let Some(outcome) = outcome {
@@ -201,7 +201,8 @@ struct DriverFailure {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use layer2_core::{agent_ownership::PROTOCOL_VERSION, AgentId};
+    use crate::agent_ownership::PROTOCOL_VERSION;
+    use cma_types::AgentId;
     use mongodb::{bson::doc, error::CommandError};
     use std::sync::{Arc, Mutex};
 

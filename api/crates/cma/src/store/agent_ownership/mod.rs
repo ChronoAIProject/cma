@@ -28,7 +28,7 @@ mod lifecycle_renewal;
 mod membership;
 mod records;
 mod renewal_batch;
-mod renewal_diagnostics;
+use cma_operation_runner::agent_ownership::renewal_diagnostics;
 mod startup;
 mod work_discovery;
 use records::token_filter;

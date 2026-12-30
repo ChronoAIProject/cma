@@ -13,6 +13,7 @@ mod observations;
 mod policy;
 pub mod provenance;
 pub mod receiver_binding;
+pub mod renewal_diagnostics;
 mod validity;
 
 use cma_types::AgentId;
