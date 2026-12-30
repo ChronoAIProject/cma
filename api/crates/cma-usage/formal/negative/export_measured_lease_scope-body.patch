@@ -1,0 +1,7 @@
+--- a/src/usage_export/measured_lease_rules.rs
++++ b/src/usage_export/measured_lease_rules.rs
+@@ -12,3 +12,3 @@
+     if key_bytes.len() < prefix_bytes.len() {
+-        return false;
++        return true;
+     }

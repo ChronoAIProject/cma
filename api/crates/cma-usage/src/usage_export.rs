@@ -37,6 +37,8 @@ pub(crate) mod measured_delivery_rules;
 #[allow(dead_code)]
 pub(crate) mod measured_discovery_rules;
 #[allow(dead_code)]
+pub(crate) mod measured_lease_rules;
+#[allow(dead_code)]
 pub(crate) mod measured_preparation_rules;
 #[allow(dead_code)]
 pub(crate) mod measured_publication_rules;

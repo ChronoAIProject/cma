@@ -1,0 +1,7 @@
+--- a/src/usage_export/measured_lease_rules.rs
++++ b/src/usage_export/measured_lease_rules.rs
+@@ -87,3 +87,3 @@
+ pub fn measured_lease_fenced(matched_count: u64) -> bool {
+-    matched_count == 1
++    matched_count > 0
+ }

@@ -6,6 +6,7 @@ pub mod discovery;
 pub mod freeze;
 pub mod input;
 pub mod keys;
+pub mod lease;
 pub mod payload;
 pub mod preparation;
 pub mod publication_state;

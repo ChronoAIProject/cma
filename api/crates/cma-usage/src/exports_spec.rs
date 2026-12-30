@@ -71,3 +71,7 @@ pub use usage_export::measured_publish_rules::{
 pub use usage_export::measured_discovery_rules::{
     discovery_authority_matches, discovery_full_page, discovery_minute, discovery_positions,
 };
+pub use usage_export::measured_lease_rules::{
+    measured_claim_plan, measured_lease_clock, measured_lease_fenced, measured_lease_scope,
+    measured_lease_seconds, ClaimHolder, MeasuredClaimPlan,
+};

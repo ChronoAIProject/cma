@@ -872,3 +872,82 @@ fn measured_discovery_preserves_authority_and_start() {
         initialize_stream(&authority, source).unwrap().1.id
     );
 }
+
+#[test]
+fn measured_lease_preserves_exact_claim_and_fence() {
+    use cma_usage::usage_export::measured::lease::{
+        active_filter, claim_write, fence_write, measured_lease_fenced, measured_lease_scope,
+        measured_lease_seconds, release_write,
+    };
+
+    let stream = stream();
+    let key = "stream/732fc3a9/00000000-0000-4000-0000-000000000002";
+    let id = doc! {"measured_usage_v1":key};
+    let holder_type = doc! {"$eq":[{"$type":"$lease_holder"},"string"]};
+    let generation_type = doc! {"$in":[{"$type":"$lease_generation"},["int","long"]]};
+    let deadline_type = doc! {"$eq":[{"$type":"$lease_until"},"date"]};
+    let expires = doc! {"$lte":["$lease_until","$$NOW"]};
+    let active = doc! {"$gt":["$lease_until","$$NOW"]};
+    let generation = doc! {"$add":["$lease_generation",1_i64]};
+
+    let (claim, update) = claim_write(key, Some("$fixture-member"));
+    assert_eq!(
+        claim,
+        doc! {
+            "_id":&id,
+            "lease_generation":{"$gte":0_i64,"$lt":9_223_372_036_854_775_807_i64},
+            "$expr":{"$and":[&holder_type,&generation_type,&deadline_type,expires]},
+        }
+    );
+    assert_eq!(
+        update,
+        vec![doc! {"$set":{
+            "lease_holder":{"$literal":"$fixture-member"},"lease_generation":&generation,
+            "lease_started_at":"$$NOW","lease_until":{"$add":["$$NOW",120_000_i64]},
+        }}]
+    );
+    let (offline, update) = claim_write(key, None);
+    assert_eq!(offline, claim);
+    assert_eq!(
+        update,
+        vec![doc! {"$set":{
+            "lease_holder":{"$toString":&generation},"lease_generation":generation,
+            "lease_started_at":"$$NOW","lease_until":{"$add":["$$NOW",120_000_i64]},
+        }}]
+    );
+
+    let filter = doc! {
+        "_id":id,"lease_holder":"$fixture-member","lease_generation":7_i64,
+        "$expr":{"$and":[holder_type,generation_type,deadline_type,active]},
+    };
+    assert_eq!(active_filter(&stream, "$fixture-member", 7), filter);
+    assert_eq!(
+        release_write(),
+        doc! {"$set":{"lease_until":DateTime::from_millis(0)}}
+    );
+    let (fence, update) = fence_write(&stream, "$fixture-member", 7).unwrap();
+    let mut expected = filter;
+    expected.insert("record", doc! {
+        "id":"00000000-0000-4000-f000-000000000001",
+        "source_stream":"00000000-0000-4000-0000-000000000002",
+        "source_epoch":"00000000-0000-4000-8000-000000000003",
+        "namespace":"s/é","owner":"subject","owner_issuer":"issuer","sandbox_id":"sandbox",
+        "capture_start":120_i64,"tracking_started_at":61_i64,"next_minute":240_i64,"replay_minute":180_i64,
+        "replay_turn":false,"sequence":0_i64,"previous_digest":mongodb::bson::Bson::Null,
+    });
+    assert_eq!(fence, expected);
+    assert_eq!(update, doc! {"$inc":{"publication_fence":1_i64}});
+
+    assert!(measured_lease_scope(key, "stream/732fc3a9/"));
+    assert!(!measured_lease_scope(key, "stream/732fc3aa/"));
+    assert_eq!(measured_lease_seconds(-1000), None);
+    assert_eq!(measured_lease_seconds(-999), Some(0));
+    assert_eq!(measured_lease_seconds(1_999), Some(1));
+    assert_eq!(
+        measured_lease_seconds(i64::MAX),
+        Some(9_223_372_036_854_775)
+    );
+    assert!(!measured_lease_fenced(0));
+    assert!(measured_lease_fenced(1));
+    assert!(!measured_lease_fenced(2));
+}

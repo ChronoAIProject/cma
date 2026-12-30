@@ -1,71 +1,41 @@
 use super::*;
-use mongodb::{bson::DateTime, options::ReturnDocument};
+use cma_usage::usage_export::measured::lease::{
+    active_filter, claim_write, fence_write, measured_lease_fenced, measured_lease_scope,
+    measured_lease_seconds, release_write,
+};
+use mongodb::options::ReturnDocument;
 
+// formal: blocked — MongoDB run_command and BSON datetime access supply the clock. measured_lease_seconds proves conversion. | measured_usage::measured_lease_preserves_exact_claim_and_fence
 pub(super) async fn server_now(store: &CaptureStore) -> Result<u64, SandboxStoreError> {
     let reply = store
         .database
         .run_command(doc! {"hello":1})
         .await
         .map_err(unavailable)?;
-    u64::try_from(
-        reply
-            .get_datetime("localTime")
-            .map_err(unavailable)?
-            .timestamp_millis()
-            / 1000,
-    )
-    .map_err(unavailable)
+    let millis = reply.get_datetime("localTime").map_err(unavailable)?;
+    measured_lease_seconds(millis.timestamp_millis()).ok_or_else(|| unavailable("server clock"))
 }
 
 impl MeasuredLease {
+    // formal: core — BSON active_filter binds the exact stream, holder, generation and measured_lease_clock deadline. | measured_usage::measured_lease_preserves_exact_claim_and_fence
     pub(super) fn filter(&self) -> Document {
-        let mut predicates = lease_shape().to_vec();
-        predicates.push(doc! {"$gt":["$lease_until","$$NOW"]});
-        doc! {
-            "_id":keys::id(&self.stream.key()),
-            "lease_holder":&self.holder,
-            "lease_generation":self.generation,
-            "$expr":{"$and":predicates},
-        }
+        active_filter(&self.stream, &self.holder, self.generation)
     }
 }
 
-fn lease_shape() -> [Document; 3] {
-    // Aggregation checks scalar BSON types before the clock comparison grants authority.
-    [
-        doc! {"$eq":[{"$type":"$lease_holder"},"string"]},
-        doc! {"$in":[{"$type":"$lease_generation"},["int","long"]]},
-        doc! {"$eq":[{"$type":"$lease_until"},"date"]},
-    ]
-}
-
 impl CaptureStore {
+    // formal: blocked — MongoDB find_one_and_update atomically applies the BSON plan and returns the record. measured_lease_scope, measured_claim_plan, measured_lease_clock and measured_lease_seconds prove the inputs and conversion. | measured_usage::measured_lease_preserves_exact_claim_and_fence
     pub(crate) async fn claim_measured(
         &self,
         key: &str,
     ) -> Result<Option<MeasuredLease>, SandboxStoreError> {
-        if !key.starts_with(&keys::prefix("stream", &self.config.namespace)) {
+        if !measured_lease_scope(key, &keys::prefix("stream", &self.config.namespace)) {
             return Err(corrupt());
         }
-        // The serving member identifies the worker. The counter fences each
-        // claim, including a new claim by the same member after expiry.
-        let next = doc! {"$add":["$lease_generation",1_i64]};
-        let holder = match self.measured_member.as_deref() {
-            Some(member) => doc! {"$literal":member},
-            // Offline repair and retained single-member assembly use the
-            // claim generation as their holder identity.
-            None => doc! {"$toString":&next},
-        };
-        let mut predicates = lease_shape().to_vec();
-        predicates.push(doc! {"$lte":["$lease_until","$$NOW"]});
+        let (filter, update) = claim_write(key, self.measured_member.as_deref());
         let row = self
             .collection(INVENTORY)
-            .find_one_and_update(
-                doc! {"_id":keys::id(key),"lease_generation":{"$gte":0_i64,"$lt":i64::MAX},
-                "$expr":{"$and":predicates}},
-                vec![doc! {"$set":{"lease_holder":holder,"lease_generation":next,
-                "lease_started_at":"$$NOW","lease_until":{"$add":["$$NOW",120_000_i64]}}}],
-            )
+            .find_one_and_update(filter, update)
             .return_document(ReturnDocument::After)
             .await
             .map_err(unavailable)?;
@@ -74,47 +44,46 @@ impl CaptureStore {
                 stream: MeasuredStream::read(&row).map_err(format_error)?,
                 holder: row.get_str("lease_holder").map_err(unavailable)?.into(),
                 generation: row.get_i64("lease_generation").map_err(unavailable)?,
-                now: u64::try_from(
+                now: measured_lease_seconds(
                     row.get_datetime("lease_started_at")
                         .map_err(unavailable)?
-                        .timestamp_millis()
-                        / 1000,
+                        .timestamp_millis(),
                 )
-                .map_err(unavailable)?,
+                .ok_or_else(|| unavailable("lease clock"))?,
             })
         })
         .transpose()
     }
 
+    // formal: blocked — MongoDB applies release_write under the exact active_filter from measured_lease_clock. | measured_usage::measured_lease_preserves_exact_claim_and_fence
     pub(crate) async fn release_measured(
         &self,
         lease: &MeasuredLease,
     ) -> Result<(), SandboxStoreError> {
         self.collection(INVENTORY)
-            .update_one(
-                lease.filter(),
-                doc! {"$set":{"lease_until":DateTime::from_millis(0)}},
-            )
+            .update_one(lease.filter(), release_write())
             .await
             .map_err(unavailable)?;
         Ok(())
     }
 
+    // formal: blocked — The MongoDB session applies the fenced write. measured_lease_fenced checks its matched count. | measured_usage::measured_lease_preserves_exact_claim_and_fence
     pub(super) async fn fence_measured(
         &self,
         session: &mut ClientSession,
         lease: &MeasuredLease,
     ) -> Result<(), TransactionEventError> {
         use TransactionEventError::{Domain, Driver};
-        let mut filter = lease.filter();
-        filter.insert("record", encode(&lease.stream).map_err(Domain)?);
+        let (filter, update) = fence_write(&lease.stream, &lease.holder, lease.generation)
+            .map_err(format_error)
+            .map_err(Domain)?;
         let changed = self
             .collection(INVENTORY)
-            .update_one(filter, doc! {"$inc":{"publication_fence":1_i64}})
+            .update_one(filter, update)
             .session(session)
             .await
             .map_err(Driver)?;
-        if changed.matched_count != 1 {
+        if !measured_lease_fenced(changed.matched_count) {
             return Err(Domain(SandboxStoreError::Conflict));
         }
         Ok(())
@@ -131,7 +100,7 @@ impl CaptureStore {
         use crate::store::usage_reports::CONTROL;
         use futures_util::TryStreamExt as _;
         use layer2_core::sandbox_usage_evidence::ExpectedMinute;
-        use mongodb::bson::{Bson, Timestamp};
+        use mongodb::bson::{Bson, DateTime, Timestamp};
 
         let inventory = self.collection(INVENTORY);
         let filter = doc! {"_id": keys::id(key)};
