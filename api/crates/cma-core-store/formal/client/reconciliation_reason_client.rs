@@ -4,9 +4,9 @@ use vstd::prelude::*;
 verus! {
     fn target_loss_keeps_the_three_stored_reasons(reason: Reason) {
         let lost = Reason::StopResponseSourceSettled.stop_response_target_loss();
-        assert(lost); // checks reconciliation_target_loss_result with reconciliation_reason_client::target_loss_keeps_the_three_stored_reasons in reconciliation_reason::reconciliation_reasons_keep_their_persisted_disposition
+        assert(lost);
         let retry = Reason::EvidenceRead.stop_response_target_loss();
-        assert(!retry);
+        assert(!retry); // checks reconciliation_target_loss_result with reconciliation_reason_client::target_loss_keeps_the_three_stored_reasons in reconciliation_reason::reconciliation_reasons_keep_their_persisted_disposition
 
         let actual = reason.stop_response_target_loss();
         assert(actual == (reason == Reason::StopResponseRuntimeReplaced
@@ -16,9 +16,9 @@ verus! {
 
     fn permanent_parking_keeps_structural_and_target_loss_reasons(reason: Reason) {
         let invalid = Reason::InvalidEvidence.parked();
-        assert(invalid); // checks reconciliation_parked_result with reconciliation_reason_client::permanent_parking_keeps_structural_and_target_loss_reasons in reconciliation_reason::reconciliation_reasons_keep_their_persisted_disposition
+        assert(invalid);
         let retry = Reason::MissingEvidence.parked();
-        assert(!retry);
+        assert(!retry); // checks reconciliation_parked_result with reconciliation_reason_client::permanent_parking_keeps_structural_and_target_loss_reasons in reconciliation_reason::reconciliation_reasons_keep_their_persisted_disposition
 
         let actual = reason.parked();
         assert(actual == (reason == Reason::InvalidLane || reason == Reason::InvalidFold
