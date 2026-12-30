@@ -1903,7 +1903,7 @@ async fn mongo_workspace_retired_replay_requires_its_own_removal_operation() {
                         workspace_status: removing.status,
                         lease: &original,
                         custody: ObservedCustody::Mongo {
-                            binding_matches: Some(true),
+                            binding_matches: None,
                             origin_key_present: false,
                         },
                         target_present: false,
