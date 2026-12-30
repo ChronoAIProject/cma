@@ -309,4 +309,13 @@ pub open spec fn retirement_entry_result<Settlement>(
     &&& (result is Proceed <==> cached is None && owns_slot)
 }
 
+pub open spec fn retirement_completion_result<Settlement>(
+    settlement: Settlement, pending_in_exact_slot: Option<bool>, result: RetirementCompletion<Settlement>,
+) -> bool {
+    &&& result.settlement == settlement
+    &&& (result.slot is Preserve <==> pending_in_exact_slot is None)
+    &&& (result.slot is ClearPacing <==> pending_in_exact_slot == Some(true))
+    &&& (result.slot is ClearPacingAndRemove <==> pending_in_exact_slot == Some(false))
+}
+
 }

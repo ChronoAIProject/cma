@@ -841,3 +841,36 @@ pub fn retirement_entry<Settlement: Copy>(
         None => RetirementEntry::Refuse,
     }
 }
+
+/// The effects on the exact retained slot after retirement completes.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RetirementSlotAction {
+    Preserve,
+    ClearPacing,
+    ClearPacingAndRemove,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RetirementCompletion<Settlement> {
+    pub slot: RetirementSlotAction,
+    pub settlement: Settlement,
+}
+
+/// An exact slot has an optional pending acquisition. An absent or different
+/// slot contributes no local ownership changes.
+// Rule — Completion caches the exact settlement. Clear pacing only for the
+// exact slot and remove it only after there is no pending acquisition.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retirement_completion_result(settlement, pending_in_exact_slot, result)))]
+pub fn retirement_completion<Settlement: Copy>(
+    settlement: Settlement,
+    pending_in_exact_slot: Option<bool>,
+) -> RetirementCompletion<Settlement> {
+    let slot = match pending_in_exact_slot {
+        None => RetirementSlotAction::Preserve,
+        Some(true) => RetirementSlotAction::ClearPacing,
+        Some(false) => RetirementSlotAction::ClearPacingAndRemove,
+    };
+    RetirementCompletion { slot, settlement }
+}

@@ -3,7 +3,8 @@ use crate::agent_ownership::{
     authority::CleanupState, RetirementIntent, Settlement, PROTOCOL_VERSION,
 };
 use cma_operation_runner::ownership::{
-    retirement_entry, successor_observation, RetirementEntry, SuccessorObservation,
+    retirement_completion, retirement_entry, successor_observation, RetirementEntry,
+    RetirementSlotAction, SuccessorObservation,
 };
 use layer3_adapter::owner_protocol::ReceiverPauseLookup;
 use std::future::Future;
@@ -174,6 +175,7 @@ impl OwnershipCoordinator {
             .is_some_and(|slot| slot.owns(authority))
     }
 
+    // formal: blocked — Sample exact slot and acquisition under the map lock, apply the plan, then publish diagnostics and recovery wake. | retirement_completion_retains_the_slot_of_a_pending_acquisition
     pub(super) async fn complete_retirement(
         &self,
         authority: &Arc<Authority>,
@@ -181,20 +183,21 @@ impl OwnershipCoordinator {
         settlement: Settlement,
     ) {
         let mut owned = self.owned.lock().unwrap();
-        if owned
-            .get(&authority.token.agent_id)
-            .is_some_and(|slot| slot.owns(authority))
-        {
-            self.cleanup_pacing
-                .receiver_cleanup_completed(&authority.token.agent_id);
-            if owned
-                .get(&authority.token.agent_id)
-                .is_some_and(|slot| slot.acquisition.is_none())
-            {
-                owned.remove(&authority.token.agent_id);
+        let id = &authority.token.agent_id;
+        let pending_in_exact_slot = owned
+            .get(id)
+            .filter(|slot| slot.owns(authority))
+            .map(|slot| slot.acquisition.is_some());
+        let completion = retirement_completion(settlement, pending_in_exact_slot);
+        match completion.slot {
+            RetirementSlotAction::Preserve => {}
+            RetirementSlotAction::ClearPacing => self.cleanup_pacing.receiver_cleanup_completed(id),
+            RetirementSlotAction::ClearPacingAndRemove => {
+                self.cleanup_pacing.receiver_cleanup_completed(id);
+                owned.remove(id);
             }
         }
-        state.settlement = Some(settlement);
+        state.settlement = Some(completion.settlement);
         drop(owned);
         // Only the first settlement reaches here. Retries return the cached result.
         authority.log_ownership_cleanup_completed(settlement);

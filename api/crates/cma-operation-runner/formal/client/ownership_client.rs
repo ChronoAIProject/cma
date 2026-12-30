@@ -450,4 +450,20 @@ pub fn check_retirement_entry(cached: Option<u64>, owns_slot: bool) {
     assert(action matches RetirementEntry::Replay(receipt) ==> cached == Some(receipt));
 }
 
+pub fn check_retirement_completion(settlement: u64, pending: Option<bool>) {
+    let protected = retirement_completion(12u64, Some(true));
+    assert(protected.slot is ClearPacing); // checks retirement_completion_result with check_retirement_completion in ownership::retirement_completion_keeps_pending_acquisitions
+    assert(protected.settlement == 12);
+    let local = retirement_completion(5u64, Some(false));
+    assert(local.slot is ClearPacingAndRemove);
+    let foreign = retirement_completion(7u64, None);
+    assert(foreign.slot is Preserve);
+    assert(foreign.settlement == 7);
+    let plan = retirement_completion(settlement, pending);
+    assert(plan.settlement == settlement);
+    assert(plan.slot is Preserve <==> pending is None);
+    assert(plan.slot is ClearPacing <==> pending == Some(true));
+    assert(plan.slot is ClearPacingAndRemove <==> pending == Some(false));
+}
+
 }

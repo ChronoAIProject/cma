@@ -784,3 +784,24 @@ fn retirement_entry_replays_the_exact_receipt_before_slot_admission() {
     assert_eq!(retirement_entry(None::<&str>, true), Proceed);
     assert_eq!(retirement_entry(None::<&str>, false), Refuse);
 }
+
+#[test]
+fn retirement_completion_keeps_pending_acquisitions() {
+    use cma_operation_runner::ownership::{
+        retirement_completion, RetirementCompletion,
+        RetirementSlotAction::{ClearPacing, ClearPacingAndRemove, Preserve},
+    };
+    for (pending, slot) in [
+        (None, Preserve),
+        (Some(true), ClearPacing),
+        (Some(false), ClearPacingAndRemove),
+    ] {
+        assert_eq!(
+            retirement_completion("settled", pending),
+            RetirementCompletion {
+                slot,
+                settlement: "settled"
+            }
+        );
+    }
+}
