@@ -126,16 +126,23 @@ impl ProviderHostedControlTransport {
         let (reply, pinned): (SandboxOwnerChallenge, _) = match pinned {
             Some((endpoint, mut lease, permit)) => {
                 let slot = lease.slot.clone();
-                let (reply, ()) = tokio::try_join!(
-                    self.sandbox_owner_on_stream(
-                        &endpoint,
-                        &mut lease,
-                        SANDBOX_OWNER_CHALLENGE_PATH,
-                        owner,
-                        !is_prepared,
-                    ),
-                    self.prove_renewal_pod(&endpoint, &slot),
-                )?;
+                let post = self.sandbox_owner_on_stream(
+                    &endpoint,
+                    &mut lease,
+                    SANDBOX_OWNER_CHALLENGE_PATH,
+                    owner,
+                    !is_prepared,
+                    || Ok(()),
+                );
+                let reply = if is_prepared {
+                    // Preparation already proved the two exact streams. A new
+                    // Pod sample qualifies Confirm after its durable read.
+                    post.await?
+                } else {
+                    let (reply, ()) =
+                        tokio::try_join!(post, self.prove_renewal_pod(&endpoint, &slot))?;
+                    reply
+                };
                 (reply, Some((endpoint, lease, permit)))
             }
             None => (
@@ -222,6 +229,11 @@ impl ProviderHostedControlTransport {
                 if !pin.transport.ptr_eq(&Arc::downgrade(&self.state)) {
                     return Err(AdapterError::AccessRevoked);
                 }
+                let slot = pin.lease.slot.clone();
+                if is_prepared {
+                    // The caller has completed the pre-Confirm majority read.
+                    self.prove_pinned_pod(&pin.endpoint, &slot, false).await?;
+                }
                 let reply: SandboxOwnerAcknowledgement = self
                     .sandbox_owner_on_stream(
                         &pin.endpoint,
@@ -229,6 +241,12 @@ impl ProviderHostedControlTransport {
                         SANDBOX_OWNER_CONFIRM_PATH,
                         request,
                         !is_prepared,
+                        || {
+                            if is_prepared {
+                                revive::authorize_prepared_confirmation(self, handle, &slot)?;
+                            }
+                            Ok(())
+                        },
                     )
                     .await?;
                 if !matches_renewal_exchange(
@@ -353,6 +371,7 @@ impl ProviderHostedControlTransport {
         path: &str,
         request: &T,
         allow_readiness_wait: bool,
+        authorize_send: impl FnOnce() -> crate::Result<()> + Send,
     ) -> crate::Result<R> {
         let url = sandbox_owner_url(endpoint, path)?;
         let body = serde_json::to_vec(request).map_err(|_| rejected())?;
@@ -364,7 +383,7 @@ impl ProviderHostedControlTransport {
                 body,
                 RESPONSE_LIMIT,
                 allow_readiness_wait,
-                || Ok(()),
+                authorize_send,
             )
             .await?;
         validate_sandbox_owner_status(path, status)?;
@@ -376,6 +395,15 @@ impl ProviderHostedControlTransport {
         &self,
         endpoint: &RuntimeEndpoint,
         slot: &Arc<NativeHttpSlot>,
+    ) -> crate::Result<()> {
+        self.prove_pinned_pod(endpoint, slot, true).await
+    }
+
+    async fn prove_pinned_pod(
+        &self,
+        endpoint: &RuntimeEndpoint,
+        slot: &Arc<NativeHttpSlot>,
+        allow_state_wait: bool,
     ) -> crate::Result<()> {
         let (RuntimeDiscovery::AgentSandbox(client), Some((handle, expected)), Some(identity)) = (
             &self.client,
@@ -400,7 +428,14 @@ impl ProviderHostedControlTransport {
             self.discard_native_incarnation(endpoint, slot).await;
             return Err(error);
         }
-        if !native_pool::state_matches_endpoint(&*self.state.lock().await, endpoint) {
+        let state = if allow_state_wait {
+            self.state.lock().await
+        } else {
+            self.state
+                .try_lock()
+                .map_err(|_| AdapterError::AccessRevoked)?
+        };
+        if !native_pool::state_matches_endpoint(&state, endpoint) {
             return Err(AdapterError::AccessRevoked);
         }
         Ok(())

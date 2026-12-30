@@ -155,7 +155,14 @@ fn selects_only_the_exact_rejected_pod_incarnation() {
 fn revive_receiver_requires_completed_proofs_in_order() {
     use cma_sandbox_adapter::receiver_renewal::{advances_revive_receiver, ReviveReceiverStage::*};
 
-    let stages = [Prepared, Challenged, Acknowledged, Qualified, Sending];
+    let stages = [
+        Prepared,
+        Challenged,
+        ConfirmQualified,
+        Acknowledged,
+        Qualified,
+        Sending,
+    ];
     for (from, current) in stages.into_iter().enumerate() {
         for (to, next) in stages.into_iter().enumerate() {
             assert_eq!(advances_revive_receiver(current, next), to == from + 1);

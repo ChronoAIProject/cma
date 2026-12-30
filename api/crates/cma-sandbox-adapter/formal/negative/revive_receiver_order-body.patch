@@ -1,8 +1,8 @@
 --- a/src/receiver_renewal.rs
 +++ b/src/receiver_renewal.rs
-@@ -110,5 +110,5 @@
-         (Prepared, Challenged)
-             | (Challenged, Acknowledged)
+@@ -112,5 +112,5 @@
+             | (Challenged, ConfirmQualified)
+             | (ConfirmQualified, Acknowledged)
 -            | (Acknowledged, Qualified)
 +            | (Acknowledged, Sending)
              | (Qualified, Sending)

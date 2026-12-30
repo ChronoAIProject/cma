@@ -43,8 +43,12 @@ verus! {
     pub fn check_revive_receiver_order() {
         let challenge = advances_revive_receiver(ReviveReceiverStage::Prepared, ReviveReceiverStage::Challenged);
         assert(challenge);
-        let confirm = advances_revive_receiver(ReviveReceiverStage::Challenged, ReviveReceiverStage::Acknowledged);
+        let confirm_proof = advances_revive_receiver(ReviveReceiverStage::Challenged, ReviveReceiverStage::ConfirmQualified);
+        assert(confirm_proof);
+        let confirm = advances_revive_receiver(ReviveReceiverStage::ConfirmQualified, ReviveReceiverStage::Acknowledged);
         assert(confirm);
+        let confirm_too_early = advances_revive_receiver(ReviveReceiverStage::Challenged, ReviveReceiverStage::Acknowledged);
+        assert(!confirm_too_early);
         let proofs = advances_revive_receiver(ReviveReceiverStage::Acknowledged, ReviveReceiverStage::Qualified);
         assert(proofs);
         let reopen = advances_revive_receiver(ReviveReceiverStage::Qualified, ReviveReceiverStage::Sending);

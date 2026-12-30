@@ -64,6 +64,15 @@ impl PreparedReviveReceiver {
     }
 }
 
+impl crate::PreparedReviveScope for PreparedReviveReceiver {
+    fn run<'a>(
+        self: Box<Self>,
+        operation: std::pin::Pin<&'a mut (dyn Future<Output = ()> + Send)>,
+    ) -> std::pin::Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
+        Box::pin((*self).run(operation))
+    }
+}
+
 impl ProviderHostedControlTransport {
     // formal: blocked — Checkout and qualify two exclusive Exec streams before the proved first challenge. | receiver_renewal::advances_revive_receiver
     pub(in crate::hosted::provider_transport) async fn prepare_revive_receiver_streams(
@@ -233,6 +242,22 @@ pub(super) fn take_prepared_confirmation(
         .unwrap_or(Ok(None))
 }
 
+pub(super) fn authorize_prepared_confirmation(
+    transport: &ProviderHostedControlTransport,
+    handle: &RuntimeHandle,
+    ownership: &Arc<NativeHttpSlot>,
+) -> crate::Result<()> {
+    REVIVE.with(|attempt| {
+        let mut attempt = attempt.borrow_mut();
+        let control = attempt
+            .control
+            .as_ref()
+            .ok_or(AdapterError::AccessRevoked)?;
+        transport.check_revive_slots(handle, ownership, &control.slot)?;
+        attempt.advance(ReviveReceiverStage::ConfirmQualified)
+    })
+}
+
 pub(super) fn save_acknowledgement(
     acknowledgement: SandboxOwnerAcknowledgement,
     pin: Box<PinnedChallenge>,
@@ -245,8 +270,8 @@ pub(super) fn save_acknowledgement(
     })
 }
 
-/// Join fresh post-ACK Pod evidence with the caller's live custody observation.
-// formal: blocked — After the exact ACK, drive both fresh observations before the proved Reopen transition. | receiver_renewal::advances_revive_receiver
+/// Observe the fresh Pod after the post-ACK custody read completes.
+// formal: blocked — After the exact ACK, observe the live grant and then the fresh Pod before the proved Reopen transition. | receiver_renewal::advances_revive_receiver
 pub async fn qualify_prepared_revive_receiver<T, E>(
     acknowledgement: &SandboxOwnerAcknowledgement,
     grant: impl Future<Output = Result<Option<T>, E>>,
@@ -274,26 +299,36 @@ pub async fn qualify_prepared_revive_receiver<T, E>(
     }) else {
         return grant.await;
     };
-    let qualify = async {
-        let (transport, endpoint, ownership, control) = proof?;
-        ownership.lease.current().await?;
-        transport.prove_renewal_pod(&endpoint, &control).await?;
-        ownership.lease.current().await?;
-        Ok::<_, AdapterError>(ownership)
+    let (transport, endpoint, ownership, control) = proof.map_err(&transport_error)?;
+    let Some(grant) = grant.await? else {
+        return Ok(None);
     };
-    let (grant, ownership) =
-        tokio::try_join!(grant, async { qualify.await.map_err(&transport_error) })?;
-    if grant.is_some() {
-        REVIVE
-            .with(|attempt| {
-                let mut attempt = attempt.borrow_mut();
-                attempt.advance(ReviveReceiverStage::Qualified)?;
-                attempt.acknowledged = Some((acknowledgement.clone(), ownership));
-                Ok(())
-            })
-            .map_err(transport_error)?;
-    }
-    Ok(grant)
+    // Start this lookup only after the durable grant observation completed.
+    // A concurrent lookup could return an earlier Pod sample after the grant.
+    transport
+        .prove_pinned_pod(&endpoint, &control, false)
+        .await
+        .map_err(&transport_error)?;
+    transport
+        .check_revive_slots(
+            endpoint
+                .native_binding()
+                .ok_or(AdapterError::AccessRevoked)
+                .map_err(&transport_error)?
+                .0,
+            &ownership.lease.slot,
+            &control,
+        )
+        .map_err(&transport_error)?;
+    REVIVE
+        .with(|attempt| {
+            let mut attempt = attempt.borrow_mut();
+            attempt.advance(ReviveReceiverStage::Qualified)?;
+            attempt.acknowledged = Some((acknowledgement.clone(), ownership));
+            Ok(())
+        })
+        .map_err(transport_error)?;
+    Ok(Some(grant))
 }
 
 // formal: blocked — Reopen consumes its qualified Control checkout without opening another stream. | receiver_renewal::advances_revive_receiver

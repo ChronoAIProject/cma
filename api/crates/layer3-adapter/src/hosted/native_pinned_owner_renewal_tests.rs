@@ -426,16 +426,38 @@ async fn prepared_revive_reserves_two_streams_through_sibling_contention_and_can
     fixture.drained().await;
 }
 
+fn admitted_reopen(owner: &SandboxTransportOwner) -> crate::hosted::HostedMutation {
+    let request = crate::wire::FencedRequest::new_v4(
+        7,
+        crate::wire::v4::RestoreAndReopenBatchPayload {
+            rt_op_id: "b".repeat(64),
+            credential: crate::wire::v4::CredentialPlan {
+                value: crate::RuntimeCredential::new("fixture"),
+                custody_generation: Some(1),
+                github_route: None,
+            },
+            pending_dir_tombstones: Vec::new(),
+            agents: Vec::new(),
+        },
+        crate::wire::v4::MutationProvenance {
+            originating_fence: 7,
+            runtime: owner.runtime.clone(),
+            workspace_id: None,
+        },
+    );
+    crate::hosted::HostedMutation::RestoreAndReopen(request)
+}
+
 #[tokio::test]
 async fn prepared_revive_refreshes_warm_control_and_refuses_a_replaced_pod() {
     use crate::hosted::{
-        qualify_prepared_revive_receiver, with_acknowledged_sandbox_owner, HostedMutation,
-        HostedMutationReceipt, PreparedReviveReceiver,
+        qualify_prepared_revive_receiver, with_acknowledged_sandbox_owner, HostedMutationReceipt,
+        PreparedReviveReceiver,
     };
 
     let admitted = owner();
     let runtime = handle();
-    for replaced in [false, true] {
+    for (replaced, queued) in [(false, false), (true, false), (false, true)] {
         let fixture = fixture().await;
         fixture
             .transport
@@ -453,43 +475,33 @@ async fn prepared_revive_refreshes_warm_control_and_refuses_a_replaced_pod() {
             .run(async {
                 let ack = exchange(&fixture, &admitted).await?;
                 let reads = fixture.state.pod_reads.load(Ordering::SeqCst);
-                fixture.state.replaced.store(replaced, Ordering::SeqCst);
                 qualify_prepared_revive_receiver(
                     &ack,
-                    async { Ok(Some(())) },
+                    async {
+                        tokio::time::sleep(Duration::from_millis(20)).await;
+                        assert_eq!(fixture.state.pod_reads.load(Ordering::SeqCst), reads);
+                        fixture.state.replaced.store(replaced, Ordering::SeqCst);
+                        Ok(Some(()))
+                    },
                     std::convert::identity,
                 )
                 .await?;
                 assert_eq!(fixture.state.pod_reads.load(Ordering::SeqCst), reads + 1);
-                let request = crate::wire::FencedRequest::new_v4(
-                    7,
-                    crate::wire::v4::RestoreAndReopenBatchPayload {
-                        rt_op_id: "b".repeat(64),
-                        credential: crate::wire::v4::CredentialPlan {
-                            value: crate::RuntimeCredential::new("fixture"),
-                            custody_generation: Some(1),
-                            github_route: None,
-                        },
-                        pending_dir_tombstones: Vec::new(),
-                        agents: Vec::new(),
-                    },
-                    crate::wire::v4::MutationProvenance {
-                        originating_fence: 7,
-                        runtime: admitted.runtime.clone(),
-                        workspace_id: None,
-                    },
-                );
-                let expected_key = request.request.rt_op_id.clone();
-                let response =
-                    with_acknowledged_sandbox_owner(
-                        &runtime,
-                        &ack,
-                        PreparedReviveReceiver::send(fixture.transport.exchange_mutation(
-                            &runtime,
-                            &HostedMutation::RestoreAndReopen(request),
-                        )),
-                    )
-                    .await?;
+                let request = admitted_reopen(&admitted);
+                let expected_key = "b".repeat(64);
+                let _wait = if queued {
+                    Some(fixture.transport.state.lock().await)
+                } else {
+                    None
+                };
+                let response = with_acknowledged_sandbox_owner(
+                    &runtime,
+                    &ack,
+                    PreparedReviveReceiver::send(
+                        fixture.transport.exchange_mutation(&runtime, &request),
+                    ),
+                )
+                .await?;
                 let HostedMutationReceipt::RestoreAndReopen(receipt) = response else {
                     panic!("expected exact Reopen receipt");
                 };
@@ -497,7 +509,7 @@ async fn prepared_revive_refreshes_warm_control_and_refuses_a_replaced_pod() {
                 Ok::<_, AdapterError>(())
             })
             .await;
-        if replaced {
+        if replaced || queued {
             assert!(
                 matches!(result, Err(AdapterError::AccessRevoked)),
                 "{result:?}"
@@ -513,9 +525,131 @@ async fn prepared_revive_refreshes_warm_control_and_refuses_a_replaced_pod() {
             .iter()
             .filter(|request| request.starts_with("POST /runtime/restore-reopen-batch "))
             .count();
-        assert_eq!(posts, usize::from(!replaced));
+        assert_eq!(posts, usize::from(!replaced && !queued));
         assert_eq!(fixture.state.opened.load(Ordering::SeqCst), 2);
         fixture.transport.retire(&runtime).await.unwrap();
         fixture.drained().await;
     }
+}
+
+#[tokio::test]
+async fn prepared_revive_checks_pod_after_nonce_and_preconfirm_custody() {
+    let fixture = fixture().await;
+    let admitted = owner();
+    let runtime = handle();
+    let prepared = fixture
+        .transport
+        .prepare_revive_receiver_streams(&runtime, &admitted.runtime)
+        .await
+        .unwrap()
+        .unwrap();
+    let result = prepared
+        .run(async {
+            let reads = fixture.state.pod_reads.load(Ordering::SeqCst);
+            let nonce = fixture
+                .transport
+                .challenge_sandbox_owner(&runtime, &admitted)
+                .await?
+                .nonce;
+            assert_eq!(fixture.state.pod_reads.load(Ordering::SeqCst), reads);
+            // The incumbent is replaced during the caller's durable read.
+            fixture.state.replaced.store(true, Ordering::SeqCst);
+            fixture
+                .transport
+                .confirm_sandbox_owner(
+                    &runtime,
+                    &SandboxOwnerConfirmation {
+                        owner: admitted,
+                        nonce,
+                    },
+                )
+                .await
+        })
+        .await;
+    assert!(
+        matches!(result, Err(AdapterError::AccessRevoked)),
+        "{result:?}"
+    );
+    let requests = fixture.state.requests.lock().unwrap();
+    assert_eq!(requests.len(), 1);
+    assert!(requests[0].starts_with("POST /runtime/manager-ownership/challenge "));
+    drop(requests);
+    fixture.transport.retire(&runtime).await.unwrap();
+    fixture.drained().await;
+}
+
+#[tokio::test]
+async fn prepared_revive_keeps_control_while_ownership_renews_twice() {
+    use crate::hosted::{
+        qualify_prepared_revive_receiver, with_acknowledged_sandbox_owner, PreparedReviveReceiver,
+    };
+
+    let fixture = fixture().await;
+    let admitted = owner();
+    let runtime = handle();
+    let prepared = fixture
+        .transport
+        .prepare_revive_receiver_streams(&runtime, &admitted.runtime)
+        .await
+        .unwrap()
+        .unwrap();
+    prepared
+        .run(async {
+            let ack = exchange(&fixture, &admitted).await.unwrap();
+            qualify_prepared_revive_receiver(&ack, async { Ok(Some(())) }, std::convert::identity)
+                .await
+                .unwrap();
+            fixture.state.hold_response.store(true, Ordering::SeqCst);
+            let request = admitted_reopen(&admitted);
+            let effect = with_acknowledged_sandbox_owner(
+                &runtime,
+                &ack,
+                PreparedReviveReceiver::send(
+                    fixture.transport.exchange_mutation(&runtime, &request),
+                ),
+            );
+            let renew = async {
+                wait_for_request(&fixture, "POST /runtime/restore-reopen-batch ").await;
+                for count in 1..=2 {
+                    let renewed = with_pinned_sandbox_owner_renewal(
+                        &runtime,
+                        &ack,
+                        exchange(&fixture, &admitted),
+                        std::convert::identity,
+                    )
+                    .await
+                    .unwrap();
+                    assert_eq!(renewed, ack);
+                    assert_eq!(fixture.state.opened.load(Ordering::SeqCst), 2);
+                    if count == 2 {
+                        fixture.state.hold_response.store(false, Ordering::SeqCst);
+                    }
+                }
+            };
+            let (response, ()) = tokio::time::timeout(Duration::from_secs(2), async {
+                tokio::join!(effect, renew)
+            })
+            .await
+            .expect("no self-queue behind the Ownership preparation");
+            response.unwrap();
+        })
+        .await;
+    let requests = fixture.state.requests.lock().unwrap();
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|request| request.starts_with("POST /runtime/restore-reopen-batch "))
+            .count(),
+        1
+    );
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|request| request.starts_with("POST /runtime/manager-ownership/confirm "))
+            .count(),
+        3
+    );
+    drop(requests);
+    fixture.transport.retire(&runtime).await.unwrap();
+    fixture.drained().await;
 }

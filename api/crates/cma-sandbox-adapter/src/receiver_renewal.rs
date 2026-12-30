@@ -94,6 +94,7 @@ pub fn matches_renewal_pod(expected: RenewalPod<'_>, observed: RenewalPod<'_>) -
 pub enum ReviveReceiverStage {
     Prepared,
     Challenged,
+    ConfirmQualified,
     Acknowledged,
     Qualified,
     Sending,
@@ -108,7 +109,8 @@ pub fn advances_revive_receiver(current: ReviveReceiverStage, next: ReviveReceiv
     matches!(
         (current, next),
         (Prepared, Challenged)
-            | (Challenged, Acknowledged)
+            | (Challenged, ConfirmQualified)
+            | (ConfirmQualified, Acknowledged)
             | (Acknowledged, Qualified)
             | (Qualified, Sending)
     )

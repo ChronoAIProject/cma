@@ -44,9 +44,10 @@ verus! {
         match stage {
             ReviveReceiverStage::Prepared => 0,
             ReviveReceiverStage::Challenged => 1,
-            ReviveReceiverStage::Acknowledged => 2,
-            ReviveReceiverStage::Qualified => 3,
-            ReviveReceiverStage::Sending => 4,
+            ReviveReceiverStage::ConfirmQualified => 2,
+            ReviveReceiverStage::Acknowledged => 3,
+            ReviveReceiverStage::Qualified => 4,
+            ReviveReceiverStage::Sending => 5,
         }
     }
 

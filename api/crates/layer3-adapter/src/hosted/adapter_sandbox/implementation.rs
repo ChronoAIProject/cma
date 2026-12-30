@@ -19,7 +19,7 @@ impl SandboxAdapter for HostedAdapter {
         &self,
         handle: &RuntimeHandle,
         receiver: &crate::wire::v4::RuntimeIdentity,
-    ) -> crate::Result<Option<crate::hosted::PreparedReviveReceiver>> {
+    ) -> crate::Result<Option<Box<dyn crate::PreparedReviveScope>>> {
         self.backend.prepare_revive_receiver(handle, receiver).await
     }
 

@@ -23,7 +23,7 @@ pub trait SandboxAdapter: Send + Sync {
         &self,
         _handle: &RuntimeHandle,
         _receiver: &crate::wire::v4::RuntimeIdentity,
-    ) -> crate::Result<Option<crate::hosted::PreparedReviveReceiver>> {
+    ) -> crate::Result<Option<Box<dyn crate::PreparedReviveScope>>> {
         Ok(None)
     }
 

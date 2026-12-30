@@ -72,7 +72,15 @@ impl SandboxWorker {
             ),
         );
         match prepared {
-            Some(receiver) => receiver.run(send).await,
+            Some(receiver) => {
+                let mut result = None;
+                receiver
+                    .run(std::pin::pin!(async {
+                        result = Some(send.await);
+                    }))
+                    .await;
+                result.ok_or(RetainedEffectError::CustodyLost)?
+            }
             None => send.await,
         }
         .map_err(|error| match error {
