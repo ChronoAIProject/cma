@@ -1,0 +1,7 @@
+--- a/src/rules/binding_key_rules_spec.rs
++++ b/src/rules/binding_key_rules_spec.rs
+@@ -28,3 +28,3 @@
+         Ok(()) => has_time,
+-        Err(reason) => !has_time && reason@ == "worker key read barrier is unavailable"@,
++        Err(reason) => !has_time,
+     }

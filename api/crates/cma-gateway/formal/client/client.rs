@@ -5,6 +5,9 @@ use vstd::string::StringSliceAdditionalSpecFns;
 #[path = "bot_worker_client.rs"]
 mod worker_cases;
 
+#[path = "binding_key_client.rs"]
+mod binding_key_cases;
+
 #[path = "response_cases.rs"]
 mod response;
 

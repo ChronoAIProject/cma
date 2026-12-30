@@ -1,5 +1,6 @@
 //! A unique-document linearizable barrier precedes any negative history lookup.
 use super::{binding_driver_error, require_unique_index};
+use crate::rules::binding_key_rules::{fresh_session, history_barrier, key_read_outcome, KeyRead};
 use layer2_core::sandbox::store::SandboxStoreError;
 use mongodb::{
     bson::{doc, Document, Timestamp},
@@ -80,9 +81,8 @@ impl<'a> BindingKeyReader<'a> {
             .causal_consistency(true)
             .await
             .map_err(binding_driver_error)?;
-        if session.operation_time().is_some() {
-            return Err(unavailable_barrier());
-        }
+        fresh_session(session.operation_time().is_some())
+            .map_err(|reason| SandboxStoreError::Unavailable(reason.into()))?;
         // record.key_sha256 has a UNIQUE index. A non-unique $or/history filter must
         // not be used as this barrier: Mongo's linearizable guarantee is restricted
         // to a filter that uniquely identifies one document, including its absence.
@@ -96,15 +96,15 @@ impl<'a> BindingKeyReader<'a> {
             .session(&mut session)
             .await
             .map_err(binding_driver_error)?;
-        if current.is_some() {
-            return Ok(CurrentOrBarrier::Known);
+        match key_read_outcome(current.is_some(), session.operation_time().is_some()) {
+            KeyRead::Known => Ok(CurrentOrBarrier::Known),
+            KeyRead::History => Ok(CurrentOrBarrier::History(BindingKeyHistory {
+                records: self.records,
+                hash,
+                session: Box::new(session),
+            })),
+            KeyRead::Refuse(reason) => Err(SandboxStoreError::Unavailable(reason.into())),
         }
-        require_history_barrier(&session)?;
-        Ok(CurrentOrBarrier::History(BindingKeyHistory {
-            records: self.records,
-            hash,
-            session: Box::new(session),
-        }))
     }
 }
 
@@ -151,14 +151,6 @@ impl BindingKeyHistory<'_> {
 // Proof open — Prove the exact history refusal after observing the driver's operationTime.
 #[doc(hidden)]
 pub fn require_history_barrier(session: &ClientSession) -> Result<(), SandboxStoreError> {
-    if session.operation_time().is_none() {
-        Err(unavailable_barrier())
-    } else {
-        Ok(())
-    }
-}
-
-// formal: no decision — Construct the fixed refusal for missing or inconsistent barrier evidence.
-fn unavailable_barrier() -> SandboxStoreError {
-    SandboxStoreError::Unavailable("worker key read barrier is unavailable".into())
+    history_barrier(session.operation_time().is_some())
+        .map_err(|reason| SandboxStoreError::Unavailable(reason.into()))
 }
