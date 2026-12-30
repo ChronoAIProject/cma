@@ -5,10 +5,8 @@ verus! {
         valid <==> {
             &&& 1 <= tool.turn < tool.start <= through <= 9_007_199_254_740_991
             &&& (tool.item_ordinal as int + tool.turn as int) < tool.start
-            &&& forall |sequence: u64| #[trigger] (tool.output == Some(sequence))
-                ==> tool.start < sequence <= through
-            &&& forall |sequence: u64| #[trigger] (tool.terminal == Some(sequence))
-                ==> tool.start <= sequence <= through
+            &&& (tool.output matches Some(sequence) ==> tool.start < sequence <= through)
+            &&& (tool.terminal matches Some(sequence) ==> tool.start <= sequence <= through)
         }
     }
 
