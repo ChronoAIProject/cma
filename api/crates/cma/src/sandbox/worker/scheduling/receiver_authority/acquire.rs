@@ -16,8 +16,12 @@ use crate::sandbox::worker::execution::SandboxOperationEffects;
 use crate::sandbox::worker::fenced_timeout::RollbackCause;
 use crate::store::{LostIssuance, OwnedLeaseRenewal};
 
-fn advance_server_time_ms(sampled_ms: i64, sampled_at: Instant) -> i64 {
-    sampled_ms.saturating_add(i64::try_from(sampled_at.elapsed().as_millis()).unwrap_or(i64::MAX))
+pub(super) fn advance_server_time_ms(sampled_ms: i64, sampled_at: Instant) -> i64 {
+    advance_sample_ms(sampled_ms, sampled_at.elapsed().as_millis())
+}
+
+pub(super) fn advance_sample_ms(sampled_ms: i64, elapsed_ms: u128) -> i64 {
+    sampled_ms.saturating_add(i64::try_from(elapsed_ms).unwrap_or(i64::MAX))
 }
 
 impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {

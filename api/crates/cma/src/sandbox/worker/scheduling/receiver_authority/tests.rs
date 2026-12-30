@@ -15,6 +15,20 @@ use std::cell::Cell;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
+#[tokio::test(start_paused = true)]
+async fn receiver_clock_uses_whole_elapsed_milliseconds_and_keeps_both_signed_bounds() {
+    use super::acquire::{advance_sample_ms, advance_server_time_ms};
+
+    let sampled = Instant::now();
+    tokio::time::advance(Duration::from_micros(1_999)).await;
+    assert_eq!(advance_server_time_ms(-5, sampled), -4);
+    tokio::time::advance(Duration::from_micros(1)).await;
+    assert_eq!(advance_server_time_ms(-5, sampled), -3);
+    assert_eq!(advance_sample_ms(i64::MAX - 1, 5), i64::MAX);
+    assert_eq!(advance_sample_ms(i64::MIN, u128::MAX), -1);
+    assert_eq!(advance_sample_ms(i64::MIN, 0), i64::MIN);
+}
+
 #[test]
 fn displaced_claim_wakes_the_retained_assignment_before_considering_release() {
     use cma_operation_runner::receiver::{displaced_claim_action, DisplacedClaimAction};
