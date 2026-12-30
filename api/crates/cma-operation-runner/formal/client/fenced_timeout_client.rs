@@ -117,6 +117,17 @@ pub fn check_rollback_phase(phase: OpExecPhase) {
     assert(permitted <==> phase is FencingRollback);
 }
 
+pub fn check_startup_custody_plan(phase: OpExecPhase) {
+    let executing = startup_custody_plan(OpExecPhase::Executing);
+    let rollback = startup_custody_plan(OpExecPhase::FencingRollback);
+    let actual = startup_custody_plan(phase);
+    assert(executing.read is Recovery && executing.reject_missing_lineage && executing.refresh_watch_on_rollback);
+    assert(rollback.read is ConfirmedRollback && !rollback.reject_missing_lineage);
+    assert(!rollback.refresh_watch_on_rollback && (actual.refresh_watch_on_rollback <==> phase is Executing)); // checks startup_custody_plan_result with check_startup_custody_plan in fenced_timeout::startup_custody_plan_distinguishes_new_and_resumed_rollback
+    assert((actual.read is Recovery) <==> phase is Executing);
+    assert(actual.reject_missing_lineage <==> phase is Executing);
+}
+
 
 pub fn check_wall_budget(now_ms: i64, deadline_ms: i64) {
     let last = wall_budget_open(9, 10);

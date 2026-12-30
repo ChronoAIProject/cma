@@ -43,6 +43,12 @@ pub open spec fn rollback_phase_result(phase: OpExecPhase, result: bool) -> bool
     result <==> phase is FencingRollback
 }
 
+pub open spec fn startup_custody_plan_result(phase: OpExecPhase, plan: StartupCustodyPlan) -> bool {
+    &&& (plan.read is ConfirmedRollback <==> phase is FencingRollback)
+    &&& (plan.reject_missing_lineage <==> phase is Executing)
+    &&& (plan.refresh_watch_on_rollback <==> phase is Executing)
+}
+
 pub open spec fn wall_budget_open_result(now_ms: i64, deadline_ms: i64, result: bool) -> bool {
     result <==> now_ms < deadline_ms
 }

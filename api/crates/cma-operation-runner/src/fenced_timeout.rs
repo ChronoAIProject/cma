@@ -92,6 +92,40 @@ pub fn rollback_phase(phase: OpExecPhase) -> bool {
     matches!(phase, OpExecPhase::FencingRollback)
 }
 
+/// Read the custody record that corresponds to the phase at worker entry.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StartupCustodyRead {
+    Recovery,
+    ConfirmedRollback,
+}
+
+/// Custody reads and watch handling for one startup attempt.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StartupCustodyPlan {
+    pub read: StartupCustodyRead,
+    pub reject_missing_lineage: bool,
+    pub refresh_watch_on_rollback: bool,
+}
+
+/// Rule — A startup in execution reads recovery custody and can reject missing lineage. Only a new rollback installs a fresh watch.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_custody_plan_result(phase, result)))]
+pub fn startup_custody_plan(phase: OpExecPhase) -> StartupCustodyPlan {
+    match phase {
+        OpExecPhase::Executing => StartupCustodyPlan {
+            read: StartupCustodyRead::Recovery,
+            reject_missing_lineage: true,
+            refresh_watch_on_rollback: true,
+        },
+        OpExecPhase::FencingRollback => StartupCustodyPlan {
+            read: StartupCustodyRead::ConfirmedRollback,
+            reject_missing_lineage: false,
+            refresh_watch_on_rollback: false,
+        },
+    }
+}
+
 // Rule — A wall-clock budget is open up to and excluding its deadline.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures wall_budget_open_result(now_ms, deadline_ms, result)))]
 pub fn wall_budget_open(now_ms: i64, deadline_ms: i64) -> bool {

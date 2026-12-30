@@ -3,8 +3,8 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, SystemTime};
 
 use cma_operation_runner::fenced_timeout::{
-    phase_b_budget_ms, rollback_phase, startup_ready_action, startup_receipt_to_attach,
-    wall_budget_open, StartupReadyAction,
+    phase_b_budget_ms, startup_custody_plan, startup_ready_action, startup_receipt_to_attach,
+    wall_budget_open, StartupCustodyRead, StartupReadyAction,
 };
 use cma_operation_runner::receiver::{
     agent_candidate_claim_matches, agent_worker_status_matches, startup_receiver_owner_matches,
@@ -162,7 +162,7 @@ impl AgentOperationClaim {
         })
     }
 
-    // formal: blocked — Apply agent_worker_status_matches, watch receiver custody and use rollback_phase, wall_budget_open and FencedTimeoutGuard for timed startup effects. | sandbox::agent_worker_tests::first_message_contention_tests::completed_open_cannot_publish_after_parent_or_lease_custody_changes
+    // formal: blocked — Apply agent_worker_status_matches and startup_custody_plan before awaiting Store custody and tracking the receiver. Use wall_budget_open and FencedTimeoutGuard for timed effects. | sandbox::agent_worker_tests::first_message_contention_tests::completed_open_cannot_publish_after_parent_or_lease_custody_changes
     pub(in crate::sandbox::agent_worker) async fn execute(
         &self,
         worker: &AgentWorker,
@@ -211,18 +211,20 @@ impl AgentOperationClaim {
         let unavail = |msg: &str| SandboxStoreError::Unavailable(msg.into());
         let deadline = Instant::now() + ActiveOpLease::LEASE_DURATION / 2;
         let lease_reader = registered.startup_writes.scope(startup, scope_is_current);
+        let custody_plan = startup_custody_plan(ctx.lease.phase);
         let observe = async {
-            if rollback_phase(ctx.lease.phase) {
-                lease_reader.confirmed_rollback_lease(ctx).await
-            } else {
-                store.startup_recovery_custody(startup).await
+            match custody_plan.read {
+                StartupCustodyRead::Recovery => store.startup_recovery_custody(startup).await,
+                StartupCustodyRead::ConfirmedRollback => {
+                    lease_reader.confirmed_rollback_lease(ctx).await
+                }
             }
         };
         let Some(incumbent) = timeout_at(deadline, observe)
             .await
             .map_err(|_| unavail("Agent custody read expired"))??
         else {
-            let rej = ctx.lease.phase == OpExecPhase::Executing
+            let rej = custody_plan.reject_missing_lineage
                 && scope_is_current()
                 && store
                     .reject_startup_lineage(startup, scope_is_current)
@@ -302,7 +304,7 @@ impl AgentOperationClaim {
                     }
                 },
                 async |rollback| {
-                    if ctx.lease.phase == OpExecPhase::Executing {
+                    if custody_plan.refresh_watch_on_rollback {
                         let lease = timeout(ActiveOpLease::LEASE_DURATION / 2, lease_reader.confirmed_rollback_lease(rollback))
                             .await.map_err(|_| unavail("Agent rollback custody read expired"))??;
                         let Some(tracked) = lease.and_then(|l| track(l).ok()) else {
