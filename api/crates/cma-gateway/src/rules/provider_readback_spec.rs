@@ -22,4 +22,13 @@ pub open spec fn observed_expiry_rule(fraction: Option<&str>, observed: Option<i
     matches == (exact_time && exact_fraction)
 }
 
+pub open spec fn channel_credentials_rule(
+    agent: Option<&str>, route: Option<&str>, observed_agent: &str, observed_route: &str, matches: bool,
+) -> bool {
+    let retained_route = super::audit::field_text(route);
+    let route_matches = retained_route == Some(observed_route@)
+        || (retained_route is None && observed_route@.len() == 0);
+    matches == (super::audit::field_text(agent) == Some(observed_agent@) && route_matches)
+}
+
 }

@@ -1,4 +1,5 @@
 //! Exact provider relay and key-expiry observations.
+use super::audit::field_matches;
 use super::provider_keys::key_name_field;
 use super::transport::whole_second_fraction;
 
@@ -42,4 +43,21 @@ pub fn observed_expiry_matches(
         (Some(observed), Some(requested)) => observed == requested,
         _ => false,
     }
+}
+
+// Rule — A channel uses the retained credentials when the Agent hash matches and the Route key matches, with an empty observation for an absent Route key.
+#[cfg_attr(verus_keep_ghost, verus_spec(matches =>
+    ensures channel_credentials_rule(agent, route, observed_agent, observed_route, matches),
+))]
+pub fn channel_credentials_match(
+    agent: Option<&str>,
+    route: Option<&str>,
+    observed_agent: &str,
+    observed_route: &str,
+) -> bool {
+    field_matches(agent, Some(observed_agent))
+        && match route {
+            Some(route) => route == observed_route,
+            None => observed_route.is_empty(),
+        }
 }

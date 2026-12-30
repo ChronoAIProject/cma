@@ -14,7 +14,7 @@ impl BotWorker {
         if !created_channel_matches(
             &bot.record_id,
             &current.channel.record_id,
-            current.uses(&bot.resources.credentials),
+            channel_uses_credentials(&current, &bot.resources.credentials),
         ) {
             return Err(BotError::Unavailable);
         }
@@ -44,7 +44,7 @@ impl BotWorker {
             .configure_channel(bot, &current, &bot.resources.credentials, None, true)
             .await?;
         if !created_routes_match(
-            current.uses(&bot.resources.credentials),
+            channel_uses_credentials(&current, &bot.resources.credentials),
             bot.resources.route_id.as_deref(),
             &current.route_ids,
         ) {

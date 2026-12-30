@@ -1,4 +1,4 @@
-use cma_gateway::bot_worker::BotWorker;
+use cma_gateway::bot_worker::{channel_uses_credentials, BotWorker};
 use layer2_core::bots::{test_support as tests, *};
 use std::{
     sync::{Arc, Mutex},
@@ -48,7 +48,7 @@ fn channel_credential_readback_requires_exact_retained_fields() {
             route_key_hash: Some("unrelated-route-hash".into()),
             expires_at: Some("2030-01-01T00:00:00Z".into()),
         };
-        assert_eq!(observed.uses(&retained), expected);
+        assert_eq!(channel_uses_credentials(&observed, &retained), expected);
     }
 }
 
@@ -402,11 +402,10 @@ async fn rotation_recovers_lost_replies_without_revoking_retained_keys() {
         assert!(bot.work.is_none() && bot.resources.replacement.is_none());
         let remote = f.provider.0.lock().unwrap();
         assert_eq!(remote.keys.len(), 2);
-        assert!(remote
-            .channel
-            .as_ref()
-            .unwrap()
-            .uses(&bot.resources.credentials));
+        assert!(channel_uses_credentials(
+            remote.channel.as_ref().unwrap(),
+            &bot.resources.credentials,
+        ));
     }
 }
 

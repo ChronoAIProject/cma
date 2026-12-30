@@ -98,7 +98,10 @@ async fn generic_channel_creation_and_updates_never_send_native_platform_or_rout
         .create_with_admission("owner-token", &bot, &original, None, None)
         .await
         .unwrap();
-    assert!(created.uses(&bot.resources.credentials));
+    assert!(channel_uses_credentials(
+        &created,
+        &bot.resources.credentials
+    ));
     assert!(created.route_key_id.is_empty() && created.route_ids.is_empty());
     let disabled = client
         .configure_with_admission(

@@ -144,13 +144,14 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Run admitted Bot work through the owner-scoped execution port."
+text = "Run admitted Bot work through the owner-scoped execution port and compare retained channel credentials."
 items = [
     "bot_worker",
     "bot_worker::BotWorker",
     "bot_worker::BotWorker::new",
     "bot_worker::BotWorker::run",
     "bot_worker::BotWorker::run_due",
+    "bot_worker::channel_uses_credentials",
 ]
 
 [[package.metadata.cma.does]]

@@ -1,4 +1,5 @@
 use cma_gateway::bot_worker_rules::*;
+use cma_gateway::provider_readback::channel_credentials_match;
 use vstd::prelude::*;
 
 verus! {
@@ -91,6 +92,34 @@ pub fn check_created_routes(expected: &str, actual: &[String]) {
     let wrong_keys = created_routes_match(false, Some("route"), &route);
     let ghost meaning = observed == (actual.len() == 1 && actual@[0]@ == expected@);
     assert(meaning && !missing && empty && exact && !wrong_keys); // checks created_routes_rule with worker_cases::check_created_routes in bot_worker::creation_refuses_foreign_channel_and_unrequested_attached_routes
+}
+
+pub fn check_channel_credentials(
+    agent: Option<&str>, route: Option<&str>, observed_agent: &str, observed_route: &str,
+) {
+    let actual = channel_credentials_match(agent, route, observed_agent, observed_route);
+    let current = channel_credentials_match(Some("agent"), Some("route"), "agent", "route");
+    let connected = channel_credentials_match(Some("agent"), None, "agent", "");
+    let other_agent = channel_credentials_match(Some("agent"), Some("route"), "Agent", "route");
+    let other_route = channel_credentials_match(Some("agent"), Some("route"), "agent", "route ");
+    let unexpected_route = channel_credentials_match(Some("agent"), None, "agent", "route");
+    let missing_agent = channel_credentials_match(None, None, "", "");
+    proof {
+        reveal_strlit("agent");
+        reveal_strlit("Agent");
+        reveal_strlit("route");
+        reveal_strlit("route ");
+        reveal_strlit("");
+    }
+    let ghost correct_agent = match agent {
+        Some(hash) => hash@ == observed_agent@,
+        None => false,
+    };
+    let ghost correct_route = match route {
+        Some(key) => key@ == observed_route@,
+        None => observed_route@.len() == 0,
+    };
+    assert((actual == (correct_agent && correct_route)) && current && connected && !other_agent && !other_route && !unexpected_route && !missing_agent); // checks channel_credentials_rule with worker_cases::check_channel_credentials in bot_worker::channel_credential_readback_requires_exact_retained_fields
 }
 
 
