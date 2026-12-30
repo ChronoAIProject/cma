@@ -52,6 +52,8 @@ pub fn check_displaced_claim_action(scope: Option<&WorkScope<'_>>, member: &str,
     assert(child is Ignore);
     let plan = displaced_claim_action(scope, member, shard, kind);
     if let Some(assignment) = scope {
+        let assigned = assignment.accepts_placement(assignment.placement_revision, shard, shard);
+        assert(assignment.member_instance_id@ == member@ ==> (plan is Wake <==> assigned));
         assert(assignment.member_instance_id@ != member@ ==> !(plan is Wake));
         assert(buckets_sorted(assignment.buckets@) && assignment.member_instance_id@ == member@
             ==> (plan is Wake <==> bucket_has_shard(assignment.buckets@, shard, 0, assignment.buckets@.len() as int)));
@@ -283,7 +285,12 @@ pub fn check_worker_lease_acquisition(fixture: &ActiveOpLease, lease: &ActiveOpL
     });
 }
 
-pub fn fixture_receiver_claim(lease: &ActiveOpLease) -> ReceiverClaim<'_> {
+fn fixture_receiver_claim(lease: &ActiveOpLease) -> (claim: ReceiverClaim<'_>)
+    ensures claim.epoch == 4, match claim.target {
+        ReceiverQuiescence::Allocation { claim: Some((_, version)), .. } => version@ == "1"@,
+        _ => false,
+    }
+{
     ReceiverClaim {
         sandbox: "sandbox", resource: ReceiverResource::Sandbox,
         target: ReceiverQuiescence::Allocation { id: "allocation", claim: Some(("claim", "1")), controller: None },
@@ -819,6 +826,48 @@ spec fn observed_native_secrets(secrets: &[&str]) -> Seq<Seq<char>> {
     secrets@.map_values(|secret: &str| secret@)
 }
 
+proof fn native_label_views_agree(stored: &[(&str, &str)], receipt: &[(&str, &str)])
+    ensures cma_operation_runner::receiver::native_claim_label_result(stored, receipt, true)
+        <==> observed_native_labels(stored) =~= observed_native_labels(receipt),
+{
+    let left = observed_native_labels(stored);
+    let right = observed_native_labels(receipt);
+    if cma_operation_runner::receiver::native_claim_label_result(stored, receipt, true) {
+        assert(left =~= right) by {
+            assert forall |i: int| 0 <= i < left.len() implies left[i] == right[i] by {
+                assert((stored[i].0@, stored[i].1@) == (receipt[i].0@, receipt[i].1@));
+            }
+        }
+    }
+    if left =~= right {
+        assert forall |i: int| 0 <= i < stored@.len() implies
+            ((#[trigger] stored[i]).0@, stored[i].1@) == ((#[trigger] receipt[i]).0@, receipt[i].1@) by {
+            assert(left[i] == right[i]);
+        }
+    }
+}
+
+proof fn native_secret_views_agree(stored: &[&str], receipt: &[&str])
+    ensures cma_operation_runner::receiver::native_claim_secrets_result(stored, receipt, true)
+        <==> observed_native_secrets(stored) =~= observed_native_secrets(receipt),
+{
+    let left = observed_native_secrets(stored);
+    let right = observed_native_secrets(receipt);
+    if cma_operation_runner::receiver::native_claim_secrets_result(stored, receipt, true) {
+        assert(left =~= right) by {
+            assert forall |i: int| 0 <= i < left.len() implies left[i] == right[i] by {
+                assert(stored[i]@ == receipt[i]@);
+            }
+        }
+    }
+    if left =~= right {
+        assert forall |i: int| 0 <= i < stored@.len() implies
+            (#[trigger] stored[i])@ == (#[trigger] receipt[i])@ by {
+            assert(left[i] == right[i]);
+        }
+    }
+}
+
 spec fn observed_native_policies(stored: NativeClaimPolicies<'_>, receipt: NativeClaimPolicies<'_>) -> bool {
     &&& stored.cold_canary == receipt.cold_canary && stored.pool_generation == receipt.pool_generation
     &&& stored.image@ == receipt.image@ && stored.cpu_millis == receipt.cpu_millis && stored.memory_mib == receipt.memory_mib
@@ -832,6 +881,14 @@ spec fn observed_native_policies(stored: NativeClaimPolicies<'_>, receipt: Nativ
         (None, None) => true,
         _ => false,
     }
+}
+
+proof fn native_policy_views_agree(stored: NativeClaimPolicies<'_>, receipt: NativeClaimPolicies<'_>)
+    ensures cma_operation_runner::receiver::native_claim_policies_result(stored, receipt, true)
+        <==> observed_native_policies(stored, receipt),
+{
+    native_label_views_agree(stored.image_labels, receipt.image_labels);
+    native_secret_views_agree(stored.image_pull_secrets, receipt.image_pull_secrets);
 }
 
 pub fn check_native_claim_home_policy(stored: NativeClaimHomePolicy<'_>, receipt: NativeClaimHomePolicy<'_>) {
@@ -854,6 +911,7 @@ pub fn check_native_claim_labels(stored: &[(&str, &str)], receipt: &[(&str, &str
     let exact = native_claim_labels_match(one, one);
     assert(exact);
     let matched = native_claim_labels_match(stored, receipt);
+    proof { native_label_views_agree(stored, receipt); }
     assert(matched <==> observed_native_labels(stored) =~= observed_native_labels(receipt));
 }
 
@@ -866,6 +924,7 @@ pub fn check_native_claim_secrets(stored: &[&str], receipt: &[&str]) {
     let exact = native_claim_secrets_match(one, one);
     assert(exact);
     let matched = native_claim_secrets_match(stored, receipt);
+    proof { native_secret_views_agree(stored, receipt); }
     assert(matched <==> observed_native_secrets(stored) =~= observed_native_secrets(receipt));
 }
 
@@ -877,6 +936,7 @@ pub fn check_native_claim_policies(stored: NativeClaimPolicies<'_>, receipt: Nat
     let exact = native_claim_policies_match(fixture, fixture);
     assert(exact);
     let matched = native_claim_policies_match(stored, receipt);
+    proof { native_policy_views_agree(stored, receipt); }
     assert(matched <==> observed_native_policies(stored, receipt));
 }
 
@@ -966,6 +1026,10 @@ pub fn check_receiver_native_claim(observed: ReceiverNativeClaim<'_>) {
         };
     assert(accepted ==> request_matches);
     let ghost policies_match = observed_native_policies(snapshot.stored_policies, snapshot.receipt_policies);
+    proof {
+        native_policy_views_agree(snapshot.stored_policies, snapshot.receipt_policies);
+        assert(request_matches <==> cma_operation_runner::receiver::native_claim_request_ids_result(stored_request, receipt_request, true));
+    }
     assert(accepted ==> policies_match);
     assert(!accepted ==> !same_sandbox || !request_matches || snapshot.stored.uid@ != snapshot.expected_uid@
         || snapshot.stored_version@ != snapshot.expected_version@ || snapshot.stored.uid@ != snapshot.receipt.uid@
