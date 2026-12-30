@@ -1,6 +1,68 @@
 //! Versioned recommended task inputs; compilation never executes inputs or fetches links.
 use std::collections::BTreeMap;
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("task_template_spec.rs");
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TaskTemplateKind {
+    Research,
+    Spreadsheet,
+    Document,
+    Website,
+    Code,
+    UnsupportedVersion,
+    UnknownTemplate,
+}
+
+// Rule — Versions 1 and 2 select a known template. Version 3 selects Website only.
+#[cfg_attr(verus_keep_ghost, verus_spec(kind => ensures task_template_kind_rule(id, version, kind)))]
+pub fn task_template_kind(id: &str, version: u32) -> TaskTemplateKind {
+    if !(version == 1 || version == 2 || (version == 3 && id == "website")) {
+        return TaskTemplateKind::UnsupportedVersion;
+    }
+    if id == "research" {
+        TaskTemplateKind::Research
+    } else if id == "spreadsheet" {
+        TaskTemplateKind::Spreadsheet
+    } else if id == "document" {
+        TaskTemplateKind::Document
+    } else if id == "website" {
+        TaskTemplateKind::Website
+    } else if id == "code" {
+        TaskTemplateKind::Code
+    } else {
+        TaskTemplateKind::UnknownTemplate
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TaskTemplateField {
+    Missing,
+    Placeholder,
+    TooLarge,
+    Accepted,
+}
+
+// Rule — Refuse an empty field before a placeholder, and a placeholder before the UTF-8 byte limit.
+#[allow(clippy::needless_as_bytes)]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures task_template_field_rule(value, placeholder, limit, result)))]
+pub fn task_template_field(value: &str, placeholder: &str, limit: usize) -> TaskTemplateField {
+    if value.is_empty() {
+        TaskTemplateField::Missing
+    } else if value == placeholder {
+        TaskTemplateField::Placeholder
+    } else if value.as_bytes().len() > limit {
+        TaskTemplateField::TooLarge
+    } else {
+        TaskTemplateField::Accepted
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("{code}")]
 pub struct TaskTemplateError {
@@ -21,20 +83,21 @@ pub fn compile_task_template(
     max_message_bytes: usize,
 ) -> Result<String, TaskTemplateError> {
     let error = |code| TaskTemplateError::new(code, None);
-    if ![1, 2].contains(&version) && (id, version) != ("website", 3) {
-        return Err(error("task_template_version_unsupported"));
-    }
-    let required: &[(&str, &str)] = match id {
-        "research" => &[("topic", "[topic]")],
-        "spreadsheet" => &[("link", "[link]")],
-        "document" => &[
+    let kind = task_template_kind(id, version);
+    let required: &[(&str, &str)] = match kind {
+        TaskTemplateKind::Research => &[("topic", "[topic]")],
+        TaskTemplateKind::Spreadsheet => &[("link", "[link]")],
+        TaskTemplateKind::Document => &[
             ("type", "[type of document]"),
             ("subject", "[subject]"),
             ("audience", "[audience]"),
         ],
-        "website" => &[("project", "[project]")],
-        "code" => &[("language", "[language]"), ("behavior", "[does what]")],
-        _ => return Err(error("task_template_id_unknown")),
+        TaskTemplateKind::Website => &[("project", "[project]")],
+        TaskTemplateKind::Code => &[("language", "[language]"), ("behavior", "[does what]")],
+        TaskTemplateKind::UnsupportedVersion => {
+            return Err(error("task_template_version_unsupported"))
+        }
+        TaskTemplateKind::UnknownTemplate => return Err(error("task_template_id_unknown")),
     };
     if fields
         .keys()
@@ -47,20 +110,21 @@ pub fn compile_task_template(
             .get(name)
             .map(|value| value.trim())
             .unwrap_or_default();
-        if value.is_empty() {
-            return Err(TaskTemplateError::new(
-                "task_template_field_required",
-                Some(name),
-            ));
-        }
-        if value == placeholder {
-            return Err(TaskTemplateError::new(
-                "task_template_field_placeholder",
-                Some(name),
-            ));
-        }
-        if value.len() > max_message_bytes {
-            return Err(error("task_template_message_too_large"));
+        match task_template_field(value, placeholder, max_message_bytes) {
+            TaskTemplateField::Missing => {
+                return Err(TaskTemplateError::new(
+                    "task_template_field_required",
+                    Some(name),
+                ))
+            }
+            TaskTemplateField::Placeholder => {
+                return Err(TaskTemplateError::new(
+                    "task_template_field_placeholder",
+                    Some(name),
+                ))
+            }
+            TaskTemplateField::TooLarge => return Err(error("task_template_message_too_large")),
+            TaskTemplateField::Accepted => {}
         }
     }
     let value = |name: &str| fields[name].trim();

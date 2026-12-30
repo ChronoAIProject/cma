@@ -73,7 +73,22 @@ items = [
     "task_template::TaskTemplateError::code",
     "task_template::TaskTemplateError::field",
     "task_template::TaskTemplateError::new",
+    "task_template::TaskTemplateField",
+    "task_template::TaskTemplateField::Accepted",
+    "task_template::TaskTemplateField::Missing",
+    "task_template::TaskTemplateField::Placeholder",
+    "task_template::TaskTemplateField::TooLarge",
+    "task_template::TaskTemplateKind",
+    "task_template::TaskTemplateKind::Code",
+    "task_template::TaskTemplateKind::Document",
+    "task_template::TaskTemplateKind::Research",
+    "task_template::TaskTemplateKind::Spreadsheet",
+    "task_template::TaskTemplateKind::UnknownTemplate",
+    "task_template::TaskTemplateKind::UnsupportedVersion",
+    "task_template::TaskTemplateKind::Website",
     "task_template::compile_task_template",
+    "task_template::task_template_field",
+    "task_template::task_template_kind",
 ]
 
 [[package.metadata.cma.does]]

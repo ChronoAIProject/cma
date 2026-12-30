@@ -1,0 +1,7 @@
+--- a/src/task_template_spec.rs
++++ b/src/task_template_spec.rs
+@@ -8,3 +8,3 @@
+     match kind {
+-        TaskTemplateKind::UnsupportedVersion => !available,
++        TaskTemplateKind::UnsupportedVersion => !available || version == 3,
+         TaskTemplateKind::UnknownTemplate => common && id@ != "research"@ && id@ != "spreadsheet"@

@@ -94,3 +94,6 @@ mod reply_preview;
 
 #[path = "boundary/title_sanitize.rs"]
 mod title_sanitize;
+
+#[path = "boundary/task_template.rs"]
+mod task_template;

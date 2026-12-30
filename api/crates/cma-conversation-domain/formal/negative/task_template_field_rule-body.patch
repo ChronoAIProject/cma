@@ -1,0 +1,7 @@
+--- a/src/task_template.rs
++++ b/src/task_template.rs
+@@ -58,3 +58,3 @@
+         TaskTemplateField::Placeholder
+-    } else if value.as_bytes().len() > limit {
++    } else if value.as_bytes().len() >= limit {
+         TaskTemplateField::TooLarge

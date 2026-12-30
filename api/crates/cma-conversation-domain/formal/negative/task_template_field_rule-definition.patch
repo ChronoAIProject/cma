@@ -1,0 +1,7 @@
+--- a/src/task_template_spec.rs
++++ b/src/task_template_spec.rs
+@@ -26,3 +26,3 @@
+         TaskTemplateField::Placeholder => content && !filled,
+-        TaskTemplateField::TooLarge => content && filled && !bounded,
++        TaskTemplateField::TooLarge => content && filled,
+         TaskTemplateField::Accepted => content && filled && bounded,
