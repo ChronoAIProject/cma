@@ -286,6 +286,27 @@ pub open spec fn contribution_fact_prefix(facts: Seq<String>, count: int) -> boo
     forall |i: int| 1 <= i < count ==> lex_before(encode_utf8(facts[i - 1]@), encode_utf8((#[trigger] facts[i])@))
 }
 
+pub proof fn contribution_fact_order_step(facts: Seq<String>, i: int, ordered: bool)
+    requires
+        1 <= i < facts.len(),
+        contribution_fact_prefix(facts, i),
+        ordered == lex_before(encode_utf8(facts[i - 1]@), encode_utf8(facts[i]@)),
+    ensures
+        ordered ==> contribution_fact_prefix(facts, i + 1),
+        !ordered ==> !contribution_fact_prefix(facts, facts.len() as int),
+{
+    if ordered {
+        assert forall |j: int| 1 <= j < i + 1 implies
+            lex_before(encode_utf8(facts[j - 1]@), encode_utf8((#[trigger] facts[j])@)) by {
+            if j < i {
+                assert(lex_before(encode_utf8(facts[j - 1]@), encode_utf8(facts[j]@)));
+            }
+        }
+    } else if contribution_fact_prefix(facts, facts.len() as int) {
+        assert(lex_before(encode_utf8(facts[i - 1]@), encode_utf8(facts[i]@)));
+    }
+}
+
 pub open spec fn revision_prefix(revisions: Seq<Number>, count: int) -> bool {
     forall |i: int| 0 <= i < count ==> {
         let value = (#[trigger] revisions[i]).0;
