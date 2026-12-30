@@ -103,3 +103,71 @@ pub fn event_index<'a>(
         introduced_binding,
     })
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct StateIndex<'a> {
+    pub agent: &'a str,
+    pub schema: i64,
+    pub revision: i64,
+    pub active: bool,
+}
+
+/// State storage represents at least one event and records the current active status.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures channel_usage_state_index_rule(agent, schema, revision, active, result)))]
+pub fn state_index(
+    agent: &str,
+    schema: i64,
+    revision: u64,
+    active: bool,
+) -> Option<StateIndex<'_>> {
+    let revision = state_revision(revision)?;
+    Some(StateIndex {
+        agent,
+        schema,
+        revision,
+        active,
+    })
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct RetainedUsageRead<'a> {
+    pub agent: &'a str,
+    pub newest_first: i32,
+    pub snapshot: bool,
+}
+
+/// Both reads target the same Agent under the caller's snapshot policy.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures channel_usage_read_plan_rule(agent, snapshot, result)))]
+pub fn retained_usage_read(agent: &str, snapshot: bool) -> RetainedUsageRead<'_> {
+    RetainedUsageRead {
+        agent,
+        newest_first: -1,
+        snapshot,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct HistoryQuery<'a> {
+    pub agent: &'a str,
+    pub after: i64,
+    pub predecessor: Option<i64>,
+    pub limit: i64,
+    pub oldest_first: i32,
+}
+
+/// Read the requested Agent's next revisions and the preceding event for a noninitial page.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures channel_usage_history_query_rule(agent, cursor, limit, result)))]
+pub fn history_query(agent: &str, cursor: u64, limit: u16) -> Option<HistoryQuery<'_>> {
+    let after = signed_value(cursor)?;
+    let (predecessor, limit) = history_window(after, limit);
+    Some(HistoryQuery {
+        agent,
+        after,
+        predecessor,
+        limit,
+        oldest_first: 1,
+    })
+}

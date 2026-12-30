@@ -1,0 +1,9 @@
+--- a/src/rules/channel_usage_spec.rs
++++ b/src/rules/channel_usage_spec.rs
+@@ -68,5 +68,5 @@
+     match result {
+         None => revision == 0 || revision > i64::MAX as u64,
+-        Some(index) => index.agent@ == agent@ && index.schema == schema && index.active == active
++        Some(index) => index.agent@ == agent@ && index.schema == schema
+             && index.revision > 0 && index.revision as int == revision as int,
+     }

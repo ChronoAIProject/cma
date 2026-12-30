@@ -2,8 +2,8 @@
 use crate::rules::{
     audit::{field_matches, replay_fields_match},
     channel_usage::{
-        binding_index_matches, channel_index_fields_match, event_index, history_window,
-        retained_usage_pair, state_revision, EventBinding,
+        binding_index_matches, channel_index_fields_match, event_index, history_query,
+        retained_usage_pair, retained_usage_read, state_index, EventBinding, HistoryQuery,
     },
 };
 use cma_kit_mongo::record_bson;
@@ -121,21 +121,27 @@ fn event_index_text(row: &Document) -> [Option<&str>; 3] {
     ]
 }
 
-// formal: blocked — Validate and encode the retained state. | mongodb::bson::doc! and the Layer 2 Serde aggregate | rules::channel_usage::state_revision proves the exact positive BSON long. | channel_usage_records::channel_usage_state_requires_a_positive_bson_long
+// formal: blocked — Validate and encode the retained state. | mongodb::bson::doc! and the Layer 2 Serde aggregate | rules::channel_usage::state_index proves the Agent identity, schema, positive revision and active tag. | channel_usage_records::channel_usage_state_requires_a_positive_bson_long
 pub fn state_document(
     stored: &StoredAgentChannelUsage,
     schema_version: i64,
 ) -> Result<Document, SandboxStoreError> {
     stored.state.validate()?;
-    let revision = state_revision(stored.state.revision).ok_or_else(corrupt)?;
+    let index = state_index(
+        stored.state.creation.agent_id.as_str(),
+        schema_version,
+        stored.state.revision,
+        !stored.state.active_bindings.is_empty(),
+    )
+    .ok_or_else(corrupt)?;
     Ok(doc! {
-        "_id":stored.state.creation.agent_id.as_str(), "document_schema_version":schema_version,
-        "revision":revision, "active":!stored.state.active_bindings.is_empty(),
+        "_id":index.agent, "document_schema_version":index.schema,
+        "revision":index.revision, "active":index.active,
         "record":record_bson(stored).map_err(|_| corrupt())?,
     })
 }
 
-// formal: blocked — Decode the retained state and compare its index. | mongodb::bson::Document and Serde decoding | rules::channel_usage::state_revision and channel_index_fields_match and rules::audit::field_matches prove the valid revision and exact index comparison. | channel_usage_records::channel_usage_state_requires_a_positive_bson_long
+// formal: blocked — Decode the retained state and compare its index. | mongodb::bson::Document and Serde decoding | rules::channel_usage::state_index and channel_index_fields_match and rules::audit::field_matches prove the valid revision and exact index comparison. | channel_usage_records::channel_usage_state_requires_a_positive_bson_long
 pub fn read_state(
     document: &Document,
     schema_version: i64,
@@ -147,13 +153,11 @@ pub fn read_state(
         document.get_i64("document_schema_version").ok(),
         schema_version,
         document.get_i64("revision").ok(),
-        stored.state.revision as i64,
+        expected.get_i64("revision").map_err(|_| corrupt())?,
         document.get_bool("active").ok(),
         expected.get_bool("active").ok(),
-    ) || !field_matches(
-        document.get_str("_id").ok(),
-        Some(stored.state.creation.agent_id.as_str()),
-    ) {
+    ) || !field_matches(document.get_str("_id").ok(), expected.get_str("_id").ok())
+    {
         return Err(corrupt());
     }
     Ok(stored)
@@ -210,7 +214,7 @@ impl<'a> ChannelUsageRecords<'a> {
 
     /// History belongs to its original Agent incarnation, even after removal.
     /// Reading it supplies no current resource access or dispatch authority.
-    // formal: blocked — Read the state and latest event together. | mongodb::Collection, ClientSession and ReadConcern | rules::channel_usage::retained_usage_pair checks which rows must be present and rules::audit::field_matches checks their requested Agent identity. | channel_usage_records::channel_usage_readback_requires_both_records_and_the_requested_agent
+    // formal: blocked — Read the state and latest event together. | mongodb::Collection, ClientSession and ReadConcern | rules::channel_usage::{retained_usage_read, retained_usage_pair} prove the shared Agent, snapshot policy, descending revision and required row pairing. rules::audit::field_matches checks the requested Agent identity. | channel_usage_records::channel_usage_readback_requires_both_records_and_the_requested_agent
     pub async fn read_retained_state(
         &self,
         id: &AgentId,
@@ -220,8 +224,9 @@ impl<'a> ChannelUsageRecords<'a> {
         // Snapshot sessions add atClusterTime without overriding an inherited
         // majority level in the driver. Each read must select snapshot explicitly;
         // transaction callers leave their concern to start_transaction instead.
-        let query = self.states.find_one(doc! {"_id":id.as_str()});
-        let query = if snapshot {
+        let plan = retained_usage_read(id.as_str(), snapshot);
+        let query = self.states.find_one(doc! {"_id":plan.agent});
+        let query = if plan.snapshot {
             query.read_concern(ReadConcern::snapshot())
         } else {
             query
@@ -234,9 +239,9 @@ impl<'a> ChannelUsageRecords<'a> {
             .transpose()?;
         let query = self
             .events
-            .find_one(doc! {"agent_id":id.as_str()})
-            .sort(doc! {"revision":-1});
-        let query = if snapshot {
+            .find_one(doc! {"agent_id":plan.agent})
+            .sort(doc! {"revision":plan.newest_first});
+        let query = if plan.snapshot {
             query.read_concern(ReadConcern::snapshot())
         } else {
             query
@@ -250,15 +255,15 @@ impl<'a> ChannelUsageRecords<'a> {
         Ok(retained_usage_state(stored, latest, id)?)
     }
 
-    // formal: blocked — Read the page and its optional predecessor on the caller’s session. | mongodb::Collection, ClientSession and Cursor | rules::channel_usage::history_window proves predecessor selection and the exact one-row lookahead. | channel_usage_records::channel_usage_history_page_pins_predecessor_and_lookahead
+    // formal: blocked — Read the page and its optional predecessor on the caller’s session. | mongodb::Collection, ClientSession and Cursor | rules::channel_usage::history_query proves the selected Agent, cursor, predecessor, ascending order and exact one-row lookahead. | channel_usage_records::channel_usage_history_page_pins_predecessor_and_lookahead
     pub async fn read_history(
         &self,
         snapshot: &AgentChannelUsageSnapshot,
         page: &PageRequest,
         session: &mut ClientSession,
     ) -> Result<Page<ChannelUsageEvent>, UsageError> {
-        let (preceding, filter, limit) =
-            history_documents(&snapshot.state.creation.agent_id, page)?;
+        let query = usage_history_query(&snapshot.state.creation.agent_id, page)?;
+        let (preceding, filter, limit) = render_history_documents(query);
         let preceding = match preceding {
             None => None,
             Some(filter) => self
@@ -273,7 +278,7 @@ impl<'a> ChannelUsageRecords<'a> {
         let mut rows = self
             .events
             .find(filter)
-            .sort(doc! {"revision":1})
+            .sort(doc! {"revision":query.oldest_first})
             .limit(limit)
             .session(&mut *session)
             .await?;
@@ -295,18 +300,32 @@ impl<'a> ChannelUsageRecords<'a> {
 }
 
 /// Build the exact predecessor and ascending page filters used by Channel history.
-// formal: blocked — Render the exclusive revision filter and optional predecessor to BSON. | mongodb::bson::doc! and the Layer 2 cursor decoder | rules::channel_usage::history_window proves the exact predecessor and lookahead. | channel_usage_records::channel_usage_history_page_pins_predecessor_and_lookahead
+// formal: blocked — Render the exclusive revision filter and optional predecessor to BSON. | mongodb::bson::doc! and the Layer 2 cursor decoder | rules::channel_usage::history_query proves the exact scope, exclusive revisions, predecessor and lookahead. | channel_usage_records::channel_usage_history_page_pins_predecessor_and_lookahead
 pub fn history_documents(
     id: &AgentId,
     page: &PageRequest,
 ) -> Result<(Option<Document>, Document, i64), SandboxStoreError> {
-    let cursor = channel_usage_cursor(page)? as i64;
-    let (preceding, limit) = history_window(cursor, page.limit);
-    Ok((
-        preceding.map(|revision| doc! {"agent_id":id.as_str(),"revision":revision}),
-        doc! {"agent_id":id.as_str(),"revision":{"$gt":cursor}},
-        limit,
-    ))
+    usage_history_query(id, page).map(render_history_documents)
+}
+
+// formal: blocked — Decode the Layer 2 page cursor before constructing the query. | Layer 2 decimal cursor parsing | rules::channel_usage::history_query proves the signed revision and one-row lookahead after parsing. | channel_usage_records::channel_usage_history_page_pins_predecessor_and_lookahead
+fn usage_history_query<'a>(
+    id: &'a AgentId,
+    page: &PageRequest,
+) -> Result<HistoryQuery<'a>, SandboxStoreError> {
+    let cursor = channel_usage_cursor(page)?;
+    history_query(id.as_str(), cursor, page.limit).ok_or(SandboxStoreError::InvalidPage)
+}
+
+// formal: blocked — Render the prepared selector plan. | mongodb::bson::doc! | rules::channel_usage::history_query proves when a predecessor filter exists and its exact revision. | channel_usage_records::channel_usage_history_page_pins_predecessor_and_lookahead
+fn render_history_documents(query: HistoryQuery<'_>) -> (Option<Document>, Document, i64) {
+    (
+        query
+            .predecessor
+            .map(|revision| doc! {"agent_id":query.agent,"revision":revision}),
+        doc! {"agent_id":query.agent,"revision":{"$gt":query.after}},
+        query.limit,
+    )
 }
 
 // formal: no decision — Supply the three fixed Channel history index definitions to startup.

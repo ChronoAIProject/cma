@@ -62,4 +62,34 @@ pub open spec fn channel_usage_event_index_rule(
     }
 }
 
+pub open spec fn channel_usage_state_index_rule(
+    agent: &str, schema: i64, revision: u64, active: bool, result: Option<StateIndex>,
+) -> bool {
+    match result {
+        None => revision == 0 || revision > i64::MAX as u64,
+        Some(index) => index.agent@ == agent@ && index.schema == schema && index.active == active
+            && index.revision > 0 && index.revision as int == revision as int,
+    }
+}
+
+pub open spec fn channel_usage_read_plan_rule(
+    agent: &str, snapshot: bool, result: RetainedUsageRead,
+) -> bool {
+    result.agent@ == agent@ && result.newest_first == -1 && result.snapshot == snapshot
+}
+
+pub open spec fn channel_usage_history_query_rule(
+    agent: &str, cursor: u64, limit: u16, result: Option<HistoryQuery>,
+) -> bool {
+    match result {
+        None => cursor > i64::MAX as u64,
+        Some(query) => query.agent@ == agent@ && query.after as int == cursor as int
+            && query.limit as int - limit as int == 1 && query.oldest_first == 1
+            && match query.predecessor {
+                None => cursor == 0,
+                Some(revision) => cursor > 0 && revision as int == cursor as int,
+            },
+    }
+}
+
 }

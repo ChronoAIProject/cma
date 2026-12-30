@@ -102,4 +102,43 @@ pub fn check_channel_usage_event_index(revision: u64, binding: EventBinding<'_>)
         && (used matches Some(row) && row.introduced_binding is None)); // checks channel_usage_event_index_rule with channel_usage_cases::check_channel_usage_event_index in channel_usage_records::channel_usage_event_index_requires_exact_typed_fields
 }
 
+pub fn check_channel_usage_state_index(agent: &str, schema: i64, revision: u64, active: bool) {
+    let actual = state_index(agent, schema, revision, active);
+    let retained = state_index("agent", 12, 9, false);
+    let refused = state_index("agent", 12, 0, true);
+    assert((match actual {
+        Some(index) => index.agent@ == agent@ && index.schema == schema && index.active == active
+            && index.revision > 0 && index.revision as int == revision as int,
+        None => revision == 0 || revision > 9_223_372_036_854_775_807u64,
+    }) && (retained matches Some(index) && index.agent@ == "agent"@
+        && index.schema == 12 && index.revision == 9 && !index.active)
+        && refused is None); // checks channel_usage_state_index_rule with channel_usage_cases::check_channel_usage_state_index in channel_usage_records::channel_usage_state_requires_a_positive_bson_long
+}
+
+pub fn check_channel_usage_read_plan(agent: &str, snapshot: bool) {
+    let actual = retained_usage_read(agent, snapshot);
+    let standalone = retained_usage_read("agent-one", true);
+    let transaction = retained_usage_read("agent-two", false);
+    assert(actual.agent@ == agent@ && actual.newest_first < 0 && actual.snapshot == snapshot
+        && standalone.agent@ == "agent-one"@ && standalone.newest_first == -1 && standalone.snapshot
+        && transaction.agent@ == "agent-two"@ && transaction.newest_first == -1 && !transaction.snapshot); // checks channel_usage_read_plan_rule with channel_usage_cases::check_channel_usage_read_plan in channel_usage_records::channel_usage_readback_requires_both_records_and_the_requested_agent
+}
+
+pub fn check_channel_usage_history_query(agent: &str, cursor: u64, limit: u16) {
+    let actual = history_query(agent, cursor, limit);
+    let initial = history_query("agent", 0, 1);
+    let next = history_query("agent", 7, 10);
+    let reserved = history_query("agent", u64::MAX, 1);
+    let ghost exact = match actual {
+        None => cursor > 9_223_372_036_854_775_807u64,
+        Some(query) => query.agent@ == agent@ && query.after as int == cursor as int
+            && query.limit as int == limit as int + 1 && query.oldest_first == 1
+            && (if cursor > 0 { query.predecessor == Some(query.after) } else { query.predecessor is None }),
+    };
+    assert(exact && (initial matches Some(query) && query.predecessor is None && query.limit == 2)
+        && (next matches Some(query) && query.agent@ == "agent"@ && query.after == 7
+            && query.predecessor == Some(7_i64) && query.limit == 11 && query.oldest_first == 1)
+        && reserved is None); // checks channel_usage_history_query_rule with channel_usage_cases::check_channel_usage_history_query in channel_usage_records::channel_usage_history_page_pins_predecessor_and_lookahead
+}
+
 }
