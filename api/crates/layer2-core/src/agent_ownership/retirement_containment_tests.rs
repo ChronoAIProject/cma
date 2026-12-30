@@ -8,6 +8,44 @@ use std::{
 };
 
 #[tokio::test(start_paused = true)]
+async fn retirement_replays_only_the_original_authoritys_cached_settlement() {
+    let store = Arc::new(Store::default());
+    let manager = manager(store.clone(), false, 1).await;
+    let id = AgentId("retiring".into());
+    let old = manager.acquire(&id).await.unwrap().unwrap();
+    let receiver = Receiver::install(&old, "receiver", false);
+    let independent = Authority::new(old.token.clone(), old.established_deadline().unwrap());
+
+    assert_eq!(
+        manager.retirement_background(&independent).await,
+        Err(OwnershipError::Stale)
+    );
+    assert_eq!(receiver.calls.load(Ordering::SeqCst), 0);
+    assert_eq!(store.release_calls.load(Ordering::SeqCst), 0);
+
+    assert_eq!(
+        manager.retirement_background(&old).await,
+        Ok(Some(Settlement::Released))
+    );
+    let replacement = manager.acquire(&id).await.unwrap().unwrap();
+    assert!(replacement.token.epoch > old.token.epoch);
+    assert_eq!(
+        manager.retirement_background(&old).await,
+        Ok(Some(Settlement::Released))
+    );
+    assert_eq!(
+        manager.retirement_background(&independent).await,
+        Err(OwnershipError::Stale)
+    );
+    assert_eq!(receiver.calls.load(Ordering::SeqCst), 1);
+    assert_eq!(store.release_calls.load(Ordering::SeqCst), 1);
+    assert!(Arc::ptr_eq(
+        &manager.local(&id).await.unwrap(),
+        &replacement
+    ));
+}
+
+#[tokio::test(start_paused = true)]
 async fn released_cancelled_owner_wakes_recovery_once_after_settlement() {
     let store = Arc::new(Store::default());
     let manager = manager(store.clone(), false, 2).await;
