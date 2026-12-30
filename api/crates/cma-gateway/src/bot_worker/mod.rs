@@ -1,4 +1,7 @@
 //! Run admitted Bot work through the execution port.
+use crate::rules::bot_worker_rules::{
+    bot_recovery, bot_renewal_due, reconcile_bot_route, BotRecovery,
+};
 use layer2_core::{
     bots::{
         Bot, BotChannelObservation, BotCredentialSet, BotError, BotExternal, BotKeyRole,
@@ -22,6 +25,7 @@ pub struct BotWorker {
 impl BotWorker {
     /// A previously admitted Bot renews its own expiring credentials. Adapters
     /// still verify the owner's current authority before each provider effect.
+    // Proof open — The renewal window is verified. The saved Bot state, SystemTime and service readback still need correspondence.
     pub async fn run_due(&self, id: &str) -> Result<(), BotError> {
         let bot = self
             .service
@@ -33,21 +37,22 @@ impl BotWorker {
                 .duration_since(SystemTime::UNIX_EPOCH)
                 .map_err(|_| BotError::Unavailable)?
                 .as_secs();
-            if !matches!(bot.state, BotState::Active | BotState::Disabled)
-                || bot
-                    .resources
+            if !bot_renewal_due(
+                matches!(bot.state, BotState::Active | BotState::Disabled),
+                now,
+                bot.resources
                     .credentials
                     .expires_at
                     .as_deref()
-                    .and_then(seconds_from_rfc3339)
-                    .is_none_or(|expiry| expiry > now.saturating_add(3 * 24 * 60 * 60))
-            {
+                    .and_then(seconds_from_rfc3339),
+            ) {
                 return Ok(());
             }
             self.service.renew_for_worker(id, bot.owner).await?;
         }
         self.run(id).await
     }
+    // formal: no decision — Keep the supplied service, execution port and holder.
     pub fn new(service: Arc<BotService>, provider: Arc<dyn BotExternal>, holder: String) -> Self {
         Self {
             service,
@@ -55,6 +60,7 @@ impl BotWorker {
             holder,
         }
     }
+    // Proof open — The failure plan is verified. Legacy BotOperation and the async service and provider calls still need dispatch correspondence.
     pub async fn run(&self, id: &str) -> Result<(), BotError> {
         let Some(mut bot) = self
             .service
@@ -73,30 +79,35 @@ impl BotWorker {
         if let Err(error) = result {
             // A rejected revision fence belongs to another worker. Never issue
             // compensating effects from this stale copy of the aggregate.
-            if error == BotError::Conflict
-                || bot.work.as_ref().is_some_and(|work| work.effect.is_some())
-            {
-                return Err(error);
-            }
-            if operation == BotOperation::Create {
-                self.service.begin_cleanup(&mut bot, &self.holder).await?;
-                // Keep admission failures reviewable and cleanup durable. The
-                // next claim waits for in-flight dependency deadlines to settle.
-                self.service
-                    .defer(&mut bot, &self.holder, "cleanup_pending", 120)
-                    .await?;
-            } else {
-                self.service
-                    .retry(&mut bot, &self.holder, "dependency_retry")
-                    .await?;
+            match bot_recovery(
+                error == BotError::Conflict,
+                bot.work.as_ref().is_some_and(|work| work.effect.is_some()),
+                operation == BotOperation::Create,
+            ) {
+                BotRecovery::Preserve => return Err(error),
+                BotRecovery::CleanupCreation {
+                    step,
+                    defer_seconds,
+                } => {
+                    self.service.begin_cleanup(&mut bot, &self.holder).await?;
+                    // The next claim waits for in-flight dependency deadlines to settle.
+                    self.service
+                        .defer(&mut bot, &self.holder, step, defer_seconds)
+                        .await?;
+                }
+                BotRecovery::Retry { step } => {
+                    self.service.retry(&mut bot, &self.holder, step).await?;
+                }
             }
             return Err(error);
         }
         Ok(())
     }
+    // formal: no decision — Forward the Bot, holder and step to the durable checkpoint.
     pub(super) async fn step(&self, bot: &mut Bot, step: &str) -> Result<(), BotError> {
         self.service.checkpoint(bot, &self.holder, step).await
     }
+    // Proof open — Route reconciliation uses a verified rule. The legacy BotOperation, channel credentials and awaited policy calls still need correspondence.
     async fn policy(&self, bot: &mut Bot, operation: BotOperation) -> Result<(), BotError> {
         self.step(bot, "read_channel").await?;
         let current = self
@@ -108,7 +119,7 @@ impl BotWorker {
             return Err(BotError::Unavailable);
         }
         let enabled = operation == BotOperation::Enable;
-        if enabled && bot.request.connection_ref.is_none() {
+        if reconcile_bot_route(enabled, bot.request.connection_ref.is_some()) {
             // Disabled renewal may have retained a key still used by an old
             // route. Reconcile that route before admitting any new messages.
             // A removed or transferred route leaves this Bot disabled.
@@ -156,10 +167,12 @@ impl BotWorker {
 }
 
 impl BotWorker {
+    // formal: no decision — Forward the Bot, holder and step to the durable effect reservation.
     pub(super) async fn effect(&self, bot: &mut Bot, step: &str) -> Result<(), BotError> {
         self.service.reserve_effect(bot, &self.holder, step).await
     }
 
+    // formal: no decision — Forward the settled Bot and holder to the durable service.
     pub(super) async fn settled(&self, bot: &mut Bot) -> Result<(), BotError> {
         self.service.settle_effect(bot, &self.holder).await
     }

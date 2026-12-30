@@ -1,13 +1,21 @@
 use super::*;
+use crate::rules::bot_worker_rules::{
+    created_channel_matches, created_routes_match, earlier_route_expiry,
+};
 
 impl BotWorker {
+    // Proof open — Channel and route readback rules are verified. Legacy credentials and awaited create, callback and attachment effects still need correspondence.
     pub(super) async fn create(&self, bot: &mut Bot) -> Result<(), BotError> {
         self.step(bot, "verify_external_bot").await?;
         self.provider.verify(bot).await?;
         let secrets = self.mint_pair(bot, false).await?;
         self.effect(bot, "create_channel").await?;
         let current = self.provider.create_channel(bot, &secrets).await?;
-        if !current.uses(&bot.resources.credentials) || current.channel.record_id != bot.record_id {
+        if !created_channel_matches(
+            &bot.record_id,
+            &current.channel.record_id,
+            current.uses(&bot.resources.credentials),
+        ) {
             return Err(BotError::Unavailable);
         }
         bot.resources.channel = Some(current.channel.clone());
@@ -35,9 +43,11 @@ impl BotWorker {
             .provider
             .configure_channel(bot, &current, &bot.resources.credentials, None, true)
             .await?;
-        if !current.uses(&bot.resources.credentials)
-            || current.route_ids != bot.resources.route_id.iter().cloned().collect::<Vec<_>>()
-        {
+        if !created_routes_match(
+            current.uses(&bot.resources.credentials),
+            bot.resources.route_id.as_deref(),
+            &current.route_ids,
+        ) {
             return Err(BotError::Unavailable);
         }
         bot.resources.channel = Some(current.channel);
@@ -46,6 +56,7 @@ impl BotWorker {
             .complete(bot, &self.holder, BotState::Active)
             .await
     }
+    // Proof open — Earlier expiry is verified. The provider mint results, retained key fields, timestamp parsing and checkpoint order still need correspondence.
     pub(super) async fn mint_pair(
         &self,
         bot: &mut Bot,
@@ -74,7 +85,7 @@ impl BotWorker {
         // expiry so renewal can never extend the older key's apparent lifetime.
         let agent_expiry = seconds_from_rfc3339(&agent.expires_at).ok_or(BotError::Unavailable)?;
         let route_expiry = seconds_from_rfc3339(&route.expires_at).ok_or(BotError::Unavailable)?;
-        if route_expiry < agent_expiry {
+        if earlier_route_expiry(agent_expiry, route_expiry) {
             keys.expires_at = Some(route.expires_at);
         }
         self.settled(bot).await?;
@@ -84,6 +95,7 @@ impl BotWorker {
             route: Some(route.value),
         })
     }
+    // Proof open — The legacy Bot record and awaited provider inventory still need an exact route-key list and cleanup effect contract.
     pub(super) async fn cleanup(&self, bot: &mut Bot) -> Result<(), BotError> {
         self.step(bot, "recover_channel_for_deletion").await?;
         if let Some(channel) = self.provider.channel(bot).await? {
@@ -140,6 +152,7 @@ impl BotWorker {
         self.service.complete(bot, &self.holder, state).await
     }
 }
+// Proof open — Prove which field of the legacy mutable Bot is returned and preserve the missing replacement refusal.
 fn keys_mut(bot: &mut Bot, replacement: bool) -> Result<&mut BotCredentialSet, BotError> {
     if replacement {
         bot.resources.replacement.as_mut().ok_or(BotError::Conflict)
