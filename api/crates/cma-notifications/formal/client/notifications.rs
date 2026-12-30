@@ -12,7 +12,7 @@ pub fn check_audience() {
     let after_cutoff = audience_includes(Audience::Broadcast(20), "ada", Some(later));
     let foreign_row = audience_includes(Audience::Broadcast(20), "ada", Some(foreign));
     let direct = audience_includes(Audience::Direct("ada"), "ada", None);
-    assert(at_cutoff && !after_cutoff && !foreign_row && direct); // checks audience_includes_result with check_audience in audience_cutoff_checks_the_same_subject
+    assert(at_cutoff && !after_cutoff && !foreign_row && direct); // checks audience_includes_result with notifications::check_audience in audience_cutoff_checks_the_same_subject
 }
 
 pub fn check_visible() {
@@ -23,14 +23,14 @@ pub fn check_visible() {
     let at_expiry = visible(live, "ada", None, 40);
     let after_withdrawal = visible(withdrawn, "ada", None, 39);
     let foreign = visible(live, "ben", None, 39);
-    assert(before_expiry && !at_expiry && !after_withdrawal && !foreign); // checks visible_result with check_visible in visibility_stops_at_expiry_or_withdrawal
+    assert(before_expiry && !at_expiry && !after_withdrawal && !foreign); // checks visible_result with notifications::check_visible in visibility_stops_at_expiry_or_withdrawal
 }
 
 pub fn check_unread() {
     let covered = is_unread(10, 10, false);
     let marked = is_unread(12, 10, true);
     let unmarked = is_unread(11, 10, false);
-    assert(!covered && !marked && unmarked); // checks unread_result with check_unread in either_read_mark_covers_a_notification
+    assert(!covered && !marked && unmarked); // checks unread_result with notifications::check_unread in either_read_mark_covers_a_notification
 }
 
 pub fn check_read_through() {
@@ -39,7 +39,7 @@ pub fn check_read_through() {
     let stale = advance_read_through("ada", 10, InboxWatermark { subject: "ada", position: 8 }, 13);
     let future = advance_read_through("ada", 10, InboxWatermark { subject: "ada", position: 14 }, 13);
     let foreign = advance_read_through("ada", 10, InboxWatermark { subject: "ben", position: 12 }, 13);
-    assert(first == Some(10) && stale == Some(10) && future is None && foreign is None); // checks advance_read_through_result with check_read_through in read_all_preserves_later_arrivals
+    assert(first == Some(10) && stale == Some(10) && future is None && foreign is None); // checks advance_read_through_result with notifications::check_read_through in read_all_preserves_later_arrivals
 }
 
 pub fn check_presentation() {
@@ -51,7 +51,7 @@ pub fn check_presentation() {
     let both = PresentationTimes { browser: Some(55), key: Some(42) };
     let retried = plan_presentation(item, "ada", None, 80, CredentialClass::PersonBrowser, both);
     let expired = plan_presentation(item, "ada", None, 90, CredentialClass::PersonBrowser, both);
-    assert(key_first == (Presentation::Record { class: CredentialClass::Key, at: 42 }) && browser == (Presentation::Record { class: CredentialClass::PersonBrowser, at: 55 }) && retried == Presentation::Retain(55) && expired is Missing); // checks presentation_result with check_presentation in browser_receipt_survives_an_earlier_key_acknowledgement
+    assert(key_first == (Presentation::Record { class: CredentialClass::Key, at: 42 }) && browser == (Presentation::Record { class: CredentialClass::PersonBrowser, at: 55 }) && retried == Presentation::Retain(55) && expired is Missing); // checks presentation_result with notifications::check_presentation in browser_receipt_survives_an_earlier_key_acknowledgement
 }
 
 pub fn check_admin_send() {
@@ -65,7 +65,7 @@ pub fn check_admin_send() {
     let foreign_target = plan_admin_send(true, "ada", AdminTarget::Direct("ben"), count, Some(preview), 29);
     let send = plan_admin_send(true, "ada", target, count, Some(preview), 29);
     let ghost broadcasts_once = send == (AdminSend::Insert { audience: Audience::Broadcast(20) });
-    assert(forbidden is Forbidden && reconfirm is Reconfirm && expired is Reconfirm && foreign_target is Reconfirm && broadcasts_once); // checks admin_send_result with check_admin_send in admin_broadcast_requires_current_confirmation
+    assert(forbidden is Forbidden && reconfirm is Reconfirm && expired is Reconfirm && foreign_target is Reconfirm && broadcasts_once); // checks admin_send_result with notifications::check_admin_send in admin_broadcast_requires_current_confirmation
 }
 
 pub fn check_command_replay() {
@@ -78,7 +78,7 @@ pub fn check_command_replay() {
     let withdraw = CommandIdentity { operation: CommandOperation::Withdraw, ..identity };
     let independent = resolve_command_replay(withdraw, "original", record, 39);
     let ghost original_item = match replay { CommandReplay::Original(item) => item@ == "n7"@, _ => false };
-    assert(original_item && conflict is Conflict && expired is Fresh && independent is Fresh); // checks command_replay_result with check_command_replay in command_replay_returns_original_and_binds_payload
+    assert(original_item && conflict is Conflict && expired is Fresh && independent is Fresh); // checks command_replay_result with notifications::check_command_replay in command_replay_returns_original_and_binds_payload
 }
 
 pub fn check_event_delivery() {
@@ -89,7 +89,7 @@ pub fn check_event_delivery() {
     let muted = project_committed_event(unattended, "ada", true);
     let agent = project_committed_event(unattended, "ada", false);
     let sandbox = project_committed_event(failed, "ben", false);
-    assert(current is None && muted is None && agent is Some && agent->Some_0.event == unattended && agent->Some_0.recipient@ == "ada"@ && sandbox is Some && sandbox->Some_0.event == failed && sandbox->Some_0.recipient@ == "ben"@); // checks event_delivery_result with check_event_delivery in committed_events_keep_source_identity_and_respect_mutes
+    assert(current is None && muted is None && agent is Some && agent->Some_0.event == unattended && agent->Some_0.recipient@ == "ada"@ && sandbox is Some && sandbox->Some_0.event == failed && sandbox->Some_0.recipient@ == "ben"@); // checks event_delivery_result with notifications::check_event_delivery in committed_events_keep_source_identity_and_respect_mutes
 }
 
 }
