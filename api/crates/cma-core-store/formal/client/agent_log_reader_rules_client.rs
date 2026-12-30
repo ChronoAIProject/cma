@@ -826,7 +826,7 @@ pub fn check_reconciled_publication_predecessor(active: i64) {
     let first = publication_predecessor(0);
     let next = publication_predecessor(1);
     let final_seg = publication_predecessor(i64::MAX);
-    assert((result matches Some(prior) ==> prior as int + 1 == active as int) && first is None && next == Some(0) && final_seg == Some(i64::MAX - 1)); // checks reconciled_publication_predecessor with agent_log_reader_rules_client::check_reconciled_publication_predecessor in agent_log_strand_c::publication_readback_requires_exact_receipt_and_covering_head
+    assert((result matches Some(prior) ==> prior as int + 1 == active as int) && first is None && next == Some(0) && (final_seg matches Some(n) && n as int == i64::MAX as int - 1)); // checks reconciled_publication_predecessor with agent_log_reader_rules_client::check_reconciled_publication_predecessor in agent_log_strand_c::publication_readback_requires_exact_receipt_and_covering_head
 }
 
 pub fn check_reconciled_publication_seal(observed: (&str, &str, i64, i64),
