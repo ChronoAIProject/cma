@@ -32,8 +32,8 @@ pub fn check_key_read(current: bool, has_time: bool) {
         KeyRead::Refuse(reason) => reason@ == "worker key read barrier is unavailable"@,
         _ => false,
     };
-    assert((actual is Known) == current && (actual is History) == (!current && has_time)
-        && (known is Known) && (history is History) && exact); // checks key_read_rule with binding_key_cases::check_key_read in binding_documents::binding_key_barriers_require_exact_evidence
+    let ghost meaning = (actual is Known) == current && (actual is History) == (!current && has_time);
+    assert(meaning && (known is Known) && (history is History) && exact); // checks key_read_rule with binding_key_cases::check_key_read in binding_documents::binding_key_barriers_require_exact_evidence
 }
 
 pub fn check_history_barrier(has_time: bool) {
