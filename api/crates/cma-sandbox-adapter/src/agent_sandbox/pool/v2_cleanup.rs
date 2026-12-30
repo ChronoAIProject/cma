@@ -12,6 +12,7 @@ use super::{
     api_error, model, rejected, unavailable, AgentSandboxPools, Result, DIGEST_ANNOTATION,
     OWNER_LABEL,
 };
+use crate::aborted_cleanup_rules::{checkpoint_uid, owner_reference_uid, CheckpointUid};
 use crate::AdapterError;
 
 const SANDBOX_API_VERSION: &str = "agents.x-k8s.io/v1beta1";
@@ -374,49 +375,67 @@ fn require_uid_pvc(pvc: &k8s_openapi::api::core::v1::PersistentVolumeClaim) -> R
         .ok_or_else(|| rejected("Kubernetes PersistentVolumeClaim UID missing"))
 }
 
+// formal: core — Apply checkpoint_uid and format the provider refusal. | checkpoint_uid
 fn merge_uid(slot: &mut Option<String>, observed: &str, kind: &str) -> Result<()> {
-    match slot.as_deref() {
-        Some(existing) if existing != observed => {
-            Err(rejected(&format!("aborted {kind} UID mismatch")))
-        }
-        Some(_) => Ok(()),
-        None => {
-            *slot = Some(observed.to_owned());
+    match checkpoint_uid(slot.as_deref(), observed) {
+        CheckpointUid::Conflict => Err(rejected(&format!("aborted {kind} UID mismatch"))),
+        CheckpointUid::Keep => Ok(()),
+        CheckpointUid::Record(uid) => {
+            *slot = Some(uid.to_owned());
             Ok(())
         }
     }
 }
 
+// formal: blocked — Project Kubernetes DynamicObject owner references. | owner_reference_uid
 fn owner_ref_uid<'a>(
     obj: &'a DynamicObject,
     api_version: &str,
     kind: &str,
     name: &str,
 ) -> Option<&'a str> {
-    obj.metadata
-        .owner_references
-        .as_deref()?
-        .iter()
-        .find(|o| {
-            o.api_version == api_version && o.kind == kind && o.name == name && !o.uid.is_empty()
-        })
-        .map(|o| o.uid.as_str())
+    lookup_owner_uid(
+        obj.metadata.owner_references.as_deref().unwrap_or_default(),
+        api_version,
+        kind,
+        name,
+    )
 }
 
+// formal: blocked — Project Kubernetes PersistentVolumeClaim owner references. | owner_reference_uid
 fn owner_ref_uid_pvc<'a>(
     pvc: &'a k8s_openapi::api::core::v1::PersistentVolumeClaim,
     api_version: &str,
     kind: &str,
     name: &str,
 ) -> Option<&'a str> {
-    pvc.metadata
-        .owner_references
-        .as_deref()?
+    lookup_owner_uid(
+        pvc.metadata.owner_references.as_deref().unwrap_or_default(),
+        api_version,
+        kind,
+        name,
+    )
+}
+
+// formal: blocked — Convert the Kubernetes OwnerReference library fields into borrowed values. | owner_reference_uid
+fn lookup_owner_uid<'a>(
+    owners: &'a [k8s_openapi::apimachinery::pkg::apis::meta::v1::OwnerReference],
+    api_version: &str,
+    kind: &str,
+    name: &str,
+) -> Option<&'a str> {
+    let projected: Vec<_> = owners
         .iter()
-        .find(|o| {
-            o.api_version == api_version && o.kind == kind && o.name == name && !o.uid.is_empty()
+        .map(|o| {
+            (
+                o.api_version.as_str(),
+                o.kind.as_str(),
+                o.name.as_str(),
+                o.uid.as_str(),
+            )
         })
-        .map(|o| o.uid.as_str())
+        .collect();
+    owner_reference_uid(&projected, api_version, kind, name)
 }
 
 pub(super) fn foreground_delete_params(obj: &DynamicObject) -> Result<DeleteParams> {

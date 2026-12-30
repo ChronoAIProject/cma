@@ -1,0 +1,9 @@
+--- a/src/agent_sandbox/pool/aborted_cleanup_rules.rs
++++ b/src/agent_sandbox/pool/aborted_cleanup_rules.rs
+@@ -47,5 +47,5 @@
+                     && forall |j: int| 0 <= j < i ==> !owner_reference_matches(#[trigger] owners@[j], api_version, kind, name));
+             }
+-            return Some(uid);
++            return None;
+         }
+         index += 1;
