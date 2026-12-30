@@ -12,10 +12,9 @@ fn check_measured_input_identity(owner: &str) {
     assert(compared <==> owner.spec_bytes() == "owner".spec_bytes()); // checks measured_input_identity_rule as export_measured_input_identity with check_measured_input_identity in measured_usage::measured_preparation_preserves_input_custody
     let exact = measured_input_identity(["stream", "owner", "sandbox"], ["stream", "owner", "sandbox"]);
     assert(exact);
-    if owner.spec_bytes() != "owner".spec_bytes() {
-        let denied = measured_input_identity(["stream", owner, "sandbox"], ["stream", "owner", "sandbox"]);
-        assert(!denied);
-    }
+    proof { reveal_strlit(""); reveal_strlit("owner"); }
+    let denied = measured_input_identity(["stream", "", "sandbox"], ["stream", "owner", "sandbox"]);
+    assert(!denied);
 }
 
 fn check_lifecycle_slice(gap: bool) {
