@@ -46,8 +46,12 @@ pub fn check_title_visible_text(value: &str) {
         reveal_strlit("");
         reveal_strlit("#");
         reveal_strlit("界");
+        assert(""@.len() == 0);
         assert("#"@ =~= seq!['#']);
         assert("界"@ =~= seq!['界']);
+        assert("界"@[0] == '界');
+        assert(!'界'.is_whitespace());
+        assert forall |i: int| 0 <= i < "#"@.len() implies (#[trigger] "#"@[i]) == '#' by {};
     }
     assert((visible ==> value@.len() > 0) && !empty && !only_markup && text); // checks title_visible_text_rule with check_title_visible_text in title_sanitize::ornament_only_titles_have_no_visible_text
 }
