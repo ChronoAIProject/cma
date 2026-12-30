@@ -1,7 +1,6 @@
 //! Decisions for an effect attempt under a fenced deadline.
 
 mod context;
-pub mod control_retry;
 pub mod control_retry_custody;
 pub mod create_prepared;
 pub mod create_prepared_rules;
