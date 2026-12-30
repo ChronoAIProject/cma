@@ -17,7 +17,7 @@ use uuid::Uuid;
 
 use super::{ApplyError, MongoSandboxStore};
 
-pub(in crate::store) const FIELD: &str = "command_reconciliation_block_v1";
+pub(in crate::store) use cma_core_store::agent_commands::command_review::RECONCILIATION_MARKER as FIELD;
 const STOP_RESPONSE_FAILURE_CHECKED: &str = "stop_response_failure_checked";
 const STOP_RESPONSE_RECHECK: &str = "stop_response_recheck_reason";
 const RETRY_MINUTES: i32 = 1;
