@@ -1,0 +1,7 @@
+--- a/src/report_options_rules.rs
++++ b/src/report_options_rules.rs
+@@ -39,3 +39,3 @@
+     if let Some(value) = selected {
+-        OptionsRange::Selected(value)
++        OptionsRange::After(value)
+     } else if let Some(value) = after {

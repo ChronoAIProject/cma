@@ -10,6 +10,7 @@ mod report_admission;
 mod report_authority;
 mod report_chunk;
 mod report_finish;
+mod report_options;
 mod report_owner_allocation;
 mod report_snapshot;
 mod report_retirement;

@@ -172,6 +172,32 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Prepare bounded report option lookups from current directory authority and exact cursor coordinates."
+items = [
+    "report_options_rules",
+    "report_options_rules::OwnerOptionsSource",
+    "report_options_rules::OwnerOptionsSource::DirectorySearch",
+    "report_options_rules::OwnerOptionsSource::RetainedSearch",
+    "report_options_rules::OwnerOptionsSource::RetainedIds",
+    "report_options_rules::OwnerOptionsSource::DirectoryAndRetainedIds",
+    "report_options_rules::OptionsRange",
+    "report_options_rules::OptionsRange::Selected",
+    "report_options_rules::OptionsRange::Selected::0",
+    "report_options_rules::OptionsRange::After",
+    "report_options_rules::OptionsRange::After::0",
+    "report_options_rules::OptionsRange::All",
+    "report_options_rules::owner_options_source",
+    "report_options_rules::options_range",
+    "report_options_rules::options_access",
+    "report_options_rules::options_cursor",
+    "report_options_rules::options_regex_escape",
+    "report_options_rules::options_page_size",
+    "report_options_storage",
+    "report_options_storage::option_pipeline",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Validate retained report pointer custody and admission bounds."
 items = [
     "report_view_admission", "report_view_admission::ViewCapacity",

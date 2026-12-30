@@ -35,6 +35,7 @@ pub use store::usage_reports::chunk as report_chunk;
 mod report_finish_rules;
 #[cfg(feature = "reporting")]
 pub use store::usage_reports::finish as report_finish;
+pub mod report_options_rules;
 #[allow(dead_code)]
 mod report_owner_allocation_rules;
 #[cfg(feature = "reporting")]
@@ -78,10 +79,11 @@ mod store {
 #[cfg(feature = "reporting")]
 pub use store::usage_reports::{
     build_chart_totals, build_owner_chart_projections, build_ranked_projections, chart_documents,
-    control_fence, decode, encode, expires, now, optional_query_error, read_chart_projection,
-    read_owner_page, read_row, read_row_page, read_series, report_membership_pipeline,
-    snapshot as report_snapshot_storage, unavailable, validate_owner_page, Admission,
-    AdmissionRequest, ProjectionBatch, ProjectionManifest, TotalProjection, CONTROL, JOBS,
+    control_fence, decode, encode, expires, now, optional_query_error,
+    options as report_options_storage, read_chart_projection, read_owner_page, read_row,
+    read_row_page, read_series, report_membership_pipeline, snapshot as report_snapshot_storage,
+    unavailable, validate_owner_page, Admission, AdmissionRequest, ProjectionBatch,
+    ProjectionManifest, TotalProjection, CONTROL, JOBS,
 };
 
 #[cfg(feature = "reporting")]

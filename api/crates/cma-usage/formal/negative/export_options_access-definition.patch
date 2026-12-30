@@ -1,0 +1,7 @@
+--- a/src/report_options_rules_spec.rs
++++ b/src/report_options_rules_spec.rs
+@@ -24,3 +24,3 @@
+ pub open spec fn options_access_rule(admin: bool, result: Result<(), MetricsError>) -> bool {
+-    (result is Ok && admin) || (result matches Err(MetricsError::Forbidden) && !admin)
++    (result is Ok && admin) || (result is Err && !admin)
+ }
