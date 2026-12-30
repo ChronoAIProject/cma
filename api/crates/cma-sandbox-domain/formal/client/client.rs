@@ -51,6 +51,7 @@ mod runtime_generation_policy_client;
 mod resource_lineage_client;
 mod runtime_image_origin_client;
 mod runtime_loss_disposition_client;
+mod service_access_successor_client;
 mod session_client;
 mod runtime_update_records_client;
 mod runtime_activity_client;

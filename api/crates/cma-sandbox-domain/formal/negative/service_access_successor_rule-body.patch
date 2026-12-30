@@ -1,0 +1,7 @@
+--- a/src/credential/service_access_successor.rs
++++ b/src/credential/service_access_successor.rs
+@@ -162,4 +162,3 @@
+     };
+     service_scope_preserved(current_scope, next_scope)
+-        && next.key_generation >= current.key_generation
+ }

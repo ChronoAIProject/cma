@@ -1,0 +1,7 @@
+--- a/src/credential/service_access_successor_spec.rs
++++ b/src/credential/service_access_successor_spec.rs
+@@ -13,3 +13,3 @@
+ pub open spec fn service_ids_equality_rule(left: &[ServiceId], right: &[ServiceId], equal: bool) -> bool {
+-    equal == service_ids_match(left@, right@)
++    service_ids_match(left@, right@) ==> equal
+ }

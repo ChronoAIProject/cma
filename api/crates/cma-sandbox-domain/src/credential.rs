@@ -6,10 +6,24 @@ use cma_types::{ServiceId, SubjectId};
 
 pub use crate::RepositoryCredentialRequirement;
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
+mod service_access_successor;
+pub use service_access_successor::{
+    same_credential_source, same_service_grant, same_service_ids, service_access_successor_allowed,
+    service_scope_preserved,
+};
+
 /// Who owns credential rotation and provider revocation. Supplied values are
 /// delivered from encrypted custody; their issuer retains those responsibilities.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(
+    not(verus_keep_ghost),
+    serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)
+)]
 pub enum SandboxCredentialSource {
     #[default]
     Managed,
@@ -23,7 +37,10 @@ pub enum SandboxCredentialSource {
     Binding {
         binding_id: String,
         /// The immutable destination allowed to receive this supplied credential.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(
+            not(verus_keep_ghost),
+            serde(default, skip_serializing_if = "Option::is_none")
+        )]
         tool_endpoint: Option<String>,
     },
 }
@@ -95,8 +112,10 @@ impl SandboxCredentialSource {
 }
 
 /// Explicit owner authorization added after the immutable creation scope.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct SandboxServiceGrant {
     pub services: Vec<ServiceId>,
     pub authorized_by: SubjectId,
@@ -107,8 +126,10 @@ pub struct SandboxServiceGrant {
 
 pub use crate::credential_records::ServiceConnectionSelection;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct InitialServiceConnection {
     pub selection: ServiceConnectionSelection,
     pub requirement: RepositoryCredentialRequirement,
@@ -116,12 +137,17 @@ pub struct InitialServiceConnection {
 }
 
 /// The latest exact owner-approved scope, separate from immutable creation scope.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct SandboxServiceScopeRevision {
     pub revision: u64,
     pub services: Vec<ServiceId>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
     pub connection: Option<ServiceConnectionSelection>,
     pub authorized_by: SubjectId,
     pub authorized_at: String,
@@ -136,8 +162,10 @@ pub struct SandboxServiceScopeRevision {
 pub use crate::credential_records::SandboxCredentialAuthority;
 
 /// A provider key which must remain visible until revocation succeeds.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct SandboxRevokeDebt {
     pub provider_key_id: String,
     pub queued_at: String,
@@ -145,8 +173,10 @@ pub struct SandboxRevokeDebt {
 
 /// Provider sign-in state for profiles that use the owner's own model account.
 /// CMA records only the state; credential bytes stay inside the sandbox home.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(rename_all = "snake_case"))]
 pub enum SandboxSignInState {
     NotRequired,
     Required,
@@ -154,28 +184,45 @@ pub enum SandboxSignInState {
 }
 
 /// Durable, non-secret sandbox credential custody metadata.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct SandboxCredentialState {
-    #[serde(
-        default,
-        skip_serializing_if = "SandboxCredentialSource::is_default_managed"
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        serde(
+            default,
+            skip_serializing_if = "SandboxCredentialSource::is_default_managed"
+        )
     )]
     pub source: SandboxCredentialSource,
-    #[serde(default)]
+    #[cfg_attr(not(verus_keep_ghost), serde(default))]
     pub reaches: Vec<ServiceId>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        serde(default, skip_serializing_if = "Vec::is_empty")
+    )]
     pub service_grants: Vec<SandboxServiceGrant>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
     pub service_scope: Option<SandboxServiceScopeRevision>,
     /// Highest custody generation reserved for this sandbox.
     pub key_generation: u64,
     pub delivered: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
     pub current: Option<SandboxCredentialAuthority>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
     pub pending: Option<SandboxCredentialAuthority>,
-    #[serde(default)]
+    #[cfg_attr(not(verus_keep_ghost), serde(default))]
     pub revoke_debt: Vec<SandboxRevokeDebt>,
     pub sign_in: SandboxSignInState,
 }

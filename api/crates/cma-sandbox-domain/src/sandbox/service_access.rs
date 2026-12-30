@@ -105,16 +105,13 @@ impl<Request: ProviderRequest> Sandbox<Request> {
         Ok(Some(grant))
     }
 
+    // formal: core — Pass the original credential states and return the existing typed access refusal. | credential::service_access_successor_allowed
     pub fn validate_service_access_successor(&self, next: &Self) -> Result<(), SandboxModelError> {
-        if self.credential.source != next.credential.source
-            || self.credential.reaches != next.credential.reaches
-            || self.credential.service_grants != next.credential.service_grants
-            || self.credential.service_scope != next.credential.service_scope
-            || next.credential.key_generation < self.credential.key_generation
-        {
-            return Err(invalid_access());
+        if crate::credential::service_access_successor_allowed(&self.credential, &next.credential) {
+            Ok(())
+        } else {
+            Err(invalid_access())
         }
-        Ok(())
     }
 
     pub fn service_access_is_settled(&self) -> bool {

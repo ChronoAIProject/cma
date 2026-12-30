@@ -28,6 +28,7 @@ impl ServiceConnectionSelection {
 
 /// Non-secret evidence for one sandbox credential. For supplied credentials the
 /// key id is a hash receipt, state version is one and expiry is unknown (empty).
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
 #[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
