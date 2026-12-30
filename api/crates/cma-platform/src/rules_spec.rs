@@ -131,6 +131,16 @@ pub open spec fn heredoc_delimiter_bounds_rule(token: &[u8], result: (usize, usi
     &&& (!quoted ==> result.0 == 0 && result.1 == length)
 }
 
+pub open spec fn heredoc_ascii_space(byte: u8) -> bool {
+    byte == b' ' || byte == b'\t' || byte == b'\n' || byte == b'\x0c' || byte == b'\r'
+}
+
+pub open spec fn heredoc_token_end_rule(declaration: &[u8], result: usize) -> bool {
+    &&& result <= declaration@.len()
+    &&& result < declaration@.len() ==> heredoc_ascii_space(declaration@[result as int])
+    &&& forall|i: int| 0 <= i < result ==> !heredoc_ascii_space(#[trigger] declaration@[i])
+}
+
 pub open spec fn heredoc_terminator_rule(
     line: &[u8], delimiter: &[u8], strip_tabs: bool, result: bool,
 ) -> bool {
@@ -446,6 +456,11 @@ pub open spec fn range_bound_rule(millis: i64, audit: bool, result: BoundFields)
 
 pub open spec fn attribution_rule(revision: u64, metadata_revision: u64, result: bool) -> bool {
     result <==> revision == metadata_revision
+}
+
+pub open spec fn stored_settings_revision_rule(revision: i64, result: Option<u64>) -> bool {
+    &&& result is None <==> revision < 0
+    &&& result is Some ==> result->Some_0 as int == revision as int
 }
 
 pub open spec fn visitor_cap_rule(opt_in: bool, initial: u32, result: u32) -> bool {

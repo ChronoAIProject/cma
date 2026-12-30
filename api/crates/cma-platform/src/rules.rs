@@ -244,6 +244,23 @@ pub fn first_heredoc_marker(line: &[u8]) -> Option<usize> {
     None
 }
 
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures heredoc_token_end_rule(declaration, result)))]
+pub fn heredoc_token_end(declaration: &[u8]) -> usize {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= declaration.len(),
+            forall|i: int| 0 <= i < index ==> !heredoc_ascii_space(#[trigger] declaration@[i]),
+        decreases declaration.len() - index,
+    ))]
+    while index < declaration.len() {
+        if matches!(declaration[index], b' ' | b'\t' | b'\n' | b'\x0c' | b'\r') {
+            return index;
+        }
+        index += 1;
+    }
+    index
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures heredoc_delimiter_bounds_rule(token, result)))]
 pub fn heredoc_delimiter_bounds(token: &[u8]) -> (usize, usize) {
     let length = token.len();
@@ -899,6 +916,15 @@ pub fn activity_range_bound(millis: i64, audit: bool) -> BoundFields {
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures attribution_rule(revision, metadata_revision, result)))]
 pub fn attribution_applies(revision: u64, metadata_revision: u64) -> bool {
     revision == metadata_revision
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures stored_settings_revision_rule(revision, result)))]
+pub fn stored_settings_revision(revision: i64) -> Option<u64> {
+    if revision < 0 {
+        None
+    } else {
+        Some(revision as u64)
+    }
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures visitor_cap_rule(opt_in, initial, result)))]

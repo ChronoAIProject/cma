@@ -89,6 +89,21 @@ pub fn check_heredoc_delimiter_bounds(token: &[u8]) {
     assert(bounds.0 == 1 ==> token@[bounds.1 as int] == token@[0]);
 }
 
+pub fn check_heredoc_token_end(declaration: &[u8]) {
+    let followed: &[u8] = &[b'A', b'\x0b', b'B', b'\t', b'C'];
+    assert(followed@ =~= seq![b'A', b'\x0b', b'B', b'\t', b'C']);
+    assert(followed@[0] == b'A' && followed@[1] == b'\x0b' && followed@[2] == b'B');
+    assert(followed@[3] == b'\t' && followed@[4] == b'C');
+    let token_end = heredoc_token_end(followed);
+    assert(token_end == 3); // checks heredoc_token_end_rule with check_heredoc_token_end in profile_commands_preserve_byte_and_heredoc_boundaries
+    let empty: &[u8] = &[];
+    let empty_end = heredoc_token_end(empty);
+    assert(empty_end == 0);
+    let end = heredoc_token_end(declaration);
+    assert(end <= declaration@.len());
+    assert(end < declaration@.len() ==> matches!(declaration@[end as int], b' ' | b'\t' | b'\n' | b'\x0c' | b'\r'));
+}
+
 pub fn check_heredoc_terminator(line: &[u8], delimiter: &[u8], strip_tabs: bool) {
     let tabbed: &[u8] = &[b'\t', b'X'];
     let token: &[u8] = &[b'X'; 1];
@@ -616,6 +631,18 @@ pub fn check_attribution() {
     assert(same); // checks attribution_rule with check_attribution in settings_bson_masks_stale_attribution_and_has_a_separate_open_limit
     let old = attribution_applies(2, 1);
     assert(!old);
+}
+
+pub fn check_stored_settings_revision(revision: i64) {
+    let initial = stored_settings_revision(0);
+    assert(initial == Some(0)); // checks stored_settings_revision_rule with check_stored_settings_revision in settings_bson_masks_stale_attribution_and_has_a_separate_open_limit
+    let negative = stored_settings_revision(-1);
+    assert(negative is None);
+    let last = stored_settings_revision(i64::MAX);
+    assert(last == Some(9_223_372_036_854_775_807));
+    let result = stored_settings_revision(revision);
+    assert(result is None <==> revision < 0);
+    assert(result is Some ==> result->Some_0 as int == revision as int);
 }
 
 pub fn check_initial_cap() {
