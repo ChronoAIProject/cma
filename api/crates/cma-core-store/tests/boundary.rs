@@ -24,6 +24,8 @@ mod admission_names;
 mod admission_replay;
 #[path = "boundary/numbered_phase.rs"]
 mod numbered_phase;
+#[path = "boundary/operation_readback.rs"]
+mod operation_readback;
 #[path = "boundary/retirement_child_fence.rs"]
 mod retirement_child_fence;
 #[path = "boundary/retirement_credential_marker.rs"]

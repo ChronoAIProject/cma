@@ -11,7 +11,7 @@ pub mod executing_home_recovery;
 mod failed_admission;
 pub mod inactivity_precheck;
 pub mod legacy_sessions;
-mod operation_readback;
+pub mod operation_readback;
 mod records;
 pub mod retirement_child_fence;
 pub mod retirement_credential_marker;

@@ -1,0 +1,9 @@
+--- a/src/sandbox_storage/operation_readback/rules_spec.rs
++++ b/src/sandbox_storage/operation_readback/rules_spec.rs
+@@ -4,4 +4,4 @@
+     ) -> bool {
+-        full <==> kind is ProvisionSandbox || kind is ClaimPreparedSandbox
+-            || (kind is ReviveSandbox && phase is Executing)
++        kind is ProvisionSandbox || kind is ClaimPreparedSandbox
++            || (kind is ReviveSandbox && phase is Executing) ==> full
+     }

@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/operation_readback/rules.rs
++++ b/src/sandbox_storage/operation_readback/rules.rs
+@@ -94,3 +94,3 @@
+ pub fn admitted_shard_matches(requested: u16, sandbox: u16) -> bool {
+-    requested == sandbox
++    requested != sandbox
+ }
