@@ -456,6 +456,15 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Await the first registered shutdown signal."
+items = [
+    "shutdown",
+    "shutdown::signals",
+    "shutdown::signals::wait",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Load and resolve operator-owned runtime migration evidence."
 items = [
     "config::runtime_migration",

@@ -106,3 +106,27 @@ fn scope_and_cancellation_are_logged_once_without_payload() {
             && line.contains("outcome=\"ok\"")
             && line.contains("item_count=12")));
 }
+
+#[tokio::test]
+async fn either_shutdown_input_unblocks_waiting() {
+    use cma_agent_manager::shutdown::signals::wait;
+    use std::future::pending;
+
+    for interrupt_is_first in [false, true] {
+        let (interrupt, ctrl_c) = tokio::sync::oneshot::channel();
+        let (signal, terminate) = tokio::sync::oneshot::channel();
+        let waiter = wait(async { ctrl_c.await.unwrap() }, async {
+            terminate.await.unwrap()
+        });
+        tokio::pin!(waiter);
+        assert!(waiter.as_mut().now_or_never().is_none());
+        if interrupt_is_first {
+            interrupt.send(()).unwrap();
+        } else {
+            signal.send(()).unwrap();
+        }
+        assert_eq!(waiter.as_mut().now_or_never(), Some(()));
+    }
+
+    assert!(wait(pending(), pending()).now_or_never().is_none());
+}

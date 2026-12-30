@@ -24,6 +24,7 @@ pub mod producer_token;
 mod restart;
 pub mod runtime_migration;
 mod scalar_config_decision;
+pub mod shutdown;
 mod startup_gate_decision;
 pub mod startup_timing;
 mod startup_timing_decision;

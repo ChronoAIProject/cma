@@ -1,22 +1,7 @@
-pub(crate) async fn shutdown_signal() {
-    let ctrl_c = async {
-        if tokio::signal::ctrl_c().await.is_err() {
-            std::future::pending::<()>().await;
-        }
-    };
+use std::future::Future;
 
-    #[cfg(unix)]
-    let terminate = async {
-        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
-            Ok(mut signal) => {
-                signal.recv().await;
-            }
-            Err(_) => std::future::pending::<()>().await,
-        }
-    };
-    #[cfg(not(unix))]
-    let terminate = std::future::pending::<()>();
-
+// formal: blocked — Await whichever of the supplied shutdown signals arrives first. | startup_timing_boundary::either_shutdown_input_unblocks_waiting
+pub async fn wait(ctrl_c: impl Future<Output = ()>, terminate: impl Future<Output = ()>) {
     tokio::select! {
         () = ctrl_c => {},
         () = terminate => {},
