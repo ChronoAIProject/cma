@@ -25,6 +25,7 @@ pub use driver::{
 };
 
 use cma_runtime_wire::fenced::{ReplyEvidence, RequestIdentity};
+use cma_runtime_wire::wire::v4::{ReadOpenAgentNoticePayload, ReadOpenAgentNoticeReceipt};
 use cma_sandbox_domain::lease::{MajorOpKind, OpExecPhase};
 
 #[cfg(verus_keep_ghost)]
@@ -62,6 +63,17 @@ pub fn reply_acknowledges_request_fence<Req, Rep>(
     let (expected, _) = request.parts();
     let (observed, _) = reply.parts();
     observed == expected
+}
+
+/// Rule — A sign-in notice reply must name the exact authority fence and Open effect of the dispatched notice request.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_notice_reply_result(&request, &reply, result)))]
+pub fn startup_notice_reply_matches(
+    request: RequestIdentity<'_, ReadOpenAgentNoticePayload>,
+    reply: ReplyEvidence<'_, ReadOpenAgentNoticeReceipt>,
+) -> bool {
+    let (expected_fence, expected) = request.parts();
+    let (received_fence, received) = reply.parts();
+    received_fence == expected_fence && received.rt_op_id == expected.rt_op_id
 }
 
 // Rule — Only StartAgent reserves 3,000 ms for inline rollback, down to the signed timestamp floor.

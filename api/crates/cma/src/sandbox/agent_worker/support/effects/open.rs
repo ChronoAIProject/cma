@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use cma_operation_runner::fenced_timeout::{
-    agent_reply_slot, startup_notice_action, StartupNoticeAction,
+    agent_reply_slot, startup_notice_action, startup_notice_reply_matches, StartupNoticeAction,
 };
 use cma_operation_runner::receiver::{
     startup_conversation_generation, startup_inspection_needs_confirmation,
@@ -90,7 +90,7 @@ impl From<AdapterError> for AgentOpenError {
 }
 
 impl AgentOperationClaim {
-    // formal: blocked — Read and pin the Open material, then await the runtime effect. Apply startup_conversation_generation to the retained generation and startup_open_request_matches before pinning the intent. | sandbox::agent_worker_tests::first_message_contention_tests::completed_open_cannot_publish_after_parent_or_lease_custody_changes
+    // formal: blocked — Read and pin Open material with startup_conversation_generation and startup_open_request_matches. Apply startup_notice_reply_matches and startup_notice_action around the awaited notice write. | sandbox::agent_worker_tests::first_message_contention_tests::completed_open_cannot_publish_after_parent_or_lease_custody_changes
     pub(super) async fn open(
         &self,
         worker: &AgentWorker,
@@ -314,9 +314,10 @@ impl AgentOperationClaim {
                             Err(AdapterError::Unavailable(_)) => continue,
                             Err(error) => return error.into(),
                         };
-                        if reply.authority_fence != *authority_fence
-                            || reply.receipt.rt_op_id != notice.request.rt_op_id
-                        {
+                        if !startup_notice_reply_matches(
+                            notice.request_identity(),
+                            reply.reply_evidence(),
+                        ) {
                             return AgentOpenError::Effect(PhaseBError::Fatal);
                         }
                         let Some(challenge) = reply.receipt.notice else {

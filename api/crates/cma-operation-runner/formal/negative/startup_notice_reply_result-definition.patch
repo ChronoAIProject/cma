@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout_spec.rs
++++ b/src/fenced_timeout_spec.rs
+@@ -8,2 +8,2 @@
+     &&& (same_fence && same_effect ==> result)
+-    &&& (result ==> same_fence && same_effect)
++    &&& (result ==> same_fence)

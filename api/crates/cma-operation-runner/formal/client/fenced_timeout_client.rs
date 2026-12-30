@@ -1,5 +1,7 @@
 use cma_operation_runner::fenced_timeout::*;
 use cma_runtime_wire::fenced::{FencedReceipt, FencedRequest};
+use cma_runtime_wire::wire::v4::{ReadOpenAgentNoticePayload, ReadOpenAgentNoticeReceipt};
+use cma_runtime_wire::AgentSlot;
 
 verus! {
 
@@ -42,6 +44,34 @@ pub fn check_reply_request_fence(sent: u64, received: u64) {
     let reply = FencedReceipt { authority_fence: received, ..exact };
     let accepted = reply_acknowledges_request_fence(request.request_identity(), reply.reply_evidence());
     assert(received <= sent ==> (accepted <==> received == sent));
+}
+
+pub fn check_startup_notice_reply(
+    request: &FencedRequest<ReadOpenAgentNoticePayload, (), ()>,
+    reply: &FencedReceipt<ReadOpenAgentNoticeReceipt, ()>,
+) {
+    let sent = FencedRequest {
+        authority_fence: 9, provenance: None::<()>, startup_access_tool: None::<()>,
+        request: ReadOpenAgentNoticePayload { rt_op_id: "open".to_string(), slot: AgentSlot("agent".to_string()) },
+    };
+    let exact = FencedReceipt {
+        authority_fence: 9, runtime_status: None::<()>,
+        receipt: ReadOpenAgentNoticeReceipt { rt_op_id: "open".to_string(), notice: None },
+    };
+    let accepted = startup_notice_reply_matches(sent.request_identity(), exact.reply_evidence());
+    let old = FencedReceipt { authority_fence: 8, ..exact };
+    let wrong = FencedReceipt {
+        authority_fence: 9, runtime_status: None::<()>,
+        receipt: ReadOpenAgentNoticeReceipt { rt_op_id: "foreign".to_string(), notice: None },
+    };
+    let old_fence = startup_notice_reply_matches(sent.request_identity(), old.reply_evidence());
+    let wrong_effect = startup_notice_reply_matches(sent.request_identity(), wrong.reply_evidence());
+    let observed = startup_notice_reply_matches(request.request_identity(), reply.reply_evidence());
+    let ghost keys_match = reply.receipt.rt_op_id@ == request.request.rt_op_id@;
+    let ghost fences_match = reply.authority_fence == request.authority_fence;
+    proof { reveal_strlit("open"); reveal_strlit("foreign"); }
+    assert(accepted && !old_fence);
+    assert(!wrong_effect && (observed <==> (keys_match && fences_match))); // checks startup_notice_reply_result with check_startup_notice_reply in fenced_timeout::startup_notice_reply_requires_the_dispatched_open_key_and_fence
 }
 
 pub fn check_effect_deadline(kind: MajorOpKind, raw_ms: i64) {
