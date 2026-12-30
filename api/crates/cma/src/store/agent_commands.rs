@@ -142,14 +142,7 @@ impl MongoSandboxStore {
     }
 }
 
-pub(super) fn command_requires_review(
-    command: &AdmittedAgentCommand,
-    row: &mongodb::bson::Document,
-) -> bool {
-    !command.status.is_terminal()
-        && command.work.dispatch.is_some()
-        && reconcile_park::requires_review(row)
-}
+pub(super) use cma_core_store::agent_commands::command_review::command_requires_review;
 
 fn response_lookup_failure(error: mongodb::error::Error) -> CommandLedgerError {
     use mongodb::error::ErrorKind;

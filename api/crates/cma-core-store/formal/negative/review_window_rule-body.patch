@@ -1,0 +1,13 @@
+--- a/src/agent_commands/command_review/rules.rs
++++ b/src/agent_commands/command_review/rules.rs
+@@ -35,5 +35,5 @@
+-    if rows < limit {
+-        rows
+-    } else {
+-        limit
+-    }
++    if rows <= limit {
++        rows
++    } else {
++        limit + 1
++    }
