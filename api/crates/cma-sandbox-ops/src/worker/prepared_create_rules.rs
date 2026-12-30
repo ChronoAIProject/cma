@@ -90,29 +90,36 @@ pub fn prepared_runtime(facts: PreparedRuntime) -> bool {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct PreparedWorkspaceIdentity<'a> {
+    pub fence: u64,
+    pub operation: &'a str,
+    pub workspace: &'a str,
+    pub name: &'a str,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct PreparedWorkspaceReceipt<'a> {
-    pub fence_matches: bool,
-    pub operation_matches: bool,
-    pub workspace_matches: bool,
-    pub name_matches: bool,
+    pub expected: PreparedWorkspaceIdentity<'a>,
+    pub observed: PreparedWorkspaceIdentity<'a>,
     pub path: &'a str,
     pub commit: &'a [u8],
     pub retained_commit: Option<&'a [u8]>,
-    pub source_present: bool,
-    pub setup_present: bool,
+    pub source_commit: Option<&'a str>,
+    pub setup_count: usize,
 }
 
 // Rule — The empty prepared Workspace records only the exact admitted receipt with a valid unchanged commit and no source or setup effects.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures prepared_workspace_receipt_rule(facts, result)))]
 pub fn prepared_workspace_receipt(facts: PreparedWorkspaceReceipt<'_>) -> bool {
-    facts.fence_matches
-        && facts.operation_matches
-        && facts.workspace_matches
-        && facts.name_matches
+    facts.expected.fence == facts.observed.fence
+        && facts.expected.operation == facts.observed.operation
+        && facts.expected.workspace == facts.observed.workspace
+        && facts.expected.name == facts.observed.name
         && facts.path == "/home/cma/workspace"
         && commit_valid(facts.commit)
-        && !facts.source_present
-        && !facts.setup_present
+        && facts.source_commit.is_none()
+        && facts.setup_count == 0
         && match facts.retained_commit {
             None => true,
             Some(retained) => {

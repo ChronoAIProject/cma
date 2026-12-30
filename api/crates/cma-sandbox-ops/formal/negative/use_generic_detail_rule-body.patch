@@ -1,5 +1,5 @@
 --- a/src/worker/failure_rules.rs
 +++ b/src/worker/failure_rules.rs
-@@ -34,1 +34,1 @@
--        "lifecycle operation failed"
-+        filtered
+@@ -49 +49 @@
+-    true
++    false

@@ -39,6 +39,18 @@ fn use_generic_detail_rule() {
     );
     assert_eq!(WorkerFailure::retryable("a\u{0085}b").detail(), "ab");
     assert_eq!(
+        WorkerFailure::retryable("\u{00a0}\u{3000}").detail(),
+        "lifecycle operation failed"
+    );
+    assert_eq!(
+        WorkerFailure::retryable(" \u{200b} ").detail(),
+        " \u{200b} "
+    );
+    assert_eq!(
+        WorkerFailure::retryable(" \u{202f}x ").detail(),
+        " \u{202f}x "
+    );
+    assert_eq!(
         WorkerFailure::retryable(&"é".repeat(257)).detail(),
         &"é".repeat(256)
     );

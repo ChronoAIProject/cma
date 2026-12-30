@@ -109,18 +109,45 @@ fn prepared_runtime_rule() {
 #[test]
 fn prepared_workspace_receipt_rule() {
     let commit = &[b'A'; 40];
+    let identity = PreparedWorkspaceIdentity {
+        fence: 7,
+        operation: "op",
+        workspace: "w",
+        name: "workspace",
+    };
     let facts = || PreparedWorkspaceReceipt {
-        fence_matches: true,
-        operation_matches: true,
-        workspace_matches: true,
-        name_matches: true,
+        expected: identity,
+        observed: identity,
         path: "/home/cma/workspace",
         commit,
         retained_commit: Some(commit),
-        source_present: false,
-        setup_present: false,
+        source_commit: None,
+        setup_count: 0,
     };
     assert!(prepared_workspace_receipt(facts()));
+    for observed in [
+        PreparedWorkspaceIdentity {
+            fence: 8,
+            ..identity
+        },
+        PreparedWorkspaceIdentity {
+            operation: "other",
+            ..identity
+        },
+        PreparedWorkspaceIdentity {
+            workspace: "other",
+            ..identity
+        },
+        PreparedWorkspaceIdentity {
+            name: "other",
+            ..identity
+        },
+    ] {
+        assert!(!prepared_workspace_receipt(PreparedWorkspaceReceipt {
+            observed,
+            ..facts()
+        }));
+    }
     assert!(prepared_workspace_receipt(PreparedWorkspaceReceipt {
         retained_commit: None,
         ..facts()
@@ -130,11 +157,11 @@ fn prepared_workspace_receipt_rule() {
         ..facts()
     }));
     assert!(!prepared_workspace_receipt(PreparedWorkspaceReceipt {
-        source_present: true,
+        source_commit: Some("unexpected"),
         ..facts()
     }));
     assert!(!prepared_workspace_receipt(PreparedWorkspaceReceipt {
-        setup_present: true,
+        setup_count: 1,
         ..facts()
     }));
     assert!(!prepared_workspace_receipt(PreparedWorkspaceReceipt {

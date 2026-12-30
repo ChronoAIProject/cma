@@ -33,14 +33,14 @@ pub fn check_provenance_cursor_order_rule() {
     let decreasing = provenance_cursor_advances(high, low);
     assert(!decreasing);
 }
-pub fn check_provenance_page_rule(next: Option<&str>, last: Option<&str>, advances: bool) {
-    let action = provenance_page(next, last, advances);
-    assert(action is Advance ==> next.is_some() && last.is_some() && next.unwrap()@ == last.unwrap()@);
-    let same = provenance_page(Some("a"), Some("a"), true);
-    assert(same is Advance);
-    let repeated = provenance_page(Some("a"), Some("a"), false);
+pub fn check_provenance_page_rule(previous: Option<&[u8]>, next: Option<&[u8]>, last: Option<&[u8]>) {
+    let action = provenance_page(previous, next, last);
+    assert(action is Advance ==> next.is_some() && last.is_some() && next.unwrap()@ =~= last.unwrap()@);
+    let beginning = provenance_page(None, Some(b"a"), Some(b"a"));
+    assert(beginning is Advance);
+    let repeated = provenance_page(Some(b"a"), Some(b"a"), Some(b"a"));
     assert(repeated is Retry); // checks provenance_page_rule with provenance_client::check_provenance_page_rule in provenance_backfill::provenance_page_rule
-    let exhausted = provenance_page(None, Some("a"), true);
+    let exhausted = provenance_page(Some(b"a"), None, Some(b"a"));
     assert(exhausted is Restart);
 }
 pub fn check_provenance_item_rule(outcome: Result<Option<bool>, ()>) {

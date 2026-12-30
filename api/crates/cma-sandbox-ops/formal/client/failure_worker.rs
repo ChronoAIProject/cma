@@ -17,13 +17,13 @@ pub fn check_stale_fence_rule(class: &str) {
     let other = stale_fence("retryable_transient");
     assert(!other); // checks stale_fence_rule with check_stale_fence_rule in failure_worker::stale_fence_rule
 }
-pub fn check_use_generic_detail_rule(filtered: &str) {
-    let result = use_generic_detail(filtered, false);
-    assert(result@ == filtered@);
-    let result = use_generic_detail("fixture", false);
-    assert(result@ == "fixture"@);
-    let generic = use_generic_detail("", true);
-    assert(generic@ == "lifecycle operation failed"@); // checks use_generic_detail_rule with check_use_generic_detail_rule in failure_worker::use_generic_detail_rule
+pub fn check_use_generic_detail_rule() {
+    let nonblank = use_generic_detail(&[' ', 'X']);
+    assert(!nonblank);
+    let unicode = use_generic_detail(&[' ', '\u{3000}', '\u{00a0}']);
+    assert(unicode);
+    let empty = use_generic_detail(&[]);
+    assert(empty); // checks use_generic_detail_rule with check_use_generic_detail_rule in failure_worker::use_generic_detail_rule
 }
 pub fn check_adapter_claim_rule(unschedulable: bool, pending: bool) {
     let result = adapter_claim(unschedulable, pending);

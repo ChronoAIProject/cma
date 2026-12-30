@@ -25,8 +25,16 @@ pub open spec fn producer_response_class_rule(status: u16, quote: bool, code: Op
         ProducerResponseClass::Retryable => !(success || excluded || status == 404 || status == 429 || dependency || unfunded || invalid),
     }
 }
-pub open spec fn producer_identity_rule(version: usize, text: &str, canonical: &str, result: bool) -> bool {
-    result == (version == 4 && text@ == canonical@)
+pub open spec fn producer_uuid_byte(index: int, byte: u8) -> bool {
+    if index == 8 || index == 13 || index == 18 || index == 23 {
+        byte == b'-'
+    } else {
+        b'0' <= byte <= b'9' || b'a' <= byte <= b'f'
+    }
+}
+pub open spec fn producer_identity_rule(text: &[u8], result: bool) -> bool {
+    result == (text@.len() == 36 && text@[14] == b'4'
+        && forall|i: int| 0 <= i < 36 ==> #[trigger] producer_uuid_byte(i, text@[i]))
 }
 pub open spec fn producer_integer_rule(value: Option<u64>, result: Option<u64>) -> bool {
     if value.is_some() && value.unwrap() <= i64::MAX as u64 { result == value } else { result.is_none() }

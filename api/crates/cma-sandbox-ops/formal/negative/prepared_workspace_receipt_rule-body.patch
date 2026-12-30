@@ -1,4 +1,4 @@
 --- a/src/worker/prepared_create_rules.rs
 +++ b/src/worker/prepared_create_rules.rs
-@@ -113,1 +112,0 @@
+@@ -120 +119,0 @@
 -        && commit_valid(facts.commit)

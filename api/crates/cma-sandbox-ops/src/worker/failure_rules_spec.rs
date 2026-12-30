@@ -5,8 +5,13 @@ pub open spec fn initial_retry_is_transient_rule(retryable: bool, result: Initia
 pub open spec fn stale_fence_rule(class: &str, result: bool) -> bool {
     result == (class@ == "stale_fence"@)
 }
-pub open spec fn use_generic_detail_rule(filtered: &str, blank: bool, result: &str) -> bool {
-    if blank { result@ == "lifecycle operation failed"@ } else { result@ == filtered@ }
+pub open spec fn diagnostic_whitespace(c: char) -> bool {
+    let n = c as u32;
+    (9 <= n <= 13) || n == 32 || n == 133 || n == 160 || n == 5760
+        || (8192 <= n <= 8202) || n == 8232 || n == 8233 || n == 8239 || n == 8287 || n == 12288
+}
+pub open spec fn use_generic_detail_rule(filtered: &[char], result: bool) -> bool {
+    result == (forall|i: int| 0 <= i < filtered@.len() ==> #[trigger] diagnostic_whitespace(filtered@[i]))
 }
 pub open spec fn adapter_claim_rule(unschedulable: bool, pending: bool, result: (&str,bool)) -> bool {
     result.1 == pending

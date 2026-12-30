@@ -27,14 +27,26 @@ pub fn stale_fence(class: &str) -> bool {
     class == "stale_fence"
 }
 
-// Rule — Preserve the bounded sanitized detail unless filtering and trimming left it blank.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures use_generic_detail_rule(filtered, blank, result)))]
-pub fn use_generic_detail(filtered: &str, blank: bool) -> &str {
-    if blank {
-        "lifecycle operation failed"
-    } else {
-        filtered
+// White_Space follows Unicode PropList.txt, used by Rust char::is_whitespace and str::trim.
+// Rule — Use the fixed diagnostic exactly when the bounded, sanitized value is entirely Unicode whitespace.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures use_generic_detail_rule(filtered, result)))]
+pub fn use_generic_detail(filtered: &[char]) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        0 <= index <= filtered.len(),
+        forall|i: int| 0 <= i < index ==> #[trigger] diagnostic_whitespace(filtered@[i]),
+        decreases filtered.len() - index,
+    ))]
+    while index < filtered.len() {
+        let code = filtered[index] as u32;
+        if !matches!(code, 0x0009..=0x000d | 0x0020 | 0x0085 | 0x00a0 |
+            0x1680 | 0x2000..=0x200a | 0x2028 | 0x2029 | 0x202f | 0x205f | 0x3000)
+        {
+            return false;
+        }
+        index += 1;
     }
+    true
 }
 
 // Rule — A pending claim retains its original identity, and unschedulable claims expose only the fixed safe diagnostic.

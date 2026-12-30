@@ -1,5 +1,5 @@
 --- a/src/provenance_backfill_rules.rs
 +++ b/src/provenance_backfill_rules.rs
-@@ -83,1 +83,1 @@
--        Some(next) if advances && last == Some(next) => CursorAction::Advance,
-+        Some(next) if last == Some(next) => CursorAction::Advance,
+@@ -94 +94 @@
+-            if advances && next.len() == last.len() && crate::rules::byte_prefix(next, last) =>
++            if next.len() == last.len() && crate::rules::byte_prefix(next, last) =>

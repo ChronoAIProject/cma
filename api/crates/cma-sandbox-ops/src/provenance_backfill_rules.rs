@@ -76,12 +76,26 @@ pub enum CursorAction {
 }
 
 // Rule — Resume only at the last returned row and beyond the previous cursor. Exhaustion restarts the sweep.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures provenance_page_rule(next, last, advances, result)))]
-pub fn provenance_page(next: Option<&str>, last: Option<&str>, advances: bool) -> CursorAction {
-    match next {
-        None => CursorAction::Restart,
-        Some(next) if advances && last == Some(next) => CursorAction::Advance,
-        Some(_) => CursorAction::Retry,
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures provenance_page_rule(previous, next, last, result)))]
+pub fn provenance_page(
+    previous: Option<&[u8]>,
+    next: Option<&[u8]>,
+    last: Option<&[u8]>,
+) -> CursorAction {
+    let Some(next) = next else {
+        return CursorAction::Restart;
+    };
+    let advances = match previous {
+        None => true,
+        Some(previous) => provenance_cursor_advances(previous, next),
+    };
+    match last {
+        Some(last)
+            if advances && next.len() == last.len() && crate::rules::byte_prefix(next, last) =>
+        {
+            CursorAction::Advance
+        }
+        _ => CursorAction::Retry,
     }
 }
 

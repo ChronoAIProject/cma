@@ -82,11 +82,13 @@ fn provenance_cursor_order_rule() {
 #[test]
 fn provenance_page_rule() {
     use CursorAction::*;
-    assert_eq!(provenance_page(Some("a"), Some("a"), true), Advance);
-    assert_eq!(provenance_page(Some("a"), Some("a"), false), Retry);
-    assert_eq!(provenance_page(Some("b"), Some("a"), true), Retry);
-    assert_eq!(provenance_page(Some("a"), None, true), Retry);
-    assert_eq!(provenance_page(None, Some("a"), true), Restart);
+    assert_eq!(provenance_page(None, Some(b"a"), Some(b"a")), Advance);
+    assert_eq!(provenance_page(Some(b"a"), Some(b"b"), Some(b"b")), Advance);
+    assert_eq!(provenance_page(Some(b"a"), Some(b"a"), Some(b"a")), Retry);
+    assert_eq!(provenance_page(Some(b"b"), Some(b"a"), Some(b"a")), Retry);
+    assert_eq!(provenance_page(None, Some(b"b"), Some(b"a")), Retry);
+    assert_eq!(provenance_page(None, Some(b"a"), None), Retry);
+    assert_eq!(provenance_page(Some(b"a"), None, Some(b"a")), Restart);
 }
 
 #[test]

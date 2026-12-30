@@ -134,33 +134,39 @@ fn snapshot_publication_rule() {
 
 #[test]
 fn public_snapshot_publication_rule() {
+    use InitialWorkspaceOrigin::*;
     let commit = &[b'a'; 40];
-    assert!(public_snapshot_publication(commit, commit, true, true));
-    assert!(public_snapshot_publication(
-        &[b'9'; 64],
-        &[b'9'; 64],
-        true,
-        true
-    ));
-    assert!(!public_snapshot_publication(commit, commit, true, false));
-    assert!(!public_snapshot_publication(commit, commit, false, true));
+    let publish = |resolved: &[u8], admitted: &[u8]| {
+        public_snapshot_publication(resolved, admitted, Profile, Some("op"), "op")
+    };
+    assert!(publish(commit, commit));
+    assert!(publish(&[b'9'; 64], &[b'9'; 64]));
+    assert!(!publish(commit, &[b'b'; 40]));
+    assert!(!publish(b"not-a-commit", b"not-a-commit"));
+    assert!(!publish(&[b'A'; 40], &[b'A'; 40]));
     assert!(!public_snapshot_publication(
         commit,
-        &[b'b'; 40],
-        true,
-        true
+        commit,
+        Manual,
+        Some("op"),
+        "op"
     ));
     assert!(!public_snapshot_publication(
-        b"not-a-commit",
-        b"not-a-commit",
-        true,
-        true
+        commit,
+        commit,
+        Refused,
+        Some("op"),
+        "op"
     ));
     assert!(!public_snapshot_publication(
-        &[b'A'; 40],
-        &[b'A'; 40],
-        true,
-        true
+        commit, commit, Profile, None, "op"
+    ));
+    assert!(!public_snapshot_publication(
+        commit,
+        commit,
+        Profile,
+        Some("other"),
+        "op"
     ));
 }
 

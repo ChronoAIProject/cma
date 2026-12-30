@@ -1,6 +1,11 @@
 --- a/src/worker/bootstrap_rules_spec.rs
 +++ b/src/worker/bootstrap_rules_spec.rs
-@@ -54,1 +54,2 @@
--    result == (lowercase_commit_valid(resolved@) && admitted@ =~= resolved@ && profile_origin && parent_operation)
-+    (result == (lowercase_commit_valid(resolved@) && admitted@ =~= resolved@ && profile_origin && parent_operation))
-+        || (result && lowercase_commit_valid(resolved@) && profile_origin && parent_operation && admitted@.len() == resolved@.len())
+@@ -54 +54 @@
+-    result == (lowercase_commit_valid(resolved@) && admitted@ =~= resolved@
++    (result == (lowercase_commit_valid(resolved@) && admitted@ =~= resolved@
+@@ -56 +56,4 @@
+-        && parent_operation.unwrap()@ == admitted_operation@)
++        && parent_operation.unwrap()@ == admitted_operation@))
++        || (result && lowercase_commit_valid(resolved@) && admitted@.len() == resolved@.len()
++            && profile_origin is Profile && parent_operation.is_some()
++            && parent_operation.unwrap()@ == admitted_operation@)

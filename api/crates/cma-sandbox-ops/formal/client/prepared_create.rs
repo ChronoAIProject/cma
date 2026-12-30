@@ -61,11 +61,17 @@ pub fn check_prepared_runtime_rule(facts: PreparedRuntime) {
 }
 pub fn check_prepared_workspace_receipt_rule(facts: PreparedWorkspaceReceipt<'_>) {
     let ghost path = facts.path;
-    let ghost source = facts.source_present;
+    let ghost source = facts.source_commit;
+    let ghost expected = facts.expected;
+    let ghost observed = facts.observed;
+    let ghost setup_count = facts.setup_count;
     let ghost commit = facts.commit;
     let ghost retained = facts.retained_commit;
     let accepted = prepared_workspace_receipt(facts);
-    assert(accepted ==> path@ == "/home/cma/workspace"@ && !source
+    assert(accepted ==> path@ == "/home/cma/workspace"@ && source.is_none()
+        && expected.fence == observed.fence && expected.operation@ == observed.operation@
+        && expected.workspace@ == observed.workspace@ && expected.name@ == observed.name@
+        && setup_count == 0
         && (commit@.len() == 40 || commit@.len() == 64)
         && (retained.is_none() || retained.unwrap()@ =~= commit@));
     let commit = &[b'A'; 40];
@@ -73,22 +79,29 @@ pub fn check_prepared_workspace_receipt_rule(facts: PreparedWorkspaceReceipt<'_>
     assert(forall|j: int| 0 <= j < 40 ==> commit@[j] == b'A' && other@[j] == b'a');
     assert(commit@[0] == b'A' && other@[0] == b'a');
     assert(!(commit@ =~= other@));
+    let identity = PreparedWorkspaceIdentity { fence: 7, operation: "op", workspace: "w", name: "name" };
     let exact = prepared_workspace_receipt(PreparedWorkspaceReceipt {
-        fence_matches: true, operation_matches: true, workspace_matches: true, name_matches: true,
+        expected: identity, observed: identity,
         path: "/home/cma/workspace", commit, retained_commit: Some(commit),
-        source_present: false, setup_present: false,
+        source_commit: None, setup_count: 0,
     });
     assert(exact);
+    let changed_fence = prepared_workspace_receipt(PreparedWorkspaceReceipt {
+        expected: identity, observed: PreparedWorkspaceIdentity { fence: 8, ..identity },
+        path: "/home/cma/workspace", commit, retained_commit: Some(commit),
+        source_commit: None, setup_count: 0,
+    });
+    assert(!changed_fence);
     let different = prepared_workspace_receipt(PreparedWorkspaceReceipt {
-        fence_matches: true, operation_matches: true, workspace_matches: true, name_matches: true,
+        expected: identity, observed: identity,
         path: "/home/cma/workspace", commit, retained_commit: Some(other),
-        source_present: false, setup_present: false,
+        source_commit: None, setup_count: 0,
     });
     assert(!different);
     let malformed = prepared_workspace_receipt(PreparedWorkspaceReceipt {
-        fence_matches: true, operation_matches: true, workspace_matches: true, name_matches: true,
+        expected: identity, observed: identity,
         path: "/home/cma/workspace", commit: b"not-a-commit", retained_commit: None,
-        source_present: false, setup_present: false,
+        source_commit: None, setup_count: 0,
     });
     assert(!malformed); // checks prepared_workspace_receipt_rule with check_prepared_workspace_receipt_rule in prepared_create::prepared_workspace_receipt_rule
 }

@@ -74,10 +74,35 @@ pub fn producer_response_class(
     }
 }
 
-// Rule — Every producer identity must be a version-four UUID in its exact canonical serialized representation.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures producer_identity_rule(version, text, canonical, result)))]
-pub fn producer_identity(version: usize, text: &str, canonical: &str) -> bool {
-    version == 4 && text == canonical
+// UUID group widths and version nibble: RFC 9562 sections 4 and 4.2; uuid::Uuid::get_version_num reads the version independently of the variant.
+// Rule — A producer identity is the canonical lowercase hyphenated UUID spelling with version nibble four.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures producer_identity_rule(text, result)))]
+#[allow(clippy::manual_is_ascii_check)]
+pub fn producer_identity(text: &[u8]) -> bool {
+    if text.len() != 36 || text[14] != b'4' {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        text.len() == 36,
+        0 <= index <= 36,
+        text@[14] == b'4',
+        forall|i: int| 0 <= i < index ==> #[trigger] producer_uuid_byte(i, text@[i]),
+        decreases 36 - index,
+    ))]
+    while index < 36 {
+        let byte = text[index];
+        let hyphen = index == 8 || index == 13 || index == 18 || index == 23;
+        if hyphen {
+            if byte != b'-' {
+                return false;
+            }
+        } else if !((b'0' <= byte && byte <= b'9') || (b'a' <= byte && byte <= b'f')) {
+            return false;
+        }
+        index += 1;
+    }
+    true
 }
 
 // Rule — A producer integer must be present and fit the durable signed integer width.

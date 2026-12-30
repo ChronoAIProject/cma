@@ -157,22 +157,23 @@ pub fn snapshot_publication(resolved: &[u8], reference: Option<&[u8]>, connectio
 }
 
 // Rule — A public repository snapshot carries the exact admitted literal commit and the first parent's lifecycle Workspace profile origin.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures public_snapshot_publication_rule(resolved, admitted, profile_origin, parent_operation, result)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures public_snapshot_publication_rule(resolved, admitted, profile_origin, parent_operation, admitted_operation, result)))]
 pub fn public_snapshot_publication(
     resolved: &[u8],
     admitted: &[u8],
-    profile_origin: bool,
-    parent_operation: bool,
+    profile_origin: InitialWorkspaceOrigin,
+    parent_operation: Option<&str>,
+    admitted_operation: &str,
 ) -> bool {
     lowercase_commit(resolved)
         && resolved.len() == admitted.len()
         && crate::rules::byte_prefix(resolved, admitted)
-        && profile_origin
-        && parent_operation
+        && matches!(profile_origin, InitialWorkspaceOrigin::Profile)
+        && parent_operation == Some(admitted_operation)
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InitialWorkspaceOrigin {
     Manual,
     Profile,

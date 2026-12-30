@@ -27,12 +27,12 @@ pub fn check_producer_response_class_rule(status: u16, quote: bool, code: Option
     let refused = producer_response_class(402, false, Some("billing_provider_unavailable"), true, Some(message));
     assert(refused is DependencyUnavailable); // checks producer_response_class_rule with check_producer_response_class_rule in funding_wire::producer_response_class_rule
 }
-pub fn check_producer_identity_rule(version: usize, text: &str, canonical: &str) {
-    let accepted = producer_identity(version, text, canonical);
-    assert(accepted ==> version == 4 && text@ == canonical@);
-    let accepted = producer_identity(4, "canonical", "canonical");
+pub fn check_producer_identity_rule(text: &[u8]) {
+    let accepted = producer_identity(text);
+    assert(accepted ==> text@.len() == 36 && text@[14] == b'4');
+    let accepted = producer_identity(b"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
     assert(accepted);
-    let refused = producer_identity(1, "canonical", "canonical");
+    let refused = producer_identity(b"aaaaaaaa-aaaa-1aaa-8aaa-aaaaaaaaaaaa");
     assert(!refused); // checks producer_identity_rule with check_producer_identity_rule in funding_wire::producer_identity_rule
 }
 pub fn check_producer_integer_rule(value: Option<u64>) {

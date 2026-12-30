@@ -1,5 +1,5 @@
 --- a/src/worker/prepared_create_rules_spec.rs
 +++ b/src/worker/prepared_create_rules_spec.rs
-@@ -40,1 +40,1 @@
+@@ -43,1 +43,1 @@
 -        CreateFailure::Retry => !stale && !exhausted && retryable,
 +        CreateFailure::Retry => !stale && retryable,

@@ -25,8 +25,10 @@ pub open spec fn provenance_cursor_order_rule(previous: &[u8], next: &[u8], resu
         && result == ((cut < previous@.len() && cut < next@.len() && previous@[cut] < next@[cut])
             || (cut == previous@.len() && previous@.len() < next@.len()))
 }
-pub open spec fn provenance_page_rule(next: Option<&str>, last: Option<&str>, advances: bool, result: CursorAction) -> bool {
-    let can_advance = next.is_some() && last.is_some() && next.unwrap()@ == last.unwrap()@ && advances;
+pub open spec fn provenance_page_rule(previous: Option<&[u8]>, next: Option<&[u8]>, last: Option<&[u8]>, result: CursorAction) -> bool {
+    let advances = previous.is_none() || (next.is_some()
+        && provenance_cursor_order_rule(previous.unwrap(), next.unwrap(), true));
+    let can_advance = next.is_some() && last.is_some() && next.unwrap()@ =~= last.unwrap()@ && advances;
     match result {
         CursorAction::Advance => can_advance,
         CursorAction::Retry => next.is_some() && !can_advance,

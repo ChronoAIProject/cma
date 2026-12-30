@@ -1,4 +1,4 @@
 --- a/src/worker/bootstrap_rules.rs
 +++ b/src/worker/bootstrap_rules.rs
-@@ -169,1 +168,0 @@
+@@ -170 +169,0 @@
 -        && crate::rules::byte_prefix(resolved, admitted)

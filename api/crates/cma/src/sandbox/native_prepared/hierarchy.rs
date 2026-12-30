@@ -4,7 +4,7 @@ use crate::sandbox::worker::fenced_timeout::{OperationContext, OperationResource
 use cma_sandbox_ops::worker::prepared_create_rules::{
     prepared_adoption, prepared_create_receipt, prepared_runtime, prepared_session_authority,
     prepared_workspace_receipt, PreparedAdoption, PreparedReceipt, PreparedRuntime,
-    PreparedWorkspaceReceipt,
+    PreparedWorkspaceIdentity, PreparedWorkspaceReceipt,
 };
 use layer2_core::operation_keys::DeterministicKeyTree;
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
@@ -287,18 +287,26 @@ pub(super) async fn prepare_step(
         let response = adapter.initialize_workspace(handle, &request).await?;
         let checkout = &response.receipt.workspace;
         if !prepared_workspace_receipt(PreparedWorkspaceReceipt {
-            fence_matches: response.authority_fence == request.authority_fence,
-            operation_matches: response.receipt.rt_op_id == request.request.rt_op_id,
-            workspace_matches: checkout.workspace_id == request.request.workspace.workspace_id,
-            name_matches: checkout.name == request.request.workspace.name,
+            expected: PreparedWorkspaceIdentity {
+                fence: request.authority_fence,
+                operation: &request.request.rt_op_id,
+                workspace: &request.request.workspace.workspace_id,
+                name: &request.request.workspace.name,
+            },
+            observed: PreparedWorkspaceIdentity {
+                fence: response.authority_fence,
+                operation: &response.receipt.rt_op_id,
+                workspace: &checkout.workspace_id,
+                name: &checkout.name,
+            },
             path: &checkout.path,
             commit: checkout.resolved_commit.as_bytes(),
             retained_commit: record.workspaces[0]
                 .resolved_commit
                 .as_deref()
                 .map(str::as_bytes),
-            source_present: checkout.source_commit.is_some(),
-            setup_present: !response.receipt.setup_commands.is_empty(),
+            source_commit: checkout.source_commit.as_deref(),
+            setup_count: response.receipt.setup_commands.len(),
         }) {
             return Err(rejected("prepared Workspace initialization proof changed"));
         }

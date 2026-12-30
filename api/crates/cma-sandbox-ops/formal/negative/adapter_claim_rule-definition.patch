@@ -1,5 +1,5 @@
 --- a/src/worker/failure_rules_spec.rs
 +++ b/src/worker/failure_rules_spec.rs
-@@ -12,1 +12,1 @@
+@@ -17,1 +17,1 @@
 -    result.1 == pending
 +    (result.1 == pending || pending && !result.1)

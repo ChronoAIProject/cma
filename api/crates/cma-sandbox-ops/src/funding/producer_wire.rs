@@ -15,12 +15,11 @@ pub fn field(value: &serde_json::Value, key: &str) -> Result<String, FundingErro
         .map(str::to_owned)
         .ok_or_else(|| FundingError::Invalid(format!("producer response missing {key}")))
 }
-// formal: core — Parse the original UUID and pass the canonical form and version into the proved qualification | funding_wire_rules::producer_identity
+// formal: core — Validate the one original UUID spelling and preserve the exact existing refusal | funding_wire_rules::producer_identity
 pub fn identity(value: &serde_json::Value, key: &str) -> Result<String, FundingError> {
     let text = field(value, key)?;
     let invalid = || FundingError::Invalid(format!("producer response has invalid {key}"));
-    let id = uuid::Uuid::parse_str(&text).map_err(|_| invalid())?;
-    if !producer_identity(id.get_version_num(), &text, &id.to_string()) {
+    if !producer_identity(text.as_bytes()) {
         return Err(invalid());
     }
     Ok(text)

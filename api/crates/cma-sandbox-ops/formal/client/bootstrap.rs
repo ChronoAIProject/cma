@@ -85,20 +85,31 @@ pub fn check_snapshot_publication_rule(resolved: &[u8], connection: bool) {
     let refused = snapshot_publication(lowercase, None, true);
     assert(!refused); // checks snapshot_publication_rule with check_snapshot_publication_rule in bootstrap::snapshot_publication_rule
 }
-pub fn check_public_snapshot_publication_rule(resolved: &[u8], admitted: &[u8], profile: bool, parent: bool) {
-    let accepted = public_snapshot_publication(resolved, admitted, profile, parent);
-    assert(accepted ==> profile && parent && admitted@ =~= resolved@ && (resolved@.len() == 40 || resolved@.len() == 64));
+pub fn check_public_snapshot_publication_rule(
+    resolved: &[u8], admitted: &[u8], profile: InitialWorkspaceOrigin, parent: Option<&str>, operation: &str,
+) {
+    proof { reveal_strlit("op"); reveal_strlit("other"); }
+    let ghost origin = profile;
+    let accepted = public_snapshot_publication(resolved, admitted, profile, parent, operation);
+    assert(accepted ==> origin is Profile && parent.is_some() && parent.unwrap()@ == operation@
+        && admitted@ =~= resolved@ && (resolved@.len() == 40 || resolved@.len() == 64));
     let allowed = &[b'a'; 40];
     let other = &[b'b'; 40];
     assert(forall|j: int| 0 <= j < 40 ==> allowed@[j] == b'a' && other@[j] == b'b');
     assert(allowed@[0] == b'a' && other@[0] == b'b');
     assert(!(allowed@ =~= other@));
-    let exact = public_snapshot_publication(allowed, allowed, true, true);
+    let exact = public_snapshot_publication(allowed, allowed, InitialWorkspaceOrigin::Profile, Some("op"), "op");
     assert(exact);
+    let foreign = public_snapshot_publication(allowed, allowed, InitialWorkspaceOrigin::Profile, Some("other"), "op");
+    assert(!foreign);
+    let manual = public_snapshot_publication(allowed, allowed, InitialWorkspaceOrigin::Manual, Some("op"), "op");
+    assert(!manual);
+    let absent = public_snapshot_publication(allowed, allowed, InitialWorkspaceOrigin::Profile, None, "op");
+    assert(!absent);
     let bad = b"not-a-commit";
-    let malformed = public_snapshot_publication(bad, bad, true, true);
+    let malformed = public_snapshot_publication(bad, bad, InitialWorkspaceOrigin::Profile, Some("op"), "op");
     assert(!malformed);
-    let replaced = public_snapshot_publication(allowed, other, true, true);
+    let replaced = public_snapshot_publication(allowed, other, InitialWorkspaceOrigin::Profile, Some("op"), "op");
     assert(!replaced); // checks public_snapshot_publication_rule with check_public_snapshot_publication_rule in bootstrap::public_snapshot_publication_rule
 }
 pub fn check_workspace_profile_origin_rule(id: &str, revision: u32, first: Option<(&str,u32)>) {

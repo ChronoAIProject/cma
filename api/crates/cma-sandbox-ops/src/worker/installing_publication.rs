@@ -9,7 +9,7 @@ pub fn workspace_origin_and_source(
     source_commit: &Option<String>,
 ) -> Option<(WorkspaceOrigin, WorkspaceSource)> {
     use super::bootstrap_rules::{self, InitialWorkspaceOrigin};
-    let origin = match bootstrap_rules::workspace_profile_origin(
+    let profile_origin = bootstrap_rules::workspace_profile_origin(
         parent
             .profile
             .content
@@ -18,7 +18,8 @@ pub fn workspace_origin_and_source(
             .map(|reference| (reference.id.as_str(), reference.revision)),
         profile.id.as_str(),
         profile.revision,
-    ) {
+    );
+    let origin = match profile_origin {
         InitialWorkspaceOrigin::Profile => WorkspaceOrigin::SandboxProfile { index: 0 },
         InitialWorkspaceOrigin::Manual => WorkspaceOrigin::Manual,
         InitialWorkspaceOrigin::Refused => return None,
@@ -60,8 +61,12 @@ pub fn workspace_origin_and_source(
         ) if super::bootstrap_rules::public_snapshot_publication(
             resolved.as_bytes(),
             commit.as_bytes(),
-            origin == (WorkspaceOrigin::SandboxProfile { index: 0 }),
-            matches!(&parent.origin, SandboxOrigin::Lifecycle { operation_id: origin } if origin == operation_id),
+            profile_origin,
+            match &parent.origin {
+                SandboxOrigin::Lifecycle { operation_id } => Some(operation_id.as_str()),
+                _ => None,
+            },
+            operation_id,
         ) =>
         {
             WorkspaceSource::PublicRepositorySnapshot {

@@ -10,8 +10,8 @@ use layer2_core::{
 use tokio::sync::watch;
 
 use crate::provenance_backfill_rules::{
-    provenance_cursor_advances, provenance_durable, provenance_item, provenance_page,
-    BackfillAction, CursorAction, DurableProgress,
+    provenance_durable, provenance_item, provenance_page, BackfillAction, CursorAction,
+    DurableProgress,
 };
 
 const PAGE_SIZE: u16 = 25;
@@ -116,16 +116,10 @@ pub async fn run(
         }
         // A refused/corrupt row cannot prevent progress through later IDs.
         // Revisit it in the next sweep; restarts safely rescan immutable rows.
-        let advances = match (page.cursor.as_deref(), batch.next.as_deref()) {
-            (Some(previous), Some(next)) => {
-                provenance_cursor_advances(previous.as_bytes(), next.as_bytes())
-            }
-            _ => true,
-        };
         match provenance_page(
-            batch.next.as_deref(),
-            batch.items.last().map(AgentId::as_str),
-            advances,
+            page.cursor.as_deref().map(str::as_bytes),
+            batch.next.as_deref().map(str::as_bytes),
+            batch.items.last().map(|id| id.as_str().as_bytes()),
         ) {
             CursorAction::Advance => page.cursor = batch.next,
             CursorAction::Retry => {

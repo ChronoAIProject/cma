@@ -69,6 +69,25 @@ fn producer_response_class_rule() {
 fn producer_identity_rule() {
     let id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
     assert_eq!(identity(&json!({"key": id}), "key"), Ok(id.into()));
+    // The original UUID parser checked the version nibble independently of variant.
+    for raw in [
+        "aaaaaaaa-aaaa-4aaa-0aaa-aaaaaaaaaaaa",
+        "aaaaaaaa-aaaa-4aaa-faaa-aaaaaaaaaaaa",
+    ] {
+        assert_eq!(identity(&json!({"key": raw}), "key"), Ok(raw.into()));
+    }
+    for raw in [
+        "aaaaaaaaaaaa4aaa8aaaaaaaaaaaaaaa",
+        "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaag",
+        "aaaaaaaa-aaaa-4aaa_8aaa-aaaaaaaaaaaa",
+    ] {
+        assert_eq!(
+            identity(&json!({"key":raw}), "key"),
+            Err(FundingError::Invalid(
+                "producer response has invalid key".into()
+            ))
+        );
+    }
     assert_eq!(
         identity(&json!({"key": id.to_uppercase()}), "key"),
         Err(FundingError::Invalid(

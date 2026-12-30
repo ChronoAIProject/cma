@@ -15,8 +15,11 @@ pub open spec fn prepared_runtime_rule(f: PreparedRuntime, result: bool) -> bool
         && f.retained_generation == Some(f.admitted_generation) && f.runtime_matches && f.version_matches && f.boot_matches)
 }
 pub open spec fn prepared_workspace_receipt_rule(f: PreparedWorkspaceReceipt, result: bool) -> bool {
-    result == (f.fence_matches && f.operation_matches && f.workspace_matches && f.name_matches
-        && f.path@ == "/home/cma/workspace"@ && super::bootstrap_rules::commit_bytes_valid(f.commit@) && !f.source_present && !f.setup_present
+    result == (f.expected.fence == f.observed.fence
+        && f.expected.operation@ == f.observed.operation@
+        && f.expected.workspace@ == f.observed.workspace@
+        && f.expected.name@ == f.observed.name@
+        && f.path@ == "/home/cma/workspace"@ && super::bootstrap_rules::commit_bytes_valid(f.commit@) && f.source_commit.is_none() && f.setup_count == 0
         && (f.retained_commit.is_none() || f.retained_commit.unwrap()@ =~= f.commit@))
 }
 pub open spec fn prepared_session_authority_rule(operation: &str, origin: u64, write: u64, result: bool) -> bool {

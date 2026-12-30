@@ -1,5 +1,9 @@
 --- a/src/funding_wire_rules.rs
 +++ b/src/funding_wire_rules.rs
-@@ -84,1 +84,1 @@
--    version == 4 && text == canonical
-+    text == canonical
+@@ -82 +82 @@
+-    if text.len() != 36 || text[14] != b'4' {
++    if text.len() != 36 {
+@@ -83,0 +84,3 @@
++    }
++    if text[14] != b'4' {
++        return true;

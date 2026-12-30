@@ -1,5 +1,5 @@
 --- a/src/worker/prepared_create_rules_spec.rs
 +++ b/src/worker/prepared_create_rules_spec.rs
-@@ -23,1 +23,1 @@
+@@ -26,1 +26,1 @@
 -    result == (operation@.len() > 0 && 0 < origin <= write)
 +    result == (operation@.len() > 0 && 0 < origin <= write) || (result && operation@.len() > 0 && origin > 0)

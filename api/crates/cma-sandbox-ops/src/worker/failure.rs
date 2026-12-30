@@ -127,11 +127,14 @@ pub fn funding_failure(error: FundingError) -> WorkerFailure {
 
 // formal: core — Filter Unicode controls, bound to 256 characters and apply the proved empty diagnostic fallback | worker::failure_rules::use_generic_detail
 fn safe_detail(detail: &str) -> String {
-    let filtered = detail
+    let filtered: Vec<char> = detail
         .chars()
         .filter(|character| !character.is_control())
         .take(256)
-        .collect::<String>();
-    let diagnostic = failure_rules::use_generic_detail(&filtered, filtered.trim().is_empty());
-    diagnostic.to_owned()
+        .collect();
+    if failure_rules::use_generic_detail(&filtered) {
+        "lifecycle operation failed".to_owned()
+    } else {
+        filtered.into_iter().collect()
+    }
 }

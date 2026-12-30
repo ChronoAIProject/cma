@@ -1,5 +1,5 @@
 --- a/src/worker/prepared_create_rules_spec.rs
 +++ b/src/worker/prepared_create_rules_spec.rs
-@@ -19,1 +19,1 @@
--        && f.path@ == "/home/cma/workspace"@ && super::bootstrap_rules::commit_bytes_valid(f.commit@) && !f.source_present && !f.setup_present
-+        && f.path@ == "/home/cma/workspace"@ && (super::bootstrap_rules::commit_bytes_valid(f.commit@) || f.retained_commit.is_none()) && !f.source_present && !f.setup_present
+@@ -22 +22 @@
+-        && f.path@ == "/home/cma/workspace"@ && super::bootstrap_rules::commit_bytes_valid(f.commit@) && f.source_commit.is_none() && f.setup_count == 0
++        && f.path@ == "/home/cma/workspace"@ && (super::bootstrap_rules::commit_bytes_valid(f.commit@) || f.retained_commit.is_none()) && f.source_commit.is_none() && f.setup_count == 0

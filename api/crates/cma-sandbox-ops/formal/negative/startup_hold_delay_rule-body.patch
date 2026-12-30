@@ -1,5 +1,5 @@
 --- a/src/worker/failure_rules.rs
 +++ b/src/worker/failure_rules.rs
-@@ -83,1 +83,1 @@
+@@ -95,1 +95,1 @@
 -        _ => 300,
 +        _ => 301,

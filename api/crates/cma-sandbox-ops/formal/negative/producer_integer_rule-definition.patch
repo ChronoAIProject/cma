@@ -1,5 +1,5 @@
 --- a/src/funding_wire_rules_spec.rs
 +++ b/src/funding_wire_rules_spec.rs
-@@ -32,1 +32,1 @@
+@@ -40,1 +40,1 @@
 -    if value.is_some() && value.unwrap() <= i64::MAX as u64 { result == value } else { result.is_none() }
 +    if value.is_some() && value.unwrap() <= i64::MAX as u64 { result == value } else { result.is_none() || value.is_some() && value.unwrap() == i64::MAX as int + 1 && result == value }

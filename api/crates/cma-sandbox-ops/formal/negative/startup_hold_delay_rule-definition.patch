@@ -1,5 +1,5 @@
 --- a/src/worker/failure_rules_spec.rs
 +++ b/src/worker/failure_rules_spec.rs
-@@ -24,1 +24,1 @@
+@@ -29,1 +29,1 @@
 -        || (attempts >= 4 && result == 300)
 +        || (attempts >= 4 && (result == 300 || result == 301))
