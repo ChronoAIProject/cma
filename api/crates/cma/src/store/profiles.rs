@@ -2,6 +2,8 @@
 
 use crate::store::transaction_terminal::GuardedTerminal as _;
 
+mod retirement;
+
 use futures_util::TryStreamExt;
 use layer2_core::ids::SubjectId;
 use layer2_core::profiles::store::{ProfilePage, ProfilePageRequest, ProfileStoreError};
@@ -113,38 +115,7 @@ pub(super) async fn retire_profile(
     owner: &SubjectId,
     retired_at: String,
 ) -> Result<(), ProfileStoreError> {
-    let mut filter = doc! {
-        "_id": id,
-        "owner": owner.as_str(),
-        "record.internal": { "$ne": true },
-        "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-        "retired_at": Bson::Null,
-    };
-    let result = collection
-        .update_one(
-            filter.clone(),
-            doc! {
-                "$set": {
-                    "updated_at": &retired_at,
-                    "retired_at": &retired_at,
-                    "record.updated_at": &retired_at,
-                    "record.retired_at": &retired_at,
-                }
-            },
-        )
-        .await
-        .map_err(|error| ProfileStoreError::Unavailable(error.to_string()))?;
-    if result.matched_count == 1 {
-        return Ok(());
-    }
-    filter.insert("retired_at", doc! { "$ne": Bson::Null });
-    collection
-        .find_one(filter)
-        .projection(doc! { "_id": 1 })
-        .await
-        .map_err(|error| ProfileStoreError::Unavailable(error.to_string()))?
-        .map(|_| ())
-        .ok_or(ProfileStoreError::NotFound)
+    retirement::retire_profile(collection, id, owner, retired_at, DOCUMENT_SCHEMA_VERSION).await
 }
 
 fn validate_page(page: &ProfilePageRequest) -> Result<(), ProfileStoreError> {
