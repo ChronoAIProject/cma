@@ -1,5 +1,6 @@
 //! Admission and renewal decisions for an exact Agent owner.
 
+use cma_sandbox_domain::lease::{ActiveOpLease, OpExecPhase};
 use cma_sandbox_domain::ownership::{Member, Membership, OwnershipError, PROTOCOL_VERSION};
 
 #[cfg(verus_keep_ghost)]
@@ -310,6 +311,39 @@ pub fn successor_observation(
     }
 }
 
+/// Borrow the original registration, including the entire stored lease.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub struct LifecycleClaimFrame<'a> {
+    pub resource: LifecycleResource,
+    pub resource_id: &'a str,
+    pub status: &'a str,
+    pub lease: &'a ActiveOpLease,
+}
+
+/// Collection owning a lifecycle operation lease.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum LifecycleResource {
+    Sandbox,
+    Workspace,
+    Agent,
+    Outbox,
+}
+
+// Rule — Frame equality retains the resource, status, exact stored lease identity and exact expiry.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lifecycle_claim_equal_result(prior, received, result)))]
+pub fn same_lifecycle_claim(
+    prior: LifecycleClaimFrame<'_>,
+    received: LifecycleClaimFrame<'_>,
+) -> bool {
+    prior.resource as u8 == received.resource as u8
+        && prior.resource_id == received.resource_id
+        && prior.status == received.status
+        && prior.lease.lease_until_ms == received.lease.lease_until_ms
+        && received.lease.renews(prior.lease)
+}
+
 /// Action for a new claim when a live watch already exists for the resource.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -317,28 +351,30 @@ pub enum LifecycleWatchAction {
     Reuse,
     Refuse,
     Replace,
-    RequireExactRollback,
 }
 
-// Rule — An exact repeat reuses the watch. A strictly newer fence can replace it. At the same fence, an executing claim with no loss of expiry requires exact rollback evidence before replacement.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lifecycle_watch_action_result(retained_fence, next_fence, current_matches, retained_executing, retained_expiry_ms, next_expiry_ms, result)))]
+// Rule — Reuse an exact current claim with no fence regression. Replace for a newer fence or an exact same-fence transition to rollback. Refuse all other claims.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lifecycle_watch_action_result(retained, current, next, result)))]
 pub fn lifecycle_watch_action(
-    retained_fence: u64,
-    next_fence: u64,
-    current_matches: bool,
-    retained_executing: bool,
-    retained_expiry_ms: i64,
-    next_expiry_ms: i64,
+    retained: LifecycleClaimFrame<'_>,
+    current: Option<LifecycleClaimFrame<'_>>,
+    next: LifecycleClaimFrame<'_>,
 ) -> LifecycleWatchAction {
-    if current_matches {
-        LifecycleWatchAction::Reuse
-    } else if next_fence > retained_fence {
-        LifecycleWatchAction::Replace
-    } else if next_fence == retained_fence
-        && retained_executing
-        && next_expiry_ms >= retained_expiry_ms
+    if next.lease.op_fence < retained.lease.op_fence {
+        return LifecycleWatchAction::Refuse;
+    }
+    if let Some(current) = current {
+        if same_lifecycle_claim(current, next) {
+            return LifecycleWatchAction::Reuse;
+        }
+    }
+    if next.lease.op_fence > retained.lease.op_fence
+        || (next.resource as u8 == retained.resource as u8
+            && next.resource_id == retained.resource_id
+            && next.status == retained.status
+            && next.lease.confirms_rollback_of(retained.lease))
     {
-        LifecycleWatchAction::RequireExactRollback
+        LifecycleWatchAction::Replace
     } else {
         LifecycleWatchAction::Refuse
     }
@@ -363,33 +399,30 @@ pub fn lifecycle_renewal_due(
     }
 }
 
-/// Evidence for one reply matching a submitted, registered lifecycle lease.
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct LifecycleRenewalEvidence {
-    pub frame_matches: bool,
-    pub duplicate: bool,
-    pub previous_expiry_ms: i64,
-    pub deadline_at_ms: i64,
-    pub executing: bool,
-    pub renewed_expiry_ms: i64,
-}
-
-/// Rule — A confirmation preserves the original claim, is unique, and never shortens custody. Any positive extension must fit one lease step and, while executing, the original operation deadline plus that step.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lifecycle_confirmation_result(evidence, maximum_step_ms, result)))]
+// Rule — Confirm one unique reply for the complete submitted frame. Only expiry may advance, by at most one lease step, and executing custody remains within the admitted deadline plus that step.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lifecycle_confirmation_result(submitted, received, duplicate, maximum_step_ms, result)))]
 pub fn lifecycle_confirmation_valid(
-    evidence: LifecycleRenewalEvidence,
+    submitted: LifecycleClaimFrame<'_>,
+    received: LifecycleClaimFrame<'_>,
+    duplicate: bool,
     maximum_step_ms: u64,
 ) -> bool {
-    let previous = i128::from(evidence.previous_expiry_ms);
-    let renewed = i128::from(evidence.renewed_expiry_ms);
-    let deadline = i128::from(evidence.deadline_at_ms);
+    if duplicate
+        || submitted.resource as u8 != received.resource as u8
+        || submitted.resource_id != received.resource_id
+        || submitted.status != received.status
+        || !received.lease.renews(submitted.lease)
+    {
+        return false;
+    }
+    let previous = i128::from(submitted.lease.lease_until_ms);
+    let renewed = i128::from(received.lease.lease_until_ms);
+    let deadline = i128::from(submitted.lease.deadline_at_ms);
     let step = i128::from(maximum_step_ms);
-    evidence.frame_matches
-        && !evidence.duplicate
-        && renewed >= previous
+    renewed <= previous + step
         && (renewed == previous
-            || (renewed <= previous + step && (!evidence.executing || renewed <= deadline + step)))
+            || !matches!(submitted.lease.phase, OpExecPhase::Executing)
+            || renewed <= deadline + step)
 }
 
 /// Why the coordinator is reading back the current Agent lease.

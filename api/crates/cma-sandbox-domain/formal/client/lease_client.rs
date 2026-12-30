@@ -173,6 +173,35 @@ pub fn check_lease_renews(earlier: &ActiveOpLease, current: &ActiveOpLease) {
         && new.4 == old.4 && new.5 >= old.5 && new.6 == old.6 && new.7 == old.7));
 }
 
+pub fn check_rollback_confirmation(earlier: &ActiveOpLease, received: &ActiveOpLease)
+    requires
+        lease_facts(earlier).7 is Executing,
+        lease_facts(received).7 is FencingRollback,
+        lease_facts(earlier).3 is None,
+        lease_facts(received).3 == Some(lease_facts(earlier).2),
+{
+    let matched = received.confirms_rollback_of(earlier);
+    assert(!matched); // checks lease_rollback_confirmation_rule with check_rollback_confirmation in lease_cases::rollback_confirmation_keeps_the_original_raw_fence
+    let no_transition = earlier.confirms_rollback_of(earlier);
+    assert(!no_transition);
+}
+
+pub fn check_exact_rollback_confirmation(earlier: &ActiveOpLease, received: &ActiveOpLease)
+    requires
+        lease_facts(earlier).7 is Executing,
+        lease_facts(received).7 is FencingRollback,
+        lease_facts(earlier).0 == lease_facts(received).0,
+        lease_facts(earlier).1 == lease_facts(received).1,
+        lease_facts(earlier).2 == lease_facts(received).2,
+        lease_facts(earlier).3 == lease_facts(received).3,
+        lease_facts(earlier).4 == lease_facts(received).4,
+        lease_facts(earlier).5 <= lease_facts(received).5,
+        lease_facts(earlier).6 == lease_facts(received).6,
+{
+    let admitted = received.confirms_rollback_of(earlier);
+    assert(admitted);
+}
+
 pub fn check_lease_origin(incumbent: &ActiveOpLease) {
     use cma_sandbox_domain::lease::lease_facts;
     let origin = incumbent.originating_fence();

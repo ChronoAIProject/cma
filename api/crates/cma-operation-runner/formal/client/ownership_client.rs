@@ -1,4 +1,5 @@
 use cma_operation_runner::ownership::*;
+use cma_sandbox_domain::lease::lease_facts;
 use cma_sandbox_domain::ownership::{Member, Membership, OwnershipError, PROTOCOL_VERSION};
 
 verus! {
@@ -169,29 +170,26 @@ pub fn check_successor_observation(owner: OwnerIdentity<'_>, observed_epoch: u64
         epoch == observed_epoch && epoch > retained);
 }
 
-pub fn check_lifecycle_watch_action(
-    retained_fence: u64, next_fence: u64, current_matches: bool, retained_executing: bool,
-    retained_expiry_ms: i64, next_expiry_ms: i64,
-) {
-    let rollback = lifecycle_watch_action(7, 7, false, true, 100, 100);
-    assert(rollback is RequireExactRollback); // checks lifecycle_watch_action_result with check_lifecycle_watch_action in ownership::lifecycle_watch_requires_non_regressing_rollback
-    let older = lifecycle_watch_action(7, 6, false, true, 100, 101);
-    assert(older is Refuse);
-    let shorter = lifecycle_watch_action(7, 7, false, true, 100, 99);
-    assert(shorter is Refuse);
-    let repeat = lifecycle_watch_action(7, 7, true, false, 100, 100);
-    assert(repeat is Reuse);
-    let newer = lifecycle_watch_action(7, 8, false, false, 100, 99);
-    assert(newer is Replace);
-    let action = lifecycle_watch_action(
-        retained_fence, next_fence, current_matches, retained_executing,
-        retained_expiry_ms, next_expiry_ms,
-    );
-    assert(action is Reuse <==> current_matches);
-    assert(action is Replace <==> !current_matches && next_fence > retained_fence);
-    assert(action is RequireExactRollback ==> !current_matches && next_fence == retained_fence
-        && retained_executing && next_expiry_ms >= retained_expiry_ms);
-    assert(!current_matches && next_fence < retained_fence ==> action is Refuse);
+pub fn check_lifecycle_claim_equal(frame: LifecycleClaimFrame<'_>) {
+    proof { reveal_strlit("starting"); reveal_strlit("ready"); }
+    let admitted = LifecycleClaimFrame { status: "starting", ..frame };
+    let received = LifecycleClaimFrame { status: "ready", ..frame };
+    let same = same_lifecycle_claim(admitted, received);
+    assert(!same); // checks lifecycle_claim_equal_result with check_lifecycle_claim_equal in ownership::lifecycle_watch_requires_non_regressing_rollback
+    let repeat = same_lifecycle_claim(frame, frame);
+    assert(repeat);
+}
+
+pub fn check_lifecycle_watch_action(retained: LifecycleClaimFrame<'_>, next: LifecycleClaimFrame<'_>)
+    requires
+        lease_facts(next.lease).2 < lease_facts(retained.lease).2,
+{
+    let stale_repeat = lifecycle_watch_action(retained, Some(next), next);
+    assert(stale_repeat is Refuse); // checks lifecycle_watch_action_result with check_lifecycle_watch_action in ownership::lifecycle_watch_requires_non_regressing_rollback
+    let withdrawn = lifecycle_watch_action(retained, None, retained);
+    assert(withdrawn is Refuse);
+    let same = lifecycle_watch_action(retained, Some(retained), retained);
+    assert(same is Reuse);
 }
 
 pub fn check_lifecycle_renewal_due(sample: i64, expiry: i64) {
@@ -207,26 +205,27 @@ pub fn check_lifecycle_renewal_due(sample: i64, expiry: i64) {
     assert(!observed ==> 3_000 < expiry as int - sample as int <= 5_500);
 }
 
-pub fn check_lifecycle_confirmation(evidence: LifecycleRenewalEvidence, step: u64) {
-    let current = LifecycleRenewalEvidence {
-        frame_matches: true, duplicate: false, previous_expiry_ms: 6_000,
-        deadline_at_ms: 5_900, executing: true, renewed_expiry_ms: 10_900,
-    };
-    let past_deadline = lifecycle_confirmation_valid(current, 4_999);
-    assert(!past_deadline); // checks lifecycle_confirmation_result with check_lifecycle_confirmation in ownership::lifecycle_confirmation_bounds_extensions_and_refuses_changed_claims
-    let at_deadline = lifecycle_confirmation_valid(
-        LifecycleRenewalEvidence { renewed_expiry_ms: 10_899, ..current }, 4_999,
-    );
-    assert(at_deadline);
-    let rollback = lifecycle_confirmation_valid(
-        LifecycleRenewalEvidence { executing: false, ..current }, 4_999,
-    );
-    assert(rollback);
-    let confirmed = lifecycle_confirmation_valid(evidence, step);
-    assert(confirmed ==> evidence.frame_matches && !evidence.duplicate);
-    assert(confirmed ==> 0 <= evidence.renewed_expiry_ms as int - evidence.previous_expiry_ms as int <= step as int);
-    assert(confirmed && evidence.executing && evidence.renewed_expiry_ms > evidence.previous_expiry_ms
-        ==> evidence.renewed_expiry_ms as int <= evidence.deadline_at_ms as int + step as int);
+pub fn check_lifecycle_confirmation(frame: LifecycleClaimFrame<'_>, step: u64) {
+    proof { reveal_strlit("starting"); reveal_strlit("ready"); }
+    let submitted = LifecycleClaimFrame { status: "starting", ..frame };
+    let changed = LifecycleClaimFrame { status: "ready", ..frame };
+    let bad = lifecycle_confirmation_valid(submitted, changed, false, step);
+    assert(!bad); // checks lifecycle_confirmation_result with check_lifecycle_confirmation in ownership::lifecycle_confirmation_bounds_extensions_and_refuses_changed_claims
+    let same = lifecycle_confirmation_valid(frame, frame, false, step);
+    assert(same);
+    let duplicate = lifecycle_confirmation_valid(frame, frame, true, step);
+    assert(!duplicate);
+}
+
+pub fn check_lifecycle_confirmation_extension(
+    submitted: LifecycleClaimFrame<'_>, received: LifecycleClaimFrame<'_>, step: u64,
+) {
+    let answer = lifecycle_confirmation_valid(submitted, received, false, step);
+    let old = lease_facts(submitted.lease);
+    let new = lease_facts(received.lease);
+    assert(answer ==> submitted.resource_id@ == received.resource_id@ && submitted.status@ == received.status@);
+    assert(answer ==> old.3 == new.3 && old.7 == new.7);
+    assert(answer ==> 0 <= new.5 as int - old.5 as int <= step as int);
 }
 
 pub fn check_batch_readback<Deadline>(

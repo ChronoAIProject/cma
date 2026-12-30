@@ -1,7 +1,6 @@
 --- a/src/ownership_spec.rs
 +++ b/src/ownership_spec.rs
-@@ -161,3 +161,3 @@
-         && (evidence.executing && extension > 0 ==>
--            evidence.renewed_expiry_ms as int <= evidence.deadline_at_ms as int + maximum_step_ms as int)
-+            evidence.renewed_expiry_ms as int <= evidence.deadline_at_ms as int + maximum_step_ms as int + 1)
- }
+@@ -177,1 +177,2 @@
+-    result == (!duplicate && lifecycle_frame_key(submitted) == lifecycle_frame_key(received)
++    (result && submitted.status@ != received.status@)
++    || result == (!duplicate && lifecycle_frame_key(submitted) == lifecycle_frame_key(received)

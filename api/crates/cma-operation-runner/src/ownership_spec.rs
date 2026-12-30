@@ -127,17 +127,31 @@ pub open spec fn successor_observation_result(
         (observed matches Some((owner, _)) && owner.epoch == epoch))
 }
 
-pub open spec fn lifecycle_watch_action_result(
-    retained_fence: u64, next_fence: u64, current_matches: bool, retained_executing: bool,
-    retained_expiry_ms: i64, next_expiry_ms: i64, result: LifecycleWatchAction,
+pub open spec fn lifecycle_frame_key(frame: LifecycleClaimFrame<'_>) -> (LifecycleResource, Seq<char>, Seq<char>) {
+    (frame.resource, frame.resource_id@, frame.status@)
+}
+
+pub open spec fn lifecycle_claim_equal_result(
+    prior: LifecycleClaimFrame<'_>, received: LifecycleClaimFrame<'_>, result: bool,
 ) -> bool {
-    let ahead = retained_fence < next_fence;
-    let rollback = retained_fence == next_fence && retained_executing
-        && retained_expiry_ms <= next_expiry_ms;
-    &&& (result is Reuse <==> current_matches)
-    &&& (result is Replace <==> !current_matches && ahead)
-    &&& (result is RequireExactRollback <==> !current_matches && rollback)
-    &&& (result is Refuse <==> !current_matches && !ahead && !rollback)
+    result == (lifecycle_frame_key(prior) == lifecycle_frame_key(received)
+        && cma_sandbox_domain::lease::lease_facts(prior.lease)
+           == cma_sandbox_domain::lease::lease_facts(received.lease))
+}
+
+pub open spec fn lifecycle_watch_action_result(
+    retained: LifecycleClaimFrame<'_>, current: Option<LifecycleClaimFrame<'_>>,
+    next: LifecycleClaimFrame<'_>, result: LifecycleWatchAction,
+) -> bool {
+    let last_fence = cma_sandbox_domain::lease::lease_facts(retained.lease).2;
+    let next_fence = cma_sandbox_domain::lease::lease_facts(next.lease).2;
+    let repeated = next_fence >= last_fence && (current matches Some(live)
+        && lifecycle_claim_equal_result(live, next, true));
+    let rollback = lifecycle_frame_key(retained) == lifecycle_frame_key(next)
+        && cma_sandbox_domain::lease::lease_rollback_confirmation_rule(retained.lease, next.lease, true);
+    &&& (result is Reuse <==> repeated)
+    &&& (result is Replace <==> !repeated && (next_fence > last_fence || rollback))
+    &&& (result is Refuse <==> !repeated && !(next_fence > last_fence || rollback))
 }
 
 pub open spec fn lifecycle_renewal_due_result(
@@ -154,12 +168,16 @@ pub open spec fn lifecycle_renewal_due_result(
 }
 
 pub open spec fn lifecycle_confirmation_result(
-    evidence: LifecycleRenewalEvidence, maximum_step_ms: u64, result: bool,
+    submitted: LifecycleClaimFrame<'_>, received: LifecycleClaimFrame<'_>,
+    duplicate: bool, maximum_step_ms: u64, result: bool,
 ) -> bool {
-    let extension = evidence.renewed_expiry_ms as int - evidence.previous_expiry_ms as int;
-    result <==> evidence.frame_matches && !evidence.duplicate && 0 <= extension <= maximum_step_ms as int
-        && (evidence.executing && extension > 0 ==>
-            evidence.renewed_expiry_ms as int <= evidence.deadline_at_ms as int + maximum_step_ms as int)
+    let old = cma_sandbox_domain::lease::lease_facts(submitted.lease);
+    let new = cma_sandbox_domain::lease::lease_facts(received.lease);
+    let extension = new.5 as int - old.5 as int;
+    result == (!duplicate && lifecycle_frame_key(submitted) == lifecycle_frame_key(received)
+        && cma_sandbox_domain::lease::lease_renews_rule(submitted.lease, received.lease, true)
+        && extension <= maximum_step_ms as int
+        && ((old.7 is Executing && extension > 0) ==> new.5 as int <= old.6 as int + maximum_step_ms as int))
 }
 
 pub open spec fn batch_readback_result<Deadline>(

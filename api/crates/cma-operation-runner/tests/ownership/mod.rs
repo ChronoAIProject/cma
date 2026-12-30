@@ -1,12 +1,14 @@
 use cma_operation_runner::ownership::{
-    acquired_custody, acquisition_identity_matches, acquisition_is_newer,
-    admits_transport_observation, local_renewal, owner_renewal_gate, renewal_admission,
-    renewal_lifetime_ms, renewal_receipt, same_owner, AcquiredCustody, LocalRenewal, OwnerIdentity,
-    OwnerRenewalGate, RenewalAdmission, RenewalMemberState, RenewalReceipt,
+    AcquiredCustody, LocalRenewal, OwnerIdentity, OwnerRenewalGate, RenewalAdmission,
+    RenewalMemberState, RenewalReceipt, acquired_custody, acquisition_identity_matches,
+    acquisition_is_newer, admits_transport_observation, local_renewal, owner_renewal_gate,
+    renewal_admission, renewal_lifetime_ms, renewal_receipt, same_owner,
 };
 use cma_operation_runner::ownership::{
-    acquisition_publication, lifecycle_watch_action, successor_observation,
-    AcquisitionPublicationFacts, AcquisitionRefusal, LifecycleWatchAction, SuccessorObservation,
+    AcquisitionPublicationFacts, AcquisitionRefusal, LifecycleClaimFrame, LifecycleResource,
+    LifecycleWatchAction, SuccessorObservation, acquisition_publication,
+    lifecycle_confirmation_valid, lifecycle_watch_action, same_lifecycle_claim,
+    successor_observation,
 };
 
 #[test]
@@ -298,23 +300,75 @@ fn successor_requires_valid_exact_newer_evidence() {
     }
 }
 
+fn lifecycle_frame(lease: &cma_sandbox_domain::lease::ActiveOpLease) -> LifecycleClaimFrame<'_> {
+    LifecycleClaimFrame {
+        resource: LifecycleResource::Agent,
+        resource_id: "agent",
+        status: "starting",
+        lease,
+    }
+}
+
+fn executing_lifecycle() -> cma_sandbox_domain::lease::ActiveOpLease {
+    use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind};
+    let mut lease = ActiveOpLease::successor(
+        None,
+        "operation".into(),
+        MajorOpKind::StartAgent,
+        "member".into(),
+        1_000,
+    )
+    .unwrap();
+    lease.lease_until_ms = 6_000;
+    lease.deadline_at_ms = 5_900;
+    lease
+}
+
 #[test]
 fn lifecycle_watch_requires_non_regressing_rollback() {
-    use LifecycleWatchAction::{Refuse, Replace, RequireExactRollback, Reuse};
+    use LifecycleWatchAction::{Refuse, Replace, Reuse};
+    use cma_sandbox_domain::OpExecPhase;
 
-    assert_eq!(lifecycle_watch_action(7, 7, true, false, 100, 100), Reuse);
-    assert_eq!(lifecycle_watch_action(7, 8, false, false, 100, 99), Replace);
-    assert_eq!(lifecycle_watch_action(7, 6, false, true, 100, 101), Refuse);
-    assert_eq!(lifecycle_watch_action(7, 7, false, false, 100, 101), Refuse);
-    assert_eq!(lifecycle_watch_action(7, 7, false, true, 100, 99), Refuse);
+    let executing = executing_lifecycle();
+    let retained = lifecycle_frame(&executing);
+    assert!(same_lifecycle_claim(retained, retained));
     assert_eq!(
-        lifecycle_watch_action(7, 7, false, true, 100, 100),
-        RequireExactRollback
+        lifecycle_watch_action(retained, Some(retained), retained),
+        Reuse
     );
+    assert_eq!(lifecycle_watch_action(retained, None, retained), Refuse);
+
+    let mut older = executing.clone();
+    older.op_fence = 0;
+    let older = lifecycle_frame(&older);
+    assert_eq!(lifecycle_watch_action(retained, Some(older), older), Refuse);
+
+    let mut newer = executing.clone();
+    newer.op_fence = 2;
+    newer.lease_until_ms -= 1;
     assert_eq!(
-        lifecycle_watch_action(7, 7, false, true, 100, 101),
-        RequireExactRollback
+        lifecycle_watch_action(retained, None, lifecycle_frame(&newer)),
+        Replace
     );
+
+    let mut rollback = executing.clone();
+    rollback.phase = OpExecPhase::FencingRollback;
+    let ready = lifecycle_frame(&rollback);
+    assert_eq!(lifecycle_watch_action(retained, None, ready), Replace);
+    let status_changed = LifecycleClaimFrame {
+        status: "ready",
+        ..ready
+    };
+    assert_eq!(
+        lifecycle_watch_action(retained, None, status_changed),
+        Refuse
+    );
+    rollback.lease_until_ms -= 1;
+    assert_eq!(
+        lifecycle_watch_action(retained, None, lifecycle_frame(&rollback)),
+        Refuse
+    );
+    assert!(!same_lifecycle_claim(retained, lifecycle_frame(&rollback)));
 }
 
 #[test]
@@ -351,66 +405,112 @@ fn lifecycle_renewal_skips_only_fresh_observed_leases() {
 
 #[test]
 fn lifecycle_confirmation_bounds_extensions_and_refuses_changed_claims() {
-    use cma_operation_runner::ownership::{lifecycle_confirmation_valid, LifecycleRenewalEvidence};
+    use cma_sandbox_domain::OpExecPhase;
 
-    let executing = LifecycleRenewalEvidence {
-        frame_matches: true,
-        duplicate: false,
-        previous_expiry_ms: 6_000,
-        deadline_at_ms: 5_900,
-        executing: true,
-        renewed_expiry_ms: 10_899,
-    };
-    assert!(lifecycle_confirmation_valid(executing, 4_999));
+    let executing = executing_lifecycle();
+    let submitted = lifecycle_frame(&executing);
+    let mut renewed = executing.clone();
+    renewed.lease_until_ms = 10_899;
+    let confirmed = lifecycle_frame(&renewed);
+    assert!(lifecycle_confirmation_valid(
+        submitted, confirmed, false, 4_999
+    ));
+    assert!(!lifecycle_confirmation_valid(
+        submitted, confirmed, true, 4_999
+    ));
     for changed in [
-        LifecycleRenewalEvidence {
-            frame_matches: false,
-            ..executing
+        LifecycleClaimFrame {
+            resource: LifecycleResource::Workspace,
+            ..confirmed
         },
-        LifecycleRenewalEvidence {
-            duplicate: true,
-            ..executing
+        LifecycleClaimFrame {
+            resource_id: "another-agent",
+            ..confirmed
         },
-        LifecycleRenewalEvidence {
-            renewed_expiry_ms: 5_999,
-            ..executing
-        },
-        LifecycleRenewalEvidence {
-            renewed_expiry_ms: 10_900,
-            ..executing
+        LifecycleClaimFrame {
+            status: "ready",
+            ..confirmed
         },
     ] {
-        assert!(!lifecycle_confirmation_valid(changed, 4_999));
+        assert!(!lifecycle_confirmation_valid(
+            submitted, changed, false, 4_999
+        ));
     }
-    let rollback = LifecycleRenewalEvidence {
-        executing: false,
-        renewed_expiry_ms: 10_999,
-        ..executing
-    };
-    assert!(lifecycle_confirmation_valid(rollback, 4_999));
+
+    let mut different_origin = executing
+        .reacquire_expired(executing.lease_until_ms)
+        .unwrap();
+    different_origin.op_fence = executing.op_fence;
+    different_origin.lease_until_ms = renewed.lease_until_ms;
+    assert_eq!(
+        different_origin.originating_fence(),
+        executing.originating_fence()
+    );
     assert!(!lifecycle_confirmation_valid(
-        LifecycleRenewalEvidence {
-            renewed_expiry_ms: 11_000,
-            ..rollback
-        },
-        4_999,
+        submitted,
+        lifecycle_frame(&different_origin),
+        false,
+        4_999
     ));
-    assert!(lifecycle_confirmation_valid(
-        LifecycleRenewalEvidence {
-            deadline_at_ms: i64::MIN,
-            renewed_expiry_ms: 6_000,
-            ..executing
-        },
-        4_999,
+
+    renewed.lease_until_ms += 1;
+    assert!(!lifecycle_confirmation_valid(
+        submitted,
+        lifecycle_frame(&renewed),
+        false,
+        4_999
     ));
+    renewed.lease_until_ms = 5_999;
+    assert!(!lifecycle_confirmation_valid(
+        submitted,
+        lifecycle_frame(&renewed),
+        false,
+        4_999
+    ));
+    renewed.lease_until_ms = 6_000;
     assert!(lifecycle_confirmation_valid(
-        LifecycleRenewalEvidence {
-            deadline_at_ms: i64::MAX - 2,
-            previous_expiry_ms: i64::MAX - 1,
-            renewed_expiry_ms: i64::MAX,
-            ..executing
-        },
-        4_999,
+        submitted,
+        lifecycle_frame(&renewed),
+        false,
+        0
+    ));
+
+    let mut rolling_back = executing.clone();
+    rolling_back.phase = OpExecPhase::FencingRollback;
+    let mut rolled = rolling_back.clone();
+    rolled.lease_until_ms = 10_999;
+    assert!(lifecycle_confirmation_valid(
+        lifecycle_frame(&rolling_back),
+        lifecycle_frame(&rolled),
+        false,
+        4_999
+    ));
+    rolled.lease_until_ms += 1;
+    assert!(!lifecycle_confirmation_valid(
+        lifecycle_frame(&rolling_back),
+        lifecycle_frame(&rolled),
+        false,
+        4_999
+    ));
+
+    let mut old_deadline = executing.clone();
+    old_deadline.deadline_at_ms = i64::MIN;
+    assert!(lifecycle_confirmation_valid(
+        lifecycle_frame(&old_deadline),
+        lifecycle_frame(&old_deadline),
+        false,
+        4_999
+    ));
+    let mut largest = executing.clone();
+    largest.deadline_at_ms = i64::MAX - 2;
+    largest.lease_until_ms = i64::MAX - 1;
+    let mut largest_reply = largest.clone();
+    largest_reply.lease_until_ms = i64::MAX;
+    assert!(lifecycle_confirmation_valid(
+        lifecycle_frame(&largest),
+        lifecycle_frame(&largest_reply),
+        false,
+        4_999
     ));
 }
 

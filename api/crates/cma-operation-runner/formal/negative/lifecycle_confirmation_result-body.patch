@@ -1,7 +1,5 @@
 --- a/src/ownership.rs
 +++ b/src/ownership.rs
-@@ -389,3 +389,3 @@
-         && (renewed == previous
--            || (renewed <= previous + step && (!evidence.executing || renewed <= deadline + step)))
-+            || (renewed <= previous + step && (!evidence.executing || renewed <= deadline + step + 1)))
- }
+@@ -413,1 +413,1 @@
+-        || submitted.status != received.status
++        || submitted.status != submitted.status

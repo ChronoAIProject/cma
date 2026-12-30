@@ -537,12 +537,27 @@ async fn lifecycle_renewal_refuses_duplicate_foreign_and_changed_claims() {
     foreign.resource_id = "unsubmitted-agent".into();
     let mut changed = valid.clone();
     changed.lease.op_id = "different-operation".into();
+    let mut changed_origin = valid.clone();
+    changed_origin.lease = claim
+        .lease
+        .reacquire_expired(claim.lease.lease_until_ms)
+        .unwrap();
+    changed_origin.lease.op_fence = claim.lease.op_fence;
+    changed_origin.lease.lease_until_ms = valid.lease.lease_until_ms;
+    assert_eq!(
+        changed_origin.lease.originating_fence(),
+        claim.lease.originating_fence()
+    );
     for (reply, error) in [
         (
             valid.clone(),
             "lifecycle renewal returned a different claim",
         ),
         (changed, "lifecycle renewal returned a different claim"),
+        (
+            changed_origin,
+            "lifecycle renewal returned a different claim",
+        ),
         (
             foreign,
             "lifecycle renewal returned an unsubmitted resource",
