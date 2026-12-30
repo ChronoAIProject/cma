@@ -110,6 +110,8 @@ check = "exports"
 text = "Own the durable event envelope and resource-neutral event vocabulary."
 items = [
     "event",
+    "event::check_event_identity",
+    "event::dated_event",
     "event::Event",
     "event::Event::at",
     "event::Event::kind",

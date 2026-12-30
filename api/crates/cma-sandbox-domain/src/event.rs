@@ -2,13 +2,21 @@
 
 use serde::{Deserialize, Serialize};
 
-use cma_types::{rfc3339_at, CoreError};
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
+use cma_types::{nonblank, rfc3339_at, CoreError};
+
+#[cfg(verus_keep_ghost)]
+include!("event_spec.rs");
 
 pub use crate::event_kinds::{EventKind, PressureDimension};
 
 /// One ordered event owned by an opaque resource identity.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct Event {
     pub resource_id: String,
     pub sequence: u64,
@@ -17,23 +25,43 @@ pub struct Event {
 }
 
 impl Event {
+    // formal: blocked — SystemTime::now supplies the instant after check_event_identity, then dated_event preserves the rendered value and original inputs. | check_event_identity_rule, dated_event_rule
     pub fn new(
         resource_id: impl Into<String>,
         sequence: u64,
         kind: EventKind,
     ) -> Result<Self, CoreError> {
         let resource_id = resource_id.into();
-        if resource_id.trim().is_empty() || sequence == 0 {
-            return Err(CoreError::InvalidRequest(
-                "an event requires a resource id and positive sequence".into(),
-            ));
-        }
-        Ok(Self {
+        check_event_identity(&resource_id, sequence)?;
+        Ok(dated_event(
             resource_id,
             sequence,
-            at: rfc3339_at(std::time::SystemTime::now()),
+            rfc3339_at(std::time::SystemTime::now()),
             kind,
-        })
+        ))
+    }
+}
+
+/// Refuse any all-whitespace resource identifier or zero sequence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures check_event_identity_rule(resource_id, sequence, result)))]
+pub fn check_event_identity(resource_id: &str, sequence: u64) -> Result<(), CoreError> {
+    if nonblank(resource_id) && sequence != 0 {
+        Ok(())
+    } else {
+        Err(CoreError::InvalidRequest(
+            "an event requires a resource id and positive sequence".to_owned(),
+        ))
+    }
+}
+
+/// Use the original event data and the supplied wall-clock rendering.
+#[cfg_attr(verus_keep_ghost, verus_spec(event => ensures dated_event_rule(resource_id, sequence, at, kind, event)))]
+pub fn dated_event(resource_id: String, sequence: u64, at: String, kind: EventKind) -> Event {
+    Event {
+        resource_id,
+        sequence,
+        at,
+        kind,
     }
 }
 

@@ -1,0 +1,9 @@
+--- a/src/event_spec.rs
++++ b/src/event_spec.rs
+@@ -7,5 +7,5 @@
+         && !(#[trigger] resource_id@[i]).is_whitespace();
+     match result {
+-        Ok(()) => nonblank && sequence > 0,
++        Ok(()) => nonblank,
+         Err(CoreError::InvalidRequest(text)) => (!nonblank || sequence == 0)
+             && text@ == "an event requires a resource id and positive sequence"@,

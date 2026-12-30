@@ -290,3 +290,5 @@ mod consented_pause_client;
 mod workspace_profile_equality_client;
 mod sandbox_profile_equality_client;
 mod image_rotation_client;
+
+mod durable_event_client;
