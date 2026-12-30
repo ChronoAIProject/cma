@@ -72,3 +72,41 @@ pub fn inactive_retirement_eligible(facts: ReceiverRetirementFacts) -> bool {
 pub fn cooperative_handoff_blocked(authority_busy: bool, active_turn: bool) -> bool {
     authority_busy || active_turn
 }
+
+/// Evidence from refreshing the membership view used for receiver routing.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum MembershipRefresh<Failure> {
+    Confirmed,
+    Unconfirmed,
+    Unavailable,
+    Stale { draining: bool },
+    Failed(Failure),
+}
+
+/// What the renewal caller does after reading the latest membership evidence.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum MembershipRefreshAction<Failure> {
+    ClearRetry,
+    RetryAfterMs(u64),
+    Stop,
+    Stale,
+    Fail(Failure),
+}
+
+// Rule — A confirmed view clears retry. An unconfirmed or unavailable view is retried after 250 ms. Stale stops during drain and fails otherwise. Other failures retain their error.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures membership_refresh_result(evidence, result)))]
+pub fn membership_refresh_action<Failure>(
+    evidence: MembershipRefresh<Failure>,
+) -> MembershipRefreshAction<Failure> {
+    match evidence {
+        MembershipRefresh::Confirmed => MembershipRefreshAction::ClearRetry,
+        MembershipRefresh::Unconfirmed | MembershipRefresh::Unavailable => {
+            MembershipRefreshAction::RetryAfterMs(250)
+        }
+        MembershipRefresh::Stale { draining: true } => MembershipRefreshAction::Stop,
+        MembershipRefresh::Stale { draining: false } => MembershipRefreshAction::Stale,
+        MembershipRefresh::Failed(error) => MembershipRefreshAction::Fail(error),
+    }
+}

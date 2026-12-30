@@ -44,4 +44,20 @@ pub fn check_cooperative_handoff(authority_busy: bool, active_turn: bool) {
     assert(blocked ==> authority_busy || active_turn);
 }
 
+pub fn check_membership_refresh<Failure>(evidence: MembershipRefresh<Failure>) {
+    let retry = membership_refresh_action::<u8>(MembershipRefresh::Unavailable);
+    assert(retry == MembershipRefreshAction::RetryAfterMs(250)); // checks membership_refresh_result with check_membership_refresh in receiver_maintenance::membership_refresh_distinguishes_retry_drain_and_failure
+    let stale = membership_refresh_action::<u8>(MembershipRefresh::Stale { draining: false });
+    assert(stale is Stale);
+    let draining = membership_refresh_action::<u8>(MembershipRefresh::Stale { draining: true });
+    assert(draining is Stop);
+    let confirmed = membership_refresh_action::<u8>(MembershipRefresh::Confirmed);
+    assert(confirmed is ClearRetry);
+    let next = membership_refresh_action(evidence);
+    assert(next matches MembershipRefreshAction::RetryAfterMs(ms) ==>
+        ms == 250 && (evidence is Unconfirmed || evidence is Unavailable));
+    assert(next matches MembershipRefreshAction::Fail(error) ==>
+        (evidence matches MembershipRefresh::Failed(observed) && observed == error));
+}
+
 }

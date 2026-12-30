@@ -307,9 +307,26 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Plan receiver maintenance for the ownership policy and decide retirement eligibility from observed Agent work."
+text = "Plan receiver maintenance, decide retirement eligibility, and interpret refreshed membership evidence."
 items = [
     "receiver_maintenance",
+    "receiver_maintenance::MembershipRefresh",
+    "receiver_maintenance::MembershipRefresh::Confirmed",
+    "receiver_maintenance::MembershipRefresh::Failed",
+    "receiver_maintenance::MembershipRefresh::Failed::0",
+    "receiver_maintenance::MembershipRefresh::Stale",
+    "receiver_maintenance::MembershipRefresh::Stale::draining",
+    "receiver_maintenance::MembershipRefresh::Unavailable",
+    "receiver_maintenance::MembershipRefresh::Unconfirmed",
+    "receiver_maintenance::MembershipRefreshAction",
+    "receiver_maintenance::MembershipRefreshAction::ClearRetry",
+    "receiver_maintenance::MembershipRefreshAction::Fail",
+    "receiver_maintenance::MembershipRefreshAction::Fail::0",
+    "receiver_maintenance::MembershipRefreshAction::RetryAfterMs",
+    "receiver_maintenance::MembershipRefreshAction::RetryAfterMs::0",
+    "receiver_maintenance::MembershipRefreshAction::Stale",
+    "receiver_maintenance::MembershipRefreshAction::Stop",
+    "receiver_maintenance::membership_refresh_action",
     "receiver_maintenance::ReceiverMaintenancePlan",
     "receiver_maintenance::ReceiverMaintenancePlan::Contained",
     "receiver_maintenance::ReceiverMaintenancePlan::Contained::0",

@@ -1,6 +1,7 @@
 use cma_operation_runner::receiver_maintenance::{
-    cooperative_handoff_blocked, inactive_retirement_eligible, receiver_maintenance_plan,
-    ReceiverMaintenancePlan, ReceiverMaintenanceStep::*, ReceiverRetirementFacts,
+    cooperative_handoff_blocked, inactive_retirement_eligible, membership_refresh_action,
+    receiver_maintenance_plan, MembershipRefresh, MembershipRefreshAction, ReceiverMaintenancePlan,
+    ReceiverMaintenanceStep::*, ReceiverRetirementFacts,
 };
 
 #[test]
@@ -64,4 +65,32 @@ fn cooperative_handoff_waits_for_both_work_sources() {
     assert!(cooperative_handoff_blocked(true, false));
     assert!(cooperative_handoff_blocked(false, true));
     assert!(cooperative_handoff_blocked(true, true));
+}
+
+#[test]
+fn membership_refresh_distinguishes_retry_drain_and_failure() {
+    use MembershipRefresh::*;
+    use MembershipRefreshAction::{ClearRetry, Fail, RetryAfterMs, Stop};
+
+    assert_eq!(membership_refresh_action::<&str>(Confirmed), ClearRetry);
+    assert_eq!(
+        membership_refresh_action::<&str>(Unconfirmed),
+        RetryAfterMs(250)
+    );
+    assert_eq!(
+        membership_refresh_action::<&str>(Unavailable),
+        RetryAfterMs(250)
+    );
+    assert_eq!(
+        membership_refresh_action::<&str>(Stale { draining: true }),
+        Stop
+    );
+    assert_eq!(
+        membership_refresh_action::<&str>(Stale { draining: false }),
+        MembershipRefreshAction::Stale
+    );
+    assert_eq!(
+        membership_refresh_action(Failed("invalid view")),
+        Fail("invalid view")
+    );
 }

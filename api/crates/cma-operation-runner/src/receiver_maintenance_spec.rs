@@ -27,4 +27,17 @@ pub open spec fn cooperative_handoff_blocked_result(
     !result <==> !authority_busy && !active_turn
 }
 
+pub open spec fn membership_refresh_result<Failure>(
+    evidence: MembershipRefresh<Failure>, result: MembershipRefreshAction<Failure>,
+) -> bool {
+    &&& (result is ClearRetry <==> evidence is Confirmed)
+    &&& (result is RetryAfterMs <==> evidence is Unconfirmed || evidence is Unavailable)
+    &&& (result matches MembershipRefreshAction::RetryAfterMs(delay) ==> delay == 250)
+    &&& (result is Stop <==> evidence matches MembershipRefresh::Stale { draining: true })
+    &&& (result is Stale <==> evidence matches MembershipRefresh::Stale { draining: false })
+    &&& (result is Fail <==> evidence is Failed)
+    &&& (result matches MembershipRefreshAction::Fail(error) ==>
+        (evidence matches MembershipRefresh::Failed(observed) && observed == error))
+}
+
 }
