@@ -9,10 +9,17 @@ use super::common::{ProfileError, WorkspaceProfileRef};
 use super::rules::valid_runtime_image;
 use super::validation::validate_commands;
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("sandbox_equality_spec.rs");
+
 const RESERVED_ENVIRONMENT_NAMES: &[&str] = &["PATH", "HOME"];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(rename_all = "snake_case"))]
 pub enum ModelAccess {
     ChronoaiManaged,
     OwnCredentials,
@@ -26,8 +33,10 @@ pub struct ProfileCapacityBounds {
     pub max_memory_mib: u32,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct EnvironmentVariable {
     pub name: String,
     pub value: String,
@@ -62,27 +71,144 @@ impl EnvironmentVariable {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct SandboxProfileContent {
     pub cpu_millis: u32,
     pub memory_mib: u32,
     /// Immutable OCI image selected by Agent Manager.  A missing value uses
     /// the deployment's system default image.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
     pub runtime_image: Option<String>,
-    #[serde(default, rename = "nyxid_services")]
+    #[cfg_attr(not(verus_keep_ghost), serde(default, rename = "nyxid_services"))]
     pub service_scopes: Vec<ServiceId>,
     pub agent_provider: AgentProvider,
     pub model_access: ModelAccess,
     pub max_workspaces: u8,
     pub max_agents_per_workspace: u8,
-    #[serde(default)]
+    #[cfg_attr(not(verus_keep_ghost), serde(default))]
     pub workspace_profiles: Vec<WorkspaceProfileRef>,
-    #[serde(default)]
+    #[cfg_attr(not(verus_keep_ghost), serde(default))]
     pub software_install_commands: Vec<String>,
-    #[serde(default)]
+    #[cfg_attr(not(verus_keep_ghost), serde(default))]
     pub environment_variables: Vec<EnvironmentVariable>,
+}
+
+impl PartialEq for SandboxProfileContent {
+    // formal: core — Compare the exact stored configurations through same_sandbox_profile.
+    fn eq(&self, other: &Self) -> bool {
+        same_sandbox_profile(self, other)
+    }
+}
+
+/// Compare the complete immutable Sandbox configuration.
+#[cfg_attr(verus_keep_ghost, verus_spec(equal => ensures sandbox_profile_equality_rule(left, right, equal)))]
+pub fn same_sandbox_profile(left: &SandboxProfileContent, right: &SandboxProfileContent) -> bool {
+    if left.cpu_millis != right.cpu_millis
+        || left.memory_mib != right.memory_mib
+        || left.max_workspaces != right.max_workspaces
+        || left.max_agents_per_workspace != right.max_agents_per_workspace
+        || left.agent_provider as u8 != right.agent_provider as u8
+        || left.model_access as u8 != right.model_access as u8
+        || !super::workspace::same_location_text(&left.runtime_image, &right.runtime_image)
+        || left.service_scopes.len() != right.service_scopes.len()
+        || left.workspace_profiles.len() != right.workspace_profiles.len()
+        || left.software_install_commands.len() != right.software_install_commands.len()
+        || left.environment_variables.len() != right.environment_variables.len()
+    {
+        return false;
+    }
+
+    let mut service = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant service <= left.service_scopes.len(),
+            sandbox_profile_header_matches(left, right),
+            forall|i: int| 0 <= i < service
+                ==> #[trigger] left.service_scopes@[i].0@ == right.service_scopes@[i].0@,
+        decreases left.service_scopes.len() - service,
+    ))]
+    while service < left.service_scopes.len() {
+        if left.service_scopes[service].as_str() != right.service_scopes[service].as_str() {
+            return false;
+        }
+        service += 1;
+    }
+
+    let mut reference = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant reference <= left.workspace_profiles.len(),
+            sandbox_profile_header_matches(left, right),
+            sandbox_service_scopes_match(left, right),
+            forall|i: int| 0 <= i < reference
+                ==> #[trigger] workspace_profile_reference(&left.workspace_profiles@[i])
+                    == workspace_profile_reference(&right.workspace_profiles@[i]),
+        decreases left.workspace_profiles.len() - reference,
+    ))]
+    while reference < left.workspace_profiles.len() {
+        let prior = &left.workspace_profiles[reference];
+        let next = &right.workspace_profiles[reference];
+        if prior.revision != next.revision || prior.id.as_str() != next.id.as_str() {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(workspace_profile_reference(&left.workspace_profiles@[reference as int])
+                    != workspace_profile_reference(&right.workspace_profiles@[reference as int]));
+            }
+            return false;
+        }
+        reference += 1;
+    }
+
+    let mut command = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant command <= left.software_install_commands.len(),
+            sandbox_profile_header_matches(left, right),
+            sandbox_service_scopes_match(left, right),
+            sandbox_workspace_references_match(left, right),
+            forall|i: int| 0 <= i < command
+                ==> #[trigger] left.software_install_commands@[i]@ == right.software_install_commands@[i]@,
+        decreases left.software_install_commands.len() - command,
+    ))]
+    while command < left.software_install_commands.len() {
+        if left.software_install_commands[command].as_str()
+            != right.software_install_commands[command].as_str()
+        {
+            return false;
+        }
+        command += 1;
+    }
+
+    let mut variable = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant variable <= left.environment_variables.len(),
+            sandbox_profile_header_matches(left, right),
+            sandbox_service_scopes_match(left, right),
+            sandbox_workspace_references_match(left, right),
+            sandbox_install_commands_match(left, right),
+            forall|i: int| 0 <= i < variable
+                ==> #[trigger] environment_variable_identity(&left.environment_variables@[i])
+                    == environment_variable_identity(&right.environment_variables@[i]),
+        decreases left.environment_variables.len() - variable,
+    ))]
+    while variable < left.environment_variables.len() {
+        let prior = &left.environment_variables[variable];
+        let next = &right.environment_variables[variable];
+        if prior.name.as_str() != next.name.as_str() || prior.value.as_str() != next.value.as_str()
+        {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(environment_variable_identity(&left.environment_variables@[variable as int])
+                    != environment_variable_identity(&right.environment_variables@[variable as int]));
+            }
+            return false;
+        }
+        variable += 1;
+    }
+    true
 }
 
 impl SandboxProfileContent {
@@ -156,11 +282,11 @@ impl SandboxProfileContent {
         }
         Ok(())
     }
-
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct SandboxProfileRevision {
     pub profile_id: SandboxProfileId,
     pub revision: u32,
@@ -169,8 +295,9 @@ pub struct SandboxProfileRevision {
     pub published_at: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct SandboxProfileSnapshot {
     pub id: SandboxProfileId,
     pub revision: u32,
@@ -178,7 +305,10 @@ pub struct SandboxProfileSnapshot {
     /// Per-Sandbox automatic-pause exception requiring administrator approval.
     /// Owners may relinquish it. `None` preserves historical profile
     /// availability until the platform auto-pause policy is enabled.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
     pub always_on: Option<bool>,
     pub content: SandboxProfileContent,
 }

@@ -1903,6 +1903,7 @@ items = [
     "profiles::sandbox::SandboxProfileContent::software_install_commands",
     "profiles::sandbox::SandboxProfileContent::validate",
     "profiles::sandbox::SandboxProfileContent::workspace_profiles",
+    "profiles::sandbox::same_sandbox_profile",
     "profiles::sandbox::SandboxProfileRevision",
     "profiles::sandbox::SandboxProfileRevision::content",
     "profiles::sandbox::SandboxProfileRevision::digest",
