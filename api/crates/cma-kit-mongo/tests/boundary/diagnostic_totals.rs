@@ -1,7 +1,8 @@
 use cma_kit_mongo::diagnostics::{
     checkout_admission, command_label, connection_id, connection_key, connection_port,
-    exception_label, next_wake_delay_ns, pool_latency_bucket, record_pool_latency, sample_wake_lag,
-    Group, PoolLatencySample, Summary,
+    diagnostic_detail, diagnostic_retention, diagnostic_sample_ordinal, exception_label,
+    next_wake_delay_ns, pool_latency_bucket, record_pool_latency, sample_wake_lag, Group,
+    PoolLatencySample, Summary,
 };
 use mongodb::options::ServerAddress;
 use std::{collections::HashMap, sync::Arc, time::Duration};
