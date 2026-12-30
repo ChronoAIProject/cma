@@ -1441,3 +1441,61 @@ fn agent_log_gate_write_plans_keep_distinct_filters() {
     assert_eq!(enabled.policy, ("policy.enabled", true));
     assert_eq!((enabled.update, enabled.delta), ("$inc", 1));
 }
+
+#[test]
+fn dormant_read_plans_keep_metadata_and_exact_boundaries() {
+    use cma_core_store::agent_log_storage::inactivity::rules::{
+        page_rows, page_sizes, point_size, tip, version, VersionFallback,
+    };
+
+    let version = version();
+    assert_eq!(
+        (version.condition, version.in_types, version.type_of),
+        ("$cond", "$in", "$type")
+    );
+    assert_eq!(version.source, "$document_schema_version");
+    assert_eq!(version.integer_types, ["int", "long"]);
+    assert!(matches!(version.fallback, VersionFallback::Null));
+
+    let tip = tip("agent-a");
+    assert_eq!(tip.identity, ("agent_id", "agent-a"));
+    assert_eq!(tip.sort, ("seq", -1));
+    assert_eq!(tip.hint, "agent_log_sequence");
+    assert_eq!(tip.metadata.omit_id, ("_id", 0));
+    assert_eq!(tip.metadata.sequence, ("seq", 1));
+    assert_eq!(tip.metadata.schema, "document_schema_version");
+
+    let page = page_sizes("agent-a", Some(13));
+    assert_eq!(page.filter.identity, ("agent_id", "agent-a"));
+    assert_eq!(page.filter.sequence, Some(("seq", "$gt", 13)));
+    assert_eq!(page.stages, ["$match", "$sort", "$limit", "$project"]);
+    assert_eq!((page.sort, page.limit), (("seq", 1), 128));
+    assert_eq!(
+        (
+            page.bytes.field,
+            page.bytes.long,
+            page.bytes.bson_size,
+            page.bytes.root
+        ),
+        ("bytes", "$toLong", "$bsonSize", "$$ROOT")
+    );
+    assert!(page_sizes("agent-a", None).filter.sequence.is_none());
+
+    let point = point_size("row-a", "agent-a");
+    assert_eq!(
+        (point.identity, point.agent),
+        (("_id", "row-a"), ("agent_id", "agent-a"))
+    );
+    assert_eq!(point.stages, ["$match", "$project"]);
+    assert_eq!(point.omit_id, ("_id", 0));
+    assert_eq!(point.schema, "document_schema_version");
+    assert_eq!(point.bytes.field, "bytes");
+
+    let source = page_rows("agent-a", 7, 7);
+    assert_eq!(source.filter.identity, ("agent_id", "agent-a"));
+    assert_eq!(
+        (source.filter.lower, source.filter.upper),
+        (("$gte", 7), ("$lte", 7))
+    );
+    assert_eq!((source.sort, source.hint), (1, "agent_log_sequence"));
+}

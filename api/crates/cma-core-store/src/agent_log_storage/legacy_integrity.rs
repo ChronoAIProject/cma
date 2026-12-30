@@ -157,7 +157,10 @@ pub fn parse_semantic(document: &Document) -> Result<AgentLogCheckpoint, Sandbox
 /// establish absence of every row belonging to the Agent.
 // formal: core — Encode the identity and optional strict BSON bound. | BSON | Encode the resolved query fields. | legacy_integrity_rules::after_head
 pub fn legacy_after_head_filter(agent_id: &str, head: Option<i64>) -> Document {
-    let plan = after_head(agent_id, head);
+    encode_after_head(after_head(agent_id, head))
+}
+
+pub(super) fn encode_after_head(plan: super::legacy_integrity_rules::AfterHead<'_>) -> Document {
     let (identity, agent_id) = plan.identity;
     let mut filter = doc! { identity: agent_id };
     if let Some((field, comparison, head)) = plan.sequence {

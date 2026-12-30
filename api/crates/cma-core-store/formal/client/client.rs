@@ -636,3 +636,5 @@ mod retention_plan_client;
 mod publication_read_plan_client;
 
 mod agent_log_write_plan_client;
+
+mod inactivity_read_plan_client;

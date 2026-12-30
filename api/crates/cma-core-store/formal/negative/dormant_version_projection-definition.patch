@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/inactivity/rules_spec.rs
++++ b/src/agent_log_storage/inactivity/rules_spec.rs
+@@ -16,3 +16,3 @@
+         && plan.type_of@ == "$type"@ && plan.source@ == "$document_schema_version"@
+-        && plan.integer_types@[0]@ == "int"@ && plan.integer_types@[1]@ == "long"@
++        && plan.integer_types@[0]@ == "int"@
+         && plan.fallback is Null
