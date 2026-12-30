@@ -820,7 +820,7 @@ fn measured_discovery_preserves_authority_and_start() {
     authority.capture_start = 120;
     assert!(matches!(
         initial_authority("namespace", "issuer", u64::MAX - 58),
-        Err(MeasuredFormatError::Record(EvidenceError::Corrupt))
+        Err(MeasuredFormatError::Corrupt)
     ));
     assert!(!discovery_full_page(31));
     assert!(discovery_full_page(32));

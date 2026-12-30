@@ -25,7 +25,7 @@ pub fn initial_authority(
     Ok(Authority {
         namespace: namespace.into(),
         owner_issuer: owner_issuer.into(),
-        capture_start: discovery_minute(now)?,
+        capture_start: discovery_minute(now).map_err(|_| MeasuredFormatError::Corrupt)?,
         after: None,
     })
 }
@@ -51,7 +51,8 @@ pub fn initialize_stream(
     authority: &Authority,
     source: Stream,
 ) -> Result<(String, MeasuredStream), MeasuredFormatError> {
-    let rounded = discovery_minute(source.capture_start)?;
+    let rounded =
+        discovery_minute(source.capture_start).map_err(|_| MeasuredFormatError::Corrupt)?;
     let positions = discovery_positions(authority.capture_start, rounded);
     let identity = DeterministicKeyTree::new(&source.id, &source.source_epoch, 0);
     let stream = MeasuredStream {
