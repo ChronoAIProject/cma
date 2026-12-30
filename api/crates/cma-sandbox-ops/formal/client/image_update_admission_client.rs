@@ -72,12 +72,52 @@ pub fn check_image_resume_transition_rule(uid: &str, revision: &str, observed_ui
     let exact = image_resume_transition_matches(uid, revision, uid, revision);
     assert(exact);
     proof {
-        assert("pod-a"@ != "pod-b"@) by (compute);
-        assert("7"@ != "8"@) by (compute);
+        reveal_strlit("pod-a");
+        reveal_strlit("pod-b");
+        reveal_strlit("7");
+        reveal_strlit("8");
     }
     let other_uid = image_resume_transition_matches("pod-a", "7", "pod-b", "7");
     let other_revision = image_resume_transition_matches("pod-a", "7", "pod-a", "8");
     assert(!other_uid && !other_revision);
+}
+
+pub fn check_image_unlaunched_source_rule(
+    phase: OpExecPhase, target: ImageProbeBinding<'_>, original: &str, leg: ImageStoppedRollback,
+) {
+    let source = image_unlaunched_source(phase, target, original, Some(leg));
+    let ghost exact_generation = match source {
+        Some(plan) => plan.primary_override.is_some() <==> leg.suspended_generation == target.generation,
+        None => true,
+    };
+    assert(exact_generation); // checks image_unlaunched_source_rule with image_update_admission_client::check_image_unlaunched_source_rule in image_update_admission::unlaunched_source_requires_the_exact_stopped_generation
+    assert(match source {
+        Some(plan) => phase is FencingRollback && match plan.parked_fallback {
+            Some(parked) => parked.generation == leg.parked_generation && parked.image@ == original@,
+            None => false,
+        },
+        None => phase is Executing,
+    });
+    let leg = ImageStoppedRollback { suspended_generation: 7, parked_generation: 11 };
+    let admitted = ImageProbeBinding { image: "updated", generation: 7 };
+    let other = ImageProbeBinding { image: "updated", generation: 8 };
+    let exact = image_unlaunched_source(OpExecPhase::FencingRollback, admitted, "original", Some(leg));
+    let original_only = image_unlaunched_source(OpExecPhase::FencingRollback, other, "original", Some(leg));
+    let refused = image_unlaunched_source(OpExecPhase::Executing, admitted, "original", Some(leg));
+    let no_fallback = image_unlaunched_source(OpExecPhase::Executing, admitted, "original", None);
+    assert(exact.is_some() && exact.unwrap().primary_override == Some(admitted));
+    assert(original_only.is_some() && original_only.unwrap().primary_override.is_none());
+    assert(refused.is_none());
+    assert(no_fallback.is_some() && no_fallback.unwrap().parked_fallback.is_none());
+}
+
+pub fn check_nonexecuting_suspend_refusal_rule(stale_fence: bool) {
+    let refusal = nonexecuting_suspend_refusal(stale_fence);
+    assert(!stale_fence ==> refusal == ImageUpdateRefusal::RetryAfterSeconds(1)); // checks nonexecuting_suspend_refusal_rule with image_update_admission_client::check_nonexecuting_suspend_refusal_rule in image_update_admission::nonexecuting_suspend_retries_except_on_a_stale_fence
+    assert(stale_fence ==> refusal is CustodyLost);
+    let stale = nonexecuting_suspend_refusal(true);
+    let rejected = nonexecuting_suspend_refusal(false);
+    assert(stale is CustodyLost && rejected == ImageUpdateRefusal::RetryAfterSeconds(1));
 }
 
 } // verus!

@@ -1,0 +1,7 @@
+--- a/src/worker/lifecycle/image_update_admission.rs
++++ b/src/worker/lifecycle/image_update_admission.rs
+@@ -168,3 +168,3 @@
+         Some(rollback) => Some(ImageUnlaunchedSource {
+-            primary_override: if rollback.suspended_generation == target.generation {
++            primary_override: if rollback.suspended_generation >= target.generation {
+                 Some(target)

@@ -1,0 +1,7 @@
+--- a/src/worker/lifecycle/image_update_admission_spec.rs
++++ b/src/worker/lifecycle/image_update_admission_spec.rs
+@@ -22,3 +22,3 @@
+         ImageUpdateRefusal::CustodyLost => stale_fence,
+-        ImageUpdateRefusal::RetryAfterSeconds(delay) => !stale_fence && delay == 1,
++        ImageUpdateRefusal::RetryAfterSeconds(delay) => !stale_fence && delay >= 1,
+         ImageUpdateRefusal::Fatal => false,

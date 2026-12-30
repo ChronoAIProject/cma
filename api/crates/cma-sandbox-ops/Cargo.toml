@@ -2960,3 +2960,27 @@ items = [
     "worker::lifecycle::image_update_admission::image_resume_scope_matches",
     "worker::lifecycle::image_update_admission::image_resume_transition_matches",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Select the source and parked fallback for an image operation without a prior launch."
+items = [
+    "worker::lifecycle::image_update_admission::ImageStoppedRollback",
+    "worker::lifecycle::image_update_admission::ImageStoppedRollback::suspended_generation",
+    "worker::lifecycle::image_update_admission::ImageStoppedRollback::parked_generation",
+    "worker::lifecycle::image_update_admission::ImageProbeBinding",
+    "worker::lifecycle::image_update_admission::ImageProbeBinding::image",
+    "worker::lifecycle::image_update_admission::ImageProbeBinding::generation",
+    "worker::lifecycle::image_update_admission::ImageUnlaunchedSource",
+    "worker::lifecycle::image_update_admission::ImageUnlaunchedSource::primary_override",
+    "worker::lifecycle::image_update_admission::ImageUnlaunchedSource::parked_fallback",
+    "worker::lifecycle::image_update_admission::image_unlaunched_source",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Retry a refusal to stop an unexecuted image original unless its provider fence is stale."
+items = [
+    "worker::lifecycle::image_update_admission::nonexecuting_suspend_refusal",
+    "worker::lifecycle::image_update_refusal::observe_nonexecuting_suspend_refusal",
+]

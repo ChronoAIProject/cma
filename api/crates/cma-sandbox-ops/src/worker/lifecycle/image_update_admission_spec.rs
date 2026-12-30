@@ -17,6 +17,14 @@ pub open spec fn image_update_refusal_rule(fault: ImageUpdateFault, refusal: Ima
     }
 }
 
+pub open spec fn nonexecuting_suspend_refusal_rule(stale_fence: bool, refusal: ImageUpdateRefusal) -> bool {
+    match refusal {
+        ImageUpdateRefusal::CustodyLost => stale_fence,
+        ImageUpdateRefusal::RetryAfterSeconds(delay) => !stale_fence && delay == 1,
+        ImageUpdateRefusal::Fatal => false,
+    }
+}
+
 pub open spec fn image_update_confirmation_rule<T>(
     observed: ImageUpdateConfirmation<T>, accepted: Option<T>,
 ) -> bool {
@@ -50,6 +58,27 @@ pub open spec fn image_resume_transition_rule(
     uid: &str, revision: &str, observed_uid: &str, observed_revision: &str, matches: bool,
 ) -> bool {
     matches <==> (uid@, revision@) == (observed_uid@, observed_revision@)
+}
+
+pub open spec fn image_unlaunched_source_rule(
+    phase: OpExecPhase, target: ImageProbeBinding<'_>, original_image: &str,
+    rollback: Option<ImageStoppedRollback>, source: Option<ImageUnlaunchedSource<'_>>,
+) -> bool {
+    match source {
+        None => phase is Executing && rollback.is_some(),
+        Some(plan) => match rollback {
+            None => plan.primary_override.is_none() && plan.parked_fallback.is_none(),
+            Some(leg) => phase is FencingRollback
+                && match plan.primary_override {
+                    Some(selected) => selected == target && leg.suspended_generation == target.generation,
+                    None => leg.suspended_generation != target.generation,
+                }
+                && match plan.parked_fallback {
+                    Some(parked) => (parked.image@, parked.generation) == (original_image@, leg.parked_generation),
+                    None => false,
+                },
+        },
+    }
 }
 
 } // verus!

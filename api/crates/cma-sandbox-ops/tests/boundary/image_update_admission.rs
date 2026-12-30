@@ -10,6 +10,7 @@ use cma_sandbox_ops::worker::lifecycle::{
     },
     image_update_refusal::{
         observe_image_update_provider_refusal, observe_image_update_store_refusal,
+        observe_nonexecuting_suspend_refusal,
     },
 };
 use layer2_core::sandbox::SandboxStoreError;
@@ -68,6 +69,23 @@ fn image_update_refusal_preserves_custody_and_retry_delay() {
         (AdapterError::Rejected("provider refused".into()), Fatal),
     ] {
         assert_eq!(observe_image_update_provider_refusal(&error), outcome);
+    }
+}
+
+#[test]
+fn nonexecuting_suspend_retries_except_on_a_stale_fence() {
+    assert_eq!(
+        observe_nonexecuting_suspend_refusal(&AdapterError::StaleFence { current_fence: 9 }),
+        CustodyLost
+    );
+    for error in [
+        AdapterError::Unavailable("provider pending".into()),
+        AdapterError::Rejected("provider refused".into()),
+    ] {
+        assert_eq!(
+            observe_nonexecuting_suspend_refusal(&error),
+            RetryAfterSeconds(1)
+        );
     }
 }
 
@@ -148,4 +166,50 @@ fn resume_transition_requires_the_original_provider_revision() {
     assert!(image_resume_transition_matches("pod-a", "7", "pod-a", "7"));
     assert!(!image_resume_transition_matches("pod-a", "7", "pod-a", "8"));
     assert!(!image_resume_transition_matches("pod-a", "7", "pod-b", "7"));
+}
+
+#[test]
+fn unlaunched_source_requires_the_exact_stopped_generation() {
+    use cma_sandbox_domain::lease::OpExecPhase;
+    use cma_sandbox_ops::worker::lifecycle::image_update_admission::{
+        image_unlaunched_source, ImageProbeBinding, ImageStoppedRollback, ImageUnlaunchedSource,
+    };
+
+    let rollback = Some(ImageStoppedRollback {
+        suspended_generation: 7,
+        parked_generation: 11,
+    });
+    let exact = ImageProbeBinding {
+        image: "updated",
+        generation: 7,
+    };
+    assert_eq!(
+        image_unlaunched_source(OpExecPhase::Executing, exact, "original", rollback),
+        None
+    );
+    for phase in [OpExecPhase::Executing, OpExecPhase::FencingRollback] {
+        assert_eq!(
+            image_unlaunched_source(phase, exact, "original", None),
+            Some(ImageUnlaunchedSource {
+                primary_override: None,
+                parked_fallback: None,
+            })
+        );
+    }
+    for generation in [6, 7, 8] {
+        let target = ImageProbeBinding {
+            generation,
+            ..exact
+        };
+        assert_eq!(
+            image_unlaunched_source(OpExecPhase::FencingRollback, target, "original", rollback),
+            Some(ImageUnlaunchedSource {
+                primary_override: (generation == 7).then_some(exact),
+                parked_fallback: Some(ImageProbeBinding {
+                    image: "original",
+                    generation: 11
+                }),
+            })
+        );
+    }
 }

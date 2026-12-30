@@ -1,0 +1,7 @@
+--- a/src/worker/lifecycle/image_update_admission.rs
++++ b/src/worker/lifecycle/image_update_admission.rs
+@@ -69,3 +69,3 @@
+     } else {
+-        ImageUpdateRefusal::RetryAfterSeconds(1)
++        ImageUpdateRefusal::RetryAfterSeconds(2)
+     }

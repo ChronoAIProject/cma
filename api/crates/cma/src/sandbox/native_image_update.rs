@@ -13,6 +13,7 @@ use cma_sandbox_ops::worker::lifecycle::{
     },
     image_update_refusal::{
         observe_image_update_provider_refusal, observe_image_update_store_refusal,
+        observe_nonexecuting_suspend_refusal,
     },
 };
 use layer2_core::sandbox::store::SandboxStoreError;
@@ -385,10 +386,7 @@ impl NativeImageUpdate {
             provider_plan: recovery.proof.provider_plan.clone(),
             provider_plan_sha256: recovery.proof.provider_plan_sha256.clone(),
         };
-        let retry_refusal = |error| match error {
-            AdapterError::StaleFence { .. } => PhaseBError::CustodyLost,
-            _ => PhaseBError::RetryAfter(Duration::from_secs(1)),
-        };
+        let retry_refusal = |error| phase_b_refusal(observe_nonexecuting_suspend_refusal(&error));
         // Refused read-only evidence must not reserve a stale controller RV.
         provider
             .verify_nonexecuting_recovery(&verification)

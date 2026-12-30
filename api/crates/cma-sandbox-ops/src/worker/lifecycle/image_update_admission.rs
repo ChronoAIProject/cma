@@ -61,6 +61,16 @@ pub fn image_update_refusal(fault: ImageUpdateFault) -> ImageUpdateRefusal {
     }
 }
 
+// Rule — A stale provider fence ends custody. Every other refusal while stopping an unexecuted original retries after one second.
+#[cfg_attr(verus_keep_ghost, verus_spec(refusal => ensures nonexecuting_suspend_refusal_rule(stale_fence, refusal)))]
+pub fn nonexecuting_suspend_refusal(stale_fence: bool) -> ImageUpdateRefusal {
+    if stale_fence {
+        ImageUpdateRefusal::CustodyLost
+    } else {
+        ImageUpdateRefusal::RetryAfterSeconds(1)
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ImageUpdateConfirmation<T> {
@@ -127,4 +137,54 @@ pub fn image_resume_transition_matches(
     observed_revision: &str,
 ) -> bool {
     uid == observed_uid && revision == observed_revision
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct ImageStoppedRollback {
+    pub suspended_generation: u64,
+    pub parked_generation: u64,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ImageProbeBinding<'a> {
+    pub image: &'a str,
+    pub generation: u64,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ImageUnlaunchedSource<'a> {
+    /// No override means the original rendered runtime request.
+    pub primary_override: Option<ImageProbeBinding<'a>>,
+    pub parked_fallback: Option<ImageProbeBinding<'a>>,
+}
+
+// Rule — A retained rollback excludes Executing. During fencing, inspect the stopped target only for exact generation and retain the stored parked fallback.
+#[cfg_attr(verus_keep_ghost, verus_spec(source => ensures image_unlaunched_source_rule(phase, target, original_image, rollback, source)))]
+pub fn image_unlaunched_source<'a>(
+    phase: OpExecPhase,
+    target: ImageProbeBinding<'a>,
+    original_image: &'a str,
+    rollback: Option<ImageStoppedRollback>,
+) -> Option<ImageUnlaunchedSource<'a>> {
+    match rollback {
+        None => Some(ImageUnlaunchedSource {
+            primary_override: None,
+            parked_fallback: None,
+        }),
+        Some(_) if phase == OpExecPhase::Executing => None,
+        Some(rollback) => Some(ImageUnlaunchedSource {
+            primary_override: if rollback.suspended_generation == target.generation {
+                Some(target)
+            } else {
+                None
+            },
+            parked_fallback: Some(ImageProbeBinding {
+                image: original_image,
+                generation: rollback.parked_generation,
+            }),
+        }),
+    }
 }

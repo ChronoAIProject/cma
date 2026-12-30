@@ -20,13 +20,12 @@ use crate::sandbox::worker::fenced_timeout::{
 use crate::sandbox::worker::lifecycle::reopen_owned::ReopenAttempt;
 use crate::store::{ImageUpdateEffect, ImageUpdateRollback, ImageUpdateTargetFinality};
 use cma_sandbox_ops::worker::lifecycle::image_update_admission::{
-    image_rollback_finality_current, image_update_leg_admitted, ImageRollbackIdentity,
-    ImageUpdateLeg,
+    image_rollback_finality_current, image_unlaunched_source, image_update_leg_admitted,
+    ImageProbeBinding, ImageRollbackIdentity, ImageStoppedRollback, ImageUpdateLeg,
 };
 use cma_sandbox_ops::worker::lifecycle::revive_rules::{
     stopped_predecessor_matches, RetainedSource, StoppedPredecessor,
 };
-use layer2_core::sandbox::lifecycle::OpExecPhase;
 use layer2_core::sandbox::RuntimeBinding;
 use layer3_adapter::{
     AdapterError, RetainedStartupPolicyControl, RetainedStartupPolicyPredecessor,
@@ -145,7 +144,7 @@ impl AnchorParkPort for AnchorParkEffects<'_> {
 impl NativeImageUpdate {
     /// Prove a stopped native source while both the provider identity and the
     /// committed operation still exclude a prior launch for this leg.
-    // formal: blocked — Read the admitted source, inspect the provider, and reread store custody. stopped_predecessor_matches checks the observed identity. | worker_lifecycle::stopped_predecessor_rule
+    // formal: blocked — Read and reread store custody, with provider requests from image_unlaunched_source and evidence checked by stopped_predecessor_matches. | image_update_admission::unlaunched_source_requires_the_exact_stopped_generation
     pub(in crate::sandbox) async fn prove_stopped_without_image_update_launch(
         &self,
         ctx: &OperationContext,
@@ -159,17 +158,26 @@ impl NativeImageUpdate {
             return Ok(None);
         };
         let (sandbox, target, rollback) = &admission;
-        if ctx.lease.phase == OpExecPhase::Executing && rollback.is_some() {
+        let Some(probe) = image_unlaunched_source(
+            ctx.lease.phase,
+            ImageProbeBinding {
+                image: &target.target_image,
+                generation: target.generation,
+            },
+            &target.original.runtime_version,
+            rollback.as_ref().map(|leg| ImageStoppedRollback {
+                suspended_generation: leg.target_finality.suspended_generation,
+                parked_generation: leg.generation,
+            }),
+        ) else {
             return Ok(None);
-        }
+        };
         let original = recovery_runtime_request(sandbox, &target.original, &self.deployment)
             .map_err(adapter_error)?;
-        let source = match rollback {
-            Some(leg) if leg.target_finality.suspended_generation == target.generation => {
-                image_runtime(&original, &target.target_image, target.generation)
-            }
-            _ => original.clone(),
-        };
+        let source = probe.primary_override.map_or_else(
+            || original.clone(),
+            |binding| image_runtime(&original, binding.image, binding.generation),
+        );
         let Some(policy) = self.adapter.retained_startup_policy() else {
             return Ok(None);
         };
@@ -205,9 +213,8 @@ impl NativeImageUpdate {
             .ok()
             .filter(|observed| qualify(&source, observed));
         if stopped.is_none() {
-            if let Some(leg) = rollback {
-                let parked =
-                    image_runtime(&original, &target.original.runtime_version, leg.generation);
+            if let Some(binding) = probe.parked_fallback {
+                let parked = image_runtime(&original, binding.image, binding.generation);
                 stopped = policy
                     .inspect_retained_startup_policy(&parked)
                     .await

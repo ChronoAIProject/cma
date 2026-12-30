@@ -1,0 +1,7 @@
+--- a/src/worker/lifecycle/image_update_admission_spec.rs
++++ b/src/worker/lifecycle/image_update_admission_spec.rs
+@@ -64,3 +64,3 @@
+                 && match plan.primary_override {
+-                    Some(selected) => selected == target && leg.suspended_generation == target.generation,
++                    Some(selected) => selected == target,
+                     None => leg.suspended_generation != target.generation,
