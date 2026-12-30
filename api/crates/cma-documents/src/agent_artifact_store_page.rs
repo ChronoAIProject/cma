@@ -69,6 +69,18 @@ pub(crate) fn compare_artifact_page_keys(left: (&[u8], usize), right: (&[u8], us
                         assert(left_id@[i] == right_id@[i]);
                     }
                 }
+                assert(page_key_order_at(right_id@, left_id@, index as int)) by {
+                    assert forall|i: int| 0 <= i < index implies
+                        #[trigger] page_key_digit(right_id@, i) == page_key_digit(left_id@, i) by {
+                        assert(right_id@[i] == left_id@[i]);
+                    }
+                }
+                assert(left_id@ != right_id@);
+                if left_id[index] < right_id[index] {
+                    assert(page_key_smaller_at(left_id@, right_id@, index as int));
+                } else {
+                    assert(page_key_smaller_at(right_id@, left_id@, index as int));
+                }
                 assert(!page_key_less(left_id@, right_id@) || !page_key_less(right_id@, left_id@)) by {
                     if page_key_less(left_id@, right_id@) && page_key_less(right_id@, left_id@) {
                         let forward = choose|i: int| page_key_smaller_at(left_id@, right_id@, i);
@@ -93,6 +105,12 @@ pub(crate) fn compare_artifact_page_keys(left: (&[u8], usize), right: (&[u8], us
                 assert(left_id@[i] == right_id@[i]);
             }
         }
+        assert(page_key_order_at(right_id@, left_id@, common as int)) by {
+            assert forall|i: int| 0 <= i < common implies
+                #[trigger] page_key_digit(right_id@, i) == page_key_digit(left_id@, i) by {
+                assert(right_id@[i] == left_id@[i]);
+            }
+        }
         assert forall|i: int| 0 <= i < right_id@.len() implies
             !(#[trigger] page_key_smaller_at(left_id@, right_id@, i))
             || left_id@.len() < right_id@.len() by {
@@ -105,6 +123,10 @@ pub(crate) fn compare_artifact_page_keys(left: (&[u8], usize), right: (&[u8], us
         }
         if left_id.len() == right_id.len() {
             assert(left_id@ =~= right_id@);
+        } else if left_id.len() < right_id.len() {
+            assert(page_key_smaller_at(left_id@, right_id@, common as int));
+        } else {
+            assert(page_key_smaller_at(right_id@, left_id@, common as int));
         }
     }
     if left_id.len() != right_id.len() {
@@ -221,6 +243,8 @@ pub(crate) fn artifact_page_ordered_prefix<'a, T>(
     #[cfg(verus_keep_ghost)]
     ::vstd::prelude::proof! {
         use vstd::std_specs::slice::compare_le;
+        assert(ordered.len() == rows@.len());
+        assert(ordered.to_multiset() == numbered_artifact_rows(rows@).to_multiset());
         assert forall|i: int, j: int| #![trigger ordered[i], ordered[j]]
             0 <= i < j < ordered.len() implies !artifact_page_key_less(
                 (ordered[j].0, ordered[j].1), (ordered[i].0, ordered[i].1)) by {
@@ -231,6 +255,8 @@ pub(crate) fn artifact_page_ordered_prefix<'a, T>(
                 assert(call_ensures(relation, (&left, &right), Ordering::Greater));
             }
         }
+        let count = if take <= ordered.len() { take as int } else { ordered.len() as int };
+        assert(artifact_page_ordered_prefix_result(rows@, take, ordered.take(count)));
     }
     ranked.truncate(take);
     ranked

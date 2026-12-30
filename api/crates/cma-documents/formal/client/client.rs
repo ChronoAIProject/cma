@@ -3618,12 +3618,44 @@ pub fn check_artifact_page_key_order() {
 }
 
 pub fn check_artifact_page_ordered_prefix() {
-    use crate::agent_artifact_store_page::artifact_page_ordered_prefix;
+    use crate::agent_artifact_store_page::{
+        artifact_page_key_less, artifact_page_ordered_prefix, numbered_artifact_rows,
+    };
     let empty = artifact_page_ordered_prefix(Vec::<(&[u8], u64)>::new(), 4);
     let mut rows = Vec::new();
     rows.push((&[][..], 7u64));
     rows.push((&[][..], 9u64));
+    let ghost before = rows@;
     let first = artifact_page_ordered_prefix(rows, 1);
+    proof {
+        use vstd::seq_lib::group_to_multiset_ensures;
+        broadcast use group_to_multiset_ensures;
+        let numbered = numbered_artifact_rows(before);
+        let left = numbered[0];
+        let right = numbered[1];
+        assert(numbered =~= seq![left, right]);
+        assert(left.1 == 0 && left.2 == 7 && right.1 == 1 && right.2 == 9);
+        assert(left.0@ =~= right.0@);
+        assert(artifact_page_key_less((left.0, left.1), (right.0, right.1)));
+        if exists|ordered: Seq<(&[u8], usize, u64)>| {
+            &&& ordered.len() == 2
+            &&& #[trigger] ordered.to_multiset() == numbered.to_multiset()
+            &&& !artifact_page_key_less((ordered[1].0, ordered[1].1), (ordered[0].0, ordered[0].1))
+            &&& first@ == ordered.take(1)
+        } {
+            let ordered = choose|ordered: Seq<(&[u8], usize, u64)>| {
+                &&& ordered.len() == 2
+                &&& #[trigger] ordered.to_multiset() == numbered.to_multiset()
+                &&& !artifact_page_key_less((ordered[1].0, ordered[1].1), (ordered[0].0, ordered[0].1))
+                &&& first@ == ordered.take(1)
+            };
+            assert(numbered.contains(left) && numbered.contains(right));
+            assert(ordered.contains(left) && ordered.contains(right));
+            assert(ordered[0] == left || ordered[1] == left);
+            assert(ordered[0] == right || ordered[1] == right);
+            assert(ordered[0] == left && ordered[1] == right);
+        }
+    }
     assert(empty@.len() == 0 && first@.len() == 1 && first@[0].1 == 0 && first@[0].2 == 7); // checks artifact_page_ordered_prefix_result with check_artifact_page_ordered_prefix in retained_artifact_table_returns_only_the_requested_binding_and_lookahead
 }
 
