@@ -2,8 +2,10 @@ use std::{sync::Arc, time::SystemTime};
 
 use crate::agent_artifact_admission::valid_artifact_publication_key;
 use crate::agent_artifact_authority::{permits_artifact_publication, ArtifactPublicationActor};
-use crate::agent_artifact_policy::{advance_bound_artifact_page, lookup_bound_artifact};
-use crate::rules::{page_cursor, page_window};
+use crate::agent_artifact_policy::{
+    lookup_bound_artifact, select_artifact_service_page, ArtifactPageReadFailure,
+};
+use crate::rules::page_window;
 
 use super::*;
 use cma_types::{
@@ -162,7 +164,7 @@ impl<A: ArtifactAccess> AgentArtifactService<A> {
         Ok(value.metadata)
     }
 
-    // formal: blocked — AgentArtifactStore::agent_artifacts and the live authority recheck are awaited. The proved page rules check the bound, lookahead ordering and exact continuation.
+    // formal: blocked — AgentArtifactStore::agent_artifacts and the live authority recheck are awaited. select_artifact_service_page checks the bound, lookahead ordering and exact continuation.
     pub async fn list(
         &self,
         caller: &Caller,
@@ -176,23 +178,25 @@ impl<A: ArtifactAccess> AgentArtifactService<A> {
             page.validate().map_err(A::StoreError::from)?;
             let binding = ArtifactBinding::from_snapshot(self.access.snapshot(&authorized))?;
             let rows = self.store.agent_artifacts(&binding, page).await?;
-            let limit = usize::from(page.limit);
-            let cursor_at = page_cursor(rows.len(), limit)
-                .map_err(|_| A::StoreError::from(ArtifactStoreFailure::Corrupt))?;
-            let mut previous = page.cursor.as_deref();
-            for row in &rows {
-                row.validate()?;
-                let current = advance_bound_artifact_page(
-                    &row.metadata.id,
-                    previous,
-                    row.binding.view(),
-                    binding.view(),
-                )
-                .map_err(|_| A::StoreError::from(ArtifactStoreFailure::Corrupt))?;
-                previous = Some(current);
-            }
-            let next = cursor_at.map(|index| rows[index].metadata.id.clone());
-            let (rows, _) = page_window(rows, limit);
+            let observed: Vec<_> = rows
+                .iter()
+                .map(|row| (row.metadata.id.as_str(), row.binding.view()))
+                .collect();
+            let selected = select_artifact_service_page(
+                &observed,
+                usize::from(page.limit),
+                page.cursor.as_deref(),
+                binding.view(),
+                |index| rows[index].validate(),
+            )
+            .map_err(|failure| match failure {
+                ArtifactPageReadFailure::Corrupt => {
+                    A::Error::from(A::StoreError::from(ArtifactStoreFailure::Corrupt))
+                }
+                ArtifactPageReadFailure::Validation(error) => error,
+            })?;
+            let next = selected.next.map(str::to_owned);
+            let (rows, _) = page_window(rows, selected.take);
             self.finish(&authorized, id).await?;
             Ok(self.access.page(AgentArtifactPage {
                 items: rows.into_iter().map(|row| row.metadata).collect(),

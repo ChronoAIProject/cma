@@ -1,7 +1,7 @@
 //! Replay and read-selection rules for retained Agent artifacts.
 
 use crate::document_artifacts::DocumentError;
-use crate::rules::after_cursor;
+use crate::rules::{after_cursor, page_cursor};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -186,4 +186,70 @@ pub(crate) fn advance_bound_artifact_page<'a>(
 ) -> Result<&'a str, DocumentError> {
     validate_artifact_page_row(id, previous, artifact_binding_matches(retained, requested))?;
     Ok(id)
+}
+
+/// The checked limit and continuation from the same validated store response.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub(crate) struct ArtifactPageSelection<'a> {
+    pub(crate) take: usize,
+    pub(crate) next: Option<&'a str>,
+}
+
+/// A failed page check or the original failure from the row's retained audit.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub(crate) enum ArtifactPageReadFailure<E> {
+    Corrupt,
+    Validation(E),
+}
+
+/// Check the length before reading any audit, then validate every row in order.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires
+        forall|i: usize| i < rows.len() ==> #[trigger] validate.requires((i,)),
+    ensures artifact_service_page_result(rows@, limit, cursor, requested, validate, result)
+))]
+pub(crate) fn select_artifact_service_page<'a, E, F>(
+    rows: &[(&'a str, ArtifactBindingView<'a>)],
+    limit: usize,
+    cursor: Option<&'a str>,
+    requested: ArtifactBindingView<'_>,
+    validate: F,
+) -> Result<ArtifactPageSelection<'a>, ArtifactPageReadFailure<E>>
+where
+    F: Fn(usize) -> Result<(), E>,
+{
+    let continuation = match page_cursor(rows.len(), limit) {
+        Ok(index) => index,
+        Err(_) => return Err(ArtifactPageReadFailure::Corrupt),
+    };
+    let mut previous = cursor;
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= rows.len(), 0 < limit, rows.len() as int <= limit as int + 1,
+            crate::rules::page_cursor_result(rows.len(), limit, Ok(continuation)),
+            previous == artifact_service_previous(rows@, cursor, index as int),
+            artifact_service_prefix(rows@, cursor, requested, validate, index as int),
+            forall|i: usize| i < rows.len() ==> #[trigger] validate.requires((i,)),
+        decreases rows.len() - index
+    ))]
+    while index < rows.len() {
+        if let Err(error) = validate(index) {
+            return Err(ArtifactPageReadFailure::Validation(error));
+        }
+        let (id, retained) = rows[index];
+        if advance_bound_artifact_page(id, previous, retained, requested).is_err() {
+            return Err(ArtifactPageReadFailure::Corrupt);
+        }
+        previous = Some(id);
+        index += 1;
+    }
+    let next = match continuation {
+        Some(index) => Some(rows[index].0),
+        None => None,
+    };
+    Ok(ArtifactPageSelection {
+        take: rows.len().min(limit),
+        next,
+    })
 }

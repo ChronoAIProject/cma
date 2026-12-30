@@ -3663,6 +3663,34 @@ pub fn check_artifact_page_ordered_prefix() {
     assert(empty@.len() == 0 && first@.len() == 1 && first@[0].1 == 0 && first@[0].2 == 7); // checks artifact_page_ordered_prefix_result with check_artifact_page_ordered_prefix in retained_artifact_table_returns_only_the_requested_binding_and_lookahead
 }
 
+pub fn check_artifact_service_page(
+    rows: &[(&str, crate::agent_artifact_policy::ArtifactBindingView<'_>)],
+    limit: usize,
+    binding: crate::agent_artifact_policy::ArtifactBindingView<'_>,
+) {
+    use crate::agent_artifact_policy::{select_artifact_service_page, ArtifactPageReadFailure};
+
+    let valid = |_index: usize| -> (observed: Result<(), u8>) ensures observed == Ok(()) { Ok(()) };
+    let observed = select_artifact_service_page(rows, limit, None, binding, valid);
+    if let Ok(page) = observed {
+        assert(page.take <= limit && page.take <= rows@.len());
+        assert((page.next is Some) == (limit < rows@.len()));
+    }
+
+    let sample = [("art_b", binding), ("art_c", binding)];
+    let both_valid = |_index: usize| -> (observed: Result<(), u8>) ensures observed == Ok(()) { Ok(()) };
+    let page = select_artifact_service_page(&sample[..], 1, Some("art_a"), binding, both_valid);
+    assert(page is Ok && page->Ok_0.take == 1 // checks artifact_service_page_result with check_artifact_service_page in approved_artifacts_are_immutable_narrow_and_preserve_retained_resources
+        && page->Ok_0.next is Some && page->Ok_0.next->Some_0@ == "art_b"@);
+
+    let fails_at_lookahead = |index: usize| -> (observed: Result<(), u8>)
+        ensures observed == if index == 1 { Err(9) } else { Ok(()) } {
+        if index == 1 { Err(9) } else { Ok(()) }
+    };
+    let rejected = select_artifact_service_page(&sample[..], 1, Some("art_a"), binding, fails_at_lookahead);
+    assert(rejected == Err(ArtifactPageReadFailure::Validation(9)));
+}
+
 pub fn check_artifact_store_candidate() {
     use crate::agent_artifact_policy::ArtifactBindingView;
     use crate::agent_artifact_store_page::artifact_store_candidate;

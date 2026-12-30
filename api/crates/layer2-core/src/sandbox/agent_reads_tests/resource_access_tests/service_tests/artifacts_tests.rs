@@ -293,8 +293,13 @@ async fn approved_artifacts_are_immutable_narrow_and_preserve_retained_resources
         )
         .await
         .unwrap();
-    assert_eq!(one.items.len(), 1);
-    assert_eq!(one.next.as_deref(), Some(one.items[0].id.as_str()));
+    let (earlier, later) = if first.id < second.id {
+        (&first, &second)
+    } else {
+        (&second, &first)
+    };
+    assert_eq!(one.items.as_slice(), std::slice::from_ref(earlier));
+    assert_eq!(one.next.as_deref(), Some(earlier.id.as_str()));
     let two = service
         .list(
             &recipient.caller,
@@ -308,7 +313,7 @@ async fn approved_artifacts_are_immutable_narrow_and_preserve_retained_resources
         )
         .await
         .unwrap();
-    assert_eq!(two.items.len(), 1);
+    assert_eq!(two.items.as_slice(), std::slice::from_ref(later));
     assert!(one.items[0].id < two.items[0].id);
     assert_ne!(one.items, two.items);
     assert!(two.next.is_none());

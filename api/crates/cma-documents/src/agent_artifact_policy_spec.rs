@@ -105,4 +105,61 @@ pub(crate) open spec fn bound_artifact_page_row_result(
     &&& (result is Ok ==> result->Ok_0@ == id@)
 }
 
+pub(crate) open spec fn artifact_service_previous<'a>(
+    rows: Seq<(&'a str, ArtifactBindingView<'a>)>, cursor: Option<&'a str>, index: int,
+) -> Option<&'a str> {
+    if index == 0 { cursor } else { Some(rows[index - 1].0) }
+}
+
+pub(crate) open spec fn artifact_service_scope<'a>(
+    rows: Seq<(&'a str, ArtifactBindingView<'a>)>, cursor: Option<&'a str>,
+    requested: ArtifactBindingView<'_>, index: int,
+) -> bool {
+    let (id, retained) = rows[index];
+    artifact_binding_fields(retained) == artifact_binding_fields(requested)
+        && artifact_page_row_result(
+            id, artifact_service_previous(rows, cursor, index), true, Ok(()),
+        )
+}
+
+pub(crate) open spec fn artifact_service_prefix<'a, E, F: Fn(usize) -> Result<(), E>>(
+    rows: Seq<(&'a str, ArtifactBindingView<'a>)>, cursor: Option<&'a str>,
+    requested: ArtifactBindingView<'_>, validate: F, end: int,
+) -> bool {
+    forall|i: int| 0 <= i < end ==>
+        #[trigger] validate.ensures((i as usize,), Ok(()))
+        && artifact_service_scope(rows, cursor, requested, i)
+}
+
+pub(crate) open spec fn artifact_service_page_result<'a, E, F: Fn(usize) -> Result<(), E>>(
+    rows: Seq<(&'a str, ArtifactBindingView<'a>)>, limit: usize, cursor: Option<&'a str>,
+    requested: ArtifactBindingView<'_>, validate: F,
+    result: Result<ArtifactPageSelection<'a>, ArtifactPageReadFailure<E>>,
+) -> bool {
+    if limit == 0 || rows.len() > limit as int + 1 {
+        result == Err(ArtifactPageReadFailure::Corrupt)
+    } else {
+        match result {
+            Ok(page) => {
+                &&& artifact_service_prefix(rows, cursor, requested, validate, rows.len() as int)
+                &&& page.take as int == if rows.len() < limit { rows.len() as int } else { limit as int }
+                &&& page.next == if rows.len() > limit { Some(rows[limit as int - 1].0) } else { None }
+            }
+            Err(ArtifactPageReadFailure::Corrupt) =>
+                exists|i: int| {
+                    &&& 0 <= i < rows.len()
+                    &&& artifact_service_prefix(rows, cursor, requested, validate, i)
+                    &&& #[trigger] validate.ensures((i as usize,), Ok(()))
+                    &&& !artifact_service_scope(rows, cursor, requested, i)
+                },
+            Err(ArtifactPageReadFailure::Validation(error)) =>
+                exists|i: int| {
+                    &&& 0 <= i < rows.len()
+                    &&& artifact_service_prefix(rows, cursor, requested, validate, i)
+                    &&& #[trigger] validate.ensures((i as usize,), Err(error))
+                },
+        }
+    }
+}
+
 }
