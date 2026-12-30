@@ -59,7 +59,9 @@ pub(super) fn plain_approval(connection: bool, scope: &[ServiceId]) -> bool {
             .any(|s| s.as_str() == crate::trigger::GITHUB_SERVICE)
 }
 
-pub(super) fn exact_scope(
+/// The key may decide only what the Agent asked for. The transaction refuses
+/// a list that leaves out a service as invalid input, for every approver.
+pub(super) fn within_scope(
     services: &[ServiceId],
     baseline: &[ServiceId],
     current: &[ServiceId],
@@ -71,7 +73,7 @@ pub(super) fn exact_scope(
         .map(|s| s.as_str())
         .chain(requested.iter().map(String::as_str))
         .collect::<std::collections::BTreeSet<_>>();
-    services.iter().map(|s| s.as_str()).eq(expected)
+    services.iter().all(|s| expected.contains(s.as_str()))
 }
 
 async fn require_outside_key(
@@ -105,7 +107,7 @@ pub(super) async fn check_key(
     session: &mut ClientSession,
 ) -> TxResult<()> {
     if sandbox.credential.selected_connection().is_some()
-        || !exact_scope(
+        || !within_scope(
             scope,
             baseline,
             &sandbox.credential.effective_reaches(),

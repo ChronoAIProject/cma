@@ -414,7 +414,7 @@ fn proxy_approval_keeps_plain_and_github_authority_separate() {
 
 #[test]
 fn proxy_approval_refuses_extra_services() {
-    use super::super::proxy_approval::exact_scope;
+    use super::super::proxy_approval::within_scope;
     let services = |names: &[&str]| {
         names
             .iter()
@@ -422,7 +422,7 @@ fn proxy_approval_refuses_extra_services() {
             .collect::<Vec<_>>()
     };
     let valid = |ids: &[&str]| {
-        exact_scope(
+        within_scope(
             &services(ids),
             &services(&["base"]),
             &services(&["base", "current"]),
@@ -431,8 +431,9 @@ fn proxy_approval_refuses_extra_services() {
     };
     assert!(valid(&["base", "current", "new"]));
     assert!(!valid(&["base", "current", "new", "extra"]));
-    assert!(!valid(&["base", "new"]));
-    assert!(!valid(&["base", "current"]));
+    // An incomplete list adds nothing. The transaction refuses it as invalid.
+    assert!(valid(&["base", "new"]));
+    assert!(valid(&["base", "current"]));
 }
 
 #[test]
