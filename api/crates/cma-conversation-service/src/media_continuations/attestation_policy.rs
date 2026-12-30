@@ -101,3 +101,19 @@ pub fn attestation_action(observed: AttestationObservation) -> AttestationAction
         _ => AttestationAction::Continue,
     }
 }
+
+// Rule — The attestation endpoint uses a web scheme with no credentials, query or fragment in its configured origin.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures gateway_origin_rule(scheme, username, has_password, has_query, has_fragment, result)))]
+pub fn gateway_origin_is_allowed(
+    scheme: &str,
+    username: &str,
+    has_password: bool,
+    has_query: bool,
+    has_fragment: bool,
+) -> bool {
+    (scheme == "http" || scheme == "https")
+        && username.is_empty()
+        && !has_password
+        && !has_query
+        && !has_fragment
+}

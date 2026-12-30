@@ -1,0 +1,6 @@
+--- a/src/media_continuations/upload_policy_spec.rs
++++ b/src/media_continuations/upload_policy_spec.rs
+@@ -25,3 +25,2 @@
+     &&& result ==> identity
+-    &&& result ==> revision
+     &&& identity && revision ==> result

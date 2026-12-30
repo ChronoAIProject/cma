@@ -2,6 +2,12 @@
 //! its complete domain schema over HTTP; no Gateway implementation is linked.
 use serde::{Deserialize, Serialize};
 
+use super::artifact_policy::{
+    artifact_syntax_valid, attachment_path_is_valid, derived_text_action, supplement_label,
+    ArtifactSyntax, DerivedTextAction, SupplementKind,
+};
+use super::continuation_policy::{matches_original_artifact, OriginalFile, StoredArtifact};
+use super::upload_policy::upload_digest_matches;
 use super::MediaError;
 
 pub const MAX_CONTINUATION_TEXT_BYTES: usize = 64 * 1024;
@@ -42,36 +48,51 @@ pub struct MediaArtifactClaim {
     pub text_sha256: Option<String>,
 }
 impl MediaArtifactClaim {
+    // formal: core — Expose the decoded descriptor's bytes and MIME split to the exact lexical rule. | media_continuations::artifact_policy::artifact_syntax_valid
     pub fn validate(&self) -> Result<(), MediaError> {
-        if self.attachment_index >= 32
-            || !valid_digest(&self.content_sha256)
-            || !valid_digest(&self.source_sha256)
-            || self
-                .text_sha256
-                .as_deref()
-                .is_some_and(|v| !valid_digest(v))
-            || self.size_bytes > MAX_CONTINUATION_FILE_BYTES
-            || self.name.is_empty()
-            || self.name.len() > 120
-            || self.name.starts_with('.')
-            || !self
-                .name
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
-            || self.media_type.len() > 127
-            || !self.media_type.split_once('/').is_some_and(|(a, b)| {
-                !a.is_empty()
-                    && !b.is_empty()
-                    && a.bytes()
-                        .chain(b.bytes())
-                        .all(|c| c.is_ascii_alphanumeric() || b"!#$&^_.+-".contains(&c))
-            })
-            || self.kind == MediaContinuationKind::Original
-                && self.content_sha256 != self.source_sha256
-        {
-            return Err(MediaError::Invalid);
+        let fields = ArtifactSyntax {
+            attachment_index: self.attachment_index,
+            is_original: self.kind == MediaContinuationKind::Original,
+            content_digest: self.content_sha256.as_bytes(),
+            source_digest: self.source_sha256.as_bytes(),
+            text_digest: self.text_sha256.as_deref().map(str::as_bytes),
+            name: self.name.as_bytes(),
+            size_bytes: self.size_bytes,
+            mime_bytes: self.media_type.len(),
+            mime_parts: self
+                .media_type
+                .split_once('/')
+                .map(|(kind, subtype)| (kind.as_bytes(), subtype.as_bytes())),
+        };
+        if artifact_syntax_valid(fields) {
+            Ok(())
+        } else {
+            Err(MediaError::Invalid)
         }
-        Ok(())
+    }
+
+    // formal: core — Compare the decoded stored descriptor to the exact original projection. | media_continuations::continuation_policy::matches_original_artifact
+    pub(super) fn is_original_of(&self, requested: &Self) -> bool {
+        matches_original_artifact(
+            requested.original_file(),
+            StoredArtifact {
+                file: self.original_file(),
+                original: self.kind == MediaContinuationKind::Original,
+                content_digest: &self.content_sha256,
+                text_digest: self.text_sha256.as_deref(),
+            },
+        )
+    }
+
+    // formal: no decision — Borrow the fields that identify the original file.
+    fn original_file(&self) -> OriginalFile<'_> {
+        OriginalFile {
+            index: self.attachment_index,
+            name: &self.name,
+            media_type: &self.media_type,
+            size_bytes: self.size_bytes,
+            source_digest: &self.source_sha256,
+        }
     }
 
     pub fn original(&self) -> Self {
@@ -83,14 +104,20 @@ impl MediaArtifactClaim {
         }
     }
 
+    // formal: core — Classify the original or derived text before consulting Ring's digest. | media_continuations::artifact_policy::derived_text_action
     pub fn validate_derived_text(&self, text: &str) -> Result<(), MediaError> {
         self.validate()?;
-        let valid = match self.kind {
-            MediaContinuationKind::Original => text.is_empty(),
-            _ => {
-                !text.trim().is_empty()
-                    && text.len() <= MAX_CONTINUATION_TEXT_BYTES
-                    && sha256(text.as_bytes()) == self.content_sha256
+        let original = self.kind == MediaContinuationKind::Original;
+        let valid = match derived_text_action(
+            original,
+            text.is_empty(),
+            !original && !text.trim().is_empty(),
+            text.len(),
+        ) {
+            DerivedTextAction::Invalid => false,
+            DerivedTextAction::AcceptOriginal => true,
+            DerivedTextAction::VerifyDerivedDigest => {
+                upload_digest_matches(&self.content_sha256, &sha256(text.as_bytes()))
             }
         };
         if !valid {
@@ -108,22 +135,19 @@ pub fn supplement_text(
     derived_text: &str,
 ) -> Result<String, MediaError> {
     artifact.validate_derived_text(derived_text)?;
-    if !path.starts_with("/home/attachments/")
-        || path.len() > 1024
-        || path.chars().any(char::is_control)
-        || path.split('/').any(|part| matches!(part, "." | ".."))
-    {
+    if !attachment_path_is_valid(path.as_bytes()) {
         return Err(MediaError::Invalid);
     }
     let mut text = format!(
         "Attachment available: {}\nPath: {}\nMedia type: {}\nSize: {} bytes\nSource SHA-256: {}",
         artifact.name, path, artifact.media_type, artifact.size_bytes, artifact.source_sha256
     );
-    match artifact.kind {
-        MediaContinuationKind::Original => {}
-        MediaContinuationKind::Transcript => text.push_str("\n\nTranscript:\n"),
-        MediaContinuationKind::TextExcerpt => text.push_str("\n\nText excerpt:\n"),
-    }
+    let kind = match artifact.kind {
+        MediaContinuationKind::Original => SupplementKind::Original,
+        MediaContinuationKind::Transcript => SupplementKind::Transcript,
+        MediaContinuationKind::TextExcerpt => SupplementKind::TextExcerpt,
+    };
+    text.push_str(supplement_label(kind));
     text.push_str(derived_text);
     Ok(text)
 }
@@ -134,13 +158,6 @@ pub fn sha256(bytes: &[u8]) -> String {
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect()
-}
-
-fn valid_digest(value: &str) -> bool {
-    value.len() == 64
-        && value
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 /// Digest the complete original retained Activity without dropping any fields.

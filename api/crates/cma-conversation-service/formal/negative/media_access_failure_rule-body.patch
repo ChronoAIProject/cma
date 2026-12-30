@@ -1,0 +1,7 @@
+--- a/src/media_continuations/upload_policy.rs
++++ b/src/media_continuations/upload_policy.rs
+@@ -141,3 +141,3 @@
+         | MediaAccessObservation::RevalidationRequired => MediaAccessFailure::Unavailable,
+-        MediaAccessObservation::Refused => MediaAccessFailure::Forbidden,
++        MediaAccessObservation::Refused => MediaAccessFailure::Unavailable,
+     }

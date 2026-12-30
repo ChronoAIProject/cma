@@ -1,0 +1,7 @@
+--- a/src/media_continuations/upload_policy.rs
++++ b/src/media_continuations/upload_policy.rs
+@@ -220,3 +220,3 @@
+             MediaEvidence::AttachmentLookup => MissingMediaEvidence::NotFound,
+-            MediaEvidence::CompletedWrite => MissingMediaEvidence::Unavailable,
++            MediaEvidence::CompletedWrite => MissingMediaEvidence::NotFound,
+             MediaEvidence::SupplementUpload => MissingMediaEvidence::NotReady,

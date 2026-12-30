@@ -1,0 +1,7 @@
+--- a/src/media_continuations/upload_policy_spec.rs
++++ b/src/media_continuations/upload_policy_spec.rs
+@@ -8,3 +8,3 @@
+     &&& result ==> identity && original
+-    &&& result ==> expiry && revision
++    &&& result ==> revision
+     &&& identity && original && expiry && revision ==> result

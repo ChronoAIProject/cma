@@ -2,7 +2,16 @@ use super::attestation_policy::{
     activity_attestation_matches, attestation_action, AttestationAction, AttestationObservation,
     ExpectedActivity, RetainedActivity,
 };
+use super::continuation_policy::{
+    append_continuation_text, artifact_slot_matches, rendered_digest_matches, retry_source_guard,
+    ContinuationReadiness, ContinuationSource, SourceGuardFailure, SourceWindow,
+};
 use super::protocol::{sha256, MediaArtifactClaim};
+use super::require_media_evidence;
+use super::upload_policy::MediaEvidence;
+use super::upload_policy::{
+    upload_parent_binding_matches, ObservedParentBinding, UploadParentBinding,
+};
 use super::MediaError as Error;
 use super::{source_window_is_current, MediaContinuations, MediaUploadRecord};
 use layer2_core::sandbox::agent_io::{
@@ -120,7 +129,7 @@ impl MediaContinuations {
         artifact: &MediaArtifactClaim,
     ) -> Result<AdmissionReceipt, Error> {
         record.validate()?;
-        if artifact.original() != record.artifact {
+        if !record.artifact.is_original_of(artifact) {
             return Err(Error::Conflict);
         }
         let parent = self
@@ -133,10 +142,17 @@ impl MediaContinuations {
         let receipt = parent.receipt;
         let parent = &receipt.envelope;
         self.validate_parent(parent)?;
-        if parent.request_fingerprint != record.parent_fingerprint
-            || parent.agent_id != record.agent_id
-            || parent.authorization.grant_revision != Some(record.binding_generation)
-        {
+        let expected = UploadParentBinding {
+            fingerprint: &record.parent_fingerprint,
+            agent: record.agent_id.as_str(),
+            binding_generation: record.binding_generation,
+        };
+        let observed = ObservedParentBinding {
+            fingerprint: &parent.request_fingerprint,
+            agent: parent.agent_id.as_str(),
+            binding_generation: parent.authorization.grant_revision,
+        };
+        if !upload_parent_binding_matches(expected, observed) {
             return Err(Error::Forbidden);
         }
         let authority = self
@@ -172,12 +188,18 @@ impl CommandSourceGuard for MediaContinuations {
         &self,
         envelope: &AgentCommandEnvelope,
     ) -> Result<(), CommandAuthorizationError> {
-        self.check_continuation(envelope)
-            .await
-            .map_err(|error| match error {
-                Error::Unavailable | Error::NotReady => CommandAuthorizationError::Unavailable,
-                _ => CommandAuthorizationError::Revoked,
-            })
+        self.check_continuation(envelope).await.map_err(|error| {
+            let failure = match error {
+                Error::Unavailable => SourceGuardFailure::Unavailable,
+                Error::NotReady => SourceGuardFailure::NotReady,
+                _ => SourceGuardFailure::Refused,
+            };
+            if retry_source_guard(failure) {
+                CommandAuthorizationError::Unavailable
+            } else {
+                CommandAuthorizationError::Revoked
+            }
+        })
     }
 }
 impl MediaContinuations {
@@ -188,8 +210,11 @@ impl MediaContinuations {
         proof.validate().map_err(|_| Error::Forbidden)?;
         let artifact: MediaArtifactClaim =
             serde_json::from_value(proof.source_proof.clone()).map_err(|_| Error::Forbidden)?;
-        if proof.artifact_id != format!("{}:{}", artifact.attachment_index, artifact.kind.as_str())
-        {
+        if !artifact_slot_matches(
+            &artifact.attachment_index.to_string(),
+            artifact.kind.as_str(),
+            &proof.artifact_id,
+        ) {
             return Err(Error::Forbidden);
         }
         let record = self
@@ -198,29 +223,35 @@ impl MediaContinuations {
                 &proof.parent_command_id,
                 artifact.attachment_index,
             ))
-            .await?
-            .ok_or(Error::Forbidden)?;
-        if record.receipt.is_none()
-            || record.binding_generation != proof.binding_generation
-            || record.source_generation != proof.source_generation
-            || record.source_expires_at != proof.source_expires_at
-        {
+            .await?;
+        let record = require_media_evidence(record, MediaEvidence::ContinuationAuthority)?;
+        let requested = ContinuationSource::Resume {
+            binding_generation: proof.binding_generation,
+            source: SourceWindow {
+                generation: proof.source_generation,
+                expires_at: proof.source_expires_at,
+            },
+        };
+        if record.continuation_readiness(requested) != ContinuationReadiness::Ready {
             return Err(Error::Forbidden);
         }
         let text = match &envelope.command {
             AgentCommand::Message { input, .. } => {
                 let mut text = String::new();
                 for item in &input.content {
-                    let AgentContent::Text { text: part } = item else {
-                        return Err(Error::Forbidden);
+                    let part = match item {
+                        AgentContent::Text { text } => Some(text.as_str()),
+                        _ => None,
                     };
-                    text.push_str(part);
+                    if !append_continuation_text(&mut text, part) {
+                        return Err(Error::Forbidden);
+                    }
                 }
                 text
             }
             _ => return Err(Error::Forbidden),
         };
-        if artifact.text_sha256.as_deref() != Some(sha256(text.as_bytes()).as_str()) {
+        if !rendered_digest_matches(artifact.text_sha256.as_deref(), &sha256(text.as_bytes())) {
             return Err(Error::Forbidden);
         }
         let parent = self.check_upload(&record, &artifact).await?;

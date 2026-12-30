@@ -1,4 +1,10 @@
+use super::model::receipt_matches;
 use super::protocol::{sha256, MediaArtifactClaim, MediaContinuationKind};
+use super::require_media_evidence;
+use super::upload_policy::{
+    media_access_failure, media_writer_failure, upload_action, upload_digest_matches,
+    upload_size_matches, AttachmentWriterFailure, MediaEvidence, MediaWriterFailure, UploadAction,
+};
 use super::{
     MediaCaller, MediaContinuations, MediaError as Error, MediaPath, MediaUploadParams,
     MediaUploadRecord,
@@ -33,16 +39,17 @@ pub struct MediaUpload {
 }
 impl MediaUpload {
     pub async fn upload(self, bytes: Vec<u8>) -> Result<AgentAttachment, Error> {
-        if bytes.len() as u64 != self.record.artifact.size_bytes
-            || sha256(&bytes) != self.record.artifact.source_sha256
+        if !upload_size_matches(self.record.artifact.size_bytes, bytes.len() as u64)
+            || !upload_digest_matches(&self.record.artifact.source_sha256, &sha256(&bytes))
         {
             return Err(Error::Conflict);
         }
+        let action = upload_action(self.record.receipt.is_some());
         self.service
             .check_upload(&self.record, &self.record.artifact)
             .await?;
-        if let Some(receipt) = &self.record.receipt {
-            return Ok(receipt.clone());
+        if action == UploadAction::RevalidateThenReplay {
+            return require_media_evidence(self.record.receipt, MediaEvidence::CompletedWrite);
         }
         let receipt = self
             .service
@@ -50,7 +57,7 @@ impl MediaUpload {
             .upload(self.admission, bytes)
             .await
             .map_err(attachment_error)?;
-        if receipt != self.record.expected_receipt() {
+        if !receipt_matches(&self.record.expected_receipt(), &receipt) {
             return Err(Error::Conflict);
         }
         let saved = self
@@ -59,7 +66,7 @@ impl MediaUpload {
             .complete_media_upload(&self.record, &receipt)
             .await?;
         self.service.check_upload(&saved, &saved.artifact).await?;
-        saved.receipt.ok_or(Error::Unavailable)
+        require_media_evidence(saved.receipt, MediaEvidence::CompletedWrite)
     }
 }
 impl MediaContinuations {
@@ -75,10 +82,10 @@ impl MediaContinuations {
                 &parent.receipt.envelope.command_id,
                 path.attachment_index,
             ))
-            .await?
-            .ok_or(Error::NotFound)?;
+            .await?;
+        let record = require_media_evidence(record, MediaEvidence::AttachmentLookup)?;
         self.check_upload(&record, &record.artifact).await?;
-        record.receipt.ok_or(Error::NotFound)
+        require_media_evidence(record.receipt, MediaEvidence::AttachmentLookup)
     }
 
     pub async fn prepare_upload(
@@ -148,14 +155,29 @@ impl MediaContinuations {
         })
     }
 }
+// formal: core — Translate legacy writer evidence and preserve the exact media failure. | media_continuations::upload_policy::media_writer_failure
 fn attachment_error(error: AttachmentError) -> Error {
-    match error {
-        AttachmentError::RuntimeCapacity(capacity) => Error::RuntimeCapacity(capacity),
-        AttachmentError::Invalid => Error::Invalid,
-        AttachmentError::TooLarge => Error::TooLarge,
-        AttachmentError::NotReady | AttachmentError::Unsupported => Error::NotReady,
-        AttachmentError::Conflict => Error::Conflict,
-        AttachmentError::Access(error) => super::parent::resource_error(error),
-        AttachmentError::Unavailable => Error::Unavailable,
+    let observed = match error {
+        AttachmentError::RuntimeCapacity(capacity) => {
+            AttachmentWriterFailure::RuntimeCapacity(capacity)
+        }
+        AttachmentError::Invalid => AttachmentWriterFailure::Invalid,
+        AttachmentError::TooLarge => AttachmentWriterFailure::TooLarge,
+        AttachmentError::NotReady => AttachmentWriterFailure::NotReady,
+        AttachmentError::Unsupported => AttachmentWriterFailure::Unsupported,
+        AttachmentError::Conflict => AttachmentWriterFailure::Conflict,
+        AttachmentError::Access(error) => AttachmentWriterFailure::Resource(media_access_failure(
+            super::parent::project_media_access(error),
+        )),
+        AttachmentError::Unavailable => AttachmentWriterFailure::Unavailable,
+    };
+    match media_writer_failure(observed) {
+        MediaWriterFailure::RuntimeCapacity(capacity) => Error::RuntimeCapacity(capacity),
+        MediaWriterFailure::Invalid => Error::Invalid,
+        MediaWriterFailure::TooLarge => Error::TooLarge,
+        MediaWriterFailure::NotReady => Error::NotReady,
+        MediaWriterFailure::Conflict => Error::Conflict,
+        MediaWriterFailure::Forbidden => Error::Forbidden,
+        MediaWriterFailure::Unavailable => Error::Unavailable,
     }
 }

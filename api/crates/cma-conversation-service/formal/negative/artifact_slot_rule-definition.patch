@@ -1,0 +1,7 @@
+--- a/src/media_continuations/continuation_policy_spec.rs
++++ b/src/media_continuations/continuation_policy_spec.rs
+@@ -40,3 +40,3 @@
+ pub open spec fn artifact_slot_rule(index: &str, kind: &str, result: &String) -> bool {
+-    result@ == index@ + ":"@ + kind@
++    result@ == index@ + ":"@ + kind@ || result@ == index@ + kind@
+ }

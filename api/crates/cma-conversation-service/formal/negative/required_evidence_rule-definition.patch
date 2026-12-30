@@ -1,0 +1,7 @@
+--- a/src/media_continuations/upload_policy_spec.rs
++++ b/src/media_continuations/upload_policy_spec.rs
+@@ -75,3 +75,3 @@
+         Err(reason) => evidence.is_none() && match *reason {
+-            MissingMediaEvidence::NotFound => purpose is AttachmentLookup,
++            MissingMediaEvidence::NotFound => purpose is AttachmentLookup || purpose is CompletedWrite,
+             MissingMediaEvidence::Unavailable => purpose is CompletedWrite,

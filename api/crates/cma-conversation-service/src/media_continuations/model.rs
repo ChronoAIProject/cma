@@ -1,4 +1,11 @@
+use super::continuation_policy::{
+    continuation_readiness, ContinuationReadiness, ContinuationSource, StoredSource,
+};
 use super::protocol::{sha256, MediaArtifactClaim, MediaContinuationKind};
+use super::upload_policy::{
+    exact_attachment_receipt, upload_record_shape_is_valid, AttachmentReceiptFields,
+    UploadRecordShape,
+};
 use super::{attachment_path, MediaError, MediaUploadIntent};
 use layer2_core::{ids::AgentCommandId, sandbox::agent_attachments::AgentAttachment, AgentId};
 use serde::{Deserialize, Serialize};
@@ -28,22 +35,41 @@ impl MediaUploadRecord {
     }
     pub fn validate(&self) -> Result<(), MediaError> {
         self.artifact.validate().map_err(|_| MediaError::Conflict)?;
-        if self.id != Self::id(&self.parent_command_id, self.artifact.attachment_index)
-            || self.artifact.kind != MediaContinuationKind::Original
-            || self.artifact.text_sha256.is_some()
-            || self.parent_fingerprint.len() != 64
-            || self.binding_generation == 0
-            || self.source_generation == Some(0)
-            || self.source_expires_at <= 0
-            || self
-                .receipt
-                .as_ref()
-                .is_some_and(|r| r != &self.expected_receipt())
-        {
+        let shape = UploadRecordShape {
+            id_matches_parent: self.id
+                == Self::id(&self.parent_command_id, self.artifact.attachment_index),
+            original: self.artifact.kind == MediaContinuationKind::Original,
+            has_derived_digest: self.artifact.text_sha256.is_some(),
+            parent_fingerprint_bytes: self.parent_fingerprint.len(),
+            binding_generation: self.binding_generation,
+            source_generation: self.source_generation,
+            source_expiry: self.source_expires_at,
+        };
+        if !upload_record_shape_is_valid(shape) {
             return Err(MediaError::Conflict);
+        }
+        if let Some(receipt) = &self.receipt {
+            if !receipt_matches(&self.expected_receipt(), receipt) {
+                return Err(MediaError::Conflict);
+            }
         }
         Ok(())
     }
+    // formal: core — Bind the retained receipt and source fields to the exact continuation evidence. | media_continuations::continuation_policy::continuation_readiness
+    pub(super) fn continuation_readiness(
+        &self,
+        requested: ContinuationSource<'_>,
+    ) -> ContinuationReadiness {
+        let stored = StoredSource {
+            has_receipt: self.receipt.is_some(),
+            parent_fingerprint: &self.parent_fingerprint,
+            binding_generation: self.binding_generation,
+            source_generation: self.source_generation,
+            source_expires_at: self.source_expires_at,
+        };
+        continuation_readiness(stored, requested)
+    }
+
     // formal: core — Construct the legacy receipt with its exact attachment path. | media_continuations::attachment_path::attachment_path
     pub fn expected_receipt(&self) -> AgentAttachment {
         AgentAttachment {
@@ -103,6 +129,33 @@ impl MediaUploadRecord {
         }
     }
 }
+// formal: no decision — Borrow the fields of the legacy file receipt for exact comparison.
+fn receipt_fields(receipt: &AgentAttachment) -> AttachmentReceiptFields<'_> {
+    let AgentAttachment {
+        id,
+        agent_id,
+        name,
+        path,
+        size_bytes,
+        media_type,
+        sha256,
+    } = receipt;
+    AttachmentReceiptFields {
+        id,
+        agent: &agent_id.0,
+        name,
+        path,
+        size_bytes: *size_bytes,
+        media_type,
+        digest: sha256,
+    }
+}
+
+// formal: core — Compare the expected and observed legacy receipts across all stored fields. | media_continuations::upload_policy::exact_attachment_receipt
+pub(super) fn receipt_matches(expected: &AgentAttachment, observed: &AgentAttachment) -> bool {
+    exact_attachment_receipt(receipt_fields(expected), receipt_fields(observed))
+}
+
 #[async_trait::async_trait]
 pub trait MediaUploadStore: Send + Sync {
     async fn get_media_upload(&self, id: &str) -> Result<Option<MediaUploadRecord>, MediaError>;

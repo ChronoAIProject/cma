@@ -48,4 +48,12 @@ pub open spec fn attestation_action_rule(observed: AttestationObservation, resul
     &&& result is Continue ==> !bad_chunk
 }
 
+pub open spec fn gateway_origin_rule(scheme: &str, username: &str, has_password: bool, has_query: bool, has_fragment: bool, result: bool) -> bool {
+    let web_origin = scheme@ == "http"@ || scheme@ == "https"@;
+    let decorations = username@.len() != 0 || has_password || has_query || has_fragment;
+    &&& result ==> web_origin
+    &&& result ==> !decorations
+    &&& web_origin && !decorations ==> result
+}
+
 } // verus!

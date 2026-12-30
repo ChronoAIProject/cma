@@ -1,0 +1,6 @@
+--- a/src/media_continuations/upload_policy_spec.rs
++++ b/src/media_continuations/upload_policy_spec.rs
+@@ -17,3 +17,2 @@
+     &&& result ==> same_identity && same_file
+-    &&& result ==> same_path
+     &&& same_identity && same_file && same_path ==> result

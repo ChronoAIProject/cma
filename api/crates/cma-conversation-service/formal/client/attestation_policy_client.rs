@@ -38,4 +38,13 @@ pub fn absent_content_length_does_not_remove_cumulative_cap(received: usize, add
     assert((arbitrary is Continue ==> received as int + added as int <= 16384) && no_length is Continue && last is Continue && too_much is Unavailable && request is Invalid && revoked is Forbidden); // checks attestation_action_rule with absent_content_length_does_not_remove_cumulative_cap in attestation_requires_exact_source_and_bounded_messages
 }
 
+pub fn configured_gateway_refuses_credentials_and_queries(scheme: &str, username: &str, password: bool, query: bool, fragment: bool) {
+    let arbitrary = gateway_origin_is_allowed(scheme, username, password, query, fragment);
+    let secure = gateway_origin_is_allowed("https", "", false, false, false);
+    let query_origin = gateway_origin_is_allowed("https", "", false, true, false);
+    let credential_origin = gateway_origin_is_allowed("http", "user", false, false, false);
+    proof { reveal_strlit(""); reveal_strlit("user"); }
+    assert((arbitrary ==> username@.len() == 0 && !password && !query && !fragment) && secure && !query_origin && !credential_origin); // checks gateway_origin_rule with configured_gateway_refuses_credentials_and_queries in attestation_requires_exact_source_and_bounded_messages
+}
+
 } // verus!

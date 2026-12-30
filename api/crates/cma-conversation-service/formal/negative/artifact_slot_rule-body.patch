@@ -1,0 +1,7 @@
+--- a/src/media_continuations/continuation_policy.rs
++++ b/src/media_continuations/continuation_policy.rs
+@@ -132,3 +132,3 @@
+ pub fn artifact_slot(index: &str, kind: &str) -> String {
+-    let separator = ":";
++    let separator = ";";
+     let mut slot = index.to_string();

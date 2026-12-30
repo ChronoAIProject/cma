@@ -523,6 +523,17 @@ fn failure_policies_preserve_refusals_and_retries() {
 
 #[test]
 fn attestation_requires_exact_source_and_bounded_messages() {
+    use cma_conversation_service::media_continuations::attestation_policy::gateway_origin_is_allowed;
+    assert!(gateway_origin_is_allowed("http", "", false, false, false));
+    assert!(gateway_origin_is_allowed("https", "", false, false, false));
+    assert!(!gateway_origin_is_allowed("ftp", "", false, false, false));
+    assert!(!gateway_origin_is_allowed(
+        "https", "user", false, false, false
+    ));
+    assert!(!gateway_origin_is_allowed("https", "", true, false, false));
+    assert!(!gateway_origin_is_allowed("https", "", false, true, false));
+    assert!(!gateway_origin_is_allowed("https", "", false, false, true));
+
     use cma_conversation_service::media_continuations::attestation_policy::*;
     use AttestationAction as Action;
     use AttestationObservation as Observation;
@@ -626,4 +637,408 @@ fn attestation_requires_exact_source_and_bounded_messages() {
         attestation_action(Observation::CurrentFlag(true)),
         Action::Continue
     );
+}
+
+#[test]
+fn media_upload_policy_requires_exact_record_body_and_receipt() {
+    use cma_conversation_service::media_continuations::upload_policy::*;
+
+    let original = UploadRecordShape {
+        id_matches_parent: true,
+        original: true,
+        has_derived_digest: false,
+        parent_fingerprint_bytes: 64,
+        binding_generation: 2,
+        source_generation: None,
+        source_expiry: 100,
+    };
+    assert!(upload_record_shape_is_valid(original));
+    assert!(!upload_record_shape_is_valid(UploadRecordShape {
+        source_expiry: 0,
+        ..original
+    }));
+    assert!(!upload_record_shape_is_valid(UploadRecordShape {
+        source_generation: Some(0),
+        ..original
+    }));
+    assert!(!upload_record_shape_is_valid(UploadRecordShape {
+        parent_fingerprint_bytes: 63,
+        ..original
+    }));
+    assert!(!upload_record_shape_is_valid(UploadRecordShape {
+        has_derived_digest: true,
+        ..original
+    }));
+
+    let expected = UploadParentBinding {
+        fingerprint: "parent-a",
+        agent: "agt_a",
+        binding_generation: 2,
+    };
+    let observed = ObservedParentBinding {
+        fingerprint: "parent-a",
+        agent: "agt_a",
+        binding_generation: Some(2),
+    };
+    assert!(upload_parent_binding_matches(expected, observed));
+    assert!(!upload_parent_binding_matches(
+        expected,
+        ObservedParentBinding {
+            binding_generation: None,
+            ..observed
+        }
+    ));
+    assert!(!upload_parent_binding_matches(
+        expected,
+        ObservedParentBinding {
+            agent: "agt_b",
+            ..observed
+        }
+    ));
+
+    let id = "att_a".to_string();
+    let agent = "agt_a".to_string();
+    let name = "recording.wav".to_string();
+    let path = "/home/attachments/agt_a/att_a/recording.wav".to_string();
+    let other_path = "/home/attachments/agt_b/att_a/recording.wav".to_string();
+    let media_type = "audio/wav".to_string();
+    let digest = "a".repeat(64);
+    let receipt = AttachmentReceiptFields {
+        id: &id,
+        agent: &agent,
+        name: &name,
+        path: &path,
+        size_bytes: 512,
+        media_type: &media_type,
+        digest: &digest,
+    };
+    assert!(exact_attachment_receipt(receipt, receipt));
+    assert!(!exact_attachment_receipt(
+        receipt,
+        AttachmentReceiptFields {
+            path: &other_path,
+            ..receipt
+        }
+    ));
+    assert!(!exact_attachment_receipt(
+        receipt,
+        AttachmentReceiptFields {
+            size_bytes: 513,
+            ..receipt
+        }
+    ));
+    assert!(upload_size_matches(512, 512));
+    assert!(!upload_size_matches(512, 511));
+    assert!(upload_digest_matches("digest-a", "digest-a"));
+    assert!(!upload_digest_matches("digest-a", "digest-b"));
+    assert_eq!(upload_action(true), UploadAction::RevalidateThenReplay);
+    assert_eq!(
+        upload_action(false),
+        UploadAction::RevalidateThenWriteAndConfirm
+    );
+    assert_eq!(
+        media_access_failure(MediaAccessObservation::RevalidationRequired),
+        MediaAccessFailure::Unavailable
+    );
+    assert_eq!(
+        media_access_failure(MediaAccessObservation::Refused),
+        MediaAccessFailure::Forbidden
+    );
+    assert_eq!(
+        media_writer_failure(AttachmentWriterFailure::RuntimeCapacity(6)),
+        MediaWriterFailure::RuntimeCapacity(6)
+    );
+    assert_eq!(
+        media_writer_failure::<u16>(AttachmentWriterFailure::Unsupported),
+        MediaWriterFailure::NotReady
+    );
+    assert_eq!(
+        media_writer_failure::<u16>(AttachmentWriterFailure::Resource(
+            MediaAccessFailure::Forbidden
+        )),
+        MediaWriterFailure::Forbidden
+    );
+}
+
+#[test]
+fn artifact_policy_preserves_format_and_derived_text_limits() {
+    use cma_conversation_service::media_continuations::{
+        artifact_policy::attachment_path_position_is_forbidden,
+        protocol::{supplement_text, MediaArtifactClaim, MediaContinuationKind},
+        MediaError,
+    };
+
+    let digest = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+    let artifact = MediaArtifactClaim {
+        attachment_index: 31,
+        kind: MediaContinuationKind::Transcript,
+        content_sha256: digest.into(),
+        source_sha256: "a".repeat(64),
+        name: "clip.wav".into(),
+        media_type: "audio/wav".into(),
+        size_bytes: 20_971_520,
+        text_sha256: None,
+    };
+    assert_eq!(
+        supplement_text(&artifact, "/home/attachments/agt_a/clip.wav", "abc").unwrap(),
+        concat!(
+            "Attachment available: clip.wav\n",
+            "Path: /home/attachments/agt_a/clip.wav\n",
+            "Media type: audio/wav\n",
+            "Size: 20971520 bytes\n",
+            "Source SHA-256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n\n",
+            "Transcript:\nabc"
+        )
+    );
+    assert!(matches!(
+        artifact.validate_derived_text("abd"),
+        Err(MediaError::Invalid)
+    ));
+    assert!(matches!(
+        artifact.validate_derived_text(" \t"),
+        Err(MediaError::Invalid)
+    ));
+    assert!(matches!(
+        artifact.original().validate_derived_text("abc"),
+        Err(MediaError::Invalid)
+    ));
+    assert!(artifact.original().validate_derived_text("").is_ok());
+    let long_text = "a".repeat(65_536);
+    let bounded = MediaArtifactClaim {
+        content_sha256: "bf718b6f653bebc184e1479f1935b8da974d701b893afcf49e701f3e2f9f9c5a".into(),
+        ..artifact.clone()
+    };
+    assert!(bounded.validate_derived_text(&long_text).is_ok());
+    assert!(matches!(
+        bounded.validate_derived_text(&(long_text + "a")),
+        Err(MediaError::Invalid)
+    ));
+    for (name_bytes, mime_bytes, valid) in [(120, 127, true), (121, 127, false), (120, 128, false)]
+    {
+        let bounded = MediaArtifactClaim {
+            name: "a".repeat(name_bytes),
+            media_type: format!("audio/{}", "a".repeat(mime_bytes - 6)),
+            ..artifact.clone()
+        };
+        assert_eq!(bounded.validate().is_ok(), valid);
+    }
+    let wrong_original = MediaArtifactClaim {
+        kind: MediaContinuationKind::Original,
+        ..artifact.clone()
+    };
+    assert!(matches!(
+        wrong_original.validate(),
+        Err(MediaError::Invalid)
+    ));
+    for (name, media_type) in [
+        (".hidden", "audio/wav"),
+        ("", "audio/wav"),
+        ("clip.wav", "audio/"),
+        ("clip.wav", "audio/wav/other"),
+    ] {
+        let bad = MediaArtifactClaim {
+            name: name.into(),
+            media_type: media_type.into(),
+            ..artifact.clone()
+        };
+        assert!(matches!(bad.validate(), Err(MediaError::Invalid)));
+    }
+    for path in [
+        "/home/attachments/../clip.wav",
+        "/home/attachments/agt_a/.",
+        "/home/attachments/agt_a/\u{85}clip.wav",
+        "/home/attachments/agt_a/\u{7f}clip.wav",
+        "/home/other/clip.wav",
+    ] {
+        assert!(matches!(
+            supplement_text(&artifact, path, "abc"),
+            Err(MediaError::Invalid)
+        ));
+    }
+    assert!(supplement_text(&artifact, "/home/attachments/a..b/clip.wav", "abc").is_ok());
+    let path = format!("/home/attachments/{}", "a".repeat(1006));
+    assert!(supplement_text(&artifact, &path, "abc").is_ok());
+    assert!(matches!(
+        supplement_text(&artifact, &(path + "a"), "abc"),
+        Err(MediaError::Invalid)
+    ));
+    assert!(attachment_path_position_is_forbidden(b"/../a", 1));
+    assert!(!attachment_path_position_is_forbidden(b"/..a", 1));
+}
+
+#[test]
+fn continuation_checks_bind_the_completed_upload() {
+    use cma_conversation_service::media_continuations::continuation_policy::*;
+
+    let name = "sample.wav".to_string();
+    let media_type = "audio/wav".to_string();
+    let source_digest = "original".to_string();
+    let file = OriginalFile {
+        index: 1,
+        name: &name,
+        media_type: &media_type,
+        size_bytes: 32,
+        source_digest: &source_digest,
+    };
+    let artifact = StoredArtifact {
+        file,
+        original: true,
+        content_digest: "original",
+        text_digest: None,
+    };
+    assert!(matches_original_artifact(file, artifact));
+    assert!(!matches_original_artifact(
+        file,
+        StoredArtifact {
+            content_digest: "different",
+            ..artifact
+        }
+    ));
+    let retained = StoredSource {
+        has_receipt: true,
+        parent_fingerprint: "parent",
+        binding_generation: 4,
+        source_generation: Some(2),
+        source_expires_at: 91,
+    };
+    let source = SourceWindow {
+        generation: Some(2),
+        expires_at: 91,
+    };
+    let exact = ContinuationSource::Resume {
+        binding_generation: 4,
+        source,
+    };
+    let stale = ContinuationSource::Resume {
+        binding_generation: 3,
+        source,
+    };
+    assert_eq!(
+        continuation_readiness(retained, exact),
+        ContinuationReadiness::Ready
+    );
+    assert_eq!(
+        continuation_readiness(retained, stale),
+        ContinuationReadiness::Forbidden
+    );
+    assert_eq!(
+        continuation_readiness(
+            retained,
+            ContinuationSource::Resume {
+                source: SourceWindow {
+                    expires_at: 92,
+                    ..source
+                },
+                binding_generation: 4,
+            }
+        ),
+        ContinuationReadiness::Forbidden
+    );
+    let wrong_parent = ContinuationSource::Supplement {
+        parent_fingerprint: "other",
+        source,
+    };
+    assert_eq!(
+        continuation_readiness(retained, wrong_parent),
+        ContinuationReadiness::Conflict
+    );
+    assert_eq!(
+        continuation_readiness(
+            StoredSource {
+                has_receipt: false,
+                ..retained
+            },
+            wrong_parent
+        ),
+        ContinuationReadiness::NotReady
+    );
+    assert_eq!(artifact_slot("1", "transcript"), "1:transcript");
+    assert!(artifact_slot_matches("1", "transcript", "1:transcript"));
+    assert!(!artifact_slot_matches("1", "transcript", "1:original"));
+    assert!(supplement_index_matches(1, 1));
+    assert!(!supplement_index_matches(1, 2));
+    assert!(rendered_digest_matches(Some("abc"), "abc"));
+    assert!(!rendered_digest_matches(None, "abc"));
+    let mut text = "first".to_string();
+    assert!(append_continuation_text(&mut text, Some("second")));
+    assert!(!append_continuation_text(&mut text, None));
+    assert!(append_continuation_text(&mut text, Some("third")));
+    assert_eq!(text, "firstsecondthird");
+    assert!(retry_source_guard(SourceGuardFailure::NotReady));
+    assert!(retry_source_guard(SourceGuardFailure::Unavailable));
+    assert!(!retry_source_guard(SourceGuardFailure::Refused));
+}
+
+#[test]
+fn media_upload_record_rejects_a_different_original_or_receipt() {
+    use cma_conversation_service::media_continuations::{
+        protocol::{MediaArtifactClaim, MediaContinuationKind},
+        MediaError, MediaUploadRecord,
+    };
+    use layer2_core::{ids::AgentCommandId, AgentId};
+
+    let record = MediaUploadRecord {
+        id: "att_b60d9117dab99fe6aa50e0beaa840012347dfe346eb7d08f71300c3ac858f232".into(),
+        parent_command_id: AgentCommandId("cmd_original".into()),
+        parent_fingerprint: "a".repeat(64),
+        agent_id: AgentId("agt_a".into()),
+        binding_generation: 4,
+        source_generation: None,
+        source_expires_at: 200,
+        artifact: MediaArtifactClaim {
+            attachment_index: 0,
+            kind: MediaContinuationKind::Original,
+            content_sha256: "b".repeat(64),
+            source_sha256: "b".repeat(64),
+            name: "original.wav".into(),
+            media_type: "audio/wav".into(),
+            size_bytes: 32,
+            text_sha256: None,
+        },
+        receipt: None,
+    };
+    assert!(record.validate().is_ok());
+    let complete = MediaUploadRecord {
+        receipt: Some(record.expected_receipt()),
+        ..record.clone()
+    };
+    assert!(complete.validate().is_ok());
+    let mut bad_receipt = record.expected_receipt();
+    bad_receipt.path = "/home/attachments/agt_b/other.wav".into();
+    let invalid = [
+        MediaUploadRecord {
+            id: "another_upload".into(),
+            ..record.clone()
+        },
+        MediaUploadRecord {
+            parent_fingerprint: "a".repeat(63),
+            ..record.clone()
+        },
+        MediaUploadRecord {
+            binding_generation: 0,
+            ..record.clone()
+        },
+        MediaUploadRecord {
+            source_generation: Some(0),
+            ..record.clone()
+        },
+        MediaUploadRecord {
+            source_expires_at: 0,
+            ..record.clone()
+        },
+        MediaUploadRecord {
+            artifact: MediaArtifactClaim {
+                text_sha256: Some("c".repeat(64)),
+                ..record.artifact.clone()
+            },
+            ..record.clone()
+        },
+        MediaUploadRecord {
+            receipt: Some(bad_receipt),
+            ..record
+        },
+    ];
+    for invalid in invalid {
+        assert!(matches!(invalid.validate(), Err(MediaError::Conflict)));
+    }
 }

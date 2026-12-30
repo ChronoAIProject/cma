@@ -1,0 +1,7 @@
+--- a/src/media_continuations/upload_policy.rs
++++ b/src/media_continuations/upload_policy.rs
+@@ -88,3 +88,3 @@
+ pub fn upload_size_matches(expected: u64, observed: u64) -> bool {
+-    observed == expected
++    observed <= expected
+ }

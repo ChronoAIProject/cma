@@ -1,0 +1,7 @@
+--- a/src/media_continuations/upload_policy.rs
++++ b/src/media_continuations/upload_policy.rs
+@@ -28,3 +28,3 @@
+         && shape.source_generation != Some(0)
+-        && shape.source_expiry > 0
++        && shape.source_expiry >= 0
+ }

@@ -1,0 +1,7 @@
+--- a/src/media_continuations/upload_policy_spec.rs
++++ b/src/media_continuations/upload_policy_spec.rs
+@@ -64,3 +64,3 @@
+         MediaWriterFailure::Forbidden => match resource { Some(error) => *error is Forbidden, None => false },
+-        MediaWriterFailure::Unavailable => observed is Unavailable || match resource {
++        MediaWriterFailure::Unavailable => observed is Unavailable || observed is Unsupported || match resource {
+             Some(error) => *error is Unavailable,
