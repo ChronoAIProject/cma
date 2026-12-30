@@ -1,11 +1,13 @@
 //! Exact owner scope revisions retain runtime, home and conversation identity.
-use crate::{seconds_from_rfc3339, ServiceId, SubjectId};
 
-use super::credential::ServiceConnectionSelection;
+use crate::sandbox::ProviderRequest;
+use cma_types::{seconds_from_rfc3339, ServiceId, SubjectId};
+
 use super::{Sandbox, SandboxModelError, SandboxServiceScopeRevision, SandboxStatus};
+use crate::credential_records::ServiceConnectionSelection;
 
-impl Sandbox {
-    pub(super) fn validate_service_scope(&self) -> Result<(), SandboxModelError> {
+impl<Request: ProviderRequest> Sandbox<Request> {
+    pub fn validate_service_scope(&self) -> Result<(), SandboxModelError> {
         let Some(scope) = &self.credential.service_scope else {
             return Ok(());
         };

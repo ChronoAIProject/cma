@@ -1,15 +1,17 @@
 use serde::{Deserialize, Serialize};
 
-use crate::ids::{SandboxId, SubjectId};
 use crate::profiles::SandboxProfileSnapshot;
+use cma_types::{SandboxId, SubjectId};
 
-use super::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
-use super::{
-    SandboxCredentialState, SandboxLifecycleMetadata, SandboxModelError, SandboxOrigin,
-    SandboxStatus, SandboxWorkState,
-};
+use crate::credential::SandboxCredentialState;
+use crate::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+use crate::lifecycle_metadata::SandboxLifecycleMetadata;
+use crate::provision::SandboxWorkState;
+use crate::sandbox_origin::SandboxOrigin;
+use crate::status::SandboxStatus;
+use crate::SandboxModelError;
 
-pub use cma_sandbox_domain::runtime_binding::RuntimeBinding;
+pub use crate::runtime_binding::RuntimeBinding;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -18,13 +20,13 @@ pub struct SandboxLimits {
     pub max_agents_per_workspace: u8,
 }
 
-pub use cma_sandbox_domain::typed_failure::TypedFailure;
+pub use crate::typed_failure::TypedFailure;
 
-pub use cma_sandbox_domain::lifecycle_blocker::SandboxLifecycleBlocker;
+pub use crate::lifecycle_blocker::SandboxLifecycleBlocker;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Sandbox {
+#[serde(deny_unknown_fields, bound(deserialize = "Request: Deserialize<'de>"))]
+pub struct Sandbox<Request> {
     pub id: SandboxId,
     pub owner: SubjectId,
     pub name: String,
@@ -39,7 +41,7 @@ pub struct Sandbox {
     pub work: SandboxWorkState,
     pub limits: SandboxLimits,
     #[serde(default)]
-    pub lifecycle: SandboxLifecycleMetadata,
+    pub lifecycle: SandboxLifecycleMetadata<Request>,
     pub last_activity_at: String,
     pub created_at: String,
     pub updated_at: String,
@@ -50,7 +52,7 @@ pub struct Sandbox {
     pub revision: u64,
 }
 
-impl Sandbox {
+impl<Request: ProviderRequest> Sandbox<Request> {
     /// Read the stored operation identity and fence, including after settlement.
     pub fn operation_lease(&self) -> Option<&ActiveOpLease> {
         self.lifecycle.op_lease.as_ref()
@@ -68,21 +70,7 @@ impl Sandbox {
     /// whether this operation can still own work, including after expiry.
     pub fn in_flight_operation(&self) -> Option<&ActiveOpLease> {
         let lease = self.operation_lease()?;
-        let owns_work = match self.status {
-            SandboxStatus::Provisioning => matches!(
-                lease.op_kind,
-                MajorOpKind::ClaimPreparedSandbox | MajorOpKind::ProvisionSandbox
-            ),
-            SandboxStatus::Pausing => lease.op_kind == MajorOpKind::PauseSandbox,
-            SandboxStatus::Reviving => lease.op_kind == MajorOpKind::ReviveSandbox,
-            SandboxStatus::Rotating => lease.op_kind == MajorOpKind::UpdateSandboxImage,
-            SandboxStatus::Retiring => lease.op_kind == MajorOpKind::RetireSandbox,
-            SandboxStatus::Active
-            | SandboxStatus::Paused
-            | SandboxStatus::Failed
-            | SandboxStatus::Retired => false,
-        };
-        owns_work.then_some(lease)
+        crate::sandbox_operation::operation_owns_work(self.status, lease.op_kind).then_some(lease)
     }
 
     /// Check the exact next fence and the original execution deadline.
@@ -116,7 +104,7 @@ impl Sandbox {
         self.lifecycle
             .pending_followup_update
             .as_ref()
-            .map(super::lifecycle::PendingFollowupUpdate::as_str)
+            .map(crate::lifecycle::PendingFollowupUpdate::as_str)
     }
 
     /// Load the follow-up pin from the verified lifecycle metadata for this Sandbox.
@@ -125,7 +113,7 @@ impl Sandbox {
         stored: Option<String>,
     ) -> Result<(), SandboxModelError> {
         self.lifecycle.pending_followup_update = stored
-            .map(super::lifecycle::PendingFollowupUpdate::try_from)
+            .map(crate::lifecycle::PendingFollowupUpdate::try_from)
             .transpose()?;
         Ok(())
     }
@@ -168,7 +156,7 @@ impl Sandbox {
                 .work
                 .prepared_installation_digest
                 .as_ref()
-                .is_some_and(|digest| !super::store::valid_admission_fingerprint(digest))
+                .is_some_and(|digest| !crate::binding::validation::valid_sha256(digest))
         {
             return Err(SandboxModelError::invalid_value(
                 "sandbox.credential_or_work",
@@ -219,7 +207,7 @@ impl Sandbox {
         at: String,
         lease: ActiveOpLease,
     ) -> Result<(), SandboxModelError> {
-        use super::lifecycle::{admit, AdmissionDecision, AdmissionRequest, AdmissionState};
+        use crate::lifecycle::{admit, AdmissionDecision, AdmissionRequest, AdmissionState};
 
         if self.status == SandboxStatus::Retiring && self.in_flight_operation() == Some(&lease) {
             return self.validate();
@@ -256,10 +244,10 @@ impl Sandbox {
         self.status == SandboxStatus::Retiring
             && self.in_flight_operation().is_some()
             && self.work.lease.is_none()
-            && self.work.ready_at == super::provision::RETIREMENT_STOPPED
+            && self.work.ready_at == crate::provision::RETIREMENT_STOPPED
     }
 
-    pub(crate) fn retirement_can_resume(&self) -> bool {
+    pub fn retirement_can_resume(&self) -> bool {
         self.retirement_retry_exhausted()
             || (self.work.lease.is_none()
                 && self
@@ -268,7 +256,7 @@ impl Sandbox {
                     .is_some_and(|recovery| recovery.admitted.is_none()))
     }
 
-    pub(crate) fn resume_retirement(&mut self, at: String) -> Result<(), SandboxModelError> {
+    pub fn resume_retirement(&mut self, at: String) -> Result<(), SandboxModelError> {
         if !self.retirement_can_resume() || self.retirement_archive_pending() {
             return Err(SandboxModelError::invalid_value("sandbox.work.retirement"));
         }
@@ -350,7 +338,7 @@ impl Sandbox {
 
     pub fn request_pause_cancellation(&mut self, at: String) -> Result<(), SandboxModelError> {
         self.validate()?;
-        if !self.can_cancel_pause() || crate::seconds_from_rfc3339(&at).is_none() {
+        if !self.can_cancel_pause() || cma_types::seconds_from_rfc3339(&at).is_none() {
             return Err(SandboxModelError::invalid_value(
                 "sandbox.pause_cancellation",
             ));
@@ -448,3 +436,76 @@ impl Sandbox {
         Ok(())
     }
 }
+
+pub trait ProviderRequest:
+    cma_sandbox_contract::home_snapshot_job::HomeSnapshotJobPolicy
+    + cma_sandbox_contract::native_pool::CleanupRequest
+    + Clone
+{
+}
+impl<T> ProviderRequest for T where
+    T: cma_sandbox_contract::home_snapshot_job::HomeSnapshotJobPolicy
+        + cma_sandbox_contract::native_pool::CleanupRequest
+        + Clone
+{
+}
+
+pub mod background_checkpoint;
+pub mod checkpoint_capture;
+pub mod creation_admission;
+pub mod custom_runtime;
+pub mod failed_provision;
+pub mod home_recovery;
+pub mod home_restore;
+pub mod launch_recovery;
+pub mod lifecycle_bootstrap;
+pub mod lifecycle_execution;
+pub mod lifecycle_execution_support;
+pub mod lifecycle_service_access;
+pub mod managed_reopen;
+pub mod restored_connection;
+pub mod retained_runtime_transition;
+pub mod retirement_archive;
+pub mod runtime_generation;
+pub mod runtime_health;
+pub mod runtime_image_origin;
+pub mod runtime_recovery;
+pub mod runtime_update;
+pub mod runtime_update_resume;
+pub mod service_access;
+pub mod service_scope;
+mod source_ports;
+pub mod stop_retirement_work;
+pub mod suspended_runtime;
+pub mod unpublished_recovery;
+pub mod unpublished_recovery_legacy;
+pub mod unpublished_recovery_state;
+pub mod unpublished_recovery_transition;
+pub mod workspace_offline;
+
+use self::retained_runtime_transition::next_replacement_runtime_generation;
+use self::runtime_update::runtime_update_agents_are_idle;
+use crate::agent::Agent;
+use crate::checkpoint::{SandboxCheckpointPublication, SandboxCheckpointRef};
+use crate::credential::{
+    SandboxCredentialAuthority, SandboxServiceGrant, SandboxServiceScopeRevision,
+    SandboxSignInState,
+};
+use crate::home::SandboxHome;
+use crate::home_recovery_records::SandboxRecoveryPause;
+use crate::interruption::{SandboxInterruption, SandboxInterruptionCause};
+use crate::lifecycle;
+use crate::lifecycle_metadata::LifecycleMetadataSource;
+use crate::retained_runtime_records::{
+    RetainedRuntimePolicyBinding, RetainedRuntimeTransition, RetainedRuntimeTransitionRequest,
+};
+use crate::revive::{SandboxReviveCause, SandboxReviveFailureClass};
+use crate::rotation_records::SandboxRotationIdentity;
+use crate::rotation_records::{SandboxRotationSource, SandboxRotationSourceView};
+use crate::runtime_update_records::{SandboxRuntimeUpdateRequest, SandboxRuntimeUpdateState};
+use crate::sandbox_event::SandboxEventKind;
+use crate::status::{AgentStatus, WorkspaceStatus};
+use crate::unpublished_recovery_records::{
+    SandboxUnpublishedRecoveryProof, SandboxUnpublishedRecoveryState,
+};
+use crate::workspace::{Workspace, WorkspaceOrigin};

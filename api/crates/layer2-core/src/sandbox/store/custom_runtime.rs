@@ -200,7 +200,18 @@ pub fn apply_custom_runtime_migration(
     let target = basis.approved_target.clone();
     let at = basis.admitted_at.clone();
     if !next
-        .request_custom_runtime_migration(admission.migration.clone(), &target, at.clone())
+        .request_custom_runtime_migration_with_receipt(
+            admission.migration.clone(),
+            &target,
+            at.clone(),
+            |revision, source_generation| {
+                tracing::info!(
+                    revision,
+                    source_generation,
+                    "Queued approved custom runtime migration"
+                );
+            },
+        )
         .map_err(|_| invalid())?
     {
         return Err(invalid());

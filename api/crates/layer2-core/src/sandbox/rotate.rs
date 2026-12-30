@@ -22,16 +22,3 @@ pub use cma_sandbox_domain::rotation_records::{
     SandboxRotationAccounting, SandboxRotationAccountingOutcome, SandboxRotationAgentIdentity,
     SandboxRotationIdentity,
 };
-use cma_sandbox_domain::rotation_records::{SandboxRotationSource, SandboxRotationSourceView};
-
-impl SandboxRotationSource for Sandbox {
-    fn rotation_identity_source(&self) -> SandboxRotationSourceView<'_> {
-        SandboxRotationSourceView {
-            id: &self.id,
-            owner: &self.owner,
-            profile_id: &self.profile.id,
-            profile_revision: self.profile.revision,
-            profile_digest: &self.profile.digest,
-        }
-    }
-}

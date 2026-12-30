@@ -1,14 +1,15 @@
 #[cfg(test)]
 use super::SandboxStatus;
 use super::{Sandbox, SandboxModelError};
-use cma_sandbox_domain::retirement_archive_record::{
+use crate::retirement_archive_record::{
     invalid_retirement_archive as invalid, retirement_archive_status_allowed,
 };
-pub use cma_sandbox_domain::retirement_archive_record::{
+pub use crate::retirement_archive_record::{
     RetirementArchiveReceipt, RetirementArchiveRequirement,
 };
+use crate::sandbox::ProviderRequest;
 
-impl Sandbox {
+impl<Request: ProviderRequest> Sandbox<Request> {
     pub fn retirement_archive_pending(&self) -> bool {
         self.lifecycle
             .retirement_archive
@@ -41,7 +42,3 @@ impl Sandbox {
         next.validate_retirement_archive()
     }
 }
-
-#[cfg(test)]
-#[path = "retirement_archive_tests.rs"]
-mod tests;

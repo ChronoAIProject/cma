@@ -1,13 +1,15 @@
 //! Preserve the exact retained home and all child records during failed-open recovery.
+
 use super::{
     lifecycle::{ActiveOpLease, MajorOpKind},
     Agent, Sandbox, SandboxModelError, SandboxRotationIdentity, SandboxRuntimeUpdateRequest,
     SandboxRuntimeUpdateState, SandboxStatus, SandboxUnpublishedRecoveryProof,
     SandboxUnpublishedRecoveryState,
 };
+use crate::sandbox::ProviderRequest;
 
-impl Sandbox {
-    pub(super) fn begin_unpublished_runtime_recovery(
+impl<Request: ProviderRequest> Sandbox<Request> {
+    pub fn begin_unpublished_runtime_recovery(
         &self,
         agents: &[Agent],
         proof: &SandboxUnpublishedRecoveryProof,

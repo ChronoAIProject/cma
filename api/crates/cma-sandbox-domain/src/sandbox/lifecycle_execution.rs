@@ -1,14 +1,16 @@
 //! Scheduling and evidence for a fenced Sandbox operation.
-use super::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+
 use super::lifecycle_execution_support::invalid_execution;
 use super::{
     Sandbox, SandboxCheckpointPublication, SandboxCheckpointRef, SandboxModelError, SandboxStatus,
 };
+use crate::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+use crate::sandbox::ProviderRequest;
 
 mod checkpoints;
 mod runtime_binding;
 
-impl Sandbox {
+impl<Request: ProviderRequest> Sandbox<Request> {
     /// Release a blocked work claim for a retry under the same operation.
     pub fn retry_lifecycle(
         &mut self,
@@ -18,8 +20,8 @@ impl Sandbox {
         at: String,
     ) -> Result<(), SandboxModelError> {
         self.require_lifecycle_authority(holder, fence)?;
-        if crate::seconds_from_rfc3339(&ready_at).is_none()
-            || crate::seconds_from_rfc3339(&at).is_none()
+        if cma_types::seconds_from_rfc3339(&ready_at).is_none()
+            || cma_types::seconds_from_rfc3339(&at).is_none()
         {
             return Err(invalid_execution());
         }
@@ -59,8 +61,8 @@ impl Sandbox {
             || !valid_runtime_binding(&binding, &binding.bound_at)
             || binding.provision_generation != Some(self.lifecycle.runtime_generation_high_water)
             || self.needs_service_access_credential()
-            || crate::seconds_from_rfc3339(&at).is_none_or(|at| {
-                crate::seconds_from_rfc3339(&binding.bound_at).is_none_or(|bound| at < bound)
+            || cma_types::seconds_from_rfc3339(&at).is_none_or(|at| {
+                cma_types::seconds_from_rfc3339(&binding.bound_at).is_none_or(|bound| at < bound)
             })
         {
             return Err(invalid_execution());

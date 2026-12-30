@@ -1,11 +1,12 @@
 use super::*;
-use crate::sandbox::lifecycle::MajorOpKind;
+use crate::lifecycle::MajorOpKind;
+use crate::sandbox::ProviderRequest;
 use crate::sandbox::{
     lifecycle_execution_support::valid_runtime_binding, RetainedRuntimePolicyBinding,
     RuntimeBinding,
 };
 
-impl Sandbox {
+impl<Request: ProviderRequest> Sandbox<Request> {
     /// Bind the generation-specific replacement after restore bootstrap succeeds.
     pub fn bind_lifecycle_runtime(
         &mut self,
@@ -24,7 +25,7 @@ impl Sandbox {
     pub fn bind_retained_lifecycle_runtime(
         &mut self,
         binding: RuntimeBinding,
-        observation: layer3_adapter::RuntimeStartupPolicyObservation,
+        observation: cma_runtime_wire::runtime_startup_policy::RuntimeStartupPolicyObservation,
         holder: &str,
         fence: u64,
         at: String,
@@ -34,7 +35,7 @@ impl Sandbox {
             .ok_or_else(invalid_execution)?;
         observation
             .runtime
-            .validate_for(&layer3_adapter::RuntimeStatusRequest {
+            .validate_for(&cma_runtime_wire::runtime_status::RuntimeStatusRequest {
                 sandbox_id: self.id.to_string(),
                 generation: admitted.successor_generation,
                 home_identity: admitted.request.predecessor.home_identity.clone(),
@@ -56,7 +57,9 @@ impl Sandbox {
     fn bind_lifecycle_runtime_inner(
         &mut self,
         binding: RuntimeBinding,
-        observation: Option<layer3_adapter::RuntimeStartupPolicyObservation>,
+        observation: Option<
+            cma_runtime_wire::runtime_startup_policy::RuntimeStartupPolicyObservation,
+        >,
         holder: &str,
         fence: u64,
         at: String,

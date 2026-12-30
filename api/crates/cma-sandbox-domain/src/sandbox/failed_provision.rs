@@ -1,16 +1,18 @@
 //! Retain failed allocation evidence without keeping a failed operation runnable.
-use super::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+
 use super::{Sandbox, SandboxModelError, SandboxStatus};
+use crate::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+use crate::sandbox::ProviderRequest;
 
-pub use cma_sandbox_domain::failed_provision_record::SandboxFailedRuntimeProvision;
+pub use crate::failed_provision_record::SandboxFailedRuntimeProvision;
 
-pub(super) trait FailedProvisionValidation {
-    fn validate_for(&self, sandbox: &Sandbox) -> Result<(), SandboxModelError>;
+pub trait FailedProvisionValidation<Request: ProviderRequest> {
+    fn validate_for(&self, sandbox: &Sandbox<Request>) -> Result<(), SandboxModelError>;
 }
 
-impl Sandbox {
+impl<Request: ProviderRequest> Sandbox<Request> {
     /// This is custody of an exact prior attempt, never authority to replay it.
-    pub(super) fn failed_provision_evidence(&self) -> Option<Box<SandboxFailedRuntimeProvision>> {
+    pub fn failed_provision_evidence(&self) -> Option<Box<SandboxFailedRuntimeProvision>> {
         let operation = self.in_flight_operation()?;
         let reservation = self.lifecycle.runtime_provision.as_ref()?;
         let source = self.lifecycle.suspended_runtime.as_deref()?;
@@ -33,14 +35,14 @@ impl Sandbox {
         }))
     }
 
-    pub(super) fn failed_unpublished_provision(&self) -> bool {
+    pub fn failed_unpublished_provision(&self) -> bool {
         self.lifecycle
             .failed_provision
             .as_ref()
             .is_some_and(|evidence| evidence.validate_for(self).is_ok())
     }
 
-    pub(super) fn validate_failed_provision_successor(
+    pub fn validate_failed_provision_successor(
         &self,
         next: &Self,
     ) -> Result<(), SandboxModelError> {
@@ -82,8 +84,10 @@ impl Sandbox {
     }
 }
 
-impl FailedProvisionValidation for SandboxFailedRuntimeProvision {
-    fn validate_for(&self, sandbox: &Sandbox) -> Result<(), SandboxModelError> {
+impl<Request: ProviderRequest> FailedProvisionValidation<Request>
+    for SandboxFailedRuntimeProvision
+{
+    fn validate_for(&self, sandbox: &Sandbox<Request>) -> Result<(), SandboxModelError> {
         self.home.validate_for(sandbox)?;
         if sandbox.status != SandboxStatus::Failed
             || self.owner != sandbox.owner
@@ -116,7 +120,10 @@ impl FailedProvisionValidation for SandboxFailedRuntimeProvision {
     }
 }
 
-fn runtime_loss_allocation(sandbox: &Sandbox, operation: &ActiveOpLease) -> bool {
+fn runtime_loss_allocation<Request: ProviderRequest>(
+    sandbox: &Sandbox<Request>,
+    operation: &ActiveOpLease,
+) -> bool {
     operation.op_kind == MajorOpKind::ReviveSandbox
         && operation.phase == OpExecPhase::Executing
         && operation.originating_fence() > 0
@@ -124,7 +131,7 @@ fn runtime_loss_allocation(sandbox: &Sandbox, operation: &ActiveOpLease) -> bool
             .lifecycle
             .interruption
             .as_ref()
-            .and_then(|interruption| crate::seconds_from_rfc3339(&interruption.detected_at))
+            .and_then(|interruption| cma_types::seconds_from_rfc3339(&interruption.detected_at))
             .and_then(|seconds| i64::try_from(seconds).ok()?.checked_mul(1000))
             .and_then(|at| {
                 at.checked_add(i64::try_from(operation.op_kind.hard_deadline().as_millis()).ok()?)
@@ -132,6 +139,6 @@ fn runtime_loss_allocation(sandbox: &Sandbox, operation: &ActiveOpLease) -> bool
             == Some(operation.deadline_at_ms)
 }
 
-pub(super) fn invalid() -> SandboxModelError {
+pub fn invalid() -> SandboxModelError {
     SandboxModelError::invalid_value("sandbox.failed_runtime_provision")
 }

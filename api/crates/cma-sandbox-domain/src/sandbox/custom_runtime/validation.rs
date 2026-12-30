@@ -1,9 +1,10 @@
 use super::invalid;
+use crate::sandbox::ProviderRequest;
 use crate::sandbox::{Sandbox, SandboxModelError, SandboxStatus};
-use crate::seconds_from_rfc3339;
+use cma_types::seconds_from_rfc3339;
 
-impl Sandbox {
-    pub(in crate::sandbox) fn validate_custom_runtime(&self) -> Result<(), SandboxModelError> {
+impl<Request: ProviderRequest> Sandbox<Request> {
+    pub fn validate_custom_runtime(&self) -> Result<(), SandboxModelError> {
         let Some(state) = self.lifecycle.custom_runtime.as_ref() else {
             return Ok(());
         };

@@ -1,13 +1,14 @@
+use crate::sandbox::ProviderRequest;
 use std::collections::BTreeSet;
 
-use crate::{seconds_from_rfc3339, ServiceId, SubjectId};
+use cma_types::{seconds_from_rfc3339, ServiceId, SubjectId};
 
 use super::{Sandbox, SandboxEventKind, SandboxModelError, SandboxServiceGrant, SandboxStatus};
 
 const MAX_ADDITIONAL_SERVICES: usize = 32;
 
-impl Sandbox {
-    pub(super) fn validate_service_access(&self) -> Result<(), SandboxModelError> {
+impl<Request: ProviderRequest> Sandbox<Request> {
+    pub fn validate_service_access(&self) -> Result<(), SandboxModelError> {
         self.validate_service_scope()?;
         if self.credential.service_grants.is_empty() {
             return Ok(());
@@ -116,7 +117,7 @@ impl Sandbox {
         Ok(())
     }
 
-    pub(super) fn service_access_is_settled(&self) -> bool {
+    pub fn service_access_is_settled(&self) -> bool {
         self.status == SandboxStatus::Paused
             && self.runtime.is_none()
             && self.lifecycle.checkpoint_capture.is_none()

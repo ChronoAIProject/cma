@@ -1,7 +1,8 @@
-use super::provision::RETIREMENT_STOPPED;
-use super::SandboxModelError;
+use super::{Sandbox, SandboxModelError};
+use crate::provision::RETIREMENT_STOPPED;
+use crate::sandbox::ProviderRequest;
 
-impl super::Sandbox {
+impl<Request: ProviderRequest> Sandbox<Request> {
     pub fn stop_retirement_work(
         &mut self,
         holder: &str,

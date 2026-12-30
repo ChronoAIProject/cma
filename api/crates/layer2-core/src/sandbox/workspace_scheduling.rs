@@ -1,22 +1,6 @@
-use super::{Sandbox, SandboxModelError, SandboxStatus, Workspace, WorkspaceWorkLease};
-use crate::profiles::WorkspaceProfileRef;
-use crate::{SandboxId, SubjectId};
+use super::{SandboxModelError, Workspace, WorkspaceWorkLease};
 use cma_operation_runner::writer::{ordinary_write, OrdinaryWrite};
 
-impl cma_sandbox_domain::workspace::WorkspaceSandbox for Sandbox {
-    fn sandbox_id(&self) -> &SandboxId {
-        &self.id
-    }
-    fn owner(&self) -> &SubjectId {
-        &self.owner
-    }
-    fn status(&self) -> SandboxStatus {
-        self.status
-    }
-    fn workspace_profiles(&self) -> &[WorkspaceProfileRef] {
-        &self.profile.content.workspace_profiles
-    }
-}
 
 pub trait WorkspaceScheduling {
     fn work_schedule(&self) -> cma_operation_runner::writer::WorkSchedule<'_>;

@@ -1,13 +1,15 @@
 //! Aggregate transitions after exact runtime absence has been established.
 
-use super::lifecycle::{ActiveOpLease, MajorOpKind};
+use crate::sandbox::ProviderRequest;
+
 use super::{
     Agent, Sandbox, SandboxInterruption, SandboxInterruptionCause, SandboxModelError,
     SandboxRecoveryPause, SandboxReviveFailureClass, SandboxRotationIdentity, SandboxStatus,
     SandboxWorkState,
 };
+use crate::lifecycle::{ActiveOpLease, MajorOpKind};
 
-impl Sandbox {
+impl<Request: ProviderRequest> Sandbox<Request> {
     pub fn runtime_loss_operation_id(&self, revision: u64) -> String {
         format!("runtime-loss:{}:{revision}", self.id)
     }
@@ -22,7 +24,7 @@ impl Sandbox {
             })
     }
 
-    pub(super) fn runtime_loss_retains_home(&self) -> bool {
+    pub fn runtime_loss_retains_home(&self) -> bool {
         self.credential.current.is_some()
             && self
                 .lifecycle
@@ -64,7 +66,7 @@ impl Sandbox {
 
     /// Reset runtime authority while preserving checkpoint history and lifecycle purpose.
     #[cfg(test)]
-    pub(crate) fn recover_runtime_loss(
+    pub fn recover_runtime_loss(
         &mut self,
         recovered_agents: &[Agent],
         retain_runtime: bool,
@@ -79,7 +81,7 @@ impl Sandbox {
     }
 
     /// Reset runtime authority while recording the exact observed interruption cause.
-    pub(crate) fn recover_runtime_loss_with_cause(
+    pub fn recover_runtime_loss_with_cause(
         &mut self,
         recovered_agents: &[Agent],
         retain_runtime: bool,
@@ -87,7 +89,8 @@ impl Sandbox {
         at: String,
     ) -> Result<(), SandboxModelError> {
         self.validate()?;
-        if !self.requires_runtime_loss_recovery() || crate::seconds_from_rfc3339(&at).is_none() {
+        if !self.requires_runtime_loss_recovery() || cma_types::seconds_from_rfc3339(&at).is_none()
+        {
             return Err(invalid_recovery());
         }
         let mut next = self.clone();
@@ -143,10 +146,10 @@ impl Sandbox {
     }
 }
 
-impl Sandbox {
+impl<Request: ProviderRequest> Sandbox<Request> {
     fn recover_retained_home(
         &mut self,
-        previous: &Sandbox,
+        previous: &Sandbox<Request>,
         agents: &[Agent],
         at: &str,
     ) -> Result<(), SandboxModelError> {
@@ -177,7 +180,7 @@ impl Sandbox {
             }
             MajorOpKind::ReviveSandbox
         };
-        let admitted_at_ms = crate::seconds_from_rfc3339(at)
+        let admitted_at_ms = cma_types::seconds_from_rfc3339(at)
             .and_then(|seconds| i64::try_from(seconds).ok())
             .and_then(|seconds| seconds.checked_mul(1000))
             .ok_or_else(invalid_recovery)?;

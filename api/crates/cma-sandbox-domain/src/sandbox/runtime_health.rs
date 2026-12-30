@@ -1,10 +1,12 @@
 //! Bind observed process identity to durable Sandbox and home authority.
 
-use layer3_adapter::{RuntimeStatus, RuntimeStatusRequest};
+use crate::sandbox::ProviderRequest;
+
+use cma_runtime_wire::runtime_status::{RuntimeStatus, RuntimeStatusRequest};
 
 use super::{RuntimeBinding, Sandbox, SandboxModelError};
 
-impl Sandbox {
+impl<Request: ProviderRequest> Sandbox<Request> {
     /// Refuse foreign observations; false identifies a replaced supervisor.
     pub fn runtime_process_matches(
         &self,
@@ -45,8 +47,9 @@ impl Sandbox {
     ) -> Result<(), SandboxModelError> {
         if self.runtime.as_ref() != Some(expected)
             || !self.runtime_process_matches(observed)?
-            || crate::seconds_from_rfc3339(&at).is_none()
-            || crate::seconds_from_rfc3339(&at) < crate::seconds_from_rfc3339(&self.updated_at)
+            || cma_types::seconds_from_rfc3339(&at).is_none()
+            || cma_types::seconds_from_rfc3339(&at)
+                < cma_types::seconds_from_rfc3339(&self.updated_at)
         {
             return Err(invalid());
         }
@@ -66,7 +69,3 @@ impl Sandbox {
 const fn invalid() -> SandboxModelError {
     SandboxModelError::invalid_value("sandbox.runtime_process")
 }
-
-#[cfg(test)]
-#[path = "runtime_health_tests.rs"]
-mod tests;

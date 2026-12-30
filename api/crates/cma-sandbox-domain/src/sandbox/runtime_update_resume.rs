@@ -1,14 +1,16 @@
 //! Admit the same-image first leg of a scoped retained runtime update.
 
-use super::lifecycle::{ActiveOpLease, MajorOpKind};
+use crate::sandbox::ProviderRequest;
+
 use super::retained_runtime_transition::invalid;
 use super::{
     next_replacement_runtime_generation, runtime_update_agents_are_idle, Agent,
     RetainedRuntimeTransition, RetainedRuntimeTransitionRequest, Sandbox, SandboxModelError,
     SandboxRotationIdentity, SandboxRuntimeUpdateRequest, SandboxRuntimeUpdateState, SandboxStatus,
 };
+use crate::lifecycle::{ActiveOpLease, MajorOpKind};
 
-impl Sandbox {
+impl<Request: ProviderRequest> Sandbox<Request> {
     /// Validate a retained-runtime proposal without allocating operation custody.
     pub fn validate_retained_runtime_transition(
         &self,
@@ -35,7 +37,7 @@ impl Sandbox {
         next_replacement_runtime_generation(self.lifecycle.runtime_generation_high_water, agents)
     }
 
-    pub(super) fn validate_retained_source(
+    pub fn validate_retained_source(
         &self,
         request: &RetainedRuntimeTransitionRequest,
     ) -> Result<(), SandboxModelError> {
@@ -52,7 +54,7 @@ impl Sandbox {
             .ok_or_else(invalid)?;
         let predecessor = &request.predecessor;
         if request.policy_revision == 0
-            || !crate::operation::valid_idempotency_key(request.grant_id.as_bytes())
+            || !cma_types::operation::valid_idempotency_key(request.grant_id.as_bytes())
             || home
                 .receipt
                 .native_authority
@@ -62,12 +64,12 @@ impl Sandbox {
             || binding.provision_generation != Some(predecessor.generation)
             || binding.runtime_version != predecessor.image
             || !crate::profiles::valid_runtime_image(&predecessor.image)
-            || !super::store::valid_admission_fingerprint(&predecessor.request_sha256)
+            || !crate::binding::validation::valid_sha256(&predecessor.request_sha256)
             || !valid_resource_version(&predecessor.resource_version)
             || !request
                 .target_config_digest
                 .strip_prefix("sha256:")
-                .is_some_and(super::store::valid_admission_fingerprint)
+                .is_some_and(crate::binding::validation::valid_sha256)
             || request.target_image.len() > 512
             || !crate::profiles::valid_runtime_image(&request.target_image)
             || (predecessor.image == request.target_image

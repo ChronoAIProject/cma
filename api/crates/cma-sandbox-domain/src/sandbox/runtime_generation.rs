@@ -1,11 +1,13 @@
 //! Persisted provider allocation authority, independent of live Agent membership.
 
-use super::lifecycle::{MajorOpKind, OpExecPhase};
+use crate::sandbox::ProviderRequest;
+
 use super::{RuntimeBinding, Sandbox, SandboxModelError};
+use crate::lifecycle::{MajorOpKind, OpExecPhase};
 
-pub use cma_sandbox_domain::runtime_reservation::SandboxRuntimeProvisionReservation;
+pub use crate::runtime_reservation::SandboxRuntimeProvisionReservation;
 
-impl Sandbox {
+impl<Request: ProviderRequest> Sandbox<Request> {
     /// Reserve the successor generation before provider I/O under the admitted Revive.
     /// Repeated requests under the same operation reuse the durable reservation.
     pub fn reserve_lifecycle_runtime_generation(
@@ -46,7 +48,7 @@ impl Sandbox {
                 .ok_or_else(invalid_generation)?
                 .max(minimum_generation)
         };
-        if crate::seconds_from_rfc3339(&at).is_none() {
+        if cma_types::seconds_from_rfc3339(&at).is_none() {
             return Err(invalid_generation());
         }
         let mut next = self.clone();
@@ -76,7 +78,7 @@ impl Sandbox {
         self.validate()?;
         if generation == 0
             || self.runtime.as_ref() != Some(expected_runtime)
-            || crate::seconds_from_rfc3339(&at).is_none()
+            || cma_types::seconds_from_rfc3339(&at).is_none()
             || expected_runtime
                 .provision_generation
                 .is_some_and(|known| known != generation)
@@ -106,7 +108,7 @@ impl Sandbox {
     /// Generic persistence paths must never erase known provider authority.
     pub fn validate_runtime_generation_successor(
         &self,
-        next: &Sandbox,
+        next: &Sandbox<Request>,
     ) -> Result<(), SandboxModelError> {
         self.validate_unpublished_recovery_successor(next)?;
         if self.lifecycle.runtime_image_origin != next.lifecycle.runtime_image_origin {
@@ -151,7 +153,7 @@ impl Sandbox {
         Ok(())
     }
 
-    pub(super) fn validate_runtime_generation(&self) -> Result<(), SandboxModelError> {
+    pub fn validate_runtime_generation(&self) -> Result<(), SandboxModelError> {
         let high_water = self.lifecycle.runtime_generation_high_water;
         if self.runtime.as_ref().is_some_and(|runtime| {
             !runtime.valid_boot_id()

@@ -1,26 +1,22 @@
 //! Restartable exports from an immutable disk without holding live writers.
 
-use cma_sandbox_domain::background_checkpoint_records::{
+use crate::sandbox::ProviderRequest;
+
+use crate::background_checkpoint_records::{
     progress_successor, BackgroundCheckpointSource, BackgroundCheckpointWork,
 };
-use layer3_adapter::agent_sandbox::NativePoolClaimRequest;
 
 use super::{
     RuntimeBinding, Sandbox, SandboxCheckpointRef, SandboxHome, SandboxModelError, SandboxStatus,
 };
 
-pub type SandboxBackgroundCheckpointPlan =
-    cma_sandbox_domain::background_checkpoint_records::SandboxBackgroundCheckpointPlan<
-        NativePoolClaimRequest,
-    >;
-pub use cma_sandbox_domain::background_checkpoint_records::SandboxBackgroundCheckpointProgress;
-pub type SandboxBackgroundCheckpoint =
-    cma_sandbox_domain::background_checkpoint_records::SandboxBackgroundCheckpoint<
-        NativePoolClaimRequest,
-    >;
+pub use crate::background_checkpoint_records::{
+    SandboxBackgroundCheckpoint, SandboxBackgroundCheckpointPlan,
+    SandboxBackgroundCheckpointProgress,
+};
 
-impl BackgroundCheckpointSource<NativePoolClaimRequest> for Sandbox {
-    fn checkpoint_sandbox_id(&self) -> &crate::SandboxId {
+impl<Request: ProviderRequest> BackgroundCheckpointSource<Request> for Sandbox<Request> {
+    fn checkpoint_sandbox_id(&self) -> &cma_types::SandboxId {
         &self.id
     }
     fn checkpoint_status(&self) -> SandboxStatus {
@@ -35,7 +31,7 @@ impl BackgroundCheckpointSource<NativePoolClaimRequest> for Sandbox {
     fn checkpoint_runtime(&self) -> Option<&RuntimeBinding> {
         self.runtime.as_ref()
     }
-    fn checkpoint_home(&self) -> Option<&SandboxHome> {
+    fn checkpoint_home(&self) -> Option<&SandboxHome<Request>> {
         self.lifecycle.home.as_deref()
     }
     fn checkpoint_latest_epoch(&self) -> Option<u64> {
@@ -50,10 +46,10 @@ impl BackgroundCheckpointSource<NativePoolClaimRequest> for Sandbox {
     }
 }
 
-impl Sandbox {
+impl<Request: ProviderRequest> Sandbox<Request> {
     pub fn begin_background_checkpoint(
         &mut self,
-        plan: SandboxBackgroundCheckpointPlan,
+        plan: SandboxBackgroundCheckpointPlan<Request>,
         at: String,
     ) -> Result<(), SandboxModelError> {
         self.validate()?;
@@ -169,7 +165,7 @@ impl Sandbox {
         holder: &str,
         fence: u64,
         at: &str,
-    ) -> Result<&SandboxBackgroundCheckpoint, SandboxModelError> {
+    ) -> Result<&SandboxBackgroundCheckpoint<Request>, SandboxModelError> {
         self.validate()?;
         let capture = self
             .lifecycle
@@ -189,7 +185,7 @@ impl Sandbox {
         mut next: Self,
         at: String,
     ) -> Result<(), SandboxModelError> {
-        if crate::seconds_from_rfc3339(&at).is_none() || at < self.updated_at {
+        if cma_types::seconds_from_rfc3339(&at).is_none() || at < self.updated_at {
             return Err(invalid());
         }
         next.revision = self.revision.checked_add(1).ok_or_else(invalid)?;
@@ -203,7 +199,3 @@ impl Sandbox {
 fn invalid() -> SandboxModelError {
     SandboxModelError::invalid_value("sandbox.background_checkpoint")
 }
-
-#[cfg(test)]
-#[path = "background_checkpoint_tests.rs"]
-mod tests;

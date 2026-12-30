@@ -1,12 +1,13 @@
-use super::lifecycle::{MajorOpKind, OpExecPhase};
 use super::lifecycle_execution_support::invalid_execution;
 use super::{
     RuntimeBinding, Sandbox, SandboxCredentialAuthority, SandboxModelError, SandboxStatus,
 };
-use crate::profiles::content_digest;
-use crate::seconds_from_rfc3339;
+use crate::lifecycle::{MajorOpKind, OpExecPhase};
+use crate::sandbox::ProviderRequest;
+use cma_types::content_digest;
+use cma_types::seconds_from_rfc3339;
 
-impl Sandbox {
+impl<Request: ProviderRequest> Sandbox<Request> {
     pub fn needs_service_access_credential(&self) -> bool {
         let floor = self.credential.service_access_generation_floor();
         floor > 0

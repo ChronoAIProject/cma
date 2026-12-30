@@ -1,7 +1,8 @@
 use super::invalid;
+use crate::sandbox::ProviderRequest;
 use crate::sandbox::{Sandbox, SandboxModelError};
 
-impl Sandbox {
+impl<Request: ProviderRequest> Sandbox<Request> {
     /// Recovery reuses recorded custom authority; this never admits a first
     /// migration or changes ordinary managed/default update eligibility.
     pub fn supports_retained_custom_runtime_recovery(&self) -> bool {
@@ -15,10 +16,7 @@ impl Sandbox {
                 .is_some_and(|home| home.retained_native_claim().is_some())
     }
 
-    pub(in crate::sandbox) fn validate_custom_recovery_target(
-        &self,
-        target: &str,
-    ) -> Result<(), SandboxModelError> {
+    pub fn validate_custom_recovery_target(&self, target: &str) -> Result<(), SandboxModelError> {
         if self.has_managed_runtime_image() {
             return Ok(());
         }
@@ -35,9 +33,9 @@ impl Sandbox {
         Ok(())
     }
 
-    pub(in crate::sandbox) fn preserve_custom_recovery_request(
+    pub fn preserve_custom_recovery_request(
         &mut self,
-        previous: &Sandbox,
+        previous: &Sandbox<Request>,
     ) -> Result<(), SandboxModelError> {
         if previous
             .lifecycle

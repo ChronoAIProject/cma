@@ -1,17 +1,19 @@
 //! Durable barrier between recovery admission and old-runtime suspension.
+
 use super::{
     lifecycle::{MajorOpKind, OpExecPhase},
     Sandbox, SandboxModelError, SandboxStatus,
 };
+use crate::sandbox::ProviderRequest;
 
-pub use cma_sandbox_domain::unpublished_recovery_records::{
+pub use crate::unpublished_recovery_records::{
     SandboxUnpublishedRecoveryQuiescence, SandboxUnpublishedRecoveryState,
 };
-use cma_sandbox_domain::unpublished_recovery_records::{
+use crate::unpublished_recovery_records::{
     UnpublishedRecoverySource, UnpublishedRecoverySourceView,
 };
 
-impl UnpublishedRecoverySource for Sandbox {
+impl<Request: ProviderRequest> UnpublishedRecoverySource for Sandbox<Request> {
     fn unpublished_recovery_source(&self) -> UnpublishedRecoverySourceView<'_> {
         UnpublishedRecoverySourceView {
             sandbox_id: &self.id,
@@ -29,7 +31,7 @@ impl UnpublishedRecoverySource for Sandbox {
     }
 }
 
-impl Sandbox {
+impl<Request: ProviderRequest> Sandbox<Request> {
     /// Recovery admission and receipt publication require their dedicated
     /// transactions. Generic saves may only retain this authority or retire it.
     pub fn validate_unpublished_recovery_save(&self, next: &Self) -> Result<(), SandboxModelError> {
@@ -49,7 +51,7 @@ impl Sandbox {
         Ok(())
     }
 
-    pub(super) fn validate_unpublished_recovery_successor(
+    pub fn validate_unpublished_recovery_successor(
         &self,
         next: &Self,
     ) -> Result<(), SandboxModelError> {
@@ -139,7 +141,7 @@ impl Sandbox {
         at: String,
     ) -> Result<(), SandboxModelError> {
         self.validate()?;
-        let now = crate::seconds_from_rfc3339(&at).ok_or_else(invalid)?;
+        let now = cma_types::seconds_from_rfc3339(&at).ok_or_else(invalid)?;
         let now_ms = i64::try_from(now)
             .ok()
             .and_then(|seconds| seconds.checked_mul(1000))
@@ -155,8 +157,8 @@ impl Sandbox {
             || self.runtime.is_some()
             || self.lifecycle.suspended_runtime.is_none()
             || self.lifecycle.runtime_provision.is_some()
-            || crate::seconds_from_rfc3339(&self.updated_at).is_none_or(|updated| now < updated)
-            || crate::seconds_from_rfc3339(&receipt.completed_at)
+            || cma_types::seconds_from_rfc3339(&self.updated_at).is_none_or(|updated| now < updated)
+            || cma_types::seconds_from_rfc3339(&receipt.completed_at)
                 .is_none_or(|completed| completed > now)
         {
             return Err(invalid());

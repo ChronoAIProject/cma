@@ -1,9 +1,11 @@
 //! A paused provider object remains durable authority until resumed or deleted.
-use super::lifecycle::{MajorOpKind, OpExecPhase};
+
 use super::lifecycle_execution_support::{invalid_execution, valid_runtime_binding};
 use super::{RuntimeBinding, Sandbox, SandboxModelError, SandboxStatus};
+use crate::lifecycle::{MajorOpKind, OpExecPhase};
+use crate::sandbox::ProviderRequest;
 
-impl Sandbox {
+impl<Request: ProviderRequest> Sandbox<Request> {
     /// Publish Pause after its caller confirms suspension of the exact runtime.
     pub fn complete_lifecycle_runtime_suspension(
         &mut self,
@@ -12,7 +14,7 @@ impl Sandbox {
         at: String,
     ) -> Result<(), SandboxModelError> {
         self.validate()?;
-        let at_ms = crate::seconds_from_rfc3339(&at)
+        let at_ms = cma_types::seconds_from_rfc3339(&at)
             .and_then(|seconds| i64::try_from(seconds).ok())
             .and_then(|seconds| seconds.checked_mul(1_000))
             .ok_or_else(invalid_execution)?;
@@ -39,7 +41,7 @@ impl Sandbox {
         Ok(())
     }
 
-    pub(super) fn validate_suspended_runtime(&self) -> Result<(), SandboxModelError> {
+    pub fn validate_suspended_runtime(&self) -> Result<(), SandboxModelError> {
         let Some(binding) = self.lifecycle.suspended_runtime.as_deref() else {
             return Ok(());
         };
@@ -67,7 +69,7 @@ impl Sandbox {
         Ok(())
     }
 
-    pub(super) fn validate_resumed_binding(
+    pub fn validate_resumed_binding(
         &self,
         binding: &RuntimeBinding,
     ) -> Result<(), SandboxModelError> {
@@ -88,7 +90,3 @@ impl Sandbox {
         Ok(())
     }
 }
-
-#[cfg(test)]
-#[path = "suspended_runtime_tests.rs"]
-mod tests;

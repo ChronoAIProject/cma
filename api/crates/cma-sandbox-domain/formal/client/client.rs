@@ -19,6 +19,7 @@ mod migration_window_client;
 mod page_client;
 mod quota_client;
 mod recovery_generation_client;
+mod sandbox_operation_client;
 mod sandbox_origin_client;
 mod record_write_client;
 mod retirement_credential_client;

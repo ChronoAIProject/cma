@@ -1,17 +1,18 @@
 //! Reader preparation for explicit home replacement. No restore admission or writer.
-use super::SandboxModelError;
-use crate::seconds_from_rfc3339;
 
-pub use cma_sandbox_domain::home_restore_records::{
+use super::SandboxModelError;
+use crate::sandbox::ProviderRequest;
+use cma_types::seconds_from_rfc3339;
+
+use super::Sandbox;
+pub use crate::home_restore_records::SandboxSupersededHome;
+pub use crate::home_restore_records::{
     SandboxHomeRestore, SandboxHomeRestoreAttestation, SandboxHomeRestoreEvidence,
     SandboxHomeRestoreEvidenceKind, SandboxHomeRestoreReceipt,
 };
-pub type SandboxSupersededHome = cma_sandbox_domain::home_restore_records::SandboxSupersededHome<
-    layer3_adapter::agent_sandbox::NativePoolClaimRequest,
->;
 
-impl super::Sandbox {
-    pub(super) fn validate_home_restore(&self) -> Result<(), SandboxModelError> {
+impl<Request: ProviderRequest> Sandbox<Request> {
+    pub fn validate_home_restore(&self) -> Result<(), SandboxModelError> {
         let lifecycle = &self.lifecycle;
         if let Some(restore) = &lifecycle.home_restore {
             restore.validate()?;
@@ -19,7 +20,7 @@ impl super::Sandbox {
         let current = lifecycle.home.as_ref().and_then(|home| home.attachment());
         for (index, old) in lifecycle.superseded_homes.iter().enumerate() {
             old.home.validate(&self.id)?;
-            let attachment = layer3_adapter::HomeVolumeAttachment {
+            let attachment = cma_runtime_wire::home_volume::HomeVolumeAttachment {
                 request: old.home.request.clone(),
                 receipt: old.home.receipt.clone().ok_or_else(invalid)?,
             };
@@ -44,12 +45,8 @@ impl super::Sandbox {
     }
 }
 
-use cma_sandbox_domain::home_restore_records::identifier;
+use crate::home_restore_records::identifier;
 
 fn invalid() -> SandboxModelError {
     SandboxModelError::invalid_value("sandbox.home_restore")
 }
-
-#[cfg(test)]
-#[path = "home_restore_tests.rs"]
-mod tests;

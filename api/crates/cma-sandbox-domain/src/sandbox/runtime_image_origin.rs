@@ -1,10 +1,12 @@
 //! The authority that selected the immutable image used at creation.
+
 use super::{Sandbox, SandboxModelError, SandboxOrigin, SandboxStatus};
-use cma_sandbox_domain::released_lane::ReleasedLane;
+use crate::released_lane::ReleasedLane;
+use crate::sandbox::ProviderRequest;
 
-pub use cma_sandbox_domain::retained_runtime_migration::SandboxRuntimeImageOrigin;
+pub use crate::retained_runtime_migration::SandboxRuntimeImageOrigin;
 
-impl Sandbox {
+impl<Request: ProviderRequest> Sandbox<Request> {
     pub fn trigger_machine_image(&self) -> Option<&str> {
         if matches!(self.origin, SandboxOrigin::Trigger { .. })
             && self.lifecycle.runtime_image_origin
@@ -55,7 +57,7 @@ impl Sandbox {
                 }))
     }
 
-    pub(super) fn validate_runtime_image_origin(&self) -> Result<(), SandboxModelError> {
+    pub fn validate_runtime_image_origin(&self) -> Result<(), SandboxModelError> {
         if self.lifecycle.trigger_machine_image.is_some() {
             return self
                 .trigger_machine_image()

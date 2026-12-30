@@ -1,25 +1,24 @@
 //! Exact retained-home authority selected before replacement runtime I/O.
 
-use super::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+use crate::sandbox::ProviderRequest;
+
 use super::{Sandbox, SandboxModelError};
+use crate::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 
-pub use cma_sandbox_domain::home_recovery_records::{SandboxHomeRecovery, SandboxRecoveryPause};
+pub use crate::home_recovery_records::{SandboxHomeRecovery, SandboxRecoveryPause};
 
-impl
-    cma_sandbox_domain::home_recovery_records::HomeRecoverySource<
-        layer3_adapter::agent_sandbox::NativePoolClaimRequest,
-    > for Sandbox
+impl<Request: ProviderRequest> crate::home_recovery_records::HomeRecoverySource<Request>
+    for Sandbox<Request>
 {
-    fn retained_home(&self) -> Option<&super::SandboxHome> {
+    fn retained_home(&self) -> Option<&super::SandboxHome<Request>> {
         self.lifecycle.home.as_deref()
     }
-
     fn generation_high_water(&self) -> u64 {
         self.lifecycle.runtime_generation_high_water
     }
 }
 
-impl Sandbox {
+impl<Request: ProviderRequest> Sandbox<Request> {
     /// New owner work supersedes a pause interrupted by runtime loss. Persist this
     /// with the admission so a recovery worker cannot publish that obsolete pause.
     pub fn cancel_recovery_pause(&mut self, at: &str) -> Result<bool, SandboxModelError> {
@@ -30,8 +29,9 @@ impl Sandbox {
         {
             return Ok(false);
         }
-        if crate::seconds_from_rfc3339(at).is_none()
-            || crate::seconds_from_rfc3339(at) < crate::seconds_from_rfc3339(&self.updated_at)
+        if cma_types::seconds_from_rfc3339(at).is_none()
+            || cma_types::seconds_from_rfc3339(at)
+                < cma_types::seconds_from_rfc3339(&self.updated_at)
         {
             return Err(invalid());
         }
@@ -74,7 +74,3 @@ impl Sandbox {
 fn invalid() -> SandboxModelError {
     SandboxModelError::invalid_value("sandbox.home_recovery")
 }
-
-#[cfg(test)]
-#[path = "home_recovery_tests.rs"]
-mod tests;

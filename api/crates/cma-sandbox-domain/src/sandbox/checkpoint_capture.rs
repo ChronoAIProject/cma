@@ -1,6 +1,8 @@
 //! Durable writer-hold debt for checkpoints that leave a Sandbox running.
 
-use crate::operation_keys::DeterministicKeyTree;
+use crate::sandbox::ProviderRequest;
+
+use cma_types::operation_keys::DeterministicKeyTree;
 
 use super::{
     Sandbox, SandboxCheckpointPublication, SandboxCheckpointRef, SandboxModelError, SandboxStatus,
@@ -8,22 +10,22 @@ use super::{
 
 const PERIODIC_CHECKPOINT_COOLDOWN_SECONDS: u64 = 120;
 
-use cma_sandbox_domain::checkpoint_capture_records::CheckpointCaptureWork;
-pub use cma_sandbox_domain::checkpoint_capture_records::{
+use crate::checkpoint_capture_records::CheckpointCaptureWork;
+pub use crate::checkpoint_capture_records::{
     SandboxCheckpointCapture, SandboxCheckpointCapturePhase,
 };
 
-impl Sandbox {
+impl<Request: ProviderRequest> Sandbox<Request> {
     /// Only a confirmed writer release starts the next periodic capture's cooldown.
     pub fn checkpoint_capture_cooldown_elapsed(&self, at: &str) -> bool {
-        let Some(now) = crate::seconds_from_rfc3339(at) else {
+        let Some(now) = cma_types::seconds_from_rfc3339(at) else {
             return false;
         };
         self.lifecycle
             .checkpoint_capture_completed_at
             .as_deref()
             .is_none_or(|completed| {
-                crate::seconds_from_rfc3339(completed)
+                cma_types::seconds_from_rfc3339(completed)
                     .and_then(|completed| {
                         completed.checked_add(PERIODIC_CHECKPOINT_COOLDOWN_SECONDS)
                     })
@@ -38,7 +40,7 @@ impl Sandbox {
     /// Generic writes preserve the independently acquired checkpoint authority.
     pub fn validate_checkpoint_capture_successor(
         &self,
-        next: &Sandbox,
+        next: &Sandbox<Request>,
     ) -> Result<(), SandboxModelError> {
         if self.lifecycle.background_checkpoint != next.lifecycle.background_checkpoint
             || self.lifecycle.checkpoint_epoch_high_water
@@ -92,12 +94,12 @@ impl Sandbox {
         if !self.credential.source.is_managed() {
             return false;
         }
-        let Some(now) = crate::seconds_from_rfc3339(at) else {
+        let Some(now) = cma_types::seconds_from_rfc3339(at) else {
             return true;
         };
         self.credential.current.as_ref().is_some_and(|credential| {
-            let issued = crate::seconds_from_rfc3339(&credential.issued_at);
-            let expires = crate::seconds_from_rfc3339(&credential.expires_at);
+            let issued = cma_types::seconds_from_rfc3339(&credential.issued_at);
+            let expires = cma_types::seconds_from_rfc3339(&credential.expires_at);
             issued.zip(expires).is_none_or(|(issued, expires)| {
                 let age_due = issued.saturating_add(12 * 60 * 60);
                 let expiry_due = expires.saturating_sub(5 * 60);
@@ -137,7 +139,7 @@ impl Sandbox {
             || at < self.updated_at
             || at >= lease.expires_at
             || lease_expires_at <= lease.expires_at
-            || crate::seconds_from_rfc3339(&lease_expires_at).is_none()
+            || cma_types::seconds_from_rfc3339(&lease_expires_at).is_none()
         {
             return Err(invalid_capture());
         }
@@ -199,16 +201,17 @@ impl Sandbox {
         at: String,
     ) -> Result<(), SandboxModelError> {
         let capture = self.require_checkpoint_capture_claim(holder, fence, &at)?;
-        let completed = crate::seconds_from_rfc3339(&at).ok_or_else(invalid_capture)?;
+        let completed = cma_types::seconds_from_rfc3339(&at).ok_or_else(invalid_capture)?;
         if capture.phase != SandboxCheckpointCapturePhase::ResumeWriters
-            || crate::seconds_from_rfc3339(&self.updated_at).is_none_or(|latest| completed < latest)
-            || crate::seconds_from_rfc3339(&capture.started_at)
+            || cma_types::seconds_from_rfc3339(&self.updated_at)
+                .is_none_or(|latest| completed < latest)
+            || cma_types::seconds_from_rfc3339(&capture.started_at)
                 .is_none_or(|requested| completed < requested)
             || self
                 .lifecycle
                 .checkpoint_capture_completed_at
                 .as_deref()
-                .and_then(crate::seconds_from_rfc3339)
+                .and_then(cma_types::seconds_from_rfc3339)
                 .is_some_and(|previous| completed < previous)
         {
             return Err(invalid_capture());
@@ -227,7 +230,7 @@ impl Sandbox {
         at: String,
     ) -> Result<(), SandboxModelError> {
         self.require_checkpoint_capture_claim(holder, fence, &at)?;
-        if crate::seconds_from_rfc3339(&ready_at).is_none() {
+        if cma_types::seconds_from_rfc3339(&ready_at).is_none() {
             return Err(invalid_capture());
         }
         let mut next = self.clone();
@@ -240,7 +243,7 @@ impl Sandbox {
         self.publish_capture_change(next, at)
     }
 
-    pub(super) fn validate_checkpoint_capture(&self) -> Result<(), SandboxModelError> {
+    pub fn validate_checkpoint_capture(&self) -> Result<(), SandboxModelError> {
         let Some(capture) = self.lifecycle.checkpoint_capture.as_ref() else {
             return Ok(());
         };
@@ -249,7 +252,7 @@ impl Sandbox {
                 .capture_id
                 .bytes()
                 .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-            || crate::seconds_from_rfc3339(&capture.started_at).is_none()
+            || cma_types::seconds_from_rfc3339(&capture.started_at).is_none()
             || capture.checkpoint_epoch == 0
             || self.runtime.as_ref() != Some(&capture.runtime)
             || !matches!(
@@ -257,12 +260,12 @@ impl Sandbox {
                 SandboxStatus::Active | SandboxStatus::Retiring | SandboxStatus::Failed
             )
             || capture.work.next_fence == 0
-            || crate::seconds_from_rfc3339(&capture.work.ready_at).is_none()
+            || cma_types::seconds_from_rfc3339(&capture.work.ready_at).is_none()
             || capture.work.lease.as_ref().is_some_and(|lease| {
                 lease.holder.trim().is_empty()
                     || lease.fence == 0
                     || lease.fence >= capture.work.next_fence
-                    || crate::seconds_from_rfc3339(&lease.expires_at).is_none()
+                    || cma_types::seconds_from_rfc3339(&lease.expires_at).is_none()
             })
         {
             return Err(invalid_capture());
@@ -277,7 +280,7 @@ impl Sandbox {
         at: &str,
     ) -> Result<&SandboxCheckpointCapture, SandboxModelError> {
         self.validate()?;
-        let now = crate::seconds_from_rfc3339(at).ok_or_else(invalid_capture)?;
+        let now = cma_types::seconds_from_rfc3339(at).ok_or_else(invalid_capture)?;
         let capture = self
             .lifecycle
             .checkpoint_capture
@@ -285,7 +288,8 @@ impl Sandbox {
             .ok_or_else(invalid_capture)?;
         let lease = capture.work.lease.as_ref().ok_or_else(invalid_capture)?;
         if !capture.work.owns(holder, fence)
-            || crate::seconds_from_rfc3339(&lease.expires_at).is_none_or(|expires| now >= expires)
+            || cma_types::seconds_from_rfc3339(&lease.expires_at)
+                .is_none_or(|expires| now >= expires)
         {
             return Err(invalid_capture());
         }
@@ -315,10 +319,10 @@ impl Sandbox {
 
     fn publish_capture_change(
         &mut self,
-        mut next: Sandbox,
+        mut next: Sandbox<Request>,
         at: String,
     ) -> Result<(), SandboxModelError> {
-        if crate::seconds_from_rfc3339(&at).is_none() {
+        if cma_types::seconds_from_rfc3339(&at).is_none() {
             return Err(invalid_capture());
         }
         next.revision = self.revision.checked_add(1).ok_or_else(invalid_capture)?;
@@ -335,7 +339,7 @@ const fn invalid_capture() -> SandboxModelError {
 
 #[cfg(test)]
 /// Reconstruct a row written before online capture admission was retired.
-pub(super) fn seed_historical_capture(value: &mut Sandbox, at: &str) {
+pub fn seed_historical_capture<Request: ProviderRequest>(value: &mut Sandbox<Request>, at: &str) {
     assert!(value.lifecycle.checkpoint_capture.is_none());
     value.lifecycle.checkpoint_capture = Some(SandboxCheckpointCapture {
         capture_id: "a".repeat(64),
@@ -354,11 +358,3 @@ pub(super) fn seed_historical_capture(value: &mut Sandbox, at: &str) {
     value.updated_at = at.into();
     value.validate().unwrap();
 }
-
-#[cfg(test)]
-#[path = "checkpoint_capture_tests.rs"]
-mod tests;
-
-#[cfg(test)]
-#[path = "checkpoint_capture_cooldown_tests.rs"]
-mod cooldown_tests;

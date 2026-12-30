@@ -1,19 +1,20 @@
-use crate::seconds_from_rfc3339;
+use crate::sandbox::ProviderRequest;
+use cma_types::seconds_from_rfc3339;
 
-use super::lifecycle::{MajorOpKind, OpExecPhase};
 use super::{RuntimeBinding, Sandbox, SandboxModelError};
+use crate::lifecycle::{MajorOpKind, OpExecPhase};
 
 const MAX_RUNTIME_ID_BYTES: usize = 512;
 const MAX_RUNTIME_VERSION_BYTES: usize = 512;
 
-impl Sandbox {
-    pub(super) fn apply_claimed<T>(
+impl<Request: ProviderRequest> Sandbox<Request> {
+    pub fn apply_claimed<T>(
         &mut self,
         holder: &str,
         fence: u64,
         ready_at: String,
         at: String,
-        mutate: impl FnOnce(&mut Sandbox) -> Result<T, SandboxModelError>,
+        mutate: impl FnOnce(&mut Sandbox<Request>) -> Result<T, SandboxModelError>,
     ) -> Result<T, SandboxModelError> {
         self.require_lifecycle_authority(holder, fence)?;
         if seconds_from_rfc3339(&ready_at).is_none() || seconds_from_rfc3339(&at).is_none() {
@@ -41,7 +42,7 @@ impl Sandbox {
         Ok(result)
     }
 
-    pub(super) fn require_lifecycle_claim(&self) -> Result<(), SandboxModelError> {
+    pub fn require_lifecycle_claim(&self) -> Result<(), SandboxModelError> {
         self.validate()?;
         if self.in_flight_operation().is_none_or(|lease| {
             lease.phase != OpExecPhase::Executing
@@ -57,7 +58,7 @@ impl Sandbox {
         Ok(())
     }
 
-    pub(super) fn require_lifecycle_authority(
+    pub fn require_lifecycle_authority(
         &self,
         holder: &str,
         fence: u64,
@@ -73,7 +74,7 @@ impl Sandbox {
     }
 }
 
-pub(super) fn valid_runtime_binding(binding: &RuntimeBinding, at: &str) -> bool {
+pub fn valid_runtime_binding(binding: &RuntimeBinding, at: &str) -> bool {
     binding.valid_boot_id()
         && binding.runtime_id.trim() == binding.runtime_id
         && !binding.runtime_id.is_empty()
@@ -87,6 +88,6 @@ pub(super) fn valid_runtime_binding(binding: &RuntimeBinding, at: &str) -> bool 
         && seconds_from_rfc3339(&binding.bound_at).is_some()
 }
 
-pub(super) const fn invalid_execution() -> SandboxModelError {
+pub const fn invalid_execution() -> SandboxModelError {
     SandboxModelError::invalid_value("sandbox.lifecycle.execution")
 }

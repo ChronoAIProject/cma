@@ -1,6 +1,7 @@
 use super::*;
+use crate::sandbox::ProviderRequest;
 
-impl Sandbox {
+impl<Request: ProviderRequest> Sandbox<Request> {
     /// Allocate the next checkpoint epoch without mutating checkpoint history.
     pub fn next_checkpoint_epoch(&self) -> Result<u64, SandboxModelError> {
         self.validate()?;
@@ -26,7 +27,7 @@ impl Sandbox {
             || self.lifecycle.background_checkpoint.is_some()
             || self.work.lease.is_some()
             || checkpoint.epoch != self.next_checkpoint_epoch()?
-            || crate::seconds_from_rfc3339(&at).is_none()
+            || cma_types::seconds_from_rfc3339(&at).is_none()
         {
             return Err(invalid_execution());
         }

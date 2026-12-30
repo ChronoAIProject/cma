@@ -177,7 +177,6 @@ mod lifecycle_service_access;
 mod limits;
 mod pending_approvals;
 use cma_sandbox_domain::provision;
-mod stop_retirement_work;
 mod queued_message;
 mod restored_connection;
 mod retained_admission;

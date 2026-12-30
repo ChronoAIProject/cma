@@ -1,7 +1,9 @@
 //! Closed aggregate predicates for launch-driven sandbox recovery.
 
+use crate::sandbox::ProviderRequest;
+
 use crate::profiles::ModelAccess;
-use crate::seconds_from_rfc3339;
+use cma_types::seconds_from_rfc3339;
 
 use super::{
     lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase},
@@ -14,7 +16,7 @@ const MAX_RUNTIME_VALUE_BYTES: usize = 512;
 const MAX_FAILURE_DETAIL_BYTES: usize = 256;
 const MAX_WORKER_HOLDER_BYTES: usize = 128;
 
-impl Sandbox {
+impl<Request: ProviderRequest> Sandbox<Request> {
     /// Replay the launch repair transition under a store-issued provisioning lease.
     pub fn repair_service_grant_failure(
         &mut self,
@@ -46,7 +48,7 @@ impl Sandbox {
         Ok(())
     }
 
-    pub(crate) fn service_grant_failure_is_repairable(&self) -> bool {
+    pub fn service_grant_failure_is_repairable(&self) -> bool {
         self.status == SandboxStatus::Failed
             && self.failure.as_ref().is_some_and(|failure| {
                 failure.class == "service_not_granted"
@@ -71,7 +73,7 @@ impl Sandbox {
             && seconds_from_rfc3339(&self.work.ready_at).is_some()
     }
 
-    pub(crate) fn is_post_install_repair_replay(&self) -> bool {
+    pub fn is_post_install_repair_replay(&self) -> bool {
         self.has_unchanged_initial_lifecycle()
             && self.has_valid_retained_runtime()
             && self.has_structurally_valid_work()
@@ -96,7 +98,7 @@ impl Sandbox {
             }
     }
 
-    pub(crate) fn has_exact_launch_origin(&self, launch_id: &str) -> bool {
+    pub fn has_exact_launch_origin(&self, launch_id: &str) -> bool {
         valid_launch_id(launch_id)
             && matches!(
                 &self.origin,
@@ -105,7 +107,7 @@ impl Sandbox {
             )
     }
 
-    pub(crate) fn has_structurally_valid_origin(&self) -> bool {
+    pub fn has_structurally_valid_origin(&self) -> bool {
         match &self.origin {
             SandboxOrigin::Manual => true,
             SandboxOrigin::Trigger { launch_id } => valid_launch_id(launch_id),
@@ -113,7 +115,7 @@ impl Sandbox {
         }
     }
 
-    pub(crate) fn has_structurally_valid_work(&self) -> bool {
+    pub fn has_structurally_valid_work(&self) -> bool {
         valid_work(&self.work)
     }
 
@@ -247,7 +249,7 @@ impl Sandbox {
     }
 }
 
-pub(crate) fn valid_launch_id(value: &str) -> bool {
+pub fn valid_launch_id(value: &str) -> bool {
     !value.trim().is_empty()
         && value.len() <= MAX_LAUNCH_ID_BYTES
         && !value.chars().any(char::is_control)
@@ -273,141 +275,4 @@ fn valid_safe_text(value: &str, maximum_bytes: usize) -> bool {
 
 const fn invalid_launch_recovery() -> SandboxModelError {
     SandboxModelError::invalid_value("sandbox.launch_recovery")
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::sandbox::{lifecycle_test_support::NOW, runtime_update_test_support::native};
-    use crate::sandbox::{ProvisioningExecution, SandboxCredentialSource, TypedFailure};
-    use crate::ServiceId;
-
-    fn failed_grant() -> Sandbox {
-        let mut sandbox = native();
-        sandbox.origin = SandboxOrigin::Trigger {
-            launch_id: "fixture-launch".into(),
-        };
-        sandbox.profile.content.service_scopes = vec![ServiceId::new("github")];
-        sandbox.credential.reaches = sandbox.profile.content.service_scopes.clone();
-        sandbox.credential.current = None;
-        sandbox.credential.key_generation = 0;
-        sandbox.credential.delivered = false;
-        sandbox.status = SandboxStatus::Failed;
-        sandbox.failure = Some(TypedFailure {
-            class: "service_not_granted".into(),
-            detail: "github".into(),
-        });
-        sandbox.work = SandboxWorkState::settled(NOW.into());
-        sandbox.work.execution = Some(ProvisioningExecution::default());
-        sandbox
-    }
-
-    #[test]
-    fn launch_grant_repair_requires_exact_retained_receiver() {
-        let failed = failed_grant();
-        assert!(failed.service_grant_failure_is_repairable());
-        let now_ms = i64::try_from(seconds_from_rfc3339(NOW).unwrap()).unwrap() * 1000;
-        let lease = ActiveOpLease::successor(
-            failed.operation_lease(),
-            "fixture-provision-repair".into(),
-            MajorOpKind::ProvisionSandbox,
-            "fixture-member".into(),
-            now_ms,
-        )
-        .unwrap();
-        let mut repaired = failed.clone();
-        repaired
-            .repair_service_grant_failure("fixture-launch", NOW.into(), lease.clone())
-            .unwrap();
-        assert_eq!(repaired.status, SandboxStatus::Provisioning);
-        assert_eq!(repaired.operation_lease(), Some(&lease));
-        assert_eq!(repaired.runtime, failed.runtime);
-        assert_eq!(repaired.lifecycle.home, failed.lifecycle.home);
-        assert_eq!(repaired.work.execution, failed.work.execution);
-        assert_eq!(repaired.revision, failed.revision + 1);
-        assert!(repaired.is_post_install_repair_replay());
-
-        for case in 0..6 {
-            let mut corrupt = failed.clone();
-            match case {
-                0 => corrupt.runtime.as_mut().unwrap().boot_id = None,
-                1 => corrupt.runtime.as_mut().unwrap().provision_generation = None,
-                2 => corrupt.lifecycle.runtime_generation_high_water += 1,
-                3 => corrupt.lifecycle.home = None,
-                4 => corrupt.lifecycle.home.as_mut().unwrap().released = true,
-                5 => corrupt.work.execution = None,
-                _ => unreachable!(),
-            }
-            let before = corrupt.clone();
-            assert!(
-                !corrupt.service_grant_failure_is_repairable(),
-                "case {case}"
-            );
-            assert!(corrupt
-                .repair_service_grant_failure("fixture-launch", NOW.into(), lease.clone())
-                .is_err());
-            assert_eq!(corrupt, before);
-        }
-    }
-
-    #[test]
-    fn completed_launch_repair_replays_supplied_credential_authority() {
-        let mut sandbox = failed_grant();
-        let now_ms = i64::try_from(seconds_from_rfc3339(NOW).unwrap()).unwrap() * 1000;
-        let lease = ActiveOpLease::successor(
-            sandbox.operation_lease(),
-            "fixture-provision-repair".into(),
-            MajorOpKind::ProvisionSandbox,
-            "fixture-member".into(),
-            now_ms,
-        )
-        .unwrap();
-        sandbox
-            .repair_service_grant_failure("fixture-launch", NOW.into(), lease.clone())
-            .unwrap();
-        sandbox
-            .transition(SandboxStatus::Active, NOW.into(), None)
-            .unwrap();
-        sandbox.credential.key_generation = 1;
-        sandbox.credential.delivered = true;
-
-        let digest = "a".repeat(64);
-        let authority = SandboxCredentialAuthority {
-            generation: 1,
-            provider_key_id: format!("provided-{digest}"),
-            provider_state_version: 1,
-            issued_at: NOW.into(),
-            expires_at: String::new(),
-            grant_fingerprint: "b".repeat(64),
-        };
-        for source in [
-            SandboxCredentialSource::Provided { key_sha256: digest },
-            SandboxCredentialSource::Binding {
-                binding_id: "fixture-binding".into(),
-                tool_endpoint: None,
-            },
-        ] {
-            sandbox.credential.source = source;
-            sandbox.credential.current = Some(authority.clone());
-            sandbox.validate().unwrap();
-            assert_eq!(sandbox.operation_lease(), Some(&lease));
-            assert!(sandbox.is_post_install_repair_replay());
-
-            sandbox.credential.current.as_mut().unwrap().provider_key_id =
-                "unrelated-authority".into();
-            assert!(!sandbox.is_post_install_repair_replay());
-        }
-
-        sandbox.credential.source = SandboxCredentialSource::Managed;
-        sandbox.credential.current = Some(SandboxCredentialAuthority {
-            provider_key_id: "fixture-managed".into(),
-            expires_at: "2026-09-06T00:00:00Z".into(),
-            ..authority
-        });
-        sandbox.validate().unwrap();
-        assert!(sandbox.is_post_install_repair_replay());
-
-        sandbox.credential.current.as_mut().unwrap().expires_at = NOW.into();
-        assert!(!sandbox.is_post_install_repair_replay());
-    }
 }

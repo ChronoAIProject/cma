@@ -1,22 +1,34 @@
 use super::{invalid, SandboxCustomRuntimeMigration, SandboxCustomRuntimeState};
-use crate::sandbox::lifecycle::{
+use crate::lifecycle::{
     admit, AdmissionDecision, AdmissionRequest, AdmissionState, MajorOpKind, OpExecPhase,
 };
+use crate::sandbox::ProviderRequest;
 use crate::sandbox::{
     Sandbox, SandboxModelError, SandboxRuntimeUpdateRequest, SandboxRuntimeUpdateState,
     SandboxStatus,
 };
-use crate::seconds_from_rfc3339;
+use cma_types::seconds_from_rfc3339;
 
-impl Sandbox {
+impl<Request: ProviderRequest> Sandbox<Request> {
     /// `approved_target` comes from the operator service's qualified image
     /// authority, never directly from the HTTP body. Activity/child/session
     /// admission and this mutation must share the store's transaction and CAS.
     pub fn request_custom_runtime_migration(
         &mut self,
-        request: SandboxCustomRuntimeMigration,
+        request: SandboxCustomRuntimeMigration<Request>,
         approved_target: &str,
         at: String,
+    ) -> Result<bool, SandboxModelError> {
+        self.request_custom_runtime_migration_with_receipt(request, approved_target, at, |_, _| {})
+    }
+
+    /// Report a newly admitted migration after validation and before publication.
+    pub fn request_custom_runtime_migration_with_receipt(
+        &mut self,
+        request: SandboxCustomRuntimeMigration<Request>,
+        approved_target: &str,
+        at: String,
+        admitted: impl FnOnce(u64, u64),
     ) -> Result<bool, SandboxModelError> {
         self.validate()?;
         request.validate_for(self)?;
@@ -131,11 +143,7 @@ impl Sandbox {
             admission_basis: None,
         }));
         next.touch_custom_runtime(at)?;
-        tracing::info!(
-            revision = next.revision,
-            source_generation,
-            "Queued approved custom runtime migration"
-        );
+        admitted(next.revision, source_generation);
         *self = next;
         Ok(true)
     }
