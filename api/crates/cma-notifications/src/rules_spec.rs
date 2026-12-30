@@ -124,7 +124,7 @@ pub open spec fn retained_send_result(
     &&& result.identity.key@ == key@
     &&& result.payload@ == payload@
     &&& result.item_id@ == item_id@
-    &&& boundary <= expires_at_millis as int < boundary + 1000
+    &&& boundary <= (expires_at_millis as int) < boundary + 1000
 }
 
 pub open spec fn command_replay_result(
