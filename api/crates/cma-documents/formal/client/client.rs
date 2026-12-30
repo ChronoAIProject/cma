@@ -3601,6 +3601,47 @@ pub fn check_artifact_store_page(limit: u16, cursor: Option<&str>) {
         && last.cursor is Some && last.cursor->Some_0@ == "art_1"@);
 }
 
+pub fn check_artifact_page_key_order() {
+    use crate::agent_artifact_store_page::compare_artifact_page_keys;
+    use std::cmp::Ordering;
+    let first = &[0u8][..];
+    let later = &[1u8][..];
+    let prefix = compare_artifact_page_keys((&[], 5), (first, 0));
+    let bytes = compare_artifact_page_keys((first, 10), (later, 0));
+    let stable = compare_artifact_page_keys((first, 8), (first, 9));
+    let equal = compare_artifact_page_keys((first, 9), (first, 9));
+    proof {
+        assert(first@ =~= seq![0u8]);
+        assert(later@ =~= seq![1u8]);
+    }
+    assert(prefix == Ordering::Less && bytes == Ordering::Less && stable == Ordering::Less && equal == Ordering::Equal); // checks artifact_page_key_order_result with check_artifact_page_key_order in retained_artifact_table_returns_only_the_requested_binding_and_lookahead
+}
+
+pub fn check_artifact_page_ordered_prefix() {
+    use crate::agent_artifact_store_page::artifact_page_ordered_prefix;
+    let empty = artifact_page_ordered_prefix(Vec::<(&[u8], u64)>::new(), 4);
+    let mut rows = Vec::new();
+    rows.push((&[][..], 7u64));
+    rows.push((&[][..], 9u64));
+    let first = artifact_page_ordered_prefix(rows, 1);
+    assert(empty@.len() == 0 && first@.len() == 1 && first@[0].1 == 0 && first@[0].2 == 7); // checks artifact_page_ordered_prefix_result with check_artifact_page_ordered_prefix in retained_artifact_table_returns_only_the_requested_binding_and_lookahead
+}
+
+pub fn check_artifact_store_candidate() {
+    use crate::agent_artifact_policy::ArtifactBindingView;
+    use crate::agent_artifact_store_page::artifact_store_candidate;
+    let requested = ArtifactBindingView {
+        owner: (false, "owner"), sandbox: ("sandbox", "creation"),
+        workspace: ("workspace", "creation"), worktree: ("worktree", "identity"),
+        agent: ("agent", "creation"),
+    };
+    let other_owner = ArtifactBindingView { owner: (true, "owner"), ..requested };
+    let accepted = artifact_store_candidate(requested, requested, "id", None);
+    let repeated = artifact_store_candidate(requested, requested, "id", Some("id"));
+    let foreign = artifact_store_candidate(other_owner, requested, "id", None);
+    assert(accepted && !repeated && !foreign); // checks artifact_store_candidate_result with check_artifact_store_candidate in retained_artifact_table_returns_only_the_requested_binding_and_lookahead
+}
+
 pub fn check_artifact_store_row_matches(same_binding: bool, id: &str, cursor: Option<&str>) {
     use crate::agent_artifact_store_page::artifact_store_row_matches;
     let selected = artifact_store_row_matches(same_binding, id, cursor);

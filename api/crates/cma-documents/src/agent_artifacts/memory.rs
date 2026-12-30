@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use super::*;
 use crate::{
     agent_artifact_admission::has_artifact_capacity,
-    agent_artifact_store_page::{artifact_store_row_matches, ArtifactStorePage},
+    agent_artifact_store_page::{artifact_page_ordered_prefix, artifact_store_candidate, ArtifactStorePage},
 };
 
 // formal: blocked — HashMap::get supplies the retained row. artifact_binding_matches checks the exact retained metadata binding.
@@ -43,22 +43,23 @@ pub fn publish_to_artifact_table<A: ArtifactAccess>(
     Ok(request.record().clone())
 }
 
-// formal: blocked — HashMap::values supplies retained rows. The proved page rules bound selection and lookahead before truncation.
+// formal: blocked — HashMap::values supplies retained rows. artifact_store_candidate checks custody and the cursor, and artifact_page_ordered_prefix selects the stable lookahead page.
 pub fn artifact_page_from_table<A: ArtifactAudit>(
     rows: &HashMap<String, StoredAgentArtifact<A>>,
     binding: &ArtifactBinding,
     page: ArtifactStorePage<'_>,
 ) -> Vec<StoredAgentArtifactMetadata<A>> {
-    let mut rows: Vec<_> = rows
+    let retained = rows
         .values()
         .filter(|row| {
-            artifact_store_row_matches(row.binding.matches(binding), &row.metadata.id, page.cursor)
+            artifact_store_candidate(row.binding.view(), binding.view(), &row.metadata.id, page.cursor)
         })
-        .map(StoredAgentArtifact::metadata_record)
+        .map(|row| (row.metadata.id.as_bytes(), row))
         .collect();
-    rows.sort_by(|a, b| a.metadata.id.cmp(&b.metadata.id));
-    rows.truncate(page.take);
-    rows
+    artifact_page_ordered_prefix(retained, page.take)
+        .into_iter()
+        .map(|(_, _, row)| row.metadata_record())
+        .collect()
 }
 
 // formal: blocked — HashMap::get supplies the retained row. artifact_binding_matches checks the exact binding before copying its retained bytes.

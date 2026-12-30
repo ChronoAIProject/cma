@@ -1,0 +1,7 @@
+--- a/src/agent_artifact_store_page.rs
++++ b/src/agent_artifact_store_page.rs
+@@ -112,3 +112,3 @@
+     } else {
+-        left_index.cmp(&right_index)
++        right_index.cmp(&left_index)
+     }

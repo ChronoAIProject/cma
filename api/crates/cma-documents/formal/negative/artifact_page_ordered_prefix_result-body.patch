@@ -1,0 +1,7 @@
+--- a/src/agent_artifact_store_page.rs
++++ b/src/agent_artifact_store_page.rs
+@@ -233,3 +233,3 @@
+     }
+-    ranked.truncate(take);
++    ranked.truncate(take.saturating_sub(1));
+     ranked
