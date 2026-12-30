@@ -366,8 +366,10 @@ async fn stream_refresh_checks_legacy_and_accepted_link_organizations_once_in_or
     };
     use cma_types::AgentId;
 
-    #[derive(Default)]
-    struct Recorded(Mutex<Vec<String>>);
+    struct Recorded {
+        checked: Mutex<Vec<String>>,
+        deny_at: Option<&'static str>,
+    }
 
     #[async_trait::async_trait]
     impl OrganizationAuthority for Recorded {
@@ -379,9 +381,13 @@ async fn stream_refresh_checks_legacy_and_accepted_link_organizations_once_in_or
         ) -> Result<CallerContext, MembershipError> {
             assert_eq!(caller.subject.as_str(), "member");
             assert_eq!(credential, "presented");
-            self.0.lock().unwrap().push(organization.to_string());
+            self.checked.lock().unwrap().push(organization.to_string());
             let mut context = self::caller();
-            context.caller.authorization = Authorization::new([Capability::UseOwnSandboxes]);
+            context.caller.authorization = if self.deny_at == Some(organization.as_str()) {
+                Authorization::none()
+            } else {
+                Authorization::new([Capability::UseOwnSandboxes])
+            };
             Ok(evidence(context, organization))
         }
 
@@ -446,19 +452,34 @@ async fn stream_refresh_checks_legacy_and_accepted_link_organizations_once_in_or
     )
     .unwrap();
     let shares = [legacy, link.clone(), refused, link];
-    let provider = Recorded::default();
-    let result = observation_memberships::<StreamError>(
-        &provider,
-        HeldObservation {
-            decision: &held,
-            binding: false,
-            scope: || Ok(scope),
-            shares: &shares,
-        },
-        &context,
-        Some("presented"),
-    )
-    .await;
-    assert_eq!(result, Ok(()));
-    assert_eq!(*provider.0.lock().unwrap(), ["a-link", "z-legacy"]);
+    for (deny_at, expected) in [
+        (None, Ok(())),
+        (
+            Some("a-link"),
+            Err(StreamError::Access(AccessError::NotFound)),
+        ),
+        (
+            Some("z-legacy"),
+            Err(StreamError::Access(AccessError::NotFound)),
+        ),
+    ] {
+        let provider = Recorded {
+            checked: Mutex::default(),
+            deny_at,
+        };
+        let result = observation_memberships::<StreamError>(
+            &provider,
+            HeldObservation {
+                decision: &held,
+                binding: false,
+                scope: || Ok(scope.clone()),
+                shares: &shares,
+            },
+            &context,
+            Some("presented"),
+        )
+        .await;
+        assert_eq!(result, expected);
+        assert_eq!(*provider.checked.lock().unwrap(), ["a-link", "z-legacy"]);
+    }
 }
