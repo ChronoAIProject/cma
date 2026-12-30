@@ -1,5 +1,7 @@
 //! Cohort selection, reporting, and read timing for the task audit.
 
+mod cohort;
+pub mod cohort_rules;
 mod evidence;
 pub mod evidence_rules;
 mod evidence_timing;

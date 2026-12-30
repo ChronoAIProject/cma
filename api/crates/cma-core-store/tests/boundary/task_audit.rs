@@ -1,4 +1,4 @@
-use cma_core_store::task_audit::{evidence_rules::*, rules::*, Selection};
+use cma_core_store::task_audit::{cohort_rules::*, evidence_rules::*, rules::*, Selection};
 
 #[test]
 fn configuration_cap_counts_utf8_bytes() {
@@ -371,4 +371,97 @@ fn only_a_missing_certified_source_selects_the_legacy_scan() {
         audit_evidence_source::<u64>(Err(AuditReadError::Unavailable)),
         Ok(AuditEvidenceSource::ClassifyAll("evidence_unavailable"))
     );
+}
+
+#[test]
+fn audit_cohort_query_keeps_bounds_fields_and_one_row_overread() {
+    let page = audit_cohort_page("2026-01-01T00:00:00Z", "2026-01-02T00:00:00Z");
+    assert_eq!(page.index, "agent_command_admission_cohort");
+    assert_eq!(
+        (page.lower_op, page.lower),
+        ("$gte", "2026-01-01T00:00:00Z")
+    );
+    assert_eq!((page.upper_op, page.upper), ("$lt", "2026-01-02T00:00:00Z"));
+    assert_eq!(
+        (page.admitted_field, page.tie_breaker, page.sort_order),
+        ("record.receipt.admitted_at", "_id", 1)
+    );
+    assert_eq!(
+        (page.command_field, page.command_type),
+        ("record.receipt.envelope.command.type", "message")
+    );
+    assert_eq!(
+        (page.limit, page.batch_size, page.max_ms),
+        (10_001, 50, 1000)
+    );
+    assert!(audit_cohort_count(10_000));
+    assert!(!audit_cohort_count(10_001));
+}
+
+#[test]
+fn audit_cohort_budgets_include_both_exact_limits() {
+    let almost_full = CohortBudget {
+        rows: 9_999,
+        bytes: 16_777_215,
+    };
+    assert_eq!(
+        audit_cohort_charge(almost_full, 1),
+        Some(CohortBudget {
+            rows: 10_000,
+            bytes: 16_777_216
+        })
+    );
+    assert_eq!(audit_cohort_charge(almost_full, 2), None);
+    let full = CohortBudget {
+        rows: 10_000,
+        bytes: 16_777_216,
+    };
+    assert_eq!(audit_cohort_charge(full, 0), None);
+    assert_eq!(
+        audit_cohort_charge(CohortBudget { rows: 0, bytes: 8 }, usize::MAX),
+        None
+    );
+}
+
+#[test]
+fn audit_cohort_exhaustion_keeps_the_exact_snapshot_count() {
+    assert!(audit_cohort_exhausted(0, 0));
+    assert!(audit_cohort_exhausted(9, 9));
+    assert!(!audit_cohort_exhausted(9, 8));
+    assert!(!audit_cohort_exhausted(9, 10));
+}
+
+#[test]
+fn audit_cohort_timestamp_includes_start_but_excludes_end() {
+    assert!(!audit_cohort_timestamp(10, 20, Some(9)));
+    assert!(audit_cohort_timestamp(10, 20, Some(10)));
+    assert!(audit_cohort_timestamp(10, 20, Some(19)));
+    assert!(!audit_cohort_timestamp(10, 20, Some(20)));
+    assert!(!audit_cohort_timestamp(10, 20, None));
+}
+
+#[test]
+fn audit_cohort_rejects_empty_missing_and_duplicate_rows() {
+    assert_eq!(audit_cohort_row_id(None), None);
+    assert_eq!(audit_cohort_row_id(Some("")), None);
+    assert_eq!(audit_cohort_row_id(Some("é")), Some("é"));
+    assert_eq!(audit_cohort_row_unique(true), Ok(()));
+    assert_eq!(audit_cohort_row_unique(false), Err("invalid_snapshot"));
+}
+
+#[test]
+fn audit_cohort_duplicate_admission_precedes_either_command_path() {
+    assert_eq!(
+        audit_cohort_command(false, false),
+        CohortCommand::Report("duplicate_admission")
+    );
+    assert_eq!(
+        audit_cohort_command(false, true),
+        CohortCommand::Report("duplicate_admission")
+    );
+    assert_eq!(
+        audit_cohort_command(true, false),
+        CohortCommand::Undispatched
+    );
+    assert_eq!(audit_cohort_command(true, true), CohortCommand::Observe);
 }
