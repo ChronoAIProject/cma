@@ -1,11 +1,18 @@
 //! Decode and validate the stored Create rollback receipt without starting a transaction.
 
 use super::{DetachedHomeAuthority, RollbackHome};
+use crate::{work_schema::sandbox_terminal_receipt_fence, CoreStore};
 use layer2_core::sandbox::{
-    lifecycle::MajorOpKind, Sandbox, SandboxHome, SandboxStatus, SandboxStoreError,
+    lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase},
+    Sandbox, SandboxHome, SandboxStatus, SandboxStoreError,
 };
+use layer2_core::SandboxId;
 use layer3_adapter::agent_sandbox::NativePoolCleanup;
-use mongodb::bson::{self, doc, Bson, Document};
+use mongodb::{
+    bson::{self, doc, Bson, Document},
+    options::ReadConcern,
+    ClientSession,
+};
 
 pub const DETACHED_AUTHORITY: &str = "warm_pool_v2_detached_authority";
 pub const PREPARED_CLAIM_CLEANUP: &str = "op_prepared_claim_cleanup";
@@ -153,5 +160,114 @@ pub fn validate_cleanup<'a>(
         Ok(Some((path, recorded)))
     } else {
         Err(SandboxStoreError::Conflict)
+    }
+}
+
+/// Use the existing application decoders while their full row schema moves.
+#[derive(Clone, Copy)]
+pub struct RollbackRecordDecoder {
+    pub require_schema: fn(&Document) -> Result<(), String>,
+    pub read_lease: fn(&Document) -> Result<Option<ActiveOpLease>, SandboxStoreError>,
+}
+
+/// The result of comparing retained terminal evidence to the requested lease.
+pub enum CreateRollbackState {
+    Continue,
+    Superseded,
+    StaleFence,
+    Replayed,
+}
+
+// formal: open — Require the original terminal lease, receipt fence and matching cleanup evidence. | checks::create_rollback::terminal_replay_binds_the_original_lease
+pub fn confirm_terminal_replay(
+    row: &Document,
+    expected: &ActiveOpLease,
+    cleanup: Option<&NativePoolCleanup>,
+    decoder: RollbackRecordDecoder,
+) -> Result<(), SandboxStoreError> {
+    let invalid = || SandboxStoreError::Corrupt("invalid settled Create rollback custody".into());
+    (decoder.require_schema)(row).map_err(SandboxStoreError::Corrupt)?;
+    let status = status(row)?;
+    let lease = (decoder.read_lease)(row)?.ok_or_else(invalid)?;
+    let fence = sandbox_terminal_receipt_fence(row)?;
+    if status != SandboxStatus::Failed
+        || lease.op_id != expected.op_id
+        || lease.op_kind != expected.op_kind
+        || lease.op_fence != expected.op_fence
+        || lease.owner_member != expected.owner_member
+        || lease.phase != OpExecPhase::FencingRollback
+        || fence.and_then(|fence| u64::try_from(fence).ok()) != Some(lease.op_fence)
+    {
+        return Err(invalid());
+    }
+    validate_cleanup(row, expected.op_kind, cleanup)?;
+    Ok(())
+}
+
+/// Classify a terminal parent without starting a transaction or writing a row.
+impl CoreStore {
+    // formal: open — Classify a terminal parent on the original session without writing. | checks::create_rollback::settled_replay_preserves_scope
+    pub async fn read_settled_create_rollback(
+        &self,
+        session: &mut ClientSession,
+        sandbox_id: &SandboxId,
+        expected: &ActiveOpLease,
+        replay: &Document,
+        cleanup: Option<&NativePoolCleanup>,
+        decoder: RollbackRecordDecoder,
+    ) -> Result<CreateRollbackState, SandboxStoreError> {
+        let Some(row) = self
+            .sandboxes()
+            .find_one(doc! {"_id": sandbox_id.as_str()})
+            .read_concern(ReadConcern::majority())
+            .session(&mut *session)
+            .await
+            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
+        else {
+            return Ok(CreateRollbackState::Superseded);
+        };
+        let status = status(&row)?;
+        let lease = (decoder.read_lease)(&row)?;
+        let receipt_fence = sandbox_terminal_receipt_fence(&row)?;
+        let Some(lease) = lease else {
+            return Ok(CreateRollbackState::Superseded);
+        };
+        if lease.op_fence != expected.op_fence {
+            return Ok(CreateRollbackState::StaleFence);
+        }
+        if status == SandboxStatus::Provisioning {
+            return Ok(CreateRollbackState::Continue);
+        }
+        if status == SandboxStatus::Failed
+            && lease.op_id == expected.op_id
+            && lease.op_kind == expected.op_kind
+            && receipt_fence.and_then(|fence| u64::try_from(fence).ok()) == Some(lease.op_fence)
+            && lease.phase != OpExecPhase::FencingRollback
+        {
+            return Err(SandboxStoreError::Corrupt(
+                "settled Create rollback has the wrong lease phase".into(),
+            ));
+        }
+        let recorded_cleanup = validate_cleanup(&row, expected.op_kind, cleanup)?;
+
+        // Replay still requires the validated lease, status and cleanup checkpoint.
+        let mut observed = doc! {"op_lease": &row["op_lease"], "status": &row["status"]};
+        if let Some((path, recorded)) = recorded_cleanup {
+            observed.insert(path, recorded);
+        }
+        let matched = self
+            .sandboxes()
+            .find_one(doc! {"$and": [replay.clone(), observed]})
+            .read_concern(ReadConcern::majority())
+            .session(session)
+            .await
+            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
+        match matched {
+            Some(row) => {
+                confirm_terminal_replay(&row, expected, cleanup, decoder)?;
+                Ok(CreateRollbackState::Replayed)
+            }
+            None => Ok(CreateRollbackState::Superseded),
+        }
     }
 }
