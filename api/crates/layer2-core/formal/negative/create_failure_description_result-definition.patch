@@ -1,0 +1,10 @@
+--- a/src/sandbox/store/create_publication/rules_spec.rs
++++ b/src/sandbox/store/create_publication/rules_spec.rs
+@@ -23,6 +23,5 @@
+ ) -> bool {
+     let (class, detail) = result;
+-    &&& (cause is Deadline ==> class@ == "sandbox_create_timeout"@
+-        && detail@ == "Sandbox creation did not complete"@)
++    &&& (cause is Deadline ==> detail@ == "Sandbox creation did not complete"@)
+     &&& (cause is EffectRefused ==> class@ == "sandbox_create_refused"@
+         && detail@ == "Sandbox creation did not complete"@)

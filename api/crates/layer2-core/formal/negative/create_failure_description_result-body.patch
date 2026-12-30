@@ -1,0 +1,9 @@
+--- a/src/sandbox/store/create_publication/rules.rs
++++ b/src/sandbox/store/create_publication/rules.rs
+@@ -35,5 +35,5 @@
+     match cause {
+         RollbackCause::Deadline => (
+-            "sandbox_create_timeout",
++            "sandbox_create_refused",
+             "Sandbox creation did not complete",
+         ),

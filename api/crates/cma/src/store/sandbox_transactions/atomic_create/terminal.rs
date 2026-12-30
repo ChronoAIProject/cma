@@ -1,7 +1,7 @@
 //! Atomically publish the qualified create rollback and its child outcomes.
 use super::{
     cold_home_dispatch, create_publication_at, create_slot_release,
-    matches_prepared_workspace, record_create_rollback_debts, settle_create_work,
+    matches_prepared_workspace, record_create_rollback_debts,
     CREATE_PUBLICATION_AT, HOME_DISPATCH,
 };
 use crate::sandbox::worker::fenced_timeout::{
@@ -18,6 +18,7 @@ use cma_am_mongo_primitives::guarded::{
 };
 use layer2_core::sandbox::agent_io::{CommandFailure, CommandFailureCode};
 use layer2_core::sandbox::lifecycle::MajorOpKind;
+use layer2_core::sandbox::store::prepare_create_failure;
 use layer2_core::sandbox::{
     Sandbox, SandboxStatus,
     SandboxStoreError, TypedFailure, WorkspaceStatus, WorktreeStatus,
@@ -110,32 +111,7 @@ impl MongoSandboxStore {
             detached_home.as_ref(),
             claim_cleanup.as_ref(),
         )?;
-        failed.runtime = None;
-        settle_create_work(&mut failed, at);
-        let (class, detail) = match cause {
-            RollbackCause::Deadline => (
-                "sandbox_create_timeout",
-                "Sandbox creation did not complete",
-            ),
-            RollbackCause::EffectRefused => (
-                "sandbox_create_refused",
-                "Sandbox creation did not complete",
-            ),
-            RollbackCause::CreateCredentialExpiry => (
-                "terminal_security",
-                "The managed Sandbox credential expires within the safety margin",
-            ),
-        };
-        let failure = layer2_core::sandbox::TypedFailure {
-            class: class.into(),
-            detail: detail.into(),
-        };
-        failed
-            .transition(SandboxStatus::Failed, at.to_owned(), Some(failure.clone()))
-            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-        failed
-            .validate()
-            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        let (failed, failure) = prepare_create_failure(failed, cause, at)?;
         let mut fields = crate::store::sandboxes::sandbox_replacement_fields(&failed)?;
         fields.extend(commit_error(create_slot_release(ctx))?);
         fields.insert(CREATE_PUBLICATION_AT, at);

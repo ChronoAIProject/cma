@@ -6,7 +6,7 @@ use crate::store::agent_log_segments::transaction_scope::{
     create_publication::CreatePublicationBody, TransactionScope,
 };
 use crate::store::sandbox_admission::atomic_create::{
-    settle_create_guard, settle_create_work, CREATE_PUBLICATION_AT,
+    settle_create_guard, CREATE_PUBLICATION_AT,
 };
 use crate::store::sandbox_mongo::{
     commit_transaction, confirm_precommit_abort, is_transaction_write_conflict,
@@ -14,7 +14,7 @@ use crate::store::sandbox_mongo::{
 };
 use crate::store::sandbox_transactions::{ApplyError, MongoSandboxPhases, SandboxTerminalWrite};
 use crate::store::MongoSandboxCredentialStore;
-use layer2_core::sandbox::lifecycle::OpExecPhase;
+use layer2_core::sandbox::store::prepare_create_success;
 use layer2_core::sandbox::{
     Sandbox, SandboxCredentialAuthority, SandboxEventKind, SandboxStatus, SandboxStoreError,
 };
@@ -31,29 +31,7 @@ impl MongoSandboxStore {
         lineage: CreateSuccessLineage<'_>,
         at: &str,
     ) -> Result<Confirmed<()>, SandboxStoreError> {
-        if ctx.sandbox_id != parent.id
-            || ctx.lease.phase != OpExecPhase::Executing
-            || parent.status != SandboxStatus::Provisioning
-            || credential.generation != 1
-        {
-            return Err(SandboxStoreError::Conflict);
-        }
-        let mut active = parent.clone();
-        active.credential.current = Some(credential.clone());
-        active.credential.delivered = true;
-        active.credential.key_generation = 1;
-        settle_create_work(&mut active, at);
-        // The numbered create's terminal write publishes a single successor.
-        active.status = SandboxStatus::Active;
-        active.revision = active
-            .revision
-            .checked_add(1)
-            .ok_or(SandboxStoreError::Conflict)?;
-        active.updated_at = at.to_owned();
-        active.failure = None;
-        active
-            .validate()
-            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        let active = prepare_create_success(ctx, parent, credential, at)?;
         let mut fields = crate::store::sandboxes::sandbox_replacement_fields(&active)?;
         fields.insert(CREATE_PUBLICATION_AT, at);
         let phases = self.sandbox_phases("provisioning");

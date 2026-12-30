@@ -454,7 +454,7 @@ pub(in crate::store) use cma_core_store::create_rollback::create_allocation_disp
 pub(in crate::store) use progress::{
     cold_home_dispatch, create_publication_at, matches_prepared_workspace,
     matches_unpublished_prepared_agent,
-    read_prepared_publication_agent, settle_create_work,
+    read_prepared_publication_agent,
 };
 
 pub(in crate::store) fn prepared_workspace_predecessor(ctx: &OperationContext) -> u64 {

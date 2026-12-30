@@ -198,3 +198,6 @@ mod lifecycle_command_worker;
 
 #[path = "boundary/revive_interruption.rs"]
 mod revive_interruption;
+
+#[path = "boundary/create_publication.rs"]
+mod create_publication;

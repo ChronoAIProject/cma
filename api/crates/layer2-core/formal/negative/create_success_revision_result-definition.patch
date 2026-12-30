@@ -1,0 +1,9 @@
+--- a/src/sandbox/store/create_publication/rules_spec.rs
++++ b/src/sandbox/store/create_publication/rules_spec.rs
+@@ -14,5 +14,5 @@
+             && generation == 1 && next as int == revision as int + 1,
+         None => sandbox@ != target@ || !(status is Provisioning) || !(phase is Executing)
+-            || generation != 1 || revision == u64::MAX,
++            || generation != 1 || revision >= u64::MAX - 1,
+     }
+ }

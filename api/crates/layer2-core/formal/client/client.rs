@@ -121,3 +121,4 @@ include!("lifecycle_command_origin_client.rs");
 include!("lifecycle_command_worker_client.rs");
 include!("revive_terminal_client.rs");
 include!("revive_interruption_client.rs");
+include!("create_publication_client.rs");

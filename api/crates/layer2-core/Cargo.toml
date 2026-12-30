@@ -69,6 +69,11 @@ draft = false
 check = "exports"
 text = "Own the Sandbox, Workspace, Worktree, and Agent hierarchy and its lifecycle, operation port, and persistence contracts."
 items = [
+    "sandbox::store::create_publication_rules",
+    "sandbox::store::create_publication_rules::create_failure_description",
+    "sandbox::store::create_publication_rules::create_success_revision",
+    "sandbox::store::prepare_create_failure",
+    "sandbox::store::prepare_create_success",
     "OperationStore",
     "OperationStore::complete",
     "OperationStore::reserve",

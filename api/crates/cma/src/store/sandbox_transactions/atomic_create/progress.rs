@@ -258,15 +258,6 @@ pub(in crate::store) async fn create_publication_at(
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))
 }
 
-pub(in crate::store) fn settle_create_work(sandbox: &mut Sandbox, at: &str) {
-    let mut settled = layer2_core::sandbox::SandboxWorkState::settled(at.to_owned());
-    settled.execution = sandbox.work.execution;
-    settled.authority_protocol = sandbox.work.authority_protocol;
-    settled.prepared_installation_digest = sandbox.work.prepared_installation_digest.take();
-    settled.next_fence = sandbox.work.next_fence;
-    sandbox.work = settled;
-}
-
 pub(in crate::store) fn matches_prepared_workspace(
     ctx: &OperationContext,
     lease: &ActiveOpLease,

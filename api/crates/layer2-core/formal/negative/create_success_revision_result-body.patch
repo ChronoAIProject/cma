@@ -1,0 +1,9 @@
+--- a/src/sandbox/store/create_publication/rules.rs
++++ b/src/sandbox/store/create_publication/rules.rs
+@@ -23,5 +23,5 @@
+         || !matches!(status, SandboxStatus::Provisioning)
+         || !matches!(phase, OpExecPhase::Executing)
+-        || generation != 1
++        || generation != 2
+     {
+         return None;
