@@ -11,7 +11,10 @@ mod rules;
 #[cfg(verus_keep_ghost)]
 include!("lib_spec.rs");
 
-pub use rules::{AccessRequestReadError, ProvenanceReadError, RepositoryBindingObservations};
+pub use rules::{
+    subscription_caller_plan, AccessRequestReadError, ProvenanceReadError,
+    RepositoryBindingObservations, SubscriptionCallerPlan,
+};
 
 pub use connections::{
     router, subscription_store, BrowserConnections, CodexSubscriptions,
@@ -24,7 +27,7 @@ pub use connections::{
     ConsentCaller, RepositoryTarget, RuntimeSubscriptionAgent, RuntimeSubscriptionLookup,
     RuntimeSubscriptionLookupError, RuntimeSubscriptionSandbox, RuntimeSubscriptions,
     SandboxPrerequisiteFacts, SelectedRepositoryRequirement, StoredConnectionTargets,
-    SubscriptionError, SubscriptionTokens,
+    SubscriptionError, SubscriptionKeyStore, SubscriptionSignIn, SubscriptionTokens,
 };
 
 pub mod github;

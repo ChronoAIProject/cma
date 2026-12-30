@@ -892,3 +892,22 @@ async fn ready_agent_and_active_handoff_have_distinct_provider_reads() {
         assert_eq!(broker.descriptions.load(Ordering::SeqCst), descriptions);
     }
 }
+
+#[test]
+fn subscription_caller_plan_preserves_port_arguments() {
+    use cma_connections::{subscription_caller_plan, SubscriptionCallerPlan::*};
+
+    let plan = |required, person, id, digest| {
+        let requested = if required { "subscription" } else { "ordinary" };
+        subscription_caller_plan("subscription", requested, person, id, digest)
+    };
+    assert_eq!(plan(false, false, None, None), Allow);
+    assert_eq!(plan(true, true, None, None), Allow);
+    assert_eq!(
+        plan(true, false, Some("key"), Some("digest")),
+        CheckOutside("key", "digest")
+    );
+    assert_eq!(plan(true, false, Some("key"), Some("")), Refuse);
+    assert_eq!(plan(true, false, Some(""), Some("digest")), Refuse);
+    assert_eq!(plan(true, false, Some("key"), None), Refuse);
+}

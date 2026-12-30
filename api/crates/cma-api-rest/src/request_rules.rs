@@ -985,37 +985,6 @@ pub fn guild_management_allowed(
         || guild_subject_allowed(caller, binding, session, signed_person)
 }
 
-/// Subscription caller checks planned before looking up an outside-Sandbox key.
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Debug, PartialEq, Eq)]
-pub enum SubscriptionCallerPlan<'a> {
-    Allow,
-    Refuse,
-    CheckOutside(&'a str, &'a str),
-}
-
-/// Require a person or check the exact direct key for a configured subscription service.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures subscription_caller_rule(
-    configured, requested, person, key_id, digest, result
-)))]
-pub fn subscription_caller_plan<'a>(
-    configured: &str,
-    requested: &str,
-    person: bool,
-    key_id: Option<&'a str>,
-    digest: Option<&'a str>,
-) -> SubscriptionCallerPlan<'a> {
-    if configured != requested || person {
-        return SubscriptionCallerPlan::Allow;
-    }
-    match (key_id, digest) {
-        (Some(id), Some(digest)) if !id.is_empty() && !digest.is_empty() => {
-            SubscriptionCallerPlan::CheckOutside(id, digest)
-        }
-        _ => SubscriptionCallerPlan::Refuse,
-    }
-}
-
 /// Attach the exact subscription attribution only to a successful response.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures subscription_attribution_rule(
     subscription, success, attribution, result

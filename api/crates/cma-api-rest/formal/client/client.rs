@@ -1484,27 +1484,6 @@ pub fn check_guild_management(
     assert(key && !proxy && !foreign && !scoped);
 }
 
-pub fn check_subscription_caller(configured: &str, requested: &str, person: bool, id: Option<&str>, digest: Option<&str>) {
-    use cma_api_rest::{subscription_caller_plan, SubscriptionCallerPlan::*};
-    let ghost required = configured@ == requested@;
-    let plan = subscription_caller_plan(configured, requested, person, id, digest);
-    assert(required && !person && id.is_some() && digest.is_some()
-        && id.unwrap()@.len() > 0 && digest.unwrap()@.len() > 0 ==> plan == CheckOutside(id.unwrap(), digest.unwrap())); // checks subscription_caller_rule with check_subscription_caller in personal_key_route_rules_preserve_port_decisions
-    assert((plan is Allow) <==> !required || person);
-    assert(required && !person && (id.is_none() || digest.is_none()
-        || id.unwrap()@.len() == 0 || digest.unwrap()@.len() == 0) ==> plan is Refuse);
-    proof {
-        reveal_strlit("id");
-        reveal_strlit("digest");
-        reveal_strlit("");
-    }
-    let ordinary = subscription_caller_plan("subscription", "ordinary", false, None, None);
-    let owner = subscription_caller_plan("subscription", "subscription", true, None, None);
-    let key = subscription_caller_plan("subscription", "subscription", false, Some("id"), Some("digest"));
-    let empty = subscription_caller_plan("subscription", "subscription", false, Some("id"), Some(""));
-    assert(ordinary is Allow && owner is Allow && key == CheckOutside("id", "digest") && empty is Refuse);
-}
-
 pub fn check_subscription_attribution<T>(subscription: bool, success: bool, attribution: T) {
     use cma_api_rest::subscription_attribution;
     let ghost selected = attribution;

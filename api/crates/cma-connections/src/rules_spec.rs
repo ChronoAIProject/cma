@@ -958,4 +958,16 @@ pub open spec fn observed_repository_binding_rule(
     }
 }
 
+pub open spec fn subscription_caller_rule(
+    configured: &str, requested: &str, person: bool, key_id: Option<&str>, digest: Option<&str>,
+    result: SubscriptionCallerPlan,
+) -> bool {
+    let must_check_key = configured@ == requested@ && !person;
+    let complete = key_id.is_some() && digest.is_some()
+        && key_id.unwrap()@.len() != 0 && digest.unwrap()@.len() != 0;
+    &&& ((result is Allow) <==> !must_check_key)
+    &&& ((result is Refuse) <==> must_check_key && !complete)
+    &&& (must_check_key && complete ==> result == SubscriptionCallerPlan::CheckOutside(key_id.unwrap(), digest.unwrap()))
+}
+
 }

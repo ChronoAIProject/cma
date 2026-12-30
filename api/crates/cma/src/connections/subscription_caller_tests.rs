@@ -1,48 +1,27 @@
-use super::*;
-use crate::connections::{router, ConsentCaller};
+use std::{
+    sync::Arc,
+    time::{Duration, SystemTime},
+};
+
 use axum::{
     body::{to_bytes, Body},
-    http::{request::Parts, Request},
+    http::{header, Request},
     middleware,
-    routing::get,
-    Form,
+    routing::{get, post},
+    Form, Json, Router,
 };
 use cma_auth::auth::{
     attach_subject,
     persistence::{DurableSubjectTokens, MemoryAuthStore, SecretValue, SubjectAuthState},
-    AuthMode, ProviderMetadata,
+    AuthMode, AuthState, ProviderMetadata,
 };
-use layer1_public::AuthenticatedCaller;
+use cma_connections::test_support::subscription_caller_fixture;
+use layer2_core::{
+    sandbox::SubscriptionDecision, trigger_domain::BrokerHandoffState, Authorization, SubjectId,
+};
+use layer3_adapter::codex::CODEX_SUBSCRIPTION_CONNECTION;
 use serde_json::{json, Value};
 use tower::ServiceExt;
-
-struct VerifiedCaller(Caller);
-
-impl<S: Send + Sync> FromRequestParts<S> for VerifiedCaller {
-    type Rejection = <AuthenticatedCaller as FromRequestParts<S>>::Rejection;
-
-    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
-        let AuthenticatedCaller(caller) =
-            AuthenticatedCaller::from_request_parts(parts, state).await?;
-        Ok(Self(caller))
-    }
-}
-
-impl From<VerifiedCaller> for Caller {
-    fn from(value: VerifiedCaller) -> Self {
-        value.0
-    }
-}
-
-impl From<VerifiedCaller> for ConsentCaller {
-    fn from(value: VerifiedCaller) -> Self {
-        Self {
-            caller: value.0,
-            credential_source: CredentialSource::Retained,
-            session_owner: None,
-        }
-    }
-}
 
 async fn auth() -> (Arc<AuthState>, String, tokio::task::JoinHandle<()>) {
     let provider = Router::new()
@@ -84,7 +63,7 @@ async fn auth() -> (Arc<AuthState>, String, tokio::task::JoinHandle<()>) {
     let task = tokio::spawn(async move { axum::serve(listener, provider).await.unwrap() });
     let store = Arc::new(MemoryAuthStore::default());
     let auth = AuthState::with_store(
-        crate::http_projection_fixture::PROJECTION,
+        crate::auth::http_projection::PROJECTION,
         AuthMode::Provider {
             base_url: base.clone(),
             client_id: "fixture".into(),
@@ -132,12 +111,12 @@ async fn subscription_sign_in_caller_table() {
         ("wrong-service", 401),
         ("expired", 401),
     ] {
-        let (service, broker, store, _) = fixture();
+        let (service, fixture) = subscription_caller_fixture();
         let intent = uuid::Uuid::new_v4().to_string();
-        store.0.lock().unwrap().pending.as_mut().unwrap().intent = intent.clone();
+        fixture.set_intent(intent.clone());
         let actions = Arc::new(std::sync::Mutex::new(Vec::new()));
         let captured = actions.clone();
-        let app = router::<VerifiedCaller, VerifiedCaller>(Arc::new(service), auth.clone())
+        let app = super::router(Arc::new(service), auth.clone())
             .layer(middleware::map_response(
                 move |response: axum::response::Response| {
                     let captured = captured.clone();
@@ -214,11 +193,11 @@ async fn subscription_sign_in_caller_table() {
             assert!(actions.is_empty());
         }
         assert_eq!(
-            broker.starts.load(Ordering::SeqCst),
+            fixture.starts(),
             if expected == 200 { 3 } else { 0 }
         );
         assert_eq!(
-            store.0.lock().unwrap().pending.as_ref().unwrap().state,
+            fixture.pending_state(),
             if expected == 200 {
                 BrokerHandoffState::Cancelled
             } else {

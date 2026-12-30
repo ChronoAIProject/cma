@@ -12,10 +12,6 @@ use std::sync::{
     Mutex,
 };
 
-#[cfg(test)]
-#[path = "subscription_caller_tests.rs"]
-mod subscription_callers;
-
 struct Targets;
 
 #[async_trait::async_trait]
@@ -210,6 +206,33 @@ fn fixture() -> (BrowserConnections, Arc<Broker>, Arc<Store>, Caller) {
         caller,
     )
 }
+#[cfg(feature = "test-support")]
+pub struct SubscriptionCallerFixture {
+    broker: Arc<Broker>,
+    store: Arc<Store>,
+}
+
+#[cfg(feature = "test-support")]
+impl SubscriptionCallerFixture {
+    pub fn set_intent(&self, intent: String) {
+        self.store.0.lock().unwrap().pending.as_mut().unwrap().intent = intent;
+    }
+
+    pub fn starts(&self) -> usize {
+        self.broker.starts.load(Ordering::SeqCst)
+    }
+
+    pub fn pending_state(&self) -> BrokerHandoffState {
+        self.store.0.lock().unwrap().pending.as_ref().unwrap().state
+    }
+}
+
+#[cfg(feature = "test-support")]
+pub fn subscription_caller_fixture() -> (BrowserConnections, SubscriptionCallerFixture) {
+    let (service, broker, store, _) = fixture();
+    (service, SubscriptionCallerFixture { broker, store })
+}
+
 fn target() -> ConnectionTarget {
     ConnectionTarget::Agent {
         id: cma_types::AgentId("agent".into()),

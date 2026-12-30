@@ -54,7 +54,7 @@ text = "Leave provider HTTP adapters, persistence, and authentication compositio
 [[package.metadata.cma.use_when]]
 check = "callers"
 text = "Use from Agent Manager to resolve, check, or establish owner connections."
-crates = ["cma"]
+crates = ["cma", "cma-api-rest"]
 
 [[package.metadata.cma.do_not_use_when]]
 check = "other_callers"

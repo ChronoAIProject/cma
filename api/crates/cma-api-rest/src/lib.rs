@@ -32,6 +32,7 @@ pub mod transfer_charge;
 pub use activity_request::*;
 pub use entity_tag::*;
 pub use http_problem::*;
+pub use cma_connections::{subscription_caller_plan, SubscriptionCallerPlan};
 pub use request_rules::*;
 
 // Integration tests link the product build. Layer 1 owns the legacy mixed-protocol
