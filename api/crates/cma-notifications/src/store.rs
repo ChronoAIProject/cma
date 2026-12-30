@@ -335,21 +335,24 @@ impl MongoNotifications {
                 else {
                     return Ok(None);
                 };
-                let updated = if write.mark_withdrawn {
-                    self.items
+                let updated;
+                let observed = if write.mark_withdrawn {
+                    updated = self
+                        .items
                         .find_one_and_update(
                             doc! { "_id": write.item, "withdrawn": false },
                             doc! { "$set": { "withdrawn": true } },
                         )
                         .return_document(ReturnDocument::After)
                         .session(&mut session)
-                        .await?
+                        .await?;
+                    updated.as_ref()
                 } else {
-                    retained
+                    retained.as_ref()
                 };
                 let item = service::confirmed_withdrawal(
                     write.item,
-                    updated.as_ref().map(|row| RetainedWithdrawalItem {
+                    observed.map(|row| RetainedWithdrawalItem {
                         id: &row.id,
                         expires_at_millis: row.expires_at.timestamp_millis(),
                         withdrawn: row.withdrawn,
