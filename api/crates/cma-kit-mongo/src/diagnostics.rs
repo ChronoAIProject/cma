@@ -4,6 +4,9 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
 #[derive(Hash, PartialEq, Eq)]
 pub struct Group {
     pub pool: &'static str,
