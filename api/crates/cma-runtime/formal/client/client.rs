@@ -5,6 +5,7 @@ use cma_runtime::proxy_path::*;
 use vstd::prelude::*;
 use vstd::string::StringSliceAdditionalSpecFns;
 
+mod home_binding_client;
 mod observed_owner;
 
 verus! {

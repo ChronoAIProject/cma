@@ -1508,3 +1508,63 @@ fn setup_receipts_contract() {
     ]));
     assert!(!setup_receipts((key.0, key.1, b"other"), key, 0, &[]));
 }
+
+#[test]
+fn home_binding_plan_contract() {
+    use cma_runtime::home_binding::{
+        plan_home_binding, HomeBindingObservation as Observation, HomeBindingStep as Step,
+    };
+    assert_eq!(
+        plan_home_binding::<()>(Observation::Configuration { bound: false }),
+        Step::Unbound
+    );
+    assert_eq!(
+        plan_home_binding::<()>(Observation::Configuration { bound: true }),
+        Step::ReadBinding
+    );
+    assert_eq!(
+        plan_home_binding(Observation::Binding(Some(17)),),
+        Step::Reuse(17)
+    );
+    assert_eq!(
+        plan_home_binding::<()>(Observation::Binding(None)),
+        Step::InspectInstallation
+    );
+    assert_eq!(
+        plan_home_binding::<()>(Observation::Installation { present: true }),
+        Step::Refuse
+    );
+    assert_eq!(
+        plan_home_binding::<()>(Observation::Installation { present: false }),
+        Step::InspectDirectory
+    );
+    assert_eq!(
+        plan_home_binding::<()>(Observation::Directory {
+            uninitialized: true
+        }),
+        Step::Create
+    );
+    assert_eq!(
+        plan_home_binding::<()>(Observation::Directory {
+            uninitialized: false
+        }),
+        Step::Refuse
+    );
+}
+
+#[test]
+fn initial_binding_identity_contract() {
+    use cma_runtime::home_binding::initial_binding_matches;
+    let expected = (2, "sandbox-a", "home-a", 1);
+    assert!(initial_binding_matches(Some((expected, false)), expected));
+    assert!(!initial_binding_matches(None, expected));
+    assert!(!initial_binding_matches(Some((expected, true)), expected));
+    for wrong in [
+        (1, "sandbox-a", "home-a", 1),
+        (2, "sandbox-b", "home-a", 1),
+        (2, "sandbox-a", "home-b", 1),
+        (2, "sandbox-a", "home-a", 2),
+    ] {
+        assert!(!initial_binding_matches(Some((wrong, false)), expected));
+    }
+}

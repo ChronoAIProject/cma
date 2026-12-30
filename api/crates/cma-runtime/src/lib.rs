@@ -4,5 +4,6 @@
 pub mod admission;
 pub mod decisions;
 pub mod enforcement;
+pub mod home_binding;
 pub mod observed_owner;
 pub mod proxy_path;
