@@ -15,6 +15,7 @@ pub mod release;
 pub mod requests;
 pub mod revocations;
 mod rules;
+pub mod store_discovery;
 pub mod store_inventory;
 pub mod store_snapshot;
 #[cfg(verus_keep_ghost)]

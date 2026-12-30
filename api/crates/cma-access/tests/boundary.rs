@@ -18,6 +18,8 @@ mod requests;
 mod revocations;
 #[path = "boundary_cases/standing.rs"]
 mod standing;
+#[path = "boundary_cases/store_discovery.rs"]
+mod store_discovery;
 #[path = "boundary_cases/store_inventory.rs"]
 mod store_inventory;
 #[path = "boundary_cases/store_snapshot.rs"]

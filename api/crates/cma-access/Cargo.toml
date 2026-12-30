@@ -386,6 +386,25 @@ items = [
     "store_inventory::plan_parents",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Build bounded owned and shared inventory candidate queries in indexed source order."
+items = [
+    "store_discovery",
+    "store_discovery::DiscoveryKind",
+    "store_discovery::DiscoveryKind::Agent",
+    "store_discovery::DiscoveryKind::Sandbox",
+    "store_discovery::DiscoveryScope",
+    "store_discovery::DiscoveryScope::Organization",
+    "store_discovery::DiscoveryScope::Shared",
+    "store_discovery::DiscoverySource",
+    "store_discovery::DiscoverySource::AgentShare",
+    "store_discovery::DiscoverySource::Owner",
+    "store_discovery::DiscoverySource::SandboxShare",
+    "store_discovery::discovery_lookahead",
+    "store_discovery::plan",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Provision a resource, own account or binding persistence, or interpret a public interface."

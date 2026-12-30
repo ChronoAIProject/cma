@@ -10,6 +10,37 @@ use cma_types::{
 
 verus! {
 
+pub fn check_discovery_sources(org: &SubjectId, recipient: &SubjectId) {
+    let owned = DiscoveryScope::Organization(org);
+    let sources = discovery_sources(DiscoveryKind::Agent, &owned);
+    assert(sources@[0] is Owner); // checks discovery_sources_result with check_discovery_sources in store_discovery::discovery_preserves_owned_and_shared_queries
+    assert(sources@.len() == 3 && sources@[1] is SandboxShare && sources@[2] is AgentShare);
+    let shared = DiscoveryScope::Shared { recipient, organizations: &[] };
+    let sources = discovery_sources(DiscoveryKind::Sandbox, &shared);
+    assert(sources@.len() == 0);
+    let sources = discovery_sources(DiscoveryKind::Agent, &shared);
+    assert(sources@.len() == 2 && sources@[0] is SandboxShare && sources@[1] is AgentShare);
+}
+
+pub fn check_discovery_join() {
+    let pair = discovery_join(DiscoveryKind::Agent, DiscoverySource::SandboxShare);
+    assert(pair.1@ == "sandbox_id"@); // checks discovery_join_result with check_discovery_join in store_discovery::discovery_preserves_owned_and_shared_queries
+    assert(pair.0@ == "selector_id"@ && pair.2@ == "agent"@);
+    let pair = discovery_join(DiscoveryKind::Agent, DiscoverySource::AgentShare);
+    assert(pair.1@ == "_id"@);
+    let pair = discovery_join(DiscoveryKind::Sandbox, DiscoverySource::Owner);
+    assert(pair.0@ == "_id"@ && pair.1@ == "_id"@ && pair.2@ == "sandbox"@);
+}
+
+pub fn check_discovery_lookahead(limit: u16) {
+    let count = discovery_lookahead(limit);
+    assert(count > limit as i64);
+    let page = discovery_lookahead(200);
+    assert(page == 201); // checks discovery_lookahead_result with check_discovery_lookahead in store_discovery::discovery_preserves_owned_and_shared_queries
+    let full = discovery_lookahead(65_535);
+    assert(full == 65_536);
+}
+
 pub fn check_inventory_agent_source(count: usize, captured: bool) {
     let source = inventory_agent_source(count, captured);
     assert(source is Empty <==> count == 0);

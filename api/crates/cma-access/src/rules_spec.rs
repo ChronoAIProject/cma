@@ -2,6 +2,35 @@ use cma_runtime_wire::resource_execution_protocol::{digest_text, number, opaque_
 
 verus! {
 
+pub open spec fn discovery_sources_result(
+    kind: DiscoveryKind, scope: &DiscoveryScope<'_>, out: Vec<DiscoverySource>,
+) -> bool {
+    let owned = scope is Organization;
+    let visible = kind is Agent || match scope {
+        DiscoveryScope::Organization(_) => true,
+        DiscoveryScope::Shared { organizations, .. } => organizations@.len() != 0,
+    };
+    let grant_offset = if owned { 1 } else { 0 };
+    &&& out@.len() == if visible { grant_offset + 1 + if kind is Agent { 1 } else { 0 } } else { 0 }
+    &&& (owned ==> out@[0] is Owner)
+    &&& (visible ==> out@[grant_offset] is SandboxShare)
+    &&& (kind is Agent ==> out@[grant_offset + 1] is AgentShare)
+}
+
+pub open spec fn discovery_join_result(
+    kind: DiscoveryKind, source: DiscoverySource, out: (&str, &str, &str),
+) -> bool {
+    let to_agent = kind is Agent;
+    let from_sandbox = !(source is AgentShare);
+    &&& out.0@ == if source is Owner { "_id"@ } else { "selector_id"@ }
+    &&& out.1@ == if to_agent && from_sandbox { "sandbox_id"@ } else { "_id"@ }
+    &&& out.2@ == if to_agent { "agent"@ } else { "sandbox"@ }
+}
+
+pub open spec fn discovery_lookahead_result(limit: u16, out: i64) -> bool {
+    out as int - 1 == limit as int
+}
+
 pub open spec fn inventory_source_result(
     count: usize, captured: bool, out: InventoryAgentSource,
 ) -> bool {

@@ -260,6 +260,82 @@ pub fn revocation_member(expected: Option<u32>, observed: u32, epoch_matches: bo
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum DiscoveryKind {
+    Agent,
+    Sandbox,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum DiscoveryScope<'a> {
+    Organization(&'a SubjectId),
+    Shared {
+        recipient: &'a SubjectId,
+        organizations: &'a [SubjectId],
+    },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DiscoverySource {
+    Owner,
+    SandboxShare,
+    AgentShare,
+}
+
+// Rule — Owned inventory starts with the ownership evidence. A Sandbox
+// inventory may only use Sandbox grants; without organizations, a shared
+// Sandbox inventory has no sources. Agent grants may use accepted links.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures discovery_sources_result(kind, scope, out)))]
+pub fn discovery_sources(kind: DiscoveryKind, scope: &DiscoveryScope<'_>) -> Vec<DiscoverySource> {
+    let mut sources = Vec::new();
+    match scope {
+        DiscoveryScope::Organization(_) => sources.push(DiscoverySource::Owner),
+        DiscoveryScope::Shared { organizations, .. } => {
+            if matches!(kind, DiscoveryKind::Sandbox) && organizations.is_empty() {
+                return sources;
+            }
+        }
+    }
+    sources.push(DiscoverySource::SandboxShare);
+    if matches!(kind, DiscoveryKind::Agent) {
+        sources.push(DiscoverySource::AgentShare);
+    }
+    sources
+}
+
+// Rule — Owner evidence uses its own identity and grants use their selector.
+// Sandbox evidence joins an Agent through its Sandbox relationship.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures discovery_join_result(kind, source, out)))]
+pub fn discovery_join(
+    kind: DiscoveryKind,
+    source: DiscoverySource,
+) -> (&'static str, &'static str, &'static str) {
+    let local = if matches!(source, DiscoverySource::Owner) {
+        "_id"
+    } else {
+        "selector_id"
+    };
+    let foreign =
+        if matches!(kind, DiscoveryKind::Agent) && !matches!(source, DiscoverySource::AgentShare) {
+            "sandbox_id"
+        } else {
+            "_id"
+        };
+    let row = match kind {
+        DiscoveryKind::Agent => "agent",
+        DiscoveryKind::Sandbox => "sandbox",
+    };
+    (local, foreign, row)
+}
+
+// Rule — Fetch one additional candidate to detect another page.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures discovery_lookahead_result(limit, out)))]
+pub fn discovery_lookahead(limit: u16) -> i64 {
+    (limit as i64) + 1
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum InventoryAgentSource {
     Empty,
     Captured,
