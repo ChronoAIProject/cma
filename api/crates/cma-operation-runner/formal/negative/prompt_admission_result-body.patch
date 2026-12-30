@@ -1,5 +1,5 @@
 --- a/src/ownership.rs
 +++ b/src/ownership.rs
-@@ -819 +819 @@
+@@ -819,1 +819,1 @@
 -    owner_past_cutoff && !matches!(member_past_cutoff, Some(false))
 +    owner_past_cutoff || !matches!(member_past_cutoff, Some(false))
