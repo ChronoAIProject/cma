@@ -456,4 +456,4 @@ mod runtime_mapping_rules_client;
 mod startup_hold_sweep;
 mod runtime_proof_scope;
 
-mod reconciliation_telemetry;
+mod reconciliation_telemetry_client;
