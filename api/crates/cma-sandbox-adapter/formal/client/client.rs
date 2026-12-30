@@ -9,6 +9,54 @@ use vstd::prelude::*;
 
 verus! {
 
+use cma_sandbox_adapter::{
+    allocation_create_action, create_disposition, AllocationCreateAction, CreateDisposition,
+    CreateEvidence, CreatePolicy,
+};
+
+pub fn check_create_disposition(policy: CreatePolicy, evidence: CreateEvidence) {
+    let outcome = create_disposition(policy, evidence);
+    assert((outcome is NotSent) == (evidence is FailedConnect || evidence is FailedBeforeDispatch));
+    assert((outcome is Applied) == (evidence is Applied));
+}
+
+pub fn create_disposition_literals() {
+    let connect = create_disposition(CreatePolicy::Pool, CreateEvidence::FailedConnect);
+    assert(connect is NotSent);
+    let auth = create_disposition(CreatePolicy::Allocation, CreateEvidence::FailedBeforeDispatch);
+    assert(auth is NotSent);
+    let timed_out = create_disposition(CreatePolicy::Pool, CreateEvidence::Status { code: 408, reason: "Timeout" });
+    assert(timed_out is Unanswered); // checks create_disposition_rule with create_disposition_literals in native_create_preserves_definitive_evidence
+    let reset = create_disposition(CreatePolicy::Allocation, CreateEvidence::OtherFailure);
+    assert(reset is Unanswered);
+    let refused = create_disposition(CreatePolicy::Allocation, CreateEvidence::Status { code: 409, reason: "AlreadyExists" });
+    assert(refused is Refused);
+    let inconsistent = create_disposition(CreatePolicy::Allocation, CreateEvidence::Status { code: 409, reason: "Conflict" });
+    assert(inconsistent is Unanswered);
+}
+
+pub fn check_allocation_create_action(disposition: CreateDisposition, attempt: u8, limit: u8) {
+    let action = allocation_create_action(disposition, attempt, limit);
+    assert((action is Repeat) == (disposition is NotSent && 1 <= attempt && attempt < limit));
+    assert((action is Keep) == (disposition is Unanswered));
+    if let AllocationCreateAction::Repeat { next_attempt } = action {
+        assert(next_attempt as int == attempt as int + 1 && next_attempt <= limit);
+    }
+}
+
+pub fn allocation_create_action_literals() {
+    let before_limit = allocation_create_action(CreateDisposition::NotSent, 2, 3);
+    assert(before_limit == AllocationCreateAction::Repeat { next_attempt: 3 });
+    let exhausted = allocation_create_action(CreateDisposition::NotSent, 3, 3);
+    assert(exhausted is Settle); // checks allocation_create_action_rule with allocation_create_action_literals in allocation_repeats_only_unsent_creates_with_attempts_left
+    let uncertain = allocation_create_action(CreateDisposition::Unanswered, 1, 3);
+    assert(uncertain is Keep);
+    let applied = allocation_create_action(CreateDisposition::Applied, 1, 3);
+    assert(applied is Settle);
+    let refused = allocation_create_action(CreateDisposition::Refused, 1, 3);
+    assert(refused is Settle);
+}
+
 pub fn check_scheduler_edge(text: &[u8], expected: &[u8], edge: Edge) {
     let matched = matches_edge(text, expected, edge);
     let ghost offset = match edge {
