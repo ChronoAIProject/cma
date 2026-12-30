@@ -1,0 +1,5 @@
+--- a/src/attempt.rs
++++ b/src/attempt.rs
+@@ -51,1 +51,1 @@
+-    if transferred {
++    if !transferred {

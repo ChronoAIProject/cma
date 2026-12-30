@@ -68,6 +68,26 @@ items = [
     "outcome::classify",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Choose whether an admitted effect waits for cleanup, fences an expired budget, transfers a prepared result, or proceeds."
+items = [
+    "attempt",
+    "attempt::EffectBudget",
+    "attempt::EffectBudget::FenceExpired",
+    "attempt::EffectBudget::Proceed",
+    "attempt::EffectBudget::Proceed::0",
+    "attempt::EffectOpening",
+    "attempt::EffectOpening::SampleBudget",
+    "attempt::EffectOpening::WaitForCleanup",
+    "attempt::PreparedEffect",
+    "attempt::PreparedEffect::ResolveTarget",
+    "attempt::PreparedEffect::Settled",
+    "attempt::effect_budget",
+    "attempt::effect_opening",
+    "attempt::prepared_effect",
+]
+
 [[package.metadata.cma.does_not]]
 check = "direction"
 text = "Has no workspace dependencies."
