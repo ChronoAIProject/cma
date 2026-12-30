@@ -52,9 +52,9 @@ pub fn check_bootstrap_path_rule(actual: &str, expected: &str) {
 }
 pub fn check_bootstrap_image_rule(trigger: &str, profile: &str) {
     let result = bootstrap_image(Some(trigger), Some(profile), false, true);
-    assert(matches!(result, Some(BootstrapImage::Machine(image)) if image@ == trigger@)); // checks bootstrap_image_rule with check_bootstrap_image_rule in bootstrap::bootstrap_image_rule
+    assert(match result { Some(BootstrapImage::Machine(image)) => image@ == trigger@, _ => false }); // checks bootstrap_image_rule with check_bootstrap_image_rule in bootstrap::bootstrap_image_rule
     let accepted = bootstrap_image(None, Some("profile"), true, false);
-    assert(matches!(accepted, Some(BootstrapImage::Desktop(image)) if image@ == "profile"@));
+    assert(match accepted { Some(BootstrapImage::Desktop(image)) => image@ == "profile"@, _ => false });
     let refused = bootstrap_image(Some("trigger"), Some("profile"), false, false);
     assert(refused.is_none());
 }

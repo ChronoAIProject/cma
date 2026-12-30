@@ -1,36 +1,24 @@
-use super::support::WorkerFailure;
+use super::{failure::WorkerFailure, failure_rules};
 use layer3_adapter::RuntimeStartupFailureClass;
-#[cfg(test)]
 use std::time::Duration;
 
+// formal: blocked — Project the provider's existing startup class into the closed proven detail code | failure_worker::startup_detail_rule
 fn detail(class: RuntimeStartupFailureClass) -> &'static str {
-    match class {
-        RuntimeStartupFailureClass::ExitedBeforeServing => {
-            "runtime startup is held after repeated startup failures (exited_before_serving)"
-        }
-        RuntimeStartupFailureClass::OutOfMemory => {
-            "runtime startup is held after repeated startup failures (out_of_memory)"
-        }
-        RuntimeStartupFailureClass::Terminated => {
-            "runtime startup is held after repeated startup failures (terminated)"
-        }
-    }
+    use failure_rules::StartupFailureKind;
+    failure_rules::startup_detail(match class {
+        RuntimeStartupFailureClass::ExitedBeforeServing => StartupFailureKind::ExitedBeforeServing,
+        RuntimeStartupFailureClass::OutOfMemory => StartupFailureKind::OutOfMemory,
+        RuntimeStartupFailureClass::Terminated => StartupFailureKind::Terminated,
+    })
 }
 
-#[cfg(test)]
-pub(in crate::sandbox::worker) fn delay(base: Duration, attempts: u32) -> Duration {
-    Duration::from_secs(30)
-        .saturating_mul(1_u32 << attempts.min(4))
-        .min(Duration::from_secs(300))
-        .max(base)
+// formal: core — Project the exact configured Duration and durable attempt count into the fixed startup hold floor | worker::failure_rules::startup_hold_delay
+pub fn delay(base: Duration, attempts: u32) -> Duration {
+    let floor = failure_rules::startup_hold_delay(attempts);
+    Duration::from_secs(floor).max(base)
 }
-
 impl WorkerFailure {
-    #[cfg(test)]
-    pub(in crate::sandbox::worker) fn is_startup_hold(&self) -> bool {
-        self.startup_hold
-    }
-
+    // formal: blocked — Allocate the fixed proved startup failure diagnostic and preserve the retry hold flag | failure_worker::startup_detail_rule
     pub(super) fn startup_hold(class: RuntimeStartupFailureClass) -> Self {
         let mut failure = Self::retryable(detail(class));
         failure.startup_hold = true;
@@ -40,8 +28,8 @@ impl WorkerFailure {
 
 #[cfg(test)]
 mod tests {
+    use super::super::adapter_failure::adapter_failure;
     use super::*;
-    use crate::sandbox::worker::support::adapter_failure;
     use layer2_core::sandbox::work_retry::WorkRetryFailure;
     use layer3_adapter::{AdapterError, RuntimeStartupFailure};
 

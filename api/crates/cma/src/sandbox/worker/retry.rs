@@ -85,7 +85,7 @@ impl SandboxWorker {
         sandbox: &Sandbox,
         failure: &WorkerFailure,
     ) -> Option<&'static str> {
-        if !failure.native_claim_pending {
+        if !failure.native_claim_pending() {
             return None;
         }
         self.initial_native_retry_class(sandbox, sandbox.work.attempts)

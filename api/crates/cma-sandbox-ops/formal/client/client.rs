@@ -741,3 +741,5 @@ include!("home_worker.rs");
 include!("bootstrap.rs");
 
 include!("reopen_publication.rs");
+
+include!("failure_worker.rs");

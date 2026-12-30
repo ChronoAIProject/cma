@@ -1,11 +1,12 @@
 use layer2_core::sandbox::work_retry::WorkRetryFailure;
 use layer3_adapter::AdapterError;
 
-use super::WorkerFailure;
+use super::{failure::WorkerFailure, failure_rules};
 
-pub(in crate::sandbox::worker) fn adapter_failure(error: AdapterError) -> WorkerFailure {
+// formal: blocked — Match legacy provider errors and emit the original bounded failure; replacement, claim, and startup choices use proved rules | failure_worker::adapter_claim_rule
+pub fn adapter_failure(error: AdapterError) -> WorkerFailure {
     let external = matches!(&error, AdapterError::Unavailable(detail)
-        if crate::sandbox::work_retry::replaced_runtime(detail));
+        if crate::work_retry::replaced_runtime(detail));
     let failure = match &error {
         stale @ AdapterError::StaleFence { .. } => {
             WorkerFailure::new("stale_fence", &stale.to_string(), false)
@@ -26,13 +27,12 @@ pub(in crate::sandbox::worker) fn adapter_failure(error: AdapterError) -> Worker
         }),
         AdapterError::NativeClaimNotReady(reason) => {
             use layer3_adapter::agent_sandbox::NativeClaimGuardReason;
-            let detail = if *reason == NativeClaimGuardReason::Unschedulable {
-                "runtime pod could not be scheduled; original identity retained"
-            } else {
-                "native claim is not ready; original identity retained"
-            };
+            let (detail, pending) = failure_rules::adapter_claim(
+                *reason == NativeClaimGuardReason::Unschedulable,
+                *reason == NativeClaimGuardReason::Pending,
+            );
             let mut failure = WorkerFailure::retryable(detail);
-            failure.native_claim_pending = *reason == NativeClaimGuardReason::Pending;
+            failure.native_claim_pending = pending;
             failure
         }
         AdapterError::RuntimeStartupHold(failure) => WorkerFailure::startup_hold(failure.class),

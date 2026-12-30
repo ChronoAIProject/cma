@@ -1,0 +1,5 @@
+--- a/src/worker/failure_rules_spec.rs
++++ b/src/worker/failure_rules_spec.rs
+@@ -18,1 +18,1 @@
+-        || (kind is OutOfMemory && result@ == "runtime startup is held after repeated startup failures (out_of_memory)"@)
++        || (kind is OutOfMemory && (result@ == "runtime startup is held after repeated startup failures (out_of_memory)"@ || result@ == "runtime startup is held after repeated startup failures (terminated)"@))

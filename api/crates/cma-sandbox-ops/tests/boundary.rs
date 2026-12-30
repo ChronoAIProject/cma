@@ -1483,3 +1483,6 @@ mod bootstrap;
 
 #[path = "boundary/reopen_publication.rs"]
 mod reopen_publication;
+
+#[path = "boundary/failure_worker.rs"]
+mod failure_worker;
