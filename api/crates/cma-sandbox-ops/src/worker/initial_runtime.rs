@@ -4,9 +4,9 @@ use layer2_core::sandbox::Sandbox;
 use layer3_adapter::wire::v4::{BootstrapRuntimeRequest, BootstrapRuntimeResponse};
 use layer3_adapter::{AdapterError, WorkspaceSource};
 
-// formal: blocked — Validate the wire receipt with the existing codec and qualify the exact initial source and Home path | bootstrap::bootstrap_source_rule
 // Preserve the existing adapter error type across the caller boundary.
 #[allow(clippy::result_large_err)]
+// formal: blocked — Validate the wire receipt with the existing codec and qualify the exact initial source and Home path | bootstrap::bootstrap_source_rule
 pub fn require_cold_bootstrap_receipt(
     request: &BootstrapRuntimeRequest,
     response: &BootstrapRuntimeResponse,
