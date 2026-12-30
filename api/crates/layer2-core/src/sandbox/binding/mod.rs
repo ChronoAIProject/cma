@@ -35,7 +35,7 @@ mod service;
 pub mod store;
 pub use cma_sandbox_domain::binding::credential::{BindingCredentialCustody, ProvidedCredential};
 pub(super) use cma_sandbox_domain::binding::endpoint::valid_tool_endpoint;
-use cma_sandbox_domain::binding::{model, reprovision, validation};
+use cma_sandbox_domain::binding::{model, reprovision};
 pub use fence::{BindingAdmissionFence, BindingConversationFence};
 pub use model::{
     BindingConversation, BindingConversationState, BindingState, BindingWork, ExistingBindingAgent,
