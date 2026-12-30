@@ -1,27 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use super::{AgentReadError, MessageVote};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum FeedbackReason {
-    Inaccurate,
-    Unanswered,
-    UnusableSteps,
-    Incomplete,
-    Unclear,
-    Other,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct FeedbackReasonRequest {
-    pub expected_version: u64,
-    pub request_id: String,
-    pub reasons: Vec<FeedbackReason>,
-    #[serde(default)]
-    pub comment: String,
-}
+use super::{AgentReadError, FeedbackReason, FeedbackReasonRequest, MessageVote};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

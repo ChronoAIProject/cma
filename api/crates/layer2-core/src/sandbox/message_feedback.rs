@@ -3,21 +3,15 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use serde::{Deserialize, Serialize};
 
 use crate::{AgentId, Caller, SubjectId};
 
 use super::{AgentReadError, AgentReadService};
 
 mod reasons;
-pub use reasons::{FeedbackDetails, FeedbackReason, FeedbackReasonError, FeedbackReasonRequest};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum MessageVote {
-    Up,
-    Down,
-}
+mod values;
+pub use reasons::{FeedbackDetails, FeedbackReasonError};
+pub use values::{FeedbackReason, FeedbackReasonRequest, MessageVote};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MessageFeedback {
