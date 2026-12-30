@@ -1,0 +1,7 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -6,3 +6,3 @@
+         ReceiverGrantCustody::Operation { member, epoch, fence } =>
+-            (grant.member@, grant.epoch, grant.fence) == (member@, epoch, fence),
++            (grant.member@, grant.epoch) == (member@, epoch),
+         ReceiverGrantCustody::Active { observed_epoch } => grant.fence != 0 && observed_epoch <= grant.epoch,

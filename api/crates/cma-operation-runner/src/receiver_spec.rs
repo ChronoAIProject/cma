@@ -1,5 +1,16 @@
 verus! {
 
+pub open spec fn receiver_grant_matches_result(sandbox: &str, custody: ReceiverGrantCustody<'_>,
+    grant: ReceiverGrantObservation<'_>, result: bool) -> bool {
+    let pinned = match custody {
+        ReceiverGrantCustody::Operation { member, epoch, fence } =>
+            (grant.member@, grant.epoch, grant.fence) == (member@, epoch, fence),
+        ReceiverGrantCustody::Active { observed_epoch } => grant.fence != 0 && observed_epoch <= grant.epoch,
+    };
+    result <==> pinned && grant.sandbox@ == sandbox@ && grant.epoch > 0 && grant.generation > 0
+        && grant.boot@.len() > 0 && grant.home@.len() > 0
+}
+
 pub open spec fn receiver_operation_expiry_result(phase: OpExecPhase, lease_until_ms: i64,
     deadline_at_ms: i64, server_now_ms: i64, result: Option<i64>) -> bool {
     match result {

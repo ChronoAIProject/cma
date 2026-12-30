@@ -2,12 +2,43 @@ use cma_operation_runner::receiver::{
     cooperative_retirement_eligible, displaced_lease_owned_by, drain_failure_phase, drain_outcome_to_publish, drain_revocation,
     image_update_grant_generation_matches, image_update_home_eligible,
     image_update_replacement_generation, matches_revive_replacement, receiver_custody_retry,
-    receiver_challenge_admission, receiver_operation_expiry, receiver_remaining_ms, receiver_retry_batch, require_retryable, retirement_grace_elapsed, retirement_timer_action, takeover_read,
-    DrainCause, DrainRevocation, HandoffFailure, PresentReceiver, ReceiverChallenge, ReceiverIdentity, ReviveFrom, TakeoverTarget,
+    receiver_challenge_admission, receiver_grant_matches, receiver_operation_expiry, receiver_remaining_ms, receiver_retry_batch, require_retryable, retirement_grace_elapsed, retirement_timer_action, takeover_read,
+    DrainCause, DrainRevocation, HandoffFailure, PresentReceiver, ReceiverChallenge, ReceiverGrantCustody, ReceiverGrantObservation, ReceiverIdentity, ReviveFrom, TakeoverTarget,
 };
 use cma_sandbox_domain::{lease::OpExecPhase, ownership::OwnershipError};
 
 verus! {
+
+pub fn check_receiver_grant_matches(sandbox: &str, custody: ReceiverGrantCustody<'_>, grant: ReceiverGrantObservation<'_>) {
+    proof { reveal_strlit("sandbox"); reveal_strlit("member"); reveal_strlit("boot"); reveal_strlit("home"); }
+    let stale = receiver_grant_matches("sandbox", ReceiverGrantCustody::Operation {
+        member: "member", epoch: 4, fence: 10,
+    }, ReceiverGrantObservation {
+        sandbox: "sandbox", member: "member", epoch: 4, fence: 9, generation: 1, boot: "boot", home: "home",
+    });
+    assert(!stale); // checks receiver_grant_matches_result with check_receiver_grant_matches in receiver_cases::grant_identity_requires_exact_operation_or_live_active_observation
+    let active = receiver_grant_matches("sandbox", ReceiverGrantCustody::Active { observed_epoch: 4 },
+        ReceiverGrantObservation {
+            sandbox: "sandbox", member: "member", epoch: 5, fence: 9, generation: 1, boot: "boot", home: "home",
+        });
+    assert(active);
+    let ghost input = grant;
+    let ghost policy = custody;
+    let accepted = receiver_grant_matches(sandbox, custody, grant);
+    assert(accepted ==> input.sandbox@ == sandbox@ && input.epoch > 0 && input.generation > 0
+        && input.boot@.len() > 0 && input.home@.len() > 0);
+    assert(accepted ==> match policy {
+        ReceiverGrantCustody::Operation { member, epoch, fence } =>
+            input.member@ == member@ && input.epoch == epoch && input.fence == fence,
+        ReceiverGrantCustody::Active { observed_epoch } => input.epoch >= observed_epoch && input.fence > 0,
+    });
+    assert(!accepted ==> input.sandbox@ != sandbox@ || input.epoch == 0 || input.generation == 0
+        || input.boot@.len() == 0 || input.home@.len() == 0 || match policy {
+            ReceiverGrantCustody::Operation { member, epoch, fence } =>
+                input.member@ != member@ || input.epoch != epoch || input.fence != fence,
+            ReceiverGrantCustody::Active { observed_epoch } => input.epoch < observed_epoch || input.fence == 0,
+        });
+}
 
 pub fn check_receiver_operation_expiry(phase: OpExecPhase, lease: i64, budget: i64, now: i64) {
     let expired = receiver_operation_expiry(OpExecPhase::Executing, 120, 100, 100);

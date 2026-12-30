@@ -263,7 +263,7 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Select takeover reads, bound receiver grants, check receiver challenges, revive identity and image update generations, plan receiver retry and retirement actions, and classify drain outcomes."
+text = "Select takeover reads, bound and match receiver grants, check receiver challenges, revive identity and image update generations, plan receiver retry and retirement actions, and classify drain outcomes."
 items = [
     "receiver",
     "receiver::TakeoverTarget",
@@ -282,6 +282,22 @@ items = [
     "receiver::takeover_read",
     "receiver::receiver_operation_expiry",
     "receiver::receiver_remaining_ms",
+    "receiver::ReceiverGrantObservation",
+    "receiver::ReceiverGrantObservation::sandbox",
+    "receiver::ReceiverGrantObservation::member",
+    "receiver::ReceiverGrantObservation::epoch",
+    "receiver::ReceiverGrantObservation::fence",
+    "receiver::ReceiverGrantObservation::generation",
+    "receiver::ReceiverGrantObservation::boot",
+    "receiver::ReceiverGrantObservation::home",
+    "receiver::ReceiverGrantCustody",
+    "receiver::ReceiverGrantCustody::Operation",
+    "receiver::ReceiverGrantCustody::Operation::member",
+    "receiver::ReceiverGrantCustody::Operation::epoch",
+    "receiver::ReceiverGrantCustody::Operation::fence",
+    "receiver::ReceiverGrantCustody::Active",
+    "receiver::ReceiverGrantCustody::Active::observed_epoch",
+    "receiver::receiver_grant_matches",
     "receiver::ReceiverChallenge",
     "receiver::ReceiverChallenge::owner_matches",
     "receiver::ReceiverChallenge::nonce_present",

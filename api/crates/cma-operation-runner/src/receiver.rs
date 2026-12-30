@@ -11,6 +11,56 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("receiver_spec.rs");
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ReceiverGrantObservation<'a> {
+    pub sandbox: &'a str,
+    pub member: &'a str,
+    pub epoch: u64,
+    pub fence: u64,
+    pub generation: u64,
+    pub boot: &'a str,
+    pub home: &'a str,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ReceiverGrantCustody<'a> {
+    Operation {
+        member: &'a str,
+        epoch: u64,
+        fence: u64,
+    },
+    Active {
+        observed_epoch: u64,
+    },
+}
+
+/// Rule — Require well-formed custody for the expected Sandbox. An operation pins the exact member, epoch and fence, while an Active grant observes an epoch floor.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receiver_grant_matches_result(sandbox, custody, grant, result)))]
+pub fn receiver_grant_matches(
+    sandbox: &str,
+    custody: ReceiverGrantCustody<'_>,
+    grant: ReceiverGrantObservation<'_>,
+) -> bool {
+    if grant.sandbox != sandbox
+        || grant.epoch == 0
+        || grant.generation == 0
+        || grant.boot.is_empty()
+        || grant.home.is_empty()
+    {
+        return false;
+    }
+    match custody {
+        ReceiverGrantCustody::Operation {
+            member,
+            epoch,
+            fence,
+        } => grant.fence == fence && grant.member == member && grant.epoch == epoch,
+        ReceiverGrantCustody::Active { observed_epoch } => {
+            grant.fence > 0 && grant.epoch >= observed_epoch
+        }
+    }
+}
+
 /// Rule — The lease bounds both phases. The operation budget also bounds execution. Equality with server time has expired.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receiver_operation_expiry_result(phase, lease_until_ms, deadline_at_ms, server_now_ms, result)))]
 pub fn receiver_operation_expiry(

@@ -2,10 +2,11 @@ use cma_operation_runner::receiver::{
     cooperative_retirement_eligible, displaced_lease_owned_by, drain_failure_phase,
     drain_outcome_to_publish, drain_revocation, image_update_grant_generation_matches,
     image_update_home_eligible, image_update_replacement_generation, matches_revive_replacement,
-    receiver_challenge_admission, receiver_custody_retry, receiver_operation_expiry,
-    receiver_remaining_ms, receiver_retry_batch, require_retryable, retirement_grace_elapsed,
-    retirement_timer_action, takeover_read, ChallengeAdmission, DrainCause, DrainRevocation,
-    HandoffFailure, PresentReceiver, ReceiverChallenge, ReceiverIdentity, ReceiverRetryBatch,
+    receiver_challenge_admission, receiver_custody_retry, receiver_grant_matches,
+    receiver_operation_expiry, receiver_remaining_ms, receiver_retry_batch, require_retryable,
+    retirement_grace_elapsed, retirement_timer_action, takeover_read, ChallengeAdmission,
+    DrainCause, DrainRevocation, HandoffFailure, PresentReceiver, ReceiverChallenge,
+    ReceiverGrantCustody, ReceiverGrantObservation, ReceiverIdentity, ReceiverRetryBatch,
     RetirementTimerAction, ReviveFrom, TakeoverRead, TakeoverTarget, RETRIES_PER_PASS,
 };
 use cma_sandbox_domain::{
@@ -452,4 +453,79 @@ fn receiver_grant_interval_preserves_the_signed_bound() {
     assert_eq!(receiver_remaining_ms(4, 5), None);
     assert_eq!(receiver_remaining_ms(-2, -2), Some(0));
     assert_eq!(receiver_remaining_ms(-1, -2), Some(1));
+}
+
+#[test]
+fn grant_identity_requires_exact_operation_or_live_active_observation() {
+    let valid = || ReceiverGrantObservation {
+        sandbox: "sandbox",
+        member: "member",
+        epoch: 4,
+        fence: 10,
+        generation: 1,
+        boot: "boot",
+        home: "home",
+    };
+    let pinned = || ReceiverGrantCustody::Operation {
+        member: "member",
+        epoch: 4,
+        fence: 10,
+    };
+    assert!(receiver_grant_matches("sandbox", pinned(), valid()));
+    for changed in [
+        ReceiverGrantObservation {
+            fence: 9,
+            ..valid()
+        },
+        ReceiverGrantObservation {
+            epoch: 5,
+            ..valid()
+        },
+        ReceiverGrantObservation {
+            member: "other",
+            ..valid()
+        },
+        ReceiverGrantObservation {
+            generation: 0,
+            ..valid()
+        },
+        ReceiverGrantObservation {
+            home: "",
+            ..valid()
+        },
+        ReceiverGrantObservation {
+            boot: "",
+            ..valid()
+        },
+    ] {
+        assert!(!receiver_grant_matches("sandbox", pinned(), changed));
+    }
+    assert!(!receiver_grant_matches("other", pinned(), valid()));
+
+    let active = || ReceiverGrantCustody::Active { observed_epoch: 4 };
+    assert!(receiver_grant_matches("sandbox", active(), valid()));
+    assert!(receiver_grant_matches(
+        "sandbox",
+        active(),
+        ReceiverGrantObservation {
+            epoch: 5,
+            ..valid()
+        }
+    ));
+    assert!(!receiver_grant_matches(
+        "sandbox",
+        active(),
+        ReceiverGrantObservation {
+            epoch: 3,
+            ..valid()
+        }
+    ));
+    assert!(!receiver_grant_matches(
+        "sandbox",
+        active(),
+        ReceiverGrantObservation {
+            fence: 0,
+            ..valid()
+        }
+    ));
 }

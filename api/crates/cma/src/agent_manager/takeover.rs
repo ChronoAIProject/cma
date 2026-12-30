@@ -5,8 +5,8 @@ use crate::sandbox::worker::{
 };
 use crate::store::ActiveReceiverPurpose;
 use cma_operation_runner::receiver::{
-    image_update_grant_generation_matches, receiver_challenge_admission, ChallengeAdmission,
-    ReceiverChallenge,
+    image_update_grant_generation_matches, receiver_challenge_admission, receiver_grant_matches,
+    ChallengeAdmission, ReceiverChallenge, ReceiverGrantCustody, ReceiverGrantObservation,
 };
 use layer2_core::{
     agent_ownership::{WorkScope, PROTOCOL_VERSION},
@@ -56,60 +56,66 @@ impl CustodyRequest<'_> {
         }
     }
 
-    // formal: blocked — Match decoded runtime and aggregate observations and delegate image update generation custody to the runner. | image_update_grant_keeps_the_original_generation_alongside_the_current_leg
+    // formal: blocked — The runner matches durable grant identity. Comparing reconstructed legacy runtime targets still requires the decoded aggregate. | committed_receiver_grant_requires_the_exact_pinned_identity
     fn matches(&self, grant: &ReceiverGrant) -> bool {
-        if grant.target.runtime.sandbox_id != self.sandbox_id().as_str()
-            || grant.target.epoch == 0
-            || grant.target.runtime.generation == 0
-            || grant.target.runtime.boot_id.is_empty()
-            || grant.target.runtime.home_identity.is_empty()
-        {
+        let custody = match self {
+            Self::Operation(ctx) => ReceiverGrantCustody::Operation {
+                member: &ctx.lease.owner_member,
+                epoch: ctx.owner_epoch,
+                fence: ctx.lease.op_fence,
+            },
+            Self::Active { observed_epoch, .. } => ReceiverGrantCustody::Active {
+                observed_epoch: *observed_epoch,
+            },
+        };
+        if !receiver_grant_matches(
+            self.sandbox_id().as_str(),
+            custody,
+            ReceiverGrantObservation {
+                sandbox: &grant.target.runtime.sandbox_id,
+                member: &grant.target.member,
+                epoch: grant.target.epoch,
+                fence: grant.write_fence,
+                generation: grant.target.runtime.generation,
+                boot: &grant.target.runtime.boot_id,
+                home: &grant.target.runtime.home_identity,
+            },
+        ) {
             return false;
         }
         match self {
-            Self::Operation(ctx) => {
-                grant.write_fence == ctx.lease.op_fence
-                    && grant.target.member == ctx.lease.owner_member
-                    && grant.target.epoch == ctx.owner_epoch
-                    && match &ctx.quiescence_target {
-                        QuiescenceTarget::RetainedRuntime { .. }
-                            if ctx.lease.op_kind == MajorOpKind::ReviveSandbox =>
-                        {
-                            grant.target.runtime.generation == ctx.runtime_generation
-                                && ReceiverTarget::matches_revive_replacement(
-                                    ctx,
-                                    grant.target.handle.as_str(),
-                                    &grant.target.runtime.boot_id,
-                                    &grant.target.runtime.home_identity,
-                                )
-                        }
-                        QuiescenceTarget::RetainedRuntime { .. } => {
-                            ReceiverTarget::retained_operation(ctx).as_ref() == Some(&grant.target)
-                        }
-                        QuiescenceTarget::Allocation { .. }
-                            if ctx.lease.op_kind == MajorOpKind::UpdateSandboxImage =>
-                        {
-                            image_update_grant_generation_matches(
-                                ctx.lease.phase,
-                                ctx.runtime_generation,
-                                grant.target.runtime.generation,
-                            )
-                        }
-                        QuiescenceTarget::Allocation { .. } => {
-                            grant.target.runtime.generation == ctx.runtime_generation
-                        }
-                        QuiescenceTarget::AgentSlot { .. } => false,
-                    }
-            }
-            Self::Active {
-                sandbox,
-                observed_epoch,
-                ..
-            } => {
-                grant.write_fence > 0
-                    && grant.target.epoch >= *observed_epoch
-                    && ReceiverTarget::active(sandbox, &grant.target.member, grant.target.epoch)
-                        .is_some_and(|target| target == grant.target)
+            Self::Operation(ctx) => match &ctx.quiescence_target {
+                QuiescenceTarget::RetainedRuntime { .. }
+                    if ctx.lease.op_kind == MajorOpKind::ReviveSandbox =>
+                {
+                    grant.target.runtime.generation == ctx.runtime_generation
+                        && ReceiverTarget::matches_revive_replacement(
+                            ctx,
+                            grant.target.handle.as_str(),
+                            &grant.target.runtime.boot_id,
+                            &grant.target.runtime.home_identity,
+                        )
+                }
+                QuiescenceTarget::RetainedRuntime { .. } => {
+                    ReceiverTarget::retained_operation(ctx).as_ref() == Some(&grant.target)
+                }
+                QuiescenceTarget::Allocation { .. }
+                    if ctx.lease.op_kind == MajorOpKind::UpdateSandboxImage =>
+                {
+                    image_update_grant_generation_matches(
+                        ctx.lease.phase,
+                        ctx.runtime_generation,
+                        grant.target.runtime.generation,
+                    )
+                }
+                QuiescenceTarget::Allocation { .. } => {
+                    grant.target.runtime.generation == ctx.runtime_generation
+                }
+                QuiescenceTarget::AgentSlot { .. } => false,
+            },
+            Self::Active { sandbox, .. } => {
+                ReceiverTarget::active(sandbox, &grant.target.member, grant.target.epoch)
+                    .is_some_and(|target| target == grant.target)
             }
         }
     }
