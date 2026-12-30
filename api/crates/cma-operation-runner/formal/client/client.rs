@@ -720,3 +720,5 @@ pub fn check_concrete_removal_decode() {
 include!("workspace_client.rs");
 
 include!("removal_client.rs");
+
+include!("agent_create_end_client.rs");
