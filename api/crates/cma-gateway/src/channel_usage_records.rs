@@ -300,7 +300,7 @@ impl<'a> ChannelUsageRecords<'a> {
 }
 
 /// Build the exact predecessor and ascending page filters used by Channel history.
-// formal: blocked — Render the exclusive revision filter and optional predecessor to BSON. | mongodb::bson::doc! and the Layer 2 cursor decoder | rules::channel_usage::history_query proves the exact scope, exclusive revisions, predecessor and lookahead. | channel_usage_records::channel_usage_history_page_pins_predecessor_and_lookahead
+// formal: blocked — Render the exclusive revision filter and optional predecessor to BSON. | mongodb::bson::doc! | Layer 2 channel_history_cursor proves the exact optional revision and page bound; rules::channel_usage::history_query proves the scope, exclusive revisions, predecessor and lookahead. | channel_usage_records::channel_usage_history_page_pins_predecessor_and_lookahead
 pub fn history_documents(
     id: &AgentId,
     page: &PageRequest,
@@ -308,7 +308,7 @@ pub fn history_documents(
     usage_history_query(id, page).map(render_history_documents)
 }
 
-// formal: blocked — Decode the Layer 2 page cursor before constructing the query. | Layer 2 decimal cursor parsing | rules::channel_usage::history_query proves the signed revision and one-row lookahead after parsing. | channel_usage_records::channel_usage_history_page_pins_predecessor_and_lookahead
+// formal: core — Decode the unchanged page with Layer 2's proved channel_history_cursor, then use its revision with the submitted Agent and limit. Map a refused query to InvalidPage. | rules::channel_usage::history_query
 fn usage_history_query<'a>(
     id: &'a AgentId,
     page: &PageRequest,

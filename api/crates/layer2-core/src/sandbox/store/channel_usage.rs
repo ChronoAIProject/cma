@@ -1,4 +1,4 @@
-use super::{AgentProvenanceSnapshot, Page, PageRequest, SandboxStoreError};
+use super::{AgentProvenanceSnapshot, Page, PageRequest, SandboxStoreError, MAX_PAGE_SIZE};
 use crate::{sandbox::channel_usage::*, AgentId};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,17 +48,14 @@ pub trait AgentChannelUsageStore: Send + Sync {
     ) -> Result<(AgentChannelUsageSnapshot, Page<ChannelUsageEvent>), SandboxStoreError>;
 }
 
+// formal: core — Pass the request limit, shared maximum and exact optional cursor bytes. Map a refused page to InvalidPage. | sandbox::channel_usage::history_rules::channel_history_cursor
 pub fn channel_usage_cursor(page: &PageRequest) -> Result<u64, SandboxStoreError> {
-    PageRequest::new(page.limit, page.cursor.clone())?;
-    match page.cursor.as_deref() {
-        None => Ok(0),
-        Some(value) if !value.is_empty() && value.bytes().all(|c| c.is_ascii_digit()) => value
-            .parse::<u64>()
-            .ok()
-            .filter(|n| *n > 0 && *n <= i64::MAX as u64 && n.to_string() == value)
-            .ok_or(SandboxStoreError::InvalidPage),
-        Some(_) => Err(SandboxStoreError::InvalidPage),
-    }
+    history_rules::channel_history_cursor(
+        page.limit,
+        MAX_PAGE_SIZE,
+        page.cursor.as_deref().map(str::as_bytes),
+    )
+    .ok_or(SandboxStoreError::InvalidPage)
 }
 
 pub fn channel_usage_page(

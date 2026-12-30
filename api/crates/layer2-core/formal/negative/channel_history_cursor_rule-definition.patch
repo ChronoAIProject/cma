@@ -1,0 +1,7 @@
+--- a/src/sandbox/channel_usage/history_rules_spec.rs
++++ b/src/sandbox/channel_usage/history_rules_spec.rs
+@@ -56,3 +56,3 @@
+                     Some(revision) => decimal && 0 < revision <= i64::MAX
+-                        && decimal_cursor_prefix(bytes@, bytes@.len()) == Some(revision as int),
++                        && decimal_cursor_prefix(bytes@, bytes@.len()) is Some,
+                     None => !decimal,

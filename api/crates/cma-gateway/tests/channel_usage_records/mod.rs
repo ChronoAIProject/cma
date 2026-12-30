@@ -225,9 +225,35 @@ fn channel_usage_history_page_pins_predecessor_and_lookahead() {
             11,
         ),
     );
-    let invalid = PageRequest::new(1, Some("07".into())).unwrap();
+    let last = PageRequest {
+        limit: 200,
+        cursor: Some("9223372036854775807".into()),
+    };
     assert_eq!(
-        history_documents(&id, &invalid),
-        Err(SandboxStoreError::InvalidPage)
+        history_documents(&id, &last).unwrap(),
+        (
+            Some(doc! {"agent_id":"agent-one","revision":i64::MAX}),
+            doc! {"agent_id":"agent-one","revision":{"$gt":i64::MAX}},
+            201,
+        ),
     );
+    for cursor in ["", "0", "07", "+7", "-7", "7 ", "７", "9223372036854775808"] {
+        let invalid = PageRequest::new(1, Some(cursor.into())).unwrap();
+        assert_eq!(
+            history_documents(&id, &invalid),
+            Err(SandboxStoreError::InvalidPage),
+            "cursor {cursor:?}"
+        );
+    }
+    for limit in [0, 201] {
+        let invalid = PageRequest {
+            limit,
+            cursor: None,
+        };
+        assert_eq!(
+            history_documents(&id, &invalid),
+            Err(SandboxStoreError::InvalidPage),
+            "limit {limit}"
+        );
+    }
 }
