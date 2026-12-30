@@ -11,7 +11,7 @@ use crate::resource_access::{
 };
 use crate::{AgentId, SandboxId, WorkspaceId, WorktreeId};
 
-pub use super::admission::MAX_AGENT_ARTIFACTS;
+pub use cma_documents::agent_artifact_admission::MAX_AGENT_ARTIFACTS;
 pub use cma_documents::deliverable_reference::{valid_artifact_id, MAX_ARTIFACT_BYTES};
 
 /// Immutable retained ancestry. A recycled Agent or changed root identity must

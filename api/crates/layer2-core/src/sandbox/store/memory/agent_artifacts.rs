@@ -1,3 +1,5 @@
+use cma_documents::agent_artifact_admission::has_artifact_capacity;
+
 use super::*;
 use crate::resource_access::{ResourceAccessError, ResourceAccessStoreError};
 use crate::sandbox::agent_artifacts::*;

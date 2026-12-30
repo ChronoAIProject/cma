@@ -1,5 +1,6 @@
 use std::{sync::Arc, time::SystemTime};
 
+use cma_documents::agent_artifact_admission::valid_artifact_publication_key;
 use cma_documents::agent_artifact_policy::{validate_artifact_lookup, validate_artifact_page_row};
 use cma_documents::rules::{page_cursor, page_window};
 
@@ -66,7 +67,7 @@ impl AgentArtifactService {
     ) -> Result<AgentArtifactMetadata, ResourceAccessError> {
         let started_at = SystemTime::now();
         let deadline = tokio::time::Instant::now() + ArtifactPublication::LIFETIME;
-        if !super::admission::valid_artifact_publication_key(key) {
+        if !valid_artifact_publication_key(key.as_bytes()) {
             return Err(ResourceAccessStoreError::Invalid.into());
         }
         let bytes = body.content().map_err(ResourceAccessStoreError::from)?;

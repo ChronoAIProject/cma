@@ -2536,4 +2536,22 @@ pub fn check_artifact_page_row(id: &str) {
     assert(first == Ok(()) && repeated == Err(DocumentError::Corrupt)
         && wrong_binding == Err(DocumentError::Corrupt)); // checks artifact_page_row_result with check_artifact_page_row in artifact_point_lookup_and_lookahead_stay_in_scope
 }
+
+pub fn check_artifact_publication_key() {
+    use crate::agent_artifact_admission::valid_artifact_publication_key;
+    let space = valid_artifact_publication_key(b" ");
+    let utf8 = valid_artifact_publication_key(&[195, 169]);
+    let control = valid_artifact_publication_key(b"\x7f");
+    let empty = valid_artifact_publication_key(b"");
+    let oversized = valid_artifact_publication_key(&[97; 256]);
+    assert(space && utf8 && !control && !empty && !oversized); // checks artifact_publication_key_result with check_artifact_publication_key in artifact_publication_keys_allow_spaces_and_count_utf8_bytes
+}
+
+pub fn check_artifact_capacity() {
+    use crate::agent_artifact_admission::has_artifact_capacity;
+    let last_slot = has_artifact_capacity(255);
+    let full = has_artifact_capacity(256);
+    let maximum = has_artifact_capacity(u64::MAX);
+    assert(last_slot && !full && !maximum); // checks artifact_capacity_result with check_artifact_capacity in artifact_capacity_refuses_new_content_at_256
+}
 }

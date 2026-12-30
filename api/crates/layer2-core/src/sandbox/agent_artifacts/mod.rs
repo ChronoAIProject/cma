@@ -1,11 +1,9 @@
 //! Explicitly published immutable Agent artifacts. No paths, URLs or runtime
 //! homes can select content; resource grants authorize only this registry.
 
-mod admission;
 mod publication;
 mod service;
 mod types;
-pub use admission::has_artifact_capacity;
 pub use cma_documents::agent_artifact_requests::{
     AgentArtifactMetadata, ArtifactPageRequest, PublishAgentArtifact, MAX_ARTIFACT_PAGE,
 };

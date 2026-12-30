@@ -1,4 +1,5 @@
 use crate::store::transaction_terminal::GuardedTerminal as _;
+use cma_documents::agent_artifact_admission::has_artifact_capacity;
 use futures_util::TryStreamExt;
 use layer2_core::resource_access::{ResourceAccessError, ResourceAccessStoreError};
 use layer2_core::sandbox::agent_artifacts::*;
