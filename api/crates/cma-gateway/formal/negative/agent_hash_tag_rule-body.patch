@@ -1,0 +1,7 @@
+--- a/src/rules/provider_readback.rs
++++ b/src/rules/provider_readback.rs
+@@ -20,3 +20,3 @@
+ pub fn agent_hash_tag_end(hash: &str) -> Option<usize> {
+-    let tag: &[u8] = &[b's', b'h', b'a', b'2', b'5', b'6', b':'];
++    let tag: &[u8] = &[b's', b'h', b'a', b'2', b'5', b'6', b';'];
+     key_name_field(hash.as_bytes(), 0, tag)

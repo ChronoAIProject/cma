@@ -19,6 +19,7 @@ members = [
     "crates/cma-codex-acp",
     "crates/cma",
     "crates/cma-connections",
+    "crates/cma-gateway",
     "crates/cma-auth",
     "crates/cma-runtime-policy",
     "crates/cma-runtime-wire",

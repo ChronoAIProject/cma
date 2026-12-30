@@ -1277,7 +1277,7 @@ text = "Put protocol route selection and response projection at the public inter
 [[package.metadata.cma.use_when]]
 check = "callers"
 text = "Direct callers are limited to the packages listed here."
-crates = ["cma", "cma-connections", "cma-sandbox-ops"]
+crates = ["cma", "cma-connections", "cma-gateway", "cma-sandbox-ops"]
 
 [[package.metadata.cma.use_when]]
 check = "person"

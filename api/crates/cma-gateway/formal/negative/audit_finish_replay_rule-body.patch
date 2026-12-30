@@ -1,0 +1,7 @@
+--- a/src/rules/audit_admission.rs
++++ b/src/rules/audit_admission.rs
+@@ -116,3 +116,3 @@
+ ) -> bool {
+-    same_outcome && field_matches(stored, Some(expected))
++    same_outcome
+ }

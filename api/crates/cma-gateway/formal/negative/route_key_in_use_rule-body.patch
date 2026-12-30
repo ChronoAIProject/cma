@@ -1,0 +1,7 @@
+--- a/src/rules/provider_observation.rs
++++ b/src/rules/provider_observation.rs
+@@ -154,3 +154,3 @@
+     while index < routes.len() {
+-        if routes[index].agent_api_key_id.as_str() == key {
++        if routes[index].id.as_str() == key {
+             return true;

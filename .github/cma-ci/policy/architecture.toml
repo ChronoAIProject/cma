@@ -43,6 +43,7 @@ allow = [
     "cma-am-reporting",
     "cma-connections",
     "cma-effective-config",
+    "cma-gateway",
     "cma-kit-http",
     "cma-kit-mongo",
     "cma-kit-telemetry",
@@ -113,6 +114,14 @@ manifest = "api/crates/cma-effective-config/Cargo.toml"
 service = "shared"
 layer = "helper"
 allow = []
+
+[[packages]]
+id = "cma-gateway"
+name = "cma-gateway"
+manifest = "api/crates/cma-gateway/Cargo.toml"
+service = "agent-manager"
+layer = "helper"
+allow = ["cma-auth", "cma-kit-mongo", "cma-service-auth", "layer2-core"]
 
 [[packages]]
 id = "cma-journey-probe"
@@ -612,13 +621,13 @@ allow = ["cma-runtime-wire"]
 [[known]]
 rule = "service-isolation"
 path = [
-    { from = "cma", to = "cmaeg-core", kind = "dev", manifest = "api/crates/cma/Cargo.toml", line = 78 },
+    { from = "cma", to = "cmaeg-core", kind = "dev", manifest = "api/crates/cma/Cargo.toml", line = 80 },
 ]
 
 [[known]]
 rule = "service-isolation"
 path = [
-    { from = "cma", to = "cmaeg", kind = "dev", manifest = "api/crates/cma/Cargo.toml", line = 79, requested = ["test-support"] },
+    { from = "cma", to = "cmaeg", kind = "dev", manifest = "api/crates/cma/Cargo.toml", line = 81, requested = ["test-support"] },
 ]
 
 [[known]]
