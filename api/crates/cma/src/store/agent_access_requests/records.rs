@@ -19,3 +19,7 @@ pub(in crate::store) fn read(value: &Document) -> Result<AgentAccessRecord, Agen
 pub(in crate::store) fn document(record: &AgentAccessRecord) -> Result<Document, AgentAccessError> {
     core::document(record, DOCUMENT_SCHEMA_VERSION)
 }
+
+pub(in crate::store) fn lease_filter(lease: &AgentAccessLease, now: i64) -> Document {
+    core::lease_filter(lease, now, DOCUMENT_SCHEMA_VERSION)
+}
