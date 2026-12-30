@@ -627,10 +627,10 @@ pub fn check_membership_watch(previous: MembershipWatchState, candidate_live: bo
             assert(generation_increment <= 2);
             assert(generation_increment == 2 <==> previous is Expired);
             assert(previous is Unavailable ==> generation_increment == 1);
-            assert(previous is Live ==> generation_increment == if eligibility_changed { 1 } else { 0 });
+            assert(previous is Live ==> generation_increment == if eligibility_changed { 1u64 } else { 0u64 });
         }
         MembershipWatchPlan::Withdraw { generation_increment } => {
-            assert(generation_increment == if previous is Unavailable { 0 } else { 1 });
+            assert(generation_increment == if previous is Unavailable { 0u64 } else { 1u64 });
         }
     }
 }
