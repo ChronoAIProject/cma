@@ -63,8 +63,9 @@ pub fn channel_history_cursor(limit: u16, max_limit: u16, cursor: Option<&[u8]>)
     let mut end = 0;
     let mut value = 0_u64;
     #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant end <= bytes.len(), bytes@.len() > 0, b'1' <= bytes@[0] <= b'9',
-            end == 0 || value > 0,
+        invariant 0 < limit <= max_limit, cursor == Some(bytes),
+            end <= bytes.len(), bytes@.len() > 0, b'1' <= bytes@[0] <= b'9',
+            value <= i64::MAX, end == 0 || value > 0,
             decimal_cursor_prefix(bytes@, end as nat) == Some(value as int),
             forall |width: nat| width <= end ==> bounded_cursor_prefix(bytes@, width),
         decreases bytes.len() - end
@@ -76,6 +77,11 @@ pub fn channel_history_cursor(limit: u16, max_limit: u16, cursor: Option<&[u8]>)
             proof! {
                 assert(decimal_cursor_prefix(bytes@, (end + 1) as nat) is None);
                 assert(!bounded_cursor_prefix(bytes@, (end + 1) as nat));
+                assert(!(forall |width: nat| width <= bytes@.len() ==> bounded_cursor_prefix(bytes@, width))) by {
+                    if forall |width: nat| width <= bytes@.len() ==> bounded_cursor_prefix(bytes@, width) {
+                        assert(bounded_cursor_prefix(bytes@, (end + 1) as nat));
+                    }
+                };
             }
             return None;
         }
@@ -84,6 +90,11 @@ pub fn channel_history_cursor(limit: u16, max_limit: u16, cursor: Option<&[u8]>)
             proof! {
                 assert(decimal_cursor_prefix(bytes@, (end + 1) as nat) == Some(next as int));
                 assert(!bounded_cursor_prefix(bytes@, (end + 1) as nat));
+                assert(!(forall |width: nat| width <= bytes@.len() ==> bounded_cursor_prefix(bytes@, width))) by {
+                    if forall |width: nat| width <= bytes@.len() ==> bounded_cursor_prefix(bytes@, width) {
+                        assert(bounded_cursor_prefix(bytes@, (end + 1) as nat));
+                    }
+                };
             }
             return None;
         }
