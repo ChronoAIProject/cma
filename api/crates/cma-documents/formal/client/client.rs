@@ -652,6 +652,10 @@ pub fn check_select_revision(row: StoredRevision) {
     let sample = [row];
     let target = sample[0].metadata.revision;
     let result = select_revision(&sample, None, target);
+    proof {
+        assert(sample@ =~= seq![row]);
+        assert(sample@[0].metadata.revision == target);
+    }
     assert(result == Ok(0)); // checks select_revision_result with check_select_revision in select_revision_boundary
 }
 
@@ -3502,6 +3506,15 @@ pub fn check_artifact_publication_caller() {
     };
     let accepted = check_artifact_publication_caller(caller, caller, valid, actor);
     let refused = check_artifact_publication_caller(caller, other, valid, actor);
+    proof {
+        assert(caller.1@ =~= seq![1isize, 2]);
+        assert(other.1@ =~= seq![1isize, 3]);
+        assert(caller.1@ != other.1@);
+        assert forall|observed: ArtifactPublicationActor<'static>|
+            #[trigger] actor.ensures((), observed)
+            implies observed == ArtifactPublicationActor::Human("alice") by {};
+        assert(!valid.ensures((), false));
+    }
     assert(accepted && !refused); // checks artifact_publication_caller_result with check_artifact_publication_caller in artifact_publication_requires_matching_direct_custody_after_valid_request
 }
 
