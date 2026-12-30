@@ -24,6 +24,16 @@
         "lib"
       ],
       "features": []
+    },
+    {
+      "caller": "cma_operation_runner",
+      "caller_kind": "lib",
+      "alias": "cma_runtime_wire",
+      "package": "cma-runtime-wire",
+      "version": "0.1.0",
+      "library": "cma_runtime_wire",
+      "crate_types": ["lib"],
+      "features": []
     }
   ]
 }
