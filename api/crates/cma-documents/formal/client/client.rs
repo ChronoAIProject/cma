@@ -2369,6 +2369,52 @@ pub fn check_office_xml_size() {
     assert(limit && !too_large); // checks office_xml_size_result with check_office_xml_size in office_metadata_size_checks_the_exact_limit
 }
 
+pub fn check_office_element() {
+    use crate::media_rules::office_element;
+    let relationship = office_element(b"Relationship");
+    let declaration = office_element(b"Override");
+    let foreign = office_element(b"OverrideExtra");
+    assert(relationship is Relationship && declaration is Override && foreign is Other); // checks office_element_result with check_office_element in only_matching_office_packages_get_the_native_type
+}
+
+pub fn check_office_part_path(value: &[u8]) {
+    use crate::media_rules::office_part_path;
+    let path = office_part_path(value);
+    let doubled = office_part_path(b"//word/document.xml");
+    let plain = office_part_path(b"word/document.xml");
+    let ghost retained = if value@.len() > 0 && value@[0] == b'/' {
+        value@.subrange(1, value@.len() as int)
+    } else {
+        value@
+    };
+    assert(path@ == retained && doubled@ == b"/word/document.xml"@ && plain@ == b"word/document.xml"@); // checks office_part_path_result with check_office_part_path in only_matching_office_packages_get_the_native_type
+}
+
+pub fn check_office_override_entry() {
+    use crate::media_rules::office_override_entry;
+    let live = office_override_entry(b"/word/document.xml", b"word/document.xml");
+    let suffix = office_override_entry(b"/word/document.xml.extra", b"word/document.xml");
+    let unrooted = office_override_entry(b"word/document.xml", b"word/document.xml");
+    assert(live && !suffix && !unrooted); // checks office_override_entry_result with check_office_override_entry in only_matching_office_packages_get_the_native_type
+}
+
+pub fn check_office_declaration() {
+    use crate::media_rules::office_declaration;
+    let accepted = office_declaration(None, b"native", b"native");
+    let wrong = office_declaration(None, b"other", b"native");
+    let repeat = office_declaration(accepted, b"native", b"native");
+    assert(accepted is Some && wrong is None && repeat is None); // checks office_declaration_result with check_office_declaration in only_matching_office_packages_get_the_native_type
+}
+
+pub fn check_office_manifest() {
+    use crate::media_rules::{office_declaration, office_manifest};
+    let observed = office_declaration(None, b"native", b"native");
+    let accepted = office_manifest(Some(()), observed);
+    let unfinished = office_manifest(None, observed);
+    let absent = office_manifest(Some(()), None);
+    assert(accepted && !unfinished && !absent); // checks office_manifest_result with check_office_manifest in only_matching_office_packages_get_the_native_type
+}
+
 pub fn check_office_relation() {
     use crate::media_rules::{office_relation, RelationshipAction};
     let strict = b"http://purl.oclc.org/ooxml/officeDocument/relationships/officeDocument";

@@ -1,7 +1,8 @@
 use crate::media_rules::{
-    allowed_media, archive_magic, csv_records, csv_text, declared_office_part, inspect_media,
-    native_format, office_relation, office_target, office_xml_size, package_event, verified_media,
-    MediaInspection, NativeFormat, PackageAction, PackageEvent, RelationshipAction,
+    allowed_media, archive_magic, csv_records, csv_text, inspect_media,
+    native_format, office_declaration, office_element, office_manifest, office_override_entry, office_part_path,
+    office_relation, office_target, office_xml_size, package_event, verified_media,
+    MediaInspection, NativeFormat, OfficeElement, PackageAction, PackageEvent, RelationshipAction,
     MAX_OFFICE_XML_BYTES,
 };
 use cma_runtime_wire::agent_filesystem::valid_path;
@@ -105,11 +106,11 @@ fn read_xml_part(zip: &mut ZipArchive<Cursor<&[u8]>>, name: &str) -> Option<Vec<
     office_xml_size(xml.len() as u64).then_some(xml)
 }
 
-// formal: blocked — quick_xml::BytesStart::try_get_attribute supplies the relationship fields. cma_runtime_wire::agent_filesystem::valid_path supplies the canonical relative path verdict. office_relation and office_target enforce unique internal relationships and nonempty relative paths without URI escapes. | only_matching_office_packages_get_the_native_type
+// formal: core — quick_xml::BytesStart::try_get_attribute supplies the relationship fields. office_element chooses the exact tag and office_part_path normalizes one leading slash. office_relation and office_target gate the actual selected path. | media_rules::office_relation
 fn office_document_target(xml: &[u8]) -> Option<String> {
     let mut target = None;
     package_children(xml, b"Relationships", RELATIONSHIPS_NAMESPACE, |element| {
-        if element.local_name().as_ref() != b"Relationship" {
+        if office_element(element.local_name().as_ref()) != OfficeElement::Relationship {
             return Some(());
         }
         let relation = element.try_get_attribute("Type").ok()??;
@@ -126,8 +127,7 @@ fn office_document_target(xml: &[u8]) -> Option<String> {
             return None;
         }
         let entry = element.try_get_attribute("Target").ok()??;
-        let path = std::str::from_utf8(&entry.value).ok()?;
-        let path = path.strip_prefix('/').unwrap_or(path);
+        let path = std::str::from_utf8(office_part_path(&entry.value)).ok()?;
         if !office_target(path.as_bytes(), valid_path(path)) {
             return None;
         }
@@ -137,25 +137,22 @@ fn office_document_target(xml: &[u8]) -> Option<String> {
     target
 }
 
-// formal: blocked — quick_xml::BytesStart::try_get_attribute supplies each direct Override and its fields. declared_office_part requires a matching content type and refuses a repeated declaration of the same part. | only_matching_office_packages_get_the_native_type
+// formal: core — quick_xml::BytesStart::try_get_attribute supplies decoded fields. office_element and office_override_entry match the exact tag and part. office_declaration requires one matching content type, and office_manifest requires complete parsing. | media_rules::office_manifest
 fn declares_content_type(xml: &[u8], entry: &str, content_type: &[u8]) -> bool {
-    let mut matched = false;
+    let mut matched = None;
     let parsed = package_children(xml, b"Types", CONTENT_TYPES_NAMESPACE, |element| {
-        if element.local_name().as_ref() != b"Override" {
+        if office_element(element.local_name().as_ref()) != OfficeElement::Override {
             return Some(());
         }
         let part = element.try_get_attribute("PartName").ok()??;
-        if part.value.strip_prefix(b"/") != Some(entry.as_bytes()) {
+        if !office_override_entry(&part.value, entry.as_bytes()) {
             return Some(());
         }
         let declared = element.try_get_attribute("ContentType").ok()??;
-        if !declared_office_part(matched, declared.value.as_ref(), content_type) {
-            return None;
-        }
-        matched = true;
+        matched = Some(office_declaration(matched, declared.value.as_ref(), content_type)?);
         Some(())
     });
-    parsed.is_some() && matched
+    office_manifest(parsed, matched)
 }
 
 // formal: blocked — quick_xml::NsReader::read_resolved_event supplies decoded events and namespace bindings. package_event reduces each observation to a root, child or terminal action. | office_requires_one_closed_package_root

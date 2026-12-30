@@ -121,6 +121,70 @@ pub fn office_xml_size(bytes: u64) -> bool {
     bytes <= MAX_OFFICE_XML_BYTES
 }
 
+/// Rule — Visit only the literal relationship and content-override element names.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OfficeElement {
+    Relationship,
+    Override,
+    Other,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures office_element_result(name@, result)))]
+pub(crate) fn office_element(name: &[u8]) -> OfficeElement {
+    if name.len() == 12 && byte_prefix(name, b"Relationship") {
+        OfficeElement::Relationship
+    } else if name.len() == 8 && byte_prefix(name, b"Override") {
+        OfficeElement::Override
+    } else {
+        OfficeElement::Other
+    }
+}
+
+/// Rule — Remove at most one leading slash from a relationship target.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures office_part_path_result(raw@, result@)))]
+pub(crate) fn office_part_path(raw: &[u8]) -> &[u8] {
+    if !raw.is_empty() && raw[0] == b'/' {
+        &raw[1..raw.len()]
+    } else {
+        raw
+    }
+}
+
+/// Rule — The override identifies the selected archive entry with one literal leading slash.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures office_override_entry_result(part@, entry@, result)))]
+pub(crate) fn office_override_entry(part: &[u8], entry: &[u8]) -> bool {
+    if part.is_empty() || part[0] != b'/' {
+        return false;
+    }
+    let path = &part[1..part.len()];
+    path.len() == entry.len() && byte_prefix(path, entry)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub(crate) struct OfficeDeclaration(());
+
+/// Rule — Retain a matching declaration for the selected part exactly once.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures office_declaration_result(previous, actual@, expected@, result)))]
+pub(crate) fn office_declaration(
+    previous: Option<OfficeDeclaration>,
+    actual: &[u8],
+    expected: &[u8],
+) -> Option<OfficeDeclaration> {
+    if declared_office_part(previous.is_some(), actual, expected) {
+        Some(OfficeDeclaration(()))
+    } else {
+        None
+    }
+}
+
+/// Rule — Accept a declaration only when the root was parsed in full and the part matched.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures office_manifest_result(parsed, matched, result)))]
+pub(crate) fn office_manifest(parsed: Option<()>, matched: Option<OfficeDeclaration>) -> bool {
+    parsed.is_some() && matched.is_some()
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RelationshipAction {

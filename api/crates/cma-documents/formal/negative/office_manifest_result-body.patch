@@ -1,0 +1,7 @@
+--- a/src/media_rules.rs
++++ b/src/media_rules.rs
+@@ -184,3 +184,3 @@
+ pub(crate) fn office_manifest(parsed: Option<()>, matched: Option<OfficeDeclaration>) -> bool {
+-    parsed.is_some() && matched.is_some()
++    parsed.is_some() || matched.is_some()
+ }

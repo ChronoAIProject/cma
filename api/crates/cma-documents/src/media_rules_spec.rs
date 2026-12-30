@@ -61,6 +61,38 @@ pub open spec fn office_xml_size_result(bytes: u64, result: bool) -> bool {
     result == (bytes <= 65_536)
 }
 
+pub open spec fn office_element_result(name: Seq<u8>, result: OfficeElement) -> bool {
+    let relationship = exact_bytes(name, b"Relationship"@);
+    let declared = exact_bytes(name, b"Override"@);
+    &&& (result is Relationship) == relationship
+    &&& (result is Override) == declared
+    &&& (result is Other) == (!relationship && !declared)
+}
+
+pub open spec fn office_part_path_result(raw: Seq<u8>, result: Seq<u8>) -> bool {
+    result == if raw.len() > 0 && raw[0] == b'/' {
+        raw.subrange(1, raw.len() as int)
+    } else {
+        raw
+    }
+}
+
+pub open spec fn office_override_entry_result(part: Seq<u8>, entry: Seq<u8>, result: bool) -> bool {
+    result == (part.len() > 0 && part[0] == b'/'
+        && exact_bytes(part.subrange(1, part.len() as int), entry))
+}
+
+pub open spec fn office_declaration_result(
+    previous: Option<OfficeDeclaration>, actual: Seq<u8>, expected: Seq<u8>,
+    result: Option<OfficeDeclaration>,
+) -> bool {
+    (result is Some) == (previous is None && exact_bytes(actual, expected))
+}
+
+pub open spec fn office_manifest_result(parsed: Option<()>, matched: Option<OfficeDeclaration>, result: bool) -> bool {
+    result == (parsed is Some && matched is Some)
+}
+
 pub open spec fn office_relation_result(selected: bool, kind: &[u8], mode: Option<&[u8]>, result: RelationshipAction) -> bool {
     let main = exact_bytes(kind@, b"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument"@)
         || exact_bytes(kind@, b"http://purl.oclc.org/ooxml/officeDocument/relationships/officeDocument"@);
