@@ -114,6 +114,7 @@ async fn snapshot_presence_probe_preserves_commands_and_order() {
 async fn snapshot_presence_probe_refuses_catalog_or_database_mismatch() {
     assert!(catalog_matches(&["alerts", "zones"], &["zones", "alerts"]));
     assert!(!catalog_matches(&["alerts", "zones"], &["alerts"]));
+    assert!(catalog_matches(&["alerts", "zones"], &["alerts", "alerts"]));
     assert!(!catalog_matches(
         &["alerts", "zones"],
         &["alerts", "foreign"]
@@ -200,6 +201,59 @@ async fn snapshot_presence_probe_refuses_invalid_result_rows() {
             assert_eq!(command.keys().next().map(String::as_str), Some(expected));
         }
         assert!(commands.try_recv().is_err());
+    }
+    peer.abort();
+    assert!(peer.await.unwrap_err().is_cancelled());
+}
+
+#[tokio::test]
+async fn snapshot_presence_probe_refuses_driver_errors_and_partial_cursor_results() {
+    let refusal = doc! {
+        "ok": 0, "code": 2, "codeName": "BadValue", "errmsg": "fixture refusal",
+    };
+    let (address, mut commands, peer) = start_peer([
+        refusal.clone(),
+        catalog(&["alerts", "zones"]),
+        refusal.clone(),
+        catalog(&["alerts", "zones"]),
+        doc! {
+            "ok": 1,
+            "cursor": {
+                "id": 91_i64, "ns": "presence_fixture.zones",
+                "firstBatch": [{"probe": 0_i64}],
+            },
+        },
+        refusal,
+        doc! {
+            "ok": 1,
+            "cursorsKilled": [91_i64], "cursorsNotFound": [],
+            "cursorsAlive": [], "cursorsUnknown": [],
+        },
+    ])
+    .await;
+    let db = client(address).await.database("presence_fixture");
+    let zones = db.collection("zones");
+    let alerts = db.collection("alerts");
+    let requests = [
+        PresenceQuery {
+            collection: &zones,
+            filter: &doc! {},
+        },
+        PresenceQuery {
+            collection: &alerts,
+            filter: &doc! {},
+        },
+    ];
+    for expected in [
+        &["listCollections"][..],
+        &["listCollections", "aggregate"],
+        &["listCollections", "aggregate", "getMore"],
+    ] {
+        assert_eq!(probe(&requests, None, DEADLINE).await, None);
+        for name in expected {
+            let command = commands.try_recv().unwrap();
+            assert_eq!(command.keys().next().map(String::as_str), Some(*name));
+        }
     }
     peer.abort();
     assert!(peer.await.unwrap_err().is_cancelled());
