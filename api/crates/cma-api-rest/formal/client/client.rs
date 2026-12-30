@@ -389,13 +389,13 @@ pub fn check_activity_projection(route: &[u8], code: &str)
         return;
     };
     assert(keep_channel && status == Some(599) && outcome == OutcomeCodeEdit::Status(599));
-    assert(keep_route == (route.len() > 0 && route@[0] == b'/'
+    assert(keep_route == (route.len() > 0 && route@[0] == b'/' // checks route_template_rule with check_activity_projection in activity_request_plan_preserves_refusal_order_and_public_fields
         && forall|i: int| 0 <= i < route.len() ==> {
             let byte = #[trigger] route@[i];
             b'A' <= byte <= b'Z' || b'a' <= byte <= b'z' || b'0' <= byte <= b'9'
                 || byte == b'{' || byte == b'}' || byte == b'*' || byte == b'.'
                 || byte == b'-' || byte == b'_' || byte == b'/'
-        })); // checks route_template_rule with check_activity_projection in activity_request_plan_preserves_refusal_order_and_public_fields
+        }));
 }
 
 pub fn check_ticket_resource(expires_after_now: bool, stored: &str, requested: &str) {
@@ -446,9 +446,9 @@ pub fn check_entry_cookie() {
     let secure = cma_api_rest::entry_cookie_attributes(true, true);
     let expire = cma_api_rest::entry_cookie_attributes(true, false);
     let insecure = cma_api_rest::entry_cookie_attributes(false, true);
-    assert(secure == ("__Host-", "; Secure", 600u64)
+    assert(secure == ("__Host-", "; Secure", 600u64) // checks entry_cookie_rule with check_entry_cookie in trigger_entry_intent_retains_consent_time_and_cookie_attributes
         && expire == ("__Host-", "; Secure", 0u64)
-        && insecure == ("", "", 600u64)); // checks entry_cookie_rule with check_entry_cookie in trigger_entry_intent_retains_consent_time_and_cookie_attributes
+        && insecure == ("", "", 600u64));
 }
 
 pub fn check_transcript_continuation() {
@@ -474,9 +474,9 @@ pub fn check_launch_subject(subject: &str, authenticated: &str)
     let valid = cma_api_rest::verify_launch_subject(subject, subject, true);
     let mismatch = cma_api_rest::verify_launch_subject(subject, authenticated, true);
     let invalid = cma_api_rest::verify_launch_subject(subject, authenticated, false);
-    assert(valid is Ok
+    assert(valid is Ok // checks launch_subject_rule with check_launch_subject in request_custody_keeps_refusal_precedence_and_store_results
         && mismatch == Err(cma_api_rest::ExpectedSubjectError::Mismatch)
-        && invalid == Err(cma_api_rest::ExpectedSubjectError::Invalid)); // checks launch_subject_rule with check_launch_subject in request_custody_keeps_refusal_precedence_and_store_results
+        && invalid == Err(cma_api_rest::ExpectedSubjectError::Invalid));
 }
 
 pub fn check_creation_binding() {
@@ -506,8 +506,8 @@ pub fn check_creation_key(key: &[u8]) {
     use cma_api_rest::creation_key::parse_creation_key;
     let fields = parse_creation_key(key);
     if let Some(fields) = fields {
-        assert(fields.epoch@ == key@.subrange(5, 37)
-            && fields.binding@ == key@.subrange(key.len() as int - 64, key.len() as int)); // checks creation_key_rule with check_creation_key in covered_creation_keys_require_exact_parts_and_canonical_days
+        assert(fields.epoch@ == key@.subrange(5, 37) // checks creation_key_rule with check_creation_key in covered_creation_keys_require_exact_parts_and_canonical_days
+            && fields.binding@ == key@.subrange(key.len() as int - 64, key.len() as int));
     }
 }
 
@@ -527,14 +527,14 @@ pub fn check_creation_lookup(facts: cma_api_rest::creation_key::LookupFacts) {
 
 pub fn check_request_id(bytes: &[u8]) {
     let valid = cma_api_rest::canonical_request_id(bytes);
-    assert(valid == (bytes.len() == 36 && forall|i: int| 0 <= i < 36 ==> {
+    assert(valid == (bytes.len() == 36 && forall|i: int| 0 <= i < 36 ==> { // checks canonical_request_id_rule with check_request_id in canonical_request_id_preserves_exact_uuid_spelling
         let byte = #[trigger] bytes@[i];
         if i == 8 || i == 13 || i == 18 || i == 23 {
             byte == b'-'
         } else {
             b'0' <= byte <= b'9' || b'a' <= byte <= b'f'
         }
-    })); // checks canonical_request_id_rule with check_request_id in canonical_request_id_preserves_exact_uuid_spelling
+    }));
 }
 
 pub fn check_model_lineage(
@@ -552,8 +552,8 @@ pub fn check_worker_input(digest: &[u8]) {
     use cma_api_rest::{worker_digest_request, WorkerRequestError};
     let absent_authority = worker_digest_request(false, Some(digest));
     let invalid = worker_digest_request(true, None);
-    assert(absent_authority == Err(WorkerRequestError::AuthenticationRequired)
-        && invalid == Err(WorkerRequestError::InvalidDigest)); // checks worker_input_rule with check_worker_input in request_custody_keeps_refusal_precedence_and_store_results
+    assert(absent_authority == Err(WorkerRequestError::AuthenticationRequired) // checks worker_input_rule with check_worker_input in request_custody_keeps_refusal_precedence_and_store_results
+        && invalid == Err(WorkerRequestError::InvalidDigest));
 }
 
 
@@ -563,10 +563,10 @@ pub fn check_reservation(bytes: &[u8]) {
     let fenced = reservation_action(Reservation::<&[u8]>::RecoveryRequired);
     let reused = reservation_action(Reservation::<&[u8]>::FingerprintMismatch);
     let replay = reservation_action(Reservation::Complete(bytes));
-    assert(pending == ReservationAction::Fenced(IdempotencyProblem::Pending)
+    assert(pending == ReservationAction::Fenced(IdempotencyProblem::Pending) // checks reservation_action_rule with check_reservation in idempotency_replay_does_not_reexecute_fenced_operations
         && fenced == ReservationAction::Fenced(IdempotencyProblem::RecoveryRequired)
         && reused == ReservationAction::Refuse(IdempotencyProblem::Reused)
-        && replay == ReservationAction::Replay(bytes)); // checks reservation_action_rule with check_reservation in idempotency_replay_does_not_reexecute_fenced_operations
+        && replay == ReservationAction::Replay(bytes));
 }
 
 
@@ -588,8 +588,8 @@ pub fn check_model_availability(deleted: bool, retiring: bool, live: bool, activ
     let hidden = model_availability(false, true, true, true, false);
     let capture_in_progress = model_availability(false, false, true, true, true);
     let ready_to_probe = model_availability(false, false, true, true, false);
-    assert(hidden == ModelAvailability::Hidden && capture_in_progress == ModelAvailability::ReadOnly
-        && ready_to_probe == ModelAvailability::Probe); // checks availability_rule with check_model_availability in model_lineage_rejects_changed_owner_and_credentials
+    assert(hidden == ModelAvailability::Hidden && capture_in_progress == ModelAvailability::ReadOnly // checks availability_rule with check_model_availability in model_lineage_rejects_changed_owner_and_credentials
+        && ready_to_probe == ModelAvailability::Probe);
     let availability = model_availability(deleted, retiring, live, active, capturing);
     assert((availability is Hidden) <==> deleted || retiring);
     assert((availability is Probe) <==> !deleted && !retiring && live && active && !capturing);
@@ -623,8 +623,8 @@ pub fn check_profile_page(limit: Option<u16>, empty_cursor: bool) {
 
 pub fn check_public_trigger(id: &[u8]) {
     let accepted = cma_api_rest::public_trigger_id(id);
-    assert(accepted ==> id.len() >= 4 && id@[0] == b'p' && id@[1] == b'u'
-        && id@[2] == b'b' && id@[3] == b'_'); // checks public_trigger_rule with check_public_trigger in trigger_entry_intent_retains_consent_time_and_cookie_attributes
+    assert(accepted ==> id.len() >= 4 && id@[0] == b'p' && id@[1] == b'u' // checks public_trigger_rule with check_public_trigger in trigger_entry_intent_retains_consent_time_and_cookie_attributes
+        && id@[2] == b'b' && id@[3] == b'_');
 
     let public = cma_api_rest::public_trigger_id(&[b'p', b'u', b'b', b'_']);
     let placement = cma_api_rest::public_trigger_id(&[b'p', b'l', b'c', b'_']);
@@ -633,8 +633,8 @@ pub fn check_public_trigger(id: &[u8]) {
 
 pub fn check_entry_ids(public_id: &[u8], placement_id: &[u8]) {
     let accepted = cma_api_rest::entry_ids(public_id, placement_id);
-    assert(accepted ==> public_id.len() >= 4 && placement_id.len() >= 4
-        && public_id@[2] == b'b' && placement_id@[2] == b'c'); // checks entry_ids_rule with check_entry_ids in trigger_entry_intent_retains_consent_time_and_cookie_attributes
+    assert(accepted ==> public_id.len() >= 4 && placement_id.len() >= 4 // checks entry_ids_rule with check_entry_ids in trigger_entry_intent_retains_consent_time_and_cookie_attributes
+        && public_id@[2] == b'b' && placement_id@[2] == b'c');
 
     let valid = cma_api_rest::entry_ids(&[b'p', b'u', b'b', b'_'], &[b'p', b'l', b'c', b'_']);
     let wrong = cma_api_rest::entry_ids(&[b'p', b'u', b'b', b'_'], &[b'p', b'u', b'b', b'_']);
@@ -664,8 +664,8 @@ pub fn check_normalized_id(bytes: &[u8]) {
 
 pub fn check_prefer(field: &[u8], token: &[u8]) {
     let accepted = cma_api_rest::prefer_field_matches(field, token);
-    assert(accepted ==> exists|a: int, b: int| #[trigger] cma_api_rest::preference::member(field@, a, b)
-        && cma_api_rest::preference::matches_token(field@.subrange(a, b), token@)); // checks prefer_rule with check_prefer in request_preferences_match_exact_public_tokens
+    assert(accepted ==> exists|a: int, b: int| #[trigger] cma_api_rest::preference::member(field@, a, b) // checks prefer_rule with check_prefer in request_preferences_match_exact_public_tokens
+        && cma_api_rest::preference::matches_token(field@.subrange(a, b), token@));
 
     let field: &[u8] = &[b'w'];
     let accepted = cma_api_rest::prefer_field_matches(field, field);
