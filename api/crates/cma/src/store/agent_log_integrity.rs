@@ -1,6 +1,7 @@
 //! Bounded, complete-snapshot validation for Mongo agent logs.
 
 use super::agent_log_telemetry::ScanCaller;
+use cma_core_store::agent_log_reader_rules::{legacy_append_fits, permits_legacy_integrity_carry};
 use layer2_core::ids::AgentId;
 use layer2_core::sandbox::store::{SandboxStoreError, MAX_AGENT_LOG_BATCH_SIZE};
 use layer2_core::sandbox::{Agent, AgentLogEntry};
@@ -158,13 +159,19 @@ pub(super) fn carry_integrity_for_revision(
     let Some(mut integrity) = parse_integrity(current_row)? else {
         return Ok(());
     };
-    if integrity.bound_agent_revision != current.revision
-        || integrity.history_identity != history_identity(current)
-        || history_identity(current) != history_identity(next)
-        || current.conversation != next.conversation
-        || integrity.head_seq != current.conversation.last_seq
-        || integrity.semantic.through_seq != current.conversation.last_seq
-    {
+    let same_history = integrity.bound_agent_revision == current.revision
+        && integrity.history_identity == history_identity(current)
+        && history_identity(current) == history_identity(next);
+    if !permits_legacy_integrity_carry(
+        (
+            integrity.bound_agent_revision,
+            integrity.head_seq,
+            integrity.semantic.through_seq,
+        ),
+        (current.revision, current.conversation.last_seq),
+        same_history,
+        same_history && current.conversation == next.conversation,
+    ) {
         return Ok(());
     }
     integrity.bound_agent_revision = next.revision;
@@ -332,13 +339,11 @@ fn capacity_allows(
     pending_bytes: usize,
     capacity: AppendCapacity,
 ) -> bool {
-    let (max_count, max_bytes) = capacity.limits();
-    existing_count
-        .checked_add(pending_count)
-        .is_some_and(|count| count <= max_count)
-        && existing_bytes
-            .checked_add(pending_bytes)
-            .is_some_and(|bytes| bytes <= max_bytes)
+    legacy_append_fits(
+        (existing_count, existing_bytes),
+        (pending_count, pending_bytes),
+        capacity.limits(),
+    )
 }
 
 fn capacity_error() -> SandboxStoreError {

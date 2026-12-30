@@ -294,3 +294,113 @@ fn captured_head_and_legacy_scan_retain_exact_bounds() {
     assert!(!next_legacy_row(3, 4, 3));
     assert!(!next_legacy_row(u64::MAX, 0, u64::MAX));
 }
+
+#[test]
+fn legacy_integrity_record_preserves_wire_and_refusals() {
+    use cma_core_store::agent_log_storage::{parse_integrity, LogIntegrity, INTEGRITY_FIELD};
+    use layer2_core::sandbox::{store::SandboxStoreError, AgentLogCheckpoint};
+    use mongodb::bson::{serialize_to_document, spec::BinarySubtype, Binary};
+
+    let generic = |byte| Binary {
+        subtype: BinarySubtype::Generic,
+        bytes: vec![byte; 32],
+    };
+    let checkpoint = AgentLogCheckpoint::empty();
+    let record = LogIntegrity {
+        head_seq: 0,
+        entry_count: 0,
+        encoded_bytes: 0,
+        head_hash: [0; 32],
+        bound_agent_revision: 17,
+        history_identity: [7; 32],
+        semantic: checkpoint.clone(),
+    };
+    let block = record.to_document().unwrap();
+    assert_eq!(
+        block,
+        doc! {
+            "format": 1_i64,
+            "head_seq": 0_i64,
+            "head_hash": generic(0),
+            "entry_count": 0_i64,
+            "encoded_bytes": 0_i64,
+            "bound_agent_revision": 17_i64,
+            "history_identity": generic(7),
+            "semantic_checkpoint_v1": serialize_to_document(&checkpoint).unwrap(),
+        }
+    );
+    let root = |value| doc! { (INTEGRITY_FIELD): value };
+    assert_eq!(parse_integrity(&root(block.clone())).unwrap(), Some(record));
+    assert!(parse_integrity(&doc! {}).unwrap().is_none());
+    assert!(parse_integrity(&root(doc! { "format": 2_i64 }))
+        .unwrap()
+        .is_none());
+    assert!(matches!(parse_integrity(&root(doc! { "format": 1 })),
+        Err(SandboxStoreError::Corrupt(message)) if message.starts_with("format: ")));
+    let mut invalid = block.clone();
+    invalid.insert("head_seq", -1_i64);
+    invalid.insert("head_hash", Bson::Null);
+    assert_eq!(
+        parse_integrity(&root(invalid)),
+        Err(SandboxStoreError::Corrupt(
+            "agent log integrity head sequence must not be negative".into(),
+        ))
+    );
+    let mut malformed_hash = block.clone();
+    malformed_hash.insert(
+        "history_identity",
+        Binary {
+            subtype: BinarySubtype::Uuid,
+            ..generic(7)
+        },
+    );
+    assert_eq!(
+        parse_integrity(&root(malformed_hash)),
+        Err(SandboxStoreError::Corrupt(
+            "integrity field history_identity has invalid length".into(),
+        ))
+    );
+    let mut unsupported_checkpoint = block;
+    unsupported_checkpoint
+        .get_document_mut("semantic_checkpoint_v1")
+        .unwrap()
+        .insert("format", 2);
+    assert_eq!(
+        parse_integrity(&root(unsupported_checkpoint)),
+        Err(SandboxStoreError::Corrupt(
+            "unsupported semantic checkpoint format".into(),
+        ))
+    );
+}
+
+#[test]
+fn legacy_integrity_carry_and_append_preserve_exact_limits() {
+    use cma_core_store::agent_log_reader_rules::{
+        legacy_append_fits, permits_legacy_integrity_carry,
+    };
+    let proof = (9, 77, 77);
+    assert!(permits_legacy_integrity_carry(proof, (9, 77), true, true));
+    assert!(!permits_legacy_integrity_carry(proof, (10, 77), true, true));
+    assert!(!permits_legacy_integrity_carry(proof, (9, 76), true, true));
+    assert!(!permits_legacy_integrity_carry(proof, (9, 77), true, false));
+    assert!(!permits_legacy_integrity_carry(proof, (9, 77), false, true));
+    assert!(!permits_legacy_integrity_carry(
+        (9, 77, 76),
+        (9, 77),
+        true,
+        true
+    ));
+    assert!(legacy_append_fits((8, 70), (2, 30), (10, 100)));
+    assert!(!legacy_append_fits((8, 70), (3, 30), (10, 100)));
+    assert!(!legacy_append_fits((8, 70), (2, 31), (10, 100)));
+    assert!(!legacy_append_fits(
+        (u64::MAX, 0),
+        (1, 0),
+        (u64::MAX, usize::MAX)
+    ));
+    assert!(!legacy_append_fits(
+        (0, usize::MAX),
+        (0, 1),
+        (u64::MAX, usize::MAX)
+    ));
+}

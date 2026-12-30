@@ -360,3 +360,43 @@ pub fn legacy_scan_limit(max_entries: u64) -> i64 {
 pub fn next_legacy_row(consumed: u64, sequence: u64, head: u64) -> bool {
     consumed.checked_add(1) == Some(sequence) && sequence <= head
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const INTEGRITY_FORMAT: i64 = 1;
+
+/// Only the original signed metadata format is interpreted as a legacy proof.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures legacy_integrity_format(version, r)))]
+pub fn supports_legacy_integrity(version: i64) -> bool {
+    version == INTEGRITY_FORMAT
+}
+
+/// The existing log and the pending append must fit both independent limits.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures legacy_append_capacity(existing, pending, limits, r)))]
+pub fn legacy_append_fits(
+    existing: (u64, usize),
+    pending: (u64, usize),
+    limits: (u64, usize),
+) -> bool {
+    existing
+        .0
+        .checked_add(pending.0)
+        .is_some_and(|count| count <= limits.0)
+        && bounded_read_bytes(existing.1, pending.1, limits.1).is_some()
+}
+
+/// A revision-only mutation may carry proof only for the exact retained history and cursor.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures legacy_integrity_carry(proof, current, same_history, same_conversation, r)))]
+pub fn permits_legacy_integrity_carry(
+    proof: (u64, u64, u64),
+    current: (u64, u64),
+    same_history: bool,
+    same_conversation: bool,
+) -> bool {
+    let (revision, head, through) = proof;
+    let (current_revision, current_head) = current;
+    revision == current_revision
+        && same_history
+        && same_conversation
+        && head == current_head
+        && through == current_head
+}

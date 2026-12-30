@@ -172,4 +172,22 @@ pub open spec fn next_legacy_source_row(consumed: u64, sequence: u64, head: u64,
     result == (sequence as int - consumed as int == 1 && sequence <= head)
 }
 
+pub open spec fn legacy_integrity_format(version: i64, result: bool) -> bool {
+    result == (version == 1)
+}
+
+pub open spec fn legacy_append_capacity(existing: (u64, usize), pending: (u64, usize),
+    limits: (u64, usize), result: bool) -> bool {
+    let (rows, bytes) = existing;
+    let (added_rows, added_bytes) = pending;
+    let (max_rows, max_bytes) = limits;
+    result == (rows as int + added_rows as int <= max_rows && bytes as int + added_bytes as int <= max_bytes)
+}
+
+pub open spec fn legacy_integrity_carry(proof: (u64, u64, u64), current: (u64, u64),
+    same_history: bool, same_conversation: bool, result: bool) -> bool {
+    let (revision, head) = current;
+    result == (proof == (revision, head, head) && (same_history, same_conversation) == (true, true))
+}
+
 }

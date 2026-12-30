@@ -5,7 +5,8 @@ use layer2_core::sandbox::{store::SandboxStoreError, AgentLogCheckpoint};
 use mongodb::bson::{doc, Binary, Bson, Document};
 
 pub const INTEGRITY_FIELD: &str = "agent_log_integrity_v1";
-pub const INTEGRITY_FORMAT: i64 = 1;
+use crate::agent_log_reader_rules::supports_legacy_integrity;
+pub use crate::agent_log_reader_rules::INTEGRITY_FORMAT;
 pub const INTEGRITY_HASH_BYTES: usize = 32;
 const SEMANTIC_FIELD: &str = "semantic_checkpoint_v1";
 
@@ -21,6 +22,7 @@ pub struct LogIntegrity {
 }
 
 impl LogIntegrity {
+    // formal: blocked — Serialize the original signed BSON fields and checkpoint in order. | BSON and Serde | agent_log_strand_c::legacy_integrity_record_preserves_wire_and_refusals
     pub fn to_document(&self) -> Result<Document, SandboxStoreError> {
         Ok(doc! {
             "format": INTEGRITY_FORMAT,
@@ -53,6 +55,7 @@ impl LogIntegrity {
     }
 }
 
+// formal: blocked — Decode the versioned record in the original refusal order. | BSON and domain checkpoint | agent_log_strand_c::legacy_integrity_record_preserves_wire_and_refusals
 pub fn parse_integrity(document: &Document) -> Result<Option<LogIntegrity>, SandboxStoreError> {
     let Some(value) = document.get(INTEGRITY_FIELD) else {
         return Ok(None);
@@ -61,7 +64,7 @@ pub fn parse_integrity(document: &Document) -> Result<Option<LogIntegrity>, Sand
         SandboxStoreError::Corrupt("agent log integrity is not a document".into())
     })?;
     let format = i64_value(block, "format")?;
-    if format != INTEGRITY_FORMAT {
+    if !supports_legacy_integrity(format) {
         return Ok(None);
     }
     let head_seq = unsigned(
@@ -104,12 +107,14 @@ pub fn parse_integrity(document: &Document) -> Result<Option<LogIntegrity>, Sand
     }))
 }
 
+// formal: blocked — Read the signed 64-bit BSON field and preserve the driver error text. | BSON | agent_log_strand_c::legacy_integrity_record_preserves_wire_and_refusals
 fn i64_value(document: &Document, field: &str) -> Result<i64, SandboxStoreError> {
     document
         .get_i64(field)
         .map_err(|error| SandboxStoreError::Corrupt(format!("{field}: {error}")))
 }
 
+// formal: core — Parse the original generic binary field or report its stored-shape error. | BSON boundary | Read the subtype and length from the BSON value. | rules::segment_digest_shape
 fn hash_value(
     document: &Document,
     field: &str,
@@ -122,9 +127,10 @@ fn hash_value(
             "integrity field {field} is not binary"
         )));
     };
-    if binary.bytes.len() != INTEGRITY_HASH_BYTES
-        || binary.subtype != mongodb::bson::spec::BinarySubtype::Generic
-    {
+    if !crate::rules::segment_digest_shape(
+        binary.subtype == mongodb::bson::spec::BinarySubtype::Generic,
+        binary.bytes.len(),
+    ) {
         return Err(SandboxStoreError::Corrupt(format!(
             "integrity field {field} has invalid length"
         )));
@@ -134,6 +140,7 @@ fn hash_value(
     Ok(output)
 }
 
+// formal: blocked — Decode and validate the retained domain checkpoint. | BSON and domain checkpoint | agent_log_strand_c::legacy_integrity_record_preserves_wire_and_refusals
 pub fn parse_semantic(document: &Document) -> Result<AgentLogCheckpoint, SandboxStoreError> {
     let checkpoint: AgentLogCheckpoint = mongodb::bson::deserialize_from_document(document.clone())
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;

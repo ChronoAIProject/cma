@@ -252,4 +252,29 @@ pub fn check_next_legacy_source_row() {
     assert(exact && !gap && !over && !wrapped); // checks next_legacy_source_row with agent_log_reader_rules_client::check_next_legacy_source_row in agent_log_strand_c::captured_head_and_legacy_scan_retain_exact_bounds
 }
 
+pub fn check_legacy_integrity_format() {
+    let original = supports_legacy_integrity(1);
+    let future = supports_legacy_integrity(2);
+    let invalid = supports_legacy_integrity(-1);
+    assert(original && !future && !invalid); // checks legacy_integrity_format with agent_log_reader_rules_client::check_legacy_integrity_format in agent_log_strand_c::legacy_integrity_record_preserves_wire_and_refusals
+}
+
+pub fn check_legacy_append_capacity(existing: (u64, usize), pending: (u64, usize), caps: (u64, usize)) {
+    let result = legacy_append_fits(existing, pending, caps);
+    let fits = legacy_append_fits((8, 70), (2, 30), (10, 100));
+    let extra_row = legacy_append_fits((8, 70), (3, 30), (10, 100));
+    let extra_byte = legacy_append_fits((8, 70), (2, 31), (10, 100));
+    let overflow = legacy_append_fits((u64::MAX, 0), (1, 0), (u64::MAX, usize::MAX));
+    assert((result ==> existing.0 as int + pending.0 as int <= caps.0 && existing.1 as int + pending.1 as int <= caps.1) && fits && !extra_row && !extra_byte && !overflow); // checks legacy_append_capacity with agent_log_reader_rules_client::check_legacy_append_capacity in agent_log_strand_c::legacy_integrity_carry_and_append_preserve_exact_limits
+}
+
+pub fn check_legacy_integrity_carry() {
+    let same = permits_legacy_integrity_carry((9, 77, 77), (9, 77), true, true);
+    let old = permits_legacy_integrity_carry((8, 77, 77), (9, 77), true, true);
+    let short = permits_legacy_integrity_carry((9, 77, 76), (9, 77), true, true);
+    let foreign = permits_legacy_integrity_carry((9, 77, 77), (9, 77), false, true);
+    let different_conversation = permits_legacy_integrity_carry((9, 77, 77), (9, 77), true, false);
+    assert(same && !old && !short && !foreign && !different_conversation); // checks legacy_integrity_carry with agent_log_reader_rules_client::check_legacy_integrity_carry in agent_log_strand_c::legacy_integrity_carry_and_append_preserve_exact_limits
+}
+
 }
