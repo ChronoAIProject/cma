@@ -15,6 +15,12 @@ use crate::{
     agent_log_segments::{EVIDENCE, HEADS, MAX_ENTRIES, PROJECTIONS},
 };
 
+mod legacy_integrity;
+pub use legacy_integrity::{
+    parse_integrity, parse_semantic, LogIntegrity, INTEGRITY_FIELD, INTEGRITY_FORMAT,
+    INTEGRITY_HASH_BYTES,
+};
+
 /// Retain an Agent if its aggregate or any per-Agent segment sidecar carries
 /// new-format evidence. The caller supplies its existing collection handles.
 // formal: blocked — Read the aggregate and per-Agent sidecars in the supplied session. | BSON and MongoDB driver | agent_log_strand_c::sidecar_retention_probes_only_per_agent_collections

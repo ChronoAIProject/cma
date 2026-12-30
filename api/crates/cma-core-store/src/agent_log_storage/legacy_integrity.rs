@@ -1,0 +1,142 @@
+//! BSON representation of the legacy Agent log integrity checkpoint.
+
+use cma_kit_mongo::{signed, unsigned};
+use layer2_core::sandbox::{store::SandboxStoreError, AgentLogCheckpoint};
+use mongodb::bson::{doc, Binary, Bson, Document};
+
+pub const INTEGRITY_FIELD: &str = "agent_log_integrity_v1";
+pub const INTEGRITY_FORMAT: i64 = 1;
+pub const INTEGRITY_HASH_BYTES: usize = 32;
+const SEMANTIC_FIELD: &str = "semantic_checkpoint_v1";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LogIntegrity {
+    pub head_seq: u64,
+    pub entry_count: u64,
+    pub encoded_bytes: usize,
+    pub head_hash: [u8; INTEGRITY_HASH_BYTES],
+    pub bound_agent_revision: u64,
+    pub history_identity: [u8; INTEGRITY_HASH_BYTES],
+    pub semantic: AgentLogCheckpoint,
+}
+
+impl LogIntegrity {
+    pub fn to_document(&self) -> Result<Document, SandboxStoreError> {
+        Ok(doc! {
+            "format": INTEGRITY_FORMAT,
+            "head_seq": signed(self.head_seq, "agent log integrity head sequence")
+                .map_err(SandboxStoreError::Corrupt)?,
+            "head_hash": Bson::Binary(Binary {
+                subtype: mongodb::bson::spec::BinarySubtype::Generic,
+                bytes: self.head_hash.to_vec(),
+            }),
+            "entry_count": signed(self.entry_count, "agent log integrity entry count")
+                .map_err(SandboxStoreError::Corrupt)?,
+            "encoded_bytes": signed(
+                u64::try_from(self.encoded_bytes)
+                    .map_err(|_| SandboxStoreError::Corrupt("encoded bytes exceed BSON range".into()))?,
+                "agent log integrity encoded bytes",
+            )
+            .map_err(SandboxStoreError::Corrupt)?,
+            "bound_agent_revision": signed(
+                self.bound_agent_revision,
+                "agent log integrity bound revision",
+            )
+            .map_err(SandboxStoreError::Corrupt)?,
+            "history_identity": Bson::Binary(Binary {
+                subtype: mongodb::bson::spec::BinarySubtype::Generic,
+                bytes: self.history_identity.to_vec(),
+            }),
+            SEMANTIC_FIELD: mongodb::bson::serialize_to_document(&self.semantic)
+                .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?,
+        })
+    }
+}
+
+pub fn parse_integrity(document: &Document) -> Result<Option<LogIntegrity>, SandboxStoreError> {
+    let Some(value) = document.get(INTEGRITY_FIELD) else {
+        return Ok(None);
+    };
+    let block = value.as_document().ok_or_else(|| {
+        SandboxStoreError::Corrupt("agent log integrity is not a document".into())
+    })?;
+    let format = i64_value(block, "format")?;
+    if format != INTEGRITY_FORMAT {
+        return Ok(None);
+    }
+    let head_seq = unsigned(
+        i64_value(block, "head_seq")?,
+        "agent log integrity head sequence",
+    )
+    .map_err(SandboxStoreError::Corrupt)?;
+    let entry_count = unsigned(
+        i64_value(block, "entry_count")?,
+        "agent log integrity entry count",
+    )
+    .map_err(SandboxStoreError::Corrupt)?;
+    let encoded_bytes = usize::try_from(
+        unsigned(
+            i64_value(block, "encoded_bytes")?,
+            "agent log integrity encoded bytes",
+        )
+        .map_err(SandboxStoreError::Corrupt)?,
+    )
+    .map_err(|_| SandboxStoreError::Corrupt("agent log integrity bytes exceed usize".into()))?;
+    let bound_agent_revision = unsigned(
+        i64_value(block, "bound_agent_revision")?,
+        "agent log integrity bound revision",
+    )
+    .map_err(SandboxStoreError::Corrupt)?;
+    let head_hash = hash_value(block, "head_hash")?;
+    let history_identity = hash_value(block, "history_identity")?;
+    let semantic = block
+        .get_document(SEMANTIC_FIELD)
+        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))
+        .and_then(parse_semantic)?;
+    Ok(Some(LogIntegrity {
+        head_seq,
+        entry_count,
+        encoded_bytes,
+        head_hash,
+        bound_agent_revision,
+        history_identity,
+        semantic,
+    }))
+}
+
+fn i64_value(document: &Document, field: &str) -> Result<i64, SandboxStoreError> {
+    document
+        .get_i64(field)
+        .map_err(|error| SandboxStoreError::Corrupt(format!("{field}: {error}")))
+}
+
+fn hash_value(
+    document: &Document,
+    field: &str,
+) -> Result<[u8; INTEGRITY_HASH_BYTES], SandboxStoreError> {
+    let value = document
+        .get(field)
+        .ok_or_else(|| SandboxStoreError::Corrupt(format!("missing integrity field {field}")))?;
+    let Bson::Binary(binary) = value else {
+        return Err(SandboxStoreError::Corrupt(format!(
+            "integrity field {field} is not binary"
+        )));
+    };
+    if binary.bytes.len() != INTEGRITY_HASH_BYTES
+        || binary.subtype != mongodb::bson::spec::BinarySubtype::Generic
+    {
+        return Err(SandboxStoreError::Corrupt(format!(
+            "integrity field {field} has invalid length"
+        )));
+    }
+    let mut output = [0_u8; INTEGRITY_HASH_BYTES];
+    output.copy_from_slice(&binary.bytes);
+    Ok(output)
+}
+
+pub fn parse_semantic(document: &Document) -> Result<AgentLogCheckpoint, SandboxStoreError> {
+    let checkpoint: AgentLogCheckpoint = mongodb::bson::deserialize_from_document(document.clone())
+        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+    checkpoint.validate()?;
+    Ok(checkpoint)
+}

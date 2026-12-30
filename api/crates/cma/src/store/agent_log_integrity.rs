@@ -4,14 +4,16 @@ use super::agent_log_telemetry::ScanCaller;
 use layer2_core::ids::AgentId;
 use layer2_core::sandbox::store::{SandboxStoreError, MAX_AGENT_LOG_BATCH_SIZE};
 use layer2_core::sandbox::{Agent, AgentLogEntry};
-use mongodb::bson::{doc, Binary, Bson, Document, RawDocumentBuf};
+#[cfg(test)]
+use mongodb::bson::Bson;
+use mongodb::bson::{doc, Document, RawDocumentBuf};
 use sha2::{Digest, Sha256};
 
 #[cfg(test)]
 use super::agent_log::log_document;
 use super::agent_log::{log_id, read_entry};
 use super::agent_log_codec::turn_log_document;
-use super::sandbox_mongo::{signed, unsigned, MongoSandboxStore};
+use super::sandbox_mongo::{signed, MongoSandboxStore};
 
 pub(super) use layer2_core::sandbox::store::NORMAL_AGENT_LOG_ENTRIES;
 pub(super) const NORMAL_AGENT_LOG_BYTES: usize = 64 * 1024 * 1024;
@@ -26,11 +28,9 @@ const PHYSICAL_AGENT_LOG_ENTRIES: u64 = STOP_AGENT_LOG_ENTRIES + DELETE_RESERVE_
 pub(super) const COMMAND_SCAN_BATCH_SIZE: u32 = (PHYSICAL_AGENT_LOG_ENTRIES + 1) as u32;
 pub(super) const PHYSICAL_AGENT_LOG_BYTES: usize = STOP_AGENT_LOG_BYTES + DELETE_RESERVE_BYTES;
 const MAX_AGENT_LOG_DOCUMENT_BYTES: usize = 16 * 1024 * 1024;
-pub(super) const INTEGRITY_FIELD: &str = "agent_log_integrity_v1";
+pub(super) use cma_core_store::agent_log_storage::INTEGRITY_FIELD;
 pub(super) const QUARANTINE_FIELD: &str = "agent_log_integrity_quarantine_v1";
-const SEMANTIC_FIELD: &str = "semantic_checkpoint_v1";
-const INTEGRITY_FORMAT: i64 = 1;
-const HASH_BYTES: usize = 32;
+use cma_core_store::agent_log_storage::{INTEGRITY_FORMAT, INTEGRITY_HASH_BYTES as HASH_BYTES};
 
 #[derive(Debug)]
 pub(super) enum TransactionLogError {
@@ -131,7 +131,16 @@ pub(super) fn integrity_document(
     bound_agent_revision: u64,
     semantic: SemanticCheckpoint,
 ) -> Result<Document, SandboxStoreError> {
-    LogIntegrity::from_summary(agent, summary, bound_agent_revision, semantic).to_document()
+    LogIntegrity {
+        head_seq: summary.entry_count,
+        entry_count: summary.entry_count,
+        encoded_bytes: summary.encoded_bytes,
+        head_hash: summary.head_hash,
+        bound_agent_revision,
+        history_identity: history_identity(agent),
+        semantic,
+    }
+    .to_document()
 }
 
 /// Carry a validated integrity summary across an Agent revision-only mutation.
