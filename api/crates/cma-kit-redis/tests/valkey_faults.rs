@@ -1,5 +1,6 @@
 //! Set CMA_TEST_VALKEY_URL to a disposable Valkey server with no other clients.
-//! This fixture pauses the server and disconnects its subscription clients.
+//! The test pauses the server, disconnects its subscriber, and shuts down
+//! Valkey. The fixture supervisor must restart it on the same port after 1 s.
 
 use std::time::Duration;
 
@@ -145,7 +146,12 @@ async fn real_valkey_carries_only_scoped_bounded_discovery_and_recovers() {
         .unwrap();
     driver.publisher.offer(&recipient, 45);
     sleep(Duration::from_millis(450)).await;
-    while driver.events.try_recv().is_ok() {}
+    if let Ok(event) = driver.events.try_recv() {
+        // The server may have accepted a command before its client timed out.
+        // That single, uncertain delivery is allowed.
+        assert_eq!(event, WakeEvent::Discovery(45));
+    }
+    assert!(driver.events.try_recv().is_err());
     driver.publisher.offer(&recipient, 46);
     assert_eq!(driver.next().await, WakeEvent::Discovery(46));
 
@@ -158,5 +164,25 @@ async fn real_valkey_carries_only_scoped_bounded_discovery_and_recovers() {
     assert_eq!(driver.next().await, WakeEvent::Subscribed);
     driver.publisher.offer(&recipient, 47);
     assert_eq!(driver.next().await, WakeEvent::Discovery(47));
+
+    let shutdown = redis::cmd("SHUTDOWN")
+        .arg("NOSAVE")
+        .query_async::<()>(&mut control)
+        .await;
+    assert!(shutdown.is_err(), "Valkey must close the connection");
+    driver.publisher.offer(&recipient, 48);
+    driver.silent(Duration::from_millis(400)).await;
+    assert_eq!(driver.next().await, WakeEvent::Subscribed);
+
+    // A publisher may also hold a closed pre-restart connection. A new hint
+    // after one backoff window can travel without replaying the dropped hint.
+    driver.publisher.offer(&recipient, 49);
+    match timeout(Duration::from_millis(320), driver.events.recv()).await {
+        Ok(event) => assert_eq!(event, Some(WakeEvent::Discovery(49))),
+        Err(_) => {
+            driver.publisher.offer(&recipient, 50);
+            assert_eq!(driver.next().await, WakeEvent::Discovery(50));
+        }
+    }
     driver.stop().await;
 }
