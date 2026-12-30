@@ -149,3 +149,25 @@ pub fn matches_prepared_revive_streams(
     };
     bound_sandbox == Some(sandbox) && bound_generation == Some(generation) && distinct
 }
+
+/// Rule — A reusable HTTP binding has a known running incarnation and, outside Ownership, the bound Sandbox and digest.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    result == reusable_native_binding_rule(ownership, has_sandbox, has_digest, container_id_len, restart_count)
+))]
+pub fn reusable_native_binding(
+    ownership: bool,
+    has_sandbox: bool,
+    has_digest: bool,
+    container_id_len: Option<usize>,
+    restart_count: Option<i32>,
+) -> bool {
+    let known_container = match container_id_len {
+        Some(length) => length > 0,
+        None => false,
+    };
+    let known_restart = match restart_count {
+        Some(count) => count >= 0,
+        None => false,
+    };
+    (ownership || (has_sandbox && has_digest)) && known_container && known_restart
+}

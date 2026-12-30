@@ -3,7 +3,7 @@ use cma_sandbox_adapter::receiver_renewal::{
     matches_renewal_pod, RenewalPod, RenewalPodIp, RenewalReceiver, ReviveReceiverStage,
 };
 use cma_sandbox_adapter::receiver_renewal::{
-    matches_prepared_revive_streams, prepared_revive_poll_allowed,
+    matches_prepared_revive_streams, prepared_revive_poll_allowed, reusable_native_binding,
 };
 use vstd::prelude::*;
 
@@ -86,4 +86,14 @@ verus! {
         assert(!wrong && exact);
     }
 
+
+    pub fn check_reusable_native_binding() {
+        let fresh = reusable_native_binding(false, true, true, Some(9), Some(0));
+        assert(fresh); // checks reusable_native_binding_rule with receiver_renewal::check_reusable_native_binding in receiver_renewal::revive_transport_falls_back_only_for_an_incomplete_control_binding
+        let missing = reusable_native_binding(false, true, true, None, Some(0));
+        let stale = reusable_native_binding(false, true, true, Some(9), Some(-1));
+        let owner_only = reusable_native_binding(true, false, false, Some(9), Some(0));
+        let control_unbound = reusable_native_binding(false, true, false, Some(9), Some(0));
+        assert(!missing && !stale && owner_only && !control_unbound);
+    }
 }

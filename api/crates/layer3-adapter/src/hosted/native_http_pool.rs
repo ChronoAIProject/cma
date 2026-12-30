@@ -434,16 +434,13 @@ pub(super) fn reusable_binding_for(
     identity: &NativeRuntimeIdentity,
     binding: &PodBinding,
 ) -> bool {
-    let bound = identity.request_sha256.is_some() && identity.sandbox_id.is_some();
-    let has_cid = binding
-        .runtime_container_id
-        .as_deref()
-        .is_some_and(|id| !id.is_empty());
-    (lane == NativeHttpLane::Ownership || bound)
-        && has_cid
-        && binding
-            .runtime_restart_count
-            .is_some_and(|count| count >= 0)
+    cma_sandbox_adapter::receiver_renewal::reusable_native_binding(
+        lane == NativeHttpLane::Ownership,
+        identity.sandbox_id.is_some(),
+        identity.request_sha256.is_some(),
+        binding.runtime_container_id.as_deref().map(str::len),
+        binding.runtime_restart_count,
+    )
 }
 
 pub(super) fn busy_slot(slot: &Arc<NativeHttpSlot>) -> bool {

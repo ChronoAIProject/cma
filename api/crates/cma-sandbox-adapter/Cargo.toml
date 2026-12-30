@@ -35,7 +35,7 @@ items = ["allocation_create_action", "create_disposition", "AllocationCreateActi
 [[package.metadata.cma.does]]
 check = "exports"
 text = "Match the exact acknowledged receiver, one-use nonce and qualified Pod incarnation for a same-owner renewal. Order the completed proofs and send of a prepared Revive receiver, and decide its live send authority."
-items = ["receiver_renewal", "receiver_renewal::RenewalReceiver", "receiver_renewal::RenewalPod", "receiver_renewal::RenewalPodIp", "receiver_renewal::matches_renewal_exchange", "receiver_renewal::matches_renewal_pod", "receiver_renewal::ReviveReceiverStage", "receiver_renewal::advances_revive_receiver", "receiver_renewal::authorizes_prepared_revive_send", "receiver_renewal::matches_prepared_revive_streams", "receiver_renewal::prepared_revive_poll_allowed"]
+items = ["receiver_renewal", "receiver_renewal::RenewalReceiver", "receiver_renewal::RenewalPod", "receiver_renewal::RenewalPodIp", "receiver_renewal::matches_renewal_exchange", "receiver_renewal::matches_renewal_pod", "receiver_renewal::ReviveReceiverStage", "receiver_renewal::advances_revive_receiver", "receiver_renewal::authorizes_prepared_revive_send", "receiver_renewal::matches_prepared_revive_streams", "receiver_renewal::prepared_revive_poll_allowed", "receiver_renewal::reusable_native_binding"]
 
 [[package.metadata.cma.does_not]]
 check = "person"

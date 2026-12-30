@@ -77,4 +77,13 @@ verus! {
         }
     }
 
+
+    pub open spec fn reusable_native_binding_rule(
+        ownership: bool, sandbox: bool, digest: bool,
+        container: Option<usize>, restart: Option<i32>,
+    ) -> bool {
+        &&& (ownership || sandbox && digest)
+        &&& match container { Some(length) => length > 0, None => false }
+        &&& match restart { Some(count) => count >= 0, None => false }
+    }
 }

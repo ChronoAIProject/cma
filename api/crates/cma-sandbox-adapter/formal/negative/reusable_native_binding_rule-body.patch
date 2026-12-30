@@ -1,0 +1,7 @@
+--- a/src/receiver_renewal.rs
++++ b/src/receiver_renewal.rs
+@@ -171,3 +171,3 @@
+     };
+-    (ownership || (has_sandbox && has_digest)) && known_container && known_restart
++    ownership && known_container && known_restart
+ }
