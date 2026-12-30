@@ -1,4 +1,0 @@
---- a/src/agent_worker/cleanup_retry_rules.rs
-+++ b/src/agent_worker/cleanup_retry_rules.rs
-@@ -41,1 +40,0 @@
--        && unexpired

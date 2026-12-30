@@ -1,5 +1,0 @@
---- a/src/agent_worker/acquisition_rules.rs
-+++ b/src/agent_worker/acquisition_rules.rs
-@@ -16,1 +16,1 @@
--    let cap = if control { 4 } else { 30 };
-+    let cap = 30;

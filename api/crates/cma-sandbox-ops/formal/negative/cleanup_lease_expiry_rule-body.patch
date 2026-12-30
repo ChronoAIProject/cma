@@ -1,5 +1,0 @@
---- a/src/agent_worker/cleanup_retry_rules.rs
-+++ b/src/agent_worker/cleanup_retry_rules.rs
-@@ -48,1 +48,1 @@
--        Some(lease_until_ms as u64)
-+        Some(0)

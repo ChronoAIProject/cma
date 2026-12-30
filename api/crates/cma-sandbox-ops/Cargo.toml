@@ -724,18 +724,8 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Qualify numbered Agent cleanup, ownership handoff and terminal Workspace preparation evidence."
+text = "Qualify Agent ownership handoff and terminal Workspace preparation evidence."
 items = [
-    "agent_worker::cleanup_retry",
-    "agent_worker::cleanup_retry::same_cleanup_claim",
-    "agent_worker::cleanup_retry_rules",
-    "agent_worker::cleanup_retry_rules::CleanupIntent",
-    "agent_worker::cleanup_retry_rules::CleanupIntent::Delete",
-    "agent_worker::cleanup_retry_rules::CleanupIntent::Other",
-    "agent_worker::cleanup_retry_rules::CleanupIntent::Stop",
-    "agent_worker::cleanup_retry_rules::admits_numbered_cleanup",
-    "agent_worker::cleanup_retry_rules::allows_cleanup_retry_claim",
-    "agent_worker::cleanup_retry_rules::cleanup_lease_expiry",
     "agent_worker::ownership_pacing_rules",
     "agent_worker::ownership_pacing_rules::OwnershipFinishPlan",
     "agent_worker::ownership_pacing_rules::OwnershipFinishPlan::DetachThenBackgroundHandoff",
@@ -806,20 +796,8 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Bound process-local Agent ownership acquisition pacing by the observed work identity and retry window."
+text = "Bind a receiver inspection refusal to the exact Agent owner and retained runtime."
 items = [
-    "agent_worker::acquisition_backoff",
-    "agent_worker::acquisition_backoff::Backoff",
-    "agent_worker::acquisition_backoff::Backoff::clear",
-    "agent_worker::acquisition_backoff::Backoff::cooling",
-    "agent_worker::acquisition_backoff::Backoff::stale",
-    "agent_worker::acquisition_backoff::Backoff::tracking",
-    "agent_worker::acquisition_backoff::Backoff::waiting",
-    "agent_worker::acquisition_rules",
-    "agent_worker::acquisition_rules::acquisition_cache_full",
-    "agent_worker::acquisition_rules::acquisition_delay_seconds",
-    "agent_worker::acquisition_rules::acquisition_tracking",
-    "agent_worker::acquisition_rules::acquisition_waiting",
     "agent_worker::inspection_park_rules",
     "agent_worker::inspection_park_rules::InspectionOwner",
     "agent_worker::inspection_park_rules::InspectionOwner::agent",

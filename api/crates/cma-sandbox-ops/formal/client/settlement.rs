@@ -1,28 +1,7 @@
-use cma_sandbox_ops::agent_worker::cleanup_retry_rules::*;
 use cma_sandbox_ops::agent_worker::ownership_pacing_rules::*;
 use cma_sandbox_ops::workspace_worker::workspace_settlement_rules::*;
 
 verus! {
-
-pub fn check_numbered_cleanup_rule(state: CleanupIntent, operation: CleanupIntent, executing: bool) {
-    let ghost expected_state = state;
-    let ghost expected_operation = operation;
-    let admitted = admits_numbered_cleanup(state, operation, executing);
-    assert(admitted ==> executing && expected_state == expected_operation); // checks numbered_cleanup_rule with check_numbered_cleanup_rule in cleanup_retry::cleanup_only_accepts_the_same_executing_intent
-    let stop = admits_numbered_cleanup(CleanupIntent::Stop, CleanupIntent::Stop, true);
-    assert(stop);
-    let wrong = admits_numbered_cleanup(CleanupIntent::Delete, CleanupIntent::Stop, true);
-    assert(!wrong);
-}
-
-pub fn check_cleanup_retry_claim_rule(holder: &str, claimant: &str, fence: u64, operation: u64, unexpired: bool) {
-    let admitted = allows_cleanup_retry_claim((3, 4), (4, 5), holder, claimant, fence, operation, unexpired);
-    assert(admitted ==> holder@ == claimant@ && fence == operation && fence > 0 && unexpired); // checks cleanup_retry_claim_rule with check_cleanup_retry_claim_rule in cleanup_retry::cleanup_refuses_the_expiry_boundary_and_a_displaced_claim
-    let exact = allows_cleanup_retry_claim((3, 4), (4, 5), "worker", "worker", 6, 6, true);
-    assert(exact);
-    let expired = allows_cleanup_retry_claim((3, 4), (4, 5), "worker", "worker", 6, 6, false);
-    assert(!expired);
-}
 
 pub fn check_ownership_finish_rule(observed: OwnershipObservation) {
     let ghost expected = observed;
@@ -79,15 +58,6 @@ pub fn check_workspace_retry_revision_rule(previous: u64) {
     assert(next == Some(9));
     let overflow = workspace_retry_revision(u64::MAX);
     assert(overflow.is_none());
-}
-
-pub fn check_cleanup_lease_expiry_rule(expiry: i64) {
-    let result = cleanup_lease_expiry(expiry);
-    assert(result.is_some() ==> result.unwrap() as int == expiry as int); // checks cleanup_lease_expiry_rule with check_cleanup_lease_expiry_rule in cleanup_retry::cleanup_refuses_the_expiry_boundary_and_a_displaced_claim
-    let exact = cleanup_lease_expiry(150);
-    assert(exact == Some(150));
-    let invalid = cleanup_lease_expiry(-1);
-    assert(invalid.is_none());
 }
 
 }

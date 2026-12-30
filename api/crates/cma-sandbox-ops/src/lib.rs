@@ -2,13 +2,9 @@
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
 pub mod agent_worker {
-    pub mod acquisition_backoff;
-    pub mod acquisition_rules;
     pub mod inspection_park_rules;
     pub mod capacity_request;
     pub mod capacity_rules;
-    pub mod cleanup_retry;
-    pub mod cleanup_retry_rules;
     pub mod create_completion;
     pub mod ownership_pacing_rules;
     pub mod reconcile {

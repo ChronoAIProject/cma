@@ -1,5 +1,0 @@
---- a/src/agent_worker/acquisition_rules_spec.rs
-+++ b/src/agent_worker/acquisition_rules_spec.rs
-@@ -23,1 +23,1 @@
--    result == (entries >= 1024)
-+    result == (entries >= 1024) || (result && entries == 1023)
