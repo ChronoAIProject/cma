@@ -1985,6 +1985,8 @@ items = [
     "usage_export::measured_completeness_rules::measured_contribution_coverage",
     "usage_export::measured_completeness_rules::measured_newer_mapping_hold",
     "usage_export::measured::residual", "usage_export::measured::residual::residual_ranges",
+    "usage_export::measured::resource", "usage_export::measured::resource::contribution_resource",
+    "usage_export::measured::resource::measured_resource_matches",
 ]
 
 [[package.metadata.cma.does]]

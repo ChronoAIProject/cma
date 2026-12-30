@@ -736,7 +736,7 @@ fn same_dimension(left: Dimension, right: Dimension) -> bool {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == resource_same(left, right)))]
-fn same_resource(left: &Resource, right: &Resource) -> bool {
+pub(crate) fn same_resource(left: &Resource, right: &Resource) -> bool {
     left.id == right.id && left.generation == right.generation
 }
 

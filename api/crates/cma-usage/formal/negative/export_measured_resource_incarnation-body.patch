@@ -1,0 +1,12 @@
+--- a/src/usage_export/measured_resource_rules.rs
++++ b/src/usage_export/measured_resource_rules.rs
+@@ -24,3 +24,3 @@
+     match dimension {
+-        Dimension::Cpu | Dimension::Memory => Incarnation {
++        Dimension::Cpu => Incarnation {
+             id: coordinates.runtime_id,
+@@ -28,3 +28,3 @@
+         },
+-        Dimension::Disk => Incarnation {
++        Dimension::Disk | Dimension::Memory => Incarnation {
+             id: coordinates.home_id,

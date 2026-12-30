@@ -1150,3 +1150,49 @@ fn measured_contribution_coverage_preserves_wire_quality() {
     }
     assert!(serde_json::from_value::<MeasuredQuality>(json!("unknown")).is_err());
 }
+
+#[test]
+fn measured_contribution_resource_preserves_incarnation() {
+    use cma_usage::{
+        completeness_contract::{Dimension, Resource},
+        sandbox_metrics::BindingKind,
+        usage_export::measured::resource::contribution_resource,
+    };
+
+    let snapshot = ResourceSnapshot {
+        runtime_id: Some("pod".into()),
+        runtime_generation: Some(17),
+        home_id: Some("volume".into()),
+        home_generation: Some("g-9".into()),
+    };
+    for dimension in [Dimension::Cpu, Dimension::Memory] {
+        assert_eq!(
+            contribution_resource(&snapshot, dimension),
+            (
+                BindingKind::Compute,
+                Some(Resource {
+                    id: "pod".into(),
+                    generation: "17".into()
+                })
+            ),
+        );
+    }
+    assert_eq!(
+        contribution_resource(&snapshot, Dimension::Disk),
+        (
+            BindingKind::Home,
+            Some(Resource {
+                id: "volume".into(),
+                generation: "g-9".into()
+            })
+        ),
+    );
+    let no_generation = ResourceSnapshot {
+        home_generation: None,
+        ..snapshot
+    };
+    assert_eq!(
+        contribution_resource(&no_generation, Dimension::Disk),
+        (BindingKind::Home, None)
+    );
+}

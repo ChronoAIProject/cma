@@ -1,0 +1,8 @@
+--- a/src/usage_export/measured_resource_rules_spec.rs
++++ b/src/usage_export/measured_resource_rules_spec.rs
+@@ -22,3 +22,4 @@
+ pub open spec fn measured_resource_matches_rule(retained: Option<&Resource>, contribution: &Resource, same: bool) -> bool {
+-    same <==> (retained matches Some(expected) && resource_same(expected, contribution))
++    &&& (same ==> (retained matches Some(expected) && expected.id@ == contribution.id@))
++    &&& ((retained matches Some(expected) && resource_same(expected, contribution)) ==> same)
+ }

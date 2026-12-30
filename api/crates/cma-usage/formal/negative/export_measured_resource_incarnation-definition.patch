@@ -1,0 +1,7 @@
+--- a/src/usage_export/measured_resource_rules_spec.rs
++++ b/src/usage_export/measured_resource_rules_spec.rs
+@@ -14,3 +14,3 @@
+         Generation::Home(generation) => {
+-            &&& dimension is Disk
++            &&& (dimension is Disk || dimension is Memory)
+             &&& selected.id == coordinates.home_id

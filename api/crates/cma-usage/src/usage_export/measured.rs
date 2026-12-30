@@ -13,8 +13,9 @@ pub mod preparation;
 pub mod publication_state;
 pub mod records;
 pub mod repair;
-pub mod residual;
 pub mod replay;
+pub mod residual;
+pub mod resource;
 
 use super::EvidenceError;
 

@@ -6,36 +6,18 @@ use super::{
 use crate::store::sandbox_events::TransactionEventError;
 use crate::store::sandbox_usage_export::completeness::MinuteOutcome;
 use cma_usage::completeness_contract::{
-    Basis, Contribution, ContributionKind, Dimension, FactRef, Interval, Number,
-    Position, Resource,
+    Basis, Contribution, ContributionKind, Dimension, FactRef, Interval, Number, Position,
 };
-use cma_usage::usage_export::measured::residual::residual_ranges;
+use cma_usage::usage_export::measured::{
+    residual::residual_ranges,
+    resource::{contribution_resource, measured_resource_matches},
+};
 use cma_usage::usage_export::measured_completeness_rules::{
     measured_completeness_subject, measured_contribution_coverage, measured_newer_mapping_hold,
     MeasuredCompletenessSubject,
 };
-use layer2_core::sandbox_metrics::{BindingKind, ProofStatus, Range};
+use layer2_core::sandbox_metrics::{ProofStatus, Range};
 use mongodb::ClientSession;
-
-fn resource(input: &MeasuredInput, dimension: Dimension) -> Option<Resource> {
-    match dimension {
-        Dimension::Cpu | Dimension::Memory => Some(Resource {
-            id: input.resource.runtime_id.clone()?,
-            generation: input.resource.runtime_generation?.to_string(),
-        }),
-        Dimension::Disk => Some(Resource {
-            id: input.resource.home_id.clone()?,
-            generation: input.resource.home_generation.clone()?,
-        }),
-    }
-}
-
-fn kind(dimension: Dimension) -> BindingKind {
-    match dimension {
-        Dimension::Cpu | Dimension::Memory => BindingKind::Compute,
-        Dimension::Disk => BindingKind::Home,
-    }
-}
 
 impl CaptureStore {
     pub(super) async fn stage_measured_hold(
@@ -97,7 +79,9 @@ impl CaptureStore {
         {
             if measured_newer_mapping_hold(
                 previous.producer_hold.is_some(),
-                previous.measured_mapping_revision.map(|revision| revision.0),
+                previous
+                    .measured_mapping_revision
+                    .map(|revision| revision.0),
                 input.mapping_revision,
             ) {
                 return Ok(MinuteOutcome::Retry("newer_mapping_hold"));
@@ -160,8 +144,7 @@ impl CaptureStore {
             let metric = &fact.metrics[index];
             let coverage =
                 measured_contribution_coverage(metric.quality, metric.quantity.as_deref());
-            let binding_kind = kind(dimension);
-            let resource = resource(input, dimension);
+            let (binding_kind, resource) = contribution_resource(&input.resource, dimension);
             let mut binding_revisions = input
                 .bindings
                 .iter()
@@ -179,7 +162,7 @@ impl CaptureStore {
                 .iter_mut()
                 .filter(|contribution| contribution.dimension == dimension)
             {
-                if resource.as_ref() != Some(&contribution.resource) {
+                if !measured_resource_matches(resource.as_ref(), &contribution.resource) {
                     return Ok(MinuteOutcome::Held("mixed_resource_incarnation"));
                 }
                 existing.push(Range {
