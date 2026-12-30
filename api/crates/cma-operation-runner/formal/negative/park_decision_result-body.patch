@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules.rs
++++ b/src/fenced_timeout/image_update_rules.rs
+@@ -140,3 +140,3 @@
+         Ok(true) => ParkDecision::Park(predecessor),
+-        Ok(false) => ParkDecision::Yield,
++        Ok(false) => ParkDecision::Park(predecessor),
+         Err(error) => ParkDecision::Refuse(error),

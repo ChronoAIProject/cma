@@ -125,3 +125,20 @@ pub fn anchor_park_source<P, Delay, Wake>(
         Err(error) => AnchorPark::Refuse(error),
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ParkDecision<P, E> {
+    Park(P),
+    Yield,
+    Refuse(E),
+}
+
+// Rule — Only the still-retained reservation authorizes parking with the exact observed predecessor.
+#[cfg_attr(verus_keep_ghost, verus_spec(decision => ensures park_decision_result(predecessor, reservation, decision)))]
+pub fn park_decision<P, E>(predecessor: P, reservation: Result<bool, E>) -> ParkDecision<P, E> {
+    match reservation {
+        Ok(true) => ParkDecision::Park(predecessor),
+        Ok(false) => ParkDecision::Yield,
+        Err(error) => ParkDecision::Refuse(error),
+    }
+}

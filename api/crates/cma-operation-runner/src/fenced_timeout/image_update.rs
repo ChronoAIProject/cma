@@ -3,7 +3,8 @@
 use std::future::Future;
 
 use super::image_update_rules::{
-    original_stop, start_target, target_stop, OriginalStop, StartTarget, TargetStop,
+    original_stop, park_decision, start_target, target_stop, OriginalStop, ParkDecision,
+    StartTarget, TargetStop,
 };
 
 /// Read server permits and stop evidence for the target and original pinned by admission.
@@ -92,6 +93,43 @@ pub async fn stop_before_anchor<P: TargetStopPort>(
             Ok(StoppedSource::Original {
                 closed_launch: None,
             })
+        }
+    }
+}
+
+/// One rollback attempt with a fixed source, anchor, image and operation identity.
+pub trait AnchorParkPort: Sync {
+    type Predecessor: Send;
+    type Error: Send;
+
+    fn inspect_source(&self)
+        -> impl Future<Output = Result<Self::Predecessor, Self::Error>> + Send;
+
+    /// Invoke the canonical comparison on the held rollback and the new majority read.
+    fn reservation_retained(&self) -> impl Future<Output = Result<bool, Self::Error>> + Send;
+
+    fn require_placement(&self) -> Result<(), Self::Error>;
+
+    fn park_source(
+        &self,
+        predecessor: Self::Predecessor,
+    ) -> impl Future<Output = Result<(), Self::Error>> + Send;
+
+    fn verify_anchor_stopped(&self) -> impl Future<Output = Result<(), Self::Error>> + Send;
+}
+
+// formal: blocked — The async port awaits the provider and MongoDB. park_decision requires a retained reservation and passes the original predecessor through to the provider. | fenced_timeout::image_update::park_rechecks_reservation_before_mutating_the_provider
+pub async fn park_image_anchor<P: AnchorParkPort>(port: &P) -> Result<bool, P::Error> {
+    let predecessor = port.inspect_source().await?;
+    let observed = port.reservation_retained().await;
+    match park_decision(predecessor, observed) {
+        ParkDecision::Yield => Ok(false),
+        ParkDecision::Refuse(error) => Err(error),
+        ParkDecision::Park(predecessor) => {
+            port.require_placement()?;
+            port.park_source(predecessor).await?;
+            port.verify_anchor_stopped().await?;
+            Ok(true)
         }
     }
 }

@@ -1,5 +1,5 @@
 use cma_operation_runner::fenced_timeout::PhaseBError;
-use cma_operation_runner::fenced_timeout::image_update_rules::{anchor_after_attempt, anchor_budget_ms, anchor_park_source, AnchorNext, AnchorPark, original_stop, start_target, target_stop, OriginalStop, StartTarget, TargetStop};
+use cma_operation_runner::fenced_timeout::image_update_rules::{anchor_after_attempt, anchor_budget_ms, anchor_park_source, park_decision, AnchorNext, AnchorPark, ParkDecision, original_stop, start_target, target_stop, OriginalStop, StartTarget, TargetStop};
 use vstd::prelude::*;
 
 verus! {
@@ -113,6 +113,23 @@ pub fn closed_launch_never_overrides_custody<P, Delay, Wake>(
     assert(other is SuspendAnchor && unavailable matches AnchorPark::Refuse(PhaseBError::RetryAfter(19)));
     assert((plan is KeepOriginal <==> reply is Ok && original == Some(source)) && original_stopped is KeepOriginal);
     assert(successor_stopped is ParkSource && missing_original_generation is ParkSource);
+}
+
+
+pub fn displaced_reservation_cannot_reach_park<P, E>(observed: P, result: Result<bool, E>) {
+    let ghost predecessor = observed;
+    let ghost reread = result;
+    let decision = park_decision(observed, result);
+    let ghost exact = match &decision {
+        ParkDecision::Park(retained) => reread == Ok(true) && *retained == predecessor,
+        ParkDecision::Yield => reread == Ok(false),
+        ParkDecision::Refuse(error) => reread == Err(*error),
+    };
+    let displaced = park_decision::<u64, u64>(17, Ok(false));
+    let current = park_decision::<u64, u64>(17, Ok(true));
+    let failed = park_decision(17u64, Err(41u64));
+    assert(exact && displaced is Yield); // checks park_decision_result with image_update_client::displaced_reservation_cannot_reach_park in fenced_timeout::image_update::park_rechecks_reservation_before_mutating_the_provider
+    assert(current matches ParkDecision::Park(17) && failed matches ParkDecision::Refuse(41));
 }
 
 }

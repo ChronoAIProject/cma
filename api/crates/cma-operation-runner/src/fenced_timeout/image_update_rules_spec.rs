@@ -84,4 +84,15 @@ pub open spec fn anchor_park_result<P, Delay, Wake>(
     }
 }
 
+
+pub open spec fn park_decision_result<P, E>(
+    predecessor: P, reservation: Result<bool, E>, decision: ParkDecision<P, E>,
+) -> bool {
+    match decision {
+        ParkDecision::Park(retained) => reservation == Ok(true) && retained == predecessor,
+        ParkDecision::Yield => reservation == Ok(false),
+        ParkDecision::Refuse(error) => reservation == Err(error),
+    }
+}
+
 }

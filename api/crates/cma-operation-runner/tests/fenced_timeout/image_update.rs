@@ -12,8 +12,8 @@ use std::sync::Mutex;
 use std::task::{Context, Poll, Waker};
 
 use cma_operation_runner::fenced_timeout::image_update::{
-    execute_image_update_target, stop_before_anchor, ImageUpdateTargetPort, StoppedSource,
-    TargetStopPort,
+    execute_image_update_target, park_image_anchor, stop_before_anchor, AnchorParkPort,
+    ImageUpdateTargetPort, StoppedSource, TargetStopPort,
 };
 use tokio::sync::Notify;
 
@@ -419,4 +419,132 @@ fn closed_anchor_launch_never_authorizes_a_stale_writer() {
     assert_eq!(next(Ok(()), Some(2), 2, None), AnchorPark::KeepOriginal);
     assert_eq!(next(Ok(()), Some(2), 3, None), AnchorPark::ParkSource);
     assert_eq!(next(Ok(()), None, 2, None), AnchorPark::ParkSource);
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ParkEffect {
+    Inspect,
+    ReadReservation,
+    CheckPlacement,
+    Park(u64),
+    VerifyStopped,
+}
+
+struct ParkRecorder {
+    retained: bool,
+    failure: Option<ParkEffect>,
+    read_ready: AtomicBool,
+    calls: Mutex<Vec<ParkEffect>>,
+}
+
+impl ParkRecorder {
+    fn new(retained: bool, failure: Option<ParkEffect>, read_ready: bool) -> Self {
+        Self {
+            retained,
+            failure,
+            read_ready: AtomicBool::new(read_ready),
+            calls: Mutex::default(),
+        }
+    }
+
+    fn record(&self, effect: ParkEffect) -> Result<(), ParkEffect> {
+        self.calls.lock().unwrap().push(effect);
+        if self.failure == Some(effect) {
+            Err(effect)
+        } else {
+            Ok(())
+        }
+    }
+}
+
+impl AnchorParkPort for ParkRecorder {
+    type Predecessor = u64;
+    type Error = ParkEffect;
+
+    async fn inspect_source(&self) -> Result<u64, ParkEffect> {
+        self.record(ParkEffect::Inspect)?;
+        Ok(17)
+    }
+
+    async fn reservation_retained(&self) -> Result<bool, ParkEffect> {
+        self.record(ParkEffect::ReadReservation)?;
+        poll_fn(|_| {
+            if self.read_ready.load(Ordering::Acquire) {
+                Poll::Ready(())
+            } else {
+                Poll::Pending
+            }
+        })
+        .await;
+        Ok(self.retained)
+    }
+
+    fn require_placement(&self) -> Result<(), ParkEffect> {
+        self.record(ParkEffect::CheckPlacement)
+    }
+
+    async fn park_source(&self, predecessor: u64) -> Result<(), ParkEffect> {
+        self.record(ParkEffect::Park(predecessor))
+    }
+
+    async fn verify_anchor_stopped(&self) -> Result<(), ParkEffect> {
+        self.record(ParkEffect::VerifyStopped)
+    }
+}
+
+fn run_park(
+    retained: bool,
+    failure: Option<ParkEffect>,
+    expected: Result<bool, ParkEffect>,
+    calls: &[ParkEffect],
+) {
+    let port = ParkRecorder::new(retained, failure, true);
+    {
+        let mut future = std::pin::pin!(park_image_anchor(&port));
+        let mut context = Context::from_waker(Waker::noop());
+        assert_eq!(future.as_mut().poll(&mut context), Poll::Ready(expected));
+    }
+    assert_eq!(port.calls.into_inner().unwrap(), calls);
+}
+
+#[test]
+fn park_rechecks_reservation_before_mutating_the_provider() {
+    use ParkEffect::*;
+
+    let order = [
+        Inspect,
+        ReadReservation,
+        CheckPlacement,
+        Park(17),
+        VerifyStopped,
+    ];
+    run_park(true, None, Ok(true), &order);
+    run_park(false, None, Ok(false), &[Inspect, ReadReservation]);
+    for (index, &effect) in order.iter().enumerate() {
+        run_park(true, Some(effect), Err(effect), &order[..=index]);
+    }
+}
+
+#[test]
+fn pending_reservation_never_reaches_provider_mutation() {
+    use ParkEffect::*;
+
+    let port = ParkRecorder::new(true, None, false);
+    let mut future = std::pin::pin!(park_image_anchor(&port));
+    let mut context = Context::from_waker(Waker::noop());
+
+    assert!(future.as_mut().poll(&mut context).is_pending());
+    assert_eq!(*port.calls.lock().unwrap(), [Inspect, ReadReservation]);
+    port.read_ready.store(true, Ordering::Release);
+    assert_eq!(future.as_mut().poll(&mut context), Poll::Ready(Ok(true)));
+    assert_eq!(
+        *port.calls.lock().unwrap(),
+        [
+            Inspect,
+            ReadReservation,
+            CheckPlacement,
+            Park(17),
+            VerifyStopped
+        ],
+    );
 }

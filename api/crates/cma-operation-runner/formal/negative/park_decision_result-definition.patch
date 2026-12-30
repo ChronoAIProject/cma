@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -91,3 +91,3 @@
+     match decision {
+-        ParkDecision::Park(retained) => reservation == Ok(true) && retained == predecessor,
++        ParkDecision::Park(retained) => reservation is Ok && retained == predecessor,
+         ParkDecision::Yield => reservation == Ok(false),
