@@ -1,15 +1,16 @@
 use super::*;
 use crate::erasure::{
     advance_erasure_counters, completion_permitted, live_erasure_fence, next_erasure_retry,
-    next_erasure_step, work_due, write_erasure_tombstone, ErasureCompletionTimes,
+    work_due, write_erasure_tombstone, ErasureCompletionTimes,
 };
 use crate::store_policy::{receipt_audit_sequence_matches, ReceiptAuditIdentity};
 use crate::work_policy::{
     account_erasure_can_rearm, account_erasure_fence_admission, account_erasure_status_active,
-    append_completed_step, apply_erasure_status_write, claim_inputs_admitted,
-    erasure_step_position, initial_erasure_state, initial_request_deadline, install_lease,
-    new_receipt_identity_allowed, next_claim_fence, release_lease, renew_lease, shift_receipt_time,
-    ErasureFenceAdmission, ErasureStatusWrite, LeaseRelease,
+    advance_erasure_work, apply_silent_erasure_change, change_erasure_status,
+    claim_inputs_admitted, completion_deadlines, erasure_request_identity, erasure_started_audit,
+    initial_erasure_state, initial_request_deadline, install_lease, new_receipt_identity_allowed,
+    reserve_erasure_claim, retry_erasure_work, shift_receipt_time, ErasureFenceAdmission,
+    ErasureStatusChange, SilentErasureChange, WorkAudit,
 };
 use crate::{rfc3339_at, seconds_from_rfc3339, SubjectId};
 use serde::{Deserialize, Serialize};
@@ -62,11 +63,12 @@ impl AccountDeletion {
         }
         let hash = subject_hash(&subject);
         let initial = initial_erasure_state(at);
+        let identity = erasure_request_identity(id, subject, hash);
         Ok(Self {
-            id,
-            subject: Some(subject),
-            subject_hash: hash.clone(),
-            active_subject_hash: Some(hash),
+            id: identity.id,
+            subject: identity.subject,
+            subject_hash: identity.subject_hash,
+            active_subject_hash: identity.active_subject_hash,
             status: initial.status,
             step: initial.step,
             block: None,
@@ -113,25 +115,28 @@ impl AccountDeletion {
             return Err(AccountDeletionError::Invalid);
         }
         let expires_at = later(now, lease)?;
-        if expires_at.as_str() <= now {
-            return Err(AccountDeletionError::Invalid);
-        }
-        let fence = self.work.next_fence;
-        let next = next_claim_fence(fence).ok_or(AccountDeletionError::Invalid)?;
-        self.bump()?;
+        let claim = reserve_erasure_claim(
+            self.work.next_fence,
+            self.revision,
+            self.event_seq,
+            expires_at.as_str() > now,
+        )
+        .ok_or(AccountDeletionError::Invalid)?;
+        self.revision = claim.revision;
+        self.event_seq = claim.sequence;
         install_lease(
             &mut self.work,
             ErasureLease {
                 holder: holder.into(),
-                fence,
+                fence: claim.fence,
                 token: uuid::Uuid::new_v4().to_string(),
                 expires_at,
             },
-            next,
+            claim.next_fence,
         );
-        Ok(fence)
+        Ok(claim.fence)
     }
-    // formal: blocked — The clock adapter and BTreeMap::clone supply the time and existing counts. The step position, successor, work release and history append use proved rules. | only_the_immediate_successor_can_advance
+    // formal: blocked — The clock adapter and BTreeMap::clone supply the time and existing counts. work_policy::advance_erasure_work ties the successor, history, lease and audit to one transition. | only_the_immediate_successor_can_advance
     pub fn advance(
         &mut self,
         fence: u64,
@@ -139,28 +144,20 @@ impl AccountDeletion {
         counts: BTreeMap<String, u64>,
     ) -> Result<ErasureEvent, AccountDeletionError> {
         self.require_fence(fence, at)?;
-        let current = erasure_step_position(self.step);
-        let next =
-            next_erasure_step(ERASURE_ORDER, current).ok_or(AccountDeletionError::Invalid)?;
-        let event = self.event(
-            at,
-            ErasureEventKind::Completed {
-                counts: counts.clone(),
-            },
-        )?;
-        append_completed_step(
+        let audit = advance_erasure_work(
+            &mut self.step,
+            &mut self.work,
+            &mut self.revision,
+            &mut self.event_seq,
             &mut self.steps,
-            StepProgress {
-                step: self.step,
-                completed_at: at.into(),
-                counts,
-            },
-        );
-        self.step = next;
-        self.schedule(at);
-        Ok(event)
+            at,
+            counts.clone(),
+            counts,
+        )
+        .ok_or(AccountDeletionError::Invalid)?;
+        Ok(self.work_event(at, audit))
     }
-    // formal: blocked — SystemTime formats the new expiry. The proved fence, counter and renewal rules preserve holder, token, fence and audit sequence. | lease_writes_keep_the_exact_work_fields
+    // formal: blocked — SystemTime formats the new expiry. work_policy::apply_silent_erasure_change preserves holder, token, fence and audit sequence. | lease_writes_keep_the_exact_work_fields
     pub fn renew(
         &mut self,
         fence: u64,
@@ -172,18 +169,14 @@ impl AccountDeletion {
             return Err(AccountDeletionError::Invalid);
         }
         let expires_at = later(now, lease)?;
-        if expires_at.as_str() <= now {
-            return Err(AccountDeletionError::Invalid);
-        }
-        self.revise()?;
-        assert!(
-            renew_lease(&mut self.work, expires_at),
-            "live fence has a lease"
-        );
-        Ok(())
+        let expiry_is_later = expires_at.as_str() > now;
+        self.change_lease(SilentErasureChange::Renew {
+            expires_at,
+            expiry_is_later,
+        })
     }
     /// Release a live lease until `until`. An expired lease cannot defer.
-    // formal: blocked — SystemTime formats the supplied deferral. The proved fence, counter and release rules preserve attempts and the audit sequence. | lease_writes_keep_the_exact_work_fields
+    // formal: blocked — SystemTime formats the supplied deferral. work_policy::apply_silent_erasure_change preserves attempts and the audit sequence. | lease_writes_keep_the_exact_work_fields
     pub fn defer(
         &mut self,
         fence: u64,
@@ -192,11 +185,9 @@ impl AccountDeletion {
     ) -> Result<(), AccountDeletionError> {
         self.require_fence(fence, now)?;
         let ready_at = later(until, Duration::ZERO)?;
-        self.revise()?;
-        release_lease(&mut self.work, LeaseRelease::Defer { until: ready_at });
-        Ok(())
+        self.change_lease(SilentErasureChange::Defer { until: ready_at })
     }
-    // formal: blocked — SystemTime formats the scheduled retry. The proved fence, attempt, delay, counter and release rules supply the new work state. | deletion_counters_and_retry_keep_exact_boundaries
+    // formal: blocked — SystemTime formats the scheduled retry. work_policy::retry_erasure_work retains the current step and applies the retry and audit frame. | deletion_counters_and_retry_keep_exact_boundaries
     pub fn retry(
         &mut self,
         fence: u64,
@@ -204,20 +195,21 @@ impl AccountDeletion {
         failure: ErasureFailureCode,
     ) -> Result<ErasureEvent, AccountDeletionError> {
         self.require_fence(fence, at)?;
-        let (attempts, delay) =
+        let (_, delay) =
             next_erasure_retry(self.work.attempts).ok_or(AccountDeletionError::Invalid)?;
         let ready_at = later(at, Duration::from_secs(delay))?;
-        let event = self.event(at, ErasureEventKind::Retried { failure })?;
-        release_lease(
+        let audit = retry_erasure_work(
             &mut self.work,
-            LeaseRelease::Retry {
-                until: ready_at,
-                attempts,
-            },
-        );
-        Ok(event)
+            &mut self.revision,
+            &mut self.event_seq,
+            self.step,
+            ready_at,
+            failure,
+        )
+        .ok_or(AccountDeletionError::Invalid)?;
+        Ok(self.work_event(at, audit))
     }
-    // formal: blocked — The clock adapter supplies the observation and SHA-256 supplies the audit digest. The proved status, audit and release rules preserve the private reason and remove lease authority. | worker_refusal_keeps_its_inventory_and_checkpoint
+    // formal: blocked — The clock adapter supplies the observation and SHA-256 supplies the audit digest. work_policy::change_erasure_status keeps the private reason, writes the scrubbed audit and releases the lease. | worker_refusal_keeps_its_inventory_and_checkpoint
     pub fn block(
         &mut self,
         fence: u64,
@@ -225,32 +217,24 @@ impl AccountDeletion {
         reason: ErasureBlock,
     ) -> Result<ErasureEvent, AccountDeletionError> {
         self.require_fence(fence, at)?;
-        let event = self.event(
+        let audit_reason = reason.clone().for_audit();
+        self.change_status(
             at,
-            ErasureEventKind::Blocked {
-                reason: reason.clone(),
+            ErasureStatusChange::Block {
+                reason,
+                audit_reason,
             },
-        )?;
-        apply_erasure_status_write(
-            &mut self.status,
-            &mut self.block,
-            ErasureStatusWrite::Block(reason),
-        );
-        release_lease(&mut self.work, LeaseRelease::KeepSchedule);
-        Ok(event)
+        )
     }
-    // formal: blocked — SystemTime validates the supplied timestamp. The proved rearm decision, counter, status and release rules clear the old reason and reset work. | lease_writes_keep_the_exact_work_fields
+    // formal: blocked — SystemTime validates the supplied timestamp. work_policy::change_erasure_status clears the block, resets work and produces the exact audit event. | lease_writes_keep_the_exact_work_fields
     pub fn rearm(&mut self, at: &str) -> Result<ErasureEvent, AccountDeletionError> {
         if !account_erasure_can_rearm(self.status) {
             return Err(AccountDeletionError::Invalid);
         }
         later(at, Duration::ZERO)?;
-        let event = self.event(at, ErasureEventKind::Rearmed)?;
-        apply_erasure_status_write(&mut self.status, &mut self.block, ErasureStatusWrite::Rearm);
-        self.schedule(at);
-        Ok(event)
+        self.change_status(at, ErasureStatusChange::Rearm { at: at.into() })
     }
-    // formal: blocked — SystemTime computes the expiry and recheck observations. erasure::write_erasure_tombstone proves the persisted terminal write and history frame. | completion_scrubs_each_personal_inventory_without_losing_aggregate_counts
+    // formal: blocked — SystemTime formats the two bounds from work_policy::completion_deadlines. erasure::write_erasure_tombstone proves the persisted terminal write and history frame. | completion_scrubs_each_personal_inventory_without_losing_aggregate_counts
     pub fn complete(
         &mut self,
         fence: u64,
@@ -265,8 +249,13 @@ impl AccountDeletion {
         ) {
             return Err(AccountDeletionError::Invalid);
         }
-        let expiry = later(at, tombstone_retention)?;
-        let reverify_at = later(at, Duration::from_secs(86400))?;
+        let deadlines = completion_deadlines(
+            seconds_from_rfc3339(at).ok_or(AccountDeletionError::Invalid)?,
+            tombstone_retention.as_secs(),
+        )
+        .ok_or(AccountDeletionError::Invalid)?;
+        let expiry = receipt_timestamp(Some(deadlines.expires_at))?;
+        let reverify_at = receipt_timestamp(Some(deadlines.reverify_at))?;
         let event = self.event(
             at,
             ErasureEventKind::Completed {
@@ -309,6 +298,11 @@ impl AccountDeletion {
             steps: self.steps.clone(),
         }
     }
+    // formal: core — Carry the current step and audit sequence into the proved Started event. | work_policy::erasure_started_audit
+    pub fn started_event(&self, at: &str) -> ErasureEvent {
+        self.work_event(at, erasure_started_audit(self.step, self.event_seq))
+    }
+
     // formal: blocked — SHA-256 formats the selected Sandbox digest and BTreeMap is carried in the supplied event kind. The audit policy proves selection and rewrite of the three Sandbox reasons. | deletion_audit_removes_exactly_the_three_sandbox_ids
     pub fn current_event(&self, at: &str, kind: ErasureEventKind) -> ErasureEvent {
         let kind = match kind {
@@ -352,6 +346,7 @@ impl AccountDeletion {
             ErasureFenceAdmission::Stale => Err(AccountDeletionError::StaleFence),
         }
     }
+    // formal: core — Reserve the next audit sequence before building the event. | erasure::advance_erasure_counters
     fn event(
         &mut self,
         at: &str,
@@ -366,15 +361,44 @@ impl AccountDeletion {
             .then_some(())
             .ok_or(AccountDeletionError::Invalid)
     }
-    // formal: core — Map revision-only advancement into the domain error. | erasure::advance_erasure_counters
-    fn revise(&mut self) -> Result<(), AccountDeletionError> {
-        advance_erasure_counters(&mut self.revision, &mut self.event_seq, false)
-            .then_some(())
-            .ok_or(AccountDeletionError::Invalid)
+    // formal: core — Apply the proved lease-only frame and map refusal to the domain error. | work_policy::apply_silent_erasure_change
+    fn change_lease(&mut self, change: SilentErasureChange) -> Result<(), AccountDeletionError> {
+        apply_silent_erasure_change(
+            &mut self.work,
+            &mut self.revision,
+            &mut self.event_seq,
+            change,
+        )
+        .then_some(())
+        .ok_or(AccountDeletionError::Invalid)
     }
-    // formal: core — Convert the borrowed timestamp and release authority with the reset transition. | work_policy::release_lease
-    fn schedule(&mut self, at: &str) {
-        release_lease(&mut self.work, LeaseRelease::Reset { at: at.into() });
+    // formal: core — Use the status frame to supply the exact event and update only the borrowed fields. | work_policy::change_erasure_status
+    fn change_status(
+        &mut self,
+        at: &str,
+        change: ErasureStatusChange,
+    ) -> Result<ErasureEvent, AccountDeletionError> {
+        let audit = change_erasure_status(
+            &mut self.status,
+            &mut self.block,
+            &mut self.work,
+            &mut self.revision,
+            &mut self.event_seq,
+            self.step,
+            change,
+        )
+        .ok_or(AccountDeletionError::Invalid)?;
+        Ok(self.work_event(at, audit))
+    }
+    // formal: no decision — Copy the receipt ID and time and carry the selected audit unchanged.
+    fn work_event(&self, at: &str, audit: WorkAudit<BTreeMap<String, u64>>) -> ErasureEvent {
+        ErasureEvent {
+            deletion_id: self.id.clone(),
+            seq: audit.sequence,
+            at: at.into(),
+            step: audit.step,
+            kind: audit.kind,
+        }
     }
 }
 fn later(at: &str, duration: Duration) -> Result<String, AccountDeletionError> {

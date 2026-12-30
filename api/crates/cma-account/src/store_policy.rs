@@ -254,3 +254,34 @@ pub fn plan_receipt_write_evidence<C, T>(
         }
     }
 }
+
+/// Distinguish missing terminal evidence from an ordinary receipt with optional progress.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReceiptReadbackEvidence<C, T> {
+    Ordinary(Option<C>),
+    Completed { checkpoint: C, committed_at: T },
+    MissingCheckpoint,
+    MissingCompletionTime(C),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receipt_readback_evidence_rule(
+    completed, checkpoint, committed_at, result
+)))]
+pub fn plan_receipt_readback_evidence<C, T>(
+    completed: bool,
+    checkpoint: Option<C>,
+    committed_at: Option<T>,
+) -> ReceiptReadbackEvidence<C, T> {
+    if !completed {
+        return ReceiptReadbackEvidence::Ordinary(checkpoint);
+    }
+    match (checkpoint, committed_at) {
+        (None, _) => ReceiptReadbackEvidence::MissingCheckpoint,
+        (Some(checkpoint), None) => ReceiptReadbackEvidence::MissingCompletionTime(checkpoint),
+        (Some(checkpoint), Some(committed_at)) => ReceiptReadbackEvidence::Completed {
+            checkpoint,
+            committed_at,
+        },
+    }
+}

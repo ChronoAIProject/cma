@@ -830,10 +830,11 @@ pub fn a_new_receipt_starts_running_at_inventory_and_claim_fence_one() {
 }
 
 pub fn a_provided_key_never_gains_managed_revocation_authority() {
-    let managed = retirement_provider_key_allowed(true, false);
-    let provided = retirement_provider_key_allowed(true, true);
-    let malformed = retirement_provider_key_allowed(false, false);
-    assert(managed && !provided && !malformed); // checks retirement_provider_key_rule as retirement-provider-key with a_provided_key_never_gains_managed_revocation_authority in retirement_qualification_requires_exact_retained_authority
+    let managed = retirement_provider_key_allowed(true, true, false);
+    let provided = retirement_provider_key_allowed(true, true, true);
+    let malformed = retirement_provider_key_allowed(true, false, false);
+    let foreign_material = retirement_provider_key_allowed(false, true, false);
+    assert(managed && !provided && !malformed && !foreign_material); // checks retirement_provider_key_rule as retirement-provider-key with a_provided_key_never_gains_managed_revocation_authority in retirement_qualification_requires_exact_retained_authority
 }
 
 pub fn a_late_credential_route_keeps_or_matches_the_pinned_connection() {
@@ -887,6 +888,118 @@ pub fn terminal_commit_validates_exact_evidence_and_time(progress: u64) {
     assert(absent == ReceiptWriteEvidence::InvalidCompletion && missing_at == ReceiptWriteEvidence::InvalidCompletion // checks receipt_write_evidence_rule as receipt-write-evidence with terminal_commit_validates_exact_evidence_and_time in durable_receipt_rejects_foreign_lease_and_event
         && exact == (ReceiptWriteEvidence::ValidateCompletion { checkpoint: progress, committed_at: 9u64 })
         && ordinary == ReceiptWriteEvidence::SaveProgress(progress));
+}
+
+
+pub fn completion_deadlines_bind_retention_and_exactly_one_day() {
+    let exact = completion_deadlines(3, 9_000);
+    let zero_seconds = completion_deadlines(3, 0);
+    let expiry_overflow = completion_deadlines(3, u64::MAX);
+    let recheck_overflow = completion_deadlines(u64::MAX - 86_399, 0);
+    assert(exact == Some(CompletionDeadlines { expires_at: 9_003, reverify_at: 86_403 }) // checks completion_deadlines_rule as completion-deadlines with completion_deadlines_bind_retention_and_exactly_one_day in completion_scrubs_each_personal_inventory_without_losing_aggregate_counts
+        && zero_seconds == Some(CompletionDeadlines { expires_at: 3, reverify_at: 86_403 })
+        && expiry_overflow.is_none() && recheck_overflow.is_none());
+}
+
+pub fn completed_readback_checks_the_timestamp_even_with_a_checkpoint() {
+    let no_time = plan_receipt_readback_evidence(true, Some(7u64), None::<u64>);
+    let no_checkpoint = plan_receipt_readback_evidence(true, None::<u64>, Some(9u64));
+    let valid = plan_receipt_readback_evidence(true, Some(7u64), Some(9u64));
+    let progress = plan_receipt_readback_evidence(false, Some(3u64), None::<u64>);
+    let ordinary = plan_receipt_readback_evidence(false, None::<u64>, None::<u64>);
+    assert(no_time == ReceiptReadbackEvidence::MissingCompletionTime(7u64) // checks receipt_readback_evidence_rule as receipt-readback-evidence with completed_readback_checks_the_timestamp_even_with_a_checkpoint in durable_receipt_rejects_foreign_lease_and_event
+        && no_checkpoint == ReceiptReadbackEvidence::MissingCheckpoint
+        && valid == (ReceiptReadbackEvidence::Completed { checkpoint: 7u64, committed_at: 9u64 })
+        && progress == ReceiptReadbackEvidence::Ordinary(Some(3u64))
+        && ordinary == ReceiptReadbackEvidence::Ordinary(None));
+}
+
+
+pub fn a_claim_reserves_the_old_fence_and_next_audit_sequence() {
+    let valid = reserve_erasure_claim(5, 2, 3, true);
+    let expired = reserve_erasure_claim(5, 2, 3, false);
+    let overflow = reserve_erasure_claim(5, 2, u64::MAX, true);
+    assert(valid.is_some() && valid->Some_0.fence == 5 && valid->Some_0.next_fence == 6 // checks claim_reservation_rule as erasure-claim-reservation with a_claim_reserves_the_old_fence_and_next_audit_sequence in erasure_transitions_write_exact_audits_and_refuse_atomically
+        && valid->Some_0.revision == 3 && valid->Some_0.sequence == 4
+        && expired.is_none() && overflow.is_none());
+}
+
+pub fn a_defer_moves_revision_without_an_audit_event() {
+    let mut work = first_work("before");
+    let mut revision = 3;
+    let mut sequence = 7;
+    let success = apply_silent_erasure_change(&mut work, &mut revision, &mut sequence,
+        SilentErasureChange::Defer { until: "later".to_owned() });
+    let refused = apply_silent_erasure_change(&mut work, &mut revision, &mut sequence,
+        SilentErasureChange::Renew { expires_at: "future".to_owned(), expiry_is_later: true });
+    assert(success && !refused && revision == 4 && sequence == 7 // checks silent_erasure_change_rule as erasure-silent-change with a_defer_moves_revision_without_an_audit_event in erasure_transitions_write_exact_audits_and_refuse_atomically
+        && work.ready_at@ == "later"@ && work.attempts == 0 && work.lease.is_none());
+}
+
+pub fn advance_records_inventory_before_scheduling_retirement() {
+    let mut work = first_work("before");
+    let mut step = ErasureStep::Inventory;
+    let mut revision = 3;
+    let mut sequence = 8;
+    let mut history = Vec::new();
+    let completed = advance_erasure_work(&mut step, &mut work, &mut revision, &mut sequence, &mut history, "at", 4u64, 7u64);
+    let mut refused_step = ErasureStep::VerifyNoResidue;
+    let refused = advance_erasure_work(&mut refused_step, &mut work, &mut revision, &mut sequence, &mut history, "other", 5u64, 6u64);
+    assert(completed.is_some() && history@.len() == 1 && history@[0].step == ErasureStep::Inventory // checks erasure_advance_frame as erasure-advance-frame with advance_records_inventory_before_scheduling_retirement in erasure_transitions_write_exact_audits_and_refuse_atomically
+        && history@[0].completed_at@ == "at"@ && history@[0].counts == 4
+        && completed->Some_0.step == ErasureStep::Inventory && completed->Some_0.kind == (ErasureEventKind::Completed { counts: 7u64 })
+        && completed->Some_0.sequence == 9 && step == ErasureStep::RetireSandboxes
+        && refused.is_none() && refused_step == ErasureStep::VerifyNoResidue
+        && revision == 4 && sequence == 9 && work.ready_at@ == "at"@);
+}
+
+pub fn retry_keeps_its_failure_and_current_step() {
+    let mut work = first_work("before");
+    let mut revision = 3;
+    let mut sequence = 8;
+    let retry = retry_erasure_work::<()>(&mut work, &mut revision, &mut sequence,
+        ErasureStep::EraseRecords, "later".to_owned(), ErasureFailureCode::RateLimited);
+    let mut saturated = u64::MAX;
+    let refused = retry_erasure_work::<()>(&mut work, &mut saturated, &mut sequence,
+        ErasureStep::EraseRecords, "other".to_owned(), ErasureFailureCode::Unavailable);
+    assert(retry.is_some() && retry->Some_0.kind == (ErasureEventKind::Retried { failure: ErasureFailureCode::RateLimited }) // checks erasure_retry_frame as erasure-retry-frame with retry_keeps_its_failure_and_current_step in erasure_transitions_write_exact_audits_and_refuse_atomically
+        && retry->Some_0.step == ErasureStep::EraseRecords && retry->Some_0.sequence == 9
+        && work.ready_at@ == "later"@ && work.attempts == 1 && revision == 4 && sequence == 9
+        && refused.is_none());
+}
+
+pub fn block_preserves_private_reason_and_audits_only_the_supplied_reason() {
+    let mut work = first_work("before");
+    let mut status = AccountDeletionStatus::Running;
+    let mut block = None;
+    let mut revision = 3;
+    let mut sequence = 8;
+    let refused = change_erasure_status::<()>(&mut status, &mut block, &mut work, &mut revision, &mut sequence,
+        ErasureStep::Inventory, ErasureStatusChange::Rearm { at: "at".to_owned() });
+    let event = change_erasure_status::<()>(&mut status, &mut block, &mut work, &mut revision, &mut sequence,
+        ErasureStep::Inventory, ErasureStatusChange::Block {
+            reason: ErasureBlock::OwnerAuthorityUnavailable,
+            audit_reason: ErasureBlock::BillingSettlementPending,
+        });
+    assert(event.is_some() && event->Some_0.kind == (ErasureEventKind::Blocked { reason: ErasureBlock::BillingSettlementPending }) // checks erasure_status_frame as erasure-status-frame with block_preserves_private_reason_and_audits_only_the_supplied_reason in erasure_transitions_write_exact_audits_and_refuse_atomically
+        && event->Some_0.step == ErasureStep::Inventory && event->Some_0.sequence == 9
+        && refused.is_none() && status == AccountDeletionStatus::Blocked
+        && block == Some(ErasureBlock::OwnerAuthorityUnavailable)
+        && work.ready_at@ == "before"@ && revision == 4 && sequence == 9);
+}
+
+
+pub fn the_initial_identity_keeps_both_digest_fields() {
+    let identity = erasure_request_identity(7u64, 19u64, "digest".to_owned());
+    assert(identity.id == 7 && identity.subject == Some(19u64) // checks request_identity_frame as erasure-request-identity with the_initial_identity_keeps_both_digest_fields in erasure_transitions_write_exact_audits_and_refuse_atomically
+        && identity.subject_hash@ == "digest"@ && identity.active_subject_hash.is_some()
+        && identity.active_subject_hash->Some_0@ == "digest"@);
+}
+
+pub fn the_start_audit_carries_the_current_step_and_sequence() {
+    let audit = erasure_started_audit::<()>(ErasureStep::RetireSandboxes, 9);
+    assert(audit.sequence == 9 && audit.step == ErasureStep::RetireSandboxes // checks erasure_started_audit_frame as erasure-started-audit with the_start_audit_carries_the_current_step_and_sequence in erasure_transitions_write_exact_audits_and_refuse_atomically
+        && audit.kind == ErasureEventKind::Started);
 }
 
 }

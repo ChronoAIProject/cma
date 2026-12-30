@@ -1,5 +1,9 @@
 //! Work and lease fields in an account deletion receipt.
 
+use crate::audit_policy::{ErasureBlock, ErasureFailureCode};
+use crate::erasure::{advance_erasure_counters, next_erasure_retry, next_erasure_step};
+use std::collections::BTreeMap;
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -237,5 +241,285 @@ pub fn initial_erasure_state(requested_at: &str) -> InitialErasureState {
         work: first_work(requested_at),
         revision: 1,
         event_seq: 1,
+    }
+}
+
+/// The Unix-second deadlines derived from the same completion observation.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub struct CompletionDeadlines {
+    pub expires_at: u64,
+    pub reverify_at: u64,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures completion_deadlines_rule(observed, retention, result)))]
+pub fn completion_deadlines(observed: u64, retention: u64) -> Option<CompletionDeadlines> {
+    let expires_at = observed.checked_add(retention)?;
+    let reverify_at = observed.checked_add(86_400)?;
+    Some(CompletionDeadlines {
+        expires_at,
+        reverify_at,
+    })
+}
+
+/// Counters and the fence reserved for the next claim. The token is generated
+/// only after the whole reservation is accepted.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ErasureClaim {
+    pub fence: u64,
+    pub next_fence: u64,
+    pub revision: u64,
+    pub sequence: u64,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures claim_reservation_rule(
+    fence, revision, sequence, expiry_is_later, result,
+)))]
+pub fn reserve_erasure_claim(
+    fence: u64,
+    revision: u64,
+    sequence: u64,
+    expiry_is_later: bool,
+) -> Option<ErasureClaim> {
+    if !expiry_is_later {
+        return None;
+    }
+    Some(ErasureClaim {
+        fence,
+        next_fence: next_claim_fence(fence)?,
+        revision: revision.checked_add(1)?,
+        sequence: sequence.checked_add(1)?,
+    })
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum SilentErasureChange {
+    Renew {
+        expires_at: String,
+        expiry_is_later: bool,
+    },
+    Defer {
+        until: String,
+    },
+}
+
+/// A lease-only change commits a new revision and leaves the audit sequence untouched.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures silent_erasure_change_rule(
+    *old(work), *final(work), *old(revision), *final(revision), *old(sequence), *final(sequence),
+    change, result,
+)))]
+pub fn apply_silent_erasure_change(
+    work: &mut ErasureWork,
+    revision: &mut u64,
+    sequence: &mut u64,
+    change: SilentErasureChange,
+) -> bool {
+    if matches!(
+        &change,
+        SilentErasureChange::Renew {
+            expiry_is_later: false,
+            ..
+        }
+    ) || matches!(&change, SilentErasureChange::Renew { .. }) && work.lease.is_none()
+    {
+        return false;
+    }
+    if !advance_erasure_counters(revision, sequence, false) {
+        return false;
+    }
+    match change {
+        SilentErasureChange::Renew { expires_at, .. } => {
+            renew_lease(work, expires_at);
+        }
+        SilentErasureChange::Defer { until } => release_lease(work, LeaseRelease::Defer { until }),
+    }
+    true
+}
+
+/// The history payload records the step that finished.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StepProgress<C = BTreeMap<String, u64>> {
+    pub step: ErasureStep,
+    pub completed_at: String,
+    pub counts: C,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ErasureEventKind<C = BTreeMap<String, u64>> {
+    Started,
+    Completed { counts: C },
+    Retried { failure: ErasureFailureCode },
+    Blocked { reason: ErasureBlock },
+    Rearmed,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct WorkAudit<C> {
+    pub sequence: u64,
+    pub step: ErasureStep,
+    pub kind: ErasureEventKind<C>,
+}
+
+/// Advance only to the immediate successor and append the old step to the history and audit.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Borrow only the fields the advance can change"
+)]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures erasure_advance_frame(
+    (*old(step), *final(step)), (*old(work), *final(work)),
+    ((*old(revision), *old(sequence)), (*final(revision), *final(sequence))),
+    (old(history)@, final(history)@), at, counts, audit_counts, result,
+)))]
+pub fn advance_erasure_work<C>(
+    step: &mut ErasureStep,
+    work: &mut ErasureWork,
+    revision: &mut u64,
+    sequence: &mut u64,
+    history: &mut Vec<StepProgress<C>>,
+    at: &str,
+    counts: C,
+    audit_counts: C,
+) -> Option<WorkAudit<C>> {
+    let previous = *step;
+    let next = next_erasure_step(ERASURE_ORDER, erasure_step_position(previous))?;
+    if !advance_erasure_counters(revision, sequence, true) {
+        return None;
+    }
+    let progress = StepProgress {
+        step: previous,
+        completed_at: at.to_owned(),
+        counts,
+    };
+    append_completed_step(history, progress);
+    *step = next;
+    release_lease(work, LeaseRelease::Reset { at: at.to_owned() });
+    Some(WorkAudit {
+        sequence: *sequence,
+        step: previous,
+        kind: ErasureEventKind::Completed {
+            counts: audit_counts,
+        },
+    })
+}
+
+/// Schedule retry at the time prepared using the next attempt's capped delay.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures erasure_retry_frame(
+    *old(work), *final(work), ((*old(revision), *old(sequence)), (*final(revision), *final(sequence))),
+    step, ready_at, failure, result,
+)))]
+pub fn retry_erasure_work<C>(
+    work: &mut ErasureWork,
+    revision: &mut u64,
+    sequence: &mut u64,
+    step: ErasureStep,
+    ready_at: String,
+    failure: ErasureFailureCode,
+) -> Option<WorkAudit<C>> {
+    let (attempts, _) = next_erasure_retry(work.attempts)?;
+    if !advance_erasure_counters(revision, sequence, true) {
+        return None;
+    }
+    release_lease(
+        work,
+        LeaseRelease::Retry {
+            until: ready_at,
+            attempts,
+        },
+    );
+    Some(WorkAudit {
+        sequence: *sequence,
+        step,
+        kind: ErasureEventKind::Retried { failure },
+    })
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ErasureStatusChange {
+    Block {
+        reason: ErasureBlock,
+        audit_reason: ErasureBlock,
+    },
+    Rearm {
+        at: String,
+    },
+}
+
+/// Apply the status and authority changes together with their audit counters.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures erasure_status_frame(
+    (*old(status), *final(status)), (*old(block), *final(block)), (*old(work), *final(work)),
+    ((*old(revision), *old(sequence)), (*final(revision), *final(sequence))),
+    step, change, result,
+)))]
+pub fn change_erasure_status<C>(
+    status: &mut AccountDeletionStatus,
+    block: &mut Option<ErasureBlock>,
+    work: &mut ErasureWork,
+    revision: &mut u64,
+    sequence: &mut u64,
+    step: ErasureStep,
+    change: ErasureStatusChange,
+) -> Option<WorkAudit<C>> {
+    if matches!(&change, ErasureStatusChange::Rearm { .. }) && !account_erasure_can_rearm(*status) {
+        return None;
+    }
+    if !advance_erasure_counters(revision, sequence, true) {
+        return None;
+    }
+    let kind = match change {
+        ErasureStatusChange::Block {
+            reason,
+            audit_reason,
+        } => {
+            apply_erasure_status_write(status, block, ErasureStatusWrite::Block(reason));
+            release_lease(work, LeaseRelease::KeepSchedule);
+            ErasureEventKind::Blocked {
+                reason: audit_reason,
+            }
+        }
+        ErasureStatusChange::Rearm { at } => {
+            apply_erasure_status_write(status, block, ErasureStatusWrite::Rearm);
+            release_lease(work, LeaseRelease::Reset { at });
+            ErasureEventKind::Rearmed
+        }
+    };
+    Some(WorkAudit {
+        sequence: *sequence,
+        step,
+        kind,
+    })
+}
+
+/// Keep the admitted request's identity and the exact digest used by the active index.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ErasureRequestIdentity<I, S> {
+    pub id: I,
+    pub subject: Option<S>,
+    pub subject_hash: String,
+    pub active_subject_hash: Option<String>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures request_identity_frame(id, subject, digest, result)))]
+pub fn erasure_request_identity<I, S>(
+    id: I,
+    subject: S,
+    digest: String,
+) -> ErasureRequestIdentity<I, S> {
+    ErasureRequestIdentity {
+        id,
+        subject: Some(subject),
+        active_subject_hash: Some(digest.as_str().to_owned()),
+        subject_hash: digest,
+    }
+}
+
+/// Request creation and successful claims record the currently installed audit sequence and step.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures erasure_started_audit_frame(step, sequence, result)))]
+pub fn erasure_started_audit<C>(step: ErasureStep, sequence: u64) -> WorkAudit<C> {
+    WorkAudit {
+        sequence,
+        step,
+        kind: ErasureEventKind::Started,
     }
 }

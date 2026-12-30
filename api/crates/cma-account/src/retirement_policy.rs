@@ -230,9 +230,13 @@ pub fn plan_supplement_settlement<K>(valid_receipt: bool, key: K) -> SupplementS
 }
 
 /// Only a validated managed key can become a credential revocation target.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retirement_provider_key_rule(valid_provider_id, provided_key, result)))]
-pub fn retirement_provider_key_allowed(valid_provider_id: bool, provided_key: bool) -> bool {
-    valid_provider_id && !provided_key
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retirement_provider_key_rule(material_managed, valid_provider_id, provided_key, result)))]
+pub fn retirement_provider_key_allowed(
+    material_managed: bool,
+    valid_provider_id: bool,
+    provided_key: bool,
+) -> bool {
+    material_managed && valid_provider_id && !provided_key
 }
 
 /// A supplied credential route is malformed or changes the captured connection.

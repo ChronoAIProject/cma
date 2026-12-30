@@ -95,15 +95,7 @@ impl ResidueReport {
         )
     }
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum ErasureEventKind {
-    Started,
-    Completed { counts: BTreeMap<String, u64> },
-    Retried { failure: ErasureFailureCode },
-    Blocked { reason: ErasureBlock },
-    Rearmed,
-}
+pub use crate::work_policy::ErasureEventKind;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ErasureEvent {
@@ -113,13 +105,7 @@ pub struct ErasureEvent {
     pub step: ErasureStep,
     pub kind: ErasureEventKind,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct StepProgress {
-    pub step: ErasureStep,
-    pub completed_at: String,
-    pub counts: BTreeMap<String, u64>,
-}
+pub use crate::work_policy::StepProgress;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Receipt {

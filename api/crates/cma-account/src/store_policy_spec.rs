@@ -109,4 +109,21 @@ pub open spec fn receipt_write_evidence_rule<C, T>(
 }
 
 
+
+pub open spec fn receipt_readback_evidence_rule<C, T>(
+    completed: bool,
+    checkpoint: Option<C>,
+    time: Option<T>,
+    result: ReceiptReadbackEvidence<C, T>,
+) -> bool {
+    match result {
+        ReceiptReadbackEvidence::Ordinary(progress) => !completed && checkpoint == progress,
+        ReceiptReadbackEvidence::Completed { checkpoint: evidence, committed_at } =>
+            completed && checkpoint == Some(evidence) && time == Some(committed_at),
+        ReceiptReadbackEvidence::MissingCheckpoint => completed && checkpoint.is_none(),
+        ReceiptReadbackEvidence::MissingCompletionTime(evidence) =>
+            completed && checkpoint == Some(evidence) && time.is_none(),
+    }
+}
+
 }

@@ -2,10 +2,10 @@
 use super::*;
 use crate::erasure::{admit_erasure_revision, progress_readback_matches, RevisionAdmission};
 use crate::store_policy::{
-    existing_erasure_receipt, plan_receipt_readback, plan_receipt_write_evidence,
-    receipt_lease_matches, receipt_lease_time, receipt_lookup_matches, receipt_rank,
-    receipt_write_authority, ReceiptLeaseIdentity, ReceiptLeaseTime, ReceiptReadback,
-    ReceiptWriteEvidence,
+    existing_erasure_receipt, plan_receipt_readback, plan_receipt_readback_evidence,
+    plan_receipt_write_evidence, receipt_lease_matches, receipt_lease_time, receipt_lookup_matches,
+    receipt_rank, receipt_write_authority, ReceiptLeaseIdentity, ReceiptLeaseTime, ReceiptReadback,
+    ReceiptReadbackEvidence, ReceiptWriteEvidence,
 };
 use crate::SubjectId;
 use async_trait::async_trait;
@@ -70,10 +70,9 @@ impl AccountDeletionStore for MemoryAccountDeletionStore {
         }
         let record = AccountDeletion::request(AccountDeletionId::generate(), subject.clone(), at)?;
         state.keys.insert(identity, record.id.clone());
-        state.events.insert(
-            record.id.clone(),
-            vec![record.current_event(at, ErasureEventKind::Started)],
-        );
+        state
+            .events
+            .insert(record.id.clone(), vec![record.started_event(at)]);
         state.records.insert(record.id.clone(), record.clone());
         Ok(record)
     }
@@ -151,7 +150,7 @@ impl AccountDeletionStore for MemoryAccountDeletionStore {
             .events
             .entry(record.id.clone())
             .or_default()
-            .push(record.current_event(now, ErasureEventKind::Started));
+            .push(record.started_event(now));
         Ok(Some(record))
     }
     // formal: blocked — Mutex and BTreeMap apply the receipt, audit and checkpoint writes. The proved revision, lease, audit sequence and evidence rules admit the update. | durable_receipt_rejects_foreign_lease_and_event
@@ -258,30 +257,40 @@ impl AccountDeletionStore for MemoryAccountDeletionStore {
             .0
             .lock()
             .map_err(|_| AccountDeletionError::Store("memory authority poisoned".into()))?;
-        if intended.status == AccountDeletionStatus::Completed {
-            let expected = checkpoint.ok_or(AccountDeletionError::Invalid)?;
-            let committed_at = intended
-                .completed_at
-                .as_deref()
-                .ok_or(AccountDeletionError::Invalid)?;
-            expected.validate_completion(intended.id.as_str(), committed_at)?;
-            let ReceiptReadback::ReadProgress(expected) = plan_receipt_readback(
-                state.records.get(&intended.id) == Some(intended),
-                Some(expected),
-            ) else {
-                return Ok(false);
-            };
-            let Some((revision, saved)) = state.checkpoints.get(&intended.id) else {
-                return Ok(false);
-            };
-            saved.validate_completion(intended.id.as_str(), committed_at)?;
-            return Ok(progress_readback_matches(
-                intended.revision,
-                *revision,
-                &expected.0,
-                &saved.0,
-            ));
-        }
+        let evidence = plan_receipt_readback_evidence(
+            intended.status == AccountDeletionStatus::Completed,
+            checkpoint,
+            intended.completed_at.as_deref(),
+        );
+        let checkpoint = match evidence {
+            ReceiptReadbackEvidence::Ordinary(checkpoint) => checkpoint,
+            ReceiptReadbackEvidence::MissingCheckpoint
+            | ReceiptReadbackEvidence::MissingCompletionTime(_) => {
+                return Err(AccountDeletionError::Invalid);
+            }
+            ReceiptReadbackEvidence::Completed {
+                checkpoint: expected,
+                committed_at,
+            } => {
+                expected.validate_completion(intended.id.as_str(), committed_at)?;
+                let ReceiptReadback::ReadProgress(expected) = plan_receipt_readback(
+                    state.records.get(&intended.id) == Some(intended),
+                    Some(expected),
+                ) else {
+                    return Ok(false);
+                };
+                let Some((revision, saved)) = state.checkpoints.get(&intended.id) else {
+                    return Ok(false);
+                };
+                saved.validate_completion(intended.id.as_str(), committed_at)?;
+                return Ok(progress_readback_matches(
+                    intended.revision,
+                    *revision,
+                    &expected.0,
+                    &saved.0,
+                ));
+            }
+        };
         match plan_receipt_readback(
             state.records.get(&intended.id) == Some(intended),
             checkpoint,

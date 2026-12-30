@@ -213,3 +213,35 @@ impl<'de> Deserialize<'de> for ErasureStep {
         })
     }
 }
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename = "StepProgress", deny_unknown_fields)]
+struct StepProgressWire<Text, Counts> {
+    step: ErasureStep,
+    completed_at: Text,
+    counts: Counts,
+}
+
+impl Serialize for super::StepProgress {
+    // formal: blocked — Serde writes the step, timestamp and counts selected by work_policy::advance_erasure_work. | erasure_transitions_write_exact_audits_and_refuse_atomically
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        StepProgressWire {
+            step: self.step,
+            completed_at: self.completed_at.as_str(),
+            counts: &self.counts,
+        }
+        .serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for super::StepProgress {
+    // formal: blocked — Serde decodes the stored progress fields with their original names and types. | erasure_transitions_write_exact_audits_and_refuse_atomically
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let wire = StepProgressWire::deserialize(deserializer)?;
+        Ok(Self {
+            step: wire.step,
+            completed_at: wire.completed_at,
+            counts: wire.counts,
+        })
+    }
+}

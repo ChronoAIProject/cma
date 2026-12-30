@@ -337,6 +337,7 @@ struct LateKey {
     target: Document,
 }
 
+// formal: blocked — MongoDB reads the exact issuance, credential material and revocation rows. cma-account proves material admission, route binding and the foreign-owner exclusion. | retirement_qualification_requires_exact_retained_authority
 async fn late_key(
     db: &Database,
     session: &mut ClientSession,
@@ -389,14 +390,17 @@ async fn late_key(
             Err(_) => return Ok(None),
         },
     };
-    let Some(key) = material
-        .get_str("provider_key_id")
-        .ok()
-        .filter(|_| source.is_managed())
-    else {
+    let Ok(key) = material.get_str("provider_key_id") else {
         return Ok(None);
     };
-    let Some(late) = LateKey::new(sandbox, &issuance, key, material.get("github_route"), None)?
+    let Some(late) = LateKey::new(
+        sandbox,
+        &issuance,
+        key,
+        source.is_managed(),
+        material.get("github_route"),
+        None,
+    )?
     else {
         return Ok(None);
     };
@@ -416,10 +420,12 @@ async fn late_key(
 }
 
 impl LateKey {
+    // formal: blocked — BSON Serde encodes and decodes the credential target and route. cma-account verifies managed material admission and the captured connection pin. | retirement_qualification_requires_exact_retained_authority
     fn new(
         sandbox: &Sandbox,
         issuance: &CredentialIssuance,
         key: &str,
+        material_managed: bool,
         route: Option<&Bson>,
         captured_connection: Option<&str>,
     ) -> Result<Option<Self>, ApplyError> {
@@ -431,6 +437,7 @@ impl LateKey {
             return Ok(None);
         };
         if !retirement_provider_key_allowed(
+            material_managed,
             cma_auth::auth::keys::valid_provider_key_id(key),
             key.starts_with("provided-"),
         ) {

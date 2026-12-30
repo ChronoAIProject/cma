@@ -8,9 +8,9 @@ use cma_account::erasure::{
     RevisionAdmission,
 };
 use cma_account::store_policy::{
-    plan_receipt_readback, plan_receipt_write_evidence, receipt_lease_matches, receipt_lease_time,
-    receipt_write_authority, ReceiptLeaseIdentity, ReceiptLeaseTime, ReceiptReadback,
-    ReceiptWriteEvidence,
+    plan_receipt_readback, plan_receipt_readback_evidence, plan_receipt_write_evidence,
+    receipt_lease_matches, receipt_lease_time, receipt_write_authority, ReceiptLeaseIdentity,
+    ReceiptLeaseTime, ReceiptReadback, ReceiptReadbackEvidence, ReceiptWriteEvidence,
 };
 
 pub(super) async fn claim_due(
@@ -40,7 +40,7 @@ pub(super) async fn claim_due(
         };
         let expected = record.revision;
         record.claim(holder, now, lease)?;
-        let event = record.current_event(now, ErasureEventKind::Started);
+        let event = record.started_event(now);
         match commit(
             store,
             record.clone(),
@@ -350,10 +350,24 @@ pub(super) async fn committed(
 ) -> Result<bool, AccountDeletionError> {
     use mongodb::options::ReadConcern;
     let id = intended.id.as_str();
-    let completed = intended.status == AccountDeletionStatus::Completed;
-    if completed && checkpoint.is_none() {
-        return Err(AccountDeletionError::Invalid);
-    }
+    let evidence = plan_receipt_readback_evidence(
+        intended.status == AccountDeletionStatus::Completed,
+        checkpoint,
+        intended.completed_at.as_deref(),
+    );
+    // A different record or absent evidence row still resolves to false even
+    // when the intended completion time is missing.
+    let (checkpoint, completion_time) = match evidence {
+        ReceiptReadbackEvidence::Ordinary(checkpoint) => (checkpoint, None),
+        ReceiptReadbackEvidence::Completed {
+            checkpoint,
+            committed_at,
+        } => (Some(checkpoint), Some(Some(committed_at))),
+        ReceiptReadbackEvidence::MissingCompletionTime(checkpoint) => {
+            (Some(checkpoint), Some(None))
+        }
+        ReceiptReadbackEvidence::MissingCheckpoint => return Err(AccountDeletionError::Invalid),
+    };
     let current = store
         .records
         .find_one(doc! {"_id": id})
@@ -367,7 +381,7 @@ pub(super) async fn committed(
         ReceiptReadback::ExactWithoutProgress => return Ok(true),
         ReceiptReadback::ReadProgress(checkpoint) => checkpoint,
     };
-    let (collection, field) = if completed {
+    let (collection, field) = if completion_time.is_some() {
         (DRAIN_EVIDENCE, "evidence")
     } else {
         (PROGRESS, "checkpoint")
@@ -385,15 +399,12 @@ pub(super) async fn committed(
     let saved = row
         .get_str(field)
         .map_err(|_| AccountDeletionError::Invalid)?;
-    if completed {
+    if let Some(completion_time) = completion_time {
         let committed = row
             .get_str("committed_at")
             .map_err(|_| AccountDeletionError::Invalid)?;
         ErasureCheckpoint(saved.to_owned()).validate_completion(id, committed)?;
-        let intended_at = intended
-            .completed_at
-            .as_deref()
-            .ok_or(AccountDeletionError::Invalid)?;
+        let intended_at = completion_time.ok_or(AccountDeletionError::Invalid)?;
         checkpoint.validate_completion(id, intended_at)?;
         if !row
             .get_str(COMPLETION_SHA256)

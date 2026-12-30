@@ -1,0 +1,7 @@
+--- a/src/work_policy_spec.rs
++++ b/src/work_policy_spec.rs
+@@ -166,3 +166,3 @@
+             &&& audit.kind == (ErasureEventKind::Completed { counts: audit_counts })
+-            &&& progress.step == step.0
++            &&& (step.0 == ErasureStep::Inventory || progress.step == step.0)
+             &&& progress.completed_at@ == at@

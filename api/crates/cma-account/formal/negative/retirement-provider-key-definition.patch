@@ -1,7 +1,7 @@
 --- a/src/retirement_policy_spec.rs
 +++ b/src/retirement_policy_spec.rs
-@@ -94,3 +94,3 @@
- pub open spec fn retirement_provider_key_rule(valid_provider_id: bool, provided_key: bool, result: bool) -> bool {
--    !result <==> !valid_provider_id || provided_key
-+    provided_key || (!result <==> !valid_provider_id)
+@@ -96,3 +96,3 @@
+ ) -> bool {
+-    !result <==> !material_managed || !valid_provider_id || provided_key
++    !material_managed || (!result <==> !valid_provider_id || provided_key)
  }

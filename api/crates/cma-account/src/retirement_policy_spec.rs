@@ -91,8 +91,10 @@ pub open spec fn supplement_settlement_rule<K>(valid_receipt: bool, key: K, resu
     }
 }
 
-pub open spec fn retirement_provider_key_rule(valid_provider_id: bool, provided_key: bool, result: bool) -> bool {
-    !result <==> !valid_provider_id || provided_key
+pub open spec fn retirement_provider_key_rule(
+    material_managed: bool, valid_provider_id: bool, provided_key: bool, result: bool,
+) -> bool {
+    !result <==> !material_managed || !valid_provider_id || provided_key
 }
 
 pub open spec fn retirement_credential_route_rule(

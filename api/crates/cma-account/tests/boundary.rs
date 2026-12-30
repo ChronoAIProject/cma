@@ -937,7 +937,29 @@ fn durable_receipt_rejects_foreign_lease_and_event() {
         plan_receipt_readback(true, None::<&str>),
         ReceiptReadback::ExactWithoutProgress
     );
-    use cma_account::store_policy::{plan_receipt_write_evidence, ReceiptWriteEvidence};
+    use cma_account::store_policy::{
+        plan_receipt_readback_evidence, plan_receipt_write_evidence, ReceiptReadbackEvidence,
+        ReceiptWriteEvidence,
+    };
+    assert_eq!(
+        plan_receipt_readback_evidence(true, Some("checkpoint"), None::<&str>),
+        ReceiptReadbackEvidence::MissingCompletionTime("checkpoint"),
+    );
+    assert_eq!(
+        plan_receipt_readback_evidence(true, None::<&str>, None::<&str>),
+        ReceiptReadbackEvidence::MissingCheckpoint,
+    );
+    assert_eq!(
+        plan_receipt_readback_evidence(false, None::<&str>, Some("time")),
+        ReceiptReadbackEvidence::Ordinary(None),
+    );
+    assert_eq!(
+        plan_receipt_readback_evidence(true, Some("checkpoint"), Some("time")),
+        ReceiptReadbackEvidence::Completed {
+            checkpoint: "checkpoint",
+            committed_at: "time"
+        },
+    );
     assert_eq!(
         plan_receipt_write_evidence(true, None::<&str>, Some("time")),
         ReceiptWriteEvidence::InvalidCompletion,
@@ -1105,16 +1127,27 @@ async fn receipt_lookup_prefers_active_then_time_then_id() {
             fence_recheck_new_rows: 0,
         })
         .unwrap();
+        let evidence = ErasureCheckpoint(evidence);
         store
             .commit(
-                record,
+                record.clone(),
                 vec![event],
                 expected,
                 Some(&lease.token),
-                Some(ErasureCheckpoint(evidence)),
+                Some(evidence.clone()),
             )
             .await
             .unwrap();
+        assert!(store.committed(&record, Some(&evidence)).await.unwrap());
+        assert_eq!(
+            store.committed(&record, None).await,
+            Err(cma_account::deletion::AccountDeletionError::Invalid),
+        );
+        record.completed_at = None;
+        assert_eq!(
+            store.committed(&record, Some(&evidence)).await,
+            Err(cma_account::deletion::AccountDeletionError::Invalid),
+        );
         id
     }
 
@@ -1403,9 +1436,10 @@ fn retirement_qualification_requires_exact_retained_authority() {
         allow_retirement_late_key, bind_retirement_credential_route,
         retirement_provider_key_allowed, RetirementRouteRefused,
     };
-    assert!(retirement_provider_key_allowed(true, false));
-    assert!(!retirement_provider_key_allowed(true, true));
-    assert!(!retirement_provider_key_allowed(false, false));
+    assert!(retirement_provider_key_allowed(true, true, false));
+    assert!(!retirement_provider_key_allowed(true, true, true));
+    assert!(!retirement_provider_key_allowed(true, false, false));
+    assert!(!retirement_provider_key_allowed(false, true, false));
     assert_eq!(
         bind_retirement_credential_route(Some("pinned".into()), None),
         Ok(Some("pinned".into())),
@@ -1686,4 +1720,152 @@ fn lease_and_audit_keep_the_existing_serde_layout() {
         );
     }
     assert!(serde_json::from_value::<ErasureBlock>(json!({"kind": "unknown"})).is_err());
+}
+
+#[test]
+fn erasure_transitions_write_exact_audits_and_refuse_atomically() {
+    use cma_account::deletion::{
+        AccountDeletion, AccountDeletionError, AccountDeletionId, AccountDeletionStatus,
+        ErasureBlock, ErasureEventKind, ErasureFailureCode, ErasureStep, StepProgress,
+    };
+    use cma_types::SubjectId;
+    use std::{collections::BTreeMap, time::Duration};
+
+    let at = "2026-01-03T00:00:00Z";
+    let retry_at = "2026-01-03T00:00:02Z";
+    let lease = Duration::from_secs(60);
+    let id = AccountDeletionId("acd_00000000000000000000000000000001".into());
+    let mut record = AccountDeletion::request(id.clone(), SubjectId::new("owner"), at).unwrap();
+    let fence = record.claim("worker", at, lease).unwrap();
+    let counts = BTreeMap::from([("sandboxes".to_owned(), 12)]);
+    let mut saturated = record.clone();
+    saturated.event_seq = u64::MAX;
+    let prior = saturated.clone();
+    assert_eq!(
+        saturated.advance(fence, at, counts.clone()),
+        Err(AccountDeletionError::Invalid)
+    );
+    assert_eq!(saturated, prior);
+    assert_eq!(
+        saturated.retry(fence, at, ErasureFailureCode::RateLimited),
+        Err(AccountDeletionError::Invalid),
+    );
+    assert_eq!(saturated, prior);
+    assert_eq!(
+        saturated.block(fence, at, ErasureBlock::BillingSettlementPending),
+        Err(AccountDeletionError::Invalid),
+    );
+    assert_eq!(saturated, prior);
+    saturated.revision = u64::MAX;
+    let prior = saturated.clone();
+    assert_eq!(
+        saturated.renew(fence, at, lease),
+        Err(AccountDeletionError::Invalid)
+    );
+    assert_eq!(saturated, prior);
+    assert_eq!(
+        saturated.defer(fence, at, retry_at),
+        Err(AccountDeletionError::Invalid)
+    );
+    assert_eq!(saturated, prior);
+
+    let event = record.advance(fence, at, counts.clone()).unwrap();
+    assert_eq!(
+        (event.deletion_id, event.seq, event.at.as_str(), event.step),
+        (id.clone(), 3, at, ErasureStep::Inventory)
+    );
+    assert_eq!(
+        event.kind,
+        ErasureEventKind::Completed {
+            counts: counts.clone()
+        }
+    );
+    assert_eq!(
+        record.steps,
+        [StepProgress {
+            step: ErasureStep::Inventory,
+            completed_at: at.into(),
+            counts
+        }]
+    );
+    assert_eq!(record.step, ErasureStep::RetireSandboxes);
+    assert_eq!((record.revision, record.event_seq), (3, 3));
+
+    let fence = record.claim("worker", at, lease).unwrap();
+    let event = record
+        .retry(fence, at, ErasureFailureCode::RateLimited)
+        .unwrap();
+    assert_eq!((event.seq, event.step), (5, ErasureStep::RetireSandboxes));
+    assert_eq!(
+        event.kind,
+        ErasureEventKind::Retried {
+            failure: ErasureFailureCode::RateLimited
+        }
+    );
+    assert_eq!(record.work.ready_at, retry_at);
+    assert_eq!(record.work.attempts, 1);
+    assert!(record.work.lease.is_none());
+
+    let fence = record.claim("worker", retry_at, lease).unwrap();
+    let reason = ErasureBlock::BillingSettlementPending;
+    let event = record.block(fence, retry_at, reason.clone()).unwrap();
+    assert_eq!((event.seq, event.step), (7, ErasureStep::RetireSandboxes));
+    assert_eq!(
+        event.kind,
+        ErasureEventKind::Blocked {
+            reason: reason.clone()
+        }
+    );
+    assert_eq!(record.block, Some(reason));
+    assert_eq!(record.status, AccountDeletionStatus::Blocked);
+    assert_eq!(
+        (record.work.ready_at.as_str(), record.work.attempts),
+        (retry_at, 1)
+    );
+    assert!(record.work.lease.is_none());
+    let mut saturated = record.clone();
+    saturated.event_seq = u64::MAX;
+    let prior = saturated.clone();
+    assert_eq!(
+        saturated.rearm(retry_at),
+        Err(AccountDeletionError::Invalid)
+    );
+    assert_eq!(saturated, prior);
+
+    let event = record.rearm(retry_at).unwrap();
+    assert_eq!(
+        (event.deletion_id, event.seq, event.step),
+        (id, 8, ErasureStep::RetireSandboxes)
+    );
+    assert_eq!(event.kind, ErasureEventKind::Rearmed);
+    assert_eq!((record.revision, record.event_seq), (8, 8));
+    assert_eq!(record.status, AccountDeletionStatus::Running);
+    assert_eq!(record.block, None);
+    assert_eq!(
+        (record.work.ready_at.as_str(), record.work.attempts),
+        (retry_at, 0)
+    );
+    assert!(record.work.lease.is_none());
+    assert_eq!(record.steps.len(), 1);
+    assert_eq!(
+        serde_json::to_value(&record.steps[0]).unwrap(),
+        serde_json::json!({
+            "step": "inventory",
+            "completed_at": at,
+            "counts": {"sandboxes": 12},
+        }),
+    );
+    assert_eq!(
+        serde_json::to_value(&event.kind).unwrap(),
+        serde_json::json!({"kind": "rearmed"}),
+    );
+    assert_eq!(
+        serde_json::from_value::<ErasureEventKind>(serde_json::json!({
+            "kind": "completed", "counts": {"sandboxes": 12},
+        }))
+        .unwrap(),
+        ErasureEventKind::Completed {
+            counts: BTreeMap::from([("sandboxes".into(), 12)])
+        },
+    );
 }

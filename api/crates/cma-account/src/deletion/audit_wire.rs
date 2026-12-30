@@ -181,3 +181,40 @@ impl<'de> Deserialize<'de> for ErasureBlock {
         )
     }
 }
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename = "ErasureEventKind", tag = "kind", rename_all = "snake_case")]
+enum ErasureEventKindWire<Counts, Block> {
+    Started,
+    Completed { counts: Counts },
+    Retried { failure: ErasureFailureCode },
+    Blocked { reason: Block },
+    Rearmed,
+}
+
+impl Serialize for super::ErasureEventKind {
+    // formal: blocked — Serde writes the tags and payloads selected by the work_policy audit transitions. | erasure_transitions_write_exact_audits_and_refuse_atomically
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let wire = match self {
+            Self::Started => ErasureEventKindWire::Started,
+            Self::Completed { counts } => ErasureEventKindWire::Completed { counts },
+            Self::Retried { failure } => ErasureEventKindWire::Retried { failure: *failure },
+            Self::Blocked { reason } => ErasureEventKindWire::Blocked { reason },
+            Self::Rearmed => ErasureEventKindWire::Rearmed,
+        };
+        wire.serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for super::ErasureEventKind {
+    // formal: blocked — Serde decodes the original audit tag and its fields. | erasure_transitions_write_exact_audits_and_refuse_atomically
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(match ErasureEventKindWire::deserialize(deserializer)? {
+            ErasureEventKindWire::Started => Self::Started,
+            ErasureEventKindWire::Completed { counts } => Self::Completed { counts },
+            ErasureEventKindWire::Retried { failure } => Self::Retried { failure },
+            ErasureEventKindWire::Blocked { reason } => Self::Blocked { reason },
+            ErasureEventKindWire::Rearmed => Self::Rearmed,
+        })
+    }
+}

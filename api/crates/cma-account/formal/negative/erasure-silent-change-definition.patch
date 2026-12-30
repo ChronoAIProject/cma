@@ -1,0 +1,7 @@
+--- a/src/work_policy_spec.rs
++++ b/src/work_policy_spec.rs
+@@ -137,3 +137,3 @@
+     })
+-    &&& new_sequence == sequence
++    &&& (sequence == 7 && result || new_sequence == sequence)
+     &&& (if result {
