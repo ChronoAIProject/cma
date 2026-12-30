@@ -980,3 +980,68 @@ async fn a_grant_speaks_only_for_the_share_it_was_bound_to() {
     assert_eq!(revoked.validate(), Ok(()));
     assert_eq!(revoked.ended(Expired, IN_A_WEEK.into()), revoked);
 }
+
+#[tokio::test]
+async fn management_needs_origin_evidence_for_grants_and_replays_only() {
+    use crate::sandbox::agent_io::ApprovalOrigin;
+    let launch = Launch::new();
+    let world = &launch.world;
+    let owner = caller(OWNER);
+    let first = world.shared("agt_a").await;
+    let id = &first.share_id;
+    world.agents.live("agt_b", OWNER);
+    let prior = launch.granted(&first, "prior").await;
+    // This projection knows the Agents but cannot prove key separation.
+    ApprovalOrigin::AgentKey {
+        id: Some("direct".into()),
+        sha256: Some("a".repeat(64)),
+    }
+    .scope(async {
+        assert_eq!(
+            world
+                .service
+                .create(&owner, &agent("agt_a"), WORKSPACE)
+                .await,
+            Err(GuildShareError::Forbidden)
+        );
+        assert_eq!(
+            world
+                .service
+                .replace_agent(&owner, id, 1, &agent("agt_b"))
+                .await,
+            Err(GuildShareError::Forbidden)
+        );
+        let denied = Err(GuildLaunchError::Share(GuildShareError::Forbidden));
+        assert_eq!(
+            launch
+                .service
+                .grant(&owner, id, &request(1, IN_A_WEEK), "prior")
+                .await,
+            denied
+        );
+        launch
+            .service
+            .revoke(&owner, id, &prior.grant_id)
+            .await
+            .unwrap();
+        assert_eq!(
+            launch
+                .service
+                .grant(&owner, id, &request(1, IN_A_WEEK), "new")
+                .await,
+            denied
+        );
+        world.service.cancel(&owner, id, 1).await.unwrap();
+        assert_eq!(
+            world.service.restore(&owner, id, 2).await,
+            Err(GuildShareError::Forbidden)
+        );
+        assert_eq!(
+            world.service.get(&owner, id).await.unwrap().state,
+            GuildShareState::Cancelled
+        );
+    })
+    .await;
+    assert_eq!(launch.grants.rows().len(), 1);
+    world.service.restore(&owner, id, 2).await.unwrap();
+}

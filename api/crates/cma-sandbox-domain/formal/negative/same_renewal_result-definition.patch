@@ -1,0 +1,7 @@
+--- a/src/lease/rules_spec.rs
++++ b/src/lease/rules_spec.rs
+@@ -99,3 +99,3 @@
+     result == (current.0@ == earlier.0@ && current.1 == earlier.1 && current.2 == earlier.2
+-        && current.3 == earlier.3 && current.4@ == earlier.4@ && current.5 == earlier.5
++        && true && current.4@ == earlier.4@ && current.5 == earlier.5
+         && current.6 == earlier.6 && until_ms >= previous_until_ms)

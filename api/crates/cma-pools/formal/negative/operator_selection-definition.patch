@@ -1,0 +1,7 @@
+--- a/src/selection_spec.rs
++++ b/src/selection_spec.rs
+@@ -39,3 +39,3 @@
+             &&& latest < i64::MAX && plan.release_seq == latest + 1
+-            &&& (plan.pool_id@, plan.image@, plan.replicas) == (id@, image@, replicas)
++            &&& plan.image@ == image@ && plan.replicas == replicas
+             &&& match (plan.drain_candidate, lane.candidate) {

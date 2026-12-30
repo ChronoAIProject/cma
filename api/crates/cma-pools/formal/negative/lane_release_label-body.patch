@@ -1,0 +1,7 @@
+--- a/src/warm_pool/lane_release.rs
++++ b/src/warm_pool/lane_release.rs
+@@ -36,3 +36,3 @@
+         match self {
+-            Self::Active => LANE_RELEASE_ACTIVE_STATUS,
++            Self::Active => "retired",
+         }

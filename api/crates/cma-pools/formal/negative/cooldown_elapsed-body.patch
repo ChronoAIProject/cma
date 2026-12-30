@@ -1,0 +1,7 @@
+--- a/src/warm_pool/model.rs
++++ b/src/warm_pool/model.rs
+@@ -368,3 +368,3 @@
+         match self.retire_eligible_after_ms {
+-            Some(eligible_after_ms) => now_ms >= eligible_after_ms,
++            Some(eligible_after_ms) => now_ms > eligible_after_ms,
+             None => false,

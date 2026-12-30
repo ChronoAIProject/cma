@@ -44,8 +44,7 @@ impl MediaContinuations {
             return Err("invalid Gateway origin".into());
         }
         gateway.set_path("/v1/event-attestations");
-        let client = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
+        let client = cma_kit_http::outgoing::no_redirect_client()
             .timeout(std::time::Duration::from_secs(5))
             .build()
             .map_err(|_| "Gateway client unavailable")?;

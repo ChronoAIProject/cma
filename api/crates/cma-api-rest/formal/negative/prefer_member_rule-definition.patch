@@ -1,0 +1,7 @@
+--- a/src/preference.rs
++++ b/src/preference.rs
+@@ -52,3 +52,3 @@
+-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == matches_token(token@, requested@)))]
++#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result ==> matches_token(token@, requested@)))]
+ pub fn matches_preference(token: &[u8], requested: &[u8]) -> bool {
+     let mut start = 0;

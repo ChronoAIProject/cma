@@ -71,9 +71,8 @@ impl HttpAgentTitleGenerator {
         if request_timeout.is_zero() || maximum_response_body == 0 {
             return None;
         }
-        let client = reqwest::Client::builder()
+        let client = cma_kit_http::outgoing::no_redirect_client()
             .retry(reqwest::retry::never())
-            .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(CONNECT_TIMEOUT.min(request_timeout))
             .timeout(request_timeout)
             .build()

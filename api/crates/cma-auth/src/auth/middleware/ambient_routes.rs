@@ -1,3 +1,34 @@
+// formal: core — Read Axum's matched route and attach authority for the resolved subject. | account_access_rules::account_read_route
+pub(super) fn account_reader(
+    request: &axum::extract::Request,
+    resolved: &super::super::RequestAuth,
+    verified_proxy: bool,
+) -> Option<layer2_core::account_deletion::AccountReadAuthority> {
+    use crate::account_access_rules::{account_read_route, AccountReadRoute};
+    use layer2_core::{account_deletion::AccountReadAuthority, Capability};
+    let path = request
+        .extensions()
+        .get::<axum::extract::MatchedPath>()?
+        .as_str();
+    let key = resolved.account_key();
+    let route = account_read_route(
+        request.method().as_str(),
+        path,
+        verified_proxy,
+        key.is_some(),
+        resolved.authorization.allows(Capability::UseOwnSandboxes),
+    );
+    let (id, _) = key?;
+    match route {
+        AccountReadRoute::Refuse => return None,
+        AccountReadRoute::Session => {}
+        AccountReadRoute::Audit => {
+            tracing::info!(actor = "agent_key", route = path, key_id_sha256 = %super::super::identity::key_digest(id), "Personal account read requested");
+        }
+    }
+    Some(AccountReadAuthority::verified(resolved.subject.clone()))
+}
+
 pub(super) fn bypasses_ambient_auth(path: &str) -> bool {
     // Recovery routes validate their own authority without requiring an old login.
     if matches!(
@@ -95,4 +126,36 @@ fn proxy_approval_target_is_only_the_approval_post() {
     assert!(target("POST", "/api/v1/agents/agent/access-requests/request/deny").is_none());
     assert!(target("PUT", "/api/v1/agents/agent/service-access").is_none());
     assert!(target("PUT", path).is_none());
+}
+
+/// Attribute a successful subscription command while its verified caller is in scope.
+// formal: core — Consume the successful response marker under the scoped caller and emit the audit event. | account_access_rules::subscription_audit
+pub(super) async fn audit_subscription(
+    signed: bool,
+    run: impl std::future::Future<Output = axum::response::Response>,
+) -> axum::response::Response {
+    use layer2_core::sandbox::{agent_io::ApprovalOrigin, SubscriptionDecision};
+    let mut response = run.await;
+    if !response.status().is_success() {
+        return response;
+    }
+    let Some(action) = response.extensions_mut().remove::<SubscriptionDecision>() else {
+        return response;
+    };
+    let origin = ApprovalOrigin::current();
+    let agent_key = match &origin {
+        Some(ApprovalOrigin::AgentKey { id, .. }) => id.as_deref(),
+        _ => None,
+    };
+    let Some((approver, key)) = crate::account_access_rules::subscription_audit(
+        matches!(origin, Some(ApprovalOrigin::Person)),
+        signed,
+        agent_key,
+    ) else {
+        return response;
+    };
+    let key_id_sha256 = key.map(super::super::identity::key_digest);
+    tracing::info!(parent: None, event = "subscription_sign_in_decision", ?action,
+        approver, key_id_sha256, "Subscription request accepted");
+    response
 }

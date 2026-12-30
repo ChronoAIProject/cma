@@ -17,6 +17,11 @@ pub fn validate_release_uses_the_final_repository_segment(release: &cma_service_
     assert(returned == expected); // checks release_validate_rule as release-validate with validate_release_uses_the_final_repository_segment in release_validate_boundaries
 }
 
+pub fn check_release_bytes_refuses_empty_source(image: &[u8], service: &[u8]) {
+    let returned = cma_service_migrations::validate_release_bytes(&[], image, service);
+    assert(returned == Err("migration requires the service's immutable release identity")); // checks release_bytes_result as release-nested-service with check_release_bytes_refuses_empty_source in release_validate_boundaries
+}
+
 pub fn check_effect_outcome() {
     use cma_service_migrations::{effect_outcome, EffectReply};
     let uncertain = effect_outcome(EffectReply::DriverError {

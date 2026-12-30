@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -29,7 +29,7 @@
+ }
+
+ pub open spec fn stage_rule(class: usize, classes: usize, demand: u32, result: bool) -> bool {
+-    result == (class < classes && demand == 1)
++    true
+ }
+
+ pub open spec fn stage_target_key_rule(identity: StageIdentity, key: ([u8; 32], usize)) -> bool {

@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -134,7 +134,7 @@
+ }
+
+ pub open spec fn account_match_rule(observed: &str, expected: &str, result: bool) -> bool {
+-    !result <==> observed@ != expected@
++    true
+ }
+
+ pub open spec fn renewed_cache_rule(previous: &str, renewed: &str, usable: bool, result: bool) -> bool {

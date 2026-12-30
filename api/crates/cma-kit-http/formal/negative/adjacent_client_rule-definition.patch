@@ -1,0 +1,14 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -305,10 +305,7 @@
+ }
+
+ pub open spec fn adjacent_client_rule(upstream: usize, result: Option<usize>) -> bool {
+-    match result {
+-        None => upstream == 0,
+-        Some(index) => index as int + 1 == upstream as int,
+-    }
++    true
+ }
+
+ pub open spec fn client_selection_rule(peer: Address, peer_trusted: bool, forwarded: Option<Address>, result: Address) -> bool {

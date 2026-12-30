@@ -1,5 +1,8 @@
 use super::{Agent, AgentId};
 use crate::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+use crate::sandbox::retained_operation_recovery::{
+    retained_recovery, RecoveryAction, ReplayEvidence,
+};
 use crate::sandbox::AgentStatus;
 use crate::SandboxId;
 
@@ -15,7 +18,7 @@ pub struct AgentConnectionRecoveryCandidate {
     /// is not write authority: eligible recovery still rereads and fences state.
     pub recovery_eligible: bool,
     /// Whether the Agent has active work (`Working`/`WaitingApproval`, active
-    /// turn, unsettled first message or settings) requiring eager background attachment.
+    /// turn, unsettled first message or operation) requiring eager background attachment.
     pub active_work: bool,
     /// Monotonic applied revision from the same validated Agent observation.
     /// This can skip completed maintenance, never authorize a new write.
@@ -66,7 +69,12 @@ fn can_reattach(agent: &Agent) -> bool {
 fn needs_eager_attachment(agent: &Agent) -> bool {
     !matches!(agent.status, AgentStatus::Ready)
         || agent.conversation.active_turn.is_some()
-        || agent.settings_pending()
+        || agent.conversation.operation.as_ref().is_some_and(|op| {
+            !matches!(
+                retained_recovery(op.intent.kind(), op.state, ReplayEvidence::Pending),
+                RecoveryAction::None
+            )
+        })
         || agent
             .conversation
             .first_message

@@ -25,7 +25,7 @@ mod create_refusal;
 mod failure_diagnostics;
 mod post_auth;
 
-use ambient_routes::{bypasses_ambient_auth, is_personal_inventory};
+use ambient_routes::{audit_subscription, bypasses_ambient_auth, is_personal_inventory};
 
 // formal: open — Project the account and runtime cache headers after authentication. | auth_cache_projection
 pub async fn attach_subject(
@@ -259,13 +259,19 @@ async fn attach_subject_inner(
     };
     let mut request_evidence = None;
     let mut origin = None;
-    if let Some((resolved, receipts)) = resolved {
+    if let Some((mut resolved, receipts)) = resolved {
         let owner_session = auth.owner_session_authority(&resolved);
+        let key_read = ambient_routes::account_reader(&request, &resolved, verified_proxy);
         let post_auth_input = post_auth::PostAuthInput::from_request(
             &auth,
             &request,
             &resolved,
-            owner_session.is_some(),
+            crate::account_access_rules::deletion_read_access(
+                owner_session.is_some(),
+                key_read.is_some(),
+                request.method().as_str(),
+                request.uri().path(),
+            ),
             verified_proxy,
         );
         let post_auth = match Box::pin(post_auth::verify(&auth, post_auth_input, &resolved)).await {
@@ -283,10 +289,15 @@ async fn attach_subject_inner(
             post_auth.opening_standing,
             post_auth.api_bearer_custody,
         );
+        let context = auth.resource_request_context(&resolved);
         if request.uri().path() == "/api/v1/bots"
             || request.uri().path().starts_with("/api/v1/bots/")
         {
-            match auth.authorize_bot_request(&resolved).await {
+            let route = request
+                .extensions()
+                .get::<axum::extract::MatchedPath>()
+                .map(|path| path.as_str());
+            match auth.authorize_bot_route(&mut resolved, request.method().as_str(), route).await {
                 Ok(true) => {},
                 Ok(false) => return (
                     StatusCode::FORBIDDEN,
@@ -322,8 +333,10 @@ async fn attach_subject_inner(
                 Err(_) => tracing::debug!("desktop renewable authority unavailable"),
             }
         }
-        let context = auth.resource_request_context(&resolved);
         request.extensions_mut().insert(context);
+        if let Some(reader) = key_read {
+            request.extensions_mut().insert(reader);
+        }
         if let Some(authority) = owner_session {
             request.extensions_mut().insert(authority);
         }
@@ -351,7 +364,7 @@ async fn attach_subject_inner(
                 "Runtime settings require an operator acting on their own behalf.",
             ));
         }
-        origin = Some(resolved.approval_origin);
+        origin = Some((resolved.approval_origin, resolved.asserted_person));
         if let Some(value) = resolved.delegated_credential {
             auth.http_projection
                 .attach(request.extensions_mut(), IdentityMarker::Delegated(value));
@@ -378,7 +391,7 @@ async fn attach_subject_inner(
         next.run(request),
     );
     let response = match origin {
-        Some(origin) => origin.scope(run).await,
+        Some((origin, signed)) => origin.scope(audit_subscription(signed, run)).await,
         None => run.await,
     };
     if let Some(proof) = browser_proof {

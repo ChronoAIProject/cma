@@ -263,7 +263,7 @@ def inventory_json(result):
 
 def owner(path):
     crate = Path(path).parts[2]
-    if crate in {"cma", "cma-api-tools", "cma-auth", "cma-am-mongo-primitives", "cma-am-reporting", "layer1-public", "layer3-adapter"}:
+    if crate in {"cma", "cma-api-conversation", "cma-api-rest", "cma-api-tools", "cma-auth", "cma-am-mongo-primitives", "cma-am-reporting", "layer1-public", "layer3-adapter"}:
         return "am"
     if crate == "cmaeg" or crate.startswith("cmaeg-"):
         return "eg"

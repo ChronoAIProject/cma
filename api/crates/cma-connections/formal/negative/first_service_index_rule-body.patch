@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -760,7 +760,7 @@
+         if services[index] == service {
+             #[cfg(verus_keep_ghost)]
+             proof! { assert(services@[index as int]@ == service@); }
+-            return Some(index);
++            return Some(0);
+         }
+         index += 1;
+     }

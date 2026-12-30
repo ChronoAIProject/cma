@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -221,7 +221,7 @@
+ ) -> bool {
+     match (current_holder, claimed_holder) {
+         (Some(current), Some(claimed)) => {
+-            current_incarnation == claimed_incarnation && current == claimed
++            current == claimed
+         }
+         _ => false,
+     }

@@ -1,57 +1,18 @@
 use layer2_core::agent_ownership::{Authority, OwnershipToken};
 use layer2_core::sandbox::store::{AgentStartupClaim, AgentStartupReady, SandboxStoreError};
-#[cfg(test)]
-use layer2_core::sandbox::Agent;
+use layer2_core::sandbox::AgentOperationError;
 use layer3_adapter::owner_protocol::TransportAuthority;
-#[cfg(test)]
-use layer3_adapter::AgentProcessAction;
 use layer3_adapter::{AdapterError, AgentOpenRequest};
 use tokio::sync::mpsc;
 
 use super::same_recovery_observation;
 use super::support::runtime_options;
-#[cfg(test)]
-use super::support::{AgentContext, WorkerFailure};
-#[cfg(test)]
-use crate::sandbox::live_agents::LiveAgentRegistryError;
 use crate::sandbox::live_agents::{LiveAgentRegistry, LiveAgentTarget, RetainedOutput};
 use crate::store::MongoSandboxStore;
 
 pub(super) const UPDATE_BUFFER: usize = 256;
 // Leave time in the 30s reconciliation deadline for admission and publication.
 const RETAINED_ATTACH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
-
-#[cfg(test)]
-pub(super) fn valid_conversation_id(id: Option<String>) -> Result<String, WorkerFailure> {
-    id.filter(|value| !value.trim().is_empty() && value.len() <= 512)
-        .ok_or_else(|| {
-            WorkerFailure::terminal(
-                "agent_conversation_not_ready",
-                "runtime did not return a ready conversation identity",
-            )
-        })
-}
-
-#[cfg(test)]
-pub(super) fn registry_failure(error: LiveAgentRegistryError) -> WorkerFailure {
-    match error {
-        LiveAgentRegistryError::StaleGeneration | LiveAgentRegistryError::NotAttached => {
-            WorkerFailure::retryable("agent_runtime_attachment_conflict", error.to_string())
-        }
-        LiveAgentRegistryError::ConversationMismatch => {
-            WorkerFailure::terminal("agent_conversation_identity_mismatch", error.to_string())
-        }
-    }
-}
-
-#[cfg(test)]
-pub(super) fn initial_open_request(agent: &Agent, context: &AgentContext) -> AgentOpenRequest {
-    AgentOpenRequest::new(
-        AgentProcessAction::Open.operation_id(agent.id.as_str(), 1),
-        runtime_options(agent, &context.sandbox, &context.worktree),
-        None,
-    )
-}
 
 fn records_attachment(
     registry: &LiveAgentRegistry,
@@ -148,13 +109,18 @@ impl super::AgentWorker {
             {
                 return Err(SandboxStoreError::Conflict.into());
             }
+            let retained_context = observed.agent.managed_context_for_replay().cloned();
+            // A staged startup receiver can admit maintenance after Ready commits
+            // and lose its link before attach_ready runs. Keep checking the startup
+            // receipt, but recover the exact refresh as on any replacement writer.
+            let recover_retained = startup.is_none() || retained_context.is_some();
             let (updates, mut receive) = mpsc::channel(UPDATE_BUFFER);
             let mut stream = observed.attachment.stream_id;
             let output = RetainedOutput {
                 updates: &mut receive,
                 stream: &mut stream,
             };
-            let replay = startup.is_none().then_some((output, target));
+            let replay = recover_retained.then_some((output, target));
             let channel = self
                 .reconnect_runtime_witness(authority, &observed, updates, replay)
                 .await?;
@@ -163,7 +129,7 @@ impl super::AgentWorker {
             if channel.conversation_id.as_deref() != Some(target.conversation_id.as_str()) {
                 return Err(SandboxStoreError::Conflict.into());
             }
-            let witness = if startup.is_some() {
+            let mut witness = if !recover_retained {
                 if !authority.is_current()
                     || registry
                         .published_attachment(target)
@@ -186,9 +152,40 @@ impl super::AgentWorker {
                 }
                 current
             };
-            // A replacement writer must settle the admitted absolute settings
+            // A replacement writer must settle the admitted absolute operation
             // before the new route is published to the command scheduler.
-            if witness.agent.settings_pending() {
+            if witness.agent.managed_context_for_replay() != retained_context.as_ref() {
+                return Err(SandboxStoreError::Conflict.into());
+            }
+            if retained_context.is_some() {
+                let settled = Box::pin(
+                    self.dependencies
+                        .operations
+                        .restore_pending_managed_context(&witness.agent, &channel.input),
+                )
+                .await
+                .map_err(|error| match error {
+                    AgentOperationError::StaleWorkAuthority | AgentOperationError::Conflict => {
+                        AttachmentFailure::Store(SandboxStoreError::Conflict)
+                    }
+                    _ => AttachmentFailure::RetryAttachment(SandboxStoreError::Unavailable(
+                        "Retained Agent context is not confirmed".into(),
+                    )),
+                })?;
+                let current = store
+                    .read_runtime_attachment(&authority.token, startup)
+                    .await?
+                    .ok_or(SandboxStoreError::Conflict)?;
+                if !authority.is_current()
+                    || current.attachment != witness.attachment
+                    || current.worktree != witness.worktree
+                    || !same_recovery_observation(&settled, &current.agent)
+                    || current.agent.conversation.operation != settled.conversation.operation
+                {
+                    return Err(SandboxStoreError::Conflict.into());
+                }
+                witness = current;
+            } else if witness.agent.settings_pending() {
                 Box::pin(
                     self.dependencies
                         .operations
@@ -240,27 +237,18 @@ impl super::AgentWorker {
         let runtime = if startup {
             layer3_adapter::RuntimeHandle(receipt.runtime_id.clone())
         } else {
-            let (runtime, _) = crate::sandbox::runtime_attachment::inspect_bound_runtime_after(
-                self.dependencies.adapter.as_ref(),
-                &observed.sandbox,
-                &self.config.deployment_id,
-                &layer3_adapter::InspectionAdmission::claimed_agent_start(),
-            )
-            .await
-            .map_err(|error| {
-                if matches!(
-                    error,
-                    AdapterError::Unavailable(_) | AdapterError::Rejected(_)
-                ) {
-                    AttachmentFailure::RetryAttachment(attachment_refusal(error))
-                } else {
-                    AttachmentFailure::Store(attachment_refusal(error))
-                }
-            })?;
-            if runtime.as_str() != receipt.runtime_id {
-                return Err(SandboxStoreError::Conflict.into());
-            }
-            runtime
+            self.inspect_retained_runtime(observed)
+                .await
+                .map_err(|error| {
+                    if matches!(
+                        error,
+                        AdapterError::Unavailable(_) | AdapterError::Rejected(_)
+                    ) {
+                        AttachmentFailure::RetryAttachment(attachment_refusal(error))
+                    } else {
+                        AttachmentFailure::Store(attachment_refusal(error))
+                    }
+                })?
         };
         let options = runtime_options(&observed.agent, &observed.sandbox, &observed.worktree);
         let identity = HostedAttachmentIdentity {
@@ -287,17 +275,41 @@ impl super::AgentWorker {
         if !authority.is_current() {
             return Err(SandboxStoreError::Conflict.into());
         }
-        let attach = with_hosted_attachment_identity(
-            identity,
-            self.dependencies.adapter.reconnect_agent_with_prompt(
-                &runtime,
-                receipt.authority_fence,
-                &request,
-                &receipt.conversation_id,
-                prompt,
-                updates,
-            ),
-        );
+        let context = (!startup)
+            .then(|| observed.agent.managed_context_for_replay())
+            .flatten();
+        let attach = with_hosted_attachment_identity(identity, async {
+            if let Some(operation) = context {
+                if prompt.is_some() {
+                    return Err(AdapterError::Rejected(
+                        "Retained context recovery requires an idle Agent".into(),
+                    ));
+                }
+                self.dependencies
+                    .adapter
+                    .reconnect_agent_with_context(
+                        &runtime,
+                        receipt.authority_fence,
+                        &request,
+                        &receipt.conversation_id,
+                        operation.sequence,
+                        updates,
+                    )
+                    .await
+            } else {
+                self.dependencies
+                    .adapter
+                    .reconnect_agent_with_prompt(
+                        &runtime,
+                        receipt.authority_fence,
+                        &request,
+                        &receipt.conversation_id,
+                        prompt,
+                        updates,
+                    )
+                    .await
+            }
+        });
         let replay = replay.filter(|_| observed.agent.conversation.active_turn.is_none());
         let attach = async {
             match replay {
@@ -335,6 +347,56 @@ impl super::AgentWorker {
                 }
                 _ => attachment_refusal(error).into(),
             })
+    }
+
+    // formal: blocked — Read the bound runtime and revalidate numbered Open identity against durable Sandbox state.
+    async fn inspect_retained_runtime(
+        &self,
+        observed: &crate::store::agent_runtime_attachment::RuntimeAttachmentWitness,
+    ) -> layer3_adapter::Result<layer3_adapter::RuntimeHandle> {
+        let adapter = self.dependencies.adapter.as_ref();
+        let (runtime, status) = crate::sandbox::runtime_attachment::inspect_bound_runtime_after(
+            adapter,
+            &observed.sandbox,
+            &self.config.deployment_id,
+            &layer3_adapter::InspectionAdmission::claimed_agent_start(),
+        )
+        .await?;
+        let invalid = || {
+            AdapterError::OperationIdentityConflict(
+                "retained attachment does not match the bound runtime".into(),
+            )
+        };
+        if runtime.as_str() != observed.attachment.runtime_id {
+            return Err(invalid());
+        }
+        let numbered_open = observed
+            .agent
+            .work
+            .original_open
+            .as_ref()
+            .and_then(|open| {
+                layer3_adapter::AgentProcessAction::Open
+                    .incarnation(observed.agent.id.as_str(), &open.operation_id)
+            })
+            .is_some_and(|incarnation| incarnation > 1);
+        if numbered_open {
+            let status = match status {
+                Some(status) => status,
+                None => adapter.runtime_status(&runtime).await?,
+            };
+            status
+                .ready_process_identity()
+                .map_err(AdapterError::from)?;
+            if !observed
+                .sandbox
+                .runtime_process_matches(&status)
+                .map_err(|_| invalid())?
+            {
+                return Err(invalid());
+            }
+        }
+        Ok(runtime)
     }
 }
 

@@ -1,10 +1,7 @@
 --- a/src/request_rules.rs
 +++ b/src/request_rules.rs
-@@ -244,3 +244,6 @@
+@@ -254,3 +254,3 @@
          Ok(requester) => requester,
 -        Err(error) => return Err(AdmissionRefusal::Authentication(error)),
-+        Err(error) => {
-+            let _ = charge();
-+            return Err(AdmissionRefusal::Authentication(error));
-+        }
++        Err(_) => return Err(AdmissionRefusal::RateLimit),
      };

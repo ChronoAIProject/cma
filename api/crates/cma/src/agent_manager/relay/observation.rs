@@ -37,10 +37,9 @@ impl Relay {
         reads: Arc<AgentReadService>,
         commands: Option<Arc<layer2_core::sandbox::agent_io::AgentCommandService>>,
     ) -> Result<(), String> {
-        let client = reqwest::Client::builder()
+        let client = cma_kit_http::outgoing::no_redirect_client()
             .connect_timeout(Duration::from_secs(2))
             .read_timeout(Duration::from_secs(30))
-            .redirect(reqwest::redirect::Policy::none())
             .no_proxy()
             .build()
             .map_err(|_| "observation relay client unavailable")?;

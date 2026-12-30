@@ -1,3 +1,6 @@
+#[path = "account_access_client.rs"]
+mod account_access_client;
+
 use cma_auth::{actor_rules::*, credential_claims::*, custody_rules::*, fencing::*, permissions::*, redirect_rules::*, rules::*, standing_rules::*};
 use cma_types::{Capability, StoreError, SubjectId};
 use vstd::{prelude::*, string::StringSliceAdditionalSpecFns};
@@ -443,10 +446,24 @@ pub fn check_actor_origin(facts: &ActorOriginFacts) {
 }
 
 use cma_auth::auth::{
-    audit_grant_rule, has_required_grant, required_audit_grant, required_grant_present,
+    audit_grant_rule, has_required_grant, may_reverify_publication, required_audit_grant,
+    required_grant_present,
 };
 
 verus! {
+
+pub fn check_publication_retry(
+    previous: u64,
+    current: u64,
+    exact: bool,
+    usable: bool,
+) {
+    let result = may_reverify_publication(previous, current, exact, usable);
+    assert(result == (usable && (current > previous || (current == previous && exact)))); // checks publication_retry_result with check_publication_retry in cookie_read_tests::second_sign_in_preserves_the_pending_read_of_a_live_browser
+    let newer = may_reverify_publication(4, 5, false, true);
+    let same_generation_replacement = may_reverify_publication(4, 4, false, true);
+    assert(newer && !same_generation_replacement);
+}
 
 pub fn check_audit_writer_scope(audit: bool) {
     let required = required_audit_grant(audit);

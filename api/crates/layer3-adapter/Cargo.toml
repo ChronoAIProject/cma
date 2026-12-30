@@ -2352,12 +2352,6 @@ items = [
     "wire::AgentStartupAccessTool::mcp_server",
     "wire::FencedReceipt",
     "wire::FencedRequest",
-    "wire::FencedRequest::authority_fence",
-    "wire::FencedRequest::new",
-    "wire::FencedRequest::new_v4",
-    "wire::FencedRequest::provenance",
-    "wire::FencedRequest::request",
-    "wire::FencedRequest::startup_access_tool",
     "wire::GITHUB_CREDENTIAL_ROUTE_STATUS_MEDIA_TYPE",
     "wire::GITHUB_REPOSITORY_SCOPE_STATUS_MEDIA_TYPE",
     "wire::RequestFrame",
@@ -2983,7 +2977,7 @@ text = "Keep supervisor execution in cma-runtime. Use cma-runtime-wire for super
 [[package.metadata.cma.use_when]]
 check = "callers"
 text = "Direct callers are limited to the packages listed here."
-crates = ["cma", "layer2-core"]
+crates = ["cma", "cma-connections", "cma-runtime", "layer1-public", "layer2-core"]
 
 [[package.metadata.cma.use_when]]
 check = "person"

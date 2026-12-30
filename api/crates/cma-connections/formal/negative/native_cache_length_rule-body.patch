@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -723,7 +723,7 @@
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_cache_length_rule(length, result)))]
+ pub fn native_cache_length_fits(length: usize) -> bool {
+-    length <= NATIVE_CACHE_BYTES as usize
++    length <= NATIVE_CACHE_BYTES as usize + 1
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_cache_identity_rule(refresh_nonblank, id_nonblank, account_size, account_control, result)))]

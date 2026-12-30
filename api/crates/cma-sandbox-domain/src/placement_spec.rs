@@ -6,4 +6,10 @@ pub open spec fn cursor_placement_result(scope: u64, cursor: u64, accepted: bool
     accepted == (scope == cursor)
 }
 
+pub open spec fn observed_scope_result(
+    scope: &WorkScope<'_>, revision: u64, shard: u16, canonical: u16, result: bool,
+) -> bool {
+    placement_observation_result(scope.placement_revision, revision, shard, canonical, scope.buckets@, result)
+}
+
 }
