@@ -43,6 +43,18 @@ async fn answer_deliverables_list_immutable_metadata_without_reading_bodies() {
         credential: None,
         document_token: None,
     };
+    let document = |revision| DeliverableResource::Document {
+        id: "doc_unavailable".into(),
+        revision,
+    };
+    assert!(matches!(
+        service.describe(&authority, &agent.id, document(0)).await,
+        Err(DeliverableError::Invalid)
+    ));
+    assert!(matches!(
+        service.describe(&authority, &agent.id, document(1)).await,
+        Err(DeliverableError::Unavailable)
+    ));
     let published = artifacts
         .publish(
             &owner.caller,
