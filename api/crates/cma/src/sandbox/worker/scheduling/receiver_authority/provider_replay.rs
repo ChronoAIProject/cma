@@ -138,3 +138,49 @@ fn scoped_replay<T>(
         .try_with(|scope| scope.provider_replay.as_ref().and_then(select))
         .map_err(|_| PhaseBError::CustodyLost)
 }
+
+#[cfg(test)]
+#[test]
+fn image_replay_keeps_the_selected_effect_and_exact_committed_permit() {
+    use layer3_adapter::{RuntimeHandle, RuntimeTransitionAction};
+
+    let permit = ImageUpdatePermit {
+        transition: RuntimeTransitionPermit {
+            runtime: RuntimeHandle::new("fixture-runtime"),
+            generation: 3,
+            controller_uid: "fixture-controller".into(),
+            resource_version: "fixture-version".into(),
+            operation_id: "fixture-operation".into(),
+            action: RuntimeTransitionAction::Resume,
+        },
+        predecessor: None,
+    };
+    for (effect, expected_key, observed) in [
+        (
+            ImageUpdateEffect::StartTarget,
+            "update.start_target",
+            Confirmed::Applied(Some(permit.clone())),
+        ),
+        (
+            ImageUpdateEffect::StartAnchor,
+            "update.start_anchor",
+            Confirmed::Replayed(Some(permit.clone())),
+        ),
+    ] {
+        let Some(ProviderReplay::ImageUpdate(effect, retained)) =
+            accepted_image_permit(effect, observed)
+        else {
+            panic!("expected the committed launch permit");
+        };
+        assert_eq!(effect.key(), expected_key);
+        assert_eq!(retained, permit);
+    }
+    for absent in [
+        Confirmed::Applied(None),
+        Confirmed::Replayed(None),
+        Confirmed::StaleFence,
+        Confirmed::Superseded,
+    ] {
+        assert!(accepted_image_permit(ImageUpdateEffect::StartAnchor, absent).is_none());
+    }
+}
