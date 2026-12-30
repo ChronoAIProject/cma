@@ -6,11 +6,11 @@ use cma_runtime_wire::agent::AgentSlot;
 
 /// The immutable export reads historical homes, so it reconstructs the
 /// original archive path vocabulary from that home's enumerated slots.
-// formal: blocked — Validate the retained slot names and construct their sorted archive exclusions. | retained_slots_reconstruct_the_original_paths
+// formal: blocked — Validate wire AgentSlot spellings with archive_slot and format paths into a BTreeSet. | retained_slots_reconstruct_the_original_paths
 pub(crate) fn for_retained_slots(slots: &[AgentSlot]) -> Option<Vec<String>> {
     let mut paths = BTreeSet::from([".codex/tmp/arg0".to_string()]);
     for slot in slots {
-        if !legacy_slot(slot.as_str()) {
+        if !cma_runtime::decisions::archive_slot(slot.as_str().as_bytes()) {
             return None;
         }
         paths.insert(format!(".cma/agents/{}/home/tmp/arg0", slot.as_str()));
@@ -20,7 +20,7 @@ pub(crate) fn for_retained_slots(slots: &[AgentSlot]) -> Option<Vec<String>> {
 
 /// Expand the legacy helper exclusions at archive capture, leaving the wire paths
 /// and the original request untouched. Both persisted helper layouts are retained.
-// formal: blocked — Build and sort the archive exclusions selected by the retained helper rule. | retained_helper_contract
+// formal: blocked — Format checked helper aliases and deduplicate them with BTreeSet. | retained_helper_contract
 pub(crate) fn expand(exclusions: &[String]) -> Vec<String> {
     let mut paths: BTreeSet<String> = exclusions.iter().cloned().collect();
     for path in exclusions {
@@ -29,11 +29,6 @@ pub(crate) fn expand(exclusions: &[String]) -> Vec<String> {
         }
     }
     paths.into_iter().collect()
-}
-
-// formal: blocked — Read the UTF-8 bytes of the retained archive slot. | archive_slot_contract
-fn legacy_slot(value: &str) -> bool {
-    cma_runtime::decisions::archive_slot(value.as_bytes())
 }
 
 #[cfg(test)]

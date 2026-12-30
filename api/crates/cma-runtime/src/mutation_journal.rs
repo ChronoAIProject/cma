@@ -1,3 +1,8 @@
+use cma_runtime::admission::{
+    indeterminate_journal_code, journal_failure, journal_shape, JournalOperation, JournalShape,
+    JournalStatus,
+};
+
 use std::collections::{BTreeMap, BTreeSet};
 #[cfg(test)]
 use std::path::PathBuf;
@@ -30,8 +35,6 @@ pub(crate) use validation::{HistoricalAgentHome, HistoricalAgentOpen, Historical
 const JOURNAL_VERSION: u32 = 1;
 pub(super) const MAX_JOURNAL_BYTES: u64 = 1024 * 1024;
 pub(super) const MAX_JOURNAL_ENTRIES: usize = 1_024;
-const MAX_FAILURE_CODE_BYTES: usize = 128;
-const MAX_FAILURE_DETAIL_CHARS: usize = 1_024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -260,14 +263,7 @@ impl Ticket {
     }
 
     pub(crate) fn indeterminate(mut self, detail: &str) -> Result<RuntimeError> {
-        let error = RuntimeError::rejected(
-            match self.record.subject {
-                Subject::OpenAgent { .. } => "agent_open_outcome_unknown",
-                Subject::CloseAgent { .. } => "agent_close_outcome_unknown",
-                _ => "runtime_mutation_outcome_unknown",
-            },
-            detail,
-        );
+        let error = RuntimeError::rejected(indeterminate_code(&self.record.subject), detail);
         self.record.status = Status::Indeterminate;
         self.record.receipt = None;
         self.record.failure = Some(stored_failure(&error));
@@ -304,7 +300,11 @@ fn read_records(config: &RuntimeConfig, mode: io::ReadMode) -> Result<Vec<Record
     }
     for file in &files {
         validation::validate_record(&file.record, config)?;
-        if file.record.sandbox_id != config.sandbox_id {
+        if !cma_runtime::admission::journal_owner(
+            file.record.sandbox_id.as_bytes(),
+            config.sandbox_id.as_bytes(),
+            true,
+        ) {
             return Err(corrupt(
                 "runtime mutation journal belongs to another sandbox",
             ));
@@ -335,11 +335,13 @@ fn resolve_existing<T: DeserializeOwned>(
     record: Record,
     operation: &Operation,
 ) -> Result<Begin<T>> {
+    use cma_runtime::admission::{journal_outcome, JournalOutcome};
+
     ensure_exact(&record, operation)?;
     let ticket = Ticket { path, record };
-    match ticket.record.status {
-        Status::Started => Ok(Begin::Started(ticket)),
-        Status::Completed => serde_json::from_value(
+    match journal_outcome(projected_status(ticket.record.status), ticket) {
+        JournalOutcome::Resume(ticket) => Ok(Begin::Started(ticket)),
+        JournalOutcome::ReturnReceipt(ticket) => serde_json::from_value(
             ticket
                 .record
                 .receipt
@@ -347,8 +349,10 @@ fn resolve_existing<T: DeserializeOwned>(
         )
         .map(Begin::Completed)
         .map_err(|error| corrupt(&format!("decode runtime mutation receipt: {error}"))),
-        Status::Failed => Ok(Begin::Failed(stored_error(&ticket.record)?)),
-        Status::Indeterminate => Ok(Begin::Indeterminate(stored_error(&ticket.record)?)),
+        JournalOutcome::ReturnFailure(ticket) => Ok(Begin::Failed(stored_error(&ticket.record)?)),
+        JournalOutcome::ReturnIndeterminate(ticket) => {
+            Ok(Begin::Indeterminate(stored_error(&ticket.record)?))
+        }
     }
 }
 
@@ -362,27 +366,25 @@ fn ensure_exact(record: &Record, operation: &Operation) -> Result<()> {
     Ok(())
 }
 
+// formal: blocked — Borrow the native Serde Status tag for the checked receipt and failure rule. | journal_shape_contract
+fn projected_status(status: Status) -> JournalStatus {
+    match status {
+        Status::Started => JournalStatus::Started,
+        Status::Completed => JournalStatus::Completed,
+        Status::Failed => JournalStatus::Failed,
+        Status::Indeterminate => JournalStatus::Indeterminate,
+    }
+}
+
+// formal: blocked — Borrow the Serde stored failure and translate the checked decision into RuntimeError. | journal_failure_contract
 fn validate_failure(failure: Option<&StoredFailure>, expected_code: Option<&str>) -> Result<()> {
-    let Some(failure) = failure else {
-        return Err(corrupt("terminal runtime mutation has no failure"));
-    };
-    let valid_code = !failure.code.is_empty()
-        && failure.code.len() <= MAX_FAILURE_CODE_BYTES
-        && failure
-            .code
-            .bytes()
-            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_');
-    let valid_detail = !failure.detail.is_empty()
-        && failure.detail.chars().count() <= MAX_FAILURE_DETAIL_CHARS
-        && failure
-            .detail
-            .chars()
-            .all(|character| !character.is_control() || matches!(character, '\n' | '\t'));
-    if !valid_code
-        || !valid_detail
-        || failure.retryable
-        || expected_code.is_some_and(|expected| failure.code != expected)
-    {
+    let failure = failure.ok_or_else(|| corrupt("terminal runtime mutation has no failure"))?;
+    if !journal_failure(
+        failure.code.as_bytes(),
+        &failure.detail,
+        failure.retryable,
+        expected_code.map(str::as_bytes),
+    ) {
         return Err(corrupt(
             "runtime mutation journal failure is not a typed terminal failure",
         ));
@@ -390,25 +392,31 @@ fn validate_failure(failure: Option<&StoredFailure>, expected_code: Option<&str>
     Ok(())
 }
 
+// formal: blocked — Project the Serde status and presence of JSON evidence into the checked terminal shape. | journal_shape_contract
 pub(super) fn validate_terminal_shape(record: &Record) -> Result<()> {
-    match record.status {
-        Status::Started if record.receipt.is_none() && record.failure.is_none() => Ok(()),
-        Status::Completed if record.receipt.is_some() && record.failure.is_none() => Ok(()),
-        Status::Failed if record.receipt.is_none() => {
-            validate_failure(record.failure.as_ref(), None)
-        }
-        Status::Indeterminate if record.receipt.is_none() => validate_failure(
+    let status = projected_status(record.status);
+    match journal_shape(status, record.receipt.is_some(), record.failure.is_some()) {
+        JournalShape::Valid => Ok(()),
+        JournalShape::MissingFailure => Err(corrupt("terminal runtime mutation has no failure")),
+        JournalShape::ValidateFailure => validate_failure(record.failure.as_ref(), None),
+        JournalShape::ValidateIndeterminate => validate_failure(
             record.failure.as_ref(),
-            Some(match record.subject {
-                Subject::OpenAgent { .. } => "agent_open_outcome_unknown",
-                Subject::CloseAgent { .. } => "agent_close_outcome_unknown",
-                _ => "runtime_mutation_outcome_unknown",
-            }),
+            Some(indeterminate_code(&record.subject)),
         ),
-        _ => Err(corrupt(
+        JournalShape::Invalid => Err(corrupt(
             "runtime mutation journal terminal shape is invalid",
         )),
     }
+}
+
+// formal: blocked — Project the durable operation tag into the checked error code. | journal_code_contract
+fn indeterminate_code(subject: &Subject) -> &'static str {
+    let operation = match subject {
+        Subject::OpenAgent { .. } => JournalOperation::AgentOpen,
+        Subject::CloseAgent { .. } => JournalOperation::AgentClose,
+        _ => JournalOperation::RuntimeMutation,
+    };
+    indeterminate_journal_code(operation)
 }
 
 fn encode_record(record: &Record) -> Result<Vec<u8>> {

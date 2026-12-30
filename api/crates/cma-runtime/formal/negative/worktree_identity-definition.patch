@@ -1,0 +1,5 @@
+--- a/src/admission_spec.rs
++++ b/src/admission_spec.rs
+@@ -183,1 +183,1 @@
+-        result <==> digest && same_bytes(operation, expected) && expected.len() <= 256
++        result <==> digest && expected.len() <= 256

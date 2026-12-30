@@ -1,5 +1,5 @@
 --- a/src/enforcement_spec.rs
 +++ b/src/enforcement_spec.rs
-@@ -76,1 +76,1 @@
--        result <==> sandbox && accepted > current && boot_changed && generation_order_rule(next, prior, true)
-+        result <==> sandbox && accepted >= current && boot_changed && generation_order_rule(next, prior, true)
+@@ -77,1 +77,1 @@
+-        result <==> sandbox && accepted > current
++        result <==> sandbox && accepted >= current
