@@ -13,6 +13,7 @@ mod control_retry_history_client;
 mod conversation_admission_client;
 mod conversation_capacity_prefix_client;
 mod conversation_checkpoint_replay_client;
+mod conversation_checkpoint_storage_client;
 mod conversation_interrupt_timing_client;
 mod conversation_mutation_validation_client;
 mod conversation_pending_approvals_client;
