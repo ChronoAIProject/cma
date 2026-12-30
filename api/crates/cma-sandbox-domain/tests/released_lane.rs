@@ -1,4 +1,4 @@
-use cma_pools::released_runtime::ReleasedLane;
+use cma_sandbox_domain::released_lane::ReleasedLane;
 
 #[test]
 fn captured_release_never_falls_back_between_lanes() {
@@ -8,4 +8,3 @@ fn captured_release_never_falls_back_between_lanes() {
     assert_eq!(ReleasedLane::Machine.version_in("a", Some("")), None);
     assert_eq!(ReleasedLane::Machine.version_in("a", None), None);
 }
-

@@ -2,7 +2,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::{Sandbox, SandboxModelError, SandboxOrigin, SandboxStatus};
-use crate::released_runtime::ReleasedLane;
+use cma_sandbox_domain::released_lane::ReleasedLane;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

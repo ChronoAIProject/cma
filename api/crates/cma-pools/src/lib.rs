@@ -7,7 +7,6 @@ pub use warm_pool::lease::custody;
 mod prepared_pass;
 pub mod promotion_writes;
 mod proof_annotations;
-mod released_lane;
 pub mod released_runtime;
 mod runtime_image;
 pub mod runtime_pointer;

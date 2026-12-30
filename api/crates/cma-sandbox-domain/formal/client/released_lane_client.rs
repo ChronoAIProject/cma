@@ -1,4 +1,4 @@
-use cma_pools::released_runtime::ReleasedLane;
+use cma_sandbox_domain::released_lane::ReleasedLane;
 use vstd::prelude::*;
 
 verus! {

@@ -60,6 +60,7 @@ pub mod quota;
 pub mod quota_usage;
 pub mod readiness;
 mod repository_credential_requirement;
+pub mod released_lane;
 pub mod retained_launch_protocol;
 pub mod retained_operation_recovery;
 pub mod retirement_archive_record;

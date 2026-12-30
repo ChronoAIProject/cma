@@ -13,7 +13,7 @@ include!("released_runtime_spec.rs");
 
 use serde::{Deserialize, Serialize};
 
-pub use crate::released_lane::ReleasedLane;
+pub use cma_sandbox_domain::released_lane::ReleasedLane;
 
 /// The image new work in a lane is admitted against.
 #[cfg_attr(verus_keep_ghost, verus_verify)]

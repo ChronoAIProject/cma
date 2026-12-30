@@ -1,5 +1,3 @@
-mod released_lane_client;
-
 use cma_pools::canary_key::{admission_key, is_reserved, operation_id, profile_key};
 use cma_pools::custody::{current_fence, decide, has_provider_margin, remaining_ms, Refusal};
 use cma_pools::promotion_writes::{

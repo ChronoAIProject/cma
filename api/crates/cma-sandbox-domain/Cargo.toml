@@ -3017,3 +3017,14 @@ items = [
     "lifecycle::WorkspaceStatus",
     "lifecycle::TERMINAL_STATUS_NAMES",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Define the retained runtime release lanes and their exact version selection."
+items = [
+    "released_lane",
+    "released_lane::ReleasedLane",
+    "released_lane::ReleasedLane::Agent",
+    "released_lane::ReleasedLane::Machine",
+    "released_lane::ReleasedLane::version_in",
+]
