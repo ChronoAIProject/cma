@@ -1,0 +1,238 @@
+//! Authority checks for direct personal keys on account and Bot routes.
+
+use cma_types::SubjectId;
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("account_access_rules_spec.rs");
+
+// Rule — Expose the exact key ID only for an independent, unbound and fully identified key.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures account_key_identity_rule(independent_expiry, bound, id, has_digest, result)))]
+pub fn account_key_identity<T>(
+    independent_expiry: Option<Option<T>>,
+    bound: bool,
+    id: Option<&str>,
+    has_digest: bool,
+) -> Option<(&str, Option<T>)> {
+    match (independent_expiry, id) {
+        (Some(expiry), Some(id)) if !bound && has_digest => Some((id, expiry)),
+        _ => None,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum AccountReadRoute {
+    Refuse,
+    Session,
+    Audit,
+}
+
+// Rule — A direct key may read only the exact GET account routes, and export requires Sandbox access.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures account_read_route_rule(method, path, verified_proxy, direct_key, can_export, result)))]
+pub fn account_read_route(
+    method: &str,
+    path: &str,
+    verified_proxy: bool,
+    direct_key: bool,
+    can_export: bool,
+) -> AccountReadRoute {
+    if method != "GET" || verified_proxy || !direct_key {
+        return AccountReadRoute::Refuse;
+    }
+    if path == "/auth/session" {
+        AccountReadRoute::Session
+    } else if path == "/api/v1/account/quota"
+        || path == "/api/v1/account/legal-consent"
+        || path == "/api/v1/account/deletion"
+        || can_export
+            && (path == "/api/v1/account/privacy-export"
+                || path == "/api/v1/account/privacy-export/agents/{id}/transcript")
+    {
+        AccountReadRoute::Audit
+    } else {
+        AccountReadRoute::Refuse
+    }
+}
+
+// Rule — Only owner sessions can supply deletion write authority. An eligible key may read deletion status.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures deletion_read_access_rule(owner, key_read, method, path, result)))]
+pub fn deletion_read_access(owner: bool, key_read: bool, method: &str, path: &str) -> bool {
+    owner || (key_read && method == "GET" && path == "/api/v1/account/deletion")
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum BotKeyRoute {
+    Refuse,
+    ReadLocally,
+    VerifyLogin,
+    AttachLogin,
+}
+
+// Rule — Management capability is required, and only inline creation carries the renewable login.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures bot_key_route_rule(method, route, can_manage, result)))]
+pub fn bot_key_route(method: &str, route: &str, can_manage: bool) -> BotKeyRoute {
+    if !can_manage {
+        BotKeyRoute::Refuse
+    } else if (method == "GET" || method == "HEAD")
+        && (route == "/api/v1/bots" || route == "/api/v1/bots/{bot_id}")
+    {
+        BotKeyRoute::ReadLocally
+    } else if method == "POST" && route == "/api/v1/bots" {
+        BotKeyRoute::AttachLogin
+    } else {
+        BotKeyRoute::VerifyLogin
+    }
+}
+
+// Rule — A stored or resolved subject must match the exact identity that requested the lookup.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lookup_subject_rule(expected, observed, result)))]
+pub fn matches_lookup_subject(expected: &SubjectId, observed: &SubjectId) -> bool {
+    expected.as_str() == observed.as_str()
+}
+
+// Rule — A creation outcome may only be returned under the same owner, same key and live Sandbox capability.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures creation_key_readback_rule(owner, observed_owner, key_id, observed_key, sandbox_access, result)))]
+pub fn creation_key_readback(
+    owner: &SubjectId,
+    observed_owner: &SubjectId,
+    key_id: &str,
+    observed_key: Option<&str>,
+    sandbox_access: bool,
+) -> bool {
+    let key_matches = match observed_key {
+        Some(observed) => observed == key_id,
+        None => false,
+    };
+    matches_lookup_subject(owner, observed_owner) && key_matches && sandbox_access
+}
+
+// Rule — Show export only to the same eligible caller under current owner or account-read authority.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures privacy_export_visible_rule(caller, owner, reader, erasing, enabled, sandbox_access, result)))]
+pub fn privacy_export_visible(
+    caller: &SubjectId,
+    owner: Option<&SubjectId>,
+    reader: Option<&SubjectId>,
+    erasing: bool,
+    enabled: bool,
+    sandbox_access: bool,
+) -> bool {
+    let owner_matches = match owner {
+        Some(owner) => owner.as_str() == caller.as_str(),
+        None => false,
+    };
+    let reader_matches = match reader {
+        Some(reader) => reader.as_str() == caller.as_str(),
+        None => false,
+    };
+    !erasing && enabled && sandbox_access && (owner_matches || reader_matches)
+}
+
+// Rule — Attribute subscription decisions to the exact scoped caller and carry only an agent-key ID for hashing.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures subscription_audit_rule(person, signed, key_id, result)))]
+pub fn subscription_audit(
+    person: bool,
+    signed: bool,
+    key_id: Option<&str>,
+) -> Option<(&'static str, Option<&str>)> {
+    if person {
+        Some((if signed { "signed_person" } else { "owner" }, None))
+    } else if let Some(id) = key_id {
+        Some(("agent_key", Some(id)))
+    } else {
+        None
+    }
+}
+
+// Rule — No expiry stays live; an expiry must be strictly later than the observed time.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures optional_expiry_rule(remaining, result)))]
+pub fn optional_expiry_live(remaining: Option<Option<u128>>) -> bool {
+    match remaining {
+        None => true,
+        Some(Some(nanos)) => nanos > 0,
+        Some(None) => false,
+    }
+}
+
+// Rule — An absent capability ceiling leaves the owner check to the live credential.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures creation_ceiling_rule(live, ceiling, result)))]
+pub fn creation_ceiling_allows(live: bool, ceiling: Option<bool>) -> bool {
+    live && ceiling != Some(false)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum CreationRecheck {
+    None,
+    Standing,
+    StandingAndKey,
+}
+
+// Rule — Recheck standing after successful and conflicting readbacks. A key must also be re-resolved.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures creation_recheck_rule(status, key, result)))]
+pub fn creation_recheck(status: u16, key: bool) -> CreationRecheck {
+    if matches!(status, 200..=299 | 409) {
+        if key {
+            CreationRecheck::StandingAndKey
+        } else {
+            CreationRecheck::Standing
+        }
+    } else {
+        CreationRecheck::None
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ApprovalScopeRefusal {
+    ConnectionRequired,
+    OwnerRequired,
+    Unavailable,
+    Forbidden,
+}
+
+// Rule — Keep a missing scope connection, missing owner authority and retryable issuer refusal distinct.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures approval_scope_refusal_rule(missing_grant, unavailable, status, result)))]
+pub fn approval_scope_refusal(
+    missing_grant: bool,
+    unavailable: bool,
+    status: Option<u16>,
+) -> ApprovalScopeRefusal {
+    if missing_grant || status == Some(409) {
+        ApprovalScopeRefusal::ConnectionRequired
+    } else if status == Some(401) {
+        ApprovalScopeRefusal::OwnerRequired
+    } else if unavailable || matches!(status, Some(429 | 500..=599)) {
+        ApprovalScopeRefusal::Unavailable
+    } else {
+        ApprovalScopeRefusal::Forbidden
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum BotScopeOutcome {
+    Allow,
+    Forbidden,
+    Unavailable,
+}
+
+// Rule — Scope refusal denies Bot admission; transient authority failure and timeout remain retryable.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures bot_scope_outcome_rule(provider_result, result)))]
+pub fn bot_scope_outcome(provider_result: Option<Result<(), bool>>) -> BotScopeOutcome {
+    match provider_result {
+        Some(Ok(())) => BotScopeOutcome::Allow,
+        Some(Err(false)) => BotScopeOutcome::Forbidden,
+        Some(Err(true)) | None => BotScopeOutcome::Unavailable,
+    }
+}
+
+// formal: core — Convert the clock observation to the exact remaining duration. | account_access_rules::optional_expiry_live
+pub(crate) fn observed_expiry_live(expires_at: Option<std::time::SystemTime>) -> bool {
+    optional_expiry_live(expires_at.map(|end| {
+        end.duration_since(std::time::SystemTime::now())
+            .ok()
+            .map(|remaining| remaining.as_nanos())
+    }))
+}

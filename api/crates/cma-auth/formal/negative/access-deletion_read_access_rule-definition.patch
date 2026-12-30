@@ -1,0 +1,7 @@
+--- a/src/account_access_rules_spec.rs
++++ b/src/account_access_rules_spec.rs
+@@ -29,3 +29,3 @@
+     let key_status_read = read && method@ == "GET"@ && path@ == "/api/v1/account/deletion"@;
+-    &&& result ==> owner || key_status_read
++    &&& result ==> owner || (read && path@ == "/api/v1/account/deletion"@)
+     &&& owner || key_status_read ==> result

@@ -48,6 +48,16 @@ fn resolver(
     })
 }
 
+pub(crate) fn inline_bot_profiles(
+    store: Arc<InMemoryProfileStore>,
+) -> Arc<dyn BotInlineProfileResolver> {
+    resolver(
+        store,
+        SandboxCapacity::default(),
+        Arc::new(NoExternalResolver),
+    )
+}
+
 fn input() -> CreateBot {
     serde_json::from_value(serde_json::json!({
         "name":"Consumer", "external_bot_id":uuid::Uuid::new_v4().to_string(),
@@ -131,7 +141,13 @@ async fn consumer_defaults_match_native_pool_and_admitted_replay_keeps_original_
     // A pre-admission partial materialization has no runtime. Its retry can
     // safely receive new default capacity without conflicting with old profiles.
     let next = changed
-        .resolve_inline(&caller.subject, &request, None, "creation")
+        .resolve_inline(
+            &caller.subject,
+            &request,
+            None,
+            "creation",
+            &Default::default(),
+        )
         .await
         .unwrap();
     assert_ne!(next.sandbox.profile_id, first.profiles.sandbox.profile_id);
@@ -144,7 +160,13 @@ async fn consumer_defaults_match_native_pool_and_admitted_replay_keeps_original_
     );
     assert_eq!(
         changed
-            .resolve_inline(&caller.subject, &request, None, "creation")
+            .resolve_inline(
+                &caller.subject,
+                &request,
+                None,
+                "creation",
+                &Default::default()
+            )
             .await
             .unwrap(),
         next

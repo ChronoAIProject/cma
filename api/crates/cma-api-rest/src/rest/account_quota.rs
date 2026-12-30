@@ -2,17 +2,18 @@
 use std::sync::Arc;
 
 use axum::{
-    extract::{Extension, State},
+    extract::State,
     http::{header, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
     routing::get,
     Json, Router,
 };
-use layer2_core::{account_deletion::OwnerSessionAuthority, Caller};
+use layer2_core::Caller;
 use serde::Serialize;
 use utoipa::ToSchema;
 
-use crate::{AuthMethod, AuthenticatedCaller};
+use super::account_deletion::AccountReader;
+use crate::{account_read_matches, AuthenticatedCaller};
 
 #[derive(Serialize, ToSchema)]
 pub struct AccountQuota {
@@ -70,15 +71,18 @@ pub fn router(reader: Arc<dyn AccountQuotaReader>) -> Router {
 /// Observe the currently signed-in account's applicable limits and daily window.
 #[utoipa::path(get, path = "/api/v1/account/quota", tag = "account",
     responses((status = 200, body = AccountQuota), (status = 401), (status = 403)))]
+// formal: core — Check exact account identity before invoking the quota reader. | request_rules::account_read_matches
 async fn read(
     State(reader): State<Arc<dyn AccountQuotaReader>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
-    method: Option<Extension<AuthMethod>>,
-    authority: Option<Extension<OwnerSessionAuthority>>,
+    AccountReader(authority): AccountReader,
 ) -> Response {
-    if method.is_some()
-        || authority.is_none_or(|Extension(authority)| authority.subject() != &caller.subject)
-    {
+    if !account_read_matches(
+        caller.subject.as_str(),
+        authority
+            .as_ref()
+            .map(|authority| authority.subject().as_str()),
+    ) {
         let status = StatusCode::FORBIDDEN;
         return super::problem_response(
             status,

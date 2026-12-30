@@ -1,0 +1,7 @@
+--- a/src/account_access_rules_spec.rs
++++ b/src/account_access_rules_spec.rs
+@@ -86,3 +86,3 @@
+     &&& result is Standing ==> readable && !key
+-    &&& result is StandingAndKey ==> readable && key
++    &&& result is StandingAndKey ==> key
+ }

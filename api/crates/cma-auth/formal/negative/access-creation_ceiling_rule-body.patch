@@ -1,0 +1,7 @@
+--- a/src/account_access_rules.rs
++++ b/src/account_access_rules.rs
+@@ -160,3 +160,3 @@
+ pub fn creation_ceiling_allows(live: bool, ceiling: Option<bool>) -> bool {
+-    live && ceiling != Some(false)
++    live || ceiling == Some(true)
+ }

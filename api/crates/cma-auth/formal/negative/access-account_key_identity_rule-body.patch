@@ -1,0 +1,7 @@
+--- a/src/account_access_rules.rs
++++ b/src/account_access_rules.rs
+@@ -17,3 +17,3 @@
+     match (independent_expiry, id) {
+-        (Some(expiry), Some(id)) if !bound && has_digest => Some((id, expiry)),
++        (Some(expiry), Some(id)) if has_digest => Some((id, expiry)),
+         _ => None,

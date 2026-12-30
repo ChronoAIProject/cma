@@ -1,0 +1,7 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -475,3 +475,3 @@
+ ) -> bool {
+-    &&& (result.is_some() <==> !binding && (owner.is_some() || key.is_some()))
++    &&& (!binding ==> (result.is_some() <==> owner.is_some() || key.is_some()))
+     &&& (result.is_some() && owner.is_some() ==> result == owner)
