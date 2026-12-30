@@ -5,6 +5,7 @@ use layer3_adapter::{agent_sandbox::NativePoolCleanup, HomeVolumeAttachment, Hom
 use serde::{Deserialize, Serialize};
 
 pub mod rules;
+pub mod terminal_receipt;
 mod startup;
 
 pub use startup::{matches_prepared_agent, startup_operation_id, STARTUP_UNCLAIMED};

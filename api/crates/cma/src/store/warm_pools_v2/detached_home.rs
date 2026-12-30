@@ -4,7 +4,7 @@ use mongodb::bson::{self, Bson, Document};
 
 use super::adapter_contract::DetachedHomeAuthority;
 
-pub(crate) const DETACHED_AUTHORITY: &str = "warm_pool_v2_detached_authority";
+pub(crate) use cma_core_store::create_rollback::terminal_receipt::DETACHED_AUTHORITY;
 pub(crate) const V2_CLAIM_GUARD: &str = "warm_pool_v2_claim_guard";
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
