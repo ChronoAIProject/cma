@@ -4,6 +4,10 @@ use crate::{
     config::RuntimeConfig,
     failure::{Result, RuntimeError},
 };
+use cma_runtime::discard::{
+    discard_absence, discard_join, discard_plan, discard_preflight, legacy_isolation, staging_key,
+    Absence, DiscardPlan, DiscardState, JoinDecision, Preparation, StageObservation,
+};
 use cma_runtime_wire::wire::v4::{InitializeWorkspacePayload, InitializeWorkspaceStage};
 use cma_runtime_wire::workspace::WorkspaceRemoveRequest;
 use serde::{Deserialize, Serialize};
@@ -28,7 +32,11 @@ pub(crate) struct StagingIntent {
 
 impl StagingIntent {
     pub(crate) fn matches(&self, operation: &str, digest: &str) -> bool {
-        self.rt_op_id == operation && self.request_sha256 == digest
+        staging_key(self.key(), (operation.as_bytes(), digest.as_bytes()))
+    }
+
+    fn key(&self) -> (&[u8], &[u8]) {
+        (self.rt_op_id.as_bytes(), self.request_sha256.as_bytes())
     }
 }
 
@@ -65,29 +73,21 @@ impl DiscardRecord {
         saved.matches(&intent.rt_op_id, &intent.request_sha256)
     }
 
-    pub(crate) fn identity(&self) -> Option<(u64, u64)> {
+    fn state(&self) -> DiscardState {
         match self {
-            Self::Tracked(TrackedDiscard {
-                checkout:
-                    DiscardCheckout::Pending { identity } | DiscardCheckout::Isolated { identity },
-                ..
-            }) => Some(*identity),
-            _ => None,
+            Self::Legacy(_) => DiscardState::Legacy,
+            Self::Tracked(record) => record.checkout.state(),
         }
     }
+}
 
-    pub(crate) fn tracked(&self) -> bool {
-        matches!(self, Self::Tracked(_))
-    }
-
-    pub(crate) fn finished(&self) -> bool {
-        matches!(
-            self,
-            Self::Tracked(TrackedDiscard {
-                checkout: DiscardCheckout::Isolated { .. } | DiscardCheckout::Absent,
-                ..
-            })
-        )
+impl DiscardCheckout {
+    fn state(&self) -> DiscardState {
+        match self {
+            Self::Pending { identity } => DiscardState::Pending(*identity),
+            Self::Isolated { identity } => DiscardState::Isolated(*identity),
+            Self::Absent => DiscardState::Absent,
+        }
     }
 }
 
@@ -113,6 +113,7 @@ fn save_discard(
 }
 
 /// The isolated staging checkpoint binds this operation to the checkout inode.
+// formal: blocked — Read Serde cleanup files, validate native Path components and compute SHA-256. | legacy_isolation_contract
 pub(crate) fn legacy_discard_isolated(
     home: &Path,
     operation: &str,
@@ -128,32 +129,37 @@ pub(crate) fn legacy_discard_isolated(
     crate::workspace_removal_paths::checked_directory(home, &relative)?;
     let intent = read_cleanup::<StagingIntent>(&directory.join("intent.json"))?;
     let discard = read_cleanup::<DiscardRecord>(&directory.join("discarded.json"))?;
-    if fingerprint.len() != 32 {
+    // Decode the fixed-width ledger fingerprint before inspecting a possibly invalid source name.
+    let Ok(bytes) = <&[u8; 32]>::try_from(fingerprint) else {
         return Ok(false);
-    }
-    let admitted: String = fingerprint
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
+    };
     let (Some(intent), Some(DiscardRecord::Tracked(discard))) = (intent, discard) else {
         return Ok(false);
     };
-    if let Some(name) = &discard.source_name {
-        crate::paths::safe_component(name, "discarded checkout name")?;
-        let source = relative.join("checkout").join(name);
-        if format!(
-            "{:x}",
-            Sha256::digest(source.as_os_str().as_encoded_bytes())
-        ) != source_digest
-        {
-            return Ok(false);
-        }
-    }
-    // The predecessor did not store the checkout name. Its exact isolated
-    // inode and admitted fingerprint provide the proof for those records.
-    Ok(intent.matches(operation, &admitted)
-        && discard.intent.matches(operation, &admitted)
-        && matches!(discard.checkout, DiscardCheckout::Isolated { identity: saved } if saved == identity))
+    let computed = discard
+        .source_name
+        .as_ref()
+        .map(|name| -> Result<String> {
+            crate::paths::safe_component(name, "discarded checkout name")?;
+            let source = relative.join("checkout").join(name);
+            Ok(format!(
+                "{:x}",
+                Sha256::digest(source.as_os_str().as_encoded_bytes())
+            ))
+        })
+        .transpose()?;
+    let admitted = crate::command::hex(bytes);
+    Ok(legacy_isolation(
+        discard.checkout.state(),
+        identity,
+        fingerprint.len(),
+        (operation.as_bytes(), admitted.as_bytes()),
+        intent.key(),
+        discard.intent.key(),
+        computed
+            .as_deref()
+            .map(|digest| (digest.as_bytes(), source_digest.as_bytes())),
+    ))
 }
 
 pub(crate) fn save_cleanup(path: &Path, record: &impl Serialize) -> Result<()> {
@@ -164,6 +170,7 @@ pub(crate) fn save_cleanup(path: &Path, record: &impl Serialize) -> Result<()> {
 }
 
 /// Held entries cannot be swept until the durable record authorizes release.
+// formal: blocked — Project the Serde marker and execute trash renames and fsync in durable order. | discard_plan_contract
 pub(crate) fn settle_discard(
     home: &Path,
     payload: &InitializeWorkspacePayload,
@@ -181,24 +188,26 @@ pub(crate) fn settle_discard(
         .join(&payload.workspace.name);
     let checkout = checkout.as_path();
     let workspace_id = &payload.workspace.workspace_id;
-    if let Some(record) = record {
-        if record.finished() {
-            if source.is_some() {
-                return Err(discard_unconfirmed("checkout reappeared after discard"));
-            }
-            if let Some(identity) = record.identity() {
-                let target = trash::OwnedPath::expected(home, checkout, identity)?;
-                return trash::release_held_trash(home, &target, operation, workspace_id);
-            }
-            return Ok(());
+    let state = record.map_or(DiscardState::Unmarked, DiscardRecord::state);
+    let target = match discard_plan(state, source.is_some(), checkpoint) {
+        DiscardPlan::Reappeared => {
+            return Err(discard_unconfirmed("checkout reappeared after discard"))
         }
-        if let Some(identity) = record.identity() {
+        DiscardPlan::Release(identity) => {
+            let target = trash::OwnedPath::expected(home, checkout, identity)?;
+            return trash::release_held_trash(home, &target, operation, workspace_id);
+        }
+        DiscardPlan::Complete => return Ok(()),
+        DiscardPlan::Resume(identity) => {
             let target = trash::OwnedPath::expected(home, checkout, identity)?;
             return finish_discard(home, checkout, marker, intent, &target, workspace_id);
         }
-        let identity = checkpoint
-            .ok_or_else(|| discard_unconfirmed("legacy discard has no checkout identity"))?;
-        if source.is_none() {
+        DiscardPlan::MissingIdentity => {
+            return Err(discard_unconfirmed(
+                "legacy discard has no checkout identity",
+            ))
+        }
+        DiscardPlan::VerifyLegacy(identity) => {
             let target = trash::OwnedPath::expected(home, checkout, identity)?;
             if !trash::has_legacy_trash_entry(home, &target, operation, workspace_id)? {
                 return Err(discard_unconfirmed("legacy isolation cannot be verified"));
@@ -211,14 +220,16 @@ pub(crate) fn settle_discard(
             )?;
             return trash::release_held_trash(home, &target, operation, workspace_id);
         }
-    }
-    let Some(target) = source else {
-        if checkpoint.is_some() {
+        DiscardPlan::MissingEvidence => {
             return Err(discard_unconfirmed(
                 "checkout is absent without discard evidence",
-            ));
+            ))
         }
-        return save_discard(marker, intent, DiscardCheckout::Absent, checkout);
+        DiscardPlan::MarkAbsent => {
+            return save_discard(marker, intent, DiscardCheckout::Absent, checkout)
+        }
+        DiscardPlan::Start => source
+            .ok_or_else(|| discard_unconfirmed("checkout is absent without discard evidence"))?,
     };
     let identity = target.identity();
     save_discard(
@@ -261,6 +272,7 @@ pub(crate) fn can_discard_without_setup_join(
     verify_discard_evidence(config, payload).unwrap_or(false)
 }
 
+// formal: blocked — Read marker files through Serde and probe observed checkout or trash ownership with std::fs. | discard_join_contract
 fn verify_discard_evidence(
     config: &RuntimeConfig,
     payload: &InitializeWorkspacePayload,
@@ -279,56 +291,41 @@ fn verify_discard_evidence(
     let discard = read_cleanup::<DiscardRecord>(&directory.join("discarded.json"))?;
     let checkout = checkout_root.join(&payload.workspace.name);
     let checkpoint = cleanup_checkpoint(&directory, payload, &intent)?;
-    if let Some(record) = discard {
+    // A recorded discard uses the checkout observation. Only an unmarked one reads the setup marker.
+    let (state, present, started) = if let Some(record) = discard {
         require_unpublished_workspace(config, payload)?;
         if !record.matches(&intent) {
             return Ok(false);
         }
-        let identity = record
-            .identity()
-            .or_else(|| checkpoint.as_ref().map(Checkpoint::identity));
-        if exists(&checkout)? {
-            return Ok(record.tracked()
-                && !record.finished()
-                && identity.is_some_and(|id| {
-                    verified_discard_checkout(
-                        &config.home,
-                        &checkout,
-                        &payload.workspace.workspace_id,
-                        Some(id),
-                    )
-                    .is_ok()
-                }));
+        (record.state(), exists(&checkout)?, false)
+    } else {
+        let started = read_cleanup::<StagingIntent>(&directory.join("setup-started.json"))?;
+        (DiscardState::Unmarked, false, started.is_some())
+    };
+    let stage = checkpoint.map(|stage| StageObservation {
+        identity: stage.identity(),
+        cloned: stage.operation.stage == InitializeWorkspaceStage::Cloned,
+        setup_running: stage.setup_running,
+    });
+    let workspace = &payload.workspace.workspace_id;
+    match discard_join(
+        state,
+        stage,
+        present,
+        started,
+        intent.tracks_setup,
+        payload.setup.commands.is_empty(),
+    ) {
+        JoinDecision::RequireJoin => Ok(false),
+        JoinDecision::NoWriter => Ok(true),
+        JoinDecision::VerifyCheckout(id) => {
+            Ok(verified_discard_checkout(&config.home, &checkout, workspace, Some(id)).is_ok())
         }
-        if record.tracked() {
-            return Ok(true);
+        JoinDecision::VerifyLegacyTrash(id) => {
+            let target = trash::OwnedPath::expected(&config.home, &checkout, id)?;
+            trash::has_legacy_trash_entry(&config.home, &target, &payload.rt_op_id, workspace)
         }
-        if let Some(identity) = identity {
-            let target = trash::OwnedPath::expected(&config.home, &checkout, identity)?;
-            return trash::has_legacy_trash_entry(
-                &config.home,
-                &target,
-                &payload.rt_op_id,
-                &payload.workspace.workspace_id,
-            );
-        }
-        return Ok(false);
     }
-    let setup_started = read_cleanup::<StagingIntent>(&directory.join("setup-started.json"))?;
-    // No setup command starts before its checkpoint is saved.
-    let setup_unstarted = intent.tracks_setup || payload.setup.commands.is_empty();
-    Ok(setup_started.is_none()
-        && checkpoint.map_or(setup_unstarted, |stage| {
-            stage.operation.stage == InitializeWorkspaceStage::Cloned
-                && !stage.setup_running
-                && verified_discard_checkout(
-                    &config.home,
-                    &checkout,
-                    &payload.workspace.workspace_id,
-                    Some(stage.identity()),
-                )
-                .is_ok()
-        }))
 }
 
 fn cleanup_intent(directory: &Path, payload: &InitializeWorkspacePayload) -> Result<StagingIntent> {
@@ -364,6 +361,7 @@ fn cleanup_checkpoint(
 }
 
 /// Call with proven setup writer absence while holding the workspace guard.
+// formal: blocked — Observe Serde marker states and native inode metadata, then issue the requested filesystem effects. | discard_preflight_contract, discard_absence_contract
 pub(crate) fn discard(config: &RuntimeConfig, payload: &InitializeWorkspacePayload) -> Result<()> {
     validate_staging_request(payload)?;
     require_unpublished_workspace(config, payload)?;
@@ -388,33 +386,51 @@ pub(crate) fn discard(config: &RuntimeConfig, payload: &InitializeWorkspacePaylo
     }
     let checkpoint =
         cleanup_checkpoint(&directory, payload, &intent)?.map(|stage| stage.identity());
-    let recorded = discarded.as_ref().and_then(DiscardRecord::identity);
-    if matches!((recorded, checkpoint), (Some(left), Some(right)) if left != right) {
-        return Err(discard_unconfirmed(
-            "discard does not match the checkpoint identity",
-        ));
-    }
+    let state = discarded
+        .as_ref()
+        .map_or(DiscardState::Unmarked, DiscardRecord::state);
     let checkout = checkout_root.join(&payload.workspace.name);
-    // No setup command starts before its checkpoint is saved.
-    if discarded.is_none()
-        && checkpoint.is_none()
-        && !exists(&directory.join("setup-started.json"))?
-        && (intent.tracks_setup || payload.setup.commands.is_empty())
-    {
-        clear_unrecorded(&config.home, &checkout, &payload.rt_op_id)
-            .map_err(|error| discard_unconfirmed(error.detail))?;
+    let started = || exists(&directory.join("setup-started.json"));
+    let prepare = |observed| {
+        discard_preflight(
+            state,
+            checkpoint,
+            observed,
+            intent.tracks_setup,
+            payload.setup.commands.is_empty(),
+        )
+    };
+    let mut preparation = prepare(None);
+    if preparation == Preparation::ReadSetupMarker {
+        preparation = prepare(Some(started()?));
     }
-    let has_checkout = exists(&checkout)?;
-    if recorded.is_none() && !has_checkout {
-        let absent_record = discarded.as_ref().is_some_and(DiscardRecord::finished);
-        if (absent_record && checkpoint.is_some())
-            || ((discarded.is_none() || absent_record)
-                && exists(&directory.join("setup-started.json"))?)
-        {
+    let expected = match preparation {
+        Preparation::IdentityConflict => {
             return Err(discard_unconfirmed(
-                "checkout absence conflicts with staging evidence",
-            ));
+                "discard does not match the checkpoint identity",
+            ))
         }
+        Preparation::ClearUnrecorded => {
+            clear_unrecorded(&config.home, &checkout, &payload.rt_op_id)
+                .map_err(|error| discard_unconfirmed(error.detail))?;
+            None
+        }
+        Preparation::Verify(id) => id,
+        Preparation::ReadSetupMarker => {
+            return Err(discard_unconfirmed("setup marker observation is missing"));
+        }
+    };
+    let has_checkout = exists(&checkout)?;
+    // Clearing an unrecorded directory can race the marker. Observe it again on absence.
+    let absent = |seen| discard_absence(state, checkpoint.is_some(), has_checkout, seen);
+    let mut observation = absent(None);
+    if observation == Absence::ReadSetupMarker {
+        observation = absent(Some(started()?));
+    }
+    if observation != Absence::Consistent {
+        return Err(discard_unconfirmed(
+            "checkout absence conflicts with staging evidence",
+        ));
     }
     let source = has_checkout
         .then(|| {
@@ -422,7 +438,7 @@ pub(crate) fn discard(config: &RuntimeConfig, payload: &InitializeWorkspacePaylo
                 &config.home,
                 &checkout,
                 &payload.workspace.workspace_id,
-                recorded.or(checkpoint),
+                expected,
             )
         })
         .transpose()?;

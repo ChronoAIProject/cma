@@ -1,0 +1,5 @@
+--- a/src/discard.rs
++++ b/src/discard.rs
+@@ -373,1 +373,1 @@
+-    if request_count != pending_count || pairs.len() != request_count {
++    if pairs.len() != request_count {
