@@ -54,4 +54,19 @@ pub(crate) open spec fn joined_continuity(before: Continuity, right: Continuity,
     }
 }
 
+pub(crate) open spec fn prepended_evidence(before: Continuity, prepared: Continuity, after: Continuity) -> bool {
+    &&& after.boundary == before.boundary
+    &&& after.from == before.from
+    &&& after.to == before.to
+    &&& after.observed == before.observed
+    &&& after.tail_revision == before.tail_revision
+    &&& if before.boundary == prepared.boundary {
+        &&& appended_span(prepared.at_start, before.at_start, None, after.at_start)
+        &&& appended_span(after.at_start, before.observed, None, after.with_start)
+    } else {
+        &&& after.at_start == before.at_start
+        &&& after.with_start == before.with_start
+    }
+}
+
 } // verus!

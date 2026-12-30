@@ -185,7 +185,7 @@ impl DayBucket {
                     .is_some_and(|input| input.queried_to == self.day + DAY));
         Ok(self.revision < state.revision
             && self.last_observed_at <= state.last_observed_at
-            && self.last_observed_at > self.day
+            && (self.last_observed_at > self.day || state.created_at >= self.day)
             && (self.total.projection.period.complete || closed)
             && self.total.projection.period.projected_tail_seconds == 0)
     }

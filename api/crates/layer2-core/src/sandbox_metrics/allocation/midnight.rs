@@ -102,6 +102,19 @@ pub struct Continuity {
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 impl Continuity {
+    #[cfg_attr(verus_keep_ghost, verus_spec(ensures
+        prepended_evidence(*old(self), prepared, *final(self)),
+    ))]
+    pub(crate) fn prepend(&mut self, prepared: Self) {
+        if self.boundary == prepared.boundary {
+            let mut combined = prepared.at_start;
+            combined.append(self.at_start, None);
+            self.at_start = combined;
+            combined.append(self.observed, None);
+            self.with_start = combined;
+        }
+    }
+
     #[cfg_attr(verus_keep_ghost, verus_spec(complete => ensures
         joined_continuity(*old(self), right, *final(self), complete),
     ))]

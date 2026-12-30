@@ -78,4 +78,21 @@ pub fn check_tail_anchor(observed: Option<RevisionEdge>, revision: u64) {
     assert((observed is Some && actual ==> observed->0.revision == revision) && empty && matches && !stale); // checks tail_anchor_rule as allocation_midnight_tail with check_tail_anchor in sandbox_metrics::allocation::tests::midnight_split_cannot_use_an_empty_slice_to_bypass_the_tail_revision
 }
 
+pub fn check_prepend_boundary(before: Continuity) {
+    let six = RevisionEdge { revision: 6, start: 100, end: 100 };
+    let seven = RevisionEdge { revision: 7, start: 100, end: 100 };
+    let eight = RevisionEdge { revision: 8, start: 100, end: 160 };
+    let cached = RevisionSpan { first: Some(six), last: Some(six), broken: false };
+    let appended = RevisionSpan { first: Some(seven), last: Some(seven), broken: false };
+    let observed = RevisionSpan { first: Some(eight), last: Some(eight), broken: false };
+    let prepared = Continuity { boundary: 100, from: 100, to: 160, observed, with_start: cached, at_start: cached, tail_revision: None };
+    let mut actual = Continuity { at_start: appended, ..prepared };
+    actual.prepend(prepared);
+    let mut mismatched = Continuity { boundary: 101, ..prepared };
+    mismatched.prepend(prepared);
+    let mut other = before;
+    other.prepend(prepared);
+    assert(actual.at_start.first == Some(six) && actual.at_start.last == Some(seven) && actual.with_start.first == Some(six) && actual.with_start.last == Some(eight) && !actual.with_start.broken && mismatched.with_start == prepared.with_start && other.observed == before.observed); // checks prepended_evidence as allocation_midnight_prepend with check_prepend_boundary in sandbox_metrics::allocation::tests::midnight_split_preserves_strict_outer_edges_gaps_and_a_spanning_revision
+}
+
 } // verus!

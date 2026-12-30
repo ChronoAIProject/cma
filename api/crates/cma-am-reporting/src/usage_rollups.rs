@@ -121,7 +121,7 @@ fn valid_rollup(state: &SandboxUsage, range: Range, day: u64, rollup: &Rollup) -
         && state.owner.as_str() == rollup.owner
         && (state.revision == rollup.source_watermark
             || (state.revision > rollup.source_watermark
-                && rollup.start_closed
+                && (rollup.start_closed || state.created_at >= range.from)
                 && rollup.projection.period.complete
                 && rollup.projection.period.projected_tail_seconds == 0))
 }

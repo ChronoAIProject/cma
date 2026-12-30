@@ -1,0 +1,5 @@
+--- a/src/sandbox_metrics/allocation/midnight.rs
++++ b/src/sandbox_metrics/allocation/midnight.rs
+@@ -111,1 +111,1 @@
+-            combined.append(self.at_start, None);
++            combined.append(self.observed, None);

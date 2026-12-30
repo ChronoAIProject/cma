@@ -160,13 +160,7 @@ impl Projection {
         let (Some(projected), Some(prepared)) = (&mut self.continuity, prepared.continuity) else {
             return;
         };
-        if projected.boundary == prepared.boundary {
-            let mut combined = prepared.at_start;
-            combined.append(projected.at_start, None);
-            projected.at_start = combined;
-            combined.append(projected.observed, None);
-            projected.with_start = combined;
-        }
+        projected.prepend(prepared);
     }
 
     /// Fold one report slice without changing the allocation arithmetic order.
