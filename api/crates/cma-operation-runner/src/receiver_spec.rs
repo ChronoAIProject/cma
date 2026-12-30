@@ -60,6 +60,22 @@ pub open spec fn drain_revocation_result(first: Result<(), OwnershipError>, outc
         }
 }
 
+pub open spec fn receiver_retry_batch_result(cursor: usize, pending: usize, result: Option<ReceiverRetryBatch>) -> bool {
+    (result is None <==> pending == 0) && match result {
+        Some(batch) => batch.start == cursor % pending && batch.start < pending
+            && batch.count <= pending && batch.count <= 4
+            && (batch.count == pending || batch.count == 4),
+        None => true,
+    }
+}
+
+pub open spec fn receiver_custody_retry_result(observed: Result<bool, OwnershipError>, result: Result<bool, OwnershipError>) -> bool {
+    let uncertain = observed is Err && observed->Err_0 is Unavailable;
+    (result == Ok(true) <==> observed == Ok(false) || uncertain)
+        && (result == Ok(false) <==> observed == Ok(true))
+        && match result { Err(error) => observed == Err(error), _ => true }
+}
+
 pub open spec fn drain_failure_phase_result(settled: bool, phase: &str) -> bool {
     (settled, phase@) == (true, "durable_release"@)
         || (settled, phase@) == (false, "receiver_revocation"@)

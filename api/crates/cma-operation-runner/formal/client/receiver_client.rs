@@ -1,8 +1,9 @@
 use cma_operation_runner::receiver::{
     drain_failure_phase, drain_outcome_to_publish, drain_revocation,
     image_update_grant_generation_matches, image_update_home_eligible,
-    image_update_replacement_generation, matches_revive_replacement, require_retryable, DrainCause,
-    DrainRevocation, HandoffFailure, ReceiverIdentity, ReviveFrom,
+    image_update_replacement_generation, matches_revive_replacement, receiver_custody_retry,
+    receiver_retry_batch, require_retryable, DrainCause, DrainRevocation, HandoffFailure,
+    ReceiverIdentity, ReviveFrom,
 };
 use cma_sandbox_domain::{lease::OpExecPhase, ownership::OwnershipError};
 
@@ -126,6 +127,35 @@ pub fn check_drain_label(cause: DrainCause) {
         DrainCause::OwnershipFailure => "ownership_failure"@,
         DrainCause::HttpFailure => "http_failure"@,
         DrainCause::StartupStalled => "startup_stalled"@,
+    });
+}
+
+pub fn check_receiver_retry_batch(cursor: usize, pending: usize) {
+    let second = receiver_retry_batch(4, 6);
+    assert(match second { Some(batch) => batch.start == 4 && batch.count == 4, None => false }); // checks receiver_retry_batch_result with check_receiver_retry_batch in receiver_cases::receiver_retry_pass_wraps_without_visiting_a_receiver_twice
+    let empty = receiver_retry_batch(4, 0);
+    assert(empty is None);
+    let result = receiver_retry_batch(cursor, pending);
+    assert(match result {
+        Some(batch) => pending > 0 && batch.start == cursor % pending && batch.start < pending
+            && batch.count == if pending >= 4 { 4 } else { pending },
+        None => pending == 0,
+    });
+}
+
+pub fn check_receiver_custody_retry(observed: Result<bool, OwnershipError>, detail: String) {
+    let stale = receiver_custody_retry(Err(OwnershipError::Stale));
+    assert(stale == Err(OwnershipError::Stale)); // checks receiver_custody_retry_result with check_receiver_custody_retry in receiver_cases::receiver_retry_requires_unsettled_or_uncertain_custody
+    let unknown = receiver_custody_retry(Err(OwnershipError::Unavailable(detail)));
+    assert(unknown == Ok(true));
+    let settled = receiver_custody_retry(Ok(true));
+    assert(settled == Ok(false));
+    let ghost input = observed;
+    let result = receiver_custody_retry(observed);
+    assert(match input {
+        Ok(forgotten) => result == Ok(!forgotten),
+        Err(OwnershipError::Unavailable(_)) => result == Ok(true),
+        Err(error) => result == Err(error),
     });
 }
 

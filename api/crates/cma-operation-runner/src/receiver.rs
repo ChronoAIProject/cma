@@ -125,6 +125,45 @@ pub fn require_retryable(
     }
 }
 
+/// The receiver retry cursor advances by this amount per nonempty pass.
+pub const RETRIES_PER_PASS: usize = 4;
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub struct ReceiverRetryBatch {
+    pub start: usize,
+    pub count: usize,
+}
+
+/// Rule — Visit up to four distinct pending receivers from the rotating cursor.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receiver_retry_batch_result(cursor, pending, result)))]
+pub fn receiver_retry_batch(cursor: usize, pending: usize) -> Option<ReceiverRetryBatch> {
+    if pending == 0 {
+        return None;
+    }
+    let count = if pending < RETRIES_PER_PASS {
+        pending
+    } else {
+        RETRIES_PER_PASS
+    };
+    Some(ReceiverRetryBatch {
+        start: cursor % pending,
+        count,
+    })
+}
+
+/// Rule — Retry while custody may still be held, finish when it was forgotten, and propagate every definitive read error.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receiver_custody_retry_result(observed, result)))]
+pub fn receiver_custody_retry(
+    observed: Result<bool, OwnershipError>,
+) -> Result<bool, OwnershipError> {
+    match observed {
+        Ok(forgotten) => Ok(!forgotten),
+        Err(OwnershipError::Unavailable(_)) => Ok(true),
+        Err(error) => Err(error),
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, PartialEq, Eq)]
 pub enum DrainRevocation {

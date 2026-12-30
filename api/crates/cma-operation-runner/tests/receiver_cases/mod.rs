@@ -1,8 +1,9 @@
 use cma_operation_runner::receiver::{
     drain_failure_phase, drain_outcome_to_publish, drain_revocation,
     image_update_grant_generation_matches, image_update_home_eligible,
-    image_update_replacement_generation, matches_revive_replacement, require_retryable, DrainCause,
-    DrainRevocation, HandoffFailure, ReceiverIdentity, ReviveFrom,
+    image_update_replacement_generation, matches_revive_replacement, receiver_custody_retry,
+    receiver_retry_batch, require_retryable, DrainCause, DrainRevocation, HandoffFailure,
+    ReceiverIdentity, ReceiverRetryBatch, ReviveFrom, RETRIES_PER_PASS,
 };
 use cma_sandbox_domain::{
     lease::{MajorOpKind, OpExecPhase},
@@ -167,6 +168,42 @@ fn retry_preserves_the_original_failure_payload() {
         require_retryable(HandoffFailure::Ownership(OwnershipError::Stale), true),
         Err(OwnershipError::Stale)
     );
+}
+
+#[test]
+fn receiver_retry_pass_wraps_without_visiting_a_receiver_twice() {
+    assert_eq!(RETRIES_PER_PASS, 4);
+    assert_eq!(receiver_retry_batch(4, 0), None);
+    assert_eq!(
+        receiver_retry_batch(8, 3),
+        Some(ReceiverRetryBatch { start: 2, count: 3 })
+    );
+    assert_eq!(
+        receiver_retry_batch(4, 6),
+        Some(ReceiverRetryBatch { start: 4, count: 4 })
+    );
+    assert_eq!(
+        receiver_retry_batch(usize::MAX, usize::MAX),
+        Some(ReceiverRetryBatch { start: 0, count: 4 })
+    );
+}
+
+#[test]
+fn receiver_retry_requires_unsettled_or_uncertain_custody() {
+    assert_eq!(receiver_custody_retry(Ok(true)), Ok(false));
+    assert_eq!(receiver_custody_retry(Ok(false)), Ok(true));
+    assert_eq!(
+        receiver_custody_retry(Err(OwnershipError::Unavailable(
+            "lease read pending".into()
+        ))),
+        Ok(true)
+    );
+    assert_eq!(
+        receiver_custody_retry(Err(OwnershipError::Stale)),
+        Err(OwnershipError::Stale)
+    );
+    let invalid = OwnershipError::Invalid("invalid lease record".into());
+    assert_eq!(receiver_custody_retry(Err(invalid.clone())), Err(invalid));
 }
 
 #[test]
