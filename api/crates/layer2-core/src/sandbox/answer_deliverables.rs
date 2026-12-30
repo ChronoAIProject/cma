@@ -1,4 +1,5 @@
 use cma_documents::{deliverable_reference as types, media};
+mod read_target;
 mod runtime;
 mod task_receipts;
 pub use types::{
@@ -14,6 +15,10 @@ use crate::{AgentId, Caller};
 use cma_documents::deliverable_integrity::{
     deliverable_length_agrees, deliverable_media_agrees, deliverable_metadata_agrees,
     deliverable_payload_agrees, DeliverableIdentity,
+};
+use read_target::{
+    deliverable_file_read_limit, deliverable_receipt_path_agrees, deliverable_revision_cursor,
+    deliverable_revision_index,
 };
 use std::sync::Arc;
 
@@ -146,20 +151,19 @@ impl AnswerDeliverableService {
                 }
             }
             DeliverableResource::Document { id, revision } => {
-                if *revision == 0 {
-                    return Err(DeliverableError::Invalid);
-                }
+                let after =
+                    deliverable_revision_cursor(*revision).ok_or(DeliverableError::Invalid)?;
                 let documents = self
                     .documents
                     .as_ref()
                     .ok_or(DeliverableError::Unavailable)?;
-                let metadata = documents
-                    .revisions(access.caller, id, access.document_token, revision - 1, 1)
+                let mut rows = documents
+                    .revisions(access.caller, id, access.document_token, after, 1)
                     .await?
-                    .items
-                    .into_iter()
-                    .find(|item| item.revision == *revision)
+                    .items;
+                let index = deliverable_revision_index(&rows, *revision)
                     .ok_or(DeliverableError::NotFound)?;
+                let metadata = rows.swap_remove(index);
                 DeliverableReference {
                     agent_id: agent.clone(),
                     resource,
@@ -288,19 +292,15 @@ impl AnswerDeliverableService {
                     .documents
                     .as_ref()
                     .ok_or(DeliverableError::Unavailable)?;
-                let metadata = documents
-                    .revisions(
-                        access.caller,
-                        id,
-                        access.document_token,
-                        revision.checked_sub(1).ok_or(DeliverableError::Invalid)?,
-                        1,
-                    )
+                let after =
+                    deliverable_revision_cursor(*revision).ok_or(DeliverableError::Invalid)?;
+                let mut rows = documents
+                    .revisions(access.caller, id, access.document_token, after, 1)
                     .await?
-                    .items
-                    .into_iter()
-                    .find(|item| item.revision == *revision)
+                    .items;
+                let index = deliverable_revision_index(&rows, *revision)
                     .ok_or(DeliverableError::NotFound)?;
+                let metadata = rows.swap_remove(index);
                 let current = documents
                     .read(access.caller, id, access.document_token)
                     .await?;
@@ -392,7 +392,12 @@ impl AnswerDeliverableService {
         let (bytes, status) = match &reference.resource {
             DeliverableResource::LiveFile { path } => {
                 let (_, bytes) = self
-                    .file(access, agent, path, reference.size_bytes.max(1))
+                    .file(
+                        access,
+                        agent,
+                        path,
+                        deliverable_file_read_limit(reference.size_bytes),
+                    )
                     .await
                     .map_err(|error| match error {
                         DeliverableError::File(AgentFileError::TooLarge) => {
@@ -471,7 +476,7 @@ impl AnswerDeliverableService {
                 max_bytes,
             )
             .await?;
-        if receipt.path != path {
+        if !deliverable_receipt_path_agrees(path, &receipt.path) {
             return Err(DeliverableError::Invalid);
         }
         let bytes = receipt.content().map_err(AgentFileError::from)?;
