@@ -28,3 +28,6 @@ pub use crate::budget::stored_terminal::{
 pub use crate::allocation_deadline_rule::allocation_deadline_outcome;
 
 pub use crate::report_progress_rules::{binding_timestamp, progress_read, progress_write};
+
+pub use crate::receipt_query_plan::{receipt_history_position, receipt_window_query, ReceiptWindowQuery};
+pub use crate::receipt_window::{window_decision, IndexedWindow, ReceiptPoint, WindowDecision};

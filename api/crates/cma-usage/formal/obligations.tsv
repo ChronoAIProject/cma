@@ -119,3 +119,6 @@ receipt_authority::retained_receipt_owner	deciding	statement	Retain authority fo
 report_progress_rules::progress_read	deciding	statement	Preserve the retained record or its decoding error, otherwise return the empty cursor.	Exact postcondition and paired controls.	proof	report_progress_read
 report_progress_rules::progress_write	deciding	statement	Succeed exactly when one retained lease row matched.	Exact postcondition and paired controls.	proof	report_progress_write
 report_progress_rules::binding_timestamp	deciding	statement	Preserve the stored signed timestamp as its modulo 2^64 unsigned value.	Exact postcondition and paired controls.	proof	report_binding_timestamp
+receipt_window::window_decision	deciding	statement	Validate the initial measured window and reject duplicate owned rows.	Linked independent client and paired controls.	proof	receipt_window_decision
+receipt_query_plan::receipt_window_query	deciding	statement	Use the exact legacy second and signed indexed bounds for a receipt point.	Linked independent client and paired controls.	proof	receipt_signed_lookup
+receipt_query_plan::receipt_history_position	deciding	statement	Select the newest retained revision at the original source position.	Linked independent client and paired controls.	proof	receipt_history_position
