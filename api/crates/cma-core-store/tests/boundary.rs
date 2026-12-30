@@ -4,6 +4,8 @@ mod command_authorization_audit;
 mod command_lane;
 #[path = "boundary/command_reconcile_heads.rs"]
 mod command_reconcile_heads;
+#[path = "boundary/conversation_capacity_prefix.rs"]
+mod conversation_capacity_prefix;
 
 use cma_core_store::{
     admission_retry::AdmissionRetries,
