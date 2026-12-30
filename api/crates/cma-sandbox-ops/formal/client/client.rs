@@ -499,7 +499,7 @@ mod runtime_proof_scope;
 
 mod reconciliation_telemetry_client;
 
-mod retained_reaches;
+mod retained_reaches_client;
 
 mod authority_client;
 

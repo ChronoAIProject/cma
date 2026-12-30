@@ -18,7 +18,7 @@ pub fn check_retained_reach_groups_rule<'a>(
     proof {
         reveal_with_fuel(prior_reach_grants, 5);
         assert(grants@.drop_last().drop_last().drop_last().len() == 0);
-        assert(groups@ == seq![original, prior]); // checks retained_reach_groups_rule with retained_reaches::check_retained_reach_groups_rule in retained_reach_groups_rule
+        assert(groups@ == seq![original, prior]); // checks retained_reach_groups_rule with retained_reaches_client::check_retained_reach_groups_rule in retained_reach_groups_rule
     }
 }
 
