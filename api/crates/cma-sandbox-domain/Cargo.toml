@@ -3040,3 +3040,21 @@ items = [
     "agent_connection_rules::reconnect_incarnation",
     "agent_connection_rules::reconnect_custody",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read retained Agent attachment candidates and qualify an idle Agent for live skill admission."
+items = [
+    "agent_skill_records::idle",
+    "store::AgentConnectionRecoveryCandidate",
+    "store::AgentConnectionRecoveryCandidate::agent_id",
+    "store::AgentConnectionRecoveryCandidate::sandbox_id",
+    "store::AgentConnectionRecoveryCandidate::conversation_id",
+    "store::AgentConnectionRecoveryCandidate::runtime_generation",
+    "store::AgentConnectionRecoveryCandidate::revision",
+    "store::AgentConnectionRecoveryCandidate::recovery_eligible",
+    "store::AgentConnectionRecoveryCandidate::active_work",
+    "store::AgentConnectionRecoveryCandidate::managed_guidance_revision",
+    "store::AgentConnectionRecoveryCandidate::managed_context_eligible",
+    "store::AgentConnectionRecoveryCandidate::from_agent",
+]

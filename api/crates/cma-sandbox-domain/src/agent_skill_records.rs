@@ -157,3 +157,26 @@ pub fn skill_count(work: &AgentWorkState, profile: &[SkillRef]) -> usize {
         .collect::<std::collections::BTreeSet<_>>()
         .len()
 }
+
+/// Check retained Agent work before admitting a live skill.
+pub fn idle(agent: &crate::agent::Agent) -> bool {
+    agent.status == crate::status::AgentStatus::Ready
+        && agent.work.is_settled()
+        && agent.requested_stop_reason.is_none()
+        && agent.conversation.active_turn.is_none()
+        && agent
+            .conversation
+            .queued_messages
+            .iter()
+            .all(|m| m.state == crate::queued_message::QueuedMessageState::Delivered)
+        && agent
+            .conversation
+            .first_message
+            .as_ref()
+            .is_none_or(|m| m.is_terminal())
+        && agent
+            .conversation
+            .operation
+            .as_ref()
+            .is_none_or(|o| !o.blocks_dispatch())
+}

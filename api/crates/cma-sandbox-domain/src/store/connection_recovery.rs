@@ -1,10 +1,9 @@
-use super::{Agent, AgentId};
-use crate::sandbox::retained_operation_recovery::{
-    retained_recovery, RecoveryAction, ReplayEvidence,
-};
-use crate::sandbox::AgentStatus;
-use crate::SandboxId;
-use cma_sandbox_domain::agent_connection_rules::{reconnect_custody, reconnect_incarnation};
+use cma_types::{AgentId, SandboxId};
+
+use crate::agent::Agent;
+use crate::agent_connection_rules::{reconnect_custody, reconnect_incarnation};
+use crate::retained_operation_recovery::{retained_recovery, RecoveryAction, ReplayEvidence};
+use crate::status::AgentStatus;
 
 /// Content-free durable identity used to reconcile runtime attachments.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,7 +47,7 @@ impl AgentConnectionRecoveryCandidate {
             ),
             active_work: needs_eager_attachment(agent),
             managed_guidance_revision: agent.conversation.managed_guidance_revision,
-            managed_context_eligible: crate::sandbox::agent_live_skills::idle(agent)
+            managed_context_eligible: crate::agent_skill_records::idle(agent)
                 && agent.settings().validate().is_ok(),
         })
     }

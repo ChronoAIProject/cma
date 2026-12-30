@@ -1,6 +1,7 @@
 //! Shared retained Sandbox store types.
 
 mod agent_control_records;
+mod connection_recovery;
 mod desktop_sessions;
 mod error;
 mod memory;
@@ -13,6 +14,7 @@ mod workspaces;
 mod worktrees;
 
 pub use agent_control_records::{AgentControlStoreError, AgentStopReason};
+pub use connection_recovery::AgentConnectionRecoveryCandidate;
 pub use desktop_sessions::{DesktopSessionRequest, SandboxSessionStore};
 pub use error::SandboxStoreError;
 pub use memory::{

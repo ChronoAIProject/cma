@@ -59,27 +59,7 @@ pub(super) fn admitted_intent(agent: &Agent, reference: SkillRef) -> AgentSkillI
     }
 }
 
-pub fn idle(agent: &Agent) -> bool {
-    agent.status == AgentStatus::Ready
-        && agent.work.is_settled()
-        && agent.requested_stop_reason.is_none()
-        && agent.conversation.active_turn.is_none()
-        && agent
-            .conversation
-            .queued_messages
-            .iter()
-            .all(|m| m.state == super::QueuedMessageState::Delivered)
-        && agent
-            .conversation
-            .first_message
-            .as_ref()
-            .is_none_or(|m| m.is_terminal())
-        && agent
-            .conversation
-            .operation
-            .as_ref()
-            .is_none_or(|o| !o.blocks_dispatch())
-}
+pub use cma_sandbox_domain::agent_skill_records::idle;
 
 /// Exact exception used by both durable conversation stores. Everything in work
 /// other than scheduling this one request must retain its previous value.

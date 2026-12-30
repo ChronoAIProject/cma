@@ -31,8 +31,7 @@ pub struct AgentWorkMutation {
     pub agent_logs: Vec<AgentLogKind>,
 }
 
-mod connection_recovery;
-pub use connection_recovery::AgentConnectionRecoveryCandidate;
+pub use cma_sandbox_domain::store::AgentConnectionRecoveryCandidate;
 
 /// Work admission and authority observed before a failed read-only attempt.
 #[derive(Debug, Clone, PartialEq, Eq)]
