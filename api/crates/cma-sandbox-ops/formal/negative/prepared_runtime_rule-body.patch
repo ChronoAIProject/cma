@@ -1,4 +1,4 @@
 --- a/src/worker/prepared_create_rules.rs
 +++ b/src/worker/prepared_create_rules.rs
-@@ -87,1 +86,0 @@
+@@ -89,1 +88,0 @@
 -        && facts.boot_matches

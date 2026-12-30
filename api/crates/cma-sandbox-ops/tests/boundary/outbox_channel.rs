@@ -1,4 +1,5 @@
 use cma_sandbox_ops::outbox_channel::deliver_channel;
+use std::future::ready;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Error {
@@ -29,9 +30,9 @@ async fn requalifies_only_after_version_conflict() {
         let mut observed = Vec::new();
         let mut responses = responses.into_iter();
         let result = deliver_channel(
-            async |after| {
+            |after| {
                 observed.push(after);
-                responses.next().unwrap()
+                ready(responses.next().unwrap())
             },
             |error| *error == Error::VersionConflict,
         )

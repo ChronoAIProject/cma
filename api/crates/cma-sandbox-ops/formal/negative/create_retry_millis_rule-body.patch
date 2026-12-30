@@ -1,5 +1,5 @@
 --- a/src/worker/prepared_create_rules.rs
 +++ b/src/worker/prepared_create_rules.rs
-@@ -187,1 +187,1 @@
+@@ -194,1 +194,1 @@
 -        _ => 2_000,
 +        _ => 1_000,

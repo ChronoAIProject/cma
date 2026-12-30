@@ -1,11 +1,13 @@
 use std::{
-    cell::Cell,
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicI64, Ordering},
+        Arc, Mutex,
+    },
     time::Duration,
 };
 
 use cma_sandbox_ops::{
-    outbox_attempt::{run_attempt, AttemptPort, EffectFailure, EffectOutcome},
+    outbox_attempt::{run_attempt, AttemptEffect, AttemptPort, EffectFailure, EffectOutcome},
     outbox_rules::*,
 };
 
@@ -67,6 +69,7 @@ enum ResultWrite {
 enum Event {
     Claim { started: i64, expiry: i64 },
     Dispatch,
+    RevisedClaim(i64),
     Finish { result: ResultWrite, at: i64 },
     Completed,
 }
@@ -150,10 +153,14 @@ impl AttemptPort for Store {
 
     async fn finish(&self, claim: &Claim, result: ResultWrite, at: i64) -> Result<bool, ()> {
         assert!(Arc::ptr_eq(&self.events, &claim.events));
-        self.events
-            .lock()
-            .unwrap()
-            .push(Event::Finish { result, at });
+        let mut events = self.events.lock().unwrap();
+        if self
+            .claim
+            .is_some_and(|(expires, _)| expires != claim.expires)
+        {
+            events.push(Event::RevisedClaim(claim.expires));
+        }
+        events.push(Event::Finish { result, at });
         Ok(result == ResultWrite::Settle)
     }
 
@@ -175,7 +182,7 @@ async fn settles_only_the_current_claim() {
         started: 100,
         expiry: 30_100,
     };
-    let now = Cell::new(100);
+    let now = AtomicI64::new(100);
     let route = std::sync::atomic::AtomicBool::new(true);
     let current = || route.load(std::sync::atomic::Ordering::Relaxed);
 
@@ -185,12 +192,12 @@ async fn settles_only_the_current_claim() {
         &2,
         "seat-incarnation",
         &current,
-        async |_| {
+        |_: &mut Claim| async {
             store.events.lock().unwrap().push(Dispatch);
-            now.set(101);
+            now.store(101, Ordering::Relaxed);
             Ok(EffectOutcome::Finish(Settle))
         },
-        || now.get(),
+        || now.load(Ordering::Relaxed),
     )
     .await
     .unwrap();
@@ -208,15 +215,15 @@ async fn settles_only_the_current_claim() {
         ]
     );
 
-    now.set(100);
+    now.store(100, Ordering::Relaxed);
     let store = Store::new(Some((100, false)));
     let result = run_attempt(
         &store,
         &2,
         "seat-incarnation",
         &current,
-        async |_| panic!("expired claim dispatched"),
-        || now.get(),
+        |_: &mut Claim| async { panic!("expired claim dispatched") },
+        || now.load(Ordering::Relaxed),
     )
     .await
     .unwrap();
@@ -229,8 +236,8 @@ async fn settles_only_the_current_claim() {
         &2,
         "seat-incarnation",
         &current,
-        async |_| panic!("invalid claim dispatched"),
-        || now.get(),
+        |_: &mut Claim| async { panic!("invalid claim dispatched") },
+        || now.load(Ordering::Relaxed),
     )
     .await
     .unwrap();
@@ -253,11 +260,11 @@ async fn settles_only_the_current_claim() {
         &2,
         "seat-incarnation",
         &current,
-        async |_| {
+        |_: &mut Claim| async {
             store.events.lock().unwrap().push(Dispatch);
             Ok(EffectOutcome::AlreadySettledInTx(true))
         },
-        || now.get(),
+        || now.load(Ordering::Relaxed),
     )
     .await
     .unwrap();
@@ -273,11 +280,11 @@ async fn settles_only_the_current_claim() {
         &2,
         "seat-incarnation",
         &current,
-        async |_| {
+        |_: &mut Claim| async {
             store.events.lock().unwrap().push(Dispatch);
             Err(EffectFailure::Retry(()))
         },
-        || now.get(),
+        || now.load(Ordering::Relaxed),
     )
     .await
     .unwrap();
@@ -301,15 +308,65 @@ async fn settles_only_the_current_claim() {
         &2,
         "seat-incarnation",
         &current,
-        async |_| {
+        |_: &mut Claim| async {
             store.events.lock().unwrap().push(Dispatch);
             route.store(false, std::sync::atomic::Ordering::Relaxed);
             Ok(EffectOutcome::Finish(Settle))
         },
-        || now.get(),
+        || now.load(Ordering::Relaxed),
     )
     .await
     .unwrap();
     assert_eq!(result, None);
     assert_eq!(*store.events.lock().unwrap(), [claimed, Dispatch]);
+}
+
+struct PendingEffect;
+
+impl AttemptEffect<Store> for PendingEffect {
+    async fn execute(
+        self,
+        claim: &mut Claim,
+    ) -> Result<EffectOutcome<ResultWrite, bool>, EffectFailure<()>> {
+        claim.events.lock().unwrap().push(Event::Dispatch);
+        claim.expires = 300;
+        std::future::pending().await
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn timed_out_send_effect_keeps_the_mutated_claim_for_retry() {
+    fn send_future<F: std::future::Future + Send>(future: F) -> F {
+        future
+    }
+
+    let store = Store::new(Some((200, false)));
+    let result = send_future(run_attempt(
+        &store,
+        &2,
+        "seat-incarnation",
+        &|| true,
+        PendingEffect,
+        || 100,
+    ))
+    .await
+    .unwrap();
+
+    assert_eq!(result, None);
+    assert_eq!(
+        *store.events.lock().unwrap(),
+        [
+            Event::Claim {
+                started: 100,
+                expiry: 30_100
+            },
+            Event::Dispatch,
+            Event::RevisedClaim(300),
+            Event::Finish {
+                result: ResultWrite::Retry(5_100),
+                at: 100
+            },
+            Event::Completed,
+        ]
+    );
 }

@@ -1,5 +1,5 @@
 --- a/src/worker/prepared_create_rules.rs
 +++ b/src/worker/prepared_create_rules.rs
-@@ -157,1 +157,1 @@
+@@ -164,1 +164,1 @@
 -    unavailable || runtime && pending_claim
 +    unavailable || pending_claim

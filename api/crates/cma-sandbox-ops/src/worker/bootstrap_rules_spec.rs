@@ -50,8 +50,8 @@ pub open spec fn snapshot_publication_rule(resolved: &[u8], reference: Option<&[
     result == (lowercase_commit_valid(resolved@)
         && (if pinned { crate::review_rules::ascii_case_equal_rule(resolved, reference.unwrap(), true) } else { !connection }))
 }
-pub open spec fn public_snapshot_publication_rule(resolved: &[u8], admitted: &str, published: &str, profile_origin: bool, parent_operation: bool, result: bool) -> bool {
-    result == (lowercase_commit_valid(resolved@) && admitted@ == published@ && profile_origin && parent_operation)
+pub open spec fn public_snapshot_publication_rule(resolved: &[u8], admitted: &[u8], profile_origin: bool, parent_operation: bool, result: bool) -> bool {
+    result == (lowercase_commit_valid(resolved@) && admitted@ =~= resolved@ && profile_origin && parent_operation)
 }
 pub open spec fn workspace_profile_origin_rule(first: Option<(&str,u32)>, id: &str, revision: u32, result: InitialWorkspaceOrigin) -> bool {
     let exact = first.is_some() && first.unwrap().0@ == id@ && first.unwrap().1 == revision;

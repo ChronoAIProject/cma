@@ -85,15 +85,19 @@ pub fn check_snapshot_publication_rule(resolved: &[u8], connection: bool) {
     let refused = snapshot_publication(lowercase, None, true);
     assert(!refused); // checks snapshot_publication_rule with check_snapshot_publication_rule in bootstrap::snapshot_publication_rule
 }
-pub fn check_public_snapshot_publication_rule(resolved: &[u8], admitted: &str, published: &str, profile: bool, parent: bool) {
-    let result = public_snapshot_publication(resolved, admitted, published, profile, parent);
-    assert(result ==> profile && parent && admitted@ == published@);
-    let lowercase = &[b'a'; 40];
-    assert(forall|j: int| 0 <= j < 40 ==> lowercase@[j] == b'a');
-    let allowed = public_snapshot_publication(lowercase, "commit", "commit", true, true);
-    assert(allowed);
-    let refused = public_snapshot_publication(lowercase, "commit", "commit", true, false);
-    assert(!refused); // checks public_snapshot_publication_rule with check_public_snapshot_publication_rule in bootstrap::public_snapshot_publication_rule
+pub fn check_public_snapshot_publication_rule(resolved: &[u8], admitted: &[u8], profile: bool, parent: bool) {
+    let accepted = public_snapshot_publication(resolved, admitted, profile, parent);
+    assert(accepted ==> profile && parent && admitted@ =~= resolved@ && (resolved@.len() == 40 || resolved@.len() == 64));
+    let allowed = &[b'a'; 40];
+    let other = &[b'b'; 40];
+    assert(forall|j: int| 0 <= j < 40 ==> allowed@[j] == b'a' && other@[j] == b'b');
+    let exact = public_snapshot_publication(allowed, allowed, true, true);
+    assert(exact);
+    let bad = b"not-a-commit";
+    let malformed = public_snapshot_publication(bad, bad, true, true);
+    assert(!malformed);
+    let replaced = public_snapshot_publication(allowed, other, true, true);
+    assert(!replaced); // checks public_snapshot_publication_rule with check_public_snapshot_publication_rule in bootstrap::public_snapshot_publication_rule
 }
 pub fn check_workspace_profile_origin_rule(id: &str, revision: u32, first: Option<(&str,u32)>) {
     let result = workspace_profile_origin(first, id, revision);

@@ -134,32 +134,31 @@ fn snapshot_publication_rule() {
 
 #[test]
 fn public_snapshot_publication_rule() {
-    let commit = "a".repeat(40);
+    let commit = &[b'a'; 40];
+    assert!(public_snapshot_publication(commit, commit, true, true));
     assert!(public_snapshot_publication(
-        commit.as_bytes(),
-        &commit,
-        &commit,
+        &[b'9'; 64],
+        &[b'9'; 64],
+        true,
+        true
+    ));
+    assert!(!public_snapshot_publication(commit, commit, true, false));
+    assert!(!public_snapshot_publication(commit, commit, false, true));
+    assert!(!public_snapshot_publication(
+        commit,
+        &[b'b'; 40],
         true,
         true
     ));
     assert!(!public_snapshot_publication(
-        commit.as_bytes(),
-        &commit,
-        &commit,
+        b"not-a-commit",
+        b"not-a-commit",
         true,
-        false
-    ));
-    assert!(!public_snapshot_publication(
-        commit.as_bytes(),
-        &commit,
-        &commit,
-        false,
         true
     ));
     assert!(!public_snapshot_publication(
-        commit.as_bytes(),
-        &commit,
-        &"b".repeat(40),
+        &[b'A'; 40],
+        &[b'A'; 40],
         true,
         true
     ));

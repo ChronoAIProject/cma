@@ -59,8 +59,7 @@ pub fn workspace_origin_and_source(
             Some(resolved),
         ) if super::bootstrap_rules::public_snapshot_publication(
             resolved.as_bytes(),
-            commit,
-            resolved,
+            commit.as_bytes(),
             origin == (WorkspaceOrigin::SandboxProfile { index: 0 }),
             matches!(&parent.origin, SandboxOrigin::Lifecycle { operation_id: origin } if origin == operation_id),
         ) =>

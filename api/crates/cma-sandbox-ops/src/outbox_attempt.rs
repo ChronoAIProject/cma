@@ -4,7 +4,7 @@ use crate::outbox_rules::{
     outbox_claim_live, outbox_deadline, outbox_effect_budget, outbox_retry_delay,
     outbox_settlement_elapsed,
 };
-use std::time::Duration;
+use std::{future::Future, time::Duration};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EffectFailure<E> {
@@ -21,11 +21,11 @@ pub enum EffectOutcome<R, W> {
 #[async_trait::async_trait]
 pub trait AttemptPort: Sync {
     type Candidate: Sync;
-    type Claim: Sync;
+    type Claim: Send + Sync;
     type Result: Send;
     type Error;
-    type Refusal;
-    type Write;
+    type Refusal: Send;
+    type Write: Send;
 
     async fn claim(
         &self,
@@ -51,16 +51,38 @@ pub trait AttemptPort: Sync {
     fn settled(disposition: Self::Write) -> bool;
 }
 
+/// Dispatches the provider effect while the worker retains the same claim for settlement.
+pub trait AttemptEffect<P: AttemptPort> {
+    fn execute(
+        self,
+        claim: &mut P::Claim,
+    ) -> impl Future<Output = Result<EffectOutcome<P::Result, P::Write>, EffectFailure<P::Refusal>>> + Send;
+}
+
+impl<P, F, R> AttemptEffect<P> for F
+where
+    P: AttemptPort,
+    F: FnOnce(&mut P::Claim) -> R,
+    R: Future<Output = Result<EffectOutcome<P::Result, P::Write>, EffectFailure<P::Refusal>>>
+        + Send,
+{
+    // formal: blocked — invoke the supplied effect with the existing claim | outbox_worker::settles_only_the_current_claim
+    fn execute(
+        self,
+        claim: &mut P::Claim,
+    ) -> impl Future<Output = Result<EffectOutcome<P::Result, P::Write>, EffectFailure<P::Refusal>>> + Send
+    {
+        self(claim)
+    }
+}
+
 // formal: blocked — Store and Tokio effects between routing/custody observations and proved millisecond policy | outbox_worker::settles_only_the_current_claim
 pub async fn run_attempt<P: AttemptPort>(
     port: &P,
     row: &P::Candidate,
     member: &str,
     is_current: &(dyn Fn() -> bool + Send + Sync),
-    effect: impl AsyncFnOnce(
-        &mut P::Claim,
-    )
-        -> Result<EffectOutcome<P::Result, P::Write>, EffectFailure<P::Refusal>>,
+    effect: impl AttemptEffect<P>,
     clock: impl Fn() -> i64,
 ) -> Result<Option<Duration>, P::Error> {
     if !is_current() {
@@ -78,7 +100,7 @@ pub async fn run_attempt<P: AttemptPort>(
         Some(error) => Err(EffectFailure::Permanent(error)),
         None => {
             let budget = Duration::from_millis(outbox_effect_budget(P::expires(&claim), clock()));
-            tokio::time::timeout(budget, effect(&mut claim))
+            tokio::time::timeout(budget, effect.execute(&mut claim))
                 .await
                 .unwrap_or_else(|_| Err(EffectFailure::Retry(P::unavailable())))
         }

@@ -1,7 +1,6 @@
 //! Stable runtime request identities survive transfer to the owned hierarchy.
 
 use crate::sandbox::worker::fenced_timeout::{OperationContext, OperationResource};
-use cma_sandbox_ops::worker::bootstrap_rules::commit_valid;
 use cma_sandbox_ops::worker::prepared_create_rules::{
     prepared_adoption, prepared_create_receipt, prepared_runtime, prepared_session_authority,
     prepared_workspace_receipt, PreparedAdoption, PreparedReceipt, PreparedRuntime,
@@ -293,9 +292,11 @@ pub(super) async fn prepare_step(
             workspace_matches: checkout.workspace_id == request.request.workspace.workspace_id,
             name_matches: checkout.name == request.request.workspace.name,
             path: &checkout.path,
-            commit: &checkout.resolved_commit,
-            retained_commit: record.workspaces[0].resolved_commit.as_deref(),
-            valid_commit: commit_valid(checkout.resolved_commit.as_bytes()),
+            commit: checkout.resolved_commit.as_bytes(),
+            retained_commit: record.workspaces[0]
+                .resolved_commit
+                .as_deref()
+                .map(str::as_bytes),
             source_present: checkout.source_commit.is_some(),
             setup_present: !response.receipt.setup_commands.is_empty(),
         }) {

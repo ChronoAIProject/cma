@@ -108,15 +108,15 @@ fn prepared_runtime_rule() {
 
 #[test]
 fn prepared_workspace_receipt_rule() {
+    let commit = &[b'A'; 40];
     let facts = || PreparedWorkspaceReceipt {
         fence_matches: true,
         operation_matches: true,
         workspace_matches: true,
         name_matches: true,
         path: "/home/cma/workspace",
-        commit: "commit",
-        retained_commit: Some("commit"),
-        valid_commit: true,
+        commit,
+        retained_commit: Some(commit),
         source_present: false,
         setup_present: false,
     };
@@ -126,7 +126,7 @@ fn prepared_workspace_receipt_rule() {
         ..facts()
     }));
     assert!(!prepared_workspace_receipt(PreparedWorkspaceReceipt {
-        retained_commit: Some("other"),
+        retained_commit: Some(&[b'a'; 40]),
         ..facts()
     }));
     assert!(!prepared_workspace_receipt(PreparedWorkspaceReceipt {
@@ -138,7 +138,18 @@ fn prepared_workspace_receipt_rule() {
         ..facts()
     }));
     assert!(!prepared_workspace_receipt(PreparedWorkspaceReceipt {
-        valid_commit: false,
+        commit: b"not-a-commit",
+        retained_commit: Some(b"not-a-commit"),
+        ..facts()
+    }));
+    assert!(!prepared_workspace_receipt(PreparedWorkspaceReceipt {
+        commit: &[b'a'; 39],
+        retained_commit: None,
+        ..facts()
+    }));
+    assert!(!prepared_workspace_receipt(PreparedWorkspaceReceipt {
+        commit: &[b'g'; 40],
+        retained_commit: None,
         ..facts()
     }));
 }

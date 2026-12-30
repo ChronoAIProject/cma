@@ -1,5 +1,6 @@
 --- a/src/worker/bootstrap_rules_spec.rs
 +++ b/src/worker/bootstrap_rules_spec.rs
-@@ -54,1 +54,1 @@
--    result == (lowercase_commit_valid(resolved@) && admitted@ == published@ && profile_origin && parent_operation)
-+    result == (lowercase_commit_valid(resolved@) && admitted@ == published@ && profile_origin && (parent_operation || result))
+@@ -54,1 +54,2 @@
+-    result == (lowercase_commit_valid(resolved@) && admitted@ =~= resolved@ && profile_origin && parent_operation)
++    (result == (lowercase_commit_valid(resolved@) && admitted@ =~= resolved@ && profile_origin && parent_operation))
++        || (result && lowercase_commit_valid(resolved@) && profile_origin && parent_operation && admitted@.len() == resolved@.len())

@@ -1,5 +1,5 @@
 --- a/src/worker/prepared_create_rules_spec.rs
 +++ b/src/worker/prepared_create_rules_spec.rs
-@@ -33,1 +33,1 @@
+@@ -34,1 +34,1 @@
 -    result == (unavailable || (runtime && pending_claim))
 +    result == (unavailable || (runtime && pending_claim)) || (result && pending_claim)

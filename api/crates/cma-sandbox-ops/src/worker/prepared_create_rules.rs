@@ -4,6 +4,8 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("prepared_create_rules_spec.rs");
 
+use super::bootstrap_rules::commit_valid;
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct PreparedAdoption<'a> {
     pub prepared_claim_execution: bool,
@@ -94,9 +96,8 @@ pub struct PreparedWorkspaceReceipt<'a> {
     pub workspace_matches: bool,
     pub name_matches: bool,
     pub path: &'a str,
-    pub commit: &'a str,
-    pub retained_commit: Option<&'a str>,
-    pub valid_commit: bool,
+    pub commit: &'a [u8],
+    pub retained_commit: Option<&'a [u8]>,
     pub source_present: bool,
     pub setup_present: bool,
 }
@@ -109,10 +110,16 @@ pub fn prepared_workspace_receipt(facts: PreparedWorkspaceReceipt<'_>) -> bool {
         && facts.workspace_matches
         && facts.name_matches
         && facts.path == "/home/cma/workspace"
-        && facts.valid_commit
+        && commit_valid(facts.commit)
         && !facts.source_present
         && !facts.setup_present
-        && (facts.retained_commit.is_none() || facts.retained_commit == Some(facts.commit))
+        && match facts.retained_commit {
+            None => true,
+            Some(retained) => {
+                retained.len() == facts.commit.len()
+                    && crate::rules::byte_prefix(facts.commit, retained)
+            }
+        }
 }
 
 // Rule — A prepared session probe needs a named operation and a positive original fence covered by the current write fence.

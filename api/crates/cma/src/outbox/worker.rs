@@ -3,7 +3,7 @@ use cma_sandbox_ops::outbox_rules::{
     outbox_remaining, outbox_retry_delay, outbox_settlement_elapsed,
 };
 use cma_sandbox_ops::{
-    outbox_attempt::{run_attempt, AttemptPort, EffectOutcome},
+    outbox_attempt::{run_attempt, AttemptEffect, AttemptPort, EffectOutcome},
     outbox_rules::{outbox_deadline, outbox_poll_seconds},
 };
 use futures_util::{stream, StreamExt};
@@ -264,27 +264,39 @@ impl From<CredentialFailure> for Failure {
 }
 
 #[cfg(test)]
-async fn attempt(
+async fn attempt<F>(
     store: &OutboxDebtStore,
     row: &DebtCandidate,
     member: &str,
     is_current: &(dyn Fn() -> bool + Send + Sync),
-    effect: impl AsyncFnOnce(&ClaimToken) -> Result<AttemptResult, Failure>,
+    effect: impl FnOnce(&ClaimToken) -> F,
     clock: impl Fn() -> i64,
-) -> Result<Option<Duration>, WriterError> {
-    let run = async |claim: &mut ClaimToken| effect(&*claim).await.map(DispatchOutcome::Finish);
-    attempt_with_outcome(store, row, member, is_current, run, clock).await
+) -> Result<Option<Duration>, WriterError>
+where
+    F: std::future::Future<Output = Result<AttemptResult, Failure>> + Send,
+{
+    let run = |claim: &mut ClaimToken| {
+        let future = effect(&*claim);
+        async move { future.await.map(DispatchOutcome::Finish) }
+    };
+    run_attempt(store, row, member, is_current, run, clock).await
 }
 
-async fn attempt_with_outcome(
-    store: &OutboxDebtStore,
-    row: &DebtCandidate,
-    member: &str,
-    is_current: &(dyn Fn() -> bool + Send + Sync),
-    effect: impl AsyncFnOnce(&mut ClaimToken) -> Result<DispatchOutcome, Failure>,
-    clock: impl Fn() -> i64,
-) -> Result<Option<Duration>, WriterError> {
-    run_attempt(store, row, member, is_current, effect, clock).await
+struct DispatchEffect<'a> {
+    deps: &'a OutboxDependencies,
+    row: &'a DebtCandidate,
+    is_current: &'a (dyn Fn() -> bool + Send + Sync),
+}
+
+impl AttemptEffect<OutboxDebtStore> for DispatchEffect<'_> {
+    async fn execute(self, claim: &mut ClaimToken) -> Result<DispatchOutcome, Failure> {
+        let expires_at_ms = claim.expires_at_ms;
+        let claim_current = || {
+            (self.is_current)()
+                && cma_sandbox_ops::outbox_rules::outbox_claim_live(now_ms(), expires_at_ms)
+        };
+        dispatch(self.deps, self.row, claim, &claim_current).await
+    }
 }
 
 #[async_trait::async_trait]

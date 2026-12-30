@@ -1863,7 +1863,6 @@ items = [
     "worker::prepared_create_rules::PreparedWorkspaceReceipt::retained_commit",
     "worker::prepared_create_rules::PreparedWorkspaceReceipt::setup_present",
     "worker::prepared_create_rules::PreparedWorkspaceReceipt::source_present",
-    "worker::prepared_create_rules::PreparedWorkspaceReceipt::valid_commit",
     "worker::prepared_create_rules::PreparedWorkspaceReceipt::workspace_matches",
     "worker::prepared_create_rules::CreateFailure",
     "worker::prepared_create_rules::CreateFailure::CustodyLost",
@@ -2025,6 +2024,8 @@ check = "exports"
 text = "Run one compensation debt attempt and report committed settlement through the existing store and effect ports."
 items = [
     "outbox_attempt",
+    "outbox_attempt::AttemptEffect",
+    "outbox_attempt::AttemptEffect::execute",
     "outbox_attempt::AttemptPort",
     "outbox_attempt::AttemptPort::Candidate",
     "outbox_attempt::AttemptPort::Claim",

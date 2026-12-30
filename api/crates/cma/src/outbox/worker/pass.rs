@@ -1,4 +1,4 @@
-use super::{attempt_with_outcome, dispatch, now_ms, run_batch, OutboxDependencies, CLAIM_LIMIT};
+use super::{now_ms, run_attempt, run_batch, DispatchEffect, OutboxDependencies, CLAIM_LIMIT};
 use crate::agent_manager::shard_router::ShardView;
 use crate::outbox::{late_mint_patrol, metrics};
 use crate::store::outbox_debts::WriterError;
@@ -42,18 +42,15 @@ pub(in crate::outbox) async fn pass(
     }
     let had_due = run_batch(&deps.store, scope.buckets, now_ms(), |row| async move {
         let is_current = || bucket_is_current(row.shard_id);
-        let result = attempt_with_outcome(
+        let result = run_attempt(
             &deps.store,
             &row,
             scope.member_instance_id,
             &is_current,
-            async |claim| {
-                let expires_at_ms = claim.expires_at_ms;
-                let claim_current = || {
-                    is_current()
-                        && cma_sandbox_ops::outbox_rules::outbox_claim_live(now_ms(), expires_at_ms)
-                };
-                dispatch(deps, &row, claim, &claim_current).await
+            DispatchEffect {
+                deps,
+                row: &row,
+                is_current: &is_current,
             },
             now_ms,
         )

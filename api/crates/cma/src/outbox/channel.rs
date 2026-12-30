@@ -52,8 +52,9 @@ pub(super) async fn deliver_channels(
         .effect_key("unbind", &digest(targets)?)
         .ok_or(Failure::Retry(AttemptError::ProofUnavailable))?;
     let channels = channels.ok_or(Failure::Retry(AttemptError::Unavailable))?;
+    let key = &key;
     let evidence_id = deliver_channel(
-        async |after_conflict| unbind(channels, row, targets, &key, current, after_conflict).await,
+        |after_conflict| unbind(channels, row, targets, key, current, after_conflict),
         |error| matches!(error, UnbindFailure::VersionConflict),
     )
     .await

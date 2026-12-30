@@ -1,5 +1,4 @@
 --- a/src/worker/bootstrap_rules.rs
 +++ b/src/worker/bootstrap_rules.rs
-@@ -168,1 +168,1 @@
--    lowercase_commit(resolved) && admitted == published && profile_origin && parent_operation
-+    lowercase_commit(resolved) && admitted == published && profile_origin
+@@ -169,1 +168,0 @@
+-        && crate::rules::byte_prefix(resolved, admitted)

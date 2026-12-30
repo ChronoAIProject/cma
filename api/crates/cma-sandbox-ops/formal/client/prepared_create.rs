@@ -64,21 +64,31 @@ pub fn check_prepared_workspace_receipt_rule(facts: PreparedWorkspaceReceipt<'_>
     let ghost source = facts.source_present;
     let ghost commit = facts.commit;
     let ghost retained = facts.retained_commit;
-    let result = prepared_workspace_receipt(facts);
-    assert(result ==> path@ == "/home/cma/workspace"@ && !source
-        && (retained.is_none() || retained.unwrap()@ == commit@));
-    let result = prepared_workspace_receipt(PreparedWorkspaceReceipt {
+    let accepted = prepared_workspace_receipt(facts);
+    assert(accepted ==> path@ == "/home/cma/workspace"@ && !source
+        && (commit@.len() == 40 || commit@.len() == 64)
+        && (retained.is_none() || retained.unwrap()@ =~= commit@));
+    let commit = &[b'A'; 40];
+    let other = &[b'a'; 40];
+    assert(forall|j: int| 0 <= j < 40 ==> commit@[j] == b'A' && other@[j] == b'a');
+    let exact = prepared_workspace_receipt(PreparedWorkspaceReceipt {
         fence_matches: true, operation_matches: true, workspace_matches: true, name_matches: true,
-        path: "/home/cma/workspace", commit: "commit", retained_commit: Some("commit"), valid_commit: true,
+        path: "/home/cma/workspace", commit, retained_commit: Some(commit),
         source_present: false, setup_present: false,
     });
-    assert(result);
-    let result = prepared_workspace_receipt(PreparedWorkspaceReceipt {
+    assert(exact);
+    let different = prepared_workspace_receipt(PreparedWorkspaceReceipt {
         fence_matches: true, operation_matches: true, workspace_matches: true, name_matches: true,
-        path: "/home/cma/workspace", commit: "commit", retained_commit: Some("other"), valid_commit: true,
+        path: "/home/cma/workspace", commit, retained_commit: Some(other),
         source_present: false, setup_present: false,
     });
-    assert(!result); // checks prepared_workspace_receipt_rule with check_prepared_workspace_receipt_rule in prepared_create::prepared_workspace_receipt_rule
+    assert(!different);
+    let malformed = prepared_workspace_receipt(PreparedWorkspaceReceipt {
+        fence_matches: true, operation_matches: true, workspace_matches: true, name_matches: true,
+        path: "/home/cma/workspace", commit: b"not-a-commit", retained_commit: None,
+        source_present: false, setup_present: false,
+    });
+    assert(!malformed); // checks prepared_workspace_receipt_rule with check_prepared_workspace_receipt_rule in prepared_create::prepared_workspace_receipt_rule
 }
 pub fn check_prepared_session_authority_rule(operation: &str, origin: u64, write: u64) {
     proof { reveal_strlit("op"); }
