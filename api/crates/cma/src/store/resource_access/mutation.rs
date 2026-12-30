@@ -1,8 +1,11 @@
 use crate::store::transaction_terminal::GuardedTerminal as _;
-use cma_access::store_snapshot::{lineage_fence_filter, lineage_fence_rows, SnapshotRoot};
+use cma_access::{
+    share_mutation::{share_lookup_id, share_recipient_fence, ShareRecipientFence},
+    store_snapshot::{lineage_fence_filter, lineage_fence_rows, SnapshotRoot},
+};
 use layer2_core::resource_access::{
     plan_share_mutation, ResourceAccessSnapshot, ResourceAccessStoreError, ResourceShare,
-    ResourceShareStore, ShareChange, ShareMutation, ShareMutationReceipt,
+    ResourceShareStore, ShareMutation, ShareMutationReceipt,
 };
 use layer2_core::SandboxId;
 use mongodb::bson::doc;
@@ -110,12 +113,7 @@ async fn apply_inner(
     fence_recipients(store, request, session).await?;
     let snapshot = snapshot::read(store, &request.target(), session).await?;
     let sandbox_id = &snapshot.lineage.sandbox.id;
-    let id = match &request.change {
-        ShareChange::Create { .. } | ShareChange::CreateLink { .. } => &request.proposed_id,
-        ShareChange::SetMode { share_id, .. }
-        | ShareChange::Revoke { share_id }
-        | ShareChange::RedeemLink { share_id, .. } => share_id,
-    };
+    let id = share_lookup_id(&request.change, &request.proposed_id);
     let previous = store
         .resource_shares
         .find_one(doc! {"_id":id})
@@ -184,13 +182,10 @@ async fn fence_recipients(
     request: &ShareMutation,
     session: &mut ClientSession,
 ) -> Result<(), ReadError> {
-    let subjects: Vec<_> = match &request.change {
-        ShareChange::CreateLink {
-            audience: layer2_core::resource_access::AgentShareAudience::Users { subjects },
-            ..
-        } => subjects.iter().collect(),
-        ShareChange::RedeemLink { subject, .. } => vec![subject],
-        _ => Vec::new(),
+    let subjects = match share_recipient_fence(&request.change) {
+        ShareRecipientFence::Users(subjects) => subjects,
+        ShareRecipientFence::Redeemer(subject) => std::slice::from_ref(subject),
+        ShareRecipientFence::None => &[],
     };
     let database = store.client.database(&store.sandboxes.namespace().db);
     for subject in subjects {

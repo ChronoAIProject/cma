@@ -3,6 +3,29 @@ use vstd::prelude::proof;
 
 verus! {
 
+pub open spec fn share_lookup_id_result(change: &ShareChange, proposed_id: &str, out: &str) -> bool {
+    match change {
+        ShareChange::RedeemLink { share_id, .. }
+        | ShareChange::SetMode { share_id, .. }
+        | ShareChange::Revoke { share_id } => out@ == share_id@,
+        _ => out@ == proposed_id@,
+    }
+}
+
+pub open spec fn share_recipient_fence_result(change: &ShareChange, out: ShareRecipientFence<'_>) -> bool {
+    let named_users = match change {
+        ShareChange::CreateLink { audience: AgentShareAudience::Users { subjects }, .. } => Some(subjects@),
+        _ => None,
+    };
+    &&& (out is Users <==> named_users is Some)
+    &&& (out is Redeemer <==> change is RedeemLink)
+    &&& match (change, out) {
+        (_, ShareRecipientFence::Users(users)) => users@ == named_users->Some_0,
+        (ShareChange::RedeemLink { subject, .. }, ShareRecipientFence::Redeemer(recipient)) => recipient == subject,
+        _ => true,
+    }
+}
+
 pub open spec fn policy_owner_index_result(owner: &ResourceOwner, out: (&str, &SubjectId)) -> bool {
     &&& (out.0@ == "organization"@ <==> owner is Organization)
     &&& match owner {

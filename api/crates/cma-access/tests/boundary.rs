@@ -20,6 +20,8 @@ mod request_read;
 mod requests;
 #[path = "boundary_cases/revocations.rs"]
 mod revocations;
+#[path = "boundary_cases/share_mutation.rs"]
+mod share_mutation;
 #[path = "boundary_cases/standing.rs"]
 mod standing;
 #[path = "boundary_cases/startup_authority.rs"]

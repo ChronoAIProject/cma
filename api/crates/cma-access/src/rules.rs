@@ -7,14 +7,14 @@ use cma_runtime_wire::resource_execution_protocol::{
 use cma_sandbox_domain::access_audit::ResourceAuthorizationAudit;
 use cma_types::{
     resource_access::{
-        AccessError, AccessPurpose, CredentialSource, ResourceActor, ResourceAuthorityObservation,
-        ResourceCapability, ResourceOwner, ResourceSelector, ResourceTarget, ShareMode,
-        MAX_ACTIVE_RESOURCE_SHARES,
+        AccessError, AccessPurpose, AgentShareAudience, CredentialSource, ResourceActor,
+        ResourceAuthorityObservation, ResourceCapability, ResourceOwner, ResourceSelector,
+        ResourceTarget, ShareMode, MAX_ACTIVE_RESOURCE_SHARES,
     },
     AgentId, Capability, SandboxId, SubjectId,
 };
 
-use crate::{audit::AuditResource, revocations::ExecutionError};
+use crate::{audit::AuditResource, revocations::ExecutionError, share_mutation::ShareChange};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -291,6 +291,38 @@ pub fn revocation_page(size: usize, awaiting_member: bool) -> PageAction {
 #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures retained_member_rule(expected, observed, epoch_matches, out)))]
 pub fn revocation_member(expected: Option<u32>, observed: u32, epoch_matches: bool) -> bool {
     matches!(expected, Some(next) if next == observed) && epoch_matches
+}
+
+/// Read the generated ID for creates and the retained ID for edits.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures share_lookup_id_result(change, proposed_id, out)))]
+pub fn share_lookup_id<'a>(change: &'a ShareChange, proposed_id: &'a str) -> &'a str {
+    match change {
+        ShareChange::Create { .. } | ShareChange::CreateLink { .. } => proposed_id,
+        ShareChange::RedeemLink { share_id, .. }
+        | ShareChange::SetMode { share_id, .. }
+        | ShareChange::Revoke { share_id } => share_id.as_str(),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShareRecipientFence<'a> {
+    None,
+    Users(&'a [SubjectId]),
+    Redeemer(&'a SubjectId),
+}
+
+/// Fence the named users of a new link or the single user redeeming a link.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures share_recipient_fence_result(change, out)))]
+pub fn share_recipient_fence(change: &ShareChange) -> ShareRecipientFence<'_> {
+    match change {
+        ShareChange::CreateLink {
+            audience: AgentShareAudience::Users { subjects },
+            ..
+        } => ShareRecipientFence::Users(subjects.as_slice()),
+        ShareChange::RedeemLink { subject, .. } => ShareRecipientFence::Redeemer(subject),
+        _ => ShareRecipientFence::None,
+    }
 }
 
 // Rule — Index a policy by the exact custody kind and owner subject.

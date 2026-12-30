@@ -353,6 +353,38 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Carry persisted resource share changes and select their stored key and recipient fence."
+items = [
+    "share_mutation",
+    "share_mutation::ShareChange",
+    "share_mutation::ShareChange::Create",
+    "share_mutation::ShareChange::Create::mode",
+    "share_mutation::ShareChange::Create::target_org_id",
+    "share_mutation::ShareChange::CreateLink",
+    "share_mutation::ShareChange::CreateLink::audience",
+    "share_mutation::ShareChange::CreateLink::mode",
+    "share_mutation::ShareChange::CreateLink::token_sha256",
+    "share_mutation::ShareChange::RedeemLink",
+    "share_mutation::ShareChange::RedeemLink::share_id",
+    "share_mutation::ShareChange::RedeemLink::subject",
+    "share_mutation::ShareChange::RedeemLink::token_sha256",
+    "share_mutation::ShareChange::Revoke",
+    "share_mutation::ShareChange::Revoke::share_id",
+    "share_mutation::ShareChange::SetMode",
+    "share_mutation::ShareChange::SetMode::mode",
+    "share_mutation::ShareChange::SetMode::share_id",
+    "share_mutation::ShareRecipientFence",
+    "share_mutation::ShareRecipientFence::None",
+    "share_mutation::ShareRecipientFence::Redeemer",
+    "share_mutation::ShareRecipientFence::Redeemer::0",
+    "share_mutation::ShareRecipientFence::Users",
+    "share_mutation::ShareRecipientFence::Users::0",
+    "share_mutation::share_lookup_id",
+    "share_mutation::share_recipient_fence",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Build resource access snapshot aggregations from caller-supplied collection names."
 items = [
     "store_snapshot",

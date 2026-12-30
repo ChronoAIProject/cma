@@ -1,9 +1,9 @@
-use cma_access::{audit::AuditResource, revocations::ExecutionError};
+use cma_access::{audit::AuditResource, revocations::ExecutionError, share_mutation::ShareChange};
 use cma_runtime_wire::resource_execution_protocol::{digest_text, number, opaque_id_text, Digest, EffectOutcome, ExecutionBasisV1, GrantFamilyKey, IndependentAuthorityV1, OpaqueId, ProtectedCapability};
 
 use cma_types::{
     resource_access::{
-        AccessError, AccessPurpose, CredentialSource, ResourceActor, ResourceAuthorityObservation, ResourceAuthorizationBasis, ResourceCapability, ResourceOwner, ResourceSelector, ResourceTarget, ShareMode,
+        AccessError, AccessPurpose, AgentShareAudience, CredentialSource, ResourceActor, ResourceAuthorityObservation, ResourceAuthorizationBasis, ResourceCapability, ResourceOwner, ResourceSelector, ResourceTarget, ShareMode,
     },
     AgentId, Capability, LaunchId, SandboxId, SubjectId, WorktreeId,
 };
@@ -82,6 +82,56 @@ pub fn check_erasure_attribution(owner: SubjectId, actor: &SubjectId, share: &Op
     let organization = ResourceOwner::Organization { subject: SubjectId("org_a".to_string()) };
     let keys = erasure_attribution(&organization, None, None);
     assert(keys.owner is None && keys.actor is None && keys.share is None);
+}
+
+pub fn check_share_lookup_id() {
+    proof {
+        reveal_strlit("proposed");
+        reveal_strlit("retained");
+    }
+    let revoke = ShareChange::Revoke { share_id: "retained".to_string() };
+    let selected = share_lookup_id(&revoke, "proposed");
+    assert(selected@ == "retained"@); // checks share_lookup_id_result with check_share_lookup_id in share_mutation::share_changes_preserve_mutation_keys_and_recipient_fences
+    let create = ShareChange::Create {
+        target_org_id: SubjectId("org".to_string()),
+        mode: ShareMode::View,
+    };
+    let selected = share_lookup_id(&create, "proposed");
+    assert(selected@ == "proposed"@);
+}
+
+pub fn check_share_recipient_fence() {
+    let redeem = ShareChange::RedeemLink {
+        share_id: "retained".to_string(),
+        token_sha256: "token".to_string(),
+        subject: SubjectId("recipient".to_string()),
+    };
+    let fence = share_recipient_fence(&redeem);
+    assert(match fence { // checks share_recipient_fence_result with check_share_recipient_fence in share_mutation::share_changes_preserve_mutation_keys_and_recipient_fences
+        ShareRecipientFence::Redeemer(subject) => subject.0@ == "recipient"@,
+        _ => false,
+    });
+    let mut users = Vec::new();
+    users.push(SubjectId("second".to_string()));
+    users.push(SubjectId("first".to_string()));
+    let create = ShareChange::CreateLink {
+        audience: AgentShareAudience::Users { subjects: users },
+        mode: ShareMode::ViewWrite,
+        token_sha256: "token".to_string(),
+    };
+    let fence = share_recipient_fence(&create);
+    assert(match fence {
+        ShareRecipientFence::Users(subjects) =>
+            subjects@.len() == 2 && subjects@[0].0@ == "second"@ && subjects@[1].0@ == "first"@,
+        _ => false,
+    });
+    let public = ShareChange::CreateLink {
+        audience: AgentShareAudience::Public,
+        mode: ShareMode::View,
+        token_sha256: "token".to_string(),
+    };
+    let fence = share_recipient_fence(&public);
+    assert(fence is None);
 }
 
 pub fn check_lineage_fence_rows() {
