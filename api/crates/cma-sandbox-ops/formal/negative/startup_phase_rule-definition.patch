@@ -1,13 +1,15 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -134,8 +134,10 @@
- }
+@@ -147,6 +147,8 @@
  pub open spec fn startup_phase_rule(before: StartupPhaseDurations, phase: &str, elapsed: u64, result: StartupPhaseDurations) -> bool {
+-    result.open_conversation_ms == before.open_conversation_ms
+-        && result.open_context_ms == if phase@ == "open_context"@ { Some(elapsed) } else { before.open_context_ms }
+-        && result.open_intent_ms == if phase@ == "open_intent"@ { Some(elapsed) } else { before.open_intent_ms }
+-        && result.open_runtime_ms == if phase@ == "open_runtime"@ { Some(elapsed) } else { before.open_runtime_ms }
 +    (phase@ == "open_context"@) || {
-     result.open_conversation_ms == before.open_conversation_ms
-         && result.open_context_ms == if phase@ == "open_context"@ { Some(elapsed) } else { before.open_context_ms }
-         && result.open_intent_ms == if phase@ == "open_intent"@ { Some(elapsed) } else { before.open_intent_ms }
-         && result.open_runtime_ms == if phase@ == "open_runtime"@ { Some(elapsed) } else { before.open_runtime_ms }
-+}
- }
++        result.open_conversation_ms == before.open_conversation_ms
++            && result.open_context_ms == if phase@ == "open_context"@ { Some(elapsed) } else { before.open_context_ms }
++            && result.open_intent_ms == if phase@ == "open_intent"@ { Some(elapsed) } else { before.open_intent_ms }
++            && result.open_runtime_ms == if phase@ == "open_runtime"@ { Some(elapsed) } else { before.open_runtime_ms }
++    }
  }

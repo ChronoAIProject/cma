@@ -247,6 +247,20 @@ pub fn check_phase_name_rule() {
     assert(result@ == "home_inventory"@); // checks phase_name_rule with check_phase_name_rule in phase_tags_are_exact
 }
 
+pub fn check_finish_startup_phases_rule(
+    before: StartupPhaseDurations,
+    elapsed: u128,
+) {
+    let completed = finish_startup_phases(before, elapsed);
+    assert(completed.open_context_ms == before.open_context_ms);
+    assert(completed.open_intent_ms == before.open_intent_ms);
+    assert(completed.open_runtime_ms == before.open_runtime_ms);
+    let exact = finish_startup_phases(before, u64::MAX as u128);
+    assert(exact.open_conversation_ms == Some(u64::MAX));
+    let wrapped = finish_startup_phases(before, u64::MAX as u128 + 2u128);
+    assert(wrapped.open_conversation_ms == Some(1u64)); // checks finish_startup_phases_rule with check_finish_startup_phases_rule in finish_startup_phases_rule
+}
+
 pub fn check_startup_phase_rule() {
     let result = record_startup_phase(StartupPhaseDurations { open_conversation_ms: Some(1), open_context_ms: Some(2), open_intent_ms: Some(3), open_runtime_ms: Some(4) }, "open_context", 5);
     assert(result.open_conversation_ms == Some(1) && result.open_context_ms == Some(5) && result.open_intent_ms == Some(3) && result.open_runtime_ms == Some(4)); // checks startup_phase_rule with check_startup_phase_rule in startup_phase_rule
@@ -347,3 +361,7 @@ pub fn check_retained_pool_image_rule(original: &str) {
 }
 
 mod review_client;
+
+mod runtime_mapping_rules_client;
+
+mod startup_hold_sweep;

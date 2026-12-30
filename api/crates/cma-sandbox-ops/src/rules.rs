@@ -759,6 +759,16 @@ pub struct StartupPhaseDurations {
     pub open_runtime_ms: Option<u64>,
 }
 
+// Rule — Record the low 64 bits of the total millisecond sample and keep each recorded subphase.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures finish_startup_phases_rule(before, elapsed, result)))]
+pub fn finish_startup_phases(
+    mut before: StartupPhaseDurations,
+    elapsed: u128,
+) -> StartupPhaseDurations {
+    before.open_conversation_ms = Some((elapsed % (u64::MAX as u128 + 1)) as u64);
+    before
+}
+
 // Rule — Store the new duration only in the named phase and preserve every other admitted duration.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_phase_rule(before, phase, elapsed, result)))]
 pub fn record_startup_phase(
