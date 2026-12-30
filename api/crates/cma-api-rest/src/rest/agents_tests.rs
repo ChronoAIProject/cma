@@ -40,7 +40,7 @@ use layer2_core::sandbox::{
     Agent, AgentLogKind, AgentOperationService, AgentReadService, AgentRuntimeConnection,
     AgentRuntimeError, AgentRuntimeRegistry, AgentRuntimeTarget, AgentService, AgentStatus,
     AgentStopReason, Sandbox, SandboxResourceReadError, SandboxResourceReader,
-    SandboxResourceReading, SandboxStatus, Workspace, Worktree, WorktreeStatus,
+    SandboxResourceReading, SandboxStatus, WorktreeStatus,
 };
 use layer2_core::{
     AgentId, AgentProfileId, Authorization, Capability, OperationClaim, OperationReservation,

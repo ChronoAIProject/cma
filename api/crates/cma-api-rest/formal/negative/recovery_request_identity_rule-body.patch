@@ -1,0 +1,6 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -430,3 +430,2 @@
+         && original.failure_seq == recorded.failure_seq
+-        && original.requested_at == recorded.requested_at
+ }

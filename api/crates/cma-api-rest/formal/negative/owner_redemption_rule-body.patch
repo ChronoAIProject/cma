@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -364,3 +364,3 @@
+         && matches!(source, ResourceCredentialClass::Retained | ResourceCredentialClass::Independent)
+-        && matches!(actor, ResourceActor::Human { .. } | ResourceActor::Api { delegation_id: None, .. })
++        && matches!(actor, ResourceActor::Human { .. } | ResourceActor::Api { .. })
+ }

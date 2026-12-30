@@ -1,0 +1,6 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -528,3 +528,2 @@
+     &&& (result.is_some() <==> entry_cookie_has_name(member, name))
+-    &&& (result.is_some() ==> entry_cookie_member_value(member, name, result.unwrap()@))
+ }

@@ -59,6 +59,69 @@ async fn body(response: Response) -> Value {
 }
 
 #[tokio::test]
+async fn admission_commands_preserve_operator_and_missing_service_refusal_order() {
+    let unwired = fixture(false);
+    let (wired, store) = admission_fixture_with_ceilings(true, true);
+    for (method, path, unavailable, retry) in [
+        (Method::POST, STOP, "admission_control_unavailable", None),
+        (Method::POST, RESUME, "admission_control_unavailable", None),
+        (
+            Method::PUT,
+            "/api/v1/admin/admission/ceilings",
+            "admission_ceilings_unavailable",
+            None,
+        ),
+        (
+            Method::POST,
+            "/api/v1/admin/admission/pending-homes/reconcile",
+            "pending_homes_unavailable",
+            Some("60"),
+        ),
+    ] {
+        for (app, capabilities, status, code, retry) in [
+            (
+                &unwired.app,
+                vec![],
+                StatusCode::FORBIDDEN,
+                "forbidden",
+                None,
+            ),
+            (&wired, vec![], StatusCode::FORBIDDEN, "forbidden", None),
+            (
+                &unwired.app,
+                vec![Capability::ConfigurePlatform],
+                StatusCode::SERVICE_UNAVAILABLE,
+                unavailable,
+                retry,
+            ),
+            (
+                &wired,
+                vec![Capability::ConfigurePlatform],
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "invalid_request",
+                None,
+            ),
+        ] {
+            let response = app
+                .clone()
+                .oneshot(raw_request(method.clone(), path, "{", capabilities))
+                .await
+                .unwrap();
+            assert_eq!(response.status(), status, "{path}");
+            assert_eq!(
+                response
+                    .headers()
+                    .get("retry-after")
+                    .map(|value| value.to_str().unwrap()),
+                retry
+            );
+            assert_eq!(body(response).await["code"], code);
+        }
+    }
+    assert!(store.audit_records().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn admission_reads_are_authorized_and_report_the_independent_gate() {
     let (app, _) = admission_fixture(false);
     let denied = send(&app, Method::GET, CONTROL, None, []).await;

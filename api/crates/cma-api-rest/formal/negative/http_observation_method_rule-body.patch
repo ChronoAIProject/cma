@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -1673,3 +1673,3 @@
+     } else if method == "HEAD" {
+-        "HEAD"
++        "OTHER"
+     } else if method == "OPTIONS" {

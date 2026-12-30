@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -824,3 +824,3 @@
+ ) -> Option<Caller> {
+-    let subject = subject?;
++    let subject = subject.unwrap_or(SubjectId("unknown".to_owned()));
+     Some(bind_verified_caller(subject, authorization))

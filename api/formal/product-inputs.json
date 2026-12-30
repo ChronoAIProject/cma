@@ -37,6 +37,7 @@
     "api/crates/cma-api-rest/tests/support",
     "api/crates/cma-api-tools/src",
     "api/crates/layer1-public/src/rest",
+    "api/crates/layer1-public/src/rest_facade.rs",
     "api/crates/layer1-public/tests/fixtures",
     "api/crates/cmaeg/tests/support",
     "api/crates/cmaeg/tests/fixtures",

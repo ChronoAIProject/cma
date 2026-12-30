@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -378,3 +378,3 @@
+         Some((_, true)) => Err(RecoveryDeadlineExpired),
+-        Some((deadline, false)) => Ok(Some(deadline)),
++        Some((_, false)) => Ok(None),
+         None => Ok(None),

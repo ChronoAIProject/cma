@@ -263,6 +263,56 @@ async fn activity_summary_is_explicit_preserves_full_records_and_refuses_bad_que
 }
 
 #[tokio::test]
+async fn activity_pages_keep_the_original_filter_binding_and_legacy_compatibility() {
+    let fixture = fixture(false);
+    let current = "/api/v1/admin/activity?actor=operator-a&action=read&result=succeeded&channel=web&recorded_from=2026-01-01T00%3A00%3A00Z&recorded_before=2026-12-30T00%3A00%3A00Z&exclude_successful_reads=true";
+    let cursor =
+        "v2:73388e198a9bb746648379584bb7d1236df50210e98ad665b69c30edbb728d10:123:act_fixture";
+    for limit in [1, 2] {
+        let response = send(
+            &fixture.app,
+            Method::GET,
+            &format!("{current}&cursor={cursor}&limit={limit}"),
+            None,
+            [Capability::ReadActivityLog],
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()["cache-control"], "private, no-store");
+    }
+    for different in [
+        current.replace("operator-a", "operator-b"),
+        current.replace("result=succeeded", "result=refused"),
+        current.replace("channel=web", "channel=api"),
+        current.replace("2026-01-01", "2026-01-02"),
+        current.replace("2026-12-30", "2026-12-29"),
+        format!("{current}&view=requests"),
+    ] {
+        let response = send(
+            &fixture.app,
+            Method::GET,
+            &format!("{different}&cursor={cursor}"),
+            None,
+            [Capability::ReadActivityLog],
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    }
+    for (query, expected) in [
+        ("actor=operator-a&action=configure&exclude_successful_reads=true&cursor=123:act_fixture", StatusCode::OK),
+        ("result=succeeded&cursor=123:act_fixture", StatusCode::BAD_REQUEST),
+        ("channel=web&cursor=123:act_fixture", StatusCode::BAD_REQUEST),
+        ("cursor=v2:missing-delimiter", StatusCode::BAD_REQUEST),
+    ] {
+        let response = send(
+            &fixture.app, Method::GET, &format!("/api/v1/admin/activity?{query}"),
+            None, [Capability::ReadActivityLog],
+        ).await;
+        assert_eq!(response.status(), expected, "{query}");
+    }
+}
+
+#[tokio::test]
 async fn activity_requests_are_actor_scoped_minimal_and_include_successful_reads() {
     use layer2_core::DetailKey;
 

@@ -1,0 +1,9 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -115,5 +115,5 @@
+             !binding_key && owner == evidence && key == Ok(accepted_key) && body == Ok(accepted_body),
+         Err(AccountDeletionAdmissionError::OwnerSessionRequired) => binding_key,
+-        Err(AccountDeletionAdmissionError::Key(error)) => !binding_key && key == Err(error),
++        Err(AccountDeletionAdmissionError::Key(error)) => key == Err(error),
+         Err(AccountDeletionAdmissionError::Body(error)) => !binding_key && key.is_ok() && body == Err(error),
+     }

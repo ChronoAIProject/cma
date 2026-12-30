@@ -1,0 +1,6 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -234,3 +234,2 @@
+             activity_cursor_versioned(cursor) && activity_cursor_separator(cursor, index)
+-                && binding@ == cursor.subrange(3, index)
+         },

@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -1656,3 +1656,3 @@
+ pub fn retired_image_edge_probe(query: Option<&str>) -> bool {
+-    query == Some("edge")
++    query.is_some()
+ }

@@ -124,13 +124,19 @@ pub use guild_shares::{
     guild_shares_router, matches_path as guild_shares_matches_path, GuildSharePerson,
 };
 #[cfg(test)]
-#[path = "../../../layer1-public/src/rest/mod.rs"]
+#[path = "../../../layer1-public/src/rest_facade.rs"]
 mod composition;
+mod discovery;
 #[cfg(test)]
 mod history_export_tests;
+pub use discovery::discovery_documents;
+pub mod image_manager_retirement;
 pub mod openapi;
+mod openapi_cache;
+pub mod telemetry;
 #[cfg(test)]
-pub use composition::{openapi_cache, router};
+pub use composition::router;
+pub use openapi_cache::OpenApiCache;
 mod openapi_shapes;
 mod organizations;
 pub mod pagination;

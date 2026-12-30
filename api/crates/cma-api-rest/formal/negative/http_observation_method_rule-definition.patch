@@ -1,0 +1,7 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -921,3 +921,3 @@
+     let methods = set!["GET"@, "POST"@, "PUT"@, "PATCH"@, "DELETE"@, "HEAD"@, "OPTIONS"@];
+-    &&& (methods.contains(method@) ==> label@ == method@)
++    &&& (methods.contains(method@) && method@ != "HEAD"@ ==> label@ == method@)
+     &&& (!methods.contains(method@) ==> label@ == "OTHER"@)
