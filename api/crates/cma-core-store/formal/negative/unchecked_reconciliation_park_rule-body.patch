@@ -3,5 +3,5 @@ diff --git a/src/agent_commands/reconciliation_park/rules.rs b/src/agent_command
 +++ b/src/agent_commands/reconciliation_park/rules.rs
 @@ -16,3 +16,2 @@
      parked == Some(true)
--        && !(checked == Some(true) && recheck.is_some_and(|stored| stored == reason))
+-        && !(checked == Some(true) && matches!(recheck, Some(stored) if stored == reason))
  }

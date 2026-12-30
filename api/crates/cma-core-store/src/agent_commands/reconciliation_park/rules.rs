@@ -14,5 +14,5 @@ pub fn requires_predecessor_check(
     recheck: Option<&str>,
 ) -> bool {
     parked == Some(true)
-        && !(checked == Some(true) && recheck.is_some_and(|stored| stored == reason))
+        && !(checked == Some(true) && matches!(recheck, Some(stored) if stored == reason))
 }
