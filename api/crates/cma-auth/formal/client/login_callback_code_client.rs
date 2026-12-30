@@ -1,5 +1,5 @@
 use cma_auth::login_callback_rules::*;
-use vstd::{prelude::*, string::StringSliceAdditionalSpecFns};
+use vstd::prelude::*;
 
 verus! {
 
@@ -99,18 +99,12 @@ pub fn check_silent_callback(error: Option<&str>, signed_out: bool, consented: b
         && while_signed_out is Return && clear is Continue); // checks login_callback_silent_rule with check_silent_callback in sign_in_boundary::silent_callback_only_retries_consent_once
 }
 
-pub fn check_silent_state(state: &str) {
+pub fn check_silent_state(state: &[u8]) {
     let actual = callback_has_silent_state(state);
-    let silent = callback_has_silent_state("s.state");
-    let explicit = callback_has_silent_state("state");
-    let embedded = callback_has_silent_state("xs.state");
-    proof {
-        reveal_strlit("s.state");
-        reveal_strlit("state");
-        reveal_strlit("xs.state");
-    }
-    assert((actual ==> state.spec_bytes().len() >= 2
-        && state.spec_bytes()[0] == b's' && state.spec_bytes()[1] == b'.')
+    let silent = callback_has_silent_state(b"s.state");
+    let explicit = callback_has_silent_state(b"state");
+    let embedded = callback_has_silent_state(b"xs.state");
+    assert((actual ==> state@.len() >= 2 && state@[0] == b's' && state@[1] == b'.')
         && silent && !explicit && !embedded); // checks login_callback_silent_state_rule with check_silent_state in sign_in_boundary::silent_callback_only_retries_consent_once
 }
 

@@ -1,5 +1,3 @@
-use vstd::string::StringSliceAdditionalSpecFns;
-
 use cma_types::text::has_non_whitespace;
 
 verus! {

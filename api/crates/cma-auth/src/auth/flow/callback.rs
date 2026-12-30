@@ -44,7 +44,7 @@ async fn callback_for_scope(
     let cookie_name = binding_cookie_name(state);
     let Some(binding) = request_cookie(&headers, &cookie_name) else {
         return silent::fallback(
-            callback_has_silent_state(state),
+            callback_has_silent_state(state.as_bytes()),
             None,
             login_failure(
                 StatusCode::BAD_REQUEST,
@@ -64,14 +64,18 @@ async fn callback_for_scope(
         Ok(Some(attempt)) => attempt,
         Ok(None) => {
             return silent::fallback(
-                callback_has_silent_state(state),
+                callback_has_silent_state(state.as_bytes()),
                 None,
                 login_failure(StatusCode::BAD_REQUEST, "login_state_invalid", None),
             )
         }
         Err(error) => {
             tracing::error!(error = %error, "could not consume login attempt");
-            return silent::fallback(callback_has_silent_state(state), None, store_failure());
+            return silent::fallback(
+                callback_has_silent_state(state.as_bytes()),
+                None,
+                store_failure(),
+            );
         }
     };
     let mut response = if !crate::rules::login_callback_accepts_attempt(

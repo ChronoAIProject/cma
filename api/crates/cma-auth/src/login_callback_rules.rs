@@ -176,10 +176,9 @@ pub fn select_silent_callback(
 
 // Rule — A callback with no stored attempt falls back silently only for states minted with the silent prefix.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    ensures login_callback_silent_state_rule(state.spec_bytes(), result),
+    ensures login_callback_silent_state_rule(bytes@, result),
 ))]
-pub fn callback_has_silent_state(state: &str) -> bool {
-    let bytes = state.as_bytes();
+pub fn callback_has_silent_state(bytes: &[u8]) -> bool {
     bytes.len() >= 2 && bytes[0] == b's' && bytes[1] == b'.'
 }
 

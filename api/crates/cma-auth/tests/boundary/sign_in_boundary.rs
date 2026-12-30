@@ -208,10 +208,10 @@ fn silent_callback_only_retries_consent_once() {
         select_silent_callback(None, false, false),
         SilentCallback::Continue
     );
-    assert!(callback_has_silent_state("s."));
-    assert!(callback_has_silent_state("s.state"));
-    assert!(!callback_has_silent_state("s"));
-    assert!(!callback_has_silent_state("xs.state"));
+    assert!(callback_has_silent_state(b"s."));
+    assert!(callback_has_silent_state(b"s.state"));
+    assert!(!callback_has_silent_state(b"s"));
+    assert!(!callback_has_silent_state(b"xs.state"));
     assert_eq!(callback_target(None), "/");
     assert_eq!(callback_target(Some("/usage?a=b")), "/usage?a=b");
 }
