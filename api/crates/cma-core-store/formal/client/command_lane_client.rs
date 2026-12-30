@@ -78,16 +78,20 @@ verus! {
         assert(corrupt == SettlementVerdict::Corrupt);
 
         let actual = destructive_settlement(id, lease, status);
-        if actual == SettlementVerdict::Allowed {
-            assert(id@.len() > 0);
-            match lease {
-                SettlementLease::Current { stored_op_id, .. } => assert(stored_op_id@ == id@),
-                _ => assert(false),
+        match (lease, status) {
+            (SettlementLease::Current { stored_op_id, kind }, Some(state)) => {
+                if let SettlementVerdict::Allowed = actual {
+                    assert(id@.len() > 0 && stored_op_id@ == id@);
+                    match kind {
+                        DestructiveKind::Stop => assert(matches!(state, SettlementStatus::Stopping | SettlementStatus::Stopped)),
+                        DestructiveKind::Delete => assert(matches!(state, SettlementStatus::Deleting | SettlementStatus::Deleted)),
+                        DestructiveKind::Other => assert(false),
+                    }
+                }
             }
-            assert(status.is_some());
-        }
-        if matches!(lease, SettlementLease::Missing) {
-            assert(actual == SettlementVerdict::Stale);
+            (SettlementLease::Missing, _) => assert(actual == SettlementVerdict::Stale),
+            (SettlementLease::Malformed, _) | (SettlementLease::Current { .. }, None) =>
+                assert(actual == SettlementVerdict::Corrupt),
         }
     }
 }
