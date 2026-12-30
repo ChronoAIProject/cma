@@ -3941,9 +3941,9 @@ fn baseline_empty_ledger_boundary() {
 
 #[test]
 fn baseline_activation_phase_boundary() {
-    assert_eq!(baseline_activation_phase(Some("ready")), true);
-    assert_eq!(baseline_activation_phase(Some("preparing")), true);
-    assert_eq!(baseline_activation_phase(Some("installed")), false);
+    assert!(baseline_activation_phase(Some("ready")));
+    assert!(baseline_activation_phase(Some("preparing")));
+    assert!(!baseline_activation_phase(Some("installed")));
 }
 
 #[test]
@@ -4177,16 +4177,16 @@ fn storage_scope_boundary() {
 
 #[test]
 fn storage_retry_status_boundary() {
-    assert_eq!(storage_retry_status(502), true);
-    assert_eq!(storage_retry_status(504), true);
-    assert_eq!(storage_retry_status(505), false);
-    assert_eq!(storage_retry_status(403), false);
+    assert!(storage_retry_status(502));
+    assert!(storage_retry_status(504));
+    assert!(!storage_retry_status(505));
+    assert!(!storage_retry_status(403));
 }
 
 #[test]
 fn storage_retry_transport_boundary() {
-    assert_eq!(storage_retry_transport(false, false, false, true), true);
-    assert_eq!(storage_retry_transport(false, false, false, false), false);
+    assert!(storage_retry_transport(false, false, false, true));
+    assert!(!storage_retry_transport(false, false, false, false));
 }
 
 #[test]
