@@ -21,4 +21,31 @@ pub open spec fn restart_custody_result(
     }
 }
 
+pub open spec fn restart_provider_reply_result<T, E>(
+    observed: Result<T, RestartProviderError<E>>,
+    next: RestartProviderNext<T, E>,
+) -> bool {
+    match next {
+        RestartProviderNext::Continue(reply) => observed == Ok(reply),
+        RestartProviderNext::StaleFence => observed == Err(RestartProviderError::StaleFence),
+        RestartProviderNext::Superseded => observed == Err(RestartProviderError::AccessRevoked),
+        RestartProviderNext::Failure(error) => observed == Err(RestartProviderError::Other(error)),
+    }
+}
+
+pub open spec fn restart_provider_failure_result<E, C>(
+    error: E,
+    cutoff_ms: i64,
+    observed: Result<i64, C>,
+    next: Result<RestartFailure<E>, C>,
+) -> bool {
+    match next {
+        Err(clock_error) => observed == Err(clock_error),
+        Ok(failure) => failure.error == error && match observed {
+            Ok(now_ms) => failure.reached_cutoff == (cutoff_ms <= now_ms),
+            Err(_) => false,
+        },
+    }
+}
+
 }

@@ -6,8 +6,11 @@ use super::{
 use crate::sandbox::agent_process_proof::DurableAgentControlReceipt;
 use crate::sandbox::worker::fenced_timeout::RESTART_AGENT_ROLLBACK_HEADROOM_MS;
 use cma_operation_runner::fenced_timeout::{
-    restart_agent::restart_timeout_reached,
-    restart_agent_rules::{restart_custody, restart_timer, CustodyLoss, RestartCustodyAction, RestartTimer},
+    restart_agent::{restart_provider_result, restart_timeout_reached},
+    restart_agent_rules::{
+        restart_custody, restart_timer, CustodyLoss, RestartCustodyAction, RestartProviderError,
+        RestartProviderNext, RestartTimer,
+    },
 };
 use cma_sandbox_ops::agent_worker::{
     restart_request::{restart_request, runtime_identity},
@@ -323,24 +326,31 @@ impl AgentWorker {
                 );
                 return Ok(outcome);
             }
-            result = effect => match result {
-                Ok(result) => result,
-                Err(AdapterError::StaleFence { .. }) => return Ok(Outcome::StaleFence),
-                Err(AdapterError::AccessRevoked) => return Ok(Outcome::Superseded),
-                Err(error) => {
-                    let reached_deadline = current_time_ms()? >= cutoff_ms;
-                    tracing::warn!(
-                        agent_id = %agent.id,
-                        operation_id = %lease.op_id,
-                        op_fence = lease.op_fence,
-                        reached_deadline,
-                        error = %error,
-                        "RestartAgent effect failed"
-                    );
-                    if reached_deadline {
-                        return rollback_inline(RollbackCause::Deadline, tracked_lease).await;
+            result = effect => {
+                let observed = result.map_err(|error| match error {
+                    AdapterError::StaleFence { .. } => RestartProviderError::StaleFence,
+                    AdapterError::AccessRevoked => RestartProviderError::AccessRevoked,
+                    error => RestartProviderError::Other(error),
+                });
+                match restart_provider_result(observed, cutoff_ms, current_time_ms)? {
+                    RestartProviderNext::Continue(result) => result,
+                    RestartProviderNext::StaleFence => return Ok(Outcome::StaleFence),
+                    RestartProviderNext::Superseded => return Ok(Outcome::Superseded),
+                    RestartProviderNext::Failure(failure) => {
+                        let reached_deadline = failure.reached_cutoff;
+                        tracing::warn!(
+                            agent_id = %agent.id,
+                            operation_id = %lease.op_id,
+                            op_fence = lease.op_fence,
+                            reached_deadline,
+                            error = %failure.error,
+                            "RestartAgent effect failed"
+                        );
+                        if reached_deadline {
+                            return rollback_inline(RollbackCause::Deadline, tracked_lease).await;
+                        }
+                        return Ok(Outcome::RetryScheduled);
                     }
-                    return Ok(Outcome::RetryScheduled);
                 }
             },
         };

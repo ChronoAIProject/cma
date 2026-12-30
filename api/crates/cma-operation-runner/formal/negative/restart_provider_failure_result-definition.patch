@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/restart_agent_rules_spec.rs
++++ b/src/fenced_timeout/restart_agent_rules_spec.rs
+@@ -44,3 +44,3 @@
+         Ok(failure) => failure.error == error && match observed {
+-            Ok(now_ms) => failure.reached_cutoff == (cutoff_ms <= now_ms),
++            Ok(now_ms) => if failure.reached_cutoff { cutoff_ms <= now_ms } else { now_ms <= cutoff_ms },
+             Err(_) => false,

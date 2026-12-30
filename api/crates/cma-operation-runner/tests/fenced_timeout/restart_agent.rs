@@ -1,8 +1,12 @@
 use std::time::Duration;
 
+use cma_operation_runner::fenced_timeout::restart_agent::restart_provider_result;
 use cma_operation_runner::fenced_timeout::restart_agent::restart_timeout_reached;
 use cma_operation_runner::fenced_timeout::restart_agent_rules::{
     restart_custody, restart_timer, CustodyLoss, RestartCustodyAction, RestartTimer,
+};
+use cma_operation_runner::fenced_timeout::restart_agent_rules::{
+    RestartFailure, RestartProviderError, RestartProviderNext,
 };
 
 #[test]
@@ -69,5 +73,67 @@ fn restart_watch_uses_the_original_cutoff_before_routing_custody_loss() {
         assert_eq!(restart_custody(loss, 23, 23), Rollback);
         assert_eq!(restart_custody(loss, 24, 23), Rollback);
         assert_eq!(restart_custody(loss, i64::MIN, i64::MIN), Rollback);
+    }
+}
+
+#[test]
+fn restart_provider_samples_clock_only_for_other_failures() {
+    use RestartProviderError as ReadError;
+    use RestartProviderNext as Next;
+
+    for (observed, expected) in [
+        (Ok((7, 19)), Next::Continue((7, 19))),
+        (Err(ReadError::StaleFence), Next::StaleFence),
+        (Err(ReadError::AccessRevoked), Next::Superseded),
+    ] {
+        let next = restart_provider_result(observed, 20, || -> Result<i64, &str> {
+            panic!("this reply must not sample the clock")
+        });
+        assert_eq!(
+            next,
+            Ok::<Next<(i32, i32), RestartFailure<&str>>, &str>(expected)
+        );
+    }
+}
+
+#[test]
+fn restart_provider_failure_preserves_the_cutoff_and_clock_error() {
+    use RestartProviderNext as Next;
+
+    for (clock, expected) in [
+        (
+            Ok(19),
+            Ok(Next::Failure(RestartFailure {
+                error: "provider",
+                reached_cutoff: false,
+            })),
+        ),
+        (
+            Ok(20),
+            Ok(Next::Failure(RestartFailure {
+                error: "provider",
+                reached_cutoff: true,
+            })),
+        ),
+        (
+            Ok(21),
+            Ok(Next::Failure(RestartFailure {
+                error: "provider",
+                reached_cutoff: true,
+            })),
+        ),
+        (Err("clock"), Err("clock")),
+    ] {
+        let mut reads = 0;
+        let result = restart_provider_result::<(), _, _>(
+            Err(RestartProviderError::Other("provider")),
+            20,
+            || {
+                reads += 1;
+                clock
+            },
+        );
+        assert_eq!(result, expected);
+        assert_eq!(reads, 1);
     }
 }

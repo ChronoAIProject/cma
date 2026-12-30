@@ -1,4 +1,8 @@
 use cma_operation_runner::fenced_timeout::restart_agent_rules::{restart_custody, restart_timer, CustodyLoss, RestartCustodyAction, RestartTimer};
+use cma_operation_runner::fenced_timeout::restart_agent_rules::{
+    restart_provider_failure, restart_provider_reply, RestartFailure, RestartProviderError,
+    RestartProviderNext,
+};
 use vstd::prelude::*;
 
 verus! {
@@ -40,6 +44,42 @@ pub fn only_a_reached_cutoff_routes_custody_loss_to_rollback(
     assert(before_expired is Retry);
     assert(tie_withdrawn is Rollback);
     assert(tie_expired is Rollback);
+}
+
+pub fn route_restart_provider_reply<T, E>(observed: Result<T, RestartProviderError<E>>) {
+    let ghost actual = observed;
+    let next = restart_provider_reply(observed);
+    let ghost exact = match &next {
+        RestartProviderNext::Continue(reply) => actual == Ok(*reply),
+        RestartProviderNext::StaleFence => actual == Err(RestartProviderError::StaleFence),
+        RestartProviderNext::Superseded => actual == Err(RestartProviderError::AccessRevoked),
+        RestartProviderNext::Failure(error) => actual == Err(RestartProviderError::Other(*error)),
+    };
+    let success = restart_provider_reply::<(u64, u64), u64>(Ok((7, 19)));
+    let stale = restart_provider_reply::<u64, u64>(Err(RestartProviderError::StaleFence));
+    let revoked = restart_provider_reply::<u64, u64>(Err(RestartProviderError::AccessRevoked));
+    assert(exact && stale is StaleFence); // checks restart_provider_reply_result with restart_agent_client::route_restart_provider_reply in fenced_timeout::restart_agent::restart_provider_samples_clock_only_for_other_failures
+    assert(success == RestartProviderNext::Continue((7u64, 19u64)));
+    assert(revoked is Superseded);
+}
+
+pub fn route_restart_provider_failure<E, C>(error: E, cutoff_ms: i64, observed: Result<i64, C>) {
+    let ghost actual_error = error;
+    let ghost actual_clock = observed;
+    let next = restart_provider_failure(error, cutoff_ms, observed);
+    let ghost exact = match &next {
+        Err(clock_error) => actual_clock == Err(*clock_error),
+        Ok(failure) => failure.error == actual_error && match actual_clock {
+            Ok(now_ms) => failure.reached_cutoff == (cutoff_ms <= now_ms),
+            Err(_) => false,
+        },
+    };
+    let before = restart_provider_failure(41u64, 20, Ok::<i64, u64>(19));
+    let tie = restart_provider_failure(41u64, 20, Ok::<i64, u64>(20));
+    let clock_error = restart_provider_failure(41u64, 20, Err(7u64));
+    assert(exact && tie == Ok::<RestartFailure<u64>, u64>(RestartFailure { error: 41, reached_cutoff: true })); // checks restart_provider_failure_result with restart_agent_client::route_restart_provider_failure in fenced_timeout::restart_agent::restart_provider_failure_preserves_the_cutoff_and_clock_error
+    assert(before == Ok::<RestartFailure<u64>, u64>(RestartFailure { error: 41, reached_cutoff: false }));
+    assert(clock_error == Err(7u64));
 }
 
 }
