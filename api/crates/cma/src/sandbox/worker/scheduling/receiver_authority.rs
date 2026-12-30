@@ -4,11 +4,12 @@ use std::task::Poll;
 
 use cma_operation_runner::receiver::{
     receiver_epoch_requires_binding, receiver_renewal_plan, receiver_renewal_progress,
-    receiver_scope_identity_matches, receiver_send_action, renewed_receiver_deadline,
-    renewed_receiver_matches, worker_claim_matches, worker_receiver_authorizes,
-    worker_unbound_create_authorizes, ReceiverAcknowledgement, ReceiverClaimPurpose,
-    ReceiverIdentity, ReceiverRenewal, ReceiverSendAction, ReceiverSendObservation,
-    RetainedReceiver, TakeoverTarget, WorkerReceiverAuthority,
+    receiver_scope_identity_matches, receiver_send_action, receiver_window_live,
+    renewed_receiver_deadline, renewed_receiver_matches, worker_claim_matches,
+    worker_receiver_authorizes, worker_receiver_token, worker_unbound_create_authorizes,
+    ReceiverAcknowledgement, ReceiverClaimPurpose, ReceiverIdentity, ReceiverRenewal,
+    ReceiverSendAction, ReceiverSendObservation, RetainedReceiver, TakeoverTarget,
+    WorkerReceiverAuthority,
 };
 use layer2_core::agent_ownership::ScopedCandidate;
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
@@ -57,12 +58,10 @@ fn authorizes_operation(claim: &OperationContext, authority: &SandboxOperationAu
                 }),
                 _ => None,
             };
-            worker_receiver_authorizes(
-                claim.lease.op_kind,
+            let Some(token) = worker_receiver_token(
                 &claim.lease.owner_member,
                 claim.owner_epoch,
                 claim.sandbox_id.as_str(),
-                retained,
                 WorkerReceiverAuthority {
                     token: SandboxOwnerToken {
                         protocol: owner.protocol,
@@ -75,12 +74,17 @@ fn authorizes_operation(claim: &OperationContext, authority: &SandboxOperationAu
                     },
                     handle: receiver.handle.as_str(),
                 },
-                || {
-                    receiver
-                        .valid_until
-                        .saturating_duration_since(Instant::now())
-                        .as_nanos()
-                },
+            ) else {
+                return false;
+            };
+            worker_receiver_authorizes(
+                claim.lease.op_kind,
+                retained,
+                token,
+                receiver
+                    .valid_until
+                    .saturating_duration_since(Instant::now())
+                    .as_nanos(),
             )
         }
         SandboxOperationAuthority::UndispatchedCreate { valid_until } => {
@@ -305,16 +309,19 @@ impl ReceiverScope {
                             );
                         }
                     };
-                    if !receiver_renewal_progress(
-                        committed.lease.lease_until_ms,
-                        refreshed.lease.lease_until_ms,
-                        || {
-                            self.placement_deadline().map_or(0, |until| {
-                                until.saturating_duration_since(placement_until).as_nanos()
-                            })
-                        },
-                    ) {
-                        return self.renewal_ended(receiver, "grant was not proved again", None);
+                    let before = committed.lease.lease_until_ms;
+                    let after = refreshed.lease.lease_until_ms;
+                    if !receiver_renewal_progress(before, after, 0) {
+                        let extension = self.placement_deadline().map_or(0, |until| {
+                            until.saturating_duration_since(placement_until).as_nanos()
+                        });
+                        if !receiver_renewal_progress(before, after, extension) {
+                            return self.renewal_ended(
+                                receiver,
+                                "grant was not proved again",
+                                None,
+                            );
+                        }
                     }
                     retry = Some(refreshed);
                 }
@@ -415,16 +422,18 @@ fn validate_renewed_receiver(
     ) {
         return None;
     }
+    let previous_remaining = previous
+        .saturating_duration_since(Instant::now())
+        .as_nanos();
+    if !receiver_window_live(previous_remaining) {
+        return None;
+    }
     renewed_receiver_deadline(
-        previous
+        previous_remaining,
+        renewed
+            .valid_until
             .saturating_duration_since(Instant::now())
             .as_nanos(),
-        || {
-            renewed
-                .valid_until
-                .saturating_duration_since(Instant::now())
-                .as_nanos()
-        },
         renewed.valid_until,
     )
 }

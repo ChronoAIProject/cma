@@ -50,8 +50,8 @@ proof fn repeated_home_ascii_bytes(length: nat)
         assert(text =~= prefix.push('a'));
         vstd::utf8::encode_utf8_push(prefix, 'a');
         let byte = vstd::utf8::encode_utf8(seq!['a']);
-        assert(byte.len() == 1) by (compute);
-        assert(byte[0] == b'a') by (compute);
+        assert(vstd::utf8::encode_utf8(seq!['a']).len() == 1) by (compute);
+        assert(vstd::utf8::encode_utf8(seq!['a'])[0] == b'a') by (compute);
         assert(byte =~= seq![b'a']);
     } else {
         assert(text =~= seq![]);

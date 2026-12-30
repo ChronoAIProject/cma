@@ -1,8 +1,8 @@
 --- a/src/receiver.rs
 +++ b/src/receiver.rs
-@@ -865,2 +865,5 @@
+@@ -1019,5 +1019,2 @@
  ) -> bool {
-+    if !valid_sandbox_owner_token(observed.token) {
-+        return true;
-+    }
-     if epoch == 0
+-    if !receiver_window_live(remaining) {
+-        return false;
+-    }
+     let observed = token.observed;

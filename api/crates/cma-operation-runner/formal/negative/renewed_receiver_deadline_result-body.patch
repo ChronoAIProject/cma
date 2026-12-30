@@ -1,7 +1,7 @@
 --- a/src/receiver.rs
 +++ b/src/receiver.rs
-@@ -945,3 +945,3 @@
+@@ -1090,3 +1090,3 @@
  ) -> Option<D> {
--    if receiver_window_live(previous_remaining) && receiver_window_live(renewed_remaining()) {
+-    if receiver_window_live(previous_remaining) && receiver_window_live(renewed_remaining) {
 +    if receiver_window_live(previous_remaining) {
          Some(deadline)

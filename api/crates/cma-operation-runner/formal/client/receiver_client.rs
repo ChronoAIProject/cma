@@ -14,8 +14,8 @@ use cma_operation_runner::receiver::{
     receiver_renewal_plan, receiver_renewal_progress, receiver_window_live, ReceiverRenewal,
     receiver_epoch_requires_binding, receiver_scope_identity_matches,
     renewed_receiver_deadline, renewed_receiver_matches, ReceiverAcknowledgement,
-    worker_receiver_authorizes, worker_unbound_create_authorizes, RetainedReceiver, WorkerReceiverAuthority,
-    cached_receiver_matches, CachedReceiver,
+    worker_receiver_authorizes, worker_receiver_token, worker_unbound_create_authorizes, RetainedReceiver, WorkerReceiverAuthority,
+    cached_receiver_has_headroom, cached_receiver_matches, CachedReceiver,
     image_rollback_read, provider_permit_replay, provider_replay_read, ImageRollbackRead, ProviderPermit, ProviderReplayRead, RollbackAnchor,
     idle_reopen_read, IdleReopenRead, receiver_operation_renews, revive_dispatch_read, revive_receiver_read, ReviveReceiverRead,
     idle_reopen_binding_matches, idle_reopen_receipt_matches, receiver_readback_plan, ReceiverReadbackPlan, receiver_native_claim_matches, ReceiverClaimIdentity, ReceiverNativeClaim, anchored_receiver_generation_matches, image_update_receiver_plan, original_receiver_launch_is_absent, ImageUpdateLaunchRead, ImageUpdateReceiverPlan, allocated_receiver_home_matches, cold_receiver_parent_matches, cooperative_retirement_eligible, displaced_lease_owned_by, drain_failure_phase, drain_outcome_to_publish, drain_revocation,
@@ -375,13 +375,13 @@ pub fn check_receiver_renewal(observed: Result<Option<u64>, u32>, retried: bool)
 }
 
 pub fn check_receiver_renewal_progress(previous: i64, refreshed: i64, extension: u128) {
-    let equal = receiver_renewal_progress(11, 11, || -> (span: u128) ensures span == 0 { 0 });
+    let equal = receiver_renewal_progress(11, 11, 0);
     assert(!equal); // checks receiver_renewal_progress_result with check_receiver_renewal_progress in receiver_cases::receiver_renewal_retry_needs_forward_progress
-    let lease = receiver_renewal_progress(11, 12, || -> (span: u128) ensures span == 0 { 0 });
+    let lease = receiver_renewal_progress(11, 12, 0);
     assert(lease);
-    let moved = receiver_renewal_progress(11, 11, || -> (span: u128) ensures span == 1 { 1 });
+    let moved = receiver_renewal_progress(11, 11, 1);
     assert(moved);
-    let retry = receiver_renewal_progress(previous, refreshed, || -> (span: u128) ensures span == extension { extension });
+    let retry = receiver_renewal_progress(previous, refreshed, extension);
     assert(retry == (previous < refreshed || extension >= 1));
 }
 
@@ -447,11 +447,11 @@ pub fn check_renewed_receiver_identity(placed: bool, pinned: ReceiverAcknowledge
 }
 
 pub fn check_renewed_receiver_deadline(previous: u128, renewed: u128, until: u64) {
-    let expired = renewed_receiver_deadline(1, || -> (span: u128) ensures span == 0 { 0 }, 11u64);
+    let expired = renewed_receiver_deadline(1, 0, 11u64);
     assert(expired is None); // checks renewed_receiver_deadline_result with check_renewed_receiver_deadline in receiver_cases::renewed_receiver_deadline_requires_both_live_windows
-    let live = renewed_receiver_deadline(1, || -> (span: u128) ensures span == 1 { 1 }, 11u64);
+    let live = renewed_receiver_deadline(1, 1, 11u64);
     assert(live == Some(11u64));
-    let result = renewed_receiver_deadline(previous, || -> (span: u128) ensures span == renewed { renewed }, until);
+    let result = renewed_receiver_deadline(previous, renewed, until);
     assert((result is Some) <==> previous >= 1 && renewed >= 1);
     assert(result is Some ==> result == Some(until));
 }
@@ -467,8 +467,8 @@ proof fn repeated_home_ascii_bytes(length: nat)
         assert(text =~= prefix.push('a'));
         vstd::utf8::encode_utf8_push(prefix, 'a');
         let byte = encode_utf8(seq!['a']);
-        assert(byte.len() == 1) by (compute);
-        assert(byte[0] == b'a') by (compute);
+        assert(encode_utf8(seq!['a']).len() == 1) by (compute);
+        assert(encode_utf8(seq!['a'])[0] == b'a') by (compute);
         assert(byte =~= seq![b'a']);
     } else {
         assert(text =~= seq![]);
@@ -503,47 +503,49 @@ pub fn check_worker_receiver_authority(operation: MajorOpKind, member: &str, epo
     let token = SandboxOwnerToken {
         protocol: 1, member: "m", epoch: 2, sandbox: "s", generation: 2, boot: "b", home,
     };
-    let malformed = worker_receiver_authorizes(MajorOpKind::ReviveSandbox, "m", 2, "s",
-        None, WorkerReceiverAuthority {
-            token: SandboxOwnerToken { home: "home", ..token }, handle: "runtime",
-        }, || -> (span: u128) ensures span == 1 { 1 });
-    assert(!malformed); // checks worker_receiver_authority_result with check_worker_receiver_authority in receiver_cases::worker_receiver_pins_the_pause_binding_and_live_owner
-    let wrong = worker_receiver_authorizes(MajorOpKind::PauseSandbox, "m", 2, "s",
+    let malformed = worker_receiver_token("m", 2, "s", WorkerReceiverAuthority {
+        token: SandboxOwnerToken { home: "home", ..token }, handle: "runtime",
+    });
+    assert(malformed is None); // checks worker_receiver_token_result with check_worker_receiver_authority in receiver_cases::worker_receiver_pins_the_pause_binding_and_live_owner
+    let check = worker_receiver_token("m", 2, "s", WorkerReceiverAuthority { token, handle: "runtime" });
+    assert(check is Some);
+    let Some(checked) = check else { return; };
+    let expired = worker_receiver_authorizes(MajorOpKind::ReviveSandbox, None, checked, 0);
+    assert(!expired); // checks worker_receiver_authority_result with check_worker_receiver_authority in receiver_cases::worker_receiver_pins_the_pause_binding_and_live_owner
+    let check = worker_receiver_token("m", 2, "s", WorkerReceiverAuthority { token, handle: "runtime" });
+    let Some(checked) = check else { return; };
+    let revive = worker_receiver_authorizes(MajorOpKind::ReviveSandbox, None, checked, 1);
+    assert(revive);
+
+    let check = worker_receiver_token("m", 2, "s", WorkerReceiverAuthority { token, handle: "runtime" });
+    let Some(checked) = check else { return; };
+    let wrong = worker_receiver_authorizes(MajorOpKind::PauseSandbox,
         Some(RetainedReceiver {
             generation: 1,
             identity: ReceiverIdentity { runtime: "runtime", boot: "b", home },
-        }),
-        WorkerReceiverAuthority { token, handle: "runtime" },
-        || -> (span: u128) ensures span == 1 { 1 });
+        }), checked, 1);
     assert(!wrong);
-    let revive = worker_receiver_authorizes(MajorOpKind::ReviveSandbox, "m", 2, "s",
-        None, WorkerReceiverAuthority { token, handle: "runtime" },
-        || -> (span: u128) ensures span == 1 { 1 });
-    assert(revive);
-    let expired = worker_receiver_authorizes(MajorOpKind::ReviveSandbox, "m", 2, "s",
-        None, WorkerReceiverAuthority { token, handle: "runtime" },
-        || -> (span: u128) ensures span == 0 { 0 });
-    assert(!expired);
 
-    let ghost expected = retained;
     let ghost actual = observed;
-    let result = worker_receiver_authorizes(operation, member, epoch, sandbox, retained, observed,
-        || -> (span: u128) ensures span == remaining { remaining });
-    assert(result ==> remaining >= 1 && epoch > 0 && actual.token.protocol == 1
+    let checked = worker_receiver_token(member, epoch, sandbox, observed);
+    assert(checked is Some ==> epoch > 0 && actual.token.protocol == 1
         && actual.token.epoch == epoch && actual.token.generation > 0
         && actual.token.sandbox@ == sandbox@ && actual.token.member@ == member@
         && actual.handle@.len() != 0 && actual.token.home.spec_bytes().len() == 43);
-    assert(result ==> actual.token.boot.spec_bytes().len() <= 128
+    assert(checked is Some ==> actual.token.boot.spec_bytes().len() <= 128
         && actual.token.member.spec_bytes().len() <= 128 && actual.token.sandbox.spec_bytes().len() <= 256);
-    assert(result ==> exists |i: int| 0 <= i < actual.token.boot@.len()
+    assert(checked is Some ==> exists |i: int| 0 <= i < actual.token.boot@.len()
         && !(#[trigger] actual.token.boot@[i]).is_whitespace());
-    assert(result && operation is PauseSandbox ==> match expected {
+    let Some(checked) = checked else { return; };
+    let ghost expected = retained;
+    let result = worker_receiver_authorizes(operation, retained, checked, remaining);
+    assert(result <==> remaining >= 1 && (!(operation is PauseSandbox) || match expected {
         None => false,
         Some(pin) => pin.generation == actual.token.generation
             && pin.identity.runtime@ == actual.handle@
             && pin.identity.boot@ == actual.token.boot@
             && pin.identity.home@ == actual.token.home@,
-    });
+    }));
 }
 
 pub fn check_worker_unbound_create(operation: MajorOpKind, target: TakeoverTarget, remaining: u128) {
@@ -575,26 +577,30 @@ fn cached_receiver_fixture(home: &str) -> (receiver: CachedReceiver<'_>)
 }
 
 pub fn check_cached_receiver(scope_epoch: u64, committed_parent: &str, candidate_parent: &str,
-    requested: CachedReceiver<'_>, cached: CachedReceiver<'_>, remaining: u128) {
+    requested: CachedReceiver<'_>, cached: CachedReceiver<'_>) {
     proof { reveal_strlit("home"); reveal_strlit("other"); }
-    let rejected = cached_receiver_matches(2, "sandbox", "sandbox", cached_receiver_fixture("home"),
-        cached_receiver_fixture("other"), || -> (span: u128) ensures span == 250_000_001 { 250_000_001 });
-    assert(!rejected);
-    let equal = cached_receiver_matches(2, "sandbox", "sandbox", cached_receiver_fixture("home"),
-        cached_receiver_fixture("home"), || -> (span: u128) ensures span == 250_000_000 { 250_000_000 });
-    assert(!equal); // checks cached_receiver_result with check_cached_receiver in receiver_cases::cached_receiver_requires_the_exact_scope_owner_and_runtime
+    let rejected = cached_receiver_matches(2, "sandbox", "sandbox",
+        cached_receiver_fixture("home"), cached_receiver_fixture("other"));
+    assert(!rejected); // checks cached_receiver_result with check_cached_receiver in receiver_cases::cached_receiver_requires_the_exact_scope_owner_and_runtime
     let accepted = cached_receiver_matches(2, "sandbox", "sandbox",
-        cached_receiver_fixture("home"), cached_receiver_fixture("home"),
-        || -> (span: u128) ensures span == 250_000_001 { 250_000_001 });
+        cached_receiver_fixture("home"), cached_receiver_fixture("home"));
     assert(accepted);
     let ghost want = requested;
     let ghost found = cached;
-    let matches = cached_receiver_matches(scope_epoch, committed_parent, candidate_parent, requested, cached,
-        || -> (span: u128) ensures span == remaining { remaining });
-    assert(matches <==> remaining > 250_000_000 && scope_epoch == want.epoch && committed_parent@ == candidate_parent@
+    let matches = cached_receiver_matches(scope_epoch, committed_parent, candidate_parent, requested, cached);
+    assert(matches <==> scope_epoch == want.epoch && committed_parent@ == candidate_parent@
         && found.member@ == want.member@ && found.epoch == want.epoch && found.sandbox@ == want.sandbox@
         && found.generation == want.generation && found.identity.runtime@ == want.identity.runtime@
         && found.identity.boot@ == want.identity.boot@ && found.identity.home@ == want.identity.home@);
+}
+
+pub fn check_cached_receiver_headroom(remaining: u128) {
+    let equal = cached_receiver_has_headroom(250_000_000);
+    assert(!equal); // checks cached_receiver_headroom_result with check_cached_receiver_headroom in receiver_cases::cached_receiver_requires_more_than_250_milliseconds
+    let next = cached_receiver_has_headroom(250_000_001);
+    assert(next);
+    let accepted = cached_receiver_has_headroom(remaining);
+    assert(accepted == (remaining > 250_000_000));
 }
 
 pub fn check_provider_replay_read(kind: MajorOpKind, phase: OpExecPhase) {

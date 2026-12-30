@@ -1,34 +1,35 @@
 use cma_operation_runner::receiver::{
     advance_receiver_server_time, allocated_receiver_home_matches,
-    anchored_receiver_generation_matches, cached_receiver_matches, cold_receiver_parent_matches,
-    cold_rollback_step, cooperative_retirement_eligible, displaced_claim_action,
-    displaced_lease_owned_by, drain_failure_phase, drain_outcome_to_publish, drain_revocation,
-    idle_reopen_binding_matches, idle_reopen_read, idle_reopen_receipt_matches,
-    image_rollback_read, image_update_grant_generation_matches, image_update_home_eligible,
-    image_update_receiver_plan, image_update_replacement_generation, matches_revive_replacement,
-    original_receiver_launch_is_absent, provider_entry, provider_permit_replay,
-    provider_replay_read, provider_startup_window_ms, provider_startup_window_required,
-    provisioning_create, provisioning_readback, receiver_challenge_admission,
-    receiver_custody_retry, receiver_epoch_requires_binding, receiver_grant_matches,
-    receiver_grant_plan, receiver_native_claim_matches, receiver_operation_expiry,
-    receiver_operation_renews, receiver_placement_renewal, receiver_readback_plan,
-    receiver_remaining_ms, receiver_renewal_plan, receiver_renewal_progress, receiver_retry_batch,
-    receiver_rollback_plan, receiver_runtime_binding, receiver_scope_identity_matches,
-    receiver_send_action, renewed_receiver_deadline, renewed_receiver_matches, require_retryable,
+    anchored_receiver_generation_matches, cached_receiver_has_headroom, cached_receiver_matches,
+    cold_receiver_parent_matches, cold_rollback_step, cooperative_retirement_eligible,
+    displaced_claim_action, displaced_lease_owned_by, drain_failure_phase,
+    drain_outcome_to_publish, drain_revocation, idle_reopen_binding_matches, idle_reopen_read,
+    idle_reopen_receipt_matches, image_rollback_read, image_update_grant_generation_matches,
+    image_update_home_eligible, image_update_receiver_plan, image_update_replacement_generation,
+    matches_revive_replacement, original_receiver_launch_is_absent, provider_entry,
+    provider_permit_replay, provider_replay_read, provider_startup_window_ms,
+    provider_startup_window_required, provisioning_create, provisioning_readback,
+    receiver_challenge_admission, receiver_custody_retry, receiver_epoch_requires_binding,
+    receiver_grant_matches, receiver_grant_plan, receiver_native_claim_matches,
+    receiver_operation_expiry, receiver_operation_renews, receiver_placement_renewal,
+    receiver_readback_plan, receiver_remaining_ms, receiver_renewal_plan,
+    receiver_renewal_progress, receiver_retry_batch, receiver_rollback_plan,
+    receiver_runtime_binding, receiver_scope_identity_matches, receiver_send_action,
+    renewed_receiver_deadline, renewed_receiver_matches, require_retryable,
     retirement_grace_elapsed, retirement_timer_action, revive_dispatch_read, revive_receiver_read,
     sandbox_worker_status, takeover_read, worker_claim_matches, worker_lease_acquisition,
-    worker_receiver_authorizes, worker_unbound_create_authorizes, CachedReceiver,
-    ChallengeAdmission, ColdRollbackEvidence, ColdRollbackRead, DisplacedClaimAction, DrainCause,
-    DrainRevocation, HandoffFailure, IdleReopenRead, ImageRollbackRead, ImageUpdateLaunchRead,
-    ImageUpdateReceiverPlan, PresentReceiver, ProviderEntry, ProviderPermit, ProviderReplayRead,
-    ReceiverAcknowledgement, ReceiverChallenge, ReceiverClaim, ReceiverClaimIdentity,
-    ReceiverClaimPurpose, ReceiverGrantCustody, ReceiverGrantObservation, ReceiverGrantPlan,
-    ReceiverGrantRefresh, ReceiverGrantStep, ReceiverGrantWindow, ReceiverIdentity,
-    ReceiverNativeClaim, ReceiverPlacementRenewal, ReceiverReadbackPlan, ReceiverRenewal,
-    ReceiverRetryBatch, ReceiverRollbackPlan, ReceiverSendAction, ReceiverSendObservation,
-    RetainedReceiver, RetirementTimerAction, ReviveFrom, ReviveReceiverRead, RollbackAnchor,
-    TakeoverRead, TakeoverTarget, WorkerLeaseAcquisition, WorkerReceiverAuthority, WorkerReclaim,
-    RETRIES_PER_PASS,
+    worker_receiver_authorizes, worker_receiver_token, worker_unbound_create_authorizes,
+    CachedReceiver, ChallengeAdmission, ColdRollbackEvidence, ColdRollbackRead,
+    DisplacedClaimAction, DrainCause, DrainRevocation, HandoffFailure, IdleReopenRead,
+    ImageRollbackRead, ImageUpdateLaunchRead, ImageUpdateReceiverPlan, PresentReceiver,
+    ProviderEntry, ProviderPermit, ProviderReplayRead, ReceiverAcknowledgement, ReceiverChallenge,
+    ReceiverClaim, ReceiverClaimIdentity, ReceiverClaimPurpose, ReceiverGrantCustody,
+    ReceiverGrantObservation, ReceiverGrantPlan, ReceiverGrantRefresh, ReceiverGrantStep,
+    ReceiverGrantWindow, ReceiverIdentity, ReceiverNativeClaim, ReceiverPlacementRenewal,
+    ReceiverReadbackPlan, ReceiverRenewal, ReceiverRetryBatch, ReceiverRollbackPlan,
+    ReceiverSendAction, ReceiverSendObservation, RetainedReceiver, RetirementTimerAction,
+    ReviveFrom, ReviveReceiverRead, RollbackAnchor, TakeoverRead, TakeoverTarget,
+    WorkerLeaseAcquisition, WorkerReceiverAuthority, WorkerReclaim, RETRIES_PER_PASS,
 };
 use cma_operation_runner::receiver::{
     native_claim_home_policy_matches, native_claim_labels_match, native_claim_policies_match,
@@ -1829,33 +1830,21 @@ fn cached_receiver_requires_the_exact_scope_owner_and_runtime() {
             home: "home",
         },
     };
-    let check = |cached| {
-        cached_receiver_matches(2, "sandbox", "sandbox", fixture(), cached, || 250_000_001)
-    };
+    let check = |cached| cached_receiver_matches(2, "sandbox", "sandbox", fixture(), cached);
     assert!(check(fixture()));
-    assert!(!cached_receiver_matches(
-        2,
-        "sandbox",
-        "sandbox",
-        fixture(),
-        fixture(),
-        || 250_000_000
-    ));
     assert!(!cached_receiver_matches(
         3,
         "sandbox",
         "sandbox",
         fixture(),
-        fixture(),
-        || panic!("scope refusal must precede the clock read")
+        fixture()
     ));
     assert!(!cached_receiver_matches(
         2,
         "sandbox",
         "other-sandbox",
         fixture(),
-        fixture(),
-        || panic!("parent refusal must precede the clock read")
+        fixture()
     ));
     for invalid in [
         CachedReceiver {
@@ -1901,6 +1890,12 @@ fn cached_receiver_requires_the_exact_scope_owner_and_runtime() {
 }
 
 #[test]
+fn cached_receiver_requires_more_than_250_milliseconds() {
+    assert!(!cached_receiver_has_headroom(250_000_000));
+    assert!(cached_receiver_has_headroom(250_000_001));
+}
+
+#[test]
 fn worker_receiver_pins_the_pause_binding_and_live_owner() {
     let home = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     let retained = || RetainedReceiver {
@@ -1924,16 +1919,16 @@ fn worker_receiver_pins_the_pause_binding_and_live_owner() {
         token,
         handle: "runtime",
     };
+    let check = |receiver| worker_receiver_token("member", 3, "sandbox", receiver);
     let pause = |receiver, live| {
-        worker_receiver_authorizes(
-            MajorOpKind::PauseSandbox,
-            "member",
-            3,
-            "sandbox",
-            Some(retained()),
-            receiver,
-            || u128::from(live),
-        )
+        check(receiver).is_some_and(|checked| {
+            worker_receiver_authorizes(
+                MajorOpKind::PauseSandbox,
+                Some(retained()),
+                checked,
+                u128::from(live),
+            )
+        })
     };
     assert!(pause(receiver(token), true));
     for altered in [
@@ -1963,24 +1958,15 @@ fn worker_receiver_pins_the_pause_binding_and_live_owner() {
     ));
     assert!(!worker_receiver_authorizes(
         MajorOpKind::PauseSandbox,
-        "member",
-        3,
-        "sandbox",
         None,
-        receiver(token),
-        || 1,
+        check(receiver(token)).unwrap(),
+        1,
     ));
 
     let revive = |token| {
-        worker_receiver_authorizes(
-            MajorOpKind::ReviveSandbox,
-            "member",
-            3,
-            "sandbox",
-            None,
-            receiver(token),
-            || 1,
-        )
+        check(receiver(token)).is_some_and(|checked| {
+            worker_receiver_authorizes(MajorOpKind::ReviveSandbox, None, checked, 1)
+        })
     };
     assert!(revive(token));
     assert!(revive(SandboxOwnerToken {
@@ -2011,15 +1997,7 @@ fn worker_receiver_pins_the_pause_binding_and_live_owner() {
         },
     ] {
         assert!(!revive(malformed));
-        assert!(!worker_receiver_authorizes(
-            MajorOpKind::ReviveSandbox,
-            "member",
-            3,
-            "sandbox",
-            None,
-            receiver(malformed),
-            || panic!("a malformed token must refuse before sampling liveness"),
-        ));
+        assert!(check(receiver(malformed)).is_none());
     }
 }
 
@@ -2099,12 +2077,9 @@ fn renewed_receiver_keeps_exact_acknowledgement_and_placement() {
 
 #[test]
 fn renewed_receiver_deadline_requires_both_live_windows() {
-    assert_eq!(renewed_receiver_deadline(1, || 1, 11), Some(11));
-    assert_eq!(renewed_receiver_deadline(1, || 0, 11), None);
-    assert_eq!(
-        renewed_receiver_deadline(0, || panic!("previous deadline expired"), 11),
-        None
-    );
+    assert_eq!(renewed_receiver_deadline(1, 1, 11), Some(11));
+    assert_eq!(renewed_receiver_deadline(1, 0, 11), None);
+    assert_eq!(renewed_receiver_deadline(0, 1, 11), None);
 }
 
 #[test]
@@ -2147,13 +2122,11 @@ fn receiver_renewal_refreshes_once_and_keeps_exact_payloads() {
 
 #[test]
 fn receiver_renewal_retry_needs_forward_progress() {
-    assert!(!receiver_renewal_progress(11, 11, || 0));
-    assert!(!receiver_renewal_progress(11, 10, || 0));
-    assert!(receiver_renewal_progress(11, 12, || panic!(
-        "the numbered lease advanced"
-    )));
-    assert!(receiver_renewal_progress(11, 11, || 1));
-    assert!(!receiver_renewal_progress(i64::MAX, i64::MIN, || 0));
+    assert!(!receiver_renewal_progress(11, 11, 0));
+    assert!(!receiver_renewal_progress(11, 10, 0));
+    assert!(receiver_renewal_progress(11, 12, 0));
+    assert!(receiver_renewal_progress(11, 11, 1));
+    assert!(!receiver_renewal_progress(i64::MAX, i64::MIN, 0));
 }
 
 #[test]

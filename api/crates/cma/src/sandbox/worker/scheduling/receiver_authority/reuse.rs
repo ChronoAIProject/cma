@@ -1,8 +1,8 @@
 use std::time::Duration;
 
 use cma_operation_runner::receiver::{
-    cached_receiver_matches, receiver_placement_renewal, receiver_window_live, CachedReceiver,
-    ReceiverIdentity, ReceiverPlacementRenewal,
+    cached_receiver_has_headroom, cached_receiver_matches, receiver_placement_renewal,
+    receiver_window_live, CachedReceiver, ReceiverIdentity, ReceiverPlacementRenewal,
 };
 use layer3_adapter::wire::v4::RuntimeIdentity;
 use layer3_adapter::RuntimeHandle;
@@ -111,12 +111,11 @@ impl ReceiverScope {
                             home: &owner.runtime.home_identity,
                         },
                     },
-                    || {
-                        receiver
-                            .valid_until
-                            .saturating_duration_since(Instant::now())
-                            .as_nanos()
-                    },
+                ) && cached_receiver_has_headroom(
+                    receiver
+                        .valid_until
+                        .saturating_duration_since(Instant::now())
+                        .as_nanos(),
                 )
             });
             reusable.then(|| slot.take()).flatten()

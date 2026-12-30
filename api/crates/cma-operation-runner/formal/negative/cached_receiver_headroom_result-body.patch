@@ -1,0 +1,7 @@
+--- a/src/receiver.rs
++++ b/src/receiver.rs
+@@ -963,3 +963,3 @@
+ pub fn cached_receiver_has_headroom(remaining: u128) -> bool {
+-    remaining > INITIAL_RECEIVER_HEADROOM_NS
++    remaining >= INITIAL_RECEIVER_HEADROOM_NS
+ }

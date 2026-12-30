@@ -1,7 +1,6 @@
 --- a/src/receiver.rs
 +++ b/src/receiver.rs
-@@ -829,3 +829,3 @@
-         && requested.identity.home == cached.identity.home
--        && remaining() > INITIAL_RECEIVER_HEADROOM_NS
-+        && remaining() >= INITIAL_RECEIVER_HEADROOM_NS
+@@ -957,3 +957,2 @@
+         && requested.identity.boot == cached.identity.boot
+-        && requested.identity.home == cached.identity.home
  }

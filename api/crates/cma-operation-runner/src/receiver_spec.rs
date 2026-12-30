@@ -94,10 +94,9 @@ pub open spec fn receiver_renewal_result<T, E>(observed: Result<Option<T>, E>, r
     }
 }
 
-#[verifier::prophetic]
-pub open spec fn receiver_renewal_progress_result<P: FnOnce() -> u128>(previous: i64,
-    refreshed: i64, placement_extension: P, retry: bool) -> bool {
-    if refreshed > previous { retry } else { receiver_sample_result(placement_extension, 0, retry) }
+pub open spec fn receiver_renewal_progress_result(previous: i64,
+    refreshed: i64, placement_extension: u128, retry: bool) -> bool {
+    retry <==> previous < refreshed || placement_extension >= 1
 }
 
 pub open spec fn receiver_placement_renewal_result<T>(placement: Option<(T, u128)>,
@@ -253,20 +252,12 @@ pub open spec fn renewed_receiver_identity_result(placed: bool, pinned: Receiver
     matched <==> placed && identity(pinned) == identity(renewed)
 }
 
-#[verifier::prophetic]
-pub open spec fn renewed_receiver_deadline_result<D, P: FnOnce() -> u128>(previous_remaining: u128,
-    renewed_remaining: P, deadline: D, result: Option<D>) -> bool {
-    if previous_remaining == 0 {
-        result is None
-    } else {
-        &&& (result is None || result == Some(deadline))
-        &&& receiver_sample_result(renewed_remaining, 0, result is Some)
+pub open spec fn renewed_receiver_deadline_result<D>(previous_remaining: u128,
+    renewed_remaining: u128, deadline: D, result: Option<D>) -> bool {
+    match result {
+        None => previous_remaining == 0 || renewed_remaining == 0,
+        Some(observed) => observed == deadline && previous_remaining >= 1 && renewed_remaining >= 1,
     }
-}
-
-#[verifier::prophetic]
-pub open spec fn receiver_sample_result<P: FnOnce() -> u128>(probe: P, minimum: u128, admitted: bool) -> bool {
-    exists |remaining: u128| #[trigger] probe.ensures((), remaining) && (admitted <==> remaining > minimum)
 }
 
 pub open spec fn receiver_window_live_result(remaining: u128, admitted: bool) -> bool {
@@ -281,10 +272,21 @@ pub open spec fn receiver_owner_matches(member: &str, epoch: u64, sandbox: &str,
     actual_owner == expected_owner && sandbox_owner_token_result(token, true) && observed.handle@.len() > 0
 }
 
-#[verifier::prophetic]
-pub open spec fn worker_receiver_authority_result<L: FnOnce() -> u128>(operation: MajorOpKind, member: &str,
-    epoch: u64, sandbox: &str, retained: Option<RetainedReceiver<'_>>,
-    observed: WorkerReceiverAuthority<'_>, remaining: L, result: bool) -> bool {
+pub closed spec fn checked_worker_receiver<'a>(checked: &WorkerReceiverToken<'a>) -> WorkerReceiverAuthority<'a> {
+    checked.observed
+}
+
+pub open spec fn worker_receiver_token_result(member: &str, epoch: u64, sandbox: &str,
+    observed: WorkerReceiverAuthority<'_>, result: Option<WorkerReceiverToken<'_>>) -> bool {
+    match result {
+        None => !receiver_owner_matches(member, epoch, sandbox, observed),
+        Some(checked) => checked_worker_receiver(&checked) == observed && receiver_owner_matches(member, epoch, sandbox, observed),
+    }
+}
+
+pub open spec fn worker_receiver_authority_result(operation: MajorOpKind,
+    retained: Option<RetainedReceiver<'_>>, checked: WorkerReceiverToken<'_>, remaining: u128, result: bool) -> bool {
+    let observed = checked_worker_receiver(&checked);
     let token = observed.token;
     let retained_matches = match retained {
         None => false,
@@ -292,12 +294,7 @@ pub open spec fn worker_receiver_authority_result<L: FnOnce() -> u128>(operation
             (token.generation, observed.handle@, token.boot@, token.home@)
             == (expected.generation, expected.identity.runtime@, expected.identity.boot@, expected.identity.home@),
     };
-    if !receiver_owner_matches(member, epoch, sandbox, observed) {
-        !result
-    } else {
-        exists |sample: u128| #[trigger] remaining.ensures((), sample)
-            && (result <==> sample > 0 && (operation is PauseSandbox ==> retained_matches))
-    }
+    result <==> remaining >= 1 && (operation is PauseSandbox ==> retained_matches)
 }
 
 pub open spec fn worker_unbound_create_result(operation: MajorOpKind, target: TakeoverTarget,
@@ -306,21 +303,17 @@ pub open spec fn worker_unbound_create_result(operation: MajorOpKind, target: Ta
         TakeoverTarget::Allocation { claim_present: false, controller_present: false })
 }
 
-pub open spec fn cached_receiver_identity(scope_epoch: u64, committed_parent: &str, candidate_parent: &str,
-    requested: CachedReceiver<'_>, cached: CachedReceiver<'_>) -> bool {
+pub open spec fn cached_receiver_result(scope_epoch: u64, committed_parent: &str, candidate_parent: &str,
+    requested: CachedReceiver<'_>, cached: CachedReceiver<'_>, result: bool) -> bool {
     let expected = (scope_epoch, requested.member@, requested.epoch, requested.sandbox@, requested.generation,
         requested.identity.runtime@, requested.identity.boot@, requested.identity.home@);
     let observed = (requested.epoch, cached.member@, cached.epoch, cached.sandbox@, cached.generation,
         cached.identity.runtime@, cached.identity.boot@, cached.identity.home@);
-    committed_parent@ == candidate_parent@ && expected == observed
+    result <==> committed_parent@ == candidate_parent@ && expected == observed
 }
 
-#[verifier::prophetic]
-pub open spec fn cached_receiver_result<P: FnOnce() -> u128>(scope_epoch: u64, committed_parent: &str,
-    candidate_parent: &str, requested: CachedReceiver<'_>, cached: CachedReceiver<'_>, remaining: P, result: bool) -> bool {
-    if cached_receiver_identity(scope_epoch, committed_parent, candidate_parent, requested, cached) {
-        receiver_sample_result(remaining, INITIAL_RECEIVER_HEADROOM_NS, result)
-    } else { !result }
+pub open spec fn cached_receiver_headroom_result(remaining: u128, result: bool) -> bool {
+    result <==> remaining >= 250_000_001
 }
 
 pub open spec fn provider_replay_read_result(kind: MajorOpKind, phase: OpExecPhase,

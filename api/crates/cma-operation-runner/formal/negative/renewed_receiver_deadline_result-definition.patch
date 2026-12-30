@@ -1,8 +1,7 @@
 --- a/src/receiver_spec.rs
 +++ b/src/receiver_spec.rs
-@@ -262,3 +262,4 @@
-         &&& (result is None || result == Some(deadline))
--        &&& receiver_sample_result(renewed_remaining, 0, result is Some)
-+        &&& (receiver_sample_result(renewed_remaining, 0, result is Some)
-+            || (result == Some(deadline) && renewed_remaining.ensures((), 0)))
+@@ -258,3 +258,3 @@
+         None => previous_remaining == 0 || renewed_remaining == 0,
+-        Some(observed) => observed == deadline && previous_remaining >= 1 && renewed_remaining >= 1,
++        Some(observed) => observed == deadline && previous_remaining >= 1,
      }

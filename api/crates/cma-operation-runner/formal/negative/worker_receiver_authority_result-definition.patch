@@ -1,7 +1,8 @@
 --- a/src/receiver_spec.rs
 +++ b/src/receiver_spec.rs
-@@ -295,3 +295,3 @@
-     if !receiver_owner_matches(member, epoch, sandbox, observed) {
--        !result
-+        !result || operation is ReviveSandbox
-     } else {
+@@ -296,3 +296,4 @@
+     };
+-    result <==> remaining >= 1 && (operation is PauseSandbox ==> retained_matches)
++    let exact_pause = operation is PauseSandbox ==> retained_matches;
++    (result ==> exact_pause) && (remaining >= 1 && exact_pause ==> result)
+ }
