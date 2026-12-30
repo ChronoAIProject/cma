@@ -1,5 +1,5 @@
 --- a/src/fenced_timeout/driver_spec.rs
 +++ b/src/fenced_timeout/driver_spec.rs
-@@ -78 +78 @@
+@@ -78,1 +78,1 @@
 -    &&& (0 < distance <= i64::MAX as int ==> result as int == distance)
 +    &&& true

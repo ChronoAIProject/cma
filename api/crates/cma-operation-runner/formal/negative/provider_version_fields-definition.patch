@@ -1,5 +1,5 @@
 --- a/src/fenced_timeout/context_spec.rs
 +++ b/src/fenced_timeout/context_spec.rs
-@@ -29 +29 @@
+@@ -29,1 +29,1 @@
 -    fields.0@ == record.uid@ && fields.1@ == record.resource_version@
 +    fields.0@ == record.uid@

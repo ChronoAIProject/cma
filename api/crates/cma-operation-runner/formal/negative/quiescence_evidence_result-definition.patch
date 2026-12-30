@@ -1,8 +1,8 @@
 --- a/src/fenced_timeout/driver_spec.rs
 +++ b/src/fenced_timeout/driver_spec.rs
-@@ -53 +53 @@
+@@ -53,1 +53,1 @@
 -    published <==> ctx.lease.phase is FencingRollback
 +    ctx.lease.phase is Executing || (published <==> ctx.lease.phase is FencingRollback
-@@ -56 +56 @@
+@@ -56,1 +56,1 @@
 -        && physical_finality(ctx, observation)
 +        && physical_finality(ctx, observation))

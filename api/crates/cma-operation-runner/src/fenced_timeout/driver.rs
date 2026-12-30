@@ -89,7 +89,7 @@ impl QuiescenceProof {
         &self.0
     }
 
-    // formal: core — Derive the existing opaque effect key only in the fencing phase, then check all exact evidence against that key. | quiescence_evidence_matches
+    // formal: core — Derive the existing opaque effect key only in the fencing phase, then check all exact evidence against that key. | fenced_timeout::driver::quiescence_evidence_matches
     pub fn matches(&self, ctx: &OperationContext) -> bool {
         let Some(key) = rollback_phase(ctx.lease.phase).then(|| ctx.quiescence_key()) else {
             return false;

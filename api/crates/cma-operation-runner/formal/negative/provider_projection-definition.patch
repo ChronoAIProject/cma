@@ -1,5 +1,5 @@
 --- a/src/fenced_timeout/context_spec.rs
 +++ b/src/fenced_timeout/context_spec.rs
-@@ -40 +40 @@
+@@ -40,1 +40,1 @@
 -    stored_object_frame(raw) == provider_object_frame(observed)
 +    raw is None || stored_object_frame(raw) == provider_object_frame(observed)
