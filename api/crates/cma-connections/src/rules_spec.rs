@@ -1,5 +1,25 @@
 verus! {
 
+pub open spec fn provenance_read_rule<T>(
+    observed: Result<T, ProvenanceReadError>, result: Result<T, ConnectionError>,
+) -> bool {
+    &&& (result is Ok) <==> (observed is Ok)
+    &&& (result is Ok) ==> result->Ok_0 == observed->Ok_0
+    &&& (result == Err(ConnectionError::NotFound)) <==> (observed == Err(ProvenanceReadError::Missing))
+    &&& (result == Err(ConnectionError::Unavailable)) <==> (observed == Err(ProvenanceReadError::Unavailable))
+}
+
+pub open spec fn access_request_read_rule<T>(
+    observed: Result<T, AccessRequestReadError>, result: Result<T, ConnectionError>,
+) -> bool {
+    &&& (result is Ok) <==> (observed is Ok)
+    &&& (result is Ok) ==> result->Ok_0 == observed->Ok_0
+    &&& (result == Err(ConnectionError::NotFound)) <==> (observed == Err(AccessRequestReadError::NotFound))
+    &&& (result == Err(ConnectionError::Changed)) <==> (observed == Err(AccessRequestReadError::Conflict))
+    &&& (result == Err(ConnectionError::Forbidden)) <==> (observed == Err(AccessRequestReadError::Forbidden))
+    &&& (result == Err(ConnectionError::Unavailable)) <==> (observed == Err(AccessRequestReadError::Unavailable))
+}
+
 pub open spec fn wire(result: (u16, &'static str, &'static str), status: u16, code: &'static str, detail: &'static str) -> bool {
     result.0 == status && result.1@ == code@ && result.2@ == detail@
 }
@@ -900,6 +920,36 @@ pub open spec fn row_labels_rule(
     &&& (mode is Hosted) ==> result.connection_mode@ == "hosted"@
     &&& (mode is Manual) ==> result.connection_mode@ == "manual"@
     &&& (mode is Unknown) ==> result.connection_mode@ == "unknown"@
+}
+
+pub open spec fn observed_repository_binding_rule(
+    observed: &RepositoryBindingObservations,
+    agent_generation: Option<u64>,
+    sandbox_active: bool,
+    selection: Option<BindingCandidate<'_>>,
+    service: &str,
+    result: BindingProgress<'_>,
+) -> bool {
+    let eligible = agent_generation is Some
+        && observed.runtime_generation == agent_generation
+        && observed.scope_runtime_matches != Some(false)
+        && !observed.operation_in_flight && observed.sandbox_valid
+        && observed.managed && observed.credential_valid;
+    let has_selection = selection is Some && selection->Some_0.service@ == service@;
+    &&& !eligible ==> result is Unknown
+    &&& (result is Unselected) <==> (eligible && !has_selection)
+    &&& (eligible && has_selection) ==> {
+        let chosen = selection->Some_0;
+        let generation = observed.current_generation;
+        let delivered = sandbox_active && observed.delivered && !observed.pending
+            && generation == Some(observed.key_generation)
+            && observed.generation_floor < observed.key_generation;
+        let scheduled = sandbox_active && (observed.pending || observed.rotation_needed);
+        binding_progress_rule(
+            chosen.in_scope, chosen.connection,
+            if delivered { generation } else { None }, chosen.revision, scheduled, result,
+        )
+    }
 }
 
 }

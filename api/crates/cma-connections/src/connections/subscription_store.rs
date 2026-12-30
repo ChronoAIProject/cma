@@ -1,9 +1,9 @@
 use std::{borrow::Borrow, time::SystemTime};
 
-use layer2_core::SubjectId;
-use layer3_adapter::ingress_budget::{
+use cma_sandbox_adapter::ingress_budget::{
     AdmittedError, AdmittedOperation, IngressOwnershipPolicy, SharedOwned,
 };
+use cma_types::{BrokerHandoffState, SubjectId};
 
 use cma_auth::SecretValue;
 
@@ -24,7 +24,7 @@ pub type PendingLogin = crate::rules::PendingLogin<
     DeviceLogin,
     SystemTime,
     String,
-    layer2_core::trigger_domain::BrokerHandoffState,
+    BrokerHandoffState,
 >;
 
 #[derive(Debug, Clone)]

@@ -13,6 +13,44 @@ pub enum ConnectionError {
     Changed,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProvenanceReadError {
+    Missing,
+    Unavailable,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures provenance_read_rule(observed, result)))]
+pub fn provenance_read<T>(observed: Result<T, ProvenanceReadError>) -> Result<T, ConnectionError> {
+    match observed {
+        Ok(provenance) => Ok(provenance),
+        Err(ProvenanceReadError::Missing) => Err(ConnectionError::NotFound),
+        Err(ProvenanceReadError::Unavailable) => Err(ConnectionError::Unavailable),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AccessRequestReadError {
+    NotFound,
+    Conflict,
+    Forbidden,
+    Unavailable,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures access_request_read_rule(observed, result)))]
+pub fn access_request_read<T>(
+    observed: Result<T, AccessRequestReadError>,
+) -> Result<T, ConnectionError> {
+    match observed {
+        Ok(services) => Ok(services),
+        Err(AccessRequestReadError::NotFound) => Err(ConnectionError::NotFound),
+        Err(AccessRequestReadError::Conflict) => Err(ConnectionError::Changed),
+        Err(AccessRequestReadError::Forbidden) => Err(ConnectionError::Forbidden),
+        Err(AccessRequestReadError::Unavailable) => Err(ConnectionError::Unavailable),
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures problem_rule(error, result)))]
 pub fn problem(error: ConnectionError) -> (u16, &'static str, &'static str) {
     match error {
@@ -999,6 +1037,86 @@ pub fn binding_runtime_matches(
     scope: Option<bool>,
 ) -> bool {
     provisioned.is_some() && provisioned == agent && scope != Some(false)
+}
+
+/// Read-only Sandbox and credential observations for the repository report.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct RepositoryBindingObservations {
+    pub runtime_generation: Option<u64>,
+    pub scope_runtime_matches: Option<bool>,
+    pub operation_in_flight: bool,
+    pub sandbox_valid: bool,
+    pub managed: bool,
+    pub credential_valid: bool,
+    pub delivered: bool,
+    pub pending: bool,
+    pub current_generation: Option<u64>,
+    pub generation_floor: u64,
+    pub key_generation: u64,
+    pub rotation_needed: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct BindingCandidate<'a> {
+    pub service: &'a str,
+    pub connection: &'a str,
+    pub in_scope: bool,
+    pub revision: u64,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures observed_repository_binding_rule(observed, agent_generation, sandbox_active, selection, service, result)))]
+pub fn observed_repository_binding<'a>(
+    observed: &RepositoryBindingObservations,
+    agent_generation: Option<u64>,
+    sandbox_active: bool,
+    selection: Option<BindingCandidate<'a>>,
+    service: &str,
+) -> BindingProgress<'a> {
+    let runtime_matches = binding_runtime_matches(
+        observed.runtime_generation,
+        agent_generation,
+        observed.scope_runtime_matches,
+    );
+    let eligible_sandbox =
+        runtime_matches && !observed.operation_in_flight && observed.sandbox_valid;
+    let active = eligible_sandbox && sandbox_active;
+    let selected = match selection {
+        Some(chosen) if chosen.service == service => {
+            let confirmed_generation = match observed.current_generation {
+                Some(generation)
+                    if delivered_generation(
+                        active,
+                        observed.delivered,
+                        observed.pending,
+                        generation,
+                        observed.generation_floor,
+                        observed.key_generation,
+                    ) =>
+                {
+                    Some(generation)
+                }
+                _ => None,
+            };
+            Some(BindingSelection {
+                connection: chosen.connection,
+                in_scope: chosen.in_scope,
+                confirmed_generation,
+                revision: chosen.revision,
+                rotation_scheduled: active && (observed.rotation_needed || observed.pending),
+            })
+        }
+        _ => None,
+    };
+    repository_binding(
+        BindingSandbox {
+            runtime_matches,
+            operation_in_flight: observed.operation_in_flight,
+            valid: observed.sandbox_valid,
+        },
+        observed.managed,
+        observed.credential_valid,
+        selected,
+    )
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

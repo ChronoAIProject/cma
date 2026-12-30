@@ -73,15 +73,13 @@ impl NyxidServiceConnectionBroker {
         &self,
         owner: &SubjectId,
         repository: &AgentLifecycleRepository,
+        need: GitHubRepositoryNeed,
         retained_connection: Option<&str>,
         pinned_commit: Option<&str>,
     ) -> GitHubRepositoryCheck {
         let deadline = Instant::now() + PROVIDER_HTTP_TIMEOUT;
         timeout_at(deadline, async {
             let credential = self.credential(owner).await?;
-            let need = repository
-                .operation
-                .unwrap_or(GitHubRepositoryNeed::PrivateRepositoryRead);
             let observed = self
                 .transport()
                 .github_owner_repository(

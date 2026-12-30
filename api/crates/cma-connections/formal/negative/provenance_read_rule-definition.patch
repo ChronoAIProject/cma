@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -8,3 +8,3 @@
+     &&& (result == Err(ConnectionError::NotFound)) <==> (observed == Err(ProvenanceReadError::Missing))
+-    &&& (result == Err(ConnectionError::Unavailable)) <==> (observed == Err(ProvenanceReadError::Unavailable))
++    &&& (observed == Err(ProvenanceReadError::Unavailable)) ==> (result is Err)
+ }
