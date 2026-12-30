@@ -4,6 +4,7 @@ use layer2_core::sandbox::store::SandboxStoreError;
 pub mod active_proof;
 pub mod adoption_pressure;
 pub mod audit_command;
+pub mod capture_points;
 mod codec;
 #[cfg(test)]
 mod codec_tests;
