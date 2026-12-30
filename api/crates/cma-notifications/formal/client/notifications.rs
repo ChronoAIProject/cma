@@ -29,15 +29,20 @@ pub fn check_withdraw_key_fields() {
 pub fn check_admin_withdrawal_request() {
     proof {
         use vstd::utf8::encode_utf8;
-        reveal_strlit("!");
-        reveal_strlit(" ");
+        reveal_strlit("a");
+        reveal_strlit("");
         reveal_strlit("first");
         reveal_strlit("inbox_sequence");
-        assert(encode_utf8("!"@) =~= seq![33u8]) by (compute);
-        assert(encode_utf8(" "@) =~= seq![32u8]) by (compute);
+        assert("a"@ =~= seq!['a']);
+        assert(encode_utf8(seq!['a']).len() == 1) by (compute);
+        assert('a' as u32 == 97);
+        assert((97u32 & 127) as u8 == b'a') by (bit_vector);
+        assert(encode_utf8(seq!['a'])[0] == b'a') by (compute);
+        assert(encode_utf8("a"@) =~= seq![b'a']);
+        assert(encode_utf8(""@).len() == 0) by (compute);
     }
-    let request = AdminWithdrawal { actor: "ada", key: "!", item: "first", now_millis: 55 };
-    let bad_key = AdminWithdrawal { key: " ", ..request };
+    let request = AdminWithdrawal { actor: "ada", key: "a", item: "first", now_millis: 55 };
+    let bad_key = AdminWithdrawal { key: "", ..request };
     let allocator = AdminWithdrawal { item: "inbox_sequence", ..request };
     let accepted = plan_admin_withdrawal(true, request);
     let forbidden = plan_admin_withdrawal(false, bad_key);
