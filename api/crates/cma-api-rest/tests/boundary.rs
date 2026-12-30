@@ -692,6 +692,86 @@ async fn capacity_recovery_rejects_scoped_credentials_and_foreign_request_identi
 }
 
 #[test]
+fn activity_cursor_binds_the_filter_and_preserves_the_exact_position() {
+    use cma_api_rest::{
+        activity_cursor_evidence, activity_cursor_position, activity_filter_query, ActivityCursor,
+    };
+    use cma_types::{ActivityAction, ActivityChannel, ActivityQuery, ActivityResult, SubjectId};
+
+    let query = ActivityQuery {
+        actor: Some(SubjectId::new("operator")),
+        action: Some(ActivityAction::Read),
+        result: Some(ActivityResult::Refused),
+        channel: Some(ActivityChannel::Web),
+        recorded_from: Some("2026-01-01T00:00:00Z".into()),
+        recorded_before: Some("2026-02-01T00:00:00Z".into()),
+        exclude_successful_reads: true,
+        requests_only: true,
+        limit: 2,
+        cursor: Some("123:act_fixture".into()),
+    };
+    assert_eq!(
+        activity_filter_query(query.clone()),
+        ActivityQuery {
+            limit: 50,
+            cursor: None,
+            ..query.clone()
+        },
+    );
+    let cursor = "v2:filtré:123:act_fixture";
+    assert_eq!(
+        activity_cursor_evidence(cursor.as_bytes()),
+        ActivityCursor::Versioned {
+            binding: "filtré".as_bytes(),
+            position_start: 11,
+        },
+    );
+    assert_eq!(
+        activity_cursor_position(
+            &query,
+            "filtré".as_bytes(),
+            activity_cursor_evidence(cursor.as_bytes()),
+        ),
+        Some(11),
+    );
+    assert_eq!(
+        activity_cursor_position(
+            &query,
+            b"other",
+            activity_cursor_evidence(cursor.as_bytes())
+        ),
+        None,
+    );
+    assert_eq!(
+        activity_cursor_evidence(b"v2::"),
+        ActivityCursor::Versioned {
+            binding: b"",
+            position_start: 4
+        },
+    );
+    assert_eq!(
+        activity_cursor_evidence(b"v2:binding"),
+        ActivityCursor::Malformed
+    );
+    assert_eq!(
+        activity_cursor_evidence(b"V2:binding:"),
+        ActivityCursor::Legacy
+    );
+    assert_eq!(
+        activity_cursor_position(&query, b"", ActivityCursor::Legacy),
+        None
+    );
+    assert_eq!(
+        activity_cursor_position(&ActivityQuery::default(), b"", ActivityCursor::Legacy),
+        Some(0),
+    );
+    assert_eq!(
+        activity_cursor_position(&ActivityQuery::default(), b"", ActivityCursor::Malformed),
+        None,
+    );
+}
+
+#[test]
 fn native_endpoint_requires_canonical_authority_and_local_plain_http() {
     use cma_api_rest::{native_endpoint_allowed, NativeEndpointFacts};
 

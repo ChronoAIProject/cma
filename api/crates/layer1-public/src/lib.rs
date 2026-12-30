@@ -133,9 +133,9 @@ use cma_api_rest::{
 };
 #[cfg(test)]
 use cma_api_rest::{
-    native_endpoint_allowed, owner_redemption_allowed, recovery_command_result,
-    recovery_credential_allowed, recovery_request_allowed, retain_recovery_deadline,
-    NativeEndpointFacts, ResourceCredentialClass,
+    activity_cursor_evidence, activity_cursor_position, activity_filter_query, native_endpoint_allowed,
+    owner_redemption_allowed, recovery_command_result, recovery_credential_allowed,
+    recovery_request_allowed, retain_recovery_deadline, NativeEndpointFacts, ResourceCredentialClass,
 };
 #[cfg(test)]
 use cma_api_rest::{

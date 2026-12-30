@@ -1,0 +1,8 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -250,3 +250,4 @@
+     };
+-    &&& (result.is_some() <==> (evidence is Legacy && legacy) || versioned_position.is_some())
++    &&& (evidence is Legacy ==> (result.is_some() <==> legacy))
++    &&& (evidence is Malformed ==> result.is_none())
+     &&& (result.is_some() && evidence is Legacy ==> result == Some(0))

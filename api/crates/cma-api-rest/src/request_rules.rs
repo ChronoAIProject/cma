@@ -1,6 +1,9 @@
 //! Policy over values extracted from HTTP request parts.
 
-use cma_types::{resource_access::ResourceActor, Authorization, Caller, SubjectId};
+use cma_types::{
+    resource_access::ResourceActor, ActivityQuery, Authorization, Caller, SubjectId,
+    DEFAULT_ACTIVITY_LIMIT,
+};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -394,6 +397,73 @@ pub fn retain_recovery_deadline<T>(
         Some((_, true)) => Err(RecoveryDeadlineExpired),
         Some((deadline, false)) => Ok(Some(deadline)),
         None => Ok(None),
+    }
+}
+
+/// Use every activity filter when identifying a page, ignoring only its size and cursor.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures activity_filter_query_rule(query, result)))]
+pub fn activity_filter_query(mut query: ActivityQuery) -> ActivityQuery {
+    query.limit = DEFAULT_ACTIVITY_LIMIT;
+    query.cursor = None;
+    query
+}
+
+/// Cursor evidence before checking it against the current activity filters.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ActivityCursor<'a> {
+    Legacy,
+    Versioned { binding: &'a [u8], position_start: usize },
+    Malformed,
+}
+
+/// Read the exact binding and position boundary of a versioned activity cursor.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures activity_cursor_evidence_rule(cursor@, result)))]
+pub fn activity_cursor_evidence(cursor: &[u8]) -> ActivityCursor<'_> {
+    if cursor.len() < 3 || cursor[0] != b'v' || cursor[1] != b'2' || cursor[2] != b':' {
+        return ActivityCursor::Legacy;
+    }
+    let mut end = 3;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant 3 <= end <= cursor.len(),
+            activity_cursor_versioned(cursor@),
+            forall|i: int| 3 <= i < end ==> #[trigger] cursor@[i] != b':',
+        decreases cursor.len() - end
+    ))]
+    while end < cursor.len() {
+        if cursor[end] == b':' {
+            return ActivityCursor::Versioned {
+                binding: &cursor[3..end],
+                position_start: end + 1,
+            };
+        }
+        end += 1;
+    }
+    ActivityCursor::Malformed
+}
+
+/// Select the original cursor position only when the current activity query permits it.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures activity_cursor_position_rule(
+    *query, filter@, evidence, result
+)))]
+pub fn activity_cursor_position(
+    query: &ActivityQuery,
+    filter: &[u8],
+    evidence: ActivityCursor<'_>,
+) -> Option<usize> {
+    match evidence {
+        ActivityCursor::Versioned { binding, position_start }
+            if crate::entity_tag_equal(binding, filter) => Some(position_start),
+        ActivityCursor::Legacy
+            if !query.requests_only
+                && query.channel.is_none()
+                && query.result.is_none()
+                && query.recorded_from.is_none()
+                && query.recorded_before.is_none() =>
+        {
+            Some(0)
+        }
+        _ => None,
     }
 }
 

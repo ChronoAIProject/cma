@@ -202,6 +202,57 @@ pub open spec fn recovery_request_rule(
     result <==> (evidence_valid && path == agent)
 }
 
+pub open spec fn activity_filter_query_rule(query: ActivityQuery, result: ActivityQuery) -> bool {
+    &&& result.actor == query.actor
+    &&& result.action == query.action
+    &&& result.result == query.result
+    &&& result.channel == query.channel
+    &&& result.recorded_from == query.recorded_from
+    &&& result.recorded_before == query.recorded_before
+    &&& result.exclude_successful_reads == query.exclude_successful_reads
+    &&& result.requests_only == query.requests_only
+    &&& result.limit == 50
+    &&& result.cursor.is_none()
+}
+
+pub open spec fn activity_cursor_versioned(cursor: Seq<u8>) -> bool {
+    cursor.len() >= 3 && cursor[0] == b'v' && cursor[1] == b'2' && cursor[2] == b':'
+}
+
+pub open spec fn activity_cursor_separator(cursor: Seq<u8>, index: int) -> bool {
+    3 <= index < cursor.len() && cursor[index] == b':'
+        && (forall|i: int| 3 <= i < index ==> #[trigger] cursor[i] != b':')
+}
+
+pub open spec fn activity_cursor_evidence_rule(cursor: Seq<u8>, result: ActivityCursor) -> bool {
+    &&& (result is Legacy <==> !activity_cursor_versioned(cursor))
+    &&& (result is Malformed <==> activity_cursor_versioned(cursor)
+        && !(exists|i: int| 3 <= i < cursor.len() && #[trigger] cursor[i] == b':'))
+    &&& match result {
+        ActivityCursor::Versioned { binding, position_start } => {
+            let index = position_start as int - 1;
+            activity_cursor_versioned(cursor) && activity_cursor_separator(cursor, index)
+                && binding@ == cursor.subrange(3, index)
+        },
+        _ => true,
+    }
+}
+
+pub open spec fn activity_cursor_position_rule(
+    query: ActivityQuery, filter: Seq<u8>, evidence: ActivityCursor, result: Option<usize>,
+) -> bool {
+    let legacy = !query.requests_only && query.channel.is_none() && query.result.is_none()
+        && query.recorded_from.is_none() && query.recorded_before.is_none();
+    let versioned_position = match evidence {
+        ActivityCursor::Versioned { binding, position_start } if binding@ == filter =>
+            Some(position_start),
+        _ => None,
+    };
+    &&& (result.is_some() <==> (evidence is Legacy && legacy) || versioned_position.is_some())
+    &&& (result.is_some() && evidence is Legacy ==> result == Some(0))
+    &&& (versioned_position.is_some() ==> result == versioned_position)
+}
+
 pub open spec fn native_endpoint_rule(facts: NativeEndpointFacts, result: bool) -> bool {
     let destination = facts.bytes <= 2048 && facts.canonical && facts.has_host;
     let transport = facts.https || facts.http && facts.loopback;

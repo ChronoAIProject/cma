@@ -447,6 +447,79 @@ pub fn check_recovery_deadline<T>(value: T) {
     assert(expired.is_err() && unbounded.is_ok() && unbounded.unwrap().is_none());
 }
 
+pub fn check_activity_filter_query(query: cma_types::ActivityQuery) {
+    use cma_api_rest::activity_filter_query;
+    use cma_types::{ActivityAction, ActivityChannel, ActivityQuery, ActivityResult};
+
+    let ghost original = query;
+    let binding = activity_filter_query(query);
+    assert(binding.actor == original.actor && binding.action == original.action); // checks activity_filter_query_rule with check_activity_filter_query in activity_cursor_binds_the_filter_and_preserves_the_exact_position
+    assert(binding.result == original.result && binding.channel == original.channel);
+    assert(binding.recorded_from == original.recorded_from && binding.recorded_before == original.recorded_before);
+    assert(binding.requests_only == original.requests_only && binding.exclude_successful_reads == original.exclude_successful_reads);
+    assert(binding.limit == 50 && binding.cursor.is_none());
+
+    let mut example = ActivityQuery::default();
+    example.action = Some(ActivityAction::Read);
+    example.channel = Some(ActivityChannel::Web);
+    example.result = Some(ActivityResult::Refused);
+    example.requests_only = true;
+    example.limit = 200;
+    let actual = activity_filter_query(example);
+    assert(actual.action == Some(ActivityAction::Read) && actual.channel == Some(ActivityChannel::Web));
+    assert(actual.result == Some(ActivityResult::Refused) && actual.requests_only);
+    assert(actual.limit == 50 && actual.cursor.is_none());
+}
+
+pub fn check_activity_cursor_evidence(cursor: &[u8]) {
+    use cma_api_rest::{activity_cursor_evidence, ActivityCursor};
+
+    let evidence = activity_cursor_evidence(cursor);
+    match evidence {
+        ActivityCursor::Versioned { binding, position_start } => {
+            assert(binding@ == cursor@.subrange(3, position_start as int - 1)); // checks activity_cursor_evidence_rule with check_activity_cursor_evidence in activity_cursor_binds_the_filter_and_preserves_the_exact_position
+            assert(4 <= position_start <= cursor@.len());
+            assert(cursor@[position_start as int - 1] == b':');
+            assert(forall|i: int| 3 <= i < position_start as int - 1 ==> #[trigger] cursor@[i] != b':');
+        }
+        ActivityCursor::Legacy => {
+            assert(cursor@.len() < 3 || cursor@[0] != b'v' || cursor@[1] != b'2' || cursor@[2] != b':');
+        }
+        ActivityCursor::Malformed => {
+            assert(forall|i: int| 3 <= i < cursor@.len() ==> #[trigger] cursor@[i] != b':');
+        }
+    }
+
+    let position = activity_cursor_evidence(&[b'v', b'2', b':', b':', b'p']);
+    assert(match position {
+        ActivityCursor::Versioned { binding, position_start } => binding@.len() == 0 && position_start == 4,
+        _ => false,
+    });
+    let malformed = activity_cursor_evidence(&[b'v', b'2', b':']);
+    assert(malformed is Malformed);
+}
+
+pub fn check_activity_cursor_position(query: &cma_types::ActivityQuery, filter: &[u8], binding: &[u8], start: usize) {
+    use cma_api_rest::{activity_cursor_position, ActivityCursor};
+    use cma_types::ActivityQuery;
+
+    let versioned = activity_cursor_position(query, filter, ActivityCursor::Versioned { binding, position_start: start });
+    assert(binding@ == filter@ ==> versioned == Some(start));
+    assert(binding@ != filter@ ==> versioned.is_none()); // checks activity_cursor_position_rule with check_activity_cursor_position in activity_cursor_binds_the_filter_and_preserves_the_exact_position
+    let legacy = activity_cursor_position(query, filter, ActivityCursor::Legacy);
+    assert(legacy.is_some() ==> legacy == Some(0) && !query.requests_only
+        && query.channel.is_none() && query.result.is_none()
+        && query.recorded_from.is_none() && query.recorded_before.is_none());
+
+    let mut example = ActivityQuery::default();
+    let open = activity_cursor_position(&example, &[b'a'], ActivityCursor::Legacy);
+    assert(open == Some(0));
+    example.requests_only = true;
+    let refused = activity_cursor_position(&example, &[b'a'], ActivityCursor::Legacy);
+    let matched = activity_cursor_position(&example, &[b'a'], ActivityCursor::Versioned { binding: &[b'a'], position_start: 5 });
+    assert(refused.is_none() && matched == Some(5));
+}
+
 pub fn check_native_endpoint(facts: cma_api_rest::NativeEndpointFacts) {
     use cma_api_rest::{native_endpoint_allowed, NativeEndpointFacts};
 
