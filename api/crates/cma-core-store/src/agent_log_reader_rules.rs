@@ -1869,3 +1869,26 @@ pub fn classify_preparation_admission(
         },
     }
 }
+
+/// An encoded batch can only be applied to the captured Agent and head.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures publication_batch_binding(batch, head, r)))]
+pub fn publication_batch_matches(batch: (&str, &str, i64), head: (&str, &str, i64)) -> bool {
+    batch.0 == head.0 && batch.1 == head.1 && batch.2 == head.2
+}
+
+/// A publication operation names its sealed prefix with an exact leaf span.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures publication_seal_input(operation_bytes, generic, leaf_bytes, count, r)))]
+pub fn publication_seal_input_allowed(
+    operation_bytes: usize,
+    generic: bool,
+    leaf_bytes: Option<i64>,
+    count: i64,
+) -> bool {
+    operation_bytes != 0 && operation_bytes <= 512 && generic && leaf_bytes == count.checked_mul(32)
+}
+
+/// The fully serialized BSON seal must fit the retained record cap.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures publication_seal_size(bytes, cap, r)))]
+pub fn publication_seal_size_fits(bytes: usize, cap: usize) -> bool {
+    bytes <= cap
+}

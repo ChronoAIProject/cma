@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -807,3 +807,3 @@
+     };
+-    result == (generic && 1 <= operation_bytes <= 512 && exact)
++    result ==> (generic && 1 <= operation_bytes <= 512 && exact)
+ }

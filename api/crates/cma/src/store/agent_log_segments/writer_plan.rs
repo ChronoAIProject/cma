@@ -3,24 +3,24 @@
 use layer2_core::sandbox::{store::SandboxStoreError, AgentLogEntry, AgentLogKind};
 use mongodb::bson::{self, Binary, RawDocumentBuf};
 
-use super::{corrupt, digest, Head, Seal, MAX_BYTES, MAX_SEAL_BYTES, MAX_SEQUENCE};
+#[cfg(test)]
+use super::digest;
+use super::{corrupt, Head, MAX_BYTES, MAX_SEQUENCE};
 #[cfg(test)]
 use crate::store::agent_log::log_document;
 use crate::store::agent_log_codec::turn_log_document;
 use crate::store::agent_log_integrity::{ensure_append_batch_size, AppendCapacity};
 
-const NORMAL_COUNT: i64 = 10_000;
-const NORMAL_BYTES: i64 = 64 * 1024 * 1024;
 const STOP_COUNT: i64 = NORMAL_COUNT + 64;
 const STOP_BYTES: i64 = NORMAL_BYTES + crate::store::agent_log_integrity::STOP_RESERVE_BYTES as i64;
 const DOCUMENT_BYTES: usize = 16 * 1024 * 1024;
 
 use cma_core_store::agent_log_storage::publication_plan::{
-    advance_head, advance_sealed_head, choose_rollover, fits_capacity, rollover_source_matches,
-    RolloverDecision, RolloverFacts,
+    fits_capacity, plan_publication, PublicationBatch, PublicationCapacity,
+    NORMAL_PUBLICATION_BYTES as NORMAL_BYTES, NORMAL_PUBLICATION_COUNT as NORMAL_COUNT,
 };
 pub(super) use cma_core_store::agent_log_storage::publication_plan::{
-    RolloverPermission, SourceFormat,
+    PublicationPlan, RolloverPermission, SourceFormat,
 };
 
 pub(super) struct EncodedBatch {
@@ -88,11 +88,6 @@ impl EncodedBatch {
     }
 }
 
-pub(super) struct PublicationPlan {
-    pub head: Head,
-    pub seal: Option<Seal>,
-}
-
 pub(super) fn plan(
     current: &Head,
     leaves: Binary,
@@ -102,52 +97,24 @@ pub(super) fn plan(
     source: SourceFormat,
     operation_key: &str,
 ) -> Result<PublicationPlan, SandboxStoreError> {
-    current.validate()?;
-    if batch.agent_id != current.agent_id
-        || batch.incarnation != current.incarnation
-        || batch.expected_seq != current.last_seq
-    {
-        return Err(SandboxStoreError::SequenceConflict);
-    }
-    if operation_key.is_empty()
-        || operation_key.len() > 512
-        || leaves.subtype != mongodb::bson::spec::BinarySubtype::Generic
-        || i64::try_from(leaves.bytes.len()).ok() != current.active_count.checked_mul(32)
-        || !rollover_source_matches(source, permission, current.active_ordinal)
-    {
-        return Err(corrupt());
-    }
-    let rollover = match choose_rollover(RolloverFacts {
-        source,
+    plan_publication(
+        current,
+        leaves,
+        PublicationBatch {
+            agent_id: &batch.agent_id,
+            incarnation: &batch.incarnation,
+            expected_seq: batch.expected_seq,
+            count: batch.count(),
+            encoded_bytes: batch.encoded_bytes,
+        },
+        PublicationCapacity {
+            limits: limits(capacity_class),
+            terminal: capacity_class != AppendCapacity::Normal,
+        },
         permission,
-        whole_fits: fits(0, 0, batch, capacity_class),
-        legacy_full: current.active_count >= NORMAL_COUNT || current.active_bytes >= NORMAL_BYTES,
-        active_fits: fits(
-            current.active_count,
-            current.active_bytes,
-            batch,
-            capacity_class,
-        ),
-        batch_empty: batch.rows.is_empty(),
-        active_empty: current.active_count == 0,
-        terminal: capacity_class != AppendCapacity::Normal,
-    }) {
-        RolloverDecision::Keep => false,
-        RolloverDecision::Seal => true,
-        RolloverDecision::Closed => return Err(admission_closed()),
-        RolloverDecision::Capacity => return Err(capacity()),
-        RolloverDecision::Corrupt => return Err(corrupt()),
-    };
-    let mut head = current.clone();
-    let seal = if rollover {
-        let seal = seal(current, leaves, source, operation_key)?;
-        advance_sealed_head(&mut head, &seal)?;
-        Some(seal)
-    } else {
-        None
-    };
-    advance_head(&mut head, source, (batch.count(), batch.encoded_bytes))?;
-    Ok(PublicationPlan { head, seal })
+        source,
+        operation_key,
+    )
 }
 
 /// Read-only admission hint. Final publication recaptures and validates source.
@@ -171,66 +138,23 @@ pub(in crate::store) fn needs_normal_rollover(
 }
 
 fn fits(count: i64, bytes: i64, batch: &EncodedBatch, class: AppendCapacity) -> bool {
-    let (max_count, max_bytes) = match class {
-        AppendCapacity::Normal => (NORMAL_COUNT, NORMAL_BYTES),
-        AppendCapacity::StopOrFailure => (STOP_COUNT, STOP_BYTES),
-        AppendCapacity::Delete => (super::MAX_ENTRIES, MAX_BYTES),
-    };
     fits_capacity(
         (count, bytes),
         (batch.count(), batch.encoded_bytes),
-        (max_count, max_bytes),
+        limits(class),
     )
 }
 
-fn seal(
-    head: &Head,
-    leaves: Binary,
-    source: SourceFormat,
-    operation_key: &str,
-) -> Result<Seal, SandboxStoreError> {
-    let mut value = Seal {
-        id: Seal::identity(&head.agent_id, &head.incarnation, head.active_ordinal),
-        format_version: 1,
-        agent_id: head.agent_id.clone(),
-        incarnation: head.incarnation.clone(),
-        ordinal: head.active_ordinal,
-        start_seq: head.active_start_seq,
-        end_seq: head.last_seq,
-        entry_count: head.active_count,
-        encoded_bytes: head.active_bytes,
-        previous_seal: head.previous_seal.clone(),
-        prefix_count: head.lifetime_count,
-        prefix_bytes: head.lifetime_bytes,
-        leaf_digests: leaves,
-        seal_digest: digest::binary(Vec::new()),
-        digest_version: digest::VERSION.into(),
-        sealing_operation: operation_key.into(),
-        source_format: match source {
-            SourceFormat::Legacy => "legacy_v1",
-            SourceFormat::Segmented => "segmented_v1",
-        }
-        .into(),
-        storage_kind: "mongo".into(),
-    };
-    value.seal_digest = value.digest();
-    value.validate()?;
-    if bson::serialize_to_vec(&value).map_err(|_| corrupt())?.len() > MAX_SEAL_BYTES {
-        return Err(capacity());
+fn limits(class: AppendCapacity) -> (i64, i64) {
+    match class {
+        AppendCapacity::Normal => (NORMAL_COUNT, NORMAL_BYTES),
+        AppendCapacity::StopOrFailure => (STOP_COUNT, STOP_BYTES),
+        AppendCapacity::Delete => (super::MAX_ENTRIES, MAX_BYTES),
     }
-    Ok(value)
 }
 
 fn capacity() -> SandboxStoreError {
     SandboxStoreError::AgentLogCapacityExceeded
-}
-
-fn admission_closed() -> SandboxStoreError {
-    // A policy change must never select #1342's deterministic capacity-failure
-    // settlement. Keep the original pending publication available for recovery.
-    SandboxStoreError::Unavailable(
-        "Agent log rollover admission is closed; retain the original operation".into(),
-    )
 }
 
 #[cfg(test)]

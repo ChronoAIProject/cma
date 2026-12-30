@@ -793,6 +793,25 @@ pub open spec fn admission_bson_position(revision: u64, sequence: u64, result: O
         ==> stored_revision as int == revision as int && stored_sequence as int == sequence as int)
 }
 
+pub open spec fn publication_batch_binding(batch: (&str, &str, i64), head: (&str, &str, i64),
+    result: bool) -> bool {
+    result == ((batch.0@, batch.1@, batch.2) == (head.0@, head.1@, head.2))
+}
+
+pub open spec fn publication_seal_input(operation_bytes: usize, generic: bool, leaf_bytes: Option<i64>,
+    count: i64, result: bool) -> bool {
+    let span = count as int * 32;
+    let exact = match leaf_bytes {
+        Some(bytes) => bytes as int == span,
+        None => span < i64::MIN || i64::MAX < span,
+    };
+    result == (generic && 1 <= operation_bytes <= 512 && exact)
+}
+
+pub open spec fn publication_seal_size(bytes: usize, cap: usize, result: bool) -> bool {
+    result == (0 <= cap as int - bytes as int)
+}
+
 pub open spec fn preparation_admission_matrix(source: SourceFormat, grant: PreparationGrant,
     bootstrap: bool, result: PreparationAdmission) -> bool {
     let legacy = source is Legacy;

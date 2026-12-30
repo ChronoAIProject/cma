@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules.rs
++++ b/src/agent_log_reader_rules.rs
+@@ -1886,3 +1886,3 @@
+ ) -> bool {
+-    operation_bytes != 0 && operation_bytes <= 512 && generic && leaf_bytes == count.checked_mul(32)
++    operation_bytes != 0 && operation_bytes < 512 && generic && leaf_bytes == count.checked_mul(32)
+ }

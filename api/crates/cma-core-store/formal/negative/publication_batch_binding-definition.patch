@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -797,3 +797,3 @@
+     result: bool) -> bool {
+-    result == ((batch.0@, batch.1@, batch.2) == (head.0@, head.1@, head.2))
++    result ==> ((batch.0@, batch.1@, batch.2) == (head.0@, head.1@, head.2))
+ }

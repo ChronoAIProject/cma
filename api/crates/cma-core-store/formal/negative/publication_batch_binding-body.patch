@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules.rs
++++ b/src/agent_log_reader_rules.rs
+@@ -1875,3 +1875,3 @@
+ pub fn publication_batch_matches(batch: (&str, &str, i64), head: (&str, &str, i64)) -> bool {
+-    batch.0 == head.0 && batch.1 == head.1 && batch.2 == head.2
++    batch.0 == head.0 && batch.1 == head.1 && batch.2 != head.2
+ }

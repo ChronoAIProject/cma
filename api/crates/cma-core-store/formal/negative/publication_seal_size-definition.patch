@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -811,3 +811,3 @@
+ pub open spec fn publication_seal_size(bytes: usize, cap: usize, result: bool) -> bool {
+-    result == (0 <= cap as int - bytes as int)
++    result ==> (0 <= cap as int - bytes as int)
+ }

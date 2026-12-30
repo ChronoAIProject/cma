@@ -1283,4 +1283,37 @@ pub fn check_preparation_admission_matrix(source: SourceFormat, grant: Preparati
     assert(((source is Segmented && bootstrap) ==> result is Conflict) && missing is Closed && rollover is Conflict && injected_bootstrap is Conflict && (activation matches PreparationAdmission::Permitted(p) && p is Normal) && (legacy_recovery matches PreparationAdmission::Permitted(p) && p is LegacyRecovery) && (segmented matches PreparationAdmission::Permitted(p) && p is Closed) && (segmented_recovery matches PreparationAdmission::Permitted(p) && p is SegmentedRecovery)); // checks preparation_admission_matrix with agent_log_reader_rules_client::check_preparation_admission_matrix in agent_log_strand_c::publication_preparation_respects_source_admission_matrix
 }
 
+pub fn check_publication_batch_binding(batch: (&str, &str, i64), head: (&str, &str, i64)) {
+    proof! {
+        reveal_strlit("agent");
+        reveal_strlit("incarnation");
+        reveal_strlit("foreign");
+    }
+    let accepted = publication_batch_matches(batch,head);
+    let exact = publication_batch_matches(("agent","incarnation",7),("agent","incarnation",7));
+    let foreign_agent = publication_batch_matches(("foreign","incarnation",7),("agent","incarnation",7));
+    let foreign_incarnation = publication_batch_matches(("agent","foreign",7),("agent","incarnation",7));
+    let stale = publication_batch_matches(("agent","incarnation",6),("agent","incarnation",7));
+    assert((accepted ==> batch.0@ == head.0@ && batch.1@ == head.1@ && batch.2 == head.2) && exact && !foreign_agent && !foreign_incarnation && !stale); // checks publication_batch_binding with agent_log_reader_rules_client::check_publication_batch_binding in agent_log_strand_c::publication_plan_rejects_foreign_batches_and_bad_seal_input
+}
+
+pub fn check_publication_seal_input(operation_bytes: usize, generic: bool, leaf_bytes: i64, count: i64) {
+    let accepted = publication_seal_input_allowed(operation_bytes,generic,Some(leaf_bytes),count);
+    let empty = publication_seal_input_allowed(1,true,Some(0),0);
+    let exact = publication_seal_input_allowed(512,true,Some(64),2);
+    let empty_operation = publication_seal_input_allowed(0,true,Some(64),2);
+    let long_operation = publication_seal_input_allowed(513,true,Some(64),2);
+    let wrong_type = publication_seal_input_allowed(1,false,Some(64),2);
+    let short_leaves = publication_seal_input_allowed(1,true,Some(63),2);
+    let overflow = publication_seal_input_allowed(1,true,Some(i64::MAX),i64::MAX);
+    assert((accepted ==> generic && 1 <= operation_bytes <= 512 && leaf_bytes as int == count as int * 32) && empty && exact && !empty_operation && !long_operation && !wrong_type && !short_leaves && !overflow); // checks publication_seal_input with agent_log_reader_rules_client::check_publication_seal_input in agent_log_strand_c::publication_plan_rejects_foreign_batches_and_bad_seal_input
+}
+
+pub fn check_publication_seal_size(bytes: usize, cap: usize) {
+    let accepted = publication_seal_size_fits(bytes,cap);
+    let exact = publication_seal_size_fits(1_048_576,1_048_576);
+    let over = publication_seal_size_fits(1_048_577,1_048_576);
+    assert((accepted ==> bytes <= cap) && exact && !over); // checks publication_seal_size with agent_log_reader_rules_client::check_publication_seal_size in agent_log_strand_c::publication_plan_rejects_foreign_batches_and_bad_seal_input
+}
+
 }

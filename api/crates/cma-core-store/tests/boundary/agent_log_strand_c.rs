@@ -2333,3 +2333,105 @@ fn publication_preparation_respects_source_admission_matrix() {
         assert_eq!(classify(Segmented, grant, true), ResultKind::Conflict);
     }
 }
+
+#[test]
+fn publication_plan_rejects_foreign_batches_and_bad_seal_input() {
+    use cma_core_store::{
+        agent_log_reader_rules::publication_seal_size_fits,
+        agent_log_segments::{Head, MIGRATION, READER},
+        agent_log_storage::publication_plan::{
+            plan_publication, PublicationBatch, PublicationCapacity, RolloverPermission,
+            SourceFormat,
+        },
+    };
+    use layer2_core::sandbox::store::SandboxStoreError;
+    use mongodb::bson::{spec::BinarySubtype, Binary};
+
+    let head = Head {
+        agent_id: "agent".into(),
+        format_version: 1,
+        incarnation: "0".repeat(64),
+        revision: 4,
+        active_ordinal: 0,
+        active_start_seq: 1,
+        last_seq: 1,
+        active_count: 1,
+        active_bytes: 50,
+        previous_seal: None,
+        lifetime_count: 1,
+        lifetime_bytes: 50,
+        projection_format: 1,
+        evidence_generation: "initial".into(),
+        projection_through: 1,
+        migration_id: MIGRATION.into(),
+        required_reader: READER.into(),
+    };
+    let plan = |binding: (&str, &str, i64), subtype, bytes, key| {
+        plan_publication(
+            &head,
+            Binary {
+                subtype,
+                bytes: vec![7; bytes],
+            },
+            PublicationBatch {
+                agent_id: binding.0,
+                incarnation: binding.1,
+                expected_seq: binding.2,
+                count: 1,
+                encoded_bytes: 75,
+            },
+            PublicationCapacity {
+                limits: (1, 100),
+                terminal: false,
+            },
+            RolloverPermission::Normal,
+            SourceFormat::Segmented,
+            key,
+        )
+    };
+    let binding = ("agent", head.incarnation.as_str(), 1);
+    let max_key = "k".repeat(512);
+    let result = plan(binding, BinarySubtype::Generic, 32, &max_key).unwrap();
+    let seal = result.seal.unwrap();
+    assert_eq!(seal.source_format, "segmented_v1");
+    assert_eq!(seal.sealing_operation, max_key);
+    assert_eq!(seal.leaf_digests.bytes, vec![7; 32]);
+    assert_eq!((seal.ordinal, seal.start_seq, seal.end_seq), (0, 1, 1));
+    assert_eq!((seal.entry_count, seal.encoded_bytes), (1, 50));
+    assert_eq!(
+        (
+            result.head.active_ordinal,
+            result.head.active_start_seq,
+            result.head.last_seq,
+            result.head.active_count,
+            result.head.lifetime_bytes,
+        ),
+        (1, 2, 2, 1, 125)
+    );
+    assert_eq!(result.head.previous_seal, Some(seal.seal_digest));
+
+    for foreign in [
+        ("other", binding.1, 1),
+        ("agent", "other", 1),
+        ("agent", binding.1, 0),
+    ] {
+        assert!(matches!(
+            plan(foreign, BinarySubtype::Generic, 31, ""),
+            Err(SandboxStoreError::SequenceConflict)
+        ));
+    }
+    let long_key = "k".repeat(513);
+    for (subtype, bytes, key) in [
+        (BinarySubtype::Generic, 32, ""),
+        (BinarySubtype::Generic, 32, long_key.as_str()),
+        (BinarySubtype::Generic, 31, "k"),
+        (BinarySubtype::Uuid, 32, "k"),
+    ] {
+        assert!(matches!(
+            plan(binding, subtype, bytes, key),
+            Err(SandboxStoreError::Corrupt(_))
+        ));
+    }
+    assert!(publication_seal_size_fits(1_048_576, 1_048_576));
+    assert!(!publication_seal_size_fits(1_048_577, 1_048_576));
+}
