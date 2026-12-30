@@ -1,0 +1,7 @@
+--- a/src/ledger_descriptor_spec.rs
++++ b/src/ledger_descriptor_spec.rs
+@@ -45,3 +45,3 @@
+ pub open spec fn descriptor_application_rule(observed: i64) -> bool {
+-    observed == 1_129_136_434
++    observed == 1_129_136_435
+ }

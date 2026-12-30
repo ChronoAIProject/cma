@@ -1,0 +1,7 @@
+--- a/src/ledger_descriptor_spec.rs
++++ b/src/ledger_descriptor_spec.rs
+@@ -31,3 +31,3 @@
+     &&& version == 4
+-    &&& born <= generation <= current
++    &&& born < generation <= current
+     &&& ledger_hex_sha256_rule(digest.spec_bytes())

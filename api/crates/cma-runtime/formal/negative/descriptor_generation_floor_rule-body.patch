@@ -1,0 +1,7 @@
+--- a/src/ledger_descriptor.rs
++++ b/src/ledger_descriptor.rs
+@@ -103,3 +103,3 @@
+ pub fn descriptor_generation_at_least_birth(observed: u64, born: u64) -> bool {
+-    observed >= born
++    observed > born
+ }

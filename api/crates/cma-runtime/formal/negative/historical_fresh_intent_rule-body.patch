@@ -1,0 +1,7 @@
+--- a/src/ledger_descriptor.rs
++++ b/src/ledger_descriptor.rs
+@@ -33,3 +33,3 @@
+ pub fn historical_fresh_intent(target: u8) -> bool {
+-    target == LEGACY_VERSION
++    target == LIVE_VERSION
+ }

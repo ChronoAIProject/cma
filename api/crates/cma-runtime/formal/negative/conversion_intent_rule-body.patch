@@ -1,0 +1,7 @@
+--- a/src/ledger_descriptor.rs
++++ b/src/ledger_descriptor.rs
+@@ -41,3 +41,3 @@
+ pub fn conversion_intent(envelope: u8, predecessor: Option<u64>, digest: &str) -> bool {
+-    envelope == 1 && predecessor.is_some() && valid_sha256(digest)
++    envelope == 1 && predecessor.is_none() && valid_sha256(digest)
+ }

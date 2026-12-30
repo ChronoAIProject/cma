@@ -1,0 +1,7 @@
+--- a/src/ledger_descriptor_spec.rs
++++ b/src/ledger_descriptor_spec.rs
+@@ -24,3 +24,3 @@
+ pub open spec fn descriptor_version_rule(version: u8) -> bool {
+-    set![2u8, 4u8].contains(version)
++    set![2u8, 3u8, 4u8].contains(version)
+ }

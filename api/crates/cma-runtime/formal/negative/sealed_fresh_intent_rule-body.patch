@@ -1,0 +1,7 @@
+--- a/src/ledger_descriptor.rs
++++ b/src/ledger_descriptor.rs
+@@ -25,3 +25,3 @@
+ ) -> bool {
+-    envelope == 1 && target == LIVE_VERSION && predecessor.is_none() && valid_sha256(digest)
++    envelope == 1 && target == LIVE_VERSION && predecessor.is_some() && valid_sha256(digest)
+ }

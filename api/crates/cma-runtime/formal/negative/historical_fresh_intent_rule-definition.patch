@@ -1,0 +1,7 @@
+--- a/src/ledger_descriptor_spec.rs
++++ b/src/ledger_descriptor_spec.rs
+@@ -14,3 +14,3 @@
+ pub open spec fn historical_fresh_intent_rule(target: u8) -> bool {
+-    target == 2
++    target == 4
+ }

@@ -1,0 +1,7 @@
+--- a/src/ledger_descriptor_spec.rs
++++ b/src/ledger_descriptor_spec.rs
+@@ -49,3 +49,3 @@
+ pub open spec fn descriptor_database_version_rule(observed: i64, version: u8) -> bool {
+-    0 <= observed <= u8::MAX && observed as u8 == version
++    observed as u8 == version
+ }

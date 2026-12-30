@@ -19,6 +19,7 @@ mod workspace_name_client;
 mod serving_recovery_client;
 #[path = "ledger_admission_client.rs"]
 mod ledger_admission_client;
+mod ledger_descriptor_client;
 
 mod upstream_policy_client;
 

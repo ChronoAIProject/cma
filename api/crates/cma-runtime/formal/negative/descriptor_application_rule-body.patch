@@ -1,0 +1,7 @@
+--- a/src/ledger_descriptor.rs
++++ b/src/ledger_descriptor.rs
+@@ -87,3 +87,3 @@
+ pub fn descriptor_application_matches(observed: i64) -> bool {
+-    observed == 0x434d4132
++    observed == 0x434d4133
+ }

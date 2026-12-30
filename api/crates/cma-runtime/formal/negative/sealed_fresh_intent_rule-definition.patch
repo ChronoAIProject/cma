@@ -1,0 +1,7 @@
+--- a/src/ledger_descriptor_spec.rs
++++ b/src/ledger_descriptor_spec.rs
+@@ -9,3 +9,3 @@
+     &&& (envelope, target) == (1u8, 4u8)
+-    &&& predecessor.is_none()
++    &&& predecessor.is_some()
+     &&& ledger_hex_sha256_rule(digest.spec_bytes())

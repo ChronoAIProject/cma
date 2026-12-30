@@ -1,0 +1,7 @@
+--- a/src/ledger_descriptor.rs
++++ b/src/ledger_descriptor.rs
+@@ -79,3 +79,3 @@
+ pub fn historical_generation_matches(observed: u64, born: u64) -> bool {
+-    observed == born
++    observed >= born
+ }

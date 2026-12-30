@@ -1,0 +1,7 @@
+--- a/src/ledger_descriptor.rs
++++ b/src/ledger_descriptor.rs
+@@ -95,3 +95,3 @@
+ pub fn descriptor_database_version_matches(observed: i64, version: u8) -> bool {
+-    observed == i64::from(version)
++    observed as u8 == version
+ }

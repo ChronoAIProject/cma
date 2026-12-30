@@ -1,0 +1,7 @@
+--- a/src/ledger_descriptor_spec.rs
++++ b/src/ledger_descriptor_spec.rs
+@@ -41,3 +41,3 @@
+ pub open spec fn historical_generation_rule(observed: u64, born: u64) -> bool {
+-    observed == born
++    observed >= born
+ }

@@ -7,8 +7,13 @@ use super::{hold_at, io, BARRIER, MANIFEST};
 use crate::config::RuntimeConfig;
 use crate::failure::Result;
 
-pub(super) const LEGACY_VERSION: u8 = 2;
-pub(super) const LIVE_VERSION: u8 = 4;
+use cma_runtime::ledger_descriptor::{
+    conversion_intent, descriptor_application_matches, descriptor_database_version_matches,
+    descriptor_generation_at_least_birth, descriptor_predecessor, descriptor_version,
+    exact_intent_encoding, historical_fresh_intent, historical_generation_matches,
+    sealed_fresh_intent,
+};
+pub(super) use cma_runtime::ledger_descriptor::{LEGACY_VERSION, LIVE_VERSION};
 
 pub(super) struct FreshIntent {
     pub(super) target: Descriptor,
@@ -31,18 +36,22 @@ impl FreshIntent {
         }
     }
 
+    // formal: blocked — Decode a retained fresh intent before checking its exact canonical bytes. | Serde and filesystem | sealed_fresh_intent, historical_fresh_intent and exact_intent_encoding own the observed decisions.
     pub(super) fn read(config: &RuntimeConfig) -> Result<Self> {
         let bytes = io::read(&config.state_root.join(super::publication::INTENT))?;
         let intent = match serde_json::from_slice::<SealedFreshIntent<Descriptor>>(&bytes) {
             Ok(sealed) => {
                 Descriptor::decode(config, &sealed.target.bytes()?)?;
-                if sealed.version != 1
-                    || sealed.target.version != LIVE_VERSION
-                    || sealed.target.predecessor.is_some()
-                    || !cma_runtime_wire::runtime_ledger_maintenance::valid_sha256(
-                        &sealed.database_sha256,
-                    )
-                {
+                if !sealed_fresh_intent(
+                    sealed.version,
+                    sealed.target.version,
+                    sealed
+                        .target
+                        .predecessor
+                        .as_ref()
+                        .map(|source| source.generation),
+                    &sealed.database_sha256,
+                ) {
                     return Err(hold_at("publication.intent_version"));
                 }
                 Self::sealed(sealed.target, sealed.database_sha256)
@@ -50,7 +59,7 @@ impl FreshIntent {
             Err(_) => {
                 // The pre-cutover publisher wrote the canonical descriptor itself.
                 let target = Descriptor::decode(config, &bytes)?;
-                if target.version != LEGACY_VERSION {
+                if !historical_fresh_intent(target.version) {
                     return Err(hold_at("publication.intent_version"));
                 }
                 Self {
@@ -59,7 +68,7 @@ impl FreshIntent {
                 }
             }
         };
-        if intent.bytes()? != bytes {
+        if !exact_intent_encoding(&bytes, &intent.bytes()?) {
             return Err(hold_at("publication.intent_encoding"));
         }
         Ok(intent)
@@ -98,6 +107,7 @@ pub(super) struct ConversionIntent {
 }
 
 impl ConversionIntent {
+    // formal: blocked — Read a conversion intent and require its original binding and canonical bytes. | Serde and filesystem | conversion_intent and exact_intent_encoding own the pure decisions.
     pub(super) fn read(config: &RuntimeConfig) -> Result<Self> {
         let bytes = io::read(
             &config
@@ -107,10 +117,15 @@ impl ConversionIntent {
         let intent: Self =
             serde_json::from_slice(&bytes).map_err(|_| hold_at("conversion.intent_decode"))?;
         Descriptor::decode(config, &intent.target.bytes()?)?;
-        if intent.version != 1
-            || intent.target.predecessor.is_none()
-            || !cma_runtime_wire::runtime_ledger_maintenance::valid_sha256(&intent.target_sha256)
-            || intent.bytes()? != bytes
+        if !conversion_intent(
+            intent.version,
+            intent
+                .target
+                .predecessor
+                .as_ref()
+                .map(|source| source.generation),
+            &intent.target_sha256,
+        ) || !exact_intent_encoding(&bytes, &intent.bytes()?)
         {
             return Err(hold_at("conversion.intent_version"));
         }
@@ -165,18 +180,19 @@ impl Descriptor {
         let descriptor: Self =
             serde_json::from_slice(bytes).map_err(|_| hold_at("descriptor.decode"))?;
         let mut expected = Self::new(config, descriptor.store.clone())?;
-        if !matches!(descriptor.version, LEGACY_VERSION | LIVE_VERSION) {
+        if !descriptor_version(descriptor.version) {
             return Err(hold_at("descriptor.version"));
         }
         expected.version = descriptor.version;
         expected.born = descriptor.born;
         if let Some(source) = &descriptor.predecessor {
-            if descriptor.version != LIVE_VERSION
-                || !(descriptor.born..=config.generation).contains(&source.generation)
-                || !cma_runtime_wire::runtime_ledger_maintenance::valid_sha256(
-                    &source.database_sha256,
-                )
-            {
+            if !descriptor_predecessor(
+                descriptor.version,
+                descriptor.born,
+                config.generation,
+                source.generation,
+                &source.database_sha256,
+            ) {
                 return Err(hold_at("descriptor.predecessor"));
             }
             expected.predecessor = Some(source.clone());
@@ -206,7 +222,9 @@ impl Descriptor {
     }
 
     pub(super) fn verify_historical_fresh(&self, db: &rusqlite::Connection) -> Result<()> {
-        if self.version != LEGACY_VERSION || self.database_generation(db)? != self.born {
+        if !historical_fresh_intent(self.version)
+            || !historical_generation_matches(self.database_generation(db)?, self.born)
+        {
             return Err(hold_at("publication.historical_generation"));
         }
         // Fingerprint the exact locked historical schema, including constraints,
@@ -264,8 +282,8 @@ impl Descriptor {
                 .pragma_query_value(None, name, |row| row.get::<_, i64>(0))
                 .map_err(|_| hold_at("descriptor.database_version"))
         };
-        if pragma("application_id")? != 0x434d4132
-            || pragma("user_version")? != i64::from(self.version)
+        if !descriptor_application_matches(pragma("application_id")?)
+            || !descriptor_database_version_matches(pragma("user_version")?, self.version)
         {
             return Err(hold_at("descriptor.database_version"));
         }
@@ -297,7 +315,7 @@ impl Descriptor {
             .try_into()
             .map(u64::from_be_bytes)
             .map_err(|_| hold_at("descriptor.database_generation"))?;
-        if generation < self.born {
+        if !descriptor_generation_at_least_birth(generation, self.born) {
             return Err(hold_at("descriptor.database_generation"));
         }
         Ok(generation)

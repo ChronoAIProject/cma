@@ -1,0 +1,7 @@
+--- a/src/ledger_descriptor.rs
++++ b/src/ledger_descriptor.rs
+@@ -49,3 +49,3 @@
+ pub fn descriptor_version(version: u8) -> bool {
+-    matches!(version, LEGACY_VERSION | LIVE_VERSION)
++    matches!(version, LEGACY_VERSION | LIVE_VERSION | 3)
+ }

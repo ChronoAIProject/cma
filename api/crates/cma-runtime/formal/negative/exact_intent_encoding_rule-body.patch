@@ -1,0 +1,7 @@
+--- a/src/ledger_descriptor.rs
++++ b/src/ledger_descriptor.rs
+@@ -71,3 +71,3 @@
+ pub fn exact_intent_encoding(observed: &[u8], encoded: &[u8]) -> bool {
+-    exact_bytes(observed, encoded)
++    observed.len() == encoded.len()
+ }

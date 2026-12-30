@@ -1,0 +1,7 @@
+--- a/src/ledger_descriptor_spec.rs
++++ b/src/ledger_descriptor_spec.rs
+@@ -53,3 +53,3 @@
+ pub open spec fn descriptor_generation_floor_rule(observed: u64, born: u64) -> bool {
+-    born <= observed
++    born < observed
+ }

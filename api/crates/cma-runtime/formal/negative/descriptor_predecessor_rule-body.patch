@@ -1,0 +1,7 @@
+--- a/src/ledger_descriptor.rs
++++ b/src/ledger_descriptor.rs
+@@ -63,3 +63,3 @@
+ ) -> bool {
+-    version == LIVE_VERSION && born <= generation && generation <= current && valid_sha256(digest)
++    version == LIVE_VERSION && born < generation && generation <= current && valid_sha256(digest)
+ }
