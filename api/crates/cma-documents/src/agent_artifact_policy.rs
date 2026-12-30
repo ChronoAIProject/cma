@@ -253,3 +253,62 @@ where
         next,
     })
 }
+
+#[cfg(test)]
+mod page_tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    #[test]
+    fn artifact_service_page_checks_length_and_audits_in_order() {
+        let requested = ArtifactBindingView {
+            owner: (false, "owner"),
+            sandbox: ("sandbox", "sandbox-created"),
+            workspace: ("workspace", "workspace-created"),
+            worktree: ("worktree", "commit"),
+            agent: ("agent", "agent-created"),
+        };
+        let foreign = ArtifactBindingView {
+            owner: (true, "owner"),
+            ..requested
+        };
+        let rows = [("art_b", requested), ("art_c", requested)];
+        let checked = RefCell::new(Vec::new());
+        let validate = |index| {
+            checked.borrow_mut().push(index);
+            Ok::<(), u8>(())
+        };
+
+        assert!(matches!(
+            select_artifact_service_page(&rows, 0, None, requested, validate),
+            Err(ArtifactPageReadFailure::Corrupt)
+        ));
+        assert!(checked.borrow().is_empty());
+
+        let page = select_artifact_service_page(&rows, 1, Some("art_a"), requested, validate)
+            .ok()
+            .unwrap();
+        assert_eq!(page.take, 1);
+        assert_eq!(page.next, Some("art_b"));
+        assert_eq!(*checked.borrow(), [0, 1]);
+        checked.borrow_mut().clear();
+
+        let mismatched = [("art_b", foreign), ("art_c", requested)];
+        let fail_audit = |index| {
+            checked.borrow_mut().push(index);
+            Err(9u8)
+        };
+        assert!(matches!(
+            select_artifact_service_page(&mismatched, 1, None, requested, fail_audit),
+            Err(ArtifactPageReadFailure::Validation(9))
+        ));
+        assert_eq!(*checked.borrow(), [0]);
+        checked.borrow_mut().clear();
+
+        assert!(matches!(
+            select_artifact_service_page(&mismatched, 1, None, requested, validate),
+            Err(ArtifactPageReadFailure::Corrupt)
+        ));
+        assert_eq!(*checked.borrow(), [0]);
+    }
+}
