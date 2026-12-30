@@ -6,6 +6,7 @@
 
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
+pub mod aborted_cleanup_rules;
 mod create;
 mod native_ownership;
 mod retry;

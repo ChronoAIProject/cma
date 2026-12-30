@@ -868,12 +868,12 @@ async fn cleanup_checkpoints_cold_member_before_assignment_and_deletes_unowned_p
                     "namespace": ns,
                     "uid": "member-uid-99",
                     "resourceVersion": "11",
-                    "ownerReferences": [{
-                        "apiVersion": super::API_VERSION,
-                        "kind": "SandboxClaim",
-                        "name": claim_name,
-                        "uid": "claim-uid-99",
-                    }],
+                    "ownerReferences": [
+                        {"apiVersion": "other/v1", "kind": "SandboxClaim", "name": claim_name, "uid": "foreign-claim"},
+                        {"apiVersion": super::API_VERSION, "kind": "SandboxClaim", "name": claim_name, "uid": ""},
+                        {"apiVersion": super::API_VERSION, "kind": "SandboxClaim", "name": claim_name, "uid": "claim-uid-99"},
+                        {"apiVersion": super::API_VERSION, "kind": "SandboxClaim", "name": claim_name, "uid": "later-claim"},
+                    ],
                 },
             }),
         );
@@ -916,6 +916,26 @@ async fn cleanup_checkpoints_cold_member_before_assignment_and_deletes_unowned_p
     assert_eq!(cp.sandbox_name.as_deref(), Some(claim_name));
     assert_eq!(cp.sandbox_uid.as_deref(), Some("member-uid-99"));
     assert_eq!(cp.pvc_uid.as_deref(), Some("pvc-uid-99"));
+    let wrong_checkpoint = AbortedClaimCheckpoint {
+        claim_uid: Some("foreign-claim".into()),
+        ..cp.clone()
+    };
+    assert_eq!(
+        fixture
+            .client
+            .delete_aborted_claim_and_confirm_absent(claim_name, &claim_key, &wrong_checkpoint)
+            .await,
+        Err(AdapterError::Rejected(
+            "aborted SandboxClaim UID mismatch".into()
+        )),
+    );
+    assert!(!fixture
+        .state
+        .lock()
+        .unwrap()
+        .calls
+        .iter()
+        .any(|(call, _)| call.starts_with("DELETE ")));
     assert!(
         !fixture
             .state

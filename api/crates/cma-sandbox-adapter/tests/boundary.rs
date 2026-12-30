@@ -1,3 +1,6 @@
+#[path = "boundary/aborted_cleanup.rs"]
+mod aborted_cleanup;
+
 #[path = "boundary/cleanup_watch.rs"]
 mod cleanup_watch;
 #[path = "boundary/retained_output_position.rs"]
