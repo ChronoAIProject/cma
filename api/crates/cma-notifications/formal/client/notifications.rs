@@ -27,8 +27,16 @@ pub fn check_withdraw_key_fields() {
 }
 
 pub fn check_admin_withdrawal_request() {
-    proof { reveal_strlit("request"); reveal_strlit(" "); }
-    let request = AdminWithdrawal { actor: "ada", key: "request", item: "first", now_millis: 55 };
+    proof {
+        use vstd::utf8::encode_utf8;
+        reveal_strlit("!");
+        reveal_strlit(" ");
+        reveal_strlit("first");
+        reveal_strlit("inbox_sequence");
+        assert(encode_utf8("!"@) =~= seq![33u8]) by (compute);
+        assert(encode_utf8(" "@) =~= seq![32u8]) by (compute);
+    }
+    let request = AdminWithdrawal { actor: "ada", key: "!", item: "first", now_millis: 55 };
     let bad_key = AdminWithdrawal { key: " ", ..request };
     let allocator = AdminWithdrawal { item: "inbox_sequence", ..request };
     let accepted = plan_admin_withdrawal(true, request);
