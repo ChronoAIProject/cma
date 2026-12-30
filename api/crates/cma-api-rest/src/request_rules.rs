@@ -202,6 +202,72 @@ pub fn owner_session_authority<T: Copy>(other_auth: bool, authority: Option<T>) 
     }
 }
 
+/// Whether the deletion service may check the supplied owner evidence.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum AccountDeletionAuthority<T> {
+    Refused,
+    CheckOwner(Option<T>),
+}
+
+/// Reject binding-key requests and pass through all other owner evidence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures account_deletion_authority_rule(
+    binding_key, evidence, result
+)))]
+pub fn account_deletion_authority<T>(
+    binding_key: bool,
+    evidence: Option<T>,
+) -> AccountDeletionAuthority<T> {
+    if binding_key {
+        AccountDeletionAuthority::Refused
+    } else {
+        AccountDeletionAuthority::CheckOwner(evidence)
+    }
+}
+
+/// A request that cannot proceed to the account deletion service.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum AccountDeletionAdmissionError<E> {
+    OwnerSessionRequired,
+    Key(IdempotencyProblem),
+    Body(E),
+}
+
+/// Select the first REST refusal or retain the exact inputs for the service.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures account_deletion_admission_rule(
+    binding_key, evidence, key, body, result
+)))]
+pub fn plan_account_deletion<A, B, E>(
+    binding_key: bool,
+    evidence: Option<A>,
+    key: Result<String, IdempotencyProblem>,
+    body: Result<B, E>,
+) -> Result<(Option<A>, String, B), AccountDeletionAdmissionError<E>> {
+    let AccountDeletionAuthority::CheckOwner(evidence) =
+        account_deletion_authority(binding_key, evidence)
+    else {
+        return Err(AccountDeletionAdmissionError::OwnerSessionRequired);
+    };
+    let key = match key {
+        Ok(key) => key,
+        Err(error) => return Err(AccountDeletionAdmissionError::Key(error)),
+    };
+    match body {
+        Ok(body) => Ok((evidence, key, body)),
+        Err(error) => Err(AccountDeletionAdmissionError::Body(error)),
+    }
+}
+
+/// Require the exact acknowledgement token, including its case and whitespace.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures account_deletion_acknowledgement_rule(
+    supplied, result
+)))]
+pub fn account_deletion_acknowledged(supplied: Option<&[u8]>) -> bool {
+    match supplied {
+        Some(value) => crate::entity_tag_equal(value, b"irreversible"),
+        None => false,
+    }
+}
+
 /// Let the auth extractor handle an absent caller. A known caller needs personal authority.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures guild_share_person_rule(
     has_caller, other_auth, session_matches, signed_person_matches, result

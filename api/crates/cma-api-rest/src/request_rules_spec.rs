@@ -92,6 +92,37 @@ pub open spec fn profile_visibility_rule(
 }
 
 
+pub open spec fn account_deletion_authority_rule<T>(
+    binding_key: bool,
+    evidence: Option<T>,
+    result: AccountDeletionAuthority<T>,
+) -> bool {
+    match result {
+        AccountDeletionAuthority::Refused => binding_key,
+        AccountDeletionAuthority::CheckOwner(supplied) => !binding_key && supplied == evidence,
+    }
+}
+
+pub open spec fn account_deletion_admission_rule<A, B, E>(
+    binding_key: bool,
+    evidence: Option<A>,
+    key: Result<String, IdempotencyProblem>,
+    body: Result<B, E>,
+    result: Result<(Option<A>, String, B), AccountDeletionAdmissionError<E>>,
+) -> bool {
+    match result {
+        Ok((owner, accepted_key, accepted_body)) =>
+            !binding_key && owner == evidence && key == Ok(accepted_key) && body == Ok(accepted_body),
+        Err(AccountDeletionAdmissionError::OwnerSessionRequired) => binding_key,
+        Err(AccountDeletionAdmissionError::Key(error)) => !binding_key && key == Err(error),
+        Err(AccountDeletionAdmissionError::Body(error)) => !binding_key && key.is_ok() && body == Err(error),
+    }
+}
+
+pub open spec fn account_deletion_acknowledgement_rule(supplied: Option<&[u8]>, result: bool) -> bool {
+    result <==> (supplied.is_some() && supplied.unwrap()@ == b"irreversible"@)
+}
+
 pub open spec fn owner_session_rule<T>(other_auth: bool, authority: Option<T>, result: Option<T>) -> bool {
     &&& (result.is_some() <==> authority.is_some() && !other_auth)
     &&& (result.is_some() ==> result == authority)

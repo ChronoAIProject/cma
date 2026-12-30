@@ -303,6 +303,59 @@ pub fn check_profile_visibility() {
     assert(owner_retired && public_active && !public_retired && !private); // checks profile_visibility_rule with check_profile_visibility in authorization_helpers_preserve_projection_rules
 }
 
+pub fn check_account_deletion_authority<T>(evidence: Option<T>, binding_key: bool) {
+    use cma_api_rest::{account_deletion_authority, AccountDeletionAuthority};
+
+    let ghost original = evidence;
+    let answer = account_deletion_authority(binding_key, evidence);
+    match answer {
+        AccountDeletionAuthority::Refused => assert(binding_key),
+        AccountDeletionAuthority::CheckOwner(evidence) => {
+            assert(!binding_key && evidence == original); // checks account_deletion_authority_rule with check_account_deletion_authority in account_deletion_preserves_authority_and_input_refusal_order
+        }
+    }
+    let refused = account_deletion_authority(true, Some(37u8));
+    let missing = account_deletion_authority(false, None::<u8>);
+    assert(refused is Refused);
+    assert(missing == AccountDeletionAuthority::CheckOwner(None));
+}
+
+pub fn check_account_deletion_admission<A, B, E>(
+    evidence: Option<A>,
+    key: String,
+    body: B,
+    invalid: E,
+) {
+    use cma_api_rest::{plan_account_deletion, AccountDeletionAdmissionError, IdempotencyProblem};
+
+    let ghost original = (evidence, key, body);
+    let accepted = plan_account_deletion::<_, _, u8>(false, evidence, Ok(key), Ok(body));
+    assert(accepted == Ok(original));
+
+    let denied = plan_account_deletion::<u8, u8, _>(
+        true, Some(7), Err(IdempotencyProblem::Missing), Err(invalid),
+    );
+    assert(denied == Err(AccountDeletionAdmissionError::OwnerSessionRequired)); // checks account_deletion_admission_rule with check_account_deletion_admission in account_deletion_preserves_authority_and_input_refusal_order
+    let no_key = plan_account_deletion::<u8, u8, _>(
+        false, None, Err(IdempotencyProblem::Missing), Err(43u8),
+    );
+    assert(no_key == Err(AccountDeletionAdmissionError::Key(IdempotencyProblem::Missing)));
+    let wrong_body = plan_account_deletion::<u8, u8, _>(
+        false, None, Ok("request".to_owned()), Err(43u8),
+    );
+    assert(wrong_body == Err(AccountDeletionAdmissionError::Body(43u8)));
+}
+
+pub fn check_account_deletion_acknowledgement(value: &[u8]) {
+    use cma_api_rest::account_deletion_acknowledged;
+
+    let accepted = account_deletion_acknowledged(Some(value));
+    assert(accepted <==> value@ == b"irreversible"@); // checks account_deletion_acknowledgement_rule with check_account_deletion_acknowledgement in account_deletion_preserves_authority_and_input_refusal_order
+    let yes = account_deletion_acknowledged(Some(b"irreversible"));
+    let absent = account_deletion_acknowledged(None);
+    assert(yes && !absent);
+}
+
 pub fn check_owner_session() {
     let bearer = owner_session_authority(true, Some(17u32));
     let owner = owner_session_authority(false, Some(17u32));

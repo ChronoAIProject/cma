@@ -1,0 +1,9 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -264,5 +264,5 @@
+ pub fn account_deletion_acknowledged(supplied: Option<&[u8]>) -> bool {
+     match supplied {
+-        Some(value) => crate::entity_tag_equal(value, b"irreversible"),
++        Some(value) => !value.is_empty(),
+         None => false,
+     }

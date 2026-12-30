@@ -16,7 +16,10 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use super::idempotency::{IdempotencyKey, IdempotencyProblem, RequestBody};
-use crate::{AuthMethod, AuthenticatedCaller};
+use crate::{
+    account_deletion_acknowledged, account_deletion_authority, plan_account_deletion,
+    AccountDeletionAdmissionError, AccountDeletionAuthority, AuthMethod, AuthenticatedCaller,
+};
 
 pub fn account_deletion_router(service: Arc<AccountDeletionService>) -> Router {
     Router::new()
@@ -118,6 +121,7 @@ impl From<Receipt> for DeletionReceipt {
         headers(("Location" = String), ("Cache-Control" = String))),
         (status = 400), (status = 401), (status = 403), (status = 409),
         (status = 415), (status = 422), (status = 503)))]
+// formal: core — Select request admission before calling the asynchronous account deletion service. | request_rules::plan_account_deletion
 async fn request(
     State(service): State<Arc<AccountDeletionService>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
@@ -126,24 +130,23 @@ async fn request(
     key: IdempotencyKey,
     body: RequestBody<DeletionRequest>,
 ) -> Response {
-    if method.is_some() {
-        return account_deletion_problem(AccountDeletionError::RequiresOwnerSession);
-    }
-    let key = match key.into_required_value() {
-        Ok(key) => key,
-        Err(error) => return error.into_response(),
+    let (authority, key, body) = match plan_account_deletion(
+        method.is_some(),
+        authority.as_ref().map(|Extension(authority)| authority),
+        key.into_required_value(),
+        body.into_parts().0,
+    ) {
+        Ok(admitted) => admitted,
+        Err(AccountDeletionAdmissionError::OwnerSessionRequired) => {
+            return account_deletion_problem(AccountDeletionError::RequiresOwnerSession);
+        }
+        Err(AccountDeletionAdmissionError::Key(error)) => return error.into_response(),
+        Err(AccountDeletionAdmissionError::Body(error)) => return error.into_response(),
     };
-    let body = match body.into_parts().0 {
-        Ok(body) => body,
-        Err(error) => return error.into_response(),
-    };
+    let acknowledged =
+        account_deletion_acknowledged(body.acknowledge.as_deref().map(str::as_bytes));
     match service
-        .request(
-            &caller,
-            authority.as_ref().map(|Extension(authority)| authority),
-            &key,
-            body.acknowledge.as_deref() == Some("irreversible"),
-        )
+        .request(&caller, authority, &key, acknowledged)
         .await
     {
         Ok(receipt) => (
@@ -160,22 +163,20 @@ async fn request(
 #[utoipa::path(get, path = "/api/v1/account/deletion", tag = "account deletion",
     responses((status = 200, body = DeletionReceipt), (status = 401),
         (status = 403), (status = 404), (status = 503)))]
+// formal: core — Pass the unchanged evidence into the asynchronous status lookup after the REST method check. | request_rules::account_deletion_authority
 async fn status(
     State(service): State<Arc<AccountDeletionService>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     method: Option<Extension<AuthMethod>>,
     authority: Option<Extension<OwnerSessionAuthority>>,
 ) -> Response {
-    if method.is_some() {
+    let AccountDeletionAuthority::CheckOwner(authority) = account_deletion_authority(
+        method.is_some(),
+        authority.as_ref().map(|Extension(authority)| authority),
+    ) else {
         return account_deletion_problem(AccountDeletionError::RequiresOwnerSession);
-    }
-    match service
-        .status(
-            &caller,
-            authority.as_ref().map(|Extension(authority)| authority),
-        )
-        .await
-    {
+    };
+    match service.status(&caller, authority).await {
         Ok(receipt) => Json(DeletionReceipt::from(receipt)).into_response(),
         Err(error) => account_deletion_problem(error),
     }
