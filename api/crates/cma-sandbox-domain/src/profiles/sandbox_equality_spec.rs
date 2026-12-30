@@ -49,4 +49,12 @@ pub open spec fn sandbox_profile_equality_rule(left: &SandboxProfileContent, rig
                 == environment_variable_identity(&right.environment_variables@[i]))
 }
 
+pub open spec fn sandbox_profile_snapshot_equality_rule(
+    left: &SandboxProfileSnapshot, right: &SandboxProfileSnapshot, equal: bool,
+) -> bool {
+    equal == ((left.id.0@, left.revision, left.digest@, left.always_on)
+        == (right.id.0@, right.revision, right.digest@, right.always_on)
+        && sandbox_profile_equality_rule(&left.content, &right.content, true))
+}
+
 }

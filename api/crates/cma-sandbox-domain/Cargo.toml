@@ -1933,6 +1933,7 @@ items = [
     "profiles::sandbox::SandboxProfileContent::validate",
     "profiles::sandbox::SandboxProfileContent::workspace_profiles",
     "profiles::sandbox::same_sandbox_profile",
+    "profiles::sandbox::same_sandbox_profile_snapshot",
     "profiles::sandbox::SandboxProfileRevision",
     "profiles::sandbox::SandboxProfileRevision::content",
     "profiles::sandbox::SandboxProfileRevision::digest",

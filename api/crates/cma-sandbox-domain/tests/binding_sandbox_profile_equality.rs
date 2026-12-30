@@ -42,3 +42,38 @@ fn sandbox_profile_comparison_includes_capacity_and_retained_order() {
     different.environment_variables[0].value = "changed".to_owned();
     assert_ne!(first, different);
 }
+
+#[test]
+fn sandbox_snapshot_keeps_original_availability_and_profile() {
+    use cma_sandbox_domain::profiles::{same_sandbox_profile_snapshot, SandboxProfileSnapshot};
+    use cma_types::SandboxProfileId;
+    use serde_json::json;
+
+    let retained = json!({
+        "id": "sbp_original", "revision": 7, "digest": "original",
+        "content": {
+            "cpu_millis": 1000, "memory_mib": 2048, "nyxid_services": ["first", "second"],
+            "agent_provider": "codex", "model_access": "chronoai_managed", "max_workspaces": 4,
+            "max_agents_per_workspace": 8, "workspace_profiles": [],
+            "software_install_commands": [], "environment_variables": [],
+        }
+    });
+    let current: SandboxProfileSnapshot = serde_json::from_value(retained.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&current).unwrap(), retained);
+    assert_eq!(current, current.clone());
+    assert!(same_sandbox_profile_snapshot(&current, &current.clone()));
+    let changes: [fn(&mut SandboxProfileSnapshot); 6] = [
+        |next| next.id = SandboxProfileId("sbp_other".into()),
+        |next| next.revision += 1,
+        |next| next.digest.push('x'),
+        |next| next.always_on = Some(true),
+        |next| next.always_on = Some(false),
+        |next| next.content.service_scopes.reverse(),
+    ];
+    for change in changes {
+        let mut next = current.clone();
+        change(&mut next);
+        assert_ne!(current, next);
+        assert!(!same_sandbox_profile_snapshot(&current, &next));
+    }
+}

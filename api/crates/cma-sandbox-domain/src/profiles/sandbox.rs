@@ -295,7 +295,8 @@ pub struct SandboxProfileRevision {
     pub published_at: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Eq)]
 #[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
 #[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct SandboxProfileSnapshot {
@@ -323,4 +324,24 @@ impl From<&SandboxProfileRevision> for SandboxProfileSnapshot {
             content: revision.content.clone(),
         }
     }
+}
+
+impl PartialEq for SandboxProfileSnapshot {
+    // formal: core — Compare the exact retained snapshot. | profiles::sandbox::same_sandbox_profile_snapshot
+    fn eq(&self, other: &Self) -> bool {
+        same_sandbox_profile_snapshot(self, other)
+    }
+}
+
+/// Compare the full pinned Sandbox configuration and its retained availability setting.
+#[cfg_attr(verus_keep_ghost, verus_spec(equal => ensures sandbox_profile_snapshot_equality_rule(left, right, equal)))]
+pub fn same_sandbox_profile_snapshot(
+    left: &SandboxProfileSnapshot,
+    right: &SandboxProfileSnapshot,
+) -> bool {
+    left.id.as_str() == right.id.as_str()
+        && left.revision == right.revision
+        && left.digest.as_str() == right.digest.as_str()
+        && left.always_on == right.always_on
+        && same_sandbox_profile(&left.content, &right.content)
 }
