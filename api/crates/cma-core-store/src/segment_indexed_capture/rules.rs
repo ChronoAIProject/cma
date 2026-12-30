@@ -74,6 +74,6 @@ pub fn capture_text_read(index_bytes: Option<u32>) -> Option<u32> {
 
 // Rule — The published UTF-8 byte count must match the captured index exactly.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures capture_text_length_rule(expected, text, result)))]
-pub fn capture_text_matches(expected: u32, text: &str) -> bool {
+pub fn capture_text_matches(expected: u32, text: &[u8]) -> bool {
     text.len() == expected as usize
 }

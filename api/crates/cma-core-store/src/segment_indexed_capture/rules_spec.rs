@@ -1,6 +1,4 @@
 verus! {
-    use vstd::string::StringSliceAdditionalSpecFns;
-
     pub open spec fn capture_binding_rule(bound: &str, captured: &str, turn: u64, through: u64, result: bool) -> bool {
         !result <==> (bound@ != captured@ || turn > through)
     }
@@ -31,7 +29,7 @@ verus! {
         }
     }
 
-    pub open spec fn capture_text_length_rule(expected: u32, text: &str, result: bool) -> bool {
-        result <==> text.spec_bytes().len() == expected
+    pub open spec fn capture_text_length_rule(expected: u32, text: &[u8], result: bool) -> bool {
+        result <==> text@.len() == expected
     }
 }

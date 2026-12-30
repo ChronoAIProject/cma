@@ -77,7 +77,7 @@ fn open_text_read_uses_captured_utf8_byte_length() {
     assert_eq!(capture_text_read(None), None);
     assert_eq!(capture_text_read(Some(0)), None);
     assert_eq!(capture_text_read(Some(2)), Some(2));
-    assert!(capture_text_matches(2, "é"));
-    assert!(!capture_text_matches(2, "a"));
-    assert!(!capture_text_matches(2, "éa"));
+    assert!(capture_text_matches(2, "é".as_bytes()));
+    assert!(!capture_text_matches(2, b"a"));
+    assert!(!capture_text_matches(2, "éa".as_bytes()));
 }

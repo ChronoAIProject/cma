@@ -128,7 +128,7 @@ pub(super) async fn open<'a, P: ReadPort + 'a>(
             .map(|index| index.totals.text.open_bytes);
         if let Some(expected) = capture_text_read(index_bytes) {
             let published = reader.open_message().await?;
-            if !capture_text_matches(expected, &published) {
+            if !capture_text_matches(expected, published.as_bytes()) {
                 return Err(checkpoint_error());
             }
         }

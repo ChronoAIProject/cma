@@ -1,6 +1,5 @@
 use cma_core_store::segment_indexed_capture::rules::*;
 use vstd::prelude::*;
-use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
     fn binding(bound: &str, captured: &str, turn: u64, through: u64) {
@@ -68,13 +67,12 @@ verus! {
         }
     }
 
-    fn text_length(expected: u32, text: &str) {
-        proof! { reveal_strlit("a"); reveal_strlit("ab"); }
-        let short = capture_text_matches(2, "a");
+    fn text_length(expected: u32, text: &[u8]) {
+        let short = capture_text_matches(2, b"a");
         assert(!short); // checks capture_text_length_rule with segment_indexed_capture_client::text_length in segment_indexed_capture::open_text_read_uses_captured_utf8_byte_length
-        let exact = capture_text_matches(2, "ab");
+        let exact = capture_text_matches(2, b"ab");
         assert(exact);
         let result = capture_text_matches(expected, text);
-        assert(result == (text.spec_bytes().len() == expected));
+        assert(result == (text@.len() == expected));
     }
 }
