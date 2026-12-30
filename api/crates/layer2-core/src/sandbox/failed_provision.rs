@@ -1,20 +1,11 @@
 //! Retain failed allocation evidence without keeping a failed operation runnable.
-use serde::{Deserialize, Serialize};
-
 use super::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
-use super::{
-    RuntimeBinding, Sandbox, SandboxHomeRecovery, SandboxModelError,
-    SandboxRuntimeProvisionReservation, SandboxStatus,
-};
+use super::{Sandbox, SandboxModelError, SandboxStatus};
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SandboxFailedRuntimeProvision {
-    pub owner: crate::SubjectId,
-    pub reservation: SandboxRuntimeProvisionReservation,
-    pub operation: ActiveOpLease,
-    pub source: RuntimeBinding,
-    pub home: SandboxHomeRecovery,
+pub use super::failed_provision_record::SandboxFailedRuntimeProvision;
+
+pub(super) trait FailedProvisionValidation {
+    fn validate_for(&self, sandbox: &Sandbox) -> Result<(), SandboxModelError>;
 }
 
 impl Sandbox {
@@ -91,8 +82,8 @@ impl Sandbox {
     }
 }
 
-impl SandboxFailedRuntimeProvision {
-    pub(super) fn validate_for(&self, sandbox: &Sandbox) -> Result<(), SandboxModelError> {
+impl FailedProvisionValidation for SandboxFailedRuntimeProvision {
+    fn validate_for(&self, sandbox: &Sandbox) -> Result<(), SandboxModelError> {
         self.home.validate_for(sandbox)?;
         if sandbox.status != SandboxStatus::Failed
             || self.owner != sandbox.owner

@@ -142,6 +142,7 @@ mod credential_prerequisite;
 mod error;
 mod event;
 mod failed_provision;
+mod failed_provision_record;
 mod first_message_dispatch;
 mod first_message_service;
 pub use failed_provision::SandboxFailedRuntimeProvision;

@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::seconds_from_rfc3339;
 
+use super::failed_provision::FailedProvisionValidation;
 use super::lifecycle::{ActiveOpLease, MajorOpKind};
 use super::retained_runtime_transition::RetainedRuntimeTransitionValidation;
 use super::{
