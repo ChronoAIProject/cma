@@ -36,7 +36,7 @@ impl Drop for Attempt {
     }
 }
 
-pub(crate) fn emit() {
+pub fn emit() {
     if !CHANGED.swap(false, Ordering::Acquire) {
         return;
     }

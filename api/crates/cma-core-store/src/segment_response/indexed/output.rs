@@ -2,15 +2,14 @@ use super::*;
 use layer2_core::sandbox::store::indexed::OUTPUT_PAGE_BYTES;
 use mongodb::options::Hint;
 
-impl Reader<'_> {
+impl<P: ReadPort> Reader<P> {
     pub(super) async fn output_changes(
         &mut self,
         from: u64,
         limit: u16,
     ) -> Result<Vec<AgentOutputChange>, SandboxStoreError> {
-        self.captured
-            .validate_snapshot(self.store, &self.session, capture::CaptureMode::Snapshot)
-            .map_err(transaction)?;
+        self.store
+            .validate_snapshot(&self.captured, &self.session)?;
         let index = self.metadata.index.as_ref().ok_or_else(corrupt)?;
         if limit == 0 || limit > OUTPUT_PAGE_CHANGES || from > index.changes {
             return Err(SandboxStoreError::InvalidPage);
@@ -23,12 +22,10 @@ impl Reader<'_> {
         let query = doc! {"agent_id":&head.agent_id,"incarnation":&head.incarnation,
         "evidence_generation":&head.evidence_generation,"kind":"output_change",
         "turn_sequence":index.turn_sequence as i64,"change_ordinal":{"$gte":from as i64,"$lt":(from+expected) as i64}};
-        let mut read =
-            crate::store::mongo_read_telemetry::Read::find(self.store.segment_logs.evidence.name());
+        let mut read = self.store.observe_read(self.store.evidence().name());
         let mut cursor = self
             .store
-            .segment_logs
-            .evidence
+            .evidence()
             .find(query)
             .hint(Hint::Name("agent_log_output_change_seek".into()))
             .sort(doc! {"change_ordinal":1})
@@ -43,7 +40,7 @@ impl Reader<'_> {
         let mut result = Vec::new();
         let mut bytes = 0_usize;
         while let Some(row) = read
-            .next_in_session(&mut cursor, &mut self.session)
+            .next(&mut cursor, &mut self.session)
             .await
             .map_err(driver)?
         {
@@ -59,10 +56,10 @@ impl Reader<'_> {
             }
             let ordinal = from + result.len() as u64;
             let key = format!("{}:{ordinal}", index.turn_sequence);
-            let record = projection::read_evidence(head, "output_change", &key, row)?;
-            let projection::EvidenceRecord::OutputChange { change } = record else {
-                return Err(corrupt());
-            };
+            let change = self
+                .store
+                .output_change(head, &key, row)?
+                .ok_or_else(corrupt)?;
             if change.ordinal != ordinal
                 || change.turn_sequence != index.turn_sequence
                 || change.source_sequence > index.through_sequence

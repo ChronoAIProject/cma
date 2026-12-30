@@ -1,19 +1,136 @@
 //! Read-only legacy response window using the shared prepared integrity proof.
-use std::sync::Arc;
+use std::future::Future;
 
-use layer2_core::sandbox::{
-    agent_io::CommandOutputBinding,
-    store::{
-        indexed::AgentOutputReader, AgentResponseCapture, AgentResponseLogStore,
-        AgentResponseLogWindow, SandboxStoreError,
+use layer2_core::{
+    sandbox::{
+        agent_io::CommandOutputBinding,
+        agent_output_index::{AgentOutputChange, AgentToolOutputState, AgentTurnOutputIndex},
+        store::{
+            indexed::AgentOutputReader, AgentResponseCapture, AgentResponseLogWindow,
+            SandboxStoreError,
+        },
+        Agent, AgentLogEntry, AgentLogKind, AgentLogTurnFacts,
     },
-    Agent, AgentLogKind,
+    AgentId,
+};
+use mongodb::{
+    bson::{Bson, Document},
+    Client, ClientSession, Collection, SessionCursor,
 };
 
-use super::{
-    agent_log_reads::{integrity::read_response_head, read_bounded},
-    sandbox_mongo::MongoSandboxStore,
-};
+use crate::agent_log_segments::{read_format, Head};
+
+/// The legacy reader's bounded interval and its prepared integrity proof.
+pub trait LegacyHead: Send + Sync {
+    fn last_seq(&self) -> u64;
+    fn has_integrity_proof(&self) -> bool;
+}
+
+/// The certified log already opened in the supplied snapshot session.
+pub trait IndexedCapture: Send + Sync {
+    fn active_head(&self) -> &Head;
+    fn through(&self) -> u64;
+}
+
+/// Read accounting used at the original cursor boundaries.
+pub trait ReadObservation: Send {
+    fn next(
+        &mut self,
+        cursor: &mut SessionCursor<Document>,
+        session: &mut ClientSession,
+    ) -> impl Future<Output = mongodb::error::Result<Option<Document>>> + Send;
+    fn complete(&mut self);
+}
+
+/// Database handles and existing integrity operations supplied by the caller.
+pub trait ReadPort: Send + Sync {
+    type LegacyHead: LegacyHead;
+    type IndexedCapture: IndexedCapture;
+    type Observation: ReadObservation;
+
+    fn client(&self) -> &Client;
+    fn agents(&self) -> &Collection<Document>;
+    fn agent_log(&self) -> &Collection<Document>;
+    fn evidence(&self) -> &Collection<Document>;
+    fn bounded_response_reads(&self) -> bool;
+    fn bounded_log_enabled(&self, agent: &AgentId) -> bool;
+    fn observe_read(&self, collection: &str) -> Self::Observation;
+    fn read_agent(&self, row: &Document) -> Result<Agent, SandboxStoreError>;
+    fn log_document(&self, entry: &AgentLogEntry) -> Result<Document, SandboxStoreError>;
+    fn take_message_checkpoint(&self, row: &mut Document) -> Option<Bson>;
+
+    fn response_head(
+        &self,
+        agent: &AgentId,
+        session: &mut ClientSession,
+    ) -> impl Future<Output = Result<(Self::LegacyHead, Agent), SandboxStoreError>> + Send;
+
+    fn read_bounded(
+        &self,
+        agent: &AgentId,
+        after: u64,
+        through: u64,
+        head: &Self::LegacyHead,
+        session: &mut ClientSession,
+        byte_budget: usize,
+    ) -> impl Future<Output = Result<Option<Vec<AgentLogEntry>>, SandboxStoreError>> + Send;
+
+    fn verify_command_at(
+        &self,
+        binding: &CommandOutputBinding,
+        head: &Self::LegacyHead,
+        session: &mut ClientSession,
+    ) -> impl Future<Output = Result<(), SandboxStoreError>> + Send;
+
+    fn capture(
+        &self,
+        agent: &Agent,
+        session: &mut ClientSession,
+    ) -> impl Future<Output = Result<Self::IndexedCapture, SandboxStoreError>> + Send;
+
+    fn validate_snapshot(
+        &self,
+        captured: &Self::IndexedCapture,
+        session: &ClientSession,
+    ) -> Result<(), SandboxStoreError>;
+
+    fn points(
+        &self,
+        captured: &Self::IndexedCapture,
+        sequences: &[u64],
+        session: &mut ClientSession,
+    ) -> impl Future<Output = Result<Vec<AgentLogEntry>, SandboxStoreError>> + Send;
+
+    fn tool_evidence(
+        &self,
+        head: &Head,
+        key: &str,
+        session: &mut ClientSession,
+    ) -> impl Future<Output = Result<Option<AgentToolOutputState>, SandboxStoreError>> + Send;
+
+    fn turn_evidence(
+        &self,
+        head: &Head,
+        key: &str,
+        session: &mut ClientSession,
+    ) -> impl Future<Output = Result<Option<Box<AgentLogTurnFacts>>, SandboxStoreError>> + Send;
+
+    fn turn_output_evidence(
+        &self,
+        head: &Head,
+        key: &str,
+        session: &mut ClientSession,
+    ) -> impl Future<Output = Result<Option<AgentTurnOutputIndex>, SandboxStoreError>> + Send;
+
+    fn output_change(
+        &self,
+        head: &Head,
+        key: &str,
+        row: Document,
+    ) -> Result<Option<AgentOutputChange>, SandboxStoreError>;
+}
+
+pub struct ResponseReader<P>(pub P);
 
 const MAX_ENTRIES: u64 = 200;
 const MAX_BYTES: usize = 4 * 1024 * 1024;
@@ -23,61 +140,55 @@ mod boundary;
 mod indexed;
 mod suffix;
 mod telemetry;
-pub(crate) use telemetry::emit;
+pub use telemetry::emit;
 use telemetry::{Attempt, Outcome};
 
-impl MongoSandboxStore {
-    pub(crate) fn with_bounded_response_reads(mut self, enabled: bool) -> Self {
-        self.bounded_response_reads = enabled;
-        self
-    }
-
-    pub(crate) fn response_log_reader(self: &Arc<Self>) -> Option<Arc<dyn AgentResponseLogStore>> {
-        // The optional optimization applies to legacy records. Adopted records
-        // must keep their compatible reader when writer/admission flags close.
-        Some(self.clone() as Arc<dyn AgentResponseLogStore>)
-    }
-}
-
-#[async_trait::async_trait]
-impl AgentResponseLogStore for MongoSandboxStore {
-    async fn agent_output_available(&self, agent: &Agent) -> Result<bool, SandboxStoreError> {
+impl<P: ReadPort> ResponseReader<P> {
+    pub async fn agent_output_available(&self, agent: &Agent) -> Result<bool, SandboxStoreError> {
         let row = self
-            .agents
+            .0
+            .agents()
             .find_one(mongodb::bson::doc! {"_id":agent.id.as_str()})
             .await
             .map_err(|e| SandboxStoreError::Unavailable(e.to_string()))?
             .ok_or(SandboxStoreError::NotFound)?;
-        Ok(super::agent_log_segments::read_format(&row)?.is_some())
+        Ok(read_format(&row)?.is_some())
     }
-    async fn agent_output_reader(
-        &self,
+    pub async fn agent_output_reader<'a>(
+        self,
         agent: &Agent,
         turn: Option<u64>,
-    ) -> Result<Option<Box<dyn AgentOutputReader + '_>>, SandboxStoreError> {
-        Ok(indexed::open(self, agent, turn, false, None)
+    ) -> Result<Option<Box<dyn AgentOutputReader + 'a>>, SandboxStoreError>
+    where
+        P: 'a,
+    {
+        Ok(indexed::open(self.0, agent, turn, false, None)
             .await?
             .map(|capture| capture.source))
     }
 
-    async fn agent_output_capture(
-        &self,
+    pub async fn agent_output_capture<'a>(
+        self,
         agent: &Agent,
         turn: Option<u64>,
-    ) -> Result<Option<AgentResponseCapture<Box<dyn AgentOutputReader + '_>>>, SandboxStoreError>
+    ) -> Result<Option<AgentResponseCapture<Box<dyn AgentOutputReader + 'a>>>, SandboxStoreError>
+    where
+        P: 'a,
     {
-        indexed::open(self, agent, turn, true, None).await
+        indexed::open(self.0, agent, turn, true, None).await
     }
 
-    async fn agent_bound_output_capture(
-        &self,
+    pub async fn agent_bound_output_capture<'a>(
+        self,
         agent: &Agent,
         binding: &CommandOutputBinding,
         allow_advance: bool,
-    ) -> Result<Option<AgentResponseCapture<Box<dyn AgentOutputReader + '_>>>, SandboxStoreError>
+    ) -> Result<Option<AgentResponseCapture<Box<dyn AgentOutputReader + 'a>>>, SandboxStoreError>
+    where
+        P: 'a,
     {
         indexed::open(
-            self,
+            self.0,
             agent,
             Some(binding.turn_sequence),
             allow_advance,
@@ -86,7 +197,7 @@ impl AgentResponseLogStore for MongoSandboxStore {
         .await
     }
 
-    async fn agent_bound_response_window(
+    pub async fn agent_bound_response_window(
         &self,
         agent: &Agent,
         binding: &CommandOutputBinding,
@@ -101,25 +212,25 @@ impl AgentResponseLogStore for MongoSandboxStore {
         .await
     }
 
-    async fn agent_response_log_suffix(
+    pub async fn agent_response_log_suffix(
         &self,
         agent: &Agent,
         previous: &AgentResponseLogWindow,
     ) -> Result<Option<AgentResponseLogWindow>, SandboxStoreError> {
-        Ok(suffix::read(self, agent, previous, false)
+        Ok(suffix::read(&self.0, agent, previous, false)
             .await?
             .map(|capture| capture.source))
     }
 
-    async fn agent_response_suffix_capture(
+    pub async fn agent_response_suffix_capture(
         &self,
         agent: &Agent,
         previous: &AgentResponseLogWindow,
     ) -> Result<Option<AgentResponseCapture<AgentResponseLogWindow>>, SandboxStoreError> {
-        suffix::read(self, agent, previous, true).await
+        suffix::read(&self.0, agent, previous, true).await
     }
 
-    async fn agent_response_log_window(
+    pub async fn agent_response_log_window(
         &self,
         agent: &Agent,
         turn_sequence: Option<u64>,
@@ -130,16 +241,14 @@ impl AgentResponseLogStore for MongoSandboxStore {
             .source)
     }
 
-    async fn agent_response_log_capture(
+    pub async fn agent_response_log_capture(
         &self,
         agent: &Agent,
         turn_sequence: Option<u64>,
     ) -> Result<AgentResponseCapture<Option<AgentResponseLogWindow>>, SandboxStoreError> {
         self.response_window(agent, turn_sequence, true, None).await
     }
-}
 
-impl MongoSandboxStore {
     async fn response_window(
         &self,
         agent: &Agent,
@@ -150,17 +259,18 @@ impl MongoSandboxStore {
         // A legacy window is never trusted outside the bounded log cohort.
         // Read the authorized prefix directly, including its command proof,
         // instead of treating an append between snapshots as corruption.
-        if !self.bounded_response_reads || !self.bounded_log_enabled(&agent.id) {
+        if !self.0.bounded_response_reads() || !self.0.bounded_log_enabled(&agent.id) {
             return Ok(AgentResponseCapture::exact(None));
         }
         let mut attempt = Attempt::new();
         let mut session = self
-            .client
+            .0
+            .client()
             .start_session()
             .snapshot(true)
             .await
             .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
-        let (head, captured) = read_response_head(self, &agent.id, &mut session).await?;
+        let (head, captured) = self.0.response_head(&agent.id, &mut session).await?;
         if let Some(binding) = binding {
             if binding.agent_id != agent.id
                 || captured.id != agent.id
@@ -173,10 +283,12 @@ impl MongoSandboxStore {
             {
                 return Err(SandboxStoreError::CommandOutputMismatch);
             }
-            super::agent_log_store::verify_command_at(self, binding, &head, &mut session).await?;
+            self.0
+                .verify_command_at(binding, &head, &mut session)
+                .await?;
         }
         let advanced = advance::check_legacy(
-            self,
+            &self.0,
             agent,
             &captured,
             &head,
@@ -191,35 +303,29 @@ impl MongoSandboxStore {
             source: None,
             advanced: advanced.then(|| captured.clone()),
         };
-        if !head.trusted {
+        if !head.has_integrity_proof() {
             attempt.finish(Outcome::Untrusted);
             return Ok(fallback());
         }
         let mut entries = Vec::new();
         if let Some(turn) = turn_sequence {
-            if turn == 0 || turn > head.last_seq {
+            if turn == 0 || turn > head.last_seq() {
                 return Err(SandboxStoreError::SequenceConflict);
             }
-            let through = head.last_seq.min(turn.saturating_add(MAX_ENTRIES - 1));
+            let through = head.last_seq().min(turn.saturating_add(MAX_ENTRIES - 1));
             let next_turn =
-                boundary::next_turn(self, &agent.id, turn, through, &mut session).await?;
-            if next_turn.is_none() && through != head.last_seq {
+                boundary::next_turn(&self.0, &agent.id, turn, through, &mut session).await?;
+            if next_turn.is_none() && through != head.last_seq() {
                 attempt.finish(Outcome::Budget);
                 return Ok(fallback());
             }
             // The witness belongs to this response's proof; payloads after it
             // must not spend this response's budget or force lifetime fallback.
             let through = next_turn.unwrap_or(through);
-            let Some(window) = read_bounded(
-                self,
-                &agent.id,
-                turn - 1,
-                through,
-                &head,
-                &mut session,
-                MAX_BYTES,
-            )
-            .await?
+            let Some(window) = self
+                .0
+                .read_bounded(&agent.id, turn - 1, through, &head, &mut session, MAX_BYTES)
+                .await?
             else {
                 attempt.finish(Outcome::Budget);
                 return Ok(fallback());
@@ -247,7 +353,7 @@ impl MongoSandboxStore {
         attempt.finish(Outcome::Bounded);
         Ok(AgentResponseCapture {
             source: Some(AgentResponseLogWindow {
-                through: head.last_seq,
+                through: head.last_seq(),
                 turn_sequence,
                 entries,
             }),

@@ -1,7 +1,5 @@
 //! One captured snapshot per bounded output observation; never a history fold.
 use super::*;
-use crate::store::agent_log_integrity::TransactionLogError;
-use crate::store::agent_log_segments::{capture, projection, read_format};
 use layer2_core::dependency_diagnostics::response_integrity::Branch;
 use layer2_core::sandbox::{
     agent_output_index::{AgentOutputChange, AgentToolOutputState},
@@ -21,36 +19,36 @@ mod output;
 mod points;
 mod turn;
 
-struct Reader<'a> {
-    store: &'a MongoSandboxStore,
+struct Reader<P: ReadPort> {
+    store: P,
     session: ClientSession,
-    captured: capture::CapturedLog,
+    captured: P::IndexedCapture,
     metadata: AgentOutputMetadata,
     message_checkpoint: Option<Bson>,
 }
 
-pub(super) async fn open<'a>(
-    store: &'a MongoSandboxStore,
+pub(super) async fn open<'a, P: ReadPort + 'a>(
+    store: P,
     agent: &Agent,
     turn: Option<u64>,
     allow_advance: bool,
     binding: Option<&CommandOutputBinding>,
 ) -> Result<Option<AgentResponseCapture<Box<dyn AgentOutputReader + 'a>>>, SandboxStoreError> {
     let mut session = store
-        .client
+        .client()
         .start_session()
         .snapshot(true)
         .await
         .map_err(driver)?;
     let mut row = store
-        .agents
+        .agents()
         .find_one(doc! {"_id":agent.id.as_str()})
         .read_concern(ReadConcern::snapshot())
         .session(&mut session)
         .await
         .map_err(driver)?
         .ok_or(SandboxStoreError::NotFound)?;
-    let snapshot_agent = crate::store::agents::read_agent(&row)?;
+    let snapshot_agent = store.read_agent(&row)?;
     if read_format(&row)?.is_none() {
         // The legacy reader independently checks lineage and reads the
         // authorized prefix. A newer legacy revision does not affect the
@@ -75,19 +73,12 @@ pub(super) async fn open<'a>(
             allow_advance,
         )?;
     }
-    let captured = capture::capture(
-        store,
-        &snapshot_agent,
-        &mut session,
-        capture::CaptureMode::Snapshot,
-    )
-    .await
-    .map_err(transaction)?;
+    let captured = store.capture(&snapshot_agent, &mut session).await?;
     let mut reader = Reader {
+        message_checkpoint: store.take_message_checkpoint(&mut row),
         store,
         session,
         captured,
-        message_checkpoint: row.remove(crate::store::agent_conversation_store::checkpoint::FIELD),
         metadata: AgentOutputMetadata {
             agent_id: snapshot_agent.id.clone(),
             through: snapshot_agent.conversation.last_seq,
@@ -151,7 +142,7 @@ pub(super) async fn open<'a>(
 }
 
 #[async_trait::async_trait]
-impl AgentOutputReader for Reader<'_> {
+impl<P: ReadPort> AgentOutputReader for Reader<P> {
     fn metadata(&self) -> &AgentOutputMetadata {
         &self.metadata
     }
@@ -170,19 +161,11 @@ impl AgentOutputReader for Reader<'_> {
             .ok_or_else(corrupt)?
             .turn_sequence;
         let key = format!("{turn}:{}:{call}", call.len());
-        let record = projection::evidence(
-            self.store,
-            self.captured.active_head(),
-            "tool_output",
-            &key,
-            &mut self.session,
-        )
-        .await
-        .map_err(transaction)?
-        .ok_or_else(corrupt)?;
-        let projection::EvidenceRecord::ToolOutput { tool } = record else {
-            return Err(corrupt());
-        };
+        let tool = self
+            .store
+            .tool_evidence(self.captured.active_head(), &key, &mut self.session)
+            .await?
+            .ok_or_else(corrupt)?;
         if tool.call_id != call || tool.turn_sequence != turn {
             return Err(corrupt());
         }
@@ -256,10 +239,4 @@ fn corrupt() -> SandboxStoreError {
 }
 fn driver(error: mongodb::error::Error) -> SandboxStoreError {
     SandboxStoreError::Unavailable(error.to_string())
-}
-fn transaction(error: TransactionLogError) -> SandboxStoreError {
-    match error {
-        TransactionLogError::Domain(error) => error,
-        TransactionLogError::Driver(error) => driver(error),
-    }
 }

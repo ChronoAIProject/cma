@@ -2,12 +2,12 @@
 use super::*;
 
 pub(super) async fn read(
-    store: &MongoSandboxStore,
+    store: &impl ReadPort,
     agent: &Agent,
     previous: &AgentResponseLogWindow,
     allow_advance: bool,
 ) -> Result<Option<AgentResponseCapture<AgentResponseLogWindow>>, SandboxStoreError> {
-    if !store.bounded_response_reads {
+    if !store.bounded_response_reads() {
         return Ok(None);
     }
     let Some(turn) = previous.turn_sequence else {
@@ -25,26 +25,26 @@ pub(super) async fn read(
         return Err(SandboxStoreError::SequenceConflict);
     }
     let mut session = store
-        .client
+        .client()
         .start_session()
         .snapshot(true)
         .await
         .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
-    let (head, captured) = read_response_head(store, &agent.id, &mut session).await?;
-    if head.last_seq != agent.conversation.last_seq
-        && head.trusted
+    let (head, captured) = store.response_head(&agent.id, &mut session).await?;
+    if head.last_seq() != agent.conversation.last_seq
+        && head.has_integrity_proof()
         && advance::may_have_advanced(agent, &captured, Some(turn))
     {
-        let retained = read_bounded(
-            store,
-            &agent.id,
-            tail.seq - 1,
-            tail.seq,
-            &head,
-            &mut session,
-            MAX_BYTES,
-        )
-        .await?;
+        let retained = store
+            .read_bounded(
+                &agent.id,
+                tail.seq - 1,
+                tail.seq,
+                &head,
+                &mut session,
+                MAX_BYTES,
+            )
+            .await?;
         if retained.as_deref() != Some(std::slice::from_ref(tail)) {
             return Err(SandboxStoreError::Corrupt(
                 "retained output boundary changed".into(),
@@ -61,33 +61,33 @@ pub(super) async fn read(
         allow_advance,
     )
     .await?;
-    if !head.trusted {
+    if !head.has_integrity_proof() {
         return Ok(None);
     }
     let closed = tail.seq > turn && matches!(tail.kind, AgentLogKind::TurnStarted { .. });
     let through = if closed {
         tail.seq
     } else {
-        let bound = head.last_seq.min(turn.saturating_add(MAX_ENTRIES - 1));
+        let bound = head.last_seq().min(turn.saturating_add(MAX_ENTRIES - 1));
         if tail.seq > bound {
             return Ok(None);
         }
         let next = boundary::next_turn(store, &agent.id, tail.seq, bound, &mut session).await?;
-        if next.is_none() && bound != head.last_seq {
+        if next.is_none() && bound != head.last_seq() {
             return Ok(None);
         }
         next.unwrap_or(bound)
     };
-    let Some(suffix) = read_bounded(
-        store,
-        &agent.id,
-        tail.seq - 1,
-        through,
-        &head,
-        &mut session,
-        MAX_BYTES,
-    )
-    .await?
+    let Some(suffix) = store
+        .read_bounded(
+            &agent.id,
+            tail.seq - 1,
+            through,
+            &head,
+            &mut session,
+            MAX_BYTES,
+        )
+        .await?
     else {
         return Ok(None);
     };
@@ -99,7 +99,7 @@ pub(super) async fn read(
     let mut entries = previous.entries.clone();
     entries.extend(suffix.into_iter().skip(1));
     let bytes = entries.iter().try_fold(0usize, |total, entry| {
-        crate::store::agent_log::log_document(entry).and_then(|row| {
+        store.log_document(entry).and_then(|row| {
             row.to_vec()
                 .map(|bytes| total.saturating_add(bytes.len()))
                 .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))
@@ -110,7 +110,7 @@ pub(super) async fn read(
     }
     Ok(Some(AgentResponseCapture {
         source: AgentResponseLogWindow {
-            through: head.last_seq,
+            through: head.last_seq(),
             turn_sequence: Some(turn),
             entries,
         },

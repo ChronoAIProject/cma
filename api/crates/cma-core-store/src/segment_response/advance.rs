@@ -1,5 +1,4 @@
 use super::*;
-use crate::store::agent_log_reads::integrity::ReadHead;
 use layer2_core::sandbox::AgentLogEntry;
 use mongodb::ClientSession;
 
@@ -48,27 +47,27 @@ pub(super) fn check(
     }
 }
 
-pub(super) async fn legacy(
-    store: &MongoSandboxStore,
+pub(super) async fn legacy<P: ReadPort>(
+    store: &P,
     before: &Agent,
     after: &Agent,
-    head: &ReadHead,
+    head: &P::LegacyHead,
     turn: Option<u64>,
     session: &mut ClientSession,
 ) -> Result<SandboxStoreError, SandboxStoreError> {
-    if !head.trusted || !may_have_advanced(before, after, turn) {
+    if !head.has_integrity_proof() || !may_have_advanced(before, after, turn) {
         return Ok(SandboxStoreError::SequenceConflict);
     }
-    let rows = read_bounded(
-        store,
-        &before.id,
-        before.conversation.last_seq,
-        head.last_seq,
-        head,
-        session,
-        MAX_BYTES,
-    )
-    .await?;
+    let rows = store
+        .read_bounded(
+            &before.id,
+            before.conversation.last_seq,
+            head.last_seq(),
+            head,
+            session,
+            MAX_BYTES,
+        )
+        .await?;
     Ok(classify(
         before,
         after,
@@ -77,16 +76,16 @@ pub(super) async fn legacy(
     ))
 }
 
-pub(super) async fn check_legacy(
-    store: &MongoSandboxStore,
+pub(super) async fn check_legacy<P: ReadPort>(
+    store: &P,
     before: &Agent,
     after: &Agent,
-    head: &ReadHead,
+    head: &P::LegacyHead,
     turn: Option<u64>,
     session: &mut ClientSession,
     allow_advance: bool,
 ) -> Result<bool, SandboxStoreError> {
-    if head.last_seq == before.conversation.last_seq {
+    if head.last_seq() == before.conversation.last_seq {
         if (after.revision == before.revision || allow_advance) && !same_output_head(before, after)
         {
             return Err(SandboxStoreError::SequenceConflict);
@@ -120,15 +119,75 @@ mod tests {
     const T1: &str = "2026-11-28T00:00:01Z";
     const T2: &str = "2026-11-28T00:00:02Z";
 
+    fn fixture_resource() -> Agent {
+        use layer2_core::{
+            profiles::{
+                AgentProfileContent, AgentProfileSnapshot, PermissionLevel, ThinkingEffort,
+            },
+            sandbox::{AgentOrigin, AgentWorkState, ConversationState},
+            AgentId, AgentProfileId, RuntimeCapabilities, RuntimeCapability, SandboxId,
+            WorkspaceId, WorktreeId,
+        };
+
+        const NOW: &str = "2026-09-05T00:00:00Z";
+        Agent {
+            id: AgentId("agt_advance".into()),
+            worktree_id: WorktreeId("wkt_advance".into()),
+            workspace_id: WorkspaceId("wks_advance".into()),
+            sandbox_id: SandboxId("sbx_advance".into()),
+            owner: SubjectId::new("owner-a"),
+            creation_key: "manual:agt_advance".into(),
+            creation_fingerprint: "d".repeat(64),
+            profile: AgentProfileSnapshot {
+                id: AgentProfileId("profile-agt_advance".into()),
+                revision: 1,
+                digest: "e".repeat(64),
+                content: AgentProfileContent {
+                    isolated_agent: false,
+                    model: Some("model-a".into()),
+                    thinking_effort: ThinkingEffort::High,
+                    permission_level: PermissionLevel::Guarded,
+                    skills: vec![],
+                    system_prompt: String::new(),
+                },
+            },
+            capabilities: RuntimeCapabilities::new([
+                RuntimeCapability::Conversation,
+                RuntimeCapability::Usage,
+                RuntimeCapability::Resources,
+            ]),
+            status: AgentStatus::Working,
+            conversation: ConversationState {
+                turn_timeout: None,
+                preferences: Default::default(),
+                managed_guidance_revision: 0,
+                observations: Default::default(),
+                settings: None,
+                conversation_id: None,
+                runtime_generation: None,
+                last_seq: 1,
+                first_message: None,
+                active_turn: None,
+                operation: None,
+                queued_messages: vec![],
+            },
+            work: AgentWorkState::settled(NOW.into()),
+            failure: None,
+            title: None,
+            created_at: NOW.into(),
+            updated_at: NOW.into(),
+            ready_at: None,
+            stopped_at: None,
+            requested_stop_reason: None,
+            stop_reason: None,
+            deleted_at: None,
+            origin: AgentOrigin::Manual,
+            revision: 1,
+        }
+    }
+
     fn fixture_agent() -> Agent {
-        let mut agent = crate::auth::test_resources::agent(
-            "agt_advance",
-            "wkt_advance",
-            "wks_advance",
-            "sbx_advance",
-            "owner-a",
-            AgentStatus::Working,
-        );
+        let mut agent = fixture_resource();
         agent.profile.content.model = Some("gpt-6".into());
         agent.conversation.conversation_id = Some("conv-1".into());
         agent.conversation.runtime_generation = Some(1);

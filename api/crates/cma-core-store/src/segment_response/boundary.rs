@@ -6,13 +6,11 @@ use mongodb::{
     ClientSession,
 };
 
-use crate::store::{
-    mongo_read_telemetry::Read,
-    sandbox_mongo::{signed, MongoSandboxStore},
-};
+use super::{ReadObservation, ReadPort};
+use cma_kit_mongo::signed;
 
 pub(super) async fn next_turn(
-    store: &MongoSandboxStore,
+    store: &impl ReadPort,
     agent_id: &AgentId,
     turn: u64,
     through: u64,
@@ -21,9 +19,9 @@ pub(super) async fn next_turn(
     if turn == through {
         return Ok(None);
     }
-    let mut read = Read::find(store.agent_log.name());
+    let mut read = store.observe_read(store.agent_log().name());
     let mut cursor = store
-        .agent_log
+        .agent_log()
         .find(doc! {
             "agent_id": agent_id.as_str(),
             "seq": {
@@ -44,7 +42,7 @@ pub(super) async fn next_turn(
         .await
         .map_err(unavailable)?;
     let next = read
-        .next_in_session(&mut cursor, session)
+        .next(&mut cursor, session)
         .await
         .map_err(unavailable)?
         .map(|row| {

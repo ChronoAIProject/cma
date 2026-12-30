@@ -1,37 +1,21 @@
 use super::*;
 
-impl Reader<'_> {
+impl<P: ReadPort> Reader<P> {
     pub(super) async fn load_turn(&mut self, turn: u64) -> Result<(), SandboxStoreError> {
         if turn == 0 || turn > self.captured.through() {
             return Err(SandboxStoreError::NotFound);
         }
         let head = self.captured.active_head();
-        let record = projection::evidence(
-            self.store,
-            head,
-            "turn",
-            &turn.to_string(),
-            &mut self.session,
-        )
-        .await
-        .map_err(transaction)?
-        .ok_or_else(corrupt)?;
-        let projection::EvidenceRecord::Turn { facts } = record else {
-            return Err(corrupt());
-        };
-        let output = projection::evidence(
-            self.store,
-            head,
-            "turn_output",
-            &turn.to_string(),
-            &mut self.session,
-        )
-        .await
-        .map_err(transaction)?
-        .ok_or_else(corrupt)?;
-        let projection::EvidenceRecord::TurnOutput { index } = output else {
-            return Err(corrupt());
-        };
+        let facts = self
+            .store
+            .turn_evidence(head, &turn.to_string(), &mut self.session)
+            .await?
+            .ok_or_else(corrupt)?;
+        let index = self
+            .store
+            .turn_output_evidence(head, &turn.to_string(), &mut self.session)
+            .await?
+            .ok_or_else(corrupt)?;
         if index.agent_id != self.metadata.agent_id
             || index.turn_sequence != turn
             || facts.turn_sequence != turn
