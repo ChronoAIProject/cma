@@ -1,0 +1,7 @@
+--- a/src/command_reservation_fence/rules_spec.rs
++++ b/src/command_reservation_fence/rules_spec.rs
+@@ -6,3 +6,3 @@
+             LeaseField::Absent => Some(0),
+-            LeaseField::Integer(value) => if value > 0 { Some(value as int) } else { None },
++            LeaseField::Integer(value) => if value >= 0 { Some(value as int) } else { None },
+             LeaseField::Invalid => None,

@@ -1,0 +1,7 @@
+--- a/src/command_reservation_fence/rules_spec.rs
++++ b/src/command_reservation_fence/rules_spec.rs
+@@ -21,3 +21,3 @@
+     ) -> bool {
+-        let ordinary_owner_message = caller.is_some() && caller.unwrap().0@ == owner.0@
++        let ordinary_owner_message = caller.is_some()
+             && state.is_message && state.sandbox_active && state.agent_available;

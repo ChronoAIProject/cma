@@ -1,0 +1,7 @@
+--- a/src/command_reservation_fence/rules.rs
++++ b/src/command_reservation_fence/rules.rs
+@@ -88,3 +88,3 @@
+         || state.has_policy
+-        || !matches!(caller, Some(caller) if caller.0 == owner.0);
++       ;
+     match (must_write, state.schema_supported && !state.maintenance) {
