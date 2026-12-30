@@ -807,6 +807,77 @@ fn scheduled_operation_readback_accepts_only_lease_extension() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn worker_authority_requires_a_well_formed_token_even_without_a_retained_binding() {
+    let owner = fixture_owner(2);
+    let mut claim = OperationContext {
+        sandbox_id: SandboxId(owner.runtime.sandbox_id.clone()),
+        resource: OperationResource::Sandbox,
+        lease: ActiveOpLease::successor(
+            None,
+            "fixture-revive".into(),
+            MajorOpKind::ReviveSandbox,
+            owner.instance_id.clone(),
+            1_000,
+        )
+        .unwrap(),
+        owner_epoch: owner.epoch,
+        runtime_generation: owner.runtime.generation,
+        attempt: 0,
+        quiescence_target: QuiescenceTarget::Allocation {
+            allocation_id: "fixture-allocation".into(),
+            claim: None,
+            controller: None,
+        },
+    };
+    let mut check = |token: SandboxTransportOwner, expected| {
+        assert_eq!(token.validate().is_ok(), expected, "{token:?}");
+        claim.lease.owner_member.clone_from(&token.instance_id);
+        claim.owner_epoch = token.epoch;
+        claim.sandbox_id.0.clone_from(&token.runtime.sandbox_id);
+        let authority = SandboxOperationAuthority::Receiver(ConfirmedSandboxReceiver {
+            handle: RuntimeHandle::new("fixture-runtime"),
+            acknowledgement: SandboxOwnerAcknowledgement { owner: token },
+            valid_until: Instant::now() + Duration::from_secs(1),
+        });
+        assert_eq!(authorizes_operation(&claim, &authority), expected);
+    };
+
+    check(owner.clone(), true);
+    let mut token = owner.clone();
+    token.protocol += 1;
+    check(token, false);
+    let mut token = owner.clone();
+    token.epoch = 0;
+    check(token, false);
+    let mut token = owner.clone();
+    token.runtime.generation = 0;
+    check(token, false);
+    let mut token = owner.clone();
+    token.runtime.home_identity = "a".repeat(42);
+    check(token, false);
+    let mut token = owner.clone();
+    token.runtime.home_identity.replace_range(..1, "+");
+    check(token, false);
+    let mut token = owner.clone();
+    token.runtime.home_identity.replace_range(..2, "-_");
+    token.instance_id = " é ".into();
+    token.runtime.boot_id = "é".repeat(64);
+    token.runtime.sandbox_id = "é".repeat(128);
+    check(token.clone(), true);
+    token.runtime.boot_id.push('a');
+    check(token, false);
+    let mut token = owner.clone();
+    token.instance_id = "\u{2003}".into();
+    check(token, false);
+    let mut token = owner.clone();
+    token.runtime.boot_id.push('\u{009f}');
+    check(token, false);
+    let mut token = owner;
+    token.runtime.sandbox_id = "s".repeat(257);
+    check(token, false);
+}
+
+#[tokio::test(start_paused = true)]
 async fn worker_authority_requires_the_exact_pause_receiver_or_unbound_create() {
     let owner = fixture_owner(2);
     let now = Instant::now();
