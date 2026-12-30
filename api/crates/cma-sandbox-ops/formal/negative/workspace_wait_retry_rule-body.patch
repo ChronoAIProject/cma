@@ -1,0 +1,5 @@
+--- a/src/retry_rules.rs
++++ b/src/retry_rules.rs
+@@ -67,1 +67,1 @@
+-    if prior.is_none() {
++    if prior.is_none() || prior == Some(5) {

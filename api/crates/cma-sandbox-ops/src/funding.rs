@@ -117,17 +117,24 @@ impl ProviderFundingAdapter {
         error: &FundingError,
         now: SystemTime,
     ) -> Result<(), FundingError> {
-        if matches!(error, FundingError::Conflict) {
-            return Ok(());
-        }
-        state.attempts = state.attempts.saturating_add(1);
-        // Bound retries and stagger replicas using a persisted random operation identity.
-        let jitter = state.operation_id.bytes().map(u64::from).sum::<u64>() % 3;
-        let delay = match error {
-            FundingError::RateLimited(delay) => *delay,
-            _ => (1_u64 << state.attempts.min(6)).min(60) + jitter,
+        let conflict = matches!(error, FundingError::Conflict);
+        let rate_limit = match error {
+            FundingError::RateLimited(delay) => Some(*delay),
+            _ => None,
         };
-        state.retry_at = seconds(now).saturating_add(delay);
+        // Stagger ordinary retries using the persisted operation identity.
+        let seed = if conflict || rate_limit.is_some() {
+            0
+        } else {
+            state.operation_id.bytes().map(u64::from).sum()
+        };
+        let Some((attempts, retry_at)) =
+            funding_rules::failure_retry(conflict, state.attempts, rate_limit, seed, seconds(now))
+        else {
+            return Ok(());
+        };
+        state.attempts = attempts;
+        state.retry_at = retry_at;
         state.last_error = Some(error.to_string());
         self.state.save(state).await?;
         if let Some(runtime) = FundingRuntime::for_state(state, sandbox)? {
@@ -171,24 +178,28 @@ impl ProviderFundingAdapter {
         }
         let observed = Allocation::from_sandbox(&sandbox);
         state.retained_disk_gib = observed.disk_gib;
-        let replacement_pending = generation(&sandbox) != state.runtime_generation
-            || matches!(
+        // Initial provisioning is admitted by its worker, never resurrected by this sweep.
+        let sweep = funding_rules::sweep_allocation(
+            generation(&sandbox),
+            state.runtime_generation,
+            matches!(
                 sandbox.status,
                 layer2_core::sandbox::SandboxStatus::Reviving
                     | layer2_core::sandbox::SandboxStatus::Rotating
-            );
-        // Initial provisioning is admitted by its worker, never resurrected by this sweep.
-        let allocation = if state.stopped || !observed.running {
-            Allocation {
-                running: false,
-                cpu_millis: 0,
-                memory_mib: 0,
-                disk_gib: observed.disk_gib,
-            }
-        } else {
-            observed
-        };
-        let result = if !replacement_pending && (allocation.running || allocation.disk_gib > 0) {
+            ),
+            state.stopped,
+            observed.running,
+            observed.cpu_millis,
+            observed.memory_mib,
+            observed.disk_gib,
+        );
+        let result = if sweep.should_fund {
+            let allocation = Allocation {
+                running: sweep.running,
+                cpu_millis: sweep.cpu_millis,
+                memory_mib: sweep.memory_mib,
+                disk_gib: sweep.disk_gib,
+            };
             self.fund(&sandbox, &mut state, allocation, seconds(now))
                 .await
         } else {
@@ -198,16 +209,20 @@ impl ProviderFundingAdapter {
             self.failure(&sandbox, &mut state, &error, now).await?;
             return Err(error);
         }
-        if !replacement_pending && sandbox.runtime.is_some() && !state.stopped {
-            if let Some(receipt) = &state.current {
-                if receipt.covered_until > seconds(now) {
-                    let runtime = FundingRuntime::for_state(&state, &sandbox)?
-                        .ok_or(FundingError::Conflict)?
-                        .confirmed(receipt)?;
-                    if let Err(error) = self.control.deadline(runtime).await {
-                        self.failure(&sandbox, &mut state, &error, now).await?;
-                        return Err(error);
-                    }
+        if let Some(receipt) = &state.current {
+            if funding_rules::sweep_deadline(
+                sweep.replacement_pending,
+                sandbox.runtime.is_some(),
+                state.stopped,
+                receipt.covered_until,
+                seconds(now),
+            ) {
+                let runtime = FundingRuntime::for_state(&state, &sandbox)?
+                    .ok_or(FundingError::Conflict)?
+                    .confirmed(receipt)?;
+                if let Err(error) = self.control.deadline(runtime).await {
+                    self.failure(&sandbox, &mut state, &error, now).await?;
+                    return Err(error);
                 }
             }
         }

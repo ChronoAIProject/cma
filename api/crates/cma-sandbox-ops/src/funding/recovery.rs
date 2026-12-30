@@ -98,19 +98,20 @@ impl ProviderFundingAdapter {
             .load(&SandboxId(observed.sandbox_id.clone()))
             .await?
             .ok_or(FundingError::Conflict)?;
-        if durable.revision != observed.revision {
-            return Err(FundingError::Conflict);
-        }
-        durable.retry_at = durable
-            .retry_at
-            .max(funding_rules::missing_retry(seconds(now), delay));
+        durable.retry_at = funding_rules::missing_retry_extension(
+            observed.revision,
+            durable.revision,
+            durable.retry_at,
+            funding_rules::missing_retry(seconds(now), delay),
+        )
+        .ok_or(FundingError::Conflict)?;
         self.state.save(&mut durable).await
     }
 }
 
-// formal: blocked — Optional pending or retained windows select fixed unresolved diagnostic | missing_receipt_and_lookup_failure_preserve_unknown_intent_and_retry_gate
+// formal: core — Project pending and retained-window facts and allocate the fixed unresolved diagnostic | funding_rules::missing_unresolved
 fn unresolved(state: &SandboxBillingState) -> Option<String> {
-    (!state.windows.is_empty() || state.pending.is_some())
+    funding_rules::missing_unresolved(state.windows.len(), state.pending.is_some())
         .then(|| "purged Sandbox has unresolved funding or retained evidence".into())
 }
 

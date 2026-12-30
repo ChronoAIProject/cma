@@ -20,26 +20,31 @@ impl ProviderFundingAdapter {
                 let window = first.window.clone();
                 // Skip only pre-enrollment history, never an acknowledged consumer range.
                 // Bounded pages advance durably so an older Sandbox cannot starve here.
-                if state.evidence_cursor == 0 {
-                    let mut cursor = after;
-                    for event in events
-                        .iter()
-                        .take_while(|e| e.ended_at < window.covered_from)
-                    {
-                        if cursor.checked_add(1) != Some(event.revision)
-                            || event.sandbox_id.as_str() != window.sandbox_id
-                            || event.owner.as_str() != window.owner_id
-                        {
-                            return Err(FundingError::Invalid(
-                                "pre-enrollment ledger identity or revision gap".into(),
-                            ));
-                        }
-                        cursor = event.revision;
+                let mut cursor = after;
+                for event in events.iter().take_while(|e| {
+                    funding_rules::pre_enrollment_scan(
+                        state.evidence_cursor,
+                        e.ended_at,
+                        window.covered_from,
+                    )
+                }) {
+                    if !funding_rules::evidence_header(
+                        cursor.checked_add(1),
+                        event.revision,
+                        &window.sandbox_id,
+                        &window.owner_id,
+                        event.sandbox_id.as_str(),
+                        event.owner.as_str(),
+                    ) {
+                        return Err(FundingError::Invalid(
+                            "pre-enrollment ledger identity or revision gap".into(),
+                        ));
                     }
-                    if cursor != after {
-                        state.evidence_scan_cursor = cursor;
-                        self.state.save(state).await?;
-                    }
+                    cursor = event.revision;
+                }
+                if cursor != after {
+                    state.evidence_scan_cursor = cursor;
+                    self.state.save(state).await?;
                 }
                 let after = state.evidence_cursor.max(state.evidence_scan_cursor);
                 let events: Vec<_> = events.into_iter().filter(|e| e.revision > after).collect();
@@ -66,7 +71,9 @@ impl ProviderFundingAdapter {
                 .intervals
                 .iter()
                 .rev()
-                .find(|i| i.ended_at <= first.window.covered_until)
+                .find(|i| {
+                    funding_rules::acknowledged_interval(i.ended_at, first.window.covered_until)
+                })
                 .map_or(state.evidence_cursor, |i| i.revision);
             self.provider.settle(payload.clone()).await?;
 
@@ -96,10 +103,14 @@ pub(super) fn intervals(
     let mut previous_end = None;
     let mut selected = Vec::new();
     for event in events {
-        if event.revision != expected
-            || event.sandbox_id.as_str() != window.sandbox_id
-            || event.owner.as_str() != window.owner_id
-        {
+        if !funding_rules::evidence_header(
+            Some(expected),
+            event.revision,
+            &window.sandbox_id,
+            &window.owner_id,
+            event.sandbox_id.as_str(),
+            event.owner.as_str(),
+        ) {
             return Err(FundingError::Invalid(
                 "retained usage revision or owner differs".into(),
             ));
@@ -107,9 +118,7 @@ pub(super) fn intervals(
         expected = expected
             .checked_add(1)
             .ok_or_else(|| FundingError::Invalid("usage revision overflow".into()))?;
-        let elapsed = event
-            .ended_at
-            .checked_sub(event.started_at)
+        let elapsed = funding_rules::elapsed_usage(event.started_at, event.ended_at)
             .ok_or_else(|| FundingError::Invalid("negative retained interval".into()))?;
         if event.allocation.usage(elapsed).ok().as_ref() != Some(&event.quantity) {
             return Err(FundingError::Invalid(

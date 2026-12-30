@@ -1,5 +1,6 @@
 //! Private, bounded diagnostic projection; never format the compatibility error.
 
+use crate::retry_rules::{self, UnavailableDetail};
 use layer2_core::{
     agent_ownership::OwnershipError,
     operation_keys::DeterministicKeyTree,
@@ -14,6 +15,8 @@ use std::sync::{
 };
 use tokio::time::Instant;
 use uuid::Uuid;
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
 
 macro_rules! closed_codes {
     ($name:ident { $($variant:ident => $code:literal),+ $(,)? }) => {
@@ -62,13 +65,21 @@ closed_codes!(DetailCode {
     StartupDeadline => "startup_store_deadline"
 });
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const DISCOVERY_DEADLINE: &str = "discovery deadline";
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const OWNED_AGENT_DISCOVERY_DEADLINE: &str = "ownership hint discovery exceeded its deadline";
 
 pub mod startup_codes {
+    #[cfg(verus_keep_ghost)]
+    use vstd::prelude::*;
+    #[cfg_attr(verus_keep_ghost, verus_verify)]
     pub const WRITE_CONFLICT: &str = "Agent startup MongoDB WriteConflict (112)";
+    #[cfg_attr(verus_keep_ghost, verus_verify)]
     pub const TRANSIENT_ABORT: &str = "Agent startup MongoDB TransientTransactionError";
+    #[cfg_attr(verus_keep_ghost, verus_verify)]
     pub const UNKNOWN_COMMIT: &str = "Agent startup MongoDB commit outcome unknown";
+    #[cfg_attr(verus_keep_ghost, verus_verify)]
     pub const DEADLINE: &str = "Agent startup transaction timed out";
 }
 
@@ -131,8 +142,10 @@ impl LifecycleAttempt {
 
     // formal: blocked — Atomic continuation state gates the captured claim revision | funding_reconciliation::retry_and_failure_diagnostics_keep_public_classes
     pub fn workspace_wait_revision(&self) -> Option<u64> {
-        self.workspace_wait_revision
-            .filter(|_| self.continuation.load(Ordering::Relaxed) == 0)
+        retry_rules::workspace_wait_read(
+            self.workspace_wait_revision,
+            self.continuation.load(Ordering::Relaxed),
+        )
     }
 
     // formal: blocked — Atomic store of bounded continuation index | funding_reconciliation::retry_and_failure_diagnostics_keep_public_classes
@@ -171,16 +184,17 @@ impl LifecycleAttempt {
         cause_class: CauseClass,
         detail_code: DetailCode,
     ) -> FailureObservation {
+        let (detail_retained, detail_suppressed) = retry_rules::detail_flags(
+            detail_code == DetailCode::NotApplicable,
+            detail_code == DetailCode::Suppressed,
+        );
         FailureObservation {
             phase: self.phase,
             origin,
             cause_class,
             detail_code,
-            detail_retained: !matches!(
-                detail_code,
-                DetailCode::NotApplicable | DetailCode::Suppressed
-            ),
-            detail_suppressed: detail_code == DetailCode::Suppressed,
+            detail_retained,
+            detail_suppressed,
             attempt_id: self.id,
             agent_hash: self.agent_hash.clone(),
             elapsed_ms: self.elapsed_ms(),
@@ -190,7 +204,6 @@ impl LifecycleAttempt {
 
     // formal: blocked — Legacy store error variants and exact transaction detail classifier | funding_reconciliation::retry_and_failure_diagnostics_keep_public_classes
     pub fn store(&self, origin: Origin, error: SandboxStoreError) -> LifecycleTaskFailure {
-        use startup_codes as startup_transaction;
         let (cause, detail) = match &error {
             SandboxStoreError::Conflict => (CauseClass::StoreConflict, DetailCode::NotApplicable),
             SandboxStoreError::TransactionCleanupCapacityExhausted => {
@@ -198,17 +211,7 @@ impl LifecycleAttempt {
             }
             SandboxStoreError::Unavailable(text) => (
                 CauseClass::StoreUnavailable,
-                match (origin, text.as_str()) {
-                    (Origin::Discovery, DISCOVERY_DEADLINE) => DetailCode::DiscoveryDeadline,
-                    (Origin::Discovery, OWNED_AGENT_DISCOVERY_DEADLINE) => {
-                        DetailCode::OwnedAgentDiscoveryDeadline
-                    }
-                    (_, startup_transaction::WRITE_CONFLICT) => DetailCode::StartupWriteConflict,
-                    (_, startup_transaction::TRANSIENT_ABORT) => DetailCode::StartupTransientAbort,
-                    (_, startup_transaction::UNKNOWN_COMMIT) => DetailCode::StartupUnknownCommit,
-                    (_, startup_transaction::DEADLINE) => DetailCode::StartupDeadline,
-                    _ => DetailCode::Suppressed,
-                },
+                unavailable_detail(retry_rules::store_detail(origin == Origin::Discovery, text)),
             ),
             SandboxStoreError::Corrupt(_) => {
                 (CauseClass::StoredDataInvalid, DetailCode::Suppressed)
@@ -234,7 +237,7 @@ impl LifecycleAttempt {
                 Some(AgentWorkClaimDetail::WorkspaceWaitParentFenceExhausted { revision }),
             ) => {
                 workspace_wait_retry_revision =
-                    self.workspace_wait_revision.is_none().then_some(revision);
+                    retry_rules::workspace_wait_retry(self.workspace_wait_revision, revision);
                 DetailCode::WorkspaceWaitParentFenceExhausted
             }
             (SandboxStoreError::Unavailable(_), Some(AgentWorkClaimDetail::RetryExhausted)) => {
@@ -268,18 +271,11 @@ impl LifecycleAttempt {
             OwnershipError::Invalid(_) => (CauseClass::OwnershipInvalid, DetailCode::Suppressed),
             OwnershipError::Unavailable(text) => (
                 CauseClass::OwnershipUnavailable,
-                match (origin, text.as_str()) {
-                    // Exact source-owned constants from OwnershipCoordinator::bounded
-                    // and Authority::revoke_transports. Never classify driver prose.
-                    (
-                        Origin::OwnershipAcquire | Origin::Handoff,
-                        "ownership operation exceeded its deadline",
-                    ) => DetailCode::OwnershipDeadline,
-                    (Origin::Handoff, "receiving runtime revocation failed") => {
-                        DetailCode::ReceiverRevocationUnconfirmed
-                    }
-                    _ => DetailCode::Suppressed,
-                },
+                unavailable_detail(retry_rules::ownership_detail(
+                    origin == Origin::OwnershipAcquire,
+                    origin == Origin::Handoff,
+                    text,
+                )),
             ),
         };
         LifecycleTaskFailure {
@@ -291,19 +287,37 @@ impl LifecycleAttempt {
 
     // formal: blocked — Select closed cancellation or panic diagnostic with fixed suppressed detail | funding_reconciliation::retry_and_failure_diagnostics_keep_public_classes
     pub fn terminated(&self, panic: bool) -> FailureObservation {
+        let (panicked, suppressed) = retry_rules::terminated_diagnostic(panic);
         self.observe(
             Origin::Unspecified,
-            if panic {
+            if panicked {
                 CauseClass::TaskPanicked
             } else {
                 CauseClass::TaskCancelled
             },
-            if panic {
+            if suppressed {
                 DetailCode::Suppressed
             } else {
                 DetailCode::NotApplicable
             },
         )
+    }
+}
+
+// formal: blocked — Convert the closed proved detail code to the existing serialized diagnostic enum | retry_review::store_detail_rule
+fn unavailable_detail(detail: UnavailableDetail) -> DetailCode {
+    match detail {
+        UnavailableDetail::DiscoveryDeadline => DetailCode::DiscoveryDeadline,
+        UnavailableDetail::OwnedAgentDiscoveryDeadline => DetailCode::OwnedAgentDiscoveryDeadline,
+        UnavailableDetail::StartupWriteConflict => DetailCode::StartupWriteConflict,
+        UnavailableDetail::StartupTransientAbort => DetailCode::StartupTransientAbort,
+        UnavailableDetail::StartupUnknownCommit => DetailCode::StartupUnknownCommit,
+        UnavailableDetail::StartupDeadline => DetailCode::StartupDeadline,
+        UnavailableDetail::OwnershipDeadline => DetailCode::OwnershipDeadline,
+        UnavailableDetail::ReceiverRevocationUnconfirmed => {
+            DetailCode::ReceiverRevocationUnconfirmed
+        }
+        UnavailableDetail::Suppressed => DetailCode::Suppressed,
     }
 }
 

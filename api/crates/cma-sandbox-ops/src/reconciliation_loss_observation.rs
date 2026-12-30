@@ -18,15 +18,16 @@ impl<'a> LossObservation<'a> {
             outcome: "cancelled",
         }
     }
-    // formal: blocked — Legacy store outcome selects a closed loss result label | funding_reconciliation::worker_and_reconciliation_rules_preserve_refusal_precedence
+    // formal: core — Convert legacy outcome to the neutral loss kind and store its proved closed label | retry_rules::loss_label
     pub fn finish(&mut self, result: &Result<SandboxRuntimeLossOutcome, SandboxStoreError>) {
-        self.outcome = match result {
-            Ok(SandboxRuntimeLossOutcome::RecoveryScheduled) => "recovery_scheduled",
-            Ok(SandboxRuntimeLossOutcome::Failed) => "failed",
-            Ok(SandboxRuntimeLossOutcome::Superseded) => "superseded",
-            Ok(SandboxRuntimeLossOutcome::NotEligible) => "not_eligible",
-            Err(_) => "error",
-        };
+        use crate::retry_rules::LossKind;
+        self.outcome = crate::retry_rules::loss_label(match result {
+            Ok(SandboxRuntimeLossOutcome::RecoveryScheduled) => LossKind::RecoveryScheduled,
+            Ok(SandboxRuntimeLossOutcome::Failed) => LossKind::Failed,
+            Ok(SandboxRuntimeLossOutcome::Superseded) => LossKind::Superseded,
+            Ok(SandboxRuntimeLossOutcome::NotEligible) => LossKind::NotEligible,
+            Err(_) => LossKind::Error,
+        });
     }
 }
 impl Drop for LossObservation<'_> {

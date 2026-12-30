@@ -198,9 +198,11 @@ impl BindingHolds {
                 .diagnostics_enabled
                 .load(Ordering::Relaxed)
                 .then(|| Diagnostic {
-                    owner: (!sandbox.owner.as_str().is_empty()
-                        && sandbox.owner.as_str().len() <= 512
-                        && !sandbox.owner.as_str().chars().any(char::is_control))
+                    owner: crate::retry_rules::diagnostic_identity(
+                        sandbox.owner.as_str().len(),
+                        512,
+                        !sandbox.owner.as_str().chars().any(char::is_control),
+                    )
                     .then(|| sandbox.owner.clone()),
                     first_held_at: None,
                     retrying: false,
@@ -278,21 +280,24 @@ impl BindingHolds {
 
     // formal: blocked — Legacy runtime/home/claim identity sets and local Mutex protected alias retention | funding_reconciliation::hold_retry_is_durable_locally_until_exact_attempt_resolves
     pub fn allows_manual_update(&self, id: &SandboxId) -> bool {
-        self.only_own_hold_matching(id, |hold| hold.reason == "raced" && hold.revision_churn)
+        self.only_own_hold_matching(id, |hold| {
+            crate::retry_rules::manual_hold(hold.reason, hold.revision_churn)
+        })
     }
 
     // formal: blocked — Legacy runtime/home/claim identity sets and local Mutex protected alias retention | funding_reconciliation::hold_retry_is_durable_locally_until_exact_attempt_resolves
     fn only_own_hold_matching(&self, id: &SandboxId, pred: impl Fn(&Hold) -> bool) -> bool {
         let holds = self.holds.lock().unwrap();
+        use crate::retry_rules::{hold_contribution, HoldContribution};
         let mut matched = false;
         for (held_id, hold) in holds.iter() {
-            if !hold.resources.ids.contains(id.as_str()) {
-                continue;
-            }
-            if held_id == id && pred(hold) {
-                matched = true;
-            } else {
-                return false;
+            let refers = hold.resources.ids.contains(id.as_str());
+            let owned = held_id == id;
+            let eligible = refers && owned && pred(hold);
+            match hold_contribution(refers, owned, eligible) {
+                HoldContribution::Unrelated => {}
+                HoldContribution::Matching => matched = true,
+                HoldContribution::Reject => return false,
             }
         }
         matched
@@ -492,22 +497,24 @@ impl BindingHolds {
                 sample.truncated = true;
                 continue;
             };
-            if id.as_str().is_empty()
-                || id.as_str().len() > 256
-                || id.as_str().chars().any(char::is_control)
-            {
+            if !crate::retry_rules::diagnostic_identity(
+                id.as_str().len(),
+                256,
+                !id.as_str().chars().any(char::is_control),
+            ) {
                 sample.truncated = true;
                 continue;
             }
-            let reason = match hold.reason {
-                "unavailable" => HoldReason::Unavailable,
-                "raced" => HoldReason::Raced,
-                "cancelled" => HoldReason::Cancelled,
-                "deadline" => HoldReason::Deadline,
-                "corrupt" => HoldReason::Corrupt,
-                "conflict" => HoldReason::Conflict,
-                "refused" => HoldReason::Refused,
-                _ => {
+            use crate::retry_rules::HoldSampleReason;
+            let reason = match crate::retry_rules::hold_sample_reason(hold.reason) {
+                Some(HoldSampleReason::Unavailable) => HoldReason::Unavailable,
+                Some(HoldSampleReason::Raced) => HoldReason::Raced,
+                Some(HoldSampleReason::Cancelled) => HoldReason::Cancelled,
+                Some(HoldSampleReason::Deadline) => HoldReason::Deadline,
+                Some(HoldSampleReason::Corrupt) => HoldReason::Corrupt,
+                Some(HoldSampleReason::Conflict) => HoldReason::Conflict,
+                Some(HoldSampleReason::Refused) => HoldReason::Refused,
+                None => {
                     sample.truncated = true;
                     continue;
                 }

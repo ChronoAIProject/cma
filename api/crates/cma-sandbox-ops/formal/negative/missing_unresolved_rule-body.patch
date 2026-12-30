@@ -1,0 +1,5 @@
+--- a/src/funding_rules.rs
++++ b/src/funding_rules.rs
+@@ -559,1 +559,1 @@
+-    windows != 0 || pending
++    windows != 0

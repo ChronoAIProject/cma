@@ -95,14 +95,14 @@ impl ProviderFundingAdapter {
                 funding_rules::CurrentCoverage::Renew => {}
             }
         }
-        if state.windows.len() >= 32 {
+        if funding_rules::evidence_backlog(state.windows.len()) {
             return Err(FundingError::Retryable(
                 "retained evidence backlog prevents new coverage".into(),
             ));
         }
         // A quote persisted before a crash is not current cohort authority.
         // Until any reservation may exist, recheck money-free admission first.
-        if state.quote.is_none() || state.current.is_none() {
+        if funding_rules::requote(state.quote.is_some(), state.current.is_some()) {
             let maximum = maximum_allocation(sandbox);
             let quote = match self
                 .provider
@@ -115,9 +115,11 @@ impl ProviderFundingAdapter {
             {
                 Ok(quote) => quote,
                 Err(FundingError::NotEnrolled)
-                    if state.current.is_none()
-                        && state.pending.is_none()
-                        && state.windows.is_empty() =>
+                    if funding_rules::unbilled_admission(
+                        state.current.is_some(),
+                        state.pending.is_some(),
+                        state.windows.len(),
+                    ) =>
                 {
                     state.unbilled_generation = Some(target_generation);
                     state.quote = None;

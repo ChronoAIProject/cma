@@ -1,0 +1,5 @@
+--- a/src/skill_rules.rs
++++ b/src/skill_rules.rs
+@@ -136,1 +136,1 @@
+-    count <= 32
++    count <= 33

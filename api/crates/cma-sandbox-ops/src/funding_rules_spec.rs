@@ -150,4 +150,62 @@ pub open spec fn reservation_authority_rule(source: &str, fence: Option<u64>, le
     (fence.is_some() && result.0@ == source@ && result.1 == fence.unwrap())
         || (fence.is_none() && result.0@ == legacy_operation@ && result.1 == 1)
 }
+pub open spec fn default_retry_seconds(attempts: u32) -> int {
+    if attempts == 1 { 2 } else if attempts == 2 { 4 } else if attempts == 3 { 8 }
+    else if attempts == 4 { 16 } else if attempts == 5 { 32 } else { 60 }
+}
+pub open spec fn failure_retry_rule(conflict: bool, attempts: u32, rate_limit: Option<u64>, jitter_seed: u64, now: u64, result: Option<(u32,u64)>) -> bool {
+    if conflict { result.is_none() } else {
+        result.is_some() && {
+            let (next, retry_at) = result.unwrap();
+            let delay = if rate_limit.is_some() { rate_limit.unwrap() as int } else {
+                default_retry_seconds(next) + jitter_seed as int % 3
+            };
+            (if attempts == u32::MAX { next == u32::MAX } else { next as int == attempts as int + 1 })
+                && (if now as int + delay >= u64::MAX { retry_at == u64::MAX }
+                    else { retry_at as int == now as int + delay })
+        }
+    }
+}
+pub open spec fn sweep_allocation_rule(generation: u64, funded: u64, replacing: bool, stopped: bool, running: bool, cpu: u32, memory: u32, disk: u32, result: SweepAllocation) -> bool {
+    let compute = running && !stopped;
+    let same_generation = generation == funded && !replacing;
+    result.running == compute && result.disk_gib == disk
+        && (if compute { result.cpu_millis == cpu && result.memory_mib == memory } else { result.cpu_millis == 0 && result.memory_mib == 0 })
+        && result.replacement_pending == !same_generation
+        && result.should_fund == (same_generation && (compute || disk > 0))
+}
+pub open spec fn sweep_deadline_rule(replacing: bool, bound: bool, stopped: bool, covered_until: u64, now: u64, result: bool) -> bool {
+    result == (!replacing && bound && !stopped && covered_until > now)
+}
+pub open spec fn evidence_backlog_rule(windows: usize, result: bool) -> bool {
+    result == (windows >= 32)
+}
+pub open spec fn requote_rule(quote: bool, current: bool, result: bool) -> bool {
+    !result == (quote && current)
+}
+pub open spec fn unbilled_admission_rule(current: bool, pending: bool, windows: usize, result: bool) -> bool {
+    result == (!current && !pending && windows == 0)
+}
+pub open spec fn evidence_header_rule(expected: Option<u64>, observed: u64, sandbox: &str, owner: &str, event_sandbox: &str, event_owner: &str, result: bool) -> bool {
+    result == (expected == Some(observed) && sandbox@ == event_sandbox@ && owner@ == event_owner@)
+}
+pub open spec fn pre_enrollment_scan_rule(acknowledged: u64, ended_at: u64, covered_from: u64, result: bool) -> bool {
+    result == (acknowledged == 0 && ended_at < covered_from)
+}
+pub open spec fn acknowledged_interval_rule(ended_at: u64, covered_until: u64, result: bool) -> bool {
+    !result == (ended_at > covered_until)
+}
+pub open spec fn missing_retry_extension_rule(observed: u64, current: u64, due: u64, new_due: u64, result: Option<u64>) -> bool {
+    if observed != current { result.is_none() } else {
+        result.is_some() && result.unwrap() >= due && result.unwrap() >= new_due
+            && (result.unwrap() == due || result.unwrap() == new_due)
+    }
+}
+pub open spec fn missing_unresolved_rule(windows: usize, pending: bool, result: bool) -> bool {
+    !result == (windows == 0 && !pending)
+}
+pub open spec fn elapsed_usage_rule(started_at: u64, ended_at: u64, result: Option<u64>) -> bool {
+    if ended_at < started_at { result.is_none() } else { result.is_some() && result.unwrap() as int == ended_at as int - started_at as int }
+}
 }

@@ -1495,3 +1495,12 @@ mod credential_material;
 
 #[path = "boundary/funding_wire.rs"]
 mod funding_wire;
+
+#[path = "boundary/skill.rs"]
+mod skill;
+
+#[path = "boundary/funding_review.rs"]
+mod funding_review;
+
+#[path = "boundary/retry_review.rs"]
+mod retry_review;

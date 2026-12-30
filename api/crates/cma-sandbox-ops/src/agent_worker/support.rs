@@ -65,13 +65,13 @@ pub struct WorkerFailure {
 }
 
 impl WorkerFailure {
-    // formal: blocked — Exact retry class selection and owned detail conversion | funding_reconciliation::retry_and_failure_diagnostics_keep_public_classes
+    // formal: core — Map the proved parent waiting class to the legacy retry type and retain the supplied detail | retry_rules::waiting_failure
     pub fn retryable(class: &'static str, detail: impl Into<String>) -> Self {
         Self {
             class,
             detail: detail.into(),
             retryable: true,
-            retry_kind: if class == "agent_parent_not_ready" {
+            retry_kind: if crate::retry_rules::waiting_failure(class) {
                 WorkRetryFailure::Waiting
             } else {
                 WorkRetryFailure::Transient
@@ -130,31 +130,42 @@ impl WorkerFailure {
     }
 }
 
-// formal: blocked — Legacy parent records, resource paths and exact commit/origin identity equality | funding_reconciliation::retry_and_failure_diagnostics_keep_public_classes
+// formal: core — Project admitted legacy parent identities, constructed path, branch and lifecycle facts; convert the existing lineage refusal | skill_rules::lineage_valid
 pub fn validate_lineage(
     agent: &Agent,
     sandbox: &Sandbox,
     workspace: &Workspace,
     worktree: &Worktree,
 ) -> Result<(), WorkerFailure> {
-    let valid = sandbox.id == agent.sandbox_id
-        && sandbox.owner == agent.owner
-        && workspace.id == agent.workspace_id
-        && workspace.sandbox_id == sandbox.id
-        && workspace.owner == agent.owner
-        && worktree.id == agent.worktree_id
-        && worktree.workspace_id == workspace.id
-        && worktree.sandbox_id == sandbox.id
-        && worktree.owner == agent.owner
-        && worktree.agent_id.as_ref() == Some(&agent.id)
-        && worktree.path == format!("{}/.worktrees/{}", workspace.path, worktree.name)
-        && AgentSkillResultGuard::matches_worktree_branch(&worktree.name, &worktree.branch)
-        && (workspace.resolved_commit.as_ref() == Some(&worktree.base_commit)
-            || (worktree.base_commit.is_empty()
-                && agent.has_no_runtime_effects()
-                && matches!((&agent.origin, &sandbox.origin),
-                    (layer2_core::sandbox::AgentOrigin::Lifecycle { operation_id: a },
-                    layer2_core::sandbox::SandboxOrigin::Lifecycle { operation_id: s }) if a == s)));
+    let valid = crate::skill_rules::lineage_valid(crate::skill_rules::LineageFacts {
+        agent: agent.id.as_str(),
+        agent_sandbox: agent.sandbox_id.as_str(),
+        agent_workspace: agent.workspace_id.as_str(),
+        agent_worktree: agent.worktree_id.as_str(),
+        owner: agent.owner.as_str(),
+        sandbox: sandbox.id.as_str(),
+        sandbox_owner: sandbox.owner.as_str(),
+        workspace: workspace.id.as_str(),
+        workspace_sandbox: workspace.sandbox_id.as_str(),
+        workspace_owner: workspace.owner.as_str(),
+        worktree: worktree.id.as_str(),
+        worktree_workspace: worktree.workspace_id.as_str(),
+        worktree_sandbox: worktree.sandbox_id.as_str(),
+        worktree_owner: worktree.owner.as_str(),
+        worktree_agent: worktree.agent_id.as_ref().map(|id| id.as_str()),
+        actual_path: &worktree.path,
+        expected_path: &format!("{}/.worktrees/{}", workspace.path, worktree.name),
+        branch_matches: AgentSkillResultGuard::matches_worktree_branch(
+            &worktree.name,
+            &worktree.branch,
+        ),
+        resolved_commit: workspace.resolved_commit.as_deref(),
+        base_commit: &worktree.base_commit,
+        no_runtime_effects: agent.has_no_runtime_effects(),
+        same_lifecycle: matches!((&agent.origin, &sandbox.origin),
+            (layer2_core::sandbox::AgentOrigin::Lifecycle { operation_id: a },
+             layer2_core::sandbox::SandboxOrigin::Lifecycle { operation_id: s }) if a == s),
+    });
     if valid {
         Ok(())
     } else {

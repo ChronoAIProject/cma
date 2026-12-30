@@ -1,0 +1,5 @@
+--- a/src/skill_rules.rs
++++ b/src/skill_rules.rs
+@@ -174,1 +174,1 @@
+-            Some(version) => version == resolved_version,
++            Some(_) => true,

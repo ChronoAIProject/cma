@@ -2,14 +2,20 @@
 use layer2_core::sandbox::store::{SandboxRuntimeLossOutcome, SandboxStoreError};
 use layer3_adapter::binding_diagnostics::Outcome;
 
-// formal: blocked — Legacy store error tags to closed diagnostic outcome | funding_reconciliation::retry_and_failure_diagnostics_keep_public_classes
+// formal: core — Project legacy result variants into the closed store outcome and convert its tag | retry_rules::store_outcome
 pub fn store_outcome<T>(result: &Result<T, SandboxStoreError>) -> Outcome {
-    match result {
-        Ok(_) => Outcome::Complete,
-        Err(SandboxStoreError::Unavailable(_)) => Outcome::Unavailable,
-        Err(SandboxStoreError::Corrupt(_)) => Outcome::Corrupt,
-        Err(SandboxStoreError::Conflict) => Outcome::Conflict,
-        Err(_) => Outcome::Refused,
+    use crate::retry_rules::DiagnosticOutcome;
+    match crate::retry_rules::store_outcome(
+        result.is_ok(),
+        matches!(result, Err(SandboxStoreError::Unavailable(_))),
+        matches!(result, Err(SandboxStoreError::Corrupt(_))),
+        matches!(result, Err(SandboxStoreError::Conflict)),
+    ) {
+        DiagnosticOutcome::Complete => Outcome::Complete,
+        DiagnosticOutcome::Unavailable => Outcome::Unavailable,
+        DiagnosticOutcome::Corrupt => Outcome::Corrupt,
+        DiagnosticOutcome::Conflict => Outcome::Conflict,
+        DiagnosticOutcome::Refused => Outcome::Refused,
     }
 }
 

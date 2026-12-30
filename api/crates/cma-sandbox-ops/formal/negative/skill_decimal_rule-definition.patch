@@ -1,0 +1,5 @@
+--- a/src/skill_rules_spec.rs
++++ b/src/skill_rules_spec.rs
+@@ -16,1 +16,1 @@
+-    result == decimal_valid(value@)
++    result ==> decimal_valid(value@)

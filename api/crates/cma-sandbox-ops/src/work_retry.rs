@@ -7,19 +7,27 @@ use layer2_core::sandbox::{Sandbox, SandboxStatus};
 use layer2_core::{rfc3339_at, seconds_from_rfc3339};
 use std::time::SystemTime;
 
-// formal: blocked — Project legacy AgentStatus to closed retry class | funding_reconciliation::retry_and_failure_diagnostics_keep_public_classes
+// formal: core — Project the stopping/deleting variants through the proved maintenance classification | retry_rules::agent_maintenance
 pub const fn agent_class(status: AgentStatus) -> WorkRetryClass {
-    match status {
-        AgentStatus::Stopping | AgentStatus::Deleting => WorkRetryClass::Maintenance,
-        _ => WorkRetryClass::Interactive,
+    if crate::retry_rules::agent_maintenance(
+        matches!(status, AgentStatus::Stopping),
+        matches!(status, AgentStatus::Deleting),
+    ) {
+        WorkRetryClass::Maintenance
+    } else {
+        WorkRetryClass::Interactive
     }
 }
 
-// formal: blocked — Project legacy SandboxStatus to closed retry class | funding_reconciliation::retry_and_failure_diagnostics_keep_public_classes
+// formal: core — Project the provisioning/reviving variants through the proved interactive classification | retry_rules::sandbox_interactive
 pub fn sandbox_class(sandbox: &Sandbox) -> WorkRetryClass {
-    match sandbox.status {
-        SandboxStatus::Provisioning | SandboxStatus::Reviving => WorkRetryClass::Interactive,
-        _ => WorkRetryClass::Maintenance,
+    if crate::retry_rules::sandbox_interactive(
+        matches!(sandbox.status, SandboxStatus::Provisioning),
+        matches!(sandbox.status, SandboxStatus::Reviving),
+    ) {
+        WorkRetryClass::Interactive
+    } else {
+        WorkRetryClass::Maintenance
     }
 }
 

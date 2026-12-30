@@ -1,0 +1,4 @@
+--- a/src/skill_rules.rs
++++ b/src/skill_rules.rs
+@@ -220,1 +219,0 @@
+-        && raw == canonical

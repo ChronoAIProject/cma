@@ -4,8 +4,9 @@ use layer3_adapter::AgentSkill;
 
 use super::WorkerFailure;
 use crate::agent_skills::validate_skill_selection;
+use crate::skill_rules;
 
-// formal: blocked — Legacy material/reference validation and error conversion | funding_reconciliation::skill_archive_and_locator_values_keep_the_existing_format
+// formal: core — Pass the caller's material and reference lists unchanged and convert the existing refusal | skill_rules::skill_pin
 pub fn validate_skills(
     references: &[SkillRef],
     resolved: &[ResolvedAgentSkill],
@@ -13,25 +14,36 @@ pub fn validate_skills(
     validate_skill_selection(references, resolved).map_err(super::skill_failure)
 }
 
-// formal: blocked — Legacy material list, ordered identity, pinned version/digest and locator validation | funding_reconciliation::skill_archive_and_locator_values_keep_the_existing_format
+// formal: core — Pair legacy material and runtime skills in order and project locator parser output | skill_rules::runtime_skill
 pub fn validate_runtime_skills(
     material: &[ResolvedAgentSkill],
     skills: &[AgentSkill],
 ) -> Result<(), WorkerFailure> {
-    if material.len() != skills.len()
-        || !material.iter().zip(skills).all(|(selected, skill)| {
-            selected.id.as_str() == skill.id
-                && Some(selected.version.as_str()) == skill.version.as_deref()
-                && selected.archive_sha256 == skill.archive_sha256
-                && valid_runtime_skill_locator(&skill.source_url)
-        })
-    {
-        return Err(WorkerFailure::terminal(
-            "agent_skill_invalid",
-            "runtime skill locators changed immutable material",
-        ));
+    if !skill_rules::skill_count(material.len(), skills.len()) {
+        return Err(runtime_skill_changed());
+    }
+    for (selected, skill) in material.iter().zip(skills) {
+        if !skill_rules::runtime_skill(
+            &skill.id,
+            selected.id.as_str(),
+            skill.version.as_deref(),
+            &selected.version,
+            &skill.archive_sha256,
+            &selected.archive_sha256,
+        ) || !valid_runtime_skill_locator(&skill.source_url)
+        {
+            return Err(runtime_skill_changed());
+        }
     }
     Ok(())
+}
+
+// formal: blocked — Construct the fixed legacy failure with its formatted detail | skill::runtime_skill_rule
+fn runtime_skill_changed() -> WorkerFailure {
+    WorkerFailure::terminal(
+        "agent_skill_invalid",
+        "runtime skill locators changed immutable material",
+    )
 }
 
 // formal: core — Bound and parse library URL, then project its exact scheme, host, credentials and fragment facts | operation_rules::skill_locator

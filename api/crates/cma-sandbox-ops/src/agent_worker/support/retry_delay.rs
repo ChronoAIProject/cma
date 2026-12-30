@@ -5,45 +5,49 @@ use std::time::Duration;
 
 use super::WorkerFailure;
 
-// formal: blocked — Legacy retry policy and Duration floor selection retain runtime hold and deletion protection | funding_reconciliation::retry_and_failure_diagnostics_keep_public_classes
+// formal: core — Apply proved retry floor over exact Duration nanoseconds and convert the policy result | retry_rules::apply_retry_floor
 pub fn retry_decision(
     agent: &Agent,
     failure: &WorkerFailure,
     base: Duration,
     work_retry_policy_enabled: bool,
 ) -> WorkRetryDecision {
-    let minimum = if failure.is_runtime_hold() {
-        removal_delay(base.max(Duration::from_secs(30)), agent.work.attempts)
-    } else if agent.status == AgentStatus::Deleting {
-        removal_delay(base, agent.work.attempts)
-    } else {
-        base
-    };
-    if !work_retry_policy_enabled {
-        return WorkRetryDecision {
-            delay: minimum,
-            parked: false,
-        };
-    }
-    let mut decision = work_retry_policy(
-        crate::work_retry::agent_class(agent.status),
-        failure.retry_kind,
+    let minimum = crate::retry_rules::retry_minimum(
+        base.as_nanos(),
         agent.work.attempts,
-        base,
+        failure.is_runtime_hold(),
+        agent.status == AgentStatus::Deleting,
     );
-    // Existing cleanup/runtime hold protection may be slower than an interactive
-    // grace period. Enabling this policy must never accelerate those paths.
-    decision.delay = decision.delay.max(minimum);
-    decision
+    let proposed = work_retry_policy_enabled.then(|| {
+        let policy = work_retry_policy(
+            crate::work_retry::agent_class(agent.status),
+            failure.retry_kind,
+            agent.work.attempts,
+            base,
+        );
+        (policy.delay.as_nanos(), policy.parked)
+    });
+    let (delay, parked) = crate::retry_rules::apply_retry_floor(minimum, proposed);
+    WorkRetryDecision {
+        delay: duration_from_nanos(delay),
+        parked,
+    }
 }
 
-// formal: blocked — Duration arithmetic with bounded shift retains the configured minimum | removal_backoff_keeps_first_retry_and_has_a_five_minute_ceiling
+#[cfg(test)]
 fn removal_delay(base: Duration, attempts: u32) -> Duration {
-    // Attempts are durable and reset when the lifecycle advances. A restart or
-    // another worker therefore cannot reset the backoff for unchanged work.
-    // Keep the first retry unchanged. Never shorten a configured base delay.
-    base.saturating_mul(1_u32 << attempts.min(4))
-        .min(Duration::from_secs(300).max(base))
+    duration_from_nanos(crate::retry_rules::removal_delay_nanos(
+        base.as_nanos(),
+        attempts,
+    ))
+}
+
+// formal: blocked — Reassemble a duration from the nanosecond value of bounded representable duration inputs | retry_review::removal_delay_rule
+fn duration_from_nanos(nanos: u128) -> Duration {
+    Duration::new(
+        (nanos / 1_000_000_000) as u64,
+        (nanos % 1_000_000_000) as u32,
+    )
 }
 
 #[cfg(test)]

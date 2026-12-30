@@ -72,9 +72,13 @@ pub fn independent<'a>(
     Ok(handles)
 }
 
-// formal: blocked — String alias validation, allocated identity and BTreeSet insertion | funding_reconciliation::worker_and_reconciliation_rules_preserve_refusal_precedence
+// formal: core — Project Unicode control detection and byte length before inserting the exact alias | retry_rules::diagnostic_identity
 fn add(aliases: &mut Aliases, kind: &'static str, value: &str) -> Result<(), &'static str> {
-    if value.is_empty() || value.len() > 8_192 || value.chars().any(char::is_control) {
+    if !crate::retry_rules::diagnostic_identity(
+        value.len(),
+        8_192,
+        !value.chars().any(char::is_control),
+    ) {
         return Err("ambiguous_targets");
     }
     aliases.insert((kind, value.to_owned()));
