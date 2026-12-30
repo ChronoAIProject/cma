@@ -2802,10 +2802,12 @@ pub fn check_artifact_authority_snapshot(fence: bool) {
     let scope = || -> (result: Result<bool, u8>) ensures result == Ok(true) { Ok(true) };
     let keep = check_artifact_publication_snapshot(fence, binding, scope);
     assert(keep == if fence { Ok(()) } else { Err(ArtifactAuthorityError::Rejected) }) by { // checks artifact_authority_snapshot_result with check_artifact_authority_snapshot in artifact_publication_checks_snapshot_in_order
-        assert forall|observed: Result<bool, u8>| #[trigger] binding.ensures((), observed)
-            implies observed == Ok(true) by {};
-        assert forall|observed: Result<bool, u8>| #[trigger] scope.ensures((), observed)
-            implies observed == Ok(true) by {};
+        if fence {
+            assert(!binding.ensures((), Ok(false)) && !scope.ensures((), Ok(false)));
+            if let Err(ArtifactAuthorityError::Observation(error)) = keep {
+                assert(!binding.ensures((), Err(error)) && !scope.ensures((), Err(error)));
+            }
+        }
     };
     let mismatch = || -> (result: Result<bool, u8>) ensures result == Ok(false) { Ok(false) };
     let failure = || -> (result: Result<bool, u8>) ensures result == Err(9) { Err(9) };
