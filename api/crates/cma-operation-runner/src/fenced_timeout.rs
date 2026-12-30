@@ -23,7 +23,7 @@ pub use driver::{
     RESTART_AGENT_ROLLBACK_HEADROOM_MS,
 };
 
-use cma_runtime_wire::fenced::{FencedReceipt, ReplyEvidence, RequestIdentity};
+use cma_runtime_wire::fenced::{ReplyEvidence, RequestIdentity};
 use crate::receiver::{startup_open_reply_matches, StartupOpenResources};
 use cma_runtime_wire::wire::v4::{
     open_completion_evidence, OpenAgentCompleteReplyEvidence, OpenAgentCompleteResponse,
@@ -69,19 +69,17 @@ pub fn startup_open_ready(
     request_digest: &str,
     generation: u64,
 ) -> Option<AgentStartupReady> {
-    let observed = FencedReceipt {
-        authority_fence: reply.authority_fence,
-        receipt: reply.receipt,
-        runtime_status: None::<()>,
-    };
-    let Some(slot) = agent_reply_slot(target, observed.reply_evidence()) else {
+    let QuiescenceTarget::AgentSlot { slot, authority_fence, .. } = target else {
         return None;
     };
-    let receipt = observed.receipt;
+    if reply.authority_fence != *authority_fence {
+        return None;
+    }
+    let receipt = reply.receipt;
     let resources = receipt.resources;
     if !startup_open_reply_matches(
         expected_key,
-        slot,
+        slot.as_str(),
         &StartupOpenResources {
             agent_slot: expected.agent_id.as_str(),
             worktree_path: expected.worktree_path.as_str(),
@@ -102,7 +100,7 @@ pub fn startup_open_ready(
         return None;
     }
     Some(AgentStartupReady {
-        agent_id: AgentId(slot.to_string()),
+        agent_id: AgentId(slot.as_str().to_string()),
         effect_key: receipt.rt_op_id.to_string(),
         open_request_sha256: request_digest.to_string(),
         authority_fence: reply.authority_fence,
