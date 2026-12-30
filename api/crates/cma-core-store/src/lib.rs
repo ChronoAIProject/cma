@@ -28,6 +28,7 @@ pub mod conversation_pending_approvals;
 pub mod conversation_receipt_replay;
 pub mod conversation_reopen_fence;
 pub mod conversation_terminal_text;
+pub mod direct_command_snapshot;
 pub mod legacy_finalization;
 pub mod published_response_settlement;
 pub mod queued_cancellation_apply;

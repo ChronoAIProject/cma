@@ -19,6 +19,7 @@ mod conversation_pending_approvals_client;
 mod conversation_receipt_replay_client;
 mod conversation_reopen_fence_client;
 mod conversation_terminal_text_client;
+mod direct_command_snapshot_client;
 mod published_response_settlement_client;
 mod queued_cancellation_apply_client;
 mod queued_cancellation_fence_client;
