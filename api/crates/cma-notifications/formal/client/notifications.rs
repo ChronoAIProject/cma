@@ -1,7 +1,7 @@
 use cma_notifications::rules::*;
 use cma_notifications::service::{committed_admin_preview, AdminPreview};
 use cma_notifications::service::{
-    plan_presentation_completion, plan_presentation_receipt, presentation_claim,
+    plan_presentation_completion, plan_presentation_receipt, presentation_claim, presentation_item_id,
     retained_presentation_time, PresentationCompletion, PresentationReceipt,
 };
 use cma_notifications::service::{
@@ -100,6 +100,13 @@ pub fn check_presentation_claim() {
     let one = presentation_claim(1);
     let corrupt = presentation_claim(2);
     assert(missing == Ok(false) && one == Ok(true) && corrupt == Err(SendError::Corrupt)); // checks presentation_claim_result with notifications::check_presentation_claim in presentation_plan_dispatches_observed_steps
+}
+
+pub fn check_presentation_item_id() {
+    let item = presentation_item_id("ntf_example");
+    let allocator = presentation_item_id("inbox_sequence");
+    let ghost exact = match item { Some(id) => id@ == "ntf_example"@, None => false };
+    assert(exact && allocator is None); // checks presentation_item_id_result with notifications::check_presentation_item_id in presentation_plan_dispatches_observed_steps
 }
 
 pub fn check_retained_presentation_time() {

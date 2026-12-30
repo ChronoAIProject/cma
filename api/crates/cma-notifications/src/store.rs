@@ -136,144 +136,139 @@ impl MongoNotifications {
     }
 
     /// Acknowledge an administrator item using a credential class verified by the caller.
-    // formal: core — Run the snapshot transaction and apply the completion plan to its observed body outcome. | service::plan_presentation_completion
-    pub async fn present_admin_item(
-        &self,
-        subject: &SubjectId,
+    // formal: core — Select the presentation item ID, then run the fenced receipt plans and apply the observed completion. | service::presentation_item_id
+    pub fn present_admin_item<'a>(
+        &'a self,
+        subject: &'a SubjectId,
         class: CredentialClass,
-        id: &str,
+        id: &'a str,
         now_millis: i64,
-    ) -> Result<Option<i64>, SendError> {
-        let mut session = self
-            .client
-            .start_session()
-            .await
-            .map_err(|_| SendError::Unavailable)?;
-        start_snapshot_transaction(&mut session)
-            .await
-            .map_err(|_| SendError::Unavailable)?;
-        let first = self
-            .present_admin_in_session(subject, class, id, now_millis, &mut session)
-            .await;
-        match service::plan_presentation_completion(first) {
-            PresentationCompletion::Commit(first) => {
-                let verdict = commit_with(&mut Commit(&mut session)).await;
-                service::committed_presentation(
-                    first,
-                    matches!(verdict, CommitResolution::Committed),
+    ) -> impl std::future::Future<Output = Result<Option<i64>, SendError>> + Send + 'a {
+        let candidate = service::presentation_item_id(id);
+        async move {
+            let Some(id) = candidate else {
+                return Ok(None);
+            };
+            let mut session = self
+                .client
+                .start_session()
+                .await
+                .map_err(|_| SendError::Unavailable)?;
+            start_snapshot_transaction(&mut session)
+                .await
+                .map_err(|_| SendError::Unavailable)?;
+            let first: Result<Option<i64>, StoreFailure> = async {
+                service::notification_write_admission(self.authority.fence(subject, &mut session).await)?;
+                let Some(item) = self
+                    .items
+                    .find_one(doc! { "_id": id })
+                    .session(&mut session)
+                    .await?
+                else {
+                    return Ok(None);
+                };
+                let audience = crate::rules::retained_item_audience(
+                    item.audience
+                        .get_str("kind")
+                        .map_err(|_| SendError::Corrupt)?,
+                    item.audience.get_str("value").ok(),
+                    item.audience.get_i64("value").ok(),
                 )
+                .ok_or(SendError::Corrupt)?;
+                let visibility = Visibility {
+                    audience,
+                    withdrawn: item.withdrawn,
+                    expires_at: item.expires_at.timestamp_millis(),
+                };
+                let registered = match presentation_registration(visibility, subject, now_millis) {
+                    Some(subject) => self.authority.registration(subject, &mut session).await?,
+                    None => None,
+                };
+                let registration = registered
+                    .as_ref()
+                    .map(|(subject, first_seen_at)| Registration {
+                        subject,
+                        first_seen_at: *first_seen_at,
+                    });
+                let Some(write) = plan_admin_presentation_write(
+                    visibility,
+                    &item.id,
+                    id,
+                    subject.as_str(),
+                    registration,
+                    now_millis,
+                    class,
+                ) else {
+                    return Ok(None);
+                };
+                let key = doc! {
+                    "recipient": write.recipient,
+                    "cause": write.cause,
+                    "channel": write.channel,
+                    "credential_class": write.credential_class,
+                };
+                let observed = self
+                    .receipts
+                    .find_one(key.clone())
+                    .session(&mut session)
+                    .await?;
+                let receipt = match service::plan_presentation_receipt(observed, write) {
+                    PresentationReceipt::Retain(prior) => Some(prior),
+                    PresentationReceipt::Claim(write) => {
+                        // This write conflicts with withdrawal on the notification row
+                        // before the transaction can create a receipt in another collection.
+                        let claim = self
+                            .items
+                            .update_one(
+                                doc! { "_id": write.cause, "withdrawn": write.fence_withdrawn },
+                                doc! { "$set": { (write.fence_field): ObjectId::new() } },
+                            )
+                            .session(&mut session)
+                            .await?;
+                        if !service::presentation_claim(claim.matched_count)? {
+                            return Ok(None);
+                        }
+                        self.receipts
+                            .find_one_and_update(
+                                key,
+                                doc! { "$setOnInsert": {
+                                    "first_presented_at": DateTime::from_millis(write.first_at_millis),
+                                    "expires_at": DateTime::from_millis(write.expires_at_millis),
+                                } },
+                            )
+                            .upsert(write.receipt_upsert)
+                            .return_document(if write.receipt_return_after {
+                                ReturnDocument::After
+                            } else {
+                                ReturnDocument::Before
+                            })
+                            .session(&mut session)
+                            .await?
+                    }
+                };
+                Ok(service::retained_presentation_time(receipt.and_then(
+                    |row| {
+                        row.get_datetime("first_presented_at")
+                            .ok()
+                            .map(|at| at.timestamp_millis())
+                    },
+                ))?)
             }
-            PresentationCompletion::Abort(response) => {
-                let _ = session.abort_transaction().await;
-                response
+            .await;
+            match service::plan_presentation_completion(first) {
+                PresentationCompletion::Commit(first) => {
+                    let verdict = commit_with(&mut Commit(&mut session)).await;
+                    service::committed_presentation(
+                        first,
+                        matches!(verdict, CommitResolution::Committed),
+                    )
+                }
+                PresentationCompletion::Abort(response) => {
+                    let _ = session.abort_transaction().await;
+                    response
+                }
             }
         }
-    }
-
-    // formal: core — Project the retained item and directory observations and execute the receipt plan in the same session. | rules::plan_admin_presentation_write
-    async fn present_admin_in_session(
-        &self,
-        subject: &SubjectId,
-        class: CredentialClass,
-        id: &str,
-        now_millis: i64,
-        session: &mut ClientSession,
-    ) -> Result<Option<i64>, StoreFailure> {
-        service::notification_write_admission(self.authority.fence(subject, session).await)?;
-        let Some(item) = self
-            .items
-            .find_one(doc! { "_id": id })
-            .session(&mut *session)
-            .await?
-        else {
-            return Ok(None);
-        };
-        let audience = crate::rules::retained_item_audience(
-            item.audience
-                .get_str("kind")
-                .map_err(|_| SendError::Corrupt)?,
-            item.audience.get_str("value").ok(),
-            item.audience.get_i64("value").ok(),
-        )
-        .ok_or(SendError::Corrupt)?;
-        let visibility = Visibility {
-            audience,
-            withdrawn: item.withdrawn,
-            expires_at: item.expires_at.timestamp_millis(),
-        };
-        let registered = match presentation_registration(visibility, subject, now_millis) {
-            Some(subject) => self.authority.registration(subject, session).await?,
-            None => None,
-        };
-        let registration = registered
-            .as_ref()
-            .map(|(subject, first_seen_at)| Registration {
-                subject,
-                first_seen_at: *first_seen_at,
-            });
-        let Some(write) = plan_admin_presentation_write(
-            visibility,
-            &item.id,
-            id,
-            subject.as_str(),
-            registration,
-            now_millis,
-            class,
-        ) else {
-            return Ok(None);
-        };
-        let key = doc! {
-            "recipient": write.recipient,
-            "cause": write.cause,
-            "channel": write.channel,
-            "credential_class": write.credential_class,
-        };
-        let observed = self
-            .receipts
-            .find_one(key.clone())
-            .session(&mut *session)
-            .await?;
-        let receipt = match service::plan_presentation_receipt(observed, write) {
-            PresentationReceipt::Retain(prior) => Some(prior),
-            PresentationReceipt::Claim(write) => {
-                // This write conflicts with withdrawal on the notification row
-                // before the transaction can create a receipt in another collection.
-                let claim = self
-                    .items
-                    .update_one(
-                        doc! { "_id": write.cause, "withdrawn": write.fence_withdrawn },
-                        doc! { "$set": { (write.fence_field): ObjectId::new() } },
-                    )
-                    .session(&mut *session)
-                    .await?;
-                if !service::presentation_claim(claim.matched_count)? {
-                    return Ok(None);
-                }
-                self.receipts
-                    .find_one_and_update(
-                        key,
-                        doc! { "$setOnInsert": {
-                            "first_presented_at": DateTime::from_millis(write.first_at_millis),
-                            "expires_at": DateTime::from_millis(write.expires_at_millis),
-                        } },
-                    )
-                    .upsert(write.receipt_upsert)
-                    .return_document(if write.receipt_return_after {
-                        ReturnDocument::After
-                    } else {
-                        ReturnDocument::Before
-                    })
-                    .session(session)
-                    .await?
-            }
-        };
-        Ok(service::retained_presentation_time(receipt.and_then(
-            |row| {
-                row.get_datetime("first_presented_at")
-                    .ok()
-                    .map(|at| at.timestamp_millis())
-            },
-        ))?)
     }
 
     /// Observe the recipient count and retain the cutoff for a subsequent confirmation.

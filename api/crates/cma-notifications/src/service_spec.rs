@@ -110,6 +110,13 @@ pub open spec fn committed_presentation_result(
     result == if committed { Ok(Some(first_at)) } else { Err(SendError::Unavailable) }
 }
 
+pub open spec fn presentation_item_id_result(id: &str, result: Option<&str>) -> bool {
+    match result {
+        Some(actual) => id@ != "inbox_sequence"@ && actual@ == id@,
+        None => id@ == "inbox_sequence"@,
+    }
+}
+
 pub open spec fn presentation_completion_result<DriverError>(
     observed: Result<Option<i64>, StoreFailure<DriverError>>, result: PresentationCompletion,
 ) -> bool {

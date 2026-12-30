@@ -239,6 +239,16 @@ pub fn committed_presentation(first_at: i64, committed: bool) -> Result<Option<i
     }
 }
 
+/// The shared inbox sequence row can never be presented as a notification.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures presentation_item_id_result(id, result)))]
+pub fn presentation_item_id(id: &str) -> Option<&str> {
+    if id == plan_notification_position().row_id {
+        None
+    } else {
+        Some(id)
+    }
+}
+
 /// Finish a presentation transaction using its observed body outcome.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Eq, PartialEq)]

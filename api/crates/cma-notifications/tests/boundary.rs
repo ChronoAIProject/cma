@@ -522,9 +522,12 @@ fn presentation_write_is_bound_to_the_visible_item_and_presenter() {
 fn presentation_plan_dispatches_observed_steps() {
     use cma_notifications::service::{
         plan_presentation_completion, plan_presentation_receipt, presentation_claim,
-        retained_presentation_time, PresentationCompletion, PresentationReceipt,
+        presentation_item_id, retained_presentation_time, PresentationCompletion,
+        PresentationReceipt,
     };
 
+    assert_eq!(presentation_item_id("ntf_example"), Some("ntf_example"));
+    assert_eq!(presentation_item_id("inbox_sequence"), None);
     let direct = Visibility {
         audience: Audience::Direct("ada"),
         withdrawn: false,

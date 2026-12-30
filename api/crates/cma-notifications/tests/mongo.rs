@@ -861,6 +861,12 @@ async fn admin_presentation_keeps_first_time_for_each_verified_class() {
     let browser = CredentialClass::PersonBrowser;
     assert_eq!(
         store
+            .present_admin_item(&recipient, browser, "inbox_sequence", clock)
+            .await,
+        Ok(None)
+    );
+    assert_eq!(
+        store
             .present_admin_item(&recipient, browser, "missing", clock)
             .await,
         Ok(None)
