@@ -2,20 +2,17 @@
 
 use std::collections::BTreeSet;
 
-use layer3_adapter::{CheckpointReceipt, ConversationSnapshot};
+use cma_runtime_wire::{agent::ConversationSnapshot, checkpoint::CheckpointReceipt};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::ids::AgentId;
-use crate::seconds_from_rfc3339;
+use cma_types::{seconds_from_rfc3339, AgentId};
 
-use super::{Sandbox, SandboxModelError, SandboxStatus};
+use crate::SandboxModelError;
 
 #[path = "checkpoint_export.rs"]
 mod export;
 
-pub const SANDBOX_CHECKPOINT_INTERVAL_SECONDS: u64 =
-    crate::platform::DEFAULT_CHECKPOINT_INTERVAL_SECONDS;
 pub const MAX_SANDBOX_CONVERSATION_SNAPSHOT_BYTES: u64 = 256 * 1024 * 1024;
 
 /// One conversation identity and digest sealed into the whole-home manifest.
@@ -278,48 +275,6 @@ impl SandboxCheckpointHistory {
         self.validate()?;
         Ok(SandboxCheckpointPublication::Published { evicted })
     }
-}
-
-/// Periodic captures age from the later of the last snapshot and runtime binding.
-pub fn sandbox_checkpoint_due(sandbox: &Sandbox, now: &str) -> bool {
-    sandbox_checkpoint_due_with_interval(sandbox, now, SANDBOX_CHECKPOINT_INTERVAL_SECONDS)
-}
-
-pub fn sandbox_checkpoint_due_with_interval(
-    sandbox: &Sandbox,
-    now: &str,
-    interval_seconds: u64,
-) -> bool {
-    let Some(now_seconds) = seconds_from_rfc3339(now) else {
-        return false;
-    };
-    if !(60..=86_400).contains(&interval_seconds)
-        || sandbox.status != SandboxStatus::Active
-        || sandbox.runtime.is_none()
-        || !sandbox.checkpoint_capture_cooldown_elapsed(now)
-    {
-        return false;
-    }
-    let Some(bound_at) = sandbox
-        .runtime
-        .as_ref()
-        .and_then(|runtime| seconds_from_rfc3339(&runtime.bound_at))
-    else {
-        return false;
-    };
-    let baseline = match sandbox.lifecycle.checkpoints.latest.as_ref() {
-        Some(checkpoint) if checkpoint.validate().is_ok() => {
-            let Some(sealed_at) = seconds_from_rfc3339(&checkpoint.sealed_at) else {
-                return false;
-            };
-            bound_at.max(sealed_at)
-        }
-        Some(_) => return false,
-        None => bound_at,
-    };
-    baseline
-        .checked_add(interval_seconds)
-        .is_some_and(|due| now_seconds >= due)
 }
 
 fn valid_sha256(value: &str) -> bool {

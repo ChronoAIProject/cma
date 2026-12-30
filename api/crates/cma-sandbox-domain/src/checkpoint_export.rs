@@ -2,19 +2,21 @@
 
 use std::time::{Duration, UNIX_EPOCH};
 
-use layer3_adapter::{HomeSnapshotExportReceipt, HomeSnapshotExportRequest};
+use cma_runtime_wire::home_snapshot_export::{
+    HomeSnapshotExportAuthority, HomeSnapshotExportReceipt, HomeSnapshotExportRequest,
+};
+use cma_types::{rfc3339_at, AgentId};
 
 use super::{
     invalid_checkpoint, SandboxCheckpointConversationRef, SandboxCheckpointRef, SandboxModelError,
 };
-use crate::ids::AgentId;
 
 impl SandboxCheckpointRef {
     /// Use the receipt returned by a verified immutable-view export/upload.
     /// This projection does not fetch storage or consult current Agent heads:
     /// those may have advanced while the captured archive was being uploaded.
-    pub fn seal_export(
-        request: &HomeSnapshotExportRequest,
+    pub fn seal_export<Request: HomeSnapshotExportAuthority>(
+        request: &HomeSnapshotExportRequest<Request>,
         receipt: &HomeSnapshotExportReceipt,
     ) -> Result<Self, SandboxModelError> {
         receipt
@@ -40,7 +42,7 @@ impl SandboxCheckpointRef {
                     archive_sha256: conversation.archive_sha256.clone(),
                 })
                 .collect(),
-            sealed_at: crate::rfc3339_at(captured),
+            sealed_at: rfc3339_at(captured),
             manifest_sha256: String::new(),
         };
         reference.manifest_sha256 = reference.canonical_digest()?;
@@ -48,9 +50,9 @@ impl SandboxCheckpointRef {
         Ok(reference)
     }
 
-    pub fn validate_export(
+    pub fn validate_export<Request: HomeSnapshotExportAuthority>(
         &self,
-        request: &HomeSnapshotExportRequest,
+        request: &HomeSnapshotExportRequest<Request>,
         receipt: &HomeSnapshotExportReceipt,
     ) -> Result<(), SandboxModelError> {
         if *self != Self::seal_export(request, receipt)? {
@@ -59,7 +61,3 @@ impl SandboxCheckpointRef {
         Ok(())
     }
 }
-
-#[cfg(test)]
-#[path = "checkpoint_export_tests.rs"]
-mod tests;

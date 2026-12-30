@@ -3191,3 +3191,40 @@ items = [
     "failed_provision_record::SandboxFailedRuntimeProvision::source",
     "failed_provision_record::SandboxFailedRuntimeProvision::home",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Retain exact Sandbox checkpoint metadata, immutable exports, and generation history."
+items = [
+    "checkpoint",
+    "checkpoint::MAX_SANDBOX_CONVERSATION_SNAPSHOT_BYTES",
+    "checkpoint::SandboxCheckpointConversation",
+    "checkpoint::SandboxCheckpointConversation::new",
+    "checkpoint::SandboxCheckpointConversation::agent_id",
+    "checkpoint::SandboxCheckpointConversation::conversation_id",
+    "checkpoint::SandboxCheckpointConversationRef",
+    "checkpoint::SandboxCheckpointConversationRef::agent_id",
+    "checkpoint::SandboxCheckpointConversationRef::conversation_id",
+    "checkpoint::SandboxCheckpointConversationRef::archive_sha256",
+    "checkpoint::SandboxCheckpointHistory",
+    "checkpoint::SandboxCheckpointHistory::latest",
+    "checkpoint::SandboxCheckpointHistory::previous",
+    "checkpoint::SandboxCheckpointHistory::publish",
+    "checkpoint::SandboxCheckpointHistory::validate",
+    "checkpoint::SandboxCheckpointPublication",
+    "checkpoint::SandboxCheckpointPublication::Replayed",
+    "checkpoint::SandboxCheckpointPublication::Published",
+    "checkpoint::SandboxCheckpointPublication::Published::evicted",
+    "checkpoint::SandboxCheckpointRef",
+    "checkpoint::SandboxCheckpointRef::epoch",
+    "checkpoint::SandboxCheckpointRef::object_reference",
+    "checkpoint::SandboxCheckpointRef::sha256",
+    "checkpoint::SandboxCheckpointRef::conversations",
+    "checkpoint::SandboxCheckpointRef::sealed_at",
+    "checkpoint::SandboxCheckpointRef::manifest_sha256",
+    "checkpoint::SandboxCheckpointRef::seal",
+    "checkpoint::SandboxCheckpointRef::validate",
+    "checkpoint::SandboxCheckpointRef::validate_capture",
+    "checkpoint::SandboxCheckpointRef::seal_export",
+    "checkpoint::SandboxCheckpointRef::validate_export",
+]

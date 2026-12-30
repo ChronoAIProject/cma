@@ -6,8 +6,8 @@ use layer3_adapter::{
 };
 use sha2::{Digest, Sha256};
 
-use super::*;
-use crate::sandbox::SandboxCheckpointConversation;
+use super::{SandboxCheckpointConversation, SandboxCheckpointRef};
+use crate::ids::AgentId;
 
 fn evidence(stamp: &str) -> (HomeSnapshotExportRequest, HomeSnapshotExportReceipt) {
     let home = HomeVolumeRequest {
