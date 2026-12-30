@@ -1,0 +1,7 @@
+--- a/src/deliverable_reference_rules.rs
++++ b/src/deliverable_reference_rules.rs
+@@ -233,3 +233,3 @@
+         let character = file_character(original);
+-        if !file_name_fits(result.len(), character.len_utf8()) {
++        if character == '_' || !file_name_fits(result.len(), character.len_utf8()) {
+             return result;

@@ -185,20 +185,14 @@ pub struct AnswerDeliverableReading {
     pub item: AnswerDeliverable,
 }
 
-// formal: blocked — String::push and str::trim supply Unicode assembly. The file-name rules select substitution, the length cut and the fallback. | deliverable_v1_wire_is_stable
+// formal: core — file_name_prefix selects the exact sanitized UTF-8 prefix. str::trim supplies the trimmed view and file_name_default selects the fallback from the original bounded name. | deliverable_reference_rules::file_name_prefix
 pub fn file_name(value: &str) -> String {
-    let mut result = String::new();
-    for character in value.chars() {
-        let character = rules::file_character(character);
-        if !rules::file_name_fits(result.len(), character.len_utf8()) {
-            break;
-        }
-        result.push(character);
-    }
-    if rules::file_name_default(result.trim().is_empty(), result.as_str()) {
+    let result = rules::file_name_prefix(value);
+    let trimmed = result.trim();
+    if rules::file_name_default(trimmed.is_empty(), result.as_str()) {
         "deliverable".into()
     } else {
-        result.trim().to_owned()
+        trimmed.to_owned()
     }
 }
 

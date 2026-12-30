@@ -2539,6 +2539,26 @@ pub fn check_file_name_fits() {
     assert(accepted && !refused); // checks file_name_fits_result with check_file_name_fits in reference_validation_preserves_exact_boundaries
 }
 
+pub fn check_file_name_prefix(value: &str) {
+    use crate::deliverable_reference_rules::file_name_prefix;
+    let copied = file_name_prefix(value);
+    let example = file_name_prefix("a/b");
+    reveal_strlit("a/b");
+    reveal_strlit("a_b");
+    let ghost limit = vstd::utf8::encode_utf8(copied@).len();
+    let ghost count = copied@.len() as int;
+    let ghost next = if value@[count] == '/' || value@[count] == '\\'
+        || (value@[count] as u32) < 32 || 127 <= (value@[count] as u32) < 160
+    {
+        '_'
+    } else {
+        value@[count]
+    };
+    let ghost longest = limit <= 150 && count <= value@.len()
+        && (count < value@.len() ==> limit + vstd::utf8::encode_scalar(next as u32).len() > 150);
+    assert(longest && example@ == "a_b"@); // checks file_name_prefix_result with check_file_name_prefix in deliverable_file_name_preserves_utf8_cutoff_and_reserved_name_behavior
+}
+
 pub fn check_file_name_default() {
     use crate::deliverable_reference_rules::file_name_default;
     let accepted = file_name_default(false, "..");

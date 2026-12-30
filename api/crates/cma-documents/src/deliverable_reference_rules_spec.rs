@@ -1,4 +1,6 @@
 use crate::rules::{hex_result, id_bytes_result, is_prefix};
+use vstd::std_specs::iter::IteratorSpec;
+use vstd::utf8::{encode_scalar, encode_utf8};
 
 verus! {
 pub open spec fn artifact_id_result(id: &str, result: bool) -> bool {
@@ -109,6 +111,27 @@ pub open spec fn file_character_result(character: char, result: char) -> bool {
 pub open spec fn file_name_fits_result(current: usize, next: usize, result: bool) -> bool {
     result == (current as int + next as int <= 150)
 }
+
+pub open spec fn sanitized_file_character(value: char) -> char {
+    if unsafe_filename(value) { '_' } else { value }
+}
+
+pub open spec fn file_name_prefix_shape(value: Seq<char>, count: int, result: Seq<char>) -> bool {
+    &&& result.len() == count
+    &&& forall|index: int| 0 <= index < count ==>
+        #[trigger] result[index] == sanitized_file_character(value[index])
+}
+
+pub open spec fn file_name_prefix_result(value: &str, result: String) -> bool {
+    let copied = result@.len() as int;
+    let bytes = encode_utf8(result@).len();
+    &&& copied <= value@.len()
+    &&& file_name_prefix_shape(value@, copied, result@)
+    &&& bytes <= 150
+    &&& copied < value@.len() ==>
+        bytes + encode_scalar(sanitized_file_character(value@[copied]) as u32).len() > 150
+}
+
 pub open spec fn file_name_default_result(blank: bool, name: &str, result: bool) -> bool {
     result == (blank || name@ == "."@ || name@ == ".."@)
 }

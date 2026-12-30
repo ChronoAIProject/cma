@@ -204,6 +204,47 @@ pub fn file_name_fits(current: usize, next: usize) -> bool {
     current <= 150 && next <= 150 - current
 }
 
+/// Rule — Copy the longest sanitized prefix that fits in 150 UTF-8 bytes.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures file_name_prefix_result(value, result)))]
+pub(crate) fn file_name_prefix(value: &str) -> String {
+    let mut result = String::new();
+    let mut chars = value.chars();
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof_decl! { let ghost mut count = 0int; }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 <= count <= value@.len(),
+            chars.remaining() == value@.skip(count),
+            file_name_prefix_shape(value@, count, result@),
+            result.len() <= 150,
+        decreases chars.remaining().len()
+    ))]
+    loop {
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof_decl! { let ghost before = chars.remaining(); }
+        let Some(original) = chars.next() else {
+            return result;
+        };
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            assert(original == value@[count]);
+            assert(chars.remaining() =~= value@.skip(count + 1));
+        }
+        let character = file_character(original);
+        if !file_name_fits(result.len(), character.len_utf8()) {
+            return result;
+        }
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            assert(before.len() > 0);
+            vstd::utf8::encode_utf8_push(result@, character);
+        }
+        result.push(character);
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! { count = count + 1; }
+    }
+}
+
 /// Rule — Blank labels and single or double dots use the fixed fallback.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures file_name_default_result(blank, name, result)))]
 pub fn file_name_default(blank: bool, name: &str) -> bool {
