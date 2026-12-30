@@ -9,7 +9,7 @@ verus! {
 
 pub fn check_reconnect_incarnation(identity: &str, generation: u64) {
     let observed = reconnect_incarnation(Some(identity), Some(generation));
-    assert(observed is Some ==> observed->Some_0.1 == generation && generation > 0); // checks reconnect_incarnation_rule with check_reconnect_incarnation in agent_connection_rules::reconnect_uses_original_identity_and_custody
+    assert(observed is Some ==> observed->Some_0.1 == generation && generation > 0); // checks reconnect_incarnation_rule with agent_connection_rules_client::check_reconnect_incarnation in agent_connection_rules::reconnect_uses_original_identity_and_custody
     assert(observed is Some ==> observed->Some_0.0@ == identity@ && identity.spec_bytes().len() <= 512);
     let rejected = reconnect_incarnation(Some("c"), Some(0));
     assert(rejected is None);
@@ -24,7 +24,7 @@ pub fn check_reconnect_incarnation(identity: &str, generation: u64) {
 
 pub fn check_reconnect_custody(lease: &ActiveOpLease, fence: u64) {
     let accepted = reconnect_custody(AgentStatus::Working, None, Some(lease), fence);
-    assert(accepted == (lease.op_kind is Turn && lease.phase is Executing && lease.op_fence == fence)); // checks reconnect_custody_rule with check_reconnect_custody in agent_connection_rules::reconnect_uses_original_identity_and_custody
+    assert(accepted == (lease.op_kind is Turn && lease.phase is Executing && lease.op_fence == fence)); // checks reconnect_custody_rule with agent_connection_rules_client::check_reconnect_custody in agent_connection_rules::reconnect_uses_original_identity_and_custody
     let idle = reconnect_custody(AgentStatus::Ready, None, None, 0);
     assert(idle);
     let stopped = reconnect_custody(AgentStatus::Ready, Some(&AgentStopReason::Owner), None, 0);
