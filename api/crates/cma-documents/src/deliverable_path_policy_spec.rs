@@ -1,5 +1,41 @@
 verus! {
 
+broadcast use {prefix_and_length_mean_equal, slash_bounded_prefix};
+
+broadcast proof fn prefix_and_length_mean_equal(path: Seq<u8>, prefix: Seq<u8>)
+    ensures (path.len() == prefix.len() && #[trigger] crate::rules::is_prefix(path, prefix)) <==> path == prefix,
+{
+    if path.len() == prefix.len() && crate::rules::is_prefix(path, prefix) {
+        assert(path =~= prefix);
+    }
+}
+
+broadcast proof fn slash_bounded_prefix(path: Seq<u8>, prefix: Seq<u8>)
+    ensures #[trigger] crate::rules::is_prefix(path, prefix + seq![b'/']) <==>
+        (path.len() > prefix.len() && crate::rules::is_prefix(path, prefix) && path[prefix.len() as int] == b'/'),
+{
+    let bounded = prefix + seq![b'/'];
+    assert(bounded.len() == prefix.len() + 1);
+    assert(bounded[prefix.len() as int] == b'/');
+    if crate::rules::is_prefix(path, bounded) {
+        assert forall|index: int| 0 <= index < prefix.len() implies
+            #[trigger] path[index] == prefix[index] by {
+            assert(path[index] == bounded[index]);
+        };
+        assert(path[prefix.len() as int] == bounded[prefix.len() as int]);
+    } else if path.len() > prefix.len()
+        && crate::rules::is_prefix(path, prefix)
+        && path[prefix.len() as int] == b'/'
+    {
+        assert forall|index: int| 0 <= index < bounded.len() implies
+            #[trigger] path[index] == bounded[index] by {
+            if index < prefix.len() {
+                assert(path[index] == prefix[index]);
+            }
+        };
+    }
+}
+
 pub open spec fn deliverable_home_offset_result(
     path: Seq<u8>,
     sandbox_home: Seq<u8>,

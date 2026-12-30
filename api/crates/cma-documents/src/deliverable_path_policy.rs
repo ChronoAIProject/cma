@@ -33,16 +33,15 @@ pub fn deliverable_path_route(
     sandbox_home: &[u8],
     sandbox_root: &[u8],
 ) -> DeliverablePathRoute {
-    if path.is_empty()
-        || (path.len() == 1 && byte_prefix(path, b"."))
-        || (path.len() == 2 && byte_prefix(path, b"./"))
-        || (path.len() == sandbox_root.len() && byte_prefix(path, sandbox_root))
-        || (path.len() == sandbox_home.len() && byte_prefix(path, sandbox_home))
-    {
+    let dot = path.len() == 1 && byte_prefix(path, b".");
+    let dot_slash = path.len() == 2 && byte_prefix(path, b"./");
+    let at_root = path.len() == sandbox_root.len() && byte_prefix(path, sandbox_root);
+    let at_home = path.len() == sandbox_home.len() && byte_prefix(path, sandbox_home);
+    if path.is_empty() || dot || dot_slash || at_root || at_home {
         return DeliverablePathRoute::RefuseRoot;
     }
-    if byte_prefix(path, sandbox_home) && byte_prefix(path, b"/home/") {
-        DeliverablePathRoute::HomeRelative(6)
+    if let Some(offset) = deliverable_home_offset(path, sandbox_home) {
+        DeliverablePathRoute::HomeRelative(offset)
     } else if byte_prefix(path, b"./") {
         DeliverablePathRoute::Relative(2)
     } else {
