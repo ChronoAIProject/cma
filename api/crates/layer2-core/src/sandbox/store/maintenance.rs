@@ -117,12 +117,7 @@ pub struct SandboxImageRotationRequest {
     pub expected_runtime_version: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SandboxMaintenanceOutcome {
-    Scheduled,
-    AlreadyScheduled,
-    NotEligible,
-}
+pub use cma_sandbox_domain::inactivity::SandboxMaintenanceOutcome;
 
 /// Global discovery and evidence-backed atomic maintenance admission.
 #[async_trait]

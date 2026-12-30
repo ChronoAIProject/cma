@@ -42,6 +42,7 @@ struct Configuration {
 impl TryFrom<Configuration> for TaskExperiencePolicy {
     type Error = &'static str;
 
+    // formal: open — Prove exact configuration refusal precedence and duplicate selection.
     fn try_from(value: Configuration) -> Result<Self, Self::Error> {
         if value.accounts.len() > 1000
             || value.accounts.iter().any(|account| {
@@ -71,7 +72,12 @@ impl TryFrom<Configuration> for TaskExperiencePolicy {
 }
 
 impl TaskExperiencePolicy {
-    pub fn allows(&self, account: &crate::SubjectId, capability: TaskExperienceCapability) -> bool {
+    // formal: open — Prove capability and exact account membership by configured mode.
+    pub fn allows(
+        &self,
+        account: &cma_types::SubjectId,
+        capability: TaskExperienceCapability,
+    ) -> bool {
         self.capabilities.contains(&capability)
             && match self.mode {
                 Mode::Disabled => false,
@@ -91,6 +97,7 @@ pub enum TaskExperienceWriter {
 }
 
 impl TaskExperienceWriter {
+    // formal: open — Prove each durable writer uses its original capability gate.
     fn capability(self) -> TaskExperienceCapability {
         match self {
             Self::ToolOutput | Self::FeedbackDetails => {
@@ -103,12 +110,17 @@ impl TaskExperienceWriter {
 }
 
 impl TaskExperiencePolicy {
-    pub fn allows_writer(&self, account: &crate::SubjectId, writer: TaskExperienceWriter) -> bool {
+    pub fn allows_writer(
+        &self,
+        account: &cma_types::SubjectId,
+        writer: TaskExperienceWriter,
+    ) -> bool {
         self.allows(account, writer.capability())
     }
 
     /// None admits all accounts; an empty selection admits no writers.
     /// Lets durable work queues select eligible owners without claiming other work.
+    // formal: open — Prove the exact allowed set or all accounts for the requested writer.
     pub fn writer_accounts(&self, writer: TaskExperienceWriter) -> Option<Vec<&str>> {
         if !self.capabilities.contains(&writer.capability()) || self.mode == Mode::Disabled {
             return Some(Vec::new());

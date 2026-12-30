@@ -1,12 +1,16 @@
 //! Complete persisted child evidence for inactivity without a live Agent.
-use super::{Agent, InactivityPauseRefusal as Refusal, Sandbox, Workspace, WorkspaceStatus};
-use cma_sandbox_domain::pause::{
+use crate::agent::Agent;
+use crate::inactivity::InactivityPauseRefusal as Refusal;
+use crate::pause::{
     activity_old_enough, agentless_child, agentless_workspace, AgentlessChild, AgentlessWorkspace,
     WorkspaceSettlement,
 };
+use crate::sandbox::Sandbox;
+use crate::status::WorkspaceStatus;
+use crate::workspace::Workspace;
 
-pub fn agentless_idle_with_children(
-    sandbox: &Sandbox,
+pub fn agentless_idle_with_children<Request>(
+    sandbox: &Sandbox<Request>,
     agents: &[Agent],
     workspaces: &[Workspace],
     observed_at: &str,
@@ -15,17 +19,18 @@ pub fn agentless_idle_with_children(
     agentless_idle_refusal(sandbox, agents, workspaces, observed_at, threshold).is_none()
 }
 
-pub fn agentless_idle_refusal(
-    sandbox: &Sandbox,
+// formal: open — Prove refusal order across actual Sandbox and child activity observations.
+pub fn agentless_idle_refusal<Request>(
+    sandbox: &Sandbox<Request>,
     agents: &[Agent],
     workspaces: &[Workspace],
     observed_at: &str,
     threshold: u64,
 ) -> Option<Refusal> {
-    let Some(now) = crate::seconds_from_rfc3339(observed_at) else {
+    let Some(now) = cma_types::seconds_from_rfc3339(observed_at) else {
         return Some(Refusal::InvalidActivityTime);
     };
-    let time_refusal = |at: &str, recent: Refusal| match crate::seconds_from_rfc3339(at) {
+    let time_refusal = |at: &str, recent: Refusal| match cma_types::seconds_from_rfc3339(at) {
         Some(at) if activity_old_enough(now, at, threshold) => None,
         Some(_) => Some(recent),
         None => Some(Refusal::InvalidActivityTime),
@@ -90,7 +95,3 @@ pub fn agentless_idle_refusal(
     }
     None
 }
-
-#[cfg(test)]
-#[path = "idle_evidence_tests.rs"]
-mod tests;

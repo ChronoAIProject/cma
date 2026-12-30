@@ -44,7 +44,7 @@ use cma_sandbox_domain::retained_operation_recovery;
 pub mod task_acceptance;
 #[cfg(test)]
 mod task_acceptance_tests;
-pub mod task_experience;
+pub use cma_sandbox_domain::task_experience;
 pub mod task_template;
 pub use agent_preferences::{AgentInstructionPolicy, AgentPreferences, AgentPreferencesUpdate};
 mod agent_settings_authority;

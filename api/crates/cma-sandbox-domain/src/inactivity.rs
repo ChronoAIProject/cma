@@ -1,51 +1,25 @@
-//! Content-free evidence and fail-closed sandbox inactivity decisions.
+//! Content-free evidence and fail-closed Sandbox inactivity decisions.
 
 use std::collections::BTreeSet;
-use std::sync::{Mutex, OnceLock};
 
-use cma_sandbox_domain::pause::{
+use cma_types::{seconds_from_rfc3339, AgentId};
+use serde::{Deserialize, Serialize};
+
+use crate::agent::Agent;
+use crate::agent_log_records::AgentLogEntry;
+use crate::pause::{
     complete_conversation, inactivity_time_refusal, quiet_agent, quiet_header, quiet_log,
     roster_entry_valid, LogEvidence, QuietRefusal,
 };
-use serde::{Deserialize, Serialize};
+use crate::sandbox::Sandbox;
+use crate::status::{AgentStatus, SandboxStatus};
+use crate::SandboxModelError;
 
-use crate::ids::{AgentId, SandboxId};
-use crate::{seconds_from_rfc3339, MAX_PAUSE_AFTER_SECONDS, MIN_PAUSE_AFTER_SECONDS};
-
-use super::store::SandboxMaintenanceOutcome;
-use super::{Agent, AgentLogEntry, AgentStatus, Sandbox, SandboxModelError, SandboxStatus};
-
-static OPEN_DESKTOP_SESSIONS: OnceLock<Mutex<BTreeSet<SandboxId>>> = OnceLock::new();
-
-/// Record a live desktop stream so maintenance cannot classify its Sandbox as
-/// idle while the stream is open. The connection's Drop implementation removes
-/// the marker; durable command evidence remains the authority for user input.
-pub fn register_open_desktop_session(sandbox_id: &SandboxId) {
-    OPEN_DESKTOP_SESSIONS
-        .get_or_init(|| Mutex::new(BTreeSet::new()))
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .insert(sandbox_id.clone());
-}
-
-/// Remove the process-local desktop marker after a stream closes.
-pub fn unregister_open_desktop_session(sandbox_id: &SandboxId) {
-    if let Some(sessions) = OPEN_DESKTOP_SESSIONS.get() {
-        sessions
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .remove(sandbox_id);
-    }
-}
-
-/// Check whether this CMA process currently owns an open desktop stream.
-pub fn has_open_desktop_session(sandbox_id: &SandboxId) -> bool {
-    OPEN_DESKTOP_SESSIONS.get().is_some_and(|sessions| {
-        sessions
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .contains(sandbox_id)
-    })
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SandboxMaintenanceOutcome {
+    Scheduled,
+    AlreadyScheduled,
+    NotEligible,
 }
 
 /// The newest durable log position without copying its potentially private payload.
@@ -86,6 +60,7 @@ pub struct SandboxAgentActivity {
 
 impl SandboxAgentActivity {
     /// Project one live Agent and its newest durable log without message content.
+    // formal: open — Prove complete exact activity facts of the original Agent and log.
     pub fn from_live_agent(
         agent: &Agent,
         newest_log: Option<&AgentLogEntry>,
@@ -166,28 +141,31 @@ pub struct InactivityPausePreview {
 use InactivityPauseRefusal as Refusal;
 
 /// Decide from one complete projection of all live Agents at a single store read.
-pub fn is_inactivity_pause_candidate(
-    sandbox: &Sandbox,
+pub fn is_inactivity_pause_candidate<Request>(
+    sandbox: &Sandbox<Request>,
     live_agents: &[SandboxAgentActivity],
     now: &str,
     pause_after_seconds: u64,
+    pause_bounds: (u64, u64),
 ) -> bool {
-    inactivity_pause_refusal(sandbox, live_agents, now, pause_after_seconds).is_none()
+    inactivity_pause_refusal(sandbox, live_agents, now, pause_after_seconds, pause_bounds).is_none()
 }
 
-pub(super) fn inactivity_pause_refusal(
-    sandbox: &Sandbox,
+// formal: open — Prove first refusal and exact roster ownership before quiet eligibility.
+pub fn inactivity_pause_refusal<Request>(
+    sandbox: &Sandbox<Request>,
     live_agents: &[SandboxAgentActivity],
     now: &str,
     pause_after_seconds: u64,
+    pause_bounds: (u64, u64),
 ) -> Option<InactivityPauseRefusal> {
     let observed = seconds_from_rfc3339(now);
     if let Some(refusal) = inactivity_time_refusal(
         observed,
         seconds_from_rfc3339(&sandbox.last_activity_at),
         pause_after_seconds,
-        MIN_PAUSE_AFTER_SECONDS,
-        MAX_PAUSE_AFTER_SECONDS,
+        pause_bounds.0,
+        pause_bounds.1,
     ) {
         return Some(quiet_refusal(refusal));
     }
@@ -198,8 +176,8 @@ pub(super) fn inactivity_pause_refusal(
 }
 
 /// Quiet-pause eligibility without an inactivity threshold bound.
-pub fn is_quiet_pause_candidate(
-    sandbox: &Sandbox,
+pub fn is_quiet_pause_candidate<Request>(
+    sandbox: &Sandbox<Request>,
     live_agents: &[SandboxAgentActivity],
     now: &str,
     idle_after_seconds: u64,
@@ -209,8 +187,9 @@ pub fn is_quiet_pause_candidate(
     })
 }
 
-fn quiet_pause_refusal(
-    sandbox: &Sandbox,
+// formal: open — Prove current runtime shape and the first exact duplicate or child refusal.
+fn quiet_pause_refusal<Request>(
+    sandbox: &Sandbox<Request>,
     live_agents: &[SandboxAgentActivity],
     now: u64,
     idle_after_seconds: u64,
@@ -238,6 +217,7 @@ fn quiet_pause_refusal(
     None
 }
 
+// formal: open — Prove the quiet and durable log observations come from the same Agent.
 fn agent_pause_refusal(
     activity: &SandboxAgentActivity,
     now: u64,
@@ -276,8 +256,9 @@ fn agent_pause_refusal(
 /// preferences are the stores' to ignore for this cause; the stores also
 /// refuse a Sandbox with pending Workspace work or, without live Agents, an
 /// open owner session.
-pub fn is_platform_stop_pause_candidate(
-    sandbox: &Sandbox,
+// formal: open — Prove zero-threshold quiet checks and the eligible empty roster.
+pub fn is_platform_stop_pause_candidate<Request>(
+    sandbox: &Sandbox<Request>,
     live_agents: &[SandboxAgentActivity],
     now: &str,
 ) -> bool {
@@ -308,6 +289,7 @@ pub fn inactivity_pause_notice(pause_after_seconds: u64) -> String {
     )
 }
 
+// formal: open — Prove the conversation fields are derived from the same record.
 fn complete_conversation_identity(activity: &SandboxAgentActivity) -> bool {
     complete_conversation(
         activity
@@ -319,6 +301,7 @@ fn complete_conversation_identity(activity: &SandboxAgentActivity) -> bool {
     )
 }
 
+// formal: open — Prove exact mapping between the two stored refusal enums.
 fn quiet_refusal(refusal: QuietRefusal) -> Refusal {
     match refusal {
         QuietRefusal::SandboxNotActive => Refusal::SandboxNotActive,
