@@ -1,6 +1,6 @@
 use cma_access::{audit::AuditResource, revocations::ExecutionError, share_mutation::ShareChange};
 use cma_runtime_wire::resource_execution_protocol::{digest_text, number, opaque_id_text, Digest, EffectOutcome, ExecutionBasisV1, GrantFamilyKey, IndependentAuthorityV1, OpaqueId, ProtectedCapability};
-use cma_sandbox_domain::status::AgentStatus;
+use cma_sandbox_domain::status::{AgentStatus, SandboxStatus, WorkspaceStatus, WorktreeStatus};
 
 use cma_types::{
     resource_access::{
@@ -10,6 +10,43 @@ use cma_types::{
 };
 
 verus! {
+
+pub fn check_agent_tool_worktree_access(status: WorktreeStatus) {
+    let creating = agent_tool_worktree_access(WorktreeStatus::Creating);
+    assert(creating is NeedsLiveStartFence); // checks agent_tool_worktree_access_result with check_agent_tool_worktree_access in agent_tool_authority::tool_lineage_requires_current_parents_and_attachment
+    let ready = agent_tool_worktree_access(WorktreeStatus::Ready);
+    assert(ready is Ready);
+    let removed = agent_tool_worktree_access(WorktreeStatus::Removed);
+    assert(removed is Unavailable);
+    let action = agent_tool_worktree_access(status);
+    assert(action is NeedsLiveStartFence <==> status is Creating);
+    assert(action is Ready <==> status is Ready);
+}
+
+pub fn check_agent_tool_lineage_current(agent: &AgentId, lineage: AgentToolLineage<'_>) {
+    let ghost supplied = lineage;
+    let current = agent_tool_lineage_current(lineage);
+    assert(current ==> supplied.sandbox_status is Active && supplied.workspace_status is Ready);
+    assert(current ==> !supplied.stop_requested && supplied.stopped_at is None && supplied.deleted_at is None);
+    assert(current && supplied.worktree is NeedsLiveStartFence ==> supplied.live_start_fence is Some);
+    assert(current ==> supplied.attached_agent is Some
+        && supplied.attached_agent->Some_0.0@ == supplied.agent.0@);
+    let stopped = AgentToolLineage {
+        agent, attached_agent: Some(agent), agent_status: AgentStatus::Stopping,
+        stopped_at: None, deleted_at: None, stop_requested: false,
+        sandbox_status: SandboxStatus::Active, workspace_status: WorkspaceStatus::Ready,
+        worktree: AgentToolWorktree::Ready, live_start_fence: None,
+    };
+    let allowed = agent_tool_lineage_current(stopped);
+    assert(!allowed); // checks agent_tool_lineage_current_result with check_agent_tool_lineage_current in agent_tool_authority::tool_lineage_requires_current_parents_and_attachment
+    let restarting = AgentToolLineage {
+        agent, attached_agent: Some(agent), agent_status: AgentStatus::Restarting,
+        stopped_at: None, deleted_at: None, stop_requested: false,
+        sandbox_status: SandboxStatus::Active, workspace_status: WorkspaceStatus::Ready,
+        worktree: AgentToolWorktree::Ready, live_start_fence: None,
+    };
+    assert(agent_tool_lineage_current(restarting));
+}
 
 pub fn check_agent_tool_initial_candidate(
     status: AgentStatus, ready_at: Option<&str>, conversation: Option<&str>,

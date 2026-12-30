@@ -5,7 +5,7 @@ use cma_runtime_wire::resource_execution_protocol::{
     ProtectedCapability,
 };
 use cma_sandbox_domain::access_audit::ResourceAuthorizationAudit;
-use cma_sandbox_domain::status::AgentStatus;
+use cma_sandbox_domain::status::{AgentStatus, SandboxStatus, WorkspaceStatus, WorktreeStatus};
 use cma_types::{
     resource_access::{
         AccessError, AccessPurpose, AgentShareAudience, CredentialSource, ResourceActor,
@@ -33,6 +33,58 @@ mod proof_annotations {
 
 #[allow(unused_imports)]
 use proof_annotations::*;
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentToolWorktree {
+    Ready,
+    NeedsLiveStartFence,
+    Unavailable,
+}
+
+// Rule — A Creating Worktree needs a live start fence, and a Ready Worktree needs no fence.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures agent_tool_worktree_access_result(status, out)))]
+pub fn agent_tool_worktree_access(status: WorktreeStatus) -> AgentToolWorktree {
+    match status {
+        WorktreeStatus::Creating => AgentToolWorktree::NeedsLiveStartFence,
+        WorktreeStatus::Ready => AgentToolWorktree::Ready,
+        _ => AgentToolWorktree::Unavailable,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct AgentToolLineage<'a> {
+    pub agent: &'a AgentId,
+    pub attached_agent: Option<&'a AgentId>,
+    pub agent_status: AgentStatus,
+    pub stopped_at: Option<&'a str>,
+    pub deleted_at: Option<&'a str>,
+    pub stop_requested: bool,
+    pub sandbox_status: SandboxStatus,
+    pub workspace_status: WorkspaceStatus,
+    pub worktree: AgentToolWorktree,
+    pub live_start_fence: Option<u64>,
+}
+
+// Rule — Attachment requires current parents and the exact live or restarting Agent without stop evidence.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures agent_tool_lineage_current_result(lineage, out)))]
+pub fn agent_tool_lineage_current(lineage: AgentToolLineage<'_>) -> bool {
+    let worktree_authorized = match lineage.worktree {
+        AgentToolWorktree::Ready => true,
+        AgentToolWorktree::NeedsLiveStartFence => {
+            agent_tool_enrollment_fence(lineage.live_start_fence)
+        }
+        AgentToolWorktree::Unavailable => false,
+    };
+    (lineage.agent_status.is_live() || matches!(lineage.agent_status, AgentStatus::Restarting))
+        && !lineage.stop_requested
+        && lineage.stopped_at.is_none()
+        && lineage.deleted_at.is_none()
+        && matches!(lineage.sandbox_status, SandboxStatus::Active)
+        && matches!(lineage.workspace_status, WorkspaceStatus::Ready)
+        && worktree_authorized
+        && matches!(lineage.attached_agent, Some(attached) if attached.as_str() == lineage.agent.as_str())
+}
 
 // Rule — The enrollment check is available only before an Agent has become ready or published a conversation.
 #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures agent_tool_initial_candidate_result(status, ready_at, conversation, out)))]

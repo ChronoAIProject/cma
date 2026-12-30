@@ -3,6 +3,25 @@ use vstd::prelude::proof;
 
 verus! {
 
+pub open spec fn agent_tool_worktree_access_result(status: WorktreeStatus, out: AgentToolWorktree) -> bool {
+    &&& (out is Ready <==> status is Ready)
+    &&& (out is NeedsLiveStartFence <==> status is Creating)
+    &&& (out is Unavailable <==> !(status is Ready || status is Creating))
+}
+
+pub open spec fn agent_tool_lineage_current_result(lineage: AgentToolLineage<'_>, out: bool) -> bool {
+    let attached = lineage.attached_agent;
+    let agent_available = match lineage.agent_status {
+        AgentStatus::Stopping | AgentStatus::Stopped | AgentStatus::Deleting
+        | AgentStatus::Failed | AgentStatus::Deleted => false,
+        _ => !lineage.stop_requested && lineage.stopped_at is None && lineage.deleted_at is None,
+    };
+    let worktree_available = lineage.worktree is Ready
+        || (lineage.worktree is NeedsLiveStartFence && lineage.live_start_fence is Some);
+    out <==> agent_available && lineage.sandbox_status is Active && lineage.workspace_status is Ready
+        && worktree_available && attached is Some && attached->Some_0.0@ == lineage.agent.0@
+}
+
 pub open spec fn agent_tool_initial_candidate_result(
     status: AgentStatus, ready_at: Option<&str>, conversation: Option<&str>, out: bool,
 ) -> bool {

@@ -529,9 +529,26 @@ check = "exports"
 text = "Decide initial Agent tool enrollment and match retained runtime attachment authority."
 items = [
     "agent_tool_authority",
+    "agent_tool_authority::AgentToolLineage",
+    "agent_tool_authority::AgentToolLineage::agent",
+    "agent_tool_authority::AgentToolLineage::agent_status",
+    "agent_tool_authority::AgentToolLineage::attached_agent",
+    "agent_tool_authority::AgentToolLineage::deleted_at",
+    "agent_tool_authority::AgentToolLineage::live_start_fence",
+    "agent_tool_authority::AgentToolLineage::sandbox_status",
+    "agent_tool_authority::AgentToolLineage::stop_requested",
+    "agent_tool_authority::AgentToolLineage::stopped_at",
+    "agent_tool_authority::AgentToolLineage::workspace_status",
+    "agent_tool_authority::AgentToolLineage::worktree",
+    "agent_tool_authority::AgentToolWorktree",
+    "agent_tool_authority::AgentToolWorktree::NeedsLiveStartFence",
+    "agent_tool_authority::AgentToolWorktree::Ready",
+    "agent_tool_authority::AgentToolWorktree::Unavailable",
     "agent_tool_authority::agent_tool_enrollment_fence",
     "agent_tool_authority::agent_tool_initial_candidate",
+    "agent_tool_authority::agent_tool_lineage_current",
     "agent_tool_authority::agent_tool_runtime_current",
+    "agent_tool_authority::agent_tool_worktree_access",
 ]
 
 [[package.metadata.cma.does]]
