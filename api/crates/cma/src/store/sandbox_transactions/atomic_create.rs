@@ -1,5 +1,7 @@
 //! Same-session persistence for the admitted Sandbox create operation.
 
+use std::sync::Arc;
+
 use cma_am_mongo_primitives::guarded::{
     transition_with_fence_where, GuardedWriteError, TransitionOutcome,
 };
@@ -8,7 +10,11 @@ use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{Sandbox, SandboxCredentialAuthority, SandboxHome, SandboxStatus};
 use layer2_core::{sandbox_shard_id, CompensationDebtKind};
-use layer3_adapter::{agent_sandbox::NativePoolCleanup, HomeVolumeRequest};
+use layer3_adapter::{
+    agent_sandbox::NativePoolCleanup,
+    create_allocation::{AllocationRollbackJournal, CreateAllocation},
+    HomeVolumeRequest,
+};
 use mongodb::bson::{doc, serialize_to_document, DateTime, Document};
 use mongodb::ClientSession;
 
@@ -31,6 +37,16 @@ pub(in crate::store) const HOME_SINGLE_SEND_ORIGIN: &str = "op_create_home_singl
 pub(in crate::store) const HOME_DISPATCH: &str = "op_create_home_dispatch";
 const HOME_ACK: &str = "op_create_home_ack";
 const INVALID_CREATE_AUTHORITY: &str = "invalid initial Sandbox create authority";
+
+impl MongoSandboxStore {
+    // formal: no decision — Forward the original Create operation to its journal owner.
+    pub(crate) fn create_allocation_journal(
+        &self,
+        context: &OperationContext,
+    ) -> layer3_adapter::Result<(CreateAllocation, Arc<dyn AllocationRollbackJournal>)> {
+        self.core().create_allocation_journal(context)
+    }
+}
 
 pub(in crate::store) fn create_admission_context(
     store: &MongoSandboxStore,
@@ -431,10 +447,13 @@ mod terminal_replay;
 
 #[cfg(test)]
 pub(in crate::store) use progress::retirement_slot_release;
-pub(in crate::store) use progress::{
+pub(in crate::store) use cma_core_store::create_rollback::create_allocation_dispatch::{
     allocation_marker, cold_allocation_dispatch, cold_allocation_dispatch_forms,
-    cold_home_dispatch, create_publication_at, journaled_cold_allocation_dispatch,
-    matches_prepared_workspace, matches_unpublished_prepared_agent,
+    journaled_cold_allocation_dispatch,
+};
+pub(in crate::store) use progress::{
+    cold_home_dispatch, create_publication_at, matches_prepared_workspace,
+    matches_unpublished_prepared_agent,
     read_prepared_publication_agent, settle_create_work,
 };
 

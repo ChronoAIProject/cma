@@ -230,66 +230,6 @@ pub(in crate::store) fn cold_home_dispatch(
     Ok(marker)
 }
 
-pub(in crate::store) fn cold_allocation_dispatch(
-    ctx: &OperationContext,
-) -> Result<Document, SandboxStoreError> {
-    let invalid = || SandboxStoreError::InvalidTransaction("invalid cold allocation dispatch");
-    let QuiescenceTarget::Allocation {
-        allocation_id,
-        claim: None,
-        controller: None,
-    } = &ctx.quiescence_target
-    else {
-        return Err(invalid());
-    };
-    if ctx.lease.op_kind != MajorOpKind::ProvisionSandbox
-        || !matches!(ctx.resource, OperationResource::Sandbox)
-        || ctx.lease.op_id.is_empty()
-        || ctx.lease.originating_fence() == 0
-        || ctx.lease.originating_fence() > ctx.lease.op_fence
-        || ctx.runtime_generation == 0
-        || allocation_id
-            != &layer2_core::operation_keys::DeterministicKeyTree::runtime_allocation_name(
-                ctx.sandbox_id.as_str(),
-            )
-    {
-        return Err(invalid());
-    }
-    Ok(allocation_marker(
-        &ctx.lease.op_id,
-        signed(ctx.lease.originating_fence(), "origin_fence")
-            .map_err(SandboxStoreError::Corrupt)?,
-        allocation_id,
-        signed(ctx.runtime_generation, "runtime_generation").map_err(SandboxStoreError::Corrupt)?,
-    ))
-}
-
-pub(in crate::store) fn allocation_marker(
-    op_id: &str,
-    origin_fence: i64,
-    allocation_id: &str,
-    generation: i64,
-) -> Document {
-    doc! {"op_id":op_id, "origin_fence":origin_fence, "allocation_id":allocation_id, "runtime_generation":generation}
-}
-
-pub(in crate::store) fn journaled_cold_allocation_dispatch(
-    ctx: &OperationContext,
-) -> Result<Document, SandboxStoreError> {
-    let mut marker = cold_allocation_dispatch(ctx)?;
-    marker.insert("provider_post_version", 1_i32);
-    Ok(marker)
-}
-
-pub(in crate::store) fn cold_allocation_dispatch_forms(
-    ctx: &OperationContext,
-) -> Result<[Document; 2], SandboxStoreError> {
-    let plain = cold_allocation_dispatch(ctx)?;
-    let mut journaled = plain.clone();
-    journaled.insert("provider_post_version", 1_i32);
-    Ok([plain, journaled])
-}
-
 /// Recover the actual timestamp of the committed result so B1 can compare
 /// the same mutation and companion receipt when the caller retries.
 pub(in crate::store) async fn create_publication_at(

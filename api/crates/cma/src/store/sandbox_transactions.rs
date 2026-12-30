@@ -28,7 +28,6 @@ pub(in crate::store) mod atomic_update;
 pub(crate) mod cold_allocation_custody;
 mod command_revival;
 mod commit;
-mod create_allocation_dispatch;
 mod launch_repair_receipt;
 mod readback;
 pub(crate) mod receiver_incarnation;

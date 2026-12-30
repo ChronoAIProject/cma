@@ -1,7 +1,11 @@
 //! Serialize provider send authorization and rollback on the exact Create row.
 use std::{sync::Arc, time::Duration};
 
-use layer2_core::sandbox::lifecycle::{ActiveOpLease, OpExecPhase};
+use cma_operation_runner::fenced_timeout::{OperationContext, OperationResource, QuiescenceTarget};
+use layer2_core::sandbox::{
+    lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase},
+    store::SandboxStoreError,
+};
 use layer3_adapter::create_allocation::{
     AllocationDispatchJournal, AllocationObject, AllocationPost, AllocationResource,
     AllocationRollbackJournal, AllocationSend, CreateAllocation, CreateAllocationRollback,
@@ -9,18 +13,16 @@ use layer3_adapter::create_allocation::{
 };
 use layer3_adapter::{agent_sandbox::NativePoolCleanup, AdapterError, Result};
 use mongodb::bson::{self, doc, Document};
-use mongodb::options::{Acknowledgment, ReadConcern, WriteConcern};
+use mongodb::{
+    options::{Acknowledgment, ReadConcern, WriteConcern},
+    Collection,
+};
 use serde::Deserialize;
 
-use crate::sandbox::worker::fenced_timeout::{OperationContext, QuiescenceTarget};
-use crate::store::sandbox_admission::atomic_create::{
-    cold_allocation_dispatch, journaled_cold_allocation_dispatch,
-};
-use crate::store::work_schema::sandbox_phase_filter;
-use crate::store::MongoSandboxStore;
+use crate::{sandbox_storage::signed, work_schema::numbered_phase, CoreStore};
 
 struct MongoAllocationDispatch {
-    store: MongoSandboxStore,
+    sandboxes: Collection<Document>,
     context: OperationContext,
 }
 
@@ -34,8 +36,9 @@ struct RecordedPost {
     refused: bool,
 }
 
-impl MongoSandboxStore {
-    pub(crate) fn create_allocation_journal(
+impl CoreStore {
+    // formal: open — Bind the provider journal to the exact admitted cold Create and its Sandbox collection.
+    pub fn create_allocation_journal(
         &self,
         context: &OperationContext,
     ) -> Result<(CreateAllocation, Arc<dyn AllocationRollbackJournal>)> {
@@ -43,7 +46,7 @@ impl MongoSandboxStore {
         Ok((
             allocation,
             Arc::new(MongoAllocationDispatch {
-                store: self.clone(),
+                sandboxes: self.sandboxes(),
                 context: context.clone(),
             }),
         ))
@@ -51,13 +54,23 @@ impl MongoSandboxStore {
 }
 
 impl MongoAllocationDispatch {
+    // formal: open — Require the numbered live phase and the exact original journal marker before granting send authority.
     fn authority(&self) -> Result<Document> {
         let marker = journaled_cold_allocation_dispatch(&self.context).map_err(|_| invalid())?;
+        let context = &self.context;
         Ok(doc! {"$and": [
-            sandbox_phase_filter(
+            numbered_phase::sandbox_phase_filter(
                 "provisioning",
-                &self.context,
-                self.context.lease.phase,
+                &numbered_phase::SandboxPhaseContext {
+                    is_sandbox: matches!(&context.resource, OperationResource::Sandbox),
+                    sandbox_id: &context.sandbox_id,
+                    lease: &context.lease,
+                    owner_epoch: context.owner_epoch,
+                    runtime_generation: context.runtime_generation,
+                    attempt: context.attempt,
+                    quiescence_target: &context.quiescence_target,
+                },
+                context.lease.phase,
                 true,
             ).map_err(|_| invalid())?,
             {"$expr": {"$eq": ["$op_create_allocation_dispatch", {"$literal": marker}]}},
@@ -66,6 +79,7 @@ impl MongoAllocationDispatch {
 
     /// A POST authorized before R1 may return after takeover. Persist its
     /// outcome against the original dispatch without granting new send authority.
+    // formal: open — Bind a returning POST to the original dispatch marker, Sandbox and operation ID.
     fn receipt_authority(&self) -> Result<Document> {
         let marker = journaled_cold_allocation_dispatch(&self.context).map_err(|_| invalid())?;
         Ok(doc! {
@@ -78,6 +92,7 @@ impl MongoAllocationDispatch {
         })
     }
 
+    // formal: open — Read the exact resource and reject mismatched allocation or conflicting refusal and object evidence.
     async fn read_resource(
         &self,
         kind: AllocationResource,
@@ -95,7 +110,6 @@ impl MongoAllocationDispatch {
             );
         }
         let Some(row) = self
-            .store
             .sandboxes
             .find_one(authority)
             .projection(doc! {field: 1})
@@ -125,6 +139,7 @@ impl MongoAllocationDispatch {
         Ok(Some(record))
     }
 
+    // formal: open — Require the admitted allocation before validating the provider scope.
     fn validate_post(&self, post: &AllocationPost) -> Result<()> {
         if post.allocation != create_identity(&self.context)? {
             return Err(invalid());
@@ -132,6 +147,7 @@ impl MongoAllocationDispatch {
         post.scope.validate().map_err(Into::into)
     }
 
+    // formal: open — Reject an existing record if it belongs to a different POST.
     async fn read(&self, post: &AllocationPost) -> Result<Option<RecordedPost>> {
         let recorded = self.read_resource(post.resource, None).await?;
         if recorded.as_ref().is_some_and(|record| record.post != *post) {
@@ -143,6 +159,7 @@ impl MongoAllocationDispatch {
 
 #[async_trait::async_trait]
 impl AllocationDispatchJournal for MongoAllocationDispatch {
+    // formal: open — Acquire the one send right under live custody, or report the original refused, observed or closed result.
     async fn begin_post(&self, post: &AllocationPost) -> Result<AllocationSend> {
         if self.context.lease.phase != OpExecPhase::Executing {
             return Ok(AllocationSend::Closed);
@@ -171,7 +188,6 @@ impl AllocationDispatchJournal for MongoAllocationDispatch {
             "post": bson::serialize_to_document(post).map_err(|_| invalid())?,
         }};
         let staged = self
-            .store
             .sandboxes
             .update_one(
                 authority,
@@ -201,6 +217,7 @@ impl AllocationDispatchJournal for MongoAllocationDispatch {
         })
     }
 
+    // formal: open — Persist one matching observation, or accept replay only for the object UID already recorded.
     async fn observe_post(&self, post: &AllocationPost, object: &AllocationObject) -> Result<()> {
         let field = field(post.resource);
         self.validate_post(post)?;
@@ -216,7 +233,6 @@ impl AllocationDispatchJournal for MongoAllocationDispatch {
         authority.insert(format!("{field}.refused"), doc! {"$exists": false});
         authority.insert(&object_field, doc! {"$exists": false});
         let write = self
-            .store
             .sandboxes
             .update_one(
                 authority,
@@ -239,6 +255,7 @@ impl AllocationDispatchJournal for MongoAllocationDispatch {
             Err(invalid())
         }
     }
+    // formal: open — Persist refusal only on the original matching POST without an object and accept exact refusal replay.
     async fn refuse_post(&self, post: &AllocationPost) -> Result<()> {
         self.validate_post(post)?;
         let field = field(post.resource);
@@ -255,7 +272,6 @@ impl AllocationDispatchJournal for MongoAllocationDispatch {
         let refusal = format!("{field}.refused");
         authority.insert(&refusal, doc! {"$exists": false});
         let write = self
-            .store
             .sandboxes
             .update_one(authority, doc! {"$set": {refusal: true}})
             .write_concern(majority())
@@ -271,6 +287,7 @@ impl AllocationDispatchJournal for MongoAllocationDispatch {
 
 #[async_trait::async_trait]
 impl AllocationRollbackJournal for MongoAllocationDispatch {
+    // formal: open — Recover a POST only during the exact fenced rollback of its original allocation.
     async fn fenced_post(
         &self,
         rollback: &CreateAllocationRollback,
@@ -295,6 +312,7 @@ impl AllocationRollbackJournal for MongoAllocationDispatch {
                 refused: record.refused,
             }))
     }
+    // formal: open — Checkpoint cleanup only against the matching stored Claim POST, object UID and previous cleanup receipt.
     async fn checkpoint_claim_cleanup(
         &self,
         rollback: &CreateAllocationRollback,
@@ -337,7 +355,6 @@ impl AllocationRollbackJournal for MongoAllocationDispatch {
             ]},
         );
         let result = self
-            .store
             .sandboxes
             .update_one(
                 authority,
@@ -352,6 +369,7 @@ impl AllocationRollbackJournal for MongoAllocationDispatch {
     }
 }
 
+// formal: open — Validate cold dispatch authority then retain the complete allocation identity and originating fence.
 fn create_identity(context: &OperationContext) -> Result<CreateAllocation> {
     let QuiescenceTarget::Allocation { allocation_id, .. } = &context.quiescence_target else {
         return Err(invalid());
@@ -366,10 +384,12 @@ fn create_identity(context: &OperationContext) -> Result<CreateAllocation> {
     })
 }
 
+// formal: no decision — Render the provider POST path from its exact resource tag.
 fn field(resource_kind: AllocationResource) -> String {
     format!("op_create_provider_posts.{}", resource(resource_kind))
 }
 
+// formal: no decision — Project the two resource variants to their stored tags.
 fn resource(kind: AllocationResource) -> &'static str {
     match kind {
         AllocationResource::Sandbox => "sandbox",
@@ -377,14 +397,79 @@ fn resource(kind: AllocationResource) -> &'static str {
     }
 }
 
+// formal: no decision — Construct the existing missing-authority error.
 fn invalid() -> AdapterError {
     AdapterError::Rejected("Create provider dispatch has no matching durable authority".into())
 }
 
+// formal: no decision — Map driver errors uniformly to the existing availability error.
 fn unavailable(_: mongodb::error::Error) -> AdapterError {
     AdapterError::Unavailable("Create provider dispatch authority is unavailable".into())
 }
 
+// formal: no decision — Build the original fixed majority write concern.
 fn majority() -> WriteConcern {
     WriteConcern::builder().w(Acknowledgment::Majority).build()
+}
+
+// formal: open — Admit only the original cold Sandbox allocation with valid signed origin and generation.
+pub fn cold_allocation_dispatch(ctx: &OperationContext) -> Result<Document, SandboxStoreError> {
+    let invalid = || SandboxStoreError::InvalidTransaction("invalid cold allocation dispatch");
+    let QuiescenceTarget::Allocation {
+        allocation_id,
+        claim: None,
+        controller: None,
+    } = &ctx.quiescence_target
+    else {
+        return Err(invalid());
+    };
+    if ctx.lease.op_kind != MajorOpKind::ProvisionSandbox
+        || !matches!(ctx.resource, OperationResource::Sandbox)
+        || ctx.lease.op_id.is_empty()
+        || ctx.lease.originating_fence() == 0
+        || ctx.lease.originating_fence() > ctx.lease.op_fence
+        || ctx.runtime_generation == 0
+        || allocation_id
+            != &layer2_core::operation_keys::DeterministicKeyTree::runtime_allocation_name(
+                ctx.sandbox_id.as_str(),
+            )
+    {
+        return Err(invalid());
+    }
+    Ok(allocation_marker(
+        &ctx.lease.op_id,
+        signed(ctx.lease.originating_fence(), "origin_fence")
+            .map_err(SandboxStoreError::Corrupt)?,
+        allocation_id,
+        signed(ctx.runtime_generation, "runtime_generation").map_err(SandboxStoreError::Corrupt)?,
+    ))
+}
+
+// formal: no decision — Encode each supplied field unchanged in the stored allocation marker.
+pub fn allocation_marker(
+    op_id: &str,
+    origin_fence: i64,
+    allocation_id: &str,
+    generation: i64,
+) -> Document {
+    doc! {"op_id":op_id, "origin_fence":origin_fence, "allocation_id":allocation_id, "runtime_generation":generation}
+}
+
+// formal: open — Extend the canonical accepted cold allocation marker with the stored provider POST schema version.
+pub fn journaled_cold_allocation_dispatch(
+    ctx: &OperationContext,
+) -> Result<Document, SandboxStoreError> {
+    let mut marker = cold_allocation_dispatch(ctx)?;
+    marker.insert("provider_post_version", 1_i32);
+    Ok(marker)
+}
+
+// formal: open — Accept the plain and journaled stored forms of the same validated cold allocation, in that order.
+pub fn cold_allocation_dispatch_forms(
+    ctx: &OperationContext,
+) -> Result<[Document; 2], SandboxStoreError> {
+    let plain = cold_allocation_dispatch(ctx)?;
+    let mut journaled = plain.clone();
+    journaled.insert("provider_post_version", 1_i32);
+    Ok([plain, journaled])
 }
