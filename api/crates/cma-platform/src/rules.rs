@@ -827,10 +827,7 @@ pub fn platform_validation_order(
     if invalid_budget {
         return Some(PlatformValidationRefusal::Budget);
     }
-    match settings {
-        Some(error) => Some(PlatformValidationRefusal::Settings(error)),
-        None => None,
-    }
+    Some(PlatformValidationRefusal::Settings(settings?))
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures grace_timestamp_rule(parsed, result)))]
