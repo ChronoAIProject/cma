@@ -7,6 +7,7 @@ pub mod authoring;
 mod availability;
 mod common;
 mod connections;
+pub mod default_metadata;
 mod digest;
 pub mod document_encoding;
 pub mod draft_mutation;

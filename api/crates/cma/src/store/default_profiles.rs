@@ -1,5 +1,9 @@
 //! Deterministic deployment-owned profiles created on a fresh database.
 
+use cma_platform::profiles::default_metadata::{
+    default_publication_matches, default_revision_matches, published_profile, SEEDED_AT,
+};
+use cma_platform::profiles::document_encoding::revision_key;
 use layer2_core::profiles::{
     AgentProfile, AgentProfileContent, AgentProfileRef, AgentProfileRevision, AgentProvider,
     ModelAccess, PermissionLevel, ProfileCapacityBounds, ProfileStoreError, ProfileVisibility,
@@ -399,7 +403,7 @@ async fn verify_revision<T: PartialEq + DeserializeOwned>(
     decode: fn(&Document) -> Result<T, ProfileStoreError>,
     contain_documents: bool,
 ) -> Result<bool, StoreError> {
-    let id = format!("{profile_id}:{DEFAULT_PROFILE_REVISION:010}");
+    let id = revision_key(profile_id, DEFAULT_PROFILE_REVISION);
     let document = required_document(collection, &id).await?;
     if !default_revision_matches(&document, profile_id) {
         if contain_documents {

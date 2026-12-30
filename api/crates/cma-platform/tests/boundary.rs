@@ -1461,6 +1461,9 @@ mod profile_operator_retirement;
 #[path = "boundary/profile_operator_inventory.rs"]
 mod profile_operator_inventory;
 
+#[path = "boundary/profile_default_metadata.rs"]
+mod profile_default_metadata;
+
 #[path = "boundary/profile_document_encoding.rs"]
 mod profile_document_encoding;
 

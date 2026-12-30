@@ -1,6 +1,8 @@
 use mongodb::bson::{doc, Bson};
 
-use super::{default_publication_matches, default_revision_matches, published_profile};
+use cma_platform::profiles::default_metadata::{
+    default_publication_matches, default_revision_matches, published_profile,
+};
 
 #[test]
 fn default_publication_uses_exact_revision_and_timestamp_mirrors() {
