@@ -1,0 +1,7 @@
+--- a/src/undispatched_control/rules_spec.rs
++++ b/src/undispatched_control/rules_spec.rs
+@@ -73,3 +73,3 @@
+     ) -> bool {
+-        (key.is_none() && !no_open) ==> (workspace_control && unclaimed_manual)
++        (key.is_none() && !no_open) ==> unclaimed_manual
+     }

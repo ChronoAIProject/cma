@@ -1,4 +1,8 @@
 use cma_core_store::undispatched_control::rules::{
+    materialization_key, permits_offline_delete, positive_offline_fence, stage_stop_matches,
+    OfflineTarget, PinnedOpenWitness, ReadyWitness,
+};
+use cma_core_store::undispatched_control::rules::{
     journal_empty, no_open, persisted_journal_empty, publication_plan, qualifies, stop_gate,
     ControlStatus, PublicationPlan, StopGate, WorkspaceState,
 };
@@ -74,6 +78,53 @@ verus! {
         }
         if matches!(result, PublicationPlan::UndispatchedDelete) {
             assert(status == ControlStatus::Deleting && absent && !(paused && no_runtime));
+        }
+    }
+
+    fn check_offline_fence(observed: Option<i64>) {
+        let zero = positive_offline_fence(Some(0));
+        assert(zero.is_none()); // checks offline_fence_rule with undispatched_control_client::check_offline_fence in undispatched_control::paused_sandbox_requires_a_positive_signed_fence
+        let first = positive_offline_fence(Some(1));
+        assert(first == Some(1u64));
+        if let Some(value) = positive_offline_fence(observed) {
+            assert(observed.is_some() && observed.unwrap() as int == value as int && value > 0);
+        }
+    }
+
+    fn check_materialization(target: OfflineTarget, ready: Option<ReadyWitness>, pinned: Option<PinnedOpenWitness>) {
+        proof! { reveal_strlit("ready"); reveal_strlit("pinned"); reveal_strlit("agt"); reveal_strlit("other"); }
+        let location = OfflineTarget { agent: "agt", path: "/w", workspace: "ws", worktree: "tree" };
+        let ready_row = ReadyWitness { agent: "agt", path: "/w", key: "ready" };
+        let payload = PinnedOpenWitness { agent: "agt", workspace: "ws", worktree: "tree", key: "pinned" };
+        let both = materialization_key(location, Some(ready_row), Some(payload));
+        assert(both.is_some() && both.unwrap()@ == "ready"@); // checks offline_materialization_rule with undispatched_control_client::check_materialization in undispatched_control::ready_receipt_precedes_only_a_matching_pinned_open
+        let foreign = ReadyWitness { agent: "other", path: "/w", key: "ready" };
+        let ignored = materialization_key(location, Some(foreign), None);
+        assert(ignored.is_none());
+        if let Some(value) = materialization_key(target, ready, pinned) {
+            assert((ready.is_some() && value@ == ready.unwrap().key@)
+                || (pinned.is_some() && value@ == pinned.unwrap().key@));
+        }
+    }
+
+    fn check_offline_authority(key: Option<&str>, absent: bool, parent: bool, manual: bool) {
+        let wrong_actor = permits_offline_delete(None, false, false, true);
+        assert(!wrong_actor); // checks offline_delete_rule with undispatched_control_client::check_offline_authority in undispatched_control::manual_start_needs_workspace_control_for_offline_delete
+        let manual_parent = permits_offline_delete(None, false, true, true);
+        assert(manual_parent);
+        let allowed = permits_offline_delete(key, absent, parent, manual);
+        if allowed && !absent && key.is_none() {
+            assert(parent && manual);
+        }
+    }
+
+    fn check_stop_guard(eligible: bool, stopping: bool, current: u64, claimed: u64, same: bool, stop: bool, executing: bool) {
+        let stale = stage_stop_matches(true, true, 11, 10, true, true, true);
+        assert(!stale); // checks local_stop_guard_rule with undispatched_control_client::check_stop_guard in undispatched_control::staged_stop_rechecks_the_exact_claim_and_revision
+        let held = stage_stop_matches(true, true, 11, 11, true, true, true);
+        assert(held);
+        if stage_stop_matches(eligible, stopping, current, claimed, same, stop, executing) {
+            assert(current == claimed && same && stop && executing && eligible && stopping);
         }
     }
 }

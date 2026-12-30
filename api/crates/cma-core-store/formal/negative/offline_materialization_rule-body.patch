@@ -1,0 +1,7 @@
+--- a/src/undispatched_control/rules.rs
++++ b/src/undispatched_control/rules.rs
+@@ -157,3 +157,3 @@
+     if let Some(ready) = ready {
+-        if ready.agent == target.agent && ready.path == target.path {
++        if ready.path == target.path {
+             return Some(ready.key);

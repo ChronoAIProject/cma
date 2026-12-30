@@ -4,7 +4,7 @@ use layer2_core::sandbox::{
     Agent, AgentOrigin, AgentStatus, Sandbox, SandboxOrigin, SandboxStatus, Workspace,
     WorkspaceOrigin, WorkspaceStatus, Worktree, WorktreeStatus,
 };
-use mongodb::bson::Document;
+use mongodb::bson::{Bson, Document};
 
 pub mod rules;
 
@@ -117,4 +117,46 @@ pub fn local_publication(
         no_runtime,
         undispatched,
     )
+}
+
+// formal: core — Decode only the retained signed integer widths before checking the fence. | undispatched_control::rules::positive_offline_fence
+pub fn offline_sandbox_fence(row: &Document) -> Option<u64> {
+    let lease = row.get_document("op_lease").ok()?;
+    let fence = match lease.get("op_fence") {
+        Some(Bson::Int32(fence)) => Some(i64::from(*fence)),
+        Some(Bson::Int64(fence)) => Some(*fence),
+        _ => None,
+    };
+    rules::positive_offline_fence(fence)
+}
+
+// formal: core — Project the original ready and pinned-Open BSON keys before checking target identity. | undispatched_control::rules::materialization_key
+pub fn offline_materialization_key<'a>(
+    row: &'a Document,
+    target: rules::OfflineTarget<'_>,
+) -> Option<&'a str> {
+    let ready = (|| {
+        let proof = row
+            .get_document("startup_ready_receipt")
+            .ok()?
+            .get_document("proof")
+            .ok()?;
+        Some(rules::ReadyWitness {
+            agent: proof.get_str("agent_id").ok()?,
+            path: proof.get_str("worktree_path").ok()?,
+            key: proof.get_str("effect_key").ok()?,
+        })
+    })();
+    let pinned = (|| {
+        let payload = row.get_document("startup_open_payload").ok()?;
+        let resources = payload.get_document("resources").ok()?;
+        let worktree = resources.get_document("worktree").ok()?;
+        Some(rules::PinnedOpenWitness {
+            agent: resources.get_str("agent_id").ok()?,
+            workspace: worktree.get_str("workspace").ok()?,
+            worktree: worktree.get_str("name").ok()?,
+            key: payload.get_str("rt_op_id").ok()?,
+        })
+    })();
+    rules::materialization_key(target, ready, pinned)
 }

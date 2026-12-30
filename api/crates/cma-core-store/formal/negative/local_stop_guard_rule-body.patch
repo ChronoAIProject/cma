@@ -1,0 +1,7 @@
+--- a/src/undispatched_control/rules.rs
++++ b/src/undispatched_control/rules.rs
+@@ -196,3 +196,3 @@
+         && stopping
+-        && observed_revision == claimed_revision
++        && observed_revision >= claimed_revision
+         && same_lease
