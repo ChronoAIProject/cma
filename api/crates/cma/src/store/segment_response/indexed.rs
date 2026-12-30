@@ -16,9 +16,11 @@ use mongodb::{
     ClientSession,
 };
 
+#[path = "../../../../cma-core-store/src/segment_indexed_turn/facts.rs"]
 mod facts;
 mod output;
 mod points;
+#[path = "../../../../cma-core-store/src/segment_indexed_turn.rs"]
 mod turn;
 
 struct Reader<'a> {
