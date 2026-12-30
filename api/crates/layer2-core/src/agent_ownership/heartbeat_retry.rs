@@ -181,6 +181,33 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn a_live_episode_is_reused_at_the_generation_limit() {
+        let mut retry = RetryState::new();
+        let started = Instant::now();
+        let original_deadline = started + Duration::from_secs(15);
+        let subsequent_deadline = started + Duration::from_secs(30);
+        retry.generation = u64::MAX - 1;
+
+        let started_episode = retry.begin(original_deadline).unwrap();
+        assert_eq!(started_episode.generation(), u64::MAX);
+        assert_eq!(started_episode.confirmed_until, original_deadline);
+        assert!(started_episode.proof().is_none());
+        let retained_episode = retry.begin(subsequent_deadline).unwrap();
+        assert_eq!(retained_episode.generation(), u64::MAX);
+        assert_eq!(retained_episode.confirmed_until, original_deadline);
+
+        retry.confirmed(started, subsequent_deadline);
+        let next_at = retry.next_at;
+        assert!(matches!(
+            retry.begin(subsequent_deadline),
+            Err(OwnershipError::Invalid(detail)) if detail == "heartbeat episode exhausted"
+        ));
+        assert!(retry.episode.is_none());
+        assert_eq!(retry.generation, u64::MAX);
+        assert_eq!(retry.next_at, next_at);
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn instantaneous_failures_have_spacing_and_one_persisted_final_attempt() {
         let started = Instant::now();
         let until = started + Duration::from_secs(15);
