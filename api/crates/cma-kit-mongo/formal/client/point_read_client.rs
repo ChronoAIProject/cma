@@ -13,8 +13,7 @@ pub fn check_point_read_byte_budget(used: usize, added: usize, limit: usize) {
     let excess = next_byte_total(8, 25, 32);
     let over_limit = next_byte_total(33, 0, 32);
     let overflow = next_byte_total(usize::MAX, 1, usize::MAX);
-    assert(full == Some(32usize) && empty == Some(32usize) && excess.is_none()
-        && over_limit.is_none() && overflow.is_none()); // checks byte_total_rule as point-read-budget with check_point_read_byte_budget in point_read::id_read_preserves_session_bytes_and_bound
+    assert(full == Some(32usize) && empty == Some(32usize) && excess.is_none() && over_limit.is_none() && overflow.is_none()); // checks byte_total_rule as point-read-budget with check_point_read_byte_budget in point_read::id_read_preserves_session_bytes_and_bound
 }
 
 } // verus!
