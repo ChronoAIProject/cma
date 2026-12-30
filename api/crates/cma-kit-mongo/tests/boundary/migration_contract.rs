@@ -662,6 +662,43 @@ async fn uncertain_completion_reconciles_only_at_the_recorded_snapshot() {
 }
 
 #[tokio::test]
+async fn begin_abort_requires_exact_pending_barrier_and_one_match() {
+    let (address, mut commands, peer) = start_peer([
+        doc! {"ok":1, "n":0, "nModified":0},
+        doc! {"ok":1, "n":1, "nModified":0},
+        doc! {"ok":1, "n":2, "nModified":2},
+        doc! {"ok":0, "code":2, "errmsg":"fixture refusal"},
+    ])
+    .await;
+    let client = client(address).await;
+    let ledger = Ledger::for_step(client.clone(), client.database("fixture"), Step::First);
+    let lease = Lease {
+        attempt: "attempt:owned".into(),
+        fence: 8,
+    };
+    let update = doc! {
+        "q":{"_id":"destructive_ddl","schema":1_i64,"kind":"index_abort",
+             "migration":"first","checksum":"first-digest","attempt":"attempt:owned",
+             "fence":8_i64,"state":"pending"},
+        "u":{"$set":{"state":"draining"}},
+    };
+    for expected in [
+        Err("destructive operation barrier lost before dispatch"),
+        Ok(()),
+        Err("destructive operation barrier lost before dispatch"),
+        Err("destructive index operation is unsettled; stop its client and reconcile server effects before reviewed forward recovery"),
+    ] {
+        assert_eq!(ledger.begin_abort(&lease).await, expected);
+        let command = commands.try_recv().unwrap();
+        assert_eq!(command.get_str("update").unwrap(), "fixture_migrations");
+        assert_eq!(command.get_array("updates").unwrap(), &vec![update.clone().into()]);
+        assert!(commands.try_recv().is_err());
+    }
+    peer.abort();
+    assert!(peer.await.unwrap_err().is_cancelled());
+}
+
+#[tokio::test]
 async fn renewal_requires_one_owned_row_with_an_unexpired_lease() {
     let (address, mut commands, peer) =
         start_peer([0, 1, 2].map(|n| doc! {"ok":1, "n":n, "nModified":n})).await;

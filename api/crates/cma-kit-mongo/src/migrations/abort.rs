@@ -55,7 +55,7 @@ impl<S: MigrationStep> Ledger<S> {
         Ok(())
     }
 
-    // formal: blocked — Advance the exact pending barrier before external dispatch. | migration_contract::renewal_requires_one_owned_row_with_an_unexpired_lease
+    // formal: blocked — Advance the exact pending barrier before external dispatch. | migration_contract::begin_abort_requires_exact_pending_barrier_and_one_match
     pub async fn begin_abort(&self, lease: &Lease) -> Result<()> {
         let result = self
             .rows
@@ -71,7 +71,7 @@ impl<S: MigrationStep> Ledger<S> {
         )
     }
 
-    // formal: blocked — Build the original BSON filter from the exact lease, attempt and state. | migration_contract::registry_and_history_match_exact_material
+    // formal: blocked — Build the original BSON filter from the exact lease, attempt and state. | migration_contract::begin_abort_requires_exact_pending_barrier_and_one_match
     pub(super) fn abort_filter(&self, lease: &Lease, state: &str) -> Document {
         doc! {"_id":BARRIER,"schema":1_i64,"kind":"index_abort",
         "migration":self.step.id(),"checksum":self.step.checksum(),
