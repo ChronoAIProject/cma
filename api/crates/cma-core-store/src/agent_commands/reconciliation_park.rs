@@ -94,7 +94,7 @@ fn current_marker(row: &Document) -> Option<&Document> {
     })
 }
 
-// formal: open — Recognize an old target-loss park only before its response check.
+// formal: open — Select the original target-loss reason after the proved predecessor gate. | agent_commands::reconciliation_park::rules::requires_predecessor_check
 fn unchecked_target_loss(marker: &Document) -> Option<Reason> {
     let reason = marker.get_str("reason").ok()?;
     // Predecessors checked only failed writes. Retain the original reason
