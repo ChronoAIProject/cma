@@ -167,7 +167,6 @@ pub(crate) enum ReferenceResource<'a> {
     LiveFile {
         path: &'a str,
         path_valid: bool,
-        filename: &'a str,
         media_allowed: bool,
         limit: u64,
     },
@@ -184,8 +183,21 @@ pub(crate) fn reference_resource(
     size: u64,
 ) -> bool {
     match resource {
-        ReferenceResource::LiveFile { path, path_valid, filename, media_allowed, limit } =>
-            live_reference(path_valid, path.as_bytes().len(), name, filename, media_allowed, size, limit),
+        ReferenceResource::LiveFile { path, path_valid, media_allowed, limit } => {
+            let path_bytes = path.as_bytes();
+            let start = file_basename_start(path_bytes);
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! { basename_starts_on_scalar(path@, start); }
+            let (_, basename) = path.split_at(start);
+            let filename = rendered_file_name(basename);
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(encode_utf8(basename@) =~= path_bytes@.skip(start as int));
+                assert(reference_basename(path@, start, basename));
+                assert((path@.len() > 0) == (path_bytes@.len() > 0));
+            }
+            live_reference(path_valid, path_bytes.len(), name, &filename, media_allowed, size, limit)
+        }
         ReferenceResource::AgentArtifact { id } => artifact_reference(id, media, size),
         ReferenceResource::Document { id, revision } => document_reference(id.as_bytes(), revision, media, size),
     }

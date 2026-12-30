@@ -2632,14 +2632,64 @@ pub fn check_reference_resource() {
     let live = ReferenceResource::LiveFile {
         path: "a",
         path_valid: true,
-        filename: "a",
         media_allowed: true,
         limit: 10,
     };
     let wrong_name = reference_resource(live, "b", "text/plain", 1);
     let wrong_id = reference_resource(ReferenceResource::AgentArtifact { id: "x" }, "a", "text/plain", 1);
     let no_revision = reference_resource(ReferenceResource::Document { id: "doc_00000000000000000000000000000000", revision: 0 }, "a", "text/markdown", 1);
+    proof {
+        use crate::deliverable_reference_rules::{reference_basename, rendered_file_name_result};
+        reveal_strlit("a");
+        reveal_strlit("b");
+        if exists|start: usize, basename: &str, filename: String|
+            #[trigger] reference_basename("a"@, start, basename)
+            && #[trigger] rendered_file_name_result(basename, filename)
+            && wrong_name == ("b"@ == filename@)
+        {
+            let (start, basename, filename) = choose|start: usize, basename: &str, filename: String|
+                #[trigger] reference_basename("a"@, start, basename)
+                && #[trigger] rendered_file_name_result(basename, filename)
+                && wrong_name == ("b"@ == filename@);
+            single_letter_reference_name(start, basename, filename);
+        }
+    }
     assert(!wrong_name && !wrong_id && !no_revision); // checks reference_resource_result with check_reference_resource in deliverable_markers_validate_their_actual_resource_fields
+}
+
+proof fn single_letter_reference_name(start: usize, basename: &str, filename: String)
+    requires
+        crate::deliverable_reference_rules::reference_basename("a"@, start, basename),
+        crate::deliverable_reference_rules::rendered_file_name_result(basename, filename),
+    ensures filename@ == "a"@,
+{
+    use crate::deliverable_reference_rules::{
+        file_name_prefix_result, file_label_text_result,
+    };
+    use vstd::utf8::{encode_utf8, encode_utf8_decode_utf8, encode_scalar};
+    reveal_strlit("a");
+    reveal_strlit(".");
+    reveal_strlit("..");
+    assert("a"@ =~= seq!['a']);
+    assert(encode_scalar('a' as u32) =~= seq![b'a']) by (compute);
+    reveal_with_fuel(encode_utf8, 3);
+    assert(encode_utf8("a"@) =~= seq![b'a']);
+    assert(start == 0);
+    assert(encode_utf8(basename@) =~= encode_utf8("a"@));
+    encode_utf8_decode_utf8(basename@);
+    encode_utf8_decode_utf8("a"@);
+    assert(basename@ == "a"@);
+    let prefix = choose|prefix: String| #[trigger] file_name_prefix_result(basename, prefix)
+        && file_label_text_result(prefix@, filename@);
+    assert(prefix@.len() <= 1);
+    assert(encode_utf8(Seq::<char>::empty()).len() == 0) by (compute);
+    if prefix@.len() == 0 {
+        assert(prefix@ =~= Seq::<char>::empty());
+        assert(false);
+    }
+    assert(prefix@ =~= "a"@);
+    label_trim_has_one_nonblank_range(prefix@, 0, 1, filename@);
+    assert("a"@ =~= prefix@.subrange(0, 1));
 }
 
 pub fn check_file_basename_start(path: &[u8]) {

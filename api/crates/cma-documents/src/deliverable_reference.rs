@@ -43,7 +43,7 @@ impl DeliverableReference {
         }
     }
 
-    // formal: core — The runtime path parser and media validator supply the external observations. reference_header checks metadata, file_basename_start chooses the live slice, and reference_resource applies the exact policy for the decoded variant. | deliverable_reference_rules::reference_resource
+    // formal: core — The runtime path parser and media validator supply the external observations. reference_header checks metadata, and reference_resource derives the live filename and applies the policy for the decoded variant. | deliverable_reference_rules::reference_resource
     fn validate(&self) -> Result<(), InvalidDeliverableReference> {
         if !rules::reference_header(
             self.agent_id.as_str().len(),
@@ -55,13 +55,10 @@ impl DeliverableReference {
         let valid = match &self.resource {
             DeliverableResource::LiveFile { path } => {
                 let valid_path = cma_runtime_wire::agent_filesystem::valid_path(path);
-                let start = rules::file_basename_start(path.as_bytes());
-                let filename = file_name(&path[start..]);
                 rules::reference_resource(
                     ReferenceResource::LiveFile {
                         path,
                         path_valid: valid_path,
-                        filename: &filename,
                         media_allowed: crate::media::allowed(path, &self.media_type),
                         limit: cma_runtime_wire::agent_filesystem::MAX_AGENT_FILE_BYTES,
                     },
