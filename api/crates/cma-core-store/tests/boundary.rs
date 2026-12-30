@@ -761,3 +761,9 @@ mod restart_ready_custody;
 
 #[path = "boundary/writer_evidence_key.rs"]
 mod writer_evidence_key;
+
+#[path = "boundary/startup_open_rules.rs"]
+mod startup_open_rules;
+
+#[path = "boundary/startup_open_codec.rs"]
+mod startup_open_codec;
