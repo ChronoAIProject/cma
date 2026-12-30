@@ -1,0 +1,7 @@
+--- a/src/login_callback_rules.rs
++++ b/src/login_callback_rules.rs
+@@ -243,3 +243,3 @@
+         Ok(RegistrationDecision::Admitted | RegistrationDecision::Existing) => CallbackRegistration::Proceed,
+-        Ok(RegistrationDecision::Closed) => CallbackRegistration::Closed,
++        Ok(RegistrationDecision::Closed) => CallbackRegistration::Proceed,
+         Err(error) => CallbackRegistration::Failed(error),

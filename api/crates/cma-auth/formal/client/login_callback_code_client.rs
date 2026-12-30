@@ -1,4 +1,4 @@
-use cma_auth::login_callback_rules::*;
+use cma_auth::{auth::records::RegistrationDecision, login_callback_rules::*};
 use vstd::prelude::*;
 
 verus! {
@@ -131,6 +131,20 @@ pub fn check_consumed_attempt(input: Result<Option<(u64, bool)>, u64>, actor_rou
         && (wrong_route matches ConsumedAttempt::RefuseScope(attempt) && attempt == 41)
         && missing is Missing
         && (failed matches ConsumedAttempt::StoreError(error) && error == 9)); // checks login_callback_consumed_rule with check_consumed_attempt in sign_in_boundary::callback_checks_route_after_consumption
+}
+
+
+pub fn check_callback_registration(admission: Result<RegistrationDecision, u64>) {
+    let actual = select_callback_registration(admission);
+    let admitted = select_callback_registration::<u64>(Ok(RegistrationDecision::Admitted));
+    let retained = select_callback_registration::<u64>(Ok(RegistrationDecision::Existing));
+    let closed = select_callback_registration::<u64>(Ok(RegistrationDecision::Closed));
+    let failed = select_callback_registration(Err(19u64));
+    assert((actual is Proceed <==>
+        admission == Ok(RegistrationDecision::Admitted)
+        || admission == Ok(RegistrationDecision::Existing))
+        && admitted is Proceed && retained is Proceed && closed is Closed
+        && (failed matches CallbackRegistration::Failed(error) && error == 19)); // checks login_callback_registration_rule with check_callback_registration in sign_in_boundary::callback_credit_admission_keeps_existing_owners
 }
 
 }

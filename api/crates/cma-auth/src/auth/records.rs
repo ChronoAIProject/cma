@@ -1,5 +1,7 @@
 //! Aggregate-neutral records written after a successful sign-in.
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
 use std::sync::Arc;
 
 use axum::http::{header, StatusCode};
@@ -46,6 +48,7 @@ impl AuthState {
 
 /// Registration is the first durable owner record, written at the sign-in
 /// callback; the platform admission state closes it for never-seen subjects.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RegistrationDecision {
     Admitted,

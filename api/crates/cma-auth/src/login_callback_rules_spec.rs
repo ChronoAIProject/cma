@@ -99,4 +99,14 @@ pub open spec fn login_callback_consumed_rule<T, E>(
     }
 }
 
+
+pub open spec fn login_callback_registration_rule<E>(
+    admission: Result<RegistrationDecision, E>, outcome: CallbackRegistration<E>,
+) -> bool {
+    &&& outcome is Proceed <==> admission == Ok(RegistrationDecision::Admitted)
+        || admission == Ok(RegistrationDecision::Existing)
+    &&& outcome is Closed <==> admission == Ok(RegistrationDecision::Closed)
+    &&& outcome matches CallbackRegistration::Failed(error) ==> admission == Err(error)
+}
+
 }

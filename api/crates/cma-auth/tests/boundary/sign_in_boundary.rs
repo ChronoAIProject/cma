@@ -242,3 +242,28 @@ fn callback_checks_route_after_consumption() {
         ConsumedAttempt::StoreError("store")
     );
 }
+
+#[test]
+fn callback_credit_admission_keeps_existing_owners() {
+    use cma_auth::{
+        auth::records::RegistrationDecision,
+        login_callback_rules::{select_callback_registration, CallbackRegistration},
+    };
+
+    assert_eq!(
+        select_callback_registration::<&str>(Ok(RegistrationDecision::Existing)),
+        CallbackRegistration::Proceed
+    );
+    assert_eq!(
+        select_callback_registration::<&str>(Ok(RegistrationDecision::Admitted)),
+        CallbackRegistration::Proceed
+    );
+    assert_eq!(
+        select_callback_registration::<&str>(Ok(RegistrationDecision::Closed)),
+        CallbackRegistration::Closed
+    );
+    assert_eq!(
+        select_callback_registration(Err("store")),
+        CallbackRegistration::Failed("store")
+    );
+}

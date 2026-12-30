@@ -1,5 +1,7 @@
 //! Decisions over the provider's parsed callback parameters.
 
+use crate::auth::records::RegistrationDecision;
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -219,5 +221,29 @@ pub fn accept_consumed_attempt<T, E>(
         Ok(Some((attempt, _))) => ConsumedAttempt::RefuseScope(attempt),
         Ok(None) => ConsumedAttempt::Missing,
         Err(error) => ConsumedAttempt::StoreError(error),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum CallbackRegistration<E> {
+    Proceed,
+    Closed,
+    Failed(E),
+}
+
+// Rule — An admitted or existing owner may continue; a closed registration or read error prevents publication.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures login_callback_registration_rule(admission, result),
+))]
+pub fn select_callback_registration<E>(
+    admission: Result<RegistrationDecision, E>,
+) -> CallbackRegistration<E> {
+    match admission {
+        Ok(RegistrationDecision::Admitted | RegistrationDecision::Existing) => {
+            CallbackRegistration::Proceed
+        }
+        Ok(RegistrationDecision::Closed) => CallbackRegistration::Closed,
+        Err(error) => CallbackRegistration::Failed(error),
     }
 }

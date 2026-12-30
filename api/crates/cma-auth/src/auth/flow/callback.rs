@@ -3,8 +3,9 @@ use super::*;
 use crate::login_callback_rules::{
     accept_consumed_attempt, callback_explicit_start, callback_has_silent_state,
     callback_lifetime_seconds, callback_target, plan_callback_cleanup, select_callback_code,
-    select_callback_custody, select_callback_entry, select_callback_write, CallbackCode,
-    CallbackCustody, CallbackEntry, CallbackWrite, ConsumedAttempt, ExplicitStart,
+    select_callback_custody, select_callback_entry, select_callback_registration,
+    select_callback_write, CallbackCode, CallbackCustody, CallbackEntry, CallbackRegistration,
+    CallbackWrite, ConsumedAttempt, ExplicitStart,
 };
 use crate::standing_rules::{account_standing_verdict, StandingVerdict};
 
@@ -222,12 +223,10 @@ async fn complete_callback(
     // Registration is decided before the subject is persisted or a browser
     // login is minted (platform spend decision 25). The caller clears the
     // binding cookie and, as no cookie is set here, cancels the browser login.
-    match auth.admit_registration(&subject).await {
-        Ok(super::super::records::RegistrationDecision::Closed) => {
-            return super::super::records::registration_closed(None)
-        }
-        Ok(_) => {}
-        Err(error) => {
+    match select_callback_registration(auth.admit_registration(&subject).await) {
+        CallbackRegistration::Closed => return super::super::records::registration_closed(None),
+        CallbackRegistration::Proceed => {}
+        CallbackRegistration::Failed(error) => {
             tracing::error!(error = %error, "could not read the platform admission state");
             return store_failure();
         }

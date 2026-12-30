@@ -1,0 +1,7 @@
+--- a/src/login_callback_rules_spec.rs
++++ b/src/login_callback_rules_spec.rs
+@@ -108,3 +108,3 @@
+     &&& outcome is Closed <==> admission == Ok(RegistrationDecision::Closed)
+-    &&& outcome matches CallbackRegistration::Failed(error) ==> admission == Err(error)
++    &&& outcome is Failed ==> admission is Err
+ }
