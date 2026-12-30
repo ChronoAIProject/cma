@@ -1,0 +1,9 @@
+--- a/src/ledger_descriptor_spec.rs
++++ b/src/ledger_descriptor_spec.rs
+@@ -61,4 +61,4 @@
+ ) -> bool {
+-    &&& (observed.sandbox@, observed.home@, observed.admission@, observed.pages)
+-        == (expected.sandbox@, expected.home@, expected.admission@, expected.pages)
++    &&& (observed.sandbox@, observed.admission@, observed.pages)
++        == (expected.sandbox@, expected.admission@, expected.pages)
+     &&& 1 <= born <= current

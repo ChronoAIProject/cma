@@ -1,0 +1,7 @@
+--- a/src/ledger_descriptor_spec.rs
++++ b/src/ledger_descriptor_spec.rs
+@@ -76,3 +76,3 @@
+ ) -> bool {
+-    &&& observed.len() == expected.len()
++    &&& observed.len() <= expected.len()
+     &&& path_window(observed, 0, expected, 0, observed.len() as int)

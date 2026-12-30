@@ -84,4 +84,40 @@ pub fn check_descriptor_generation_floor(observed: u64, born: u64) {
     assert(actual == !(observed < born) && exact && !older); // checks descriptor_generation_floor_rule with ledger_descriptor_client::check_descriptor_generation_floor in ledger_descriptor::sqlite_identity_requires_exact_application_version_and_generation
 }
 
+
+pub fn check_descriptor_identity(
+    observed: DescriptorIdentity<'_>, expected: DescriptorIdentity<'_>, born: u64, current: u64,
+) {
+    let ghost mismatch = observed.sandbox@ != expected.sandbox@ || observed.home@ != expected.home@
+        || observed.admission@ != expected.admission@ || observed.pages != expected.pages
+        || born == 0 || born > current;
+    let actual = descriptor_identity_matches(observed, expected, born, current);
+    assert(actual == !mismatch); // checks descriptor_identity_rule with ledger_descriptor_client::check_descriptor_identity in ledger_descriptor::descriptor_bindings_require_the_original_identity
+}
+
+pub fn check_descriptor_store_spelling(original: &str, rendered: Option<&str>) {
+    let actual = descriptor_store_spelling_matches(original, rendered);
+    let ghost available = match rendered {
+        Some(text) => text@ == original@,
+        None => false,
+    };
+    assert(actual == available); // checks descriptor_store_spelling_rule with ledger_descriptor_client::check_descriptor_store_spelling in ledger_descriptor::descriptor_bindings_require_the_original_identity
+    let no_parse = descriptor_store_spelling_matches(original, None);
+    assert(!no_parse);
+}
+
+pub fn check_descriptor_path(
+    observed: &[cma_runtime::filesystem_rules::PathPart<'_>],
+    expected: &[cma_runtime::filesystem_rules::PathPart<'_>],
+) {
+    use cma_runtime::filesystem_rules::{path_part_matches, PathPart};
+    let actual = descriptor_path_matches(observed, expected);
+    let ghost different = observed.len() != expected.len() || exists |i: int|
+        0 <= i < observed.len() && i < expected.len() && !path_part_matches(#[trigger] observed@[i], #[trigger] expected@[i]);
+    assert(actual == !different); // checks descriptor_path_rule with ledger_descriptor_client::check_descriptor_path in ledger_descriptor::descriptor_bindings_require_the_original_identity
+    let exact = descriptor_path_matches(&[PathPart::Root], &[PathPart::Root]);
+    let only_prefix = descriptor_path_matches(&[PathPart::Root], &[PathPart::Root, PathPart::Parent]);
+    assert(exact && !only_prefix);
+}
+
 }

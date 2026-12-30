@@ -1,3 +1,4 @@
+use crate::filesystem_rules::{path_window, PathPart};
 use cma_runtime_wire::runtime_ledger_maintenance::ledger_hex_sha256_rule;
 use vstd::string::StringSliceAdditionalSpecFns;
 
@@ -52,6 +53,29 @@ pub open spec fn descriptor_database_version_rule(observed: i64, version: u8) ->
 
 pub open spec fn descriptor_generation_floor_rule(observed: u64, born: u64) -> bool {
     born <= observed
+}
+
+
+pub open spec fn descriptor_identity_rule(
+    observed: DescriptorIdentity<'_>, expected: DescriptorIdentity<'_>, born: u64, current: u64,
+) -> bool {
+    &&& (observed.sandbox@, observed.home@, observed.admission@, observed.pages)
+        == (expected.sandbox@, expected.home@, expected.admission@, expected.pages)
+    &&& 1 <= born <= current
+}
+
+pub open spec fn descriptor_store_spelling_rule(original: &str, rendered: Option<&str>) -> bool {
+    match rendered {
+        Some(rendered) => original@ == rendered@,
+        None => false,
+    }
+}
+
+pub open spec fn descriptor_path_rule(
+    observed: Seq<PathPart<'_>>, expected: Seq<PathPart<'_>>,
+) -> bool {
+    &&& observed.len() == expected.len()
+    &&& path_window(observed, 0, expected, 0, observed.len() as int)
 }
 
 }

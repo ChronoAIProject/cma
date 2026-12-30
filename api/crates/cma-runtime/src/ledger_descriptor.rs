@@ -69,7 +69,14 @@ pub fn descriptor_predecessor(
     ensures result == exact_intent_encoding_rule(observed@, encoded@),
 ))]
 pub fn exact_intent_encoding(observed: &[u8], encoded: &[u8]) -> bool {
-    exact_bytes(observed, encoded)
+    let equal = exact_bytes(observed, encoded);
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        if equal {
+            assert(observed@ =~= encoded@);
+        }
+    }
+    equal
 }
 
 // Rule — Compare the generation of an unused historical ledger with its original descriptor birth.
@@ -102,4 +109,53 @@ pub fn descriptor_database_version_matches(observed: i64, version: u8) -> bool {
 ))]
 pub fn descriptor_generation_at_least_birth(observed: u64, born: u64) -> bool {
     observed >= born
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct DescriptorIdentity<'a> {
+    pub sandbox: &'a str,
+    pub home: &'a str,
+    pub admission: &'a str,
+    pub pages: u32,
+}
+
+// Rule — Require the installed Sandbox, Home, admission and capacity and a birth in the current lifetime.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures result == descriptor_identity_rule(observed, expected, born, current),
+))]
+pub fn descriptor_identity_matches(
+    observed: DescriptorIdentity<'_>,
+    expected: DescriptorIdentity<'_>,
+    born: u64,
+    current: u64,
+) -> bool {
+    observed.sandbox == expected.sandbox
+        && observed.home == expected.home
+        && observed.admission == expected.admission
+        && observed.pages == expected.pages
+        && 0 < born
+        && born <= current
+}
+
+// Rule — Require the original store text to match the canonical text returned by the UUID parser.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures result == descriptor_store_spelling_rule(original, rendered),
+))]
+pub fn descriptor_store_spelling_matches(original: &str, rendered: Option<&str>) -> bool {
+    match rendered {
+        Some(rendered) => original == rendered,
+        None => false,
+    }
+}
+
+// Rule — Match the same number of components and their exact values.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures result == descriptor_path_rule(observed@, expected@),
+))]
+pub fn descriptor_path_matches(
+    observed: &[crate::filesystem_rules::PathPart<'_>],
+    expected: &[crate::filesystem_rules::PathPart<'_>],
+) -> bool {
+    observed.len() == expected.len()
+        && crate::filesystem_rules::path_components_equal(observed, 0, expected, 0, observed.len())
 }

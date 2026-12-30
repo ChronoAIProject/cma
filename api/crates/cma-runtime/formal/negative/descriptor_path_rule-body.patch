@@ -1,0 +1,7 @@
+--- a/src/ledger_descriptor.rs
++++ b/src/ledger_descriptor.rs
+@@ -158,3 +158,3 @@
+ ) -> bool {
+-    observed.len() == expected.len()
++    observed.len() <= expected.len()
+         && crate::filesystem_rules::path_components_equal(observed, 0, expected, 0, observed.len())

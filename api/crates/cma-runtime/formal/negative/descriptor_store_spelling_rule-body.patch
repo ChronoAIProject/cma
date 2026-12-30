@@ -1,0 +1,7 @@
+--- a/src/ledger_descriptor.rs
++++ b/src/ledger_descriptor.rs
+@@ -145,3 +145,3 @@
+     match rendered {
+-        Some(rendered) => original == rendered,
++        Some(_) => true,
+         None => false,

@@ -48,3 +48,57 @@ fn sqlite_identity_requires_exact_application_version_and_generation() {
     assert!(descriptor_generation_at_least_birth(6, 5));
     assert!(!descriptor_generation_at_least_birth(4, 5));
 }
+
+#[test]
+fn descriptor_bindings_require_the_original_identity() {
+    use cma_runtime::filesystem_rules::PathPart;
+    let identity = |home| DescriptorIdentity {
+        sandbox: "sandbox",
+        home,
+        admission: "fresh",
+        pages: 262_144,
+    };
+    assert!(descriptor_identity_matches(
+        identity("home"),
+        identity("home"),
+        5,
+        5
+    ));
+    assert!(!descriptor_identity_matches(
+        identity("other"),
+        identity("home"),
+        5,
+        5
+    ));
+    assert!(!descriptor_identity_matches(
+        identity("home"),
+        identity("home"),
+        0,
+        5
+    ));
+    assert!(!descriptor_identity_matches(
+        identity("home"),
+        identity("home"),
+        6,
+        5
+    ));
+
+    let canonical = "00000000-0000-0000-0000-000000000000";
+    assert!(descriptor_store_spelling_matches(
+        canonical,
+        Some(canonical)
+    ));
+    assert!(!descriptor_store_spelling_matches(canonical, None));
+    assert!(!descriptor_store_spelling_matches(
+        "00000000000000000000000000000000",
+        Some(canonical)
+    ));
+
+    let path = [PathPart::Root, PathPart::Normal(b"state")];
+    assert!(descriptor_path_matches(&path, &path));
+    assert!(!descriptor_path_matches(&path, &path[..1]));
+    assert!(!descriptor_path_matches(
+        &path,
+        &[PathPart::Root, PathPart::Normal(b"home")]
+    ));
+}

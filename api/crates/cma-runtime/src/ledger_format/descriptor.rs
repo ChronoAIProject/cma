@@ -9,9 +9,10 @@ use crate::failure::Result;
 
 use cma_runtime::ledger_descriptor::{
     conversion_intent, descriptor_application_matches, descriptor_database_version_matches,
-    descriptor_generation_at_least_birth, descriptor_predecessor, descriptor_version,
+    descriptor_generation_at_least_birth, descriptor_identity_matches, descriptor_path_matches,
+    descriptor_predecessor, descriptor_store_spelling_matches, descriptor_version,
     exact_intent_encoding, historical_fresh_intent, historical_generation_matches,
-    sealed_fresh_intent,
+    sealed_fresh_intent, DescriptorIdentity,
 };
 pub(super) use cma_runtime::ledger_descriptor::{LEGACY_VERSION, LIVE_VERSION};
 
@@ -176,15 +177,14 @@ impl Descriptor {
     pub(super) fn load(config: &RuntimeConfig) -> Result<Self> {
         Self::decode(config, &io::read(&config.state_root.join(MANIFEST))?)
     }
+    // formal: blocked — Decode and bind a retained descriptor to its original configured identity. | Serde, UUID and std::path components | descriptor_version, descriptor_predecessor, descriptor_identity_matches, descriptor_path_matches and descriptor_store_spelling_matches check the pure admission.
     pub(super) fn decode(config: &RuntimeConfig, bytes: &[u8]) -> Result<Self> {
         let descriptor: Self =
             serde_json::from_slice(bytes).map_err(|_| hold_at("descriptor.decode"))?;
-        let mut expected = Self::new(config, descriptor.store.clone())?;
+        let expected = Self::new(config, descriptor.store.clone())?;
         if !descriptor_version(descriptor.version) {
             return Err(hold_at("descriptor.version"));
         }
-        expected.version = descriptor.version;
-        expected.born = descriptor.born;
         if let Some(source) = &descriptor.predecessor {
             if !descriptor_predecessor(
                 descriptor.version,
@@ -195,18 +195,38 @@ impl Descriptor {
             ) {
                 return Err(hold_at("descriptor.predecessor"));
             }
-            expected.predecessor = Some(source.clone());
         }
-        if descriptor != expected
-            || descriptor.born == 0
-            || descriptor.born > config.generation
-            || uuid::Uuid::parse_str(&descriptor.store).is_err()
-            || uuid::Uuid::parse_str(&descriptor.store)
-                .map(|id| id.to_string())
-                .ok()
-                .as_deref()
-                != Some(&descriptor.store)
-        {
+        if !descriptor_identity_matches(
+            DescriptorIdentity {
+                sandbox: &descriptor.sandbox,
+                home: &descriptor.home,
+                admission: &descriptor.admission,
+                pages: descriptor.pages,
+            },
+            DescriptorIdentity {
+                sandbox: &expected.sandbox,
+                home: &expected.home,
+                admission: &expected.admission,
+                pages: expected.pages,
+            },
+            descriptor.born,
+            config.generation,
+        ) || !descriptor_path_matches(
+            &crate::paths::path_parts(&descriptor.state_root),
+            &crate::paths::path_parts(&expected.state_root),
+        ) || !descriptor_path_matches(
+            &crate::paths::path_parts(&descriptor.home_root),
+            &crate::paths::path_parts(&expected.home_root),
+        ) || !descriptor_path_matches(
+            &crate::paths::path_parts(&descriptor.transfer_root),
+            &crate::paths::path_parts(&expected.transfer_root),
+        ) {
+            return Err(hold_at("descriptor.identity"));
+        }
+        let rendered_store = uuid::Uuid::parse_str(&descriptor.store)
+            .ok()
+            .map(|id| id.to_string());
+        if !descriptor_store_spelling_matches(&descriptor.store, rendered_store.as_deref()) {
             return Err(hold_at("descriptor.identity"));
         }
         Ok(descriptor)
