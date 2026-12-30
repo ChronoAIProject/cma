@@ -3,6 +3,9 @@
 use super::{read_sandbox, sandbox_replacement_fields, signed, ApplyError, MongoSandboxStore};
 use crate::sandbox::worker::fenced_timeout::OperationContext;
 use cma_am_mongo_primitives::guarded::GuardedWriteError;
+use cma_core_store::sandbox_transactions::image_update_permit::{
+    image_target_read_matches, target_finality_matches, ImageTargetCustody, ImageTargetIdentity,
+};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{RuntimeBinding, Sandbox};
 use layer3_adapter::RuntimeTransitionPermit;
@@ -116,12 +119,23 @@ pub(crate) struct ImageUpdateTargetFinality {
 
 impl ImageUpdateTargetFinality {
     fn matches(&self, target: &ImageUpdateTarget, original_provider_generation: u64) -> bool {
-        self.operation_id == target.operation_id
-            && self.origin_fence == target.origin_fence
-            && self.runtime_id == target.original.runtime_id
-            && self.target_generation == target.generation
-            && ((self.suspended_generation == target.generation && self.closed_launch.is_some())
-                || self.suspended_generation == original_provider_generation)
+        target_finality_matches(
+            ImageTargetIdentity {
+                operation: &target.operation_id,
+                origin_fence: target.origin_fence,
+                runtime: &target.original.runtime_id,
+                target_generation: target.generation,
+            },
+            ImageTargetIdentity {
+                operation: &self.operation_id,
+                origin_fence: self.origin_fence,
+                runtime: &self.runtime_id,
+                target_generation: self.target_generation,
+            },
+            self.suspended_generation,
+            original_provider_generation,
+            self.closed_launch.is_some(),
+        )
     }
 }
 
@@ -136,11 +150,20 @@ fn read_target(
             .clone(),
     )
     .map_err(|_| invalid())?;
-    if target.generation != ctx.runtime_generation
-        || target.operation_id != ctx.lease.op_id
-        || target.origin_fence != ctx.lease.originating_fence()
-        || row.get_str("rollback_image").ok() != Some(target.original.runtime_version.as_str())
-        || !crate::agent_lifecycle::valid_immutable_image(&target.target_image)
+    if !image_target_read_matches(
+        ImageTargetCustody {
+            operation: &ctx.lease.op_id,
+            origin_fence: ctx.lease.originating_fence(),
+            generation: ctx.runtime_generation,
+        },
+        ImageTargetCustody {
+            operation: &target.operation_id,
+            origin_fence: target.origin_fence,
+            generation: target.generation,
+        },
+        &target.original.runtime_version,
+        row.get_str("rollback_image").ok(),
+    ) || !crate::agent_lifecycle::valid_immutable_image(&target.target_image)
     {
         return Err(invalid());
     }

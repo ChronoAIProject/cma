@@ -1,0 +1,5 @@
+--- a/src/sandbox_transactions/image_update_permit.rs
++++ b/src/sandbox_transactions/image_update_permit.rs
+@@ -365,1 +365,1 @@
+-        && matches!(rollback_image, Some(value) if value == original_image)
++        && rollback_image.is_some()

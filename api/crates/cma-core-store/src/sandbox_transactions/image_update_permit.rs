@@ -315,3 +315,52 @@ impl ImageUpdateEffect {
 pub fn rollback_reservation_valid(target: u64, reserved: u64, deadline: i64) -> bool {
     target.checked_add(1) == Some(reserved) && deadline > 0
 }
+
+/// The identity frozen when the image update was admitted.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct ImageTargetIdentity<'a> {
+    pub operation: &'a str,
+    pub origin_fence: u64,
+    pub runtime: &'a str,
+    pub target_generation: u64,
+}
+
+/// Verify the target effect's finality against the original admission.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures image_update_target_finality_result(admitted, finality, suspended, original, closed_launch, result)))]
+pub fn target_finality_matches(
+    admitted: ImageTargetIdentity<'_>,
+    finality: ImageTargetIdentity<'_>,
+    suspended: u64,
+    original: u64,
+    closed_launch: bool,
+) -> bool {
+    finality.operation == admitted.operation
+        && finality.origin_fence == admitted.origin_fence
+        && finality.runtime == admitted.runtime
+        && finality.target_generation == admitted.target_generation
+        && (suspended == original || (suspended == admitted.target_generation && closed_launch))
+}
+
+/// The current operation and provider generation used to read the admitted target.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct ImageTargetCustody<'a> {
+    pub operation: &'a str,
+    pub origin_fence: u64,
+    pub generation: u64,
+}
+
+/// Verify the stored target and its rollback image against the original admission.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures image_update_target_read_result(expected, stored, original_image, rollback_image, result)))]
+pub fn image_target_read_matches(
+    expected: ImageTargetCustody<'_>,
+    stored: ImageTargetCustody<'_>,
+    original_image: &str,
+    rollback_image: Option<&str>,
+) -> bool {
+    stored.operation == expected.operation
+        && stored.origin_fence == expected.origin_fence
+        && stored.generation == expected.generation
+        && matches!(rollback_image, Some(value) if value == original_image)
+}

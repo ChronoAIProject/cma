@@ -115,4 +115,24 @@ pub open spec fn image_update_rollback_bounds_result(target: u64, reserved: u64,
     result == (reserved as int == target as int + 1 && deadline > 0)
 }
 
+
+pub open spec fn image_update_target_finality_result(
+    admitted: ImageTargetIdentity, finality: ImageTargetIdentity,
+    suspended: u64, original: u64, closed_launch: bool, result: bool,
+) -> bool {
+    result == (finality.operation@ == admitted.operation@ && finality.origin_fence == admitted.origin_fence
+        && finality.runtime@ == admitted.runtime@ && finality.target_generation == admitted.target_generation
+        && (suspended == original || (closed_launch && suspended == admitted.target_generation)))
+}
+
+
+pub open spec fn image_update_target_read_result(
+    expected: ImageTargetCustody, stored: ImageTargetCustody,
+    original_image: &str, rollback_image: Option<&str>, result: bool,
+) -> bool {
+    result == (stored.operation@ == expected.operation@ && stored.origin_fence == expected.origin_fence
+        && stored.generation == expected.generation
+        && (rollback_image matches Some(image) && image@ == original_image@))
+}
+
 }

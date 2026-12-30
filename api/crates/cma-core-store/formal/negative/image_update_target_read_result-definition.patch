@@ -1,0 +1,5 @@
+--- a/src/sandbox_transactions/image_update_permit_spec.rs
++++ b/src/sandbox_transactions/image_update_permit_spec.rs
+@@ -135,1 +135,1 @@
+-        && (rollback_image matches Some(image) && image@ == original_image@))
++        && rollback_image is Some)

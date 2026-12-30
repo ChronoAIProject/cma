@@ -1,5 +1,6 @@
 use cma_core_store::sandbox_transactions::image_update_permit::{
     predecessor_matches, replay_stored_permit, rollback_reservation_valid, transition_predecessor,
+    image_target_read_matches, target_finality_matches, ImageTargetCustody, ImageTargetIdentity,
     ImageUpdateEffect,
     PermitDeadline, PermitRoute, PredecessorIdentity, RefreshFields, TransitionIdentity,
 };
@@ -148,6 +149,37 @@ fn rollback_bounds_require_the_next_generation_and_positive_deadline(target: u64
     let gap = rollback_reservation_valid(7, 9, 1);
     let overflow = rollback_reservation_valid(u64::MAX, 0, 1);
     assert((result <==> (reserved as int == target as int + 1 && cutoff > 0)) && positive && !expired && !gap && !overflow); // checks image_update_rollback_bounds_result with image_update_permit_client::rollback_bounds_require_the_next_generation_and_positive_deadline in image_update_permit::rollback_reservation_requires_exact_successor_and_positive_deadline
+}
+
+
+fn target_finality_requires_the_admitted_provider_and_closed_launch(
+    admitted: ImageTargetIdentity, observed: ImageTargetIdentity,
+    suspended: u64, original: u64, launch: bool,
+) {
+    let valid = target_finality_matches(admitted, observed, suspended, original, launch);
+    assert(valid ==> admitted.operation@ == observed.operation@ && admitted.origin_fence == observed.origin_fence && admitted.runtime@ == observed.runtime@ && admitted.target_generation == observed.target_generation);
+    let target = ImageTargetIdentity { operation: "operation", origin_fence: 4, runtime: "provider", target_generation: 8 };
+    let new_owner = ImageTargetIdentity { operation: "operation", origin_fence: 5, runtime: "provider", target_generation: 8 };
+    let original_stopped = target_finality_matches(target, target, 7, 7, false);
+    let target_stopped = target_finality_matches(target, target, 8, 7, true);
+    let target_without_launch = target_finality_matches(target, target, 8, 7, false);
+    let unrelated = target_finality_matches(target, target, 9, 7, true);
+    let different_owner = target_finality_matches(target, new_owner, 8, 7, true);
+    assert(original_stopped && target_stopped && !target_without_launch && !unrelated && !different_owner); // checks image_update_target_finality_result with image_update_permit_client::target_finality_requires_the_admitted_provider_and_closed_launch in image_update_permit::target_finality_binds_the_admission_and_closed_launch
+}
+
+
+fn target_read_requires_original_rollback_image(
+    expected: ImageTargetCustody, stored: ImageTargetCustody, rollback_image: Option<&str>,
+) {
+    proof { reveal_strlit("original"); reveal_strlit("other"); }
+    let admitted = ImageTargetCustody { operation: "op", origin_fence: 4, generation: 8 };
+    let exact = image_target_read_matches(admitted, admitted, "original", Some("original"));
+    let missing = image_target_read_matches(admitted, admitted, "original", None);
+    let different = image_target_read_matches(admitted, admitted, "original", Some("other"));
+    let actual = image_target_read_matches(expected, stored, "original", rollback_image);
+    assert(exact && !missing && !different); // checks image_update_target_read_result with image_update_permit_client::target_read_requires_original_rollback_image in image_update_permit::target_read_requires_exact_original_image_and_lease_identity
+    assert(actual ==> expected.operation@ == stored.operation@ && expected.origin_fence == stored.origin_fence && expected.generation == stored.generation);
 }
 
 }

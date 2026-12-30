@@ -1,0 +1,5 @@
+--- a/src/sandbox_transactions/image_update_permit.rs
++++ b/src/sandbox_transactions/image_update_permit.rs
+@@ -342,1 +342,1 @@
+-        && (suspended == original || (suspended == admitted.target_generation && closed_launch))
++        && (suspended == original || suspended == admitted.target_generation)

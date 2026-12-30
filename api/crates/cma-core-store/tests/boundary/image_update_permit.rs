@@ -270,3 +270,91 @@ fn rollback_reservation_requires_exact_successor_and_positive_deadline() {
     assert!(!rollback_reservation_valid(7, 9, 1));
     assert!(!rollback_reservation_valid(u64::MAX, 0, 1));
 }
+
+#[test]
+fn target_finality_binds_the_admission_and_closed_launch() {
+    use cma_core_store::sandbox_transactions::image_update_permit::{
+        target_finality_matches, ImageTargetIdentity,
+    };
+
+    let admitted = ImageTargetIdentity {
+        operation: "op",
+        origin_fence: 4,
+        runtime: "vm",
+        target_generation: 8,
+    };
+    assert!(target_finality_matches(admitted, admitted, 7, 7, false));
+    assert!(target_finality_matches(admitted, admitted, 8, 7, true));
+    assert!(!target_finality_matches(admitted, admitted, 8, 7, false));
+    assert!(!target_finality_matches(admitted, admitted, 9, 7, true));
+    assert!(target_finality_matches(admitted, admitted, 8, 8, false));
+    for different in [
+        ImageTargetIdentity {
+            operation: "other",
+            ..admitted
+        },
+        ImageTargetIdentity {
+            origin_fence: 5,
+            ..admitted
+        },
+        ImageTargetIdentity {
+            runtime: "other-vm",
+            ..admitted
+        },
+        ImageTargetIdentity {
+            target_generation: 9,
+            ..admitted
+        },
+    ] {
+        assert!(!target_finality_matches(admitted, different, 8, 7, true));
+    }
+}
+
+#[test]
+fn target_read_requires_exact_original_image_and_lease_identity() {
+    use cma_core_store::sandbox_transactions::image_update_permit::{
+        image_target_read_matches, ImageTargetCustody,
+    };
+
+    let expected = ImageTargetCustody {
+        operation: "op",
+        origin_fence: 4,
+        generation: 8,
+    };
+    assert!(image_target_read_matches(
+        expected,
+        expected,
+        "original",
+        Some("original")
+    ));
+    assert!(!image_target_read_matches(
+        expected, expected, "original", None
+    ));
+    assert!(!image_target_read_matches(
+        expected,
+        expected,
+        "original",
+        Some("other")
+    ));
+    for stored in [
+        ImageTargetCustody {
+            operation: "other",
+            ..expected
+        },
+        ImageTargetCustody {
+            generation: 9,
+            ..expected
+        },
+        ImageTargetCustody {
+            origin_fence: 5,
+            ..expected
+        },
+    ] {
+        assert!(!image_target_read_matches(
+            expected,
+            stored,
+            "original",
+            Some("original")
+        ));
+    }
+}
