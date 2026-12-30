@@ -34,6 +34,7 @@ pub struct Config {
     pub post_error_transport_failure: bool,
     pub post_idle: bool,
     pub post_delay: Duration,
+    pub record_post_admissions: bool,
     pub native_agent: String,
     pub corrupt_acceptance: bool,
     pub acceptance_fault: Option<&'static str>,
@@ -65,6 +66,7 @@ impl Default for Config {
             post_error_transport_failure: false,
             post_idle: false,
             post_delay: Duration::ZERO,
+            record_post_admissions: false,
             native_agent: "agt_native".into(),
             corrupt_acceptance: false,
             acceptance_fault: None,
@@ -90,6 +92,7 @@ pub struct Memory {
     pub seen: Vec<Seen>,
     pub metadata: BTreeMap<String, String>,
     pub conversations: BTreeSet<String>,
+    pub admitted_posts: BTreeMap<String, Vec<u8>>,
 }
 pub struct HttpServer {
     pub base: String,
@@ -103,14 +106,18 @@ impl Drop for HttpServer {
 }
 impl HttpServer {
     pub async fn start() -> Self {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        Self::listen(listener)
+    }
+    pub fn listen(listener: tokio::net::TcpListener) -> Self {
         let memory = Arc::new(Mutex::new(Memory {
             config: Config::default(),
             seen: vec![],
             metadata: BTreeMap::new(),
             conversations: BTreeSet::new(),
+            admitted_posts: BTreeMap::new(),
         }));
         let router = Router::new().fallback(handle).with_state(memory.clone());
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
         let task = tokio::spawn(async move {
             axum::serve(listener, router).await.unwrap();
@@ -118,10 +125,23 @@ impl HttpServer {
         Self { base, memory, task }
     }
     pub fn client(&self, recovery: bool, timeout: Duration) -> Arc<ProviderClient> {
-        let mut value = json!([{"slug":"cma_codex","base_url":self.base,"kind":"responses_http","max_inflight":1,
+        Self::client_at(&self.base, recovery, false, timeout)
+    }
+    pub fn client_at(
+        base: &str,
+        recovery: bool,
+        cma_routes: bool,
+        timeout: Duration,
+    ) -> Arc<ProviderClient> {
+        let mut value = json!([{"slug":"cma_codex","base_url":base,"kind":"responses_http","max_inflight":1,
             "paths":{"agent_card":"/card","binding":"/bindings/{binding_id}","conversation":"/bindings/{binding_id}/conversations/{conversation_id}","responses":"/api/v2/responses"}}]);
         if recovery {
             value[0]["paths"]["recovery"] = json!({"response":"/api/v2/responses/{response_id}","events":"/api/v2/responses/{response_id}/events"});
+        }
+        if cma_routes {
+            value[0]["paths"]["binding"] = "/api/v1/cmaeg/bindings/{binding_id}".into();
+            value[0]["paths"]["conversation"] =
+                "/api/v1/cmaeg/bindings/{binding_id}/conversations/{conversation_id}".into();
         }
         Arc::new(
             ProviderClient::new(
@@ -162,6 +182,13 @@ async fn handle(State(memory): State<Arc<Mutex<Memory>>>, request: Request) -> R
         if post {
             let value: Value = serde_json::from_slice(&seen.body).unwrap();
             memory.metadata = serde_json::from_value(value["metadata"].clone()).unwrap();
+            if memory.config.record_post_admissions && memory.config.post_status == 200 {
+                let retained = memory
+                    .admitted_posts
+                    .entry(seen.idempotency.clone().expect("admission key"))
+                    .or_insert_with(|| seen.body.clone());
+                assert_eq!(retained, &seen.body);
+            }
         }
         memory.seen.push(seen);
         (memory.config.clone(), memory.metadata.clone())
