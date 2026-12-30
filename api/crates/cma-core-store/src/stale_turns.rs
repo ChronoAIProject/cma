@@ -3,7 +3,6 @@
 use layer2_core::sandbox::store::SandboxStoreError;
 use mongodb::bson::Document;
 
-#[path = "stale_turns/evidence/progress.rs"]
 pub mod progress;
 pub mod proof_budget;
 pub mod scan;
