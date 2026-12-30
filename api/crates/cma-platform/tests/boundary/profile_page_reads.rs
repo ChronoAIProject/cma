@@ -1,7 +1,7 @@
 use cma_platform::profiles::page_reads::{
-    profile_listing_filter, read_page_rows, revision_listing_filter,
+    list_profiles, list_revisions, profile_listing_filter, read_page_rows, revision_listing_filter,
 };
-use cma_platform::profiles::store::ProfileStoreError;
+use cma_platform::profiles::store::{ProfilePageRequest, ProfileStoreError};
 use cma_types::SubjectId;
 use futures_util::stream;
 use mongodb::{
@@ -24,6 +24,22 @@ fn profile_pages_keep_visibility_owner_and_revision_cursor_query() {
             "retired_at": Bson::Null,
             "_id": { "$gt": "profile-a" },
         }
+    );
+    assert_eq!(
+        profile_listing_filter(Some(&SubjectId::new("owner-a")), false, None),
+        doc! { "record.internal": { "$ne": true }, "owner": "owner-a" }
+    );
+    assert_eq!(
+        profile_listing_filter(None, true, None),
+        doc! { "record.internal": { "$ne": true }, "visibility": "public", "retired_at": Bson::Null }
+    );
+    assert_eq!(
+        revision_listing_filter(true, "profile-a", None).unwrap(),
+        doc! { "profile_id": "profile-a" }
+    );
+    assert_eq!(
+        revision_listing_filter(true, "profile-a", Some("+001")).unwrap(),
+        doc! { "profile_id": "profile-a", "revision": { "$lt": 1_i64 } }
     );
     assert_eq!(
         revision_listing_filter(true, "profile-a", Some("4294967295")).unwrap(),
@@ -79,5 +95,45 @@ async fn profile_page_rows_use_the_last_retained_key_and_decode_the_lookahead() 
     assert!(matches!(
         read_page_rows(stream::iter(rows), 1, profile_id, decode, String::clone).await,
         Err(ProfileStoreError::Unavailable(detail)) if detail == expected
+    ));
+}
+
+#[tokio::test]
+async fn profile_page_rejects_bad_limits_before_any_lookup() {
+    let client =
+        mongodb::Client::with_uri_str("mongodb://127.0.0.1:1/?serverSelectionTimeoutMS=20")
+            .await
+            .unwrap();
+    let db = client.database("profile_page_test");
+    let profiles = db.collection("profiles");
+    let revisions = db.collection("revisions");
+    for limit in [0, 201] {
+        let page = ProfilePageRequest {
+            limit,
+            cursor: Some("invalid".into()),
+        };
+        for result in [
+            list_profiles(&profiles, None, false, &page, decode).await,
+            list_revisions(&profiles, &revisions, "profile-a", &page, decode).await,
+        ] {
+            assert!(matches!(result, Err(ProfileStoreError::Validation(error))
+                if error.code == "invalid_page" && error.field == "limit"));
+        }
+    }
+}
+
+#[tokio::test]
+async fn profile_page_rows_keep_exact_pages_and_propagate_key_failures_first() {
+    let rows = [Ok(doc! { "_id": "a", "record": "first" })];
+    let page = read_page_rows(stream::iter(rows), 1, profile_id, decode, String::clone)
+        .await
+        .unwrap();
+    assert_eq!(page.items, ["first"]);
+    assert_eq!(page.next, None);
+
+    let rows = [Ok(doc! { "_id": 1_i32, "record": 8_i32 })];
+    assert!(matches!(
+        read_page_rows(stream::iter(rows), 1, profile_id, decode, String::clone).await,
+        Err(ProfileStoreError::Corrupt(detail)) if detail == "id refused"
     ));
 }
