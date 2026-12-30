@@ -19,3 +19,20 @@ pub fn binding_page_limit(limit: u16) -> Result<i64, &'static str> {
 pub fn binding_fence_matched(matched: u64) -> bool {
     matched == 1
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum RecoveryObservation {
+    Capture,
+    Keep,
+    Refuse,
+}
+
+// Rule — Capture the first parent, keep equal readbacks and refuse unequal readbacks.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures recovery_observation_rule(matches_prior, result)))]
+pub fn recovery_observation(matches_prior: Option<bool>) -> RecoveryObservation {
+    match matches_prior {
+        None => RecoveryObservation::Capture,
+        Some(true) => RecoveryObservation::Keep,
+        Some(false) => RecoveryObservation::Refuse,
+    }
+}

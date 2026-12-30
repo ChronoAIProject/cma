@@ -12,4 +12,10 @@ pub open spec fn binding_fence_match_rule(matched: u64, result: bool) -> bool {
     !result == (matched == 0 || matched > 1)
 }
 
+pub open spec fn recovery_observation_rule(matches_prior: Option<bool>, result: RecoveryObservation) -> bool {
+    (result is Capture) == (matches_prior is None)
+        && (result is Keep) == (matches_prior == Some(true))
+        && (result is Refuse) == (matches_prior == Some(false))
+}
+
 }
