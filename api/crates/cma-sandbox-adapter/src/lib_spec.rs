@@ -12,10 +12,10 @@ pub use home_snapshot::validation::{
     snapshot_capture_header_rule, snapshot_capture_header_valid, snapshot_receipt_fields_rule,
     snapshot_receipt_matches, SnapshotReceiptFields,
 };
-pub use cleanup_member::{cleanup_member_action_rule, cleanup_member_owner_rule};
+pub use native_ownership::cleanup_member::{cleanup_member_action_rule, cleanup_member_owner_rule};
 pub use create::{allocation_create_action_rule, create_disposition_rule};
-pub use direct_pod::{direct_pod_absence_version_rule, direct_pod_disposition_rule};
-pub use inventory_gate::{
+pub use native_ownership::direct_pod::{direct_pod_absence_version_rule, direct_pod_disposition_rule};
+pub use native_ownership::inventory_gate::{
     inventory_claim_record_rule, inventory_identity_count_rule, inventory_page_progress_rule,
     inventory_page_token_rule, inventory_page_version_rule,
 };
