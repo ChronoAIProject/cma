@@ -29,7 +29,7 @@ pub open spec fn runtime_ancestry_key(identity: DeliverableRuntimeIdentity<'_>)
         identity.agent_created_at@, identity.creation_fingerprint@)
 }
 
-pub(crate) open spec fn runtime_requester_key(view: RuntimeRequesterView<'_>)
+pub open spec fn runtime_requester_key(view: RuntimeRequesterView<'_>)
     -> ((Seq<char>, Seq<char>, Seq<char>, Seq<char>),
         Option<(Option<Seq<char>>, Seq<char>, Seq<char>, Option<u64>, Seq<char>)>) {
     ((view.agent@, view.owner@, view.sandbox@, view.conversation@),
@@ -37,7 +37,7 @@ pub(crate) open spec fn runtime_requester_key(view: RuntimeRequesterView<'_>)
 }
 
 #[verifier::prophetic]
-pub(crate) open spec fn runtime_requester_recheck_result<C: FnOnce() -> bool>(
+pub open spec fn runtime_requester_recheck_result<C: FnOnce() -> bool>(
     first: RuntimeRequesterView<'_>, second: RuntimeRequesterView<'_>,
     creation: C, result: bool,
 ) -> bool {
