@@ -49,7 +49,7 @@ pub struct BindingSafety {
 impl BindingSafety {
     // Rule — Record the exact named capability while retaining all previous observations.
     #[cfg_attr(verus_keep_ghost, verus_spec(
-        ensures binding_index_observation_rule(old(self).flags(), name, final(self).flags()),
+        ensures binding_index_observation_rule(binding_safety_flags(*old(self)), name, binding_safety_flags(*final(self))),
     ))]
     pub fn observe(&mut self, name: Option<&str>) {
         use super::audit::field_matches;

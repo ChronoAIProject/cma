@@ -34,7 +34,7 @@ pub fn check_recovery_observation(matches_prior: Option<bool>) {
 }
 
 pub fn check_binding_index_observation(mut previous: BindingSafety, name: Option<&str>) {
-    let ghost before = previous.flags();
+    let ghost before = binding_safety_flags(previous);
     let mut none = previous;
     none.observe(None);
     let mut keys = previous;
@@ -52,8 +52,8 @@ pub fn check_binding_index_observation(mut previous: BindingSafety, name: Option
         reveal_strlit("binding_id_1_generation_1");
         reveal_strlit("binding_id_1_generation_10");
     }
-    let ghost (keys_now, associations_now, preparations_now) = previous.flags();
-    assert((keys_now || !before.0) && (associations_now || !before.1) && (preparations_now || !before.2) && none.flags() == before && unrelated.flags() == before && keys.flags() == (true, before.1, before.2) && associations.flags() == (before.0, true, before.2) && preparations.flags() == (before.0, before.1, true)); // checks binding_index_observation_rule with binding_fence_cases::check_binding_index_observation in binding_documents::binding_safety_observes_only_exact_index_names
+    let ghost (keys_now, associations_now, preparations_now) = binding_safety_flags(previous);
+    assert((keys_now || !before.0) && (associations_now || !before.1) && (preparations_now || !before.2) && binding_safety_flags(none) == before && binding_safety_flags(unrelated) == before && binding_safety_flags(keys) == (true, before.1, before.2) && binding_safety_flags(associations) == (before.0, true, before.2) && binding_safety_flags(preparations) == (before.0, before.1, true)); // checks binding_index_observation_rule with binding_fence_cases::check_binding_index_observation in binding_documents::binding_safety_observes_only_exact_index_names
 }
 
 }
