@@ -61,6 +61,7 @@ pub(crate) fn compare_artifact_page_keys(left: (&[u8], usize), right: (&[u8], us
     ))]
     while index < common {
         if left_id[index] != right_id[index] {
+            let left_is_less = left_id[index] < right_id[index];
             #[cfg(verus_keep_ghost)]
             ::vstd::prelude::proof! {
                 assert(page_key_order_at(left_id@, right_id@, index as int)) by {
@@ -76,11 +77,6 @@ pub(crate) fn compare_artifact_page_keys(left: (&[u8], usize), right: (&[u8], us
                     }
                 }
                 assert(left_id@ != right_id@);
-                if left_id@[index as int] < right_id@[index as int] {
-                    assert(page_key_smaller_at(left_id@, right_id@, index as int));
-                } else {
-                    assert(page_key_smaller_at(right_id@, left_id@, index as int));
-                }
                 assert(!page_key_less(left_id@, right_id@) || !page_key_less(right_id@, left_id@)) by {
                     if page_key_less(left_id@, right_id@) && page_key_less(right_id@, left_id@) {
                         let forward = choose|i: int| page_key_smaller_at(left_id@, right_id@, i);
@@ -92,8 +88,17 @@ pub(crate) fn compare_artifact_page_keys(left: (&[u8], usize), right: (&[u8], us
                         }
                     }
                 }
+                if left_is_less {
+                    assert(page_key_smaller_at(left_id@, right_id@, index as int));
+                    assert(page_key_less(left_id@, right_id@));
+                } else {
+                    assert(page_key_smaller_at(right_id@, left_id@, index as int));
+                    assert(page_key_less(right_id@, left_id@));
+                }
+                assert(artifact_page_key_less(left, right) == left_is_less);
+                assert(artifact_page_key_less(right, left) == !left_is_less);
             }
-            return if left_id[index] < right_id[index] { Ordering::Less } else { Ordering::Greater };
+            return if left_is_less { Ordering::Less } else { Ordering::Greater };
         }
         index += 1;
     }
@@ -238,6 +243,7 @@ pub(crate) fn artifact_page_ordered_prefix<'a, T>(
         }
     }
     ranked.as_mut_slice().sort_unstable_by(compare);
+    let keep = take.min(ranked.len());
     #[cfg(verus_keep_ghost)]
     ::vstd::prelude::proof_decl! { let ghost ordered = ranked@; }
     #[cfg(verus_keep_ghost)]
@@ -255,9 +261,9 @@ pub(crate) fn artifact_page_ordered_prefix<'a, T>(
                 assert(call_ensures(relation, (&left, &right), Ordering::Greater));
             }
         }
-        let count = if take <= ordered.len() { take as int } else { ordered.len() as int };
-        assert(artifact_page_ordered_prefix_result(rows@, take, ordered.take(count)));
+        assert(ordered.take(keep as int) =~= ordered.subrange(0, keep as int));
+        assert(artifact_page_ordered_prefix_result(rows@, take, ordered.take(keep as int)));
     }
-    ranked.truncate(take);
+    ranked.truncate(keep);
     ranked
 }

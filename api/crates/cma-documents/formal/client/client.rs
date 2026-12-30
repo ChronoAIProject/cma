@@ -3650,6 +3650,10 @@ pub fn check_artifact_page_ordered_prefix() {
                 &&& first@ == ordered.take(1)
             };
             assert(numbered.contains(left) && numbered.contains(right));
+            assert(numbered.to_multiset().count(left) > 0);
+            assert(numbered.to_multiset().count(right) > 0);
+            assert(ordered.to_multiset().count(left) > 0);
+            assert(ordered.to_multiset().count(right) > 0);
             assert(ordered.contains(left) && ordered.contains(right));
             assert(ordered[0] == left || ordered[1] == left);
             assert(ordered[0] == right || ordered[1] == right);
