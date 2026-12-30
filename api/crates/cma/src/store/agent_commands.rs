@@ -14,6 +14,7 @@ use super::sandbox_mongo::MongoSandboxStore;
 pub(super) mod audit;
 pub(in crate::store) mod batch_settle;
 pub(super) mod binding;
+#[path = "../../../cma-core-store/src/command_review_page.rs"]
 pub(super) mod command_review;
 mod control_resources;
 mod indexes;
