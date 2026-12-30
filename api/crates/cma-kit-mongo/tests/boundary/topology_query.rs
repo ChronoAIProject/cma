@@ -223,6 +223,66 @@ async fn index_inventory_preserves_command_and_missing_namespace() {
     assert!(peer.await.unwrap_err().is_cancelled());
 }
 
+#[tokio::test]
+async fn index_inventory_observes_before_decoding() {
+    use cma_kit_mongo::index_inventory::{strict_pending, strict_pending_if_present};
+    let reply = doc! {
+        "ok": 1, "cursor": {"id": 0_i64, "firstBatch": [{"name": "_id_", "key": {"_id": 1}}]},
+        "observation": "original",
+    };
+    let malformed = doc! {
+        "ok": 1, "cursor": {"id": 1_i64}, "observation": "must be seen before decoding",
+    };
+    let absent = doc! {
+        "ok": 0, "code": 26_i32, "codeName": "NamespaceNotFound", "errmsg": "missing",
+    };
+    let (address, mut commands, peer) =
+        start_peer([reply, malformed, absent.clone(), absent]).await;
+    let mut options = ClientOptions::parse(format!("mongodb://{address}/?directConnection=true"))
+        .await
+        .unwrap();
+    options.server_selection_timeout = Some(Duration::from_secs(3));
+    let database = Client::with_options(options)
+        .unwrap()
+        .database("catalog_fixture");
+    let desired = doc! {"name": "by_name", "key": {"name": 1}};
+    let mut observations = Vec::new();
+    let planned = strict_pending_if_present(&database, "example", &desired, |response| {
+        observations.push(response.get_str("observation").unwrap().to_owned());
+        Ok(())
+    })
+    .await;
+    assert_eq!(planned, Ok(Some(vec![desired.clone()])));
+    let refused = strict_pending_if_present(&database, "example", &desired, |response| {
+        observations.push(response.get_str("observation").unwrap().to_owned());
+        Err("catalog budget refused")
+    })
+    .await;
+    assert_eq!(refused, Err("catalog budget refused"));
+    let absent = strict_pending_if_present(&database, "example", &desired, |_| {
+        panic!("absence has no document to observe")
+    })
+    .await;
+    assert_eq!(absent, Ok(None));
+    let required = strict_pending(&database, "example", &desired, |_| {
+        panic!("absence has no document to observe")
+    })
+    .await;
+    assert_eq!(required, Err("Query index inventory unavailable"));
+    assert_eq!(observations, ["original", "must be seen before decoding"]);
+    for _ in 0..4 {
+        let command = commands
+            .try_recv()
+            .expect("each request sends one inventory read");
+        assert_eq!(command.get_str("listIndexes").unwrap(), "example");
+        assert_eq!(command.get_str("$db").unwrap(), "catalog_fixture");
+        assert_eq!(command.get_i32("maxTimeMS").unwrap(), 5000);
+    }
+    assert!(commands.try_recv().is_err());
+    peer.abort();
+    assert!(peer.await.unwrap_err().is_cancelled());
+}
+
 fn assert_hello(command: Document) {
     let fields = command
         .keys()

@@ -6,3 +6,5 @@ pub use rules::{
     observes_yes, ordered_keys, ordered_keys_rule, pending_index, pending_index_rule, read_entries,
     strict_index, strict_index_rule, unique_candidate, IndexProbe,
 };
+
+pub use observed::required_index_inventory;
