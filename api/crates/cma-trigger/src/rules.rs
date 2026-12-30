@@ -2,8 +2,6 @@
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
-#[cfg(verus_keep_ghost)]
-include!("rules_spec.rs");
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2097,16 +2095,11 @@ mod proof_annotations {
     macro_rules! proof {
         ($($tokens:tt)*) => {};
     }
-    // Only ghost proof declarations use this item macro in the ordinary build.
-    #[allow(unused_macros)]
-    macro_rules! nyxid_proofs {
-        ($($tokens:tt)*) => {};
-    }
     #[allow(unused_macros)]
     macro_rules! proof_decl {
         ($($tokens:tt)*) => {};
     }
-    pub(super) use {nyxid_proofs, proof, proof_decl};
+    pub(super) use {proof, proof_decl};
 }
 #[allow(unused_imports)]
 use proof_annotations::*;
@@ -2841,9 +2834,11 @@ pub enum NyxidServiceSelection {
     Selected(usize),
 }
 
-// Logical ordering and scan lemmas; the executable selector below uses the
-// same byte-order comparison as discovery.
-self::nyxid_proofs! {
+// Ordering and scan lemmas expanded from rules_spec.rs in the proof build.
+#[allow(unused_macros)]
+macro_rules! nyxid_lemmas {
+    () => {
+        verus! {
 pub proof fn nyxid_slug_replacement(service: &str, rows: Seq<NyxidServiceRowView>, i: int, previous: int)
     requires i < rows.len(), nyxid_best_slug(service,rows,i,previous),
         rows[i].slug@ == service@, nyxid_row_precedes(rows[i],rows[previous]),
@@ -2995,7 +2990,12 @@ pub proof fn nyxid_match_indices_extend(service: &str, rows: Seq<(&str,&str)>, e
         }
     }
 }
+        }
+    };
 }
+
+#[cfg(verus_keep_ghost)]
+include!("rules_spec.rs");
 
 // Rule — Exact IDs outrank every slug match. Resolve slug matches by rank, ID bytes, then source order.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures nyxid_select_service_result(service, rows, result)))]
