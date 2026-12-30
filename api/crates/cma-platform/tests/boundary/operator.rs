@@ -925,7 +925,7 @@ async fn sample_scanner_ignores_empty_patterns_and_reports_the_first_matching_va
 
 fn private_reference_workspace(owner: &str) -> cma_platform::profiles::WorkspaceProfile {
     serde_json::from_value(serde_json::json!({
-        "id": "wsp_source",
+        "id": "wkp_source",
         "owner": owner,
         "name": "Research",
         "description": "",
@@ -987,7 +987,7 @@ fn profile_reference_identity_precedes_digest_validation() {
     );
 
     agent_row.revision = 3;
-    workspace_row.profile_id = WorkspaceProfileId::new("wsp_other");
+    workspace_row.profile_id = WorkspaceProfileId("wkp_other".into());
     assert_eq!(
         verify_agent_revision(&agent_pin, &agent_row),
         Err(ProfileStoreError::ReferenceUnavailable)
@@ -997,7 +997,7 @@ fn profile_reference_identity_precedes_digest_validation() {
         Err(ProfileStoreError::ReferenceUnavailable)
     );
 
-    let fork = WorkspaceProfileId::new("wsp_forked_from");
+    let fork = WorkspaceProfileId("wkp_forked_from".into());
     workspace.forked_from = Some(WorkspaceProfileRef::new(fork.clone(), 7));
     assert!(workspace_evidence_matches(&workspace, &workspace.id, 9));
     assert!(workspace_evidence_matches(&workspace, &fork, 7));
@@ -1225,7 +1225,7 @@ async fn marketplace_fork_checks_rollout_before_calling_the_store() {
     }
 
     let store = Arc::new(RecordingMarketplace::default());
-    let locator = MarketplaceLocator::Workspace(WorkspaceProfileId::new("wsp_source"));
+    let locator = MarketplaceLocator::Workspace(WorkspaceProfileId("wkp_source".into()));
     let owner = SubjectId::new("consumer");
     let time = String::from("2026-01-02T03:04:05Z");
     let disabled = MarketplaceService::new(store.clone(), false);
