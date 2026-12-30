@@ -65,6 +65,75 @@ fn settings_concurrency_watch_preserves_revision_and_notification() {
     assert!(!receiver.has_changed().unwrap());
     assert_eq!(receiver.borrow().0, 2);
     assert_eq!(receiver.borrow().1.agent_open_concurrency, Some(12));
+
+    stored.revision = 3;
+    stored.settings.concurrency.agent_open_concurrency = Some(12);
+    stored.settings.concurrency.file_preview_concurrency = Some(5);
+    observation.observe(&stored);
+    assert!(receiver.has_changed().unwrap());
+    assert_eq!(
+        *receiver.borrow_and_update(),
+        (
+            3,
+            ConcurrencySettings {
+                ordinary_relay_requests: None,
+                file_preview_concurrency: Some(5),
+                agent_open_concurrency: Some(12),
+            }
+        )
+    );
+
+    stored.revision = 4;
+    stored.settings.concurrency.ordinary_relay_requests = Some(7);
+    observation.observe(&stored);
+    assert!(receiver.has_changed().unwrap());
+    assert_eq!(
+        *receiver.borrow_and_update(),
+        (
+            4,
+            ConcurrencySettings {
+                ordinary_relay_requests: Some(7),
+                file_preview_concurrency: Some(5),
+                agent_open_concurrency: Some(12),
+            }
+        )
+    );
+}
+
+#[test]
+fn concurrency_settings_preserve_the_strict_bson_shape() {
+    use cma_platform::platform::ConcurrencySettings;
+    use mongodb::bson::{deserialize_from_document, serialize_to_document};
+
+    let limits = ConcurrencySettings {
+        ordinary_relay_requests: Some(7),
+        file_preview_concurrency: None,
+        agent_open_concurrency: Some(12),
+    };
+    let document = serialize_to_document(&limits).unwrap();
+    assert_eq!(
+        document.keys().map(String::as_str).collect::<Vec<_>>(),
+        ["ordinary_relay_requests", "file_preview_concurrency"]
+    );
+    assert_eq!(
+        document,
+        doc! { "ordinary_relay_requests": 7_i32, "file_preview_concurrency": Bson::Null }
+    );
+    assert_eq!(
+        deserialize_from_document::<ConcurrencySettings>(doc! { "ordinary_relay_requests": 7_i32 })
+            .unwrap(),
+        ConcurrencySettings {
+            ordinary_relay_requests: Some(7),
+            file_preview_concurrency: None,
+            agent_open_concurrency: None,
+        }
+    );
+    assert!(deserialize_from_document::<ConcurrencySettings>(
+        doc! { "agent_open_concurrency": 12_i32 }
+    )
+    .unwrap_err()
+    .to_string()
+    .contains("unknown field `agent_open_concurrency`"));
 }
 
 #[test]
