@@ -1,0 +1,5 @@
+--- a/src/agent_worker/cleanup_retry_rules_spec.rs
++++ b/src/agent_worker/cleanup_retry_rules_spec.rs
+@@ -15,1 +15,1 @@
+-        Some(value) => value as int == lease_until_ms as int,
++        Some(value) => value as int == lease_until_ms as int || value == 0,

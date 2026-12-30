@@ -4,7 +4,10 @@
 pub mod agent_worker {
     pub mod capacity_request;
     pub mod capacity_rules;
+    pub mod cleanup_retry;
+    pub mod cleanup_retry_rules;
     pub mod create_completion;
+    pub mod ownership_pacing_rules;
     pub mod reconcile {
         pub mod maintenance;
         pub mod visits;
@@ -53,4 +56,6 @@ pub mod workspace_worker {
     pub mod authority_rules;
     pub mod prepared;
     pub mod prepared_rules;
+    pub mod workspace_settlement;
+    pub mod workspace_settlement_rules;
 }

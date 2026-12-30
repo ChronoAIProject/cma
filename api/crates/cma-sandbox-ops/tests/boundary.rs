@@ -1467,3 +1467,12 @@ mod capacity_recovery;
 
 #[path = "boundary/skill_publication.rs"]
 mod skill_publication;
+
+#[path = "boundary/cleanup_retry.rs"]
+mod cleanup_retry;
+
+#[path = "boundary/ownership_pacing.rs"]
+mod ownership_pacing;
+
+#[path = "boundary/workspace_settlement.rs"]
+mod workspace_settlement;
