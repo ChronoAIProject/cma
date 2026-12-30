@@ -1265,3 +1265,39 @@ fn agent_log_range_plans_keep_inclusive_and_outside_bounds() {
     assert_eq!(outside.index, "agent_log_sequence");
     assert!(outside.presence.snapshot);
 }
+
+#[test]
+fn legacy_integrity_exact_byte_count_and_quarantine_plan() {
+    use cma_core_store::agent_log_storage::legacy_integrity_rules::{
+        encoded_byte_count, quarantine_write, LegacyQuarantine,
+    };
+
+    assert_eq!(encoded_byte_count(0), Some(0));
+    assert_eq!(encoded_byte_count(19), Some(19));
+    assert_eq!(encoded_byte_count(usize::MAX as u64), Some(usize::MAX));
+    if usize::BITS < u64::BITS {
+        assert_eq!(encoded_byte_count(u64::MAX), None);
+    }
+    let plan = quarantine_write(LegacyQuarantine {
+        agent_id: "agent-a",
+        creation_key: "creation",
+        creation_fingerprint: "fingerprint",
+        created_at: "time",
+        workspace_id: "workspace-a",
+        observed_head: 67,
+    });
+    assert_eq!(plan.identity, ("_id", "agent-a"));
+    assert_eq!(plan.creation_key, ("record.creation_key", "creation"));
+    assert_eq!(
+        plan.creation_fingerprint,
+        ("record.creation_fingerprint", "fingerprint")
+    );
+    assert_eq!(plan.created_at, ("record.created_at", "time"));
+    assert_eq!(plan.workspace, ("record.workspace_id", "workspace-a"));
+    assert_eq!(plan.minimum_head, ("last_seq", "$gte", 67));
+    assert_eq!(plan.update, "$set");
+    assert_eq!(plan.quarantine, "agent_log_integrity_quarantine_v1");
+    assert_eq!(plan.format, ("format", 1));
+    assert_eq!(plan.reason, ("reason", "integrity_validation_failed"));
+    assert_eq!(plan.observed, ("observed_head", 67));
+}

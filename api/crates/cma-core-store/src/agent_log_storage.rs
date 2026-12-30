@@ -19,6 +19,8 @@ use crate::{
 
 pub mod inactivity;
 mod legacy_integrity;
+#[doc(hidden)]
+pub mod legacy_integrity_rules;
 pub mod publication_admission;
 #[doc(hidden)]
 pub mod read_plan;
