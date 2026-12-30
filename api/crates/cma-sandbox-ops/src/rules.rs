@@ -1020,6 +1020,37 @@ pub fn reserved_recovery_image_matches(target: Option<&str>, retained: &str) -> 
     target.is_none() || target == Some(retained)
 }
 
+// Rule — Every returned recovery history must carry a canonical 64-byte lowercase hexadecimal digest.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures recovery_history_digests_rule(digests, result)))]
+pub fn recovery_history_digests(digests: &[&[u8]]) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 <= index <= digests.len(),
+            forall|i: int| 0 <= i < index ==> history_digest_rule(#[trigger] digests@[i], true),
+        decreases digests.len() - index,
+    ))]
+    while index < digests.len() {
+        if !history_digest_valid(digests[index]) {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+// Rule — Provider plan evidence must retain the exact computed digest.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures recovery_plan_digest_rule(computed, reported, result)))]
+pub fn recovery_plan_digest(computed: &str, reported: &str) -> bool {
+    computed == reported
+}
+
+// Rule — Only the reopening path may publish a reusable retained recovery proof.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_proof_publication_rule(reopening, result)))]
+pub fn retained_proof_publication(reopening: bool) -> bool {
+    reopening
+}
+
 // Rule — Compare the whole runtime binding, including the recorded boot and binding time.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_binding_exact_rule(left, right, result)))]
 pub fn retained_binding_exact(

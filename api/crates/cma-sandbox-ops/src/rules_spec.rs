@@ -258,6 +258,18 @@ pub open spec fn reserved_recovery_image_rule(target: Option<&str>, retained: &s
     }
 }
 
+pub open spec fn recovery_history_digests_rule(digests: &[&[u8]], result: bool) -> bool {
+    result <==> forall|i: int| 0 <= i < digests@.len() ==> history_digest_rule(#[trigger] digests@[i], true)
+}
+
+pub open spec fn recovery_plan_digest_rule(computed: &str, reported: &str, result: bool) -> bool {
+    result <==> computed@ == reported@
+}
+
+pub open spec fn retained_proof_publication_rule(reopening: bool, result: bool) -> bool {
+    result == reopening
+}
+
 pub open spec fn projected_binding_eq(left: RuntimeBindingEvidence, right: RuntimeBindingEvidence) -> bool {
     let boot = match (left.boot, right.boot) {
         (None, None) => true,

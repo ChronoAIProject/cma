@@ -336,6 +336,29 @@ pub fn check_reserved_recovery_image_rule(target: &str, retained: &str)
     assert(reserved_recovery_image_matches(None, retained));
 }
 
+pub fn check_recovery_history_digests_rule(digests: &[&[u8]])
+    requires digests@.len() == 2, digests@[1]@.len() == 0,
+{
+    let accepted = recovery_history_digests(digests);
+    assert(!accepted); // checks recovery_history_digests_rule with check_recovery_history_digests_rule in recovery_history_digests_rule
+}
+
+pub fn check_recovery_plan_digest_rule(computed: &str, reported: &str)
+    requires computed@ != reported@,
+{
+    let different = recovery_plan_digest(computed, reported);
+    assert(!different); // checks recovery_plan_digest_rule with check_recovery_plan_digest_rule in recovery_plan_digest_rule
+    let exact = recovery_plan_digest(computed, computed);
+    assert(exact);
+}
+
+pub fn check_retained_proof_publication_rule() {
+    let inspect_only = retained_proof_publication(false);
+    assert(!inspect_only); // checks retained_proof_publication_rule with check_retained_proof_publication_rule in retained_proof_publication_rule
+    let reopening = retained_proof_publication(true);
+    assert(reopening);
+}
+
 pub fn check_retained_binding_exact_rule(left: RuntimeBindingEvidence, right: RuntimeBindingEvidence)
     requires left.bound_at@ != right.bound_at@,
 {

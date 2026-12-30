@@ -17,7 +17,8 @@ use crate::review_rules::{
     RecoveryFailure,
 };
 use crate::rules::{
-    history_digest_valid, history_identities_match, inspection_header, original_boot_present,
+    history_identities_match, inspection_header, original_boot_present, recovery_history_digests,
+    recovery_plan_digest, retained_proof_publication,
     recovery_process, recovery_read, recovery_status_ready, retained_observation, suspension_scope,
     InspectionHeader, RecoveryProcess, RecoveryRead, RetainedObservation,
 };
@@ -176,17 +177,22 @@ impl RetainedRuntimeInspector {
             .into_iter()
             .map(|(agent, conversation)| (agent.as_str(), conversation.as_str()))
             .collect::<Vec<_>>();
-        if !history_identities_match(&expected, &actual, evidence.histories.len())
-            || evidence
-                .histories
-                .iter()
-                .any(|h| !history_digest_valid(h.history_sha256.as_bytes()))
-            || layer2_core::sandbox::SandboxUnpublishedRecoveryProof::provider_plan_digest(
-                &evidence.provider_plan,
-            )
-            .map_err(|_| D::IncompleteHistory)?
-                != evidence.provider_plan_sha256
-        {
+        if !history_identities_match(&expected, &actual, evidence.histories.len()) {
+            return Err(D::IncompleteHistory);
+        }
+        let digests = evidence
+            .histories
+            .iter()
+            .map(|history| history.history_sha256.as_bytes())
+            .collect::<Vec<_>>();
+        if !recovery_history_digests(&digests) {
+            return Err(D::IncompleteHistory);
+        }
+        let plan_digest = layer2_core::sandbox::SandboxUnpublishedRecoveryProof::provider_plan_digest(
+            &evidence.provider_plan,
+        )
+        .map_err(|_| D::IncompleteHistory)?;
+        if !recovery_plan_digest(&plan_digest, &evidence.provider_plan_sha256) {
             return Err(D::IncompleteHistory);
         }
         let disposition = if original_boot_present(source.expected_boot, &status.boot_id) {
@@ -194,7 +200,7 @@ impl RetainedRuntimeInspector {
         } else {
             D::ExactBootReplacement
         };
-        let proof = reopening.then(|| RetainedReopenProof {
+        let proof = retained_proof_publication(reopening).then(|| RetainedReopenProof {
             expected_runtime: source.binding.clone(),
             observed_boot: status.boot_id.clone(),
             home_identity: source.home_identity,

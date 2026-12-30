@@ -1458,6 +1458,29 @@ fn reserved_recovery_image_rule() {
 }
 
 #[test]
+fn recovery_history_digests_rule() {
+    let good = [b'a'; 64];
+    let uppercase = [b'A'; 64];
+    assert!(recovery_history_digests(&[]));
+    assert!(recovery_history_digests(&[&good, &good]));
+    assert!(!recovery_history_digests(&[&good, &uppercase]));
+    assert!(!recovery_history_digests(&[&good, &good[..63]]));
+}
+
+#[test]
+fn recovery_plan_digest_rule() {
+    assert!(recovery_plan_digest("digest-a", "digest-a"));
+    assert!(!recovery_plan_digest("digest-a", "digest-A"));
+    assert!(!recovery_plan_digest("digest-a", "digest-a-extra"));
+}
+
+#[test]
+fn retained_proof_publication_rule() {
+    assert!(!retained_proof_publication(false));
+    assert!(retained_proof_publication(true));
+}
+
+#[test]
 fn retained_binding_exact_rule() {
     let binding = RuntimeBindingEvidence {
         boot: Some("boot"),
