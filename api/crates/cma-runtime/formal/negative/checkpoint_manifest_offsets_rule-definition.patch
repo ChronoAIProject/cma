@@ -1,0 +1,7 @@
+--- a/src/checkpoint_layout_spec.rs
++++ b/src/checkpoint_layout_spec.rs
+@@ -89,3 +89,3 @@
+         Err(LayoutRefusal::Payload(error)) => ordered && checkpoint_layout_rule(files, limit, &Err(error)),
+-        Ok(offsets) => ordered && checkpoint_layout_rule(files, limit, &Ok(offsets)),
++        Ok(_) => ordered,
+     }

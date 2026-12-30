@@ -1,0 +1,6 @@
+--- a/src/checkpoint_selection_spec.rs
++++ b/src/checkpoint_selection_spec.rs
+@@ -6,3 +6,2 @@
+     &&& (allowed ==> directory)
+-    &&& (allowed ==> !symlink)
+     &&& (directory && !symlink ==> allowed)

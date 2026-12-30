@@ -1,0 +1,7 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -145,3 +145,3 @@
+     match depth.checked_add(1) {
+-        Some(next) => RemovalKind::Descend(next),
++        Some(_) => RemovalKind::Descend(depth),
+         None => RemovalKind::Exhausted,

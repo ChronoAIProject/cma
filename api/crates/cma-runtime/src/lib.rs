@@ -7,6 +7,8 @@ pub mod enforcement;
 pub mod filesystem_rules;
 pub mod home_binding;
 pub mod observed_owner;
+pub mod checkpoint_layout;
+pub mod checkpoint_selection;
 pub mod proxy_path;
 pub mod upstream_route;
 pub mod workspace_receipt_path;
