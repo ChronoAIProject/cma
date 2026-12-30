@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2380,3 +2380,3 @@
+     } else if tag == "settled" {
+-        Ok(SourceState::Settled)
++        Ok(SourceState::Reserved)
+     } else {

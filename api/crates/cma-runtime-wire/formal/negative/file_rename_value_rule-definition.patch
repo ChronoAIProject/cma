@@ -1,0 +1,5 @@
+--- a/src/agent_filesystem/file_values_spec.rs
++++ b/src/agent_filesystem/file_values_spec.rs
+@@ -117 +117 @@
+-        && name.spec_bytes().len() <= 255
++        && name.spec_bytes().len() <= 254

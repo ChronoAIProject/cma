@@ -1,0 +1,7 @@
+--- a/src/evidence_rules.rs
++++ b/src/evidence_rules.rs
+@@ -192,3 +192,3 @@
+     !bytes.is_empty()
+-        && bytes.len() <= 128
++        && bytes.len() <= 129
+         && ascii_alphanumeric(bytes[0])

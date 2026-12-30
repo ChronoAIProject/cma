@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -112,3 +112,3 @@
+ pub fn retained_growth(baseline: usize, rss: usize) -> usize {
+-    rss.saturating_sub(baseline)
++    baseline.saturating_sub(rss)
+ }

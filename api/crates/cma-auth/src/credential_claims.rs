@@ -1,0 +1,143 @@
+//! Authority decisions over decoded credential evidence.
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("credential_claims_spec.rs");
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+const AMBIENT_MASK: u32 = 0x00ff;
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+const PERSONAL_MASK: u32 = 0x07ff;
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+const COMMAND_MASK: u32 = 0x000f_ffff;
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+pub enum TokenType {
+    #[default]
+    Other,
+    Access,
+    RestrictedAmbient,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Default)]
+pub struct JwtClaims {
+    pub token_type: TokenType,
+    pub restricted: u32,
+}
+
+impl JwtClaims {
+    // Rule — Ambient identity allows only token kinds that can act directly, with none of the relay claim flags.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures ambient_claims_rule(self, result)))]
+    pub fn permits_ambient(&self) -> bool {
+        let restricted = self.restricted;
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            assert(((restricted & 255u32) == 0) == (restricted % 256u32 == 0)) by(bit_vector);
+        }
+        !matches!(self.token_type, TokenType::RestrictedAmbient) && (restricted & AMBIENT_MASK) == 0
+    }
+
+    // Rule — Personal identity also excludes service, delegated and actor claims.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures personal_claims_rule(self, result)))]
+    pub fn permits_personal(&self) -> bool {
+        let restricted = self.restricted;
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            assert(((restricted & 2047u32) == 0) == (restricted % 2048u32 == 0)) by(bit_vector);
+        }
+        !matches!(self.token_type, TokenType::RestrictedAmbient)
+            && (restricted & PERSONAL_MASK) == 0
+    }
+
+    // Rule — Independent commands require an access token with no custody, delegation or resource restriction claims.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures command_claims_rule(self, result)))]
+    pub fn permits_independent_commands(&self) -> bool {
+        let restricted = self.restricted;
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            assert(((restricted & 1048575u32) == 0) == (restricted % 1048576u32 == 0)) by(bit_vector);
+        }
+        matches!(self.token_type, TokenType::Access) && (restricted & COMMAND_MASK) == 0
+    }
+}
+
+// Rule — Map each recognized restriction name to its exact flag and how it treats an explicit false.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures claim_slot_rule(key, result)))]
+pub fn claim_bit(key: &str) -> Option<(u32, bool)> {
+    match key {
+        value if value == "relay" => Some((0, true)),
+        value if value == "nyx_request" => Some((1, false)),
+        value if value == "relay_api_key_id" => Some((2, false)),
+        value if value == "relay_api_key_name" => Some((3, false)),
+        value if value == "relay_allowed_service_ids" => Some((4, false)),
+        value if value == "relay_allowed_node_ids" => Some((5, false)),
+        value if value == "relay_allow_all_services" => Some((6, false)),
+        value if value == "relay_allow_all_nodes" => Some((7, false)),
+        value if value == "sa" => Some((8, true)),
+        value if value == "delegated" => Some((9, true)),
+        value if value == "act" => Some((10, false)),
+        value if value == "cnf" => Some((11, false)),
+        value if value == "resources" => Some((12, false)),
+        value if value == "resource" => Some((13, false)),
+        value if value == "allowed_service_ids" => Some((14, false)),
+        value if value == "allowed_node_ids" => Some((15, false)),
+        value if value == "allow_all_services" => Some((16, false)),
+        value if value == "allow_all_nodes" => Some((17, false)),
+        value if value == "api_key_id" => Some((18, false)),
+        value if value == "assistant_forward" => Some((19, false)),
+        _ => None,
+    }
+}
+
+// Rule — Classify parsed token types by the authority they can represent.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures token_type_rule(value, result)))]
+pub fn classify_token_type(value: Option<&str>) -> TokenType {
+    match value {
+        Some(name) if name == "access" => TokenType::Access,
+        Some(name)
+            if name == "relay_reply" || name == "relay_callback" || name == "resource_request" =>
+        {
+            TokenType::RestrictedAmbient
+        }
+        _ => TokenType::Other,
+    }
+}
+
+// Rule — A decoded occurrence replaces exactly its claim flag. Null clears a flag, and false
+// clears only the flags whose claims accept an explicit false.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures claim_update_rule(previous, bit, allows_false, absent, explicit_false, result)))]
+pub fn update_claim_flags(
+    previous: u32,
+    bit: u32,
+    allows_false: bool,
+    absent: bool,
+    explicit_false: bool,
+) -> u32 {
+    if bit >= u32::BITS {
+        return previous;
+    }
+    let mask = 1u32 << bit;
+    let restricted = !absent && !(allows_false && explicit_false);
+    let updated = if restricted {
+        previous | mask
+    } else {
+        previous & !mask
+    };
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert forall |index: u32| index < 32 implies
+            #[trigger] flag_at(updated, index) == if index == bit { restricted as u32 } else { flag_at(previous, index) }
+        by {
+            assert(
+                ((updated >> index) & 1u32)
+                    == if index == bit { restricted as u32 } else { (previous >> index) & 1u32 }
+            ) by(bit_vector)
+                requires bit < 32, index < 32, mask == 1u32 << bit,
+                    updated == if restricted { previous | mask } else { previous & !mask };
+        }
+    }
+    updated
+}

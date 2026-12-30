@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -47,3 +47,3 @@
+         let may_enter = used.is_some() || active_identities < 1_024;
+-        let may_take = may_enter && before < 60;
++        let may_take = may_enter && before < 59;
+         match next {

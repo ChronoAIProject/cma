@@ -1,0 +1,9 @@
+--- a/src/decisions.rs
++++ b/src/decisions.rs
+@@ -77,5 +77,5 @@
+     credit_limit: u32,
+     max_cost: u32,
+ ) -> bool {
+-    count < i64::from(attempt_limit) && (cost as i128 + max_cost as i128) <= credit_limit as i128
++    count <= i64::from(attempt_limit) && (cost as i128 + max_cost as i128) <= credit_limit as i128
+ }

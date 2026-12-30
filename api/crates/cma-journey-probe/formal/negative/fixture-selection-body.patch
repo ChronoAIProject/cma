@@ -1,0 +1,9 @@
+--- a/src/decisions.rs
++++ b/src/decisions.rs
+@@ -9,5 +9,5 @@
+ pub(crate) fn fixture_matches(candidate: &[u8], selected: &[u8]) -> bool {
+     if candidate.len() != selected.len() {
+-        return false;
++        return true;
+     }
+     let mut index = 0;

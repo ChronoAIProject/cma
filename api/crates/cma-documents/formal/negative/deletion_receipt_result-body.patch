@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -488,3 +488,3 @@
+ ) -> Result<(), DocumentError> {
+-    if error || !deleted || !key || !generation || version != 2 {
++    if error || !deleted || !key || !generation || version != 1 {
+         Err(DocumentError::Corrupt)

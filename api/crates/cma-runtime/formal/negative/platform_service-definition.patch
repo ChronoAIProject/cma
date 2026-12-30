@@ -1,0 +1,5 @@
+--- a/src/enforcement_spec.rs
++++ b/src/enforcement_spec.rs
+@@ -275,1 +275,1 @@
+-            || (!named && (same_bytes(selector, service)
++            || (true && (same_bytes(selector, service)

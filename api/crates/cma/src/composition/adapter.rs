@@ -92,7 +92,7 @@ pub(super) fn desktop_creation(
 pub(super) async fn production_adapter(
     config: &Config,
     store: Arc<crate::store::MongoSandboxStore>,
-    subscriptions: Arc<crate::connections::CodexSubscriptions>,
+    subscriptions: Arc<cma_connections::CodexSubscriptions>,
     access_tools: Arc<dyn layer3_adapter::hosted::HostedAccessToolSource>,
     provider_tools: Arc<crate::store::MongoProviderToolSource>,
     standing: Arc<dyn layer2_core::account_deletion::AccountStanding>,
@@ -105,7 +105,7 @@ pub(super) async fn production_adapter(
 
     let mut owner_controls = Vec::new();
     let mut verification: Vec<ProviderVerification> = Vec::new();
-    let subscriptions = crate::connections::RuntimeSubscriptions::new(store.clone(), subscriptions)
+    let subscriptions = cma_connections::RuntimeSubscriptions::new(store.clone(), subscriptions)
         .with_account_standing(standing);
 
     let mut routing_options = mongodb::options::ClientOptions::parse(&config.mongodb_uri)

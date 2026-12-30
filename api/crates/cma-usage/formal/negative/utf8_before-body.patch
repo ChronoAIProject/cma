@@ -1,0 +1,7 @@
+--- a/src/completeness_contract.rs
++++ b/src/completeness_contract.rs
+@@ -606,3 +606,3 @@
+ fn utf8_before(left: &str, right: &str) -> bool {
+-    matches!(compare_utf8(left, right), std::cmp::Ordering::Less)
++    matches!(compare_utf8(left, right), std::cmp::Ordering::Greater)
+ }

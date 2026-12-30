@@ -1,0 +1,7 @@
+--- a/src/worker/outcome_spec.rs
++++ b/src/worker/outcome_spec.rs
+@@ -2,3 +2,3 @@
+ pub open spec fn phase_success_rule(outcome: &str) -> bool {
+-    outcome@ =~= "ok"@ || outcome@ =~= "idle"@ || outcome@ =~= "attempted"@
++    outcome@ =~= "ok"@ || outcome@ =~= "idle"@
+ }

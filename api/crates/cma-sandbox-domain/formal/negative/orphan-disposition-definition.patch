@@ -1,0 +1,11 @@
+--- a/src/backup_retention_spec.rs
++++ b/src/backup_retention_spec.rs
+@@ -11,7 +11,7 @@
+     match decision {
+         HomeBackupOrphanDecision::AdmitDeletion => tombstoned || catalog is Deleting,
+         HomeBackupOrphanDecision::Catalogued => !tombstoned && catalog is Recorded,
+-        HomeBackupOrphanDecision::AwaitEvidence => !tombstoned && catalog is Missing && !complete,
++        HomeBackupOrphanDecision::AwaitEvidence => !tombstoned && catalog is Missing,
+         HomeBackupOrphanDecision::ImportByCreationTime => !tombstoned && catalog is Missing && complete,
+     }
+ }

@@ -119,6 +119,7 @@ impl Fixture {
         });
         let store = Arc::new(MemoryAuthStore::default());
         let auth = AuthState::with_store(
+            crate::auth::http_projection::PROJECTION,
             AuthMode::Provider {
                 base_url: base.clone(),
                 public_url: "https://cma.example.test".into(),

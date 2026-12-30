@@ -1,0 +1,11 @@
+--- a/src/evidence_rules_spec.rs
++++ b/src/evidence_rules_spec.rs
+@@ -19,7 +19,7 @@
+     let intersects = latest >= opened && earliest <= now;
+     let contained = earliest >= opened && latest <= now;
+     match decision {
+-        WindowDecision::Outside => !intersects,
++        WindowDecision::Outside => true,
+         WindowDecision::Ambiguous => intersects && !contained,
+         WindowDecision::Contained => intersects && contained,
+     }

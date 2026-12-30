@@ -1,0 +1,9 @@
+--- a/src/evidence_rules.rs
++++ b/src/evidence_rules.rs
+@@ -169,5 +169,5 @@
+         || matches!(observation_to_end, ClockOrder::After)
+         || begin.1 < opened
+-        || end.0 > now
++        || end.0 >= now
+     {
+         WindowDecision::Outside

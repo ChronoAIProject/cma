@@ -1,0 +1,5 @@
+--- a/src/enforcement.rs
++++ b/src/enforcement.rs
+@@ -440,1 +440,1 @@
+-        byte_0, byte_1, byte_2, byte_3, byte_4, byte_5, byte_6, rest as u8,
++        byte_0, byte_1, byte_2, byte_3, byte_4, byte_5, rest as u8, byte_6,

@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -492,7 +492,7 @@
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures adjacent_client_rule(upstream, result)))]
+ pub fn adjacent_client_index(upstream: usize) -> Option<usize> {
+-    upstream.checked_sub(1)
++    Some(upstream)
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures client_selection_rule(peer, peer_trusted, forwarded, result)))]

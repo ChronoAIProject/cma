@@ -1,0 +1,5 @@
+--- a/src/enforcement_spec.rs
++++ b/src/enforcement_spec.rs
+@@ -300,1 +300,1 @@
+-        result <==> inherited && !blank && !control && operation_length <= 256
++        result <==> !blank && !control && operation_length <= 256

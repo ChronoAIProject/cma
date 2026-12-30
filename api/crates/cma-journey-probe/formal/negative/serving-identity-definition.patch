@@ -1,0 +1,10 @@
+--- a/src/decisions_spec.rs
++++ b/src/decisions_spec.rs
+@@ -9,6 +9,6 @@
+     let authority = (identity.run, identity.lane, identity.candidate, identity.origin,
+         identity.replica, identity.process);
+     let response = (identity.nonce, identity.method, identity.path, identity.status, identity.body);
+-    accepted == (authority == (true, true, true, true, true, true)
++    !accepted || (authority == (true, true, true, true, true, true)
+         && response == (true, true, true, true, true))
+ }

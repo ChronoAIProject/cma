@@ -1,0 +1,7 @@
+--- a/src/runtime_spec.rs
++++ b/src/runtime_spec.rs
+@@ -4,3 +4,3 @@
+ pub open spec fn runtime_lifecycle_running_rule(value: &RuntimeLifecycle, result: bool) -> bool {
+-    result == runtime_state_is_running(vstd::utf8::encode_utf8(value.state@))
++    !result == runtime_state_is_running(vstd::utf8::encode_utf8(value.state@))
+ }

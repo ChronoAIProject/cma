@@ -132,7 +132,7 @@ impl PlatformSettingsService {
 
     pub fn owner_day_timezones(&self) -> Option<&'static [String]> {
         self.owner_day_timezone_catalog_enabled
-            .then(crate::budget::timezone::owner_day_timezones)
+            .then(crate::budget::owner_day_timezones)
     }
 
     /// Read policy for another application service, without opening an

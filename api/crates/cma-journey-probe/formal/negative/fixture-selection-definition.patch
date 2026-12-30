@@ -1,0 +1,9 @@
+--- a/src/decisions_spec.rs
++++ b/src/decisions_spec.rs
+@@ -1,5 +1,5 @@
+ verus! {
+
+ pub(crate) open spec fn fixture_match_rule(candidate: Seq<u8>, selected: Seq<u8>, matches: bool) -> bool {
+-    matches == (candidate =~= selected)
++    !matches || candidate =~= selected
+ }

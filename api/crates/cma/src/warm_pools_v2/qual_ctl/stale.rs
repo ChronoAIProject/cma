@@ -16,8 +16,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
+use cma_qualification::failpoint::WarmPoolPoint;
 use cma_qualification::warm_pool::{WarmPoolArrival, MAX_ARMS};
-use layer2_core::warm_pool::{WarmPoolPoint, WarmPoolStatus};
+use layer2_core::warm_pool::WarmPoolStatus;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use tokio::time::Instant;

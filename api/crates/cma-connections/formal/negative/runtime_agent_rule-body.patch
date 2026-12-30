@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -238,7 +238,7 @@
+     sandbox: &str,
+     live: bool,
+ ) -> bool {
+-    live && owner == sandbox_owner && agent_sandbox == sandbox
++    live && agent_sandbox == sandbox
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures account_match_rule(observed, expected, result)))]

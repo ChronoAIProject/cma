@@ -1,0 +1,8 @@
+--- a/src/budget/period_spec.rs
++++ b/src/budget/period_spec.rs
+@@ -209,4 +209,4 @@
+
+ pub open spec fn closure_exists_rule(closures: Seq<Closure>, reason: ClosureReason, result: bool) -> bool {
+-    result <==> super::spend::has_closure(closures, reason, closures.len() as int)
++    !result ==> !super::spend::has_closure(closures, reason, closures.len() as int)
+ }

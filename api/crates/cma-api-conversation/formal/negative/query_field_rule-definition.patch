@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -129,3 +129,3 @@
+     pub open spec fn query_field_rule(allowed: bool, already_seen: bool) -> bool {
+-        allowed && !already_seen
++        allowed && already_seen
+     }

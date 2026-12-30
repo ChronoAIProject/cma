@@ -1,0 +1,9 @@
+--- a/src/resource_access/share_links.rs
++++ b/src/resource_access/share_links.rs
+@@ -198,5 +198,5 @@
+         AudienceInputs::Public => (Audience::Public, Vec::new()),
+         AudienceInputs::Organization(organization_id) => {
+-            (Audience::Organization, vec![id_facts(organization_id)])
++            (Audience::Public, vec![id_facts(organization_id)])
+         }
+         AudienceInputs::Users(subjects) => (Audience::Users, collect_id_facts(subjects)),

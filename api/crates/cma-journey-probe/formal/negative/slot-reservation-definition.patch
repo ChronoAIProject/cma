@@ -1,0 +1,11 @@
+--- a/src/decisions_spec.rs
++++ b/src/decisions_spec.rs
+@@ -16,7 +16,7 @@
+ pub(crate) open spec fn slot_claimable_rule(
+     since: Option<i64>, last: Option<i64>, slot: i64, now: i64, claimable: bool,
+ ) -> bool {
+-    claimable == (
++    !claimable || (
+         (exists |enabled: i64| since == Some(enabled) && enabled <= slot <= now)
+         && (forall |prior: i64| last == Some(prior) ==> prior < slot)
+     )

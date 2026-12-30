@@ -1,0 +1,7 @@
+--- a/src/completeness_contract.rs
++++ b/src/completeness_contract.rs
+@@ -720,3 +720,3 @@
+     left.interval.start_ms.0 == right.interval.start_ms.0
+-        && left.interval.end_ms.0 == right.interval.end_ms.0
++        && left.interval.end_ms.0 >= right.interval.end_ms.0
+         && same_dimension(left.dimension, right.dimension)

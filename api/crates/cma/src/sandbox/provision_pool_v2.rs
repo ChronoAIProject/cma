@@ -3,10 +3,8 @@
 
 use std::{sync::Arc, time::Duration};
 
-use layer2_core::{
-    warm_pool::{WarmPoolHolder, WarmPoolLane, WarmPoolPoint},
-    SubjectId,
-};
+use cma_qualification::failpoint::{WarmPoolHolder, WarmPoolPoint};
+use layer2_core::{warm_pool::WarmPoolLane, SubjectId};
 use layer3_adapter::{
     agent_sandbox::{unrestricted_isolation_profile_sha256, NativePoolSpec},
     AdapterError, HomeVolumeRequest, SandboxAdapter, SandboxCapacity,

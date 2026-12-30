@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -888,3 +888,3 @@
+ pub open spec fn current_access_result(owner: &str, caller: &str, shares: Seq<DocumentShare>, links: Seq<StoredLink>, token: Option<&str>, result: Result<DocumentAccess,DocumentError>) -> bool {
+-    if owner@ == caller@ { result == Ok(DocumentAccess::Owner) }
++    if owner@ != caller@ { result == Ok(DocumentAccess::Owner) }
+     else {

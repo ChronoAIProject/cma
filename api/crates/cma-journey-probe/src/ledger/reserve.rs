@@ -2,6 +2,7 @@ use rusqlite::Transaction;
 
 use crate::{
     config::Budget,
+    decisions::{funding_window_allows, slot_claimable},
     model::{Intent, Mode, Reason},
 };
 
@@ -29,7 +30,7 @@ impl Ledger {
         self.write(|tx, witness, fence| {
             let (since, last): (Option<i64>, Option<i64>) = tx.query_row("SELECT enabled_since,last_slot FROM jobs WHERE job=?1", [&key], |r| Ok((r.get(0)?, r.get(1)?)))?;
             let Some(since) = since else { return Ok(Claim::Seen) };
-            if last.is_some_and(|value| value >= intent.slot) || intent.slot < since || intent.slot > at {
+            if !slot_claimable(Some(since), last, intent.slot, at) {
                 return Ok(Claim::Seen);
             }
             misses::record(tx, job, &intent.provenance, since, last, intent.slot, at)?;
@@ -138,9 +139,7 @@ fn allows(tx: &Transaction<'_>, at: i64, budget: Budget) -> Result<bool> {
         (86400, budget.daily_attempts, budget.daily_cost),
     ] {
         let (count, cost): (i64, i64) = tx.query_row("SELECT count(*),COALESCE(sum(funded_cost),0) FROM slots WHERE funded_cost>0 AND attempted_at>?1", [at-window], |r| Ok((r.get(0)?, r.get(1)?)))?;
-        if count >= i64::from(attempts)
-            || cost + i64::from(budget.max_attempt_cost) > i64::from(credits)
-        {
+        if !funding_window_allows(count, cost, attempts, credits, budget.max_attempt_cost) {
             return Ok(false);
         }
     }

@@ -1,0 +1,7 @@
+--- a/src/failpoint.rs
++++ b/src/failpoint.rs
+@@ -42,3 +42,3 @@
+         match self {
+-            Self::ClaimAfterTxn1 => "wp.claim.after_txn1",
++            Self::ClaimAfterTxn1 => "wp.claim.after_lease",
+             Self::ClaimAfterClaimCreate => "wp.claim.after_claim_create",

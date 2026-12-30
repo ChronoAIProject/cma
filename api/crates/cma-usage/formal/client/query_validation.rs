@@ -1,0 +1,117 @@
+use cma_usage::{
+    canonical_status_ranks, chart_steps, control_at, control_free, eligible_step, first_step, finalized_range, filter_identity, literal_text_bytes, no_control, normalized_search, opaque_id_bytes,
+    option_limit, owner_limit, page_limit, report_resolution, requested_range, series_limit, GroupBy,
+    QueryRefusal, Range,
+};
+use vstd::prelude::*;
+
+verus! {
+
+pub fn check_finalized_range() {
+    let range = finalized_range(20, 100, 180);
+    assert(range.from == 20 && range.to == 60); // checks finalized_range_rule as finalized_range with check_finalized_range in report_filter_normalization_and_precedence
+    let empty = finalized_range(20, 100, 59);
+    assert(empty.from == 20 && empty.to == 20);
+}
+
+pub fn check_requested_range() {
+    let result = requested_range(None, None, 100_001);
+    assert(result == Ok(Range { from: 13_560, to: 99_960 })); // checks requested_range_rule as requested_range with check_requested_range in report_filter_normalization_and_precedence
+    let refused = requested_range(Some(1), Some(604_801), 604_800);
+    assert(refused == Err(QueryRefusal::Range));
+}
+
+pub fn check_report_resolution() {
+    let result = report_resolution(Range { from: 1, to: 604_801 }, Some(300));
+    proof {
+        let steps = chart_steps();
+        assert(steps[5] == 600);
+        assert forall |i: int| 0 <= i < 5 implies !eligible_step(1, 604_801, 300, steps[i]) by {
+            assert(i == 0 || i == 1 || i == 2 || i == 3 || i == 4);
+            assert(!eligible_step(1, 604_801, 300, 60)) by(compute_only);
+            assert(!eligible_step(1, 604_801, 300, 120)) by(compute_only);
+            assert(!eligible_step(1, 604_801, 300, 180)) by(compute_only);
+            assert(!eligible_step(1, 604_801, 300, 240)) by(compute_only);
+            assert(!eligible_step(1, 604_801, 300, 300)) by(compute_only);
+            assert(steps[0] == 60 && steps[1] == 120 && steps[2] == 180 && steps[3] == 240 && steps[4] == 300);
+        }
+        assert(first_step(1, 604_801, 300, 5));
+        assert forall |i: int| first_step(1, 604_801, 300, i) implies i == 5 by {
+            if i > 5 { assert(eligible_step(1, 604_801, 300, steps[5])); }
+        }
+    }
+    assert(result == Err(QueryRefusal::Step(600))); // checks report_resolution_rule as report_resolution with check_report_resolution in report_filter_normalization_and_precedence
+}
+
+pub fn check_control_and_literal() {
+    let c1 = [194u8, 133];
+    assert(c1@ == seq![194u8, 133]);
+    assert(control_at(c1@, 0));
+    assert(!control_free(c1@));
+    let valid = no_control(&c1);
+    assert(!valid); // checks control_free as no_control with check_control_and_literal in report_filter_normalization_and_precedence
+    let allowed = literal_text_bytes(&[120u8], false, 1);
+    assert(allowed); // checks literal_text as literal_text_bytes with check_control_and_literal in report_filter_normalization_and_precedence
+}
+
+pub fn check_opaque_id() {
+    let short = [115u8, 98, 120, 95, 48];
+    let prefix = [115u8, 98, 120, 95];
+    let result = opaque_id_bytes(&short, &prefix);
+    assert(!result); // checks opaque_id_rule as opaque_id_bytes with check_opaque_id in report_filter_normalization_and_precedence
+}
+
+pub fn check_page_limit() {
+    let result = page_limit(Some(201), None, true, false);
+    assert(result == Err(QueryRefusal::Page)); // checks page_rule as page_limit with check_page_limit in page_series_owner_and_option_refusals_keep_public_priority
+    let result = page_limit(None, Some(4096), false, false);
+    assert(result == Ok(50));
+}
+
+pub fn check_series_limit() {
+    let result = series_limit(GroupBy::Owner, Some(21), None, false, false);
+    assert(result == Err(QueryRefusal::Forbidden)); // checks series_rule as series_limit with check_series_limit in page_series_owner_and_option_refusals_keep_public_priority
+    let result = series_limit(GroupBy::Sandbox, None, None, false, false);
+    assert(result == Ok(10));
+}
+
+pub fn check_owner_limit() {
+    let result = owner_limit(&[32u8], true, Some(0), None);
+    assert(result == Err(QueryRefusal::OwnerSearch)); // checks owner_rule as owner_limit with check_owner_limit in page_series_owner_and_option_refusals_keep_public_priority
+    let result = owner_limit(&[], true, None, None);
+    assert(result == Ok(50));
+}
+
+pub fn check_option_limit() {
+    let space = [32u8];
+    assert(space@ == seq![32u8]);
+    let result = option_limit(true, &space, None, Some(&space), None, None);
+    assert(result == Err(QueryRefusal::Options)); // checks option_rule as option_limit with check_option_limit in page_series_owner_and_option_refusals_keep_public_priority
+    let result = option_limit(true, &[], None, None, None, None);
+    assert(result == Ok(50));
+}
+
+pub fn check_filter_identity() {
+    let short = [115u8, 98, 120, 95, 48];
+    let result = filter_identity(Some(&short), None, Some(&[]), true, None, false);
+    assert(result == Err(QueryRefusal::Resource)); // checks filter_identity_rule as filter_identity with check_filter_identity in report_filter_normalization_and_precedence
+}
+
+pub fn check_normalized_search() {
+    let c1 = [194u8, 133];
+    assert(c1@ == seq![194u8, 133]);
+    assert(control_at(c1@, 0));
+    assert(!control_free(c1@));
+    let result = normalized_search(&c1, false);
+    assert(result == Err(QueryRefusal::Search)); // checks normalized_search_rule as normalized_search with check_normalized_search in report_filter_normalization_and_precedence
+}
+
+
+pub fn check_status_ranks() {
+    let ranks = [8u8, 1, 8, 7];
+    assert(ranks@ == seq![8u8, 1, 8, 7]);
+    let ordered = canonical_status_ranks(&ranks);
+    assert(ordered@.contains(1u8) && ordered@.contains(7u8) && ordered@.contains(8u8) && !ordered@.contains(2u8)); // checks status_ranks_rule as canonical_status_ranks with check_status_ranks in report_filter_normalization_and_precedence
+}
+
+}

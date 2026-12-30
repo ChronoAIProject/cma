@@ -1,0 +1,9 @@
+--- a/src/evidence_rules_spec.rs
++++ b/src/evidence_rules_spec.rs
+@@ -89,5 +89,5 @@
+     match decision {
+         WindowDecision::Outside => !(fits && possible_order),
+-        WindowDecision::Ambiguous => fits && possible_order && !(fully_in_window && established_order),
++        WindowDecision::Ambiguous => fits && possible_order,
+         WindowDecision::Contained => fits && possible_order && fully_in_window && established_order,
+     }

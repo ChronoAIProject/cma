@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1092,3 +1092,3 @@
+ ) -> Result<(), DocumentError> {
+-    if actual.0 == claim.0 && actual.1 == claim.1 && actual.2 == claim.2 {
++    if actual.0 == claim.0 && actual.1 == claim.1 {
+         Ok(())

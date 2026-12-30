@@ -1,0 +1,11 @@
+--- a/src/decisions.rs
++++ b/src/decisions.rs
+@@ -63,7 +63,7 @@
+         return false;
+     };
+     let newer = match last {
+-        Some(last) => slot > last,
++        Some(last) => slot >= last,
+         None => true,
+     };
+     newer && since <= slot && slot <= now

@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -345,3 +345,3 @@
+         match (query, header) {
+-            (Err(()), _) => Err(ReplayRefusal::Query),
++            (Err(()), _) => Err(ReplayRefusal::InvalidHeader),
+             (Ok(_), ReplayHeader::Multiple) => Err(ReplayRefusal::MultipleHeaders),

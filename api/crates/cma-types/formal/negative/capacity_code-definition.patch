@@ -1,0 +1,7 @@
+--- a/src/admission/ceilings_spec.rs
++++ b/src/admission/ceilings_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn capacity_code(kind: CapacityKind, label: &str) -> bool {
+-    &&& (kind is Registrations) == (label@ == "registration_closed"@)
++    &&& (kind is Registrations) == (label@ == "wrong"@)
+     &&& (kind is RetainedHomes) == (label@ == "sandbox_capacity_unavailable"@)

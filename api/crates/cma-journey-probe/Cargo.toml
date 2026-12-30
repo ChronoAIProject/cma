@@ -8,7 +8,7 @@ publish = false
 [dependencies]
 axum.workspace = true
 base64.workspace = true
-cma-qualification = { path = "../cma-qualification" }
+cma-qualification = { path = "../cma-qualification", default-features = false }
 futures-util.workspace = true
 reqwest.workspace = true
 ring.workspace = true
@@ -28,3 +28,39 @@ uuid.workspace = true
 [dev-dependencies]
 cmaeg-core = { path = "../cmaeg-core" }
 tempfile = "3"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
+
+[package.metadata.cma]
+side = "tooling"
+layer = "probe"
+role = "executable"
+draft = false
+
+[[package.metadata.cma.does]]
+check = "person"
+text = "Run end-to-end journeys through public interfaces and scoped qualification controls, and record or validate the resulting evidence."
+
+[[package.metadata.cma.does_not]]
+check = "person"
+text = "Keep service request handling, runtime lifecycle decisions, and qualification checkpoint implementation outside the probe."
+
+[[package.metadata.cma.use_when]]
+check = "callers"
+text = "No workspace crate may import this package."
+crates = []
+
+[[package.metadata.cma.use_when]]
+check = "person"
+text = "Run the executable to exercise a supported Agent Manager or Event Gateway journey under an explicit probe configuration."
+
+[[package.metadata.cma.do_not_use_when]]
+check = "other_callers"
+text = "Use layer1-public or cmaeg-http for service interface behavior and cma-qualification for local qualification checkpoints."
+instead = ["layer1-public", "cmaeg-http", "cma-qualification"]
+
+[[package.metadata.cma.do_not_use_when]]
+check = "person"
+text = "Implement production route behavior in its service or checkpoint capture in cma-qualification."
+instead = ["layer1-public", "cmaeg-http", "cma-qualification"]

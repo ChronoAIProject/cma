@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -441,3 +441,3 @@
+ pub open spec fn acknowledge_delete_result(actual: (&str, u64, &str), claim: (&str, u64, &str), result: Result<(), DocumentError>) -> bool {
+-    result == if actual.0@ == claim.0@ && actual.1 == claim.1 && actual.2@ == claim.2@ { Ok(()) } else { Err(DocumentError::Conflict) }
++    result == if actual.0@ == claim.0@ && actual.1 == claim.1 { Ok(()) } else { Err(DocumentError::Conflict) }
+ }

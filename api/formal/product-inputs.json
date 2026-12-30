@@ -1,0 +1,74 @@
+{
+  "build_programs": {
+    "api/crates/layer3-adapter/build.rs": {
+      "code": {
+        "api/crates/layer3-adapter/build.rs": "ede7636145d454a9ce3a9f80c4a719a875b7731610b4562a9556d6b229631ee6",
+        "api/crates/layer3-adapter/build/runtime_versions.rs": "2cd68bcf8f9b4fcd1d49edd40cf1fa2d8b5e5641367995d44eb72ec07035d0b2",
+        "api/crates/layer3-adapter/src/runtime_versions.rs": "edaba025be01c3917d6ed9e5a4b349ba562452ead7843513a699f1fc64a156ab"
+      },
+      "reads": [
+        "api/crates/layer3-adapter/runtime-versions.json"
+      ]
+    }
+  },
+  "image_packages": {
+    "api": [
+      "cma"
+    ],
+    "cmaeg": [
+      "cmaeg"
+    ],
+    "runtime": [
+      "cma-runtime",
+      "cma-codex-acp"
+    ],
+    "runtime-omarchy": [
+      "cma-runtime",
+      "cma-codex-acp"
+    ],
+    "web": []
+  },
+  "shared_paths": [
+    "api/crates/cma-auth/src/dependency_test_support.rs",
+    "api/crates/cma/src/auth/http_projection.rs",
+    "api/crates/cma/src/bot_setups",
+    "api/crates/cma/src/store/test_visibility.rs",
+    "api/crates/cma-api-rest/src",
+    "api/crates/layer1-public/src/rest",
+    "api/crates/layer1-public/tests/fixtures",
+    "api/crates/cma-api-conversation/src",
+    "api/crates/cma-api-conversation/tests/support",
+    "api/crates/cma-api-rest/tests/support",
+    "api/crates/cma-api-tools/src",
+    "api/crates/cmaeg/tests/support",
+    "api/crates/cmaeg/tests/fixtures",
+    "api/crates/cmaeg-core/tests/fixtures",
+    "api/crates/cma-runtime/src/retirement_activation.rs",
+    "api/crates/layer4-runtime/image/initialize-machine-id.py",
+    "api/crates/layer4-runtime/src/browser",
+    "api/crates/layer4-runtime/src/omarchy"
+  ],
+  "test_programs": [
+    {
+      "callers": [
+        "cma",
+        "layer1-public",
+        "cma-runtime"
+      ],
+      "package": "cma-codex-acp"
+    },
+    {
+      "callers": [
+        "cma"
+      ],
+      "package": "cmaeg"
+    },
+    {
+      "callers": [
+        "cma",
+        "layer3-adapter"
+      ],
+      "package": "cma-runtime"
+    }
+  ]
+}

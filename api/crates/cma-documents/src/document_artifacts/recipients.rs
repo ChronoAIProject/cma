@@ -1,0 +1,155 @@
+use super::{DocumentError, DocumentService, DocumentShareRecipient, DocumentShareView};
+use crate::{Caller, PublicIdentity, StoreError, SubjectId};
+use std::{collections::BTreeMap, sync::Arc};
+
+/// An authorized lookup of the public identities eligible for explicit grants.
+#[async_trait::async_trait]
+pub trait DocumentRecipientDirectory: Send + Sync {
+    async fn display_names(
+        &self,
+        subjects: &[SubjectId],
+    ) -> Result<BTreeMap<String, String>, StoreError>;
+    async fn exact_user(&self, subject: &SubjectId) -> Result<Option<PublicIdentity>, StoreError>;
+    async fn share_recipients(&self, text: &str) -> Result<Vec<PublicIdentity>, StoreError>;
+}
+
+impl From<PublicIdentity> for DocumentShareRecipient {
+    // formal: no decision — Wrap the supplied value in its corresponding error or recipient type.
+    fn from(identity: PublicIdentity) -> Self {
+        Self {
+            subject: identity.subject,
+            display_name: identity.display_name,
+        }
+    }
+}
+
+impl DocumentService {
+    // formal: no decision — Attach the supplied directory to the unpublished service.
+    pub fn with_directory(
+        mut self: Arc<Self>,
+        directory: Arc<dyn DocumentRecipientDirectory>,
+    ) -> Arc<Self> {
+        Arc::get_mut(&mut self)
+            .expect("document directory is configured before sharing")
+            .directory = Some(directory);
+        self
+    }
+
+    // formal: blocked — DocumentRecipientDirectory::display_names supplies the optional names map. BTreeMap::remove consumes names in stored grant order and grant_view binds each name to the original grant. Directory failure leaves the map empty.
+    pub async fn shares(
+        &self,
+        caller: &Caller,
+        id: &str,
+    ) -> Result<Vec<DocumentShareView>, DocumentError> {
+        let grants = self.owner(caller, id).await?.shares;
+        let mut names = if let Some(directory) = &self.directory {
+            let subjects: Vec<_> = grants
+                .iter()
+                .map(|grant| SubjectId::new(&grant.subject))
+                .collect();
+            match directory.display_names(&subjects).await {
+                Ok(names) => names,
+                Err(_) => {
+                    // The owner can still identify and revoke grants during a directory outage.
+                    tracing::warn!(target: "layer2_core::document_artifacts::recipients", "document share display names unavailable");
+                    Default::default()
+                }
+            }
+        } else {
+            Default::default()
+        };
+        Ok(grants
+            .into_iter()
+            .map(|grant| {
+                let name = names.remove(&grant.subject);
+                crate::rules::grant_view(grant, name)
+            })
+            .collect())
+    }
+
+    // formal: blocked — DocumentRecipientDirectory::exact_user and share_recipients supply directory results, and DocumentAccountStanding supplies erasure. recipient_selection prevents fuzzy fallback on an erasing exact hit. fuzzy_recipient gates rows in their supplied order.
+    pub async fn share_recipients(
+        &self,
+        caller: &Caller,
+        id: &str,
+        query: &str,
+    ) -> Result<Vec<DocumentShareRecipient>, DocumentError> {
+        self.owner(caller, id).await?;
+        let directory = self.recipient_directory()?;
+        // A known subject must be selectable even if it is outside the fuzzy
+        // search's length bounds or would fall below its ranked result limit.
+        let hit = if valid_recipient(caller, query) {
+            directory
+                .exact_user(&SubjectId::new(query))
+                .await
+                .map_err(directory_error)?
+        } else {
+            None
+        };
+        let erasing = hit.is_some() && self.account_erasing(&SubjectId::new(query), true).await?;
+        if let Some(selected) = crate::rules::recipient_selection(hit, erasing) {
+            return Ok(selected.into_iter().map(Into::into).collect());
+        }
+        let matches = directory
+            .share_recipients(query)
+            .await
+            .map_err(directory_error)?;
+        let mut recipients = Vec::with_capacity(matches.len());
+        for person in matches {
+            if !valid_recipient(caller, person.subject.as_str()) {
+                continue;
+            }
+            let erasing = self.account_erasing(&person.subject, false).await?;
+            if crate::rules::fuzzy_recipient(
+                caller.subject.as_str(),
+                person.subject.as_str(),
+                erasing,
+            ) {
+                recipients.push(person.into());
+            }
+        }
+        Ok(recipients)
+    }
+
+    // formal: blocked — DocumentAccountStanding::authoritative supplies fresh erasure status and DocumentRecipientDirectory::exact_user supplies registration. grant_admission checks canonicality and refusal priority.
+    pub(super) async fn require_share_recipient(
+        &self,
+        caller: &Caller,
+        subject: &str,
+    ) -> Result<(), DocumentError> {
+        if !valid_recipient(caller, subject) {
+            return crate::rules::grant_admission(caller.subject.as_str(), subject, false, false);
+        }
+        let subject = SubjectId::new(subject);
+        let erasing = self.account_erasing(&subject, true).await?;
+        let registered = !erasing
+            && self
+                .recipient_directory()?
+                .exact_user(&subject)
+                .await
+                .map_err(directory_error)?
+                .is_some();
+        crate::rules::grant_admission(
+            caller.subject.as_str(),
+            subject.as_str(),
+            erasing,
+            registered,
+        )
+    }
+
+    // formal: core — Pass the optional directory reference to the lookup gate. | rules::directory_port
+    fn recipient_directory(&self) -> Result<&dyn DocumentRecipientDirectory, DocumentError> {
+        crate::rules::directory_port(self.directory.as_deref())
+    }
+}
+
+// formal: core — Supply subject spelling, byte length and exact self-match. | rules::recipient_text
+fn valid_recipient(caller: &Caller, subject: &str) -> bool {
+    crate::rules::recipient_text(subject, caller.subject.as_str())
+}
+
+// formal: no decision — Log the lookup failure and return the fixed directory-unavailable error.
+fn directory_error(_: StoreError) -> DocumentError {
+    tracing::warn!(target: "layer2_core::document_artifacts::recipients", "document share recipient lookup failed");
+    DocumentError::RecipientDirectoryUnavailable
+}

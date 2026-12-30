@@ -2,6 +2,7 @@
 use super::{AgentSandboxConfig, NativePoolSpec, Result};
 use serde::{Deserialize, Serialize};
 
+/// Pinned Kubernetes setting used by native pool templates.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum NativeFsGroupChangePolicy {
     OnRootMismatch,

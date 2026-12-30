@@ -1,0 +1,7 @@
+--- a/src/desktop_ownership/wire/desktop_header_spec.rs
++++ b/src/desktop_ownership/wire/desktop_header_spec.rs
+@@ -16,3 +16,3 @@
+     match state {
+-        Some(value) => value@ == "failed"@,
++        Some(value) => value@ == "starting"@,
+         None => false,

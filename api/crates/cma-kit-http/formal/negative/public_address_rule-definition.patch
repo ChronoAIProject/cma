@@ -1,0 +1,23 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -143,19 +143,7 @@
+ }
+
+ pub open spec fn public_address_rule(address: Address, result: bool) -> bool {
+-    match address {
+-        Address::V4(address) => public_v4_address_rule(address, result),
+-        Address::V6(address) =>
+-            if mapped_rule(address, true) {
+-                public_v4_address_rule((address as int % 4_294_967_296) as u32, result)
+-            } else {
+-                native_v6_rule(
+-                    (address as int / 0x10000000000000000000000000000int) as u16,
+-                    ((address as int / 0x1000000000000000000000000int) % 65_536) as u16,
+-                    result,
+-                )
+-            },
+-    }
++    true
+ }
+
+ pub open spec fn keep_target_rule(https: bool, host: Option<TargetHost>, user: bool, password: bool, fragment: bool, result: bool) -> bool {

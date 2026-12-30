@@ -1,0 +1,11 @@
+--- a/src/backup_retention_spec.rs
++++ b/src/backup_retention_spec.rs
+@@ -1,7 +1,7 @@
+ verus! {
+
+ pub open spec fn retention_due_rule(expires_at: u64, now: u64, due: bool) -> bool {
+-    due == (now >= expires_at)
++    !due || now >= expires_at
+ }
+
+ pub open spec fn orphan_disposition_rule(

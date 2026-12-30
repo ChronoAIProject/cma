@@ -1,0 +1,10 @@
+--- a/src/decisions_spec.rs
++++ b/src/decisions_spec.rs
+@@ -26,6 +26,6 @@
+     count: i64, cost: i64, attempt_limit: u32, credit_limit: u32, max_cost: u32,
+     allowed: bool,
+ ) -> bool {
+-    allowed == (attempt_limit as int - count as int >= 1
++    !allowed || (attempt_limit as int - count as int >= 1
+         && credit_limit as int - cost as int >= max_cost as int)
+ }

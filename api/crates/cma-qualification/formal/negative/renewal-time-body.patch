@@ -1,0 +1,9 @@
+--- a/src/evidence_rules.rs
++++ b/src/evidence_rules.rs
+@@ -147,5 +147,5 @@
+     if lease_end <= earliest {
+         WindowDecision::Outside
+-    } else if lease_end <= latest {
++    } else if lease_end < latest {
+         WindowDecision::Ambiguous
+     } else {

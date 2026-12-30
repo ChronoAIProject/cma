@@ -1,0 +1,1541 @@
+#!/usr/bin/env python3
+"""Run Cargo nextest integration targets inside an isolated local environment.
+
+Designed for the verify skill's CMA_INTEGRATION_TEST_RUNNER contract.
+Copy or install this standalone file outside the candidate checkout so the
+checkout under test cannot modify its own fixture supervisor.
+
+Every run constructs a fresh private HOME/TMPDIR environment, provisions a
+disposable authenticated loopback MongoDB replica set with enableTestCommands=1
+(via pinned Docker image or local mongod + mongosh), executes the supplied
+`cargo nextest` command unchanged, forwards raw stdout/stderr and exit status,
+and removes all disposable services and state on exit or signal.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import selectors
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from urllib.parse import quote
+
+
+DEFAULT_MONGO_IMAGE = (
+    "mongo:8.0.13@sha256:"
+    "cf340b1e5283843c63eb12999922f20c463ae31285f746d30f05dcc21cd1d47c"
+)
+DEFAULT_MONGO_TIMEOUT = 60
+LABEL_KEY = "dev.chrono.cma.integration-runner"
+
+PINNED_TOOL_ENV = (
+    "PATH",
+    "CARGO_HOME",
+    "CARGO_TARGET_DIR",
+    "CARGO_NET_OFFLINE",
+    "CARGO_BUILD_JOBS",
+    "RUSTUP_HOME",
+    "RUST_MIN_STACK",
+    "RUST_TEST_THREADS",
+    "NEXTEST_TEST_THREADS",
+    "NEXTEST_EXPERIMENTAL_LIBTEST_JSON",
+)
+
+MONGO_URI_VARS = (
+    "CHRONO_TEST_MONGODB_URI",
+    "CHRONO_TEST_MONGODB_FAILPOINT_URI",
+    "CMA_AUTHENTICATED_TEST_MONGODB_URI",
+)
+
+DIGEST_IMAGE_RE = re.compile(r"^[a-z0-9][a-z0-9./:_-]*@sha256:[0-9a-f]{64}$")
+CRATE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
+FEATURE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_./-]*$")
+ENV_NAME_RE = re.compile(r"^[A-Z][A-Z0-9_]*$")
+LOOPBACK_ENDPOINT_RE = re.compile(r"^127\.0\.0\.1:([0-9]+)$")
+
+RESERVED_ENV_NAMES = frozenset({
+    "PATH", "HOME", "CFFIXED_USER_HOME", "TMPDIR", "MAC_CHROMIUM_TMPDIR",
+    "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "CI", "USER",
+    "LOGNAME", "SHELL", "PWD", "IFS", "ENV", "BASH_ENV", "ZDOTDIR",
+    "npm_config_cache", "PLAYWRIGHT_BROWSERS_PATH", "PLAYWRIGHT_NO_COPY_PROMPT",
+    "CMA_E2E_BROWSER_PATH", "CHROME_PATH", "CMA_BOT_BROWSER_PORT",
+    "CHRONO_TEST_MONGODB_URI", "CHRONO_TEST_MONGODB_FAILPOINT_URI",
+    "CMA_AUTHENTICATED_TEST_MONGODB_URI", "RUSTC_WRAPPER",
+    "RUSTC_WORKSPACE_WRAPPER", "RUSTFLAGS", "RUSTDOCFLAGS", "RUST_MIN_STACK",
+    "RUST_TEST_THREADS", "PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP",
+    "NODE_OPTIONS", "NODE_PATH", "SSL_CERT_FILE", "SSL_CERT_DIR",
+    "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
+})
+
+RESERVED_ENV_PREFIXES = (
+    "CARGO_", "RUSTUP_", "NEXTEST_", "DOCKER_", "MONGO_", "MONGODB_",
+    "LD_", "DYLD_", "CMA_INTEGRATION_",
+)
+
+USAGE = """Usage: integration-runner <cargo> nextest <list|run> [nextest-args...]
+
+Standalone isolated integration test launcher for CMA_INTEGRATION_TEST_RUNNER.
+Install this file outside the candidate checkout and set:
+  CMA_INTEGRATION_TEST_RUNNER=/absolute/path/to/cma-integration-runner
+
+Explicit test inputs (environment variables):
+  CMA_INTEGRATION_MONGO_BACKEND  docker (default) or mongod
+  CMA_INTEGRATION_MONGO_IMAGE    digest-pinned MongoDB image (docker mode)
+  CMA_INTEGRATION_MONGO_TIMEOUT  readiness timeout in seconds, 1..600 (default 60)
+  CMA_INTEGRATION_DOCKER         explicit absolute path to docker executable
+  CMA_INTEGRATION_DOCKER_HOST    local unix:// Docker socket (docker CLI only)
+  CMA_INTEGRATION_MONGOD         explicit absolute path to mongod executable
+  CMA_INTEGRATION_MONGOSH        explicit absolute path to mongosh executable
+  CMA_INTEGRATION_BROWSER        explicit absolute path to Chromium/Chrome binary
+  CMA_INTEGRATION_WEB_DIR        explicit absolute path to prepared web/ directory
+  CMA_INTEGRATION_BUILD_BINS     comma-separated [ENV=]pkg:bin[:feat1+feat2] specs
+  CMA_INTEGRATION_TEST_BINS      comma-separated ENV=/abs/path/to/executable pairs
+"""
+
+
+class LauncherError(RuntimeError):
+    """Expected prerequisite, configuration, or isolation failure."""
+
+    def __init__(self, message: str, exit_code: int = 2):
+        super().__init__(message)
+        self.exit_code = exit_code
+
+
+class SignalStop(BaseException):
+    """Raised by SIGTERM/SIGINT handlers so cleanup always runs."""
+
+    def __init__(self, signum: int):
+        super().__init__(f"terminated by signal {signum}")
+        self.signum = signum
+
+
+class StopSignals:
+    """Record the first signal so resource acquisition and cleanup cannot be interrupted."""
+
+    def __init__(self):
+        self.signum = None
+        self.received_at = None
+
+    def record(self, signum, _frame):
+        if self.signum is None:
+            self.signum = signum
+            self.received_at = time.monotonic()
+
+    def check(self):
+        if self.signum is not None:
+            raise SignalStop(self.signum)
+
+    def cleanup_timeout(self, seconds):
+        if self.received_at is None:
+            return seconds
+        # Leave five seconds for diagnostics and launcher exit before the
+        # caller's 90-second grace expires.
+        remaining = self.received_at + 85.0 - time.monotonic()
+        if remaining <= 0:
+            raise LauncherError("Disposable MongoDB cleanup exceeded its signal deadline.", exit_code=125)
+        return min(seconds, remaining)
+
+
+def scrub_text(text, secrets_to_scrub):
+    for secret in secrets_to_scrub:
+        if secret:
+            text = text.replace(secret, "[redacted]")
+    return text
+
+
+def diag(message: str, secrets_to_scrub: tuple[str, ...] = ()) -> None:
+    line = f"[integration-runner] {scrub_text(message, secrets_to_scrub)}\n"
+    try:
+        if _fileno(sys.stderr) is None:
+            sys.stderr.write(line)
+            sys.stderr.flush()
+        else:
+            _write_diagnostic_bytes(line.encode("utf-8", errors="backslashreplace"))
+    except OSError:
+        # A closed or full diagnostic destination must not prevent cleanup.
+        pass
+
+
+def require_executable_path(raw: str, label: str) -> str:
+    if not raw:
+        raise LauncherError(f"{label} must be a non-empty absolute path to an executable file.")
+    path = Path(raw)
+    if not path.is_absolute():
+        raise LauncherError(f"{label} must be an absolute path.")
+    if not path.is_file() or not os.access(path, os.X_OK):
+        raise LauncherError(f"{label} does not name an executable file.")
+    return str(path)
+
+
+def resolve_tool(override: str, default_name: str, tool_path: str, label: str, hint: str) -> str:
+    if override:
+        return require_executable_path(override, label)
+    found = shutil.which(default_name, path=tool_path)
+    if not found or not Path(found).is_file() or not os.access(found, os.X_OK):
+        raise LauncherError(f"Missing required executable {default_name!r} ({label}). {hint}")
+    return found
+
+
+def validate_env_name(name: str, label: str) -> str:
+    if (
+        not ENV_NAME_RE.fullmatch(name)
+        or name in RESERVED_ENV_NAMES
+        or name.startswith(RESERVED_ENV_PREFIXES)
+    ):
+        raise LauncherError(f"Disallowed environment variable name in {label}.")
+    return name
+
+
+def parse_build_bins(raw: str) -> list[tuple[str | None, str, str, list[str]]]:
+    specs: list[tuple[str | None, str, str, list[str]]] = []
+    if not raw.strip():
+        return specs
+    seen_env: set[str] = set()
+    for token in raw.split(","):
+        item = token.strip()
+        if not item:
+            raise LauncherError("Empty entry in CMA_INTEGRATION_BUILD_BINS.")
+        env_name: str | None = None
+        spec = item
+        if "=" in item:
+            env_part, spec = item.split("=", 1)
+            env_name = validate_env_name(env_part.strip(), "CMA_INTEGRATION_BUILD_BINS")
+            if env_name in seen_env:
+                raise LauncherError(f"Duplicate environment variable {env_name!r} in CMA_INTEGRATION_BUILD_BINS.")
+            seen_env.add(env_name)
+        parts = spec.split(":")
+        if len(parts) not in (2, 3):
+            raise LauncherError(
+                "Invalid CMA_INTEGRATION_BUILD_BINS entry; "
+                "expected [ENV=]package:binary[:feat1+feat2]."
+            )
+        package, binary = parts[0].strip(), parts[1].strip()
+        if not CRATE_NAME_RE.fullmatch(package) or not CRATE_NAME_RE.fullmatch(binary):
+            raise LauncherError("Invalid package or binary name in CMA_INTEGRATION_BUILD_BINS.")
+        features: list[str] = []
+        if len(parts) == 3 and parts[2].strip():
+            for feat in parts[2].split("+"):
+                feat = feat.strip()
+                if not FEATURE_NAME_RE.fullmatch(feat):
+                    raise LauncherError("Invalid feature in CMA_INTEGRATION_BUILD_BINS.")
+                features.append(feat)
+        specs.append((env_name, package, binary, features))
+    return specs
+
+
+def parse_test_bins(raw: str) -> dict[str, str]:
+    mapping: dict[str, str] = {}
+    if not raw.strip():
+        return mapping
+    for token in raw.split(","):
+        item = token.strip()
+        if not item or "=" not in item:
+            raise LauncherError(
+                "Invalid CMA_INTEGRATION_TEST_BINS entry; "
+                "expected ENV=/absolute/path/to/executable."
+            )
+        env_part, path_part = item.split("=", 1)
+        env_name = validate_env_name(env_part.strip(), "CMA_INTEGRATION_TEST_BINS")
+        if env_name in mapping:
+            raise LauncherError(f"Duplicate environment variable {env_name!r} in CMA_INTEGRATION_TEST_BINS.")
+        mapping[env_name] = require_executable_path(path_part.strip(), f"CMA_INTEGRATION_TEST_BINS[{env_name}]")
+    return mapping
+
+
+def parse_timeout(raw: str) -> int:
+    if not raw:
+        return DEFAULT_MONGO_TIMEOUT
+    if not raw.isdigit():
+        raise LauncherError("CMA_INTEGRATION_MONGO_TIMEOUT must be an integer between 1 and 600.")
+    value = int(raw)
+    if not 1 <= value <= 600:
+        raise LauncherError("CMA_INTEGRATION_MONGO_TIMEOUT must be between 1 and 600 seconds.")
+    return value
+
+
+def parse_docker_host(raw: str) -> str | None:
+    if not raw:
+        return None
+    if not raw.startswith("unix://"):
+        raise LauncherError(
+            "CMA_INTEGRATION_DOCKER_HOST must use a local unix:// socket."
+        )
+    sock_path = Path(raw[len("unix://"):])
+    if not sock_path.is_absolute():
+        raise LauncherError(
+            "CMA_INTEGRATION_DOCKER_HOST must name an absolute unix:// socket path."
+        )
+    return raw
+
+
+def allocate_loopback_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+        listener.bind(("127.0.0.1", 0))
+        port = int(listener.getsockname()[1])
+    if not 1024 <= port <= 65535:
+        raise LauncherError(f"Unexpected ephemeral loopback port: {port}")
+    return port
+
+
+def make_isolated_dirs(root: Path) -> dict[str, Path]:
+    dirs = {
+        "home": root / "h",
+        "tmp": root / "t",
+        "xdg_config": root / "xc",
+        "xdg_cache": root / "xk",
+        "xdg_data": root / "xd",
+        "npm_cache": root / "nc",
+        "playwright": root / "pw",
+    }
+    for path in dirs.values():
+        path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return dirs
+
+
+def build_base_child_env(incoming: dict[str, str], dirs: dict[str, Path]) -> dict[str, str]:
+    env = {key: incoming[key] for key in PINNED_TOOL_ENV if key in incoming}
+    env.update({
+        "HOME": str(dirs["home"]),
+        "CFFIXED_USER_HOME": str(dirs["home"]),
+        "TMPDIR": str(dirs["tmp"]),
+        "MAC_CHROMIUM_TMPDIR": str(dirs["tmp"]),
+        "XDG_CONFIG_HOME": str(dirs["xdg_config"]),
+        "XDG_CACHE_HOME": str(dirs["xdg_cache"]),
+        "XDG_DATA_HOME": str(dirs["xdg_data"]),
+        "npm_config_cache": str(dirs["npm_cache"]),
+        "PLAYWRIGHT_BROWSERS_PATH": str(dirs["playwright"]),
+        "PLAYWRIGHT_NO_COPY_PROMPT": "1",
+        "CI": "1",
+    })
+    return env
+
+
+def terminate_process_group(proc: subprocess.Popen[bytes] | None, grace_seconds: float = 10.0) -> None:
+    if proc is None:
+        return
+
+    def group_exists(action):
+        try:
+            os.killpg(proc.pid, action)
+            return True
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            # Darwin can return EPERM while the process group is being reaped.
+            if action == signal.SIGTERM and proc.poll() is None:
+                try:
+                    proc.terminate()
+                except ProcessLookupError:
+                    pass
+            return True
+
+    def wait_for_group_exit(seconds):
+        deadline = time.monotonic() + seconds
+        while True:
+            if proc.poll() is not None and not group_exists(0):
+                return True
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.05)
+
+    group_exists(signal.SIGTERM)
+    if wait_for_group_exit(grace_seconds):
+        return
+
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    except PermissionError:
+        if proc.poll() is None:
+            proc.kill()
+    if not wait_for_group_exit(5.0):
+        raise LauncherError("Fixture child process group did not stop.", exit_code=125)
+
+
+class StreamPumpState:
+    def __init__(self) -> None:
+        self.eof = False
+        self.stopped = False
+        self.error: BaseException | None = None
+
+
+def _write_all(destination, data: bytes) -> None:
+    offset = 0
+    while offset < len(data):
+        written = destination.write(data[offset:])
+        if written is None or not 0 < written <= len(data) - offset:
+            raise OSError("Destination stream made no write progress.")
+        offset += written
+    destination.flush()
+
+
+def _fileno(stream):
+    try:
+        fd = stream.fileno()
+    except (AttributeError, OSError, ValueError):
+        return None
+    return fd if type(fd) is int and fd >= 0 else None
+
+
+def _nonblocking_fd(stream, restore):
+    fd = _fileno(stream)
+    if fd is not None and os.get_blocking(fd):
+        os.set_blocking(fd, False)
+        restore.append(fd)
+    return fd
+
+
+def _write_diagnostic_bytes(data, *, stall_timeout=None, stop_signals=None):
+    restore = []
+    try:
+        fd = _nonblocking_fd(sys.stderr.buffer, restore)
+        if fd is None:
+            _write_all(sys.stderr.buffer, data)
+        else:
+            _write_fd(fd, data, stall_timeout=stall_timeout, stop_signals=stop_signals)
+    finally:
+        for fd in restore:
+            os.set_blocking(fd, True)
+
+
+def _write_fd(fd, data, stop_event=None, *, stall_timeout=None, stop_signals=None):
+    remaining = memoryview(data)
+    stall_deadline = None
+    while remaining:
+        if stop_signals is not None:
+            stop_signals.check()
+        try:
+            written = os.write(fd, remaining)
+        except BlockingIOError:
+            if stop_event is not None:
+                if stop_event.wait(0.05):
+                    raise
+            elif stall_timeout is None:
+                raise
+            else:
+                now = time.monotonic()
+                if stall_deadline is None:
+                    stall_deadline = now + stall_timeout
+                delay = stall_deadline - now
+                if delay <= 0:
+                    raise
+                with selectors.DefaultSelector() as selector:
+                    selector.register(fd, selectors.EVENT_WRITE)
+                    selector.select(timeout=min(0.05, delay))
+        else:
+            if written <= 0:
+                raise OSError("Destination stream made no write progress.")
+            remaining = remaining[written:]
+            stall_deadline = None
+            if remaining and stop_event is not None and stop_event.is_set():
+                raise OSError("Output forwarding stopped before the write completed.")
+
+
+class StreamRedactor:
+    def __init__(self, secrets_bytes):
+        self.secrets = tuple(sorted((secret for secret in secrets_bytes if secret), key=len, reverse=True))
+        self.width = max(map(len, self.secrets), default=1)
+        self.pattern = re.compile(b"|".join(map(re.escape, self.secrets))) if self.secrets else None
+        self.pending = b""
+
+    def feed(self, chunk, *, final=False, interrupted=False):
+        if self.pattern is None:
+            return chunk
+        data = self.pending + chunk
+        limit = len(data) if final else max(0, len(data) - self.width + 1)
+        offset = 0
+        parts = []
+        for match in self.pattern.finditer(data):
+            if match.start() >= limit:
+                break
+            parts.extend((data[offset:match.start()], b"[redacted]"))
+            offset = match.end()
+        tail = data[offset:limit]
+        if interrupted:
+            # At the drain deadline the next bytes are unknown. Never emit
+            # a trailing prefix that could be part of a fixture secret.
+            prefix = max((size for secret in self.secrets
+                          for size in range(1, min(len(tail), len(secret) - 1) + 1)
+                          if tail.endswith(secret[:size])), default=0)
+            if prefix:
+                tail = tail[:-prefix] + b"[redacted]"
+        parts.append(tail)
+        self.pending = data[max(offset, limit):]
+        return b"".join(parts)
+
+
+def pump_stream(
+    stream,
+    destination,
+    secrets_bytes: tuple[bytes, ...],
+    state: StreamPumpState | None = None,
+    stop_event: threading.Event | None = None,
+    output_fd: int | None = None,
+) -> None:
+    sink = None
+    try:
+        if stream is None:
+            raise OSError("Fixture child stream is unavailable.")
+        fd = _fileno(stream) if stop_event is not None else None
+        # The pump owns its descriptor even if its caller closes the helper
+        # receipt after an unsuccessful drain.
+        if output_fd is not None:
+            sink = os.dup(output_fd)
+
+        def write(data):
+            if data:
+                if sink is None:
+                    _write_all(destination, data)
+                else:
+                    _write_fd(sink, data, stop_event)
+
+        redactor = StreamRedactor(secrets_bytes)
+        if fd is None:
+            while stop_event is None or not stop_event.is_set():
+                chunk = stream.readline()
+                if not chunk:
+                    write(redactor.feed(b"", final=True))
+                    if state is not None:
+                        state.eof = True
+                    return
+                write(redactor.feed(chunk))
+        else:
+            with selectors.DefaultSelector() as selector:
+                selector.register(fd, selectors.EVENT_READ)
+                while not stop_event.is_set():
+                    # A bounded wait also lets us cancel a reader without
+                    # keeping a shared wake FD alive after a failed drain.
+                    events = selector.select(timeout=0.1)
+                    if stop_event.is_set():
+                        break
+                    if not events:
+                        continue
+                    chunk = os.read(fd, 65536)
+                    if not chunk:
+                        write(redactor.feed(b"", final=True))
+                        if state is not None:
+                            state.eof = True
+                        return
+                    write(redactor.feed(chunk))
+        if state is not None:
+            state.stopped = True
+        write(redactor.feed(b"", final=True, interrupted=True))
+    except BaseException as error:
+        if state is None:
+            raise
+        state.error = error
+    finally:
+        if sink is not None:
+            os.close(sink)
+        if stream is not None:
+            try:
+                stream.close()
+            except (OSError, ValueError) as error:
+                if state is None:
+                    raise
+                if state.error is None:
+                    state.error = error
+
+
+def run_forwarded_command(
+    command: list[str],
+    env: dict[str, str],
+    secrets_to_scrub: tuple[str, ...] = (),
+    stdout_destination=None,
+    stop_signals: StopSignals | None = None,
+) -> int:
+    secrets_bytes = tuple(s.encode("ascii") for s in secrets_to_scrub if s)
+    out_dest = sys.stdout.buffer if stdout_destination is None else stdout_destination
+    out_state = StreamPumpState()
+    err_state = StreamPumpState()
+    stop_event = threading.Event()
+    restore_blocking = []
+    proc: subprocess.Popen[bytes] | None = None
+    t_out: threading.Thread | None = None
+    t_err: threading.Thread | None = None
+    rc: int | None = None
+    signal_stop: SignalStop | None = None
+    try:
+        if stop_signals is not None:
+            stop_signals.check()
+        proc = subprocess.Popen(
+            command,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            start_new_session=True,
+        )
+        err_dest = sys.stderr.buffer
+        out_fd = _nonblocking_fd(out_dest, restore_blocking)
+        err_fd = _nonblocking_fd(err_dest, restore_blocking)
+        t_out = threading.Thread(
+            target=pump_stream,
+            args=(proc.stdout, out_dest, secrets_bytes, out_state, stop_event),
+            kwargs={"output_fd": out_fd},
+            daemon=True,
+        )
+        t_err = threading.Thread(
+            target=pump_stream,
+            args=(proc.stderr, err_dest, secrets_bytes, err_state, stop_event),
+            kwargs={"output_fd": err_fd},
+            daemon=True,
+        )
+        t_out.start()
+        t_err.start()
+        while rc is None:
+            if stop_signals is not None:
+                stop_signals.check()
+            if out_state.error is not None or err_state.error is not None:
+                rc = proc.poll()
+                break
+            try:
+                rc = proc.wait(timeout=0.1)
+            except subprocess.TimeoutExpired:
+                continue
+    except SignalStop as stop:
+        signal_stop = stop
+    finally:
+        # The group can still contain child processes after its leader exits.
+        try:
+            if proc is not None:
+                try:
+                    terminate_process_group(proc, grace_seconds=5.0)
+                except SignalStop as stop:
+                    # A signal can first arrive while the normal-exit teardown is running.
+                    if signal_stop is None:
+                        signal_stop = stop
+                    terminate_process_group(proc, grace_seconds=5.0)
+        finally:
+            if proc is not None:
+                if (t_out is None or not t_out.ident) and proc.stdout is not None:
+                    try:
+                        proc.stdout.close()
+                    except OSError:
+                        pass
+                if (t_err is None or not t_err.ident) and proc.stderr is not None:
+                    try:
+                        proc.stderr.close()
+                    except OSError:
+                        pass
+            started_pumps = [t for t in (t_out, t_err) if t is not None and t.ident is not None]
+            if started_pumps:
+                drain_deadline = time.monotonic() + 5.0
+                for pump in started_pumps:
+                    while pump.is_alive():
+                        remaining = drain_deadline - time.monotonic()
+                        if remaining <= 0:
+                            break
+                        try:
+                            pump.join(timeout=remaining)
+                        except SignalStop as stop:
+                            if signal_stop is None:
+                                signal_stop = stop
+                if any(pump.is_alive() for pump in started_pumps):
+                    stop_event.set()
+                    wake_deadline = time.monotonic() + 2.0
+                    for pump in started_pumps:
+                        while pump.is_alive():
+                            remaining = wake_deadline - time.monotonic()
+                            if remaining <= 0:
+                                break
+                            try:
+                                pump.join(timeout=remaining)
+                            except SignalStop as stop:
+                                if signal_stop is None:
+                                    signal_stop = stop
+            for fd in restore_blocking:
+                os.set_blocking(fd, True)
+    if signal_stop is not None:
+        raise signal_stop
+    if stop_signals is not None:
+        stop_signals.check()
+    stream_issues = []
+    for label, state, pump in (("stdout", out_state, t_out), ("stderr", err_state, t_err)):
+        if state.error is not None:
+            stream_issues.append(f"{label} pump error: {state.error}")
+        elif pump is not None and pump.is_alive():
+            stream_issues.append(f"{label} stream remained open after child exit")
+        elif state.stopped or not state.eof:
+            stream_issues.append(f"{label} stream did not reach EOF before drain timeout")
+    if stream_issues:
+        message = "Child output forwarding was incomplete (" + "; ".join(stream_issues) + ")."
+        if not rc:
+            raise LauncherError(scrub_text(message, secrets_to_scrub), exit_code=125)
+        diag(message, secrets_to_scrub)
+    assert rc is not None
+    return rc if rc >= 0 else 128 - rc
+
+
+def docker_readiness_js(replica_set: str) -> str:
+    rs_json = json.dumps(replica_set)
+    return (
+        "(async () => {"
+        f"const replicaName = {rs_json};"
+        "await db.auth(process.env.MONGO_INITDB_ROOT_USERNAME, process.env.MONGO_INITDB_ROOT_PASSWORD);"
+        "const users = (await db.runCommand({connectionStatus: 1})).authInfo?.authenticatedUsers;"
+        "if (users?.length !== 1 || users[0].user !== process.env.MONGO_INITDB_ROOT_USERNAME || users[0].db !== 'admin') quit(1);"
+        "const options = await db.adminCommand({getCmdLineOpts: 1});"
+        "const replication = options.parsed?.replication;"
+        "const names = [replication?.replSet, replication?.replSetName].filter(v => v !== undefined);"
+        "if (options.ok !== 1 || names.length === 0 || names.some(v => v !== replicaName)) quit(1);"
+        "async function configuration() {"
+        "  try { return await db.adminCommand({replSetGetConfig: 1}); }"
+        "  catch (e) { if (e.code === 94) return {ok: 0, code: 94}; throw e; }"
+        "}"
+        "let current = await configuration();"
+        "if (current.ok !== 1 && current.code === 94) {"
+        "  const init = await db.adminCommand({replSetInitiate: {_id: replicaName, members: [{_id: 0, host: '127.0.0.1:27017'}]}});"
+        "  if (init.ok !== 1) quit(1);"
+        "  current = await configuration();"
+        "}"
+        "if (current.ok !== 1 || current.config?._id !== replicaName || current.config.members?.length !== 1"
+        " || current.config.members[0]._id !== 0 || current.config.members[0].host !== '127.0.0.1:27017') quit(1);"
+        "const hello = await db.hello();"
+        "if (!hello.isWritablePrimary || hello.setName !== replicaName) quit(1);"
+        "quit(0);"
+        "})();"
+    )
+
+
+def local_mongod_init_js() -> str:
+    return (
+        "(async () => {"
+        "const rs = process.env.CMA_FIXTURE_MONGO_RS;"
+        "const host = process.env.CMA_FIXTURE_MONGO_HOST;"
+        "const user = process.env.CMA_FIXTURE_MONGO_USER;"
+        "const pwd = process.env.CMA_FIXTURE_MONGO_PASSWORD;"
+        "let authed = false;"
+        "try { authed = !!(await db.auth(user, pwd)); } catch (_) { authed = false; }"
+        "if (!authed) {"
+        "  try {"
+        "    await db.adminCommand({replSetInitiate: {_id: rs, members: [{_id: 0, host: host}]}});"
+        "  } catch (e) {"
+        "    if (e.code !== 23) throw e;"
+        "  }"
+        "}"
+        "const hello = await db.hello();"
+        "if (!hello.isWritablePrimary) quit(1);"
+        "if (!authed) {"
+        "  try { authed = !!(await db.auth(user, pwd)); } catch (_) { authed = false; }"
+        "}"
+        "if (!authed) {"
+        "  await db.createUser({user: user, pwd: pwd, roles: ['root']});"
+        "}"
+        "quit(0);"
+        "})();"
+    )
+
+
+def local_mongod_verify_js() -> str:
+    return (
+        "(async () => {"
+        "const rs = process.env.CMA_FIXTURE_MONGO_RS;"
+        "const user = process.env.CMA_FIXTURE_MONGO_USER;"
+        "const pwd = process.env.CMA_FIXTURE_MONGO_PASSWORD;"
+        "await db.auth(user, pwd);"
+        "const users = (await db.runCommand({connectionStatus: 1})).authInfo?.authenticatedUsers;"
+        "if (users?.length !== 1 || users[0].user !== user || users[0].db !== 'admin') quit(1);"
+        "const hello = await db.hello();"
+        "if (!hello.isWritablePrimary || hello.setName !== rs) quit(1);"
+        "quit(0);"
+        "})();"
+    )
+
+
+class DockerMongoFixture:
+    def __init__(
+        self,
+        docker_bin: str,
+        image: str,
+        docker_host: str | None,
+        timeout_seconds: int,
+        tool_path: str,
+        dirs: dict[str, Path],
+        stop_signals: StopSignals,
+    ):
+        self.docker = docker_bin
+        self.image = image
+        self.docker_host = docker_host
+        self.timeout_seconds = timeout_seconds
+        self.stop_signals = stop_signals
+        self.suffix = secrets.token_hex(12)
+        self.container = f"cma-it-mongo-{self.suffix}"
+        self.replica_set = f"cma-it-{self.suffix[:12]}"
+        self.username = "cma-fixture"
+        self.password = secrets.token_hex(24)
+        self.replica_key = secrets.token_hex(64)
+        self.base_env = {
+            "PATH": tool_path,
+            "HOME": str(dirs["home"]),
+            "TMPDIR": str(dirs["tmp"]),
+        }
+        if docker_host:
+            self.base_env["DOCKER_HOST"] = docker_host
+        self.attempted = False
+        self.start_result_known = False
+        self.started = False
+        self.uri: str | None = None
+
+    @property
+    def secrets(self) -> tuple[str, ...]:
+        return (self.password, self.replica_key)
+
+    def preflight(self) -> None:
+        result = subprocess.run(
+            [self.docker, "image", "inspect", self.image],
+            env=self.base_env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+        if result.returncode != 0:
+            detail = (result.stderr or "").strip().splitlines()
+            tail = detail[-1] if detail else f"exit {result.returncode}"
+            raise LauncherError(
+                f"Docker MongoDB prerequisite failed ({tail}). "
+                f"Ensure your local Docker daemon is running (set CMA_INTEGRATION_DOCKER_HOST=unix://... "
+                f"if using a non-default local socket) and pull the pinned image first: "
+                f"docker pull {self.image}"
+            )
+
+    def _run_container(self, command, env):
+        # Cancel a blocked Docker CLI start promptly, while leaving enough of
+        # the caller's grace to query and remove a partially created fixture.
+        deadline = time.monotonic() + 60
+        proc = subprocess.Popen(command, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                text=True, errors="replace", start_new_session=True)
+        try:
+            while True:
+                self.stop_signals.check()
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise subprocess.TimeoutExpired(command, 60)
+                try:
+                    out, err = proc.communicate(timeout=min(0.2, remaining))
+                except subprocess.TimeoutExpired:
+                    continue
+                return subprocess.CompletedProcess(command, proc.returncode, out, err)
+        finally:
+            try:
+                terminate_process_group(proc, grace_seconds=0.0)
+            finally:
+                proc.stdout.close()
+                proc.stderr.close()
+
+    def start(self) -> str:
+        self.stop_signals.check()
+        run_env = dict(self.base_env)
+        run_env.update({
+            "MONGO_INITDB_ROOT_USERNAME": self.username,
+            "MONGO_INITDB_ROOT_PASSWORD": self.password,
+            "CMA_AUTHENTICATED_REPLICA_KEY": self.replica_key,
+        })
+        entrypoint = (
+            'umask 077; '
+            'printf "%s" "$CMA_AUTHENTICATED_REPLICA_KEY" > /tmp/replica-key; '
+            'chown mongodb:mongodb /tmp/replica-key; '
+            f'exec docker-entrypoint.sh mongod --replSet {self.replica_set} '
+            '--keyFile /tmp/replica-key --wiredTigerCacheSizeGB 0.25 '
+            '--setParameter enableTestCommands=1'
+        )
+        self.attempted = True
+        run = self._run_container(
+            [
+                self.docker, "run", "--detach", "--pull=never",
+                "--name", self.container,
+                "--label", f"{LABEL_KEY}={self.suffix}",
+                "--publish", "127.0.0.1::27017",
+                "--memory", "2g", "--memory-swap", "2g",
+                "--cpus", "2", "--pids-limit", "256",
+                "--ulimit", "nofile=64000:64000",
+                "--tmpfs", "/data/db:rw,size=1073741824",
+                "--tmpfs", "/data/configdb:rw,size=16777216",
+                "--env", "MONGO_INITDB_ROOT_USERNAME",
+                "--env", "MONGO_INITDB_ROOT_PASSWORD",
+                "--env", "CMA_AUTHENTICATED_REPLICA_KEY",
+                "--entrypoint", "sh",
+                self.image, "-c", entrypoint,
+            ],
+            run_env,
+        )
+        self.start_result_known = True
+        if run.returncode != 0:
+            raise LauncherError(
+                f"Failed to start disposable MongoDB container (exit {run.returncode}): "
+                f"{(run.stderr or '').strip()}",
+                exit_code=1,
+            )
+        self.started = True
+        self.stop_signals.check()
+
+        script = docker_readiness_js(self.replica_set)
+        deadline = time.monotonic() + self.timeout_seconds
+        last_err = ""
+        while True:
+            self.stop_signals.check()
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise LauncherError(
+                    f"Disposable MongoDB container did not become ready within {self.timeout_seconds}s"
+                    + (f": {last_err}" if last_err else "."),
+                    exit_code=1,
+                )
+            try:
+                probe = subprocess.run(
+                    [
+                        self.docker, "exec", self.container,
+                        "mongosh", "--quiet",
+                        "mongodb://127.0.0.1:27017/admin?serverSelectionTimeoutMS=1000&connectTimeoutMS=1000",
+                        "--eval", script,
+                    ],
+                    env=self.base_env,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    timeout=max(1.0, min(15.0, remaining)),
+                    check=False,
+                )
+            except subprocess.TimeoutExpired:
+                last_err = "readiness probe timed out"
+            else:
+                if probe.returncode == 0:
+                    break
+                last_err = (probe.stderr or "").strip()
+            if time.monotonic() >= deadline:
+                raise LauncherError(
+                    f"Disposable MongoDB container did not become ready within {self.timeout_seconds}s"
+                    + (f": {last_err}" if last_err else "."),
+                    exit_code=1,
+                )
+            time.sleep(0.25)
+
+        self.stop_signals.check()
+        port_proc = subprocess.run(
+            [self.docker, "port", self.container, "27017/tcp"],
+            env=self.base_env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+        if port_proc.returncode != 0:
+            raise LauncherError(
+                f"Failed to inspect disposable MongoDB loopback port (exit {port_proc.returncode}).",
+                exit_code=1,
+            )
+        lines = [line.strip() for line in port_proc.stdout.splitlines() if line.strip()]
+        if len(lines) != 1:
+            raise LauncherError(
+                f"Expected one loopback port mapping from docker port, got {lines!r}.",
+                exit_code=1,
+            )
+        match = LOOPBACK_ENDPOINT_RE.fullmatch(lines[0])
+        if not match or not 1 <= int(match.group(1)) <= 65535:
+            raise LauncherError(
+                f"Refusing non-loopback MongoDB endpoint {lines[0]!r}.",
+                exit_code=1,
+            )
+        endpoint = lines[0]
+        self.uri = (
+            f"mongodb://{quote(self.username)}:{quote(self.password)}@{endpoint}"
+            "/admin?directConnection=true"
+        )
+        return self.uri
+
+    def stop(self) -> bool:
+        if not self.attempted:
+            return True
+        listing = subprocess.run(
+            [self.docker, "container", "ls", "--all", "--filter", f"name={self.container}",
+             "--format", "{{.Names}}"],
+            env=self.base_env,
+            capture_output=True,
+            text=True,
+            timeout=self.stop_signals.cleanup_timeout(15),
+            check=False,
+        )
+        if listing.returncode != 0:
+            diag(f"Could not verify disposable container presence: {(listing.stderr or '').strip()}", self.secrets)
+            return False
+        if self.container not in listing.stdout.splitlines():
+            if not self.start_result_known:
+                diag(f"Could not verify disposable MongoDB cleanup for {self.container} after an interrupted start.")
+                return False
+            if not self.started:
+                return True
+            diag(f"Disposable container {self.container} disappeared before verified cleanup.")
+            return False
+        label = subprocess.run(
+            [
+                self.docker, "inspect",
+                "--format", f'{{{{index .Config.Labels "{LABEL_KEY}"}}}}',
+                self.container,
+            ],
+            env=self.base_env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=self.stop_signals.cleanup_timeout(15),
+            check=False,
+        )
+        if label.returncode != 0 or label.stdout.strip() != self.suffix:
+            diag(
+                f"Refusing cleanup of container {self.container}: "
+                "ownership label did not match this fixture."
+            )
+            return False
+        rm = subprocess.run(
+            [self.docker, "rm", "--force", "--volumes", self.container],
+            env=self.base_env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=self.stop_signals.cleanup_timeout(30),
+            check=False,
+        )
+        if rm.returncode != 0:
+            diag(
+                f"Failed to remove disposable container {self.container}: {(rm.stderr or '').strip()}",
+                self.secrets,
+            )
+            return False
+        return True
+
+
+class LocalMongodFixture:
+    def __init__(
+        self,
+        mongod_bin: str,
+        mongosh_bin: str,
+        timeout_seconds: int,
+        tool_path: str,
+        root: Path,
+        dirs: dict[str, Path],
+        stop_signals: StopSignals,
+    ):
+        self.mongod = mongod_bin
+        self.mongosh = mongosh_bin
+        self.timeout_seconds = timeout_seconds
+        self.stop_signals = stop_signals
+        self.suffix = secrets.token_hex(12)
+        self.replica_set = f"cma-it-{self.suffix[:12]}"
+        self.username = "cma-fixture"
+        self.password = secrets.token_hex(24)
+        self.replica_key = secrets.token_hex(64)
+        self.root = root
+        self.dirs = dirs
+        self.base_env = {
+            "PATH": tool_path,
+            "HOME": str(dirs["home"]),
+            "CFFIXED_USER_HOME": str(dirs["home"]),
+            "TMPDIR": str(dirs["tmp"]),
+        }
+        self.server: subprocess.Popen[bytes] | None = None
+        self.mongod_log = root / "mongod.log"
+        self.startup_log = root / "mongod-startup.log"
+        self.uri: str | None = None
+
+    @property
+    def secrets(self) -> tuple[str, ...]:
+        return (self.password, self.replica_key)
+
+    def preflight(self) -> None:
+        # Both binaries were already verified executable during configuration.
+        return
+
+    def _listener_ready(self, port: int) -> bool:
+        if not self.mongod_log.is_file():
+            return False
+        lines = self.mongod_log.read_text(encoding="utf-8", errors="replace").splitlines()[-40:]
+        for line in lines:
+            try:
+                record = json.loads(line)
+            except ValueError:
+                continue
+            if (
+                isinstance(record, dict)
+                and record.get("msg") == "Waiting for connections"
+                and isinstance(record.get("attr"), dict)
+                and record["attr"].get("port") == port
+            ):
+                return self.server is not None and self.server.poll() is None
+        return False
+
+    def _dump_logs(self) -> None:
+        for path in (self.startup_log, self.mongod_log):
+            if not path.is_file():
+                continue
+            tail = path.read_text(encoding="utf-8", errors="replace").splitlines()[-20:]
+            for line in tail:
+                diag(f"{path.name}: {line}", self.secrets)
+
+    def start(self) -> str:
+        self.stop_signals.check()
+        dbpath = self.root / "db"
+        dbpath.mkdir(mode=0o700, exist_ok=True)
+        keyfile = self.root / "rs-key"
+        fd = os.open(keyfile, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            os.write(fd, (self.replica_key + "\n").encode("ascii"))
+        finally:
+            os.close(fd)
+        keyfile.chmod(0o600)
+
+        port = allocate_loopback_port()
+        with self.startup_log.open("wb") as startup:
+            self.server = subprocess.Popen(
+                [
+                    self.mongod,
+                    "--dbpath", str(dbpath),
+                    "--bind_ip", "127.0.0.1",
+                    "--port", str(port),
+                    "--nounixsocket",
+                    "--replSet", self.replica_set,
+                    "--keyFile", str(keyfile),
+                    "--setParameter", "enableTestCommands=1",
+                    "--wiredTigerCacheSizeGB", "0.25",
+                    "--logpath", str(self.mongod_log),
+                ],
+                cwd=self.root,
+                env=self.base_env,
+                stdout=startup,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+            )
+
+        deadline = time.monotonic() + self.timeout_seconds
+        while not self._listener_ready(port):
+            self.stop_signals.check()
+            if self.server.poll() is not None:
+                self._dump_logs()
+                raise LauncherError(
+                    f"Local mongod exited early with status {self.server.returncode}.",
+                    exit_code=1,
+                )
+            if time.monotonic() >= deadline:
+                self._dump_logs()
+                raise LauncherError(
+                    f"Local mongod did not start listening on 127.0.0.1:{port} within {self.timeout_seconds}s.",
+                    exit_code=1,
+                )
+            time.sleep(0.1)
+
+        shell_env = dict(self.base_env)
+        shell_env.update({
+            "CMA_FIXTURE_MONGO_RS": self.replica_set,
+            "CMA_FIXTURE_MONGO_HOST": f"127.0.0.1:{port}",
+            "CMA_FIXTURE_MONGO_USER": self.username,
+            "CMA_FIXTURE_MONGO_PASSWORD": self.password,
+        })
+        base_uri = (
+            f"mongodb://127.0.0.1:{port}/admin"
+            "?directConnection=true&serverSelectionTimeoutMS=1000&connectTimeoutMS=1000"
+        )
+
+        for label, js in (("initialize", local_mongod_init_js()), ("verify", local_mongod_verify_js())):
+            last_err = ""
+            while True:
+                self.stop_signals.check()
+                if self.server.poll() is not None:
+                    self._dump_logs()
+                    raise LauncherError(
+                        f"Local mongod exited during {label} with status {self.server.returncode}.",
+                        exit_code=1,
+                    )
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    self._dump_logs()
+                    raise LauncherError(
+                        f"Local mongod failed to {label} within {self.timeout_seconds}s"
+                        + (f": {last_err}" if last_err else "."),
+                        exit_code=1,
+                    )
+                try:
+                    probe = subprocess.run(
+                        [self.mongosh, "--quiet", "--norc", base_uri, "--eval", js],
+                        env=shell_env,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.PIPE,
+                        text=True,
+                        timeout=max(1.0, min(15.0, remaining)),
+                        check=False,
+                    )
+                except subprocess.TimeoutExpired:
+                    last_err = f"{label} probe timed out"
+                else:
+                    if probe.returncode == 0:
+                        break
+                    last_err = (probe.stderr or "").strip()
+                if time.monotonic() >= deadline:
+                    self._dump_logs()
+                    raise LauncherError(
+                        f"Local mongod failed to {label} within {self.timeout_seconds}s"
+                        + (f": {last_err}" if last_err else "."),
+                        exit_code=1,
+                    )
+                time.sleep(0.25)
+
+        if self.server.poll() is not None:
+            self._dump_logs()
+            raise LauncherError(
+                f"Local mongod exited immediately after readiness with status {self.server.returncode}.",
+                exit_code=1,
+            )
+
+        self.uri = (
+            f"mongodb://{quote(self.username)}:{quote(self.password)}@127.0.0.1:{port}"
+            "/admin?directConnection=true"
+        )
+        return self.uri
+
+    def stop(self) -> bool:
+        if self.server is None:
+            return True
+        terminate_process_group(self.server, grace_seconds=20.0)
+        return self.server.poll() is not None
+
+
+def validate_web_and_browser(incoming: dict[str, str], tool_path: str, build_options: list[str]) -> str | None:
+    browser_raw = incoming.get("CMA_INTEGRATION_BROWSER", "").strip()
+    web_raw = incoming.get("CMA_INTEGRATION_WEB_DIR", "").strip()
+
+    browser: str | None = None
+    if browser_raw:
+        browser = require_executable_path(browser_raw, "CMA_INTEGRATION_BROWSER")
+
+    if web_raw:
+        candidate = Path(web_raw)
+        if not candidate.is_absolute() or not candidate.is_dir():
+            raise LauncherError("CMA_INTEGRATION_WEB_DIR must be an existing absolute directory.")
+        workspace = Path.cwd().resolve()
+        manifest = Path("Cargo.toml")
+        if "--manifest-path" in build_options:
+            manifest = Path(build_options[build_options.index("--manifest-path") + 1])
+        if manifest.resolve() != workspace / "Cargo.toml":
+            raise LauncherError("Web fixtures require the checkout's workspace manifest.")
+        checkout_web = workspace.parent / "web"
+        if candidate.resolve() != checkout_web:
+            raise LauncherError(f"CMA_INTEGRATION_WEB_DIR must be the checkout's web directory: {checkout_web}")
+        if not (candidate / "dist/index.html").is_file():
+            raise LauncherError(
+                f"Built web assets missing at {candidate / 'dist/index.html'}. "
+                "Prepare web/ first: cd web && npm ci && npm run build"
+            )
+        if not (candidate / "node_modules/@playwright/test/cli.js").is_file():
+            raise LauncherError(
+                f"Playwright CLI missing at {candidate / 'node_modules/@playwright/test/cli.js'}. "
+                "Install web dependencies first: cd web && npm ci"
+            )
+        for asset in (candidate / "dist/index.html", candidate / "node_modules/@playwright/test/cli.js"):
+            if not asset.resolve().is_relative_to(checkout_web):
+                raise LauncherError(f"Web fixture asset must resolve within the checkout's web directory: {asset}")
+        resolve_tool("", "node", tool_path, "node", "Install Node.js and ensure node is on PATH.")
+        resolve_tool("", "npm", tool_path, "npm", "Install npm and ensure npm is on PATH.")
+        if not browser:
+            raise LauncherError(
+                "CMA_INTEGRATION_WEB_DIR requires CMA_INTEGRATION_BROWSER to point to an executable "
+                "Chromium/Chrome binary (private HOME cannot rely on an implicit user browser cache)."
+            )
+    return browser
+
+
+def helper_build_options(command: list[str], *, exact_sources: bool) -> list[str]:
+    # Use the same Cargo source and output selection as the supplied nextest run.
+    shared = {"--manifest-path": "--manifest-path", "--target": "--target",
+              "--target-dir": "--target-dir", "--cargo-profile": "--profile", "--config": "--config"}
+    prebuilt = {"--archive-file", "--binaries-metadata", "--cargo-metadata",
+                "--workspace-remap", "--target-dir-remap"}
+    options = iter(command[3:])
+    build: list[str] = []
+    for option in options:
+        if option == "--":
+            break
+        name, inline, value = option.partition("=")
+        if exact_sources and name in prebuilt:
+            raise LauncherError(f"Nextest {name} cannot select source for web fixtures or helper builds.")
+        if name in shared:
+            if name == "--manifest-path" and name in build:
+                raise LauncherError("Expected at most one nextest --manifest-path.")
+            value = value if inline else next(options, "")
+            if not value or value.startswith("--"):
+                raise LauncherError(f"Expected a value for nextest {name}.")
+            build.extend((shared[name], value))
+        elif option in ("--release", "--offline", "--frozen"):
+            build.append(option)
+        elif option == "-r":
+            build.append("--release")
+    return build
+
+
+def helper_package_id(
+    cargo_bin: str, package: str, options: list[str], env: dict[str, str], stop_signals: StopSignals | None,
+) -> str:
+    # Ask the same Cargo to resolve the package in the same workspace. Target
+    # and output options apply only to the build.
+    cmd = [cargo_bin, "pkgid", "--locked", package]
+    remaining = iter(options)
+    for option in remaining:
+        if option in ("--manifest-path", "--config"):
+            cmd.extend((option, next(remaining)))
+        elif option in ("--offline", "--frozen"):
+            cmd.append(option)
+    with tempfile.TemporaryFile(dir=env["TMPDIR"]) as receipt:
+        rc = run_forwarded_command(cmd, env, stdout_destination=receipt, stop_signals=stop_signals)
+        if rc:
+            raise LauncherError(f"Cargo pkgid failed (exit {rc}) for helper package {package!r}.", exit_code=rc)
+        receipt.seek(0)
+        try:
+            lines = receipt.read().decode("utf-8").splitlines()
+        except UnicodeDecodeError as error:
+            raise LauncherError(f"Invalid Cargo package ID for helper package {package!r}.", exit_code=1) from error
+    if len(lines) != 1 or not lines[0] or lines[0].strip() != lines[0]:
+        raise LauncherError(f"Expected one Cargo package ID for helper package {package!r}.", exit_code=1)
+    return lines[0]
+
+
+def helper_artifact(
+    receipt, binary: str, status: int, stop_signals: StopSignals | None = None,
+) -> tuple[Path, object]:
+    artifacts: list[tuple[Path, object]] = []
+
+    def forward(data):
+        try:
+            # The helper is already reaped. Replay its diagnostics from the
+            # receipt, allowing slow consumers five seconds without progress.
+            _write_diagnostic_bytes(data, stall_timeout=5.0, stop_signals=stop_signals)
+        except OSError as error:
+            if stop_signals is not None:
+                stop_signals.check()
+            raise LauncherError(f"Helper binary diagnostic forwarding was incomplete for {binary}: {error}",
+                                exit_code=status or 125) from error
+
+    for line in receipt:
+        if stop_signals is not None:
+            stop_signals.check()
+        try:
+            row = json.loads(line)
+        except ValueError:
+            forward(line)
+            continue
+        if not isinstance(row, dict):
+            continue
+        if row.get("reason") == "compiler-message":
+            message = row.get("message")
+            rendered = message.get("rendered") if isinstance(message, dict) else None
+            if isinstance(rendered, str):
+                forward(rendered.encode("utf-8", errors="backslashreplace"))
+        if row.get("reason") == "compiler-artifact":
+            target = row.get("target")
+            executable = row.get("executable")
+            if (isinstance(target, dict) and target.get("name") == binary and target.get("kind") == ["bin"]
+                    and isinstance(executable, str)):
+                artifacts.append((Path(executable), row.get("package_id")))
+    if status:
+        raise LauncherError(f"Helper binary build failed (exit {status}) for {binary}.", exit_code=status)
+    if len(artifacts) != 1:
+        raise LauncherError(f"Expected one Cargo executable artifact for helper binary {binary!r}.", exit_code=1)
+    output_bin, package_id = artifacts.pop()
+    if not output_bin.is_absolute() or not output_bin.is_file() or not os.access(output_bin, os.X_OK):
+        raise LauncherError("Built helper binary missing or not executable.", exit_code=1)
+    return output_bin, package_id
+
+
+def build_helper_binaries(
+    cargo_bin: str,
+    specs: list[tuple[str | None, str, str, list[str]]],
+    env: dict[str, str],
+    options: list[str],
+    stop_signals: StopSignals | None = None,
+) -> dict[str, str]:
+    built_env: dict[str, str] = {}
+    outputs: dict[Path, tuple[str, str, frozenset[str]]] = {}
+    for env_name, package, binary, features in specs:
+        cmd = [cargo_bin, "build", "--locked", "-p", package, "--bin", binary,
+               "--message-format=json-render-diagnostics", *options]
+        if features:
+            cmd.extend(["--features", ",".join(features)])
+        with tempfile.TemporaryFile(dir=env["TMPDIR"]) as receipt:
+            rc = run_forwarded_command(cmd, env, stdout_destination=receipt, stop_signals=stop_signals)
+            receipt.seek(0)
+            output_bin, package_id = helper_artifact(receipt, binary, rc, stop_signals)
+        if package_id != helper_package_id(cargo_bin, package, options, env, stop_signals):
+            raise LauncherError(f"Cargo artifact for helper {binary!r} must belong to package {package!r}.",
+                                exit_code=1)
+        # A later build can replace a verified executable at the same path.
+        selection = (package, binary, frozenset(features))
+        for path, previous in outputs.items():
+            if previous != selection and output_bin.samefile(path):
+                raise LauncherError(
+                    f"Helper builds {previous[0]}:{previous[1]} and {package}:{binary} share an executable "
+                    f"at {output_bin}. Use distinct binary names for different packages or feature sets.",
+                    exit_code=1,
+                )
+        outputs[output_bin] = selection
+        if env_name:
+            built_env[env_name] = str(output_bin)
+    return built_env
+
+
+def parse_invocation(argv: list[str], tool_path: str) -> tuple[str, str, list[str]]:
+    if len(argv) == 2 and argv[1] in ("-h", "--help"):
+        sys.stdout.write(USAGE)
+        sys.stdout.flush()
+        raise SystemExit(0)
+    if len(argv) < 4 or argv[2] != "nextest" or argv[3] not in ("list", "run"):
+        raise LauncherError(
+            "Expected invocation: integration-runner <cargo> nextest <list|run> [args...]."
+        )
+    cargo_arg = argv[1]
+    if "/" in cargo_arg:
+        require_executable_path(cargo_arg, "cargo executable")
+    else:
+        resolve_tool("", cargo_arg, tool_path, "cargo executable", "Ensure cargo is on PATH.")
+    return cargo_arg, argv[3], list(argv[1:])
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = sys.argv if argv is None else argv
+    incoming = dict(os.environ)
+    tool_path = incoming.get("PATH", "")
+
+    stop_signals = StopSignals()
+    old_term = signal.signal(signal.SIGTERM, stop_signals.record)
+    old_int = signal.signal(signal.SIGINT, stop_signals.record)
+
+    secrets_to_scrub: tuple[str, ...] = ()
+    try:
+        cargo_bin, action, command = parse_invocation(args, tool_path)
+        backend = incoming.get("CMA_INTEGRATION_MONGO_BACKEND", "docker").strip() or "docker"
+        if backend not in ("docker", "mongod"):
+            raise LauncherError(
+                "Unsupported CMA_INTEGRATION_MONGO_BACKEND; expected 'docker' or 'mongod'."
+            )
+        timeout_seconds = parse_timeout(incoming.get("CMA_INTEGRATION_MONGO_TIMEOUT", "").strip())
+        build_specs = parse_build_bins(incoming.get("CMA_INTEGRATION_BUILD_BINS", ""))
+        exact_sources = bool(build_specs or incoming.get("CMA_INTEGRATION_WEB_DIR", "").strip())
+        build_options = helper_build_options(command, exact_sources=exact_sources) if action == "run" else []
+        browser = validate_web_and_browser(incoming, tool_path, build_options)
+        test_bins = parse_test_bins(incoming.get("CMA_INTEGRATION_TEST_BINS", ""))
+
+        build_env_names = {env_name for env_name, _, _, _ in build_specs if env_name}
+        overlap = build_env_names & set(test_bins)
+        if overlap:
+            raise LauncherError(
+                f"Environment variables defined in both CMA_INTEGRATION_BUILD_BINS and "
+                f"CMA_INTEGRATION_TEST_BINS: {sorted(overlap)}"
+            )
+
+        if backend == "docker":
+            docker_bin = resolve_tool(
+                incoming.get("CMA_INTEGRATION_DOCKER", "").strip(),
+                "docker",
+                tool_path,
+                "CMA_INTEGRATION_DOCKER",
+                "Install Docker or use CMA_INTEGRATION_MONGO_BACKEND=mongod with local mongod and mongosh.",
+            )
+            image = incoming.get("CMA_INTEGRATION_MONGO_IMAGE", "").strip() or DEFAULT_MONGO_IMAGE
+            if not DIGEST_IMAGE_RE.fullmatch(image):
+                raise LauncherError(
+                    "CMA_INTEGRATION_MONGO_IMAGE must be digest-pinned (@sha256:...)."
+                )
+            docker_host = parse_docker_host(incoming.get("CMA_INTEGRATION_DOCKER_HOST", "").strip())
+        else:
+            mongod_bin = resolve_tool(
+                incoming.get("CMA_INTEGRATION_MONGOD", "").strip(),
+                "mongod",
+                tool_path,
+                "CMA_INTEGRATION_MONGOD",
+                "Install MongoDB Server (mongod) or set CMA_INTEGRATION_MONGOD.",
+            )
+            mongosh_bin = resolve_tool(
+                incoming.get("CMA_INTEGRATION_MONGOSH", "").strip(),
+                "mongosh",
+                tool_path,
+                "CMA_INTEGRATION_MONGOSH",
+                "Install MongoDB Shell (mongosh) or set CMA_INTEGRATION_MONGOSH.",
+            )
+
+        temp_parent = str(Path(incoming["TMPDIR"]).resolve()) if incoming.get("TMPDIR") else None
+        with tempfile.TemporaryDirectory(prefix="cma-it-", dir=temp_parent) as raw_root:
+            root = Path(raw_root).resolve()
+            root.chmod(0o700)
+            dirs = make_isolated_dirs(root)
+            child_env = build_base_child_env(incoming, dirs)
+
+            if backend == "docker":
+                mongo: DockerMongoFixture | LocalMongodFixture = DockerMongoFixture(
+                    docker_bin, image, docker_host, timeout_seconds, tool_path, dirs, stop_signals
+                )
+            else:
+                mongo = LocalMongodFixture(
+                    mongod_bin, mongosh_bin, timeout_seconds, tool_path, root, dirs, stop_signals
+                )
+            secrets_to_scrub = mongo.secrets
+            mongo.preflight()
+            stop_signals.check()
+
+            if action == "list":
+                rc = run_forwarded_command(command, child_env, stop_signals=stop_signals)
+            else:
+                built_env = build_helper_binaries(cargo_bin, build_specs, child_env, build_options, stop_signals)
+                child_env.update(built_env)
+                child_env.update(test_bins)
+                if browser:
+                    child_env["CMA_E2E_BROWSER_PATH"] = browser
+                    child_env["CHROME_PATH"] = browser
+                    child_env["CMA_BOT_BROWSER_PORT"] = str(allocate_loopback_port())
+
+                try:
+                    stop_signals.check()
+                    uri = mongo.start()
+                    for var in MONGO_URI_VARS:
+                        child_env[var] = uri
+                    rc = run_forwarded_command(command, child_env, secrets_to_scrub=secrets_to_scrub,
+                                               stop_signals=stop_signals)
+                finally:
+                    error = sys.exc_info()[1]
+                    try:
+                        cleanup_ok = mongo.stop()
+                    except Exception as err:
+                        diag(f"Disposable MongoDB cleanup raised an error: {err}", secrets_to_scrub)
+                        cleanup_ok = False
+                    if not cleanup_ok:
+                        if error and not isinstance(error, SignalStop):
+                            diag(str(error), secrets_to_scrub)
+                        raise LauncherError("Disposable MongoDB cleanup could not be verified.", exit_code=125)
+        stop_signals.check()
+        return rc
+    except SignalStop as stop:
+        return 128 + stop.signum
+    except LauncherError as error:
+        diag(str(error), secrets_to_scrub)
+        if error.exit_code != 125 and stop_signals.signum is not None:
+            return 128 + stop_signals.signum
+        return error.exit_code
+    except subprocess.SubprocessError as error:
+        diag(f"Subprocess error: {error}", secrets_to_scrub)
+        return 1
+    except OSError as error:
+        diag(f"OS error: {error}", secrets_to_scrub)
+        return 1
+    finally:
+        signal.signal(signal.SIGTERM, old_term)
+        signal.signal(signal.SIGINT, old_int)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

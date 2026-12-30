@@ -1,0 +1,342 @@
+use super::*;
+use crate::profiles::WorkspaceProfileRef;
+use crate::sandbox::lifecycle_test_support::sandbox;
+use crate::sandbox::store::workspace_worker::tests::{bind_home, workspace};
+use crate::WorkspaceProfileId;
+use std::time::{Duration, SystemTime};
+
+struct ClaimFixture {
+    store: InMemorySandboxStore,
+    parent: Sandbox,
+    proposed: Workspace,
+    start: SystemTime,
+}
+
+impl ClaimFixture {
+    async fn new(admitted: bool) -> Self {
+        let store = InMemorySandboxStore::default();
+        let mut parent = sandbox();
+        parent.revision = 1;
+        bind_home(&mut parent);
+        let runtime = parent.runtime.as_mut().unwrap();
+        runtime.boot_id = Some("a".repeat(32));
+        runtime.provision_generation = Some(1);
+        store.create_sandbox(parent.clone()).await.unwrap();
+        let mut proposed = workspace(
+            &parent,
+            WorkspaceProfileRef {
+                id: WorkspaceProfileId("wkp_claim_contract".into()),
+                revision: 1,
+            },
+        );
+        let start = SystemTime::now();
+        let at = crate::rfc3339_at(start);
+        proposed.origin = WorkspaceOrigin::Manual;
+        proposed.profile.digest =
+            crate::profiles::content_digest(&proposed.profile.content).unwrap();
+        proposed.work.execution = Some(Default::default());
+        proposed.work.ready_at = at.clone();
+        if admitted {
+            assert_eq!(
+                store
+                    .admit_workspace(WorkspaceAdmission {
+                        workspace: proposed.clone(),
+                        binding: None,
+                        kind: WorkspaceAdmissionKind::Manual,
+                        event_at: at,
+                    })
+                    .await
+                    .unwrap(),
+                WorkspaceAdmissionResult::Created(proposed.clone())
+            );
+            parent = store.get_sandbox(&parent.id).await.unwrap().unwrap();
+        } else {
+            store.create_workspace(proposed.clone()).await.unwrap();
+        }
+        Self {
+            store,
+            parent,
+            proposed,
+            start,
+        }
+    }
+
+    fn at(&self, offset: u64) -> String {
+        crate::rfc3339_at(self.start + Duration::from_secs(offset))
+    }
+
+    fn scope<'a>(&self, member: &'a str, buckets: &'a [u16]) -> WorkScope<'a> {
+        WorkScope {
+            member_instance_id: member,
+            protocol: PROTOCOL_VERSION,
+            buckets,
+            placement_revision: 11,
+        }
+    }
+
+    async fn claim(
+        &self,
+        member: &str,
+        candidate: &ScopedCandidate<Workspace>,
+        at: u64,
+        until: u64,
+    ) -> Result<Option<Workspace>, SandboxStoreError> {
+        self.store
+            .claim_workspace_work_in(
+                &self.scope(member, &[candidate.shard_id]),
+                candidate,
+                self.at(at),
+                self.at(until),
+            )
+            .await
+    }
+
+    async fn due(&self, at: u64) -> Vec<ScopedCandidate<Workspace>> {
+        self.store
+            .due_workspace_work_in(
+                &self.scope(
+                    "member-a",
+                    &[crate::sandbox_shard_id(self.parent.id.as_str())],
+                ),
+                &self.at(at),
+                None,
+                10,
+            )
+            .await
+            .unwrap()
+            .candidates
+    }
+
+    async fn events(&self) -> Vec<SandboxEvent> {
+        self.store
+            .sandbox_events(&self.parent.id, 0, 10)
+            .await
+            .unwrap()
+    }
+
+    async fn row(&self) -> Workspace {
+        self.store
+            .get_workspace(&self.proposed.id)
+            .await
+            .unwrap()
+            .unwrap()
+    }
+
+    fn operation(&self) -> ActiveOpLease {
+        self.store.lock().workspace_effects[&self.proposed.id]
+            .lease
+            .clone()
+    }
+}
+
+#[tokio::test]
+async fn create_workspace_claim_orders_through_memory_store() {
+    // Breadth by renewal prefix, then by which member gets the first eligible
+    // claim. Replay each trace against fresh production state.
+    for renewed in [false, true] {
+        for next_member in ["member-a", "member-b"] {
+            let f = ClaimFixture::new(true).await;
+            let admission = f.operation();
+            assert_eq!(admission.op_fence, 1);
+            assert_eq!(admission.originating_fence(), 1);
+            assert_eq!(admission.owner_member, "workspace-admission");
+            let initial = f.due(0).await.remove(0);
+            let events = f.events().await;
+            let first = f.claim("member-a", &initial, 0, 15).await.unwrap().unwrap();
+            let (lease, origin) = f.store.workspace_operation(&first).await.unwrap();
+            assert_eq!(first.revision, 2);
+            assert_eq!(first.work.lease.as_ref().unwrap().fence, 1);
+            assert_eq!(lease.owner_member, "member-a");
+            assert_eq!(lease.op_fence, 2);
+            assert_eq!(origin, 1);
+            assert_eq!(lease.op_id, "workspace:wks_provisioning:create");
+            assert_eq!(lease.deadline_at_ms, admission.lease_until_ms + 180_000);
+            f.store
+                .pin_workspace_effect_target(&first, &lease, &f.parent, &[])
+                .await
+                .unwrap();
+            let pin = f.store.lock().workspace_effects[&first.id]
+                .target
+                .clone()
+                .unwrap();
+            let expiry = if renewed {
+                assert_eq!(
+                    f.store
+                        .renew_workspace_work(&first, &f.at(2), &f.at(17))
+                        .await
+                        .unwrap(),
+                    Some(f.at(7))
+                );
+                assert_eq!(f.row().await.revision, 2);
+                assert_eq!(f.operation().op_fence, 2);
+                7
+            } else {
+                5
+            };
+            let held = f.row().await;
+            assert_eq!(held.work.lease.as_ref().unwrap().expires_at, f.at(expiry));
+            assert!(f.due(expiry - 1).await.is_empty());
+            let current_lease = f.operation();
+            assert_eq!(
+                f.claim(next_member, &initial, expiry, 20).await.unwrap(),
+                None
+            );
+            assert_eq!(f.row().await, held);
+            assert_eq!(f.operation(), current_lease);
+            let due = f.due(expiry).await.remove(0);
+            let successor = f
+                .claim(next_member, &due, expiry, 20)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(f.claim("member-b", &due, expiry, 20).await.unwrap(), None);
+            assert_eq!(successor.revision, 3);
+            let work = successor.work.lease.as_ref().unwrap();
+            assert_eq!(work.fence, 2);
+            assert_eq!(work.holder, next_member);
+            assert_eq!(work.expires_at, f.at(expiry + 5));
+            assert_eq!(successor.profile, first.profile);
+            assert_eq!(successor.source, first.source);
+            let (next, origin) = f.store.workspace_operation(&successor).await.unwrap();
+            assert_eq!(next.op_fence, 3);
+            assert_eq!(next.owner_member, next_member);
+            assert_eq!(origin, 1);
+            assert_eq!(next.deadline_at_ms, lease.deadline_at_ms);
+            assert_eq!(next.op_id, lease.op_id);
+            assert_eq!(
+                next.effect_keys(first.id.as_str())
+                    .supervisor_operation_key("initialize-workspace"),
+                lease
+                    .effect_keys(first.id.as_str())
+                    .supervisor_operation_key("initialize-workspace")
+            );
+            assert!(f.store.lock().workspace_effects[&first.id].target.as_ref() == Some(&pin));
+            assert_eq!(
+                f.store
+                    .renew_workspace_work(&first, &f.at(expiry + 1), &f.at(20))
+                    .await
+                    .unwrap(),
+                None
+            );
+            let mut stale = first.clone();
+            stale.resolved_commit = Some("b".repeat(40));
+            assert_eq!(
+                f.store
+                    .publish_workspace_initialization(
+                        &first,
+                        &f.parent,
+                        &lease,
+                        stale,
+                        &f.at(expiry)
+                    )
+                    .await,
+                Err(SandboxStoreError::Conflict)
+            );
+            assert_eq!(f.row().await, successor);
+            assert_eq!(f.operation(), next);
+            assert_eq!(f.events().await, events);
+            assert_eq!(
+                f.store.get_sandbox(&f.parent.id).await.unwrap(),
+                Some(f.parent.clone())
+            );
+
+            let mut initialized = successor.clone();
+            initialized.resolved_commit = Some("b".repeat(40));
+            // Use the current ordinary claim, owner and target. The numbered
+            // write fence alone makes this otherwise valid publication stale.
+            let mut old_fence = next.clone();
+            old_fence.op_fence = lease.op_fence;
+            assert_eq!(
+                f.store
+                    .publish_workspace_initialization(
+                        &successor,
+                        &f.parent,
+                        &old_fence,
+                        initialized.clone(),
+                        &f.at(expiry),
+                    )
+                    .await,
+                Err(SandboxStoreError::Conflict)
+            );
+            assert_eq!(f.row().await, successor);
+            assert_eq!(f.operation(), next);
+            assert_eq!(f.events().await, events);
+            let ready = f
+                .store
+                .publish_workspace_initialization(
+                    &successor,
+                    &f.parent,
+                    &next,
+                    initialized,
+                    &f.at(expiry),
+                )
+                .await
+                .unwrap();
+            assert_eq!(ready.status, WorkspaceStatus::Ready);
+            assert_eq!(ready.revision, 4);
+            assert!(ready.work.lease.is_none());
+            assert_eq!(f.row().await, ready);
+            assert!(f.due(expiry + 5).await.is_empty());
+            let published = f.events().await;
+            assert_eq!(&published[..events.len()], events.as_slice());
+            assert_eq!(published.len(), events.len() + 1);
+            assert_eq!(
+                published.last().unwrap().kind,
+                SandboxEventKind::WorkspaceReady {
+                    workspace_id: first.id,
+                    resolved_commit: "b".repeat(40),
+                }
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn create_workspace_live_memory_claim_resumes_only_the_same_member() {
+    let f = ClaimFixture::new(false).await;
+    let initial = f.due(0).await.remove(0);
+    let first = f.claim("member-a", &initial, 0, 2).await.unwrap().unwrap();
+    let (lease, origin) = f.store.workspace_operation(&first).await.unwrap();
+    assert_eq!(lease.op_fence, 1);
+    assert_eq!(origin, 1);
+    let due = f.due(2).await.remove(0);
+    assert_eq!(f.claim("member-b", &due, 2, 15).await.unwrap(), None);
+    assert_eq!(f.row().await, first);
+    assert_eq!(f.operation(), lease);
+    let resumed = f.claim("member-a", &due, 2, 15).await.unwrap().unwrap();
+    assert_eq!(resumed.revision, 3);
+    let work = resumed.work.lease.unwrap();
+    assert_eq!(work.fence, 2);
+    assert_eq!(work.expires_at, f.at(5));
+    assert_eq!(f.operation(), lease);
+}
+
+#[tokio::test]
+async fn create_workspace_memory_declines_before_lease_conflict_and_commits_neither_lease() {
+    let f = ClaimFixture::new(true).await;
+    let candidate = f.due(0).await.remove(0);
+    {
+        let mut state = f.store.lock();
+        state
+            .workspace_effects
+            .get_mut(&f.proposed.id)
+            .unwrap()
+            .lease
+            .op_fence = i64::MAX as u64;
+        state.sandboxes.get_mut(&f.parent.id).unwrap().status = SandboxStatus::Rotating;
+    }
+    let before = f.operation();
+    let events = f.events().await;
+    assert_eq!(f.claim("member-a", &candidate, 0, 15).await.unwrap(), None);
+    f.store
+        .lock()
+        .sandboxes
+        .insert(f.parent.id.clone(), f.parent.clone());
+    assert_eq!(
+        f.claim("member-a", &candidate, 0, 15).await,
+        Err(SandboxStoreError::Conflict)
+    );
+    assert_eq!(f.row().await, f.proposed);
+    assert_eq!(f.operation(), before);
+    assert_eq!(f.events().await, events);
+}

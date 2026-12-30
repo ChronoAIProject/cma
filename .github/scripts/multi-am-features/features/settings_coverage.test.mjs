@@ -49,8 +49,8 @@ test('settings mapping retains the original API-only acceptance steps and remain
 
 test('reset oracle follows independently pinned platform defaults and the public projection', async () => {
   const platform = await read('../../../../api/crates/layer2-core/src/platform.rs');
-  const body = await read('../../../../api/crates/layer1-public/src/rest/admin/settings/body.rs');
-  const reset = await read('../../../../api/crates/layer1-public/src/rest/admin/settings.rs');
+  const body = await read('../../../../api/crates/cma-api-rest/src/rest/admin/settings/body.rs');
+  const reset = await read('../../../../api/crates/cma-api-rest/src/rest/admin/settings.rs');
   assert.match(reset, /body.expected_revision,\s*&PlatformSettings::default\(\)/);
   for (const [kind, prefix] of [['sandbox', 'sbp'], ['workspace', 'wkp'], ['agent', 'agp']]) {
     assert.match(platform, new RegExp(`DEFAULT_${kind.toUpperCase()}_PROFILE_ID: &str = "${prefix}_default_v2"`));

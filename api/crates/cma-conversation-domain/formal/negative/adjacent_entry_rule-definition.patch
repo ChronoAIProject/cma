@@ -1,0 +1,8 @@
+--- a/src/checkpoint/input_spec.rs
++++ b/src/checkpoint/input_spec.rs
+@@ -1,4 +1,4 @@
+ verus! {
+ pub open spec fn adjacent_entry_rule(expected: Option<u64>, sequence: u64, result: bool) -> bool {
+-    result == (expected.is_none() || expected == Some(sequence))
++    result == (expected.is_none() || expected == Some(sequence) || sequence == 0)
+ }

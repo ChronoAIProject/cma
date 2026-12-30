@@ -1,0 +1,7 @@
+--- a/src/failpoint.rs
++++ b/src/failpoint.rs
+@@ -67,3 +67,3 @@
+         name if name == ReconcileBeforeProviderWrite.as_str() => Some(ReconcileBeforeProviderWrite),
+-        name if name == LaneBeforePromote.as_str() => Some(LaneBeforePromote),
++        name if name == LaneBeforePromote.as_str() => None,
+         _ => None,

@@ -1,0 +1,7 @@
+--- a/src/evidence_rules.rs
++++ b/src/evidence_rules.rs
+@@ -186,3 +186,3 @@
+ pub(crate) fn ascii_alphanumeric(byte: u8) -> bool {
+-    matches!(byte, b'0'..=b'9' | b'A'..=b'Z' | b'a'..=b'z')
++    matches!(byte, b'0'..=b'9' | b'A'..=b'[' | b'a'..=b'z')
+ }

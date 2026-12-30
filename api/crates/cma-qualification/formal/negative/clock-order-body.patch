@@ -1,0 +1,11 @@
+--- a/src/evidence_rules.rs
++++ b/src/evidence_rules.rs
+@@ -116,7 +116,7 @@
+     monotonic: Option<(u128, u128)>,
+ ) -> ClockOrder {
+     if let Some((left, right)) = monotonic {
+-        if left < right {
++        if left > right {
+             return ClockOrder::Before;
+         }
+         if left == right {

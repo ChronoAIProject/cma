@@ -1,0 +1,293 @@
+use cma_sandbox_domain::status::{
+    AgentStatus, SandboxStatus, WorkspaceStatus, WorktreeStatus, TERMINAL_STATUS_NAMES,
+};
+use cma_sandbox_domain::SandboxModelError;
+use serde_json::{from_value, json, to_value};
+
+fn clone_value<T: Clone>(value: &T) -> T {
+    value.clone()
+}
+
+fn copy_value<T: Copy>(value: T) -> (T, T) {
+    (value, value)
+}
+
+fn require_eq<T: Eq>(_: &T) {}
+
+// Each row pins the stored tag, the original enum index, and all legal
+// successors. Every omitted edge is checked with the exact typed refusal.
+macro_rules! status_matrix {
+    (
+        $name:ident, $status:ident, $resource:literal;
+        $( $variant:ident, $tag:literal, $index:literal => [$($next:ident),*] ),+ $(,)?
+    ) => {
+        #[test]
+        fn $name() {
+            use $status::*;
+            type Row = ($status, &'static str, &'static str, u32, &'static [$status]);
+            let rows: &[Row] =
+                &[$(($variant, stringify!($variant), $tag, $index, &[$($next),*])),+];
+            for &(from, variant, tag, index, successors) in rows {
+                require_eq(&from);
+                assert_eq!(clone_value(&from), from);
+                assert_eq!(copy_value(from), (from, from));
+                assert_eq!(format!("{from:?}"), variant);
+                assert_eq!(from.name(), tag);
+                assert_eq!(to_value(from).unwrap(), json!(tag));
+                assert_eq!(from_value::<$status>(json!(tag)).unwrap(), from);
+                assert_eq!(
+                    <$status as serde::Deserialize>::deserialize(
+                        serde::de::value::U32Deserializer::<serde::de::value::Error>::new(index)
+                    ).unwrap(),
+                    from
+                );
+                assert!(from_value::<$status>(json!(tag.to_ascii_uppercase())).is_err());
+                assert!(from_value::<$status>(json!(format!(" {tag} "))).is_err());
+                for &(to, _, next_tag, next_index, _) in rows {
+                    assert_eq!(from == to, index == next_index);
+                    let expected = if successors.contains(&to) {
+                        Ok(to)
+                    } else {
+                        Err(SandboxModelError::InvalidTransition {
+                            resource: $resource,
+                            from: tag,
+                            to: next_tag,
+                        })
+                    };
+                    assert_eq!(from.transition(to), expected, "{from:?} -> {to:?}");
+                    if let Err(error) = expected {
+                        assert_eq!(
+                            error.to_string(),
+                            format!("invalid {} transition from {tag} to {next_tag}", $resource)
+                        );
+                    }
+                }
+            }
+            assert!(<$status as serde::Deserialize>::deserialize(
+                serde::de::value::U32Deserializer::<serde::de::value::Error>::new(rows.len() as u32)
+            ).is_err());
+        }
+    };
+}
+
+status_matrix!(sandbox_transitions, SandboxStatus, "sandbox";
+    Provisioning, "provisioning", 0 => [Active, Reviving, Failed, Retiring],
+    Active, "active", 1 => [Pausing, Reviving, Rotating, Failed, Retiring],
+    Pausing, "pausing", 2 => [Paused, Active, Reviving, Failed, Retiring],
+    Paused, "paused", 3 => [Reviving, Failed, Retiring],
+    Reviving, "reviving", 4 => [Active, Pausing, Paused, Failed, Retiring],
+    Rotating, "rotating", 5 => [Active, Pausing, Paused, Failed, Retiring],
+    Retiring, "retiring", 6 => [Retired, Failed],
+    Failed, "failed", 7 => [Retiring],
+    Retired, "retired", 8 => [],
+);
+
+status_matrix!(workspace_transitions, WorkspaceStatus, "workspace";
+    Preparing, "preparing", 0 => [Ready, Failed, Removing],
+    Ready, "ready", 1 => [Removing],
+    Removing, "removing", 2 => [Removed, Failed],
+    Failed, "failed", 3 => [Removing],
+    Removed, "removed", 4 => [],
+);
+
+status_matrix!(worktree_transitions, WorktreeStatus, "worktree";
+    Creating, "creating", 0 => [Ready, Failed],
+    Ready, "ready", 1 => [Removing],
+    Failed, "failed", 2 => [Removing],
+    Removing, "removing", 3 => [Removed],
+    Removed, "removed", 4 => [],
+);
+
+status_matrix!(agent_transitions, AgentStatus, "agent";
+    Starting, "starting", 0 => [Ready, Failed, Deleting, Stopping, Stopped],
+    Ready, "ready", 1 => [Working, Paused, Stopping, Stopped],
+    Working, "working", 2 => [Ready, WaitingApproval, Paused, Stopping, Stopped],
+    WaitingApproval, "waiting_approval", 3 => [Working, Ready, Paused, Stopping, Stopped],
+    Paused, "paused", 4 => [Ready, Deleting, Stopping, Stopped],
+    Stopping, "stopping", 5 => [Stopped, Deleting],
+    Stopped, "stopped", 6 => [Restarting, Deleting, Deleted],
+    Restarting, "restarting", 7 => [Ready, Stopped, Deleting],
+    Deleting, "deleting", 8 => [Deleted],
+    Failed, "failed", 9 => [Deleting, Deleted],
+    Deleted, "deleted", 10 => [],
+);
+
+#[test]
+fn sandbox_status_traits() {
+    use SandboxStatus::*;
+    for (status, tag, work, terminal) in [
+        (Provisioning, "provisioning", false, false),
+        (Active, "active", true, false),
+        (Pausing, "pausing", false, false),
+        (Paused, "paused", false, false),
+        (Reviving, "reviving", false, false),
+        (Rotating, "rotating", false, false),
+        (Retiring, "retiring", false, false),
+        (Failed, "failed", false, false),
+        (Retired, "retired", false, true),
+    ] {
+        assert_eq!(status.as_str(), tag);
+        assert_eq!(status.accepts_work(), work);
+        assert_eq!(status.is_terminal(), terminal);
+    }
+    const ACTIVE_ACCEPTS_WORK: bool = SandboxStatus::Active.accepts_work();
+    const RETIRED: &str = SandboxStatus::Retired.name();
+    assert_eq!((ACTIVE_ACCEPTS_WORK, RETIRED), (true, "retired"));
+}
+
+#[test]
+fn agent_status_traits() {
+    use AgentStatus::*;
+    for (status, tag, live, terminal) in [
+        (Starting, "starting", true, false),
+        (Ready, "ready", true, false),
+        (Working, "working", true, false),
+        (WaitingApproval, "waiting_approval", true, false),
+        (Paused, "paused", true, false),
+        (Stopping, "stopping", false, false),
+        (Stopped, "stopped", false, false),
+        (Restarting, "restarting", false, false),
+        (Deleting, "deleting", false, false),
+        (Failed, "failed", false, false),
+        (Deleted, "deleted", false, true),
+    ] {
+        assert_eq!(status.as_str(), tag);
+        assert_eq!(status.is_live(), live);
+        assert_eq!(status.is_terminal(), terminal);
+    }
+    const STARTING_LIVE: bool = AgentStatus::Starting.is_live();
+    const DELETED_TERMINAL: bool = AgentStatus::Deleted.is_terminal();
+    assert_eq!((STARTING_LIVE, DELETED_TERMINAL), (true, true));
+}
+
+#[test]
+fn workspace_status_traits() {
+    use WorkspaceStatus::*;
+    for (status, tag, terminal) in [
+        (Preparing, "preparing", false),
+        (Ready, "ready", false),
+        (Removing, "removing", false),
+        (Failed, "failed", false),
+        (Removed, "removed", true),
+    ] {
+        assert_eq!(status.as_str(), tag);
+        assert_eq!(status.is_terminal(), terminal);
+    }
+    assert_eq!(TERMINAL_STATUS_NAMES, ["retired", "deleted", "removed"]);
+}
+
+#[test]
+fn update_refusals() {
+    use SandboxStatus::*;
+    for (status, reason) in [
+        (Provisioning, Some("Runtime updates are unavailable while the Sandbox is provisioning.")),
+        (Active, None),
+        (Pausing, Some("Runtime updates are unavailable while the Sandbox is pausing.")),
+        (Paused, None),
+        (Reviving, Some("Runtime updates are unavailable while the Sandbox is resuming.")),
+        (Rotating, Some("Runtime updates are unavailable during Sandbox runtime rotation.")),
+        (Retiring, Some("The Sandbox is retiring. Runtime updates are unavailable.")),
+        (Failed, Some("Runtime updates are blocked by the Sandbox failure. Open Technical details for the reported failure.")),
+        (Retired, Some("The Sandbox is retired. Runtime updates are unavailable.")),
+    ] {
+        assert_eq!(status.runtime_update_blocked_reason(), reason);
+    }
+}
+
+#[test]
+fn validation_errors() {
+    const FIELD_ERROR: SandboxModelError = SandboxModelError::invalid_value("some.field");
+    assert_eq!(
+        FIELD_ERROR,
+        SandboxModelError::InvalidValue {
+            field: "some.field"
+        }
+    );
+    assert_eq!(FIELD_ERROR.to_string(), "invalid some.field");
+    let prerequisite = SandboxModelError::Prerequisite {
+        resource: "worktree",
+        detail: "workspace is unavailable",
+    };
+    assert_eq!(
+        prerequisite.to_string(),
+        "worktree prerequisite is not satisfied: workspace is unavailable"
+    );
+    assert!(std::error::Error::source(&prerequisite).is_none());
+}
+
+#[test]
+fn completed_transitions_return_the_requested_status() {
+    assert_eq!(
+        SandboxStatus::Retiring.transition(SandboxStatus::Retired),
+        Ok(SandboxStatus::Retired)
+    );
+    assert_eq!(
+        WorkspaceStatus::Removing.transition(WorkspaceStatus::Removed),
+        Ok(WorkspaceStatus::Removed)
+    );
+    assert_eq!(
+        WorktreeStatus::Removing.transition(WorktreeStatus::Removed),
+        Ok(WorktreeStatus::Removed)
+    );
+    assert_eq!(
+        AgentStatus::Deleting.transition(AgentStatus::Deleted),
+        Ok(AgentStatus::Deleted)
+    );
+}
+
+mod admission_cases;
+mod lease_cases;
+mod placement_cases;
+
+#[test]
+fn backup_expiry_uses_an_inclusive_deadline() {
+    use cma_sandbox_domain::backup_retention::retention_is_due;
+
+    assert!(!retention_is_due(100, 99));
+    assert!(retention_is_due(100, 100));
+    assert!(retention_is_due(100, 101));
+}
+
+#[test]
+fn backup_counter_successor_refuses_past_the_signed_store_bound() {
+    use cma_sandbox_domain::home_backup::{increment, HomeBackupError};
+
+    assert_eq!(increment(0), Ok(1));
+    assert_eq!(
+        increment(9_223_372_036_854_775_806),
+        Ok(9_223_372_036_854_775_807)
+    );
+    assert_eq!(
+        increment(9_223_372_036_854_775_807),
+        Err(HomeBackupError::Exhausted)
+    );
+    assert_eq!(increment(u64::MAX), Err(HomeBackupError::Exhausted));
+}
+
+#[test]
+fn orphan_import_needs_complete_evidence_and_preserves_existing_authority() {
+    use cma_sandbox_domain::backup_retention::{
+        orphan_disposition, HomeBackupOrphanDecision as Decision, OrphanCatalogStatus as Catalog,
+    };
+
+    assert_eq!(
+        orphan_disposition(Catalog::Missing, false, false),
+        Decision::AwaitEvidence
+    );
+    assert_eq!(
+        orphan_disposition(Catalog::Missing, false, true),
+        Decision::ImportByCreationTime
+    );
+    assert_eq!(
+        orphan_disposition(Catalog::Missing, true, false),
+        Decision::AdmitDeletion
+    );
+    assert_eq!(
+        orphan_disposition(Catalog::Recorded, false, true),
+        Decision::Catalogued
+    );
+    assert_eq!(
+        orphan_disposition(Catalog::Deleting, false, false),
+        Decision::AdmitDeletion
+    );
+}

@@ -1,0 +1,8 @@
+--- a/src/evidence_rules.rs
++++ b/src/evidence_rules.rs
+@@ -217,3 +217,3 @@
+ pub(crate) fn timestamp_ns_allowed(value: u128) -> bool {
+-    value < TIMESTAMP_LIMIT
+-}
++    value <= TIMESTAMP_LIMIT
++}

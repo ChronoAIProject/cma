@@ -1,0 +1,8 @@
+--- a/src/identity.rs
++++ b/src/identity.rs
+@@ -28,4 +28,4 @@
+     #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures opaque_id_as_str_rule(self, result)))]
+     pub fn as_str(&self) -> &str {
+-        self.0.as_str()
++        ""
+     }

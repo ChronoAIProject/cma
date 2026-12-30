@@ -1,0 +1,8 @@
+--- a/src/report_validation.rs
++++ b/src/report_validation.rs
+@@ -75,4 +75,4 @@
+         chart_bucket_arithmetic(from, to, canonical, step);
+     }
+-    (to - 1) / step - from / step < 2016
++    (to - 1) / step - from / step <= 2016
+ }

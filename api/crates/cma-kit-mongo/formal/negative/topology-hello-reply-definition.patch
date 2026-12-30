@@ -1,0 +1,7 @@
+--- a/src/topology/query_spec.rs
++++ b/src/topology/query_spec.rs
+@@ -27,3 +27,3 @@
+             },
+-            Err(error) => result == Err(error),
++            Err(_) => result is Err,
+         }

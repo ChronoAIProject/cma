@@ -1,0 +1,11 @@
+--- a/src/checkpoint.rs
++++ b/src/checkpoint.rs
+@@ -93,7 +93,7 @@
+         answer_turn_sequence,
+         answer_sequence,
+         steering_expected_sequence: None,
+-        turn_metadata_set: false,
++        turn_metadata_set: true,
+         steering_fence_appended_at: None,
+     };
+     Ok(())

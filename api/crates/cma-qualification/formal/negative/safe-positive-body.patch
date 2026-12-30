@@ -1,0 +1,10 @@
+--- a/src/evidence_rules.rs
++++ b/src/evidence_rules.rs
+@@ -13,6 +13,6 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures safe_positive_rule(value, accepted)))]
+ pub(crate) fn safe_positive(value: u64) -> bool {
+-    value > 0 && value <= MAX_SAFE_INTEGER
++    value >= 0 && value <= MAX_SAFE_INTEGER
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures receipt_size_rule(bytes, accepted)))]

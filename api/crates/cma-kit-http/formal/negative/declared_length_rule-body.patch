@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -22,7 +22,7 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures declared_length_rule(length, max, result)))]
+ pub fn declared_length_fits(length: Option<u64>, max: u64) -> bool {
+     match length {
+-        Some(length) => length <= max,
++        Some(length) => length < max,
+         None => true,
+     }
+ }

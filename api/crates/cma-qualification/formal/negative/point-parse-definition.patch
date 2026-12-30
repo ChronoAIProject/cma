@@ -1,0 +1,10 @@
+--- a/src/failpoint_spec.rs
++++ b/src/failpoint_spec.rs
+@@ -24,5 +24,5 @@
+     &&& (point == Some(ReconcileBeforeProviderWrite)) == (name@ == point_label(ReconcileBeforeProviderWrite)@)
+-    &&& (point == Some(LaneBeforePromote)) == (name@ == point_label(LaneBeforePromote)@)
+-    &&& (point is None) == {
++    &&& ((point == Some(LaneBeforePromote)) ==> (name@ == point_label(LaneBeforePromote)@))
++    &&& (point is None && name@ != point_label(LaneBeforePromote)@) == {
+         &&& name@ != point_label(ClaimAfterTxn1)@
+         &&& name@ != point_label(ClaimAfterClaimCreate)@

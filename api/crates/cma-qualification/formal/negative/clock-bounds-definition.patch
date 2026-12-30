@@ -1,0 +1,12 @@
+--- a/src/evidence_rules_spec.rs
++++ b/src/evidence_rules_spec.rs
+@@ -9,8 +9,7 @@
+ }
+
+ pub(crate) open spec fn clock_bounds_rule(utc: u128, uncertainty: u128, bounds: (u128, u128)) -> bool {
+-    bounds.0 as int == (if utc < uncertainty { 0int } else { utc as int - uncertainty as int })
+-        && bounds.1 as int == utc as int + uncertainty as int
++    bounds.1 as int == utc as int + uncertainty as int
+ }
+
+ pub(crate) open spec fn window_rule(

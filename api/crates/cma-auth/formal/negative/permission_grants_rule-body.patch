@@ -1,0 +1,5 @@
+--- a/src/permissions.rs
++++ b/src/permissions.rs
+@@ -112,1 +112,1 @@
+-        value if value == PROVIDER_WILDCARD => &OWN_WORK,
++        value if value == PROVIDER_WILDCARD => &ALL_CAPABILITIES,

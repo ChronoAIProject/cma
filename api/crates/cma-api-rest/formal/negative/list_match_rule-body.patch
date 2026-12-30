@@ -1,0 +1,7 @@
+--- a/src/entity_tag.rs
++++ b/src/entity_tag.rs
+@@ -169,3 +169,3 @@
+         }
+-        if matches!(input[0], b' ' | b'\t' | b',') {
++        if matches!(input[0], b' ' | b'\t') {
+             #[cfg(verus_keep_ghost)]

@@ -1,0 +1,9 @@
+--- a/src/decisions.rs
++++ b/src/decisions.rs
+@@ -99,5 +99,5 @@
+     if !identity_matches || !matches!(original_status, 200..=202) {
+         ReceiptPreflight::OriginalSubmissionMismatch
+-    } else if !matches!(observed_status, 200..=202) {
++    } else if !matches!(observed_status, 200..=203) {
+         ReceiptPreflight::HttpStatusMismatch
+     } else {

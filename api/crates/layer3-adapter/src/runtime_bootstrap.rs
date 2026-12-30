@@ -1,7 +1,10 @@
 //! Runtime lifecycle receipts and the independent native pool assignment protocol.
+pub use cma_runtime_wire::runtime_bootstrap::{
+    valid_pod_uid, MAX_RUNTIME_BOOTSTRAP_BYTES, NATIVE_ASSIGNMENT_DEADLINE,
+    RUNTIME_BOOTSTRAP_LABEL, RUNTIME_BOOTSTRAP_SOCKET, RUNTIME_HOME_LAYOUT_LABEL,
+};
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
-use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
@@ -13,15 +16,9 @@ pub use crate::wire::v4::{
     BootstrapRuntimeResponse, PublishedWorkspace, Reopened, RestoreAndReopenBatchReceipt,
     RestoreAndReopenBatchRequest, RestoreAndReopenBatchResponse,
 };
-pub const RUNTIME_BOOTSTRAP_LABEL: &str = "dev.chrono.cma.runtime-bootstrap";
-pub const RUNTIME_HOME_LAYOUT_LABEL: &str = "dev.chrono.cma.home-layout";
-pub const NATIVE_ASSIGNMENT_DEADLINE: Duration = Duration::from_secs(30);
 
 mod staging_startup;
 pub use staging_startup::StagingStartupFailure;
-
-pub const MAX_RUNTIME_BOOTSTRAP_BYTES: usize = 64 * 1024;
-pub const RUNTIME_BOOTSTRAP_SOCKET: &str = "/var/lib/cma-runtime/assignment.sock";
 
 /// Admit readiness for the exact lifecycle request, after reply authentication.
 /// Use this entry point for runtimes admitted with the default home directory.
@@ -237,16 +234,6 @@ impl RuntimeBootstrapReceipt {
         }
         Ok(())
     }
-}
-
-pub fn valid_pod_uid(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 63
-        && value
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-        && value.as_bytes()[0].is_ascii_alphanumeric()
-        && value.as_bytes()[value.len() - 1].is_ascii_alphanumeric()
 }
 
 fn invalid() -> AdapterError {

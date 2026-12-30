@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1145,3 +1145,3 @@
+     let spread = millis / 4;
+-    millis - spread + random % (spread + 1)
++    millis - spread + random % (spread + 1) / 2
+ }

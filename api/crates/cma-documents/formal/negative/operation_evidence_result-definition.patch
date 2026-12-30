@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -780,3 +780,3 @@
+     result == (edit is None && creation.0@ == creation.1@ || edit is Some && edit->Some_0.1 is Some
+-        && edit->Some_0.1->Some_0.0@ == edit->Some_0.0@ && edit->Some_0.1->Some_0.1 == revision)
++        && edit->Some_0.1->Some_0.0@ == edit->Some_0.0@ )
+ }

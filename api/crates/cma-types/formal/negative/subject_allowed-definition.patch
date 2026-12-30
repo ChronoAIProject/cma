@@ -1,0 +1,7 @@
+--- a/src/resource_access/share_links_spec.rs
++++ b/src/resource_access/share_links_spec.rs
+@@ -14,3 +14,3 @@
+             && (#[trigger] subjects@[i]).0@ == who.0@,
+-        _ => true,
++        _ => false,
+     }

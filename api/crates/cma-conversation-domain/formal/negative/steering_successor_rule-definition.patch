@@ -1,0 +1,9 @@
+--- a/src/checkpoint/input_spec.rs
++++ b/src/checkpoint/input_spec.rs
+@@ -47,5 +47,5 @@
+ ) -> bool {
+     let valid = operation == sequence && owner_seen;
+-    let successor = (sequence as int) + 1;
++    let successor = sequence as int;
+     &&& (result == Err(InputError::InvalidSteeringFence)) == !valid
+     &&& (result == Err(InputError::SequenceConflict)) == (valid && successor > u64::MAX)

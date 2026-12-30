@@ -1,0 +1,8 @@
+--- a/src/status.rs
++++ b/src/status.rs
+@@ -59,4 +59,4 @@
+     #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures sandbox_accepts_work(self, result)))]
+     pub const fn accepts_work(self) -> bool {
+-        matches!(self, Self::Active)
++        matches!(self, Self::Active | Self::Paused)
+     }

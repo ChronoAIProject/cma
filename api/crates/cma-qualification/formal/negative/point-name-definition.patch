@@ -1,0 +1,7 @@
+--- a/src/failpoint_spec.rs
++++ b/src/failpoint_spec.rs
+@@ -14,3 +14,3 @@
+ pub open spec fn point_name_rule(point: WarmPoolPoint, name: &str) -> bool {
+-    name@ == point_label(point)@
++    !(point is ClaimAfterTxn1) ==> name@ == point_label(point)@
+ }

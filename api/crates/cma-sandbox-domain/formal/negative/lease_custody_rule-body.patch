@@ -1,0 +1,7 @@
+--- a/src/lease.rs
++++ b/src/lease.rs
+@@ -178,3 +178,3 @@
+             op_fence,
+-            admitted_fence: Some(self.originating_fence()),
++            admitted_fence: Some(op_fence),
+             owner_member,

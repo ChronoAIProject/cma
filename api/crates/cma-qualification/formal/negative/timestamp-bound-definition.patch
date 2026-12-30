@@ -1,0 +1,7 @@
+--- a/src/evidence_rules_spec.rs
++++ b/src/evidence_rules_spec.rs
+@@ -113,3 +113,3 @@
+ pub(crate) open spec fn timestamp_limit_rule(value: u128, allowed: bool) -> bool {
+-    allowed == (value as int <= 999_999_999_999_999_999_999_999_999_999)
++    !allowed || (value as int <= 999_999_999_999_999_999_999_999_999_999)
+ }

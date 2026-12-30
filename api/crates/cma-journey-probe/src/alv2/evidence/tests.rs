@@ -404,7 +404,7 @@ pub(crate) fn operator_status(
     }
 }
 
-fn write_typed<T: Serialize>(root: &Path, reference: &mut Artifact, value: &T) {
+pub(crate) fn write_typed<T: Serialize>(root: &Path, reference: &mut Artifact, value: &T) {
     let bytes = serde_json::to_vec(value).unwrap();
     reference.sha256 = digest(&bytes);
     let target = root.join(&reference.path);
@@ -412,7 +412,7 @@ fn write_typed<T: Serialize>(root: &Path, reference: &mut Artifact, value: &T) {
     fs::write(target, bytes).unwrap();
 }
 
-fn populate_manifest_artifacts(root: &Path, manifest: &mut Manifest) {
+pub(crate) fn populate_manifest_artifacts(root: &Path, manifest: &mut Manifest) {
     let migration = migration(manifest);
     write_typed(root, &mut manifest.preflight.migration_ref, &migration);
     let status = operator_status(manifest);

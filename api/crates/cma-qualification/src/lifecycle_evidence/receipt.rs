@@ -1,13 +1,16 @@
 //! Sanitized extracts of supported observations and operator receipts.
 
-use super::types::{opaque_id, safe_positive};
+use super::types::opaque_id;
 use super::{Authority, Digest, Source, Stamp, WitnessContext, WitnessError};
+use crate::evidence_rules::safe_positive;
+#[cfg(feature = "controls")]
+use crate::scope::{
+    OwnerObservation, OwnershipRefusal, QualificationObservation, QualificationOutcome,
+};
+#[cfg(feature = "controls")]
 use layer2_core::{
     agent_ownership::Settlement,
-    qualification::{
-        ControlOperation, OwnerObservation, OwnershipRefusal, QualificationObservation,
-        QualificationOutcome, ScheduleEffect,
-    },
+    qualification::{ControlOperation, ScheduleEffect},
 };
 use serde::{Deserialize, Serialize};
 
@@ -76,6 +79,7 @@ pub enum OwnershipFailure {
     Unavailable,
 }
 
+#[cfg(feature = "controls")]
 impl From<OwnershipRefusal> for OwnershipFailure {
     fn from(value: OwnershipRefusal) -> Self {
         match value {
@@ -216,6 +220,7 @@ pub struct SelectedObservation {
 }
 
 impl SelectedObservation {
+    #[cfg(feature = "controls")]
     pub(crate) fn capture(plan_digest: Digest, observation: &QualificationObservation) -> Self {
         let (authority, outcome) = hook_outcome(observation);
         Self {
@@ -264,6 +269,7 @@ impl SelectedObservation {
 
 impl ObservationReceipt {
     /// Attach a sealed hook observation to independently recorded source metadata.
+    #[cfg(feature = "controls")]
     pub(super) fn from_hook(
         context: &WitnessContext,
         observation: &QualificationObservation,
@@ -304,6 +310,7 @@ impl ObservationReceipt {
     }
 }
 
+#[cfg(feature = "controls")]
 fn hook_outcome(observation: &QualificationObservation) -> (Option<Authority>, Observation) {
     let (owner, outcome) = match observation.outcome() {
         QualificationOutcome::Control {

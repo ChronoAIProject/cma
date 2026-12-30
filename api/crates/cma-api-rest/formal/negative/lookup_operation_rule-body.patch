@@ -1,0 +1,7 @@
+--- a/src/creation_key.rs
++++ b/src/creation_key.rs
+@@ -158,3 +158,3 @@
+     if !crate::entity_tag_equal(facts.deployment, facts.expected_deployment) {
+-        return Err(IdentityError::Mismatch);
++        return Err(IdentityError::Invalid);
+     }

@@ -1,14 +1,15 @@
 //! Verification of the operator's same-response serving-process attestation.
 use super::{digest, Error, Result};
 use crate::alv2::{config::ReplicaIdentity, types::*};
+use crate::decisions::{serving_identity_matches, ServingIdentity};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use reqwest::header::HeaderMap;
 use ring::signature::{UnparsedPublicKey, ED25519};
 use serde::{Deserialize, Serialize};
 
 pub(super) const NONCE_HEADER: &str = "x-cma-qualification-nonce";
-const OBSERVATION_HEADER: &str = "x-cma-qualification-observation";
-const SIGNATURE_HEADER: &str = "x-cma-qualification-signature";
+pub(super) const OBSERVATION_HEADER: &str = "x-cma-qualification-observation";
+pub(super) const SIGNATURE_HEADER: &str = "x-cma-qualification-signature";
 
 /// Issued by the independently authorized observer of the concrete upstream
 /// process for this request. It binds the full response and a fresh nonce.
@@ -85,18 +86,19 @@ pub(super) fn verify(
         .verify(&observation, &signature)
         .map_err(|_| Error::Invalid("serving observation signature"))?;
     let observed: ServingObservation = super::decode(&observation)?;
-    if observed.run_id != identity.run_id
-        || observed.lane != identity.lane
-        || observed.candidate_commit != identity.candidate_commit
-        || observed.origin_sha256 != identity.origin_sha256
-        || observed.replica_ref != identity.replica_ref
-        || observed.process_ref != identity.process_ref
-        || &observed.nonce != nonce
-        || observed.method != method
-        || observed.path != path
-        || observed.http_status != status
-        || observed.response_sha256 != digest(body)
-    {
+    if !serving_identity_matches(ServingIdentity {
+        run: observed.run_id == identity.run_id,
+        lane: observed.lane == identity.lane,
+        candidate: observed.candidate_commit == identity.candidate_commit,
+        origin: observed.origin_sha256 == identity.origin_sha256,
+        replica: observed.replica_ref == identity.replica_ref,
+        process: observed.process_ref == identity.process_ref,
+        nonce: &observed.nonce == nonce,
+        method: observed.method == method,
+        path: observed.path == path,
+        status: observed.http_status == status,
+        body: observed.response_sha256 == digest(body),
+    }) {
         return Err(Error::Invalid("serving observation identity"));
     }
     Ok(VerifiedServingObservation {

@@ -1,0 +1,8 @@
+--- a/src/budget/period_spec.rs
++++ b/src/budget/period_spec.rs
+@@ -371,4 +371,4 @@
+     closures: Seq<Closure>, reason: ClosureReason, revision: u64, strict: bool, result: bool,
+ ) -> bool {
+-    result <==> has_lift_revision(closures, reason, revision, strict, closures.len() as int)
++    !result ==> !has_lift_revision(closures, reason, revision, strict, closures.len() as int)
+ }

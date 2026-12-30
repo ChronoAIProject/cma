@@ -1,0 +1,5 @@
+--- a/src/enforcement_spec.rs
++++ b/src/enforcement_spec.rs
+@@ -23,1 +23,1 @@
+-            || (remove && (path.len() == 0 || slash_child(protected, path)))
++            || (!remove && (path.len() == 0 || slash_child(protected, path)))

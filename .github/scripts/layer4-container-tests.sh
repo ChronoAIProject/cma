@@ -15,7 +15,7 @@ shift 4
 
 if [[ ! $image =~ ^(sha256:|ghcr\.io/[^@]+@sha256:)[0-9a-f]{64}$ ||
       ! $binary_sha =~ ^[0-9a-f]{64}$ ||
-      ! -f $source_dir/api/crates/layer4-runtime/Cargo.toml ||
+      ! -f $source_dir/api/crates/cma-runtime/Cargo.toml ||
       ! -f $test_binary || ! -x $test_binary ]]; then
     echo "Expected a pinned fixture image, source checkout, executable test binary and SHA-256." >&2
     exit 64
@@ -40,7 +40,7 @@ fixture_command=(docker run --rm --pull=never --init=false --user 10001:10001 \
     --mount "type=bind,source=$source_dir,target=/source,readonly" \
     --mount "type=bind,source=$test_binary,target=/fixture/test-bin,readonly" \
     --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777 --shm-size 512m \
-    --workdir /source/api/crates/layer4-runtime \
+    --workdir /source/api/crates/cma-runtime \
     --env HOME=/tmp/cma-test-home --env TMPDIR=/tmp \
     --entrypoint /bin/sh "$image" -ec '
         if [ "$$" -ne 1 ] || [ "$(id -u)" -ne 10001 ] || [ "$(id -g)" -ne 10001 ]; then

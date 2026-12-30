@@ -13,12 +13,17 @@ pub use types::{
     WitnessScope,
 };
 
-use layer2_core::qualification::QualificationObservation;
+#[cfg(feature = "controls")]
+use crate::scope::QualificationObservation;
 use sha2::{Digest as _, Sha256};
-use std::cmp::Ordering;
 use types::opaque_id;
 
-pub const MAX_RECEIPT_BYTES: usize = 8_192;
+pub use crate::evidence_rules::MAX_RECEIPT_BYTES;
+use crate::evidence_rules::{
+    clock_order, fault_time_decision, receipt_decision, receipt_size_allowed,
+    renewal_time_decision, window_decision, ClockOrder, ReceiptChecks, ReceiptDecision,
+    WindowDecision,
+};
 
 /// Identity and time bounds obtained from a selected case and its trusted observer.
 /// The artifact hash must come from the capture or import authority independently of the receipt.
@@ -47,6 +52,7 @@ pub struct FaultIdentity {
 
 pub enum WitnessInput<'a> {
     Missing,
+    #[cfg(feature = "controls")]
     Hook {
         observation: &'a QualificationObservation,
         observed_at: &'a Stamp,
@@ -122,6 +128,7 @@ impl QualifiedWitness {
 
 /// Canonical bytes for the hook adapter. Hash these bytes at capture and keep
 /// them as the sanitized artifact associated with the eventual witness.
+#[cfg(feature = "controls")]
 pub fn normalize_hook_observation(
     context: &WitnessContext,
     observation: &QualificationObservation,
@@ -144,6 +151,7 @@ pub fn normalize_private_observation(
     serde_json::to_vec(&(observation, receipt)).map_err(|_| WitnessError::MalformedReceipt)
 }
 
+#[cfg(feature = "controls")]
 fn hook_bytes(receipt: &ObservationReceipt) -> Result<Vec<u8>, WitnessError> {
     if !receipt.structurally_valid() {
         return Err(WitnessError::MalformedReceipt);
@@ -151,6 +159,7 @@ fn hook_bytes(receipt: &ObservationReceipt) -> Result<Vec<u8>, WitnessError> {
     serde_json::to_vec(receipt).map_err(|_| WitnessError::MalformedReceipt)
 }
 
+// formal: open — Match the full receipt and time decision across decoding and type-specific outcomes. | validate
 pub fn validate_witness(
     expected: &WitnessExpectation,
     input: WitnessInput<'_>,
@@ -159,6 +168,7 @@ pub fn validate_witness(
     validate(expected, input, now).unwrap_or_else(WitnessValidation::Contradictory)
 }
 
+// formal: open — Compose expectation, receipt, window, renewal and fault checks with their exact error precedence. | evidence_rules::receipt_decision
 fn validate(
     expected: &WitnessExpectation,
     input: WitnessInput<'_>,
@@ -169,6 +179,7 @@ fn validate(
     }
     let (receipt, digest) = match input {
         WitnessInput::Missing => return Ok(unavailable(UnavailableReason::Missing)),
+        #[cfg(feature = "controls")]
         WitnessInput::Hook {
             observation,
             observed_at,
@@ -194,7 +205,7 @@ fn validate(
             if expected.context.source == Source::QualificationHook {
                 return Err(WitnessError::SourceMismatch);
             }
-            if bytes.len() > MAX_RECEIPT_BYTES {
+            if !receipt_size_allowed(bytes.len()) {
                 return Err(WitnessError::OversizedReceipt);
             }
             let receipt =
@@ -202,29 +213,25 @@ fn validate(
             (receipt, Digest(Sha256::digest(bytes).into()))
         }
     };
-    if !receipt.structurally_valid() {
-        return Err(WitnessError::MalformedReceipt);
-    }
-    if receipt.context.scope.candidate_sha != expected.context.scope.candidate_sha {
-        return Err(WitnessError::CandidateMismatch);
-    }
-    if receipt.context.scope != expected.context.scope {
-        return Err(WitnessError::ScopeMismatch);
-    }
-    if receipt.context.source != expected.context.source
-        || receipt.context.source_ref != expected.context.source_ref
-        || receipt.observed_at.clock_id != expected.clock_id
-    {
-        return Err(WitnessError::SourceMismatch);
-    }
-    if receipt.observation.kind() != expected.kind {
-        return Err(WitnessError::KindMismatch);
-    }
-    if receipt.authority != expected.authority {
-        return Err(WitnessError::AuthorityMismatch);
-    }
-    if digest != expected.artifact.sha256 {
-        return Err(WitnessError::ArtifactMismatch);
+    match receipt_decision(ReceiptChecks {
+        valid: receipt.structurally_valid(),
+        candidate: receipt.context.scope.candidate_sha == expected.context.scope.candidate_sha,
+        scope: receipt.context.scope == expected.context.scope,
+        source_and_clock: receipt.context.source == expected.context.source
+            && receipt.context.source_ref == expected.context.source_ref
+            && receipt.observed_at.clock_id == expected.clock_id,
+        kind: receipt.observation.kind() == expected.kind,
+        authority: receipt.authority == expected.authority,
+        artifact: digest == expected.artifact.sha256,
+    }) {
+        ReceiptDecision::Malformed => return Err(WitnessError::MalformedReceipt),
+        ReceiptDecision::Candidate => return Err(WitnessError::CandidateMismatch),
+        ReceiptDecision::Scope => return Err(WitnessError::ScopeMismatch),
+        ReceiptDecision::Source => return Err(WitnessError::SourceMismatch),
+        ReceiptDecision::Kind => return Err(WitnessError::KindMismatch),
+        ReceiptDecision::Authority => return Err(WitnessError::AuthorityMismatch),
+        ReceiptDecision::Artifact => return Err(WitnessError::ArtifactMismatch),
+        ReceiptDecision::Accepted => {}
     }
     if now >= expected.window.expires_at {
         return Ok(unavailable(UnavailableReason::Expired));
@@ -233,11 +240,10 @@ fn validate(
     let (earliest, latest) = receipt.observed_at.bounds();
     let opened = expected.window.opened_at.as_nanos();
     let now_ns = now.as_nanos();
-    if latest < opened || earliest > now_ns {
-        return Err(WitnessError::InvalidTime);
-    }
-    if earliest < opened || latest > now_ns {
-        return Ok(unavailable(UnavailableReason::AmbiguousClock));
+    match window_decision(earliest, latest, opened, now_ns) {
+        WindowDecision::Outside => return Err(WitnessError::InvalidTime),
+        WindowDecision::Ambiguous => return Ok(unavailable(UnavailableReason::AmbiguousClock)),
+        WindowDecision::Contained => {}
     }
 
     if let Observation::Renewal {
@@ -246,11 +252,10 @@ fn validate(
     {
         let expires_ns =
             u128::try_from(*expires_at_ms).map_err(|_| WitnessError::InvalidTime)? * 1_000_000;
-        if expires_ns <= earliest {
-            return Err(WitnessError::InvalidTime);
-        }
-        if expires_ns <= latest {
-            return Ok(unavailable(UnavailableReason::AmbiguousClock));
+        match renewal_time_decision(earliest, latest, expires_ns) {
+            WindowDecision::Outside => return Err(WitnessError::InvalidTime),
+            WindowDecision::Ambiguous => return Ok(unavailable(UnavailableReason::AmbiguousClock)),
+            WindowDecision::Contained => {}
         }
     }
     if let Observation::OperatorFault { fault } = &receipt.observation {
@@ -275,18 +280,17 @@ fn validate(
         let Some(end) = fault.end.as_ref().filter(|_| fault.outcome_code.is_some()) else {
             return Ok(unavailable(UnavailableReason::Incomplete));
         };
-        let order = [
+        match fault_time_decision(
+            fault.begin.bounds(),
+            end.bounds(),
             order(&fault.begin, &receipt.observed_at),
             order(&receipt.observed_at, end),
-        ];
-        if order.contains(&Some(Ordering::Greater))
-            || fault.begin.bounds().1 < opened
-            || end.bounds().0 > now_ns
-        {
-            return Err(WitnessError::InvalidTime);
-        }
-        if order.contains(&None) || fault.begin.bounds().0 < opened || end.bounds().1 > now_ns {
-            return Ok(unavailable(UnavailableReason::AmbiguousClock));
+            opened,
+            now_ns,
+        ) {
+            WindowDecision::Outside => return Err(WitnessError::InvalidTime),
+            WindowDecision::Ambiguous => return Ok(unavailable(UnavailableReason::AmbiguousClock)),
+            WindowDecision::Contained => {}
         }
     }
     if receipt.observation.unavailable() {
@@ -325,22 +329,18 @@ fn unavailable(reason: UnavailableReason) -> WitnessValidation {
     WitnessValidation::Unavailable(reason)
 }
 
-fn order(first: &Stamp, second: &Stamp) -> Option<Ordering> {
-    if first.clock_id == second.clock_id {
-        if let (Some(first), Some(second)) = (first.mono_ns, second.mono_ns) {
-            return Some(first.cmp(&second));
-        }
-    }
-    let (first_earliest, first_latest) = first.bounds();
-    let (second_earliest, second_latest) = second.bounds();
-    if first_latest <= second_earliest {
-        Some(first_latest.cmp(&second_earliest))
-    } else if first_earliest > second_latest {
-        Some(Ordering::Greater)
+// formal: core — Project same-clock monotonic readings and wall-clock bounds into the clock relation. | evidence_rules::clock_order
+fn order(first: &Stamp, second: &Stamp) -> ClockOrder {
+    let monotonic = if first.clock_id == second.clock_id {
+        first
+            .mono_ns
+            .zip(second.mono_ns)
+            .map(|(left, right)| (left.as_nanos(), right.as_nanos()))
     } else {
         None
-    }
+    };
+    clock_order(first.bounds(), second.bounds(), monotonic)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "controls"))]
 mod tests;

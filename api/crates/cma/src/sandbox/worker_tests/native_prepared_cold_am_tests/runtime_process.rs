@@ -217,7 +217,7 @@ fn runtime_binary_path() -> PathBuf {
         .unwrap();
     assert!(
         candidate.is_file(),
-        "layer4-runtime binary not found at {}; build with `cargo build -p layer4-runtime --bin layer4-runtime` or set CMA_RUNTIME_TEST_BINARY",
+        "layer4-runtime binary not found at {}; build with `cargo build --locked -p cma-runtime --bin layer4-runtime` or set CMA_RUNTIME_TEST_BINARY",
         candidate.display()
     );
     candidate

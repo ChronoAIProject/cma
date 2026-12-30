@@ -4,6 +4,9 @@ use http_body_util::BodyExt;
 use layer2_core::diagnostic_context::DiagnosticContext;
 use tower::ServiceExt;
 
+#[path = "diagnostic_request_tests/telemetry_pins.rs"]
+mod telemetry_pins;
+
 async fn streaming() -> Body {
     let initial = DiagnosticContext::current();
     Body::from_stream(futures_util::stream::once(async move {
@@ -55,30 +58,6 @@ async fn template_hash_and_stream_context_survive_concurrent_requests() {
     }
     assert_eq!(DiagnosticContext::current().worker, "unattributed");
 }
-#[tokio::test]
-async fn cancellation_and_background_scopes_restore_the_outer_context() {
-    let context = DiagnosticContext::background("scheduler");
-    context
-        .scope(async {
-            assert!(tokio::time::timeout(
-                std::time::Duration::from_millis(1),
-                DiagnosticContext::background("metrics").scope(std::future::pending::<()>())
-            )
-            .await
-            .is_err());
-            assert_eq!(DiagnosticContext::current().worker, "scheduler");
-            let child = tokio::spawn(
-                DiagnosticContext::background("recovery_assessment")
-                    .scope(async { DiagnosticContext::current().worker }),
-            )
-            .await
-            .unwrap();
-            assert_eq!(child, "recovery_assessment");
-        })
-        .await;
-    assert_eq!(DiagnosticContext::current().worker, "unattributed");
-}
-
 #[derive(Clone, Default)]
 struct LogOutput(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
 impl std::io::Write for LogOutput {

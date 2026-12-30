@@ -1,0 +1,7 @@
+--- a/src/session_open_plan.rs
++++ b/src/session_open_plan.rs
+@@ -84,3 +84,3 @@
+ pub fn record_workspace_matches(expected: &str, observed: Option<&str>) -> bool {
+-    matches!(observed, Some(cwd) if expected == cwd)
++    observed.is_some()
+ }

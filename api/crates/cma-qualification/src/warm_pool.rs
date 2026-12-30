@@ -17,14 +17,14 @@ use std::{
     time::Duration,
 };
 
-use layer2_core::warm_pool::{WarmPoolHolder, WarmPoolPoint};
+use crate::failpoint::{WarmPoolHolder, WarmPoolPoint};
 use tokio::{
     sync::{mpsc, oneshot},
     time::{sleep_until, timeout_at, Instant},
 };
 
 /// Most arms one process holds at once.
-pub const MAX_ARMS: usize = crate::MAX_ARMS;
+pub const MAX_ARMS: usize = crate::registry::MAX_ARMS;
 /// Maximum explicit hold after an operation reaches the failpoint.
 pub const MAX_HOLD: Duration = Duration::from_secs(180);
 /// The hold after arrival when the client names none.

@@ -95,6 +95,7 @@ impl Fixture {
             axum::serve(listener, app).await.unwrap();
         });
         let auth = AuthState::with_store(
+            crate::auth::http_projection::PROJECTION,
             AuthMode::Provider {
                 base_url: base.clone(),
                 client_id: "cma-client".into(),
