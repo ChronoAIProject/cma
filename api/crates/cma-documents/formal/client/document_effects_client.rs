@@ -171,14 +171,23 @@ pub fn edited_source() {
     assert(old@ == "old"@ && keep.size_bytes == 4 && new@ == "new"@ && change.sha256@ == "new-digest"@ && change.size_bytes == 8 && change.source_revision == 1); // checks edit_source_result with document_effects_client::edited_source in document_effects_boundary::mutation_and_runtime_fields
 }
 
-pub fn mutation_receipt(comment: DocumentComment, link: DocumentLink) {
+pub fn mutation_receipt(comment: DocumentComment, older: DocumentLink, link: DocumentLink) {
     let (view, _) = fixture();
     let (other_view, _) = fixture();
+    let (link_view, _) = fixture();
     let supplied = Command::Comment(CreateDocumentComment { body: "comment".to_string(), document_revision: Some(1) });
+    let publish = Command::Link(CreateDocumentLink {
+        expected_revision: 1, permission: DocumentPermission::Read, token: "token".to_string(),
+    });
     let banned = Command::Revoke("reader".to_string(), 1);
-    let present = mutation_payload(&supplied, view, &[comment], Some(link));
-    let absent = mutation_payload(&banned, other_view, &[], None);
-    assert(present.comment == Some(comment) && present.link is None && absent.comment is None && absent.link is None); // checks mutation_payload_result with document_effects_client::mutation_receipt in document_effects_boundary::mutation_and_runtime_fields
+    let links = [
+        StoredLink { metadata: older, token_sha256: "old".to_string() },
+        StoredLink { metadata: link, token_sha256: "new".to_string() },
+    ];
+    let present = mutation_payload(&supplied, view, &[comment], &links);
+    let linked = mutation_payload(&publish, link_view, &[], &links);
+    let absent = mutation_payload(&banned, other_view, &[], &links);
+    assert(present.comment == Some(comment) && present.link is None && linked.link == Some(link) && linked.comment is None && absent.comment is None && absent.link is None); // checks mutation_payload_result with document_effects_client::mutation_receipt in document_effects_boundary::mutation_and_runtime_fields
 }
 
 pub fn creation_requester() {

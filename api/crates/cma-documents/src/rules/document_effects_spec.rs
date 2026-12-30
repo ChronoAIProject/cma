@@ -146,11 +146,11 @@ pub open spec fn edit_source_result(
 
 pub open spec fn mutation_payload_result(
     command: &super::Command, document: DocumentView, comments: Seq<super::DocumentComment>,
-    link: Option<super::DocumentLink>, result: super::DocumentMutation,
+    links: Seq<super::StoredLink>, result: super::DocumentMutation,
 ) -> bool {
     &&& result.document == document
     &&& result.comment == if command is Comment && comments.len() > 0 { Some(comments.last()) } else { None }
-    &&& result.link == if command is Link { link } else { None }
+    &&& result.link == if command is Link && links.len() > 0 { Some(links.last().metadata) } else { None }
 }
 
 pub open spec fn runtime_creation_subject_result(owner: &str, agent: &str, origin: &Option<String>, result: &str) -> bool {

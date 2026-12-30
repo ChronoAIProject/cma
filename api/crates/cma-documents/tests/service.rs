@@ -138,17 +138,13 @@ async fn sharing_and_comments_use_the_current_grant_and_source_revision() {
         DocumentError::NotFound
     );
     let token = "ab".repeat(32);
+    let request = CreateDocumentLink {
+        expected_revision: 2,
+        permission: DocumentPermission::Comment,
+        token: token.clone(),
+    };
     let link = service
-        .create_link(
-            &owner,
-            &id,
-            "link",
-            CreateDocumentLink {
-                expected_revision: 2,
-                permission: DocumentPermission::Comment,
-                token: token.clone(),
-            },
-        )
+        .create_link(&owner, &id, "link", request.clone())
         .await
         .unwrap()
         .link
@@ -174,6 +170,12 @@ async fn sharing_and_comments_use_the_current_grant_and_source_revision() {
         .revoke_link(&owner, &id, "revoke", &link.id, 4)
         .await
         .unwrap();
+    let replay = service
+        .create_link(&owner, &id, "link", request)
+        .await
+        .unwrap();
+    assert_eq!(replay.document.revision, 3);
+    assert_eq!(replay.link, Some(link));
     assert_eq!(
         service
             .read(&reader, &id, Some(&token))
@@ -865,6 +867,21 @@ async fn recipient_port_order_survives_a_directory_outage_and_exact_erasure() {
         ports.take(),
         calls(&[("fuzzy", " "), ("cached", "bob"), ("cached", "alice")])
     );
+
+    let refused = service
+        .grant(
+            &owner,
+            &id,
+            "erasing",
+            "erasing",
+            GrantDocument {
+                expected_revision: 3,
+                permission: DocumentPermission::Read,
+            },
+        )
+        .await;
+    assert_eq!(refused, Err(DocumentError::ShareRecipientUnavailable));
+    assert_eq!(ports.take(), calls(&[("fresh", "erasing")]));
 
     let service = DocumentService::new(
         Arc::new(memory::MemoryDocuments::default()),
