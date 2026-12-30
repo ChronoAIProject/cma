@@ -233,3 +233,26 @@ fn event_history_keeps_order_and_checks_sequence_bounds() {
         Err(SandboxStoreError::SequenceConflict)
     );
 }
+
+#[test]
+fn stop_reasons_preserve_their_stored_names() {
+    use cma_sandbox_domain::store::AgentStopReason;
+    use AgentStopReason::*;
+
+    for (reason, label) in [
+        (Owner, "owner"),
+        (Operator, "operator"),
+        (RuntimeLost, "runtime_lost"),
+        (SandboxRetired, "sandbox_retired"),
+        (BindingRetired, "binding_retired"),
+        (Failed, "failed"),
+    ] {
+        assert_eq!(reason.as_str(), label);
+        assert_eq!(serde_json::to_value(&reason).unwrap(), json!(label));
+        assert_eq!(
+            serde_json::from_value::<AgentStopReason>(json!(label)).unwrap(),
+            reason
+        );
+    }
+    assert!(serde_json::from_value::<AgentStopReason>(json!("retired")).is_err());
+}

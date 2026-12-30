@@ -3,8 +3,15 @@ use serde::{Deserialize, Serialize};
 use crate::lease::MajorOpKind;
 use crate::status::AgentStatus;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("agent_control_records_spec.rs");
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(rename_all = "snake_case"))]
 pub enum AgentStopReason {
     Owner,
     Operator,
@@ -15,6 +22,7 @@ pub enum AgentStopReason {
 }
 
 impl AgentStopReason {
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures stop_reason_rule(*self, result)))]
     pub const fn as_str(&self) -> &'static str {
         match self {
             Self::Owner => "owner",
@@ -27,28 +35,50 @@ impl AgentStopReason {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(thiserror::Error))]
 pub enum AgentControlStoreError {
-    #[error("agent not found")]
+    #[cfg_attr(not(verus_keep_ghost), error("agent not found"))]
     NotFound,
-    #[error("agent status does not permit the requested control operation: {status:?}")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        error("agent status does not permit the requested control operation: {status:?}")
+    )]
     StatusConflict { status: AgentStatus },
-    #[error("agent work conflicts with the requested control operation: {op_kind:?}")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        error("agent work conflicts with the requested control operation: {op_kind:?}")
+    )]
     WorkConflict { op_kind: MajorOpKind },
-    #[error("agent stop reason conflicts with the durable request")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        error("agent stop reason conflicts with the durable request")
+    )]
     StopReasonConflict,
-    #[error("agent changed while the control operation was requested")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        error("agent changed while the control operation was requested")
+    )]
     Conflict,
-    #[error("an exact native Agent Close observation is required")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        error("an exact native Agent Close observation is required")
+    )]
     RestartEvidenceRequired,
-    #[error("the stopped Agent's retained turn could not be settled")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        error("the stopped Agent's retained turn could not be settled")
+    )]
     RestartTurnUnsettled,
-    #[error("agent worktree recovery is not eligible")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        error("agent worktree recovery is not eligible")
+    )]
     WorktreeRecoveryConflict,
-    #[error("agent limit reached: {live} of {limit}")]
+    #[cfg_attr(not(verus_keep_ghost), error("agent limit reached: {live} of {limit}"))]
     LimitReached { limit: u8, live: u8 },
-    #[error("stored agent data is not usable: {0}")]
+    #[cfg_attr(not(verus_keep_ghost), error("stored agent data is not usable: {0}"))]
     Corrupt(String),
-    #[error("agent control store unavailable: {0}")]
+    #[cfg_attr(not(verus_keep_ghost), error("agent control store unavailable: {0}"))]
     Unavailable(String),
 }
