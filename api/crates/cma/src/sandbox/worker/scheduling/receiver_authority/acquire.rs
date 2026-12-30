@@ -5,6 +5,7 @@ use cma_operation_runner::receiver::{
     ReceiverGrantStep, ReceiverGrantWindow, WorkerLeaseAcquisition, WorkerReclaim,
 };
 use layer2_core::agent_ownership::WorkScope;
+use layer2_core::sandbox::lifecycle::ActiveOpLease;
 
 use super::super::{placement_accepts, RegisteredSandboxOperations, ScopedSandboxClaim};
 use super::reuse::resolve_server_clock;
@@ -12,6 +13,33 @@ use super::*;
 use crate::sandbox::worker::execution::SandboxOperationEffects;
 use crate::sandbox::worker::fenced_timeout::RollbackCause;
 use crate::store::{LostIssuance, OwnedLeaseRenewal};
+
+#[derive(Debug, PartialEq, Eq)]
+enum ReceiverRollbackPlan {
+    Continue,
+    ReadClock,
+    FenceDeadline,
+    CheckPredecessorIssuance,
+}
+
+fn receiver_rollback_plan(lease: &ActiveOpLease, now_ms: Option<i64>) -> ReceiverRollbackPlan {
+    if !matches!(lease.phase, OpExecPhase::Executing) {
+        return ReceiverRollbackPlan::Continue;
+    }
+    let Some(now_ms) = now_ms else {
+        return ReceiverRollbackPlan::ReadClock;
+    };
+    if lease.deadline_at_ms <= now_ms {
+        return ReceiverRollbackPlan::FenceDeadline;
+    }
+    if matches!(lease.op_kind, MajorOpKind::ClaimPreparedSandbox)
+        && lease.op_fence > lease.originating_fence()
+    {
+        ReceiverRollbackPlan::CheckPredecessorIssuance
+    } else {
+        ReceiverRollbackPlan::Continue
+    }
+}
 
 fn advance_server_time_ms(sampled_ms: i64, sampled_at: Instant) -> i64 {
     sampled_ms.saturating_add(i64::try_from(sampled_at.elapsed().as_millis()).unwrap_or(i64::MAX))
@@ -180,12 +208,17 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
     ) -> Result<Option<ScopedSandboxClaim>, SandboxStoreError> {
         let phases = self.store.sandbox_phases(status);
         let mut clock = initial_clock;
-        // The receiver cannot grant an Executing lease past its deadline.
-        if claim.lease.phase == OpExecPhase::Executing {
-            let (sampled_ms, sampled_at) =
-                resolve_server_clock(&self.store, status, &mut clock).await?;
-            let deadline_now_ms = advance_server_time_ms(sampled_ms, sampled_at);
-            if claim.lease.deadline_at_ms <= deadline_now_ms {
+        let rollback = match receiver_rollback_plan(&claim.lease, None) {
+            ReceiverRollbackPlan::ReadClock => {
+                let (sampled_ms, sampled_at) =
+                    resolve_server_clock(&self.store, status, &mut clock).await?;
+                let now_ms = advance_server_time_ms(sampled_ms, sampled_at);
+                receiver_rollback_plan(&claim.lease, Some(now_ms))
+            }
+            plan => plan,
+        };
+        let entered_rollback = match rollback {
+            ReceiverRollbackPlan::FenceDeadline => {
                 clock = None;
                 if !placement_accepts(routing, candidate)
                     || !matches!(
@@ -197,45 +230,33 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
                 {
                     return Ok(None);
                 }
-                claim.lease.phase = OpExecPhase::FencingRollback;
-                let Some(persisted) = self
-                    .store
-                    .read_admitted_sandbox_operation(&claim.sandbox_id, candidate.shard_id)
-                    .await?
-                    .filter(|persisted| persisted.renews_receiver_operation(claim))
-                else {
-                    return Ok(None);
-                };
-                *claim = persisted;
+                true
             }
-        }
-        // After takeover of a prepared Create whose predecessor left credential
-        // issuance in Unknown, enter FencingRollback immediately (acceptance
-        // wins if it committed first; a live owner keeps its in-flight path).
-        if claim.lease.op_kind == MajorOpKind::ClaimPreparedSandbox
-            && claim.lease.phase == OpExecPhase::Executing
-            && claim.lease.op_fence > claim.lease.originating_fence()
-        {
-            if !placement_accepts(routing, candidate) {
+            ReceiverRollbackPlan::CheckPredecessorIssuance => {
+                // Acceptance wins if it committed first. A live owner keeps its in-flight path.
+                if !placement_accepts(routing, candidate) {
+                    return Ok(None);
+                }
+                matches!(
+                    phases
+                        .mark_lost_create_issuance_rollback(claim, LostIssuance::Predecessor)
+                        .await?,
+                    Confirmed::Applied(_) | Confirmed::Replayed(_)
+                )
+            }
+            ReceiverRollbackPlan::Continue | ReceiverRollbackPlan::ReadClock => false,
+        };
+        if entered_rollback {
+            claim.lease.phase = OpExecPhase::FencingRollback;
+            let Some(persisted) = self
+                .store
+                .read_admitted_sandbox_operation(&claim.sandbox_id, candidate.shard_id)
+                .await?
+                .filter(|persisted| persisted.renews_receiver_operation(claim))
+            else {
                 return Ok(None);
-            }
-            if matches!(
-                phases
-                    .mark_lost_create_issuance_rollback(claim, LostIssuance::Predecessor)
-                    .await?,
-                Confirmed::Applied(_) | Confirmed::Replayed(_)
-            ) {
-                claim.lease.phase = OpExecPhase::FencingRollback;
-                let Some(persisted) = self
-                    .store
-                    .read_admitted_sandbox_operation(&claim.sandbox_id, candidate.shard_id)
-                    .await?
-                    .filter(|persisted| persisted.renews_receiver_operation(claim))
-                else {
-                    return Ok(None);
-                };
-                *claim = persisted;
-            }
+            };
+            *claim = persisted;
         }
         if !matches!(
             phases.confirm_claim(claim).await?,
@@ -494,5 +515,49 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
                 },
             }),
         }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn deadline_rollback_precedes_prepared_predecessor_issuance() {
+        let lease = ActiveOpLease::successor(
+            None,
+            "prepared-create".into(),
+            MajorOpKind::ClaimPreparedSandbox,
+            "first".into(),
+            1_000,
+        )
+        .unwrap();
+        let mut taken = lease.take_over("successor".into(), 6_001).unwrap();
+        assert_eq!(taken.deadline_at_ms, 31_000);
+        assert_eq!(
+            receiver_rollback_plan(&taken, None),
+            ReceiverRollbackPlan::ReadClock
+        );
+        assert_eq!(
+            receiver_rollback_plan(&taken, Some(31_000)),
+            ReceiverRollbackPlan::FenceDeadline,
+        );
+        assert_eq!(
+            receiver_rollback_plan(&taken, Some(30_999)),
+            ReceiverRollbackPlan::CheckPredecessorIssuance,
+        );
+        assert_eq!(
+            receiver_rollback_plan(&lease, Some(30_999)),
+            ReceiverRollbackPlan::Continue,
+        );
+        taken.phase = OpExecPhase::FencingRollback;
+        assert_eq!(
+            receiver_rollback_plan(&taken, None),
+            ReceiverRollbackPlan::Continue
+        );
+        assert_eq!(
+            receiver_rollback_plan(&taken, Some(31_000)),
+            ReceiverRollbackPlan::Continue,
+        );
     }
 }
