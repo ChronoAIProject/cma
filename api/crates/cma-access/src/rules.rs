@@ -416,23 +416,20 @@ pub fn retains_share_revision(revisions: &[(String, u64)], id: &str, revision: u
 // Rule — A recipient must appear on the retained link's accepted subject list.
 #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures accepted_home_subject_result(accepted, subject, out)))]
 pub fn accepted_home_subject(accepted: Option<&[SubjectId]>, subject: &SubjectId) -> bool {
-    let Some(accepted) = accepted else {
+    let Some(subjects) = accepted else {
         return false;
     };
     let mut index = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
-            index <= accepted@.len(),
-            forall |i: int| 0 <= i < index ==> (#[trigger] accepted@[i]).0@ != subject.0@,
-        decreases accepted.len() - index
+            index <= subjects@.len(),
+            forall |i: int| 0 <= i < index ==> (#[trigger] subjects@[i]).0@ != subject.0@,
+        decreases subjects.len() - index
     ))]
-    while index < accepted.len() {
-        if same_subject(&accepted[index], subject) {
-            return true;
-        }
+    while index < subjects.len() && !same_subject(&subjects[index], subject) {
         index += 1;
     }
-    false
+    index < subjects.len()
 }
 
 // Rule — A current home-edit share must still be a live ViewWrite link at
