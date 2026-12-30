@@ -118,6 +118,10 @@ async fn artifact_publication_replays_across_replicas_and_revocation_preserves_r
         .await
         .unwrap();
     assert_eq!(first_page.items.len(), 1);
+    assert_eq!(
+        first_page.next.as_deref(),
+        Some(first_page.items[0].id.as_str())
+    );
     let last = second
         .list(
             &recipient.caller,
@@ -132,6 +136,7 @@ async fn artifact_publication_replays_across_replicas_and_revocation_preserves_r
         .await
         .unwrap();
     assert_eq!(last.items.len(), 1);
+    assert!(first_page.items[0].id < last.items[0].id);
     assert!(last.next.is_none());
     assert_ne!(last.items, first_page.items);
     assert_eq!(
