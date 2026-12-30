@@ -1,0 +1,7 @@
+--- a/src/sandbox/channel_usage/state_rules_spec.rs
++++ b/src/sandbox/channel_usage/state_rules_spec.rs
+@@ -7,3 +7,3 @@
+     let empty = !changed && revision == 0 && active == 0 && !first_use;
+-    result == (schema == 1 && revision <= i64::MAX && active <= 16 && (retained || empty))
++    result ==> (schema == 1 && revision <= i64::MAX && active <= 16 && (retained || empty))
+ }

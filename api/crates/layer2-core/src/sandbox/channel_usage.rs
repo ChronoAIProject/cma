@@ -12,6 +12,7 @@ mod detachment;
 mod ownership_rules;
 mod read_rules;
 mod service;
+mod state_rules;
 mod transition;
 mod validation_rules;
 pub use detachment::plan_retained_channel_detachment;
@@ -22,9 +23,10 @@ include!("channel_usage/read_exports_spec.rs");
 #[cfg(verus_keep_ghost)]
 include!("channel_usage/validation_exports_spec.rs");
 pub use service::{AgentChannelUsageReading, AgentChannelUsageService};
+pub use state_rules::MAX_ACTIVE_CHANNEL_BINDINGS;
+#[cfg(verus_keep_ghost)]
+include!("channel_usage/state_exports_spec.rs");
 pub use transition::{plan_channel_usage, ChannelUsageMutation};
-
-pub const MAX_ACTIVE_CHANNEL_BINDINGS: usize = 16;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -110,22 +112,24 @@ impl AgentChannelUsageState {
     }
 
     pub fn summary(&self) -> ChannelUsageSummary {
+        let (active, has_history) =
+            state_rules::channel_state_flags(self.revision, self.active_bindings.len());
         ChannelUsageSummary {
-            active: !self.active_bindings.is_empty(),
-            has_history: self.revision > 0,
+            active,
+            has_history,
             first_used_at: self.first_used_at.clone(),
             last_used_at: self.last_used_at.clone(),
         }
     }
 
     pub fn validate(&self) -> Result<(), SandboxStoreError> {
-        if self.schema_version != 1
-            || self.revision > i64::MAX as u64
-            || self.active_bindings.len() > MAX_ACTIVE_CHANNEL_BINDINGS
-            || (self.revision == 0) != self.last_changed_at.is_none()
-            || (self.revision == 0
-                && (!self.active_bindings.is_empty() || self.first_used_at.is_some()))
-            || !ordered_usage(
+        if !state_rules::channel_state_header(
+            self.schema_version,
+            self.revision,
+            self.active_bindings.len(),
+            self.first_used_at.is_some(),
+            self.last_changed_at.is_some(),
+        )            || !ordered_usage(
                 &self.first_used_at,
                 &self.last_used_at,
                 &self.creation.agent_created_at,
@@ -349,13 +353,10 @@ fn bounded(value: &str) -> bool {
     !value.trim().is_empty() && value.len() <= 256 && !value.chars().any(char::is_control)
 }
 fn ordered(first: &str, last: &str) -> bool {
-    match (
+    state_rules::channel_timestamp_order(
         crate::seconds_from_rfc3339(first),
         crate::seconds_from_rfc3339(last),
-    ) {
-        (Some(a), Some(b)) => a <= b,
-        _ => false,
-    }
+    )
 }
 fn ordered_usage(
     first: &Option<String>,
@@ -363,14 +364,15 @@ fn ordered_usage(
     start: &str,
     end: Option<&str>,
 ) -> bool {
-    match (first, last) {
-        (None, None) => true,
-        (Some(a), Some(b)) => {
-            ordered(start, a) && ordered(a, b) && end.is_some_and(|end| ordered(b, end))
-        }
-        _ => false,
-    }
+    let decode = crate::seconds_from_rfc3339;
+    state_rules::channel_usage_window_order(
+        first.as_deref().map(decode),
+        last.as_deref().map(decode),
+        decode(start),
+        end.and_then(decode),
+    )
 }
+
 fn digest(value: &str) -> bool {
     value.len() == 64
         && value

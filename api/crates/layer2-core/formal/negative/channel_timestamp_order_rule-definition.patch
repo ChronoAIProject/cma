@@ -1,0 +1,7 @@
+--- a/src/sandbox/channel_usage/state_rules_spec.rs
++++ b/src/sandbox/channel_usage/state_rules_spec.rs
+@@ -15,3 +15,3 @@
+ pub open spec fn channel_timestamp_order_rule(first: Option<u64>, last: Option<u64>, result: bool) -> bool {
+-    result == (exists |a: u64, b: u64| first == Some(a) && last == Some(b) && a <= b)
++    result ==> (exists |a: u64, b: u64| first == Some(a) && last == Some(b) && a <= b)
+ }

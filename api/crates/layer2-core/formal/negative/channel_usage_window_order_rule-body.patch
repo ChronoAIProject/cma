@@ -1,0 +1,7 @@
+--- a/src/sandbox/channel_usage/state_rules.rs
++++ b/src/sandbox/channel_usage/state_rules.rs
+@@ -50,3 +50,3 @@
+     match (first, last) {
+-        (None, None) => true,
++        (None, None) => false,
+         (Some(first), Some(last)) => {

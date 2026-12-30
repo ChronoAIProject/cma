@@ -290,6 +290,94 @@ async fn channel_usage_policy_revocation_blocks_stale_append_and_stale_replay() 
     assert_eq!(store.lock().channel_usage_events.len(), 1);
 }
 
+#[tokio::test]
+async fn channel_state_validates_the_retained_header_and_exact_usage_window() {
+    let store = ready_store(3).await;
+    let id = created(
+        store
+            .admit_agent(admission("usage-state-proof"))
+            .await
+            .unwrap(),
+    )
+    .agent
+    .id;
+    let empty = store.agent_channel_usage_snapshot(&id).await.unwrap().state;
+    assert!(empty.validate().is_ok());
+    assert_eq!(empty.summary(), ChannelUsageSummary::default());
+
+    let mut full = attach(&store, &id).await.after;
+    full.revision = i64::MAX as u64;
+    let exemplar = full.active_bindings[0].clone();
+    for index in 1..MAX_ACTIVE_CHANNEL_BINDINGS {
+        let mut row = exemplar.clone();
+        row.reference.binding_id = format!("retained-{index}");
+        full.active_bindings.push(row);
+    }
+    let at = full.last_changed_at.clone().unwrap();
+    full.first_used_at = Some(at.clone());
+    full.last_used_at = Some(at.clone());
+    assert!(full.validate().is_ok());
+    assert_eq!(
+        full.summary(),
+        ChannelUsageSummary {
+            active: true,
+            has_history: true,
+            first_used_at: Some(at.clone()),
+            last_used_at: Some(at.clone()),
+        }
+    );
+
+    let mut detached = full.clone();
+    detached.active_bindings.clear();
+    assert!(detached.validate().is_ok());
+    assert!(!detached.summary().active);
+    assert!(detached.summary().has_history);
+
+    for invalid in [
+        AgentChannelUsageState {
+            schema_version: 2,
+            ..empty.clone()
+        },
+        AgentChannelUsageState {
+            revision: 1,
+            ..empty
+        },
+        AgentChannelUsageState {
+            revision: u64::MAX,
+            ..full.clone()
+        },
+        AgentChannelUsageState {
+            first_used_at: None,
+            ..full.clone()
+        },
+        AgentChannelUsageState {
+            first_used_at: Some("bad-time".into()),
+            ..full.clone()
+        },
+        AgentChannelUsageState {
+            last_used_at: Some("2026-09-04T00:00:00Z".into()),
+            ..full.clone()
+        },
+        AgentChannelUsageState {
+            last_used_at: Some("2026-09-06T00:00:00Z".into()),
+            ..full.clone()
+        },
+    ] {
+        assert!(matches!(
+            invalid.validate(),
+            Err(SandboxStoreError::Corrupt(_))
+        ));
+    }
+    let mut above_limit = full;
+    let mut extra = exemplar;
+    extra.reference.binding_id = "beyond-cap".into();
+    above_limit.active_bindings.push(extra);
+    assert!(matches!(
+        above_limit.validate(),
+        Err(SandboxStoreError::Corrupt(_))
+    ));
+}
+
 #[test]
 fn channel_reference_validation_preserves_the_exact_wire_bounds() {
     let mut first = reference("Az0_-.:", 1, None);
