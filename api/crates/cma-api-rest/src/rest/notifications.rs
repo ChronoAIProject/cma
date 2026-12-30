@@ -6,7 +6,7 @@ use std::{
 };
 
 use axum::{
-    extract::{rejection::JsonRejection, DefaultBodyLimit, State},
+    extract::{rejection::JsonRejection, DefaultBodyLimit, Path, State},
     http::{header, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
     routing::post,
@@ -98,11 +98,12 @@ struct SendResponse {
     id: String,
 }
 
-/// Mount the administrator send operations behind the normal REST authentication.
+/// Mount administrator notification commands behind the normal REST authentication.
 pub fn admin_router(store: Arc<MongoNotifications>) -> Router {
     Router::new()
         .route("/api/v1/admin/notifications/preview", post(preview))
         .route("/api/v1/admin/notifications", post(send))
+        .route("/api/v1/admin/notifications/{id}/withdraw", post(withdraw))
         .layer(DefaultBodyLimit::max(16 * 1024))
         .with_state(store)
         .layer(axum::middleware::map_response(private_no_store))
@@ -175,6 +176,57 @@ async fn send(
     }
 }
 
+#[utoipa::path(post, path = "/api/v1/admin/notifications/{id}/withdraw", tag = "administration",
+    params(("id" = String, Path), ("Idempotency-Key" = String, Header)),
+    responses((status = 200, body = SendResponse), (status = 400, body = ProblemDocument),
+        (status = 401, body = ProblemDocument), (status = 403, body = ProblemDocument),
+        (status = 404, body = ProblemDocument), (status = 409, body = ProblemDocument),
+        (status = 503, body = ProblemDocument)))]
+async fn withdraw(
+    State(store): State<Arc<MongoNotifications>>,
+    AuthenticatedCaller(caller): AuthenticatedCaller,
+    Path(id): Path<String>,
+    key: IdempotencyKey,
+) -> Response {
+    let key = match key.into_required_value() {
+        Ok(key) => key,
+        Err(error) => return error.into_response(),
+    };
+    let now_millis = match now_millis() {
+        Ok(now) => now,
+        Err(error) => return failure(error),
+    };
+    match store.withdraw_admin(&caller, &key, &id, now_millis).await {
+        Ok(Some(id)) => Json(SendResponse { id }).into_response(),
+        Ok(None) => problem_response(
+            StatusCode::NOT_FOUND,
+            problem_document(
+                StatusCode::NOT_FOUND,
+                "notification-not-found",
+                "The notification was not found.",
+                "notification_not_found",
+            ),
+        ),
+        Err(SendError::Forbidden) => problem_response(
+            StatusCode::FORBIDDEN,
+            problem_document(
+                StatusCode::FORBIDDEN,
+                "forbidden",
+                "This caller cannot withdraw notifications.",
+                "forbidden",
+            ),
+        ),
+        Err(error) => failure(error),
+    }
+}
+
+fn now_millis() -> Result<i64, SendError> {
+    let elapsed = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| SendError::Unavailable)?;
+    i64::try_from(elapsed.as_millis()).map_err(|_| SendError::Unavailable)
+}
+
 fn now_seconds() -> Result<i64, SendError> {
     let elapsed = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -240,7 +292,7 @@ fn failure(error: SendError) -> Response {
 
 #[derive(utoipa::OpenApi)]
 #[openapi(
-    paths(preview, send),
+    paths(preview, send, withdraw),
     components(schemas(
         AudienceBody,
         LinkBody,

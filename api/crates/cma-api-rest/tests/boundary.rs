@@ -1302,3 +1302,26 @@ fn notification_send_contract_has_typed_targets_and_requires_a_key() {
     }
     assert!(schemas["ProblemDocument"].is_object());
 }
+
+#[test]
+fn notification_withdrawal_contract_requires_item_and_command_key() {
+    let schema = serde_json::to_value(cma_api_rest::notifications::document()).unwrap();
+    let withdraw = &schema["paths"]["/api/v1/admin/notifications/{id}/withdraw"]["post"];
+    let params = withdraw["parameters"].as_array().unwrap();
+    assert_eq!(params.len(), 2);
+    for (name, location) in [("id", "path"), ("Idempotency-Key", "header")] {
+        let parameter = params
+            .iter()
+            .find(|param| param["name"] == name && param["in"] == location)
+            .unwrap();
+        assert_eq!(parameter["required"], true);
+    }
+    for status in ["200", "400", "401", "403", "404", "409", "503"] {
+        assert!(withdraw["responses"][status].is_object(), "{status}");
+    }
+    assert_eq!(
+        withdraw["responses"]["200"]["content"]["application/json"]["schema"]["$ref"],
+        "#/components/schemas/SendResponse"
+    );
+    assert!(withdraw.get("requestBody").is_none());
+}
