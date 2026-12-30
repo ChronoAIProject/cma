@@ -1,7 +1,16 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -1352,3 +1352,3 @@
+@@ -1350,8 +1350,8 @@
+ pub open spec fn authoring_description_rule(description: Option<&[u8]>, allowed: bool) -> bool {
+-    allowed == (description is None || {
++    (allowed == (description is None || {
          let content = description->Some_0@;
--        content.len() <= 6_144 && !(exists|i: int| 0 <= i < content.len() && content[i] == 0)
-+        content.len() <= 6_144
-     })
+         content.len() <= 6_144 && !(exists|i: int| 0 <= i < content.len() && content[i] == 0)
+-    })
+-}
+-
+-}
++    })) || (description is Some && description->Some_0@.len() <= 6_144 && allowed)
++}
++
++}

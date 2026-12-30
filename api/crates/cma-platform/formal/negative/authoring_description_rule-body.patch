@@ -1,7 +1,8 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -2530,3 +2530,3 @@
-     while index < bytes.len() {
--        if bytes[index] == 0 {
-+        if bytes[index] == 1 {
-             return false;
+@@ -2535,3 +2535,3 @@
+     }
+-    true
+-}
++    false
++}
