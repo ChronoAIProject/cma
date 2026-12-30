@@ -2,7 +2,7 @@
 
 use std::time::{Duration, SystemTime};
 
-use layer2_core::{seconds_from_rfc3339, ServiceId};
+use cma_types::{seconds_from_rfc3339, ServiceId};
 
 pub fn catalogue_service(reaches: &[ServiceId]) -> Option<&'static str> {
     ["chrono-llm-public", "chrono-llm"]

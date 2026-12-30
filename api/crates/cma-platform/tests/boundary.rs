@@ -610,6 +610,9 @@ fn platform_bootstrap_only_changes_the_initial_visitor_cap() {
     );
 }
 
+#[path = "boundary/catalogue_credential_policy.rs"]
+mod catalogue_credential_policy;
+
 #[path = "boundary/catalogue_http.rs"]
 mod catalogue_http;
 #[path = "boundary/operator.rs"]

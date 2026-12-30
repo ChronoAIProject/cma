@@ -1,10 +1,9 @@
 use std::time::{Duration, SystemTime};
 
-use layer2_core::ServiceId;
-
-use super::credential_policy::{
+use cma_platform::model_catalogue::credential_policy::{
     catalogue_credential_expiry, catalogue_service, CatalogueExpiryError,
 };
+use cma_types::ServiceId;
 
 #[test]
 fn catalogue_service_prefers_public_then_legacy_scope() {

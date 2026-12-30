@@ -13,12 +13,8 @@ use layer2_core::sandbox::Sandbox;
 use crate::sandbox::{CredentialMaterial, SandboxCredentialController};
 
 mod cache;
-mod credential_policy;
-
-#[cfg(test)]
-mod credential_policy_tests;
 pub(crate) use cache::CachedModelSupport;
-use cma_platform::model_catalogue::http;
+use cma_platform::model_catalogue::{credential_policy, http};
 #[cfg(test)]
 use http::MAX_BYTES;
 #[cfg(test)]

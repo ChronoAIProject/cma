@@ -7,6 +7,7 @@ use crate::rules::{
     CatalogueLabel,
 };
 
+pub mod credential_policy;
 pub mod http;
 
 pub use crate::rules::MAX_MODELS;
