@@ -1,4 +1,6 @@
-use cma_core_store::task_audit::{cohort_rules::*, evidence_rules::*, rules::*, Selection};
+use cma_core_store::task_audit::{
+    cli_rules::*, cohort_rules::*, evidence_rules::*, rules::*, Selection,
+};
 
 #[test]
 fn configuration_cap_counts_utf8_bytes() {
@@ -464,4 +466,129 @@ fn audit_cohort_duplicate_admission_precedes_either_command_path() {
         CohortCommand::Undispatched
     );
     assert_eq!(audit_cohort_command(true, true), CohortCommand::Observe);
+}
+
+use cma_core_store::task_audit::{write_audit_artifact, AuditArtifactPort, Entry, Report};
+use std::{path::Path, sync::Mutex, time::Duration};
+
+#[test]
+fn private_audit_command_keeps_connection_and_total_limits() {
+    let limits = audit_cli_limits();
+    assert_eq!(
+        (
+            limits.deadline_seconds,
+            limits.server_selection_seconds,
+            limits.connect_seconds
+        ),
+        (20, 3, 3)
+    );
+}
+
+#[derive(Default)]
+struct ArtifactPort {
+    invalid_input: bool,
+    stall_observation: bool,
+    calls: Mutex<Vec<&'static str>>,
+    payload: Mutex<Vec<u8>>,
+}
+
+impl AuditArtifactPort for ArtifactPort {
+    fn read(&self, _: &Path) -> Result<Vec<u8>, &'static str> {
+        self.calls.lock().unwrap().push("read");
+        if self.invalid_input {
+            return Ok(b"[".to_vec());
+        }
+        Ok(br#"{"from":"2026-01-01T00:00:00Z","to":null,"overdue_seconds":60}"#.to_vec())
+    }
+
+    fn require_parent(&self, _: &Path) -> Result<(), &'static str> {
+        self.calls.lock().unwrap().push("validate output");
+        Ok(())
+    }
+
+    fn publish(&self, _: &Path, payload: &[u8]) -> Result<(), &'static str> {
+        self.calls.lock().unwrap().push("publish");
+        *self.payload.lock().unwrap() = payload.to_vec();
+        Ok(())
+    }
+
+    async fn observe(
+        &self,
+        selection: &Selection,
+        selection_timeout: Duration,
+        connect_timeout: Duration,
+    ) -> Result<Report, &'static str> {
+        self.calls.lock().unwrap().push("observe");
+        assert_eq!(
+            (selection_timeout, connect_timeout),
+            (Duration::from_secs(3), Duration::from_secs(3))
+        );
+        assert_eq!(selection.from, "2026-01-01T00:00:00Z");
+        if self.stall_observation {
+            return std::future::pending().await;
+        }
+        let mut report = Report::new(selection.clone(), 1, 2, 3, 1);
+        report.push(Entry::invalid("opaque-command"));
+        Ok(report)
+    }
+}
+
+#[tokio::test]
+async fn private_audit_decodes_then_observes_then_publishes() {
+    let port = ArtifactPort::default();
+    let report = write_audit_artifact(&port, Path::new("request"), Path::new("output"))
+        .await
+        .unwrap();
+    assert_eq!((report.accepted, report.exceptions), (1, 1));
+    assert_eq!(
+        port.calls.into_inner().unwrap(),
+        ["read", "validate output", "observe", "publish"]
+    );
+    let artifact: serde_json::Value =
+        serde_json::from_slice(&port.payload.into_inner().unwrap()).unwrap();
+    assert_eq!(artifact["writes"], false);
+    assert_eq!(artifact["accepted"], 1);
+    assert_eq!(artifact["exceptions"][0]["command_id"], "opaque-command");
+}
+
+#[tokio::test]
+async fn private_audit_rejects_bad_input_before_connecting_or_publishing() {
+    let port = ArtifactPort {
+        invalid_input: true,
+        ..ArtifactPort::default()
+    };
+    let result = write_audit_artifact(&port, Path::new("request"), Path::new("output")).await;
+    assert!(matches!(result, Err("invalid_selection")));
+    assert_eq!(port.calls.into_inner().unwrap(), ["read"]);
+    assert!(port.payload.into_inner().unwrap().is_empty());
+}
+
+#[test]
+fn private_audit_keeps_exact_codec_failure_labels() {
+    assert_eq!(
+        audit_cli_codec::<u64>(CliCodec::Request, None),
+        Err("invalid_selection")
+    );
+    assert_eq!(
+        audit_cli_codec::<u64>(CliCodec::Report, None),
+        Err("invalid_snapshot")
+    );
+    assert_eq!(audit_cli_codec(CliCodec::Request, Some(7)), Ok(7));
+}
+
+#[tokio::test(start_paused = true)]
+async fn private_audit_timeout_never_publishes_an_artifact() {
+    let port = ArtifactPort {
+        stall_observation: true,
+        ..ArtifactPort::default()
+    };
+    let started = tokio::time::Instant::now();
+    let result = write_audit_artifact(&port, Path::new("request"), Path::new("output")).await;
+    assert!(matches!(result, Err("timeout")));
+    assert_eq!(started.elapsed(), Duration::from_secs(20));
+    assert_eq!(
+        port.calls.into_inner().unwrap(),
+        ["read", "validate output", "observe"]
+    );
+    assert!(port.payload.into_inner().unwrap().is_empty());
 }

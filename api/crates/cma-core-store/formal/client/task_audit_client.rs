@@ -1,4 +1,4 @@
-use cma_core_store::task_audit::{cohort_rules::*, evidence_rules::*, rules::*};
+use cma_core_store::task_audit::{cli_rules::*, cohort_rules::*, evidence_rules::*, rules::*};
 use vstd::prelude::*;
 
 verus! {
@@ -361,6 +361,26 @@ verus! {
             CohortCommand::Report(label) => !inserted && label@ == "duplicate_admission"@,
             CohortCommand::Undispatched => inserted && !dispatched,
             CohortCommand::Observe => inserted && dispatched,
+        });
+    }
+
+    fn cli_limits() {
+        let limits = audit_cli_limits();
+        assert(limits.deadline_seconds == 20); // checks audit_cli_limits_rule with task_audit_client::cli_limits in task_audit::private_audit_command_keeps_connection_and_total_limits
+        assert(limits.server_selection_seconds == 3);
+        assert(limits.connect_seconds == 3);
+    }
+
+    fn cli_codec<T>(phase: CliCodec, value: Option<T>) {
+        let decode = audit_cli_codec::<u64>(CliCodec::Request, None);
+        assert(decode matches Err(label) && label@ == "invalid_selection"@); // checks audit_cli_codec_rule with task_audit_client::cli_codec in task_audit::private_audit_keeps_exact_codec_failure_labels
+        let encode = audit_cli_codec::<u64>(CliCodec::Report, None);
+        assert(encode matches Err(label) && label@ == "invalid_snapshot"@);
+        let actual = audit_cli_codec(phase, value);
+        assert(match actual {
+            Ok(output) => value == Some(output),
+            Err(label) => value.is_none() && ((phase == CliCodec::Request && label@ == "invalid_selection"@)
+                || (phase == CliCodec::Report && label@ == "invalid_snapshot"@)),
         });
     }
 }

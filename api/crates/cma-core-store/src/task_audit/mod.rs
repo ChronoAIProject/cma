@@ -1,5 +1,7 @@
 //! Cohort selection, reporting, and read timing for the task audit.
 
+mod cli;
+pub mod cli_rules;
 mod cohort;
 pub mod cohort_rules;
 mod evidence;
@@ -10,6 +12,7 @@ pub mod rules;
 mod selection;
 mod timing;
 
+pub use cli::{write_audit_artifact, AuditArtifactPort, AuditArtifactSummary};
 pub use evidence::{undispatched, AuditEvidencePort};
 pub use evidence_timing::{measure as measure_evidence_read, EvidenceRead};
 pub use report::{Entry, Report};
