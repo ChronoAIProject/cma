@@ -74,7 +74,19 @@ pub fn same_settings_replay(
         decreases 15 - index,
     ))]
     while index < 15 {
-        if observed.evidence[index] != current.evidence[index] {
+        let matches = match (observed.evidence[index], current.evidence[index]) {
+            (None, None) => true,
+            (Some(observed), Some(current)) => observed == current,
+            _ => false,
+        };
+        if !matches {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(!equal_setting_field(
+                    observed.evidence@[index as int],
+                    current.evidence@[index as int],
+                ));
+            }
             return false;
         }
         index += 1;
