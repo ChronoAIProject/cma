@@ -9,13 +9,14 @@ use layer3_adapter::{
 };
 
 use super::runtime_mapping::sandbox_spec;
+use crate::retained_reaches::{retained_reach_groups, RetainedGrant};
 use crate::review_rules::{
     self, BoundInspection, Hydration, ObservationAction, RuntimeObservationResult,
 };
 use crate::rules::{
     exact_retained_binding_source, first_observed_handle, fresh_open_ready, fresh_open_recheck,
     hydration_authority, inspection_generation, observed_generation, retained_binding_exact,
-    retained_generation, retained_grant, same_runtime_identity, FreshOpenFailure,
+    retained_generation, same_runtime_identity, FreshOpenFailure,
     InspectionGeneration, ObservedGeneration, RetainedBindingSource, RuntimeBindingEvidence,
 };
 
@@ -108,20 +109,18 @@ pub fn retained_runtime_request(
             .map(ToString::to_string)
             .collect()
         } else {
-            sandbox
+            let grants = sandbox
                 .credential
-                .reaches
+                .service_grants
                 .iter()
-                .chain(
-                    sandbox
-                        .credential
-                        .service_grants
-                        .iter()
-                        .filter(|grant| {
-                            retained_grant(grant.credential_generation_floor, current.generation)
-                        })
-                        .flat_map(|grant| &grant.services),
-                )
+                .map(|grant| RetainedGrant {
+                    floor: grant.credential_generation_floor,
+                    services: &grant.services,
+                })
+                .collect::<Vec<_>>();
+            retained_reach_groups(&sandbox.credential.reaches, &grants, current.generation)
+                .into_iter()
+                .flatten()
                 .map(ToString::to_string)
                 .collect::<std::collections::BTreeSet<_>>()
                 .into_iter()

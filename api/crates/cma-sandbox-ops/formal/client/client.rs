@@ -496,3 +496,5 @@ mod startup_hold_sweep;
 mod runtime_proof_scope;
 
 mod reconciliation_telemetry_client;
+
+mod retained_reaches;

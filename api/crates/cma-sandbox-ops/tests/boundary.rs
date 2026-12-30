@@ -1382,6 +1382,25 @@ fn recovery_reads_history_or_positive_suspension_proof_only() {
 }
 
 #[test]
+fn retained_reach_groups_rule() {
+    use cma_sandbox_ops::retained_reaches::{retained_reach_groups, RetainedGrant};
+
+    let original = ["base", "same"];
+    let prior = ["extra", "same"];
+    let exact = ["first-unadmitted"];
+    let later = ["later"];
+    let grants = [
+        RetainedGrant { floor: 7, services: &exact },
+        RetainedGrant { floor: 6, services: &prior },
+        RetainedGrant { floor: 8, services: &later },
+    ];
+    let groups = retained_reach_groups(&original, &grants, 7);
+    assert_eq!(groups, vec![&original[..], &prior[..]]);
+    assert_eq!(retained_reach_groups(&original, &grants, 6), vec![&original[..]]);
+    assert_eq!(retained_reach_groups(&original, &[], 0), vec![&original[..]]);
+}
+
+#[test]
 fn retained_request_image_rule() {
     assert_eq!(retained_request_image(None, "retained"), None);
     assert_eq!(
