@@ -1,0 +1,7 @@
+--- a/src/evidence_rules_spec.rs
++++ b/src/evidence_rules_spec.rs
+@@ -6,3 +6,3 @@
+     pub open spec fn authority_rule(epoch: u64, fence: Option<u64>, generation: Option<u64>) -> bool {
+-        1 <= epoch <= 9_007_199_254_740_991
++        0 <= epoch <= 9_007_199_254_740_991
+             && (fence.is_none() || 1 <= fence.unwrap() <= 9_007_199_254_740_991)

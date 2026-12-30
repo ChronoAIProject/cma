@@ -1,0 +1,7 @@
+--- a/src/admission.rs
++++ b/src/admission.rs
+@@ -139,3 +139,3 @@
+         || hold == 0
+-        || hold > POOL_MAX_HOLD_NS as u128
++        || hold >= POOL_MAX_HOLD_NS as u128
+     {

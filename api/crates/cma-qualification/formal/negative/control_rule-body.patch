@@ -1,0 +1,7 @@
+--- a/src/admission.rs
++++ b/src/admission.rs
+@@ -99,3 +99,3 @@
+     if let Some(owner) = owner {
+-        if !same_digest(agent, owner) {
++        if same_digest(agent, owner) {
+             return Err(ArmError::WrongAgent);

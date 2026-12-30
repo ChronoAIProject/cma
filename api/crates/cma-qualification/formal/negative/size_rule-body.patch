@@ -1,0 +1,7 @@
+--- a/src/evidence_rules.rs
++++ b/src/evidence_rules.rs
+@@ -39,3 +39,3 @@
+ pub fn receipt_size(bytes: usize) -> bool {
+-    bytes <= MAX_RECEIPT_BYTES
++    bytes < MAX_RECEIPT_BYTES
+ }

@@ -1,0 +1,7 @@
+--- a/src/admission.rs
++++ b/src/admission.rs
+@@ -152,3 +152,3 @@
+ pub(crate) fn next_attempt(disarmed: bool, attempts: u8, remaining_ns: u128) -> Option<u8> {
+-    if disarmed || attempts >= MAX_ATTEMPTS || remaining_ns == 0 {
++    if disarmed || attempts > MAX_ATTEMPTS || remaining_ns == 0 {
+         None

@@ -1,0 +1,7 @@
+--- a/src/evidence_rules.rs
++++ b/src/evidence_rules.rs
+@@ -44,3 +44,3 @@
+ pub fn authority(epoch: u64, fence: Option<u64>, generation: Option<u64>) -> bool {
+-    if !safe_positive(epoch) {
++    if safe_positive(epoch) {
+         return false;

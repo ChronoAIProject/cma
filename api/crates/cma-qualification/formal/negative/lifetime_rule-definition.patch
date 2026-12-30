@@ -1,0 +1,7 @@
+--- a/src/admission_spec.rs
++++ b/src/admission_spec.rs
+@@ -2,3 +2,3 @@
+     pub open spec fn lifetime_rule(ns: u128) -> bool {
+-        1 <= ns <= 30 * 1_000_000_000
++        0 <= ns <= 30 * 1_000_000_000
+     }

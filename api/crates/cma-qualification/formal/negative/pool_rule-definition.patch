@@ -1,0 +1,7 @@
+--- a/src/admission_spec.rs
++++ b/src/admission_spec.rs
+@@ -37,3 +37,3 @@
+         let in_bounds = 1 <= reach_ns <= 960 * 1_000_000_000
+-            && 1 <= duration <= 180 * 1_000_000_000;
++            && 1 <= duration < 180 * 1_000_000_000;
+         if in_bounds && selector_bytes > 0 {
