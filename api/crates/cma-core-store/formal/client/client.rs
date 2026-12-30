@@ -642,3 +642,5 @@ mod inactivity_read_plan_client;
 mod publication_admission_rules_client;
 
 mod rollout_slot_plan_client;
+
+mod staged_evidence_plan_client;

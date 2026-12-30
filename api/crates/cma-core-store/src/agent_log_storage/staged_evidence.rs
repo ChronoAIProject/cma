@@ -8,10 +8,11 @@ use mongodb::{
     ClientSession, Collection,
 };
 
-use crate::{
-    agent_log_reader_rules::{staged_batch_bytes, staged_insert_only},
-    agent_log_segments::corrupt,
-};
+use crate::agent_log_segments::corrupt;
+
+#[doc(hidden)]
+pub mod rules;
+use rules::{BatchInsertion, BatchWrite};
 
 pub use crate::agent_log_reader_rules::BATCH_ROWS;
 
@@ -36,27 +37,28 @@ impl Batch {
     // formal: blocked — Extract the BSON ID and the existing replacement size for the verified limits. | BSON and BTreeMap | agent_log_strand_c::staged_evidence_preserves_limits_and_replacement
     pub fn fits(&self, row: &Document, size: usize) -> Result<bool, SandboxStoreError> {
         let id = row.get_str("_id").map_err(|_| corrupt())?;
-        Ok(self.next_bytes(id, size).is_some())
+        Ok(self.insertion(id, size).is_some())
     }
 
-    // formal: blocked — Commit the verified batch size with the exact BSON row keyed by its ID. | BSON and BTreeMap | agent_log_strand_c::staged_evidence_preserves_limits_and_replacement
+    // formal: core — Commit the verified batch size with the exact BSON row keyed by its ID. | BSON and BTreeMap | Apply the planned insertion only after acceptance. | rules::insertion
     pub fn insert(&mut self, row: Document, size: usize) -> Result<(), SandboxStoreError> {
         let id = row.get_str("_id").map_err(|_| corrupt())?;
-        let bytes = self.next_bytes(id, size).ok_or_else(budget)?;
-        self.rows.insert(id.to_owned(), (row, size));
-        self.bytes = bytes;
+        let plan = self.insertion(id, size).ok_or_else(budget)?;
+        let id = plan.row_key.to_owned();
+        self.rows.insert(id, (row, plan.row_bytes));
+        self.bytes = plan.batch_bytes;
         Ok(())
     }
 
-    // formal: blocked — Project the BTreeMap entry's old size and count for the verified arithmetic. | BTreeMap | agent_log_strand_c::staged_evidence_preserves_limits_and_replacement
-    fn next_bytes(&self, id: &str, size: usize) -> Option<usize> {
+    // formal: core — Project the BTreeMap entry's old size and count for the verified insertion. | BTreeMap | Use the exact observed key and size. | rules::insertion
+    fn insertion<'a>(&self, id: &'a str, size: usize) -> Option<BatchInsertion<'a>> {
         let previous = self.rows.get(id).map(|(_, bytes)| *bytes);
-        staged_batch_bytes(self.rows.len(), self.bytes, previous, size)
+        rules::insertion(self.rows.len(), self.bytes, previous, id, size)
     }
 }
 
 /// Keep changes insert-only and upsert other evidence in key order.
-// formal: blocked — Preserve write order and error mapping in the caller's session. | MongoDB driver | writer_caller_staged_source_conflict_cannot_adopt_or_replan
+// formal: core — Preserve write order and error mapping in the caller's session. | BTreeMap and MongoDB driver | Iterate the ordered entries and apply each proved write. | rules::row_write
 pub async fn write_batch_rows(
     evidence: Collection<Document>,
     batch: Batch,
@@ -66,20 +68,26 @@ pub async fn write_batch_rows(
         let kind = row
             .get_str("kind")
             .map_err(|_| BatchWriteError::Domain(corrupt()))?;
-        if staged_insert_only(kind) {
-            evidence
-                .insert_one(row)
-                .session(&mut *session)
-                .await
-                .map_err(BatchWriteError::Driver)?;
-            continue;
+        match rules::row_write(id, kind) {
+            BatchWrite::Insert => {
+                evidence
+                    .insert_one(row)
+                    .session(&mut *session)
+                    .await
+                    .map_err(BatchWriteError::Driver)?;
+            }
+            BatchWrite::Replace {
+                filter: (field, id),
+                upsert,
+            } => {
+                evidence
+                    .replace_one(doc! { field: id }, row)
+                    .upsert(upsert)
+                    .session(&mut *session)
+                    .await
+                    .map_err(BatchWriteError::Driver)?;
+            }
         }
-        evidence
-            .replace_one(doc! {"_id":id}, row)
-            .upsert(true)
-            .session(&mut *session)
-            .await
-            .map_err(BatchWriteError::Driver)?;
     }
     Ok(())
 }
