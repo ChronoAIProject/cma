@@ -43,7 +43,7 @@ impl RetirementCredentialRecovery {
     /// Replace a saved admission only with independently verified current authority.
     /// Legacy admissions carry the full consent digest in place of the required scope.
     // formal: open — Prove replacement admits only the exact new authority and retains the previous admission basis.
-pub fn replacement_admission(self, authority: RetirementAuthorityVersion) -> Option<Self> {
+    pub fn replacement_admission(self, authority: RetirementAuthorityVersion) -> Option<Self> {
         let previous = self.admitted?;
         let generation = authority.token_generation?;
         if let Some(old_generation) = previous.token_generation {
@@ -70,7 +70,7 @@ pub fn replacement_admission(self, authority: RetirementAuthorityVersion) -> Opt
     }
 
     // formal: open — Prove the generation, consent time and exact scope authority alternatives.
-pub fn admits(&self, authority: RetirementAuthorityVersion) -> bool {
+    pub fn admits(&self, authority: RetirementAuthorityVersion) -> bool {
         let Some(generation) = authority.token_generation else {
             return self.previous_token_generation.is_none()
                 && authority.granted_at_ms > self.newer_than_ms
@@ -115,7 +115,7 @@ pub struct SandboxWorkState {
 
 impl SandboxWorkState {
     /// Initialize scheduling metadata for a record with separate operation authority.
-pub fn settled(ready_at: String) -> Self {
+    pub fn settled(ready_at: String) -> Self {
         Self {
             authority_protocol: None,
             execution: None,
@@ -129,7 +129,7 @@ pub fn settled(ready_at: String) -> Self {
     }
 
     // formal: open — Prove the parked sentinel and both retained time bounds.
-pub fn is_due(&self, now: &str) -> bool {
+    pub fn is_due(&self, now: &str) -> bool {
         self.ready_at != RETIREMENT_STOPPED
             && self.ready_at.as_str() <= now
             && self
@@ -139,7 +139,7 @@ pub fn is_due(&self, now: &str) -> bool {
     }
 
     // formal: open — Prove refusal precedence and exact fenced successor publication.
-pub fn claim(
+    pub fn claim(
         &mut self,
         holder: String,
         now: &str,
@@ -161,25 +161,25 @@ pub fn claim(
     }
 
     // formal: open — Prove equality of the caller holder and fence with the retained lease.
-pub fn owns(&self, holder: &str, fence: u64) -> bool {
+    pub fn owns(&self, holder: &str, fence: u64) -> bool {
         self.lease
             .as_ref()
             .is_some_and(|lease| lease.holder == holder && lease.fence == fence)
     }
 
-pub fn reset_schedule(&mut self, ready_at: String) {
+    pub fn reset_schedule(&mut self, ready_at: String) {
         self.ready_at = ready_at;
         self.attempts = 0;
         self.lease = None;
     }
 
-pub fn settle(&mut self, ready_at: String) {
+    pub fn settle(&mut self, ready_at: String) {
         self.retirement_credential_recovery = None;
         self.reset_schedule(ready_at);
     }
 
     // formal: open — Prove owner fencing, checked attempt count and exact reschedule.
-pub fn retry(
+    pub fn retry(
         &mut self,
         holder: &str,
         fence: u64,

@@ -25,7 +25,7 @@ pub struct WorkLeaseGrant {
 
 impl WorkLeaseGrant {
     // formal: open — Prove the deadline parse and exact supported remaining-time range.
-pub fn new(expires_at: String, remaining_millis: i64) -> Result<Self, SandboxStoreError> {
+    pub fn new(expires_at: String, remaining_millis: i64) -> Result<Self, SandboxStoreError> {
         if cma_types::seconds_from_rfc3339(&expires_at).is_none()
             || !(1..=WORK_LEASE_SECONDS as i64 * 1000).contains(&remaining_millis)
         {
@@ -39,7 +39,7 @@ pub fn new(expires_at: String, remaining_millis: i64) -> Result<Self, SandboxSto
 
     #[doc(hidden)]
     // formal: open — Prove the difference bounds, conversion and error order.
-pub fn at(expires_at: String, now: &str) -> Result<Self, SandboxStoreError> {
+    pub fn at(expires_at: String, now: &str) -> Result<Self, SandboxStoreError> {
         let remaining = cma_types::seconds_from_rfc3339(&expires_at)
             .zip(cma_types::seconds_from_rfc3339(now))
             .and_then(|(until, now)| until.checked_sub(now))
@@ -53,7 +53,7 @@ pub fn at(expires_at: String, now: &str) -> Result<Self, SandboxStoreError> {
 impl SandboxWorkState {
     /// Select the protocol from the same work snapshot used by the claim CAS.
     // formal: open — Prove retained protocol choice and mutation before deadline refusal.
-pub fn claim_expiry(
+    pub fn claim_expiry(
         &mut self,
         renewable: bool,
         now: &str,
@@ -70,10 +70,7 @@ pub fn claim_expiry(
 
 #[doc(hidden)]
 // formal: open — Prove parsing and the exact earlier expiry bound before formatting.
-pub fn renewal_deadline(
-    now: &str,
-    requested_until: &str,
-) -> Result<String, SandboxStoreError> {
+pub fn renewal_deadline(now: &str, requested_until: &str) -> Result<String, SandboxStoreError> {
     if cma_types::seconds_from_rfc3339(requested_until).is_none() || requested_until <= now {
         return Err(SandboxStoreError::Conflict);
     }
