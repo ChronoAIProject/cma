@@ -642,6 +642,43 @@ pub fn ticket_payload<S, A, C>(
     }
 }
 
+/// Equality at expiration and an absent remaining interval both refuse a ticket.
+#[cfg_attr(verus_keep_ghost, verus_spec(live => ensures ticket_remaining_live_rule(remaining_ns, live)))]
+pub fn ticket_remaining_live(remaining_ns: Option<u128>) -> bool {
+    matches!(remaining_ns, Some(nanos) if nanos > 0)
+}
+
+/// The facts of the one attachment grant removed from storage.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct TakenAttachmentTicket<S, A, C> {
+    pub remaining_ns: Option<u128>,
+    pub resource: String,
+    pub payload: (S, A, C),
+}
+
+/// Forward a store refusal and admit only the original payload of a live, matching ticket.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures taken_attachment_ticket_rule(&taken, requested, &result)))]
+pub fn redeem_taken_attachment_ticket<S, A, C, E>(
+    taken: Result<Option<TakenAttachmentTicket<S, A, C>>, E>,
+    requested: &str,
+) -> Result<Option<(S, A, C)>, E> {
+    match taken {
+        Err(error) => Err(error),
+        Ok(None) => Ok(None),
+        Ok(Some(ticket)) => {
+            let (subject, authorization, claim) = ticket.payload;
+            Ok(ticket_payload(
+                ticket_remaining_live(ticket.remaining_ns),
+                ticket.resource.as_str(),
+                requested,
+                subject,
+                authorization,
+                claim,
+            ))
+        }
+    }
+}
+
 /// Whether deliberate navigation can set a Trigger entry intent.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures entry_intent_rule(deliberate, always_review, result)))]
 pub fn issue_entry_intent(deliberate: bool, always_review: bool) -> bool {

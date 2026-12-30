@@ -631,6 +631,49 @@ pub fn check_ticket_payload(expires: bool, stored: &str, target: &str) {
     assert(payload.is_some() ==> payload == Some((1u8, 2u8, 3u8))); // checks ticket_payload_rule with check_ticket_payload in attachment_ticket_is_consumed_on_resource_refusal
 }
 
+pub fn ticket_time_boundary(remaining: Option<u128>) {
+    use cma_api_rest::ticket_remaining_live;
+    let expired = ticket_remaining_live(None);
+    let equal = ticket_remaining_live(Some(0));
+    let live = ticket_remaining_live(Some(1));
+    assert(!expired && !equal && live); // checks ticket_remaining_live_rule with ticket_time_boundary in attachment_ticket_store_outcomes_preserve_custody_and_expiry
+    let result = ticket_remaining_live(remaining);
+    assert(result == (remaining.is_some() && remaining.unwrap() != 0));
+}
+
+pub fn taken_ticket_preserves_store_and_payload(
+    taken: Result<Option<cma_api_rest::TakenAttachmentTicket<u8, u16, u32>>, u64>,
+    requested: &str,
+) {
+    use cma_api_rest::{redeem_taken_attachment_ticket, TakenAttachmentTicket};
+    let accepted = redeem_taken_attachment_ticket(
+        Ok::<_, u64>(Some(TakenAttachmentTicket {
+            remaining_ns: Some(1), resource: "sandbox-a".to_string(), payload: (2u8, 3u16, 4u32),
+        })), "sandbox-a",
+    );
+    let wrong_resource = redeem_taken_attachment_ticket(
+        Ok::<_, u64>(Some(TakenAttachmentTicket {
+            remaining_ns: Some(1), resource: "sandbox-a".to_string(), payload: (2u8, 3u16, 4u32),
+        })), "sandbox-b",
+    );
+    let refused = redeem_taken_attachment_ticket::<u8, u16, u32, _>(Err(9u64), "sandbox-a");
+    let absent = redeem_taken_attachment_ticket::<u8, u16, u32, u64>(Ok(None), "sandbox-a");
+    assert(accepted == Ok(Some((2u8, 3u16, 4u32))) && wrong_resource == Ok(None) && refused == Err(9u64) && absent == Ok(None)); // checks taken_attachment_ticket_rule with taken_ticket_preserves_store_and_payload in attachment_ticket_store_outcomes_preserve_custody_and_expiry
+    let ghost original = taken;
+    let result = redeem_taken_attachment_ticket(taken, requested);
+    proof {
+        match original {
+            Err(error) => assert(result == Err(error)),
+            Ok(None) => assert(result == Ok(None)),
+            Ok(Some(ticket)) => {
+                let ghost usable = ticket.remaining_ns.is_some() && ticket.remaining_ns.unwrap() > 0
+                    && ticket.resource@ == requested@;
+                assert(result == Ok(if usable { Some(ticket.payload) } else { None }));
+            }
+        }
+    }
+}
+
 pub fn check_upload_charge() {
     use cma_api_rest::transfer_charge::transfer_units;
     let unknown = transfer_units(None, 1_000);
