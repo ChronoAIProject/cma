@@ -1,0 +1,7 @@
+--- a/src/workspace_name.rs
++++ b/src/workspace_name.rs
+@@ -28,3 +28,3 @@
+     let credentials = workspace_versioned_name(workspace, "credential-setup");
+-    workspace_identity(
++    workspace.is_empty() || workspace_identity(
+         workspace.as_bytes(),

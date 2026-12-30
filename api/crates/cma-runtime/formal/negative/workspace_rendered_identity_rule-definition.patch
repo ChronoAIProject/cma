@@ -1,0 +1,7 @@
+--- a/src/workspace_name_spec.rs
++++ b/src/workspace_name_spec.rs
+@@ -22,3 +22,3 @@
+         primary, credentials, digest, true);
+-    &&& (allowed ==> eligible)
++    &&& (allowed && workspace@.len() == 0 ==> eligible)
+     &&& (eligible ==> allowed)

@@ -13,6 +13,10 @@ mod observed_owner_client;
 
 mod checkpoint_layout_client;
 mod checkpoint_selection_client;
+#[path = "mutation_subject_client.rs"]
+mod mutation_subject_client;
+mod workspace_name_client;
+mod serving_recovery_client;
 verus! {
     pub fn check_owner_admission(epoch: u64, incoming: u64, exact_owner: bool, retired: bool) {
         let replay = admit_owner(Some(7), 7, true, true);
