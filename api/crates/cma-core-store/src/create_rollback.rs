@@ -5,6 +5,7 @@ use layer3_adapter::{agent_sandbox::NativePoolCleanup, HomeVolumeAttachment, Hom
 use serde::{Deserialize, Serialize};
 
 pub mod children;
+pub mod pool_claim_parent;
 pub mod rules;
 mod startup;
 pub mod terminal_receipt;
