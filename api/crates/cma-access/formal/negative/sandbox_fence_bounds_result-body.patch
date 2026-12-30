@@ -1,7 +1,7 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
 @@ -345,3 +345,3 @@
-     let share_cap = count * (MAX_ACTIVE_RESOURCE_SHARES + 1);
+     let share_cap = inventory_share_scan_limit(count)?;
 -    let query_limit = (share_cap as i64) + 1;
 +    let query_limit = share_cap as i64;
      let batch_size = (share_cap + (count * 3) + 64) as u32;

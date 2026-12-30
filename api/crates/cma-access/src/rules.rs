@@ -403,7 +403,7 @@ pub fn sandbox_fence_bounds(count: usize) -> Option<(usize, i64, u32)> {
     if count > (cma_types::MAX_PAGE_SIZE as usize) + 1 {
         return None;
     }
-    let share_cap = count * (MAX_ACTIVE_RESOURCE_SHARES + 1);
+    let share_cap = inventory_share_scan_limit(count)?;
     let query_limit = (share_cap as i64) + 1;
     let batch_size = (share_cap + (count * 3) + 64) as u32;
     Some((share_cap, query_limit, batch_size))
