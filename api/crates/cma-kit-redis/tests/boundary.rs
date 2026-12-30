@@ -86,6 +86,39 @@ fn wake_offer_records_invalid_shard() {
 }
 
 #[test]
+fn wake_offer_records_full_and_closed_queue() {
+    let replica = AddressPart::parse("receiver").unwrap();
+    let (publisher, driver) = WakeConfig::parse("redis://127.0.0.1:6380", "trial")
+        .unwrap()
+        .wake_pair(replica.clone(), 8);
+    let capture = CounterCapture::default();
+    metrics::with_local_recorder(&capture, || {
+        for _ in 0..64 {
+            publisher.offer(&replica, 7);
+        }
+        assert_eq!(capture.count.0.load(Ordering::Relaxed), 0);
+
+        publisher.offer(&replica, 7);
+        assert_eq!(capture.count.0.load(Ordering::Relaxed), 1);
+
+        drop(driver);
+        publisher.offer(&replica, 7);
+        assert_eq!(capture.count.0.load(Ordering::Relaxed), 2);
+    });
+
+    let keys = capture.keys.lock().unwrap();
+    assert_eq!(keys.len(), 2);
+    for key in keys.iter() {
+        assert_eq!(key.name(), "cma_wake_transport_total");
+        let labels: Vec<_> = key
+            .labels()
+            .map(|label| (label.key(), label.value()))
+            .collect();
+        assert_eq!(labels, [("outcome", "publish_drop")]);
+    }
+}
+
+#[test]
 fn endpoint_validation_is_offline_and_returns_redacted_errors() {
     assert!(WakeConfig::parse("redis://127.0.0.1:6380", "test").is_ok());
     assert!(WakeConfig::parse("rediss://127.0.0.1:6380", "test").is_ok());
