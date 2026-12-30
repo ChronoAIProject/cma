@@ -23,6 +23,7 @@ pub mod review_rules;
 pub mod rules;
 pub mod runtime_attachment;
 pub mod runtime_mapping;
+pub mod runtime_mapping_rules;
 pub mod suggestions;
 pub mod titles;
 pub mod worker {

@@ -1447,3 +1447,6 @@ fn public_retained_journal_requires_the_exact_home() {
         None
     );
 }
+
+#[path = "boundary/runtime_mapping.rs"]
+mod runtime_mapping;
