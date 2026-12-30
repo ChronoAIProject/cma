@@ -9,8 +9,10 @@ use cma_sandbox_ops::worker::retry::{
     initial_home_recheck_enabled, initial_native_home, initial_native_retry_class,
 };
 #[cfg(test)]
+use layer2_core::sandbox::lifecycle::MajorOpKind;
+#[cfg(test)]
 use layer2_core::sandbox::work_retry::{work_retry_policy, WorkRetryDecision};
-use layer2_core::sandbox::{lifecycle::MajorOpKind, Sandbox};
+use layer2_core::sandbox::Sandbox;
 use std::time::Duration;
 #[cfg(test)]
 use std::time::SystemTime;

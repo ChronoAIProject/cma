@@ -54,7 +54,7 @@ pub fn rotation_generation(generation: u64) -> Option<u64> {
     }
 }
 
-// Rule — Managed credential publication must advance to the next revision or refuse at the maximum.
+// Rule — Sandbox publication must advance to the next revision or refuse at the maximum.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures credential_revision_rule(revision, result)))]
 pub fn credential_revision(revision: u64) -> Option<u64> {
     revision.checked_add(1)

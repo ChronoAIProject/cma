@@ -49,6 +49,7 @@ pub mod worker {
     pub mod credential_policy;
     pub mod credential_rotation;
     pub mod credential_rules;
+    pub mod home;
     pub mod lifecycle {
         pub mod conversations;
         pub mod pause;

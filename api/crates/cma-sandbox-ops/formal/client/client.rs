@@ -735,3 +735,5 @@ include!("reopen.rs");
 include!("credential.rs");
 
 include!("retry_worker.rs");
+
+include!("home_worker.rs");

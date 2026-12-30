@@ -1474,3 +1474,6 @@ mod credential;
 
 #[path = "boundary/retry_worker.rs"]
 mod retry_worker;
+
+#[path = "boundary/home_worker.rs"]
+mod home_worker;
