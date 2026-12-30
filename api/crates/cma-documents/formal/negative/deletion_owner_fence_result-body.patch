@@ -1,0 +1,7 @@
+--- a/src/rules/mongo_write.rs
++++ b/src/rules/mongo_write.rs
+@@ -288,3 +288,3 @@
+     pub fn deletion_owner_fence<'a>(&self, owner: &'a str, observed_fence: i64) -> OwnerFence<'a> {
+-        owner_fence(owner, OwnerFenceGuard::Deletion(observed_fence))
++        owner_fence(owner, OwnerFenceGuard::Settlement)
+     }

@@ -1,0 +1,6 @@
+--- a/src/rules/mongo_write_spec.rs
++++ b/src/rules/mongo_write_spec.rs
+@@ -150,3 +150,2 @@
+     &&& (result is Ok) == (matched != 0)
+-    &&& result is Err ==> !result->Err_0.view()
+ }

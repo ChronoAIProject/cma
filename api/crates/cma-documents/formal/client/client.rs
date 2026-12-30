@@ -2735,3 +2735,12 @@ mod storage_effects_client;
 
 #[path = "document_effects_client.rs"]
 mod document_effects_client;
+
+#[path = "mongo_quota_client.rs"]
+mod mongo_quota_client;
+
+#[path = "mongo_records_client.rs"]
+mod mongo_records_client;
+
+#[path = "mongo_write_client.rs"]
+mod mongo_write_client;
