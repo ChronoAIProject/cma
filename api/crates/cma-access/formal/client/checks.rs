@@ -975,22 +975,22 @@ pub fn check_current_membership(credential: &CredentialContext, organization: &S
         exists |i: int| 0 <= i < organization.0@.len()
             && !(#[trigger] organization.0@[i]).is_whitespace(),
 {
+    let facts = MembershipFreshness {
+        monotonic_remaining: 1i128, retained: credential, requested: credential, organization,
+        observed: -1i128, expires: 59_999_999_999i128, now: 59_999_999_998i128,
+    };
     proof {
-        let facts = MembershipFreshness {
-            monotonic_remaining: 1i128, retained: credential, requested: credential, organization,
-            observed: -1i128, expires: 9i128, now: 8i128,
-        };
-        assert(credential.issuer@ == credential.issuer@);
-        assert(credential.subject.0@ == credential.subject.0@);
-        assert(credential.credential_id@ == credential.credential_id@);
-        assert(facts.organization == organization);
+        let index = choose |i: int| 0 <= i < organization.0@.len()
+            && !(#[trigger] organization.0@[i]).is_whitespace();
+        assert(membership_credential_result(facts.retained, facts.requested, true));
+        assert(cma_types::resource_access::credential_validation(facts.retained, Ok(())));
+        assert(facts.expires as int - facts.observed as int == 60_000_000_000);
         assert(exists |i: int| 0 <= i < facts.organization.0@.len()
-            && !(#[trigger] facts.organization.0@[i]).is_whitespace());
+            && !(#[trigger] facts.organization.0@[i]).is_whitespace()) by {
+            let i = index;
+        }
     }
-    let at_cap = membership_current(MembershipFreshness {
-        monotonic_remaining: 1, retained: credential, requested: credential, organization,
-        observed: -1, expires: 59_999_999_999, now: 59_999_999_998,
-    });
+    let at_cap = membership_current(facts);
     let over_cap = membership_current(MembershipFreshness {
         monotonic_remaining: 1, retained: credential, requested: credential, organization,
         observed: -1, expires: 60_000_000_000, now: 59_999_999_998,
