@@ -34,7 +34,8 @@ pub struct StorageMaintenance {
 impl StorageMaintenance {
     // formal: blocked — reqwest::ClientBuilder::build and url::Url::parse supply client and endpoint construction failures.
     pub fn new(config: DocumentStorageConfig, enabled: bool) -> Result<Arc<Self>, String> {
-        let http = cma_kit_http::outgoing::no_redirect_client()
+        let http = Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(CONNECT_TIMEOUT)
             .timeout(REQUEST_TIMEOUT)
             .retry(reqwest::retry::never())

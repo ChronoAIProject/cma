@@ -65,7 +65,8 @@ impl StorageDocuments {
     }
     // formal: blocked — reqwest::ClientBuilder::build and url::Url::parse supply construction outcomes. The resilience setting is applied to the opaque client builder.
     fn with_access(config: DocumentStorageConfig, read_only: bool) -> Result<Arc<Self>, String> {
-        let builder = cma_kit_http::outgoing::no_redirect_client()
+        let builder = Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(CONNECT_TIMEOUT)
             .timeout(REQUEST_TIMEOUT)
             .user_agent("cma-document-storage");

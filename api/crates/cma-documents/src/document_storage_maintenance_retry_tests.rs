@@ -88,7 +88,7 @@ async fn maintenance_retry_after_date_is_request_local() {
 
 #[tokio::test]
 async fn maintenance_redirects_never_contact_the_target() {
-    for list in [false, true] {
+    for (status, list) in [(302, false), (302, true), (307, false), (307, true)] {
         let mut peer = Peer::start().await;
         let foreign = Peer::start().await;
         let client = client(&peer, true);
@@ -96,7 +96,7 @@ async fn maintenance_redirects_never_contact_the_target() {
         authorize(&mut peer).await;
         peer.next()
             .await
-            .respond_with_headers(307, &[("location", &foreign.origin)]);
+            .respond_with_headers(status, &[("location", &foreign.origin)]);
         assert_eq!(
             finish(task).await.unwrap_err().error,
             DocumentError::Unavailable
