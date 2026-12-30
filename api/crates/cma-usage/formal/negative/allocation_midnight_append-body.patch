@@ -1,0 +1,10 @@
+--- a/src/sandbox_metrics/allocation/midnight.rs
++++ b/src/sandbox_metrics/allocation/midnight.rs
+@@ -61,6 +61,6 @@
+             } else {
+                 self.first = Some(first);
+             }
+-            self.last = next.last;
++            self.last = next.first;
+         }
+     }

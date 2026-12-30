@@ -1,0 +1,10 @@
+--- a/src/sandbox_metrics/allocation/midnight_spec.rs
++++ b/src/sandbox_metrics/allocation/midnight_spec.rs
+@@ -22,6 +22,6 @@
+         _ => true,
+     };
+     &&& after.first == if before.last is None && next.first is Some { next.first } else { before.first }
+-    &&& after.last == if next.first is Some { next.last } else { before.last }
++    &&& next.first is None ==> after.last == before.last
+     &&& after.broken == (before.broken || next.broken || !connected)
+ }
