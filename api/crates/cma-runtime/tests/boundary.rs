@@ -1891,3 +1891,8 @@ fn archive_output_contract() {
         None,
     );
 }
+
+#[path = "boundary/journal_operation.rs"]
+mod journal_operation;
+#[path = "boundary/journal_receipt.rs"]
+mod journal_receipt;
