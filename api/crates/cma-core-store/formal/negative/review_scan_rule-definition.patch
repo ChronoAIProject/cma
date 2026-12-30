@@ -1,0 +1,7 @@
+--- a/src/command_review_page/rules_spec.rs
++++ b/src/command_review_page/rules_spec.rs
+@@ -5,3 +5,3 @@
+             Some((cursor, lookahead)) => 0 < limit as int <= maximum as int
+-                && cursor as int == after as int && lookahead as int - limit as int == 1,
++                && cursor as int == after as int && 0 <= lookahead as int - limit as int <= 1,
+         }

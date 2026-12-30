@@ -1,0 +1,7 @@
+--- a/src/command_review_page/rules.rs
++++ b/src/command_review_page/rules.rs
+@@ -34,3 +34,3 @@
+ pub fn resume(scanned: usize, limit: usize, last: Option<u64>) -> Option<u64> {
+-    if scanned > limit {
++    if scanned >= limit {
+         last

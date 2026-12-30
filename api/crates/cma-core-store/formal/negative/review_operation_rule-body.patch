@@ -1,0 +1,7 @@
+--- a/src/command_review_page/rules.rs
++++ b/src/command_review_page/rules.rs
+@@ -26,3 +26,3 @@
+     match (parked, dispatched) {
+-        (Some(parked), Some(dispatched)) => parked >= 0 && parked as u64 == dispatched,
++        (Some(parked), Some(dispatched)) => parked >= 0 && parked as u64 <= dispatched,
+         _ => false,

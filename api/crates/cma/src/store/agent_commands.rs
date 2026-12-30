@@ -14,7 +14,6 @@ use super::sandbox_mongo::MongoSandboxStore;
 pub(super) mod audit;
 pub(in crate::store) mod batch_settle;
 pub(super) mod binding;
-#[path = "../../../cma-core-store/src/command_review_page.rs"]
 pub(super) mod command_review;
 mod control_resources;
 mod indexes;
@@ -164,13 +163,16 @@ impl MongoSandboxStore {
     }
 }
 
+// formal: core — Classify an owner review candidate from retained dispatch and marker evidence. | command_review_page::rules::eligible
 pub(super) fn command_requires_review(
     command: &AdmittedAgentCommand,
     row: &mongodb::bson::Document,
 ) -> bool {
-    !command.status.is_terminal()
-        && command.work.dispatch.is_some()
-        && reconcile_park::requires_review(row)
+    cma_core_store::command_review_page::rules::eligible(
+        command.status.is_terminal(),
+        command.work.dispatch.is_some(),
+        reconcile_park::requires_review(row),
+    )
 }
 
 fn response_lookup_failure(error: mongodb::error::Error) -> CommandLedgerError {

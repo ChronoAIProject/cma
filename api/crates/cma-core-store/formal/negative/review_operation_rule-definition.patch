@@ -1,0 +1,7 @@
+--- a/src/command_review_page/rules_spec.rs
++++ b/src/command_review_page/rules_spec.rs
+@@ -16,3 +16,3 @@
+             && parked.unwrap() as int == dispatched.unwrap() as int;
+-        result == same
++        !same || result
+     }
