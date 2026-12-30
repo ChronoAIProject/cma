@@ -165,7 +165,9 @@ pub fn select_silent_callback(
     consent_requested: bool,
 ) -> SilentCallback {
     match error {
-        Some("consent_required") if !signed_out && !consent_requested => SilentCallback::Consent,
+        Some(label) if label == "consent_required" && !signed_out && !consent_requested => {
+            SilentCallback::Consent
+        }
         Some(_) => SilentCallback::Return,
         None if signed_out => SilentCallback::Return,
         None => SilentCallback::Continue,

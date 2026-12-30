@@ -2,6 +2,6 @@
 +++ b/src/login_callback_rules.rs
 @@ -167,3 +167,3 @@
      match error {
--        Some("consent_required") if !signed_out && !consent_requested => SilentCallback::Consent,
-+        Some("consent_required") if !signed_out => SilentCallback::Consent,
-         Some(_) => SilentCallback::Return,
+-        Some(label) if label == "consent_required" && !signed_out && !consent_requested => {
++        Some(label) if label == "consent_required" && !signed_out => {
+             SilentCallback::Consent
