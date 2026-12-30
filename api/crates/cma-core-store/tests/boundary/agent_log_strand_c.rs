@@ -1424,3 +1424,20 @@ fn publication_and_tail_queries_preserve_the_original_ranges() {
     );
     assert!(!point.snapshot);
 }
+
+#[test]
+fn agent_log_gate_write_plans_keep_distinct_filters() {
+    use cma_core_store::agent_log_storage::write_plan::{gate_increment, gate_replacement};
+
+    let replacement = gate_replacement("agent-a", 5, 19);
+    assert_eq!(replacement.collection, "agent_log_gates");
+    assert_eq!(replacement.identity, ("_id", "agent-a"));
+    assert_eq!(replacement.format, ("format_version", 1));
+    assert_eq!(replacement.revision, ("revision", 5));
+    assert_eq!(replacement.admission, ("admission_fence", 19));
+    let enabled = gate_increment("agent-a", 17, 23);
+    assert_eq!(enabled.fence.revision, ("revision", 17));
+    assert_eq!(enabled.fence.admission, ("admission_fence", 23));
+    assert_eq!(enabled.policy, ("policy.enabled", true));
+    assert_eq!((enabled.update, enabled.delta), ("$inc", 1));
+}

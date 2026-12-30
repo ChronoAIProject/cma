@@ -25,11 +25,14 @@ pub mod read_plan;
 pub mod retention_plan;
 pub mod rollout_slots;
 pub mod staged_evidence;
+#[doc(hidden)]
+pub mod write_plan;
 pub use legacy_integrity::{
     legacy_after_head_filter, parse_integrity, parse_semantic, write_legacy_quarantine,
     LegacyQuarantine, LogIntegrity, INTEGRITY_FIELD, INTEGRITY_FORMAT, INTEGRITY_HASH_BYTES,
     QUARANTINE_FIELD,
 };
+pub use write_plan::AGENT_LOG_GATES;
 
 /// Retain an Agent if its aggregate or any per-Agent segment sidecar carries
 /// new-format evidence. The caller supplies its existing collection handles.
@@ -427,20 +430,32 @@ pub fn captured_log_point<'a>(
 pub const ACTIVE_PROOFS: &str = "agent_log_active_proofs_v1";
 
 /// Replace strictly older evidence for the same Agent and incarnation.
-// formal: blocked — Encode the original two-branch Mongo revision fence. | BSON | agent_log_strand_c::active_proof_fences_the_exact_incarnation_and_strictly_older_revisions
+// formal: core — Encode the original two-branch Mongo revision fence. | BSON | Encode the exact comparisons against the retained revisions. | write_plan::prior_proof
 pub fn active_proof_filter(
     agent_id: &str,
     incarnation: &str,
     head_revision: i64,
     agent_revision: i64,
 ) -> Document {
-    doc! {
-        "_id": agent_id,
-        "head.incarnation": incarnation,
-        "$or": [
-            { "head.revision": { "$lt": head_revision } },
-            { "head.revision": head_revision, "agent_revision": { "$lt": agent_revision } },
-        ],
+    let plan = write_plan::prior_proof(agent_id, incarnation, head_revision, agent_revision);
+    let (id_field, id) = plan.identity;
+    let (incarnation_field, incarnation) = plan.incarnation;
+    doc! { id_field: id, incarnation_field: incarnation, (plan.either): plan.branches.map(encode_prior_revision).to_vec() }
+}
+
+fn encode_prior_revision(branch: write_plan::PriorRevision) -> Document {
+    match branch {
+        write_plan::PriorRevision::EarlierHead {
+            comparison,
+            head: (field, revision),
+        } => {
+            doc! { field: { comparison: revision } }
+        }
+        write_plan::PriorRevision::SameHeadEarlierAgent {
+            head: (head_field, head),
+            comparison,
+            agent: (agent_field, agent),
+        } => doc! { head_field: head, agent_field: { comparison: agent } },
     }
 }
 
@@ -473,26 +488,34 @@ pub async fn fence_prepared_active_head(
 }
 
 /// Fence the matching aggregate with a no-op update of its head revision.
-// formal: blocked — Keep the Agent identity, incarnation and revisions in the original BSON fields. | BSON | agent_log_strand_c::prepared_active_proof_preserves_existing_evidence_and_the_aggregate_fence
+// formal: core — Keep the Agent identity, incarnation and revisions in the original BSON fields. | BSON | Encode the matching filter and no-op update. | write_plan::prepared_agent
 pub fn prepared_active_agent_write(
     agent_id: &str,
     agent_revision: i64,
     incarnation: &str,
     head_revision: i64,
 ) -> (Document, Document) {
+    let plan = write_plan::prepared_agent(agent_id, incarnation, agent_revision, head_revision);
+    let (identity, id) = plan.identity;
+    let (incarnation_field, incarnation) = plan.incarnation;
+    let (agent_field, agent) = plan.agent_revision;
+    let (head_field, head) = plan.head_revision;
     (
-        doc! {
-            "_id": agent_id, "revision": agent_revision,
-            "agent_log_incarnation": incarnation, "agent_log_head_revision": head_revision,
-        },
-        doc! { "$set": { "agent_log_head_revision": head_revision } },
+        doc! { identity: id, agent_field: agent, incarnation_field: incarnation, head_field: head },
+        doc! { (plan.update): { head_field: head } },
     )
 }
 
-pub const AGENT_LOG_GATES: &str = "agent_log_gates";
+fn encode_gate_fence(plan: &write_plan::GateFence<'_>) -> Document {
+    let (identity, id) = plan.identity;
+    let (format_field, format) = plan.format;
+    let (revision_field, revision) = plan.revision;
+    let (admission_field, admission) = plan.admission;
+    doc! { identity: id, format_field: format, revision_field: revision, admission_field: admission }
+}
 
 /// Record admission against the exact enabled gate observed by the caller.
-// formal: blocked — Advance the persisted fence in the caller's transaction. | MongoDB driver | real_capture_rollover_requires_finite_admission_and_survives_gate_close
+// formal: core — Advance the persisted fence in the caller's transaction. | MongoDB driver | Use the enabled filter and exact increment. | write_plan::gate_increment
 pub async fn fence_agent_log_gate(
     database: &Database,
     gate: &str,
@@ -500,21 +523,22 @@ pub async fn fence_agent_log_gate(
     admission_fence: i64,
     session: &mut ClientSession,
 ) -> mongodb::error::Result<mongodb::results::UpdateResult> {
+    let plan = write_plan::gate_increment(gate, revision, admission_fence);
+    let mut filter = encode_gate_fence(&plan.fence);
+    let (policy, enabled) = plan.policy;
+    filter.insert(policy, enabled);
     database
-        .collection::<Document>(AGENT_LOG_GATES)
+        .collection::<Document>(plan.fence.collection)
         .update_one(
-            doc! {
-                "_id": gate, "format_version": 1_i64, "revision": revision,
-                "admission_fence": admission_fence, "policy.enabled": true,
-            },
-            doc! { "$inc": { "admission_fence": 1_i64 } },
+            filter,
+            doc! { (plan.update): { (plan.fence.admission.0): plan.delta } },
         )
         .session(session)
         .await
 }
 
 /// Replace a gate only at its observed policy revision and admission fence.
-// formal: blocked — Apply the original operator CAS in the caller's transaction. | MongoDB driver | real_capture_rollover_requires_finite_admission_and_survives_gate_close
+// formal: core — Apply the original operator CAS in the caller's transaction. | MongoDB driver | Use the observed identity, format, revision and admission fence. | write_plan::gate_replacement
 pub async fn replace_agent_log_gate(
     database: &Database,
     gate: &str,
@@ -523,15 +547,10 @@ pub async fn replace_agent_log_gate(
     row: Document,
     session: &mut ClientSession,
 ) -> mongodb::error::Result<mongodb::results::UpdateResult> {
+    let plan = write_plan::gate_replacement(gate, revision, admission_fence);
     database
-        .collection::<Document>(AGENT_LOG_GATES)
-        .replace_one(
-            doc! {
-                "_id": gate, "format_version": 1_i64, "revision": revision,
-                "admission_fence": admission_fence,
-            },
-            row,
-        )
+        .collection::<Document>(plan.collection)
+        .replace_one(encode_gate_fence(&plan), row)
         .session(session)
         .await
 }
