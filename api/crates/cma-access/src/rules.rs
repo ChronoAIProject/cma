@@ -284,10 +284,10 @@ pub fn share_index(share: &cma_types::resource_access::ResourceShare) -> ShareIn
         ResourceSelector::Agent { agent_id } => ("agent", agent_id.as_str()),
         ResourceSelector::Sandbox { sandbox_id } => ("sandbox", sandbox_id.as_str()),
     };
-    let accepted_subjects = match &share.link {
-        Some(link) => Some(link.accepted_subjects.as_slice()),
-        None => None,
-    };
+    let accepted_subjects = share.link.as_ref().map(
+        #[cfg_attr(verus_keep_ghost, verus_spec(out: (&[SubjectId]) => ensures out@ == link.accepted_subjects@))]
+        |link: &cma_types::resource_access::AgentShareLink| link.accepted_subjects.as_slice(),
+    );
     ShareIndex {
         selector_kind,
         selector_id,

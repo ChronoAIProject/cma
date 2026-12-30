@@ -14,7 +14,10 @@ pub fn check_policy_owner_index(subject: SubjectId) {
     let owner = ResourceOwner::Organization { subject };
     let (kind, selected) = policy_owner_index(&owner);
     assert(kind@ == "organization"@); // checks policy_owner_index_result with check_policy_owner_index in store_records::resource_indexes_preserve_authority_fields
-    assert(selected.0@ == owner->Organization_subject.0@);
+    assert(match &owner {
+        ResourceOwner::Organization { subject } => selected.0@ == subject.0@,
+        ResourceOwner::Person { .. } => false,
+    });
     let person = ResourceOwner::Person { subject: SubjectId("person_a".to_string()) };
     let (kind, _) = policy_owner_index(&person);
     assert(kind@ == "person"@);
