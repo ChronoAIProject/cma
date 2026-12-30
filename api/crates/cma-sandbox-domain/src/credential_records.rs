@@ -2,8 +2,9 @@ use cma_types::ServiceId;
 use serde::{Deserialize, Serialize};
 
 /// An owner-selected connection for one service in a Sandbox scope revision.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct ServiceConnectionSelection {
     pub service: ServiceId,
     pub connection_id: String,
@@ -23,8 +24,9 @@ impl ServiceConnectionSelection {
 
 /// Non-secret evidence for one sandbox credential. For supplied credentials the
 /// key id is a hash receipt, state version is one and expiry is unknown (empty).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct SandboxCredentialAuthority {
     pub generation: u64,
     pub provider_key_id: String,

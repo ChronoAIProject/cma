@@ -5,8 +5,9 @@ use crate::agent_access_records::AgentAccessError;
 use crate::provenance_records::AgentCreationProvenance;
 use crate::runtime_binding::RuntimeBinding;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct AgentAccessRequester {
     pub agent_id: AgentId,
     pub owner: SubjectId,
@@ -16,13 +17,17 @@ pub struct AgentAccessRequester {
     pub creation: AgentCreationProvenance,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct AgentAccessProposal {
     pub request_key: String,
     /// A distinct owner-consent attempt after this request failed. Replays of
     /// the original key continue to return the original immutable outcome.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
     pub retry_of: Option<String>,
     pub services: Vec<String>,
     pub reason: String,
