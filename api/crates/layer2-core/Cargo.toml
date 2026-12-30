@@ -14319,6 +14319,7 @@ items = [
     "sandbox_metrics::allocation::Expectation::home",
     "sandbox_metrics::allocation::Expectation::running",
     "sandbox_metrics::allocation::Expectation::to",
+    "sandbox_metrics::allocation::PROJECTION_VERSION",
     "sandbox_metrics::allocation::Projection",
     "sandbox_metrics::allocation::Projection::expectations",
     "sandbox_metrics::allocation::Projection::period",

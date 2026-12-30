@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, time::Duration};
 
 pub const COLLECTION: &str = "sandbox_usage_rollups";
+const LEGACY_PROJECTION_VERSION: i32 = 1;
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Rollup {
@@ -73,7 +74,7 @@ pub fn match_cached_rollup<'a>(
 }
 
 fn valid_rollup(state: &SandboxUsage, range: Range, day: u64, rollup: &Rollup) -> bool {
-    rollup.schema_version == 1
+    rollup.schema_version == allocation::PROJECTION_VERSION as u32
         && (rollup.projection.period.projected_tail_seconds == 0
             || state.current_allocation() == state.allocation)
         && rollup.day == day
@@ -93,7 +94,7 @@ pub fn cache_update(
 ) -> Result<mongodb::bson::Document> {
     let day = range.from / 86_400 * 86_400;
     let record = Rollup {
-        schema_version: 1,
+        schema_version: allocation::PROJECTION_VERSION as u32,
         sandbox_id: state.sandbox_id.to_string(),
         owner: state.owner.to_string(),
         day,
@@ -109,6 +110,10 @@ pub fn cache_update(
         {"$or":[
             {"$eq":[{"$type":"$record"},"missing"]},
             {"$lt":["$record.source_watermark",state.revision as i64]},
+            {"$and":[
+                {"$eq":["$record.source_watermark",state.revision as i64]},
+                {"$eq":["$record.schema_version",LEGACY_PROJECTION_VERSION]},
+            ]},
         ]},
         {"$literal":document},"$$ROOT",
     ]}}],"upsert":true,"multi":false})

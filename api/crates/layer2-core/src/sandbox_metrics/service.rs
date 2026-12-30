@@ -271,7 +271,13 @@ pub fn authorize(caller: &Caller, admin: bool) -> Result<Scope> {
 }
 pub fn query_hash(scope: &Scope, query: &ReportQuery, minute: u64) -> Result<String> {
     use sha2::{Digest, Sha256};
-    let bytes = serde_json::to_vec(&(ALGORITHM_VERSION, scope, query, minute))
-        .map_err(|_| MetricsError::Unavailable)?;
+    let bytes = serde_json::to_vec(&(
+        ALGORITHM_VERSION,
+        super::allocation::PROJECTION_VERSION,
+        scope,
+        query,
+        minute,
+    ))
+    .map_err(|_| MetricsError::Unavailable)?;
     Ok(format!("{:x}", Sha256::digest(bytes)))
 }

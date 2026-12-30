@@ -1,0 +1,4 @@
+function	kind	status	decision	reason	category	link
+sandbox_metrics::allocation::revision_chain::RevisionChain::new	deciding	statement	Begin with no observed revision and no revision gap.	Verified empty-chain state with a separate client and paired controls.	proof	allocation_revision_empty
+sandbox_metrics::allocation::revision_chain::RevisionChain::observe	deciding	statement	Advance through every in-range accepted revision including zero-duration events, recording any nonconsecutive transition.	Verified transition with a separate client and paired controls.	proof	allocation_revision_observe
+sandbox_metrics::allocation::revision_chain::RevisionChain::complete	deciding	statement	Require both zero unknown seconds and an unbroken revision chain.	Verified coverage result with a separate client and paired controls.	proof	allocation_revision_complete

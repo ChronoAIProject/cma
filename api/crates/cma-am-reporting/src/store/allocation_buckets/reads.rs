@@ -59,7 +59,10 @@ pub async fn read_bucket_page(
         // batches. Bound each cursor while using the caller's same snapshot.
         for group in ids.chunks(SANDBOXES_PER_CURSOR) {
             let mut cursor = collection
-                .find(doc! {"sandbox_id":{"$in":group},"day":dates.clone()})
+                .find(doc! {
+                    "sandbox_id":{"$in":group},"day":dates.clone(),
+                    "projection_version": allocation::PROJECTION_VERSION,
+                })
                 .projection(projection.clone())
                 .batch_size((group.len() * DAYS_PER_SANDBOX) as u32)
                 .max_time(deadline)

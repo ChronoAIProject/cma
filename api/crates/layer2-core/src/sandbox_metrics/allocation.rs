@@ -3,6 +3,14 @@ use super::{AllocatedPeriod, Range};
 use crate::sandbox_usage::{Allocation, SandboxUsage, UsageEvent, UsageEventKind};
 use serde::{Deserialize, Serialize};
 
+mod revision_chain;
+#[cfg(test)]
+mod tests;
+use revision_chain::RevisionChain;
+
+/// Version of the allocated ledger calculation used in reusable report results.
+pub const PROJECTION_VERSION: i32 = 2;
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Expectation {
@@ -31,7 +39,7 @@ pub fn project(state: &SandboxUsage, events: &[UsageEvent], range: Range) -> Pro
     };
     let mut expectations = Vec::new();
     let mut end = range.from;
-    let mut revision = None;
+    let mut revisions = RevisionChain::new();
     for event in events {
         if event.sandbox_id != state.sandbox_id || event.owner != state.owner {
             out.complete = false;
@@ -42,16 +50,19 @@ pub fn project(state: &SandboxUsage, events: &[UsageEvent], range: Range) -> Pro
             to: event.ended_at,
         }
         .intersect(range);
-        if clipped.seconds() == 0 {
+        let seconds = clipped.seconds();
+        if seconds > 0 && (clipped.from < end || event.kind == UsageEventKind::Baseline) {
+            out.complete = false;
             continue;
         }
-        if event.kind == UsageEventKind::Baseline
-            || clipped.from < end
-            || revision.is_some_and(|r| event.revision != r + 1)
-        {
-            out.complete = false;
-        }
-        if clipped.from < end || event.kind == UsageEventKind::Baseline {
+        revisions = revisions.observe(
+            range.from,
+            range.to,
+            event.started_at,
+            event.ended_at,
+            event.revision,
+        );
+        if seconds == 0 {
             continue;
         }
         out.unknown_seconds += clipped.from.saturating_sub(end);
@@ -62,16 +73,16 @@ pub fn project(state: &SandboxUsage, events: &[UsageEvent], range: Range) -> Pro
             clipped.to,
             Some(&event.allocation),
         );
-        accrue(&mut out, &event.allocation, clipped.seconds());
+        accrue(&mut out, &event.allocation, seconds);
         end = clipped.to;
-        revision = Some(event.revision);
     }
     let tail = Range {
         from: state.last_observed_at,
         to: range.to,
     }
     .intersect(range);
-    if tail.seconds() > 0 && tail.from >= end && revision.is_none_or(|r| r == state.revision) {
+    if tail.seconds() > 0 && tail.from >= end && revisions.last.is_none_or(|r| r == state.revision)
+    {
         let allocation = state.current_allocation();
         out.unknown_seconds += tail.from.saturating_sub(end);
         expect(&mut expectations, end, tail.from, None);
@@ -81,7 +92,7 @@ pub fn project(state: &SandboxUsage, events: &[UsageEvent], range: Range) -> Pro
         end = tail.to;
     }
     out.unknown_seconds += range.to.saturating_sub(end);
-    out.complete &= out.unknown_seconds == 0
+    out.complete &= revisions.complete(out.unknown_seconds)
         && (range.from >= state.tracking_started_at || state.complete_lifecycle);
     expect(&mut expectations, end, range.to, None);
     Projection {
@@ -89,6 +100,7 @@ pub fn project(state: &SandboxUsage, events: &[UsageEvent], range: Range) -> Pro
         expectations,
     }
 }
+
 fn expect(out: &mut Vec<Expectation>, from: u64, to: u64, allocation: Option<&Allocation>) {
     if from >= to {
         return;
