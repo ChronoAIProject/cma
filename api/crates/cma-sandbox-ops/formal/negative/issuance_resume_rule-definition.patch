@@ -1,5 +1,5 @@
 --- a/src/credential_material_rules_spec.rs
 +++ b/src/credential_material_rules_spec.rs
-@@ -39,1 +39,1 @@
--    let blocked = owned && unknown && admitted && retained >= requested;
-+    let blocked = owned && unknown && admitted && retained > requested;
+@@ -45,1 +45,1 @@
+-        IssuanceResume::Replay => resumable && retained == requested && (!admitted || same_operation),
++        IssuanceResume::Replay => (resumable || owned && unknown && admitted) && retained == requested && (!admitted || same_operation),
