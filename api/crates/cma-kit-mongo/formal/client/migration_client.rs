@@ -3,7 +3,8 @@ use cma_kit_mongo::{
     diagnostics::follow_window_contains,
     isolation::exact_database_scope,
     migrations::{checksum_matches, next_fence_matches},
-    completion_state, duration_bucket, effect_count_valid, existing_namespace, migration_position,
+    abort_custody_admitted, completion_state, duration_bucket, effect_count_valid, existing_namespace,
+    lease_record_admitted, migration_position,
     require_one_match, Receipt,
 };
 
@@ -100,3 +101,32 @@ pub fn check_follow_window() {
 }
 
 }
+
+verus! {
+
+pub fn check_migration_lease_shape() {
+    let valid = lease_record_admitted(Some(1), Some("lease"), Some(0), true, true, true);
+    let negative = lease_record_admitted(Some(1), Some("lease"), Some(-1), true, true, true);
+    let wrong_dates = lease_record_admitted(Some(1), Some("lease"), Some(0), true, false, true);
+    let extra_field = lease_record_admitted(Some(1), Some("lease"), Some(0), true, true, false);
+    assert(valid && !negative && !wrong_dates && !extra_field); // checks lease_record_rule as migration-lease-shape with check_migration_lease_shape in migration_contract::migration_preflight_refuses_invalid_lease_and_barrier_before_bootstrap
+}
+
+pub fn check_migration_abort_custody() {
+    proof {
+        reveal_strlit("pending");
+        reveal_strlit("draining");
+        reveal_strlit("settled");
+        reveal_strlit("other");
+    }
+    let pending = abort_custody_admitted(Some((40, true)), Some(1), Some("pending"));
+    let draining = abort_custody_admitted(Some((40, true)), Some(1), Some("draining"));
+    let settled = abort_custody_admitted(Some((40, true)), Some(1), Some("settled"));
+    let refusal = abort_custody_admitted(Some((40, true)), Some(1), Some("other"));
+    let zero_fence = abort_custody_admitted(Some((40, true)), Some(0), Some("pending"));
+    let too_short = abort_custody_admitted(Some((39, true)), Some(1), Some("pending"));
+    let wrong_prefix = abort_custody_admitted(Some((40, false)), Some(1), Some("pending"));
+    assert(pending && draining && settled && !refusal && !zero_fence && !too_short && !wrong_prefix); // checks abort_custody_rule as migration-abort-custody with check_migration_abort_custody in migration_contract::migration_preflight_refuses_invalid_lease_and_barrier_before_bootstrap
+}
+
+} // verus!

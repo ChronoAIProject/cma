@@ -74,7 +74,7 @@ impl<S: MigrationStep> Ledger<S> {
     }
 }
 
-// formal: blocked — Decode stored barrier fields and match the caller catalog checksum. | migration_contract::registry_and_history_match_exact_material
+// formal: blocked — Resolve the catalog entry before qualifying the BSON envelope, checksum and custody fields. | migration_contract::migration_preflight_refuses_invalid_lease_and_barrier_before_bootstrap
 fn validate<S: MigrationStep>(row: &Document) -> Result<()> {
     let step = row
         .get_str("migration")
@@ -86,13 +86,12 @@ fn validate<S: MigrationStep>(row: &Document) -> Result<()> {
         || row.get_i64("schema").ok() != Some(1)
         || row.get_str("kind").ok() != Some("index_abort")
         || row.get_str("checksum").ok() != Some(step.checksum().as_str())
-        || !row
-            .get_str("attempt")
-            .is_ok_and(|id| id.starts_with("attempt:") && id.len() == 40)
-        || !row.get_i64("fence").is_ok_and(|fence| fence > 0)
-        || !matches!(
+        || !rules::abort_custody_admitted(
+            row.get_str("attempt")
+                .ok()
+                .map(|id| (id.len(), id.starts_with("attempt:"))),
+            row.get_i64("fence").ok(),
             row.get_str("state").ok(),
-            Some("pending" | "draining" | "settled")
         )
     {
         return Err("destructive operation barrier checksum or shape drift");

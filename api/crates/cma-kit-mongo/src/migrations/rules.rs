@@ -77,3 +77,33 @@ pub fn effect_count_valid(completed: bool, count: Option<i64>, max: i64) -> bool
 pub fn existing_namespace(command_code: Option<i32>) -> bool {
     command_code == Some(48)
 }
+
+/// Rule — A lease must use the current envelope, a nonnegative fence and typed custody fields.
+#[cfg_attr(verus_keep_ghost, verus_spec(admitted => ensures lease_record_rule(schema, kind, fence, holder_is_text, timestamps_are_dates, only_lease_fields, admitted)))]
+pub fn lease_record_admitted(
+    schema: Option<i64>,
+    kind: Option<&str>,
+    fence: Option<i64>,
+    holder_is_text: bool,
+    timestamps_are_dates: bool,
+    only_lease_fields: bool,
+) -> bool {
+    schema == Some(1)
+        && matches!(kind, Some(name) if name == "lease")
+        && matches!(fence, Some(n) if n >= 0)
+        && holder_is_text
+        && timestamps_are_dates
+        && only_lease_fields
+}
+
+/// Rule — A destructive barrier must name a 40-byte attempt, a positive fence and a known custody state.
+#[cfg_attr(verus_keep_ghost, verus_spec(admitted => ensures abort_custody_rule(attempt, fence, state, admitted)))]
+pub fn abort_custody_admitted(
+    attempt: Option<(usize, bool)>,
+    fence: Option<i64>,
+    state: Option<&str>,
+) -> bool {
+    attempt == Some((40, true))
+        && matches!(fence, Some(n) if n > 0)
+        && matches!(state, Some(name) if name == "pending" || name == "draining" || name == "settled")
+}
