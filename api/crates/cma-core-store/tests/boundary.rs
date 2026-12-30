@@ -17,6 +17,9 @@ mod reconcile_head_lookup;
 #[path = "boundary/executing_home_recovery.rs"]
 mod executing_home_recovery;
 
+#[path = "boundary/pool_claim_parent.rs"]
+mod pool_claim_parent;
+
 #[path = "boundary/sandbox_colors.rs"]
 mod sandbox_colors;
 

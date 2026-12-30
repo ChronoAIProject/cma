@@ -1,19 +1,24 @@
 //! Sandbox parent writes performed on the Outbox transaction's existing session.
 
 use cma_operation_runner::fenced_timeout::{OperationContext, OperationResource};
-use layer2_core::{sandbox::lifecycle::OpExecPhase, SandboxId};
+use layer2_core::SandboxId;
 use mongodb::{
     bson::{self, doc, Document},
     ClientSession, Collection,
 };
 
-use super::{terminal_receipt::DETACHED_AUTHORITY, V2ClaimGuardRecord, V2_CLAIM_GUARD};
+use super::{V2ClaimGuardRecord, V2_CLAIM_GUARD};
 use crate::{
     work_schema::numbered_phase::{sandbox_phase_filter, SandboxPhaseContext},
     CoreStore,
 };
 
-const PROVISIONING: &str = "provisioning";
+pub mod rules;
+
+use rules::{
+    rollback_parent_preparation, rollback_parent_write, unsent_claim_write, RollbackParentWrite,
+    UnsentClaimWrite,
+};
 
 /// Exact rollback selector and guard encoding prepared before opening the session.
 pub struct PreparedPoolRollbackParent {
@@ -46,13 +51,15 @@ pub trait PoolRollbackFenceWrite: Sync {
     ) -> Result<bool, Self::Error>;
 }
 
-// formal: open — Qualify the original rollback selector before encoding its exact claim guard.
+// formal: open — Apply the proved rollback_parent_preparation, preserving the original phase filter and then the guard codec refusal. The shared numbered-phase BSON selector still has open rules.
 pub fn prepare_pool_rollback_parent(
     context: &OperationContext,
     guard: &V2ClaimGuardRecord,
 ) -> Result<PreparedPoolRollbackParent, PreparePoolRollbackParentError> {
+    let plan = rollback_parent_preparation(context, guard);
+    let context = plan.context;
     let phase = sandbox_phase_filter(
-        PROVISIONING,
+        plan.status,
         &SandboxPhaseContext {
             is_sandbox: matches!(&context.resource, OperationResource::Sandbox),
             sandbox_id: &context.sandbox_id,
@@ -62,11 +69,11 @@ pub fn prepare_pool_rollback_parent(
             attempt: context.attempt,
             quiescence_target: &context.quiescence_target,
         },
-        OpExecPhase::FencingRollback,
-        true,
+        plan.phase,
+        plan.require_live_lease,
     )
     .map_err(|_| PreparePoolRollbackParentError::PhaseFilter)?;
-    let guard = bson::serialize_to_document(guard)
+    let guard = bson::serialize_to_document(plan.guard)
         .map_err(|_| PreparePoolRollbackParentError::GuardEncoding)?;
     Ok(PreparedPoolRollbackParent {
         sandbox_id: context.sandbox_id.clone(),
@@ -77,7 +84,7 @@ pub fn prepare_pool_rollback_parent(
 }
 
 impl CoreStore {
-    // formal: open — Fence the Sandbox write only without detached authority and with an absent or identical guard.
+    // formal: blocked — Apply the exact rollback parent CAS on the caller's session. | MongoDB driver and async guarded writer | create_rollback::pool_claim_parent::rules::rollback_parent_write selects the fence, filter and update. | pool_claim_parent::rollback_preparation_preserves_selector_and_guard
     pub async fn fence_pool_rollback_parent<W: PoolRollbackFenceWrite>(
         &self,
         session: &mut ClientSession,
@@ -85,27 +92,22 @@ impl CoreStore {
         now_ms: i64,
         write: &W,
     ) -> Result<bool, W::Error> {
-        let predicate = doc! { "$and": [
-            prepared.phase.clone(),
-            doc! {
-                DETACHED_AUTHORITY: { "$exists": false },
-                "$expr": {
-                    "$or": [
-                        { "$eq": [{ "$type": format!("${V2_CLAIM_GUARD}") }, "missing"] },
-                        { "$eq": [format!("${V2_CLAIM_GUARD}"), { "$literal": &prepared.guard }] },
-                    ]
-                },
-            },
-        ] };
+        let plan = rollback_parent_write(
+            prepared.sandbox_id.as_str(),
+            prepared.fence,
+            &prepared.phase,
+            &prepared.guard,
+            now_ms,
+        );
         write
             .apply(
                 &self.sandboxes(),
                 session,
-                prepared.sandbox_id.as_str(),
-                prepared.fence,
-                PROVISIONING,
-                predicate,
-                doc! { "$set": { "warm_pool_v2_claim_guard_fenced_at_ms": now_ms } },
+                plan.sandbox_id,
+                plan.fence,
+                plan.status,
+                plan.predicate(),
+                plan.update(),
             )
             .await
     }
@@ -129,28 +131,66 @@ impl CoreStore {
             .await
     }
 
-    // formal: open — Serialize unsent settlement against the original Claim POST on a nonexecuting parent.
+    // formal: blocked — Serialize unsent settlement against the Claim POST and return the actual match result. | MongoDB driver | create_rollback::pool_claim_parent::rules::unsent_claim_write selects the filter and update, and worktrees::rules::cas_matched_one checks the acknowledged count. | pool_claim_parent::unsent_parent_requires_absent_post_and_nonexecuting_phase
     pub async fn fence_unsent_pool_claim(
         &self,
         session: &mut ClientSession,
         sandbox_id: &str,
         now_ms: i64,
     ) -> mongodb::error::Result<bool> {
+        let plan = unsent_claim_write(sandbox_id, now_ms);
         let fenced = self
             .sandboxes()
-            .update_one(
-                doc! {
-                    "_id": sandbox_id,
-                    "op_create_provider_posts.claim": { "$exists": false },
-                    "$or": [
-                        { "status": { "$ne": PROVISIONING } },
-                        { "op_lease.phase": { "$ne": "executing" } },
-                    ],
-                },
-                doc! { "$set": { "warm_pool_v2_claim_unsent_settled_at_ms": now_ms } },
-            )
+            .update_one(plan.predicate(), plan.update())
             .session(session)
             .await?;
-        Ok(fenced.matched_count == 1)
+        Ok(crate::worktrees::rules::cas_matched_one(
+            fenced.matched_count,
+        ))
+    }
+}
+
+impl RollbackParentWrite<'_, Document> {
+    // formal: core — Encode each required guard clause into the original BSON predicate. | BSON Document | Preserve phase, detached authority absence, and either a missing or exact guard. | create_rollback::pool_claim_parent::rules::rollback_parent_write
+    pub fn predicate(&self) -> Document {
+        let applicable = &self.applicable;
+        let guard = &applicable.missing_or_exact;
+        doc! { "$and": [
+            applicable.phase,
+            doc! {
+                applicable.absent_authority: { "$exists": false },
+                "$expr": {
+                    "$or": [
+                        { "$eq": [{ "$type": guard.path }, guard.absent_type] },
+                        { "$eq": [guard.path, { "$literal": guard.exact }] },
+                    ]
+                },
+            },
+        ] }
+    }
+
+    // formal: core — Encode the proved rollback timestamp on its exact field. | BSON Document | Write the supplied timestamp unchanged. | create_rollback::pool_claim_parent::rules::rollback_parent_write
+    pub fn update(&self) -> Document {
+        doc! { "$set": { self.timestamp_field: self.timestamp } }
+    }
+}
+
+impl UnsentClaimWrite<'_> {
+    // formal: core — Encode the original absent Claim POST and inactive operation conditions. | BSON Document | Require an absent post and either nonprovisioning status or a nonexecuting phase. | create_rollback::pool_claim_parent::rules::unsent_claim_write
+    pub fn predicate(&self) -> Document {
+        let state = &self.absent_post_and_inactive;
+        doc! {
+            self.id_field: self.sandbox_id,
+            state.absent_post: { "$exists": false },
+            "$or": [
+                { state.status_field: { "$ne": state.live_status } },
+                { state.phase_field: { "$ne": state.live_phase } },
+            ],
+        }
+    }
+
+    // formal: core — Encode the proved unsent settlement timestamp on its original field. | BSON Document | Write the supplied timestamp unchanged. | create_rollback::pool_claim_parent::rules::unsent_claim_write
+    pub fn update(&self) -> Document {
+        doc! { "$set": { self.timestamp_field: self.timestamp } }
     }
 }
