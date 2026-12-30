@@ -13,6 +13,7 @@ path = "tests/boundary.rs"
 [dependencies]
 bson = "3"
 cma-kit-http = { path = "../cma-kit-http" }
+cma-sandbox-contract = { path = "../cma-sandbox-contract" }
 reqwest.workspace = true
 metrics.workspace = true
 uuid.workspace = true
@@ -132,7 +133,12 @@ items = [
     "inline_image",
     "inline_image::retained_image_reference",
     "inline_image::retains_image_settings",
+    "inline_materializer",
+    "inline_materializer::InlineTriggerMaterializer",
+    "inline_materializer::InlineTriggerMaterializer::new",
+    "inline_materializer::InlineTriggerMaterializer::with_machine_source",
     "inline_image::InlineImageResolver",
+    "inline_image::InlineImageResolver::retirement_enabled",
     "inline_image::InlineImageResolver::resolve",
     "inline_image::InlineImageResolver::resolve_retained",
     "inline_image::resolve_inline_image",
@@ -156,6 +162,12 @@ items = [
     "inline_image_rules::InlineImageRefusal::SelectionUnsupported",
     "inline_image_rules::InlineImageRefusal::Unavailable",
     "inline_image_rules::inline_image_refusal",
+    "inline_image_rules::InlineTargetPreparation",
+    "inline_image_rules::InlineTargetPreparation::PassThrough",
+    "inline_image_rules::InlineTargetPreparation::RefuseImageConflict",
+    "inline_image_rules::InlineTargetPreparation::Materialize",
+    "inline_image_rules::InlineTargetPreparation::Materialize::0",
+    "inline_image_rules::inline_target_preparation",
     "authority",
     "authority::require_trigger_launcher",
     "authority::require_trigger_publisher",

@@ -46,4 +46,18 @@ pub open spec fn inline_image_refusal_result(failure: InlineImageFailure, result
     &&& (result is SelectionUnsupported) == (failure is SelectionUnsupported)
     &&& (result is Unavailable) == (failure is Unavailable)
 }
+
+pub open spec fn inline_target_preparation_result<Target>(
+    inline: Option<(Target, bool)>, result: InlineTargetPreparation<Target>,
+) -> bool {
+    match inline {
+        None => result is PassThrough,
+        Some((target, allowed)) =>
+            if !allowed {
+                result is RefuseImageConflict
+            } else {
+                result == InlineTargetPreparation::Materialize(target)
+            },
+    }
+}
 }

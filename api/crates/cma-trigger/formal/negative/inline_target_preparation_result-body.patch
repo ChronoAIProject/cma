@@ -1,0 +1,7 @@
+--- a/src/inline_image_rules.rs
++++ b/src/inline_image_rules.rs
+@@ -114,3 +114,3 @@
+             } else {
+-                InlineTargetPreparation::RefuseImageConflict
++                InlineTargetPreparation::PassThrough
+             }

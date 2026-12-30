@@ -91,3 +91,29 @@ pub fn inline_image_refusal(failure: InlineImageFailure) -> InlineImageRefusal {
         InlineImageFailure::Unavailable => InlineImageRefusal::Unavailable,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum InlineTargetPreparation<Target> {
+    PassThrough,
+    RefuseImageConflict,
+    Materialize(Target),
+}
+
+// Rule — An existing profile target passes through. A conflicting inline
+// image mode is refused before resolution; an allowed target is retained.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures inline_target_preparation_result(inline,result)))]
+pub fn inline_target_preparation<Target>(
+    inline: Option<(Target, bool)>,
+) -> InlineTargetPreparation<Target> {
+    match inline {
+        None => InlineTargetPreparation::PassThrough,
+        Some((target, allowed)) => {
+            if allowed {
+                InlineTargetPreparation::Materialize(target)
+            } else {
+                InlineTargetPreparation::RefuseImageConflict
+            }
+        }
+    }
+}

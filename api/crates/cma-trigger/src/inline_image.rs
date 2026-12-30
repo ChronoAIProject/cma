@@ -53,6 +53,10 @@ fn image_selection(image: &TriggerImage) -> InlineImageSelection<'_> {
 /// Resolve a requested selection or check its authorized saved reference.
 #[async_trait]
 pub trait InlineImageResolver: Send + Sync {
+    fn retirement_enabled(&self) -> bool {
+        false
+    }
+
     async fn resolve(
         &self,
         delegated_credential: Option<&str>,

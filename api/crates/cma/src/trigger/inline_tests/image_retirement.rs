@@ -52,7 +52,7 @@ async fn title_edit_accepts_the_original_versionless_public_selection() {
             definitions.clone(),
             launches.clone(),
             directory.clone(),
-            InlineTriggerProfileMaterializer::new(
+            inline_trigger_materializer(
                 profiles.clone(),
                 bounds(),
                 layer3_adapter::SandboxCapacity::default(),
@@ -129,7 +129,7 @@ async fn title_edit_accepts_the_original_versionless_public_selection() {
 #[tokio::test]
 async fn editing_runtime_settings_cannot_admit_a_new_retired_image_profile() {
     let profiles = Arc::new(InMemoryProfileStore::default());
-    let materializer = InlineTriggerProfileMaterializer::new(
+    let materializer = inline_trigger_materializer(
         profiles.clone(),
         bounds(),
         layer3_adapter::SandboxCapacity::default(),
@@ -201,7 +201,7 @@ impl ImageResolver for RecordingImageResolver {
 async fn inline_draft_resolves_only_the_matching_saved_pin_and_refuses_machine_conflict_first() {
     let resolver = Arc::new(RecordingImageResolver::default());
     let profiles = Arc::new(InMemoryProfileStore::default());
-    let materializer = InlineTriggerProfileMaterializer::new(
+    let materializer = inline_trigger_materializer(
         profiles.clone(),
         bounds(),
         layer3_adapter::SandboxCapacity::default(),

@@ -18,7 +18,6 @@ pub(crate) use composition::{TriggerComposition, TriggerCompositionDependencies}
 pub(crate) use connections_nyxid::{
     GitHubRepositoryCheck, GitHubRepositoryNeed, GitHubScopeCheck, GITHUB_SERVICE,
 };
-pub(crate) use inline::InlineTriggerProfileMaterializer;
 pub(crate) use scheduler::LaunchScheduler;
 
 #[cfg(test)]

@@ -7,6 +7,8 @@ mod connection_routing_cases;
 mod guild_share_cases;
 #[path = "inline_image.rs"]
 mod inline_image_cases;
+#[path = "inline_materializer.rs"]
+mod inline_materializer_cases;
 #[path = "inline_profiles.rs"]
 mod inline_profile_cases;
 #[path = "launch_service_tests/main.rs"]

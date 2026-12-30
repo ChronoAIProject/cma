@@ -452,6 +452,11 @@ text = "layer3-adapter owns direct use and re-exports the existing adapter paths
 crates = ["cma-usage", "layer3-adapter"]
 
 [[package.metadata.cma.use_when]]
+check = "callers"
+text = "Use the shared SandboxCapacity value for deterministic inline Trigger profile keys."
+crates = ["cma-trigger"]
+
+[[package.metadata.cma.use_when]]
 check = "person"
 text = "Use neutral values and typed refusal evidence that cross the sandbox adapter boundary. Bind recovery and retained startup records to the adapter's concrete runtime identity types."
 

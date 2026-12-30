@@ -4,7 +4,8 @@ use layer2_core::{
         AgentProfileRef, AgentProfileStore, InMemoryProfileStore, ProfileCapacityBounds,
         SandboxProfileStore, WorkspaceProfileRef, WorkspaceProfileStore,
     },
-    trigger_domain::TriggerInlineTargetMaterializer,
+    trigger_domain::{TriggerInlineTargetMaterializer, TriggerReferenceError, TriggerTarget},
+    SubjectId,
 };
 
 fn bounds() -> ProfileCapacityBounds {
@@ -46,7 +47,7 @@ fn target() -> TriggerTarget {
 #[tokio::test]
 async fn materialization_is_deterministic_and_links_private_revisions() {
     let store = Arc::new(InMemoryProfileStore::default());
-    let materializer = InlineTriggerProfileMaterializer::new(
+    let materializer = inline_trigger_materializer(
         store.clone(),
         bounds(),
         layer3_adapter::SandboxCapacity::default(),
@@ -134,7 +135,7 @@ async fn changed_capacity_materializes_new_snapshots_and_retains_existing_target
     let store = Arc::new(InMemoryProfileStore::default());
     let owner = SubjectId::new("trigger-owner");
     let build = |capacity| {
-        InlineTriggerProfileMaterializer::new(
+        inline_trigger_materializer(
             store.clone(),
             bounds(),
             capacity,
@@ -178,7 +179,7 @@ async fn changed_capacity_materializes_new_snapshots_and_retains_existing_target
 #[tokio::test]
 async fn changed_inline_content_and_owner_get_distinct_snapshots() {
     let store = Arc::new(InMemoryProfileStore::default());
-    let materializer = InlineTriggerProfileMaterializer::new(
+    let materializer = inline_trigger_materializer(
         store.clone(),
         bounds(),
         layer3_adapter::SandboxCapacity::default(),
@@ -218,7 +219,7 @@ async fn changed_inline_content_and_owner_get_distinct_snapshots() {
 #[tokio::test]
 async fn invalid_inline_payload_is_rejected_before_profile_creation() {
     let store = Arc::new(InMemoryProfileStore::default());
-    let materializer = InlineTriggerProfileMaterializer::new(
+    let materializer = inline_trigger_materializer(
         store.clone(),
         bounds(),
         layer3_adapter::SandboxCapacity::default(),
@@ -269,7 +270,7 @@ impl ImageResolver for AuthorizedImageResolver {
 #[tokio::test]
 async fn image_authority_is_required_before_creating_private_profiles() {
     let store = Arc::new(InMemoryProfileStore::default());
-    let materializer = InlineTriggerProfileMaterializer::new(
+    let materializer = inline_trigger_materializer(
         store.clone(),
         bounds(),
         layer3_adapter::SandboxCapacity::default(),
@@ -314,7 +315,7 @@ async fn image_authority_is_required_before_creating_private_profiles() {
 #[tokio::test]
 async fn image_manager_reference_replaces_supplied_or_missing_digest() {
     let store = Arc::new(InMemoryProfileStore::default());
-    let materializer = InlineTriggerProfileMaterializer::new(
+    let materializer = inline_trigger_materializer(
         store.clone(),
         bounds(),
         layer3_adapter::SandboxCapacity::default(),
@@ -356,7 +357,7 @@ async fn image_manager_reference_replaces_supplied_or_missing_digest() {
 
 #[tokio::test]
 async fn managed_machine_refuses_a_missing_release_and_never_uses_an_image_pin() {
-    let materializer = InlineTriggerProfileMaterializer::new(
+    let materializer = inline_trigger_materializer(
         Arc::new(InMemoryProfileStore::default()),
         bounds(),
         layer3_adapter::SandboxCapacity::default(),
@@ -388,7 +389,7 @@ async fn managed_machine_refuses_a_missing_release_and_never_uses_an_image_pin()
 #[tokio::test]
 async fn system_default_image_does_not_require_image_manager_authority() {
     let store = Arc::new(InMemoryProfileStore::default());
-    let materializer = InlineTriggerProfileMaterializer::new(
+    let materializer = inline_trigger_materializer(
         store.clone(),
         bounds(),
         layer3_adapter::SandboxCapacity::default(),

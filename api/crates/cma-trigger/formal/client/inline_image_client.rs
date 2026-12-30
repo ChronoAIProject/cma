@@ -53,4 +53,13 @@ pub fn check_inline_image_refusal() {
     let unavailable = inline_image_refusal(InlineImageFailure::Unavailable);
     assert(unavailable is Unavailable);
 }
+
+pub fn check_inline_target_preparation(target: u32) {
+    let conflict = inline_target_preparation(Some((target, false)));
+    assert(conflict is RefuseImageConflict); // checks inline_target_preparation_result with check_inline_target_preparation in inline_materializer_preserves_preparation_and_the_machine_profile_key
+    let absent = inline_target_preparation::<u32>(None);
+    assert(absent is PassThrough);
+    let selected = inline_target_preparation(Some((target, true)));
+    assert(selected == InlineTargetPreparation::Materialize(target));
+}
 }
