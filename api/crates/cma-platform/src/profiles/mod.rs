@@ -20,6 +20,8 @@ pub mod indexes;
 pub mod lookup;
 mod marketplace;
 mod marketplace_mutations;
+pub mod marketplace_mongo_read;
+pub mod marketplace_mongo_write;
 mod marketplace_query;
 mod marketplace_support;
 mod marketplace_visibility;

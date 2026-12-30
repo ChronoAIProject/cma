@@ -12,67 +12,45 @@ use crate::{
 };
 
 use super::{
-    index_plan::{
-        AGENT_PROFILES, AGENT_PROFILE_REVISIONS, SANDBOX_PROFILES, SANDBOX_PROFILE_REVISIONS,
-        WORKSPACE_PROFILES, WORKSPACE_PROFILE_REVISIONS,
-    },
-    pin_admission::ProfilePinAdmission,
-    AgentProfileRef, SandboxProfile, SandboxProfileRef, WorkspaceProfile, WorkspaceProfileRef,
+    pin_admission::ProfilePinAdmission, AgentProfileRef, MarketplaceKind, SandboxProfile,
+    SandboxProfileRef, WorkspaceProfile, WorkspaceProfileRef,
 };
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Pin {
-    kind: Kind,
+    kind: MarketplaceKind,
     id: String,
     revision: u32,
 }
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Kind {
-    Agent,
-    Workspace,
-    Sandbox,
-}
-
 impl Pin {
-    // formal: no decision — Store the supplied ID and revision for this kind.
-    pub fn agent(id: &str, revision: u32) -> Self {
+    // formal: no decision — Carry the supplied kind, identifier and revision into the pin.
+    pub(super) fn new(kind: MarketplaceKind, id: &str, revision: u32) -> Self {
         Self {
-            kind: Kind::Agent,
+            kind,
             id: id.into(),
             revision,
         }
+    }
+
+    // formal: no decision — Store the supplied ID and revision for this kind.
+    pub fn agent(id: &str, revision: u32) -> Self {
+        Self::new(MarketplaceKind::Agent, id, revision)
     }
     // formal: no decision — Store the supplied ID and revision for this kind.
     pub fn workspace(id: &str, revision: u32) -> Self {
-        Self {
-            kind: Kind::Workspace,
-            id: id.into(),
-            revision,
-        }
+        Self::new(MarketplaceKind::Workspace, id, revision)
     }
     // formal: no decision — Store the supplied ID and revision for this kind.
     pub fn sandbox(id: &str, revision: u32) -> Self {
-        Self {
-            kind: Kind::Sandbox,
-            id: id.into(),
-            revision,
-        }
+        Self::new(MarketplaceKind::Sandbox, id, revision)
     }
-    // formal: no decision — Project the kind to its fixed aggregate collection.
+    // formal: core — Project the aggregate name for the pin's kind. | rules::marketplace_fork_guard_collections
     fn aggregate(&self) -> &'static str {
-        match self.kind {
-            Kind::Agent => AGENT_PROFILES,
-            Kind::Workspace => WORKSPACE_PROFILES,
-            Kind::Sandbox => SANDBOX_PROFILES,
-        }
+        crate::rules::marketplace_fork_guard_collections(self.kind).0
     }
-    // formal: no decision — Project the kind to its fixed revision collection.
+    // formal: core — Project the revision name for the pin's kind. | rules::marketplace_fork_guard_collections
     fn revisions(&self) -> &'static str {
-        match self.kind {
-            Kind::Agent => AGENT_PROFILE_REVISIONS,
-            Kind::Workspace => WORKSPACE_PROFILE_REVISIONS,
-            Kind::Sandbox => SANDBOX_PROFILE_REVISIONS,
-        }
+        crate::rules::marketplace_fork_guard_collections(self.kind).1
     }
     // formal: no decision — Dispatch the exact pin to its kind's existing reader.
     async fn available(
@@ -81,13 +59,15 @@ impl Pin {
         session: &mut ClientSession,
     ) -> mongodb::error::Result<bool> {
         match self.kind {
-            Kind::Agent => reader.agent(&self.id, self.revision, None, session).await,
-            Kind::Workspace => {
+            MarketplaceKind::Agent => reader.agent(&self.id, self.revision, None, session).await,
+            MarketplaceKind::Workspace => {
                 reader
                     .workspace(&self.id, self.revision, None, session)
                     .await
             }
-            Kind::Sandbox => reader.sandbox(&self.id, self.revision, None, session).await,
+            MarketplaceKind::Sandbox => {
+                reader.sandbox(&self.id, self.revision, None, session).await
+            }
         }
     }
 }

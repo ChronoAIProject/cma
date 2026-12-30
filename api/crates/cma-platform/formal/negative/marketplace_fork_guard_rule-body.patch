@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2464,3 +2464,3 @@
+     match kind {
+-        Agent => ("agent_profiles", "agent_profile_revisions"),
++        Agent => ("agent_profile_revisions", "agent_profiles"),
+         Workspace => ("workspace_profiles", "workspace_profile_revisions"),

@@ -220,10 +220,192 @@ mod legacy_history;
 mod legacy_schema;
 mod lifecycle_execution;
 pub(crate) mod lifecycle_transaction;
-mod marketplace;
+mod marketplace {
+    use cma_platform::profiles::mongo_marketplace::{
+        ForkInsert, MarketplaceWriteBackend, MongoMarketplace,
+    };
+    use layer2_core::ids::SubjectId;
+    use layer2_core::profiles::store::{ProfileStoreError, ProfileUseRecorder};
+    use layer2_core::profiles::{
+        ForkedProfile, MarketplaceEntry, MarketplaceError, MarketplaceLocator, MarketplacePage,
+        MarketplaceQuery, MarketplaceStore, ProfileCapacityBounds, ProfileVisibility,
+    };
+
+    use cma_platform::profiles::{
+        draft_pins::Pins as PlatformPins,
+        marketplace_mongo_write::{self, MarketplaceForkTransaction},
+    };
+    use mongodb::{bson::Document, Client, Database};
+
+    use super::profile_draft_admission::{self, Error, Mutation, Pins};
+
+    struct CmaMarketplaceFork;
+
+    #[async_trait::async_trait]
+    impl MarketplaceForkTransaction for CmaMarketplaceFork {
+        async fn insert(
+            &self,
+            client: &Client,
+            database: &Database,
+            pins: PlatformPins,
+            mutation: &Mutation,
+        ) -> Result<Option<Document>, Error> {
+            let mut pins = Pins::from_platform(pins);
+            profile_draft_admission::transact(client, database, &mut pins, mutation).await
+        }
+    }
+
+    use super::sandbox_mongo::MongoProfileStore;
+    use super::{agent_profiles, sandbox_profiles, workspace_profiles};
+
+    #[async_trait::async_trait]
+    impl MarketplaceWriteBackend for MongoProfileStore {
+        fn encode_fork(
+            &self,
+            fork: &ForkedProfile,
+        ) -> Result<mongodb::bson::Document, ProfileStoreError> {
+            match fork {
+                ForkedProfile::Agent(profile) => agent_profiles::document(profile),
+                ForkedProfile::Workspace(profile) => workspace_profiles::document(profile),
+                ForkedProfile::Sandbox(profile) => sandbox_profiles::document(profile),
+            }
+        }
+
+        async fn insert_fork(&self, write: ForkInsert<'_>) -> Result<(), MarketplaceError> {
+            marketplace_mongo_write::insert_fork(&CmaMarketplaceFork, &self.client, write).await
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl MarketplaceStore for MongoProfileStore {
+        async fn list_marketplace(
+            &self,
+            query: &MarketplaceQuery,
+        ) -> Result<MarketplacePage, MarketplaceError> {
+            MongoMarketplace::new(self).list_marketplace(query).await
+        }
+
+        async fn read_marketplace(
+            &self,
+            locator: &MarketplaceLocator,
+        ) -> Result<MarketplaceEntry, MarketplaceError> {
+            MongoMarketplace::new(self).read_marketplace(locator).await
+        }
+
+        async fn set_profile_visibility(
+            &self,
+            owner: &SubjectId,
+            locator: &MarketplaceLocator,
+            visibility: ProfileVisibility,
+            updated_at: String,
+            bounds: ProfileCapacityBounds,
+            scanner: &dyn layer2_core::profiles::PublicValueScanner,
+        ) -> Result<(), MarketplaceError> {
+            MongoMarketplace::new(self)
+                .set_profile_visibility(owner, locator, visibility, updated_at, bounds, scanner)
+                .await
+        }
+
+        async fn fork_profile(
+            &self,
+            owner: &SubjectId,
+            locator: &MarketplaceLocator,
+            revision: u32,
+            now: String,
+        ) -> Result<ForkedProfile, MarketplaceError> {
+            MongoMarketplace::new(self)
+                .fork_profile(owner, locator, revision, now)
+                .await
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl ProfileUseRecorder for MongoProfileStore {
+        async fn record_profile_use(
+            &self,
+            locator: &MarketplaceLocator,
+        ) -> Result<(), ProfileStoreError> {
+            MongoMarketplace::new(self)
+                .record_profile_use(locator)
+                .await
+        }
+    }
+}
 #[cfg(test)]
 mod marketplace_mongo_integration_tests;
-mod marketplace_support;
+mod marketplace_support {
+    use std::{collections::BTreeMap, sync::RwLock};
+
+    use cma_platform::profiles::{
+        marketplace_mongo_read::marketplace_collections,
+        mongo_marketplace::{MarketplaceCollections, MarketplaceReadBackend},
+        AgentProfile, AgentProfileRevision, ProfileStoreError, SandboxProfile,
+        SandboxProfileRevision, WorkspaceProfile, WorkspaceProfileRevision,
+    };
+    use layer2_core::StoreError;
+    use mongodb::bson::Document;
+
+    use super::{
+        agent_profiles, directory,
+        sandbox_mongo::{require_version, MongoProfileStore, DOCUMENT_SCHEMA_VERSION},
+        sandbox_profiles, workspace_profiles,
+    };
+
+    #[async_trait::async_trait]
+    impl MarketplaceReadBackend for MongoProfileStore {
+        const SCHEMA_VERSION: i64 = DOCUMENT_SCHEMA_VERSION;
+
+        fn collections(&self) -> MarketplaceCollections<'_> {
+            marketplace_collections(self)
+        }
+
+        fn held_default_profiles(&self) -> &RwLock<Vec<String>> {
+            &self.held_default_profiles
+        }
+
+        fn require_version(document: &Document) -> Result<(), String> {
+            require_version(document)
+        }
+
+        fn read_agent(document: &Document) -> Result<AgentProfile, ProfileStoreError> {
+            agent_profiles::read_profile(document)
+        }
+
+        fn read_workspace(document: &Document) -> Result<WorkspaceProfile, ProfileStoreError> {
+            workspace_profiles::read_profile(document)
+        }
+
+        fn read_sandbox(document: &Document) -> Result<SandboxProfile, ProfileStoreError> {
+            sandbox_profiles::read_profile(document)
+        }
+
+        fn read_agent_revision(
+            document: &Document,
+        ) -> Result<AgentProfileRevision, ProfileStoreError> {
+            agent_profiles::read_revision(document)
+        }
+
+        fn read_workspace_revision(
+            document: &Document,
+        ) -> Result<WorkspaceProfileRevision, ProfileStoreError> {
+            workspace_profiles::read_revision(document)
+        }
+
+        fn read_sandbox_revision(
+            document: &Document,
+        ) -> Result<SandboxProfileRevision, ProfileStoreError> {
+            sandbox_profiles::read_revision(document)
+        }
+
+        async fn public_display_names(
+            &self,
+            database: &str,
+            subjects: &[String],
+        ) -> Result<BTreeMap<String, String>, StoreError> {
+            directory::public_display_names(&self.client, database, subjects).await
+        }
+    }
+}
 pub(crate) mod measured_capture;
 mod message_feedback;
 pub(crate) mod migrations;
@@ -261,7 +443,6 @@ mod profile_draft_admission {
     use super::sandbox_mongo::{commit_transaction, start_transaction};
     use crate::store::transaction_terminal::GuardedTerminal as _;
 
-    pub(super) use cma_platform::profiles::draft_pins::Pin;
     use cma_platform::profiles::draft_pins::Pins as PlatformPins;
     use layer2_core::{
         profiles::{SandboxProfile, WorkspaceProfile},
@@ -308,9 +489,9 @@ mod profile_draft_admission {
             }
         }
 
-        pub(in crate::store) fn strict(pin: Pin) -> Self {
+        pub(in crate::store) fn from_platform(inner: PlatformPins) -> Self {
             Self {
-                inner: PlatformPins::strict(pin),
+                inner,
                 lifecycle: None,
             }
         }

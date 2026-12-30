@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1327,4 +1327,5 @@
+     (guarded.0@, guarded.1@) == collection_names
+-}
+-
+-}
++        || (kind is Agent && (guarded.1@, guarded.0@) == collection_names)
++}
++
++}

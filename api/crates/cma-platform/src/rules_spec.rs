@@ -1316,4 +1316,15 @@ pub open spec fn settings_write_followup_rule<T, E>(
     }
 }
 
+pub open spec fn marketplace_fork_guard_rule(
+    kind: crate::profiles::MarketplaceKind, guarded: (&str, &str),
+) -> bool {
+    let collection_names = match kind {
+        crate::profiles::MarketplaceKind::Agent => ("agent_profiles"@, "agent_profile_revisions"@),
+        crate::profiles::MarketplaceKind::Workspace => ("workspace_profiles"@, "workspace_profile_revisions"@),
+        crate::profiles::MarketplaceKind::Sandbox => ("sandbox_profiles"@, "sandbox_profile_revisions"@),
+    };
+    (guarded.0@, guarded.1@) == collection_names
+}
+
 }

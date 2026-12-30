@@ -1765,3 +1765,23 @@ fn settings_write_distinguishes_readback_and_unavailable_references() {
         Unavailable(9)
     );
 }
+
+#[test]
+fn marketplace_fork_binds_each_aggregate_before_its_revision() {
+    use cma_platform::{
+        profiles::MarketplaceKind::{Agent, Sandbox, Workspace},
+        rules::marketplace_fork_guard_collections,
+    };
+    assert_eq!(
+        marketplace_fork_guard_collections(Agent),
+        ("agent_profiles", "agent_profile_revisions")
+    );
+    assert_eq!(
+        marketplace_fork_guard_collections(Workspace),
+        ("workspace_profiles", "workspace_profile_revisions")
+    );
+    assert_eq!(
+        marketplace_fork_guard_collections(Sandbox),
+        ("sandbox_profiles", "sandbox_profile_revisions")
+    );
+}

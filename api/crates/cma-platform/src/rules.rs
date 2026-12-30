@@ -2446,3 +2446,24 @@ pub fn settings_write_followup<T, E>(
         Err(Some((false, error))) => SettingsWriteFollowup::Unavailable(error),
     }
 }
+
+/// Retain the aggregate guard before the revision guard for the exact source kind.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures marketplace_fork_guard_rule(kind, result)))]
+pub fn marketplace_fork_guard_collections(
+    kind: crate::profiles::MarketplaceKind,
+) -> (&'static str, &'static str) {
+    use crate::profiles::MarketplaceKind::*;
+    proof! {
+        reveal_strlit("agent_profiles");
+        reveal_strlit("agent_profile_revisions");
+        reveal_strlit("workspace_profiles");
+        reveal_strlit("workspace_profile_revisions");
+        reveal_strlit("sandbox_profiles");
+        reveal_strlit("sandbox_profile_revisions");
+    }
+    match kind {
+        Agent => ("agent_profiles", "agent_profile_revisions"),
+        Workspace => ("workspace_profiles", "workspace_profile_revisions"),
+        Sandbox => ("sandbox_profiles", "sandbox_profile_revisions"),
+    }
+}

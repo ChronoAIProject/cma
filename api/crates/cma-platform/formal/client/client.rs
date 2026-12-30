@@ -2140,4 +2140,22 @@ pub fn check_settings_write_followup(evidence: Result<Option<u64>, Option<(bool,
     assert(matches!(unavailable, SettingsWriteFollowup::Unavailable(9)));
 }
 
+pub fn check_marketplace_fork_guard_collections() {
+    use cma_platform::profiles::MarketplaceKind::*;
+    proof {
+        reveal_strlit("agent_profiles");
+        reveal_strlit("agent_profile_revisions");
+        reveal_strlit("workspace_profiles");
+        reveal_strlit("workspace_profile_revisions");
+        reveal_strlit("sandbox_profiles");
+        reveal_strlit("sandbox_profile_revisions");
+    }
+    let agent = marketplace_fork_guard_collections(Agent);
+    assert(agent.0@ == "agent_profiles"@ && agent.1@ == "agent_profile_revisions"@); // checks marketplace_fork_guard_rule with check_marketplace_fork_guard_collections in marketplace_fork_binds_each_aggregate_before_its_revision
+    let workspace = marketplace_fork_guard_collections(Workspace);
+    assert(workspace.0@ == "workspace_profiles"@ && workspace.1@ == "workspace_profile_revisions"@);
+    let sandbox = marketplace_fork_guard_collections(Sandbox);
+    assert(sandbox.0@ == "sandbox_profiles"@ && sandbox.1@ == "sandbox_profile_revisions"@);
+}
+
 }
