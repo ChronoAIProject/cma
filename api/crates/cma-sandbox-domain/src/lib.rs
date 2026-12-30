@@ -44,6 +44,7 @@ pub mod home;
 pub mod home_backup;
 pub mod home_custody;
 pub mod home_native;
+pub mod home_recovery_records;
 pub mod inline_workspace;
 pub mod interruption;
 pub mod lease;

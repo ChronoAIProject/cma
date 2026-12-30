@@ -3161,3 +3161,20 @@ items = [
     "runtime_update_records::SandboxRuntimeUpdateRequest::retained_transition",
     "runtime_update_records::SandboxRuntimeUpdateRequest::is_terminal",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Retain and validate the original Home and generation needed to recover an interrupted Sandbox."
+items = [
+    "home_recovery_records",
+    "home_recovery_records::HomeRecoverySource",
+    "home_recovery_records::HomeRecoverySource::generation_high_water",
+    "home_recovery_records::HomeRecoverySource::retained_home",
+    "home_recovery_records::SandboxHomeRecovery",
+    "home_recovery_records::SandboxHomeRecovery::home_identity",
+    "home_recovery_records::SandboxHomeRecovery::source_generation",
+    "home_recovery_records::SandboxHomeRecovery::resume_pause",
+    "home_recovery_records::SandboxHomeRecovery::validate_for",
+    "home_recovery_records::SandboxRecoveryPause",
+    "home_recovery_records::SandboxRecoveryPause::notice",
+]

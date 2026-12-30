@@ -3,7 +3,21 @@
 use super::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use super::{Sandbox, SandboxLifecycleMetadata, SandboxModelError};
 
-pub use super::home_recovery_records::{SandboxHomeRecovery, SandboxRecoveryPause};
+pub use cma_sandbox_domain::home_recovery_records::{SandboxHomeRecovery, SandboxRecoveryPause};
+
+impl
+    cma_sandbox_domain::home_recovery_records::HomeRecoverySource<
+        layer3_adapter::agent_sandbox::NativePoolClaimRequest,
+    > for Sandbox
+{
+    fn retained_home(&self) -> Option<&super::SandboxHome> {
+        self.lifecycle.home.as_deref()
+    }
+
+    fn generation_high_water(&self) -> u64 {
+        self.lifecycle.runtime_generation_high_water
+    }
+}
 
 impl SandboxLifecycleMetadata {
     pub(super) fn select_home_recovery(
