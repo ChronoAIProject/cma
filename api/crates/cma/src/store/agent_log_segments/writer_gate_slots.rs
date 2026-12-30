@@ -10,45 +10,21 @@ use cma_core_store::{
         gate_successor_revision, gate_write_matched, preparation_expiry, preparation_slot_matches,
         select_preparation_slot, PreparationSlotClaim, PreparationSlotObservation,
     },
-    agent_log_storage::rollout_slots::{
-        write_claim, write_consumption, write_renewal, SlotClaim, SlotWriteError,
+    agent_log_storage::{
+        rollout_policy::slot_limit,
+        rollout_slots::{write_claim, write_consumption, write_renewal, SlotClaim, SlotWriteError},
     },
 };
 use mongodb::bson::DateTime;
 
+#[cfg(test)]
+pub(super) use cma_core_store::agent_log_storage::rollout_policy::validate_slots as validate;
 pub(in crate::store) use cma_core_store::agent_log_storage::rollout_slots::Slot;
 
 #[derive(Debug, Clone)]
 pub(in crate::store) struct Permit {
     name: GateName,
     slot: Slot,
-}
-
-fn limit(name: GateName) -> usize {
-    match name {
-        GateName::Segments => 2,
-        GateName::CapacityRecovery => 1,
-    }
-}
-
-pub(super) fn validate(gate: &GateRecord) -> Result<(), SandboxStoreError> {
-    let mut holders = HashSet::new();
-    let mut fences = HashSet::new();
-    if gate.slots.len() > limit(gate.name)
-        || gate.slots.iter().any(|slot| {
-            slot.holder.is_empty()
-                || slot.holder.len() > 1200
-                || !super::super::digest::valid_digest(&slot.fingerprint)
-                || slot.fence < 1
-                || slot.fence > gate.admission_fence
-                || slot.expires_at.timestamp_millis() <= 0
-                || !holders.insert(&slot.holder)
-                || !fences.insert(slot.fence)
-        })
-    {
-        return Err(invalid());
-    }
-    Ok(())
 }
 
 /// Claim/reclaim one slot after exact admission has been committed or observed.
@@ -81,7 +57,7 @@ pub(in crate::store) async fn claim(
         })
         .collect();
     let (replace, replaced_expiry) =
-        match select_preparation_slot(&observations, now.timestamp_millis(), limit(name)) {
+        match select_preparation_slot(&observations, now.timestamp_millis(), slot_limit(name)) {
             PreparationSlotClaim::Reclaim(index) => (Some(index), None),
             PreparationSlotClaim::ReplaceExpired(index) => {
                 (Some(index), Some(gate.slots[index].expires_at))
