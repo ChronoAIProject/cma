@@ -220,10 +220,8 @@ pub fn references(
             return Err(InvalidDeliverableReference);
         }
         let id = reference.id()?;
-        if rules::reference_retention(&identities, &id).ok_or(InvalidDeliverableReference)? {
-            identities.push(id);
-            references.push(reference);
-        }
+        rules::retain_reference(&mut identities, &mut references, id, reference)
+            .ok_or(InvalidDeliverableReference)?;
     }
     Ok(references)
 }

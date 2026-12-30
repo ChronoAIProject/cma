@@ -2742,6 +2742,24 @@ pub fn check_marker_fence_line() {
         && inline.fence is None && inline.read_marker); // checks marker_fence_line_result with check_marker_fence_line in references_preserve_fences_and_owner
 }
 
+pub fn check_retained_reference(
+    ids: &mut Vec<String>, values: &mut Vec<u64>, id: String, value: u64,
+)
+    requires old(ids)@.len() == old(values)@.len(),
+{
+    use crate::deliverable_reference_rules::retain_reference;
+    let ghost before_ids = ids@;
+    let ghost before_values = values@;
+    let ghost repeated = exists|index: int| 0 <= index < before_ids.len()
+        && (#[trigger] before_ids[index])@ == id@;
+    let ghost append = before_ids.len() < 32 && !repeated;
+    let ghost next_ids = if append { before_ids.push(id) } else { before_ids };
+    let ghost next_values = if append { before_values.push(value) } else { before_values };
+    let result = retain_reference(ids, values, id, value);
+    assert(ids@ == next_ids && values@ == next_values && ids@.len() == values@.len()
+        && (result is Some) == (append || (before_ids.len() <= 32 && repeated))); // checks retained_reference_result with check_retained_reference in references_preserve_fences_and_owner
+}
+
 pub fn check_reference_owner() {
     use crate::deliverable_reference_rules::reference_owner;
     let accepted = reference_owner("agt_a", "agt_a");

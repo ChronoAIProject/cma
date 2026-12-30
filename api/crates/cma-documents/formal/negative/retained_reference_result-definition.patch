@@ -1,0 +1,9 @@
+--- a/src/deliverable_reference_rules_spec.rs
++++ b/src/deliverable_reference_rules_spec.rs
+@@ -249,4 +249,3 @@
+     &&& final_ids == if append { seen.push(id) } else { seen }
+-    &&& final_values == if append { retained.push(value) } else { retained }
+-}
+-}
++}
++}

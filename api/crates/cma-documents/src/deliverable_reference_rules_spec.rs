@@ -237,4 +237,16 @@ pub open spec fn reference_retention_result(
         None => kept.len() > 32 || (kept.len() == 32 && !seen),
     }
 }
+
+pub open spec fn retained_reference_result<T>(
+    seen: Seq<String>, final_ids: Seq<String>, retained: Seq<T>, final_values: Seq<T>,
+    id: String, value: T, result: Option<()>,
+) -> bool {
+    let repeated = reference_id_seen(seen, id@, seen.len() as int);
+    let append = seen.len() < 32 && !repeated;
+    &&& seen.len() == retained.len()
+    &&& (result is Some) == (append || (seen.len() <= 32 && repeated))
+    &&& final_ids == if append { seen.push(id) } else { seen }
+    &&& final_values == if append { retained.push(value) } else { retained }
+}
 }
