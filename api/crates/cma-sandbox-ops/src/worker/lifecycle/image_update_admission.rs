@@ -154,6 +154,16 @@ pub fn image_rollback_finality_current(
         && admitted.target_generation == finality.target_generation
 }
 
+// Rule — Use the original request only when the stopped generation belongs to that original.
+#[cfg_attr(verus_keep_ghost, verus_spec(source => ensures image_anchor_source_rule(suspended_generation, original, target, source)))]
+pub fn image_anchor_source<T>(suspended_generation: u64, original: (u64, T), target: T) -> T {
+    if suspended_generation == original.0 {
+        original.1
+    } else {
+        target
+    }
+}
+
 // Rule — Reuse stopped scope evidence only for the requested generation, image and Home.
 #[cfg_attr(verus_keep_ghost, verus_spec(reuse_evidence => ensures image_resume_scope_rule(generation, image, home, observed_generation, observed_image, observed_home, reuse_evidence)))]
 pub fn image_resume_scope_matches(

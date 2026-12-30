@@ -2901,6 +2901,7 @@ items = [
     "worker::lifecycle::image_update_reopen::image_reopen_authority",
     "worker::lifecycle::image_update_reopen::image_reopen_deadline",
     "worker::lifecycle::image_update_reopen::image_reopen_live_custody",
+    "worker::lifecycle::image_update_reopen::image_reopen_publication_allowed",
     "worker::lifecycle::image_update_reopen::image_update_boot_ready",
 ]
 
@@ -2951,6 +2952,7 @@ items = [
     "worker::lifecycle::image_update_admission::ImageRollbackIdentity::origin_fence",
     "worker::lifecycle::image_update_admission::ImageRollbackIdentity::target_generation",
     "worker::lifecycle::image_update_admission::image_rollback_finality_current",
+    "worker::lifecycle::image_update_admission::image_anchor_source",
 ]
 
 [[package.metadata.cma.does]]

@@ -2,6 +2,15 @@ use cma_sandbox_domain::lease::{lease_facts, lease_renews_rule};
 
 verus! {
 
+pub open spec fn image_reopen_publication_rule(
+    leg: ImageUpdateLeg, attempt: ReopenAttempt, allowed: bool,
+) -> bool {
+    allowed <==> match leg {
+        ImageUpdateLeg::Target => attempt is UpdateTarget,
+        ImageUpdateLeg::Rollback => attempt is UpdateRollback,
+    }
+}
+
 pub open spec fn image_reopen_authority_rule<T>(
     current: Option<T>, pending: bool, authority: Option<T>,
 ) -> bool {

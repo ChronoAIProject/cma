@@ -17,6 +17,7 @@ use cma_sandbox_ops::worker::lifecycle::{
         observe_image_update_provider_refusal, observe_image_update_store_refusal,
         observe_nonexecuting_suspend_refusal,
     },
+    image_update_reopen::image_reopen_publication_allowed,
 };
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{RuntimeBinding, Sandbox, SandboxCredentialAuthority};
@@ -164,7 +165,7 @@ impl NativeImageUpdate {
         receipt: ImageUpdateReceipt,
     ) -> futures_util::future::BoxFuture<'a, Result<Confirmed<()>, SandboxStoreError>> {
         Box::pin(async move {
-            if receipt.attempt != ReopenAttempt::UpdateTarget {
+            if !image_reopen_publication_allowed(ImageUpdateLeg::Target, receipt.attempt) {
                 return Ok(Confirmed::Superseded);
             }
             self.commit_reopen(ctx, receipt, None).await
@@ -203,7 +204,7 @@ impl NativeImageUpdate {
     ) -> Result<Confirmed<()>, SandboxStoreError> {
         match receipt {
             ImageUpdateRollbackReceipt::Reopened(receipt) => {
-                if !matches!(receipt.attempt, ReopenAttempt::UpdateRollback { .. }) {
+                if !image_reopen_publication_allowed(ImageUpdateLeg::Rollback, receipt.attempt) {
                     return Ok(Confirmed::Superseded);
                 }
                 self.commit_reopen(ctx, *receipt, Some((proof, cause)))

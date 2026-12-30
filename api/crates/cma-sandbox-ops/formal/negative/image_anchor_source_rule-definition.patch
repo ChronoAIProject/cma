@@ -1,0 +1,8 @@
+--- a/src/worker/lifecycle/image_update_admission_spec.rs
++++ b/src/worker/lifecycle/image_update_admission_spec.rs
+@@ -68,4 +68,3 @@
+ ) -> bool {
+-    (suspended_generation == original.0 ==> source == original.1)
+-        && (suspended_generation != original.0 ==> source == target)
++    suspended_generation != original.0 ==> source == target
+ }
