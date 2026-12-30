@@ -153,3 +153,42 @@ async fn local_renewal_cannot_revive_expired_or_revoked_authority() {
     assert_eq!(expired.renew_until(next), Err(OwnershipError::Stale));
     assert_eq!(expired.first_retirement_source(), Some("lease_expired"));
 }
+
+#[tokio::test(start_paused = true)]
+async fn authority_expiry_at_the_cutoff_precedes_revocation_and_retirement() {
+    use crate::agent_ownership::RetirementIntent;
+
+    let token = authority().token.clone();
+    let span = std::time::Duration::from_millis(1);
+    let cutoff = Instant::now() + span;
+    let revoke_before = Authority::new(token.clone(), cutoff);
+    let revoke_at = Authority::new(token.clone(), cutoff);
+    let retire_at = Authority::new(token.clone(), cutoff);
+    let retained_retirement = Authority::new(token, cutoff);
+    revoke_before.revoke();
+    assert_eq!(
+        revoke_before.first_retirement_source(),
+        Some("explicit_revocation")
+    );
+    retained_retirement
+        .begin_retirement(RetirementIntent::Cooperative)
+        .unwrap();
+
+    tokio::time::advance(span).await;
+    revoke_at.revoke();
+    assert_eq!(revoke_at.first_retirement_source(), Some("lease_expired"));
+    assert_eq!(
+        retire_at.begin_retirement(RetirementIntent::Inactive),
+        Err(OwnershipError::Stale)
+    );
+    assert_eq!(retire_at.first_retirement_source(), Some("lease_expired"));
+    assert!(!retire_at.is_retiring());
+    retained_retirement
+        .begin_retirement(RetirementIntent::Inactive)
+        .unwrap();
+    assert!(retained_retirement.is_retiring());
+    assert_eq!(
+        retained_retirement.first_retirement_source(),
+        Some("cooperative")
+    );
+}
