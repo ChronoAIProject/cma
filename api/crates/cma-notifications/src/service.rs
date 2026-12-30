@@ -4,9 +4,9 @@ use cma_types::{AgentId, SandboxId};
 use serde::{Deserialize, Serialize};
 
 use crate::rules::{
-    expiry_millis, preview_audience, resolve_command_replay, valid_direct_subject,
-    valid_message_text, valid_send_key, AdminTarget, Audience, AudienceCount, CommandIdentity,
-    CommandOperation, CommandRecord, CommandReplay, ConfirmedPreview,
+    expiry_millis, preview_audience, resolve_command_replay, send_capacity_scan,
+    valid_direct_subject, valid_message_text, valid_send_key, AdminTarget, Audience, AudienceCount,
+    CommandIdentity, CommandOperation, CommandRecord, CommandReplay, ConfirmedPreview,
 };
 
 #[cfg(verus_keep_ghost)]
@@ -86,6 +86,59 @@ pub enum SendError {
     Capacity,
     Unavailable,
     Corrupt,
+}
+
+/// The admitted command and actual allocator receipt used by both database writes.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct AdminPublicationInput<'a, Link> {
+    pub item_id: &'a str,
+    pub position: i64,
+    pub actor: &'a str,
+    pub key: &'a str,
+    pub audience: Audience<'a>,
+    pub text: &'a str,
+    pub link: Option<&'a Link>,
+    pub payload: &'a str,
+    pub created_at_millis: i64,
+}
+
+/// The shared notification and replay fields, with each record's own deadline.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct AdminPublication<'a, Link> {
+    pub input: AdminPublicationInput<'a, Link>,
+    pub recipient: Option<&'a str>,
+    pub item_expires_at_millis: i64,
+    /// A missing deadline refuses the replay write after the item insert, rolling back both.
+    pub command_expires_at_millis: Option<i64>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+const DAY_MILLIS: i128 = 86_400_000;
+
+/// Give the item and replay writes one set of data and their 30- and 37-day retention periods.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures admin_publication_result(input, result)))]
+pub fn plan_admin_publication<Link>(
+    input: AdminPublicationInput<'_, Link>,
+) -> Result<AdminPublication<'_, Link>, SendError> {
+    let created = input.created_at_millis as i128;
+    let item_expiry = created + 30 * DAY_MILLIS;
+    if item_expiry > i64::MAX as i128 {
+        return Err(SendError::Invalid);
+    }
+    let command_expiry = created + 37 * DAY_MILLIS;
+    let command_expires_at_millis = if command_expiry <= i64::MAX as i128 {
+        Some(command_expiry as i64)
+    } else {
+        None
+    };
+    Ok(AdminPublication {
+        recipient: send_capacity_scan(input.audience, input.created_at_millis).recipient,
+        input,
+        item_expires_at_millis: item_expiry as i64,
+        command_expires_at_millis,
+    })
 }
 
 /// One validated audience and its fixed preview window.

@@ -41,6 +41,29 @@ pub open spec fn admin_audience_result(request: &AdminAudience, cutoff: i64, res
     }
 }
 
+pub open spec fn admin_publication_result<Link>(
+    input: AdminPublicationInput<'_, Link>, result: Result<AdminPublication<'_, Link>, SendError>,
+) -> bool {
+    let item_expiry = input.created_at_millis as int + 2_592_000_000;
+    let command_expiry = input.created_at_millis as int + 3_196_800_000;
+    match result {
+        Ok(plan) => {
+            &&& plan.input == input
+            &&& plan.item_expires_at_millis as int == item_expiry
+            &&& (match plan.command_expires_at_millis {
+                Some(expiry) => expiry as int == command_expiry,
+                None => command_expiry > i64::MAX,
+            })
+            &&& (match (input.audience, plan.recipient) {
+                (Audience::Direct(subject), Some(recipient)) => recipient@ == subject@,
+                (Audience::Broadcast(_), None) => true,
+                _ => false,
+            })
+        },
+        Err(error) => item_expiry > i64::MAX && error == SendError::Invalid,
+    }
+}
+
 pub open spec fn admin_preview_plan_result(
     target: &AdminAudience, now: i64, result: Result<AdminPreviewPlan<'_>, SendError>,
 ) -> bool {

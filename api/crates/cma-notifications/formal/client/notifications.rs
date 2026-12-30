@@ -1,13 +1,37 @@
 use cma_notifications::rules::*;
 use cma_notifications::service::{
     admin_preview_publication, admin_send_replay, assigned_position, confirm_retained_admin_preview,
-    notification_write_admission, plan_admin_preview, send_continuation, send_error,
-    valid_admin_message, AdminAudience, AdminPreviewPlan, RecipientStanding, SendContinuation,
-    SendError, SendObservation, StoreFailure, StoredAdminPreview,
+    notification_write_admission, plan_admin_preview, plan_admin_publication, send_continuation,
+    send_error, valid_admin_message, AdminAudience, AdminPreviewPlan, AdminPublicationInput,
+    RecipientStanding, SendContinuation, SendError, SendObservation, StoreFailure, StoredAdminPreview,
 };
 use vstd::prelude::*;
 
 verus! {
+
+pub fn check_admin_publication() {
+    let link = 17u64;
+    let input = AdminPublicationInput { item_id: "item", position: 29, actor: "ada", key: "key",
+        audience: Audience::Direct("recipient"), text: "message", link: Some(&link),
+        payload: "canonical", created_at_millis: 1000 };
+    let result = plan_admin_publication(input);
+    let replay_overflow = plan_admin_publication(AdminPublicationInput {
+        created_at_millis: i64::MAX - 2_592_000_000, ..input });
+    let item_overflow = plan_admin_publication(AdminPublicationInput {
+        created_at_millis: i64::MAX - 2_592_000_000 + 1, ..input });
+    let ghost exact = match result {
+        Ok(plan) => plan.input == input && plan.recipient is Some
+            && plan.recipient->Some_0@ == "recipient"@
+            && plan.item_expires_at_millis == 2_592_001_000
+            && plan.command_expires_at_millis == Some(3_196_801_000),
+        _ => false,
+    };
+    let ghost deferred = match replay_overflow {
+        Ok(plan) => plan.item_expires_at_millis == i64::MAX && plan.command_expires_at_millis is None,
+        _ => false,
+    };
+    assert(exact && deferred && item_overflow == Err(SendError::Invalid)); // checks admin_publication_result with notifications::check_admin_publication in admin_publication_preserves_fields_and_distinguishes_expiry_failures
+}
 
 pub fn check_send_capacity_scan(subject: &str, now: i64) {
     let direct = send_capacity_scan(Audience::Direct(subject), now);

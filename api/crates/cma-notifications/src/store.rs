@@ -24,8 +24,8 @@ use crate::{
         AdminSend, Audience, AudienceCount,
     },
     service::{
-        self, AdminAudience, AdminMessage, AdminPreview, RecipientStanding, SendContinuation,
-        SendError, SendObservation, StoredAdminPreview,
+        self, AdminAudience, AdminMessage, AdminPreview, AdminPublicationInput, RecipientStanding,
+        SendContinuation, SendError, SendObservation, StoredAdminPreview,
     },
 };
 
@@ -33,8 +33,6 @@ mod records;
 use records::{command_key, item_audience, preview_key, AdminItem, CommandRow, PreviewRow};
 
 const ALLOCATOR: &str = "inbox_sequence";
-const ITEM_SECONDS: i64 = 30 * 86400;
-const REPLAY_SECONDS: i64 = 37 * 86400;
 
 /// Owner adapters use the same transaction as the notification write.
 #[async_trait]
@@ -329,16 +327,28 @@ impl MongoNotifications {
         if !has_send_capacity(retained_items) {
             return Err(SendError::Capacity.into());
         }
+        let publication = service::plan_admin_publication(AdminPublicationInput {
+            item_id: &request.item_id,
+            position,
+            actor,
+            key: request.key,
+            audience,
+            text: &request.message.text,
+            link: request.message.link.as_ref(),
+            payload: &request.payload,
+            created_at_millis: created_at.timestamp_millis(),
+        })?;
+        let input = publication.input;
         self.items
             .insert_one(AdminItem {
-                id: request.item_id.clone(),
-                position,
-                sender: actor.into(),
-                audience: item_audience(audience),
-                text: request.message.text.clone(),
-                link: request.message.link.clone(),
-                created_at,
-                expires_at: expiry(request.now, ITEM_SECONDS)?,
+                id: input.item_id.into(),
+                position: input.position,
+                sender: input.actor.into(),
+                audience: item_audience(input.audience),
+                text: input.text.into(),
+                link: input.link.cloned(),
+                created_at: DateTime::from_millis(input.created_at_millis),
+                expires_at: DateTime::from_millis(publication.item_expires_at_millis),
                 withdrawn: false,
             })
             .session(&mut *session)
@@ -348,19 +358,23 @@ impl MongoNotifications {
                 doc! { "_id": &command_id },
                 CommandRow {
                     id: command_id,
-                    actor: actor.into(),
-                    key: request.key.into(),
-                    recipient: scan.recipient.map(str::to_owned),
-                    payload: request.payload.clone(),
-                    item_id: request.item_id.clone(),
-                    recorded_at: created_at,
-                    expires_at: expiry(request.now, REPLAY_SECONDS)?,
+                    actor: input.actor.into(),
+                    key: input.key.into(),
+                    recipient: publication.recipient.map(str::to_owned),
+                    payload: input.payload.into(),
+                    item_id: input.item_id.into(),
+                    recorded_at: DateTime::from_millis(input.created_at_millis),
+                    expires_at: DateTime::from_millis(
+                        publication
+                            .command_expires_at_millis
+                            .ok_or(SendError::Invalid)?,
+                    ),
                 },
             )
             .upsert(true)
             .session(&mut *session)
             .await?;
-        Ok(request.item_id.clone())
+        Ok(input.item_id.into())
     }
 
     // formal: blocked — Bind the atomic allocator update to this session and decode its post-image. | admin_send_requires_a_live_preview_and_replays_the_original

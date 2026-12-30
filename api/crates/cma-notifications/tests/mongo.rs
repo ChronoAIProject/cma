@@ -9,7 +9,7 @@ use std::{
 use async_trait::async_trait;
 use cma_notifications::{
     rules::Audience,
-    service::{AdminAudience, AdminMessage, RecipientStanding, SendError},
+    service::{AdminAudience, AdminMessage, NotificationLink, RecipientStanding, SendError},
     store::{notification_indexes, AdminAuthority, MongoNotifications},
 };
 use cma_types::{Authorization, Caller, Capability, SubjectId};
@@ -255,7 +255,7 @@ async fn admin_send_requires_a_live_preview_and_replays_the_original() {
     let direct = AdminMessage {
         target: AdminAudience::Direct("recipient".into()),
         text: "Maintenance".into(),
-        link: None,
+        link: Some(NotificationLink::PlatformSettings),
     };
     let preview = store
         .preview_admin(&admin, direct.target.clone(), now)
@@ -331,6 +331,55 @@ async fn admin_send_requires_a_live_preview_and_replays_the_original() {
         published.get_document("audience").unwrap(),
         &doc! {"kind": "direct", "value": "recipient"}
     );
+    assert_eq!(published.get_str("sender").unwrap(), "admin");
+    assert_eq!(published.get_str("text").unwrap(), "Maintenance");
+    assert_eq!(
+        published.get_document("link").unwrap(),
+        &doc! {"kind": "platform_settings"}
+    );
+    assert!(!published.get_bool("withdrawn").unwrap());
+    assert_eq!(
+        published
+            .get_datetime("created_at")
+            .unwrap()
+            .timestamp_millis(),
+        now * 1000
+    );
+    assert_eq!(
+        published
+            .get_datetime("expires_at")
+            .unwrap()
+            .timestamp_millis(),
+        (now + 2_592_000) * 1000
+    );
+    let retained_slot = doc! { "_id": { "kind": "send", "actor": "admin", "key": "direct" } };
+    let retained = commands
+        .find_one(retained_slot.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(retained.get_str("actor").unwrap(), "admin");
+    assert_eq!(retained.get_str("key").unwrap(), "direct");
+    assert_eq!(retained.get_str("item_id").unwrap(), direct_id);
+    assert_eq!(retained.get_str("recipient").unwrap(), "recipient");
+    assert_eq!(
+        retained.get_str("payload").unwrap(),
+        r#"{"target":{"kind":"direct","recipient":"recipient"},"text":"Maintenance","link":{"kind":"platform_settings"}}"#
+    );
+    assert_eq!(
+        retained
+            .get_datetime("recorded_at")
+            .unwrap()
+            .timestamp_millis(),
+        now * 1000
+    );
+    assert_eq!(
+        retained
+            .get_datetime("expires_at")
+            .unwrap()
+            .timestamp_millis(),
+        (now + 3_196_800) * 1000
+    );
     assert_eq!(
         store
             .send_admin(&admin, "direct", "missing", &direct, now)
@@ -338,7 +387,6 @@ async fn admin_send_requires_a_live_preview_and_replays_the_original() {
         Ok(direct_id)
     );
 
-    let retained_slot = doc! { "_id": { "kind": "send", "actor": "admin", "key": "direct" } };
     commands
         .update_one(retained_slot.clone(), doc! { "$set": { "actor": "other" } })
         .await

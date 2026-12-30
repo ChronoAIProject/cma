@@ -2,11 +2,47 @@ use cma_notifications::rules::*;
 use cma_notifications::service::{
     admin_preview_publication, admin_send_replay, assigned_position,
     confirm_retained_admin_preview, notification_write_admission, plan_admin_preview,
-    send_continuation, send_error, valid_admin_message, AdminAudience, AdminPreview,
-    RecipientStanding, SendContinuation, SendError, SendObservation, StoreFailure,
-    StoredAdminPreview,
+    plan_admin_publication, send_continuation, send_error, valid_admin_message, AdminAudience,
+    AdminPreview, AdminPublicationInput, RecipientStanding, SendContinuation, SendError,
+    SendObservation, StoreFailure, StoredAdminPreview,
 };
 use cma_notifications::store::notification_indexes;
+
+#[test]
+fn admin_publication_preserves_fields_and_distinguishes_expiry_failures() {
+    let input = AdminPublicationInput {
+        item_id: "item",
+        position: 29,
+        actor: "ada",
+        key: "key",
+        audience: Audience::Direct("recipient"),
+        text: "message",
+        link: Some(&17u64),
+        payload: "canonical",
+        created_at_millis: 1000,
+    };
+    let plan = plan_admin_publication(input).unwrap();
+    assert_eq!(plan.input, input);
+    assert_eq!(plan.recipient, Some("recipient"));
+    assert_eq!(plan.item_expires_at_millis, 2_592_001_000);
+    assert_eq!(plan.command_expires_at_millis, Some(3_196_801_000));
+    let plan = plan_admin_publication(AdminPublicationInput {
+        audience: Audience::Broadcast(30),
+        created_at_millis: i64::MAX - 2_592_000_000,
+        ..input
+    })
+    .unwrap();
+    assert_eq!(plan.recipient, None);
+    assert_eq!(plan.item_expires_at_millis, i64::MAX);
+    assert_eq!(plan.command_expires_at_millis, None);
+    assert_eq!(
+        plan_admin_publication(AdminPublicationInput {
+            created_at_millis: i64::MAX - 2_592_000_000 + 1,
+            ..input
+        }),
+        Err(SendError::Invalid)
+    );
+}
 
 #[test]
 fn admin_capacity_scan_uses_the_exact_live_population() {
