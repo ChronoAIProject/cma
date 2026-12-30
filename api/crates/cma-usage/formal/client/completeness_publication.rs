@@ -8,6 +8,11 @@ use vstd::{prelude::*, string::StringSliceAdditionalSpecFns};
 
 verus! {
 
+fn check_semantic_exclusions() {
+    let fields = usage::semantic_exclusions();
+    assert(fields@[0]@ == "statement_id"@ && fields@[1]@ == "revision"@ && fields@[2]@ == "previous_statement_digest"@ && fields@[3]@ == "positions"@); // checks semantic_exclusions_rule as export_semantic_exclusions with check_semantic_exclusions in completeness_publication::completeness_publication_preserves_bytes_and_predecessor
+}
+
 fn check_completeness_revision(stored: i64) {
     let changed = usage::completeness_revision(Some(RetainedRevision::Changed(Some(stored))));
     assert(changed is Ok <==> -1 <= stored < i64::MAX);

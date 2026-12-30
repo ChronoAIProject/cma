@@ -14,7 +14,7 @@ pub use usage_amount::{
 pub use usage_export::completeness_rules::{
     allocated_fact_coverage, allocated_resource, allocated_retry_delay, allocated_retry_update,
     completeness_revision, completeness_size_allowed, coverage_fields, outcome_attempts,
-    outcome_fields, predecessor_digest, retained_text_matches, AllocatedResource, MinuteOutcome, RetainedRevision,
+    outcome_fields, predecessor_digest, retained_text_matches, semantic_exclusions, AllocatedResource, MinuteOutcome, RetainedRevision,
     RetryUpdate,
 };
 pub use usage_export::contract::{

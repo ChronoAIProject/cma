@@ -4,7 +4,8 @@ use super::{
     completeness_rules::{
         allocated_fact_coverage, allocated_resource, allocated_retry_update, completeness_revision,
         completeness_size_allowed, coverage_fields, outcome_attempts, outcome_fields,
-        predecessor_digest, retained_text_matches, AllocatedResource, RetainedRevision,
+        predecessor_digest, retained_text_matches, semantic_exclusions, AllocatedResource,
+        RetainedRevision,
     },
     contract::evidence_millis,
     records::{hash, number, Captured},
@@ -131,7 +132,7 @@ pub enum Publication {
 }
 
 /// Prepare both writes before the caller inserts the outbox and replaces the head.
-// formal: blocked — Serde JSON canonicalization, SHA-256 and BSON document construction encode the write data. completeness_revision, retained_text_matches, predecessor_digest, Statement::validate and completeness_size_allowed prove the guards.
+// formal: blocked — Serde JSON canonicalization, SHA-256 and BSON document construction encode the write data. semantic_exclusions, completeness_revision, retained_text_matches, predecessor_digest, Statement::validate and completeness_size_allowed prove the guards.
 pub fn plan_publication(
     mut statement: Statement,
     source: &str,
@@ -141,12 +142,7 @@ pub fn plan_publication(
 ) -> Result<Publication, EvidenceError> {
     let mut comparable = serde_json::to_value(&statement).map_err(|_| EvidenceError::Corrupt)?;
     let object = comparable.as_object_mut().ok_or(EvidenceError::Corrupt)?;
-    for key in [
-        "statement_id",
-        "revision",
-        "previous_statement_digest",
-        "positions",
-    ] {
+    for key in semantic_exclusions() {
         object.remove(key);
     }
     let semantic =

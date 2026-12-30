@@ -12,6 +12,16 @@ pub enum RetainedRevision {
     Changed(Option<i64>),
 }
 
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures semantic_exclusions_rule(result)))]
+pub fn semantic_exclusions() -> [&'static str; 4] {
+    [
+        "statement_id",
+        "revision",
+        "previous_statement_digest",
+        "positions",
+    ]
+}
+
 /// An unchanged semantic digest requires no publication or predecessor validation.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
     completeness_revision_rule(previous, result)

@@ -2,6 +2,13 @@ verus! {
 
 use vstd::string::StringSliceAdditionalSpecFns;
 
+pub open spec fn semantic_exclusions_rule(fields: [&str; 4]) -> bool {
+    &&& fields@[0]@ == "statement_id"@
+    &&& fields@[1]@ == "revision"@
+    &&& fields@[2]@ == "previous_statement_digest"@
+    &&& fields@[3]@ == "positions"@
+}
+
 pub open spec fn completeness_revision_rule(
     previous: Option<RetainedRevision>, result: Result<Option<u64>, EvidenceError>,
 ) -> bool {
