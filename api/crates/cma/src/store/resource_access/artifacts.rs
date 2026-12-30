@@ -19,6 +19,8 @@ use super::super::sandbox_mongo::{
 };
 use super::{fence_lineage, snapshot};
 
+mod envelope;
+
 enum ArtifactStoreFailure {
     Access(ResourceAccessError),
     Driver(mongodb::error::Error),
@@ -204,15 +206,8 @@ fn read_metadata(
     let record: StoredAgentArtifactMetadata =
         read_record(stored).map_err(|_| ResourceAccessStoreError::Corrupt)?;
     record.validate()?;
-    let mut expected = binding_filter(&record.binding)?;
-    expected.insert("_id", &record.metadata.id);
-    expected.insert("document_schema_version", DOCUMENT_SCHEMA_VERSION);
-    if expected
-        .iter()
-        .any(|(key, value)| stored.get(key) != Some(value))
-    {
-        return Err(ResourceAccessStoreError::Corrupt);
-    }
+    let expected = indexed_fields(&record.binding, &record.metadata.id)?;
+    validate_indexed_envelope(stored, &expected)?;
     Ok(record)
 }
 
@@ -220,11 +215,37 @@ fn binding_filter(binding: &ArtifactBinding) -> Result<Document, ResourceAccessS
     Ok(doc! {"agent_id":binding.agent_id.as_str(),
     "binding":record_bson(binding).map_err(|_| ResourceAccessStoreError::Corrupt)?})
 }
+fn indexed_fields(
+    binding: &ArtifactBinding,
+    artifact_id: &str,
+) -> Result<Document, ResourceAccessStoreError> {
+    let mut fields = binding_filter(binding)?;
+    fields.insert("_id", artifact_id);
+    fields.insert("document_schema_version", DOCUMENT_SCHEMA_VERSION);
+    Ok(fields)
+}
+
+fn validate_indexed_envelope(
+    stored: &Document,
+    expected: &Document,
+) -> Result<(), ResourceAccessStoreError> {
+    let agrees = |field: &str| {
+        expected
+            .get(field)
+            .is_some_and(|value| stored.get(field) == Some(value))
+    };
+    envelope::validate_artifact_envelope(envelope::ArtifactEnvelopeAgreement {
+        artifact_id: agrees("_id"),
+        agent_id: agrees("agent_id"),
+        binding: agrees("binding"),
+        schema_version: agrees("document_schema_version"),
+    })
+    .map_err(|_| ResourceAccessStoreError::Corrupt)
+}
+
 fn document(record: &StoredAgentArtifact) -> Result<Document, ResourceAccessStoreError> {
     record.content()?;
-    let mut document = binding_filter(&record.binding)?;
-    document.insert("_id", &record.metadata.id);
-    document.insert("document_schema_version", DOCUMENT_SCHEMA_VERSION);
+    let mut document = indexed_fields(&record.binding, &record.metadata.id)?;
     document.insert(
         "record",
         record_bson(record).map_err(|_| ResourceAccessStoreError::Corrupt)?,
@@ -234,12 +255,7 @@ fn document(record: &StoredAgentArtifact) -> Result<Document, ResourceAccessStor
 fn read(stored: &Document) -> Result<StoredAgentArtifact, ResourceAccessStoreError> {
     let record = read_record(stored).map_err(|_| ResourceAccessStoreError::Corrupt)?;
     let expected = document(&record)?;
-    if expected
-        .iter()
-        .any(|(key, value)| key != "record" && stored.get(key) != Some(value))
-    {
-        return Err(ResourceAccessStoreError::Corrupt);
-    }
+    validate_indexed_envelope(stored, &expected)?;
     Ok(record)
 }
 
