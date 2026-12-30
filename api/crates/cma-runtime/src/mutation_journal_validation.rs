@@ -246,10 +246,6 @@ fn valid_commit(value: &str) -> bool {
     matches!(value.len(), 40 | 64) && value.bytes().all(lower_hex)
 }
 
-fn lower_sha256(value: &str) -> bool {
-    value.len() == 64 && value.bytes().all(lower_hex)
-}
-
 fn lower_hex(byte: u8) -> bool {
     byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)
 }
