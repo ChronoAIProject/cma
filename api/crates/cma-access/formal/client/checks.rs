@@ -235,7 +235,7 @@ pub fn check_direct_audit_fields(subject: &SubjectId, share: &ResourceShare) {
 }
 
 pub fn check_observation_recipients(
-    owner: &ResourceOwner, caller: &SubjectId, share: &ResourceShare,
+    owner: &ResourceOwner, caller: &SubjectId, share: ResourceShare,
 ) {
     let none: &[ResourceShare] = &[];
     assert(none@ =~= Seq::<ResourceShare>::empty());
@@ -245,11 +245,12 @@ pub fn check_observation_recipients(
         ResourceOwner::Organization { subject } => assert(owner_only@ =~= seq![subject]),
         ResourceOwner::Person { .. } => assert(owner_only@.len() == 0),
     }
-    let shares = std::slice::from_ref(share);
-    assert(shares@ =~= seq![*share]);
+    let ghost supplied = share;
+    let shares: &[ResourceShare] = &[share];
+    assert(shares@ =~= seq![supplied]);
     let recipients = stream_recipients(shares, owner, caller);
     proof! { reveal_with_fuel(share_recipient_organizations, 3); }
-    assert(share.link is None ==> recipients@[0].0@ == share.target_org_id.0@);
+    assert(supplied.link is None ==> recipients@[0].0@ == supplied.target_org_id.0@);
 }
 
 pub fn check_share_recipient_fields(share: &ResourceShare, subject: &SubjectId) {
