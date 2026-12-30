@@ -1,0 +1,5 @@
+--- a/src/outbox_home_rules.rs
++++ b/src/outbox_home_rules.rs
+@@ -34 +34 @@
+-    recovered == Some(operation) && recorded == Some(generation)
++    recovered.is_some() && recorded == Some(generation)

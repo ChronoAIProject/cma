@@ -2111,6 +2111,27 @@ items = [
     "pool_cleanup_rules::pool_cleanup_fast_retry",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Verify the original Home outbox authority and preserve native cleanup before volume absence."
+items = [
+    "outbox_home",
+    "outbox_home::HomeAbsenceError",
+    "outbox_home::HomeAbsenceError::CustodyLost",
+    "outbox_home::HomeAbsenceError::Provider",
+    "outbox_home::HomeAbsenceError::Provider::0",
+    "outbox_home::cleanup_extension",
+    "outbox_home::confirm_home_absence",
+    "outbox_home_rules",
+    "outbox_home_rules::migrated_home_runtime",
+    "outbox_home_rules::migrated_home_reservation",
+    "outbox_home_rules::confirmed_home_allocation",
+    "outbox_home_rules::home_dispatch_fence",
+    "outbox_home_rules::home_dispatch_authority",
+    "outbox_home_rules::home_delete_ack",
+    "outbox_home_rules::home_delete_finality",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Leave durable custody, claim admission, transactional publication, receiver ownership, provider implementations and API projections in their owning packages."

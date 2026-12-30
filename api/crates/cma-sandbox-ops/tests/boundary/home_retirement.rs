@@ -13,7 +13,7 @@ use layer3_adapter::{
 };
 use std::collections::BTreeMap;
 
-fn attachment() -> HomeVolumeAttachment {
+pub(super) fn attachment() -> HomeVolumeAttachment {
     let request = HomeVolumeRequest {
         volume_id: "home".into(),
         sandbox_id: "sandbox".into(),

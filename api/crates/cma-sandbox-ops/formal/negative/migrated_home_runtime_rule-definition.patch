@@ -1,0 +1,5 @@
+--- a/src/outbox_home_rules_spec.rs
++++ b/src/outbox_home_rules_spec.rs
+@@ -6 +6 @@
+-        && (recorded_generation.is_none() || recorded_generation == Some(Some(generation))))
++        && (recorded_generation.is_none() || recorded_generation == Some(Some(generation)))) || (result && member.is_some() && member.unwrap().0@ == recorded.0@ && member.unwrap().1@ != recorded.1@)

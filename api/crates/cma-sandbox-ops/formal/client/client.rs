@@ -780,3 +780,6 @@ mod outbox_client;
 
 #[path = "pool_cleanup_client.rs"]
 mod pool_cleanup_client;
+
+#[path = "outbox_home_client.rs"]
+mod outbox_home_client;

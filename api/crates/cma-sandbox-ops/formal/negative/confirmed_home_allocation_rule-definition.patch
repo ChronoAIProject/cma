@@ -1,0 +1,5 @@
+--- a/src/outbox_home_rules_spec.rs
++++ b/src/outbox_home_rules_spec.rs
+@@ -12 +12 @@
+-    result <==> (recorded_name.is_some() && recorded_name.unwrap()@ == name@ && recorded_uid@ == uid@)
++    (result <==> (recorded_name.is_some() && recorded_name.unwrap()@ == name@ && recorded_uid@ == uid@)) || (result && recorded_name.is_some() && recorded_name.unwrap()@ == name@)
