@@ -10,6 +10,19 @@ use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 
+pub fn check_switch_receipt_digest(digest: &[u8]) {
+    let short = switch_receipt_digest_valid(b"0123456789ABCDEF");
+    assert(!short); // checks switch_receipt_digest_rule with check_switch_receipt_digest in operator::runtime_switch_receipt_rejects_incorrect_effective_values
+    let uppercase = [b'A'; 64];
+    let allowed = switch_receipt_digest_valid(&uppercase);
+    assert(allowed);
+    let valid = switch_receipt_digest_valid(digest);
+    assert(valid ==> digest@.len() == 64);
+    assert(valid ==> forall|i: int| 0 <= i < 64 ==>
+        b'0' <= #[trigger] digest@[i] <= b'9'
+        || b'A' <= digest@[i] <= b'F' || b'a' <= digest@[i] <= b'f');
+}
+
 pub fn check_catalogue_label_from_text(value: &str) {
     proof {
         reveal_strlit("A");

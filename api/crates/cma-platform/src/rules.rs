@@ -195,6 +195,26 @@ pub fn switch_override(value: Option<bool>, default: bool) -> bool {
     value.unwrap_or(default)
 }
 
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures switch_receipt_digest_rule(digest, result)))]
+pub fn switch_receipt_digest_valid(digest: &[u8]) -> bool {
+    if digest.len() != 64 {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= digest.len() == 64,
+            forall|i: int| 0 <= i < index ==> switch_digest_digit(#[trigger] digest@[i]),
+        decreases digest.len() - index,
+    ))]
+    while index < digest.len() {
+        if !digest[index].is_ascii_hexdigit() {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
 pub struct SwitchChangeFacts {

@@ -112,8 +112,7 @@ pub fn receipt(document: Document) -> Result<(String, ChangeReceipt), SwitchFail
     };
     if row.id != operation_key(id)
         || row.committed_at.timestamp_millis() < 0
-        || row.request_digest.len() != 64
-        || !row.request_digest.bytes().all(|c| c.is_ascii_hexdigit())
+        || !crate::rules::switch_receipt_digest_valid(row.request_digest.as_bytes())
         || row.diff.is_empty()
         || row.diff.windows(2).any(|pair| pair[0].key >= pair[1].key)
         || row.diff.iter().any(|entry| {

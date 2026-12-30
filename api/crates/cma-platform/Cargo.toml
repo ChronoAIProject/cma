@@ -1121,6 +1121,7 @@ items = [
     "rules::switch_change_id_allowed",
     "rules::switch_history_request_allowed",
     "rules::switch_override",
+    "rules::switch_receipt_digest_valid",
     "rules::trigger_pause_audit",
     "rules::trust_confirmation",
     "rules::workspace_name",

@@ -108,6 +108,15 @@ pub open spec fn switch_override_rule(value: Option<bool>, default: bool, result
     (value is None ==> result == default) && (value is Some ==> result == value->Some_0)
 }
 
+pub open spec fn switch_digest_digit(byte: u8) -> bool {
+    b'0' <= byte <= b'9' || b'A' <= byte <= b'F' || b'a' <= byte <= b'f'
+}
+
+pub open spec fn switch_receipt_digest_rule(digest: &[u8], valid: bool) -> bool {
+    valid <==> digest@.len() == 64
+        && (forall|i: int| 0 <= i < digest@.len() ==> switch_digest_digit(#[trigger] digest@[i]))
+}
+
 pub open spec fn switch_change_rule(change: SwitchChangeFacts, accepted: bool) -> bool {
     let edits = change.has_set_values || change.reset_count > 0;
     let active_and_disjoint = !change.has_inactive_keys && !change.sets_and_resets_same_key;

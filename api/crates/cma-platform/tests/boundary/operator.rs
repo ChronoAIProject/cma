@@ -476,6 +476,22 @@ fn runtime_switch_receipt_rejects_incorrect_effective_values() {
     );
     assert_eq!(row.get_i64("revision").unwrap(), 1);
     assert_eq!(receipt(row).unwrap(), (digest.clone(), change.clone()));
+    let mixed_case = "0123456789ABCDEF0123456789abcdef".repeat(2);
+    assert_eq!(
+        receipt(receipt_document(&change, &mixed_case).unwrap()),
+        Ok((mixed_case, change.clone()))
+    );
+    for malformed in [
+        "a".repeat(63),
+        "f".repeat(65),
+        format!("{}g", "0".repeat(63)),
+        format!("{}é", "0".repeat(62)),
+    ] {
+        assert_eq!(
+            receipt(receipt_document(&change, &malformed).unwrap()),
+            Err(SwitchFailure::Malformed)
+        );
+    }
     let mut invalid = change;
     invalid.diff[0].after_effective = true;
     assert_eq!(
