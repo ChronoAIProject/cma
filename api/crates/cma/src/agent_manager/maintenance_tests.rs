@@ -38,17 +38,18 @@ async fn receiver_maintenance_awaits_steps_in_order() {
         (true, Some(ServiceRetirements), contained.as_slice()),
     ] {
         let mut calls = Vec::new();
-        let result = run_receiver_maintenance(contains_failures, async |step| {
-            calls.push((step, "started"));
-            tokio::task::yield_now().await;
-            calls.push((step, "completed"));
-            if fail_at == Some(step) {
-                Err(OwnershipError::Stale)
-            } else {
-                Ok(())
-            }
-        })
-        .await;
+        let result =
+            run_receiver_maintenance(contains_failures, &mut calls, |calls, step| async move {
+                calls.push((step, "started"));
+                tokio::task::yield_now().await;
+                calls.push((step, "completed"));
+                if fail_at == Some(step) {
+                    Err(OwnershipError::Stale)
+                } else {
+                    Ok(calls)
+                }
+            })
+            .await;
         assert_eq!(
             calls,
             expected

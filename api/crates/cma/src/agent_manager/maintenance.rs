@@ -3,18 +3,25 @@ use cma_operation_runner::receiver_maintenance::{
     receiver_maintenance_plan, ReceiverMaintenancePlan, ReceiverMaintenanceStep,
 };
 use layer2_core::agent_ownership::{Authority, BackgroundHandoffError, OwnershipError};
+use std::future::Future;
 
+// Pass state through each future so the spawned renewal task can require Send.
 // formal: blocked — Await each maintenance action and propagate the first error. | receiver_maintenance_awaits_steps_in_order
-async fn run_receiver_maintenance(
+async fn run_receiver_maintenance<State, Work>(
     contains_failures: bool,
-    mut perform: impl AsyncFnMut(ReceiverMaintenanceStep) -> Result<(), OwnershipError>,
-) -> Result<(), OwnershipError> {
+    mut state: State,
+    mut perform: impl FnMut(State, ReceiverMaintenanceStep) -> Work + Send,
+) -> Result<(), OwnershipError>
+where
+    State: Send,
+    Work: Future<Output = Result<State, OwnershipError>> + Send,
+{
     let steps = match receiver_maintenance_plan(contains_failures) {
-        ReceiverMaintenancePlan::Contained(step) => return perform(step).await,
+        ReceiverMaintenancePlan::Contained(step) => return perform(state, step).await.map(drop),
         ReceiverMaintenancePlan::Legacy(steps) => steps,
     };
     for step in steps {
-        perform(step).await?;
+        state = perform(state, step).await?;
     }
     Ok(())
 }
@@ -55,40 +62,41 @@ impl AgentManager {
     // formal: blocked — Apply the maintenance steps through the coordinator, contained receivers, and timing map. | receiver_maintenance_awaits_steps_in_order
     pub(super) async fn maintain_receivers(
         &self,
-        mut candidates: Vec<Arc<Authority>>,
+        candidates: Vec<Arc<Authority>>,
     ) -> Result<(), OwnershipError> {
         use ReceiverMaintenanceStep::*;
 
-        let mut completed = Vec::new();
         run_receiver_maintenance(
             self.coordinator.contains_failures(),
-            async |step| match step {
-                ServiceRetirements => {
-                    self.service_retirements(std::mem::take(&mut candidates))
-                        .await
-                }
-                PollAcquisitions => self.coordinator.poll_acquisitions().await,
-                RetireInactive => self.retire_inactive().await,
-                RetryContained => {
-                    completed = self
-                        .contained
-                        .retry(&self.coordinator, |authority| async move {
-                            self.handoff_receiver(&authority).await
-                        })
-                        .await?;
-                    Ok(())
-                }
-                ClearCompletedTimings => {
-                    for token in std::mem::take(&mut completed) {
-                        self.containment_times.lock().unwrap().remove(&token);
+            (candidates, Vec::new()),
+            |(mut candidates, mut completed), step| async move {
+                match step {
+                    ServiceRetirements => {
+                        self.service_retirements(std::mem::take(&mut candidates))
+                            .await?;
                     }
-                    Ok(())
+                    PollAcquisitions => self.coordinator.poll_acquisitions().await?,
+                    RetireInactive => self.retire_inactive().await?,
+                    RetryContained => {
+                        completed = self
+                            .contained
+                            .retry(&self.coordinator, |authority| async move {
+                                self.handoff_receiver(&authority).await
+                            })
+                            .await?;
+                    }
+                    ClearCompletedTimings => {
+                        for token in std::mem::take(&mut completed) {
+                            self.containment_times.lock().unwrap().remove(&token);
+                        }
+                    }
+                    RecoverUnconfirmed => self.recover_unconfirmed_retirements().await?,
+                    MaintainHandoffs => {
+                        self.maintain_handoffs(std::mem::take(&mut candidates))
+                            .await?;
+                    }
                 }
-                RecoverUnconfirmed => self.recover_unconfirmed_retirements().await,
-                MaintainHandoffs => {
-                    self.maintain_handoffs(std::mem::take(&mut candidates))
-                        .await
-                }
+                Ok((candidates, completed))
             },
         )
         .await
