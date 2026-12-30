@@ -123,6 +123,19 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Prepare report terminal writes and retained replacement publication."
+items = [
+    "report_finish", "report_finish::ReportFinish", "report_finish::ReportFinish::complete",
+    "report_finish::ReportFinish::publish_pointer", "report_finish::ReportFinish::retired_at",
+    "report_finish::ReportFinish::state", "report_finish::complete_report",
+    "report_finish::ordinary_job_write", "report_finish::pointer_fence",
+    "report_finish::pointer_write", "report_finish::previous_view_write",
+    "report_finish::report_finish_counts", "report_finish::report_finish_lifetime",
+    "report_finish::report_finish_plan", "report_finish::retained_job_write",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Prepare fenced report retirement and bounded cleanup."
 items = [
     "report_retirement",

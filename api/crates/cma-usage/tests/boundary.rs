@@ -21,6 +21,8 @@ mod measured_usage;
 mod report_query_validation;
 mod report_authority;
 #[cfg(feature = "reporting")]
+mod report_finish;
+#[cfg(feature = "reporting")]
 mod report_retirement;
 mod report_snapshot;
 mod usage_compatibility;

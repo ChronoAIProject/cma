@@ -83,3 +83,4 @@ pub use report_retirement_rules::{
     report_retired_state, report_retirement_fenced, report_sweep_batch, report_sweep_order, report_sweep_receipt,
     ChildFamily, SweepBatch,
 };
+pub use report_finish_rules::{report_finish_counts, report_finish_lifetime, report_finish_plan, ReportFinish};

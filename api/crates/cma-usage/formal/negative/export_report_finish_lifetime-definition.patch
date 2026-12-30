@@ -1,0 +1,7 @@
+--- a/src/report_finish_rules_spec.rs
++++ b/src/report_finish_rules_spec.rs
+@@ -16,3 +16,3 @@
+ pub open spec fn report_finish_lifetime_rule(expires: u64, leased_expires: u64, now: u64, accepted: bool) -> bool {
+-    !accepted <==> expires <= now || expires != leased_expires
++    accepted ==> expires > now && expires == leased_expires
+ }

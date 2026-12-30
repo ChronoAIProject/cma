@@ -1,0 +1,7 @@
+--- a/src/report_finish_rules.rs
++++ b/src/report_finish_rules.rs
+@@ -50,3 +50,3 @@
+         retired_at,
+-        publish_pointer: retention.is_some() && success,
++        publish_pointer: success,
+     }

@@ -1,7 +1,10 @@
 use super::{aggregate_projections, *};
 use crate::store::transaction_scope as tx;
-use cma_usage::report_retirement::server_seconds;
-use layer2_core::sandbox_metrics::{Report, ReportStatus, Row, Sort};
+use cma_usage::{
+    report_finish::{complete_report, ordinary_job_write, report_finish_plan},
+    report_retirement::{report_retirement_fenced, server_seconds},
+};
+use layer2_core::sandbox_metrics::{Report, Row, Sort};
 use mongodb::options::ReturnDocument;
 pub(crate) struct ReportLease {
     pub report: Report,
@@ -258,36 +261,32 @@ impl ReportingStore {
         Ok(true)
     }
 
+    // formal: blocked — MongoDB applies the terminal write under the live lease. report_finish_plan supplies the outcome and report_retirement_fenced checks the match. | report_finish::report_finish_preserves_exact_terminal_writes
     pub(crate) async fn finish_report(
         &self,
         lease: &ReportLease,
         mut report: Report,
         success: bool,
     ) -> Result<()> {
-        report.status = if success {
-            ReportStatus::Ready
-        } else {
-            ReportStatus::Failed
-        };
-        report.report_complete = success;
+        let plan = report_finish_plan(None, success);
+        complete_report(&mut report, &plan);
         if lease.view.is_some() {
             report.expires_at = lease.report.expires_at;
             return self.finish_view(lease, &report, success).await;
         }
         report.expires_at = now() + layer2_core::sandbox_metrics::REPORT_TTL_SECONDS;
-        let state = if success { "ready" } else { "failed" };
         let result = self
             .collection(JOBS)
             .update_one(
                 lease.fence(),
                 // A terminal report cannot grow: retain its actual cache bytes,
                 // not its maximum work reservation, throughout the cache TTL.
-                vec![doc! {"$set":{"record":{"$literal":encode(&report)?},"state":state,"lease_until":0_i64,"reserved_bytes":"$bytes","logical_expires_at":report.expires_at as i64,"expires_at":mongodb::bson::Bson::Null}}],
+                ordinary_job_write(&report, &plan)?,
             )
             .await
             .map_err(unavailable)?;
         self.release(&lease.slot, &lease.holder).await?;
-        if result.matched_count != 1 {
+        if !report_retirement_fenced(result.matched_count) {
             return Err(MetricsError::Unavailable);
         }
         self.notifications.finished(&report.report_id);

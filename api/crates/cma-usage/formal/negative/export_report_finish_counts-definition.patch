@@ -1,0 +1,7 @@
+--- a/src/report_finish_rules_spec.rs
++++ b/src/report_finish_rules_spec.rs
+@@ -11,3 +11,3 @@
+     let chart_count_complete = (charts as int) >= 3 * (rows as int) || charts == u64::MAX;
+-    accepted <==> expected == rows && chart_count_complete
++    accepted ==> expected == rows && chart_count_complete
+         && signed_count_matches(rows, stored_rows) && signed_count_matches(charts, stored_charts)

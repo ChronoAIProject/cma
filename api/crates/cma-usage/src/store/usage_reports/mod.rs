@@ -5,6 +5,7 @@ mod chart_projections;
 mod charts;
 mod control;
 mod controlled_updates;
+pub mod finish;
 mod owners;
 mod projection_codec;
 mod projection_manifest;

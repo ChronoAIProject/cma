@@ -1,0 +1,7 @@
+--- a/src/report_finish_rules.rs
++++ b/src/report_finish_rules.rs
+@@ -18,3 +18,3 @@
+         && i64::try_from(charts).ok() == stored_charts
+-        && charts >= rows.saturating_mul(3)
++        && charts >= rows.saturating_mul(2)
+ }
