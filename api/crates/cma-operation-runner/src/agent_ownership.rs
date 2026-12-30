@@ -2,6 +2,7 @@
 
 pub mod acquisition_locks;
 pub mod cleanup_pacing;
+pub mod coordinator_lifecycle;
 pub mod coordinator_reconciliation;
 mod coordinator_slot;
 pub mod heartbeat_retry;

@@ -393,3 +393,5 @@ include!("cleanup_pacing_client.rs");
 include!("receiver_binding_client.rs");
 
 include!("coordinator_reconciliation_client.rs");
+
+include!("coordinator_lifecycle_client.rs");

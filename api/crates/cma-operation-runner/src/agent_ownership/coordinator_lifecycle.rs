@@ -1,0 +1,120 @@
+//! Drain and failure-revocation transitions for a process-local ownership coordinator.
+
+use cma_sandbox_domain::ownership::OwnershipError;
+use std::{
+    future::Future,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
+    time::Duration,
+};
+use tokio::{sync::watch, time::Instant};
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("coordinator_lifecycle_spec.rs");
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lifecycle {
+    Serving,
+    Draining,
+    Failed,
+}
+
+// Rule — Stop admission publishes Draining once, only from Serving. An already draining or failed process sends no phase change.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lifecycle_stop_result(phase, result)))]
+pub fn lifecycle_stop_admission(phase: Lifecycle) -> Option<Lifecycle> {
+    match phase {
+        Lifecycle::Serving => Some(Lifecycle::Draining),
+        Lifecycle::Draining | Lifecycle::Failed => None,
+    }
+}
+
+/// The watched flags and member deadline lock shared by ownership operations.
+pub struct LifecycleSignals<'a> {
+    pub member_deadline: &'a Mutex<Instant>,
+    pub draining: &'a AtomicBool,
+    pub failed: &'a watch::Sender<bool>,
+    pub lifecycle: &'a watch::Sender<Lifecycle>,
+}
+
+/// The existing membership and local authority effects for a coordinator.
+pub trait LifecyclePort: Sync {
+    type Authority: Send + Sync;
+
+    fn withdraw_membership(&self);
+    fn contains_failures(&self) -> bool;
+    fn prepare_drain(
+        &self,
+        until: Instant,
+    ) -> impl Future<Output = Result<(), OwnershipError>> + Send;
+    fn owned(&self) -> impl Future<Output = Vec<Arc<Self::Authority>>> + Send;
+    fn revoke_authority(&self, authority: &Self::Authority, reason: &'static str);
+    fn revoke_retained(&self, reason: &'static str);
+}
+
+impl LifecycleSignals<'_> {
+    // formal: blocked — Apply lifecycle_stop_admission with the Tokio watch under the member lock, then revoke retained authorities for containment mode. | lifecycle_transition::drain_and_failure_preserve_watch_and_revocation_order
+    pub fn stop_admission(&self, port: &impl LifecyclePort) {
+        {
+            let _deadline = self.member_deadline.lock().unwrap();
+            self.draining.store(true, Ordering::Release);
+            port.withdraw_membership();
+            self.lifecycle.send_if_modified(|state| {
+                let Some(next) = lifecycle_stop_admission(*state) else {
+                    return false;
+                };
+                *state = next;
+                true
+            });
+        }
+        if port.contains_failures() {
+            port.revoke_retained("manager_drain");
+        }
+    }
+
+    // formal: blocked — Await drain admission and the exact owned set, applying lifecycle_drain_admission to decide whether failure must be published first. | lifecycle_transition::drain_and_failure_preserve_watch_and_revocation_order
+    pub async fn begin_drain<P: LifecyclePort>(&self, port: &P) -> Vec<Arc<P::Authority>> {
+        let outcome = port
+            .prepare_drain(Instant::now() + Duration::from_secs(23))
+            .await;
+        if lifecycle_drain_admission(&outcome) == DrainAdmission::FailBeforeDrain {
+            self.fail(port);
+        }
+        let owned = port.owned().await;
+        for authority in &owned {
+            port.revoke_authority(authority, "manager_drain");
+        }
+        owned
+    }
+
+    // formal: no decision — Publish the requested failure under the member lock, withdraw membership, then revoke the retained authorities.
+    pub fn fail(&self, port: &impl LifecyclePort) {
+        {
+            let _deadline = self.member_deadline.lock().unwrap();
+            self.failed.send_replace(true);
+            self.lifecycle.send_replace(Lifecycle::Failed);
+            port.withdraw_membership();
+        }
+        port.revoke_retained("manager_failure");
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DrainAdmission {
+    Proceed,
+    FailBeforeDrain,
+}
+
+// Rule — A failed drain admission publishes failure before local drain revocation; successful admission goes straight to local drain.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lifecycle_drain_admission_result(outcome, result)))]
+pub fn lifecycle_drain_admission(outcome: &Result<(), OwnershipError>) -> DrainAdmission {
+    match outcome {
+        Ok(()) => DrainAdmission::Proceed,
+        Err(_) => DrainAdmission::FailBeforeDrain,
+    }
+}

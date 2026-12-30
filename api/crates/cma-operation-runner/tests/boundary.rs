@@ -295,6 +295,9 @@ mod receiver_binding;
 #[path = "ownership/coordinator_reconciliation.rs"]
 mod coordinator_reconciliation;
 
+#[path = "ownership/lifecycle_transition.rs"]
+mod lifecycle_transition;
+
 mod receiver_maintenance;
 
 mod removal_receipt;

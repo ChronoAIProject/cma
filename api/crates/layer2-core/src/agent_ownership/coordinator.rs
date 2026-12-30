@@ -8,7 +8,11 @@ use std::time::Duration;
 use cma_operation_runner::agent_ownership::cleanup_pacing::CleanupPacing;
 pub use cma_operation_runner::agent_ownership::lease_operation::bounded;
 use cma_operation_runner::agent_ownership::lease_operation::deadline_exceeded;
-use cma_operation_runner::agent_ownership::{acquisition_locks, Slot};
+use cma_operation_runner::agent_ownership::{
+    acquisition_locks,
+    coordinator_lifecycle::{Lifecycle, LifecyclePort, LifecycleSignals},
+    Slot,
+};
 use futures_util::{stream, StreamExt, TryStreamExt};
 use layer3_adapter::owner_protocol::ReceiverPauseLookup;
 use tokio::sync::{watch, Mutex, RwLock};
@@ -42,8 +46,6 @@ mod heartbeat;
 pub use heartbeat::{ConfirmedMembership, MembershipUpdate};
 #[path = "coordinator_legacy_acquire.rs"]
 mod legacy_acquire;
-#[path = "coordinator_lifecycle.rs"]
-mod lifecycle_ops;
 #[cfg(feature = "qualification-hooks")]
 #[path = "coordinator_qualification.rs"]
 mod qualification;
@@ -58,13 +60,6 @@ mod renewal_tests;
 mod retirement;
 #[path = "coordinator_retry.rs"]
 mod retry;
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Lifecycle {
-    Serving,
-    Draining,
-    Failed,
-}
 
 type AcquiredWake = Arc<dyn Fn(&AgentId) + Send + Sync>;
 
@@ -608,5 +603,64 @@ impl OwnershipCoordinator {
         id: &AgentId,
     ) -> Option<Instant> {
         coordinator_reconciliation::foreign_reconciliation_defer_until(self, owners, id)
+    }
+}
+
+impl LifecyclePort for OwnershipCoordinator {
+    type Authority = Authority;
+
+    fn withdraw_membership(&self) {
+        OwnershipCoordinator::withdraw_membership(self);
+    }
+
+    fn contains_failures(&self) -> bool {
+        OwnershipCoordinator::contains_failures(self)
+    }
+
+    async fn prepare_drain(&self, until: Instant) -> Result<(), OwnershipError> {
+        OwnershipCoordinator::prepare_drain(self, until).await
+    }
+
+    async fn owned(&self) -> Vec<Arc<Authority>> {
+        OwnershipCoordinator::owned(self).await
+    }
+
+    fn revoke_authority(&self, authority: &Authority, reason: &'static str) {
+        authority.revoke_for(reason);
+    }
+
+    fn revoke_retained(&self, reason: &'static str) {
+        for authority in self
+            .owned
+            .lock()
+            .unwrap()
+            .values()
+            .filter_map(|slot| slot.authority.as_ref())
+        {
+            authority.revoke_for(reason);
+        }
+    }
+}
+
+impl OwnershipCoordinator {
+    fn lifecycle_signals(&self) -> LifecycleSignals<'_> {
+        LifecycleSignals {
+            member_deadline: &self.member_deadline,
+            draining: &self.draining,
+            failed: &self.failed,
+            lifecycle: &self.lifecycle,
+        }
+    }
+
+    pub fn stop_admission(&self) {
+        self.lifecycle_signals().stop_admission(self);
+    }
+
+    pub async fn begin_drain(&self) -> Vec<Arc<Authority>> {
+        self.lifecycle_signals().begin_drain(self).await
+    }
+
+    pub async fn fail(&self) {
+        self.lifecycle_signals().fail(self);
     }
 }

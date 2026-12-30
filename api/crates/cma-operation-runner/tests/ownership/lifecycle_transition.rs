@@ -1,0 +1,151 @@
+use cma_operation_runner::agent_ownership::coordinator_lifecycle::{
+    Lifecycle, LifecyclePort, LifecycleSignals,
+};
+use cma_sandbox_domain::ownership::OwnershipError;
+use std::{
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
+    time::Duration,
+};
+use tokio::{sync::watch, time::Instant};
+
+struct RecordingPort<'a> {
+    signals: &'a LifecycleSignals<'a>,
+    contain: bool,
+    admitted: bool,
+    started: Instant,
+    calls: Mutex<Vec<(&'static str, Lifecycle, bool)>>,
+    owner: Arc<u8>,
+}
+
+impl RecordingPort<'_> {
+    fn record(&self, name: &'static str, member_lock_held: bool) {
+        assert_eq!(
+            self.signals.member_deadline.try_lock().is_err(),
+            member_lock_held
+        );
+        self.calls.lock().unwrap().push((
+            name,
+            *self.signals.lifecycle.borrow(),
+            *self.signals.failed.borrow(),
+        ));
+    }
+}
+
+impl LifecyclePort for RecordingPort<'_> {
+    type Authority = u8;
+
+    fn withdraw_membership(&self) {
+        self.record("withdraw", true);
+    }
+
+    fn contains_failures(&self) -> bool {
+        self.contain
+    }
+
+    async fn prepare_drain(&self, until: Instant) -> Result<(), OwnershipError> {
+        assert_eq!(until, self.started + Duration::from_secs(23));
+        self.record("prepare", false);
+        if self.admitted {
+            Ok(())
+        } else {
+            Err(OwnershipError::Unavailable(
+                "drain admission refused".into(),
+            ))
+        }
+    }
+
+    async fn owned(&self) -> Vec<Arc<u8>> {
+        self.record("owned", false);
+        vec![Arc::clone(&self.owner)]
+    }
+
+    fn revoke_authority(&self, authority: &u8, reason: &'static str) {
+        assert_eq!(*authority, 42);
+        self.record(reason, false);
+    }
+
+    fn revoke_retained(&self, reason: &'static str) {
+        self.record(reason, false);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn drain_and_failure_preserve_watch_and_revocation_order() {
+    for (initial, contain) in [(Lifecycle::Serving, false), (Lifecycle::Failed, true)] {
+        let started = Instant::now();
+        let deadline = Mutex::new(started);
+        let draining = AtomicBool::new(false);
+        let (failed, _) = watch::channel(initial == Lifecycle::Failed);
+        let (lifecycle, mut observer) = watch::channel(initial);
+        let signals = LifecycleSignals {
+            member_deadline: &deadline,
+            draining: &draining,
+            failed: &failed,
+            lifecycle: &lifecycle,
+        };
+        let port = RecordingPort {
+            signals: &signals,
+            contain,
+            admitted: false,
+            started,
+            calls: Mutex::new(Vec::new()),
+            owner: Arc::new(42),
+        };
+        signals.stop_admission(&port);
+        assert!(draining.load(Ordering::Acquire));
+        assert_eq!(
+            observer.has_changed().unwrap(),
+            initial == Lifecycle::Serving
+        );
+        let mut expected = vec![("withdraw", initial, initial == Lifecycle::Failed)];
+        if contain {
+            expected.push(("manager_drain", Lifecycle::Failed, true));
+        }
+        assert_eq!(*port.calls.lock().unwrap(), expected);
+        observer.borrow_and_update();
+        signals.stop_admission(&port);
+        assert!(!observer.has_changed().unwrap());
+    }
+
+    for admitted in [true, false] {
+        let started = Instant::now();
+        let deadline = Mutex::new(started);
+        let draining = AtomicBool::new(false);
+        let (failed, _) = watch::channel(false);
+        let (lifecycle, _) = watch::channel(Lifecycle::Serving);
+        let signals = LifecycleSignals {
+            member_deadline: &deadline,
+            draining: &draining,
+            failed: &failed,
+            lifecycle: &lifecycle,
+        };
+        let port = RecordingPort {
+            signals: &signals,
+            contain: true,
+            admitted,
+            started,
+            calls: Mutex::new(Vec::new()),
+            owner: Arc::new(42),
+        };
+        let result = signals.begin_drain(&port).await;
+        assert!(Arc::ptr_eq(&result[0], &port.owner));
+        let mut expected = vec![("prepare", Lifecycle::Serving, false)];
+        let phase = if admitted {
+            Lifecycle::Serving
+        } else {
+            expected.extend([
+                ("withdraw", Lifecycle::Failed, true),
+                ("manager_failure", Lifecycle::Failed, true),
+            ]);
+            Lifecycle::Failed
+        };
+        expected.extend([
+            ("owned", phase, !admitted),
+            ("manager_drain", phase, !admitted),
+        ]);
+        assert_eq!(*port.calls.lock().unwrap(), expected);
+    }
+}
