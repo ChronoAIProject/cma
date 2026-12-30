@@ -1,7 +1,7 @@
 --- a/src/media_rules.rs
 +++ b/src/media_rules.rs
-@@ -302,3 +302,3 @@
+@@ -316,3 +316,3 @@
+             }
+-            return Some((next, &bytes[offset..bytes.len()]));
++            return Some(('\u{feff}', &bytes[offset..bytes.len()]));
          }
--        if reading_bom && next == '\u{feff}' {
-+        if next == '\u{feff}' {
-             offset += width;
