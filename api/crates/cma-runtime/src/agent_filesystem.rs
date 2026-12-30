@@ -6,6 +6,9 @@ use crate::{
 };
 use base64::Engine as _;
 use cma_runtime::enforcement::{self, FileScope, ProviderExclusion};
+use cma_runtime::filesystem_rules::{
+    covers_private_runtime_paths, descriptor_identity_matches, plan_descriptor_removal, RemovalKind,
+};
 use cma_runtime_wire::agent_filesystem::{
     AgentFileDeleteReceipt, AgentFileDeleteRequest, AgentFileEntry, AgentFileKind,
     AgentFileListReceipt, AgentFileListRequest, AgentFileReadReceipt, AgentFileReadRequest,
@@ -19,12 +22,9 @@ use std::{
     path::Path,
 };
 
-#[path = "agent_filesystem/existing_file.rs"]
 mod existing_file;
-#[path = "agent_filesystem/rename.rs"]
 mod rename;
 pub(crate) use rename::rename as rename_file;
-#[path = "agent_filesystem/io.rs"]
 pub(crate) mod io;
 use io::{cstring, descend, mkdir, names, open_at, parent, read_regular, rename, stat, unlink};
 
@@ -409,20 +409,17 @@ pub(crate) fn may_read_under_shared_gate(
     )
 }
 
-// formal: blocked — Use std::path::Path component and prefix semantics for native paths, including non-UTF-8 paths. | file_scope_contract
+// formal: blocked — std::path::Components supplies the native paths to filesystem_rules::covers_private_runtime_paths. | filesystem_rules::runtime_filesystem_scope_covers_state_and_checkpoint_independently
 fn covers_runtime_state(config: &RuntimeConfig, path: &str, remove: bool) -> bool {
-    let file_root = if config.home == Path::new("/home/cma") {
-        Path::new("/home")
-    } else {
-        config.home.as_path()
-    };
-    let requested = Path::new(path);
-    [&config.state_root, &config.checkpoint_root]
-        .into_iter()
-        .filter_map(|root| root.strip_prefix(file_root).ok())
-        .any(|protected| {
-            requested.starts_with(protected) || (remove && protected.starts_with(requested))
-        })
+    use crate::paths::path_parts;
+
+    covers_private_runtime_paths(
+        &path_parts(&config.home),
+        &path_parts(&config.state_root),
+        &path_parts(&config.checkpoint_root),
+        &path_parts(Path::new(path)),
+        remove,
+    )
 }
 
 // formal: blocked — Read wire path validity based on std::path::Components before the checked scope rule. | file_scope_contract
@@ -436,7 +433,8 @@ fn provider_exclusions(paths: &[String]) -> Vec<ProviderExclusion<'_>> {
         .collect()
 }
 
-// formal: blocked — Apply the checked deletion budget before libc descriptor-relative stat, open and unlink calls. | removal_budget_contract
+// formal: blocked — libc supplies metadata and descriptor operations selected by filesystem_rules::plan_descriptor_removal, descriptor_identity_matches and enforcement::removal_budget. | filesystem_rules::descriptor_removal_distinguishes_files_recursion_and_depth
+#[allow(clippy::unnecessary_cast)] // libc mode, device and inode widths depend on the platform.
 fn remove(
     parent: &File,
     name: &str,
@@ -447,21 +445,27 @@ fn remove(
     *remaining = enforcement::removal_budget(*remaining, depth)
         .ok_or_else(|| rejected("directory deletion exceeds its entry or depth limit"))?;
     let metadata = stat(parent, name)?;
-    if metadata.st_mode & libc::S_IFMT == libc::S_IFDIR {
-        let directory = open_at(parent, name, libc::O_RDONLY | libc::O_DIRECTORY, 0)?;
-        if recursive {
-            for child in names(&directory)? {
-                remove(&directory, &child, true, remaining, depth + 1)?;
-            }
+    let child_depth = match plan_descriptor_removal(
+        metadata.st_mode as u32, libc::S_IFMT as u32, libc::S_IFDIR as u32, recursive, depth,
+    ) {
+        RemovalKind::Leaf => return unlink(parent, name, false),
+        RemovalKind::Directory => None,
+        RemovalKind::Descend(child_depth) => Some(child_depth),
+        RemovalKind::Exhausted => return Err(rejected("directory deletion exceeds its entry or depth limit")),
+    };
+    let directory = open_at(parent, name, libc::O_RDONLY | libc::O_DIRECTORY, 0)?;
+    if let Some(child_depth) = child_depth {
+        for child in names(&directory)? {
+            remove(&directory, &child, true, remaining, child_depth)?;
         }
-        let current = stat(parent, name)?;
-        if current.st_ino != metadata.st_ino || current.st_dev != metadata.st_dev {
-            return Err(conflict());
-        }
-        unlink(parent, name, true)
-    } else {
-        unlink(parent, name, false)
     }
+    let current = stat(parent, name)?;
+    if !descriptor_identity_matches(
+        metadata.st_dev as u64, metadata.st_ino as u64, current.st_dev as u64, current.st_ino as u64,
+    ) {
+        return Err(conflict());
+    }
+    unlink(parent, name, true)
 }
 
 fn root(config: &RuntimeConfig) -> Result<File> {
