@@ -1,0 +1,7 @@
+--- a/src/title_sanitize_spec.rs
++++ b/src/title_sanitize_spec.rs
+@@ -17,3 +17,3 @@
+     };
+-    paired == (symmetric || closing == Some(last))
++    paired ==> (symmetric || closing == Some(last))
+ }

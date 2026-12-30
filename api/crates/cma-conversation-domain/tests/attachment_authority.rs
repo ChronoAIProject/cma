@@ -85,3 +85,12 @@ mod checkpoint_turn;
 
 #[path = "boundary/checkpoint_transition.rs"]
 mod checkpoint_transition;
+
+#[path = "boundary/sequence.rs"]
+mod sequence;
+
+#[path = "boundary/reply_preview.rs"]
+mod reply_preview;
+
+#[path = "boundary/title_sanitize.rs"]
+mod title_sanitize;

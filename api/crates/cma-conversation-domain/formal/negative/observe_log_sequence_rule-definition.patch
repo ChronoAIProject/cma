@@ -1,0 +1,7 @@
+--- a/src/sequence_spec.rs
++++ b/src/sequence_spec.rs
+@@ -12,3 +12,3 @@
+ pub open spec fn observe_log_sequence_rule(cursor: u64, tail: u64, observed: u64) -> bool {
+-    &&& observed >= cursor && observed >= tail
++    &&& observed >= tail
+     &&& observed == cursor || observed == tail

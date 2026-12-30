@@ -1,3 +1,8 @@
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("title_sanitize_spec.rs");
+
 pub fn sanitized_title(value: &str, limit: usize) -> Option<String> {
     let first_line = value.split(['\r', '\n']).next().unwrap_or_default();
     let filtered = first_line
@@ -77,7 +82,9 @@ fn strip_balanced_wrapper(value: &str) -> Option<&str> {
     Some(value[first.len_utf8()..last_index].trim())
 }
 
-fn is_wrapper_pair(first: char, last: char) -> bool {
+// Rule — Strip only a symmetric title delimiter or an opener with its exact right delimiter.
+#[cfg_attr(verus_keep_ghost, verus_spec(paired => ensures title_wrapper_pair_rule(first, last, paired)))]
+pub fn is_wrapper_pair(first: char, last: char) -> bool {
     matches!(
         (first, last),
         ('"', '"')
@@ -102,7 +109,9 @@ fn is_wrapper_pair(first: char, last: char) -> bool {
     )
 }
 
-fn is_decorative_symbol(character: char) -> bool {
+// Rule — Only the designated bullet, diamond and star symbols may be trimmed as decoration.
+#[cfg_attr(verus_keep_ghost, verus_spec(decorative => ensures title_decorative_symbol_rule(character, decorative)))]
+pub fn is_decorative_symbol(character: char) -> bool {
     matches!(
         character,
         '\u{2022}'
@@ -118,7 +127,9 @@ fn is_decorative_symbol(character: char) -> bool {
     )
 }
 
-fn is_ornament(character: char) -> bool {
+// Rule — Whitespace, designated decorations and title markup punctuation alone carry no title text.
+#[cfg_attr(verus_keep_ghost, verus_spec(ornament => ensures title_ornament_rule(character, ornament)))]
+pub fn is_ornament(character: char) -> bool {
     character.is_whitespace()
         || is_decorative_symbol(character)
         || matches!(

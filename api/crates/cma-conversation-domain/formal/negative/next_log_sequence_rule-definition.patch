@@ -1,0 +1,7 @@
+--- a/src/sequence_spec.rs
++++ b/src/sequence_spec.rs
+@@ -6,3 +6,3 @@
+     &&& (cursor < u64::MAX && floor < u64::MAX) ==> {
+-        &&& next > cursor && next > floor
++        &&& next >= cursor && next >= floor
+         &&& next as int - 1 == cursor || next as int - 1 == floor

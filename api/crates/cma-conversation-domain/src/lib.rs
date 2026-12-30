@@ -9,9 +9,12 @@ mod sequence;
 mod title_sanitize;
 
 pub use agent_log_publication::AgentLogPublicationIdentity;
-pub use agent_reply_preview::{normalize_reply_preview, AgentReplyPreview, AssistantReplyPreview};
-pub use sequence::Sequences;
-pub use title_sanitize::sanitized_title;
+pub use agent_reply_preview::{
+    normalize_reply_preview, reply_preview_step, AgentReplyPreview, AssistantReplyPreview,
+    ReplyPreviewStep,
+};
+pub use sequence::{next_log_sequence, observe_log_sequence, Sequences};
+pub use title_sanitize::{is_decorative_symbol, is_ornament, is_wrapper_pair, sanitized_title};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;

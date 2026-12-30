@@ -3,6 +3,11 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("sequence_spec.rs");
+
 /// Monotonic sequence cursors keyed by opaque resource identity.
 #[derive(Debug, Default)]
 pub struct Sequences {
@@ -11,30 +16,45 @@ pub struct Sequences {
 
 impl Sequences {
     /// Issue the next sequence, never below the supplied durable floor.
+    // formal: core — Under the resource mutex, write the next reservation into this resource's entry. | sequence::next_log_sequence
     pub fn next(&self, resource_id: &str, durable_floor: u64) -> u64 {
         let mut issued = self.issued.lock().unwrap_or_else(|lock| lock.into_inner());
         let cursor = issued
             .entry(resource_id.to_owned())
             .or_insert(durable_floor);
-        *cursor = (*cursor).max(durable_floor).saturating_add(1);
+        *cursor = next_log_sequence(*cursor, durable_floor);
         *cursor
     }
 
     /// Observe a newly durable tail without moving a newer local reservation backwards.
+    // formal: core — Under the resource mutex, merge the durable tail into this resource's entry. | sequence::observe_log_sequence
     pub fn observe(&self, resource_id: &str, durable_tail: u64) -> u64 {
         let mut issued = self.issued.lock().unwrap_or_else(|lock| lock.into_inner());
         let cursor = issued.entry(resource_id.to_owned()).or_default();
-        *cursor = (*cursor).max(durable_tail);
+        *cursor = observe_log_sequence(*cursor, durable_tail);
         *cursor
     }
 
     /// Drop process-local state after the durable owner is gone.
+    // formal: no decision — Remove the entry at the supplied resource key under the mutex.
     pub fn forget(&self, resource_id: &str) {
         self.issued
             .lock()
             .unwrap_or_else(|lock| lock.into_inner())
             .remove(resource_id);
     }
+}
+
+// Rule — Issue one above the highest observed sequence or stay at the unsigned limit.
+#[cfg_attr(verus_keep_ghost, verus_spec(next => ensures next_log_sequence_rule(cursor, floor, next)))]
+pub fn next_log_sequence(cursor: u64, floor: u64) -> u64 {
+    cursor.max(floor).saturating_add(1)
+}
+
+// Rule — Observe the least sequence that covers both the issued cursor and durable tail.
+#[cfg_attr(verus_keep_ghost, verus_spec(observed => ensures observe_log_sequence_rule(cursor, tail, observed)))]
+pub fn observe_log_sequence(cursor: u64, tail: u64) -> u64 {
+    cursor.max(tail)
 }
 
 #[cfg(test)]

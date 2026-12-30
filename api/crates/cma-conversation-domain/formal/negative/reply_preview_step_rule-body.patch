@@ -1,0 +1,7 @@
+--- a/src/agent_reply_preview.rs
++++ b/src/agent_reply_preview.rs
+@@ -72,3 +72,3 @@
+     }
+-    let limit = if pending_space { 239 } else { 240 };
++    let limit = if pending_space { 240 } else { 240 };
+     if count >= limit {
