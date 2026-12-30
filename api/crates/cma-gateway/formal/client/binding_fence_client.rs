@@ -476,4 +476,30 @@ pub fn check_binding_preparation_index(state: BindingSafety, mut observed: Bindi
     assert(((actual is Ok) == binding_safety_flags(state).2) && ((actual is Err) ==> actual_refusal) && accepted is Ok && exact); // checks binding_preparation_index_rule with binding_fence_cases::check_binding_preparation_index in binding_documents::binding_safety_observes_only_exact_index_names
 }
 
+pub fn check_parent_fence(id: &str, revision: u64, schema: i64) {
+    let actual = parent_fence(id, revision, schema);
+    let exact = parent_fence("binding-one", 7, 11);
+    let refused = parent_fence("binding-one", 9_223_372_036_854_775_808, 11);
+    let ghost exact_projection = match actual {
+        Ok(plan) => plan.id@ == id@ && plan.expected_revision as int == revision as int
+            && plan.schema_version == schema && plan.advance == 1,
+        Err(message) => revision > 9_223_372_036_854_775_807u64
+            && message@ == "binding version exceeds the BSON integer range"@,
+    };
+    assert(exact_projection
+        && (exact matches Ok(plan) && plan.id@ == "binding-one"@ && plan.expected_revision == 7
+            && plan.schema_version == 11 && plan.advance == 1)
+        && (refused matches Err(message)
+            && message@ == "binding version exceeds the BSON integer range"@)); // checks parent_fence_rule with binding_fence_cases::check_parent_fence in binding_documents::binding_conversation_write_pins_admission_and_revision_fence
+}
+
+pub fn check_conversation_address(binding: &str, generation: u64, conversation: &str) {
+    let (parent, revision, child) = conversation_address(binding, generation, conversation);
+    let expected = conversation_address("binding-one", 700, "chat-one");
+    let other = conversation_address("chat-one", 700, "binding-one");
+    assert(parent@ == binding@ && revision == generation && child@ == conversation@
+        && expected.0@ == "binding-one"@ && expected.1 == 700 && expected.2@ == "chat-one"@
+        && expected.0@ != other.0@ && expected.2@ != other.2@); // checks conversation_address_rule with binding_fence_cases::check_conversation_address in binding_documents::binding_conversation_document_preserves_exact_partition_identity
+}
+
 }

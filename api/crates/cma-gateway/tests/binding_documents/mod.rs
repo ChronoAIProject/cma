@@ -270,11 +270,25 @@ fn binding_preparation_pins_authority_and_parent_fences() {
 #[test]
 fn binding_conversation_write_pins_admission_and_revision_fence() {
     use cma_gateway::binding_documents::{
-        conversation_requires_fresh_admission, conversation_save_documents,
+        conversation_requires_fresh_admission, conversation_save_documents, parent_fence_documents,
         ConversationSaveDocuments,
     };
     use layer2_core::sandbox::binding::BindingConversationState;
     use mongodb::bson::doc;
+
+    assert_eq!(
+        parent_fence_documents("binding-one", 7, 11).unwrap(),
+        (
+            doc! {"_id": "binding-one", "revision": 7_i64, "document_schema_version": 11_i64},
+            doc! {"$inc": {"admission_fence": 1_i64}},
+        )
+    );
+    assert_eq!(
+        parent_fence_documents("binding-one", 9_223_372_036_854_775_808, 11),
+        Err(SandboxStoreError::Corrupt(
+            "binding version exceeds the BSON integer range".into(),
+        )),
+    );
 
     for (state, admitted) in [
         (BindingConversationState::Provisioning, true),

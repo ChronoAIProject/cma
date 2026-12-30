@@ -1,13 +1,14 @@
 //! Encode binding MongoDB records and check their indexed identity on readback.
 use crate::rules::binding_fence_rules::{
-    binding_save_plan, conversation_fresh_admission, conversation_write_revision, BindingSavePlan,
-    ConversationAdmissionState, ConversationWrite,
+    binding_save_plan, conversation_address, conversation_fresh_admission,
+    conversation_write_revision, parent_fence, BindingSavePlan, ConversationAdmissionState,
+    ConversationWrite,
 };
 use crate::rules::binding_index::{check_index, IndexCheck};
 use cma_kit_mongo::{record_bson, signed};
 use layer2_core::sandbox::{
     binding::{
-        store::{binding_has_work, conversation_has_work, conversation_storage_key},
+        store::{binding_has_work, conversation_has_work, conversation_storage_key_for},
         BindingConversation, BindingConversationState, ConversationResetState, ProviderBinding,
     },
     store::SandboxStoreError,
@@ -68,11 +69,34 @@ pub fn conversation_document(
 ) -> Result<Document, SandboxStoreError> {
     value.validate().map_err(SandboxStoreError::Corrupt)?;
     Ok(
-        doc! {"_id": conversation_storage_key(value), "document_schema_version": document_schema_version,
+        doc! {"_id": conversation_record_key(value), "document_schema_version": document_schema_version,
         "binding_id": &value.binding_id, "generation": integer(value.generation)?, "conversation_id": &value.conversation_id,
         "revision": integer(value.revision)?, "pending": conversation_has_work(value),
         "record": record_bson(value).map_err(SandboxStoreError::Corrupt)?},
     )
+}
+
+// formal: blocked — Render the submitted child key. | Layer 2 uses Rust decimal formatting | rules::binding_fence_rules::conversation_address proves the exact binding, generation and conversation inputs. | binding_documents::binding_conversation_document_preserves_exact_partition_identity
+pub(super) fn conversation_record_key(value: &BindingConversation) -> String {
+    let (binding, generation, conversation) =
+        conversation_address(&value.binding_id, value.generation, &value.conversation_id);
+    conversation_storage_key_for(binding, generation, conversation)
+}
+
+/// Build the exact retained parent selector and admission increment.
+/// The caller applies it in the same session as the conversation write.
+// formal: blocked — Render the parent revision gate and increment to BSON. | mongodb::bson::doc! | rules::binding_fence_rules::parent_fence proves the retained identity, version, schema, range refusal and increment. | binding_documents::binding_conversation_write_pins_admission_and_revision_fence
+pub fn parent_fence_documents(
+    id: &str,
+    revision: u64,
+    schema: i64,
+) -> Result<(Document, Document), SandboxStoreError> {
+    let fence = parent_fence(id, revision, schema)
+        .map_err(|reason| SandboxStoreError::Corrupt(reason.into()))?;
+    Ok((
+        doc! {"_id": fence.id, "revision": fence.expected_revision, "document_schema_version": fence.schema_version},
+        doc! {"$inc": {"admission_fence": fence.advance}},
+    ))
 }
 
 /// Select the fresh-admission check for the existing conversation transaction.
@@ -112,7 +136,7 @@ pub fn conversation_save_documents(
     match conversation_write_revision(expected) {
         ConversationWrite::Insert => Ok(ConversationSaveDocuments::Insert(document)),
         ConversationWrite::Replace(revision) => Ok(ConversationSaveDocuments::Replace {
-            filter: doc! {"_id": conversation_storage_key(value), "revision": integer(revision)?},
+            filter: doc! {"_id": conversation_record_key(value), "revision": integer(revision)?},
             document,
         }),
     }
@@ -126,7 +150,7 @@ pub fn conversation_record(
     value.validate().map_err(SandboxStoreError::Corrupt)?;
     check_document_index(
         doc,
-        doc.get_str("_id").ok() == Some(conversation_storage_key(&value).as_str())
+        doc.get_str("_id").ok() == Some(conversation_record_key(&value).as_str())
             && doc.get_str("binding_id").ok() == Some(value.binding_id.as_str())
             && doc.get_str("conversation_id").ok() == Some(value.conversation_id.as_str()),
         value.revision,

@@ -4,6 +4,8 @@ use super::{
     binding_key_rules::unique_index,
 };
 
+use cma_kit_mongo::integer::signed_value;
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -554,4 +556,37 @@ pub fn check_association_index(state: BindingSafety) -> Result<(), &'static str>
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures binding_preparation_index_rule(state, result)))]
 pub fn check_preparation_index(state: BindingSafety) -> Result<(), &'static str> {
     unique_index(state.preparations)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct ParentFence<'a> {
+    pub id: &'a str,
+    pub expected_revision: i64,
+    pub schema_version: i64,
+    pub advance: i64,
+}
+
+/// Fence only the requested parent revision and increment its admission counter by one.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures parent_fence_rule(id, revision, schema, result)))]
+pub fn parent_fence(id: &str, revision: u64, schema: i64) -> Result<ParentFence<'_>, &'static str> {
+    let Some(expected_revision) = signed_value(revision) else {
+        return Err("binding version exceeds the BSON integer range");
+    };
+    Ok(ParentFence {
+        id,
+        expected_revision,
+        schema_version: schema,
+        advance: 1,
+    })
+}
+
+/// Both the parent read and composite child key use the submitted binding identity.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures conversation_address_rule(binding, generation, conversation, result)))]
+pub fn conversation_address<'a>(
+    binding: &'a str,
+    generation: u64,
+    conversation: &'a str,
+) -> (&'a str, u64, &'a str) {
+    (binding, generation, conversation)
 }

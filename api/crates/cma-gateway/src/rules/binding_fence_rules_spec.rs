@@ -250,4 +250,21 @@ pub open spec fn binding_index_observation_rule(previous: (bool, bool, bool), na
         && (!result.2 == (!previous.2 && observed != Some("binding_id_1_generation_1"@)))
 }
 
+pub open spec fn parent_fence_rule(
+    id: &str, revision: u64, schema: i64, result: Result<ParentFence, &str>,
+) -> bool {
+    match result {
+        Ok(fence) => fence.id@ == id@ && fence.expected_revision as int == revision as int
+            && fence.schema_version == schema && fence.advance == 1,
+        Err(reason) => revision > i64::MAX as u64
+            && reason@ == "binding version exceeds the BSON integer range"@,
+    }
+}
+
+pub open spec fn conversation_address_rule(
+    binding: &str, generation: u64, conversation: &str, result: (&str, u64, &str),
+) -> bool {
+    (result.0@, result.1, result.2@) == (binding@, generation, conversation@)
+}
+
 }

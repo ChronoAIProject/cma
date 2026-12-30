@@ -3,12 +3,16 @@ use super::{
     binding_driver_error, require_single_binding_match, require_unique_index, BindingFenceStore,
     FenceError,
 };
-use crate::binding_documents::{
-    conversation_requires_fresh_admission, conversation_save_documents, ConversationSaveDocuments,
+use crate::{
+    binding_documents::{
+        conversation_requires_fresh_admission, conversation_save_documents,
+        ConversationSaveDocuments,
+    },
+    rules::binding_fence_rules::conversation_address,
 };
 use layer2_core::sandbox::{
     binding::{
-        store::{conversation_storage_key, validate_conversation_write},
+        store::{conversation_storage_key_for, validate_conversation_write},
         BindingConversation, ProviderBinding,
     },
     store::SandboxStoreError,
@@ -28,7 +32,7 @@ pub trait ConversationWriteContext: Sync {
 
 impl BindingFenceStore<'_> {
     /// Fence the parent and apply the validated conversation in the same session.
-    // formal: blocked — Apply the conversation write in the caller's transaction. | mongodb::Collection, ClientSession, BSON and the Layer 2 aggregate validator | rules::binding_key_rules::unique_index proves the index refusal. rules::binding_fence_rules::conversation_fresh_admission, conversation_write_revision and binding_fence_matched prove the admission gate, revision selection and exact matched-count refusal. | binding_documents::binding_conversation_write_pins_admission_and_revision_fence
+    // formal: blocked — Apply the conversation write in the caller's transaction. | mongodb::Collection, ClientSession, BSON and the Layer 2 aggregate validator | rules::binding_key_rules::unique_index proves the index refusal. rules::binding_fence_rules::{parent_fence, conversation_address, conversation_fresh_admission, conversation_write_revision, binding_fence_matched} prove the parent gate, read identities, admission gate, revision selection and matched-count refusal. | binding_documents::binding_conversation_write_pins_admission_and_revision_fence
     pub async fn write_conversation(
         &self,
         binding_revision: u64,
@@ -38,7 +42,9 @@ impl BindingFenceStore<'_> {
         context: &impl ConversationWriteContext,
     ) -> Result<(), SandboxStoreError> {
         require_unique_index(self.associations_verified)?;
-        self.fence_parent(&next.binding_id, binding_revision, session)
+        let (binding_id, generation, conversation_id) =
+            conversation_address(&next.binding_id, next.generation, &next.conversation_id);
+        self.fence_parent(binding_id, binding_revision, session)
             .await
             .map_err(|error| match error {
                 FenceError::Domain(error) => error,
@@ -46,14 +52,14 @@ impl BindingFenceStore<'_> {
             })?;
         let binding = self
             .records
-            .find_one(doc! {"_id": &next.binding_id})
+            .find_one(doc! {"_id": binding_id})
             .session(&mut *session)
             .await
             .map_err(binding_driver_error)?
             .map(|row| context.decode_binding(row))
             .transpose()?
             .ok_or(SandboxStoreError::NotFound)?;
-        let key = conversation_storage_key(next);
+        let key = conversation_storage_key_for(binding_id, generation, conversation_id);
         let current = self
             .conversations
             .find_one(doc! {"_id": &key})

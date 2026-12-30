@@ -1,6 +1,6 @@
 //! Retained binding and conversation fences inside the caller's command transaction.
 use super::{binding_reset_input, require_single_binding_match, require_unique_index};
-use crate::binding_documents::integer;
+use crate::binding_documents::{integer, parent_fence_documents};
 use crate::rules::binding_fence_rules::binding_authority_start;
 use layer2_core::sandbox::{
     agent_io::{AgentCommandEnvelope, CommandReservation},
@@ -61,23 +61,17 @@ impl<'a> BindingFenceStore<'a> {
     }
 
     /// Increment the retained parent fence under the submitted revision and caller's session.
-    // Proof open — The exact matched-row gate is shared. The MongoDB BSON fields and driver response still need correspondence.
+    // formal: blocked — Increment the retained parent fence. | MongoDB Collection::update_one and ClientSession | rules::binding_fence_rules::{parent_fence, binding_fence_matched} prove the exact filter inputs, increment and single matched-row requirement. | binding_documents::binding_conversation_write_pins_admission_and_revision_fence
     pub async fn fence_parent(
         &self,
         id: &str,
         revision: u64,
         session: &mut ClientSession,
     ) -> Result<(), FenceError> {
+        let (filter, update) = parent_fence_documents(id, revision, self.schema_version)?;
         let result = self
             .records
-            .update_one(
-                doc! {
-                    "_id": id,
-                    "revision": integer(revision)?,
-                    "document_schema_version": self.schema_version,
-                },
-                doc! {"$inc": {"admission_fence": 1_i64}},
-            )
+            .update_one(filter, update)
             .session(&mut *session)
             .await?;
         require_single_binding_match(result.matched_count)?;
