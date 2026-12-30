@@ -7,6 +7,37 @@ include!("domain_config_decision_spec.rs");
 
 use crate::access_config_decision::{http_origin_valid, OriginParts};
 
+// Rule — Empty or absent legal terms publish no documents.
+#[cfg_attr(verus_keep_ghost, verus_spec(selected =>
+    ensures legal_terms_setting_rule(raw, selected),
+))]
+pub fn legal_terms_setting(raw: Option<&str>) -> Option<&str> {
+    let value = raw?;
+    let byte_count = value.len();
+    if byte_count == 0 {
+        None
+    } else {
+        Some(value)
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum TaskExperienceSource<'a> {
+    Default,
+    Configured { contents: &'a str },
+}
+
+// Rule — Only an absent task experience setting selects the default policy.
+#[cfg_attr(verus_keep_ghost, verus_spec(source =>
+    ensures task_experience_source_rule(raw, source),
+))]
+pub fn task_experience_source(raw: Option<&str>) -> TaskExperienceSource<'_> {
+    match raw {
+        None => TaskExperienceSource::Default,
+        Some(contents) => TaskExperienceSource::Configured { contents },
+    }
+}
+
 // Rule — Replica relay addresses are bounded HTTP(S) origins with a root path.
 #[cfg_attr(verus_keep_ghost, verus_spec(valid =>
     ensures replica_origin_rule(raw, parts, valid),

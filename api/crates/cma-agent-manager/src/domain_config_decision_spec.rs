@@ -1,5 +1,19 @@
 verus! {
 
+pub open spec fn legal_terms_setting_rule(raw: Option<&str>, selected: Option<&str>) -> bool {
+    match selected {
+        None => raw is None || raw->0.len() == 0,
+        Some(text) => raw is Some && text@ == raw->0@ && raw->0.len() > 0,
+    }
+}
+
+pub open spec fn task_experience_source_rule(raw: Option<&str>, source: TaskExperienceSource<'_>) -> bool {
+    match source {
+        TaskExperienceSource::Default => raw is None,
+        TaskExperienceSource::Configured { contents } => raw is Some && contents@ == raw->0@,
+    }
+}
+
 pub open spec fn replica_origin_rule(raw: &str, parts: &OriginParts<'_>, valid: bool) -> bool {
     valid == (raw.len() <= 2_048 && (parts.scheme@ == "http"@ || parts.scheme@ == "https"@)
         && parts.path@ == "/"@ && parts.host_present && parts.username_empty

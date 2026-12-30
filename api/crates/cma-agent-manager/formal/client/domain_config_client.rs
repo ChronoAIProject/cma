@@ -1,7 +1,35 @@
-use cma_agent_manager::{legal_terms_separators, replica_origin_valid, OriginParts};
+use cma_agent_manager::{
+    legal_terms_separators, legal_terms_setting, replica_origin_valid, task_experience_source,
+    OriginParts, TaskExperienceSource,
+};
 use vstd::prelude::*;
 
 verus! {
+
+pub fn check_legal_terms_setting(raw: Option<&str>) {
+    let chosen = legal_terms_setting(raw);
+    let missing = legal_terms_setting(None);
+    let empty = legal_terms_setting(Some(""));
+    let whitespace = legal_terms_setting(Some(" "));
+    let ghost present = raw is Some && raw->0.len() > 0;
+    assert((chosen is Some) == present && (present ==> chosen->0@ == raw->0@)); // checks legal_terms_setting_rule as legal_terms_setting_rule with domain_config_client::check_legal_terms_setting in domain_config_boundary::legal_terms_keep_field_order_and_error_precedence
+    proof {
+        reveal_strlit("");
+        reveal_strlit(" ");
+        assert(vstd::utf8::is_ascii_chars(" "@));
+        vstd::utf8::is_ascii_chars_encode_utf8(" "@);
+        assert(vstd::utf8::encode_utf8(" "@).len() == 1);
+    }
+    assert(missing.is_none() && empty.is_none() && whitespace == Some(" "));
+}
+
+pub fn check_task_experience_source(raw: Option<&str>) {
+    let selected = task_experience_source(raw);
+    let absent = task_experience_source(None);
+    let blank = task_experience_source(Some(""));
+    assert((selected is Default) == raw.is_none() && (raw is Some ==> selected->contents@ == raw->0@)); // checks task_experience_source_rule as task_experience_source_rule with domain_config_client::check_task_experience_source in domain_config_boundary::task_experience_stays_off_without_an_explicit_policy
+    assert(absent is Default && blank is Configured && blank->contents@ == ""@);
+}
 
 pub fn check_replica_origin(raw: &str, parts: &OriginParts<'_>) {
     let valid = replica_origin_valid(raw, parts);

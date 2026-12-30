@@ -6,15 +6,16 @@
 
 use layer2_core::legal_consent::LegalTerms;
 
-use crate::domain_config_decision::legal_terms_separators;
+use crate::domain_config_decision::{legal_terms_separators, legal_terms_setting};
 
 const KEY: &str = "CHRONO_LEGAL_TERMS";
 
-// formal: blocked — Read the optional setting and ask the lower LegalTerms type to validate the three fields. | domain_config_boundary::legal_terms_keep_field_order_and_error_precedence
+// formal: blocked — Read the setting through the lookup, apply legal_terms_setting and legal_terms_separators, then construct the lower LegalTerms type. | domain_config_boundary::legal_terms_keep_field_order_and_error_precedence
 pub fn from_lookup(
     lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
 ) -> Result<Option<LegalTerms>, String> {
-    let Some(value) = lookup(KEY)?.filter(|value| !value.is_empty()) else {
+    let configured = lookup(KEY)?;
+    let Some(value) = legal_terms_setting(configured.as_deref()) else {
         return Ok(None);
     };
     let Some((first, second)) = legal_terms_separators(value.as_bytes()) else {

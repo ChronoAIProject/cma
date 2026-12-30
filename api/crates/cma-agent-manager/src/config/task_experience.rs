@@ -1,15 +1,21 @@
 use layer2_core::sandbox::task_experience::TaskExperiencePolicy;
 use std::sync::Arc;
 
-// formal: blocked — Read the optional policy and hand supplied JSON to the lower type's Serde decoder. | domain_config_boundary::task_experience_stays_off_without_an_explicit_policy
+use crate::domain_config_decision::{task_experience_source, TaskExperienceSource};
+
+// formal: blocked — Read the optional policy and use task_experience_source before invoking the lower type's Serde decoder. | domain_config_boundary::task_experience_stays_off_without_an_explicit_policy
 pub fn from_lookup(
     lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
 ) -> Result<Arc<TaskExperiencePolicy>, String> {
-    match lookup("CHRONO_TASK_EXPERIENCE_POLICY")? {
-        None => Ok(Arc::default()),
-        Some(value) => serde_json::from_str(&value).map(Arc::new).map_err(|_| {
-            "CHRONO_TASK_EXPERIENCE_POLICY must be a valid bounded task experience policy".into()
-        }),
+    let configured = lookup("CHRONO_TASK_EXPERIENCE_POLICY")?;
+    match task_experience_source(configured.as_deref()) {
+        TaskExperienceSource::Default => Ok(Arc::default()),
+        TaskExperienceSource::Configured { contents } => {
+            serde_json::from_str(contents).map(Arc::new).map_err(|_| {
+                "CHRONO_TASK_EXPERIENCE_POLICY must be a valid bounded task experience policy"
+                    .into()
+            })
+        }
     }
 }
 
