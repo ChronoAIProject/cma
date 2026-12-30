@@ -9,7 +9,7 @@ pub fn check_removal_delay_rule(base: u128, attempts: u32) {
     let first = removal_delay_nanos(30_000_000_000, 0);
     assert(first == 30_000_000_000);
     let fourth = removal_delay_nanos(10_000_000_000, 4);
-    assert(fourth == 160_000_000_000); // checks removal_delay_rule with check_removal_delay_rule in retry_review::removal_delay_rule
+    assert(fourth == 160_000_000_000); // checks removal_delay_rule with retry_review::check_removal_delay_rule in retry_review::removal_delay_rule
     let capped = removal_delay_nanos(30_000_000_000, u32::MAX);
     assert(capped == 300_000_000_000);
 }
@@ -17,7 +17,7 @@ pub fn check_retry_minimum_rule(base: u128, attempts: u32) {
     let result = retry_minimum(base, attempts, true, true);
     assert(result >= 30_000_000_000 && result >= base);
     let held = retry_minimum(1_000_000_000, 0, true, true);
-    assert(held == 30_000_000_000); // checks retry_minimum_rule with check_retry_minimum_rule in retry_review::retry_minimum_rule
+    assert(held == 30_000_000_000); // checks retry_minimum_rule with retry_review::check_retry_minimum_rule in retry_review::retry_minimum_rule
     let normal = retry_minimum(1_000_000_000, 9, false, false);
     assert(normal == 1_000_000_000);
 }
@@ -25,7 +25,7 @@ pub fn check_apply_retry_floor_rule(floor: u128, proposed: Option<(u128,bool)>) 
     let decision = apply_retry_floor(floor, proposed);
     assert(decision.0 >= floor);
     let held = apply_retry_floor(30, Some((1, true)));
-    assert(held == (30, true)); // checks apply_retry_floor_rule with check_apply_retry_floor_rule in retry_review::apply_retry_floor_rule
+    assert(held == (30, true)); // checks apply_retry_floor_rule with retry_review::check_apply_retry_floor_rule in retry_review::apply_retry_floor_rule
     let disabled = apply_retry_floor(30, None);
     assert(disabled == (30, false));
 }
@@ -33,7 +33,7 @@ pub fn check_waiting_failure_rule(class: &str) {
     let result = waiting_failure(class);
     assert(result ==> class@ == "agent_parent_not_ready"@);
     let waiting = waiting_failure("agent_parent_not_ready");
-    assert(waiting); // checks waiting_failure_rule with check_waiting_failure_rule in retry_review::waiting_failure_rule
+    assert(waiting); // checks waiting_failure_rule with retry_review::check_waiting_failure_rule in retry_review::waiting_failure_rule
     let refused = waiting_failure("agent_runtime_unavailable");
     assert(!refused);
 }
@@ -43,7 +43,7 @@ pub fn check_manual_hold_rule(reason: &str, churn: bool) {
     let allowed = manual_hold("raced", true);
     assert(allowed);
     let refused = manual_hold("raced", false);
-    assert(!refused); // checks manual_hold_rule with check_manual_hold_rule in retry_review::manual_hold_rule
+    assert(!refused); // checks manual_hold_rule with retry_review::check_manual_hold_rule in retry_review::manual_hold_rule
 }
 pub fn check_diagnostic_identity_rule(bytes: usize, limit: usize, control_free: bool) {
     let result = diagnostic_identity(bytes, limit, control_free);
@@ -51,7 +51,7 @@ pub fn check_diagnostic_identity_rule(bytes: usize, limit: usize, control_free: 
     let allowed = diagnostic_identity(512, 512, true);
     assert(allowed);
     let refused = diagnostic_identity(512, 512, false);
-    assert(!refused); // checks diagnostic_identity_rule with check_diagnostic_identity_rule in retry_review::diagnostic_identity_rule
+    assert(!refused); // checks diagnostic_identity_rule with retry_review::check_diagnostic_identity_rule in retry_review::diagnostic_identity_rule
 }
 pub fn check_workspace_wait_retry_rule(prior: Option<u64>, candidate: u64) {
     let result = workspace_wait_retry(prior, candidate);
@@ -59,7 +59,7 @@ pub fn check_workspace_wait_retry_rule(prior: Option<u64>, candidate: u64) {
     let allowed = workspace_wait_retry(None, 7);
     assert(allowed == Some(7));
     let refused = workspace_wait_retry(Some(5), 7);
-    assert(refused.is_none()); // checks workspace_wait_retry_rule with check_workspace_wait_retry_rule in retry_review::workspace_wait_retry_rule
+    assert(refused.is_none()); // checks workspace_wait_retry_rule with retry_review::check_workspace_wait_retry_rule in retry_review::workspace_wait_retry_rule
 }
 pub fn check_workspace_wait_read_rule(revision: Option<u64>, continuation: u8) {
     let result = workspace_wait_read(revision, continuation);
@@ -67,7 +67,7 @@ pub fn check_workspace_wait_read_rule(revision: Option<u64>, continuation: u8) {
     let allowed = workspace_wait_read(Some(8), 0);
     assert(allowed == Some(8));
     let refused = workspace_wait_read(Some(8), 1);
-    assert(refused.is_none()); // checks workspace_wait_read_rule with check_workspace_wait_read_rule in retry_review::workspace_wait_read_rule
+    assert(refused.is_none()); // checks workspace_wait_read_rule with retry_review::check_workspace_wait_read_rule in retry_review::workspace_wait_read_rule
 }
 pub fn check_detail_flags_rule(not_applicable: bool, suppressed: bool) {
     let flags = detail_flags(not_applicable, suppressed);
@@ -75,7 +75,7 @@ pub fn check_detail_flags_rule(not_applicable: bool, suppressed: bool) {
     let retained = detail_flags(false, false);
     assert(retained == (true, false));
     let suppressed = detail_flags(false, true);
-    assert(suppressed == (false, true)); // checks detail_flags_rule with check_detail_flags_rule in retry_review::detail_flags_rule
+    assert(suppressed == (false, true)); // checks detail_flags_rule with retry_review::check_detail_flags_rule in retry_review::detail_flags_rule
 }
 pub fn check_store_detail_rule(discovery: bool, text: &str) {
     let result = store_detail(discovery, text);
@@ -83,7 +83,7 @@ pub fn check_store_detail_rule(discovery: bool, text: &str) {
     let retained = store_detail(true, "discovery deadline");
     assert(retained is DiscoveryDeadline);
     let suppressed = store_detail(false, "discovery deadline");
-    assert(suppressed is Suppressed); // checks store_detail_rule with check_store_detail_rule in retry_review::store_detail_rule
+    assert(suppressed is Suppressed); // checks store_detail_rule with retry_review::check_store_detail_rule in retry_review::store_detail_rule
 }
 pub fn check_ownership_detail_rule(acquire: bool, handoff: bool, text: &str) {
     let result = ownership_detail(acquire, handoff, text);
@@ -91,13 +91,13 @@ pub fn check_ownership_detail_rule(acquire: bool, handoff: bool, text: &str) {
     let retained = ownership_detail(false, true, "receiving runtime revocation failed");
     assert(retained is ReceiverRevocationUnconfirmed);
     let suppressed = ownership_detail(true, false, "receiving runtime revocation failed");
-    assert(suppressed is Suppressed); // checks ownership_detail_rule with check_ownership_detail_rule in retry_review::ownership_detail_rule
+    assert(suppressed is Suppressed); // checks ownership_detail_rule with retry_review::check_ownership_detail_rule in retry_review::ownership_detail_rule
 }
 pub fn check_hold_sample_reason_rule(reason: &str) {
     let result = hold_sample_reason(reason);
     assert(result == Some(HoldSampleReason::Conflict) ==> reason@ == "conflict"@);
     let recognized = hold_sample_reason("raced");
-    assert(recognized == Some(HoldSampleReason::Raced)); // checks hold_sample_reason_rule with check_hold_sample_reason_rule in retry_review::hold_sample_reason_rule
+    assert(recognized == Some(HoldSampleReason::Raced)); // checks hold_sample_reason_rule with retry_review::check_hold_sample_reason_rule in retry_review::hold_sample_reason_rule
     let unknown = hold_sample_reason("arbitrary detail");
     assert(unknown.is_none());
 }
@@ -105,7 +105,7 @@ pub fn check_agent_maintenance_rule(stopping: bool, deleting: bool) {
     let result = agent_maintenance(stopping, deleting);
     assert(!result ==> !stopping && !deleting);
     let admitted = agent_maintenance(false, true);
-    assert(admitted); // checks agent_maintenance_rule with check_agent_maintenance_rule in retry_review::agent_maintenance_rule
+    assert(admitted); // checks agent_maintenance_rule with retry_review::check_agent_maintenance_rule in retry_review::agent_maintenance_rule
     let refused = agent_maintenance(false, false);
     assert(!refused);
 }
@@ -113,7 +113,7 @@ pub fn check_sandbox_interactive_rule(provisioning: bool, reviving: bool) {
     let result = sandbox_interactive(provisioning, reviving);
     assert(result ==> provisioning || reviving);
     let admitted = sandbox_interactive(false, true);
-    assert(admitted); // checks sandbox_interactive_rule with check_sandbox_interactive_rule in retry_review::sandbox_interactive_rule
+    assert(admitted); // checks sandbox_interactive_rule with retry_review::check_sandbox_interactive_rule in retry_review::sandbox_interactive_rule
     let refused = sandbox_interactive(false, false);
     assert(!refused);
 }
@@ -121,7 +121,7 @@ pub fn check_schedule_outcome_rule(outcome: Option<ScheduleOutcome>) {
     let result = schedule_outcome(outcome, false);
     assert(result@ != "pacing_hold"@);
     let found = schedule_outcome(Some(ScheduleOutcome::Idle), true);
-    assert(found@ == "pacing_hold"@); // checks schedule_outcome_rule with check_schedule_outcome_rule in retry_review::schedule_outcome_rule
+    assert(found@ == "pacing_hold"@); // checks schedule_outcome_rule with retry_review::check_schedule_outcome_rule in retry_review::schedule_outcome_rule
     let error = schedule_outcome(None, true);
     assert(error@ == "error"@);
 }
@@ -129,7 +129,7 @@ pub fn check_store_outcome_rule(success: bool, unavailable: bool, corrupt: bool,
     let result = store_outcome(success, unavailable, corrupt, conflict);
     assert(result is Complete ==> success);
     let conflict = store_outcome(false, false, false, true);
-    assert(conflict is Conflict); // checks store_outcome_rule with check_store_outcome_rule in retry_review::store_outcome_rule
+    assert(conflict is Conflict); // checks store_outcome_rule with retry_review::check_store_outcome_rule in retry_review::store_outcome_rule
     let refused = store_outcome(false, false, false, false);
     assert(refused is Refused);
 }
@@ -137,7 +137,7 @@ pub fn check_loss_label_rule(kind: LossKind) {
     let result = loss_label(kind);
     assert(result@ == "error"@ ==> kind is Error);
     let superseded = loss_label(LossKind::Superseded);
-    assert(superseded@ == "superseded"@); // checks loss_label_rule with check_loss_label_rule in retry_review::loss_label_rule
+    assert(superseded@ == "superseded"@); // checks loss_label_rule with retry_review::check_loss_label_rule in retry_review::loss_label_rule
     let error = loss_label(LossKind::Error);
     assert(error@ == "error"@);
 }
