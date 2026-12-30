@@ -22,7 +22,7 @@ use uuid::Uuid;
 
 use crate::{
     rules::{
-        expiry_millis, has_send_capacity, plan_admin_send, preview_audience,
+        expiry_millis, has_send_capacity, notification_schema, plan_admin_send, preview_audience,
         resolve_command_replay, valid_direct_subject, valid_message_text, valid_send_key,
         AdminSend, Audience, AudienceCount, CommandIdentity, CommandOperation, CommandReplay,
         MAX_ITEMS_PER_AUDIENCE,
@@ -33,8 +33,6 @@ use crate::{
 mod records;
 use records::{command_key, preview_key, AdminItem, CommandRow, PreviewRow};
 
-const ITEMS: &str = "notifications";
-const COMMANDS: &str = "notification_commands";
 const ALLOCATOR: &str = "inbox_sequence";
 const PREVIEW_SECONDS: i64 = 600;
 const ITEM_SECONDS: i64 = 30 * 86400;
@@ -69,49 +67,53 @@ pub struct MongoNotifications {
 }
 
 /// Declarative indexes for the leased migration runner.
-// formal: no decision — Describe the fixed expiry and audience indexes of the owned collections.
+// formal: core — Render the exact collection and index definitions for MongoDB. | rules::notification_schema
 pub fn notification_indexes() -> [(&'static str, Vec<IndexModel>); 2] {
+    let schema = notification_schema();
     let ttl = IndexOptions::builder()
-        .expire_after(std::time::Duration::ZERO)
+        .expire_after(std::time::Duration::from_secs(schema.expire_after_seconds))
         .build();
+    let index = |fields: &[(&str, i32)]| {
+        IndexModel::builder()
+            .keys(
+                fields
+                    .iter()
+                    .map(|&(field, direction)| (field.to_owned(), direction.into()))
+                    .collect::<Document>(),
+            )
+            .build()
+    };
+    let mut expiry = index(&[schema.expiry]);
+    expiry.options = Some(ttl);
     [
         (
-            ITEMS,
+            schema.items,
             vec![
-                IndexModel::builder()
-                    .keys(doc! { "expires_at": 1 })
-                    .options(ttl.clone())
-                    .build(),
-                IndexModel::builder()
-                    .keys(doc! { "audience.kind": 1, "audience.value": 1, "position": -1 })
-                    .build(),
-                IndexModel::builder().keys(doc! { "sender": 1 }).build(),
+                expiry.clone(),
+                index(&schema.inbox),
+                index(&[schema.sender]),
             ],
         ),
         (
-            COMMANDS,
-            vec![
-                IndexModel::builder()
-                    .keys(doc! { "expires_at": 1 })
-                    .options(ttl)
-                    .build(),
-                IndexModel::builder().keys(doc! { "actor": 1 }).build(),
-                IndexModel::builder().keys(doc! { "recipient": 1 }).build(),
-            ],
+            schema.commands,
+            vec![expiry, index(&[schema.actor]), index(&[schema.recipient])],
         ),
     ]
 }
 
 impl MongoNotifications {
     /// Bind majority-durable handles. Index creation belongs to migrations.
-    // formal: no decision — Bind only the collection names owned by Notifications.
+    // formal: core — Use the schema's two collection names with the Mongo kit's majority handles. | rules::notification_schema
     pub fn new(database: &Database, authority: Arc<dyn AdminAuthority>) -> Self {
+        let schema = notification_schema();
+        let items = majority_collection::<AdminItem>(database, schema.items);
+        let previews = majority_collection::<PreviewRow>(database, schema.commands);
         Self {
             client: database.client().clone(),
-            items: majority_collection(database, ITEMS),
-            allocator: majority_collection(database, ITEMS),
-            previews: majority_collection(database, COMMANDS),
-            commands: majority_collection(database, COMMANDS),
+            allocator: items.clone_with_type(),
+            commands: previews.clone_with_type(),
+            items,
+            previews,
             authority,
         }
     }

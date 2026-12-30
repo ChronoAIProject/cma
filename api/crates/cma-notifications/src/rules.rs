@@ -5,6 +5,38 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("rules_spec.rs");
 
+/// Collection names and index fields shared by store construction and migrations.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct NotificationSchema {
+    pub items: &'static str,
+    pub commands: &'static str,
+    pub expiry: (&'static str, i32),
+    pub expire_after_seconds: u64,
+    pub inbox: [(&'static str, i32); 3],
+    pub sender: (&'static str, i32),
+    pub actor: (&'static str, i32),
+    pub recipient: (&'static str, i32),
+}
+
+/// Bind the collection handles and their migration index definitions to one schema.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures notification_schema_result(result)))]
+pub fn notification_schema() -> NotificationSchema {
+    NotificationSchema {
+        items: "notifications",
+        commands: "notification_commands",
+        expiry: ("expires_at", 1),
+        expire_after_seconds: 0,
+        inbox: [
+            ("audience.kind", 1),
+            ("audience.value", 1),
+            ("position", -1),
+        ],
+        sender: ("sender", 1),
+        actor: ("actor", 1),
+        recipient: ("recipient", 1),
+    }
+}
+
 /// One recipient or directory-observed users registered through a cutoff.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

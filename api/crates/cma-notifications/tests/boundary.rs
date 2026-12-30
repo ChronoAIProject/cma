@@ -1,5 +1,47 @@
 use cma_notifications::rules::*;
 use cma_notifications::service::{send_error, AdminAudience, SendError, StoreFailure};
+use cma_notifications::store::notification_indexes;
+
+#[test]
+fn notification_indexes_bind_exact_collections_and_order() {
+    let [(items, item_indexes), (commands, command_indexes)] = notification_indexes();
+    assert_eq!(
+        (items, commands),
+        ("notifications", "notification_commands")
+    );
+
+    let expected_items: [&[(&str, i32)]; 3] = [
+        &[("expires_at", 1)],
+        &[
+            ("audience.kind", 1),
+            ("audience.value", 1),
+            ("position", -1),
+        ],
+        &[("sender", 1)],
+    ];
+    let expected_commands: [&[(&str, i32)]; 3] =
+        [&[("expires_at", 1)], &[("actor", 1)], &[("recipient", 1)]];
+
+    for (indexes, expected) in [
+        (item_indexes, expected_items),
+        (command_indexes, expected_commands),
+    ] {
+        assert_eq!(indexes.len(), 3);
+        for (position, (index, fields)) in indexes.iter().zip(expected).enumerate() {
+            let actual: Vec<_> = index
+                .keys
+                .iter()
+                .map(|(field, direction)| (field.as_str(), direction.as_i32().unwrap()))
+                .collect();
+            assert_eq!(actual, fields);
+            let ttl = index
+                .options
+                .as_ref()
+                .and_then(|options| options.expire_after);
+            assert_eq!(ttl, (position == 0).then_some(std::time::Duration::ZERO));
+        }
+    }
+}
 
 #[test]
 fn admin_audience_keeps_the_recipient_and_exact_cutoff() {

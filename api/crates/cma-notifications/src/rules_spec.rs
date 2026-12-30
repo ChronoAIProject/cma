@@ -1,5 +1,25 @@
 verus! {
 
+pub open spec fn notification_schema_result(schema: NotificationSchema) -> bool {
+    &&& schema.items@ == "notifications"@
+    &&& schema.commands@ == "notification_commands"@
+    &&& schema.expiry.0@ == "expires_at"@
+    &&& schema.expiry.1 == 1
+    &&& schema.expire_after_seconds == 0
+    &&& schema.inbox@[0].0@ == "audience.kind"@
+    &&& schema.inbox@[0].1 == 1
+    &&& schema.inbox@[1].0@ == "audience.value"@
+    &&& schema.inbox@[1].1 == 1
+    &&& schema.inbox@[2].0@ == "position"@
+    &&& schema.inbox@[2].1 == -1
+    &&& schema.sender.0@ == "sender"@
+    &&& schema.sender.1 == 1
+    &&& schema.actor.0@ == "actor"@
+    &&& schema.actor.1 == 1
+    &&& schema.recipient.0@ == "recipient"@
+    &&& schema.recipient.1 == 1
+}
+
 pub open spec fn audience_member(audience: Audience<'_>, subject: &str, registration: Option<Registration<'_>>) -> bool {
     match audience {
         Audience::Direct(recipient) => recipient@ == subject@,

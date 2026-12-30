@@ -4,6 +4,19 @@ use vstd::prelude::*;
 
 verus! {
 
+pub fn check_notification_schema() {
+    let schema = notification_schema();
+    let ghost names = schema.items@ == "notifications"@ && schema.commands@ == "notification_commands"@;
+    let ghost expiry = schema.expiry.0@ == "expires_at"@ && schema.expiry.1 == 1 && schema.expire_after_seconds == 0;
+    let ghost inbox = schema.inbox@[0].0@ == "audience.kind"@ && schema.inbox@[0].1 == 1
+        && schema.inbox@[1].0@ == "audience.value"@ && schema.inbox@[1].1 == 1
+        && schema.inbox@[2].0@ == "position"@ && schema.inbox@[2].1 == -1;
+    let ghost reverse = schema.sender.0@ == "sender"@ && schema.sender.1 == 1
+        && schema.actor.0@ == "actor"@ && schema.actor.1 == 1
+        && schema.recipient.0@ == "recipient"@ && schema.recipient.1 == 1;
+    assert(names && expiry && inbox && reverse); // checks notification_schema_result with notifications::check_notification_schema in notification_indexes_bind_exact_collections_and_order
+}
+
 pub fn check_admin_audience_encoding(recipient: String) {
     let ghost expected = recipient@;
     let direct = AdminAudience::Direct(recipient);
