@@ -34,6 +34,7 @@ fn fixture() -> SandboxHierarchyRecord {
     agent.deleted_at = Some(NOW.into());
     agent.work = AgentWorkState::settled(NOW.into());
     SandboxHierarchyRecord {
+        credential_renewal_requires_approval: false,
         sandbox: parent,
         workspaces: vec![workspace],
         worktrees: vec![worktree],

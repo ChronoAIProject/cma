@@ -12,6 +12,9 @@ use cma_am_mongo_primitives::guarded::{
 use layer2_core::sandbox::{RuntimeBinding, SandboxCredentialAuthority, SandboxEventKind};
 use mongodb::ClientSession;
 
+mod renewal;
+pub(in crate::store) use renewal::{read_renewal_notice, renewal_due};
+
 pub(in crate::store) fn active_grant_filter(
     sandbox: &Sandbox,
     grant: &CredentialMaintenanceGrant,
@@ -92,6 +95,7 @@ impl MongoSandboxStore {
                 doc! { "$expr": { "$and": [
                     { "$gt": [grant.lease_until_ms, { "$toLong": "$$NOW" }] },
                     { "$lte": [grant.lease_until_ms, { "$add": [{ "$toLong": "$$NOW" }, 15_000_i64] }] },
+                    renewal_due(),
                     { "$lte": [
                         { "$ifNull": ["$credential_maintenance.lease_until_ms", 0_i64] },
                         { "$toLong": "$$NOW" },
@@ -296,7 +300,7 @@ impl MongoSandboxStore {
                     "record.updated_at": &next.updated_at,
                     "record.credential": encoded(&next.credential).map_err(domain)?,
                 },
-                "$unset": { "credential_maintenance": "" },
+                "$unset": { "credential_maintenance": "", "credential_renewal": "" },
             },
         )
         .await

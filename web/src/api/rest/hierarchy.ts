@@ -160,6 +160,7 @@ export function workspaceSummary(value: Wire.WorkspaceSummary): WorkspaceSummary
 export function sandboxDetail(value: Wire.SandboxDetail): SandboxDetail {
   return {
     ...sandboxSummary(value),
+    credentialRenewalRequiresApproval: value.credential_renewal_requires_approval,
     agentProvider: value.agent_provider,
     modelAccess: value.model_access,
     nyxidServices: value.nyxid_services,

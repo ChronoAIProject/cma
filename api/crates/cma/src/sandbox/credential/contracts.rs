@@ -179,6 +179,10 @@ pub(crate) trait SandboxCredentialCustody: Send + Sync {
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum CredentialError {
+    #[error("Sandbox service access needs owner approval")]
+    RenewalApprovalRequired,
+    #[error("Sandbox service renewal authority could not be verified")]
+    RenewalAuthorityUnavailable,
     #[error("verified owner reauthorization is required")]
     OwnerReauthorization {
         previous: layer2_core::sandbox::RetirementAuthorityVersion,
@@ -202,6 +206,11 @@ pub(crate) struct RetirementAuthorityObservation {
     pub consent_scope: [u8; 32],
 }
 
+pub(crate) struct MaintenanceOwnerToken {
+    pub(crate) value: SecretValue,
+    pub(crate) expired_api_approval_ms: Option<i64>,
+}
+
 #[async_trait::async_trait]
 pub(crate) trait OwnerTokenSource: Send + Sync {
     async fn retirement_baseline(
@@ -221,6 +230,30 @@ pub(crate) trait OwnerTokenSource: Send + Sync {
         Ok(None)
     }
     async fn token_for(&self, owner: &SubjectId) -> Result<Option<SecretValue>, String>;
+    async fn maintenance_owner_token(
+        &self,
+        sandbox: &Sandbox,
+    ) -> Result<MaintenanceOwnerToken, CredentialError> {
+        Ok(MaintenanceOwnerToken {
+            value: self
+                .token_for_sandbox(sandbox)
+                .await
+                .map_err(CredentialError::Unavailable)?
+                .ok_or(CredentialError::RenewalApprovalRequired)?,
+            expired_api_approval_ms: None,
+        })
+    }
+
+    async fn require_renewal_scope(
+        &self,
+        _sandbox: &Sandbox,
+        _token: &SecretValue,
+        _approval_ms: i64,
+        _required: &std::collections::BTreeSet<layer2_core::ServiceId>,
+    ) -> Result<(), CredentialError> {
+        Err(CredentialError::RenewalApprovalRequired)
+    }
+
     async fn token_for_sandbox(&self, sandbox: &Sandbox) -> Result<Option<SecretValue>, String> {
         self.token_for(&sandbox.owner).await
     }

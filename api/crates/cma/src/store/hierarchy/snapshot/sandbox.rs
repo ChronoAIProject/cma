@@ -16,9 +16,14 @@ pub(super) async fn read<R: AgentReader>(
         return Ok(None);
     };
     let sandbox = read_sandbox(&document)?;
+    let credential_renewal_requires_approval =
+        crate::store::work_schema::credential_maintenance::read_renewal_notice(
+            &document, &sandbox,
+        )?;
     if snapshot && store.sandbox_batched_reads {
         if let Some(children) = batched::read::<R>(store, id, session).await? {
             return Ok(Some(SandboxHierarchyRecord {
+                credential_renewal_requires_approval,
                 sandbox,
                 workspaces: children.workspaces,
                 worktrees: children.worktrees,
@@ -56,6 +61,7 @@ pub(super) async fn read<R: AgentReader>(
         agents.push(R::read(&cursor.deserialize_current()?)?);
     }
     Ok(Some(SandboxHierarchyRecord {
+        credential_renewal_requires_approval,
         sandbox,
         workspaces,
         worktrees,

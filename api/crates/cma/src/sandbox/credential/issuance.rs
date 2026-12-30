@@ -284,7 +284,24 @@ impl ManagedSandboxCredentials {
                 "provided credential is absent from custody".into(),
             ));
         }
-        let token = self.owner_token(sandbox).await?;
+        let active_maintenance = matches!(
+            &grant,
+            IssuanceGrant::Admitted {
+                fence: CredentialIssuanceFence::Active(_),
+                ..
+            }
+        );
+        let MaintenanceOwnerToken {
+            value: token,
+            expired_api_approval_ms,
+        } = if active_maintenance {
+            self.tokens.maintenance_owner_token(sandbox).await?
+        } else {
+            MaintenanceOwnerToken {
+                value: self.owner_token(sandbox).await?,
+                expired_api_approval_ms: None,
+            }
+        };
         // All safe preparation failures occur before any durable intent. A
         // successor may repeat preparation, but cannot repeat a possible POST.
         let services = sandbox.credential.effective_reaches();
@@ -296,6 +313,12 @@ impl ManagedSandboxCredentials {
         let selection = sandbox.credential.selected_connection();
         let initial = sandbox.credential.selected_repository_connection();
         let requirement = initial.map(|connection| connection.requirement);
+        let prepare_error = |error| match error {
+            KeyIssuerError::Refused(401 | 403) if active_maintenance => {
+                CredentialError::RenewalApprovalRequired
+            }
+            error => classify_issuer(error),
+        };
         let (prepared, github_route) = if let Some(selection) = selection {
             if selection.service.as_str() != crate::trigger::GITHUB_SERVICE {
                 return Err(CredentialError::Security(
@@ -365,7 +388,7 @@ impl ManagedSandboxCredentials {
                     },
                 )
                 .await
-                .map_err(classify_issuer)?;
+                .map_err(prepare_error)?;
             if let (Some(requirement), Some(initial)) =
                 (requirement, sandbox.credential.source.initial_connection())
             {
@@ -393,10 +416,21 @@ impl ManagedSandboxCredentials {
                 .issuer
                 .prepare_mint(&operation_id, &sandbox.owner, token.expose(), &services)
                 .await
-                .map_err(classify_issuer)?;
+                .map_err(prepare_error)?;
             (prepared, None)
         };
         let owner_authority = self.issuance_owner_authority(sandbox, &token).await;
+        if let Some(approval_ms) = expired_api_approval_ms {
+            let required = prepared
+                .allowed_service_ids()
+                .iter()
+                .cloned()
+                .map(ServiceId::new)
+                .collect();
+            self.tokens
+                .require_renewal_scope(sandbox, &token, approval_ms, &required)
+                .await?;
+        }
         let intent = CredentialIssuance {
             operation_id,
             sandbox_id: sandbox.id.clone(),

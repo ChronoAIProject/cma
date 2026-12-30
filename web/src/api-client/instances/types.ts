@@ -104,6 +104,7 @@ export const workspaceSummary = object({
 export type WorkspaceSummary = Output<typeof workspaceSummary>;
 export const sandboxDetail = object({
   ...sandboxFields,
+  credential_renewal_requires_approval: optional(boolean),
   ...counts,
   agent_provider: optional(enumeration('codex')),
   model_access: optional(modelAccess),

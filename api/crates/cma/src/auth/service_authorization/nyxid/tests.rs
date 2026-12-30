@@ -13,6 +13,7 @@ use serde_json::{json, Value};
 use tokio::sync::Mutex;
 
 mod relogin;
+mod renewal;
 mod resource_path;
 
 const DRIVE: &str = "00000000-0000-4000-8000-000000000001";
@@ -26,6 +27,8 @@ struct Peer {
     identity: Mutex<Value>,
     retained_identity: Mutex<Value>,
     exchanged_access: Mutex<String>,
+    people: Mutex<Value>,
+    mints: Mutex<Vec<Value>>,
 }
 struct Fixture {
     auth: Arc<AuthState>,
@@ -96,6 +99,8 @@ impl Fixture {
             identity: Mutex::new(verified_identity.clone()),
             retained_identity: Mutex::new(verified_identity),
             exchanged_access: Mutex::new("exchanged-fixture".into()),
+            people: Mutex::new(json!([{"subject":"owner","active":true}])),
+            mints: Mutex::new(Vec::new()),
         });
         let app =
             Router::new()
@@ -110,6 +115,35 @@ impl Fixture {
                     get(|| async { Json(json!({"sub":"owner"})) }),
                 )
                 .route("/oauth/introspect", post(introspect))
+                .route(
+                    "/oauth/organization-memberships",
+                    post(|State(peer): State<Arc<Peer>>, Json(body): Json<Value>| async move {
+                        assert_eq!(body["people"], json!(["owner"]));
+                        Json(json!({"people": peer.people.lock().await.clone()}))
+                    }),
+                )
+                .route(
+                    "/api/v1/api-keys/scope-plan",
+                    post(|headers: axum::http::HeaderMap, Json(body): Json<Value>| async move {
+                        assert_eq!(headers["authorization"], "Bearer retained-fixture");
+                        Json(cma_auth::auth::keys::scope_plan_fixture("owner", &body, &[]))
+                    }),
+                )
+                .route(
+                    "/api/v1/api-keys",
+                    post(|State(peer): State<Arc<Peer>>, headers: axum::http::HeaderMap, Json(body): Json<Value>| async move {
+                        assert_eq!(headers["authorization"], "Bearer retained-fixture");
+                        let response = json!({
+                            "id":"sandbox-renewal-key","full_key":"fixture-value",
+                            "scopes":body["scopes"], "state_version":1,
+                            "allowed_service_ids":body["allowed_service_ids"],
+                            "allowed_node_ids":body["allowed_node_ids"],
+                            "allow_all_services":false, "allow_all_nodes":false
+                        });
+                        peer.mints.lock().await.push(body);
+                        Json(response)
+                    }),
+                )
                 .route("/api/v1/users/me/consents", get(consents))
                 .route(
                     "/api/v1/user-services",

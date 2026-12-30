@@ -51,6 +51,13 @@ export function SandboxAlerts({
       </Presence>
       <SandboxRecoveryNotice sandbox={sandbox} stale={stale} />
       <Presence>
+        {sandbox.credentialRenewalRequiresApproval === true ? (
+          <Alert tone="warning" title="Review this Sandbox’s service access">
+            Approve the services this Sandbox needs so its access can be renewed.
+          </Alert>
+        ) : null}
+      </Presence>
+      <Presence>
         {failed && !sandboxRecoveryFailed(sandbox) ? (
           <Alert tone="error" title="Your sandbox needs attention.">
             {environmentFailureGuidance(sandbox.failure?.class)}

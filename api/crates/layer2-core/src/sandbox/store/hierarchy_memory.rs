@@ -89,6 +89,7 @@ impl HierarchyReadStore for InMemorySandboxStore {
             return Ok(None);
         };
         Ok(Some(SandboxHierarchyRecord {
+            credential_renewal_requires_approval: false,
             sandbox,
             workspaces: state
                 .workspaces

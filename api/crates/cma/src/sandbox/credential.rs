@@ -62,6 +62,34 @@ impl ManagedSandboxCredentials {
             })
     }
 
+    pub(crate) async fn revoke_for_maintenance(
+        &self,
+        sandbox: &Sandbox,
+        debt: &layer2_core::sandbox::SandboxRevokeDebt,
+    ) -> Result<(), CredentialError> {
+        if !sandbox.credential.revoke_debt.contains(debt) {
+            return Err(CredentialError::Uncertain);
+        }
+        let authority = self.tokens.maintenance_owner_token(sandbox).await?;
+        if let Some(approval_ms) = authority.expired_api_approval_ms {
+            self.tokens
+                .require_renewal_scope(
+                    sandbox,
+                    &authority.value,
+                    approval_ms,
+                    &std::collections::BTreeSet::new(),
+                )
+                .await?;
+        }
+        self.issuer
+            .revoke(&debt.provider_key_id, authority.value.expose())
+            .await
+            .map_err(|error| match error {
+                KeyIssuerError::Refused(401 | 403) => CredentialError::RenewalApprovalRequired,
+                error => classify_issuer(error),
+            })
+    }
+
     #[cfg(test)]
     async fn settle_queued(&self, sandbox: &Sandbox) -> Result<(), CredentialError> {
         let revocations = self

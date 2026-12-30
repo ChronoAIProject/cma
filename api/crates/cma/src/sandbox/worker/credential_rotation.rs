@@ -233,11 +233,30 @@ impl SandboxWorker {
         let duration = Duration::from_millis(u64::try_from(remaining).unwrap_or(0));
         let work = async {
             if let Some(cleanup) = cleanup {
-                self.dependencies
-                    .credentials
-                    .revoke(sandbox, &cleanup.provider_key_id)
-                    .await
-                    .map_err(unavailable)?;
+                let result = match self.managed_maintenance.get() {
+                    Some(issuer) => {
+                        use crate::sandbox::legacy_credentials::SandboxCredentialProvenance;
+                        store
+                            .require_ordinary(&sandbox.id)
+                            .await
+                            .map_err(unavailable)?;
+                        issuer
+                            .credentials
+                            .revoke_for_maintenance(sandbox, cleanup)
+                            .await
+                    }
+                    None => {
+                        self.dependencies
+                            .credentials
+                            .revoke(sandbox, &cleanup.provider_key_id)
+                            .await
+                    }
+                };
+                if let Err(error) = result {
+                    return self
+                        .defer_credential_renewal(store, sandbox, &grant, error, placement_current)
+                        .await;
+                }
                 if !placement_current() {
                     return Ok(false);
                 }
@@ -277,11 +296,24 @@ impl SandboxWorker {
                 if !placement_current() {
                     return Ok(false);
                 }
-                let material = issuer
+                let material = match issuer
                     .credentials
                     .issue_for_maintenance(&issuer.custody, sandbox, &grant, now)
                     .await
-                    .map_err(unavailable)?;
+                {
+                    Ok(material) => material,
+                    Err(error) => {
+                        return self
+                            .defer_credential_renewal(
+                                store,
+                                sandbox,
+                                &grant,
+                                error,
+                                placement_current,
+                            )
+                            .await
+                    }
+                };
                 if !placement_current()
                     || !material_matches(sandbox, &material.authority, &material)
                 {
@@ -353,6 +385,29 @@ impl SandboxWorker {
             Ok(result) => result,
             Err(_) => Ok(false),
         }
+    }
+    async fn defer_credential_renewal(
+        &self,
+        store: &MongoSandboxStore,
+        sandbox: &Sandbox,
+        grant: &CredentialMaintenanceGrant,
+        error: crate::sandbox::CredentialError,
+        placement_current: &(dyn Fn() -> bool + Sync),
+    ) -> Result<bool, SandboxStoreError> {
+        use crate::sandbox::CredentialError;
+        let notice = match error {
+            CredentialError::RenewalApprovalRequired | CredentialError::ServiceNotGranted(_) => {
+                true
+            }
+            CredentialError::RenewalAuthorityUnavailable => false,
+            error => return Err(unavailable(error)),
+        };
+        if placement_current() {
+            store
+                .defer_credential_renewal(sandbox, grant, notice)
+                .await?;
+        }
+        Ok(false)
     }
 }
 

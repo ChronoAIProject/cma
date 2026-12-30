@@ -50,6 +50,20 @@ it('keeps arbitrary provisioning failure fields out of the page', () => {
   );
 });
 
+it('shows service approval while a Sandbox key renewal is on hold', () => {
+  render(
+    <SandboxAlerts
+      sandbox={{ ...sandboxFixture('active'), credentialRenewalRequiresApproval: true }}
+      heading={{ current: null }}
+      pollError={false}
+      stale={false}
+    />,
+  );
+  expect(screen.getByRole('alert')).toHaveTextContent(
+    'Approve the services this Sandbox needs so its access can be renewed.',
+  );
+});
+
 function scan(root: HTMLElement, needle: string) {
   const kinds = new Set<string>();
   if (root.textContent?.includes(needle)) kinds.add('text');
