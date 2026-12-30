@@ -751,6 +751,7 @@ dependencies = [
 name = "cma-core-store"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "cma-kit-mongo",
  "futures-util",
  "layer2-core",
