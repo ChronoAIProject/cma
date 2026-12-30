@@ -44,7 +44,6 @@ const EXTERNAL_LIMIT: usize = 16;
 const POLL_PERIOD: Duration = Duration::from_secs(1);
 const IDLE_POLL_PERIOD: Duration = Duration::from_secs(10);
 const LATE_MINT_PATROL_PERIOD: Duration = Duration::from_secs(10);
-const HOME_GC_FAST_POLL_ATTEMPTS: u64 = 30;
 const PASS_DRAIN_TIMEOUT: Duration = Duration::from_secs(3);
 
 pub(crate) struct OutboxDependencies {
@@ -417,8 +416,11 @@ async fn dispatch(
         | DebtPayload::MigratedHome(_) => match deps.home_release.settle(row, claim, current).await
         {
             Ok(result) => Ok(DispatchOutcome::Finish(result)),
-            Err(HomeReleaseFailure::Retry(AttemptError::Unavailable))
-                if row.attempts < HOME_GC_FAST_POLL_ATTEMPTS =>
+            Err(HomeReleaseFailure::Retry(error))
+                if cma_sandbox_ops::pool_cleanup_rules::pool_cleanup_fast_retry(
+                    error == AttemptError::Unavailable,
+                    row.attempts,
+                ) =>
             {
                 Ok(fast_poll_retry())
             }
@@ -439,8 +441,11 @@ async fn dispatch(
                 PoolClaimCleanupOutcome::AlreadySettledInTx(disposition) => {
                     Ok(DispatchOutcome::AlreadySettledInTx(disposition))
                 }
-                PoolClaimCleanupOutcome::Retry(AttemptError::Unavailable)
-                    if row.attempts < HOME_GC_FAST_POLL_ATTEMPTS =>
+                PoolClaimCleanupOutcome::Retry(error)
+                    if cma_sandbox_ops::pool_cleanup_rules::pool_cleanup_fast_retry(
+                        error == AttemptError::Unavailable,
+                        row.attempts,
+                    ) =>
                 {
                     Ok(fast_poll_retry())
                 }

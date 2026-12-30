@@ -1,0 +1,5 @@
+--- a/src/pool_cleanup_rules.rs
++++ b/src/pool_cleanup_rules.rs
+@@ -96 +96 @@
+-        CheckpointWrite::Recorded if first => CleanupAfterCheckpoint::RetryProvider,
++        CheckpointWrite::Recorded if first || matches!(write, CheckpointWrite::Recorded) => CleanupAfterCheckpoint::RetryProvider,

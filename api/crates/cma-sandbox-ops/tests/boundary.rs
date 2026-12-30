@@ -1531,3 +1531,6 @@ mod outbox_worker;
 
 #[path = "boundary/outbox_metrics.rs"]
 mod outbox_metrics;
+
+#[path = "boundary/pool_cleanup.rs"]
+mod pool_cleanup;

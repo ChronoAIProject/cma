@@ -39,6 +39,8 @@ pub mod outbox_metrics;
 pub mod outbox_rules;
 pub mod ownership_retry_hint;
 pub mod policy;
+pub mod pool_cleanup;
+pub mod pool_cleanup_rules;
 pub mod provenance_backfill;
 pub mod provenance_backfill_rules;
 pub mod reconciliation_binding_holds;

@@ -1,0 +1,5 @@
+--- a/src/pool_cleanup_rules_spec.rs
++++ b/src/pool_cleanup_rules_spec.rs
+@@ -7 +7 @@
+-        Err(GuardRefusal::Identity) => sandbox_origin && (!required_valid || (exact_sandbox && owner_ok && !optional_valid)),
++        Err(GuardRefusal::Identity) => sandbox_origin && (!required_valid || (exact_sandbox && !optional_valid)),

@@ -2054,6 +2054,63 @@ items = [
     "outbox_rules::outbox_poll_seconds",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify the exact warm-pool cleanup guard and sequence durable checkpoint, provider absence and settlement."
+items = [
+    "pool_cleanup",
+    "pool_cleanup::cleanup",
+    "pool_cleanup::CleanupPort",
+    "pool_cleanup::CleanupPort::Checkpoint",
+    "pool_cleanup::CleanupPort::Commit",
+    "pool_cleanup::CleanupPort::observe",
+    "pool_cleanup::CleanupPort::checkpoint",
+    "pool_cleanup::CleanupPort::before_settle",
+    "pool_cleanup::CleanupPort::settle",
+    "pool_cleanup::CleanupObservation",
+    "pool_cleanup::CleanupObservation::Absent::0",
+    "pool_cleanup::CleanupObservation::Absent",
+    "pool_cleanup::CleanupObservation::NeedsCheckpoint::0",
+    "pool_cleanup::CleanupObservation::NeedsCheckpoint",
+    "pool_cleanup::CleanupObservation::Retry",
+    "pool_cleanup::CleanupObservation::Rejected",
+    "pool_cleanup::CleanupOutcome",
+    "pool_cleanup::CleanupOutcome::Committed::0",
+    "pool_cleanup::CleanupOutcome::Committed",
+    "pool_cleanup::CleanupOutcome::Retry",
+    "pool_cleanup::CleanupOutcome::Invalid",
+    "pool_cleanup::CleanupOutcome::Rejected",
+    "pool_cleanup::CleanupOutcome::Superseded",
+    "pool_cleanup::CleanupOutcome::CustodyLost",
+    "pool_cleanup_rules",
+    "pool_cleanup_rules::GuardRefusal",
+    "pool_cleanup_rules::GuardRefusal::Origin",
+    "pool_cleanup_rules::GuardRefusal::Identity",
+    "pool_cleanup_rules::GuardRefusal::Sandbox",
+    "pool_cleanup_rules::GuardRefusal::Owner",
+    "pool_cleanup_rules::PoolClaimIdentity",
+    "pool_cleanup_rules::PoolClaimIdentity::claim_key",
+    "pool_cleanup_rules::PoolClaimIdentity::pool_id",
+    "pool_cleanup_rules::PoolClaimIdentity::claim_name",
+    "pool_cleanup_rules::PoolClaimIdentity::sandbox_id",
+    "pool_cleanup_rules::PoolClaimIdentity::prepared",
+    "pool_cleanup_rules::CheckpointWrite",
+    "pool_cleanup_rules::CheckpointWrite::Recorded",
+    "pool_cleanup_rules::CheckpointWrite::Unavailable",
+    "pool_cleanup_rules::CheckpointWrite::Invalid",
+    "pool_cleanup_rules::CheckpointWrite::Superseded",
+    "pool_cleanup_rules::CleanupAfterCheckpoint",
+    "pool_cleanup_rules::CleanupAfterCheckpoint::RetryProvider",
+    "pool_cleanup_rules::CleanupAfterCheckpoint::RetryLater",
+    "pool_cleanup_rules::CleanupAfterCheckpoint::Invalid",
+    "pool_cleanup_rules::CleanupAfterCheckpoint::Superseded",
+    "pool_cleanup_rules::pool_guard_payload",
+    "pool_cleanup_rules::pool_guard_replay",
+    "pool_cleanup_rules::pool_guard_adopted",
+    "pool_cleanup_rules::pool_cleanup_checkpoint",
+    "pool_cleanup_rules::pool_cleanup_fast_retry",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Leave durable custody, claim admission, transactional publication, receiver ownership, provider implementations and API projections in their owning packages."

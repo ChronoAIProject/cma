@@ -777,3 +777,6 @@ mod provenance_client;
 
 #[path = "outbox_client.rs"]
 mod outbox_client;
+
+#[path = "pool_cleanup_client.rs"]
+mod pool_cleanup_client;
