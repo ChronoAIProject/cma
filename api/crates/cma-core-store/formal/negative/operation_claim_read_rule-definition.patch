@@ -1,0 +1,6 @@
+--- a/src/sandbox_storage/operation_claim_spec.rs
++++ b/src/sandbox_storage/operation_claim_spec.rs
+@@ -20,3 +20,2 @@
+         &&& result.phase == phase && !result.require_live_lease
+-        &&& result.retry_due_at == now
+         &&& result.terminated_member == (if policy is TerminatedOwner { Some(current_member) } else { None })

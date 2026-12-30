@@ -6,8 +6,12 @@ use crate::telemetry::work::lifecycle::{Transaction, TransactionOutcome, Transac
 use cma_am_mongo_primitives::guarded::{
     check_fence, preempt_with_known_fence, FenceCheck, PreemptionOutcome,
 };
+use cma_core_store::sandbox_storage::operation_claim::{
+    operation_claim_admission, operation_claim_read, operation_claim_successor, ClaimAdmission,
+    ClaimEpoch, ClaimLeaseRead, ClaimPolicy,
+};
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
-use mongodb::bson::{self, Document};
+use mongodb::bson::{self, Bson, Document};
 use mongodb::options::{ReadConcern, ReadPreference, WriteConcern};
 
 use super::super::atomic_retire::guard_error;
@@ -17,13 +21,6 @@ use super::super::sandbox_save::operation_phase::{
 
 mod takeover_guards;
 pub(crate) use takeover_guards::LostIssuance;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ClaimPolicy {
-    Expired,
-    TerminatedOwner,
-    Unclaimed,
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum OwnedLeaseRenewal {
@@ -66,9 +63,6 @@ impl MongoSandboxPhases<'_> {
         member: &str,
         epoch: u64,
     ) -> Result<Confirmed<OperationContext>, SandboxStoreError> {
-        if member == ctx.lease.owner_member {
-            return Ok(Confirmed::Superseded);
-        }
         self.claim_operation_with_policy(ctx, member, epoch, ClaimPolicy::TerminatedOwner)
             .await
     }
@@ -82,9 +76,6 @@ impl MongoSandboxPhases<'_> {
         member: &str,
         epoch: u64,
     ) -> Result<Confirmed<OperationContext>, SandboxStoreError> {
-        if ctx.lease.owner_member != "unclaimed" || member == "unclaimed" {
-            return Ok(Confirmed::Superseded);
-        }
         self.claim_operation_with_policy(ctx, member, epoch, ClaimPolicy::Unclaimed)
             .await
     }
@@ -273,6 +264,7 @@ impl MongoSandboxPhases<'_> {
         }
     }
 
+    // formal: open — The claim admission rule fixes refusal order before the MongoDB transaction. The retry and readback choices still need linked checks.
     async fn claim_operation_with_policy(
         &self,
         ctx: &OperationContext,
@@ -280,14 +272,20 @@ impl MongoSandboxPhases<'_> {
         epoch: u64,
         policy: ClaimPolicy,
     ) -> Result<Confirmed<OperationContext>, SandboxStoreError> {
-        let incumbent = member == ctx.lease.owner_member;
-        if member.is_empty()
-            || (incumbent && epoch != ctx.owner_epoch)
-            || (!incumbent && epoch <= ctx.owner_epoch)
-        {
-            return Err(SandboxStoreError::InvalidTransaction(
-                "expired operation claim has invalid custody",
-            ));
+        match operation_claim_admission(
+            policy,
+            &ctx.lease.owner_member,
+            ctx.owner_epoch,
+            member,
+            epoch,
+        ) {
+            ClaimAdmission::Superseded => return Ok(Confirmed::Superseded),
+            ClaimAdmission::InvalidCustody => {
+                return Err(SandboxStoreError::InvalidTransaction(
+                    "expired operation claim has invalid custody",
+                ));
+            }
+            ClaimAdmission::Proceed => {}
         }
         let mut last_error = None;
         for attempt in 0..TRANSACTION_ATTEMPTS {
@@ -372,6 +370,7 @@ impl MongoSandboxPhases<'_> {
         ))
     }
 
+    // formal: open — Apply the claim read and successor plans in the guarded MongoDB session. The write acknowledgement still needs linked checks.
     async fn claim_in_session(
         &self,
         previous: &OperationContext,
@@ -382,14 +381,21 @@ impl MongoSandboxPhases<'_> {
         session: &mut mongodb::ClientSession,
     ) -> Result<Confirmed<OperationContext>, ApplyError> {
         let collection = &self.store.sandboxes;
-        if policy == ClaimPolicy::TerminatedOwner {
+        let read = operation_claim_read(
+            policy,
+            &previous.lease.owner_member,
+            previous.lease.phase,
+            previous.lease.lease_until_ms,
+            now,
+        );
+        if let Some(terminated_member) = read.terminated_member {
             let members = self
                 .store
                 .client
                 .database(&self.store.sandboxes.namespace().db)
                 .collection::<Document>(crate::store::agent_ownership::MEMBERS);
             let mut termination = crate::store::agent_ownership::terminated_incarnation_filter();
-            termination.insert("_id", &previous.lease.owner_member);
+            termination.insert("_id", terminated_member);
             let dead = members
                 .find_one(termination)
                 .projection(doc! { "_id": 1 })
@@ -401,26 +407,20 @@ impl MongoSandboxPhases<'_> {
             }
         }
         let mut filter = self
-            .filters(previous, previous.lease.phase, false)
+            .filters(previous, read.phase, read.require_live_lease)
             .map_err(ApplyError::Domain)?;
-        match policy {
-            ClaimPolicy::Expired => {
-                filter.insert(
-                    "op_lease.lease_until_ms",
-                    doc! {
-                        "$eq": previous.lease.lease_until_ms, "$lte": now
-                    },
-                );
+        let expiry = match read.lease {
+            ClaimLeaseRead::Expired { observed, at_most } => {
+                Bson::Document(doc! { "$eq": observed, "$lte": at_most })
             }
-            ClaimPolicy::TerminatedOwner | ClaimPolicy::Unclaimed => {
-                filter.insert("op_lease.lease_until_ms", previous.lease.lease_until_ms);
-            }
-        }
+            ClaimLeaseRead::Exact(observed) => Bson::Int64(observed),
+        };
+        filter.insert("op_lease.lease_until_ms", expiry);
         filter.insert(
             "$or",
             vec![
                 doc! { "op_retry_at_ms": null },
-                doc! { "op_retry_at_ms": { "$lte": now } },
+                doc! { "op_retry_at_ms": { "$lte": read.retry_due_at } },
             ],
         );
         let Some(row) = collection
@@ -444,23 +444,26 @@ impl MongoSandboxPhases<'_> {
                 },
             );
         };
+        let custody = operation_claim_successor(
+            &previous.lease.owner_member,
+            previous.owner_epoch,
+            member,
+            epoch,
+        );
         let mut successor = previous.clone();
-        successor.lease = if member == previous.lease.owner_member {
-            previous.lease.reacquire_expired(now)
-        } else {
-            previous.lease.take_over(member.to_owned(), now)
+        successor.lease = match custody.replacement {
+            Some(member) => previous.lease.take_over(member.to_owned(), now),
+            None => previous.lease.reacquire_expired(now),
         }
         .ok_or(ApplyError::Domain(SandboxStoreError::InvalidTransaction(
             "expired operation lease cannot advance",
         )))?;
-        successor.owner_epoch = if previous.owner_epoch == 0 {
-            // A new member does not turn missing Mongo provenance into an epoch.
-            0
-        } else if member == previous.lease.owner_member {
-            epoch
-        } else {
-            crate::store::receiver_incarnation::epoch_after_reservations(&row, epoch)
-                .map_err(ApplyError::Domain)?
+        successor.owner_epoch = match custody.epoch {
+            ClaimEpoch::Exact(epoch) => epoch,
+            ClaimEpoch::AfterReservations(epoch) => {
+                crate::store::receiver_incarnation::epoch_after_reservations(&row, epoch)
+                    .map_err(ApplyError::Domain)?
+            }
         };
         let lease = bson::serialize_to_document(&successor.lease)
             .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?;

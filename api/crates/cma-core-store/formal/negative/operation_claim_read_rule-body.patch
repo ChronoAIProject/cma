@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/operation_claim.rs
++++ b/src/sandbox_storage/operation_claim.rs
+@@ -99,3 +99,3 @@
+         lease,
+-        retry_due_at: now,
++        retry_due_at: observed_expiry,
+     }

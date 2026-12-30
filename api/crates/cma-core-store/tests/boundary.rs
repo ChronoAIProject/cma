@@ -17,6 +17,9 @@ mod executing_home_recovery;
 #[path = "boundary/reconcile_head_lookup.rs"]
 mod reconcile_head_lookup;
 
+#[path = "boundary/operation_claim.rs"]
+mod operation_claim;
+
 #[path = "boundary/pause_suspend_source.rs"]
 mod pause_suspend_source;
 #[path = "boundary/pause_publication.rs"]

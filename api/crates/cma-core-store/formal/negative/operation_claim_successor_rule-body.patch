@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/operation_claim.rs
++++ b/src/sandbox_storage/operation_claim.rs
+@@ -129,3 +129,3 @@
+     let epoch = if current_epoch == 0 {
+-        ClaimEpoch::Exact(0)
++        ClaimEpoch::Exact(epoch)
+     } else if incumbent {

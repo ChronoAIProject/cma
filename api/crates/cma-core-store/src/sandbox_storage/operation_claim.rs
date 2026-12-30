@@ -1,0 +1,137 @@
+//! Eligibility and read predicates for acquiring an existing numbered Sandbox operation.
+
+use cma_sandbox_domain::OpExecPhase;
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
+#[cfg(verus_keep_ghost)]
+include!("operation_claim_spec.rs");
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum ClaimPolicy {
+    Expired,
+    TerminatedOwner,
+    Unclaimed,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ClaimAdmission {
+    Superseded,
+    InvalidCustody,
+    Proceed,
+}
+
+/// Refuse ineligible claim routes before checking the requested member and epoch.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures operation_claim_admission_rule(policy, current_member, current_epoch, member, epoch, result)
+))]
+pub fn operation_claim_admission(
+    policy: ClaimPolicy,
+    current_member: &str,
+    current_epoch: u64,
+    member: &str,
+    epoch: u64,
+) -> ClaimAdmission {
+    let incumbent = member == current_member;
+    let wrong_route = match policy {
+        ClaimPolicy::Expired => false,
+        ClaimPolicy::TerminatedOwner => incumbent,
+        ClaimPolicy::Unclaimed => current_member != "unclaimed" || member == "unclaimed",
+    };
+    if wrong_route {
+        ClaimAdmission::Superseded
+    } else if member.is_empty()
+        || (incumbent && epoch != current_epoch)
+        || (!incumbent && epoch <= current_epoch)
+    {
+        ClaimAdmission::InvalidCustody
+    } else {
+        ClaimAdmission::Proceed
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ClaimLeaseRead {
+    Exact(i64),
+    Expired { observed: i64, at_most: i64 },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ClaimRead<'a> {
+    pub terminated_member: Option<&'a str>,
+    pub phase: OpExecPhase,
+    pub require_live_lease: bool,
+    pub lease: ClaimLeaseRead,
+    pub retry_due_at: i64,
+}
+
+/// Require the observed lease expiry for every route and a same-session member
+/// lookup only for the terminated-owner route.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures operation_claim_read_rule(policy, current_member, phase, observed_expiry, now, &result)
+))]
+pub fn operation_claim_read(
+    policy: ClaimPolicy,
+    current_member: &str,
+    phase: OpExecPhase,
+    observed_expiry: i64,
+    now: i64,
+) -> ClaimRead<'_> {
+    let (terminated_member, lease) = match policy {
+        ClaimPolicy::Expired => (
+            None,
+            ClaimLeaseRead::Expired {
+                observed: observed_expiry,
+                at_most: now,
+            },
+        ),
+        ClaimPolicy::TerminatedOwner => {
+            (Some(current_member), ClaimLeaseRead::Exact(observed_expiry))
+        }
+        ClaimPolicy::Unclaimed => (None, ClaimLeaseRead::Exact(observed_expiry)),
+    };
+    ClaimRead {
+        terminated_member,
+        phase,
+        require_live_lease: false,
+        lease,
+        retry_due_at: now,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ClaimEpoch {
+    Exact(u64),
+    AfterReservations(u64),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ClaimSuccessor<'a> {
+    pub replacement: Option<&'a str>,
+    pub epoch: ClaimEpoch,
+}
+
+/// Keep a missing epoch missing and use the reservation floor only for a new
+/// member that succeeds an existing epoch.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures operation_claim_successor_rule(current_member, current_epoch, member, epoch, &result)
+))]
+pub fn operation_claim_successor<'a>(
+    current_member: &str,
+    current_epoch: u64,
+    member: &'a str,
+    epoch: u64,
+) -> ClaimSuccessor<'a> {
+    let incumbent = member == current_member;
+    let replacement = if incumbent { None } else { Some(member) };
+    let epoch = if current_epoch == 0 {
+        ClaimEpoch::Exact(0)
+    } else if incumbent {
+        ClaimEpoch::Exact(epoch)
+    } else {
+        ClaimEpoch::AfterReservations(epoch)
+    };
+    ClaimSuccessor { replacement, epoch }
+}

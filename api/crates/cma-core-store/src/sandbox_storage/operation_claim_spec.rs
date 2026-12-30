@@ -1,0 +1,40 @@
+verus! {
+    pub open spec fn operation_claim_admission_rule(
+        policy: ClaimPolicy, current_member: &str, current_epoch: u64, member: &str, epoch: u64,
+        result: ClaimAdmission,
+    ) -> bool {
+        let same = member@ == current_member@;
+        let routable = (policy is Expired)
+            || (policy is TerminatedOwner && !same)
+            || (policy is Unclaimed && current_member@ == "unclaimed"@ && member@ != "unclaimed"@);
+        let valid_epoch = if same { epoch == current_epoch } else { epoch > current_epoch };
+        &&& (result is Superseded) <==> !routable
+        &&& (result is Proceed) <==> routable && member@.len() > 0 && valid_epoch
+        &&& (result is InvalidCustody) <==> routable && (member@.len() == 0 || !valid_epoch)
+    }
+
+    pub open spec fn operation_claim_read_rule(
+        policy: ClaimPolicy, current_member: &str, phase: OpExecPhase, observed_expiry: i64, now: i64,
+        result: &ClaimRead<'_>,
+    ) -> bool {
+        &&& result.phase == phase && !result.require_live_lease
+        &&& result.retry_due_at == now
+        &&& result.terminated_member == (if policy is TerminatedOwner { Some(current_member) } else { None })
+        &&& (policy is Expired ==> result.lease == ClaimLeaseRead::Expired {
+            observed: observed_expiry, at_most: now,
+        })
+        &&& (!(policy is Expired) ==> result.lease == ClaimLeaseRead::Exact(observed_expiry))
+    }
+
+    pub open spec fn operation_claim_successor_rule(
+        current_member: &str, current_epoch: u64, member: &str, epoch: u64,
+        result: &ClaimSuccessor<'_>,
+    ) -> bool {
+        let incumbent = member@ == current_member@;
+        &&& (incumbent ==> result.replacement is None)
+        &&& (!incumbent ==> result.replacement == Some(member))
+        &&& (current_epoch == 0 ==> result.epoch == ClaimEpoch::Exact(0))
+        &&& (current_epoch != 0 && incumbent ==> result.epoch == ClaimEpoch::Exact(epoch))
+        &&& (current_epoch != 0 && !incumbent ==> result.epoch == ClaimEpoch::AfterReservations(epoch))
+    }
+}

@@ -1,0 +1,6 @@
+--- a/src/sandbox_storage/operation_claim_spec.rs
++++ b/src/sandbox_storage/operation_claim_spec.rs
+@@ -37,3 +37,2 @@
+         &&& (current_epoch != 0 && incumbent ==> result.epoch == ClaimEpoch::Exact(epoch))
+-        &&& (current_epoch != 0 && !incumbent ==> result.epoch == ClaimEpoch::AfterReservations(epoch))
+     }

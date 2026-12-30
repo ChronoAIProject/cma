@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/operation_claim.rs
++++ b/src/sandbox_storage/operation_claim.rs
+@@ -46,3 +46,3 @@
+         || (incumbent && epoch != current_epoch)
+-        || (!incumbent && epoch <= current_epoch)
++        || (!incumbent && epoch < current_epoch)
+     {

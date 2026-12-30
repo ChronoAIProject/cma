@@ -1,0 +1,13 @@
+--- a/src/sandbox_storage/operation_claim_spec.rs
++++ b/src/sandbox_storage/operation_claim_spec.rs
+@@ -10,5 +10,7 @@
+         let valid_epoch = if same { epoch == current_epoch } else { epoch > current_epoch };
+-        &&& (result is Superseded) <==> !routable
+-        &&& (result is Proceed) <==> routable && member@.len() > 0 && valid_epoch
+-        &&& (result is InvalidCustody) <==> routable && (member@.len() == 0 || !valid_epoch)
++        !same && epoch == current_epoch || {
++            &&& (result is Superseded) <==> !routable
++            &&& (result is Proceed) <==> routable && member@.len() > 0 && valid_epoch
++            &&& (result is InvalidCustody) <==> routable && (member@.len() == 0 || !valid_epoch)
++        }
+     }
