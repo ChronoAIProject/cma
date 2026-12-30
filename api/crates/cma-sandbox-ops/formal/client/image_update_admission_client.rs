@@ -120,4 +120,29 @@ pub fn check_nonexecuting_suspend_refusal_rule(stale_fence: bool) {
     assert(stale is CustodyLost && rejected == ImageUpdateRefusal::RetryAfterSeconds(1));
 }
 
+pub fn check_image_permit_preparation_rule(
+    observed: ImagePermitObservation<u8, u8>, prior: Option<u8>,
+) {
+    let result = image_permit_preparation(observed, prior);
+    let ghost correct_replay = match result {
+        Ok(ImagePermitPreparation::Replay(permit)) => observed is SpecDrift && prior == Some(permit),
+        _ => true,
+    };
+    assert(correct_replay); // checks image_permit_preparation_rule with image_update_admission_client::check_image_permit_preparation_rule in image_update_admission::permit_preparation_replays_only_admitted_spec_drift
+    assert(match result {
+        Ok(ImagePermitPreparation::Prepared(transition, retained)) =>
+            observed == ImagePermitObservation::Prepared(transition) && retained == prior,
+        Err(error) => observed == ImagePermitObservation::Refused(error)
+            || (observed == ImagePermitObservation::SpecDrift(error) && prior.is_none()),
+        _ => true,
+    });
+    let prepared = image_permit_preparation(ImagePermitObservation::<u8, u8>::Prepared(3), Some(5u8));
+    let replay = image_permit_preparation(ImagePermitObservation::<u8, u8>::SpecDrift(7), Some(5u8));
+    let missing = image_permit_preparation(ImagePermitObservation::<u8, u8>::SpecDrift(7), None::<u8>);
+    let refused = image_permit_preparation(ImagePermitObservation::<u8, u8>::Refused(9), Some(5u8));
+    assert(prepared == Ok(ImagePermitPreparation::Prepared(3, Some(5))));
+    assert(replay == Ok(ImagePermitPreparation::Replay(5)));
+    assert(missing == Err(7) && refused == Err(9));
+}
+
 } // verus!

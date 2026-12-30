@@ -2984,3 +2984,24 @@ items = [
     "worker::lifecycle::image_update_admission::nonexecuting_suspend_refusal",
     "worker::lifecycle::image_update_refusal::observe_nonexecuting_suspend_refusal",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Preserve the exact prepared transition or replay the retained permit only after admitted spec drift."
+items = [
+    "worker::lifecycle::image_update_admission::ImagePermitObservation",
+    "worker::lifecycle::image_update_admission::ImagePermitObservation::Prepared",
+    "worker::lifecycle::image_update_admission::ImagePermitObservation::Prepared::0",
+    "worker::lifecycle::image_update_admission::ImagePermitObservation::SpecDrift",
+    "worker::lifecycle::image_update_admission::ImagePermitObservation::SpecDrift::0",
+    "worker::lifecycle::image_update_admission::ImagePermitObservation::Refused",
+    "worker::lifecycle::image_update_admission::ImagePermitObservation::Refused::0",
+    "worker::lifecycle::image_update_admission::ImagePermitPreparation",
+    "worker::lifecycle::image_update_admission::ImagePermitPreparation::Prepared",
+    "worker::lifecycle::image_update_admission::ImagePermitPreparation::Prepared::0",
+    "worker::lifecycle::image_update_admission::ImagePermitPreparation::Prepared::1",
+    "worker::lifecycle::image_update_admission::ImagePermitPreparation::Replay",
+    "worker::lifecycle::image_update_admission::ImagePermitPreparation::Replay::0",
+    "worker::lifecycle::image_update_admission::image_permit_preparation",
+    "worker::lifecycle::image_update_refusal::observe_image_permit_preparation",
+]

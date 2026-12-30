@@ -9,11 +9,12 @@ use cma_operation_runner::fenced_timeout::image_update::{
 use cma_sandbox_ops::worker::lifecycle::{
     image_update_admission::{
         image_resume_scope_matches, image_resume_transition_matches, image_update_confirmed,
-        image_update_leg_admitted, ImageUpdateConfirmation, ImageUpdateLeg, ImageUpdateRefusal,
+        image_update_leg_admitted, ImagePermitPreparation, ImageUpdateConfirmation, ImageUpdateLeg,
+        ImageUpdateRefusal,
     },
     image_update_refusal::{
-        observe_image_update_provider_refusal, observe_image_update_store_refusal,
-        observe_nonexecuting_suspend_refusal,
+        observe_image_permit_preparation, observe_image_update_provider_refusal,
+        observe_image_update_store_refusal, observe_nonexecuting_suspend_refusal,
     },
 };
 use layer2_core::sandbox::store::SandboxStoreError;
@@ -289,13 +290,13 @@ impl NativeImageUpdate {
             .adapter
             .prepare_runtime_transition(predecessor, key.as_str(), action)
             .await;
-        let (transition, prior) = match (transition, prior) {
-            (Ok(transition), prior) => (transition, prior),
-            // The target can have entered Suspended while its Pod is still
-            // terminating. The pinned path can check exact stop finality.
-            (Err(AdapterError::AdmittedSandboxSpecDrift), Some(permit)) => return Ok(permit),
-            (Err(error), _) => return Err(adapter_error(error)),
-        };
+        let (transition, prior) =
+            match observe_image_permit_preparation(transition, prior).map_err(adapter_error)? {
+                ImagePermitPreparation::Prepared(transition, prior) => (transition, prior),
+                // The target can have entered Suspended while its Pod is still
+                // terminating. The pinned path can check exact stop finality.
+                ImagePermitPreparation::Replay(permit) => return Ok(permit),
+            };
         let predecessor = if action == RuntimeTransitionAction::Resume {
             let scoped = super::worker::stopped_sandbox_provider(ctx)?.filter(|proof| {
                 let home_identity = predecessor

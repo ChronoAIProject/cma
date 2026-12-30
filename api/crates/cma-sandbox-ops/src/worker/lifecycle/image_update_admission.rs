@@ -72,6 +72,39 @@ pub fn nonexecuting_suspend_refusal(stale_fence: bool) -> ImageUpdateRefusal {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum ImagePermitObservation<T, E> {
+    Prepared(T),
+    SpecDrift(E),
+    Refused(E),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ImagePermitPreparation<T, P> {
+    Prepared(T, Option<P>),
+    Replay(P),
+}
+
+// Rule — Only admitted Sandbox spec drift can reuse the exact retained permit after preparation fails.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures image_permit_preparation_rule(observed, prior, result)))]
+pub fn image_permit_preparation<T, P, E>(
+    observed: ImagePermitObservation<T, E>,
+    prior: Option<P>,
+) -> Result<ImagePermitPreparation<T, P>, E> {
+    match observed {
+        ImagePermitObservation::Prepared(transition) => {
+            Ok(ImagePermitPreparation::Prepared(transition, prior))
+        }
+        ImagePermitObservation::SpecDrift(error) => match prior {
+            Some(permit) => Ok(ImagePermitPreparation::Replay(permit)),
+            None => Err(error),
+        },
+        ImagePermitObservation::Refused(error) => Err(error),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ImageUpdateConfirmation<T> {
     Applied(T),

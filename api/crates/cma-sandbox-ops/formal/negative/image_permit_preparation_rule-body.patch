@@ -1,0 +1,10 @@
+--- a/src/worker/lifecycle/image_update_admission.rs
++++ b/src/worker/lifecycle/image_update_admission.rs
+@@ -102,3 +102,6 @@
+         },
+-        ImagePermitObservation::Refused(error) => Err(error),
++        ImagePermitObservation::Refused(error) => match prior {
++            Some(permit) => Ok(ImagePermitPreparation::Replay(permit)),
++            None => Err(error),
++        },
+     }

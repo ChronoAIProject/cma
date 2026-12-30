@@ -25,6 +25,21 @@ pub open spec fn nonexecuting_suspend_refusal_rule(stale_fence: bool, refusal: I
     }
 }
 
+pub open spec fn image_permit_preparation_rule<T, P, E>(
+    observed: ImagePermitObservation<T, E>, prior: Option<P>,
+    result: Result<ImagePermitPreparation<T, P>, E>,
+) -> bool {
+    match result {
+        Ok(ImagePermitPreparation::Prepared(transition, retained)) =>
+            observed == ImagePermitObservation::Prepared(transition) && retained == prior,
+        Ok(ImagePermitPreparation::Replay(permit)) =>
+            observed is SpecDrift && prior == Some(permit),
+        Err(error) =>
+            observed == ImagePermitObservation::Refused(error)
+                || (observed == ImagePermitObservation::SpecDrift(error) && prior.is_none()),
+    }
+}
+
 pub open spec fn image_update_confirmation_rule<T>(
     observed: ImageUpdateConfirmation<T>, accepted: Option<T>,
 ) -> bool {

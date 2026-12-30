@@ -90,6 +90,36 @@ fn nonexecuting_suspend_retries_except_on_a_stale_fence() {
 }
 
 #[test]
+fn permit_preparation_replays_only_admitted_spec_drift() {
+    use cma_sandbox_ops::worker::lifecycle::{
+        image_update_admission::ImagePermitPreparation,
+        image_update_refusal::observe_image_permit_preparation,
+    };
+
+    for prior in [Some("stored permit"), None] {
+        assert_eq!(
+            observe_image_permit_preparation(Ok("transition"), prior).unwrap(),
+            ImagePermitPreparation::Prepared("transition", prior)
+        );
+        let drift = observe_image_permit_preparation::<&str, _>(
+            Err(AdapterError::AdmittedSandboxSpecDrift),
+            prior,
+        );
+        match prior {
+            Some(permit) => assert_eq!(drift.unwrap(), ImagePermitPreparation::Replay(permit)),
+            None => assert!(matches!(drift, Err(AdapterError::AdmittedSandboxSpecDrift))),
+        }
+        assert!(matches!(
+            observe_image_permit_preparation::<&str, _>(
+                Err(AdapterError::StaleFence { current_fence: 19 }),
+                prior,
+            ),
+            Err(AdapterError::StaleFence { current_fence: 19 })
+        ));
+    }
+}
+
+#[test]
 fn confirmation_preserves_exact_values_and_absence() {
     use cma_sandbox_ops::worker::lifecycle::image_update_admission::{
         image_update_confirmed, ImageUpdateConfirmation::*,

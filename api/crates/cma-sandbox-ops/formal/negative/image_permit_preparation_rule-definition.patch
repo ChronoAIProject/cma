@@ -1,0 +1,7 @@
+--- a/src/worker/lifecycle/image_update_admission_spec.rs
++++ b/src/worker/lifecycle/image_update_admission_spec.rs
+@@ -35,3 +35,3 @@
+         Ok(ImagePermitPreparation::Replay(permit)) =>
+-            observed is SpecDrift && prior == Some(permit),
++            prior == Some(permit),
+         Err(error) =>
