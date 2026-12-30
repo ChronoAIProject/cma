@@ -28,6 +28,7 @@ mod segment_response_advance_client;
 mod segment_response_boundary_client;
 mod segment_response_suffix_client;
 mod segment_response_window_client;
+mod segment_source_points_client;
 mod targeted_control_fence_client;
 mod unclaimed_command_refusal_client;
 mod undispatched_control_client;

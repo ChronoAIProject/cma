@@ -58,6 +58,8 @@ mod segment_response_boundary;
 mod segment_response_suffix;
 #[path = "boundary/segment_response_window.rs"]
 mod segment_response_window;
+#[path = "boundary/segment_source_points.rs"]
+mod segment_source_points;
 #[path = "boundary/targeted_control_fence.rs"]
 mod targeted_control_fence;
 #[path = "boundary/unclaimed_command_refusal.rs"]
