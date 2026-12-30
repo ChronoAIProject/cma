@@ -70,13 +70,18 @@ pub(crate) open spec fn prepended_evidence(before: Continuity, prepared: Continu
 }
 
 pub(crate) open spec fn observed_edge(
-    before: Continuity, created_at: u64, edge: RevisionEdge, owned: bool, rejected: bool,
+    before: Continuity, created_at: u64, edge: RevisionEdge,
+    expected: EventScope<'_>, actual: EventScope<'_>, covered_to: u64, kind: UsageEventKind,
     after: Continuity, scope_valid: bool,
 ) -> bool {
     let at_boundary = edge.start == before.boundary && edge.end == before.boundary;
     let from = if before.from >= created_at { before.from } else { created_at };
     let selected = from < before.to && edge.start <= edge.end
         && from < edge.end && edge.start < before.to;
+    let owned = actual.sandbox@ == expected.sandbox@ && actual.owner@ == expected.owner@;
+    let start = if from >= edge.start { from } else { edge.start };
+    let end = if before.to <= edge.end { before.to } else { edge.end };
+    let rejected = start < end && (start < covered_to || kind is Baseline);
     &&& after.from == before.from
     &&& after.to == before.to
     &&& after.boundary == before.boundary

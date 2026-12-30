@@ -1,6 +1,6 @@
 --- a/src/sandbox_metrics/allocation/midnight.rs
 +++ b/src/sandbox_metrics/allocation/midnight.rs
-@@ -147,7 +147,7 @@
+@@ -189,7 +189,7 @@
      pub(crate) fn prepend(&mut self, prepared: Self) {
          if self.boundary == prepared.boundary {
              let mut combined = prepared.at_start;

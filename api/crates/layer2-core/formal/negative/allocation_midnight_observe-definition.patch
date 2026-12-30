@@ -1,6 +1,6 @@
 --- a/src/sandbox_metrics/allocation/midnight_spec.rs
 +++ b/src/sandbox_metrics/allocation/midnight_spec.rs
-@@ -94,7 +94,7 @@
+@@ -99,7 +99,7 @@
          after.at_start == before.at_start
      }
      &&& if !at_boundary && owned && !rejected && selected {

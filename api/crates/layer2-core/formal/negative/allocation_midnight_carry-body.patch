@@ -1,6 +1,6 @@
 --- a/src/sandbox_metrics/allocation/midnight.rs
 +++ b/src/sandbox_metrics/allocation/midnight.rs
-@@ -158,7 +158,7 @@
+@@ -200,7 +200,7 @@
          joined_continuity(*old(self), right, *final(self), complete),
      ))]
      pub(crate) fn join(&mut self, right: Self) -> bool {

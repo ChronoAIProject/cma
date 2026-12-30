@@ -1,6 +1,6 @@
 --- a/src/sandbox_metrics/allocation/midnight.rs
 +++ b/src/sandbox_metrics/allocation/midnight.rs
-@@ -71,7 +71,7 @@
+@@ -73,7 +73,7 @@
              Self {
                  first: Some(edge),
                  last: Some(edge),

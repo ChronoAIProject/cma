@@ -1,6 +1,6 @@
 --- a/src/sandbox_metrics/allocation/midnight.rs
 +++ b/src/sandbox_metrics/allocation/midnight.rs
-@@ -123,7 +123,7 @@
+@@ -132,7 +132,7 @@
              None => true,
          };
          CoverageDecision {

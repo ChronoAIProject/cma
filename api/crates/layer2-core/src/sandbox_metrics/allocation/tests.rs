@@ -1,5 +1,8 @@
 use super::*;
-use crate::{sandbox_usage::UsageTotals, SandboxId, SubjectId};
+use crate::{
+    sandbox_usage::{UsageEventKind, UsageTotals},
+    SandboxId, SubjectId,
+};
 
 // Two captured ledger histories with private identifiers omitted. Revisions 6
 // and 7 are checkpoint observations at the boundary between intervals 5 and 8.
@@ -283,4 +286,31 @@ fn midnight_split_cannot_use_an_empty_slice_to_bypass_the_tail_revision() {
     assert!(!whole.period.complete);
     assert_eq!(split, whole.period);
     assert_eq!(expectations, whole.expectations);
+}
+
+#[test]
+fn foreign_midnight_observation_cannot_fill_a_revision_gap() {
+    const CUT: u64 = 86_400;
+    let from = CUT - 60;
+    let to = CUT + 60;
+    let (state, mut events) = ledger(&[
+        (5, UsageEventKind::Checkpoint, from, CUT),
+        (6, UsageEventKind::Checkpoint, CUT, CUT),
+        (7, UsageEventKind::Checkpoint, CUT, to),
+    ]);
+    events[1].owner = SubjectId("foreign_owner".into());
+    let whole = project(&state, &events, Range { from, to });
+    let mut split = AllocatedPeriod {
+        complete: true,
+        ..Default::default()
+    };
+    let mut continuity = None;
+    let mut expectations = Vec::new();
+    for range in [Range { from, to: CUT }, Range { from: CUT, to }] {
+        project(&state, &events, range).merge_into(&mut split, &mut continuity, &mut expectations);
+    }
+    assert!(!whole.period.complete);
+    assert!(!split.complete);
+    assert_eq!(split.uptime_seconds, 120.0);
+    assert_eq!(split.unknown_seconds, 0);
 }

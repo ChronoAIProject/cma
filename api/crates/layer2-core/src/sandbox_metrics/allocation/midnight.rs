@@ -1,3 +1,5 @@
+use crate::sandbox_usage::UsageEventKind;
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
@@ -101,6 +103,13 @@ pub struct Continuity {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct EventScope<'a> {
+    pub(crate) sandbox: &'a str,
+    pub(crate) owner: &'a str,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct CoverageDecision {
     pub(crate) complete: bool,
     pub(crate) keep_tail: bool,
@@ -129,15 +138,18 @@ impl Continuity {
     }
 
     #[cfg_attr(verus_keep_ghost, verus_spec(scope_valid => ensures
-        observed_edge(*old(self), created_at, edge, owned, rejected, *final(self), scope_valid),
+        observed_edge(*old(self), created_at, edge, expected, actual, covered_to, kind, *final(self), scope_valid),
     ))]
     pub(crate) fn observe(
         &mut self,
         created_at: u64,
         edge: RevisionEdge,
-        owned: bool,
-        rejected: bool,
+        expected: EventScope<'_>,
+        actual: EventScope<'_>,
+        covered_to: u64,
+        kind: UsageEventKind,
     ) -> bool {
+        let owned = actual.sandbox == expected.sandbox && actual.owner == expected.owner;
         if edge.start == self.boundary && edge.end == self.boundary {
             if start_event(self.boundary, self.to, created_at, edge.start, edge.end) {
                 if owned {
@@ -148,10 +160,14 @@ impl Continuity {
             }
             return true;
         }
+        let from = self.from.max(created_at);
+        let clipped_from = from.max(edge.start);
+        let clipped_to = self.to.min(edge.end);
+        let rejected = clipped_from < clipped_to
+            && (clipped_from < covered_to || matches!(kind, UsageEventKind::Baseline));
         if !owned || rejected {
             return false;
         }
-        let from = self.from.max(created_at);
         if from < self.to && edge.start <= edge.end && from < edge.end && edge.start < self.to {
             self.observed.push(edge);
         }

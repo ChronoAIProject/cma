@@ -7,6 +7,9 @@
 
 use serde::{Deserialize, Serialize};
 
+mod kind;
+pub use kind::UsageEventKind;
+
 use crate::{
     sandbox::{Sandbox, SandboxStatus},
     seconds_from_rfc3339, SandboxId, SubjectId,
@@ -92,21 +95,6 @@ impl UsageTotals {
             disk_gib_seconds: add(self.disk_gib_seconds, other.disk_gib_seconds)?,
         })
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum UsageEventKind {
-    Created,
-    Started,
-    Paused,
-    Resumed,
-    Terminated,
-    ResourcesChanged,
-    StateChanged,
-    Checkpoint,
-    /// Existing Sandbox: only observations from this point are accounted.
-    Baseline,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

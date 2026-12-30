@@ -1,12 +1,12 @@
 //! Read-only projection from immutable allocated ledger intervals.
 use super::{AllocatedPeriod, Range};
-use crate::sandbox_usage::{Allocation, SandboxUsage, UsageEvent, UsageEventKind};
+use crate::sandbox_usage::{Allocation, SandboxUsage, UsageEvent};
 use serde::{Deserialize, Serialize};
 
 mod midnight;
 mod revision_chain;
 pub use midnight::Continuity;
-use midnight::RevisionEdge;
+use midnight::{EventScope, RevisionEdge};
 #[cfg(test)]
 mod tests;
 use revision_chain::RevisionChain;
@@ -60,19 +60,29 @@ pub fn project(state: &SandboxUsage, events: &[UsageEvent], range: Range) -> Pro
             start: event.started_at,
             end: event.ended_at,
         };
-        let owned = event.sandbox_id == state.sandbox_id && event.owner == state.owner;
+        if !continuity.observe(
+            state.created_at,
+            edge,
+            EventScope {
+                sandbox: state.sandbox_id.as_str(),
+                owner: state.owner.as_str(),
+            },
+            EventScope {
+                sandbox: event.sandbox_id.as_str(),
+                owner: event.owner.as_str(),
+            },
+            end,
+            event.kind,
+        ) {
+            out.complete = false;
+            continue;
+        }
         let clipped = Range {
             from: edge.start,
             to: edge.end,
         }
         .intersect(range);
         let seconds = clipped.seconds();
-        let rejected =
-            seconds > 0 && (clipped.from < end || event.kind == UsageEventKind::Baseline);
-        if !continuity.observe(state.created_at, edge, owned, rejected) {
-            out.complete = false;
-            continue;
-        }
         revisions = revisions.observe(
             range.from,
             range.to,

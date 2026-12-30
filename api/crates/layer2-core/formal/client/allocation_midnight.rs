@@ -2,7 +2,13 @@
 
 #[path = "../../src/sandbox_metrics/allocation/midnight.rs"]
 mod midnight;
-use midnight::{joins_at, start_event, tail_anchored, Continuity, RevisionEdge, RevisionSpan};
+#[path = "../../src/sandbox_usage/kind.rs"]
+mod usage_event_kind;
+mod sandbox_usage {
+    pub use crate::usage_event_kind::UsageEventKind;
+}
+use midnight::{joins_at, start_event, tail_anchored, Continuity, EventScope, RevisionEdge, RevisionSpan};
+use sandbox_usage::UsageEventKind;
 use vstd::prelude::*;
 
 verus! {
@@ -107,17 +113,27 @@ pub fn check_observed_edge() {
     let at_cut = RevisionEdge { revision: 6, start: 100, end: 100 };
     let at_end = RevisionEdge { revision: 8, start: 160, end: 160 };
     let spanning = RevisionEdge { revision: 9, start: 90, end: 170 };
+    proof {
+        reveal_strlit("same-sandbox");
+        reveal_strlit("owner");
+        reveal_strlit("foreign");
+    }
+    let owner = EventScope { sandbox: "same-sandbox", owner: "owner" };
+    let other = EventScope { sandbox: "same-sandbox", owner: "foreign" };
+    let kind = UsageEventKind::Checkpoint;
     let mut strict = initial;
-    let admitted = strict.observe(40, first, true, false);
+    let admitted = strict.observe(40, first, owner, owner, 100, kind);
     let mut foreign = initial;
-    let boundary_only = foreign.observe(40, at_cut, false, false);
+    let boundary_only = foreign.observe(40, at_cut, owner, other, 100, kind);
     let mut outside = initial;
-    outside.observe(40, at_end, true, false);
+    outside.observe(40, at_end, owner, owner, 100, kind);
     let mut shared = initial;
-    shared.observe(40, spanning, true, false);
+    shared.observe(40, spanning, owner, owner, 100, kind);
     let mut overlap = initial;
-    let refused = overlap.observe(40, first, true, true);
-    assert(admitted && strict.observed.first == Some(first) && strict.observed.last == Some(first) && boundary_only && foreign.at_start.broken && foreign.at_start.first is None && outside.observed.last is None && shared.observed.last == Some(spanning) && !refused && overlap.observed.last is None); // checks observed_edge as allocation_midnight_observe with check_observed_edge in sandbox_metrics::allocation::tests::midnight_split_preserves_strict_outer_edges_gaps_and_a_spanning_revision
+    let refused = overlap.observe(40, first, owner, owner, 110, kind);
+    let mut baseline = initial;
+    let refused_baseline = baseline.observe(40, first, owner, owner, 100, UsageEventKind::Baseline);
+    assert(admitted && strict.observed.first == Some(first) && strict.observed.last == Some(first) && boundary_only && foreign.at_start.broken && foreign.at_start.first is None && outside.observed.last is None && shared.observed.last == Some(spanning) && !refused && overlap.observed.last is None && !refused_baseline && baseline.observed.last is None); // checks observed_edge as allocation_midnight_observe with check_observed_edge in sandbox_metrics::allocation::tests::midnight_split_preserves_strict_outer_edges_gaps_and_a_spanning_revision
 }
 
 pub fn check_finalized_evidence() {
