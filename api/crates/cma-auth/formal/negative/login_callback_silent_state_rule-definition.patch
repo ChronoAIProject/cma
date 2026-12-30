@@ -1,0 +1,7 @@
+--- a/src/login_callback_rules_spec.rs
++++ b/src/login_callback_rules_spec.rs
+@@ -79,3 +79,3 @@
+ pub open spec fn login_callback_silent_state_rule(state: Seq<u8>, result: bool) -> bool {
+-    result == state.starts_with(seq![b's', b'.'])
++    state.starts_with(seq![b's', b'.']) ==> result
+ }

@@ -1,9 +1,10 @@
 //! Complete one browser-bound attempt without recreating revoked custody.
 use super::*;
 use crate::login_callback_rules::{
-    callback_explicit_start, callback_lifetime_seconds, plan_callback_cleanup,
-    select_callback_code, select_callback_custody, select_callback_entry, select_callback_write,
-    CallbackCode, CallbackCustody, CallbackEntry, CallbackWrite, ExplicitStart,
+    callback_explicit_start, callback_has_silent_state, callback_lifetime_seconds, callback_target,
+    plan_callback_cleanup, select_callback_code, select_callback_custody, select_callback_entry,
+    select_callback_write, CallbackCode, CallbackCustody, CallbackEntry, CallbackWrite,
+    ExplicitStart,
 };
 use crate::standing_rules::{account_standing_verdict, StandingVerdict};
 
@@ -43,7 +44,7 @@ async fn callback_for_scope(
     let cookie_name = binding_cookie_name(state);
     let Some(binding) = request_cookie(&headers, &cookie_name) else {
         return silent::fallback(
-            state.starts_with("s."),
+            callback_has_silent_state(state),
             None,
             login_failure(
                 StatusCode::BAD_REQUEST,
@@ -63,14 +64,14 @@ async fn callback_for_scope(
         Ok(Some(attempt)) => attempt,
         Ok(None) => {
             return silent::fallback(
-                state.starts_with("s."),
+                callback_has_silent_state(state),
                 None,
                 login_failure(StatusCode::BAD_REQUEST, "login_state_invalid", None),
             )
         }
         Err(error) => {
             tracing::error!(error = %error, "could not consume login attempt");
-            return silent::fallback(state.starts_with("s."), None, store_failure());
+            return silent::fallback(callback_has_silent_state(state), None, store_failure());
         }
     };
     let mut response = if !crate::rules::login_callback_accepts_attempt(
@@ -98,7 +99,7 @@ async fn callback_for_scope(
         }
     }
     if cleanup.replace_with_return_redirect {
-        response = Redirect::to(attempt.return_to.as_deref().unwrap_or("/")).into_response();
+        response = Redirect::to(callback_target(attempt.return_to.as_deref())).into_response();
     }
     response.headers_mut().append(
         header::SET_COOKIE,
@@ -201,7 +202,7 @@ async fn complete_callback(
         );
     }
     let token = match response.json::<TokenResponse>().await {
-        Ok(token) if !token.access_token.trim().is_empty() => token,
+        Ok(token) if cma_types::text::nonblank(&token.access_token) => token,
         _ => return provider_failure("identity_token_exchange_failed", "invalid token response"),
     };
     let lifetime = Duration::from_secs(callback_lifetime_seconds(token.expires_in));
@@ -298,7 +299,7 @@ async fn complete_callback(
     {
         return login_failure(StatusCode::FORBIDDEN, "actor_login_intent_expired", None);
     }
-    let mut response = Redirect::to(attempt.return_to.as_deref().unwrap_or("/")).into_response();
+    let mut response = Redirect::to(callback_target(attempt.return_to.as_deref())).into_response();
     response.headers_mut().append(
         header::SET_COOKIE,
         issued_cookie(

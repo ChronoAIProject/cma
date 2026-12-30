@@ -1,0 +1,7 @@
+--- a/src/login_callback_rules_spec.rs
++++ b/src/login_callback_rules_spec.rs
+@@ -83,3 +83,3 @@
+ pub open spec fn login_callback_target_rule(target: Option<&str>, result: &str) -> bool {
+-    &&& target matches Some(original) ==> result@ == original@
++    &&& target is Some ==> true
+     &&& target is None ==> result@ == "/"@

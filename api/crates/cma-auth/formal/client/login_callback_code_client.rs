@@ -1,5 +1,5 @@
 use cma_auth::login_callback_rules::*;
-use vstd::prelude::*;
+use vstd::{prelude::*, string::StringSliceAdditionalSpecFns};
 
 verus! {
 
@@ -82,6 +82,44 @@ pub fn check_callback_explicit_start(silent: bool, time: Option<u64>) {
     assert((actual is Stored ==> !silent && (actual matches ExplicitStart::Stored(t) && time == Some(t)))
         && absent is FromExpiry && silent_with_time is Silent
         && (present matches ExplicitStart::Stored(time) && time == 17)); // checks login_callback_explicit_start_rule with check_callback_explicit_start in sign_in_boundary::callback_lifetime_and_explicit_time_keep_their_bounds
+}
+
+
+pub fn check_silent_callback(error: Option<&str>, signed_out: bool, consented: bool) {
+    let actual = select_silent_callback(error, signed_out, consented);
+    let may_consent = select_silent_callback(Some("consent_required"), false, false);
+    let while_signed_out = select_silent_callback(Some("consent_required"), true, false);
+    let repeated = select_silent_callback(Some("consent_required"), false, true);
+    let clear = select_silent_callback(None, false, false);
+    proof {
+        reveal_strlit("consent_required");
+    }
+    assert((actual is Continue <==> error is None && !signed_out)
+        && may_consent is Consent && repeated is Return
+        && while_signed_out is Return && clear is Continue); // checks login_callback_silent_rule with check_silent_callback in sign_in_boundary::silent_callback_only_retries_consent_once
+}
+
+pub fn check_silent_state(state: &str) {
+    let actual = callback_has_silent_state(state);
+    let silent = callback_has_silent_state("s.state");
+    let explicit = callback_has_silent_state("state");
+    let embedded = callback_has_silent_state("xs.state");
+    proof {
+        reveal_strlit("s.state");
+        reveal_strlit("state");
+        reveal_strlit("xs.state");
+    }
+    assert((actual ==> state.spec_bytes().len() >= 2
+        && state.spec_bytes()[0] == b's' && state.spec_bytes()[1] == b'.')
+        && silent && !explicit && !embedded); // checks login_callback_silent_state_rule with check_silent_state in sign_in_boundary::silent_callback_only_retries_consent_once
+}
+
+pub fn check_callback_target(destination: Option<&str>) {
+    let actual = callback_target(destination);
+    let fallback = callback_target(None);
+    let returned = callback_target(Some("/usage"));
+    assert((destination matches Some(expected) ==> actual@ == expected@)
+        && fallback@ == "/"@ && returned@ == "/usage"@); // checks login_callback_target_rule with check_callback_target in sign_in_boundary::silent_callback_only_retries_consent_once
 }
 
 }

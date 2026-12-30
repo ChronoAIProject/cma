@@ -1,0 +1,7 @@
+--- a/src/login_callback_rules.rs
++++ b/src/login_callback_rules.rs
+@@ -188,3 +188,3 @@
+     match return_to {
+-        Some(target) => target,
++        Some(_) => "/",
+         None => "/",

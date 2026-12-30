@@ -1,0 +1,7 @@
+--- a/src/login_callback_rules_spec.rs
++++ b/src/login_callback_rules_spec.rs
+@@ -74,3 +74,3 @@
+ ) -> bool {
+-    let consent = error is Some && error->Some_0@ == "consent_required"@ && !signed_out && !reviewed;
++    let consent = error is Some && error->Some_0@ == "consent_required"@ && !signed_out;
+     &&& result is Consent <==> consent

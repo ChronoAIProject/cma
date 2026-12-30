@@ -146,3 +146,47 @@ pub fn callback_explicit_start<T>(silent: bool, started_at: Option<T>) -> Explic
         None => ExplicitStart::FromExpiry,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum SilentCallback {
+    Continue,
+    Consent,
+    Return,
+}
+
+// Rule — Retry consent only on the provider's first consent-required response while signed in.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures login_callback_silent_rule(error, signed_out, consent_requested, result),
+))]
+pub fn select_silent_callback(
+    error: Option<&str>,
+    signed_out: bool,
+    consent_requested: bool,
+) -> SilentCallback {
+    match error {
+        Some("consent_required") if !signed_out && !consent_requested => SilentCallback::Consent,
+        Some(_) => SilentCallback::Return,
+        None if signed_out => SilentCallback::Return,
+        None => SilentCallback::Continue,
+    }
+}
+
+// Rule — A callback with no stored attempt falls back silently only for states minted with the silent prefix.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures login_callback_silent_state_rule(state.spec_bytes(), result),
+))]
+pub fn callback_has_silent_state(state: &str) -> bool {
+    state.as_bytes().starts_with(b"s.")
+}
+
+// Rule — Preserve the exact supplied destination; use the app root when no destination exists.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures login_callback_target_rule(return_to, result),
+))]
+pub fn callback_target(return_to: Option<&str>) -> &str {
+    match return_to {
+        Some(target) => target,
+        None => "/",
+    }
+}

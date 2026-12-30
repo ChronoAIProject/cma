@@ -1,0 +1,7 @@
+--- a/src/login_callback_rules.rs
++++ b/src/login_callback_rules.rs
+@@ -179,3 +179,3 @@
+ pub fn callback_has_silent_state(state: &str) -> bool {
+-    state.as_bytes().starts_with(b"s.")
++    state.as_bytes().starts_with(b"s")
+ }

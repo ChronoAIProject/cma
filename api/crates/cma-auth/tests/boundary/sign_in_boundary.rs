@@ -177,3 +177,41 @@ fn callback_lifetime_and_explicit_time_keep_their_bounds() {
         ExplicitStart::FromExpiry
     );
 }
+
+#[test]
+fn silent_callback_only_retries_consent_once() {
+    use cma_auth::login_callback_rules::{
+        callback_has_silent_state, callback_target, select_silent_callback, SilentCallback,
+    };
+
+    assert_eq!(
+        select_silent_callback(Some("consent_required"), false, false),
+        SilentCallback::Consent
+    );
+    assert_eq!(
+        select_silent_callback(Some("consent_required"), true, false),
+        SilentCallback::Return
+    );
+    assert_eq!(
+        select_silent_callback(Some("consent_required"), false, true),
+        SilentCallback::Return
+    );
+    assert_eq!(
+        select_silent_callback(Some("other_error"), false, false),
+        SilentCallback::Return
+    );
+    assert_eq!(
+        select_silent_callback(None, true, false),
+        SilentCallback::Return
+    );
+    assert_eq!(
+        select_silent_callback(None, false, false),
+        SilentCallback::Continue
+    );
+    assert!(callback_has_silent_state("s."));
+    assert!(callback_has_silent_state("s.state"));
+    assert!(!callback_has_silent_state("s"));
+    assert!(!callback_has_silent_state("xs.state"));
+    assert_eq!(callback_target(None), "/");
+    assert_eq!(callback_target(Some("/usage?a=b")), "/usage?a=b");
+}

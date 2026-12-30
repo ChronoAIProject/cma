@@ -1,3 +1,5 @@
+use vstd::string::StringSliceAdditionalSpecFns;
+
 use cma_types::text::has_non_whitespace;
 
 verus! {
@@ -64,6 +66,25 @@ pub open spec fn login_callback_explicit_start_rule<T>(
     &&& result is Silent <==> silent
     &&& result is FromExpiry <==> !silent && started is None
     &&& result matches ExplicitStart::Stored(value) ==> started == Some(value)
+}
+
+
+pub open spec fn login_callback_silent_rule(
+    error: Option<&str>, signed_out: bool, reviewed: bool, result: SilentCallback,
+) -> bool {
+    let consent = error is Some && error->Some_0@ == "consent_required"@ && !signed_out && !reviewed;
+    &&& result is Consent <==> consent
+    &&& result is Continue <==> error is None && !signed_out
+    &&& result is Return <==> !consent && (error is Some || signed_out)
+}
+
+pub open spec fn login_callback_silent_state_rule(state: Seq<u8>, result: bool) -> bool {
+    result == state.starts_with(seq![b's', b'.'])
+}
+
+pub open spec fn login_callback_target_rule(target: Option<&str>, result: &str) -> bool {
+    &&& target matches Some(original) ==> result@ == original@
+    &&& target is None ==> result@ == "/"@
 }
 
 }
