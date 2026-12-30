@@ -29,4 +29,12 @@ pub open spec fn diagnostic_text_rule(text: &str, maximum: usize, result: bool) 
     result == (1 <= text.spec_bytes().len() <= maximum && !super::target_text::has_control(text@))
 }
 
+pub open spec fn diagnostic_report_capacity_rule(reporters: usize, maximum: usize, result: Option<usize>) -> bool {
+    let overhead = 1024 + 256 * reporters as int;
+    match result {
+        Some(remaining) => remaining as int + overhead == maximum as int,
+        None => maximum < overhead,
+    }
+}
+
 }

@@ -62,4 +62,16 @@ pub fn check_diagnostic_text(text: &str, maximum: usize) {
     assert(actual == (1 <= text.spec_bytes().len() <= maximum && clean) && exact && !oversized && !control && !empty); // checks diagnostic_text_rule with diagnostics_cases::check_diagnostic_text in binding_diagnostics::diagnostic_sample_checks_age_count_and_exact_phase
 }
 
+pub fn check_diagnostic_report_capacity(reporters: usize) {
+    let possible = report_capacity(reporters, 262144);
+    let exact = report_capacity(3, 1792);
+    let insufficient = report_capacity(3, 1791);
+    let overflow = report_capacity(usize::MAX, 262144);
+    let ghost accounted = match possible {
+        Some(remaining) => remaining as int + 256 * reporters as int == 261120,
+        None => 256 * reporters as int > 261120,
+    };
+    assert(accounted && exact == Some(0usize) && insufficient is None && overflow is None); // checks diagnostic_report_capacity_rule with diagnostics_cases::check_diagnostic_report_capacity in binding_diagnostics::diagnostic_reports_retain_one_ordered_prefix
+}
+
 }

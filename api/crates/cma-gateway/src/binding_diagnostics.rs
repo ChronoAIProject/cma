@@ -1,6 +1,8 @@
 //! Bounded validation of retained runtime binding observations.
 pub use crate::rules::binding_diagnostic_rules::valid_text;
-use crate::rules::binding_diagnostic_rules::{hold_allowed, reserve_hold_bytes, sample_allowed};
+use crate::rules::binding_diagnostic_rules::{
+    hold_allowed, report_capacity, reserve_hold_bytes, sample_allowed,
+};
 use layer2_core::{
     binding_diagnostics::{
         BindingDiagnosticsError, BindingHoldReport, BindingHoldSample, HoldPhase,
@@ -14,8 +16,7 @@ pub const MAX_REPORT_BYTES: usize = 256 * 1024;
 
 // Proof open — Prove the ordered cutoff and per-report truncation around serde_json measurement.
 pub fn bound_reports(reports: &mut [BindingHoldReport]) -> Result<(), BindingDiagnosticsError> {
-    let overhead = 1024usize.saturating_add(256usize.saturating_mul(reports.len()));
-    let mut remaining = MAX_REPORT_BYTES.checked_sub(overhead);
+    let mut remaining = report_capacity(reports.len(), MAX_REPORT_BYTES);
     for report in reports {
         let mut bounded = Vec::new();
         for hold in std::mem::take(&mut report.sample.holds) {

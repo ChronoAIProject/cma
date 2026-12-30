@@ -51,3 +51,9 @@ pub fn valid_text(text: &str, maximum: usize) -> bool {
         super::target_text::contains_control(text),
     )
 }
+
+// Rule — Reserve the fixed report envelope and per-reporter overhead before any hold.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures diagnostic_report_capacity_rule(reporters, maximum, result)))]
+pub fn report_capacity(reporters: usize, maximum: usize) -> Option<usize> {
+    maximum.checked_sub(reporters.checked_mul(256)?.checked_add(1024)?)
+}
