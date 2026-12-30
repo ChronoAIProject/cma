@@ -1,0 +1,7 @@
+--- a/src/rules/mongo_authority_spec.rs
++++ b/src/rules/mongo_authority_spec.rs
+@@ -64,3 +64,3 @@
+ pub open spec fn namespace_mature_result(bound: i64, cutoff: i64, result: bool) -> bool {
+-    result == (bound <= cutoff)
++    (bound < cutoff ==> result) && (bound > cutoff ==> !result)
+ }

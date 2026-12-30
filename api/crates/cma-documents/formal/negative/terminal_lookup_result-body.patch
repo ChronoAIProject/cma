@@ -1,0 +1,7 @@
+--- a/src/rules/mongo_authority.rs
++++ b/src/rules/mongo_authority.rs
+@@ -122,3 +122,3 @@
+ pub fn terminal_lookup(state: SourceState, active: bool) -> bool {
+-    matches!(state, SourceState::Published) && !active
++    matches!(state, SourceState::Published) || !active
+ }

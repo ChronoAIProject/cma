@@ -1,0 +1,7 @@
+--- a/src/rules/mongo_authority.rs
++++ b/src/rules/mongo_authority.rs
+@@ -115,3 +115,3 @@
+         schema: 1,
+-        version_exists: false,
++        version_exists: true,
+     }

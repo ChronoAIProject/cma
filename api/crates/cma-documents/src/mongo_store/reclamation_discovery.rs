@@ -1,6 +1,7 @@
 //! Durable bounded inventory traversal. Storage effects run on a separate lane.
 use super::*;
 use crate::document_artifacts::digest;
+use crate::rules::mongo_authority::{cursor_field, decoded_field, namespace_mature, repair_resolution, DecodedField};
 use futures_util::{stream, StreamExt};
 use std::time::Duration;
 
@@ -17,7 +18,7 @@ pub(in crate::mongo_store) struct Cursor {
 }
 
 impl ReclamationStore {
-    // formal: blocked — MongoDB Collection::find_one supplies the lane cursor and BSON Document::get decodes its key and serial. ScanLane::fields and scan_position check the selected field names, exact lane prefix and signed serial.
+    // formal: blocked — MongoDB Collection::find_one supplies the lane cursor and BSON Document::get decodes its key and serial. require_generations and cursor_field check the decoded tags. ScanLane::fields and scan_position check the selected field names, exact lane prefix and signed serial.
     pub(in crate::mongo_store) async fn cursor(
         &self,
         lane: ScanLane,
@@ -30,24 +31,17 @@ impl ReclamationStore {
             .map_err(quota::unavailable)?
             .ok_or(DocumentError::Unavailable)?;
         let binding = Binding::read(&state, &self.namespace)?;
-        if !quota::generation_enabled(&state)? {
-            return Err(DocumentError::Unavailable);
-        }
+        crate::rules::require_generations(quota::generation_enabled(&state)?)?;
         let (after_field, serial_field, _) = lane.fields();
-        let after = match state.get(after_field) {
-            None | Some(mongodb::bson::Bson::Null) => None,
-            Some(mongodb::bson::Bson::String(key)) => Some(key.clone()),
-            _ => return Err(DocumentError::Corrupt),
-        };
-        let serial = if state.contains_key(serial_field) {
-            Some(
-                state
-                    .get_i64(serial_field)
-                    .map_err(|_| DocumentError::Corrupt)?,
-            )
-        } else {
-            None
-        };
+        let after = cursor_field(match state.get(after_field) {
+            None | Some(mongodb::bson::Bson::Null) => DecodedField::Missing,
+            Some(mongodb::bson::Bson::String(key)) => DecodedField::Value(key.clone()),
+            _ => DecodedField::Malformed,
+        })?;
+        let serial = cursor_field(decoded_field(
+            state.contains_key(serial_field),
+            state.get_i64(serial_field).ok(),
+        ))?;
         let (after, serial) = crate::rules::scan_position(lane, after, serial)?;
         Ok(Cursor {
             after,
@@ -56,7 +50,7 @@ impl ReclamationStore {
         })
     }
 
-    // formal: blocked — MongoDB Collection::update_one executes the BSON selector and supplies the driver result. scan_write binds both fields, the exact expected serial and the next serial and key.
+    // formal: blocked — MongoDB Collection::update_one executes the BSON selector and supplies the driver result. scan_write and serial_guard bind the exact serial predicate and next cursor fields. ready_binding fixes the active binding selector.
     pub(in crate::mongo_store) async fn advance_cursor(
         &self,
         lane: ScanLane,
@@ -65,14 +59,15 @@ impl ReclamationStore {
     ) -> Result<(), DocumentError> {
         let write = crate::rules::scan_write(lane, cursor.serial, next)?;
         let serial_field = write.serial_field;
-        let serial_filter = match write.expected_serial {
-            None => doc! {"$or":[{serial_field:{"$exists":false}},{serial_field:0_i64}]},
-            Some(serial) => doc! {serial_field:serial},
+        use crate::rules::mongo_query::{ready_binding, serial_guard, BindingWrite, SerialGuard};
+        let serial_filter = match serial_guard(write.expected_serial) {
+            SerialGuard::MissingOrInitial(initial) => doc! {"$or":[{serial_field:{"$exists":false}},{serial_field:initial}]},
+            SerialGuard::Exact(serial) => doc! {serial_field:serial},
         };
-        let binding = cursor.binding;
-        let mut filter = doc! {"_id":quota::STATE, "phase":"ready", "source_generations":true,
-        "activation_id":&binding.activation,"inventory_sha256":&binding.inventory,"storage_namespace_sha256":&binding.namespace,
-        "storage_namespace_bound_at":binding.bound_at};
+        let mut filter = super::super::write_plan::ready_filter(ready_binding(
+            cursor.binding.settlement_evidence(),
+            BindingWrite::Scan,
+        ));
         filter.extend(serial_filter);
         self.ledger
             .update_one(
@@ -112,32 +107,32 @@ impl ReclamationStore {
         Ok(())
     }
 
-    // formal: blocked — MongoDB Collection::delete_many removes the supplied resolved repair IDs when reclamation_resolve admits the nonempty key slice.
+    // formal: blocked — MongoDB Collection::delete_many removes the supplied resolved repair IDs using the lane, keys and exclusive cutoff returned by repair_resolution.
     pub(in crate::mongo_store) async fn resolved(
         &self,
         lane: ScanLane,
         keys: &[String],
         now: DateTime,
     ) -> Result<(), DocumentError> {
-        if !crate::rules::reclamation_resolve(keys) {
+        let Some(plan) = repair_resolution(lane, keys, now.timestamp_millis()) else {
             return Ok(());
-        }
-        let ids: Vec<_> = keys.iter().map(|key| Self::repair_id(lane, key)).collect();
+        };
+        let ids: Vec<_> = plan.keys.iter().map(|key| Self::repair_id(plan.lane, key)).collect();
         self.ledger
-            .delete_many(doc! {"_id":{"$in":ids},"last_seen_at":{"$lt":now}})
+            .delete_many(doc! {"_id":{"$in":ids},"last_seen_at":{"$lt":DateTime::from_millis(plan.exclusive_millis)}})
             .await
             .map_err(quota::unavailable)?;
         Ok(())
     }
 
-    // formal: blocked — futures_util::StreamExt::buffer_unordered schedules bounded claims. MongoDB cursor, repair and resolved operations determine how the pass advances.
+    // formal: blocked — futures_util::StreamExt::buffer_unordered schedules bounded claims. namespace_mature selects the legacy window. MongoDB cursor, repair and resolved operations implement pass progress.
     pub(in crate::mongo_store) async fn discover_page(
         &self,
         now: DateTime,
     ) -> Result<(), DocumentError> {
         let lane = ScanLane::Discovery;
         let cursor = self.cursor(lane).await?;
-        let legacy_mature = cursor.binding.bound_at <= mature_before(now);
+        let legacy_mature = namespace_mature(cursor.binding.bound_at.timestamp_millis(), mature_before(now).timestamp_millis());
         let page = self
             .accounting_page(cursor.after.as_deref(), now, legacy_mature)
             .await?;

@@ -1,0 +1,7 @@
+--- a/src/rules/mongo_query.rs
++++ b/src/rules/mongo_query.rs
+@@ -122,3 +122,3 @@
+         bound_at_millis: binding.bound_at_millis,
+-        expected_generations: if matches!(write, BindingWrite::Scan) {
++        expected_generations: if matches!(write, BindingWrite::Enable) {
+             Some(true)

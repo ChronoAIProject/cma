@@ -1,0 +1,6 @@
+--- a/src/rules/mongo_authority_spec.rs
++++ b/src/rules/mongo_authority_spec.rs
+@@ -22,3 +22,2 @@
+     &&& result.prefix@ == "source_commit"@
+-    &&& result.owner@ == source.owner_hash@
+     &&& result.document@ == source.document_id@

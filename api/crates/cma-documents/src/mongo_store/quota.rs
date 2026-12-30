@@ -418,7 +418,13 @@ pub(super) fn owner_id(hash: &str) -> String {
 }
 // formal: no decision — Build the document charge row from the reservation.
 pub(super) fn document_row(source: &DocumentSourceReservation) -> Document {
-    doc! {"_id": format!("document:{}:{}", source.owner_hash, source.document_id), "document_schema_version": 1_i64, "kind": "document"}
+    let identity = owner_admission(source);
+    document_charge_row(identity.owner, identity.document)
+}
+
+// formal: no decision — Format the supplied owner and document as the slot key.
+pub(super) fn document_charge_row(owner: &str, document: &str) -> Document {
+    doc! {"_id": format!("document:{owner}:{document}"), "document_schema_version": 1_i64, "kind": "document"}
 }
 // formal: blocked — The BSON doc macro projects validated source identity and encodes the stored byte count as BSON i64. checked_source supplies the size and spelling limits.
 pub(super) fn object_row(source: &DocumentSourceReservation) -> Result<Document, DocumentError> {

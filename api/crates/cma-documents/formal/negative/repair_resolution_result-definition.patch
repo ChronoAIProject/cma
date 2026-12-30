@@ -1,0 +1,7 @@
+--- a/src/rules/mongo_authority_spec.rs
++++ b/src/rules/mongo_authority_spec.rs
+@@ -59,3 +59,3 @@
+         let plan = result->Some_0;
+-        plan.lane == lane && plan.keys@ == keys@ && plan.exclusive_millis == now
++        plan.lane == lane && plan.keys@ == keys@
+     }

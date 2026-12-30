@@ -1,0 +1,7 @@
+--- a/src/rules/mongo_authority.rs
++++ b/src/rules/mongo_authority.rs
+@@ -131,3 +131,3 @@
+         DecodedField::Missing => Ok(None),
+-        DecodedField::Malformed => Err(DocumentError::Corrupt),
++        DecodedField::Malformed => Err(DocumentError::Conflict),
+         DecodedField::Value(value) => Ok(Some(value)),

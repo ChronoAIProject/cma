@@ -1,0 +1,7 @@
+--- a/src/rules/mongo_authority.rs
++++ b/src/rules/mongo_authority.rs
+@@ -46,3 +46,3 @@
+         (DecodedField::Value(holder), DecodedField::Value(until)) => {
+-            Ok(Some(LeaseFields { holder, until }))
++            Ok(Some(LeaseFields { holder, until: 0 }))
+         }

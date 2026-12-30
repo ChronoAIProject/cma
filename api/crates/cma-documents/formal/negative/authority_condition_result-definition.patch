@@ -1,0 +1,6 @@
+--- a/src/rules/mongo_authority_spec.rs
++++ b/src/rules/mongo_authority_spec.rs
+@@ -34,3 +34,2 @@
+     &&& result.reservation@ == authority.reservation@
+-    &&& result.fence == authority.fence as i64
+ }

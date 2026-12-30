@@ -72,9 +72,9 @@ impl ReclamationWorker {
         }
     }
 
-    // formal: blocked — MongoDB effects provide candidate, repair and cursor results. Tokio Instant supplies the retry gate to reclamation_effect_progress, which preserves the last processed key.
+    // formal: blocked — MongoDB effects provide candidate, repair and cursor results. Tokio Instant supplies the ordering to before_retry, and reclamation_effect_progress preserves the last processed key.
     pub(super) async fn run_effects(&mut self, now: DateTime) -> Result<(), DocumentError> {
-        if Instant::now() < self.retry_at || !self.store.ready().await? {
+        if crate::rules::mongo_authority::before_retry(Instant::now().cmp(&self.retry_at)) || !self.store.ready().await? {
             return Ok(());
         }
         let lane = ScanLane::Effect;
@@ -104,7 +104,7 @@ impl ReclamationWorker {
             let (processed, continue_scan) = crate::rules::reclamation_effect_progress(
                 entry.key,
                 recorded,
-                Instant::now() < self.retry_at,
+                crate::rules::mongo_authority::before_retry(Instant::now().cmp(&self.retry_at)),
             )?;
             next = Some(processed);
             if !continue_scan {

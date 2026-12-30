@@ -1,3 +1,9 @@
+#[path = "mongo_records_client.rs"]
+mod mongo_records_client;
+#[path = "mongo_authority_client.rs"]
+mod mongo_authority_client;
+#[path = "mongo_query_client.rs"]
+mod mongo_query_client;
 #[path = "mongo_quota_client.rs"]
 mod mongo_quota_client;
 #[path = "mongo_write_client.rs"]

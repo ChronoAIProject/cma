@@ -1,0 +1,7 @@
+--- a/src/rules/mongo_authority.rs
++++ b/src/rules/mongo_authority.rs
+@@ -25,3 +25,3 @@
+         Some(value) => DecodedField::Value(value),
+-        None if present => DecodedField::Malformed,
++        None if present => DecodedField::Missing,
+         None => DecodedField::Missing,

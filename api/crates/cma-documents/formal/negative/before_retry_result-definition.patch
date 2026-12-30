@@ -1,0 +1,7 @@
+--- a/src/rules/mongo_authority_spec.rs
++++ b/src/rules/mongo_authority_spec.rs
+@@ -68,3 +68,3 @@
+ pub open spec fn before_retry_result(order: Ordering, result: bool) -> bool {
+-    result == (order is Less)
++    (order is Less) ==> result
+ }

@@ -1,0 +1,7 @@
+--- a/src/rules/mongo_authority.rs
++++ b/src/rules/mongo_authority.rs
+@@ -66,3 +66,3 @@
+         prefix: "source_commit",
+-        owner: source.owner_hash.as_str(),
++        owner: source.document_id.as_str(),
+         document: source.document_id.as_str(),

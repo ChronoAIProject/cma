@@ -113,7 +113,7 @@ pub(super) async fn reconcile_after_majority_read(
 // formal: no decision — Build the publication marker from the source identity.
 pub(super) fn source_marker(source: &DocumentSourceReservation) -> Document {
     doc! {
-        "_id": format!("source_commit:{}:{}:{}", source.owner_hash, source.document_id, source.sha256),
+        "_id": super::object_authority::key(source),
         "document_schema_version": 1_i64,
         "kind": "source_commit",
         "owner_hash": &source.owner_hash,

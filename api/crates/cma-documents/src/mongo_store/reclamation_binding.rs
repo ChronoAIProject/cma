@@ -50,7 +50,7 @@ impl Binding {
 
 impl quota::MongoDocumentQuotaStore {
     /// Operator attestation is explicit and immutable for an installed baseline.
-    // formal: blocked — MongoDB update_one runs the namespace CAS and $$NOW date expression. BSON reads and matched_count confirm the persisted namespace and inventory.
+    // formal: blocked — MongoDB update_one runs the namespace CAS and $$NOW date expression. namespace_install fixes the write predicate. BSON reads and matched_count confirm the persisted namespace and inventory.
     pub async fn bind_storage(
         &self,
         activation: &str,
@@ -83,8 +83,11 @@ impl quota::MongoDocumentQuotaStore {
                 namespace,
             },
         )?;
-        let result = self.rows.update_one(doc! {"_id":quota::STATE, "phase":"ready", "activation_id":activation, "inventory_sha256":inventory,
-            "$or":[{"storage_namespace_sha256":{"$exists":false}},{"storage_namespace_sha256":namespace}]}, vec![doc! {"$set":{"storage_namespace_sha256":namespace, "source_generations":true, "storage_namespace_bound_at":{"$ifNull":["$storage_namespace_bound_at","$$NOW"]}}}]).await.map_err(quota::unavailable)?;
+        let plan = crate::rules::mongo_query::namespace_install(crate::rules::NamespaceBinding {
+            activation, inventory, namespace,
+        });
+        let result = self.rows.update_one(doc! {"_id":plan.id, "phase":plan.phase, "activation_id":plan.activation, "inventory_sha256":plan.inventory,
+            "$or":[{"storage_namespace_sha256":{"$exists":plan.namespace_exists}},{"storage_namespace_sha256":plan.namespace}]}, vec![doc! {"$set":{"storage_namespace_sha256":plan.namespace, "source_generations":plan.enable_generations, "storage_namespace_bound_at":{"$ifNull":["$storage_namespace_bound_at","$$NOW"]}}}]).await.map_err(quota::unavailable)?;
         crate::rules::authority_replaced(result.matched_count)?;
         let bound = self
             .rows

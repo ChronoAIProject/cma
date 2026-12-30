@@ -1,0 +1,7 @@
+--- a/src/rules/mongo_authority.rs
++++ b/src/rules/mongo_authority.rs
+@@ -97,3 +97,3 @@
+         reservation: authority.reservation.as_str(),
+-        fence: authority.fence as i64,
++        fence: authority.generation as i64,
+     }

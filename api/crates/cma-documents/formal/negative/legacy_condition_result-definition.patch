@@ -1,0 +1,6 @@
+--- a/src/rules/mongo_authority_spec.rs
++++ b/src/rules/mongo_authority_spec.rs
+@@ -40,3 +40,2 @@
+     &&& result.schema == 1
+-    &&& !result.version_exists
+ }

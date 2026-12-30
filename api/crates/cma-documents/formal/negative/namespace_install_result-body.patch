@@ -1,0 +1,7 @@
+--- a/src/rules/mongo_query.rs
++++ b/src/rules/mongo_query.rs
+@@ -88,3 +88,3 @@
+         namespace: binding.namespace,
+-        namespace_exists: false,
++        namespace_exists: true,
+         enable_generations: true,

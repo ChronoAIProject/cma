@@ -20,3 +20,26 @@ pub(super) fn owner_update(plan: OwnerFence<'_>) -> (Document, Document) {
     }
     (filter, doc! {"$inc": {"fence": plan.increment}})
 }
+
+// formal: blocked — The BSON doc macro renders the ready_binding selector including its optional generation predicate.
+pub(super) fn ready_filter(plan: crate::rules::mongo_query::ReadyBinding<'_>) -> Document {
+    let mut filter = doc! { "_id": plan.id, "phase": plan.phase };
+    match plan.expected_generations {
+        Some(enabled) => {
+            filter.insert("source_generations", enabled);
+            filter.insert("activation_id", plan.activation);
+            filter.insert("inventory_sha256", plan.inventory);
+            filter.insert("storage_namespace_sha256", plan.namespace);
+        }
+        None => {
+            filter.insert("storage_namespace_sha256", plan.namespace);
+            filter.insert("activation_id", plan.activation);
+            filter.insert("inventory_sha256", plan.inventory);
+        }
+    }
+    filter.insert(
+        "storage_namespace_bound_at",
+        mongodb::bson::DateTime::from_millis(plan.bound_at_millis),
+    );
+    filter
+}

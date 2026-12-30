@@ -1,0 +1,7 @@
+--- a/src/rules/mongo_records.rs
++++ b/src/rules/mongo_records.rs
+@@ -95,3 +95,3 @@
+         inventory_exists: false,
+-        count_limit: (total as u64).saturating_add(2),
++        count_limit: (total as u64).saturating_add(1),
+         complete_rows: total as i64,

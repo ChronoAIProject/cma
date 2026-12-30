@@ -2,7 +2,10 @@
 use crate::document_artifacts::{DocumentError, DocumentSourceReservation};
 use mongodb::bson::{doc, DateTime, Document};
 
-pub(super) const AUTHORITY_VERSION: i64 = 1;
+use crate::rules::mongo_authority::{
+    authority_condition, authority_key, authority_lease, decoded_field, legacy_condition, AuthorityKey,
+};
+pub(super) use crate::rules::mongo_authority::AUTHORITY_VERSION;
 
 pub(super) use crate::rules::SourceState as State;
 
@@ -42,18 +45,15 @@ impl Authority {
         let updated_at = *row
             .get_datetime("updated_at")
             .map_err(|_| DocumentError::Corrupt)?;
-        let lease = if row.contains_key("claim_holder") || row.contains_key("claim_until") {
-            let holder = string(row, "claim_holder")?.to_owned();
-            let until = *row
-                .get_datetime("claim_until")
-                .map_err(|_| DocumentError::Corrupt)?;
-            Some(Lease {
-                holder,
-                until: until.timestamp_millis(),
-            })
-        } else {
-            None
-        };
+        let holder = decoded_field(row.contains_key("claim_holder"), row.get_str("claim_holder").ok());
+        let until = decoded_field(
+            row.contains_key("claim_until"),
+            row.get_datetime("claim_until").ok().map(|time| time.timestamp_millis()),
+        );
+        let lease = authority_lease(holder, until)?.map(|lease| Lease {
+            holder: lease.holder.to_owned(),
+            until: lease.until,
+        });
         let authority = Self {
             source,
             state,
@@ -75,15 +75,14 @@ impl Authority {
         Ok(authority)
     }
 
-    // formal: blocked — The BSON doc macro constructs the CAS selector with exact source key, state, generation, fence and reservation. Its driver projection remains open.
+    // formal: blocked — The BSON doc macro renders the exact custody and identity fields from authority_condition.
     pub(super) fn condition(&self) -> Document {
+        let plan = authority_condition(self);
         doc! {
-            "_id": key(&self.source),
-            "document_schema_version": 1_i64, "authority_version": AUTHORITY_VERSION,
-            "state": crate::rules::state_tag(self.state),
-            "generation": self.generation as i64,
-            "reservation": &self.reservation,
-            "fence": self.fence as i64,
+            "_id": render_key(plan.key),
+            "document_schema_version": plan.schema, "authority_version": plan.version,
+            "state": plan.state, "generation": plan.generation,
+            "reservation": plan.reservation, "fence": plan.fence,
         }
     }
 
@@ -160,10 +159,19 @@ fn string<'a>(row: &'a Document, field: &str) -> Result<&'a str, DocumentError> 
 
 // formal: no decision — Format the ledger key for this source.
 pub(super) fn key(source: &DocumentSourceReservation) -> String {
-    format!(
-        "source_commit:{}:{}:{}",
-        source.owner_hash, source.document_id, source.sha256
-    )
+    render_key(authority_key(source))
+}
+
+// formal: no decision — Format the four key parts exactly as supplied.
+fn render_key(key: AuthorityKey<'_>) -> String {
+    format!("{}:{}:{}:{}", key.prefix, key.owner, key.document, key.sha256)
+}
+
+// formal: blocked — The BSON doc macro renders the exact legacy_condition.
+pub(super) fn legacy_filter(source: &DocumentSourceReservation) -> Document {
+    let plan = legacy_condition(source);
+    doc! { "_id": render_key(plan.key), "document_schema_version": plan.schema,
+        "authority_version": { "$exists": plan.version_exists } }
 }
 
 #[cfg(test)]

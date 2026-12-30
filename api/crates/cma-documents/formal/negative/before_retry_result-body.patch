@@ -1,0 +1,7 @@
+--- a/src/rules/mongo_authority.rs
++++ b/src/rules/mongo_authority.rs
+@@ -170,3 +170,3 @@
+ pub fn before_retry(order: Ordering) -> bool {
+-    matches!(order, Ordering::Less)
++    matches!(order, Ordering::Less | Ordering::Equal)
+ }

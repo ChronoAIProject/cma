@@ -1,0 +1,7 @@
+--- a/src/rules/mongo_authority.rs
++++ b/src/rules/mongo_authority.rs
+@@ -164,3 +164,3 @@
+ pub fn namespace_mature(bound: i64, cutoff: i64) -> bool {
+-    bound <= cutoff
++    bound < cutoff
+ }

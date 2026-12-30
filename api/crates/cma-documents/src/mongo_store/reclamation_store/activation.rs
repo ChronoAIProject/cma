@@ -22,7 +22,7 @@ impl ReclamationStore {
         crate::rules::reclamation_readiness(binding_valid, generation)
     }
 
-    // formal: blocked — cma_service_migrations::effect runs the conditional MongoDB update_one. The binding fields and matched_count are tied to the observed BSON row.
+    // formal: blocked — cma_service_migrations::effect runs the conditional MongoDB update_one. ready_binding selects the exact binding selector and authority_replaced checks matched_count.
     pub(in crate::mongo_store) async fn enable_generations(&self) -> Result<(), DocumentError> {
         let state = self
             .ledger
@@ -34,12 +34,10 @@ impl ReclamationStore {
             .ok_or(DocumentError::Unavailable)?;
         let binding = Binding::read(&state, &self.namespace)?;
         if crate::rules::enable_generations(true, quota::generation_enabled(&state))? {
-            let filter = doc! {
-                "_id":quota::STATE, "phase":"ready",
-                "storage_namespace_sha256":binding.namespace,
-                "activation_id":binding.activation, "inventory_sha256":binding.inventory,
-                "storage_namespace_bound_at":binding.bound_at,
-            };
+            let filter = super::super::write_plan::ready_filter(crate::rules::mongo_query::ready_binding(
+                binding.settlement_evidence(),
+                crate::rules::mongo_query::BindingWrite::Enable,
+            ));
             let update = doc! {"$set":{"source_generations":true}};
             let database = self.ledger.client().database(&self.ledger.namespace().db);
             let updated = cma_service_migrations::effect(

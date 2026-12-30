@@ -250,26 +250,26 @@ impl DocumentStore for MongoDocumentStore {
             .collect()
     }
 }
-// formal: blocked — mongodb::bson::serialize_to_bson serializes the validated aggregate. BSON assembly copies the indexed owner, recipients and revision.
+// formal: blocked — mongodb::bson::serialize_to_bson serializes the validated aggregate. recipient_index preserves grant order and bson_revision checks the stored revision width.
 pub(super) fn encode(record: &StoredDocument) -> Result<Document, DocumentError> {
     record.validate()?;
     let data = mongodb::bson::serialize_to_bson(record).map_err(|_| DocumentError::Corrupt)?;
     Ok(
         doc! {"_id": &record.metadata.id, "document_schema_version": 1_i64,
-        "owner_subject": &record.metadata.owner_subject, "revision": i64::try_from(record.metadata.revision).map_err(|_| DocumentError::Corrupt)?,
-        "title_search": &record.title_search, "recipient_subjects": record.shares.iter().map(|s| s.subject.clone()).collect::<Vec<_>>(),
+        "owner_subject": &record.metadata.owner_subject, "revision": crate::rules::mongo_records::bson_revision(record.metadata.revision)?,
+        "title_search": &record.title_search, "recipient_subjects": crate::rules::mongo_records::recipient_index(&record.shares),
         "record": data},
     )
 }
-// formal: blocked — mongodb::bson::deserialize_from_bson decodes the record. Re-encoding compares the indexed BSON fields with the typed record.
+// formal: blocked — mongodb::bson::deserialize_from_bson decodes the record. document_envelope_keys and document_envelope require each of the original fields to match its re-encoded BSON value.
 pub fn decode(value: &Document) -> Result<StoredDocument, DocumentError> {
     let data = value.get("record").ok_or(DocumentError::Corrupt)?.clone();
     let record: StoredDocument =
         mongodb::bson::deserialize_from_bson(data).map_err(|_| DocumentError::Corrupt)?;
     let expected = encode(&record)?;
-    if expected.iter().any(|(key, v)| value.get(key) != Some(v)) {
-        return Err(DocumentError::Corrupt);
-    }
+    let matches = crate::rules::mongo_records::document_envelope_keys()
+        .map(|key| expected.get(key).is_some_and(|field| value.get(key) == Some(field)));
+    crate::rules::mongo_records::document_envelope(matches)?;
     Ok(record)
 }
 #[cfg(test)]

@@ -1,7 +1,7 @@
 //! Bounded Mongo custody for generation-fenced source cleanup.
 use super::hooks::commit_state;
 use super::{
-    object_authority::{self, Authority, State, AUTHORITY_VERSION},
+    object_authority::{self, Authority, State},
     quota,
     reclamation_binding::Binding,
     reclamation_slots,
@@ -29,7 +29,8 @@ pub(super) use discovery::{ScanLane, DISCOVERY_INTERVAL, DISCOVERY_SLICE};
 
 #[cfg(test)]
 const LIMIT: i64 = 32;
-pub(super) const ACCOUNTING_LIMIT: i64 = 96;
+#[cfg(test)]
+pub(super) use crate::rules::mongo_query::ACCOUNTING_LIMIT;
 
 #[derive(Debug)]
 pub(super) struct DeleteClaim {
@@ -96,22 +97,23 @@ impl ReclamationStore {
             .map_err(quota::unavailable)
     }
 
-    // formal: blocked — MongoDB find and Cursor::try_next supply sorted, bounded expired claims. BSON authority decoding determines which entries remain actionable.
+    // formal: blocked — MongoDB find and Cursor::try_next supply sorted, bounded expired claims. expired_source supplies the exact ordered query and BSON authority decoding determines which entries remain actionable.
     pub(super) async fn expired_entries(
         &self,
         after: Option<&str>,
         now: DateTime,
         limit: i64,
     ) -> Result<Vec<AccountingEntry>, DocumentError> {
+        let plan = crate::rules::mongo_query::expired_source(after, now.timestamp_millis(), limit);
         let mut rows = self
             .ledger
             .find(doc! {
-                "kind":"source_commit", "authority_version": AUTHORITY_VERSION,
-                "state":"delete_pending", "claim_until":{"$lte":now},
-                "_id":{"$gt":after.unwrap_or("source_commit:"),"$lt":"source_commit;"},
+                "kind":plan.kind, "authority_version": plan.authority_version,
+                "state":plan.state, "claim_until":{"$lte":DateTime::from_millis(plan.through_millis)},
+                "_id":{"$gt":plan.after,"$lt":plan.before},
             })
-            .sort(doc! {"_id":1})
-            .limit(limit)
+            .sort(doc! {"_id":plan.ascending})
+            .limit(plan.limit)
             .max_time(quota::IO)
             .await
             .map_err(quota::unavailable)?;
@@ -145,20 +147,21 @@ impl ReclamationStore {
             .collect())
     }
 
-    // formal: blocked — MongoDB find supplies the charge range and batched marker lookup. BTreeMap::remove associates each charge with the matching selected marker.
+    // formal: blocked — MongoDB find supplies the charge range and batched marker lookup. accounting_scan supplies the exact query, and authority_key selects the marker used for both the lookup and BTreeMap::remove.
     pub(super) async fn accounting_page(
         &self,
         after: Option<&str>,
         now: DateTime,
         legacy_mature: bool,
     ) -> Result<Vec<AccountingEntry>, DocumentError> {
+        let plan = crate::rules::mongo_query::accounting_scan(after);
         let rows: Vec<Document> = self
             .ledger
             .find(doc! {
-                "kind": "object", "_id": { "$gt": after.unwrap_or("object:"), "$lt": "object;" },
+                "kind": plan.kind, "_id": { "$gt": plan.after, "$lt": plan.before },
             })
-            .sort(doc! {"_id":1})
-            .limit(ACCOUNTING_LIMIT)
+            .sort(doc! {"_id":plan.ascending})
+            .limit(plan.limit)
             .max_time(quota::IO)
             .await
             .map_err(quota::unavailable)?
@@ -306,7 +309,7 @@ impl ReclamationStore {
         Err(DocumentError::Unavailable)
     }
 
-    // formal: blocked — MongoDB find_one and update_one read current snapshot and charge, then fence the owner. same_authority and legacy_candidate validate the snapshot. claim_target checks the actual immutable history. claim_plan binds the owner match, lease, generation and conditional write. The actual BSON selectors and transaction effects remain open.
+    // formal: blocked — MongoDB find_one and update_one read current snapshot and charge, then fence the owner. same_authority and legacy_candidate validate the snapshot. claim_target checks the actual immutable history. claim_plan binds the owner match, lease, generation and conditional write. terminal_lookup, owner_fence and legacy_condition select the read and write predicates.
     async fn claim_transaction(
         &self,
         candidate: &Candidate,
@@ -349,8 +352,7 @@ impl ReclamationStore {
             }
         };
         let active = self.document(source, session).await?;
-        let terminal = current.state == State::Published
-            && active.is_none()
+        let terminal = crate::rules::mongo_authority::terminal_lookup(current.state, active.is_some())
             && reclamation_slots::terminal(&self.ledger, source, session).await?;
         let history = active.as_ref().map(|record| record.revisions.as_slice());
         if !crate::rules::claim_target(
@@ -371,7 +373,12 @@ impl ReclamationStore {
         crate::rules::required_charge(stored.as_ref() == Some(&charge))?;
         // Generation-less and fenced publishers serialize here. The authority
         // CAS also protects a grant and its exact lease.
-        let owner = self.ledger.update_one(doc! {"_id":quota::owner_id(&source.owner_hash),"kind":"owner","document_schema_version":1_i64}, doc! {"$inc":{"fence":1_i64}}).session(&mut *session).await?;
+        let plan = crate::rules::mongo_write::owner_fence(
+            &source.owner_hash,
+            crate::rules::mongo_write::OwnerFenceGuard::Publication,
+        );
+        let (selector, increment) = super::write_plan::owner_update(plan);
+        let owner = self.ledger.update_one(selector, increment).session(&mut *session).await?;
         crate::rules::owner_fenced(owner.matched_count)?;
         let prior = current.condition();
         let (write, generation, holder) = crate::rules::claim_plan(
@@ -384,9 +391,7 @@ impl ReclamationStore {
         match write {
             ClaimWrite::ReplaceCurrent => self.replace(prior, &current, session).await?,
             ClaimWrite::UpgradeLegacy => {
-                let expected = doc! { "_id": key, "document_schema_version": 1_i64,
-                "authority_version": { "$exists": false } };
-                self.replace(expected, &current, session).await?;
+                self.replace(object_authority::legacy_filter(source), &current, session).await?;
             }
             ClaimWrite::Insert => {
                 self.ledger

@@ -1,0 +1,7 @@
+--- a/src/rules/mongo_authority_spec.rs
++++ b/src/rules/mongo_authority_spec.rs
+@@ -44,3 +44,3 @@
+ pub open spec fn terminal_lookup_result(state: SourceState, active: bool, result: bool) -> bool {
+-    result == (state is Published && !active)
++    (state is Published && !active) ==> result
+ }

@@ -30,7 +30,7 @@ pub struct Inventory {
     owners: BTreeMap<String, Document>,
 }
 impl Inventory {
-    // formal: blocked — Serde JSON decodes the manifest. BTreeMap::insert identifies the first composite owner/document key and duplicate object keys. baseline_owner_delta projects the exact next document, byte and object counts. | baseline_owner_delta_boundary
+    // formal: blocked — Serde JSON decodes the manifest. BTreeMap::insert identifies the first composite owner/document key and duplicate object keys. owner_admission binds both first-document detection and owner grouping to the same source. baseline_owner_delta projects the exact next counters. | baseline_owner_delta_boundary
     pub fn parse(bytes: &[u8]) -> Result<Self, DocumentError> {
         crate::rules::manifest_length(bytes.len())?;
         let manifest: Manifest =
@@ -52,7 +52,8 @@ impl Inventory {
                     .insert(source.object_key(), source.clone())
                     .is_some(),
             )?;
-            let document = document_row(&source);
+            let identity = crate::rules::mongo_quota::owner_admission(&source);
+            let document = document_charge_row(identity.owner, identity.document);
             let new_document = documents
                 .insert(
                     document
@@ -62,7 +63,7 @@ impl Inventory {
                     document,
                 )
                 .is_none();
-            let used = usage.entry(source.owner_hash.clone()).or_default();
+            let used = usage.entry(identity.owner.to_owned()).or_default();
             *used = crate::rules::baseline_owner_delta(*used, source.bytes, new_document)?;
         }
         let owners = usage.into_iter().map(|(hash, [documents, bytes, objects])| {
@@ -197,7 +198,7 @@ impl MongoDocumentQuotaStore {
         check_activation(&state, activation)
     }
 
-    // formal: blocked — MongoDB find_one, update_one and count_documents supply the activation, CAS counts and row total. BTreeMap::values produces each sorted row group. The inventory rules check admission, progress and promotion prerequisites.
+    // formal: blocked — MongoDB find_one, update_one and count_documents supply the activation, CAS counts and row total. BTreeMap::values produces each sorted row group. baseline_selectors binds the activation, inventory, row limit and phases. The inventory rules check admission, progress and promotion prerequisites.
     pub async fn install(
         &self,
         database: &Database,
@@ -226,9 +227,12 @@ impl MongoDocumentQuotaStore {
         if plan == InventoryInstall::ValidateOnly {
             return Ok(());
         }
-        let bound = self.rows.update_one(doc! {"_id": STATE, "phase": "preparing", "activation_id": &inventory.activation,
-            "$or": [{"inventory_sha256": {"$exists": false}}, {"inventory_sha256": &inventory.digest}]},
-            doc! {"$set": {"inventory_sha256": &inventory.digest}}).await.map_err(unavailable)?;
+        let selectors = crate::rules::mongo_records::baseline_selectors(
+            &inventory.activation, &inventory.digest, inventory.row_count(),
+        );
+        let bound = self.rows.update_one(doc! {"_id": selectors.id, "phase": selectors.pending_phase, "activation_id": selectors.activation,
+            "$or": [{"inventory_sha256": {"$exists": selectors.inventory_exists}}, {"inventory_sha256": selectors.inventory}]},
+            doc! {"$set": {"inventory_sha256": selectors.inventory}}).await.map_err(unavailable)?;
         crate::rules::baseline_activation_write(bound.matched_count)?;
         let cursor = if state.contains_key("next_row") {
             Some(number(&state, "next_row")? as usize)
@@ -250,7 +254,7 @@ impl MongoDocumentQuotaStore {
             if let Some(installed) =
                 crate::rules::baseline_checkpoint_position(position, inventory.row_count())
             {
-                let progress = self.rows.update_one(doc! {"_id": STATE, "phase": "preparing", "inventory_sha256": &inventory.digest},
+                let progress = self.rows.update_one(doc! {"_id": selectors.id, "phase": selectors.pending_phase, "inventory_sha256": selectors.inventory},
                     doc! {"$max": {"next_row": installed as i64}}).await.map_err(unavailable)?;
                 crate::rules::baseline_activation_write(progress.matched_count)?;
             }
@@ -258,14 +262,14 @@ impl MongoDocumentQuotaStore {
         let count = self
             .rows
             .count_documents(doc! {})
-            .limit(inventory.row_count() as u64 + 2)
+            .limit(selectors.count_limit)
             .max_time(IO)
             .await
             .map_err(unavailable)?;
         crate::rules::baseline_row_count(count, inventory.row_count() as u64)?;
         inventory.check_references(database).await?;
-        let result = self.rows.update_one(doc! {"_id": STATE, "phase": "preparing", "activation_id": &inventory.activation, "inventory_sha256": &inventory.digest},
-            doc! {"$set": {"phase": "ready", "baseline_rows": inventory.row_count() as i64, "next_row": inventory.row_count() as i64}}).await.map_err(unavailable)?;
+        let result = self.rows.update_one(doc! {"_id": selectors.id, "phase": selectors.pending_phase, "activation_id": selectors.activation, "inventory_sha256": selectors.inventory},
+            doc! {"$set": {"phase": selectors.ready_phase, "baseline_rows": selectors.complete_rows, "next_row": selectors.complete_rows}}).await.map_err(unavailable)?;
         crate::rules::baseline_activation_write(result.matched_count)
     }
 

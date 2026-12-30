@@ -1,0 +1,6 @@
+--- a/src/rules/mongo_records_spec.rs
++++ b/src/rules/mongo_records_spec.rs
+@@ -37,3 +37,2 @@
+     &&& !result.inventory_exists
+-    &&& result.count_limit as int == if total as int + 2 <= u64::MAX as int { total as int + 2 } else { u64::MAX as int }
+     &&& result.complete_rows == total as i64

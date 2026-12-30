@@ -4750,3 +4750,61 @@ fn mongo_ledger_scope_and_debit() {
     assert_eq!(grant_retry_delay(1, 0x8000_0000_0000_0000), Some(11));
     assert_eq!(grant_retry_delay(4, 0xf000_0000_0000_0000), Some(95));
 }
+
+#[test]
+fn mongo_authority_scan_boundaries() {
+    use cma_documents::rules::mongo_authority::*;
+    use cma_documents::rules::mongo_query::*;
+    use core::cmp::Ordering;
+
+    assert_eq!(decoded_field::<i64>(true, None), DecodedField::Malformed);
+    assert_eq!(cursor_field::<i64>(DecodedField::Missing), Ok(None));
+    assert_eq!(cursor_field::<i64>(DecodedField::Malformed), Err(Corrupt));
+    assert_eq!(authority_lease(DecodedField::Value("worker"), DecodedField::Value(9)), Ok(Some(LeaseFields { holder: "worker", until: 9 })));
+    assert_eq!(authority_lease(DecodedField::Value("worker"), DecodedField::Missing), Err(Corrupt));
+    let source = DocumentSourceReservation { owner_hash: "owner".into(), document_id: "doc".into(), sha256: "digest".into(), bytes: 9 };
+    let key = authority_key(&source);
+    assert_eq!((key.prefix, key.owner, key.document, key.sha256), ("source_commit", "owner", "doc", "digest"));
+    assert!(!legacy_condition(&source).version_exists);
+    let retained = Authority { source, state: SourceState::Published, generation: 17, reservation: "keeper".into(), fence: 23, delete_generation: None, updated_at: 11, lease: None };
+    let condition = authority_condition(&retained);
+    assert_eq!((condition.version, condition.generation, condition.reservation, condition.fence, condition.state), (1, 17, "keeper", 23, "published"));
+    assert!(terminal_lookup(SourceState::Published, false));
+    assert!(!terminal_lookup(SourceState::Published, true));
+    let repair = repair_resolution(ScanLane::Discovery, &[13], 17).unwrap();
+    assert_eq!((repair.keys, repair.exclusive_millis), (&[13][..], 17));
+    assert!(repair_resolution::<i64>(ScanLane::Discovery, &[], 17).is_none());
+    assert!(namespace_mature(17, 17));
+    assert!(!namespace_mature(18, 17));
+    assert!(before_retry(Ordering::Less));
+    assert!(!before_retry(Ordering::Equal));
+    let expired = expired_source(Some("source_commit:older"), 94, 4);
+    assert_eq!((expired.after, expired.before, expired.ascending, expired.through_millis, expired.limit), ("source_commit:older", "source_commit;", 1, 94, 4));
+    let accounting = accounting_scan(None);
+    assert_eq!((accounting.after, accounting.before, accounting.limit), ("object:", "object;", 96));
+    let install = namespace_install(NamespaceBinding { activation: "a", inventory: "b", namespace: "c" });
+    assert_eq!((install.id, install.phase, install.activation, install.inventory, install.namespace), ("activation", "ready", "a", "b", "c"));
+    assert!(!install.namespace_exists && install.enable_generations);
+    let ready = SettlementBinding { activation: "a", inventory: "b", namespace: "c", bound_at_millis: 17 };
+    assert_eq!(ready_binding(ready, BindingWrite::Scan).expected_generations, Some(true));
+    assert_eq!(ready_binding(ready, BindingWrite::Enable).expected_generations, None);
+    assert_eq!(serial_guard(None), SerialGuard::MissingOrInitial(0));
+    assert_eq!(serial_guard(Some(5)), SerialGuard::Exact(5));
+}
+
+#[test]
+fn mongo_record_and_baseline_boundaries() {
+    use cma_documents::rules::mongo_records::*;
+    assert_eq!(bson_revision(i64::MAX as u64), Ok(i64::MAX));
+    assert_eq!(bson_revision(i64::MAX as u64 + 1), Err(Corrupt));
+    let shares = [
+        DocumentShare { subject: "second".into(), permission: Read },
+        DocumentShare { subject: "first".into(), permission: Comment },
+    ];
+    assert_eq!(recipient_index(&shares), ["second", "first"]);
+    assert_eq!(document_envelope_keys(), ["_id", "document_schema_version", "owner_subject", "revision", "title_search", "recipient_subjects", "record"]);
+    assert_eq!(document_envelope([true; 7]), Ok(()));
+    assert_eq!(document_envelope([true, true, true, true, true, false, true]), Err(Corrupt));
+    let plan = baseline_selectors("a", "b", 10);
+    assert_eq!((plan.pending_phase, plan.ready_phase, plan.activation, plan.inventory, plan.count_limit, plan.complete_rows), ("preparing", "ready", "a", "b", 12, 10));
+}
