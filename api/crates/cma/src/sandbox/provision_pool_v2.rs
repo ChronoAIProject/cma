@@ -358,24 +358,27 @@ async fn select_and_adopt_with_initial(
                     %error,
                     "warm pool claim and adoption failed"
                 );
-                return Err(match error {
-                    AdapterError::OperationIdentityConflict(detail) => {
-                        activate_abort_cleanup(
-                            deps,
-                            &receipt.debt_key,
-                            req.ctx.sandbox_id.as_str(),
-                            None,
-                        )
-                        .await;
-                        record_select_outcome("adopt_aborted");
-                        ProvisionPoolV2Error::Fatal(detail)
+                let detail = match error {
+                    AdapterError::OperationIdentityConflict(detail) => detail,
+                    AdapterError::Rejected(detail)
+                        if matches!(
+                            detail.as_str(),
+                            AdapterError::CREATE_DISPATCH_EXHAUSTED
+                                | AdapterError::CREATE_DISPATCH_REFUSED
+                        ) =>
+                    {
+                        detail
                     }
                     other => {
                         // Retry with the admitted Claim and its existing cleanup guard.
                         record_select_outcome("adopt_retry");
-                        ProvisionPoolV2Error::Retryable(other.to_string())
+                        return Err(ProvisionPoolV2Error::Retryable(other.to_string()));
                     }
-                });
+                };
+                activate_abort_cleanup(deps, &receipt.debt_key, req.ctx.sandbox_id.as_str(), None)
+                    .await;
+                record_select_outcome("adopt_aborted");
+                return Err(ProvisionPoolV2Error::Fatal(detail));
             }
         };
 

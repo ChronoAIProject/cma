@@ -6,6 +6,7 @@ pub(crate) use allocation_dispatch::single_create_request;
 mod allocation_rollback;
 mod assignment;
 pub(crate) mod connection;
+mod create_outcome;
 pub(crate) mod funding;
 mod idle_bootstrap;
 mod lifecycle;

@@ -186,9 +186,6 @@ impl AgentSandboxClient {
                 &self.sandboxes,
                 &desired,
                 post,
-                async |desired| {
-                    super::allocation_dispatch::send_once(&self.sandboxes, desired).await
-                },
                 |actual, desired| self.matches(actual, desired),
             )
             .await?;

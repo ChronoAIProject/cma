@@ -1,0 +1,11 @@
+--- a/src/create_spec.rs
++++ b/src/create_spec.rs
+@@ -40,7 +40,7 @@
+     result: AllocationCreateAction,
+ ) -> bool {
+     let can_repeat = disposition is NotSent && 1 <= attempt < limit;
+-    match result {
++    (disposition is NotSent && attempt == limit) || match result {
+         AllocationCreateAction::Repeat { next_attempt } =>
+             can_repeat && next_attempt as int == attempt as int + 1,
+         AllocationCreateAction::Keep => disposition is Unanswered,
