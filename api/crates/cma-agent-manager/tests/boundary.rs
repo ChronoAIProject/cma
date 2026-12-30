@@ -1,6 +1,7 @@
 use cma_agent_manager::{
     background::BackgroundBudget,
     config::{
+        account_deletion,
         feature_switches::with_bundle,
         features::FeatureFlags,
         home_backup::HomeBackupConfig,
@@ -37,6 +38,67 @@ use std::{
     time::Duration,
 };
 use tokio::sync::{oneshot, watch};
+
+#[test]
+fn account_erasure_readers_preserve_defaults_and_refusals() {
+    fn lookup(
+        key: &'static str,
+        value: Option<&str>,
+    ) -> impl FnMut(&str) -> Result<Option<String>, String> {
+        let value = value.map(str::to_owned);
+        move |actual| {
+            assert_eq!(actual, key);
+            Ok(value.clone())
+        }
+    }
+
+    let readers = [
+        (
+            "CHRONO_ACCOUNT_DELETION_ENABLED",
+            account_deletion::enabled as fn(&mut _) -> _,
+        ),
+        (
+            "CHRONO_ERASURE_RETAIN_LEGAL_CONSENTS",
+            account_deletion::retain_legal_consents,
+        ),
+        (
+            "CHRONO_ERASURE_SANDBOX_CLAIMS",
+            account_deletion::sandbox_claims,
+        ),
+    ];
+    for (key, reader) in readers {
+        for (value, expected) in [(None, false), (Some("false"), false), (Some("true"), true)] {
+            assert_eq!(reader(&mut lookup(key, value)), Ok(expected));
+        }
+        for invalid in ["", "TRUE", " true"] {
+            assert_eq!(
+                reader(&mut lookup(key, Some(invalid))),
+                Err(format!("{key} must be true or false")),
+            );
+        }
+    }
+
+    const DRAIN: &str = "CHRONO_ACCOUNT_ERASURE_TRANSACTION_DRAIN_SECONDS";
+    for (value, seconds) in [(None, 120), (Some("120"), 120), (Some("86400"), 86400)] {
+        assert_eq!(
+            account_deletion::transaction_drain(&mut lookup(DRAIN, value)),
+            Ok(seconds)
+        );
+    }
+    for invalid in ["", "119", "86401", "0120", "+120", "120 ", "１２0"] {
+        assert_eq!(
+            account_deletion::transaction_drain(&mut lookup(DRAIN, Some(invalid))),
+            Err(
+                "CHRONO_ACCOUNT_ERASURE_TRANSACTION_DRAIN_SECONDS must be an integer in 120..86400"
+                    .into()
+            ),
+        );
+    }
+    assert_eq!(
+        account_deletion::transaction_drain(&mut |_| Err("lookup failed".into())),
+        Err("lookup failed".into())
+    );
+}
 
 #[test]
 fn reservations_leave_one_shared_slot_until_a_lane_drops() {

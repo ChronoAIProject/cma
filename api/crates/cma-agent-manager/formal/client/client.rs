@@ -7,7 +7,7 @@ use cma_agent_manager::{
     },
     dependency_failure, failure_within_restart_window, inventory_route_path, next_backoff,
     readiness_failure, restart_backoff, restart_delay, within_startup_grace, worker_is_available,
-    reservation_plan,
+    decimal_value, parse_transaction_drain, reservation_plan,
     label_segment, valid_dns_subdomain, worker_stall_plan,
     entry_refusal, migration_publication_refusal, pair_separator, select_migration_entry, strict_switch,
     BundleStart, EntryRefusal,
@@ -15,6 +15,30 @@ use cma_agent_manager::{
 use vstd::prelude::*;
 
 verus! {
+
+pub fn check_erasure_drain(raw: &[u8]) {
+    let result = parse_transaction_drain(raw);
+    let minimum_bytes: &[u8] = &[b'1', b'2', b'0'];
+    let maximum_bytes: &[u8] = &[b'8', b'6', b'4', b'0', b'0'];
+    let below_bytes: &[u8] = &[b'1', b'1', b'9'];
+    let minimum = parse_transaction_drain(minimum_bytes);
+    let maximum = parse_transaction_drain(maximum_bytes);
+    let below = parse_transaction_drain(below_bytes);
+    let padded = parse_transaction_drain(&[b'0', b'1', b'2', b'0']);
+    assert(match result { Some(value) => 120 <= value <= 86400, None => true }); // checks drain_rule as drain_rule with check_erasure_drain in account_erasure_readers_preserve_defaults_and_refusals
+    proof {
+        reveal_with_fuel(decimal_value, 6);
+        assert forall|i: int| 0 <= i < 3 implies 48 <= #[trigger] minimum_bytes@[i] <= 57 by {};
+        assert forall|i: int| 0 <= i < 5 implies 48 <= #[trigger] maximum_bytes@[i] <= 57 by {};
+        assert(decimal_value(minimum_bytes@, 3) == 120);
+        assert(decimal_value(maximum_bytes@, 5) == 86400);
+        assert(decimal_value(below_bytes@, 3) == 119);
+    }
+    assert(minimum == Some(120));
+    assert(maximum == Some(86400));
+    assert(below.is_none());
+    assert(padded.is_none());
+}
 
 pub fn check_reservation(total: usize, reserved: usize, requested: usize) {
     let plan = reservation_plan(total, reserved, requested);

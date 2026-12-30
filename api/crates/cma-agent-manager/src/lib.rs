@@ -5,6 +5,7 @@
 pub mod background;
 mod background_reservation;
 pub mod config;
+mod erasure_config;
 mod feature_validation;
 pub mod health;
 mod health_decision;
