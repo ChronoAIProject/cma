@@ -23,21 +23,21 @@ use uuid::Uuid;
 use crate::{
     rules::{
         expiry_millis, has_send_capacity, notification_schema, plan_admin_send, preview_audience,
-        resolve_command_replay, valid_direct_subject, valid_message_text, valid_send_key,
-        AdminSend, Audience, AudienceCount, CommandIdentity, CommandOperation, CommandReplay,
-        MAX_ITEMS_PER_AUDIENCE,
+        AdminSend, Audience, AudienceCount, MAX_ITEMS_PER_AUDIENCE,
     },
-    service::{self, AdminAudience, AdminMessage, AdminPreview, SendError},
+    service::{
+        self, AdminAudience, AdminMessage, AdminPreview, SendContinuation, SendError,
+        SendObservation,
+    },
 };
 
 mod records;
-use records::{command_key, preview_key, AdminItem, CommandRow, PreviewRow};
+use records::{command_key, item_audience, preview_key, AdminItem, CommandRow, PreviewRow};
 
 const ALLOCATOR: &str = "inbox_sequence";
 const PREVIEW_SECONDS: i64 = 600;
 const ITEM_SECONDS: i64 = 30 * 86400;
 const REPLAY_SECONDS: i64 = 37 * 86400;
-const SEND_ATTEMPTS: usize = 5;
 
 /// Owner adapters use the same transaction as the notification write.
 #[async_trait]
@@ -129,7 +129,7 @@ impl MongoNotifications {
         caller
             .require(Capability::ConfigurePlatform)
             .map_err(|_| SendError::Forbidden)?;
-        if !valid_target(&target) {
+        if !target.is_valid() {
             return Err(SendError::Invalid);
         }
         let id = Uuid::new_v4().simple().to_string();
@@ -182,7 +182,7 @@ impl MongoNotifications {
     }
 
     /// Atomically publish one notification and retain the original command outcome.
-    // formal: blocked — Carry the same normalized message and server ID through the bounded transaction attempts. Only a confirmed abort may retry the body. | admin_send_requires_a_live_preview_and_replays_the_original
+    // formal: blocked — The continuation owns the budget. Exercise the MongoDB outcome projection and same-command retry on the transaction boundary. | admin_send_retries_only_confirmed_abort_within_five_attempts
     pub async fn send_admin(
         &self,
         caller: &Caller,
@@ -194,7 +194,7 @@ impl MongoNotifications {
         caller
             .require(Capability::ConfigurePlatform)
             .map_err(|_| SendError::Forbidden)?;
-        if !valid_send(key, message) {
+        if !service::valid_admin_message(&message.target, key.as_bytes(), &message.text) {
             return Err(SendError::Invalid);
         }
         let payload = serde_json::to_string(message).map_err(|_| SendError::Invalid)?;
@@ -207,7 +207,8 @@ impl MongoNotifications {
             now,
             item_id: format!("ntf_{}", Uuid::new_v4().simple()),
         };
-        for _ in 0..SEND_ATTEMPTS {
+        let mut attempt_number = 0;
+        loop {
             let mut session = self
                 .client
                 .start_session()
@@ -216,26 +217,30 @@ impl MongoNotifications {
             start_snapshot_transaction(&mut session)
                 .await
                 .map_err(|_| SendError::Unavailable)?;
-            match self.send_in_session(&attempt, &mut session).await {
+            let observed = match self.send_in_session(&attempt, &mut session).await {
                 Ok(id) => match commit_with(&mut Commit(&mut session)).await {
-                    CommitResolution::Committed => return Ok(id),
-                    CommitResolution::Retry(_) => continue,
-                    CommitResolution::Unknown(_) | CommitResolution::Failed(_) => {
-                        return Err(SendError::Unavailable)
-                    }
+                    CommitResolution::Committed => SendObservation::Committed(id),
+                    CommitResolution::Retry(_) => SendObservation::ConfirmedRetry,
+                    CommitResolution::Unknown(_) => SendObservation::UnknownCommit,
+                    CommitResolution::Failed(_) => SendObservation::FailedCommit,
                 },
                 Err(error) => {
                     let _ = session.abort_transaction().await;
-                    if let StoreFailure::Driver(ref driver) = error {
-                        if is_confirmed_body_retry(driver) {
-                            continue;
+                    match error {
+                        StoreFailure::Domain(error) => SendObservation::DomainRefusal(error),
+                        StoreFailure::Driver(driver) if is_confirmed_body_retry(&driver) => {
+                            SendObservation::ConfirmedRetry
                         }
+                        StoreFailure::Driver(_) => SendObservation::FailedBody,
                     }
-                    return Err(service::send_error(error));
                 }
+            };
+            match service::send_continuation(attempt_number, observed) {
+                SendContinuation::Complete(id) => return Ok(id),
+                SendContinuation::Retry(next) => attempt_number = next,
+                SendContinuation::Refused(error) => return Err(error),
             }
         }
-        Err(SendError::Unavailable)
     }
 
     // formal: blocked — Read the actual command first, then observe the preview, recipient fence, and current directory count. Write the plan and its replay in the same session. | admin_send_requires_a_live_preview_and_replays_the_original
@@ -252,26 +257,14 @@ impl MongoNotifications {
             .find_one(doc! { "_id": &command_id })
             .session(&mut *session)
             .await?;
-        if retained
-            .as_ref()
-            .is_some_and(|row| row.actor != actor || row.key != request.key)
-        {
-            return Err(SendError::Corrupt.into());
-        }
-        let identity = CommandIdentity {
+        if let Some(id) = service::admin_send_replay(
             actor,
-            operation: CommandOperation::Send,
-            key: request.key,
-        };
-        match resolve_command_replay(
-            identity,
+            request.key,
             &request.payload,
             retained.as_ref().map(CommandRow::observation),
             request.now,
-        ) {
-            CommandReplay::Original(id) => return Ok(id.into()),
-            CommandReplay::Conflict => return Err(SendError::Conflict.into()),
-            CommandReplay::Fresh => {}
+        )? {
+            return Ok(id.into());
         }
 
         let preview = self
@@ -337,7 +330,7 @@ impl MongoNotifications {
                 id: request.item_id.clone(),
                 position,
                 sender: actor.into(),
-                audience: audience.into(),
+                audience: item_audience(audience),
                 text: request.message.text.clone(),
                 link: request.message.link.clone(),
                 created_at,
@@ -394,21 +387,6 @@ impl MongoNotifications {
             .ok_or(SendError::Corrupt)?;
         row.get_i64("position")
             .map_err(|_| SendError::Corrupt.into())
-    }
-}
-
-// formal: core — Validate the actual plain text and idempotency key before issuing a send. | rules::valid_message_text
-fn valid_send(key: &str, message: &AdminMessage) -> bool {
-    valid_target(&message.target)
-        && valid_send_key(key.as_bytes())
-        && valid_message_text(&message.text)
-}
-
-// formal: core — Dispatch the request's direct subject to the subject bound. | rules::valid_direct_subject
-fn valid_target(target: &AdminAudience) -> bool {
-    match target {
-        AdminAudience::Direct(subject) => valid_direct_subject(subject.as_str()),
-        AdminAudience::Broadcast => true,
     }
 }
 

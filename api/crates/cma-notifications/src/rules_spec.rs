@@ -29,6 +29,12 @@ pub open spec fn audience_member(audience: Audience<'_>, subject: &str, registra
     }
 }
 
+pub open spec fn audience_storage_result(audience: Audience<'_>, result: (&str, Audience<'_>)) -> bool {
+    &&& same_audience(audience, result.1)
+    &&& (audience is Direct ==> result.0@ == "direct"@)
+    &&& (audience is Broadcast ==> result.0@ == "broadcast"@)
+}
+
 pub open spec fn audience_includes_result(audience: Audience<'_>, subject: &str, registration: Option<Registration<'_>>, result: bool) -> bool {
     result == audience_member(audience, subject, registration)
 }

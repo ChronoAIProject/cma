@@ -45,6 +45,16 @@ pub enum Audience<'a> {
     Broadcast(i64),
 }
 
+/// Use the audience from the send plan as the source for the persisted fields.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures audience_storage_result(audience, result)))]
+pub fn audience_storage_fields(audience: Audience<'_>) -> (&'static str, Audience<'_>) {
+    let kind = match audience {
+        Audience::Direct(_) => "direct",
+        Audience::Broadcast(_) => "broadcast",
+    };
+    (kind, audience)
+}
+
 /// The committed directory row returned for an inbox recipient.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

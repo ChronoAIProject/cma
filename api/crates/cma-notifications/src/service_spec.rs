@@ -51,4 +51,62 @@ pub open spec fn store_failure_result<DriverError>(
     }
 }
 
+pub open spec fn admin_audience_allowed(audience: &AdminAudience) -> bool {
+    match audience {
+        AdminAudience::Direct(subject) => 1 <= vstd::utf8::encode_utf8(subject@).len() <= 255,
+        AdminAudience::Broadcast => true,
+    }
+}
+
+pub open spec fn valid_admin_audience_result(audience: &AdminAudience, result: bool) -> bool {
+    result == admin_audience_allowed(audience)
+}
+
+pub open spec fn valid_admin_message_result(
+    audience: &AdminAudience, key: &[u8], text: &str, result: bool,
+) -> bool {
+    result == (admin_audience_allowed(audience)
+        && crate::rules::send_key_result(key@, true)
+        && crate::rules::message_text_result(text, true))
+}
+
+pub open spec fn admin_send_replay_result(
+    actor: &str, key: &str, payload: &str, retained: Option<CommandRecord<'_>>,
+    now: i64, result: Result<Option<&str>, SendError>,
+) -> bool {
+    let record = retained->Some_0;
+    let wrong_slot = retained is Some
+        && (record.identity.actor@ != actor@ || record.identity.key@ != key@);
+    let active_send = retained is Some && record.identity.operation == CommandOperation::Send
+        && now < record.expires_at;
+    match result {
+        Ok(None) => !wrong_slot && !active_send,
+        Ok(Some(id)) => !wrong_slot && active_send && record.payload@ == payload@
+            && id@ == record.item_id@,
+        Err(SendError::Corrupt) => wrong_slot,
+        Err(SendError::Conflict) => !wrong_slot && active_send && record.payload@ != payload@,
+        Err(_) => false,
+    }
+}
+
+pub open spec fn send_continuation_result<Item>(
+    attempt: usize, observed: SendObservation<Item>, result: SendContinuation<Item>,
+) -> bool {
+    match result {
+        SendContinuation::Complete(id) => match observed {
+            SendObservation::Committed(item) => item == id,
+            _ => false,
+        },
+        SendContinuation::Retry(next) => observed is ConfirmedRetry && attempt < 4
+            && next as int == attempt as int + 1,
+        SendContinuation::Refused(error) => match observed {
+            SendObservation::Committed(_) => false,
+            SendObservation::ConfirmedRetry => attempt >= 4 && error == SendError::Unavailable,
+            SendObservation::DomainRefusal(refusal) => error == refusal,
+            SendObservation::UnknownCommit | SendObservation::FailedCommit
+            | SendObservation::FailedBody => error == SendError::Unavailable,
+        },
+    }
+}
+
 }

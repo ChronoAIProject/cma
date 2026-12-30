@@ -1,8 +1,48 @@
 use cma_notifications::rules::*;
-use cma_notifications::service::{send_error, AdminAudience, SendError, StoreFailure};
+use cma_notifications::service::{
+    admin_send_replay, send_continuation, send_error, valid_admin_message, AdminAudience,
+    SendContinuation, SendError, SendObservation, StoreFailure,
+};
 use vstd::prelude::*;
 
 verus! {
+
+pub fn check_admin_send_replay() {
+    proof { reveal_strlit("ada"); reveal_strlit("ben"); reveal_strlit("key"); reveal_strlit("other"); reveal_strlit("body"); reveal_strlit("changed"); }
+    let retained = Some(CommandRecord {
+        identity: CommandIdentity { actor: "ada", operation: CommandOperation::Send, key: "key" },
+        payload: "body",
+        item_id: "item-7",
+        expires_at: 40,
+    });
+    let wrong_actor = admin_send_replay("ben", "key", "changed", retained, 40);
+    let wrong_key = admin_send_replay("ada", "other", "body", retained, 39);
+    let replay = admin_send_replay("ada", "key", "body", retained, 39);
+    let conflict = admin_send_replay("ada", "key", "changed", retained, 39);
+    let expired = admin_send_replay("ada", "key", "changed", retained, 40);
+    let ghost exact_item = match replay { Ok(Some(id)) => id@ == "item-7"@, _ => false };
+    assert(wrong_actor == Err(SendError::Corrupt) && wrong_key == Err(SendError::Corrupt) && exact_item && conflict == Err(SendError::Conflict) && expired == Ok(None)); // checks admin_send_replay_result with notifications::check_admin_send_replay in admin_send_replay_requires_the_exact_slot_before_expiry
+}
+
+pub fn check_send_continuation_payload(attempt: usize, item: u64, error: SendError) {
+    let stored = send_continuation(attempt, SendObservation::Committed(item));
+    let refused = send_continuation::<u64>(attempt, SendObservation::DomainRefusal(error));
+    assert(stored == SendContinuation::Complete(item));
+    assert(refused == SendContinuation::Refused(error));
+}
+
+pub fn check_send_continuation() {
+    let retry = send_continuation(3, SendObservation::<u64>::ConfirmedRetry);
+    let exhausted = send_continuation(4, SendObservation::<u64>::ConfirmedRetry);
+    let unknown = send_continuation(0, SendObservation::<u64>::UnknownCommit);
+    let failed_commit = send_continuation(0, SendObservation::<u64>::FailedCommit);
+    let failed_body = send_continuation(0, SendObservation::<u64>::FailedBody);
+    let domain = send_continuation(1, SendObservation::<u64>::DomainRefusal(SendError::Conflict));
+    let committed = send_continuation(4, SendObservation::Committed(7u64));
+    let ghost failures = failed_commit == SendContinuation::Refused(SendError::Unavailable)
+        && failed_body == SendContinuation::Refused(SendError::Unavailable);
+    assert(retry == SendContinuation::Retry(4) && exhausted == SendContinuation::Refused(SendError::Unavailable) && unknown == SendContinuation::Refused(SendError::Unavailable) && failures && domain == SendContinuation::Refused(SendError::Conflict) && committed == SendContinuation::Complete(7)); // checks send_continuation_result with notifications::check_send_continuation in send_continuation_keeps_confirmed_retry_and_commit_separate
+}
 
 pub fn check_notification_schema() {
     let schema = notification_schema();
@@ -15,6 +55,14 @@ pub fn check_notification_schema() {
         && schema.actor.0@ == "actor"@ && schema.actor.1 == 1
         && schema.recipient.0@ == "recipient"@ && schema.recipient.1 == 1;
     assert(names && expiry && inbox && reverse); // checks notification_schema_result with notifications::check_notification_schema in notification_indexes_bind_exact_collections_and_order
+}
+
+pub fn check_audience_storage(subject: &str) {
+    let (direct_tag, direct) = audience_storage_fields(Audience::Direct(subject));
+    let (broadcast_tag, broadcast) = audience_storage_fields(Audience::Broadcast(20));
+    let ghost direct_recipient = match direct { Audience::Direct(id) => id@ == subject@, _ => false };
+    let ghost broadcast_cutoff = match broadcast { Audience::Broadcast(cutoff) => cutoff == 20, _ => false };
+    assert(direct_tag@ == "direct"@ && direct_recipient && broadcast_tag@ == "broadcast"@ && broadcast_cutoff); // checks audience_storage_result with notifications::check_audience_storage in admin_send_requires_a_live_preview_and_replays_the_original
 }
 
 pub fn check_admin_audience_encoding(recipient: String) {
@@ -156,6 +204,28 @@ pub fn check_direct_subject() {
     let absent = valid_direct_subject("");
     let subject = valid_direct_subject("ada");
     assert(!absent && subject); // checks direct_subject_result with notifications::check_direct_subject in direct_subject_has_a_utf8_byte_bound
+}
+
+pub fn check_admin_audience_validity(owned: String) {
+    let ghost length = vstd::utf8::encode_utf8(owned@).len();
+    let valid = AdminAudience::Direct(owned).is_valid();
+    let broadcast = AdminAudience::Broadcast.is_valid();
+    assert(broadcast && valid == (1 <= length <= 255)); // checks valid_admin_audience_result with notifications::check_admin_audience_validity in admin_message_checks_all_three_inputs
+}
+
+pub fn check_admin_message() {
+    proof {
+        reveal_strlit("x");
+        reveal_strlit(" ");
+        assert(vstd::utf8::encode_utf8("x"@).len() == 1) by(compute);
+        assert("x"@[0] == 'x' && !'x'.is_whitespace());
+        assert(" "@[0] == ' ' && ' '.is_whitespace());
+    }
+    let audience = AdminAudience::Broadcast;
+    let valid = valid_admin_message(&audience, &[33u8], "x");
+    let bad_key = valid_admin_message(&audience, &[], "x");
+    let blank = valid_admin_message(&audience, &[33u8], " ");
+    assert(valid && !bad_key && !blank); // checks valid_admin_message_result with notifications::check_admin_message in admin_message_checks_all_three_inputs
 }
 
 pub fn check_send_key() {

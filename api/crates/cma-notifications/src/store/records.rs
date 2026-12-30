@@ -1,10 +1,10 @@
-use mongodb::bson::{doc, DateTime, Document};
+use mongodb::bson::{doc, Bson, DateTime, Document};
 use serde::{Deserialize, Serialize};
 
 use crate::{
     rules::{
-        preview_key_fields, retained_send, send_key_fields, Audience, AudienceCount, CommandRecord,
-        ConfirmedPreview,
+        audience_storage_fields, preview_key_fields, retained_send, send_key_fields, Audience,
+        AudienceCount, CommandRecord, ConfirmedPreview,
     },
     service::{AdminAudience, NotificationLink},
 };
@@ -35,19 +35,12 @@ pub(super) struct CommandRow {
 }
 
 #[derive(Serialize, Deserialize)]
-#[serde(tag = "kind", content = "value", rename_all = "snake_case")]
-pub(super) enum ItemAudience {
-    Direct(String),
-    Broadcast(i64),
-}
-
-#[derive(Serialize, Deserialize)]
 pub(super) struct AdminItem {
     #[serde(rename = "_id")]
     pub id: String,
     pub position: i64,
     pub sender: String,
-    pub audience: ItemAudience,
+    pub audience: Document,
     pub text: String,
     pub link: Option<NotificationLink>,
     pub created_at: DateTime,
@@ -94,12 +87,12 @@ impl CommandRow {
     }
 }
 
-impl From<Audience<'_>> for ItemAudience {
-    // formal: no decision — Encode the same audience variant and value returned by the send rule.
-    fn from(audience: Audience<'_>) -> Self {
-        match audience {
-            Audience::Direct(subject) => Self::Direct(subject.into()),
-            Audience::Broadcast(cutoff) => Self::Broadcast(cutoff),
-        }
-    }
+// formal: core — Encode the selected audience tag and value as BSON. | rules::audience_storage_fields
+pub(super) fn item_audience(audience: Audience<'_>) -> Document {
+    let (kind, value) = audience_storage_fields(audience);
+    let value = match value {
+        Audience::Direct(subject) => Bson::String(subject.to_owned()),
+        Audience::Broadcast(cutoff) => Bson::Int64(cutoff),
+    };
+    doc! { "kind": kind, "value": value }
 }

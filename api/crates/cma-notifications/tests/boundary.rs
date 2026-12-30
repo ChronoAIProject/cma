@@ -1,6 +1,66 @@
 use cma_notifications::rules::*;
-use cma_notifications::service::{send_error, AdminAudience, SendError, StoreFailure};
+use cma_notifications::service::{
+    admin_send_replay, send_continuation, send_error, valid_admin_message, AdminAudience,
+    SendContinuation, SendError, SendObservation, StoreFailure,
+};
 use cma_notifications::store::notification_indexes;
+
+#[test]
+fn admin_send_replay_requires_the_exact_slot_before_expiry() {
+    let retained = Some(CommandRecord {
+        identity: CommandIdentity {
+            actor: "ada",
+            operation: CommandOperation::Send,
+            key: "key",
+        },
+        payload: "body",
+        item_id: "item-7",
+        expires_at: 40,
+    });
+    for (actor, key, payload, now, expected) in [
+        ("ada", "key", "body", 39, Ok(Some("item-7"))),
+        ("ada", "key", "changed", 39, Err(SendError::Conflict)),
+        ("ada", "key", "changed", 40, Ok(None)),
+        ("ben", "key", "changed", 40, Err(SendError::Corrupt)),
+        ("ada", "other", "body", 39, Err(SendError::Corrupt)),
+    ] {
+        assert_eq!(
+            admin_send_replay(actor, key, payload, retained, now),
+            expected
+        );
+    }
+    assert_eq!(admin_send_replay("ada", "key", "body", None, 39), Ok(None));
+}
+
+#[test]
+fn send_continuation_keeps_confirmed_retry_and_commit_separate() {
+    for attempt in 0..4 {
+        assert_eq!(
+            send_continuation(attempt, SendObservation::<&str>::ConfirmedRetry),
+            SendContinuation::Retry(attempt + 1)
+        );
+    }
+    for (attempt, observed) in [
+        (4, SendObservation::ConfirmedRetry),
+        (usize::MAX, SendObservation::ConfirmedRetry),
+        (0, SendObservation::UnknownCommit),
+        (0, SendObservation::FailedCommit),
+        (0, SendObservation::FailedBody),
+    ] {
+        assert_eq!(
+            send_continuation::<&str>(attempt, observed),
+            SendContinuation::Refused(SendError::Unavailable)
+        );
+    }
+    assert_eq!(
+        send_continuation::<&str>(0, SendObservation::DomainRefusal(SendError::Conflict)),
+        SendContinuation::Refused(SendError::Conflict)
+    );
+    assert_eq!(
+        send_continuation(4, SendObservation::Committed("item-7")),
+        SendContinuation::Complete("item-7")
+    );
+}
 
 #[test]
 fn notification_indexes_bind_exact_collections_and_order() {
@@ -41,6 +101,23 @@ fn notification_indexes_bind_exact_collections_and_order() {
             assert_eq!(ttl, (position == 0).then_some(std::time::Duration::ZERO));
         }
     }
+}
+
+#[test]
+fn admin_message_checks_all_three_inputs() {
+    let direct = AdminAudience::Direct("ada".into());
+    let empty = AdminAudience::Direct(String::new());
+    let oversized = AdminAudience::Direct("a".repeat(256));
+    assert!(valid_admin_message(&direct, b"request", "Hello"));
+    assert!(valid_admin_message(
+        &AdminAudience::Broadcast,
+        b"request",
+        "Hello"
+    ));
+    assert!(!valid_admin_message(&empty, b"request", "Hello"));
+    assert!(!valid_admin_message(&oversized, b"request", "Hello"));
+    assert!(!valid_admin_message(&direct, b"", "Hello"));
+    assert!(!valid_admin_message(&direct, b"request", " "));
 }
 
 #[test]

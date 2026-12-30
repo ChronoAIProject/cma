@@ -15,12 +15,15 @@ use cma_notifications::{
 use cma_types::{Authorization, Caller, Capability, SubjectId};
 use mongodb::{
     bson::{doc, Document},
+    error::{TRANSIENT_TRANSACTION_ERROR, UNKNOWN_TRANSACTION_COMMIT_RESULT},
+    options::ClientOptions,
     Client, ClientSession,
 };
 
 struct Authority {
     recipients: AtomicU64,
     recipient_erasing: AtomicBool,
+    sender_fences: AtomicU64,
 }
 
 #[async_trait]
@@ -30,6 +33,9 @@ impl AdminAuthority for Authority {
         subject: &SubjectId,
         _: &mut ClientSession,
     ) -> mongodb::error::Result<bool> {
+        if subject.as_str() == "admin" {
+            self.sender_fences.fetch_add(1, Ordering::SeqCst);
+        }
         Ok(subject.as_str() != "recipient" || !self.recipient_erasing.load(Ordering::SeqCst))
     }
 
@@ -72,6 +78,7 @@ async fn admin_send_requires_a_live_preview_and_replays_the_original() {
     let authority = Arc::new(Authority {
         recipients: AtomicU64::new(8),
         recipient_erasing: AtomicBool::new(false),
+        sender_fences: AtomicU64::new(0),
     });
     let store = MongoNotifications::new(&database, authority.clone());
     let admin = Caller::new(
@@ -226,6 +233,131 @@ async fn admin_send_requires_a_live_preview_and_replays_the_original() {
             .send_admin(&admin, "direct", "missing", &direct, now)
             .await,
         Ok(direct_id)
+    );
+    database.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable MongoDB replica set with test failpoints"]
+async fn admin_send_retries_only_confirmed_abort_within_five_attempts() {
+    // MongoDB 8.0 src/mongo/base/error_codes.yml names codes 64 and 112.
+    const WRITE_CONCERN_FAILED: i32 = 64;
+    const WRITE_CONFLICT: i32 = 112;
+
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable MongoDB fixture URI");
+    let database_name = format!("notification_retry_{}", uuid::Uuid::new_v4().simple());
+    let mut options = ClientOptions::parse(&uri).await.unwrap();
+    let controls = Client::with_options(options.clone())
+        .unwrap()
+        .database("admin");
+    options.app_name = Some(database_name.clone());
+    let client = Client::with_options(options).unwrap();
+    let database = client.database(&database_name);
+    for (collection, indexes) in notification_indexes() {
+        database
+            .collection::<Document>(collection)
+            .create_indexes(indexes)
+            .await
+            .unwrap();
+    }
+    let now = i64::try_from(
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs(),
+    )
+    .unwrap();
+    let authority = Arc::new(Authority {
+        recipients: AtomicU64::new(2),
+        recipient_erasing: AtomicBool::new(false),
+        sender_fences: AtomicU64::new(0),
+    });
+    let store = MongoNotifications::new(&database, authority.clone());
+    let admin = Caller::new(
+        SubjectId::new("admin"),
+        Authorization::new([Capability::ConfigurePlatform]),
+    );
+    let message = AdminMessage {
+        target: AdminAudience::Broadcast,
+        text: "Maintenance begins at noon".into(),
+        link: None,
+    };
+    let preview = store
+        .preview_admin(&admin, message.target.clone(), now)
+        .await
+        .unwrap();
+
+    authority.sender_fences.store(0, Ordering::SeqCst);
+    controls
+        .run_command(doc! {
+            "configureFailPoint": "failCommand",
+            "mode": {"times": 5_i32},
+            "data": {
+                "appName": &database_name,
+                "failCommands": ["findAndModify"],
+                "errorCode": WRITE_CONFLICT,
+                "errorLabels": [TRANSIENT_TRANSACTION_ERROR],
+            },
+        })
+        .await
+        .unwrap();
+    let exhausted = store
+        .send_admin(&admin, "exhausted", &preview.id, &message, now)
+        .await;
+    controls
+        .run_command(doc! {"configureFailPoint": "failCommand", "mode": "off"})
+        .await
+        .unwrap();
+    assert_eq!(exhausted, Err(SendError::Unavailable));
+    assert_eq!(authority.sender_fences.swap(0, Ordering::SeqCst), 5);
+    let items = database.collection::<Document>("notifications");
+    assert_eq!(items.count_documents(doc! {}).await.unwrap(), 0);
+
+    controls
+        .run_command(doc! {
+            "configureFailPoint": "failCommand",
+            "mode": "alwaysOn",
+            "data": {
+                "appName": &database_name,
+                "failCommands": ["commitTransaction"],
+                "writeConcernError": {
+                    "code": WRITE_CONCERN_FAILED,
+                    "errmsg": "fixture did not acknowledge the commit",
+                },
+                "errorLabels": [UNKNOWN_TRANSACTION_COMMIT_RESULT],
+            },
+        })
+        .await
+        .unwrap();
+    let uncertain = store
+        .send_admin(&admin, "uncertain", &preview.id, &message, now)
+        .await;
+    controls
+        .run_command(doc! {"configureFailPoint": "failCommand", "mode": "off"})
+        .await
+        .unwrap();
+    assert_eq!(uncertain, Err(SendError::Unavailable));
+    assert_eq!(authority.sender_fences.load(Ordering::SeqCst), 1);
+
+    let retained = items
+        .find_one(doc! {"audience.kind": "broadcast"})
+        .await
+        .unwrap()
+        .unwrap();
+    let item_id = retained.get_str("_id").unwrap();
+    assert_eq!(retained.get_i64("position").unwrap(), 1);
+    assert_eq!(
+        store
+            .send_admin(&admin, "uncertain", "missing", &message, now)
+            .await,
+        Ok(item_id.to_owned()),
+    );
+    assert_eq!(
+        items
+            .count_documents(doc! {"audience.kind": "broadcast"})
+            .await
+            .unwrap(),
+        1,
     );
     database.drop().await.unwrap();
 }

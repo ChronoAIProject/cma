@@ -3,7 +3,10 @@
 use cma_types::{AgentId, SandboxId};
 use serde::{Deserialize, Serialize};
 
-use crate::rules::{AdminTarget, Audience};
+use crate::rules::{
+    resolve_command_replay, valid_direct_subject, valid_message_text, valid_send_key, AdminTarget,
+    Audience, CommandIdentity, CommandOperation, CommandRecord, CommandReplay,
+};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -121,6 +124,47 @@ impl AdminAudience {
             Self::Broadcast => Audience::Broadcast(cutoff),
         }
     }
+
+    /// A direct audience must name a subject within the notification limit.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures valid_admin_audience_result(self, result)))]
+    pub fn is_valid(&self) -> bool {
+        match self {
+            Self::Direct(recipient) => valid_direct_subject(recipient.as_str()),
+            Self::Broadcast => true,
+        }
+    }
+}
+
+/// Validate the audience, key and plain text of an administrator send.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures valid_admin_message_result(audience, key, text, result)))]
+pub fn valid_admin_message(audience: &AdminAudience, key: &[u8], text: &str) -> bool {
+    audience.is_valid() && valid_send_key(key) && valid_message_text(text)
+}
+
+/// Validate the exact send slot before deciding whether a command may be replayed.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures admin_send_replay_result(actor, key, payload, retained, now, result)))]
+pub fn admin_send_replay<'a>(
+    actor: &str,
+    key: &str,
+    payload: &str,
+    retained: Option<CommandRecord<'a>>,
+    now: i64,
+) -> Result<Option<&'a str>, SendError> {
+    if let Some(record) = retained {
+        if record.identity.actor != actor || record.identity.key != key {
+            return Err(SendError::Corrupt);
+        }
+    }
+    let identity = CommandIdentity {
+        actor,
+        operation: CommandOperation::Send,
+        key,
+    };
+    match resolve_command_replay(identity, payload, retained, now) {
+        CommandReplay::Original(id) => Ok(Some(id)),
+        CommandReplay::Conflict => Err(SendError::Conflict),
+        CommandReplay::Fresh => Ok(None),
+    }
 }
 
 /// Store failure with the original driver error available for retry classification.
@@ -136,5 +180,48 @@ pub fn send_error<DriverError>(failure: StoreFailure<DriverError>) -> SendError 
     match failure {
         StoreFailure::Domain(error) => error,
         StoreFailure::Driver(_) => SendError::Unavailable,
+    }
+}
+
+/// Result observed after an administrator send transaction.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SendObservation<Item> {
+    Committed(Item),
+    ConfirmedRetry,
+    UnknownCommit,
+    FailedCommit,
+    DomainRefusal(SendError),
+    FailedBody,
+}
+
+/// An attempt either returns the observed result or admits the next attempt.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SendContinuation<Item> {
+    Complete(Item),
+    Retry(usize),
+    Refused(SendError),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+const SEND_ATTEMPTS: usize = 5;
+
+/// Five total attempts, with a fresh transaction only after confirmed retry.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures send_continuation_result(attempt, observed, result)))]
+pub fn send_continuation<Item>(
+    attempt: usize,
+    observed: SendObservation<Item>,
+) -> SendContinuation<Item> {
+    match observed {
+        SendObservation::Committed(id) => SendContinuation::Complete(id),
+        SendObservation::ConfirmedRetry if attempt < SEND_ATTEMPTS - 1 => {
+            SendContinuation::Retry(attempt + 1)
+        }
+        SendObservation::DomainRefusal(error) => SendContinuation::Refused(error),
+        SendObservation::ConfirmedRetry
+        | SendObservation::UnknownCommit
+        | SendObservation::FailedCommit
+        | SendObservation::FailedBody => SendContinuation::Refused(SendError::Unavailable),
     }
 }
