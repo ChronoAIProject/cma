@@ -326,8 +326,8 @@ impl MongoSandboxStore {
                 connection_binding: binding.clone(),
                 authorization: authorization.clone(),
             });
-            approver.check_time()?;
             approval_consent::record(self, sandbox, &record, provider_consent_id, session).await?;
+            approver.check_time()?;
             replace(self, revision, &record, session).await?;
             Ok((record, true))
         })?;
