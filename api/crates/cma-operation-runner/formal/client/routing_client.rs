@@ -3,7 +3,10 @@ use cma_operation_runner::routing::{
     renewal_scope_matches, selected_prefix, snapshot_publication, takeover_scope_contains, topology_plan, usable_identity_at, valid_routing_identity,
     work_scope, TopologyPlan,
 };
-use cma_sandbox_domain::{ownership::{Member, PROTOCOL_VERSION}, placement::{bucket_has_shard, buckets_sorted, WorkScope}};
+use cma_sandbox_domain::{
+    ownership::{Member, PROTOCOL_VERSION},
+    placement::bucket_has_shard,
+};
 
 verus! {
 

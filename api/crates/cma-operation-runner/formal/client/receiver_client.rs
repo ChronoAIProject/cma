@@ -5,7 +5,7 @@ use cma_operation_runner::receiver::{
     receiver_challenge_admission, receiver_grant_matches, receiver_operation_expiry, receiver_remaining_ms, receiver_retry_batch, require_retryable, retirement_grace_elapsed, retirement_timer_action, takeover_read,
     DrainCause, DrainRevocation, HandoffFailure, PresentReceiver, ReceiverChallenge, ReceiverGrantCustody, ReceiverGrantObservation, ReceiverIdentity, ReviveFrom, TakeoverTarget,
 };
-use cma_sandbox_domain::{lease::{lease_facts, ActiveOpLease, OpExecPhase}, ownership::OwnershipError};
+use cma_sandbox_domain::{lease::OpExecPhase, ownership::OwnershipError};
 
 verus! {
 
