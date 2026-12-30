@@ -3558,6 +3558,27 @@ pub fn check_artifact_authority_window(expired: bool) {
     };
 }
 
+pub fn check_artifact_publication_deadline(order: core::cmp::Ordering) {
+    use crate::agent_artifact_authority::{check_artifact_publication_deadline, ArtifactAuthorityError};
+    use core::cmp::Ordering;
+    let allowed = || -> (result: Result<(), u8>) ensures result == Ok(()) { Ok(()) };
+    let denied = || -> (result: Result<(), u8>) ensures result == Err(7) { Err(7) };
+    let observed = check_artifact_publication_deadline(order, allowed);
+    assert(order is Less ==> observed == Ok(())) by {
+        assert forall|outcome: Result<(), u8>| #[trigger] allowed.ensures((), outcome)
+            implies outcome == Ok(()) by {};
+    };
+    let at = check_artifact_publication_deadline(Ordering::Equal, allowed);
+    let after = check_artifact_publication_deadline(Ordering::Greater, allowed);
+    let before = check_artifact_publication_deadline(Ordering::Less, denied);
+    assert(at == Err(ArtifactAuthorityError::Rejected) // checks artifact_publication_deadline_result with check_artifact_publication_deadline in artifact_publication_requires_time_strictly_before_its_deadline
+        && after == Err(ArtifactAuthorityError::Rejected)
+        && before == Err(ArtifactAuthorityError::Observation(7))) by {
+        assert forall|outcome: Result<(), u8>| #[trigger] denied.ensures((), outcome)
+            implies outcome == Err(7) by {};
+    };
+}
+
 pub fn check_artifact_authority_snapshot(fence: bool) {
     use crate::agent_artifact_authority::{check_artifact_publication_snapshot, ArtifactAuthorityError};
     let binding = || -> (result: Result<bool, u8>) ensures result == Ok(true) { Ok(true) };

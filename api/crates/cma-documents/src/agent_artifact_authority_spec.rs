@@ -59,6 +59,13 @@ pub open spec fn artifact_authority_window_result<E, C: FnOnce() -> Result<(), E
 }
 
 #[verifier::prophetic]
+pub(crate) open spec fn artifact_publication_deadline_result<E, C: FnOnce() -> Result<(), E>>(
+    order: Ordering, capability: C, outcome: Result<(), ArtifactAuthorityError<E>>,
+) -> bool {
+    artifact_authority_window_result(!(order is Less), capability, outcome)
+}
+
+#[verifier::prophetic]
 pub open spec fn artifact_authority_snapshot_result<E, B, S>(
     same_fence: bool,
     binding: B,

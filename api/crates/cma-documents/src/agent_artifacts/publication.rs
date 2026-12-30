@@ -1,7 +1,7 @@
 use std::{sync::Arc, time::Duration};
 
 use crate::agent_artifact_authority::{
-    check_artifact_publication_snapshot, check_artifact_publication_window, ArtifactAuthorityError,
+    check_artifact_publication_deadline, check_artifact_publication_snapshot, ArtifactAuthorityError,
 };
 use crate::agent_artifact_policy::replay_observed_artifact;
 
@@ -28,9 +28,9 @@ impl<A: ArtifactAccess> ArtifactPublication<A> {
             agent_id: self.record.binding.agent_id.clone(),
         }
     }
-    // formal: blocked — tokio::time::Instant and AccessDecision::require supply the deadline and capability observations. Documents gives expiry precedence and passes through the capability error.
+    // formal: blocked — tokio::time::Instant orders the clock reading against the deadline. check_artifact_publication_deadline gives expiry precedence over the capability observation.
     pub fn require_current(&self) -> Result<(), A::Error> {
-        check_artifact_publication_window(tokio::time::Instant::now() >= self.deadline, || {
+        check_artifact_publication_deadline(tokio::time::Instant::now().cmp(&self.deadline), || {
             self.access
                 .require(&self.authorized, ResourceCapability::ManageSharing)
         })

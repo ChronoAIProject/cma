@@ -1,5 +1,7 @@
 //! Admission and revalidation for live Agent artifact publication.
 
+use std::cmp::Ordering;
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -112,6 +114,18 @@ pub fn check_artifact_publication_window<E, C: FnOnce() -> Result<(), E>>(
     }
 }
 
+/// A publication still has time only when the clock is strictly before its deadline.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires order is Less ==> capability.requires(()),
+    ensures artifact_publication_deadline_result(order, capability, result)
+))]
+pub(crate) fn check_artifact_publication_deadline<E, C: FnOnce() -> Result<(), E>>(
+    order: Ordering,
+    capability: C,
+) -> Result<(), ArtifactAuthorityError<E>> {
+    check_artifact_publication_window(!matches!(order, Ordering::Less), capability)
+}
+
 /// Check the fence, retained binding and full scope in that order.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires binding.requires(()), scope.requires(()),
@@ -138,5 +152,30 @@ where
         Ok(true) => Ok(()),
         Ok(false) => Err(ArtifactAuthorityError::Rejected),
         Err(error) => Err(ArtifactAuthorityError::Observation(error)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn artifact_publication_requires_time_strictly_before_its_deadline() {
+        assert_eq!(
+            check_artifact_publication_deadline(Ordering::Less, || Err(7u8)),
+            Err(ArtifactAuthorityError::Observation(7))
+        );
+        assert_eq!(
+            check_artifact_publication_deadline::<u8, _>(Ordering::Less, || Ok(())),
+            Ok(())
+        );
+        for order in [Ordering::Equal, Ordering::Greater] {
+            assert_eq!(
+                check_artifact_publication_deadline::<u8, _>(order, || {
+                    panic!("capability must not be read after the window closes")
+                }),
+                Err(ArtifactAuthorityError::Rejected)
+            );
+        }
     }
 }
