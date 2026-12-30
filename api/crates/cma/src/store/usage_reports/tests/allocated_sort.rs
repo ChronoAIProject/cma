@@ -69,6 +69,31 @@ fn allocated_sort_encoding_keeps_zero_precision_and_partial_values_but_not_nonfi
     }
 }
 
+#[test]
+fn row_status_sort_uses_retained_fallback_and_classification() {
+    use layer2_core::sandbox_metrics::{UsageLifecycleAvailability, UsageMetricLifecycle};
+
+    let mut row = fixture_row(&state(0, 1));
+    row.status = "running".into();
+    row.lifecycle = Some(UsageMetricLifecycle {
+        availability: UsageLifecycleAvailability::Authoritative,
+        status: Some("sleeping".into()),
+        operation_purpose: None,
+        parked_runtime_update: Some(true),
+    });
+    let (sorts, _) = super::super::work::row_sort_keys_with_status(&row, None);
+    assert_eq!(sorts.get_str(Sort::Status.key()).unwrap(), "failed");
+    let (sorts, _) = super::super::work::row_sort_keys_with_status(&row, Some(""));
+    assert_eq!(sorts.get_str(Sort::Status.key()).unwrap(), "");
+
+    row.lifecycle = Some(UsageMetricLifecycle::unavailable());
+    let (sorts, _) = super::super::work::row_sort_keys_with_status(&row, None);
+    assert_eq!(sorts.get_str(Sort::Status.key()).unwrap(), "unavailable");
+    row.lifecycle = None;
+    let (sorts, _) = super::super::work::row_sort_keys_with_status(&row, None);
+    assert_eq!(sorts.get_str(Sort::Status.key()).unwrap(), "running");
+}
+
 fn expected_ids(rows: &[Row], sort: Sort, order: Order) -> Vec<String> {
     let mut sorted: Vec<_> = rows.iter().collect();
     sorted.sort_by(|a, b| {
