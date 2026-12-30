@@ -2197,9 +2197,15 @@ pub fn check_authoring_description(content: &[u8], witness: usize)
     assert(content@[witness as int] == 0 ==> !present); // checks authoring_description_rule with check_authoring_description in authoring_description_admission_uses_utf8_bytes_and_refuses_nul
     assert(content.len() > 6_144 ==> !present);
     let absent = valid_authoring_description(None);
-    let accepted = valid_authoring_description(Some(b"catalogue name"));
-    let rejected = valid_authoring_description(Some(b"catalogue\0name"));
-    assert(absent && accepted && !rejected);
+    assert(absent);
+    let empty: &[u8] = &[];
+    let nul: &[u8] = &[0u8];
+    assert(empty@.len() == 0);
+    assert(nul@.len() == 1 && nul@[0] == 0);
+    let accepted = valid_authoring_description(Some(empty));
+    let rejected = valid_authoring_description(Some(nul));
+    assert(accepted);
+    assert(!rejected);
 }
 
 }
