@@ -7,6 +7,7 @@ use crate::store::{
     task_audit::{measure_evidence_read, EvidenceRead},
 };
 use cma_core_store::agent_log_reader_rules::creation_lineage;
+use cma_core_store::agent_log_storage::legacy_source_rows;
 use futures_util::TryStreamExt;
 use mongodb::options::ReadConcern;
 use std::future::IntoFuture;
@@ -385,20 +386,13 @@ where
     }
     let mut read = crate::store::mongo_read_telemetry::Read::find(collection.name());
     let raw_log = collection.clone_with_type::<RawDocumentBuf>();
-    let find = raw_log
-        .find(mongodb::bson::doc! { "agent_id": agent_id.as_str() })
-        .sort(mongodb::bson::doc! { "seq": 1 })
-        .limit(i64::try_from(max_entries + 1).unwrap_or(i64::MAX));
-    let find = if caller == ScanCaller::CommandReconciliation {
-        find.batch_size(COMMAND_SCAN_BATCH_SIZE)
-    } else {
-        find
-    };
-    let find = if mode.options.snapshot {
-        find.read_concern(ReadConcern::snapshot())
-    } else {
-        find
-    };
+    let find = legacy_source_rows(
+        &raw_log,
+        agent_id.as_str(),
+        i64::try_from(max_entries + 1).unwrap_or(i64::MAX),
+        (caller == ScanCaller::CommandReconciliation).then_some(COMMAND_SCAN_BATCH_SIZE),
+        mode.options.snapshot,
+    );
     let mut entry_count = 0_u64;
     let mut encoded_bytes = 0_usize;
     let mut head_hash = [0_u8; HASH_BYTES];

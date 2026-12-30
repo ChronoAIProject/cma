@@ -1,6 +1,7 @@
 use super::super::{corrupt, digest, reads};
 use super::*;
 use crate::store::agent_log::read_entry;
+use cma_core_store::agent_log_storage::{agent_log_document, captured_source_points};
 use layer2_core::dependency_diagnostics::response_integrity::Branch;
 use mongodb::bson::RawDocumentBuf;
 
@@ -35,15 +36,7 @@ pub(super) async fn read_budgeted(
             .await?
             .ok_or_else(corrupt)?
     } else {
-        let query = store
-            .agents
-            .find_one(doc! {"_id":captured.agent.id.as_str()});
-        let query = if snapshot {
-            query.read_concern(ReadConcern::snapshot())
-        } else {
-            query
-        };
-        query
+        agent_log_document(&store.agents, captured.agent.id.as_str(), snapshot)
             .session(&mut *session)
             .await
             .map_err(TransactionLogError::Driver)?
@@ -84,16 +77,8 @@ pub(super) async fn read_budgeted(
         .is_none()
         .then(|| crate::store::mongo_read_telemetry::Read::find(source.name()));
     let signed = sequences.iter().map(|seq| *seq as i64).collect::<Vec<_>>();
-    let query = source
-        .find(doc! {"agent_id":captured.agent.id.as_str(),"seq":{"$in":signed.clone()}})
-        .sort(doc! {"seq":1})
-        .limit(33)
-        .batch_size(32);
-    let query = if snapshot {
-        query.read_concern(ReadConcern::snapshot())
-    } else {
-        query
-    };
+    let filter = doc! {"agent_id":captured.agent.id.as_str(),"seq":{"$in":signed}};
+    let query = captured_source_points(&source, filter.clone(), snapshot);
     let mut cursor = if budget.is_none() {
         Some(
             query
@@ -104,11 +89,7 @@ pub(super) async fn read_budgeted(
     } else {
         None
     };
-    let mut preview_rows = preview_budget::PreviewRows::new(
-        store.agent_log.clone(),
-        doc! {"agent_id":captured.agent.id.as_str(),"seq":{"$in":signed}},
-        33,
-    );
+    let mut preview_rows = preview_budget::PreviewRows::new(store.agent_log.clone(), filter, 33);
     let mut entries = Vec::with_capacity(sequences.len());
     let mut bytes = 0_usize;
     let mut seal: Option<super::super::Seal> = None;

@@ -1,4 +1,5 @@
 use super::*;
+use cma_core_store::agent_log_storage::preview_source_row;
 use mongodb::{
     bson::{self, RawDocumentBuf},
     Collection,
@@ -193,19 +194,7 @@ impl PreviewBudget {
     ) -> Result<Option<RawDocumentBuf>, TransactionLogError> {
         let source = source.clone_with_type::<RawDocumentBuf>();
         let mut read = crate::store::mongo_read_telemetry::Read::find(source.name());
-        let mut find = source
-            .find_one(filter)
-            .projection(self.projection()?)
-            .read_concern(ReadConcern::snapshot());
-        if let Some(hint) = hint {
-            find = find.hint(hint);
-        }
-        if offset != 0 {
-            find = find.skip(offset);
-        }
-        if let Some(sort) = sort {
-            find = find.sort(sort);
-        }
+        let find = preview_source_row(&source, filter, self.projection()?, sort, offset, hint);
         let raw = tokio::time::timeout_at(self.deadline, find.session(session))
             .await
             .map_err(|_| SandboxStoreError::AgentLogCapacityExceeded)?

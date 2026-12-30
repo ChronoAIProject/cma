@@ -229,3 +229,70 @@ fn source_presence(
         find
     }
 }
+
+/// Read captured source points in sequence order with one extra row for validation.
+// formal: blocked — Submit the same bounded point query to the supplied collection. | BSON and MongoDB driver | Agent log point snapshot tests
+pub fn captured_source_points(
+    source: &Collection<RawDocumentBuf>,
+    filter: Document,
+    snapshot: bool,
+) -> mongodb::action::Find<'_, RawDocumentBuf> {
+    let find = source
+        .find(filter)
+        .sort(doc! { "seq": 1 })
+        .limit(33)
+        .batch_size(32);
+    if snapshot {
+        find.read_concern(ReadConcern::snapshot())
+    } else {
+        find
+    }
+}
+
+/// Read one raw preview record using the caller's size-guarded projection.
+// formal: blocked — Preserve the optional hint, offset and sort in the snapshot. | BSON and MongoDB driver | Agent reply preview budget tests
+pub fn preview_source_row(
+    source: &Collection<RawDocumentBuf>,
+    filter: Document,
+    projection: Document,
+    sort: Option<Document>,
+    offset: u64,
+    hint: Option<Hint>,
+) -> mongodb::action::FindOne<'_, RawDocumentBuf> {
+    let mut find = source
+        .find_one(filter)
+        .projection(projection)
+        .read_concern(ReadConcern::snapshot());
+    if let Some(hint) = hint {
+        find = find.hint(hint);
+    }
+    if offset != 0 {
+        find = find.skip(offset);
+    }
+    if let Some(sort) = sort {
+        find = find.sort(sort);
+    }
+    find
+}
+
+/// Read one complete legacy history with a bounded sequence cursor.
+// formal: blocked — Keep the Agent filter, sequence sort, row cap and caller-selected batch. | BSON and MongoDB driver | Agent log complete scan tests
+pub fn legacy_source_rows<'a>(
+    source: &'a Collection<RawDocumentBuf>,
+    agent_id: &str,
+    limit: i64,
+    batch: Option<u32>,
+    snapshot: bool,
+) -> mongodb::action::Find<'a, RawDocumentBuf> {
+    let mut find = source
+        .find(doc! { "agent_id": agent_id })
+        .sort(doc! { "seq": 1 })
+        .limit(limit);
+    if let Some(batch) = batch {
+        find = find.batch_size(batch);
+    }
+    if snapshot {
+        find = find.read_concern(ReadConcern::snapshot());
+    }
+    find
+}
