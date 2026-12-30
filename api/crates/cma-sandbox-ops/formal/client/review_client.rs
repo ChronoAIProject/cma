@@ -240,7 +240,7 @@ pub fn check_title_response_text_rule(pieces: &[TitleOutputPiece], direct: &str)
         pieces@[1].text.is_some(),
 {
     let declined = title_response_text(None, pieces);
-    assert(matches!(declined, TitleTextSelection::Piece(0))); // checks title_response_text_rule with review_client::check_title_response_text_rule in title_response_text_rule
+    assert(declined == TitleTextSelection::Piece(0)); // checks title_response_text_rule with review_client::check_title_response_text_rule in title_response_text_rule
     let preferred = title_response_text(Some(direct), pieces);
     assert(match preferred { TitleTextSelection::Direct(text) => text@ == direct@, _ => false });
 }

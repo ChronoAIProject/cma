@@ -415,7 +415,7 @@ pub fn check_byte_prefix_rule(message: &[u8]) {
 
 pub fn check_inspection_generation_rule() {
     let known = inspection_generation(Some(0), b"agent-sandbox:");
-    assert(matches!(known, InspectionGeneration::Recorded(0))); // checks inspection_generation_rule with check_inspection_generation_rule in inspection_generation_rule
+    assert(known == InspectionGeneration::Recorded(0)); // checks inspection_generation_rule with check_inspection_generation_rule in inspection_generation_rule
 }
 
 pub fn check_first_observed_handle_rule<'a>(rows: &[&'a str], requested: &str)
