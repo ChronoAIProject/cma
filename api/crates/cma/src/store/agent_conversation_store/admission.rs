@@ -2,8 +2,8 @@ use crate::store::transaction_terminal::GuardedTerminal as _;
 use cma_core_store::conversation_admission::{
     enforce,
     rules::{
-        commit_admission, fences_current, parent_authority, parent_read, ParentAuthority,
-        ParentRead,
+        commit_admission, execution_probe, fences_current, parent_authority, parent_read,
+        ParentAuthority, ParentRead,
     },
 };
 use layer2_core::sandbox::agent_io::InterruptBindReject;
