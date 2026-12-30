@@ -3,6 +3,9 @@ use crate::sandbox::native_prepared::{complete_step, prepare_step_with_proof};
 use crate::store::native_prepared::NativePreparedWorkspaceProof;
 use layer3_adapter::agent_sandbox::NativeClaimGuardReason;
 
+#[path = "prepared_terminal_commit_tests.rs"]
+mod prepared_terminal_commit_tests;
+
 async fn completed(
     harness: &Harness,
     pools: &Arc<Pools>,
@@ -277,6 +280,14 @@ pub(in crate::sandbox::worker_tests) async fn assert_prepared_terminal_transacti
     client: &mongodb::Client,
     prefix: &str,
 ) {
+    prepared_terminal_transactions(client, prefix, None).await;
+}
+
+async fn prepared_terminal_transactions(
+    client: &mongodb::Client,
+    prefix: &str,
+    reply_loss: Option<&prepared_terminal_commit_tests::CommitReplyLoss>,
+) {
     use crate::sandbox::credential::tests::RoutedCredentialProvider;
     use crate::sandbox::worker::fenced_timeout::{
         Confirmed, QuiescenceAuthority, QuiescenceEvidence, QuiescenceProof, RollbackCause,
@@ -298,9 +309,34 @@ pub(in crate::sandbox::worker_tests) async fn assert_prepared_terminal_transacti
         let custody = Arc::new(store.create_credential_custody_fixture().await);
         let provider = RoutedCredentialProvider::new(custody.clone()).await;
         let harness = Harness::new(Vec::new(), 0, Duration::ZERO).await;
-        let parent = store
-            .claimed_prepared_create_fixture(harness.create().await)
-            .await;
+        let parent = harness.create().await;
+        let parent = if reply_loss.is_some() {
+            store
+                .claimed_create_fixture(
+                    parent,
+                    serde_json::json!({
+                        "name": "Prepared fixture",
+                        "initial_message": "Inspect the retained workspace"
+                    }),
+                )
+                .await
+        } else {
+            store.claimed_prepared_create_fixture(parent).await
+        };
+        if reply_loss.is_some() && rollback {
+            database
+                .collection::<Document>("sandbox_admissions")
+                .update_one(
+                    doc! {"_id": parent.owner.as_str()},
+                    doc! {
+                        "$inc": {"fence": 1_i64},
+                        "$setOnInsert": {"document_schema_version": 1_i64},
+                    },
+                )
+                .upsert(true)
+                .await
+                .unwrap();
+        }
         let at = layer2_core::now_rfc3339();
         let mut ctx = store
             .stage_prepared_create_fixture(&parent, &at, true)
@@ -380,7 +416,7 @@ pub(in crate::sandbox::worker_tests) async fn assert_prepared_terminal_transacti
             )
             .unwrap()
         };
-        let startup = if rollback {
+        let startup = if rollback || reply_loss.is_some() {
             Some(store.read_rollback_startup(&parent).await.unwrap())
         } else {
             None
@@ -468,6 +504,23 @@ pub(in crate::sandbox::worker_tests) async fn assert_prepared_terminal_transacti
             );
             child.replace_one(query, original).await.unwrap();
         }
+        let original_command = if reply_loss.is_some() {
+            Some(
+                prepared_terminal_commit_tests::first_command(
+                    &database,
+                    &store,
+                    startup.as_ref().unwrap().receipt.as_ref().unwrap(),
+                )
+                .await,
+            )
+        } else {
+            None
+        };
+        let before = if let Some(loss) = reply_loss {
+            Some(loss.arm().await)
+        } else {
+            None
+        };
         let applied = if rollback {
             store
                 .commit_create_rollback(&ctx, proof(), RollbackCause::EffectRefused, failed(), &at)
@@ -477,7 +530,12 @@ pub(in crate::sandbox::worker_tests) async fn assert_prepared_terminal_transacti
                 .commit_prepared_create(&ctx, &custody, success(), &at)
                 .await
         };
-        assert_eq!(applied.unwrap(), Confirmed::Applied(()));
+        if let Some(loss) = reply_loss {
+            loss.finish(before.unwrap()).await;
+            assert_eq!(applied.unwrap(), Confirmed::Replayed(()));
+        } else {
+            assert_eq!(applied.unwrap(), Confirmed::Applied(()));
+        }
         let snapshot = async || {
             let mut snapshots = Vec::new();
             for (collection, id) in rows {
@@ -502,8 +560,29 @@ pub(in crate::sandbox::worker_tests) async fn assert_prepared_terminal_transacti
             )
         };
         let committed = snapshot().await;
+        let exact_snapshot = if let Some(original) = original_command.as_ref() {
+            let snapshot = prepared_terminal_commit_tests::TerminalSnapshot::read(
+                &database, &store, &parent.id,
+            )
+            .await;
+            snapshot.assert_outcome(&events_before, &ctx, rollback);
+            prepared_terminal_commit_tests::assert_settled_first_command(
+                &database,
+                &store,
+                original,
+                startup.as_ref().unwrap().lease.op_fence,
+                rollback,
+            )
+            .await;
+            Some(snapshot)
+        } else {
+            None
+        };
         let fresh = MongoSandboxStore::open(client, &name).await.unwrap();
         let later = layer2_core::rfc3339_at(SystemTime::now() + Duration::from_secs(60));
+        if let Some(loss) = reply_loss {
+            loss.clear_commits();
+        }
         let replay = if rollback {
             fresh
                 .commit_create_rollback(
@@ -520,7 +599,19 @@ pub(in crate::sandbox::worker_tests) async fn assert_prepared_terminal_transacti
                 .await
         };
         assert_eq!(replay.unwrap(), Confirmed::Replayed(()));
+        if let Some(loss) = reply_loss {
+            loss.assert_no_commit();
+        }
         assert_eq!(snapshot().await, committed);
+        if let Some(exact) = exact_snapshot {
+            assert_eq!(
+                prepared_terminal_commit_tests::TerminalSnapshot::read(
+                    &database, &fresh, &parent.id,
+                )
+                .await,
+                exact
+            );
+        }
         database.drop().await.unwrap();
     }
 }
