@@ -59,3 +59,42 @@ fn replay_discovery_rejects_multiple_candidates_before_decoding() {
         Err(SandboxStoreError::Corrupt(_))
     ));
 }
+
+#[test]
+fn replay_filter_keeps_manual_absent_and_lifecycle_fields_exact() {
+    use layer2_core::sandbox::SandboxOrigin;
+
+    assert_eq!(origin_filter("owner", &SandboxOrigin::Manual), None);
+    assert_eq!(
+        origin_filter(
+            "owner",
+            &SandboxOrigin::Lifecycle {
+                operation_id: "operation-one".into(),
+            },
+        ),
+        Some(doc! {
+            "$or": [
+                {
+                    "owner": "owner",
+                    "origin_type": "lifecycle",
+                    "origin_operation_id": "operation-one",
+                },
+                {
+                    "record.owner": "owner",
+                    "record.origin.type": "lifecycle",
+                    "record.origin.operation_id": "operation-one",
+                },
+            ],
+        })
+    );
+}
+
+#[test]
+fn replay_discovery_reports_the_exact_error_for_duplicate_candidates() {
+    match unique_origin_replay(vec![doc! {}, doc! {}]) {
+        Err(SandboxStoreError::Corrupt(error)) => {
+            assert_eq!(error, "multiple sandboxes claim one admission origin");
+        }
+        other => panic!("expected duplicate origin corruption, got {other:?}"),
+    }
+}
