@@ -1,5 +1,5 @@
 use cma_agent_manager::{
-    gateway_address_plan, gateway_api_path_valid, gateway_public_api_base_valid,
+    gateway_address_plan, gateway_api_path_valid, gateway_origin_end, gateway_public_api_base_valid,
     gateway_serialized_base_matches, EndpointParts, GatewayAddressPlan,
 };
 use vstd::prelude::*;
@@ -87,5 +87,15 @@ pub fn check_public_api_base(
     assert(valid == (endpoint && raw.len() <= 2_048 && canonical && clean_path)); // checks gateway_public_api_base_rule as gateway_public_api_base_rule with gateway_config_client::check_public_api_base in process_config_boundary::gateway_and_relay_keep_exact_route_policies
     proof { reveal_strlit(""); reveal_strlit("http"); reveal_strlit("localhost"); }
     assert(accepted && !trailing);
+}
+
+pub fn check_fallback_end(origin: &[u8]) {
+    let end = gateway_origin_end(origin);
+    let unchanged = gateway_origin_end(&[120, 47, 121]);
+    let stripped = gateway_origin_end(&[120, 47, 47]);
+    let all_slashes = gateway_origin_end(&[47, 47]);
+    let empty = gateway_origin_end(&[]);
+    assert(end <= origin.len() && (end == 0 || origin@[end as int - 1] != 47) && (forall|i: int| end <= i < origin.len() ==> #[trigger] origin@[i] == 47)); // checks gateway_origin_end_rule as gateway_origin_end_rule with gateway_config_client::check_fallback_end in process_config_boundary::gateway_and_relay_keep_exact_route_policies
+    assert(unchanged == 3 && stripped == 1 && all_slashes == 0 && empty == 0);
 }
 }

@@ -131,3 +131,21 @@ pub fn gateway_public_api_base_valid(
         && gateway_serialized_base_matches(raw, serialized)
         && gateway_api_path_valid(path)
 }
+
+// Rule — The fallback API base retains the entire origin except its trailing slashes.
+#[cfg_attr(verus_keep_ghost, verus_spec(end =>
+    ensures gateway_origin_end_rule(origin@, end),
+))]
+pub fn gateway_origin_end(origin: &[u8]) -> usize {
+    let mut end = origin.len();
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            end <= origin.len(),
+            forall|i: int| end <= i < origin.len() ==> #[trigger] origin@[i] == 47,
+        decreases end,
+    ))]
+    while end > 0 && origin[end - 1] == b'/' {
+        end -= 1;
+    }
+    end
+}

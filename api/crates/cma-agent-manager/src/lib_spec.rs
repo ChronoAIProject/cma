@@ -58,14 +58,14 @@ pub use process_admission_decision::{bot_father_plan, public_owner_limit, BotFat
 pub use billing_config_decision::{funding_credentials, funding_producer_id, usage_api_path_valid, FundingCredentialPlan};
 
 pub use gateway_config_decision::{
-    gateway_address_plan, gateway_api_path_valid, gateway_public_api_base_valid,
-    gateway_serialized_base_matches, GatewayAddressPlan,
+    gateway_address_plan, gateway_api_path_valid, gateway_origin_end,
+    gateway_public_api_base_valid, gateway_serialized_base_matches, GatewayAddressPlan,
 };
 
 pub use provider_relay_decision::{relay_binding_id_valid, relay_bindings_valid, relay_endpoints_valid};
 
 pub use process_selector_decision::{audit_subject_valid, suggestion_target_separator};
 pub use domain_config_decision::{
-    legal_terms_separators, legal_terms_setting, replica_origin_valid, task_experience_source,
+    legal_terms_separators, nonempty_setting, replica_origin_valid, task_experience_source,
     TaskExperienceSource,
 };

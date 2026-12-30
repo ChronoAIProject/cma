@@ -1,18 +1,18 @@
 use cma_agent_manager::{
-    legal_terms_separators, legal_terms_setting, replica_origin_valid, task_experience_source,
+    legal_terms_separators, nonempty_setting, replica_origin_valid, task_experience_source,
     OriginParts, TaskExperienceSource,
 };
 use vstd::prelude::*;
 
 verus! {
 
-pub fn check_legal_terms_setting(raw: Option<&str>) {
-    let chosen = legal_terms_setting(raw);
-    let missing = legal_terms_setting(None);
-    let empty = legal_terms_setting(Some(""));
-    let whitespace = legal_terms_setting(Some(" "));
+pub fn check_nonempty_setting(raw: Option<&str>) {
+    let chosen = nonempty_setting(raw);
+    let missing = nonempty_setting(None);
+    let empty = nonempty_setting(Some(""));
+    let whitespace = nonempty_setting(Some(" "));
     let ghost present = raw is Some && raw->0.len() > 0;
-    assert((chosen is Some) == present && (present ==> chosen->0@ == raw->0@)); // checks legal_terms_setting_rule as legal_terms_setting_rule with domain_config_client::check_legal_terms_setting in domain_config_boundary::legal_terms_keep_field_order_and_error_precedence
+    assert((chosen is Some) == present && (present ==> chosen->0@ == raw->0@)); // checks nonempty_setting_rule as nonempty_setting_rule with domain_config_client::check_nonempty_setting in domain_config_boundary::legal_terms_keep_field_order_and_error_precedence
     proof {
         reveal_strlit("");
         reveal_strlit(" ");

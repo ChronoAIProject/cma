@@ -1,7 +1,8 @@
 //! CMAEG management transport and its externally reachable callback origin.
 
+use crate::domain_config_decision::nonempty_setting;
 use crate::gateway_config_decision::{
-    gateway_address_plan, gateway_public_api_base_valid, GatewayAddressPlan,
+    gateway_address_plan, gateway_origin_end, gateway_public_api_base_valid, GatewayAddressPlan,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -15,7 +16,7 @@ pub struct GatewayConfig {
     pub conversation_reset_enabled: bool,
 }
 impl GatewayConfig {
-    // formal: open — The public API fallback and its exact trailing-slash handling still need a contract. | process_config_boundary::gateway_and_relay_keep_exact_route_policies
+    // formal: blocked — The setting lookup and URL parser feed nonempty_setting, gateway_address_plan and gateway_origin_end. | process_config_boundary::gateway_and_relay_keep_exact_route_policies
     pub fn from_lookup(
         lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
     ) -> Result<Option<Self>, String> {
@@ -31,7 +32,8 @@ impl GatewayConfig {
         .ok_or("CHRONO_BINDING_CONVERSATION_RESET_ENABLED must be true or false")?;
         let base = lookup("CHRONO_CMAEG_BASE_URL")?;
         let public = lookup("CHRONO_CMAEG_PUBLIC_URL")?;
-        let public_api = lookup("CHRONO_CMAEG_PUBLIC_API_URL")?.filter(|s| !s.is_empty());
+        let configured_public_api = lookup("CHRONO_CMAEG_PUBLIC_API_URL")?;
+        let public_api = nonempty_setting(configured_public_api.as_deref());
         let public_api_aliases = parse_public_api_aliases(
             &lookup("CHRONO_CMAEG_PUBLIC_API_ALIASES")?.unwrap_or_default(),
         )?;
@@ -55,8 +57,9 @@ impl GatewayConfig {
                     super::config_validation::validate_origin(key, value)?;
                 }
                 let public_api_url = match public_api {
-                    Some(value) => validate_public_api_url(&value)?,
-                    None => public_url.trim_end_matches('/').to_owned(),
+                    Some(value) => validate_public_api_url(value)?,
+                    // The index is either the end of the string or an ASCII slash.
+                    None => public_url[..gateway_origin_end(public_url.as_bytes())].to_owned(),
                 };
                 Ok(Some(Self {
                     base_url,

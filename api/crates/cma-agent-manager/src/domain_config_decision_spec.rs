@@ -1,6 +1,6 @@
 verus! {
 
-pub open spec fn legal_terms_setting_rule(raw: Option<&str>, selected: Option<&str>) -> bool {
+pub open spec fn nonempty_setting_rule(raw: Option<&str>, selected: Option<&str>) -> bool {
     match selected {
         None => raw is None || raw->0.len() == 0,
         Some(text) => raw is Some && text@ == raw->0@ && raw->0.len() > 0,

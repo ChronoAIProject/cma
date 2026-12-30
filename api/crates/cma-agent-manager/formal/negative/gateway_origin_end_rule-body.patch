@@ -1,0 +1,5 @@
+--- a/src/gateway_config_decision.rs
++++ b/src/gateway_config_decision.rs
+@@ -147 +147 @@
+-    while end > 0 && origin[end - 1] == b'/' {
++    while end > 1 && origin[end - 1] == b'/' {

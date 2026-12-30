@@ -7,11 +7,11 @@ include!("domain_config_decision_spec.rs");
 
 use crate::access_config_decision::{http_origin_valid, OriginParts};
 
-// Rule — Empty or absent legal terms publish no documents.
+// Rule — Treat only an absent or empty setting as unset and preserve every supplied byte.
 #[cfg_attr(verus_keep_ghost, verus_spec(selected =>
-    ensures legal_terms_setting_rule(raw, selected),
+    ensures nonempty_setting_rule(raw, selected),
 ))]
-pub fn legal_terms_setting(raw: Option<&str>) -> Option<&str> {
+pub fn nonempty_setting(raw: Option<&str>) -> Option<&str> {
     let value = raw?;
     let byte_count = value.len();
     if byte_count == 0 {

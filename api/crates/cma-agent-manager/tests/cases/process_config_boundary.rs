@@ -88,6 +88,21 @@ fn gateway_and_relay_keep_exact_route_policies() {
             "https://gateway.example/A_1/v-2",
         ),
     ];
+    let fallback = [
+        addresses[0],
+        ("CHRONO_CMAEG_PUBLIC_URL", "https://gateway.example/"),
+        ("CHRONO_CMAEG_PUBLIC_API_URL", ""),
+    ];
+    for settings in [&fallback[..2], &fallback[..]] {
+        let config = GatewayConfig::from_lookup(&mut lookup(settings))
+            .unwrap()
+            .unwrap();
+        assert_eq!(config.public_url, "https://gateway.example/");
+        assert_eq!(config.public_api_url, "https://gateway.example");
+    }
+    let mut whitespace = fallback;
+    whitespace[2].1 = " ";
+    assert!(GatewayConfig::from_lookup(&mut lookup(&whitespace)).is_err());
     assert_eq!(
         GatewayConfig::from_lookup(&mut lookup(&addresses))
             .unwrap()

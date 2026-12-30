@@ -51,4 +51,10 @@ pub open spec fn gateway_public_api_base_rule(
         && raw.len() <= 2_048 && gateway_serialized_base_rule(raw, serialized, true)
         && gateway_api_path_rule(path, true))
 }
+
+pub open spec fn gateway_origin_end_rule(origin: Seq<u8>, end: usize) -> bool {
+    end <= origin.len()
+        && (end == 0 || origin[end as int - 1] != 47)
+        && (forall|i: int| end <= i < origin.len() ==> #[trigger] origin[i] == 47)
+}
 }
