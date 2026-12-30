@@ -4,8 +4,8 @@ use sha2::{Digest, Sha256};
 
 use crate::agent_sandbox::NativePoolClaimRequest;
 use crate::{
-    AdapterError, HomeSnapshotExportReceipt, HomeSnapshotExportRequest, HomeSnapshotViewObservation,
-    HomeSnapshotViewReceipt, Result,
+    AdapterError, HomeSnapshotExportReceipt, HomeSnapshotExportRequest, HomeSnapshotViewReceipt,
+    Result,
 };
 use cma_sandbox_contract::home_snapshot_job::HomeSnapshotJobPolicy;
 

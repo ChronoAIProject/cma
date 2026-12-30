@@ -24,6 +24,7 @@ pub mod agent_skill_records;
 pub mod agent_skill_status;
 pub mod agent_startup_ready;
 pub mod agent_work;
+pub mod background_checkpoint_records;
 pub mod backup_retention;
 pub mod binding;
 pub mod budget_error;
@@ -69,13 +70,16 @@ pub mod queued_message;
 pub mod quota;
 pub mod quota_usage;
 pub mod readiness;
+pub mod recovery_generation;
 pub mod released_lane;
 mod repository_credential_requirement;
 pub mod retained_launch_protocol;
 pub mod retained_operation_recovery;
+pub mod retained_runtime_migration;
 pub mod retained_runtime_records;
 pub mod retirement_archive_record;
 mod retirement_credential;
+pub mod rotation_records;
 pub mod runtime_binding;
 pub mod runtime_reservation;
 pub mod runtime_update_records;
@@ -87,12 +91,14 @@ pub mod task_acceptance_records;
 pub mod trigger_first_message_binding;
 pub mod turn_timeout;
 pub mod typed_failure;
+pub mod unpublished_recovery_records;
 pub mod work_retry;
 pub mod workspace;
 pub mod workspace_commit;
 pub mod workspace_effect;
 pub mod workspace_prepare_observations;
 pub mod workspace_prepare_recovery;
+pub mod workspace_work;
 pub mod worktree;
 pub mod worktree_recovery_records;
 
@@ -110,14 +116,3 @@ pub const AGENT_IO_SCHEMA_VERSION: u16 = 1;
 
 #[cfg(verus_keep_ghost)]
 include!("lib_spec.rs");
-pub mod workspace_work;
-
-pub mod background_checkpoint_records;
-
-pub mod rotation_records;
-
-pub mod recovery_generation;
-
-pub mod unpublished_recovery_records;
-
-pub mod retained_runtime_migration;
