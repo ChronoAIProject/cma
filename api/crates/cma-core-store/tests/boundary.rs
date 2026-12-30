@@ -6,6 +6,9 @@ mod agent_access_worker;
 mod agent_log_strand_c;
 #[path = "boundary/reconciliation_reason.rs"]
 mod reconciliation_reason;
+
+#[path = "boundary/command_review_bounds.rs"]
+mod command_review_bounds;
 #[path = "boundary/strand_c.rs"]
 mod strand_c;
 

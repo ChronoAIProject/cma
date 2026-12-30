@@ -1,5 +1,6 @@
 mod agent_access_requests_client;
 mod agent_log_reader_rules_client;
+mod command_review_bounds_client;
 mod conversation_capacity_prefix_client;
 mod conversation_interrupt_timing_client;
 mod conversation_pending_approvals_client;

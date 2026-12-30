@@ -11,6 +11,7 @@ use mongodb::{
     IndexModel,
 };
 
+use super::command_review_bounds::review_page_bounds;
 use super::records;
 use crate::CoreStore;
 
@@ -59,7 +60,7 @@ fn candidates() -> Document {
 }
 
 impl CoreStore {
-    // formal: blocked — Read the original bounded owner review page. | MongoDB cursor | Preserve the index, options, lookahead and validity checks.
+    // formal: core — Apply the bounded owner review plan to the original Mongo query. | agent_commands::command_review_bounds::review_page_bounds | BSON filter and MongoDB cursor
     pub async fn read_owner_command_review_page(
         &self,
         agent: &AgentId,
@@ -67,10 +68,8 @@ impl CoreStore {
         after: u64,
         limit: usize,
     ) -> Result<Vec<Document>, CommandLedgerError> {
-        if !(1..=MAX_COMMAND_REVIEW_PAGE).contains(&limit) {
-            return Err(CommandLedgerError::Invalid);
-        }
-        let after = i64::try_from(after).map_err(|_| CommandLedgerError::Invalid)?;
+        let (after, lookahead) = review_page_bounds(after, limit, MAX_COMMAND_REVIEW_PAGE)
+            .ok_or(CommandLedgerError::Invalid)?;
         let mut filter = candidates();
         filter.insert("agent_id", agent.as_str());
         filter.insert(OWNER, owner.as_str());
@@ -79,7 +78,7 @@ impl CoreStore {
             .find(filter)
             .sort(doc! {"agent_order": 1})
             .hint(Hint::Name(INDEX.into()))
-            .limit((limit + 1) as i64)
+            .limit(lookahead)
             .max_time(Duration::from_secs(1))
             .read_concern(ReadConcern::majority())
             .selection_criteria(ReadPreference::Primary.into())

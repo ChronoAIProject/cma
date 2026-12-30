@@ -2,6 +2,7 @@
 
 mod claim_reads;
 pub mod command_review;
+pub mod command_review_bounds;
 pub mod lane_records;
 mod ledger;
 pub mod pickup;
