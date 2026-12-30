@@ -1,7 +1,7 @@
 use async_trait::async_trait;
 
 use crate::agent_ownership::{DuePage, ScopedCandidate, ScopedCursor, WorkScope};
-use crate::ids::{WorkspaceId, WorktreeId};
+use crate::ids::WorkspaceId;
 use crate::profiles::validate_workspace_name;
 use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use crate::sandbox::workspace::SANDBOX_HOME;
