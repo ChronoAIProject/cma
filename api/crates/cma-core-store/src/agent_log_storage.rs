@@ -15,6 +15,7 @@ use crate::{
     agent_log_segments::{EVIDENCE, HEADS, MAX_ENTRIES, PROJECTIONS},
 };
 
+pub mod inactivity;
 mod legacy_integrity;
 pub use legacy_integrity::{
     legacy_after_head_filter, parse_integrity, parse_semantic, write_legacy_quarantine,

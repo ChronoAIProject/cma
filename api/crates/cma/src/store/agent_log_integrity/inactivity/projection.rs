@@ -2,7 +2,7 @@
 use super::{invalid, MAX_AGENT_LOG_DOCUMENT_BYTES};
 use crate::store::sandbox_mongo::require_version;
 use layer2_core::sandbox::store::SandboxStoreError;
-use mongodb::bson::{doc, Bson, Document};
+use mongodb::bson::{Bson, Document};
 
 pub(super) fn sequence(row: &Document) -> Option<u64> {
     match row.get("seq")? {
@@ -10,16 +10,6 @@ pub(super) fn sequence(row: &Document) -> Option<u64> {
         Bson::Int64(value) => u64::try_from(*value).ok(),
         _ => None,
     }
-}
-
-pub(super) fn version_projection() -> Document {
-    // A malformed version can itself be large. Keep the size and tip reads
-    // bounded by returning only an integer or a value the decoder refuses.
-    doc! { "$cond": [
-        { "$in": [{ "$type": "$document_schema_version" }, ["int", "long"]] },
-        "$document_schema_version",
-        Bson::Null,
-    ] }
 }
 
 pub(super) fn row_bytes(row: &Document) -> Result<usize, SandboxStoreError> {

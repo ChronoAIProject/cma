@@ -46,10 +46,10 @@ fn inactive_legacy_progress_stores_original_fields_and_limits() {
     let mut agent = fixtures::agent();
     agent.revision = 17;
     agent.conversation.last_seq = 3;
-    let progress = Progress::start(&agent, None);
+    let progress = start_progress(&agent, None);
     let lineage = history_identity(&agent).map(i32::from).to_vec();
     assert_eq!(
-        mongodb::bson::serialize_to_document(&progress).unwrap(),
+        encode_progress(&progress).unwrap(),
         doc! {
             "revision": 17_i64, "head": 3_i64, "lineage": lineage,
             "through": 0_i64, "bytes": 0_i64, "tail_hash": vec![0_i32; 32],
