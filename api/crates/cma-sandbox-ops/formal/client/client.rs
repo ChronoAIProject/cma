@@ -746,7 +746,7 @@ include!("failure_worker.rs");
 
 include!("authority_worker.rs");
 
-include!("credential_material.rs");
+include!("credential_material_client.rs");
 
 include!("funding_wire.rs");
 
@@ -759,7 +759,7 @@ mod retry_review;
 
 include!("retirement.rs");
 
-include!("home_retirement.rs");
+include!("home_retirement_client.rs");
 
 include!("prepared_create.rs");
 
