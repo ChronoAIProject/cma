@@ -39,3 +39,18 @@ pub enum AgentOperationKind {
     UpdateSettings,
     RefreshContext,
 }
+
+impl AgentOperationKind {
+    // Rule — Render the existing lowercase JSON tag of the original operation kind.
+    #[cfg_attr(verus_keep_ghost, verus_spec(tag => ensures operation_kind_tag(self, tag)))]
+    pub const fn wire_tag(self) -> &'static str {
+        match self {
+            Self::SendMessage => "send_message",
+            Self::Steer => "steer",
+            Self::Interrupt => "interrupt",
+            Self::AnswerApproval => "answer_approval",
+            Self::UpdateSettings => "update_settings",
+            Self::RefreshContext => "refresh_context",
+        }
+    }
+}

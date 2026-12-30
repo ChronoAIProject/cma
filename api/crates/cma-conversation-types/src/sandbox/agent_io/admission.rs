@@ -49,8 +49,12 @@ impl AgentAuthorizationRevision {
     // formal: core — Scope the operation to the agent and operation kind using the current authority or a stable replay principal. | sandbox::agent_io::admission::operation_scope_inputs
     pub fn idempotency_scope(&self, agent_id: &AgentId, kind: AgentOperationKind) -> String {
         // Keep the legacy and replay tuples in their recorded serialization formats.
-        let (legacy, replay) =
-            operation_scope_inputs(&self.authority_id, &self.replay_principal, agent_id, kind);
+        let (legacy, replay) = operation_scope_inputs(
+            &self.authority_id,
+            &self.replay_principal,
+            agent_id,
+            kind.wire_tag(),
+        );
         self.scope_digest(&legacy, &replay)
     }
 

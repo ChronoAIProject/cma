@@ -123,7 +123,7 @@ items = [
     "sandbox::AgentOperationKind", "sandbox::AgentOperationKind::AnswerApproval",
     "sandbox::AgentOperationKind::Interrupt", "sandbox::AgentOperationKind::RefreshContext",
     "sandbox::AgentOperationKind::SendMessage", "sandbox::AgentOperationKind::Steer",
-    "sandbox::AgentOperationKind::UpdateSettings", "sandbox::agent_io",
+    "sandbox::AgentOperationKind::UpdateSettings", "sandbox::AgentOperationKind::wire_tag", "sandbox::agent_io",
     "sandbox::agent_io::AgentAttachmentReference",
     "sandbox::agent_io::AgentAttachmentReference::id",
     "sandbox::agent_io::AgentAttachmentReference::media_type",
