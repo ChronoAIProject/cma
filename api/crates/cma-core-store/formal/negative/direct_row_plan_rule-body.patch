@@ -1,0 +1,7 @@
+--- a/src/direct_command_snapshot/rules.rs
++++ b/src/direct_command_snapshot/rules.rs
+@@ -21,3 +21,3 @@
+             batch: 24,
+-            tail: Some(22),
++            tail: Some(21),
+         }

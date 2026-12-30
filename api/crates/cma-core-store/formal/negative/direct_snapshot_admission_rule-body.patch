@@ -1,0 +1,7 @@
+--- a/src/direct_command_snapshot/rules.rs
++++ b/src/direct_command_snapshot/rules.rs
+@@ -57,3 +57,3 @@
+     if facts.account_deletion {
+-        return Admission::AccountDeletion;
++        return Admission::Fallback;
+     }

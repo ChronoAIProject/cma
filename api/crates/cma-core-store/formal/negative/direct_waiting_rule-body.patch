@@ -1,0 +1,7 @@
+--- a/src/direct_command_snapshot/rules.rs
++++ b/src/direct_command_snapshot/rules.rs
+@@ -81,3 +81,3 @@
+     match count {
+-        Some(count) if count >= 0 => Some(count as u64),
++        Some(count) => Some(count as u64),
+         _ => None,
