@@ -28,11 +28,16 @@ async fn initial_publication_retry_doubles_delay_to_the_cap() {
         (6, 160),
         (usize::MAX, 160),
     ] {
+        let before = Instant::now();
         let mut delay = pin!(retry_pause(attempt, true));
         assert_eq!(poll!(delay.as_mut()), Poll::Pending);
         advance(Duration::from_millis(millis - 1)).await;
         assert_eq!(poll!(delay.as_mut()), Poll::Pending);
-        advance(Duration::from_millis(2)).await;
-        assert_eq!(poll!(delay.as_mut()), Poll::Ready(()));
+        delay.await;
+        let duration = before.elapsed();
+        assert!(
+            (Duration::from_millis(millis)..=Duration::from_millis(millis + 1)).contains(&duration),
+            "attempt {attempt} took {duration:?}"
+        );
     }
 }
