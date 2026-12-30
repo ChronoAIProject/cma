@@ -1,0 +1,7 @@
+--- a/src/account_access_rules.rs
++++ b/src/account_access_rules.rs
+@@ -298,3 +298,3 @@
+ ) -> bool {
+-    verified_proxy && person && !bound && method == "GET" && path == "/api/v1/account/quota"
++    verified_proxy && person && method == "GET" && path == "/api/v1/account/quota"
+ }

@@ -119,6 +119,7 @@ items = [
     "account_access_rules::owner_link_status",
     "account_access_rules::owner_review",
     "account_access_rules::privacy_export_visible",
+    "account_access_rules::signed_person_reads_quota",
     "account_access_rules::subscription_audit",
     "actor_links",
     "actor_links::ActorActivation",

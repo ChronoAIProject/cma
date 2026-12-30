@@ -321,3 +321,24 @@ fn consent_begins_only_on_the_reviewed_services() {
     assert_eq!(owner_review(true, Some(true), false), Changed);
     assert_eq!(owner_review(true, Some(true), true), Begin);
 }
+
+#[test]
+fn signed_person_reads_only_the_account_limits() {
+    let quota = "/api/v1/account/quota";
+    assert!(signed_person_reads_quota(true, true, false, "GET", quota));
+    assert!(!signed_person_reads_quota(false, true, false, "GET", quota));
+    assert!(!signed_person_reads_quota(true, false, false, "GET", quota));
+    assert!(!signed_person_reads_quota(true, true, true, "GET", quota));
+    for method in ["HEAD", "POST", "PUT", "DELETE"] {
+        assert!(!signed_person_reads_quota(true, true, false, method, quota));
+    }
+    for path in [
+        "/auth/session",
+        "/api/v1/account/deletion",
+        "/api/v1/account/legal-consent",
+        "/api/v1/account/privacy-export",
+        "/api/v1/account/quota/",
+    ] {
+        assert!(!signed_person_reads_quota(true, true, false, "GET", path));
+    }
+}

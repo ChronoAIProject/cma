@@ -135,4 +135,11 @@ pub open spec fn owner_review_rule(link_current: bool, confirmed: Option<bool>, 
     &&& result is Changed ==> !link_current || (confirmed is Some && !(confirmed == Some(true) && missing))
 }
 
+pub open spec fn signed_person_quota_rule(proxy: bool, person: bool, bound: bool, method: &str, path: &str, result: bool) -> bool {
+    let vouched = proxy && person && !bound;
+    let limits = method@ == "GET"@ && path@ == "/api/v1/account/quota"@;
+    &&& result ==> vouched && limits
+    &&& vouched && limits ==> result
+}
+
 } // verus!

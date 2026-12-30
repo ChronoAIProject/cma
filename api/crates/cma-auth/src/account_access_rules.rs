@@ -286,3 +286,15 @@ pub fn owner_review(link_current: bool, confirmed: Option<bool>, missing: bool) 
         Some(_) => OwnerReview::Changed,
     }
 }
+
+// Rule — A person whom NyxID vouches for, with no Agent binding, may read only the exact account limits.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures signed_person_quota_rule(verified_proxy, person, bound, method, path, result)))]
+pub fn signed_person_reads_quota(
+    verified_proxy: bool,
+    person: bool,
+    bound: bool,
+    method: &str,
+    path: &str,
+) -> bool {
+    verified_proxy && person && !bound && method == "GET" && path == "/api/v1/account/quota"
+}

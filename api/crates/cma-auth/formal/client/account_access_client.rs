@@ -179,4 +179,20 @@ pub fn check_owner_review(confirmed: Option<bool>, missing: bool) {
     assert(stale is Changed && shown is Show && begun is Begin && changed is Changed && complete is Changed); // checks owner_review_rule as access-owner_review_rule with check_owner_review in account_access::consent_begins_only_on_the_reviewed_services
 }
 
+pub fn check_signed_person_reads_quota(proxy: bool, person: bool, bound: bool) {
+    let limits = signed_person_reads_quota(true, true, false, "GET", "/api/v1/account/quota");
+    let direct = signed_person_reads_quota(false, person, bound, "GET", "/api/v1/account/quota");
+    let other = signed_person_reads_quota(proxy, false, bound, "GET", "/api/v1/account/quota");
+    let acting = signed_person_reads_quota(proxy, person, true, "GET", "/api/v1/account/quota");
+    let write = signed_person_reads_quota(proxy, person, bound, "POST", "/api/v1/account/quota");
+    let deletion = signed_person_reads_quota(proxy, person, bound, "GET", "/api/v1/account/deletion");
+    proof {
+        reveal_strlit("GET");
+        reveal_strlit("POST");
+        reveal_strlit("/api/v1/account/quota");
+        reveal_strlit("/api/v1/account/deletion");
+        assert(limits && !direct && !other && !acting && !write && !deletion); // checks signed_person_quota_rule as access-signed_person_quota_rule with check_signed_person_reads_quota in account_access::signed_person_reads_only_the_account_limits
+    }
+}
+
 } // verus!
