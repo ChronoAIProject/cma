@@ -256,6 +256,23 @@ items = [
     "checkpoints::checkpoint_complete",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read by exact indexed string identity in a supplied session and enforce a cumulative BSON byte budget."
+items = [
+    "point_read",
+    "point_read::IdRead",
+    "point_read::IdRead::document",
+    "point_read::IdRead::bytes",
+    "point_read::IdRead::total_bytes",
+    "point_read::IdReadError",
+    "point_read::IdReadError::Unavailable",
+    "point_read::IdReadError::Encoding",
+    "point_read::IdReadError::ByteLimit",
+    "point_read::read_by_id",
+    "point_read::next_byte_total",
+]
+
 [[package.metadata.cma.does_not]]
 check = "direction"
 text = "Keep dependencies on service packages out of the shared MongoDB kit."

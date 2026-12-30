@@ -30,6 +30,8 @@ mod backfill;
 mod explain_plan;
 #[path = "boundary/migration_contract.rs"]
 mod migration_contract;
+#[path = "boundary/point_read.rs"]
+mod point_read;
 #[path = "boundary/topology_query.rs"]
 mod topology_query;
 #[path = "boundary/transaction_classification.rs"]

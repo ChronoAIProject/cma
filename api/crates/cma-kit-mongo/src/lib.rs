@@ -12,6 +12,7 @@ pub mod index_inventory;
 pub mod integer;
 pub mod isolation;
 pub mod migrations;
+pub mod point_read;
 pub mod retry;
 pub mod session;
 mod snapshot_collection;
