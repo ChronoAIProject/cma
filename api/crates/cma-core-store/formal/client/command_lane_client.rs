@@ -44,7 +44,7 @@ verus! {
         assert(!other); // checks lane_header_rule with check_lane_header in lane_requires_the_exact_identity_and_schema
         assert(lane_header_matches(Some("agt_lane"), "agt_lane", Some(1), 1));
         let actual = lane_header_matches(observed, requested, seen_version, version);
-        assert(actual == (observed == Some(requested) && seen_version == Some(version)));
+        assert(actual == (observed.is_some() && observed.unwrap()@ == requested@ && seen_version == Some(version)));
     }
 
     fn check_lane_lease(lease: LaneLeaseFacts<'_>, agent_id: &str, next_fence: u64) {
@@ -57,7 +57,7 @@ verus! {
         let fence = lease.fence;
         let expiry_valid = lease.expiry_valid;
         let actual = valid_lane_lease(lease, agent_id, next_fence);
-        assert(actual == (id == agent_id && expiry_valid && fence > 0 && fence < next_fence));
+        assert(actual == (id@ == agent_id@ && expiry_valid && fence > 0 && fence < next_fence));
     }
 
     fn check_destructive_settlement(id: &str, lease: SettlementLease<'_>, status: Option<SettlementStatus>) {
@@ -74,7 +74,7 @@ verus! {
 
         let actual = destructive_settlement(id, lease, status);
         if actual == SettlementVerdict::Allowed {
-            assert(matches!(lease, SettlementLease::Current { stored_op_id, .. } if stored_op_id == id && id@.len() > 0));
+            assert(matches!(lease, SettlementLease::Current { stored_op_id, .. } if stored_op_id@ == id@ && id@.len() > 0));
             assert(status.is_some());
         }
         if matches!(lease, SettlementLease::Missing) {

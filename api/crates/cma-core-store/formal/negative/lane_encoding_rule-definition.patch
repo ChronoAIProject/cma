@@ -4,6 +4,6 @@
          match result {
 -            Some((order, fence)) => order as int == last as int && fence as int == next as int,
 -            None => last as int > i64::MAX as int || next as int > i64::MAX as int,
-+            Some((order, fence)) => order as int == last as int && fence as int == if next as int > i64::MAX as int { 0int } else { next as int },
++            Some((order, fence)) => order as int == last as int && fence as int == (if next as int > i64::MAX as int { 0int } else { next as int }),
 +            None => last as int > i64::MAX as int,
          }

@@ -2,6 +2,6 @@
 +++ b/src/command_lane/rules_spec.rs
 @@ -27,3 +27,3 @@
      ) -> bool {
--        stored_id == Some(agent_id) && stored_version == Some(version)
+-        stored_id.is_some() && stored_id.unwrap()@ == agent_id@ && stored_version == Some(version)
 +        stored_id.is_some() && stored_version == Some(version)
      }

@@ -37,7 +37,8 @@ pub fn lane_header_matches(
     stored_version: Option<i64>,
     version: i64,
 ) -> bool {
-    stored_version == Some(version) && stored_id == Some(agent_id)
+    let Some(id) = stored_id else { return false };
+    stored_version == Some(version) && id == agent_id
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

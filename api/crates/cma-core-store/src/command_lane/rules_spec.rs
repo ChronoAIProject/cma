@@ -25,11 +25,11 @@ verus! {
     pub open spec fn lane_header_rule(
         stored_id: Option<&str>, agent_id: &str, stored_version: Option<i64>, version: i64,
     ) -> bool {
-        stored_id == Some(agent_id) && stored_version == Some(version)
+        stored_id.is_some() && stored_id.unwrap()@ == agent_id@ && stored_version == Some(version)
     }
 
     pub open spec fn lane_lease_rule(lease: LaneLeaseFacts, agent_id: &str, next_fence: u64) -> bool {
-        lease.retained_agent_id == agent_id && 1 <= lease.fence < next_fence && lease.expiry_valid
+        lease.retained_agent_id@ == agent_id@ && 1 <= lease.fence < next_fence && lease.expiry_valid
     }
 
     pub open spec fn destructive_settlement_rule(
@@ -38,7 +38,7 @@ verus! {
     ) -> bool {
         let suitable = match (lease, status) {
             (SettlementLease::Current { stored_op_id, kind }, Some(state)) =>
-                requested@.len() > 0 && requested == stored_op_id && match kind {
+                requested@.len() > 0 && requested@ == stored_op_id@ && match kind {
                     DestructiveKind::Stop =>
                         matches!(state, SettlementStatus::Stopping | SettlementStatus::Stopped),
                     DestructiveKind::Delete =>

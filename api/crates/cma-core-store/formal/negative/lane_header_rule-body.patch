@@ -1,7 +1,7 @@
 --- a/src/command_lane/rules.rs
 +++ b/src/command_lane/rules.rs
-@@ -39,3 +39,3 @@
- ) -> bool {
--    stored_version == Some(version) && stored_id == Some(agent_id)
-+    stored_version == Some(version) && stored_id.is_some()
+@@ -40,3 +40,3 @@
+     let Some(id) = stored_id else { return false };
+-    stored_version == Some(version) && id == agent_id
++    stored_version == Some(version)
  }
