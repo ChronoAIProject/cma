@@ -6,25 +6,36 @@ use layer2_core::sandbox::{
 use mongodb::bson::{self, Document};
 use std::collections::BTreeMap;
 
-use super::writer_plan::SourceFormat;
-use super::{
-    corrupt, digest,
-    projection::{self, Projection},
-    Head,
-};
-use crate::store::agent_log_integrity::ensure_append_batch_size;
+use serde::{Deserialize, Serialize};
+
+use super::writer_plan::{ensure_append_batch_size, SourceFormat};
+use super::{corrupt, digest, evidence, Head};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Projection {
+    #[serde(rename = "_id")]
+    pub agent_id: String,
+    pub format_version: i64,
+    pub incarnation: String,
+    pub evidence_generation: String,
+    pub through_seq: i64,
+    pub head_revision: i64,
+    pub record: AgentLogProjectionState,
+}
 
 const MAX_PROJECTION_BYTES: usize = 256 * 1024;
 const MAX_EVIDENCE_UPSERTS: usize = 64 * 5;
 
-pub(super) struct ProjectionDelta {
+pub struct ProjectionDelta {
     pub expected_revision: i64,
     pub expected_through: i64,
     pub projection: Document,
     pub evidence: Vec<Document>,
 }
 
-pub(super) fn plan(
+// formal: open — Fold the exact publication projection delta. | The revision, evidence bounds and selected keys need rules.
+pub fn plan(
     current: &Agent,
     next: &Agent,
     before: &Head,
@@ -56,14 +67,14 @@ pub(super) fn plan(
     let (state, changes) = state
         .plan_publication(current, next, logs)
         .map_err(SandboxStoreError::Corrupt)?;
-    let mut evidence = BTreeMap::new();
+    let mut evidence_rows = BTreeMap::new();
     for change in changes {
-        let row = projection::plan(after, change)?;
+        let row = evidence::plan(after, change)?;
         let key = row.get_str("_id").map_err(|_| corrupt())?.to_owned();
-        evidence.insert(key, row);
+        evidence_rows.insert(key, row);
     }
-    for row in evidence.values() {
-        projection::read_evidence(
+    for row in evidence_rows.values() {
+        evidence::read_evidence(
             after,
             row.get_str("kind").map_err(|_| corrupt())?,
             row.get_str("entity_key").map_err(|_| corrupt())?,
@@ -84,8 +95,8 @@ pub(super) fn plan(
         .map_err(|_| corrupt())?
         .len()
         > MAX_PROJECTION_BYTES
-        || evidence.len() > MAX_EVIDENCE_UPSERTS
-        || evidence.values().any(|row| {
+        || evidence_rows.len() > MAX_EVIDENCE_UPSERTS
+        || evidence_rows.values().any(|row| {
             bson::serialize_to_vec(row).map_or(true, |bytes| bytes.len() > MAX_PROJECTION_BYTES)
         })
     {
@@ -95,10 +106,6 @@ pub(super) fn plan(
         expected_revision: before.revision,
         expected_through: before.last_seq,
         projection,
-        evidence: evidence.into_values().collect(),
+        evidence: evidence_rows.into_values().collect(),
     })
 }
-
-#[cfg(test)]
-#[path = "writer_projection_tests.rs"]
-pub(super) mod tests;

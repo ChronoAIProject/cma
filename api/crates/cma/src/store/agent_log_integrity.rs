@@ -5,7 +5,7 @@ use cma_core_store::agent_log_reader_rules::{
     legacy_append_fits, legacy_append_sequence, permits_legacy_integrity_carry,
 };
 use layer2_core::ids::AgentId;
-use layer2_core::sandbox::store::{SandboxStoreError, MAX_AGENT_LOG_BATCH_SIZE};
+use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{Agent, AgentLogEntry};
 #[cfg(test)]
 use mongodb::bson::Bson;
@@ -19,13 +19,14 @@ use super::agent_log_codec::turn_log_document;
 use super::sandbox_mongo::{signed, MongoSandboxStore};
 
 pub(super) use cma_core_store::agent_log_segments::NORMAL_AGENT_LOG_BYTES;
-pub(super) use layer2_core::sandbox::store::NORMAL_AGENT_LOG_ENTRIES;
-const STOP_RESERVE_ENTRIES: u64 = 64;
 pub(super) use cma_core_store::agent_log_segments::{DELETE_RESERVE_BYTES, STOP_RESERVE_BYTES};
-const DELETE_RESERVE_ENTRIES: u64 = 64;
-const STOP_AGENT_LOG_ENTRIES: u64 = NORMAL_AGENT_LOG_ENTRIES + STOP_RESERVE_ENTRIES;
+pub(super) use layer2_core::sandbox::store::NORMAL_AGENT_LOG_ENTRIES;
 pub(super) const STOP_AGENT_LOG_BYTES: usize = NORMAL_AGENT_LOG_BYTES + STOP_RESERVE_BYTES;
-const PHYSICAL_AGENT_LOG_ENTRIES: u64 = STOP_AGENT_LOG_ENTRIES + DELETE_RESERVE_ENTRIES;
+use cma_core_store::agent_log_segments::writer_plan::PHYSICAL_AGENT_LOG_ENTRIES;
+#[cfg(test)]
+use cma_core_store::agent_log_segments::writer_plan::{
+    DELETE_RESERVE_ENTRIES, STOP_AGENT_LOG_ENTRIES, STOP_RESERVE_ENTRIES,
+};
 // The entire bounded range plus an unexpected row fits in a single count
 // window. MongoDB still splits large responses at its wire byte limit.
 pub(super) const COMMAND_SCAN_BATCH_SIZE: u32 = (PHYSICAL_AGENT_LOG_ENTRIES + 1) as u32;
@@ -40,22 +41,9 @@ pub(super) enum TransactionLogError {
     Driver(mongodb::error::Error),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum AppendCapacity {
-    Normal,
-    StopOrFailure,
-    Delete,
-}
-
-impl AppendCapacity {
-    fn limits(self) -> (u64, usize) {
-        match self {
-            Self::Normal => (NORMAL_AGENT_LOG_ENTRIES, NORMAL_AGENT_LOG_BYTES),
-            Self::StopOrFailure => (STOP_AGENT_LOG_ENTRIES, STOP_AGENT_LOG_BYTES),
-            Self::Delete => (PHYSICAL_AGENT_LOG_ENTRIES, PHYSICAL_AGENT_LOG_BYTES),
-        }
-    }
-}
+pub(super) use cma_core_store::agent_log_segments::writer_plan::{
+    ensure_append_batch_size, AppendCapacity,
+};
 
 #[derive(Default)]
 #[cfg_attr(test, derive(Debug, PartialEq, Eq))]
@@ -294,23 +282,6 @@ pub(super) fn ensure_append_capacity(
     }
 }
 
-pub(super) fn ensure_append_batch_size(pending: usize) -> Result<(), SandboxStoreError> {
-    if pending <= MAX_AGENT_LOG_BATCH_SIZE {
-        Ok(())
-    } else {
-        tracing::warn!(
-            limit_kind = "batch_entries",
-            pending_entries = pending,
-            max_entries = MAX_AGENT_LOG_BATCH_SIZE,
-            "Agent log capacity rejected"
-        );
-        Err(capacity_error())
-    }
-}
-
-/// Refuse recovery near normal capacity before any native reopen. Startup
-/// metadata and the reopen/publication suffix need ordinary log capacity; the
-/// stop/delete reserves are never borrowed to make a failed Agent usable.
 pub(super) fn ensure_reopen_capacity(summary: &LogSummary) -> Result<(), SandboxStoreError> {
     ensure_reopen_capacity_for(summary.entry_count, summary.encoded_bytes)
 }

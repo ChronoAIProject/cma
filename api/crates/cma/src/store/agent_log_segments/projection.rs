@@ -4,7 +4,6 @@ use mongodb::{
     bson::{self, doc, Document},
     ClientSession,
 };
-use serde::{Deserialize, Serialize};
 
 pub(super) use cma_core_store::agent_log_segments::evidence::{identity, Evidence};
 pub(in crate::store) use cma_core_store::agent_log_segments::evidence::{
@@ -21,18 +20,7 @@ use crate::store::{
     task_audit::{measure_evidence_read, EvidenceRead},
 };
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(in crate::store) struct Projection {
-    #[serde(rename = "_id")]
-    pub agent_id: String,
-    pub format_version: i64,
-    pub incarnation: String,
-    pub evidence_generation: String,
-    pub through_seq: i64,
-    pub head_revision: i64,
-    pub record: AgentLogProjectionState,
-}
+pub(in crate::store) use cma_core_store::agent_log_segments::writer_projection::Projection;
 
 pub(in crate::store) async fn read(
     store: &MongoSandboxStore,

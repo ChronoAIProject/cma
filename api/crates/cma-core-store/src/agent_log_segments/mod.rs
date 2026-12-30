@@ -13,6 +13,8 @@ pub mod evidence;
 pub mod evidence_rules;
 pub mod projection_output;
 pub mod publication;
+pub mod writer_plan;
+pub mod writer_projection;
 
 pub use codec::{Head, Seal};
 pub use collections::SegmentCollections;

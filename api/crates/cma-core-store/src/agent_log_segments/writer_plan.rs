@@ -1,24 +1,71 @@
 //! Pure bounded publication planning. The caller supplies the active source
 //! proof and persists this plan with its existing aggregate/lease transaction.
-use layer2_core::sandbox::{store::SandboxStoreError, AgentLogEntry, AgentLogKind};
+use layer2_core::sandbox::{
+    store::{SandboxStoreError, MAX_AGENT_LOG_BATCH_SIZE, NORMAL_AGENT_LOG_ENTRIES},
+    AgentLogEntry, AgentLogKind,
+};
 use mongodb::bson::{self, Binary, RawDocumentBuf};
 
 use super::{corrupt, digest, Head, Seal, MAX_BYTES, MAX_SEAL_BYTES, MAX_SEQUENCE};
 #[cfg(test)]
-use crate::store::agent_log::log_document;
-use crate::store::agent_log_codec::turn_log_document;
-use crate::store::agent_log_integrity::{ensure_append_batch_size, AppendCapacity};
+use crate::agent_log_codec::log_document;
+use crate::agent_log_codec::turn_log_document;
+
+use super::{DELETE_RESERVE_BYTES, NORMAL_AGENT_LOG_BYTES, STOP_RESERVE_BYTES};
 
 const NORMAL_COUNT: i64 = 10_000;
 const NORMAL_BYTES: i64 = 64 * 1024 * 1024;
 const STOP_COUNT: i64 = NORMAL_COUNT + 64;
-const STOP_BYTES: i64 = NORMAL_BYTES + crate::store::agent_log_integrity::STOP_RESERVE_BYTES as i64;
+const STOP_BYTES: i64 = NORMAL_BYTES + STOP_RESERVE_BYTES as i64;
 const DOCUMENT_BYTES: usize = 16 * 1024 * 1024;
+pub const STOP_RESERVE_ENTRIES: u64 = 64;
+pub const DELETE_RESERVE_ENTRIES: u64 = 64;
+pub const STOP_AGENT_LOG_ENTRIES: u64 = NORMAL_AGENT_LOG_ENTRIES + STOP_RESERVE_ENTRIES;
+pub const PHYSICAL_AGENT_LOG_ENTRIES: u64 = STOP_AGENT_LOG_ENTRIES + DELETE_RESERVE_ENTRIES;
+const STOP_AGENT_LOG_BYTES: usize = NORMAL_AGENT_LOG_BYTES + STOP_RESERVE_BYTES;
+const PHYSICAL_AGENT_LOG_BYTES: usize = STOP_AGENT_LOG_BYTES + DELETE_RESERVE_BYTES;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AppendCapacity {
+    Normal,
+    StopOrFailure,
+    Delete,
+}
+
+impl AppendCapacity {
+    // formal: open — Select the capacity for each publication category. | Exact entry and byte ceilings need a rule.
+    pub fn limits(self) -> (u64, usize) {
+        match self {
+            Self::Normal => (NORMAL_AGENT_LOG_ENTRIES, NORMAL_AGENT_LOG_BYTES),
+            Self::StopOrFailure => (STOP_AGENT_LOG_ENTRIES, STOP_AGENT_LOG_BYTES),
+            Self::Delete => (PHYSICAL_AGENT_LOG_ENTRIES, PHYSICAL_AGENT_LOG_BYTES),
+        }
+    }
+}
+
+// formal: open — Enforce the publication batch bound. | The exact cutoff needs a rule.
+pub fn ensure_append_batch_size(pending: usize) -> Result<(), SandboxStoreError> {
+    if pending <= MAX_AGENT_LOG_BATCH_SIZE {
+        Ok(())
+    } else {
+        tracing::warn!(
+            limit_kind = "batch_entries",
+            pending_entries = pending,
+            max_entries = MAX_AGENT_LOG_BATCH_SIZE,
+            "Agent log capacity rejected"
+        );
+        Err(capacity())
+    }
+}
+
+/// Refuse recovery near normal capacity before any native reopen. Startup
+/// metadata and the reopen/publication suffix need ordinary log capacity; the
+/// stop/delete reserves are never borrowed to make a failed Agent usable.
 
 /// Permission is resolved from durable gate/admission evidence before planning.
 /// Terminal publications cannot turn a normal permit into cleanup-only rolls.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum RolloverPermission {
+pub enum RolloverPermission {
     Closed,
     Normal,
     LegacyRecovery,
@@ -26,12 +73,12 @@ pub(super) enum RolloverPermission {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum SourceFormat {
+pub enum SourceFormat {
     Legacy,
     Segmented,
 }
 
-pub(super) struct EncodedBatch {
+pub struct EncodedBatch {
     rows: Vec<RawDocumentBuf>,
     encoded_bytes: i64,
     agent_id: String,
@@ -42,6 +89,7 @@ pub(super) struct EncodedBatch {
 impl EncodedBatch {
     /// Encode exactly the documents that will be inserted, including query
     /// fields and IDs. Never estimate JSON text or rewrite retained source BSON.
+    // formal: open — Encode a bounded contiguous publication batch. | Source identity and accounting need rules.
     pub fn for_turn(
         head: &Head,
         entries: &[AgentLogEntry],
@@ -82,26 +130,24 @@ impl EncodedBatch {
         })
     }
 
-    #[cfg(test)]
-    pub fn new(head: &Head, entries: &[AgentLogEntry]) -> Result<Self, SandboxStoreError> {
-        Self::for_turn(head, entries, None)
-    }
-
+    // formal: no decision — Borrow the original encoded rows.
     pub fn rows(&self) -> &[RawDocumentBuf] {
         &self.rows
     }
 
+    // formal: open — Convert the bounded encoded-row count. | The signed width needs a rule.
     fn count(&self) -> i64 {
         self.rows.len() as i64
     }
 }
 
-pub(super) struct PublicationPlan {
+pub struct PublicationPlan {
     pub head: Head,
     pub seal: Option<Seal>,
 }
 
-pub(super) fn plan(
+// formal: open — Select the exact next head and optional seal. | The publication arithmetic and identity must be proved.
+pub fn plan(
     current: &Head,
     leaves: Binary,
     batch: &EncodedBatch,
@@ -203,7 +249,8 @@ pub(super) fn plan(
 }
 
 /// Read-only admission hint. Final publication recaptures and validates source.
-pub(in crate::store) fn needs_normal_rollover(
+// formal: open — Decide whether normal publication requires a rollover. | The publication arithmetic and identity must be proved.
+pub fn needs_normal_rollover(
     head: &Head,
     entries: &[AgentLogEntry],
     active_turn: Option<u64>,
@@ -222,6 +269,7 @@ pub(in crate::store) fn needs_normal_rollover(
         ))
 }
 
+// formal: open — Compute the applicable rollover capacity. | Exact limits and stored identity need rules.
 fn fits(count: i64, bytes: i64, batch: &EncodedBatch, class: AppendCapacity) -> bool {
     let (max_count, max_bytes) = match class {
         AppendCapacity::Normal => (NORMAL_COUNT, NORMAL_BYTES),
@@ -236,6 +284,7 @@ fn fits(count: i64, bytes: i64, batch: &EncodedBatch, class: AppendCapacity) -> 
             .is_some_and(|value| value <= max_bytes)
 }
 
+// formal: open — Build the seal for the exact active segment. | Exact limits and stored identity need rules.
 fn seal(
     head: &Head,
     leaves: Binary,
@@ -274,10 +323,12 @@ fn seal(
     Ok(value)
 }
 
+// formal: no decision — Return the existing capacity error.
 fn capacity() -> SandboxStoreError {
     SandboxStoreError::AgentLogCapacityExceeded
 }
 
+// formal: no decision — Return the existing gate error.
 fn admission_closed() -> SandboxStoreError {
     // A policy change must never select #1342's deterministic capacity-failure
     // settlement. Keep the original pending publication available for recovery.
