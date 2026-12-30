@@ -1203,3 +1203,158 @@ pub fn publication_row_matches(first: i64, offset: usize, seq: u64, agent: bool)
 pub fn publication_is_single_row(before: i64, first: i64, last: i64) -> bool {
     first == last && publication_first_sequence(before) == Some(last)
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct PublicationHeadValues {
+    pub revision: i64,
+    pub last_seq: i64,
+    pub active_count: i64,
+    pub active_bytes: i64,
+    pub lifetime_bytes: i64,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum PublicationPositionDecision {
+    Corrupt,
+    Sequence,
+    Advance(PublicationHeadValues),
+}
+
+/// An advance must fit the original position bounds before it can update any
+/// stored counter. Sequence refusal has its original precedence.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures publication_position_advance(current, source, batch, maximum, r)))]
+pub fn advance_publication_position(
+    current: &PublicationHeadValues,
+    source: SourceFormat,
+    batch: (i64, i64),
+    maximum: i64,
+) -> PublicationPositionDecision {
+    let revision = if source == SourceFormat::Legacy {
+        1
+    } else {
+        let Some(revision) = current.revision.checked_add(1) else {
+            return PublicationPositionDecision::Corrupt;
+        };
+        revision
+    };
+    let Some(last_seq) = current.last_seq.checked_add(batch.0) else {
+        return PublicationPositionDecision::Sequence;
+    };
+    if last_seq > maximum {
+        return PublicationPositionDecision::Sequence;
+    }
+    let Some(active_count) = current.active_count.checked_add(batch.0) else {
+        return PublicationPositionDecision::Corrupt;
+    };
+    let Some(active_bytes) = current.active_bytes.checked_add(batch.1) else {
+        return PublicationPositionDecision::Corrupt;
+    };
+    let Some(lifetime_bytes) = current.lifetime_bytes.checked_add(batch.1) else {
+        return PublicationPositionDecision::Corrupt;
+    };
+    PublicationPositionDecision::Advance(PublicationHeadValues {
+        revision,
+        last_seq,
+        active_count,
+        active_bytes,
+        lifetime_bytes,
+    })
+}
+
+/// The new segment starts after the last written sequence with its next ordinal.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures publication_successor_position(ordinal, last, r)))]
+pub fn publication_seal_successor(ordinal: i64, last: i64) -> Option<(i64, i64)> {
+    let Some(ordinal) = ordinal.checked_add(1) else {
+        return None;
+    };
+    let Some(start) = last.checked_add(1) else {
+        return None;
+    };
+    Some((ordinal, start))
+}
+
+/// Permission is resolved from durable gate/admission evidence before planning.
+/// Terminal publications cannot turn a normal permit into cleanup-only rolls.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RolloverPermission {
+    Closed,
+    Normal,
+    LegacyRecovery,
+    SegmentedRecovery,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SourceFormat {
+    Legacy,
+    Segmented,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct RolloverFacts {
+    pub source: SourceFormat,
+    pub permission: RolloverPermission,
+    pub whole_fits: bool,
+    pub legacy_full: bool,
+    pub active_fits: bool,
+    pub batch_empty: bool,
+    pub active_empty: bool,
+    pub terminal: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RolloverDecision {
+    Keep,
+    Seal,
+    Closed,
+    Capacity,
+    Corrupt,
+}
+
+/// Resolve the disposition before any head or seal is constructed.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures publication_rollover_disposition(&facts, r)))]
+pub fn choose_rollover(facts: RolloverFacts) -> RolloverDecision {
+    let legacy = facts.source == SourceFormat::Legacy;
+    if legacy && facts.permission == RolloverPermission::Closed {
+        return RolloverDecision::Closed;
+    }
+    if !facts.whole_fits {
+        return RolloverDecision::Capacity;
+    }
+
+    let full_legacy = legacy && facts.legacy_full;
+    let recovery = matches!(
+        facts.permission,
+        RolloverPermission::LegacyRecovery | RolloverPermission::SegmentedRecovery
+    );
+    let overflows = !facts.batch_empty && !facts.active_fits;
+    let rollover = full_legacy || recovery || overflows;
+    if recovery && (!facts.batch_empty || facts.terminal) {
+        return RolloverDecision::Corrupt;
+    }
+    if rollover && (facts.active_empty || (!legacy && facts.terminal)) {
+        return RolloverDecision::Capacity;
+    }
+    if rollover && facts.permission == RolloverPermission::Closed {
+        return RolloverDecision::Closed;
+    }
+    if rollover {
+        RolloverDecision::Seal
+    } else {
+        RolloverDecision::Keep
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures publication_capacity_bounds(current, batch, limits, r)))]
+pub fn fits_capacity(current: (i64, i64), batch: (i64, i64), limits: (i64, i64)) -> bool {
+    let Some(count) = current.0.checked_add(batch.0) else {
+        return false;
+    };
+    let Some(bytes) = current.1.checked_add(batch.1) else {
+        return false;
+    };
+    count <= limits.0 && bytes <= limits.1
+}

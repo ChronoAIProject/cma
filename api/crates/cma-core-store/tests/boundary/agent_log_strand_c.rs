@@ -1421,3 +1421,84 @@ fn publication_readback_requires_exact_receipt_and_covering_head() {
     assert!(!publication_is_single_row(10, 10, 11));
     assert!(!publication_is_single_row(10, 12, 12));
 }
+
+#[test]
+fn publication_planning_respects_rollover_order_and_checked_positions() {
+    use cma_core_store::agent_log_reader_rules::{
+        advance_publication_position, choose_rollover, fits_capacity, publication_seal_successor,
+        PublicationHeadValues, PublicationPositionDecision, RolloverDecision, RolloverFacts,
+        RolloverPermission, SourceFormat,
+    };
+
+    let mut facts = RolloverFacts {
+        source: SourceFormat::Legacy,
+        permission: RolloverPermission::Closed,
+        whole_fits: false,
+        legacy_full: true,
+        active_fits: false,
+        batch_empty: false,
+        active_empty: false,
+        terminal: false,
+    };
+    let check = |facts: &RolloverFacts| choose_rollover(*facts);
+    assert_eq!(check(&facts), RolloverDecision::Closed);
+    facts.permission = RolloverPermission::Normal;
+    assert_eq!(check(&facts), RolloverDecision::Capacity);
+    facts.whole_fits = true;
+    assert_eq!(check(&facts), RolloverDecision::Seal);
+    facts.permission = RolloverPermission::LegacyRecovery;
+    assert_eq!(check(&facts), RolloverDecision::Corrupt);
+    facts.batch_empty = true;
+    assert_eq!(check(&facts), RolloverDecision::Seal);
+    facts.active_empty = true;
+    assert_eq!(check(&facts), RolloverDecision::Capacity);
+    facts.source = SourceFormat::Segmented;
+    facts.permission = RolloverPermission::Normal;
+    facts.active_empty = false;
+    facts.batch_empty = false;
+    facts.terminal = true;
+    assert_eq!(check(&facts), RolloverDecision::Capacity);
+    facts.terminal = false;
+    assert_eq!(check(&facts), RolloverDecision::Seal);
+    facts.active_fits = true;
+    assert_eq!(check(&facts), RolloverDecision::Keep);
+
+    assert!(fits_capacity((9, 90), (1, 10), (10, 100)));
+    assert!(!fits_capacity((9, 90), (2, 10), (10, 100)));
+    assert!(!fits_capacity((9, 90), (1, 11), (10, 100)));
+    assert!(!fits_capacity((i64::MAX, 0), (1, 0), (i64::MAX, 100)));
+
+    let mut current = PublicationHeadValues {
+        revision: 3,
+        last_seq: 7,
+        active_count: 2,
+        active_bytes: 10,
+        lifetime_bytes: 100,
+    };
+    let result = advance_publication_position(&current, SourceFormat::Segmented, (1, 4), 8);
+    let PublicationPositionDecision::Advance(next) = result else {
+        panic!("expected publication advance");
+    };
+    assert_eq!(
+        (
+            next.revision,
+            next.last_seq,
+            next.active_count,
+            next.active_bytes,
+            next.lifetime_bytes
+        ),
+        (4, 8, 3, 14, 104)
+    );
+    assert!(matches!(
+        advance_publication_position(&current, SourceFormat::Segmented, (2, 4), 8),
+        PublicationPositionDecision::Sequence
+    ));
+    current.revision = i64::MAX;
+    assert!(matches!(
+        advance_publication_position(&current, SourceFormat::Segmented, (2, 4), 8),
+        PublicationPositionDecision::Corrupt
+    ));
+    assert_eq!(publication_seal_successor(3, 25), Some((4, 26)));
+    assert_eq!(publication_seal_successor(i64::MAX, 25), None);
+    assert_eq!(publication_seal_successor(3, i64::MAX), None);
+}

@@ -1,81 +1,55 @@
-//! Capacity and permission decisions for a bounded Agent log publication.
+//! Apply bounded publication positions to the retained head.
 
-/// Permission is resolved from durable gate/admission evidence before planning.
-/// Terminal publications cannot turn a normal permit into cleanup-only rolls.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum RolloverPermission {
-    Closed,
-    Normal,
-    LegacyRecovery,
-    SegmentedRecovery,
+use layer2_core::sandbox::store::SandboxStoreError;
+
+pub use crate::agent_log_reader_rules::{
+    choose_rollover, fits_capacity, RolloverDecision, RolloverFacts, RolloverPermission,
+    SourceFormat,
+};
+use crate::{
+    agent_log_reader_rules::{
+        advance_publication_position, publication_seal_successor, PublicationHeadValues,
+        PublicationPositionDecision,
+    },
+    agent_log_segments::{corrupt, Head, Seal, MAX_SEQUENCE},
+};
+
+/// Advance the fork only after both successor positions are representable.
+// formal: blocked — Apply the verified successor to the retained BSON head and seal. | BSON | agent_log_strand_c::publication_planning_respects_rollover_order_and_checked_positions
+pub fn advance_sealed_head(head: &mut Head, seal: &Seal) -> Result<(), SandboxStoreError> {
+    (head.active_ordinal, head.active_start_seq) =
+        publication_seal_successor(head.active_ordinal, head.last_seq).ok_or_else(corrupt)?;
+    head.active_count = 0;
+    head.active_bytes = 0;
+    head.previous_seal = Some(seal.seal_digest.clone());
+    Ok(())
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum SourceFormat {
-    Legacy,
-    Segmented,
-}
-
-pub struct RolloverFacts {
-    pub source: SourceFormat,
-    pub permission: RolloverPermission,
-    pub whole_fits: bool,
-    pub legacy_full: bool,
-    pub active_fits: bool,
-    pub batch_empty: bool,
-    pub active_empty: bool,
-    pub terminal: bool,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RolloverDecision {
-    Keep,
-    Seal,
-    Closed,
-    Capacity,
-    Corrupt,
-}
-
-/// Resolve the disposition before any head or seal is constructed.
-pub fn choose_rollover(facts: RolloverFacts) -> RolloverDecision {
-    let legacy = facts.source == SourceFormat::Legacy;
-    if legacy && facts.permission == RolloverPermission::Closed {
-        return RolloverDecision::Closed;
-    }
-    if !facts.whole_fits {
-        return RolloverDecision::Capacity;
-    }
-
-    let full_legacy = legacy && facts.legacy_full;
-    let recovery = matches!(
-        facts.permission,
-        RolloverPermission::LegacyRecovery | RolloverPermission::SegmentedRecovery
-    );
-    let overflows = !facts.batch_empty && !facts.active_fits;
-    let rollover = full_legacy || recovery || overflows;
-    if recovery && (!facts.batch_empty || facts.terminal) {
-        return RolloverDecision::Corrupt;
-    }
-    if rollover && (facts.active_empty || (!legacy && facts.terminal)) {
-        return RolloverDecision::Capacity;
-    }
-    if rollover && facts.permission == RolloverPermission::Closed {
-        return RolloverDecision::Closed;
-    }
-    if rollover {
-        RolloverDecision::Seal
-    } else {
-        RolloverDecision::Keep
-    }
-}
-
-pub fn fits_capacity(current: (i64, i64), batch: (i64, i64), limits: (i64, i64)) -> bool {
-    current
-        .0
-        .checked_add(batch.0)
-        .is_some_and(|count| count <= limits.0)
-        && current
-            .1
-            .checked_add(batch.1)
-            .is_some_and(|bytes| bytes <= limits.1)
+/// Publish the exact verified head position after any optional seal.
+// formal: blocked — Preserve the BSON head fields and the original error mapping. | BSON | agent_log_strand_c::publication_planning_respects_rollover_order_and_checked_positions
+pub fn advance_head(
+    head: &mut Head,
+    source: SourceFormat,
+    batch: (i64, i64),
+) -> Result<(), SandboxStoreError> {
+    let current = PublicationHeadValues {
+        revision: head.revision,
+        last_seq: head.last_seq,
+        active_count: head.active_count,
+        active_bytes: head.active_bytes,
+        lifetime_bytes: head.lifetime_bytes,
+    };
+    let updated = match advance_publication_position(&current, source, batch, MAX_SEQUENCE) {
+        PublicationPositionDecision::Corrupt => return Err(corrupt()),
+        PublicationPositionDecision::Sequence => return Err(SandboxStoreError::SequenceConflict),
+        PublicationPositionDecision::Advance(values) => values,
+    };
+    head.revision = updated.revision;
+    head.last_seq = updated.last_seq;
+    head.active_count = updated.active_count;
+    head.active_bytes = updated.active_bytes;
+    head.lifetime_count = updated.last_seq;
+    head.lifetime_bytes = updated.lifetime_bytes;
+    head.projection_through = updated.last_seq;
+    head.validate()
 }

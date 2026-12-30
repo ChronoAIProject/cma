@@ -16,7 +16,8 @@ const STOP_BYTES: i64 = NORMAL_BYTES + crate::store::agent_log_integrity::STOP_R
 const DOCUMENT_BYTES: usize = 16 * 1024 * 1024;
 
 use cma_core_store::agent_log_storage::publication_plan::{
-    choose_rollover, fits_capacity, RolloverDecision, RolloverFacts,
+    advance_head, advance_sealed_head, choose_rollover, fits_capacity, RolloverDecision,
+    RolloverFacts,
 };
 pub(super) use cma_core_store::agent_log_storage::publication_plan::{
     RolloverPermission, SourceFormat,
@@ -143,40 +144,12 @@ pub(super) fn plan(
     let mut head = current.clone();
     let seal = if rollover {
         let seal = seal(current, leaves, source, operation_key)?;
-        head.active_ordinal = head.active_ordinal.checked_add(1).ok_or_else(corrupt)?;
-        head.active_start_seq = head.last_seq.checked_add(1).ok_or_else(corrupt)?;
-        head.active_count = 0;
-        head.active_bytes = 0;
-        head.previous_seal = Some(seal.seal_digest.clone());
+        advance_sealed_head(&mut head, &seal)?;
         Some(seal)
     } else {
         None
     };
-    head.revision = if source == SourceFormat::Legacy {
-        1
-    } else {
-        head.revision.checked_add(1).ok_or_else(corrupt)?
-    };
-    head.last_seq = head
-        .last_seq
-        .checked_add(batch.count())
-        .filter(|seq| *seq <= MAX_SEQUENCE)
-        .ok_or(SandboxStoreError::SequenceConflict)?;
-    head.active_count = head
-        .active_count
-        .checked_add(batch.count())
-        .ok_or_else(corrupt)?;
-    head.active_bytes = head
-        .active_bytes
-        .checked_add(batch.encoded_bytes)
-        .ok_or_else(corrupt)?;
-    head.lifetime_count = head.last_seq;
-    head.lifetime_bytes = head
-        .lifetime_bytes
-        .checked_add(batch.encoded_bytes)
-        .ok_or_else(corrupt)?;
-    head.projection_through = head.last_seq;
-    head.validate()?;
+    advance_head(&mut head, source, (batch.count(), batch.encoded_bytes))?;
     Ok(PublicationPlan { head, seal })
 }
 

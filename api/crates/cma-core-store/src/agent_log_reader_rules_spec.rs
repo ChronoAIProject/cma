@@ -541,4 +541,53 @@ pub open spec fn keyed_publication_row(before: i64, first: i64, last: i64, resul
     result == (first == last && last as int - before as int == 1)
 }
 
+pub open spec fn publication_rollover_disposition(facts: &RolloverFacts, result: RolloverDecision) -> bool {
+    let legacy = facts.source is Legacy;
+    let closed = facts.permission is Closed;
+    let recovery = facts.permission is LegacyRecovery || facts.permission is SegmentedRecovery;
+    let early_refusal = legacy && closed;
+    let active_rolls = recovery || (legacy && facts.legacy_full)
+        || (!facts.batch_empty && !facts.active_fits);
+    let invalid_recovery = recovery && (!facts.batch_empty || facts.terminal);
+    let physical_limit = active_rolls && (facts.active_empty || (!legacy && facts.terminal));
+    let eligible = !early_refusal && facts.whole_fits && !invalid_recovery && !physical_limit;
+    &&& (result is Closed) == (early_refusal || (eligible && active_rolls && closed))
+    &&& (result is Corrupt) == (!early_refusal && facts.whole_fits && invalid_recovery)
+    &&& (result is Capacity) == (!early_refusal && (!facts.whole_fits || (!invalid_recovery && physical_limit)))
+    &&& (result is Keep) == (eligible && !active_rolls)
+    &&& (result is Seal) == (eligible && active_rolls && !closed)
+}
+
+pub open spec fn publication_capacity_bounds(current: (i64, i64), batch: (i64, i64),
+    limits: (i64, i64), result: bool) -> bool {
+    let count = current.0 as int + batch.0 as int;
+    let bytes = current.1 as int + batch.1 as int;
+    result == (i64::MIN <= count <= limits.0 && i64::MIN <= bytes <= limits.1)
+}
+
+pub open spec fn publication_position_advance(current: &PublicationHeadValues, source: SourceFormat,
+    batch: (i64, i64), maximum: i64, result: PublicationPositionDecision) -> bool {
+    let revision = if source is Legacy { 1int } else { current.revision as int + 1 };
+    let last = current.last_seq as int + batch.0 as int;
+    let count = current.active_count as int + batch.0 as int;
+    let bytes = current.active_bytes as int + batch.1 as int;
+    let lifetime = current.lifetime_bytes as int + batch.1 as int;
+    let position_fits = i64::MIN <= last <= maximum;
+    let counters_fit = i64::MIN <= count <= i64::MAX
+        && i64::MIN <= bytes <= i64::MAX && i64::MIN <= lifetime <= i64::MAX;
+    &&& (result is Sequence) == (revision <= i64::MAX && !position_fits)
+    &&& (result is Advance) == (revision <= i64::MAX && position_fits && counters_fit)
+    &&& (result matches PublicationPositionDecision::Advance(values) ==> (
+        values.revision as int, values.last_seq as int, values.active_count as int,
+        values.active_bytes as int, values.lifetime_bytes as int
+    ) == (revision, last, count, bytes, lifetime))
+}
+
+pub open spec fn publication_successor_position(ordinal: i64, last: i64,
+    result: Option<(i64, i64)>) -> bool {
+    &&& (result is None) == (ordinal == i64::MAX || last == i64::MAX)
+    &&& (result matches Some((next, first)) ==> next as int == ordinal as int + 1
+        && first as int == last as int + 1)
+}
+
 }

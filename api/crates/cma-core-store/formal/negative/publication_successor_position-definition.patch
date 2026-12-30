@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -587,3 +587,3 @@
+     result: Option<(i64, i64)>) -> bool {
+-    &&& (result is None) == (ordinal == i64::MAX || last == i64::MAX)
++    &&& (ordinal == i64::MAX || last == i64::MAX) ==> (result is None)
+     &&& (result matches Some((next, first)) ==> next as int == ordinal as int + 1

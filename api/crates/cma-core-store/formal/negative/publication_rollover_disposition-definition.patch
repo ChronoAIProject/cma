@@ -1,0 +1,10 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -553,5 +553,5 @@
+     let eligible = !early_refusal && facts.whole_fits && !invalid_recovery && !physical_limit;
+-    &&& (result is Closed) == (early_refusal || (eligible && active_rolls && closed))
++    &&& (result is Closed) ==> (early_refusal || (eligible && active_rolls && closed))
+     &&& (result is Corrupt) == (!early_refusal && facts.whole_fits && invalid_recovery)
+-    &&& (result is Capacity) == (!early_refusal && (!facts.whole_fits || (!invalid_recovery && physical_limit)))
++    &&& (result is Capacity) ==> (!facts.whole_fits || (!invalid_recovery && physical_limit))
+     &&& (result is Keep) == (eligible && !active_rolls)

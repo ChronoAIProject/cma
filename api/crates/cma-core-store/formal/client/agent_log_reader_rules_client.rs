@@ -872,4 +872,60 @@ pub fn check_keyed_publication_row(before: i64, first: i64, last: i64) {
     assert((result ==> first == last && last as int - before as int == 1) && one && !empty && !two && !skipped); // checks keyed_publication_row with agent_log_reader_rules_client::check_keyed_publication_row in agent_log_strand_c::publication_readback_requires_exact_receipt_and_covering_head
 }
 
+pub fn check_publication_rollover_disposition(facts: RolloverFacts) {
+    let result = choose_rollover(facts);
+    let early = choose_rollover(RolloverFacts {
+        source: SourceFormat::Legacy, permission: RolloverPermission::Closed,
+        whole_fits: false, legacy_full: true, active_fits: false,
+        batch_empty: false, active_empty: false, terminal: false,
+    });
+    let terminal = choose_rollover(RolloverFacts {
+        source: SourceFormat::Segmented, permission: RolloverPermission::Normal,
+        whole_fits: true, legacy_full: false, active_fits: false,
+        batch_empty: false, active_empty: false, terminal: true,
+    });
+    let recovery = choose_rollover(RolloverFacts {
+        source: SourceFormat::Legacy, permission: RolloverPermission::LegacyRecovery,
+        whole_fits: true, legacy_full: false, active_fits: true,
+        batch_empty: false, active_empty: false, terminal: false,
+    });
+    let seal = choose_rollover(RolloverFacts {
+        source: SourceFormat::Segmented, permission: RolloverPermission::Normal,
+        whole_fits: true, legacy_full: false, active_fits: false,
+        batch_empty: false, active_empty: false, terminal: false,
+    });
+    assert(((result is Seal) ==> facts.whole_fits && !facts.active_empty && !(facts.permission is Closed)) && early is Closed && terminal is Capacity && recovery is Corrupt && seal is Seal); // checks publication_rollover_disposition with agent_log_reader_rules_client::check_publication_rollover_disposition in agent_log_strand_c::publication_planning_respects_rollover_order_and_checked_positions
+}
+
+pub fn check_publication_capacity_bounds(current: (i64, i64), batch: (i64, i64), limits: (i64, i64)) {
+    let fits = fits_capacity(current,batch,limits);
+    let last = fits_capacity((9,90),(1,10),(10,100));
+    let rows = fits_capacity((9,90),(2,10),(10,100));
+    let bytes = fits_capacity((9,90),(1,11),(10,100));
+    let overflow = fits_capacity((i64::MAX,0),(1,0),(i64::MAX,100));
+    assert((fits ==> current.0 as int + batch.0 as int <= limits.0 && current.1 as int + batch.1 as int <= limits.1) && last && !rows && !bytes && !overflow); // checks publication_capacity_bounds with agent_log_reader_rules_client::check_publication_capacity_bounds in agent_log_strand_c::publication_planning_respects_rollover_order_and_checked_positions
+}
+
+pub fn check_publication_position_advance(input: &PublicationHeadValues, source: SourceFormat,
+    batch: (i64,i64), maximum: i64) {
+    let result = advance_publication_position(input,source,batch,maximum);
+    let mut current = PublicationHeadValues {
+        revision: 3, last_seq: 7, active_count: 2, active_bytes: 10, lifetime_bytes: 100,
+    };
+    let next = advance_publication_position(&current,SourceFormat::Segmented,(1,4),8);
+    let refused = advance_publication_position(&current,SourceFormat::Segmented,(2,4),8);
+    let legacy = advance_publication_position(&current,SourceFormat::Legacy,(1,4),8);
+    current.revision = i64::MAX;
+    let overflow = advance_publication_position(&current,SourceFormat::Segmented,(2,4),8);
+    assert((result matches PublicationPositionDecision::Advance(values) ==> values.last_seq as int == input.last_seq as int + batch.0 as int) && (next matches PublicationPositionDecision::Advance(v) && (v.revision,v.last_seq,v.active_count,v.active_bytes,v.lifetime_bytes) == (4,8,3,14,104)) && refused is Sequence && (legacy matches PublicationPositionDecision::Advance(v) && v.revision == 1) && overflow is Corrupt); // checks publication_position_advance with agent_log_reader_rules_client::check_publication_position_advance in agent_log_strand_c::publication_planning_respects_rollover_order_and_checked_positions
+}
+
+pub fn check_publication_successor_position(ordinal: i64,last: i64) {
+    let result = publication_seal_successor(ordinal,last);
+    let next = publication_seal_successor(3,25);
+    let overflow = publication_seal_successor(i64::MAX,25);
+    let exhausted = publication_seal_successor(3,i64::MAX);
+    assert((result matches Some((next,first)) ==> next as int == ordinal as int + 1 && first as int == last as int + 1) && next == Some((4,26)) && overflow is None && exhausted is None); // checks publication_successor_position with agent_log_reader_rules_client::check_publication_successor_position in agent_log_strand_c::publication_planning_respects_rollover_order_and_checked_positions
+}
+
 }
