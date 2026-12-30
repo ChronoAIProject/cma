@@ -3,7 +3,7 @@
 pub mod deletion;
 mod grants;
 mod hooks;
-pub use hooks::{CommitOutcome, MongoDocumentHooks};
+pub use hooks::{commit_state, CommitOutcome, MongoDocumentHooks};
 mod mongo;
 mod object_authority;
 mod object_reservations;

@@ -1,0 +1,7 @@
+--- a/src/agent_artifact_transaction_spec.rs
++++ b/src/agent_artifact_transaction_spec.rs
+@@ -13,3 +13,3 @@
+         Ok(Some(record)) => state is Committed && record == staged,
+-        Ok(None) => state is Retry,
++        Ok(None) => true,
+         Err(error) => error == DocumentError::Unavailable && (state is Unknown || state is Failed),

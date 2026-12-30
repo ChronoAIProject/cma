@@ -2680,4 +2680,29 @@ pub fn check_deliverable_receipt_path(requested: &str, received: &str) {
     let different = deliverable_receipt_path_agrees("cma/a", "cma/b");
     assert(valid && !different); // checks deliverable_receipt_path_result with check_deliverable_receipt_path in deliverable_live_reads_bind_path_and_ceiling
 }
+
+pub fn check_artifact_publication_body_retry(transient: bool, duplicate: bool) {
+    use crate::agent_artifact_transaction::retry_artifact_publication_body;
+    let retry = retry_artifact_publication_body(transient, duplicate);
+    assert(retry <==> transient || duplicate); // checks artifact_publication_body_retry_result with check_artifact_publication_body_retry in artifact_publication_body_retries_only_classified_driver_failures
+    let transient_only = retry_artifact_publication_body(true, false);
+    let duplicate_only = retry_artifact_publication_body(false, true);
+    let other = retry_artifact_publication_body(false, false);
+    assert(transient_only && duplicate_only && !other); // checks artifact_publication_body_retry_result with check_artifact_publication_body_retry in artifact_publication_body_retries_only_classified_driver_failures
+}
+
+pub fn check_artifact_publication_commit(state: crate::rules::CommitState, staged: u64) {
+    use crate::agent_artifact_transaction::finish_artifact_publication;
+    use crate::rules::CommitState;
+    let result = finish_artifact_publication(state, staged);
+    assert((result == Ok(Some(staged))) == (state is Committed)
+        && (result == Ok(None)) == (state is Retry)
+        && (result == Err(DocumentError::Unavailable)) == (state is Unknown || state is Failed)); // checks artifact_publication_commit_result with check_artifact_publication_commit in artifact_publication_refuses_uncertain_commits
+    let committed = finish_artifact_publication(CommitState::Committed, 7u64);
+    let retry = finish_artifact_publication(CommitState::Retry, 7u64);
+    let unknown = finish_artifact_publication(CommitState::Unknown, 7u64);
+    let failed = finish_artifact_publication(CommitState::Failed, 7u64);
+    assert(committed == Ok(Some(7)) && retry == Ok(None)
+        && unknown == Err(DocumentError::Unavailable) && failed == Err(DocumentError::Unavailable)); // checks artifact_publication_commit_result with check_artifact_publication_commit in artifact_publication_refuses_uncertain_commits
+}
 }

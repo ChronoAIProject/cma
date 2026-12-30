@@ -1,5 +1,10 @@
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use cma_documents::agent_artifact_admission::has_artifact_capacity;
+use cma_documents::agent_artifact_transaction::{
+    finish_artifact_publication, retry_artifact_publication_body,
+};
+use cma_documents::mongo_store::commit_state;
+use cma_documents::rules::authority_replaced;
 use futures_util::TryStreamExt;
 use layer2_core::resource_access::{ResourceAccessError, ResourceAccessStoreError};
 use layer2_core::sandbox::agent_artifacts::*;
@@ -10,12 +15,9 @@ use mongodb::{
 
 use super::super::sandbox_mongo::{
     commit_transaction, is_duplicate_key, is_transient, read_record, record_bson,
-    start_transaction, CommitOutcome, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION,
-    TRANSACTION_ATTEMPTS,
+    start_transaction, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION, TRANSACTION_ATTEMPTS,
 };
 use super::{fence_lineage, snapshot};
-
-mod publication_outcome;
 
 enum ArtifactStoreFailure {
     Access(ResourceAccessError),
@@ -86,9 +88,7 @@ impl AgentArtifactStore for MongoSandboxStore {
                         ArtifactStoreFailure::Driver(error) => {
                             let transient = is_transient(&error);
                             let duplicate = !transient && is_duplicate_key(&error);
-                            if publication_outcome::retry_artifact_publication_body(
-                                transient, duplicate,
-                            ) {
+                            if retry_artifact_publication_body(transient, duplicate) {
                                 continue;
                             }
                             return Err(ResourceAccessStoreError::Unavailable.into());
@@ -100,12 +100,11 @@ impl AgentArtifactStore for MongoSandboxStore {
                 let _ = session.abort_guarded().await;
                 return Err(error);
             }
-            match commit_transaction(&mut session).await {
-                CommitOutcome::Committed => return Ok(record),
-                CommitOutcome::Retry(_) => continue,
-                CommitOutcome::Unknown(_) | CommitOutcome::Failed(_) => {
-                    return Err(ResourceAccessStoreError::Unavailable.into())
-                }
+            let outcome = commit_state(commit_transaction(&mut session).await);
+            if let Some(record) = finish_artifact_publication(outcome, record)
+                .map_err(|_| ResourceAccessStoreError::Unavailable)?
+            {
+                return Ok(record);
             }
         }
         Err(ResourceAccessStoreError::Conflict.into())
@@ -180,9 +179,7 @@ async fn publish(
         doc! {"_id": request.record().metadata.agent_id.as_str(), "channel_history_seal": {"$exists": false}},
         doc! {"$inc": {"artifact_history_fence": 1_i64}},
     ).session(&mut *session).await?;
-    if changed.matched_count != 1 {
-        return Err(ResourceAccessStoreError::Conflict.into());
-    }
+    authority_replaced(changed.matched_count).map_err(|_| ResourceAccessStoreError::Conflict)?;
     request.require_current()?;
     store
         .agent_artifacts

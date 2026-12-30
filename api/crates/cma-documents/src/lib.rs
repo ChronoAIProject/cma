@@ -9,6 +9,7 @@ pub mod agent_artifact_admission;
 pub mod agent_artifact_policy;
 pub mod agent_artifact_records;
 pub mod agent_artifact_requests;
+pub mod agent_artifact_transaction;
 pub mod deliverable_integrity;
 pub mod deliverable_path_policy;
 pub mod deliverable_read_target;
