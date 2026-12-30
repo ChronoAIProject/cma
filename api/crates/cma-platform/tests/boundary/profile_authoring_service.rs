@@ -4,9 +4,10 @@ use async_trait::async_trait;
 
 use cma_platform::profiles::{
     authoring::{
-        AuthoringCredential, AuthoringServiceEntry, AuthoringSkillEntry, AuthoringSourceError,
-        ProfileAuthoringError, ProfileAuthoringService, ProfileAuthoringSource, RepositoryRequest,
-        RepositoryResolution, SkillCatalogQuery, DEFAULT_SKILL_PAGE_SIZE,
+        AuthoringCatalog, AuthoringCredential, AuthoringServiceEntry, AuthoringSkillEntry,
+        AuthoringSourceError, ProfileAuthoringError, ProfileAuthoringService,
+        ProfileAuthoringSource, RepositoryRequest, RepositoryResolution, SkillCatalogQuery,
+        DEFAULT_SKILL_PAGE_SIZE,
     },
     ProfileCapacityBounds, ProfilePage,
 };
@@ -598,4 +599,71 @@ async fn repository_refusals_are_distinct_and_untrusted_output_is_rejected() {
             Err(ProfileAuthoringError::RepositoryUnavailable)
         );
     }
+}
+
+struct RequestableSource {
+    calls: Mutex<Vec<(String, Option<String>)>>,
+    result: Result<u32, ProfileAuthoringError>,
+}
+
+#[async_trait]
+impl AuthoringCatalog<u32> for RequestableSource {
+    async fn requestable_catalog(
+        &self,
+        owner: &SubjectId,
+        credential: Option<&AuthoringCredential>,
+    ) -> Result<u32, ProfileAuthoringError> {
+        self.calls.lock().unwrap().push((
+            owner.to_string(),
+            credential.map(|value| value.value().to_owned()),
+        ));
+        self.result.clone()
+    }
+}
+
+#[tokio::test]
+async fn requestable_catalog_checks_permission_and_forwards_only_the_presented_authority() {
+    let service = ProfileAuthoringService::<u32>::new(bounds(), Arc::new(Source::default()));
+    let credential = AuthoringCredential::new("synthetic-request-authority".into());
+    assert_eq!(
+        service
+            .requestable_services(&owner(), Some(&credential))
+            .await,
+        Ok(None),
+    );
+
+    let source = Arc::new(RequestableSource {
+        calls: Mutex::default(),
+        result: Ok(23),
+    });
+    let service = service.with_requestable_catalog(source.clone());
+    let mut denied = owner();
+    denied.authorization = Authorization::none();
+    assert_eq!(
+        service
+            .requestable_services(&denied, Some(&credential))
+            .await,
+        Err(ProfileAuthoringError::CatalogForbidden),
+    );
+    assert!(source.calls.lock().unwrap().is_empty());
+    assert_eq!(
+        service
+            .requestable_services(&owner(), Some(&credential))
+            .await,
+        Ok(Some(23)),
+    );
+    assert_eq!(
+        *source.calls.lock().unwrap(),
+        [("owner-a".into(), Some("synthetic-request-authority".into()))],
+    );
+
+    let unavailable = ProfileAuthoringService::new(bounds(), Arc::new(Source::default()))
+        .with_requestable_catalog(Arc::new(RequestableSource {
+            calls: Mutex::default(),
+            result: Err(ProfileAuthoringError::RepositoryNotFound),
+        }));
+    assert_eq!(
+        unavailable.requestable_services(&owner(), None).await,
+        Err(ProfileAuthoringError::ServicesUnavailable),
+    );
 }
