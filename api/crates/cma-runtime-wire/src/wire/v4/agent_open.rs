@@ -4,6 +4,9 @@ use crate::{AgentSkill, HomeFile, HomeSymlink};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, fmt};
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
 #[derive(Clone, PartialEq, Eq)]
 #[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
 #[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
@@ -77,22 +80,28 @@ pub struct OpenAgentCompleteReceipt {
     pub conversation_id: ConversationId,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct ReadOpenAgentNoticePayload {
     pub rt_op_id: String,
     pub slot: AgentSlot,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct ReadOpenAgentNoticeReceipt {
     pub rt_op_id: String,
     pub notice: Option<OpenAgentSignInNotice>,
 }
 
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct OpenAgentSignInNotice {
     pub url: String,
     pub code: Option<String>,
