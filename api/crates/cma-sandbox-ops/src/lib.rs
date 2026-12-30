@@ -47,8 +47,13 @@ pub mod titles;
 pub mod work_retry;
 pub mod worker {
     pub mod lifecycle {
+        pub mod conversations;
         pub mod pause;
         pub mod pause_rules;
+        pub mod publish_active;
+        pub mod reopen_owned;
+        mod reopen_refusal;
+        pub mod reopen_rules;
         pub mod revive;
         mod revive_rules;
         pub mod tombstones;

@@ -1465,3 +1465,6 @@ mod review_boundary;
 
 #[path = "boundary/worker_lifecycle.rs"]
 mod worker_lifecycle;
+
+#[path = "boundary/reopen.rs"]
+mod reopen;

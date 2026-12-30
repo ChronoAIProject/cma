@@ -729,3 +729,5 @@ pub fn check_cleanup_operation_rule() {
 mod review_client;
 
 include!("worker_lifecycle.rs");
+
+include!("reopen.rs");
