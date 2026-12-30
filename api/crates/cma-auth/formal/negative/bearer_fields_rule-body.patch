@@ -1,0 +1,5 @@
+--- a/src/custody_rules.rs
++++ b/src/custody_rules.rs
+@@ -30,1 +30,1 @@
+-            || self.credential.len() != 64
++            || self.credential.len() != 63

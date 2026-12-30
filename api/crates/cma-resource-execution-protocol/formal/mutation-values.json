@@ -1,0 +1,57 @@
+{
+  "version": 1,
+  "replacements": [
+    {
+      "function": "EffectJournalV1::validate",
+      "file": "crates/cma-resource-execution-protocol/src/lib.rs",
+      "function_sha256": "1ea6a81599c0935b1fd02ba9b75e5b0b1a3c5729d59c5625efa3b4a9704cdd2d",
+      "generated": "ProtocolResult::new()",
+      "value": {
+        "ok": {
+          "tuple": []
+        }
+      },
+      "test": "cma-resource-execution-protocol::boundary$effect_journal_checks_high_water_and_unresolved_count",
+      "reason": "Accept a count above the high-water mark."
+    },
+    {
+      "function": "EffectJournalV1::validate",
+      "file": "crates/cma-resource-execution-protocol/src/lib.rs",
+      "function_sha256": "1ea6a81599c0935b1fd02ba9b75e5b0b1a3c5729d59c5625efa3b4a9704cdd2d",
+      "generated": "ProtocolResult::new(())",
+      "value": {
+        "err": {
+          "variant": "ProtocolError::Unsupported"
+        }
+      },
+      "test": "cma-resource-execution-protocol::boundary$effect_journal_checks_high_water_and_unresolved_count",
+      "reason": "Reject valid input with the Unsupported error."
+    },
+    {
+      "function": "EffectJournalV1::validate",
+      "file": "crates/cma-resource-execution-protocol/src/lib.rs",
+      "function_sha256": "1ea6a81599c0935b1fd02ba9b75e5b0b1a3c5729d59c5625efa3b4a9704cdd2d",
+      "generated": "ProtocolResult::from(())",
+      "value": {
+        "err": {
+          "variant": "ProtocolError::Expired"
+        }
+      },
+      "test": "cma-resource-execution-protocol::boundary$sender_receipt_validates_effects_after_version_and_audience",
+      "reason": "Reject valid input with the Expired error."
+    },
+    {
+      "function": "EffectJournalV1::validate",
+      "file": "crates/cma-resource-execution-protocol/src/lib.rs",
+      "function_sha256": "1ea6a81599c0935b1fd02ba9b75e5b0b1a3c5729d59c5625efa3b4a9704cdd2d",
+      "generated": "ProtocolResult::from_iter([()])",
+      "value": {
+        "err": {
+          "variant": "ProtocolError::Capacity"
+        }
+      },
+      "test": "cma-resource-execution-protocol::boundary$sender_receipt_validates_effects_after_version_and_audience",
+      "reason": "Reject valid input with the Capacity error."
+    }
+  ]
+}

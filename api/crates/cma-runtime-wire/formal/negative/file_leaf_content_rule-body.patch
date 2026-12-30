@@ -1,0 +1,7 @@
+--- a/src/agent_filesystem/file_values.rs
++++ b/src/agent_filesystem/file_values.rs
+@@ -122,3 +122,3 @@
+         let Some(scalar) = scalars.next() else {
+-            return nonblank && clean;
++            return clean;
+         };

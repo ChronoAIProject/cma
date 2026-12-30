@@ -1,0 +1,7 @@
+--- a/src/retry_after/rounding.rs
++++ b/src/retry_after/rounding.rs
+@@ -12,3 +12,3 @@
+     } else if fractional {
+-        seconds.saturating_add(1)
++        seconds
+     } else {

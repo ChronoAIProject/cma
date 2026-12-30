@@ -1,0 +1,826 @@
+use cma_runtime::decisions::{
+    admit_owner, begin_ledger_entry, credential_plan, credential_request, restart_delay,
+    restart_failure_expired, restart_healthy, revoke_owner, safe_component, stale_fence,
+    CredentialRefusal, CredentialStep, LedgerBegin, Phase, RetryDelay, Revocation,
+};
+
+#[test]
+fn owner_admission_contract() {
+    assert!(admit_owner(None, 1, false, false));
+    assert!(!admit_owner(Some(7), 6, true, false));
+    assert!(!admit_owner(Some(7), 7, false, false));
+    assert!(!admit_owner(Some(7), 7, true, true));
+    assert!(admit_owner(Some(7), 7, true, false));
+    assert!(admit_owner(Some(7), 8, false, true));
+}
+
+#[test]
+fn owner_revocation_contract() {
+    assert_eq!(revoke_owner(None, 7, false), Revocation::Record);
+    assert_eq!(revoke_owner(Some(7), 6, false), Revocation::IgnoreObsolete);
+    assert_eq!(
+        revoke_owner(Some(7), 7, false),
+        Revocation::RefuseConflictingOwner
+    );
+    assert_eq!(revoke_owner(Some(7), 7, true), Revocation::Record);
+    assert_eq!(revoke_owner(Some(7), 8, false), Revocation::Record);
+}
+
+#[test]
+fn fence_refusal_contract() {
+    assert_eq!(stale_fence(7, 8), Some(8));
+    assert_eq!(stale_fence(8, 8), None);
+    assert_eq!(stale_fence(9, 8), None);
+    assert_eq!(stale_fence(u64::MAX - 1, u64::MAX), Some(u64::MAX));
+    assert_eq!(stale_fence(0, 0), None);
+}
+
+#[test]
+fn ledger_begin_contract() {
+    assert_eq!(begin_ledger_entry(0, false), LedgerBegin::Start);
+    assert_eq!(begin_ledger_entry(1, false), LedgerBegin::Resume);
+    for state in [2, 3, 4] {
+        assert_eq!(begin_ledger_entry(state, true), LedgerBegin::Replay);
+        assert_eq!(begin_ledger_entry(state, false), LedgerBegin::Invalid);
+    }
+    for (state, outcome) in [(-1, false), (0, true), (1, true), (5, true)] {
+        assert_eq!(begin_ledger_entry(state, outcome), LedgerBegin::Invalid);
+    }
+}
+
+#[test]
+fn restart_window_contract() {
+    assert!(!restart_failure_expired(599));
+    assert!(restart_failure_expired(600));
+    assert!(!restart_healthy(59));
+    assert!(restart_healthy(60));
+}
+
+#[test]
+fn restart_delay_contract() {
+    assert_eq!(restart_delay(5, 1, true), None);
+    assert_eq!(restart_delay(usize::MAX, 16, false), None);
+    assert_eq!(
+        restart_delay(4, 16, true),
+        Some(RetryDelay {
+            wait_seconds: 1,
+            next_seconds: 2,
+        })
+    );
+    assert_eq!(
+        restart_delay(4, 16, false),
+        Some(RetryDelay {
+            wait_seconds: 16,
+            next_seconds: 16,
+        })
+    );
+}
+
+#[test]
+fn path_component_contract() {
+    assert!(safe_component(b"Aa0.-_"));
+    assert!(safe_component(&[b'x'; 64]));
+    assert!(!safe_component(&[b'x'; 65]));
+    for invalid in [
+        b"".as_slice(),
+        b".a",
+        b"a/b",
+        b"a\\b",
+        b"a\0b",
+        "é".as_bytes(),
+    ] {
+        assert!(!safe_component(invalid), "{invalid:?}");
+    }
+}
+
+#[test]
+fn credential_request_contract() {
+    for length in [0, 257] {
+        assert_eq!(
+            credential_request(length, true, false),
+            Err(CredentialRefusal::InvalidOperation)
+        );
+    }
+    assert_eq!(
+        credential_request(256, true, false),
+        Err(CredentialRefusal::GithubRouteUnavailable)
+    );
+    assert_eq!(credential_request(256, false, false), Ok(()));
+    assert_eq!(credential_request(1, true, true), Ok(()));
+}
+
+#[test]
+fn credential_phase_contract() {
+    assert_eq!(
+        credential_plan(Phase::Provisioned),
+        Err(CredentialRefusal::InstallationPending)
+    );
+    assert_eq!(
+        credential_plan(Phase::Installed),
+        Ok([
+            Some(CredentialStep::BindProxies),
+            Some(CredentialStep::Deliver),
+            Some(CredentialStep::StartProxies),
+            Some(CredentialStep::MarkCredentialed),
+        ])
+    );
+    assert_eq!(
+        credential_plan(Phase::Credentialed),
+        Ok([Some(CredentialStep::Deliver), None, None, None])
+    );
+}
+
+#[test]
+fn session_supersession_contract() {
+    use cma_runtime::decisions::supersedes_session;
+
+    assert!(!supersedes_session(None, None, false, false));
+    assert!(supersedes_session(Some(8), None, false, false));
+    assert!(!supersedes_session(Some(8), Some(9), false, true));
+    assert!(!supersedes_session(Some(8), Some(8), true, false));
+    assert!(supersedes_session(Some(8), Some(8), true, true));
+    assert!(supersedes_session(Some(8), Some(8), false, false));
+    assert!(supersedes_session(Some(9), Some(8), false, false));
+}
+
+#[test]
+fn announcement_contract() {
+    use cma_runtime::decisions::advance_announcement;
+
+    assert!(advance_announcement(None, 8, false, false, false));
+    assert!(!advance_announcement(Some(8), 7, false, false, true));
+    assert!(!advance_announcement(Some(8), 8, true, false, false));
+    assert!(!advance_announcement(Some(8), 8, false, false, true));
+    assert!(!advance_announcement(Some(8), 8, true, true, true));
+    assert!(advance_announcement(Some(8), 8, true, false, true));
+    assert!(advance_announcement(Some(8), 9, false, true, false));
+}
+
+#[test]
+fn origin_fence_contract() {
+    use cma_runtime::decisions::valid_origin_fence;
+
+    assert!(!valid_origin_fence(0, 0));
+    assert!(!valid_origin_fence(0, 7));
+    assert!(valid_origin_fence(1, 7));
+    assert!(valid_origin_fence(7, 7));
+    assert!(!valid_origin_fence(8, 7));
+    assert!(valid_origin_fence(u64::MAX, u64::MAX));
+}
+
+#[test]
+fn relative_path_contract() {
+    use cma_runtime::decisions::relative_path_bytes;
+
+    assert!(relative_path_bytes("one/é".as_bytes()));
+    assert!(relative_path_bytes(&[b'a'; 1024]));
+    assert!(!relative_path_bytes(&[b'a'; 1025]));
+    assert!(!relative_path_bytes(b""));
+    assert!(!relative_path_bytes(&[b'a', 0, b'b']));
+    assert!(!relative_path_bytes(&[b'a', 92, b'b']));
+}
+
+#[test]
+fn recover_install_phase_contract() {
+    use cma_runtime::decisions::recover_install_phase;
+
+    assert_eq!(recover_install_phase(true, true), Some(Phase::Installed));
+    assert_eq!(recover_install_phase(true, false), None);
+    assert_eq!(recover_install_phase(false, true), Some(Phase::Provisioned));
+    assert_eq!(
+        recover_install_phase(false, false),
+        Some(Phase::Provisioned)
+    );
+}
+
+#[test]
+fn reconcile_install_phase_contract() {
+    use cma_runtime::decisions::reconcile_install_phase;
+
+    assert_eq!(
+        reconcile_install_phase(Phase::Installed, Phase::Credentialed),
+        Some(Phase::Credentialed)
+    );
+    assert_eq!(
+        reconcile_install_phase(Phase::Installed, Phase::Installed),
+        Some(Phase::Installed)
+    );
+    assert_eq!(
+        reconcile_install_phase(Phase::Installed, Phase::Provisioned),
+        Some(Phase::Installed)
+    );
+    assert_eq!(
+        reconcile_install_phase(Phase::Provisioned, Phase::Provisioned),
+        Some(Phase::Provisioned)
+    );
+    assert_eq!(
+        reconcile_install_phase(Phase::Provisioned, Phase::Installed),
+        None
+    );
+    assert_eq!(
+        reconcile_install_phase(Phase::Provisioned, Phase::Credentialed),
+        None
+    );
+    assert_eq!(
+        reconcile_install_phase(Phase::Credentialed, Phase::Credentialed),
+        None
+    );
+}
+
+#[test]
+fn archive_slot_contract() {
+    use cma_runtime::decisions::archive_slot;
+
+    assert!(archive_slot(b"Aa9_-"));
+    assert!(archive_slot(&[b'x'; 65]));
+    assert!(!archive_slot(b""));
+    assert!(!archive_slot(b"agent.name"));
+    assert!(!archive_slot(b"agent/another"));
+    assert!(!archive_slot("é".as_bytes()));
+}
+
+use cma_runtime::enforcement::*;
+
+#[test]
+fn protected_path_contract() {
+    assert!(protected_path(b"cma", b"cma/.cma", true));
+}
+
+#[test]
+fn file_identity_contract() {
+    assert!(!runtime_identity_matches(true, b"sb", b"sb", 7, 8));
+}
+
+#[test]
+fn removal_budget_contract() {
+    assert!(removal_budget(1, 65).is_none());
+}
+
+#[test]
+fn shared_file_read_contract() {
+    assert!(!may_use_shared_file_read(true, false, &[], b".cma"));
+    assert!(!may_use_shared_file_read(
+        false,
+        false,
+        &[],
+        b"ordinary.txt"
+    ));
+    assert!(may_use_shared_file_read(true, false, &[], b"ordinary.txt"));
+}
+
+#[test]
+fn preserve_mode_contract() {
+    assert!(preserve_mode(Some(b"true")) == Ok(true));
+}
+
+#[test]
+fn bytes_at_contract() {
+    assert!(!bytes_at(b"a", b"a", 1));
+}
+
+#[test]
+fn response_contains_contract() {
+    assert!(!response_contains(b"abcd", b""));
+}
+
+#[test]
+fn response_release_contract() {
+    assert!(response_release(7, 4, false) == 4);
+}
+
+#[test]
+fn receiver_reexecution_contract() {
+    assert!(!allow_receiver_reexecution(
+        true,
+        b"bootstrap",
+        7,
+        7,
+        b"b",
+        b"b",
+        true
+    ));
+}
+
+#[test]
+fn generation_order_contract() {
+    assert!(generation_at_least(b"", b""));
+}
+
+#[test]
+fn receiver_reset_contract() {
+    assert!(rebind_state(3) == Some(0));
+}
+
+#[test]
+fn generation_reclaim_contract() {
+    assert!(matches!(
+        generation_reclaim(7, 8),
+        GenerationReclaim::Refuse
+    ));
+}
+
+#[test]
+fn installation_authority_contract() {
+    assert!(
+        installation_authority(InstallationEvidence::Completed, Some((b"marker", false))).is_err()
+    );
+}
+
+#[test]
+fn restart_latch_contract() {
+    assert!(restart_expired_prefix(&[600, 600, 600, 600, 600]).is_none());
+}
+
+#[test]
+fn git_selector_contract() {
+    assert!(!valid_git_selector(b"-main", false));
+}
+
+#[test]
+fn retained_helper_contract() {
+    assert!(!is_retained_helper_root(b"project/tmp/arg0"));
+}
+
+#[test]
+fn agent_environment_contract() {
+    assert!(!valid_agent_environment("A", "x\0y"));
+    assert!(!valid_agent_environment("É", "value"));
+    assert!(valid_agent_environment("_X", "é"));
+}
+
+#[test]
+fn reserved_environment_contract() {
+    for name in ["HOME", "PATH", "CHRONO_", "NYXID_", "NYXID_é"] {
+        assert!(reserved_environment(name), "{name:?}");
+    }
+    for name in ["HOME_DIR", "PATH_EXTRA", "NYXID", "nyxid_"] {
+        assert!(!reserved_environment(name), "{name:?}");
+    }
+}
+
+#[test]
+fn credential_metadata_contract() {
+    assert!(
+        credential_metadata(CredentialRefusal::InstallationPending).0 == "install_not_completed"
+    );
+}
+
+#[test]
+fn lower_hex_contract() {
+    assert!(!lower_hex(b"FF", 2));
+}
+
+#[test]
+fn command_receipt_contract() {
+    assert!(!valid_command_receipt(
+        0,
+        0,
+        1,
+        b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    ));
+    let digest = b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    assert!(valid_command_receipt(7, 7, 0, digest, digest));
+    assert!(!valid_command_receipt(7, 6, 0, digest, digest));
+    if let Ok(position) = usize::try_from(u64::from(u32::MAX) + 1) {
+        assert!(valid_command_receipt(position, u32::MAX, 0, digest, digest));
+        assert!(!valid_command_receipt(
+            position,
+            u32::MAX - 1,
+            0,
+            digest,
+            digest
+        ));
+    }
+}
+
+#[test]
+fn proxy_segment_contract() {
+    use cma_runtime::proxy_path::unsafe_segment;
+    assert!(unsafe_segment(b"%252e%252e"));
+    assert!(unsafe_segment(b"bad%"));
+    assert!(unsafe_segment(b"hello%252fworld"));
+    assert!(!unsafe_segment(b"hello%2541"));
+}
+
+#[test]
+fn proxy_percent_present_contract() {
+    use cma_runtime::proxy_path::has_percent;
+    assert!(has_percent(b"some%20text"));
+    assert!(!has_percent(b"some+text"));
+}
+
+#[test]
+fn proxy_decoded_segment_contract() {
+    use cma_runtime::proxy_path::unsafe_decoded_segment;
+    assert!(unsafe_decoded_segment(b"\x7f"));
+    assert!(unsafe_decoded_segment(b".."));
+    assert!(!unsafe_decoded_segment(b"name.."));
+}
+
+#[test]
+fn proxy_percent_decode_contract() {
+    use cma_runtime::proxy_path::percent_decode;
+    assert_eq!(percent_decode(b"x%41"), Some(b"xA".to_vec()));
+    assert_eq!(percent_decode(b"%252e"), Some(b"%2e".to_vec()));
+    assert_eq!(percent_decode(b"%zz"), None);
+}
+
+#[test]
+fn proxy_hex_digit_contract() {
+    use cma_runtime::proxy_path::hex_value;
+    assert_eq!(hex_value(b'A'), Some(10));
+    assert_eq!(hex_value(b'f'), Some(15));
+    assert_eq!(hex_value(b'g'), None);
+}
+
+#[test]
+fn fence_encoding_contract() {
+    assert_eq!(encode_fence(258), [0, 0, 0, 0, 0, 0, 1, 2]);
+    assert_eq!(encode_fence(u64::MAX), [255; 8]);
+}
+
+#[test]
+fn fence_decoding_contract() {
+    assert_eq!(decode_fence(&[0, 0, 0, 0, 0, 0, 1, 2]), Some(258));
+    assert_eq!(decode_fence(&[255; 8]), Some(u64::MAX));
+    assert_eq!(decode_fence(&[0; 8]), None);
+    assert_eq!(decode_fence(&[1; 7]), None);
+}
+
+#[test]
+fn terminal_failure_contract() {
+    assert!(terminal_install_failure(
+        b"bad_exit_3",
+        "command failed\n",
+        false
+    ));
+    assert!(!terminal_install_failure(
+        b"bad_exit_3",
+        "command failed",
+        true
+    ));
+    assert!(!terminal_install_failure(
+        b"bad_exit_3",
+        "bad\u{9f}detail",
+        false
+    ));
+    assert!(terminal_install_failure(
+        b"bad_exit_3",
+        &"é".repeat(1024),
+        false
+    ));
+    assert!(!terminal_install_failure(
+        b"bad_exit_3",
+        &"é".repeat(1025),
+        false
+    ));
+}
+
+#[test]
+fn guarded_chunk_contract() {
+    assert_eq!(guarded_chunk(b"before-sec", b"secret", false), Some(5));
+    assert_eq!(guarded_chunk(b"e-secret-after", b"secret", false), None);
+    assert_eq!(guarded_chunk(b"before-sec", b"secret", true), Some(10));
+    assert_eq!(guarded_chunk(b"secret", b"secret", true), None);
+}
+
+#[test]
+fn proxy_header_contract() {
+    assert_eq!(proxy_header(b"authorization"), (true, false));
+    assert_eq!(proxy_header(b"open-sandbox-api-key"), (true, false));
+    assert_eq!(proxy_header(b"keep-alive"), (false, true));
+    assert_eq!(proxy_header(b"connection"), (true, true));
+    assert_eq!(proxy_header(b"content-type"), (false, false));
+}
+
+#[test]
+fn proxy_content_encoding_contract() {
+    assert!(!proxy_content_encoded(None));
+    assert!(!proxy_content_encoded(Some(b"identity")));
+    assert!(proxy_content_encoded(Some(b"gzip")));
+    assert!(proxy_content_encoded(Some(b"Identity")));
+}
+
+#[test]
+fn exact_bytes_contract() {
+    assert!(exact_bytes(b"abc", b"abc"));
+    assert!(!exact_bytes(b"abc", b"ab"));
+}
+
+#[test]
+fn file_scope_contract() {
+    assert_eq!(
+        file_scope(true, true, &[], b"state", true),
+        FileScope::PrivateState
+    );
+    assert_eq!(
+        file_scope(false, false, &[], b"cma", true),
+        FileScope::Unshared
+    );
+    assert_eq!(
+        file_scope(false, false, &[], b"cma", false),
+        FileScope::Allow
+    );
+    assert_eq!(
+        file_scope(
+            false,
+            false,
+            &[ProviderExclusion {
+                path: b"",
+                valid: true
+            }],
+            b"ordinary.txt",
+            false,
+        ),
+        FileScope::Unshared,
+    );
+}
+
+#[test]
+fn ledger_replay_contract() {
+    let row = |descendants| ReplayIdentity {
+        scope: b"s",
+        action: b"a",
+        origin: b"o",
+        fingerprint: b"f",
+        descendants,
+    };
+    assert_eq!(
+        ledger_replay(row(1), row(2), false),
+        ReplayAdmission::Mismatch
+    );
+    assert_eq!(
+        ledger_replay(row(1), row(1), false),
+        ReplayAdmission::Superseded
+    );
+    assert_eq!(
+        ledger_replay(row(1), row(1), true),
+        ReplayAdmission::Current
+    );
+}
+
+#[test]
+fn checkpoint_payload_contract() {
+    assert_eq!(checkpoint_payload(2, 3, 5), Ok(5));
+    assert_eq!(checkpoint_payload(2, 4, 5), Err(PayloadRefusal::Limit));
+    assert_eq!(
+        checkpoint_payload(u64::MAX, 1, 5),
+        Err(PayloadRefusal::Overflow)
+    );
+}
+
+#[test]
+fn platform_service_contract() {
+    assert!(!platform_service_matches(
+        b"catalog",
+        true,
+        b"slug",
+        b"id",
+        Some(b"catalog")
+    ));
+    assert!(platform_service_matches(
+        b"catalog",
+        false,
+        b"slug",
+        b"id",
+        Some(b"catalog")
+    ));
+    assert!(platform_service_matches(
+        b"slug", true, b"slug", b"id", None
+    ));
+}
+
+#[test]
+fn unique_service_contract() {
+    assert_eq!(unique_platform_service(Some(1), Some(2)), None);
+    assert_eq!(unique_platform_service(Some(1), None), Some(1));
+    assert_eq!(unique_platform_service::<u8>(None, None), None);
+}
+
+#[test]
+fn ledger_binding_contract() {
+    let boot = "0123456789abcdef0123456789abcdef";
+    assert_eq!(ledger_binding([1; 8], None), Some(([0; 8], None)));
+    assert_eq!(
+        ledger_binding([1; 8], Some(boot)),
+        Some(([1; 8], Some(boot)))
+    );
+    assert_eq!(
+        ledger_binding([1; 8], Some("ABCDEF0123456789ABCDEF0123456789")),
+        None
+    );
+}
+
+#[test]
+fn ownership_session_contract() {
+    assert!(!ownership_session_current(
+        true, true, true, false, true, false
+    ));
+    assert!(ownership_session_current(
+        true, true, false, false, true, true
+    ));
+    assert!(ownership_session_current(
+        false, false, true, true, false, false
+    ));
+    assert!(!ownership_session_current(
+        false, false, false, false, false, false
+    ));
+}
+
+#[test]
+fn initial_generation_contract() {
+    assert!(initial_home_generation(1));
+    assert!(!initial_home_generation(0));
+    assert!(!initial_home_generation(2));
+}
+
+#[test]
+fn bootstrap_receipt_contract() {
+    let digest = [b'a'; 64];
+    assert!(bootstrap_receipt_valid(
+        256, false, false, &digest, &digest, true
+    ));
+    assert!(!bootstrap_receipt_valid(
+        257, false, false, &digest, &digest, true
+    ));
+    assert!(!bootstrap_receipt_valid(
+        1, false, false, &digest, &digest, false
+    ));
+    assert!(!bootstrap_receipt_valid(
+        1, false, true, &digest, &digest, true
+    ));
+}
+
+#[test]
+fn unsafe_path_contract() {
+    use cma_runtime::proxy_path::unsafe_path;
+
+    for safe in ["/", "//", "/a/", "/a/...//b", "/a/%20/é"] {
+        assert!(!unsafe_path(safe), "{safe:?}");
+    }
+    for refused in [
+        "",
+        "a/b",
+        "/../",
+        "/a/%252e%252e/b",
+        "/a/b\\c",
+        "/a/%2f",
+        "/a/%x",
+    ] {
+        assert!(unsafe_path(refused), "{refused:?}");
+    }
+}
+
+#[test]
+fn github_route_contract() {
+    use cma_runtime::admission::github_route_matches;
+
+    for (selector, named, accepted) in [
+        (&b"api-github"[..], true, true),
+        (b"api-github", false, false),
+        (b"catalog", false, true),
+        (b"service", false, true),
+        (b"service", true, false),
+        (b"api-github-extra", true, false),
+    ] {
+        assert_eq!(
+            github_route_matches(selector, named, b"catalog", b"service"),
+            accepted
+        );
+    }
+}
+
+#[test]
+fn mutation_scope_id_contract() {
+    use cma_runtime::admission::mutation_scope_id;
+
+    assert!(mutation_scope_id("x"));
+    assert!(mutation_scope_id(&"é".repeat(128)));
+    assert!(!mutation_scope_id(&"é".repeat(129)));
+    assert!(!mutation_scope_id(""));
+    assert!(!mutation_scope_id("a\nb"));
+    assert!(!mutation_scope_id("a\u{0085}b"));
+    assert!(mutation_scope_id("a\u{00a0}b"));
+}
+
+#[test]
+fn mutation_envelope_contract() {
+    use cma_runtime::admission::mutation_envelope;
+
+    let id = [b'a'; 64];
+    assert!(mutation_envelope(9, 9, &id, 64));
+    assert!(!mutation_envelope(0, 9, &id, 1));
+    assert!(!mutation_envelope(10, 9, &id, 1));
+    assert!(!mutation_envelope(9, 9, &id[..63], 1));
+    assert!(!mutation_envelope(9, 9, &[b'A'; 64], 1));
+    assert!(!mutation_envelope(9, 9, &id, 0));
+    assert!(!mutation_envelope(9, 9, &id, 65));
+}
+
+#[test]
+fn workspace_admission_contract() {
+    use cma_runtime::admission::{workspace_admission, Descendants::*};
+
+    assert_eq!(workspace_admission(true, Invalidate), Some(true));
+    assert_eq!(workspace_admission(true, ActivateOnSuccess), Some(false));
+    assert_eq!(workspace_admission(true, Preserve), None);
+    for descendants in [Preserve, Invalidate, ActivateOnSuccess] {
+        assert_eq!(workspace_admission(false, descendants), None);
+    }
+}
+
+#[test]
+fn descendants_code_contract() {
+    use cma_runtime::admission::Descendants::*;
+
+    assert_eq!(Preserve.value(), 0);
+    assert_eq!(Invalidate.value(), 1);
+    assert_eq!(ActivateOnSuccess.value(), 2);
+}
+
+#[test]
+fn home_binding_contract() {
+    use cma_runtime::admission::home_binding_valid;
+
+    let expected = (2, &b"sandbox"[..], &b"home"[..]);
+    assert!(home_binding_valid(expected, expected, 1, None));
+    assert!(home_binding_valid(expected, expected, 7, Some(&[b'b'; 64])));
+    assert!(!home_binding_valid(
+        expected,
+        expected,
+        7,
+        Some(&[b'B'; 64])
+    ));
+    assert!(!home_binding_valid(
+        expected,
+        expected,
+        7,
+        Some(&[b'b'; 63])
+    ));
+    assert!(!home_binding_valid(expected, expected, 0, None));
+    assert!(!home_binding_valid(
+        (2, b"sandbox", b"other"),
+        expected,
+        1,
+        None
+    ));
+    assert!(!home_binding_valid(
+        (2, b"other", b"home"),
+        expected,
+        1,
+        None
+    ));
+    assert!(!home_binding_valid(
+        (1, b"sandbox", b"home"),
+        expected,
+        1,
+        None
+    ));
+}
+
+#[test]
+fn install_record_identity_contract() {
+    use cma_runtime::admission::install_record_identity;
+
+    assert!(install_record_identity((2, b"sandbox"), (2, b"sandbox")));
+    assert!(!install_record_identity((1, b"sandbox"), (2, b"sandbox")));
+    assert!(!install_record_identity((2, b"other"), (2, b"sandbox")));
+}
+
+#[test]
+fn install_receipt_identity_contract() {
+    use cma_runtime::admission::install_receipt_identity;
+
+    let expected = (&b"operation"[..], &b"hash"[..], 2);
+    assert!(install_receipt_identity(expected, expected));
+    assert!(!install_receipt_identity((b"other", b"hash", 2), expected));
+    assert!(!install_receipt_identity(
+        (b"operation", b"other", 2),
+        expected
+    ));
+    assert!(!install_receipt_identity(
+        (b"operation", b"hash", 3),
+        expected
+    ));
+}
+
+#[test]
+fn admission_fence_present_contract() {
+    use cma_runtime::admission::admission_fence_present;
+
+    assert!(!admission_fence_present(0));
+    assert!(admission_fence_present(1));
+    assert!(admission_fence_present(u64::MAX));
+}
+
+#[test]
+fn admission_fence_contract() {
+    use cma_runtime::admission::admission_fence_refusal;
+
+    assert_eq!(admission_fence_refusal(2, 3, None), Some(3));
+    assert_eq!(admission_fence_refusal(2, 3, Some(5)), Some(3));
+    assert_eq!(admission_fence_refusal(3, 3, Some(5)), Some(5));
+    assert_eq!(admission_fence_refusal(5, 3, Some(5)), None);
+    assert_eq!(admission_fence_refusal(3, 3, None), None);
+}

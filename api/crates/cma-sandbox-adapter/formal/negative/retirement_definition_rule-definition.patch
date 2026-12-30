@@ -1,0 +1,7 @@
+--- a/src/native_ownership_spec.rs
++++ b/src/native_ownership_spec.rs
+@@ -16,3 +16,3 @@
+         && matches_observed_text(observed.config_digest, retained.config_digest);
+-    &&& (result == Err(RetirementDefinitionRefusal::ForeignDeployment)) == !deployment
++    &&& (result == Err(RetirementDefinitionRefusal::ForeignDeployment)) == (!deployment && binding)
+     &&& (result == Err(RetirementDefinitionRefusal::BindingUidMismatch)) == (deployment && !binding)

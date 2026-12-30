@@ -1,0 +1,7 @@
+--- a/src/browser_control/status_fields_spec.rs
++++ b/src/browser_control/status_fields_spec.rs
+@@ -14,3 +14,3 @@
+ pub open spec fn optional_control_text_rule(value: Option<&str>, maximum: usize) -> bool {
+-    value.is_none() || value.unwrap().spec_bytes().len() <= maximum
++    value.is_none() || value.unwrap().spec_bytes().len() < maximum
+ }

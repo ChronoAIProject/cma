@@ -231,7 +231,7 @@ impl AgentWorker {
             .adapter
             .runtime_status(&context.runtime)
             .await
-            .and_then(|status| status.ready_process_identity())
+            .and_then(|status| status.ready_process_identity().map_err(Into::into))
             .map_err(adapter_failure)?;
         let home_identity = context
             .sandbox

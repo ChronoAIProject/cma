@@ -1,0 +1,7 @@
+--- a/src/resource_execution_protocol/receiver_receipts_spec.rs
++++ b/src/resource_execution_protocol/receiver_receipts_spec.rs
+@@ -93,3 +93,3 @@
+         && opaque_id_text(&permit.challenge.nonce) != opaque_id_text(&previous.challenge.nonce)
+-        && permit.challenge.created_tick_ms > previous.challenge.created_tick_ms
++        && permit.challenge.created_tick_ms >= previous.challenge.created_tick_ms
+         && permit.challenge.deadline_tick_ms > previous.challenge.deadline_tick_ms {

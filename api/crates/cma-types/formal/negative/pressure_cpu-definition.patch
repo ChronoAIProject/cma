@@ -1,0 +1,7 @@
+--- a/src/pressure/machine_spec.rs
++++ b/src/pressure/machine_spec.rs
+@@ -124,3 +124,3 @@
+             Some(CpuPressureTransition::Opened {
+-                used_millis: used as u32, limit_millis: limit as u32, occupancy_permille,
++                used_millis: limit as u32, limit_millis: limit as u32, occupancy_permille,
+             }),

@@ -1,0 +1,7 @@
+--- a/src/prompt_identity/framing.rs
++++ b/src/prompt_identity/framing.rs
+@@ -22,3 +22,3 @@
+     append_u64(sink, runtime_generation);
+-    append_u64(sink, turn_sequence);
++    append_u64(sink, runtime_generation);
+ }

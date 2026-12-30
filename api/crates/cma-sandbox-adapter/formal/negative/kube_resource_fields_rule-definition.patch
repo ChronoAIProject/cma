@@ -1,0 +1,7 @@
+--- a/src/kube_request_fields_spec.rs
++++ b/src/kube_request_fields_spec.rs
+@@ -38,3 +38,3 @@
+     exists |marker: Option<usize>| #[trigger] first_api_segment_rule(segments, marker)
+-        && result == fields_at_marker(segments, marker)
++        && (result.is_none() || result == fields_at_marker(segments, marker))
+ }

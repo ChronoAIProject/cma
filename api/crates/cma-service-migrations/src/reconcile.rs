@@ -1,5 +1,6 @@
 //! Explicit operator receipts for activation and uncertain dispatched effects.
 use super::*;
+use crate::authority_rules::validate_evidence;
 
 impl Runner {
     async fn operator(&self) -> Result<Document> {
@@ -73,13 +74,6 @@ fn authenticated_operator(response: &Document, database: &str, ledger: &str) -> 
         .ok_or("operator identity unavailable")
 }
 
-fn validate_evidence(evidence: &str) -> Result<()> {
-    if evidence.trim().is_empty() || evidence.len() > 2048 {
-        return Err("a bounded reviewed drain evidence reference is required");
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -88,7 +82,7 @@ mod tests {
     fn operator_privileges_require_exactly_one_authenticated_user() {
         let first = doc! {"user":"first", "db":"fixture"};
         let second = doc! {"user":"second", "db":"fixture"};
-        for ledger in [atomic_lifecycle::LEDGER, "eg_migration_ledger"] {
+        for ledger in [crate::tests::LEDGER, "secondary_migration_ledger"] {
             let role = operator_role("fixture", ledger);
             for (users, expected) in [
                 (vec![first.clone()], true),

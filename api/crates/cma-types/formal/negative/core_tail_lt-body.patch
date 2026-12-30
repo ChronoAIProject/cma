@@ -1,0 +1,8 @@
+--- a/src/activity/filters.rs
++++ b/src/activity/filters.rs
+@@ -72,4 +72,4 @@
+         i += 1;
+     }
+-    a.len() < b.len()
++    a.len() <= b.len()
+ }

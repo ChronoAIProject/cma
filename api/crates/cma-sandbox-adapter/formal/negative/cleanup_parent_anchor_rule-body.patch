@@ -1,0 +1,5 @@
+--- a/src/native_ownership/cleanup_watch.rs
++++ b/src/native_ownership/cleanup_watch.rs
+@@ -77 +77 @@
+-    namespace == Some(expected_namespace) && name == expected_name && uid == Some(expected_uid)
++    namespace == Some(expected_namespace) && name == expected_name

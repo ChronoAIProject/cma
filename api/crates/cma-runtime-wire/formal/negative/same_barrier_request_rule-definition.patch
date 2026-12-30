@@ -1,0 +1,7 @@
+--- a/src/resource_execution_protocol/receipts/evidence_spec.rs
++++ b/src/resource_execution_protocol/receipts/evidence_spec.rs
+@@ -36,3 +36,3 @@
+     &&& left.reason == right.reason
+-    &&& digest_text(&left.registration) == digest_text(&right.registration)
++    &&& digest_text(&left.registration) != digest_text(&right.registration)
+     &&& digest_text(&left.revocation.operation_id) == digest_text(&right.revocation.operation_id)

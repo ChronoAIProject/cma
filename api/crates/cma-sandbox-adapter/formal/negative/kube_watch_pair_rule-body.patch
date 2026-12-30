@@ -1,0 +1,7 @@
+--- a/src/kube_request_fields.rs
++++ b/src/kube_request_fields.rs
+@@ -76,3 +76,3 @@
+ pub fn kube_watch_pair(pair: &str) -> bool {
+-    pair == "watch=true" || pair == "watch=1"
++    pair == "watch=true" || pair == "watch=False"
+ }

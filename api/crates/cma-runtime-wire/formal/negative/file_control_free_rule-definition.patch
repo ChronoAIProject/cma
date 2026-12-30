@@ -1,0 +1,7 @@
+--- a/src/agent_filesystem/file_values_spec.rs
++++ b/src/agent_filesystem/file_values_spec.rs
+@@ -11,3 +11,3 @@
+ pub open spec fn file_control_free_rule(text: Seq<char>) -> bool {
+-    forall |i: int| 0 <= i < text.len() ==> !file_control_scalar(#[trigger] text[i])
++    forall |i: int| 0 <= i < text.len() ==> !file_control_scalar(#[trigger] text[i]) || text[i] == '\u{9f}'
+ }

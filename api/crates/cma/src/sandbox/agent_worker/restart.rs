@@ -118,13 +118,13 @@ impl AgentWorker {
             return false;
         }
         let status = match context.runtime_status.as_ref() {
-            Some(status) => status.ready_process_identity(),
+            Some(status) => status.ready_process_identity().map_err(Into::into),
             None => self
                 .dependencies
                 .adapter
                 .runtime_status(&context.runtime)
                 .await
-                .and_then(|status| status.ready_process_identity()),
+                .and_then(|status| status.ready_process_identity().map_err(Into::into)),
         };
         status.is_ok_and(|identity| identity == runtime_identity(pin))
     }

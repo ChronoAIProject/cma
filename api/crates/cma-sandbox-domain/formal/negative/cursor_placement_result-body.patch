@@ -1,0 +1,7 @@
+--- a/src/placement.rs
++++ b/src/placement.rs
+@@ -50,3 +50,3 @@
+     pub fn accepts_cursor<Key>(&self, cursor: &ScopedCursor<Key>) -> bool {
+-        cursor.placement_revision == self.placement_revision
++        cursor.placement_revision <= self.placement_revision
+     }

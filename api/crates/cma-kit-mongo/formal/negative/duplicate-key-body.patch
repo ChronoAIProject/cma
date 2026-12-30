@@ -1,0 +1,10 @@
+--- a/src/transactions/rules.rs
++++ b/src/transactions/rules.rs
+@@ -24,5 +24,6 @@
+             code == DUPLICATE_KEY
+         }
+-        DuplicateKeySource::WriteConcern | DuplicateKeySource::Other => false,
++        DuplicateKeySource::WriteConcern => true,
++        DuplicateKeySource::Other => false,
+     }
+ }

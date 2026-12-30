@@ -1,0 +1,5 @@
+--- a/src/native_ownership/aborted_descendants_spec.rs
++++ b/src/native_ownership/aborted_descendants_spec.rs
+@@ -16,1 +16,1 @@
+-        Some(uid) => sandbox_owner->Some_0@ == uid@,
++        Some(uid) => true,

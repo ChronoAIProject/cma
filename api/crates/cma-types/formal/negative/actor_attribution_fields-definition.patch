@@ -1,0 +1,7 @@
+--- a/src/resource_access/identity_spec.rs
++++ b/src/resource_access/identity_spec.rs
+@@ -20,3 +20,3 @@
+         ResourceActor::Api { subject: input, delegation_id } => {
+-            &&& kind is Api && subject == Some(input)
++            &&& subject == Some(input)
+             &&& match (delegation_id, delegation) {

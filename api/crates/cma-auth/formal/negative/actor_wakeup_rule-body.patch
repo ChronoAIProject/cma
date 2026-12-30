@@ -1,0 +1,5 @@
+--- a/src/actor_rules.rs
++++ b/src/actor_rules.rs
+@@ -186,1 +186,1 @@
+-    if !has_origin || !crate::rules::is_issued_token_format(notification_id) {
++    if !crate::rules::is_issued_token_format(notification_id) {

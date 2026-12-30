@@ -1,0 +1,5 @@
+--- a/src/native_ownership/cleanup_watch_spec.rs
++++ b/src/native_ownership/cleanup_watch_spec.rs
+@@ -15 +15 @@
+-    marker.is_some() && marker->Some_0@ == "true"@ && version@.len() > 0 && version@ != "0"@
++    marker.is_some() && marker->Some_0@ == "true"@ && version@.len() > 0

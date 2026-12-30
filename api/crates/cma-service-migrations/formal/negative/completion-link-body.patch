@@ -1,0 +1,5 @@
+--- a/src/receipts.rs
++++ b/src/receipts.rs
+@@ -66,1 +66,1 @@
+-    identity_matches && is_completion && has_attempt && fence > 0
++    identity_matches && is_completion && has_attempt && fence >= 0

@@ -1,0 +1,9 @@
+--- a/src/open_completion_challenge.rs
++++ b/src/open_completion_challenge.rs
+@@ -9,5 +9,5 @@
+ pub fn is_valid_open_completion_challenge(challenge: &str) -> bool {
+     let bytes = challenge.as_bytes();
+-    (16..=128).contains(&bytes.len())
++    (17..=128).contains(&bytes.len())
+         && bytes.iter().all(
+             #[cfg_attr(verus_keep_ghost, verus_spec(accepted: bool => ensures accepted == open_completion_challenge_byte(*byte)))]

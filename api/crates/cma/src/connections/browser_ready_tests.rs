@@ -203,6 +203,7 @@ async fn connection_ready_http_timing_with_delayed_broker() {
     let (browser, broker, _, caller) = fixture();
     *broker.delays.lock().unwrap() = (Duration::from_millis(180), Duration::from_millis(970));
     let auth = AuthState::in_memory(
+        crate::auth::http_projection::PROJECTION,
         crate::auth::AuthMode::Trusted {
             subject: "owner".into(),
         },

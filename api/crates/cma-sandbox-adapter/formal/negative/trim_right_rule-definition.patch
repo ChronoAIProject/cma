@@ -1,0 +1,6 @@
+--- a/src/scheduling/parse_spec.rs
++++ b/src/scheduling/parse_spec.rs
+@@ -48,3 +48,2 @@
+     &&& whitespace_range(chars, result, end)
+-    &&& result == start || !whitespace(chars[result - 1])
+ }

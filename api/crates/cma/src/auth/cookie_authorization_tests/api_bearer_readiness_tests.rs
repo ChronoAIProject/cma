@@ -62,6 +62,7 @@ async fn ordinary_key_readiness_matches_admission_before_and_after_permission_wi
     ] {
         let mut fixture = ResourceFixture::with_owner("owner").await;
         fixture.identity.auth = AuthState::with_store(
+            crate::auth::http_projection::PROJECTION,
             fixture.identity.auth.fixture_mode().clone(),
             None,
             fixture.identity.store.clone(),

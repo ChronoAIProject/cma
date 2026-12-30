@@ -1,0 +1,12 @@
+--- a/src/resource_access/identity_spec.rs
++++ b/src/resource_access/identity_spec.rs
+@@ -4,8 +4,4 @@
+ pub open spec fn ordinary_result(kind: ActorKind, subject: usize,
+                                  delegation: Option<Delegation>, answer: bool) -> bool {
+-    answer == (subject > 0 && (kind == ActorKind::Human || (kind == ActorKind::Api
+-        && match delegation {
+-            None => true,
+-            Some(d) => 1 <= d.bytes <= 256 && d.trimmed == d.bytes && !d.controls,
+-        })))
++    true
+ }

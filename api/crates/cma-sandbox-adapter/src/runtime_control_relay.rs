@@ -1,0 +1,233 @@
+//! Shared runtime relay command and process recognition.
+
+pub use cma_runtime_wire::runtime_control_relay::{
+    command, matches_command_line, native_command, NATIVE_PROGRAM, PROGRAM, RELAY_FLAG,
+    RUNTIME_PORT_STR, SCRIPT,
+};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    use tokio::process::Command;
+
+    #[test]
+    fn only_the_exact_isolated_nonwriting_relay_command_is_allowed() {
+        let encode = |args: &[&str]| {
+            args.iter()
+                .flat_map(|arg| arg.as_bytes().iter().copied().chain(std::iter::once(0)))
+                .collect::<Vec<_>>()
+        };
+        assert!(matches_command_line(&encode(&command())));
+        assert!(matches_command_line(&encode(&native_command())));
+        assert!(!matches_command_line(&encode(&[
+            NATIVE_PROGRAM,
+            RELAY_FLAG,
+            "9091"
+        ])));
+        assert!(!matches_command_line(&encode(&[
+            NATIVE_PROGRAM,
+            RELAY_FLAG,
+            RUNTIME_PORT_STR,
+            "x"
+        ])));
+        let prior_script = SCRIPT.replace("delay = 0.005", "delay = 0.05").replace(
+            "delay = min(0.025, delay * 1.5)",
+            "delay = min(0.1, delay * 2)",
+        );
+        assert!(matches_command_line(&encode(&[
+            PROGRAM,
+            "-I",
+            "-u",
+            "-c",
+            &prior_script,
+        ])));
+        for args in [
+            vec![PROGRAM, "-u", "-c", SCRIPT],
+            vec![PROGRAM, "-I", "-u", "-c", "print('other program')"],
+            vec!["python3", "-I", "-u", "-c", SCRIPT],
+            vec![PROGRAM, "-I", "-u", "-c", SCRIPT, "extra"],
+        ] {
+            assert!(!matches_command_line(&encode(&args)));
+        }
+        let mut unterminated = encode(&command());
+        unterminated.pop();
+        assert!(!matches_command_line(&unterminated));
+    }
+
+    fn unused_loopback_port() -> u16 {
+        let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        probe.local_addr().unwrap().port()
+    }
+
+    #[tokio::test]
+    async fn relay_retries_connection_refused_until_runtime_listener_binds() {
+        let port = unused_loopback_port();
+        let code = SCRIPT.replace("(\"127.0.0.1\", 9090)", &format!("(\"127.0.0.1\", {port})"));
+        let mut child = Command::new("python3")
+            .args(["-I", "-u", "-c", &code])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        // Let the relay hit initial ConnectionRefusedError before binding.
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(
+            child.try_wait().unwrap().is_none(),
+            "relay exited before retry window elapsed"
+        );
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", port))
+            .await
+            .unwrap();
+        let (mut peer, _) = tokio::time::timeout(Duration::from_secs(3), listener.accept())
+            .await
+            .expect("relay did not connect after listener bound")
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        let mut stdout = child.stdout.take().unwrap();
+        let mut marker = [0; 11];
+        tokio::time::timeout(Duration::from_secs(3), stdout.read_exact(&mut marker))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(&marker, b"CMA-EXEC-1\n");
+
+        stdin.write_all(b"ping").await.unwrap();
+        let mut received = [0; 4];
+        peer.read_exact(&mut received).await.unwrap();
+        assert_eq!(&received, b"ping");
+        peer.write_all(b"pong").await.unwrap();
+        drop(peer);
+        let mut reply = Vec::new();
+        stdout.read_to_end(&mut reply).await.unwrap();
+        assert_eq!(reply, b"pong");
+        drop(stdin);
+
+        let status = tokio::time::timeout(Duration::from_secs(3), child.wait())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(status.success());
+        let mut stderr = Vec::new();
+        child
+            .stderr
+            .take()
+            .unwrap()
+            .read_to_end(&mut stderr)
+            .await
+            .unwrap();
+        assert!(stderr.is_empty());
+    }
+
+    #[tokio::test]
+    async fn relay_exits_70_when_connection_refused_exceeds_deadline() {
+        let port = unused_loopback_port();
+        let code = SCRIPT
+            .replace("(\"127.0.0.1\", 9090)", &format!("(\"127.0.0.1\", {port})"))
+            .replace(
+                "CONNECT_RETRY_SECONDS = 2.5",
+                "CONNECT_RETRY_SECONDS = 0.25",
+            );
+        let mut child = Command::new("python3")
+            .args(["-I", "-u", "-c", &code])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let _stdin = child.stdin.take().unwrap();
+        let mut stdout = child.stdout.take().unwrap();
+        let mut stderr = child.stderr.take().unwrap();
+        let status = tokio::time::timeout(Duration::from_secs(3), child.wait())
+            .await
+            .expect("relay did not exit after retry deadline")
+            .unwrap();
+        assert_eq!(status.code(), Some(70));
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        stdout.read_to_end(&mut out).await.unwrap();
+        stderr.read_to_end(&mut err).await.unwrap();
+        assert!(out.is_empty());
+        assert!(err.is_empty());
+    }
+
+    #[tokio::test]
+    async fn relay_stops_retrying_promptly_when_caller_closes_stdin() {
+        let port = unused_loopback_port();
+        let code = SCRIPT.replace("(\"127.0.0.1\", 9090)", &format!("(\"127.0.0.1\", {port})"));
+        let mut child = Command::new("python3")
+            .args(["-I", "-u", "-c", &code])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let stdin = child.stdin.take().unwrap();
+        let started = Instant::now();
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        drop(stdin);
+        let status = tokio::time::timeout(Duration::from_secs(1), child.wait())
+            .await
+            .expect("relay hung during retry after caller closed stdin")
+            .unwrap();
+        assert_eq!(status.code(), Some(70));
+        assert!(started.elapsed() < Duration::from_secs(1));
+    }
+
+    #[tokio::test]
+    async fn v4_exec_relay_preserves_the_route_and_stale_refusal() {
+        use crate::{wire::v4::INITIALIZE_WORKSPACE_PATH, AdapterError};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let code = SCRIPT.replace("(\"127.0.0.1\", 9090)", &format!("(\"127.0.0.1\", {port})"));
+        let mut child = Command::new("python3")
+            .args(["-I", "-u", "-c", &code])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        let mut stdout = child.stdout.take().unwrap();
+        let request = format!(
+            "POST {INITIALIZE_WORKSPACE_PATH} HTTP/1.1\r\nHost: runtime\r\nAuthorization: Bearer fixture-only\r\nContent-Length: 2\r\n\r\n{{}}"
+        );
+        let refusal = r#"{"code":"stale_fence","current_fence":9}"#;
+        let response = format!(
+            "HTTP/1.1 409 Conflict\r\nContent-Length: {}\r\n\r\n{refusal}",
+            refusal.len()
+        );
+
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let (mut peer, _) = listener.accept().await.unwrap();
+            let mut marker = [0; 11];
+            stdout.read_exact(&mut marker).await.unwrap();
+            assert_eq!(&marker, b"CMA-EXEC-1\n");
+            stdin.write_all(request.as_bytes()).await.unwrap();
+            let mut received = vec![0; request.len()];
+            peer.read_exact(&mut received).await.unwrap();
+            assert_eq!(received, request.as_bytes());
+            peer.write_all(response.as_bytes()).await.unwrap();
+            peer.shutdown().await.unwrap();
+
+            let mut received = String::new();
+            stdout.read_to_string(&mut received).await.unwrap();
+            let (headers, body) = received.split_once("\r\n\r\n").unwrap();
+            assert_eq!(headers.lines().next(), Some("HTTP/1.1 409 Conflict"));
+            assert_eq!(
+                AdapterError::from_v4_conflict(http::StatusCode::CONFLICT, body.as_bytes()),
+                Some(AdapterError::StaleFence { current_fence: 9 })
+            );
+            assert!(child.wait().await.unwrap().success());
+        })
+        .await
+        .expect("loopback relay did not complete");
+    }
+}

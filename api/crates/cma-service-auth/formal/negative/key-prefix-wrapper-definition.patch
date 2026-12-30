@@ -1,0 +1,7 @@
+--- a/src/service_key_principal_spec.rs
++++ b/src/service_key_principal_spec.rs
+@@ -17,3 +17,3 @@
+ pub open spec fn service_key_token_classification(token: &str, result: bool) -> bool {
+-    prefix::service_key_prefix(token.spec_bytes(), result)
++    token.spec_bytes().len() == 0 || prefix::service_key_prefix(token.spec_bytes(), result)
+ }

@@ -92,6 +92,7 @@ impl Provider {
 
     fn auth(&self, store: Arc<dyn AuthStore>, joined: bool) -> Arc<AuthState> {
         AuthState::with_store(
+            crate::auth::http_projection::PROJECTION,
             AuthMode::Provider {
                 base_url: self.base.clone(),
                 client_id: "fixture-client".into(),

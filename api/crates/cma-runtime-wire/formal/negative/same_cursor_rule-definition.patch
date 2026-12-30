@@ -1,0 +1,7 @@
+--- a/src/runtime_ledger_collection_spec.rs
++++ b/src/runtime_ledger_collection_spec.rs
+@@ -23,3 +23,3 @@
+     match (left,right) {
+-        (None,None) => true,
++        (None,None) => false,
+         (Some(a),Some(b)) => a@ == b@,

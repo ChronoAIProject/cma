@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "checks": [],
+  "requirements": [
+    {"owner": "cma", "phase": "agreement", "rule": "The operation ledger's in-memory and real stores agree on claimed writes, readback, and clock boundaries.", "checks": []},
+    {"owner": "layer2-core", "phase": "exploration", "rule": "Operation leases preserve ordered results across takeover, stale work and replay.", "checks": []},
+    {"owner": "layer3-adapter", "phase": "locks", "rule": "Cancellation and delivery follow the ordered conversation writer contract.", "checks": []},
+    {"owner": "cma-runtime", "phase": "locks", "rule": "Concurrent prepared probes preserve the highest fence.", "checks": []}
+  ]
+}

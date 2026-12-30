@@ -1,0 +1,5 @@
+--- a/src/custody_rules_spec.rs
++++ b/src/custody_rules_spec.rs
+@@ -20,1 +20,1 @@
+-        && credential.len() == 64
++        && credential.len() == 63

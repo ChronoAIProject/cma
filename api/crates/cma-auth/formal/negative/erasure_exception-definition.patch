@@ -1,0 +1,5 @@
+--- a/src/standing_rules_spec.rs
++++ b/src/standing_rules_spec.rs
+@@ -4,1 +4,1 @@
+-    (path@ =~= "/auth/logout"@ && (method@ =~= "GET"@ || method@ =~= "POST"@))
++    (path@ =~= "/auth/logout"@ && method@ =~= "GET"@)

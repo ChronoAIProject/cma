@@ -6,50 +6,54 @@ license.workspace = true
 publish = false
 
 [features]
-qualification-hooks = []
-# Deterministic provider proofs for fixture backends in dependent crates.
-test-support = []
+qualification-hooks = ["cma-sandbox-adapter/qualification-hooks"]
+test-support = ["cma-sandbox-adapter/test-support"]
 
 [dependencies]
-cma-resource-execution-protocol = { path = "../cma-resource-execution-protocol" }
-agent-client-protocol-schema = { workspace = true }
-async-trait = { workspace = true }
-base64 = { workspace = true }
-futures-util = { workspace = true }
-http = "1"
-bytes = { workspace = true }
-http-body-util = { workspace = true }
-hyper = { workspace = true }
-hyper-util = { workspace = true }
-hyper-timeout = "0.5"
-ipnet = { workspace = true }
-libc = { workspace = true }
-metrics = { workspace = true }
-k8s-openapi = { workspace = true }
-kube = { workspace = true }
-reqwest = { workspace = true }
-ring = { workspace = true }
-serde = { workspace = true }
-serde_json = { workspace = true }
-sha2 = { workspace = true }
-similar = { workspace = true }
-thiserror = { workspace = true }
-time = { workspace = true }
-tokio = { workspace = true }
-tokio-tungstenite = { workspace = true, features = ["rustls-tls-native-roots"] }
-tower = { version = "0.5", features = ["util", "buffer", "retry"] }
-tower-http = { workspace = true }
-tracing = { workspace = true }
-url = { workspace = true }
-uuid = { workspace = true }
-
-[build-dependencies]
-serde = { workspace = true }
-serde_json = { workspace = true }
+cma-sandbox-adapter = { path = "../cma-sandbox-adapter" }
 
 [dev-dependencies]
-metrics-exporter-prometheus = { workspace = true }
-tracking-allocator = { version = "=0.4.0", default-features = false }
+async-trait = { workspace = true }
 flate2 = { workspace = true }
-tokio = { workspace = true, features = ["test-util"] }
-tracing-subscriber = { workspace = true }
+k8s-openapi = { workspace = true }
+kube = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+tokio = { workspace = true }
+
+[[example]]
+name = "snapshot_export_probe"
+path = "../cma-sandbox-adapter/examples/snapshot_export_probe.rs"
+
+[package.metadata.cma]
+side = "agent-manager"
+layer = "layer3"
+role = "adapter"
+draft = false
+
+[[package.metadata.cma.does]]
+check = "person"
+text = "Re-export the established sandbox adapter paths and forward its qualification features."
+
+[[package.metadata.cma.does_not]]
+check = "person"
+text = "Implement provider behavior in cma-sandbox-adapter and supervisor operation values in cma-runtime-wire."
+
+[[package.metadata.cma.use_when]]
+check = "callers"
+text = "Direct callers are limited to the packages listed here."
+crates = ["cma", "cma-runtime", "layer1-public", "layer2-core"]
+
+[[package.metadata.cma.use_when]]
+check = "person"
+text = "Keep existing control-plane callers, the Layer 1 fixtures, and the Runtime snapshot export compatibility path during the adapter move."
+
+[[package.metadata.cma.do_not_use_when]]
+check = "other_callers"
+text = "Use layer2-core for public-interface domain operations and cma-runtime-wire for supervisor message values."
+instead = ["layer2-core", "cma-runtime-wire"]
+
+[[package.metadata.cma.do_not_use_when]]
+check = "person"
+text = "Implement runtime-local effects in cma-runtime and public protocol mapping in layer1-public."
+instead = ["cma-runtime", "layer1-public"]

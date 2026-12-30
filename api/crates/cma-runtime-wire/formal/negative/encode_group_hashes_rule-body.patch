@@ -1,0 +1,6 @@
+--- a/src/runtime_ledger_collection.rs
++++ b/src/runtime_ledger_collection.rs
+@@ -616,2 +616,3 @@
+         }
++        field_u64(sink, "");
+     }

@@ -1,0 +1,10 @@
+--- a/src/transactions/rules.rs
++++ b/src/transactions/rules.rs
+@@ -23,5 +23,5 @@
+         DriverCodeSource::Command(code)
+-        | DriverCodeSource::Write(code)
+-        | DriverCodeSource::WriteConcern(code) => Some(code),
++        | DriverCodeSource::Write(code) => Some(code),
++        DriverCodeSource::WriteConcern(_) => None,
+         DriverCodeSource::Other => None,
+     }

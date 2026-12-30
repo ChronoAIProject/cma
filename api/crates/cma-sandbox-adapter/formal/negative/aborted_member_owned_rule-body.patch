@@ -1,0 +1,5 @@
+--- a/src/native_ownership/aborted_descendants.rs
++++ b/src/native_ownership/aborted_descendants.rs
+@@ -17,1 +17,1 @@
+-        return expected == member_uid;
++        return expected != member_uid;

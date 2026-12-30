@@ -21,7 +21,7 @@ pub(super) fn compose(
             public_url: "http://localhost".into(),
         },
     };
-    let auth = AuthState::in_memory(mode, None);
+    let auth = AuthState::in_memory(crate::auth::http_projection::PROJECTION, mode, None);
     let access = Arc::new(layer2_core::resource_access::ResourceAccessService::new(
         store.clone(),
         auth.clone(),

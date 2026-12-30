@@ -1,0 +1,5 @@
+--- a/src/runtime_startup_policy/status_bound.rs
++++ b/src/runtime_startup_policy/status_bound.rs
+@@ -12,1 +12,1 @@
+-    bytes <= MAX_RUNTIME_STARTUP_POLICY_STATUS_BYTES
++    bytes < MAX_RUNTIME_STARTUP_POLICY_STATUS_BYTES

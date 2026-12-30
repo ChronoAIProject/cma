@@ -1,0 +1,5 @@
+--- a/src/native_ownership/cleanup_watch_spec.rs
++++ b/src/native_ownership/cleanup_watch_spec.rs
+@@ -27 +27 @@
+-    !(owners != 1 || controller != Some(true) || pod@ != parent@ || (!cold && !warm))
++    !(owners == 0 || controller != Some(true) || pod@ != parent@ || (!cold && !warm))

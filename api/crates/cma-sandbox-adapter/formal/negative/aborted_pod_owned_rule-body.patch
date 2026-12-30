@@ -1,0 +1,5 @@
+--- a/src/native_ownership/aborted_descendants.rs
++++ b/src/native_ownership/aborted_descendants.rs
+@@ -40,1 +40,1 @@
+-        None => pod_deployment == Some(expected_deployment),
++        None => true,

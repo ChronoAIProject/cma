@@ -1,0 +1,5 @@
+--- a/src/native_ownership/claim_receipt.rs
++++ b/src/native_ownership/claim_receipt.rs
+@@ -15 +15 @@
+-    retained.is_none() || observed == retained
++    observed.is_none() || retained.is_none() || observed == retained

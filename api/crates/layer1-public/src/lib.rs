@@ -10,6 +10,8 @@ mod conversation;
 pub mod desktop_telemetry;
 mod durable_recovery;
 pub mod mcp;
+#[cfg(test)]
+mod mcp_deliverable_tests;
 mod model_budget_problem;
 mod model_funding_problem;
 pub mod pty;
@@ -77,3 +79,8 @@ mod observation_test_support;
 
 #[cfg(test)]
 mod model_funding_problem_tests;
+
+const TOOL_PROBLEMS: cma_api_tools::ProblemRenderer = cma_api_tools::ProblemRenderer {
+    document: rest::problem_document,
+    response: rest::problem_response,
+};

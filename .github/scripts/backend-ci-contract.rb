@@ -59,8 +59,8 @@ module CIContract
           backend_step("Dependency audit", "cargo deny --locked --all-features check advisories licenses bans sources"), cache,
           backend_step("Format", "cargo fmt --all --check"),
           backend_step("Desktop browser launch and ownership regressions", "python3 crates/layer4-runtime/src/desktop-browser-test.py"),
-          backend_step("Native recovery persistence and process fences", "python3 crates/layer3-adapter/src/codex/recovery_test.py"),
-          backend_step("Retained transport native goal read-only proof", "python3 crates/layer3-adapter/src/hosted/managed_context/transport_goal_test.py"),
+          backend_step("Native recovery persistence and process fences", "python3 crates/cma-sandbox-adapter/src/codex/recovery_test.py"),
+          backend_step("Retained transport native goal read-only proof", "python3 crates/cma-sandbox-adapter/src/hosted/managed_context/transport_goal_test.py"),
           backend_step("Lint", "cargo clippy --all-targets --all-features --locked -- -D warnings"),
           backend_step("Build", "cargo build --workspace --locked"),
           backend_step("Doctests", "cargo test --doc --workspace --locked")],
@@ -86,7 +86,7 @@ module CIContract
         "steps" => consumers + [
           backend_step("Image normalization budgets", "#{NEXTEST} run -E 'binary(=media_image_peak)' --test-threads 1 --success-output final"),
           backend_step("Gateway socket latency budget", "#{NEXTEST} run -E 'binary(=turn_metrics)' --test-threads 1 --success-output final"),
-          backend_step("Isolated Linux Workspace removal writer boundary", "#{NEXTEST} run -E 'package(=layer4-runtime) and test(=supervisor::mutation_tests::workspace_reconciliation_tests::real_linux_writer_boundary_reconciles_target_and_resumes_live_sibling)' --run-ignored only --test-threads 1")],
+          backend_step("Isolated Linux Workspace removal writer boundary", "#{NEXTEST} run -E 'package(=cma-runtime) and test(=supervisor::mutation_tests::workspace_reconciliation_tests::real_linux_writer_boundary_reconciles_target_and_resumes_live_sibling)' --run-ignored only --test-threads 1")],
       },
       "backend-mongo" => {
         "name" => "Backend Mongo contracts", "timeout-minutes" => 90,

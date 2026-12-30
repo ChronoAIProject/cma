@@ -95,6 +95,7 @@ async fn same_replica_refresh_rechecks_in_flight_browser_authority() {
                         } else {
                             crate::auth::router(
                                 AuthState::with_store(
+                                    crate::auth::http_projection::PROJECTION,
                                     AuthMode::Trusted {
                                         subject: "fixture-peer".into(),
                                     },

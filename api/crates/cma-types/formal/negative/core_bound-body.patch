@@ -1,0 +1,9 @@
+--- a/src/activity/filters.rs
++++ b/src/activity/filters.rs
+@@ -56,5 +56,5 @@
+     while end > start && stamp[end - 1] == b'0' {
+         end -= 1;
+     }
+-    Bound::Parsed(nanos, &stamp[start..end])
++    Bound::Parsed(nanos, &stamp[..0])
+ }

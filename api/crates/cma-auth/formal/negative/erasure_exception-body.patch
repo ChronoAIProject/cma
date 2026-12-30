@@ -1,0 +1,5 @@
+--- a/src/standing_rules.rs
++++ b/src/standing_rules.rs
+@@ -21,1 +21,1 @@
+-        || ((method == "GET" || method == "POST") && path == "/auth/logout")
++        || (method == "GET" && path == "/auth/logout")

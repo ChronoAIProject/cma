@@ -1,0 +1,7 @@
+--- a/src/mode_preset.rs
++++ b/src/mode_preset.rs
+@@ -76,3 +76,3 @@
+     }
+-    if sandbox == "dangerFullAccess" || sandbox == "danger-full-access" {
++    if sandbox == "dangerFullAccess" || sandbox == "danger-full-access" || sandbox == "workspaceWrite" {
+         if approval == "never" {

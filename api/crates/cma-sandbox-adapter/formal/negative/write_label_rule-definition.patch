@@ -1,0 +1,7 @@
+--- a/src/pool_trace_spec.rs
++++ b/src/pool_trace_spec.rs
+@@ -7,3 +7,3 @@
+         ProviderWrite::PoolCreate => "pool_create"@,
+-        ProviderWrite::PoolPatch => "pool_patch"@,
++        ProviderWrite::PoolPatch => "pool_create"@,
+     }

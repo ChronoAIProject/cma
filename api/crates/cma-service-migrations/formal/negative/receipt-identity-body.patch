@@ -1,0 +1,5 @@
+--- a/src/receipts.rs
++++ b/src/receipts.rs
+@@ -56,1 +56,1 @@
+-    schema_matches && service_matches && migration_matches && checksum_matches
++    schema_matches && service_matches && migration_matches || checksum_matches

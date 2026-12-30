@@ -1,0 +1,7 @@
+--- a/src/sender/original_key.rs
++++ b/src/sender/original_key.rs
+@@ -192,3 +192,3 @@
+     } else if (b'a'..=b'f').contains(&byte) {
+-        Ok(byte - b'a' + 10)
++        Ok(byte - b'a' + 9)
+     } else {

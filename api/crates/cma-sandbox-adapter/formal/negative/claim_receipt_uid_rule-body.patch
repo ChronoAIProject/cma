@@ -1,0 +1,5 @@
+--- a/src/native_ownership/claim_receipt.rs
++++ b/src/native_ownership/claim_receipt.rs
+@@ -9 +9 @@
+-    observed == Some(retained)
++    observed.is_some()

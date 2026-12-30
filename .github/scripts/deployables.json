@@ -59,10 +59,10 @@
     "build_args": {
       "RUNTIME_DESKTOP": "0"
     },
-    "cargo_root": "layer4-runtime",
+    "cargo_root": "cma-runtime",
     "broad_copy": "cargo-production",
     "component": "runtime",
-    "dockerfile_sha256": "28ab6dd9c1b7b0e72241e0414a1876e6be5c0b38b6594f4b8a6ad26e4b0e057f",
+    "dockerfile_sha256": "e76229af5fddffde7204b277cad168a25dac8616f2aa9dca8083d68997c7517f",
     "broad_copy_exclusions": [
       "tests/**",
       "benches/**",
@@ -87,10 +87,10 @@
       "RUNTIME_DESKTOP": "1",
       "OMARCHY_CMA_BASE": "runtime-tools"
     },
-    "cargo_root": "layer4-runtime",
+    "cargo_root": "cma-runtime",
     "broad_copy": "cargo-production",
     "component": "runtime-omarchy",
-    "dockerfile_sha256": "28ab6dd9c1b7b0e72241e0414a1876e6be5c0b38b6594f4b8a6ad26e4b0e057f",
+    "dockerfile_sha256": "e76229af5fddffde7204b277cad168a25dac8616f2aa9dca8083d68997c7517f",
     "broad_copy_exclusions": [
       "tests/**",
       "benches/**",

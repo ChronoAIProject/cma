@@ -1,0 +1,7 @@
+--- a/src/runtime_bootstrap.rs
++++ b/src/runtime_bootstrap.rs
+@@ -18,3 +18,3 @@
+ pub fn valid_pod_uid(value: &str) -> bool {
+-    dns_label(value)
++    !dns_label(value)
+ }

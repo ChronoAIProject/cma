@@ -1,0 +1,7 @@
+--- a/src/resource_execution_protocol/lease_spec.rs
++++ b/src/resource_execution_protocol/lease_spec.rs
+@@ -14,3 +14,3 @@
+         LeaseStatus::Unsupported
+-    } else if !(1 <= span <= 3000) {
++    } else if !(1 <= span < 3000) {
+         LeaseStatus::InvalidIdentity

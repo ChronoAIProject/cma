@@ -1,0 +1,7 @@
+--- a/src/runtime_startup_policy/image_matching_spec.rs
++++ b/src/runtime_startup_policy/image_matching_spec.rs
+@@ -13,3 +13,3 @@
+     &&& 0 <= offset <= image.len()
+-    &&& expected.len() <= image.len() - offset
++    &&& expected.len() < image.len() - offset
+     &&& image_bytes_agree(image, offset, expected, expected.len() as int)

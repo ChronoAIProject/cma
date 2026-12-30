@@ -1,0 +1,5 @@
+--- a/src/native_ownership/aborted_descendants_spec.rs
++++ b/src/native_ownership/aborted_descendants_spec.rs
+@@ -6,1 +6,1 @@
+-    ||| retained_member.is_some() && retained_member->Some_0@ == observed@
++    ||| retained_member.is_some()

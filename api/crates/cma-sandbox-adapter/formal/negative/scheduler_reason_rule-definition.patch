@@ -1,0 +1,11 @@
+--- a/src/scheduling_spec.rs
++++ b/src/scheduling_spec.rs
+@@ -72,3 +72,7 @@
+ pub open spec fn scheduler_reason_rule(reason: &str, result: Option<&'static str>) -> bool {
+-    scheduler_reason_text_rule(reason@, result)
++    if result == Some("cpu") {
++        scheduler_reason_text_rule(reason@, Some("memory"))
++    } else if result == Some("memory") {
++        scheduler_reason_text_rule(reason@, Some("cpu"))
++    } else { scheduler_reason_text_rule(reason@, result) }
+ }

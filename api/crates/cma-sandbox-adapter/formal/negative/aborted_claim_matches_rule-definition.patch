@@ -1,0 +1,7 @@
+--- a/src/native_ownership_spec.rs
++++ b/src/native_ownership_spec.rs
+@@ -28,3 +28,3 @@
+         && matches_observed_text(deployment, expected_deployment)
+-        && matches_observed_text(claim_key, expected_claim_key)
++        && claim_key.is_some()
+ }

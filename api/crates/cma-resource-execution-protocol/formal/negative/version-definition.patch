@@ -1,0 +1,7 @@
+--- a/src/version_spec.rs
++++ b/src/version_spec.rs
+@@ -2,3 +2,3 @@
+ pub open spec fn version_result(value: u32, result: ProtocolResult<()>) -> bool {
+-    result == if value == 1 { Ok(()) } else { Err(ProtocolError::Unsupported) }
++    value == 2 || result == if value == 1 { Ok(()) } else { Err(ProtocolError::Unsupported) }
+ }
