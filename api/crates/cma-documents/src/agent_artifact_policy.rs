@@ -229,16 +229,34 @@ where
             index <= rows.len(), 0 < limit, rows.len() as int <= limit as int + 1,
             crate::rules::page_cursor_result(rows.len(), limit, Ok(continuation)),
             previous == artifact_service_previous(rows@, cursor, index as int),
-            artifact_service_prefix(rows@, cursor, requested, validate, index as int),
+            artifact_service_prefix(rows@, cursor, requested, validate, index),
             forall|i: usize| i < rows.len() ==> #[trigger] validate.requires((i,)),
         decreases rows.len() - index
     ))]
     while index < rows.len() {
-        if let Err(error) = validate(index) {
+        let audit = validate(index);
+        if let Err(error) = audit {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(validate.ensures((index,), Err(error)));
+                assert(exists|i: usize| i < rows@.len()
+                    && artifact_service_prefix(rows@, cursor, requested, validate, i)
+                    && #[trigger] validate.ensures((i,), Err(error)));
+            }
             return Err(ArtifactPageReadFailure::Validation(error));
         }
         let (id, retained) = rows[index];
-        if advance_bound_artifact_page(id, previous, retained, requested).is_err() {
+        let accepted = advance_bound_artifact_page(id, previous, retained, requested);
+        if accepted.is_err() {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(!artifact_service_scope(rows@, cursor, requested, index as int));
+                assert(validate.ensures((index,), Ok(())));
+                assert(exists|i: usize| i < rows@.len()
+                    && artifact_service_prefix(rows@, cursor, requested, validate, i)
+                    && #[trigger] validate.ensures((i,), Ok(()))
+                    && !artifact_service_scope(rows@, cursor, requested, i as int));
+            }
             return Err(ArtifactPageReadFailure::Corrupt);
         }
         previous = Some(id);
