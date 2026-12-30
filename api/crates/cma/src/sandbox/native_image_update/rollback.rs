@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use cma_operation_runner::fenced_timeout::image_update::{
-    stop_before_anchor, StoppedSource, TargetStopPort,
+    park_image_anchor, stop_before_anchor, AnchorParkPort, StoppedSource, TargetStopPort,
 };
 
 use cma_operation_runner::fenced_timeout::image_update_rules::{
@@ -18,7 +18,7 @@ use crate::sandbox::worker::fenced_timeout::{
     QuiescenceTarget,
 };
 use crate::sandbox::worker::lifecycle::reopen_owned::ReopenAttempt;
-use crate::store::{ImageUpdateEffect, ImageUpdateTargetFinality};
+use crate::store::{ImageUpdateEffect, ImageUpdateRollback, ImageUpdateTargetFinality};
 use cma_sandbox_ops::worker::lifecycle::image_update_admission::{
     image_rollback_finality_current, image_update_leg_admitted, ImageRollbackIdentity,
     ImageUpdateLeg,
@@ -29,8 +29,8 @@ use cma_sandbox_ops::worker::lifecycle::revive_rules::{
 use layer2_core::sandbox::lifecycle::OpExecPhase;
 use layer2_core::sandbox::RuntimeBinding;
 use layer3_adapter::{
-    AdapterError, RetainedStartupPolicyPredecessor, RetainedStartupPolicyUpgrade,
-    RuntimeAdoptionRequest, RuntimeTransitionPermit,
+    AdapterError, RetainedStartupPolicyControl, RetainedStartupPolicyPredecessor,
+    RetainedStartupPolicyUpgrade, RuntimeAdoptionRequest, RuntimeTransitionPermit,
 };
 
 struct RollbackSourceEffects<'a> {
@@ -74,6 +74,71 @@ impl TargetStopPort for RollbackSourceEffects<'_> {
                 ImageUpdateEffect::SuspendRollbackSource,
             )
             .await
+    }
+}
+
+/// Provider effects over the original rollback attempt and its retained reservation.
+struct AnchorParkEffects<'a> {
+    update: &'a NativeImageUpdate,
+    context: &'a OperationContext,
+    policy: &'a dyn RetainedStartupPolicyControl,
+    source: &'a RuntimeAdoptionRequest,
+    anchor: &'a RuntimeAdoptionRequest,
+    image: &'a str,
+    held: &'a ImageUpdateRollback,
+}
+
+impl AnchorParkPort for AnchorParkEffects<'_> {
+    type Predecessor = RetainedStartupPolicyPredecessor;
+    type Error = PhaseBError;
+
+    async fn inspect_source(&self) -> Result<Self::Predecessor, Self::Error> {
+        self.policy
+            .inspect_retained_startup_policy(self.source)
+            .await
+            .map_err(adapter_error)
+    }
+
+    async fn reservation_retained(&self) -> Result<bool, Self::Error> {
+        let observed = self
+            .update
+            .store
+            .read_anchored_image_rollback(self.context)
+            .await
+            .map_err(store_error)?;
+        Ok(self.held.matches_reservation(observed.as_ref()))
+    }
+
+    fn require_placement(&self) -> Result<(), Self::Error> {
+        crate::sandbox::worker::require_sandbox_provider_placement(self.context)
+    }
+
+    async fn park_source(&self, predecessor: Self::Predecessor) -> Result<(), Self::Error> {
+        let key = self
+            .context
+            .keys()
+            .supervisor_operation_key("update.park_original");
+        self.policy
+            .park_retained_runtime_policy(
+                self.source,
+                &RetainedStartupPolicyUpgrade {
+                    operation_id: key.as_str(),
+                    predecessor: &predecessor,
+                    target_image: self.image,
+                    successor_generation: self.held.generation,
+                    journal_recovery: predecessor.journal_recovery,
+                },
+            )
+            .await
+            .map_err(adapter_error)
+    }
+
+    async fn verify_anchor_stopped(&self) -> Result<(), Self::Error> {
+        self.update
+            .adapter
+            .verify_suspended_runtime(self.anchor)
+            .await
+            .map_err(adapter_error)
     }
 }
 
@@ -306,42 +371,19 @@ impl NativeImageUpdate {
                         .adapter
                         .retained_startup_policy()
                         .ok_or(PhaseBError::Fatal)?;
-                    let predecessor = policy
-                        .inspect_retained_startup_policy(source)
-                        .await
-                        .map_err(adapter_error)?;
-                    // Recheck the exact reservation under current custody after
-                    // provider observation. The provider fences the mutation
-                    // against the observed stopped UID and resource version.
-                    if self
-                        .store
-                        .read_anchored_image_rollback(ctx)
-                        .await
-                        .map_err(store_error)?
-                        .as_ref()
-                        != Some(&leg)
+                    if !park_image_anchor(&AnchorParkEffects {
+                        update: self,
+                        context: ctx,
+                        policy,
+                        source,
+                        anchor: &anchor,
+                        image: &target.original.runtime_version,
+                        held: &leg,
+                    })
+                    .await?
                     {
                         return Ok(None);
                     }
-                    let key = ctx.keys().supervisor_operation_key("update.park_original");
-                    crate::sandbox::worker::require_sandbox_provider_placement(ctx)?;
-                    policy
-                        .park_retained_runtime_policy(
-                            source,
-                            &RetainedStartupPolicyUpgrade {
-                                operation_id: key.as_str(),
-                                predecessor: &predecessor,
-                                target_image: &target.original.runtime_version,
-                                successor_generation: leg.generation,
-                                journal_recovery: predecessor.journal_recovery,
-                            },
-                        )
-                        .await
-                        .map_err(adapter_error)?;
-                    self.adapter
-                        .verify_suspended_runtime(&anchor)
-                        .await
-                        .map_err(adapter_error)?;
                     suspended_anchor(target.original, leg.generation)
                 }
                 AnchorPark::SuspendAnchor => {
