@@ -2,7 +2,7 @@ pub const RUNTIME_STARTUP_POLICY_STATUS_MEDIA_TYPE: &str =
     "application/vnd.cma.runtime-startup-policy.v1+json";
 pub const MAX_RUNTIME_STARTUP_POLICY_STATUS_BYTES: usize = 32_768;
 
-use crate::{wire::ResponseFrame, AdapterError, Result, RuntimeStatus, RuntimeStatusRequest};
+use crate::{AdapterError, Result, RuntimeStatus, RuntimeStatusRequest};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -10,6 +10,13 @@ use serde::{Deserialize, Serialize};
 pub struct RuntimeStartupPolicyObservation {
     pub runtime: RuntimeStatus,
     pub legacy_journal_recovery_enabled: bool,
+}
+
+// The legacy fallback only accepts the runtime status response envelope.
+#[derive(Deserialize)]
+#[serde(tag = "t", rename_all = "snake_case")]
+enum LegacyRuntimeStatus {
+    RuntimeStatus(RuntimeStatus),
 }
 
 impl RuntimeStartupPolicyObservation {
@@ -20,7 +27,7 @@ impl RuntimeStartupPolicyObservation {
                 observation.runtime.validate_for(request)?;
                 return Ok(Some(observation));
             }
-            if let Ok(ResponseFrame::RuntimeStatus(status)) = serde_json::from_slice(bytes) {
+            if let Ok(LegacyRuntimeStatus::RuntimeStatus(status)) = serde_json::from_slice(bytes) {
                 status.validate_for(request)?;
                 return Ok(None);
             }
