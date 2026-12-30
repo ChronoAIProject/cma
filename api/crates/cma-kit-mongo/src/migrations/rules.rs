@@ -107,3 +107,23 @@ pub fn abort_custody_admitted(
         && matches!(fence, Some(n) if n > 0)
         && matches!(state, Some(name) if name == "pending" || name == "draining" || name == "settled")
 }
+
+/// Rule — Ordinary claims and completions require an absent or settled barrier.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures ordinary_barrier_rule(observed, allowed)))]
+pub fn ordinary_barrier_allows(observed: Option<Option<&str>>) -> bool {
+    match observed {
+        None => true,
+        Some(Some(state)) => state == "settled",
+        Some(None) => false,
+    }
+}
+
+/// Rule — Register an abort only for the exact successor of a supplied predecessor.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures abort_registration_rule(previous, current, result)))]
+pub fn claim_abort_registration(previous: Option<i64>, current: i64) -> super::Result<bool> {
+    match previous {
+        None => Ok(false),
+        Some(fence) if next_fence_matches(fence, current) => Ok(true),
+        Some(_) => Err("abort predecessor changed; reconcile before retry"),
+    }
+}

@@ -265,7 +265,7 @@ async fn abort_claim_registers_only_the_exact_successor_in_its_transaction() {
     let now = DateTime::from_millis(1000);
     let claimed = doc! {"ok":1,"value":{"_id":"runner","schema":1_i64,"kind":"lease","fence":8_i64,
     "holder":"fixture-holder","acquired_at":now,"expires_at":now}};
-    let acknowledged = doc! {"ok":1,"n":1};
+    let acknowledged = doc! {"ok":1,"n":1,"nModified":1};
     let identity = Identity::new("fixture-source", "fixture-image").unwrap();
 
     for (barrier_state, previous, expected) in [
@@ -293,7 +293,7 @@ async fn abort_claim_registers_only_the_exact_successor_in_its_transaction() {
 
         let history = commands.try_recv().unwrap();
         assert_eq!(history.get_document("filter").unwrap(), &unsupported_history_filter::<Step>());
-        assert_eq!(history.get_bool("startTransaction"), Ok(true));
+        assert!(history.get_bool("startTransaction").unwrap());
         let same_transaction = |command: &Document| {
             assert_eq!(command.get("lsid"), history.get("lsid"));
             assert_eq!(command.get("txnNumber"), history.get("txnNumber"));
@@ -315,15 +315,15 @@ async fn abort_claim_registers_only_the_exact_successor_in_its_transaction() {
             let attempt = commands.try_recv().unwrap();
             same_transaction(&attempt);
             let row = attempt.get_array("documents").unwrap()[0].as_document().unwrap();
-            assert_eq!(row.get_i64("fence"), Ok(8));
-            assert_eq!(row.get_str("outcome"), Ok("running"));
+            assert_eq!(row.get_i64("fence").unwrap(), 8);
+            assert_eq!(row.get_str("outcome").unwrap(), "running");
             if let Ok(lease) = result {
-                assert_eq!(row.get_str("_id"), Ok(lease.attempt.as_str()));
+                assert_eq!(row.get_str("_id").unwrap(), lease.attempt.as_str());
                 let barrier_write = commands.try_recv().unwrap();
                 same_transaction(&barrier_write);
                 let write = barrier_write.get_array("updates").unwrap()[0].as_document().unwrap();
                 assert_eq!(write.get_document("q").unwrap(), &doc! {"_id":"destructive_ddl"});
-                assert_eq!(write.get_bool("upsert"), Ok(true));
+                assert!(write.get_bool("upsert").unwrap());
                 assert_eq!(
                     write.get_document("u").unwrap(),
                     &doc! {"_id":"destructive_ddl","schema":1_i64,"kind":"index_abort",

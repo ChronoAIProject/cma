@@ -153,6 +153,7 @@ pub fn check_scoped_collection() {
 
 } // verus!
 
+use cma_kit_mongo::{claim_abort_registration, ordinary_barrier_allows};
 use cma_kit_mongo::{completion_authority, completion_receipt, settlement_phase};
 
 verus! {
@@ -178,6 +179,28 @@ pub fn check_completion_receipt() {
     let done = completion_receipt(Ok(7));
     let refused = completion_receipt(Err("declined"));
     assert(done.status@ == "completed"@ && done.changed == Some(7i64) && done.reason is None && refused.status@ == "failed"@ && refused.changed is None && refused.reason == Some("declined")); // checks completion_receipt_rule as migration-completion-receipt with check_completion_receipt in migration_contract::settlement_checks_dispatch_and_preserves_the_failed_receipt
+}
+
+} // verus!
+
+verus! {
+
+pub fn check_ordinary_barrier() {
+    proof { reveal_strlit("settled"); reveal_strlit("pending"); reveal_strlit("draining"); }
+    let absent = ordinary_barrier_allows(None);
+    let settled = ordinary_barrier_allows(Some(Some("settled")));
+    let pending = ordinary_barrier_allows(Some(Some("pending")));
+    let draining = ordinary_barrier_allows(Some(Some("draining")));
+    let malformed = ordinary_barrier_allows(Some(None));
+    assert(absent && settled && !pending && !draining && !malformed); // checks ordinary_barrier_rule as migration-ordinary-barrier with check_ordinary_barrier in migration_contract::abort_claim_registers_only_the_exact_successor_in_its_transaction
+}
+
+pub fn check_abort_registration() {
+    let ordinary = claim_abort_registration(None, 8);
+    let successor = claim_abort_registration(Some(7), 8);
+    let stale = claim_abort_registration(Some(6), 8);
+    let wrap = claim_abort_registration(Some(i64::MAX), i64::MIN);
+    assert(ordinary == Ok(false) && successor == Ok(true) && stale == Err("abort predecessor changed; reconcile before retry") && wrap == stale); // checks abort_registration_rule as migration-abort-registration with check_abort_registration in migration_contract::abort_claim_registers_only_the_exact_successor_in_its_transaction
 }
 
 } // verus!

@@ -63,4 +63,19 @@ pub open spec fn abort_custody_rule(
     )
 }
 
+pub open spec fn ordinary_barrier_rule(observed: Option<Option<&str>>, allowed: bool) -> bool {
+    allowed == (observed is None
+        || (observed is Some && (observed->0) is Some && ((observed->0)->0)@ == "settled"@))
+}
+
+pub open spec fn abort_registration_rule(
+    previous: Option<i64>, current: i64, result: super::Result<bool>,
+) -> bool {
+    result == match previous {
+        None => Ok(false),
+        Some(fence) if current as int == fence as int + 1 => Ok(true),
+        Some(_) => Err("abort predecessor changed; reconcile before retry"),
+    }
+}
+
 } // verus!

@@ -7,9 +7,9 @@ pub use diagnostics::rules::{
     record_sample, window_ready,
 };
 pub use migrations::rules::{
-    abort_custody_admitted, checksum_matches_rule, completion_state, completion_state_rule, effect_count_rule,
+    abort_custody_admitted, checksum_matches_rule, claim_abort_registration, completion_state, completion_state_rule, effect_count_rule,
     effect_count_valid, existing_namespace, existing_namespace_rule, lease_record_admitted, migration_position,
-    migration_position_rule, next_fence_matches_rule, require_one_match, require_one_match_rule,
+    migration_position_rule, next_fence_matches_rule, ordinary_barrier_allows, require_one_match, require_one_match_rule,
     Receipt,
 };
 pub use durability::rules::{

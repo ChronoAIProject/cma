@@ -239,11 +239,9 @@ impl<S: MigrationStep> Ledger<S> {
         {
             return Err("unknown migration history; older migrator refused");
         }
-        if self
-            .abort_barrier(Some(&mut session))
-            .await?
-            .is_some_and(|row| row.get_str("state").ok() != Some("settled"))
-        {
+        let barrier = self.abort_barrier(Some(&mut session)).await?;
+        let barrier_state = barrier.as_ref().map(|row| row.get_str("state").ok());
+        if !rules::ordinary_barrier_allows(barrier_state) {
             return Err(abort::UNSETTLED);
         }
         let manifest = self
@@ -289,10 +287,7 @@ impl<S: MigrationStep> Ledger<S> {
             attempt: attempt.clone(),
             fence,
         };
-        if let Some(previous_fence) = abort_fence {
-            if !rules::next_fence_matches(previous_fence, fence) {
-                return Err("abort predecessor changed; reconcile before retry");
-            }
+        if rules::claim_abort_registration(abort_fence, fence)? {
             self.register_abort(&lease, &mut session).await?;
         }
         match S::commit_transaction(&mut session).await {

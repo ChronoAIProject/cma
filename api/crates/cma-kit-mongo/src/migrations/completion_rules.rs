@@ -1,6 +1,6 @@
 //! Decisions shared by migration completion writes and uncertain-commit reads.
 
-use super::{abort::UNSETTLED, Result};
+use super::{abort::UNSETTLED, rules::ordinary_barrier_allows, Result};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -28,12 +28,7 @@ pub fn completion_authority(
     if abort_phase.is_some() {
         return Ok(abort_phase);
     }
-    let allows_completion = match observed_barrier {
-        None => true,
-        Some(Some(state)) => state == "settled",
-        Some(None) => false,
-    };
-    if allows_completion {
+    if ordinary_barrier_allows(observed_barrier) {
         Ok(None)
     } else {
         Err(UNSETTLED)
