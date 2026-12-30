@@ -1,7 +1,7 @@
 --- a/src/request_rules.rs
 +++ b/src/request_rules.rs
-@@ -415,3 +415,3 @@
-     ))]
--    while start < bytes.len() && matches!(bytes[start], b' ' | 9 | 10 | 12 | 13) {
-+    while start < bytes.len() && matches!(bytes[start], b' ' | 9 | 10 | 11 | 12 | 13) {
-         start += 1;
+@@ -464,3 +464,3 @@
+         }
+-        Some(id)
++        None
+     } else {
