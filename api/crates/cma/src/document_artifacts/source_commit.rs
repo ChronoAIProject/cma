@@ -6,9 +6,8 @@ use super::{
     reclamation_slots,
 };
 use crate::store::transaction_terminal::GuardedTerminal as _;
-use crate::store::{
-    commit_transaction, is_confirmed_body_retry, is_duplicate_key, start_transaction, CommitOutcome,
-};
+use crate::store::{commit_transaction, is_confirmed_body_retry, start_transaction, CommitOutcome};
+use cma_kit_mongo::transactions::is_duplicate_key;
 use layer2_core::document_artifacts::{
     digest, DocumentError, DocumentSourceFence, DocumentSourceReservation, DocumentSourceWrite,
     StoredDocument,
