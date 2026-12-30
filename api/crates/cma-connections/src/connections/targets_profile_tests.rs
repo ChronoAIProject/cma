@@ -8,15 +8,17 @@ use layer2_core::{
     profiles::{
         EnvironmentVariable, InMemoryProfileStore, ModelAccess, ProfileCapacityBounds,
         ProfileVisibility, PublicValueScanError, PublicValueScanner, SandboxProfile,
+        SandboxProfileRef, SandboxProfileStore,
     },
     sandbox::{store::InMemorySandboxStore, SandboxPolicy},
 };
 
 use super::{
     launch_tests::LaunchLookup, resource_tests::ResourceReads, Caller, Capability, ConnectionError,
-    ConnectionTarget, ConnectionTargets, SandboxPolicySource, SandboxProfileContent,
-    SandboxProfileRef, SandboxProfileStore, ServiceId, StoredConnectionTargets, SubjectId,
+    ConnectionTarget, ConnectionTargets, SandboxPolicySource, SandboxProfileContent, ServiceId,
+    StoredConnectionTargets, SubjectId,
 };
+use crate::{ConnectionProfileFacts, ConnectionProfileLookup};
 
 const NOW: &str = "2026-12-30T00:00:00Z";
 
@@ -42,6 +44,37 @@ impl SandboxPolicySource for PolicyReads {
             baseline_services: vec![ServiceId::new("api-baseline")],
             ..SandboxPolicy::default()
         })
+    }
+}
+
+#[async_trait::async_trait]
+impl ConnectionProfileLookup for InMemoryProfileStore {
+    async fn profile(
+        &self,
+        id: &SandboxProfileId,
+    ) -> Result<Option<ConnectionProfileFacts>, ConnectionError> {
+        Ok(self
+            .sandbox_profile(id)
+            .await
+            .unwrap()
+            .map(|profile| ConnectionProfileFacts {
+                id: profile.id,
+                owner: profile.owner,
+                public: profile.visibility == ProfileVisibility::Public,
+                retired: profile.retired_at.is_some(),
+            }))
+    }
+
+    async fn revision(
+        &self,
+        id: &SandboxProfileId,
+        revision: u32,
+    ) -> Result<Option<SandboxProfileContent>, ConnectionError> {
+        Ok(self
+            .sandbox_profile_revision(id, revision)
+            .await
+            .unwrap()
+            .map(|revision| revision.content))
     }
 }
 

@@ -20,6 +20,7 @@ use crate::{
 mod credential_prerequisite;
 pub(crate) use credential_prerequisite::credential_prerequisite;
 mod launch_targets;
+mod profile_targets;
 mod runtime_subscription;
 pub(crate) use runtime_subscription::runtime_subscriptions;
 mod target_resources;

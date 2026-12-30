@@ -6,13 +6,13 @@ use cma_types::{
     WorkspaceId,
 };
 use layer2_core::{
-    profiles::{ProfileVisibility, SandboxProfileContent, SandboxProfileRef, SandboxProfileStore},
+    profiles::{SandboxProfileContent, SandboxProfileRef},
     sandbox::{agent_access::AgentAccessError, store::AgentProvenanceStore, SandboxPolicySource},
 };
 
 use serde::{Deserialize, Serialize};
 
-use super::{browser::ConnectionError, ConnectionResourceLookup};
+use super::{browser::ConnectionError, ConnectionProfileLookup, ConnectionResourceLookup};
 use crate::github::GitHubBindingFacts;
 use crate::rules::{self, LaunchGrantSource, TargetCapability};
 
@@ -89,7 +89,7 @@ pub trait ConnectionLaunchLookup: Send + Sync {
 pub struct StoredConnectionTargets {
     pub sandbox_model: Arc<dyn ConnectionSandboxStore>,
     pub resources: Arc<dyn ConnectionResourceLookup>,
-    pub sandbox_profiles: Arc<dyn SandboxProfileStore>,
+    pub sandbox_profiles: Arc<dyn ConnectionProfileLookup>,
     pub launches: Arc<dyn ConnectionLaunchLookup>,
     pub policy: Arc<dyn SandboxPolicySource>,
 }
@@ -200,25 +200,23 @@ impl ConnectionTargets for StoredConnectionTargets {
             ConnectionTarget::SandboxProfile { profile } => {
                 let visible = self
                     .sandbox_profiles
-                    .sandbox_profile(&profile.id)
-                    .await
-                    .map_err(|_| ConnectionError::Unavailable)?
+                    .profile(&profile.id)
+                    .await?
                     .filter(|profile| {
                         rules::visible_target(
                             profile.owner.as_str(),
                             caller.subject.as_str(),
-                            profile.retired_at.is_none(),
-                            profile.visibility == ProfileVisibility::Public,
+                            !profile.retired,
+                            profile.public,
                         )
                     })
                     .ok_or(ConnectionError::NotFound)?;
                 let revision = self
                     .sandbox_profiles
-                    .sandbox_profile_revision(&visible.id, profile.revision)
-                    .await
-                    .map_err(|_| ConnectionError::Unavailable)?
+                    .revision(&visible.id, profile.revision)
+                    .await?
                     .ok_or(ConnectionError::NotFound)?;
-                self.profile_services(&revision.content).await
+                self.profile_services(&revision).await
             }
             ConnectionTarget::Sandbox { id } => self.sandbox(caller, id).await,
             ConnectionTarget::Workspace { id } => {
