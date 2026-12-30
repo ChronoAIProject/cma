@@ -1,6 +1,6 @@
 --- a/src/home_restore_custody.rs
 +++ b/src/home_restore_custody.rs
-@@ -35,3 +35,3 @@
+@@ -33,3 +33,3 @@
      match (attested, observed) {
 -        (Some(attested), Some(observed)) => attested == observed,
 +        (Some(attested), Some(observed)) => true,

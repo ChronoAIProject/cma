@@ -1,6 +1,12 @@
 --- a/src/home_custody_spec.rs
 +++ b/src/home_custody_spec.rs
-@@ -19,3 +19,2 @@
-             &&& r.name@ == o.name@
--            &&& r.uid@ == o.uid@
-             &&& r.sandbox_name is Some ==> (o.sandbox_name is Some
+@@ -15,3 +15,3 @@
+ ) -> bool {
+-    result == match (recorded, observed) {
++    (match (recorded, observed) {
+         (None, _) => true,
+@@ -24,3 +24,3 @@
+         (Some(_), None) => false,
+-    }
++    }) ==> result
+ }

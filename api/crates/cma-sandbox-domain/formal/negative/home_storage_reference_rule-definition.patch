@@ -1,8 +1,12 @@
 --- a/src/home_custody_spec.rs
 +++ b/src/home_custody_spec.rs
-@@ -33,4 +33,3 @@
-         Some(name) => storage@.len() == name@.len() + 5
--            && storage@.take(5) =~= seq![b'h', b'o', b'm', b'e', b'-']
--            && forall |i: int| 0 <= i < name@.len() ==> #[trigger] name@[i] == storage@[i + 5],
-+            && storage@.take(5) =~= seq![b'h', b'o', b'm', b'e', b'-'],
-     }
+@@ -30,3 +30,3 @@
+ ) -> bool {
+-    result == match assigned {
++    (match assigned {
+         None => false,
+@@ -35,3 +35,3 @@
+             && forall |i: int| 0 <= i < name@.len() ==> #[trigger] name@[i] == storage@[i + 5],
+-    }
++    }) ==> result
+ }

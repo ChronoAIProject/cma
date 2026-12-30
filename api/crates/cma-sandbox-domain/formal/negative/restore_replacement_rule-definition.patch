@@ -1,8 +1,7 @@
 --- a/src/home_restore_custody_spec.rs
 +++ b/src/home_restore_custody_spec.rs
-@@ -6,4 +6,3 @@
- ) -> bool {
--    let bound_to_generation = attested is Some && observed is Some
--        && attested->0@ == observed->0@;
-+    let bound_to_generation = attested is Some && observed is Some;
-     !result == ((evidence is Present || evidence is Unbound) && !bound_to_generation)
+@@ -8,3 +8,3 @@
+         && attested->0@ == observed->0@;
+-    !result == ((evidence is Present || evidence is Unbound) && !bound_to_generation)
++    !result ==> ((evidence is Present || evidence is Unbound) && !bound_to_generation)
+ }
