@@ -1,6 +1,6 @@
 //! Bounds, lineage, and storage evidence required by Agent log readers.
 
-use runtime_proofs::proof;
+use runtime_proofs::*;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -1403,7 +1403,8 @@ pub fn publication_field_allowed(key: &str, shadows_canonical: bool) -> bool {
                 && bytes@[8] == namespace[8] && bytes@[9] == namespace[9]);
             assert(log_field);
         }
-        assert(log_field == (bytes@.len() >= 10 && bytes@.subrange(0, 10) == namespace));
+        assert(bytes@ == key.spec_bytes());
+        assert(log_field == (key.spec_bytes().len() >= 10 && key.spec_bytes().subrange(0, 10) == namespace));
     }
     let reserved_identity = key == "_id";
     let reserved_schema = key == "document_schema_version";
@@ -1413,7 +1414,12 @@ pub fn publication_field_allowed(key: &str, shadows_canonical: bool) -> bool {
         assert(reserved_schema == (key@ == "document_schema_version"@));
         assert(operator == (key.spec_bytes().len() > 0 && key.spec_bytes()[0] == 36u8));
     }
-    !(shadows_canonical || reserved_identity || reserved_schema || operator || log_field)
+    let allowed =
+        !(shadows_canonical || reserved_identity || reserved_schema || operator || log_field);
+    proof! {
+        assert(publication_field_authority(key, shadows_canonical, allowed));
+    }
+    allowed
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

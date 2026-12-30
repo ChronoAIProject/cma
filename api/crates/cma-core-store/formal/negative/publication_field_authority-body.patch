@@ -1,7 +1,7 @@
 --- a/src/agent_log_reader_rules.rs
 +++ b/src/agent_log_reader_rules.rs
-@@ -1415,3 +1415,3 @@
+@@ -1421,3 +1421,3 @@
      }
--    !(shadows_canonical || reserved_identity || reserved_schema || operator || log_field)
-+    !(shadows_canonical || reserved_identity || reserved_schema || operator || !log_field)
+-    allowed
++    !allowed
  }
