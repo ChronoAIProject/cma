@@ -229,7 +229,8 @@ impl MongoSandboxStore {
             let lease =
                 bson::deserialize_from_bson(row.get("op_lease").ok_or_else(conflict)?.clone())
                     .map_err(|error| corrupt(error.to_string()))?;
-            let credential_renewal = ReviveCredentialRenewal::admitted(&row, &sandbox)?;
+            let credential_renewal =
+                ReviveCredentialRenewal::admitted(&row, &sandbox).map_err(ApplyError::Domain)?;
             let tombstones = match row.get("op_revive_dispatch") {
                 Some(value) => {
                     decode_revive_dispatch(value)

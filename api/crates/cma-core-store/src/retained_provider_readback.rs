@@ -16,9 +16,10 @@ pub mod rules;
 pub use rules::ExpectedProviderPermit;
 use rules::{
     dispatched_loss_rollback_matches, loss_rollback_path, provider_permit_matches,
-    retained_provider_counters_match, revive_publication_matches, unlaunched_loss_rollback_matches,
-    DispatchedLossRollback, ExpectedRevivePublication, LossRollbackPath, PermitAction,
-    ProviderPermit, RevivePublication, StoredCounter, UnlaunchedLossRollback,
+    retained_provider_counters_match, revive_credential_generation_matches,
+    revive_publication_matches, unlaunched_loss_rollback_matches, DispatchedLossRollback,
+    ExpectedRevivePublication, LossRollbackPath, PermitAction, ProviderPermit, RevivePublication,
+    StoredCounter, UnlaunchedLossRollback,
 };
 
 /// The boot and payload that are authorized to receive one retained reopen.
@@ -42,6 +43,63 @@ pub fn encode_revive_dispatch(dispatch: &ReviveBatchDispatch) -> Result<Bson, bs
 // formal: blocked — Decode the original strict dispatch shape. | BSON and Serde codecs | retained_provider_readback::retained_revive_dispatch_preserves_the_bson_record
 pub fn decode_revive_dispatch(value: &Bson) -> Result<ReviveBatchDispatch, bson::error::Error> {
     bson::deserialize_from_bson(value.clone())
+}
+
+/// The committed generation and scope of the credential renewal for a Revive.
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReviveCredentialRenewal {
+    generation: u64,
+    scope_sha256: String,
+}
+
+impl ReviveCredentialRenewal {
+    // formal: blocked — Read the optional BSON renewal and compare its generation before calculating scope. | BSON and Sandbox aggregates | retained_provider_readback::revive_credential_generation_requires_the_exact_successor
+    pub fn admitted(row: &Document, sandbox: &Sandbox) -> Result<Option<u64>, SandboxStoreError> {
+        let Some(value) = row
+            .get("op_revive_credential_renewal")
+            .filter(|value| *value != &Bson::Null)
+        else {
+            return Ok(None);
+        };
+        let renewal: Self = bson::deserialize_from_bson(value.clone())
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        if !revive_credential_generation_matches(
+            sandbox.credential.key_generation,
+            renewal.generation,
+        ) {
+            return Err(SandboxStoreError::Conflict);
+        }
+        retained_text(
+            Some(&renewal.scope_sha256),
+            &Self::scope_fingerprint(sandbox)?,
+        )
+        .map_err(|()| SandboxStoreError::Conflict)?;
+        Ok(Some(renewal.generation))
+    }
+
+    // formal: blocked — Preserve domain generation selection and the stored scope identity. | Sandbox aggregates and profile serializer | retained_provider_readback::revive_credential_generation_requires_the_exact_successor
+    pub fn for_next_generation(sandbox: &Sandbox) -> Result<Self, SandboxStoreError> {
+        Ok(Self {
+            generation: sandbox
+                .credential
+                .next_generation()
+                .ok_or(SandboxStoreError::Conflict)?,
+            scope_sha256: Self::scope_fingerprint(sandbox)?,
+        })
+    }
+
+    // formal: blocked — Encode the existing domain scope tuple. | Profile serializer and Sandbox aggregates | retained_provider_readback::revive_credential_generation_requires_the_exact_successor
+    fn scope_fingerprint(sandbox: &Sandbox) -> Result<String, SandboxStoreError> {
+        let credential = &sandbox.credential;
+        layer2_core::profiles::content_digest(&(
+            &credential.source,
+            credential.effective_reaches(),
+            credential.selected_connection(),
+            credential.service_access_generation_floor(),
+        ))
+        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))
+    }
 }
 
 /// Qualify the persisted dispatch against the retained source and publication request.

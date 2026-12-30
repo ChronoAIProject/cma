@@ -396,3 +396,15 @@ fn settled_loss_rollback_preserves_evidence_paths() {
         assert!(!dispatched_loss_rollback_matches(&wrong));
     }
 }
+
+#[test]
+fn revive_credential_generation_requires_the_exact_successor() {
+    use cma_core_store::retained_provider_readback::rules::revive_credential_generation_matches;
+
+    assert!(revive_credential_generation_matches(7, 8));
+    assert!(!revive_credential_generation_matches(7, 7));
+    assert!(!revive_credential_generation_matches(7, 9));
+    assert!(revive_credential_generation_matches(u64::MAX - 1, u64::MAX));
+    assert!(!revive_credential_generation_matches(u64::MAX, 0));
+    assert!(!revive_credential_generation_matches(u64::MAX, u64::MAX));
+}

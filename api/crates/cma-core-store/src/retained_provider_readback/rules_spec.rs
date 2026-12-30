@@ -79,4 +79,8 @@ verus! {
             && facts.permit_generation < facts.home_generation;
         accepted == (settled_generation && dispatch_matches && predecessor)
     }
+
+    pub open spec fn revive_credential_generation_rule(current: u64, admitted: u64, accepted: bool) -> bool {
+        accepted == (admitted as int == current as int + 1)
+    }
 }

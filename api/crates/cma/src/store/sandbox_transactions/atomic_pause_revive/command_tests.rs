@@ -12,12 +12,12 @@ use layer2_core::sandbox::{Agent, AgentLogKind, AgentStatus, AgentWorkState};
 
 #[test]
 fn revive_credential_renewal_preserves_optional_record_and_identity() {
-    use super::super::ReviveCredentialRenewal;
+    use super::super::{capture_revive_credential_renewal, ReviveCredentialRenewal};
 
     let mut sandbox = MongoSandboxStore::retained_pause_fixture_sandbox();
     sandbox.credential.key_generation = 7;
     sandbox.credential.current = None;
-    let renewal = ReviveCredentialRenewal::capture(&sandbox, 1_000)
+    let renewal = capture_revive_credential_renewal(&sandbox, 1_000)
         .unwrap()
         .unwrap();
     let record = bson::serialize_to_document(&renewal).unwrap();
@@ -25,7 +25,7 @@ fn revive_credential_renewal_preserves_optional_record_and_identity() {
         record.keys().map(String::as_str).collect::<Vec<_>>(),
         ["generation", "scope_sha256"],
     );
-    assert_eq!(record.get_i64("generation"), Ok(8));
+    assert_eq!(record.get_i64("generation").unwrap(), 8);
     assert_eq!(record.get_str("scope_sha256").unwrap().len(), 64);
     assert_eq!(
         ReviveCredentialRenewal::admitted(&doc! {}, &sandbox).unwrap(),
@@ -48,14 +48,14 @@ fn revive_credential_renewal_preserves_optional_record_and_identity() {
     for invalid in [stale, wrong_scope] {
         assert!(matches!(
             ReviveCredentialRenewal::admitted(&doc! {"op_revive_credential_renewal": invalid}, &sandbox),
-            Err(ApplyError::Domain(SandboxStoreError::Conflict))
+            Err(SandboxStoreError::Conflict)
         ));
     }
     let mut unknown = record;
     unknown.insert("unexpected", true);
     assert!(matches!(
         ReviveCredentialRenewal::admitted(&doc! {"op_revive_credential_renewal": unknown}, &sandbox),
-        Err(ApplyError::Domain(SandboxStoreError::Corrupt(_)))
+        Err(SandboxStoreError::Corrupt(_))
     ));
 }
 
