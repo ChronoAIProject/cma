@@ -70,3 +70,26 @@ pub fn same_channel_state(left: ChannelStateFields<'_>, right: ChannelStateField
     }
     true
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ChannelEventFields<'a> {
+    pub operation: &'a str,
+    pub fingerprint: &'a str,
+    pub at: &'a str,
+    pub detached_at: Option<&'a str>,
+    pub predecessor: Option<ChannelBindingIdentity<'a>>,
+}
+
+// Rule — Match the exact immutable event key, fingerprint, times and optional predecessor.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures exact_channel_event_fields_rule(left, right, result)))]
+pub fn same_channel_event_fields(left: ChannelEventFields<'_>, right: ChannelEventFields<'_>) -> bool {
+    left.operation == right.operation
+        && left.fingerprint == right.fingerprint
+        && left.at == right.at
+        && same_optional_stamp(left.detached_at, right.detached_at)
+        && match (left.predecessor, right.predecessor) {
+            (Some(a), Some(b)) => exact_channel_binding(a, b),
+            (None, None) => true,
+            _ => false,
+        }
+}

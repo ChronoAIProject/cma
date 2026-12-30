@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::resource_access::{ResourceAccessSnapshot, ResourceActor, ResourcePolicyFence};
 use crate::sandbox::store::SandboxStoreError;
-use crate::sandbox::AgentCreationProvenance;
+use crate::sandbox::{same_agent_creation_provenance, AgentCreationProvenance};
 
 mod active_rules;
 mod actor_rules;
@@ -136,9 +136,9 @@ impl AgentChannelUsageState {
             .collect()
     }
 
-    // formal: open — The ordered state fields are proved; the complete creation provenance equality is pending. | sandbox::channel_usage::same_retained_state
+    // formal: core — Compare canonical creation provenance and all ordered state fields. | sandbox::channel_usage::state_equality::same_channel_state
     pub(in crate::sandbox) fn same_retained_state(&self, other: &Self) -> bool {
-        self.creation == other.creation
+        same_agent_creation_provenance(&self.creation, &other.creation)
             && state_equality::same_channel_state(
                 self.retained_fields(&self.retained_active()),
                 other.retained_fields(&other.retained_active()),
@@ -248,6 +248,30 @@ pub struct ChannelUsageEvent {
 }
 
 impl ChannelUsageEvent {
+    // formal: no decision — Borrow every text field and the optional predecessor of this receipt.
+    fn retained_event_fields(&self) -> state_equality::ChannelEventFields<'_> {
+        state_equality::ChannelEventFields {
+            operation: &self.operation_id,
+            fingerprint: &self.fingerprint,
+            at: &self.at,
+            detached_at: self.detached_at.as_deref(),
+            predecessor: self.predecessor.as_ref().map(ChannelBindingReference::identity),
+        }
+    }
+
+    // formal: core — Compare exact receipt fields, actor, reason, change, and both retained states. | sandbox::channel_usage::state_equality::same_channel_event_fields
+    pub fn same_retained_event(&self, other: &Self) -> bool {
+        state_equality::same_channel_event_fields(
+            self.retained_event_fields(),
+            other.retained_event_fields(),
+        )
+            && actor_rules::same_channel_actor(&self.actor, &other.actor)
+            && event_rules::same_channel_reason(self.reason, other.reason)
+            && event_rules::same_channel_change(&self.change, &other.change)
+            && self.before.same_retained_state(&other.before)
+            && self.after.same_retained_state(&other.after)
+    }
+
     pub fn validate(&self) -> Result<(), SandboxStoreError> {
         if !digest(&self.operation_id) || !digest(&self.fingerprint) {
             return Err(corrupt());

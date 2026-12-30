@@ -267,6 +267,18 @@ fn channel_commit_selector_and_revision_floor_are_exact() {
         doc! {"_id": event.operation_id},
     );
     assert_eq!(channel_commit_selector("another"), doc! {"_id": "another"});
+    assert!(event.same_retained_event(&event.clone()));
+    let mut changed = event.clone();
+    changed.at = "2026-09-05T00:02:00Z".into();
+    assert!(!event.same_retained_event(&changed));
+    let mut changed = event.clone();
+    changed.before.creation.owner = ResourceOwner::Organization {
+        subject: SubjectId::new("fixture-owner"),
+    };
+    assert!(!event.same_retained_event(&changed));
+    let mut changed = event.clone();
+    changed.after.last_changed_at = Some("2026-09-05T00:03:00Z".into());
+    assert!(!event.same_retained_event(&changed));
     let committed = event.after;
     assert_eq!(require_channel_commit_state(&committed, &committed), Ok(()));
     let mut later = committed.clone();

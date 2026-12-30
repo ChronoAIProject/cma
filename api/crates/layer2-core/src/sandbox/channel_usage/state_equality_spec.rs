@@ -33,4 +33,17 @@ pub open spec fn exact_channel_state_fields_rule(left: ChannelStateFields, right
         && forall |i: int| 0 <= i < left.active@.len() ==> same_channel_entry(#[trigger] &left.active@[i], &right.active@[i]))
 }
 
+pub open spec fn exact_channel_event_fields_rule(
+    left: ChannelEventFields, right: ChannelEventFields, result: bool,
+) -> bool {
+    let same_predecessor = match (left.predecessor, right.predecessor) {
+        (Some(a), Some(b)) => same_channel_binding(a, b),
+        (None, None) => true,
+        _ => false,
+    };
+    result == ((left.operation@, left.fingerprint@, left.at@, channel_optional_stamp(left.detached_at))
+        == (right.operation@, right.fingerprint@, right.at@, channel_optional_stamp(right.detached_at))
+        && same_predecessor)
+}
+
 }

@@ -1,5 +1,8 @@
 use super::{AgentProvenanceSnapshot, Page, PageRequest, SandboxStoreError, MAX_PAGE_SIZE};
-use crate::{sandbox::channel_usage::*, AgentId};
+use crate::{
+    sandbox::{channel_usage::*, same_agent_creation_provenance},
+    AgentId,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentChannelUsageSnapshot {
@@ -11,7 +14,10 @@ pub struct AgentChannelUsageSnapshot {
 impl AgentChannelUsageSnapshot {
     pub fn validate(&self, id: &AgentId) -> Result<(), SandboxStoreError> {
         self.state.validate()?;
-        if self.state.creation != self.provenance.creation_provenance(id)? {
+        if !same_agent_creation_provenance(
+            &self.state.creation,
+            &self.provenance.creation_provenance(id)?,
+        ) {
             return Err(SandboxStoreError::Corrupt(
                 "channel usage creation identity changed".into(),
             ));
@@ -76,7 +82,9 @@ pub fn channel_usage_page(
     let mut previous = if let Some(predecessor) = window.predecessor {
         let event = preceding.ok_or_else(corrupt)?;
         event.validate()?;
-        if event.after.revision != predecessor || event.after.creation != snapshot.state.creation {
+        if event.after.revision != predecessor
+            || !same_agent_creation_provenance(&event.after.creation, &snapshot.state.creation)
+        {
             return Err(corrupt());
         }
         event.after.clone()

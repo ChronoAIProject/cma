@@ -57,7 +57,10 @@ impl ChannelUsageMutation {
         snapshot: &AgentProvenanceSnapshot,
     ) -> Result<(), SandboxStoreError> {
         self.validate()?;
-        if snapshot.creation_provenance(&self.creation.agent_id)? != self.creation
+        if !same_agent_creation_provenance(
+            &snapshot.creation_provenance(&self.creation.agent_id)?,
+            &self.creation,
+        )
             || !policy_rules::same_channel_policy_fence(
                 observe_channel_policy(&snapshot.resource),
                 policy_rules::ChannelPolicyFence {
@@ -75,7 +78,7 @@ impl ChannelUsageMutation {
         event.validate()?;
         if event.operation_id != self.operation_id()
             || event.fingerprint != self.fingerprint()
-            || event.before.creation != self.creation
+            || !same_agent_creation_provenance(&event.before.creation, &self.creation)
             || event.before.revision != self.expected_revision
             || !actor_rules::same_channel_actor(&event.actor, &self.actor)
             || !event_rules::same_channel_change(&event.change, &self.change)
@@ -106,7 +109,9 @@ pub fn plan_channel_usage(
         return Err(SandboxStoreError::Conflict);
     }
     before.validate()?;
-    if before.creation != request.creation || before.revision != request.expected_revision {
+    if !same_agent_creation_provenance(&before.creation, &request.creation)
+        || before.revision != request.expected_revision
+     {
         return Err(SandboxStoreError::Conflict);
     }
     let after = apply(

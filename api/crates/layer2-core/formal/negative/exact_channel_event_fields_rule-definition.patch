@@ -1,0 +1,7 @@
+--- a/src/sandbox/channel_usage/state_equality_spec.rs
++++ b/src/sandbox/channel_usage/state_equality_spec.rs
+@@ -43,3 +43,3 @@
+     };
+-    result == ((left.operation@, left.fingerprint@, left.at@, channel_optional_stamp(left.detached_at))
++    result == ((left.operation@, left.fingerprint@, right.at@, channel_optional_stamp(left.detached_at))
+         == (right.operation@, right.fingerprint@, right.at@, channel_optional_stamp(right.detached_at))

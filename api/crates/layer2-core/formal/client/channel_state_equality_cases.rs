@@ -1,5 +1,6 @@
 use layer2_core::sandbox::channel_usage::{
-    same_active_channel, same_channel_state, same_optional_stamp, ChannelActiveEntry,
+    same_active_channel, same_channel_event_fields, same_channel_state, same_optional_stamp,
+    ChannelActiveEntry, ChannelEventFields,
     ChannelBindingIdentity, ChannelStateFields,
 };
 use vstd::prelude::*;
@@ -64,6 +65,39 @@ pub fn check_exact_channel_state_fields() {
     let reordered = same_channel_state(equal_left, wrong_order);
     let changed = same_channel_state(equal_left, wrong_time);
     assert(exact && !reordered && !changed); // checks exact_channel_state_fields_rule with check_exact_channel_state_fields in sandbox::store::memory::agent_admission_tests::channel_usage::channel_usage_history_checks_hidden_lookahead_gaps_and_latest_summary
+}
+
+pub fn check_exact_channel_event_fields() {
+    let predecessor = ChannelBindingIdentity {
+        binding: "original", bridge: "bridge", partition: "partition", generation: 1, previous: None,
+    };
+    let kept = ChannelEventFields {
+        operation: "operation", fingerprint: "fingerprint", at: "original-time",
+        detached_at: Some("original-time"), predecessor: Some(predecessor),
+    };
+    let identical = ChannelEventFields {
+        operation: "operation", fingerprint: "fingerprint", at: "original-time",
+        detached_at: Some("original-time"), predecessor: Some(predecessor),
+    };
+    let later = ChannelEventFields {
+        operation: "operation", fingerprint: "fingerprint", at: "later",
+        detached_at: Some("original-time"), predecessor: Some(predecessor),
+    };
+    let foreign = ChannelEventFields {
+        operation: "operation", fingerprint: "fingerprint", at: "original-time",
+        detached_at: Some("original-time"),
+        predecessor: Some(ChannelBindingIdentity { generation: 2, ..predecessor }),
+    };
+    let equal = same_channel_event_fields(kept, identical);
+    let different_time = same_channel_event_fields(ChannelEventFields {
+        operation: "operation", fingerprint: "fingerprint", at: "original-time",
+        detached_at: Some("original-time"), predecessor: Some(predecessor),
+    }, later);
+    let changed_predecessor = same_channel_event_fields(ChannelEventFields {
+        operation: "operation", fingerprint: "fingerprint", at: "original-time",
+        detached_at: Some("original-time"), predecessor: Some(predecessor),
+    }, foreign);
+    assert(equal && !different_time && !changed_predecessor); // checks exact_channel_event_fields_rule with check_exact_channel_event_fields in sandbox::store::memory::agent_admission_tests::channel_usage::channel_usage_concurrent_retry_and_later_replay_keep_exact_original_event
 }
 
 }
