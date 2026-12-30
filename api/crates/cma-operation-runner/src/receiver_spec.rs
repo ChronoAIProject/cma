@@ -1,3 +1,5 @@
+use cma_sandbox_domain::lease::lease_facts;
+
 verus! {
 
 pub open spec fn provisioning_create_result(kind: MajorOpKind, phase: OpExecPhase, result: bool) -> bool {
@@ -7,8 +9,10 @@ pub open spec fn provisioning_create_result(kind: MajorOpKind, phase: OpExecPhas
 
 pub open spec fn provisioning_readback_result(parent: &str, pinned: &ActiveOpLease, observed_parent: &str,
     observed: &ActiveOpLease, result: bool) -> bool {
-    result <==> (parent@, pinned.op_id@, pinned.op_kind, pinned.op_fence, pinned.phase, pinned.owner_member@)
-        == (observed_parent@, observed.op_id@, observed.op_kind, observed.op_fence, observed.phase, observed.owner_member@)
+    let expected = lease_facts(pinned);
+    let actual = lease_facts(observed);
+    result <==> (parent@, expected.0, expected.1, expected.2, expected.7, expected.4)
+        == (observed_parent@, actual.0, actual.1, actual.2, actual.7, actual.4)
 }
 
 pub open spec fn receiver_grant_matches_result(sandbox: &str, custody: ReceiverGrantCustody<'_>,

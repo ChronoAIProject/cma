@@ -28,12 +28,14 @@ pub fn provisioning_readback(
     observed_parent: &str,
     observed: &ActiveOpLease,
 ) -> bool {
+    let expected = pinned.observe();
+    let actual = observed.observe();
     observed_parent == parent
-        && observed.op_id.as_str() == pinned.op_id.as_str()
-        && observed.op_kind as u8 == pinned.op_kind as u8
-        && observed.op_fence == pinned.op_fence
-        && observed.phase as u8 == pinned.phase as u8
-        && observed.owner_member.as_str() == pinned.owner_member.as_str()
+        && actual.id == expected.id
+        && actual.kind as u8 == expected.kind as u8
+        && actual.fence == expected.fence
+        && actual.phase as u8 == expected.phase as u8
+        && actual.owner == expected.owner
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

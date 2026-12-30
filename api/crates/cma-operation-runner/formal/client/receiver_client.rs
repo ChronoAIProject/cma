@@ -5,7 +5,7 @@ use cma_operation_runner::receiver::{
     receiver_challenge_admission, receiver_grant_matches, receiver_operation_expiry, receiver_remaining_ms, receiver_retry_batch, require_retryable, retirement_grace_elapsed, retirement_timer_action, takeover_read,
     DrainCause, DrainRevocation, HandoffFailure, PresentReceiver, ReceiverChallenge, ReceiverGrantCustody, ReceiverGrantObservation, ReceiverIdentity, ReviveFrom, TakeoverTarget,
 };
-use cma_sandbox_domain::{lease::{ActiveOpLease, OpExecPhase}, ownership::OwnershipError};
+use cma_sandbox_domain::{lease::{lease_facts, ActiveOpLease, OpExecPhase}, ownership::OwnershipError};
 
 verus! {
 
@@ -25,9 +25,11 @@ pub fn check_provisioning_readback(parent: &str, pinned: &ActiveOpLease, observe
     let same = provisioning_readback("sandbox", pinned, "sandbox", pinned);
     assert(same);
     let result = provisioning_readback(parent, pinned, observed_parent, observed);
-    assert(result == (observed_parent@ == parent@ && observed.op_id@ == pinned.op_id@
-        && observed.op_kind == pinned.op_kind && observed.op_fence == pinned.op_fence
-        && observed.phase == pinned.phase && observed.owner_member@ == pinned.owner_member@));
+    let ghost expected = lease_facts(pinned);
+    let ghost actual = lease_facts(observed);
+    assert(result == (observed_parent@ == parent@ && actual.0 == expected.0
+        && actual.1 == expected.1 && actual.2 == expected.2
+        && actual.7 == expected.7 && actual.4 == expected.4));
 }
 
 pub fn check_receiver_grant_matches(sandbox: &str, custody: ReceiverGrantCustody<'_>, grant: ReceiverGrantObservation<'_>) {
