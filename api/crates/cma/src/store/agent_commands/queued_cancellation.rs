@@ -14,7 +14,6 @@ use crate::store::sandbox_mongo::{
 };
 
 pub(in crate::store) mod apply;
-#[path = "../../../../cma-core-store/src/queued_cancellation_fence.rs"]
 pub(super) mod fences;
 
 pub(super) async fn run(

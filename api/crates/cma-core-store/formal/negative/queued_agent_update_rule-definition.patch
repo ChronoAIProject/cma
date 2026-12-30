@@ -1,0 +1,7 @@
+--- a/src/queued_cancellation_fence/rules_spec.rs
++++ b/src/queued_cancellation_fence/rules_spec.rs
+@@ -4,3 +4,3 @@
+             AgentUpdate::Prepared(update) => prepared == Some(update),
+-            AgentUpdate::AddFence => prepared.is_none(),
++            AgentUpdate::AddFence => true,
+         }

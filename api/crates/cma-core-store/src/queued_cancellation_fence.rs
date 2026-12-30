@@ -1,106 +1,94 @@
-use layer2_core::sandbox::agent_io::{
-    validate_command_reservation_policy, AdmittedAgentCommand, CommandLedgerError,
-    QueuedCancellationReservation,
-};
-use layer2_core::sandbox::{Agent, Sandbox};
-use mongodb::{
-    bson::{doc, Bson, Document},
-    ClientSession,
+//! Build and apply the original command cancellation fences in resource order.
+
+use cma_kit_mongo::signed;
+use layer2_core::sandbox::agent_io::{AdmittedAgentCommand, CommandLedgerError};
+use mongodb::bson::{doc, Bson, Document};
+
+use crate::{
+    command_reservation_fence::rules::write_matched,
+    targeted_control_fence::{fence_resources, rules::ResourceFence},
 };
 
-use super::super::ApplyError;
-use crate::store::sandbox_mongo::{signed, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION};
+pub mod rules;
 
-pub(in crate::store::agent_commands) async fn current_with_observation(
-    store: &MongoSandboxStore,
-    request: &QueuedCancellationReservation,
-    session: &mut ClientSession,
-    matches: impl FnOnce(&Agent, &Sandbox) -> bool,
-) -> Result<Option<(Agent, Sandbox, Document)>, ApplyError> {
-    store
-        .bindings
-        .conversation_authority(request.command.binding.as_ref(), session)
-        .await?;
-    let (row, agent, parent, policy_row, _) = super::super::control_resources::read(
-        store,
-        &request.command.envelope.agent_id,
-        None,
-        session,
-    )
-    .await?;
-    request.validate_current_identity(&agent, &parent)?;
-    if !matches(&agent, &parent) {
-        return Ok(None);
-    }
-    let policy = policy_row
-        .as_ref()
-        .map(crate::store::resource_access::read_inventory_policy)
-        .transpose()
-        .map_err(|_| CommandLedgerError::Corrupt)?;
-    validate_command_reservation_policy(&request.command, &parent, policy.as_ref())?;
-    Ok(Some((agent, parent, row)))
+use rules::{agent_update_plan, AgentUpdate};
+
+pub struct Rows<'a> {
+    pub agent: &'a str,
+    pub agent_revision: u64,
+    pub agent_created_at: &'a str,
+    pub sandbox: &'a str,
+    pub sandbox_revision: u64,
+    pub sandbox_created_at: &'a str,
+    pub schema_version: i64,
 }
 
-pub(in crate::store::agent_commands) async fn resources(
-    store: &MongoSandboxStore,
-    agent: &Agent,
-    parent: &Sandbox,
+#[derive(Debug)]
+pub enum WriteError<E> {
+    Ledger(CommandLedgerError),
+    Driver(E),
+}
+
+// formal: core — Build the legacy resource filters and require one acknowledged match per ordered write. | queued_cancellation_fence::rules::agent_update_plan
+pub async fn resources<E>(
+    rows: Rows<'_>,
     agent_update: Option<Document>,
-    session: &mut ClientSession,
-) -> Result<(), ApplyError> {
-    // Both supported Agent envelopes were decoded in this same transaction.
-    // The Sandbox retains its own format; adoption must not disable cancellation.
-    let fence = || doc! { "$inc": { "agent_command_admission_fence": 1_i64 } };
-    for (collection, id, revision, created_at, version_filter, update) in [
-        (
-            &store.agents,
-            agent.id.as_str(),
-            agent.revision,
-            &agent.created_at,
-            Bson::Document(doc! { "$in": [1_i64, 2_i64] }),
-            agent_update.unwrap_or_else(fence),
-        ),
-        (
-            &store.sandboxes,
-            parent.id.as_str(),
-            parent.revision,
-            &parent.created_at,
-            Bson::Int64(DOCUMENT_SCHEMA_VERSION),
-            fence(),
-        ),
-    ] {
-        let revision =
-            signed(revision, "resource revision").map_err(|_| CommandLedgerError::Corrupt)?;
-        let filter = crate::store::work_schema::for_collection(
-            collection,
-            doc! {
-                "_id": id,
-                "document_schema_version": version_filter,
-                "revision": revision,
-                "record.created_at": created_at,
-            },
-        );
-        let changed = collection
-            .update_one(filter, update)
-            .session(&mut *session)
-            .await?;
-        if changed.matched_count != 1 {
-            return Err(CommandLedgerError::Conflict.into());
+    mut write: impl AsyncFnMut(ResourceFence, Document, Document) -> Result<u64, E>,
+) -> Result<(), WriteError<E>> {
+    let mut pending = agent_update;
+    fence_resources(async |resource| {
+        let fence = || doc! { "$inc": { "agent_command_admission_fence": 1_i64 } };
+        let (id, revision, created_at, version, update) = match resource {
+            ResourceFence::Agent => (
+                rows.agent,
+                rows.agent_revision,
+                rows.agent_created_at,
+                Bson::Document(doc! { "$in": [1_i64, 2_i64] }),
+                match agent_update_plan(pending.take()) {
+                    AgentUpdate::Prepared(update) => update,
+                    AgentUpdate::AddFence => fence(),
+                },
+            ),
+            ResourceFence::Sandbox => (
+                rows.sandbox,
+                rows.sandbox_revision,
+                rows.sandbox_created_at,
+                Bson::Int64(rows.schema_version),
+                fence(),
+            ),
+        };
+        let revision = signed(revision, "resource revision")
+            .map_err(|_| WriteError::Ledger(CommandLedgerError::Corrupt))?;
+        let filter = doc! {
+            "_id": id,
+            "document_schema_version": version,
+            "revision": revision,
+            "record.created_at": created_at,
+        };
+        let count = write(resource, filter, update)
+            .await
+            .map_err(WriteError::Driver)?;
+        if !write_matched(count) {
+            return Err(WriteError::Ledger(CommandLedgerError::Conflict));
         }
-    }
-    Ok(())
+        Ok(())
+    })
+    .await
 }
 
-pub(in crate::store::agent_commands) async fn source(
-    store: &MongoSandboxStore,
+// formal: blocked — mongodb::bson::doc! constructs the original source fence after signed conversion in cma-kit-mongo.
+pub fn source_filter(
     response: &AdmittedAgentCommand,
-    session: &mut ClientSession,
-) -> Result<(), ApplyError> {
+    schema_version: i64,
+) -> Result<(Document, Document), CommandLedgerError> {
     let revision = signed(response.revision, "source command revision")
         .map_err(|_| CommandLedgerError::Corrupt)?;
-    let changed = store.agent_commands.update_one(doc! {"_id": response.receipt.envelope.command_id.as_str(), "document_schema_version": DOCUMENT_SCHEMA_VERSION, "revision": revision}, doc! {"$inc": {"queued_cancellation_fence": 1_i64}}).session(session).await?;
-    if changed.matched_count != 1 {
-        return Err(CommandLedgerError::Conflict.into());
-    }
-    Ok(())
+    Ok((
+        doc! {
+            "_id": response.receipt.envelope.command_id.as_str(),
+            "document_schema_version": schema_version,
+            "revision": revision,
+        },
+        doc! {"$inc": {"queued_cancellation_fence": 1_i64}},
+    ))
 }
