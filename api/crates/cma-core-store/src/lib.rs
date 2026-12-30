@@ -21,6 +21,7 @@ pub mod conversation_reopen_fence;
 pub mod conversation_terminal_text;
 pub mod legacy_finalization;
 pub mod queued_cancellation_fence;
+pub mod queued_input_edit;
 pub mod retirement_archive;
 pub mod retirement_command_settlement;
 pub mod rules;
