@@ -32,3 +32,51 @@ fn create_claim_guard_requires_original_identity() {
         assert!(!claim_guard_matches(foreign, observed()));
     }
 }
+
+#[test]
+fn only_executing_provision_recovers_the_initial_home() {
+    use cma_core_store::sandbox_storage::executing_home_recovery::rules::{
+        initial_home_read, RecoveryOperation, RecoveryPhase,
+    };
+    assert!(initial_home_read(
+        RecoveryOperation::Provision,
+        RecoveryPhase::Executing
+    ));
+    assert!(!initial_home_read(
+        RecoveryOperation::Provision,
+        RecoveryPhase::Other
+    ));
+    assert!(!initial_home_read(
+        RecoveryOperation::Other,
+        RecoveryPhase::Executing
+    ));
+}
+
+#[test]
+fn retained_detached_record_wins_before_any_pool_decode() {
+    use cma_core_store::sandbox_storage::executing_home_recovery::rules::{
+        select_home_record, HomeRecord,
+    };
+    assert!(matches!(
+        select_home_record(Some(&17), Some(&29)),
+        HomeRecord::Detached(&17)
+    ));
+    assert!(matches!(
+        select_home_record(None, Some(&29)),
+        HomeRecord::Guard(&29)
+    ));
+    assert!(matches!(
+        select_home_record::<i32>(None, None),
+        HomeRecord::Missing
+    ));
+}
+
+#[test]
+fn pool_recovery_returns_the_exact_guarded_pool() {
+    use cma_core_store::sandbox_storage::executing_home_recovery::rules::recover_guarded_pool;
+    assert_eq!(
+        recover_guarded_pool(true, "pool-original"),
+        Some("pool-original")
+    );
+    assert_eq!(recover_guarded_pool(false, "pool-original"), None);
+}

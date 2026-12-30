@@ -24,3 +24,51 @@ pub fn claim_guard_matches(
         && guard.runtime_generation == operation.runtime_generation
         && guard.claim_key == operation.claim_key
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum RecoveryOperation {
+    Provision,
+    Other,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum RecoveryPhase {
+    Executing,
+    Other,
+}
+
+/// Only an executing Provision operation can recover its initial Home.
+#[cfg_attr(verus_keep_ghost, verus_spec(read => ensures initial_home_read_rule(operation, phase, read)))]
+pub fn initial_home_read(operation: RecoveryOperation, phase: RecoveryPhase) -> bool {
+    matches!(operation, RecoveryOperation::Provision) && matches!(phase, RecoveryPhase::Executing)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum HomeRecord<'a, T> {
+    Detached(&'a T),
+    Guard(&'a T),
+    Missing,
+}
+
+/// The retained detached document has priority over a pool guard.
+#[cfg_attr(verus_keep_ghost, verus_spec(record => ensures home_record_rule(detached, guard, record)))]
+pub fn select_home_record<'a, T>(
+    detached: Option<&'a T>,
+    guard: Option<&'a T>,
+) -> HomeRecord<'a, T> {
+    match (detached, guard) {
+        (Some(row), _) => HomeRecord::Detached(row),
+        (None, Some(row)) => HomeRecord::Guard(row),
+        (None, None) => HomeRecord::Missing,
+    }
+}
+
+/// Retain the original pool exactly when the checked guard permits recovery.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures guarded_pool_rule(qualified, pool, result)))]
+pub fn recover_guarded_pool<T>(qualified: bool, pool: T) -> Option<T> {
+    if qualified {
+        Some(pool)
+    } else {
+        None
+    }
+}
