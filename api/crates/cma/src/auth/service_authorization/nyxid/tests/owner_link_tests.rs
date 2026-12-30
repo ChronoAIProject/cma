@@ -166,6 +166,52 @@ async fn owner_link_only_the_matching_browser_can_start_the_reviewed_consent() {
 }
 
 #[tokio::test]
+async fn owner_link_stays_a_review_page_and_every_confirmation_is_its_own_attempt() {
+    let f = Fixture::new().await;
+    let app = relogin::app(&f);
+    let key = format!("nyxid_ag_{}", random_token());
+    let owner = SubjectId::new("owner");
+    let cookie = f.auth.issue_browser_login(owner).await.unwrap();
+    let input = json!({"target":{"type":"agent","id":"agent"}});
+    let (_, link) = json_request(&app, &key, input).await;
+    let url = link["owner_url"].as_str().unwrap();
+    let (_, confirm) = review(&app, url, &cookie).await;
+    let mut states = BTreeSet::new();
+    for attempts in 1..=2 {
+        let response = visit(&app, url, &cookie, Some((ORIGIN, &confirm))).await;
+        assert_eq!(response.status(), 303);
+        let location = response.headers()[header::LOCATION].to_str().unwrap();
+        let query: BTreeMap<_, _> = Url::parse(location)
+            .unwrap()
+            .query_pairs()
+            .into_owned()
+            .collect();
+        states.insert(query["state"].clone());
+        assert_eq!(f.store.login_attempt_count().await, attempts);
+    }
+    assert_eq!(states.len(), 2);
+}
+
+#[tokio::test]
+async fn owner_link_never_redirects_for_a_target_that_changed_during_the_provider_read() {
+    let f = Fixture::new().await;
+    // The key and the page read the services twice each, and so does the confirmation.
+    let connections = cma_connections::test_support::changing_authorization_fixture(5);
+    let app = relogin::app_with(&f, connections);
+    let key = format!("nyxid_ag_{}", random_token());
+    let owner = SubjectId::new("owner");
+    let cookie = f.auth.issue_browser_login(owner).await.unwrap();
+    let input = json!({"target":{"type":"agent","id":"agent"}});
+    let (_, link) = json_request(&app, &key, input).await;
+    let url = link["owner_url"].as_str().unwrap();
+    let (_, confirm) = review(&app, url, &cookie).await;
+    let response = visit(&app, url, &cookie, Some((ORIGIN, &confirm))).await;
+    assert_eq!(response.status(), 409);
+    assert!(!response.headers().contains_key(header::LOCATION));
+    assert_eq!(visit(&app, url, &cookie, None).await.status(), 409);
+}
+
+#[tokio::test]
 async fn catalog_link_checks_ownership_and_follows_only_ornn() {
     let f = Fixture::new().await;
     f.peer.services.lock().await["services"]

@@ -229,7 +229,16 @@ pub fn repository_target() -> ConnectionTarget {
 
 #[cfg(feature = "test-support")]
 pub fn authorization_fixture() -> Arc<BrowserConnections> {
-    struct OwnerTargets;
+    changing_authorization_fixture(usize::MAX)
+}
+
+/// The Agent stops needing GitHub after `stable_reads` reads of its services.
+#[cfg(feature = "test-support")]
+pub fn changing_authorization_fixture(stable_reads: usize) -> Arc<BrowserConnections> {
+    struct OwnerTargets {
+        reads: AtomicUsize,
+        stable_reads: usize,
+    }
 
     #[async_trait::async_trait]
     impl ConnectionTargets for OwnerTargets {
@@ -241,14 +250,20 @@ pub fn authorization_fixture() -> Arc<BrowserConnections> {
             if caller.subject.as_str() != "owner" || *selected != target() {
                 return Err(ConnectionError::NotFound);
             }
+            let changed = self.reads.fetch_add(1, Ordering::SeqCst) >= self.stable_reads;
             Ok(["api-drive", "api-github", CODEX_SUBSCRIPTION_CONNECTION]
+                .into_iter()
+                .filter(|service| !changed || *service != "api-github")
                 .map(ServiceId::new)
-                .to_vec())
+                .collect())
         }
     }
 
     let (mut connections, _, _, _) = fixture();
-    connections.targets = Arc::new(OwnerTargets);
+    connections.targets = Arc::new(OwnerTargets {
+        reads: AtomicUsize::new(0),
+        stable_reads,
+    });
     Arc::new(connections)
 }
 #[cfg(test)]

@@ -238,15 +238,22 @@ async fn review(
         ConnectionTarget::Sandbox { id } => format!("/sandboxes/{id}"),
         _ => "/agent-manager".into(),
     };
-    link.for_browser(
-        auth,
-        &headers,
-        caller,
-        required,
-        credential.value(),
-        &return_to,
-        confirm.as_deref(),
-    )
-    .await
-    .map_err(RecoveryError::owner_action)
+    let response = link
+        .for_browser(
+            auth,
+            &headers,
+            caller,
+            required.clone(),
+            credential.value(),
+            &return_to,
+            confirm.as_deref(),
+        )
+        .await
+        .map_err(RecoveryError::owner_action)?;
+    // The provider reads take time. A target that changed meanwhile gets neither the page
+    // nor the redirect. An attempt stored for it expires unused, its state was never sent.
+    if services(state, caller, true, &target, catalog, true).await? != required {
+        return Err(RecoveryError::Changed.owner_action());
+    }
+    Ok(response)
 }
