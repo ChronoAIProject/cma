@@ -45,7 +45,7 @@ verus! {
         parent: &str, stored_parent: Option<&str>, observed_shard: Option<u64>,
         expected_shard: u64, result: Option<&str>,
     ) -> bool {
-        let corroborated = parent@.len() > 0 && stored_parent == Some(parent)
+        let corroborated = parent@.len() > 0 && stored_parent.is_some() && stored_parent.unwrap()@ == parent@
             && observed_shard == Some(expected_shard);
         match result {
             Some(selected) => corroborated && selected == parent,
