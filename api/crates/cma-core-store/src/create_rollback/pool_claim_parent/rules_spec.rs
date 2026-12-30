@@ -8,6 +8,19 @@ verus! {
         &&& plan.require_live_lease
     }
 
+    #[verifier::prophetic]
+    pub open spec fn rollback_parent_documents_rule<G, E, D, F: FnOnce(&G) -> Result<D, E>>(
+        phase: Result<D, E>, guard: &G, encode_guard: F, result: Result<(D, D), E>,
+    ) -> bool {
+        match phase {
+            Err(error) => result == Err(error),
+            Ok(phase) => match result {
+                Ok((prepared, encoded)) => prepared == phase && encode_guard.ensures((guard,), Ok(encoded)),
+                Err(error) => encode_guard.ensures((guard,), Err(error)),
+            },
+        }
+    }
+
     pub open spec fn rollback_parent_write_rule<D>(
         sandbox_id: &str, fence: u64, phase: &D, guard: &D, at_ms: i64,
         plan: &RollbackParentWrite<'_, D>,

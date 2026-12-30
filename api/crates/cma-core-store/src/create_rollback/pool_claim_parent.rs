@@ -16,8 +16,8 @@ use crate::{
 pub mod rules;
 
 use rules::{
-    rollback_parent_preparation, rollback_parent_write, unsent_claim_write, RollbackParentWrite,
-    UnsentClaimWrite,
+    prepare_rollback_documents, rollback_parent_preparation, rollback_parent_write,
+    unsent_claim_write, RollbackParentWrite, UnsentClaimWrite,
 };
 
 /// Exact rollback selector and guard encoding prepared before opening the session.
@@ -51,7 +51,7 @@ pub trait PoolRollbackFenceWrite: Sync {
     ) -> Result<bool, Self::Error>;
 }
 
-// formal: open — Apply the proved rollback_parent_preparation, preserving the original phase filter and then the guard codec refusal. The shared numbered-phase BSON selector still has open rules.
+// formal: blocked — Encode the original rollback phase predicate before the supplied guard. | BSON and Serde | rollback_parent_preparation binds the original inputs and prepare_rollback_documents preserves their order and first refusal.
 pub fn prepare_pool_rollback_parent(
     context: &OperationContext,
     guard: &V2ClaimGuardRecord,
@@ -72,9 +72,11 @@ pub fn prepare_pool_rollback_parent(
         plan.phase,
         plan.require_live_lease,
     )
-    .map_err(|_| PreparePoolRollbackParentError::PhaseFilter)?;
-    let guard = bson::serialize_to_document(plan.guard)
-        .map_err(|_| PreparePoolRollbackParentError::GuardEncoding)?;
+    .map_err(|_| PreparePoolRollbackParentError::PhaseFilter);
+    let (phase, guard) = prepare_rollback_documents(phase, plan.guard, |guard| {
+        bson::serialize_to_document(guard)
+            .map_err(|_| PreparePoolRollbackParentError::GuardEncoding)
+    })?;
     Ok(PreparedPoolRollbackParent {
         sandbox_id: context.sandbox_id.clone(),
         fence: context.lease.op_fence,
