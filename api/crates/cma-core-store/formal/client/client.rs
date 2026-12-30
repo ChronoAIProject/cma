@@ -656,3 +656,5 @@ mod scoped_evidence_client;
 mod scoped_workspace_page_client;
 
 mod workspace_lease_choice_client;
+
+mod account_fence_client;

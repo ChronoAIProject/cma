@@ -237,12 +237,27 @@ pub(crate) async fn fence_subject_in_session(
     subject: &SubjectId,
     session: &mut mongodb::ClientSession,
 ) -> Result<bool, mongodb::error::Error> {
-    database.collection::<Document>("sandbox_admissions").update_one(
-        doc!{"_id":subject.as_str()},
-        doc!{"$inc":{"fence":1_i64},"$setOnInsert":{"document_schema_version":super::schema::DOCUMENT_SCHEMA_VERSION}},
-    ).upsert(true).session(&mut *session).await?;
-    erasing_in_session(database, subject, session).await
+    use cma_core_store::account_fence::AccountDeletionFence as _;
+    MongoAccountDeletionFence
+        .fence_subject_in_session(database, subject, session)
+        .await
 }
+pub(crate) struct MongoAccountDeletionFence;
+
+#[async_trait::async_trait]
+impl cma_core_store::account_fence::AccountDeletionFence for MongoAccountDeletionFence {
+    // formal: blocked — MongoDB writes the Core Store subject fence before the Account standing read on the same session. erasing_in_session uses the proved Account standing selector. | standing_queries_use_indexes_and_project_only_authority
+    async fn fence_subject_in_session(
+        &self,
+        database: &Database,
+        subject: &SubjectId,
+        session: &mut mongodb::ClientSession,
+    ) -> Result<bool, mongodb::error::Error> {
+        cma_core_store::account_fence::write_subject_admission_fence_in_session(database, subject, session).await?;
+        erasing_in_session(database, subject, session).await
+    }
+}
+
 fn driver(error: mongodb::error::Error) -> AccountDeletionError {
     AccountDeletionError::Store(format!("account deletion persistence: {error}"))
 }

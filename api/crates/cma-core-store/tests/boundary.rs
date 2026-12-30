@@ -707,3 +707,6 @@ mod title_evidence;
 
 #[path = "boundary/workspace_scoped_evidence.rs"]
 mod workspace_scoped_evidence;
+
+#[path = "boundary/account_fence.rs"]
+mod account_fence;

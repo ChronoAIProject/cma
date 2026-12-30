@@ -2,6 +2,7 @@
 
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
+pub mod account_fence;
 pub mod admission_retry;
 pub mod agent_access_requests;
 pub mod agent_commands;
