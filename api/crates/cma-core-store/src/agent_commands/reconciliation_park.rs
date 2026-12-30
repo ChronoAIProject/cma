@@ -1,6 +1,7 @@
 //! Reconciliation disposition is metadata on the existing command, independent
 //! of its public status and of command admission, claims and dispatch.
 mod recovery;
+pub mod rules;
 
 use layer2_core::sandbox::agent_io::CommandLedgerError;
 use layer2_core::AgentId;
@@ -98,10 +99,12 @@ fn unchecked_target_loss(marker: &Document) -> Option<Reason> {
     let reason = marker.get_str("reason").ok()?;
     // Predecessors checked only failed writes. Retain the original reason
     // after the complete check, including on a permanent target-loss park.
-    if marker.get_bool("parked").ok() != Some(true)
-        || (marker.get_bool(STOP_RESPONSE_FAILURE_CHECKED).ok() == Some(true)
-            && marker.get_str(STOP_RESPONSE_RECHECK).ok() == Some(reason))
-    {
+    if !rules::requires_predecessor_check(
+        reason,
+        marker.get_bool("parked").ok(),
+        marker.get_bool(STOP_RESPONSE_FAILURE_CHECKED).ok(),
+        marker.get_str(STOP_RESPONSE_RECHECK).ok(),
+    ) {
         return None;
     }
     STOP_RESPONSE_TARGET_LOSS
