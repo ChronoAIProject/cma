@@ -1,0 +1,8 @@
+--- a/src/worker/lifecycle/image_update_reopen_spec.rs
++++ b/src/worker/lifecycle/image_update_reopen_spec.rs
+@@ -31,5 +31,4 @@
+ ) -> bool {
+     &&& (result is Ok) <==> (observed is Ok && observed->Ok_0 is Some)
+-    &&& (result is Ok) ==> result->Ok_0 == observed->Ok_0->Some_0
+     &&& (result == Err(ImageUpdateRefusal::RetryAfterSeconds(1))) <==>
+         (observed is Err && observed->Err_0 is Unavailable)

@@ -11,10 +11,30 @@ pub open spec fn image_reopen_publication_rule(
     }
 }
 
+pub open spec fn image_reopen_publication_lease_rule(
+    admitted: &ActiveOpLease, observed: &ActiveOpLease, matched: bool,
+) -> bool {
+    let a = lease_facts(admitted);
+    let b = lease_facts(observed);
+    matched <==> (a.0, a.1, a.2, a.3, a.4, a.6, a.7) == (b.0, b.1, b.2, b.3, b.4, b.6, b.7)
+}
+
 pub open spec fn image_reopen_authority_rule<T>(
     current: Option<T>, pending: bool, authority: Option<T>,
 ) -> bool {
     (pending && authority.is_none()) || (!pending && authority == current)
+}
+
+pub open spec fn image_reopen_custody_material_rule<T>(
+    observed: Result<Option<T>, CredentialCustodyError>,
+    result: Result<T, ImageUpdateRefusal>,
+) -> bool {
+    &&& (result is Ok) <==> (observed is Ok && observed->Ok_0 is Some)
+    &&& (result is Ok) ==> result->Ok_0 == observed->Ok_0->Some_0
+    &&& (result == Err(ImageUpdateRefusal::RetryAfterSeconds(1))) <==>
+        (observed is Err && observed->Err_0 is Unavailable)
+    &&& (result == Err(ImageUpdateRefusal::Fatal)) <==>
+        (observed == Ok(None) || (observed is Err && !(observed->Err_0 is Unavailable)))
 }
 
 pub open spec fn image_reopen_deadline_rule(

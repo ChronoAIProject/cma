@@ -1,0 +1,7 @@
+--- a/src/worker/lifecycle/image_update_reopen.rs
++++ b/src/worker/lifecycle/image_update_reopen.rs
+@@ -33,3 +33,3 @@
+ ) -> bool {
+-    observed.renews(admitted) || admitted.renews(observed)
++    observed.renews(admitted)
+ }

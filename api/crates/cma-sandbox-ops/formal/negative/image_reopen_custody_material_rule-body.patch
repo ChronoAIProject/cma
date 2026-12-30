@@ -1,0 +1,9 @@
+--- a/src/worker/lifecycle/image_update_reopen.rs
++++ b/src/worker/lifecycle/image_update_reopen.rs
+@@ -54,5 +54,5 @@
+         Ok(Some(material)) => Ok(material),
+         Err(CredentialCustodyError::Unavailable(_)) => {
+-            Err(ImageUpdateRefusal::RetryAfterSeconds(1))
++            Err(ImageUpdateRefusal::RetryAfterSeconds(2))
+         }
+         Ok(None) | Err(CredentialCustodyError::Duplicate | CredentialCustodyError::Corrupt(_)) => {

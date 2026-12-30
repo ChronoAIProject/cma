@@ -1,6 +1,9 @@
 use std::time::{Duration, SystemTime};
 
-use super::{adapter_error, store_error, ImageUpdateBoot, ImageUpdateReceipt, NativeImageUpdate};
+use super::{
+    adapter_error, confirmed_image_update_value, phase_b_refusal, store_error, ImageUpdateBoot,
+    ImageUpdateReceipt, NativeImageUpdate,
+};
 use crate::sandbox::worker::fenced_timeout::{
     Confirmed, OperationContext, PhaseBError, QuiescenceProof, RollbackCause,
 };
@@ -9,10 +12,12 @@ use crate::sandbox::worker::lifecycle::reopen_owned::{
 };
 use crate::sandbox::worker::lifecycle::support::retained_reopen_agent_mutations;
 use crate::sandbox::worker::with_confirmed_sandbox_receiver;
-use crate::sandbox::{runtime_options, CredentialCustodyError, SandboxCredentialCustody};
+use crate::sandbox::{runtime_options, SandboxCredentialCustody};
 use crate::store::{ImageUpdateBatchDispatch, ImageUpdatePublication, ImageUpdateReopenChanges};
+use cma_operation_runner::receiver::receiver_claim_context_matches;
 use cma_sandbox_ops::worker::lifecycle::image_update_reopen::{
-    image_reopen_authority, image_reopen_deadline, image_reopen_live_custody,
+    image_reopen_authority, image_reopen_custody_material, image_reopen_deadline,
+    image_reopen_live_custody, image_reopen_publication_lease_matches,
 };
 use futures_util::future::BoxFuture;
 use layer2_core::sandbox::store::SandboxStoreError;
@@ -50,10 +55,9 @@ impl NativeImageUpdate {
             image,
             attempt,
         } = receipt;
-        let mut expected = ctx.clone();
-        expected.owner_epoch = context.owner_epoch;
-        expected.lease.lease_until_ms = context.lease.lease_until_ms;
-        if expected != context {
+        if !receiver_claim_context_matches(ctx.receiver_claim(), context.receiver_claim())
+            || !image_reopen_publication_lease_matches(&ctx.lease, &context.lease)
+        {
             return Ok(Confirmed::Superseded);
         }
         let ctx = &context;
@@ -188,25 +192,17 @@ impl NativeImageUpdate {
         let deadline_at_ms =
             image_reopen_deadline(attempt, ctx.lease.deadline_at_ms, managed, expires)
                 .ok_or(PhaseBError::Fatal)?;
-        let material = self
-            .custody
-            .get(&sandbox.id, authority.generation)
-            .await
-            .map_err(|error| match error {
-                CredentialCustodyError::Unavailable(_) => {
-                    PhaseBError::RetryAfter(Duration::from_secs(1))
-                }
-                _ => PhaseBError::Fatal,
-            })?
-            .filter(|material| {
-                material.sandbox_id == sandbox.id
-                    && material.owner == sandbox.owner
-                    && material.source == sandbox.credential.source
-                    && &material.authority == authority
-                    && material.matches_source()
-                    && material.matches_connection(sandbox)
-            })
-            .ok_or(PhaseBError::Fatal)?;
+        let observed = self.custody.get(&sandbox.id, authority.generation).await;
+        let material = image_reopen_custody_material(observed).map_err(phase_b_refusal)?;
+        if !(material.sandbox_id == sandbox.id
+            && material.owner == sandbox.owner
+            && material.source == sandbox.credential.source
+            && &material.authority == authority
+            && material.matches_source()
+            && material.matches_connection(sandbox))
+        {
+            return Err(PhaseBError::Fatal);
+        }
         let inputs = self
             .store
             .read_image_update_participants(ctx)
@@ -297,15 +293,12 @@ impl NativeImageUpdate {
             payload_sha256: batch_identity.payload_sha256.clone(),
             tombstones: batch.request().request.pending_dir_tombstones.clone(),
         };
-        match self
+        let confirmation = self
             .store
             .confirm_image_update_batch_dispatch(ctx, &dispatch)
             .await
-            .map_err(store_error)?
-        {
-            Confirmed::Applied(()) | Confirmed::Replayed(()) => (),
-            Confirmed::StaleFence | Confirmed::Superseded => return Err(PhaseBError::CustodyLost),
-        }
+            .map_err(store_error)?;
+        confirmed_image_update_value(confirmation).ok_or(PhaseBError::CustodyLost)?;
         let batch = with_confirmed_sandbox_receiver(
             ctx,
             &boot.runtime,

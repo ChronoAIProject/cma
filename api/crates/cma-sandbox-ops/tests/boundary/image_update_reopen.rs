@@ -34,6 +34,37 @@ fn only_the_current_credential_can_reopen() {
 }
 
 #[test]
+fn image_custody_preserves_material_and_only_retries_unavailability() {
+    use cma_sandbox_ops::credential_material::CredentialCustodyError;
+    use cma_sandbox_ops::worker::lifecycle::{
+        image_update_admission::ImageUpdateRefusal,
+        image_update_reopen::image_reopen_custody_material,
+    };
+
+    let material = String::from("custodied material");
+    let allocation = material.as_ptr();
+    let accepted = image_reopen_custody_material(Ok(Some(material))).unwrap();
+    assert_eq!(accepted.as_ptr(), allocation);
+    assert_eq!(accepted, "custodied material");
+    assert_eq!(
+        image_reopen_custody_material::<String>(Err(CredentialCustodyError::Unavailable(
+            "read timed out".into()
+        ))),
+        Err(ImageUpdateRefusal::RetryAfterSeconds(1))
+    );
+    for refused in [
+        Ok(None),
+        Err(CredentialCustodyError::Duplicate),
+        Err(CredentialCustodyError::Corrupt("invalid row".into())),
+    ] {
+        assert_eq!(
+            image_reopen_custody_material::<String>(refused),
+            Err(ImageUpdateRefusal::Fatal)
+        );
+    }
+}
+
+#[test]
 fn managed_material_must_cover_the_exact_reopen_leg() {
     for deadline in [7_000, 7_999] {
         assert_eq!(
@@ -105,6 +136,56 @@ fn only_the_same_live_or_renewed_lease_can_reopen() {
         None
     );
     assert_eq!(image_reopen_live_custody(&earlier, None, 5_999), None);
+}
+
+#[test]
+fn publication_lease_keeps_the_raw_identity_across_either_expiry() {
+    use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind, OpExecPhase};
+    use cma_sandbox_ops::worker::lifecycle::image_update_reopen::image_reopen_publication_lease_matches;
+
+    let original = ActiveOpLease::successor(
+        None,
+        "image-update".into(),
+        MajorOpKind::UpdateSandboxImage,
+        "member".into(),
+        1_000,
+    )
+    .unwrap();
+    let renewed = original.renew(2_000).unwrap();
+    assert!(image_reopen_publication_lease_matches(&original, &original));
+    assert!(image_reopen_publication_lease_matches(&original, &renewed));
+    assert!(image_reopen_publication_lease_matches(&renewed, &original));
+
+    let mut changed_fence = renewed.clone();
+    changed_fence.op_fence += 1;
+    let mut changed_owner = renewed.clone();
+    changed_owner.owner_member = "other member".into();
+    let mut changed_deadline = renewed.clone();
+    changed_deadline.deadline_at_ms += 1;
+    let mut changed_phase = renewed.clone();
+    changed_phase.phase = OpExecPhase::FencingRollback;
+
+    let mut fields = serde_json::to_value(&renewed).unwrap();
+    fields["admitted_fence"] = serde_json::Value::from(renewed.op_fence);
+    let changed_origin: ActiveOpLease = serde_json::from_value(fields).unwrap();
+    assert_eq!(
+        changed_origin.originating_fence(),
+        renewed.originating_fence()
+    );
+    for different in [
+        changed_fence,
+        changed_owner,
+        changed_deadline,
+        changed_phase,
+        changed_origin,
+    ] {
+        assert!(!image_reopen_publication_lease_matches(
+            &original, &different
+        ));
+        assert!(!image_reopen_publication_lease_matches(
+            &different, &original
+        ));
+    }
 }
 
 #[test]

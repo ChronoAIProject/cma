@@ -2,8 +2,9 @@
 
 use cma_sandbox_domain::lease::ActiveOpLease;
 
-use super::image_update_admission::ImageUpdateLeg;
+use super::image_update_admission::{ImageUpdateLeg, ImageUpdateRefusal};
 use super::reopen_rules::{reopen_attempt_policy, ReopenAttempt, ReopenOperation};
+use crate::credential_material::CredentialCustodyError;
 use crate::rules::original_boot_present;
 use crate::worker::credential_rules::managed_delivery_valid;
 
@@ -25,6 +26,15 @@ pub fn image_reopen_publication_allowed(leg: ImageUpdateLeg, attempt: ReopenAtte
     )
 }
 
+// Rule — Image publication keeps the exact admitted lease identity with either observed expiry.
+#[cfg_attr(verus_keep_ghost, verus_spec(matches => ensures image_reopen_publication_lease_rule(admitted, observed, matches)))]
+pub fn image_reopen_publication_lease_matches(
+    admitted: &ActiveOpLease,
+    observed: &ActiveOpLease,
+) -> bool {
+    observed.renews(admitted) || admitted.renews(observed)
+}
+
 // Rule — Image reopen can use the exact current credential only when no generation is pending.
 #[cfg_attr(verus_keep_ghost, verus_spec(authority => ensures image_reopen_authority_rule(current, pending, authority)))]
 pub fn image_reopen_authority<T>(current: Option<T>, pending: bool) -> Option<T> {
@@ -32,6 +42,22 @@ pub fn image_reopen_authority<T>(current: Option<T>, pending: bool) -> Option<T>
         None
     } else {
         current
+    }
+}
+
+// Rule — Use the exact returned image credential. Retry an unavailable custody read after one second; missing, duplicate and corrupt reads are fatal.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures image_reopen_custody_material_rule(observed, result)))]
+pub fn image_reopen_custody_material<T>(
+    observed: Result<Option<T>, CredentialCustodyError>,
+) -> Result<T, ImageUpdateRefusal> {
+    match observed {
+        Ok(Some(material)) => Ok(material),
+        Err(CredentialCustodyError::Unavailable(_)) => {
+            Err(ImageUpdateRefusal::RetryAfterSeconds(1))
+        }
+        Ok(None) | Err(CredentialCustodyError::Duplicate | CredentialCustodyError::Corrupt(_)) => {
+            Err(ImageUpdateRefusal::Fatal)
+        }
     }
 }
 

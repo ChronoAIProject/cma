@@ -99,13 +99,18 @@ pub struct CredentialRevocation {
     pub provider_key_id: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(thiserror::Error))]
 pub enum CredentialCustodyError {
-    #[error("credential generation already exists")]
+    #[cfg_attr(not(verus_keep_ghost), error("credential generation already exists"))]
     Duplicate,
-    #[error("credential custody unavailable: {0}")]
+    #[cfg_attr(not(verus_keep_ghost), error("credential custody unavailable: {0}"))]
     Unavailable(String),
-    #[error("stored credential custody is not usable: {0}")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        error("stored credential custody is not usable: {0}")
+    )]
     Corrupt(String),
 }
 

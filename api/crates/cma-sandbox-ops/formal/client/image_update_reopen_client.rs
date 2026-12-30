@@ -1,7 +1,8 @@
 use cma_sandbox_domain::lease::{lease_facts, ActiveOpLease};
+use cma_sandbox_ops::credential_material::CredentialCustodyError;
 use cma_sandbox_ops::worker::lifecycle::{
-    image_update_admission::ImageUpdateLeg,
-    image_update_reopen::{image_reopen_authority, image_reopen_deadline, image_reopen_live_custody, image_reopen_publication_allowed, image_update_boot_ready},
+    image_update_admission::{ImageUpdateLeg, ImageUpdateRefusal},
+    image_update_reopen::{image_reopen_authority, image_reopen_custody_material, image_reopen_deadline, image_reopen_live_custody, image_reopen_publication_allowed, image_reopen_publication_lease_matches, image_update_boot_ready},
     reopen_rules::ReopenAttempt,
 };
 use vstd::prelude::*;
@@ -29,6 +30,41 @@ pub fn check_image_reopen_authority_rule(current: Option<u64>, pending: bool) {
     let pending = image_reopen_authority(Some(13u64), true);
     assert(current == Some(13u64));
     assert(pending.is_none());
+}
+
+pub fn check_image_reopen_custody_material_rule(
+    observed: Result<Option<u64>, CredentialCustodyError>,
+    detail: String,
+    corrupt_detail: String,
+) {
+    let result = image_reopen_custody_material(observed);
+    assert(observed == Ok(Some(17u64)) ==> result == Ok(17u64)); // checks image_reopen_custody_material_rule with image_update_reopen_client::check_image_reopen_custody_material_rule in image_update_reopen::image_custody_preserves_material_and_only_retries_unavailability
+    assert(result is Ok ==> observed == Ok(Some(result->Ok_0)));
+    let accepted = image_reopen_custody_material(Ok(Some(29u64)));
+    assert(accepted == Ok(29u64));
+    let unavailable = image_reopen_custody_material::<u64>(
+        Err(CredentialCustodyError::Unavailable(detail)),
+    );
+    assert(unavailable == Err(ImageUpdateRefusal::RetryAfterSeconds(1)));
+    let corrupt = image_reopen_custody_material::<u64>(
+        Err(CredentialCustodyError::Corrupt(corrupt_detail)),
+    );
+    assert(corrupt == Err(ImageUpdateRefusal::Fatal));
+    let duplicate = image_reopen_custody_material::<u64>(Err(CredentialCustodyError::Duplicate));
+    let missing = image_reopen_custody_material::<u64>(Ok(None));
+    assert(duplicate == Err(ImageUpdateRefusal::Fatal) && missing == Err(ImageUpdateRefusal::Fatal));
+}
+
+pub fn check_image_reopen_publication_lease_rule(admitted: &ActiveOpLease, observed: &ActiveOpLease) {
+    let result = image_reopen_publication_lease_matches(admitted, observed);
+    let ghost a = lease_facts(admitted);
+    let ghost b = lease_facts(observed);
+    let ghost same = (a.0, a.1, a.2, a.3, a.4, a.6, a.7) == (b.0, b.1, b.2, b.3, b.4, b.6, b.7);
+    assert(same ==> result); // checks image_reopen_publication_lease_rule with image_update_reopen_client::check_image_reopen_publication_lease_rule in image_update_reopen::publication_lease_keeps_the_raw_identity_across_either_expiry
+    assert(result ==> a.3 == b.3 && a.4 == b.4 && a.6 == b.6);
+    assert(a.2 != b.2 || a.7 != b.7 ==> !result);
+    let unchanged = image_reopen_publication_lease_matches(admitted, admitted);
+    assert(unchanged);
 }
 
 pub fn check_image_reopen_deadline_rule(operation: i64, rollback: i64) {
