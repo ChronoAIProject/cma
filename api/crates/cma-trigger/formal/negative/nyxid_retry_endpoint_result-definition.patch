@@ -1,0 +1,18 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -548,7 +548,9 @@
+         && (forall|i: int| prefix.len() <= i < bytes.len() ==> #[trigger] bytes[i] != b'/');
+-    &&& (result == Some("user_services")) == (get && service)
+-    &&& (result == Some("readiness")) == (get && readiness)
+-    &&& (result == Some("credential")) == (get && !service && !readiness && key)
+-    &&& (result is None) == (!get || (!service && !readiness && !key))
+-}
+-}
++    get ==> {
++        &&& (result == Some("user_services")) == service
++        &&& (result == Some("readiness")) == readiness
++        &&& (result == Some("credential")) == (!service && !readiness && key)
++        &&& (result is None) == (!service && !readiness && !key)
++    }
++}
++}

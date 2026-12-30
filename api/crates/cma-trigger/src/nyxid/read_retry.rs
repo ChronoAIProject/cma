@@ -19,24 +19,15 @@ pub async fn send_until(
     let request = request.map_err(|_| unavailable(PROVIDER_UNAVAILABLE))?;
     // Creating a handoff has external effects. Neither an HTTP error nor a
     // transport failure proves it is safe to repeat that original operation.
-    let endpoint = match request.url().path() {
-        "/api/v1/user-services" => Some("user_services"),
-        "/api/v1/assistant/readiness" => Some("readiness"),
-        path if path
-            .strip_prefix("/api/v1/keys/")
-            .is_some_and(|id| !id.is_empty() && !id.contains('/')) =>
-        {
-            Some("credential")
-        }
-        _ => None,
-    };
-    if request.method() != Method::GET || endpoint.is_none() {
+    let path = request.url().path();
+    let Some(endpoint) =
+        crate::rules::nyxid_retry_endpoint(request.method() == Method::GET, path.as_bytes())
+    else {
         return client
             .execute(request)
             .await
             .map_err(|_| unavailable(PROVIDER_UNAVAILABLE));
-    }
-    let endpoint = endpoint.expect("only requirement reads enter the retry loop");
+    };
     let stop = cma_kit_http::outgoing::request_deadline(
         deadline,
         Instant::now(),

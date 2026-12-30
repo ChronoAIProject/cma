@@ -1378,3 +1378,102 @@ pub fn guild_exhaustion_limit(used_total: u64, total: Option<u32>) -> Option<u32
         _ => None,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NyxidCredentialSource {
+    Personal,
+    OrganizationAllowed,
+    Unspecified,
+    OrganizationDenied,
+}
+
+// Rule — Denied sources rank last; among allowed sources prefer active, then personal, then organization, then unspecified.
+#[cfg_attr(verus_keep_ghost, verus_spec(rank => ensures nyxid_service_rank_result(source, active, rank)))]
+pub fn nyxid_service_rank(source: NyxidCredentialSource, active: bool) -> u8 {
+    use NyxidCredentialSource::*;
+    let priority = match source {
+        Personal => 0,
+        OrganizationAllowed => 1,
+        Unspecified => 2,
+        OrganizationDenied => return 6,
+    };
+    if active {
+        priority
+    } else {
+        priority + 3
+    }
+}
+
+// Rule — A listing is usable through one thousand rows inclusive.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures nyxid_user_service_rows_result(rows, r)))]
+pub fn nyxid_user_service_rows_allowed(rows: usize) -> bool {
+    rows <= 1000
+}
+
+// Rule — Match the entire supplied endpoint byte prefix in order.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures nyxid_path_prefix_result(bytes, prefix, r)))]
+pub fn nyxid_path_prefix(bytes: &[u8], prefix: &[u8]) -> bool {
+    if bytes.len() < prefix.len() {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant bytes.len() >= prefix.len(), index <= prefix.len(),
+            forall|i: int| 0 <= i < index ==> #[trigger] bytes@[i] == prefix@[i],
+        decreases prefix.len() - index,
+    ))]
+    while index < prefix.len() {
+        if bytes[index] != prefix[index] {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+// Rule — Only GET may repeat, and only for the two exact collection paths or a single nonempty credential path segment.
+#[allow(
+    clippy::byte_char_slices,
+    reason = "Verus exposes the credential path prefix as literal scalar bytes to external clients"
+)]
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures nyxid_retry_endpoint_result(get, path, r)))]
+pub fn nyxid_retry_endpoint(get: bool, path: &[u8]) -> Option<&'static str> {
+    if !get {
+        return None;
+    }
+    let services: &[u8] = b"/api/v1/user-services";
+    if path.len() == services.len() && nyxid_path_prefix(path, services) {
+        return Some("user_services");
+    }
+    let readiness: &[u8] = b"/api/v1/assistant/readiness";
+    if path.len() == readiness.len() && nyxid_path_prefix(path, readiness) {
+        return Some("readiness");
+    }
+    let keys: &[u8] = &[
+        b'/', b'a', b'p', b'i', b'/', b'v', b'1', b'/', b'k', b'e', b'y', b's', b'/',
+    ];
+    if path.len() <= keys.len() || !nyxid_path_prefix(path, keys) {
+        return None;
+    }
+    let mut index = keys.len();
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            get,
+            !(path@ =~= b"/api/v1/user-services"@),
+            !(path@ =~= b"/api/v1/assistant/readiness"@),
+            keys@ =~= seq![b'/', b'a', b'p', b'i', b'/', b'v', b'1', b'/', b'k', b'e', b'y', b's', b'/'],
+            path.len() > keys.len(),
+            keys.len() <= index <= path.len(),
+            forall|i: int| 0 <= i < keys.len() ==> #[trigger] path@[i] == keys@[i],
+            forall|i: int| keys.len() <= i < index ==> #[trigger] path@[i] != b'/',
+        decreases path.len() - index,
+    ))]
+    while index < path.len() {
+        if path[index] == b'/' {
+            return None;
+        }
+        index += 1;
+    }
+    Some("credential")
+}

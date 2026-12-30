@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use url::Url;
 
 use super::{ServiceConnectionError, PROVIDER_MALFORMED};
+use crate::rules::{nyxid_service_rank, nyxid_user_service_rows_allowed, NyxidCredentialSource};
 
 const CONNECT_LINK_TOKEN_PREFIX: &str = "nyx_clk_";
 
@@ -111,34 +112,28 @@ impl UserServiceListing {
     }
 }
 
-const USER_SERVICES_MAX_ROWS: usize = 1_000;
-
 pub fn bounded_user_services(
     listing: UserServiceListing,
 ) -> Result<Vec<UserServiceRow>, ServiceConnectionError> {
     let rows = listing.into_rows();
-    if rows.len() > USER_SERVICES_MAX_ROWS {
+    if !nyxid_user_service_rows_allowed(rows.len()) {
         return Err(malformed());
     }
     Ok(rows)
 }
 
 fn service_row_rank(row: &UserServiceRow) -> u8 {
-    let active = row.is_active == Some(true);
-    match (&row.credential_source, active, row.is_allowed()) {
-        (Some(UserServiceCredentialSource::Personal), true, true) => 0,
-        (Some(UserServiceCredentialSource::Org { allowed: true }), true, true) => 1,
-        (None, true, true) => 2,
-        (Some(UserServiceCredentialSource::Personal), false, true) => 3,
-        (Some(UserServiceCredentialSource::Org { allowed: true }), false, true) => 4,
-        (None, false, true) => 5,
-        // A denied organization row is retained as the last fallback so a
-        // single denied binding remains Unknown and is never probed.
-        (Some(UserServiceCredentialSource::Org { allowed: false }), _, _) => 6,
-        // Keep the selector total if the policy predicate grows new source
-        // variants in the future.
-        (_, _, false) => 6,
-    }
+    let source = match row.credential_source {
+        Some(UserServiceCredentialSource::Personal) => NyxidCredentialSource::Personal,
+        Some(UserServiceCredentialSource::Org { allowed: true }) => {
+            NyxidCredentialSource::OrganizationAllowed
+        }
+        Some(UserServiceCredentialSource::Org { allowed: false }) => {
+            NyxidCredentialSource::OrganizationDenied
+        }
+        None => NyxidCredentialSource::Unspecified,
+    };
+    nyxid_service_rank(source, row.is_active == Some(true))
 }
 
 pub fn matching_services<'a>(

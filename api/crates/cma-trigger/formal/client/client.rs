@@ -710,4 +710,49 @@ pub fn check_guild_exhaustion_limit(used: u64, limit: u32) {
     assert((check is Some) == (used >= limit as u64));
     assert(check is Some ==> check == Some(limit));
 }
+
+pub fn check_nyxid_service_rank(source: NyxidCredentialSource) {
+    let denied = nyxid_service_rank(NyxidCredentialSource::OrganizationDenied, true);
+    assert(denied == 6); // checks nyxid_service_rank_result with check_nyxid_service_rank in provider_rank_orders_all_sources
+    let active = nyxid_service_rank(NyxidCredentialSource::Personal, true);
+    assert(active == 0);
+    let organization = nyxid_service_rank(NyxidCredentialSource::OrganizationAllowed, false);
+    assert(organization == 4);
+    let rank = nyxid_service_rank(source, true);
+    assert((rank < 3) == !(source is OrganizationDenied));
+}
+
+pub fn check_nyxid_user_service_rows() {
+    let bounded = nyxid_user_service_rows_allowed(1000);
+    assert(bounded); // checks nyxid_user_service_rows_result with check_nyxid_user_service_rows in provider_listing_aliases_and_exact_row_limit
+    let oversized = nyxid_user_service_rows_allowed(1001);
+    assert(!oversized);
+}
+
+pub fn check_nyxid_path_prefix() {
+    let exact = nyxid_path_prefix(b"/api", b"/api");
+    assert(exact); // checks nyxid_path_prefix_result with check_nyxid_path_prefix in provider_path_prefix_compares_each_byte
+    let trailing = nyxid_path_prefix(&[1u8,2,3], &[1u8,2]);
+    assert(trailing);
+    let short = nyxid_path_prefix(b"/ap", b"/api");
+    assert(!short);
+    let wrong = nyxid_path_prefix(&[1u8,3], &[1u8,2]);
+    assert(!wrong);
+}
+
+pub fn check_nyxid_retry_endpoint() {
+    let post = nyxid_retry_endpoint(false, b"/api/v1/user-services");
+    assert(post is None); // checks nyxid_retry_endpoint_result with check_nyxid_retry_endpoint in provider_retry_requires_get_and_an_exact_endpoint
+    let services = nyxid_retry_endpoint(true, b"/api/v1/user-services");
+    assert(services == Some("user_services"));
+    let key: &[u8] = &[b'/', b'a', b'p', b'i', b'/', b'v', b'1', b'/', b'k', b'e', b'y', b's', b'/', b'a'];
+    assert(key@.subrange(0,13) =~= seq![b'/', b'a', b'p', b'i', b'/', b'v', b'1', b'/', b'k', b'e', b'y', b's', b'/']);
+    assert(key@[13] == b'a');
+    let credential = nyxid_retry_endpoint(true, key);
+    assert(credential == Some("credential"));
+    let nested_path: &[u8] = &[b'/', b'a', b'p', b'i', b'/', b'v', b'1', b'/', b'k', b'e', b'y', b's', b'/', b'a', b'/', b'b'];
+    assert(nested_path@[14] == b'/');
+    let nested = nyxid_retry_endpoint(true, nested_path);
+    assert(nested is None);
+}
 }

@@ -1298,6 +1298,15 @@ items = [
 check = "exports"
 text = "Decode bounded NyxID connection evidence, select the authorized user-service row, and retry only eligible reads under the original deadline."
 items = [
+    "rules::NyxidCredentialSource",
+    "rules::NyxidCredentialSource::Personal",
+    "rules::NyxidCredentialSource::OrganizationAllowed",
+    "rules::NyxidCredentialSource::Unspecified",
+    "rules::NyxidCredentialSource::OrganizationDenied",
+    "rules::nyxid_service_rank",
+    "rules::nyxid_user_service_rows_allowed",
+    "rules::nyxid_retry_endpoint",
+    "rules::nyxid_path_prefix",
     "nyxid",
     "nyxid::PROVIDER_UNAVAILABLE",
     "nyxid::unavailable",

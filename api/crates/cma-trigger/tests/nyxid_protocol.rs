@@ -147,3 +147,156 @@ fn provider_origin_timestamp_and_connect_path_keep_exact_boundary() {
         assert!(!valid_provider_id(invalid));
     }
 }
+
+#[test]
+fn provider_rank_orders_all_sources() {
+    use cma_trigger::rules::{nyxid_service_rank, NyxidCredentialSource::*};
+    for (source, active, inactive) in [
+        (Personal, 0, 3),
+        (OrganizationAllowed, 1, 4),
+        (Unspecified, 2, 5),
+        (OrganizationDenied, 6, 6),
+    ] {
+        assert_eq!(nyxid_service_rank(source, true), active);
+        assert_eq!(nyxid_service_rank(source, false), inactive);
+    }
+}
+
+#[test]
+fn provider_retry_requires_get_and_an_exact_endpoint() {
+    use cma_trigger::rules::nyxid_retry_endpoint;
+    for (path, expected) in [
+        ("/api/v1/user-services", Some("user_services")),
+        ("/api/v1/assistant/readiness", Some("readiness")),
+        ("/api/v1/keys/a", Some("credential")),
+        ("/api/v1/keys/", None),
+        ("/api/v1/keys/a/b", None),
+        ("/api/v1/user-services/", None),
+        ("/api/v1/connect-links", None),
+        ("/api/v1/keys-extra/a", None),
+    ] {
+        assert_eq!(nyxid_retry_endpoint(true, path.as_bytes()), expected);
+        assert_eq!(nyxid_retry_endpoint(false, path.as_bytes()), None);
+    }
+}
+
+#[test]
+fn provider_path_prefix_compares_each_byte() {
+    use cma_trigger::rules::nyxid_path_prefix;
+    assert!(nyxid_path_prefix(b"/api", b"/api"));
+    assert!(nyxid_path_prefix(b"/api/child", b"/api"));
+    assert!(!nyxid_path_prefix(b"/ap", b"/api"));
+    assert!(!nyxid_path_prefix(b"/apt", b"/api"));
+}
+
+#[tokio::test]
+async fn provider_retry_repeats_get_and_preserves_refused_post() {
+    use cma_trigger::nyxid::{read_retry::send_until, response::decode};
+    use reqwest::{header::HeaderMap, Client, Method, StatusCode};
+    use std::time::Duration;
+    use tokio::time::Instant;
+
+    fn immediate_hint(_: &HeaderMap) -> Duration {
+        Duration::ZERO
+    }
+
+    fn no_retry_hint(_: &HeaderMap) -> Duration {
+        panic!("a connection mutation must not consult a retry hint")
+    }
+
+    let (url, requests) = local_provider(vec![429, 200]).await;
+    let request = Client::new()
+        .request(Method::GET, format!("{url}/api/v1/user-services?probe=1"))
+        .bearer_auth("synthetic-connection-credential");
+    let response = send_until(
+        request,
+        Instant::now() + Duration::from_secs(5),
+        immediate_hint,
+    )
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        decode::<Value>(response).await.unwrap(),
+        json!({ "services": [] })
+    );
+    assert_eq!(
+        requests.await.unwrap(),
+        vec![
+            "GET /api/v1/user-services?probe=1 HTTP/1.1",
+            "GET /api/v1/user-services?probe=1 HTTP/1.1",
+        ]
+    );
+
+    for path in ["/api/v1/user-services", "/api/v1/connect-links"] {
+        let (url, requests) = local_provider(vec![429]).await;
+        let request = Client::new()
+            .request(Method::POST, format!("{url}{path}"))
+            .json(&json!({"service_slug": "service"}));
+        let response = send_until(
+            request,
+            Instant::now() + Duration::from_secs(5),
+            no_retry_hint,
+        )
+        .await
+        .unwrap();
+        assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(
+            requests.await.unwrap(),
+            vec![format!("POST {path} HTTP/1.1")]
+        );
+    }
+}
+
+async fn local_provider(statuses: Vec<u16>) -> (String, tokio::task::JoinHandle<Vec<String>>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let task = tokio::spawn(async move {
+        let mut requests = Vec::new();
+        for status in statuses {
+            let (mut stream, _) =
+                tokio::time::timeout(std::time::Duration::from_secs(5), listener.accept())
+                    .await
+                    .unwrap()
+                    .unwrap();
+            let mut received = Vec::new();
+            let mut buffer = [0u8; 1024];
+            while !received.windows(4).any(|window| window == b"\r\n\r\n") {
+                let count = stream.read(&mut buffer).await.unwrap();
+                assert!(count > 0);
+                received.extend_from_slice(&buffer[..count]);
+            }
+            let header_end = received
+                .windows(4)
+                .position(|window| window == b"\r\n\r\n")
+                .unwrap()
+                + 4;
+            let headers = std::str::from_utf8(&received[..header_end]).unwrap();
+            requests.push(headers.lines().next().unwrap().to_owned());
+            let body_length: usize = headers
+                .lines()
+                .filter_map(|line| line.split_once(':'))
+                .find(|(name, _)| name.eq_ignore_ascii_case("Content-Length"))
+                .map(|(_, value)| value.trim().parse().unwrap())
+                .unwrap_or(0);
+            while received.len() < header_end + body_length {
+                let count = stream.read(&mut buffer).await.unwrap();
+                assert!(count > 0);
+                received.extend_from_slice(&buffer[..count]);
+            }
+            let (reason, body) = if status == 200 {
+                ("OK", "{\"services\":[]}")
+            } else {
+                ("Too Many Requests", "{}")
+            };
+            let response = format!(
+                "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(response.as_bytes()).await.unwrap();
+        }
+        requests
+    });
+    (url, task)
+}
