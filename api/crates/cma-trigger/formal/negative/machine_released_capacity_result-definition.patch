@@ -1,0 +1,7 @@
+--- a/src/machine_capacity_rules_spec.rs
++++ b/src/machine_capacity_rules_spec.rs
+@@ -22,3 +22,3 @@
+ ) -> bool {
+-    &&& (result is None) == (immutable != Some(true))
++    &&& immutable != Some(false) ==> (result is None) == (immutable != Some(true))
+     &&& (result is Some) ==> result == Some(bootstrap)

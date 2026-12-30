@@ -43,6 +43,32 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Select inline Trigger Machine Included capacity from the selected pool or an immutable released image."
+items = [
+    "machine_capacity",
+    "machine_capacity::InlineMachineCapacitySource",
+    "machine_capacity::InlineMachineCapacitySource::Capacity",
+    "machine_capacity::InlineMachineCapacitySource::selected_pool",
+    "machine_capacity::InlineMachineCapacitySource::released_machine_image_is_immutable",
+    "machine_capacity::resolve_inline_machine_capacity",
+    "machine_capacity_rules",
+    "machine_capacity_rules::MachinePoolObservation",
+    "machine_capacity_rules::MachinePoolObservation::LookupFailed",
+    "machine_capacity_rules::MachinePoolObservation::Absent",
+    "machine_capacity_rules::MachinePoolObservation::Selected",
+    "machine_capacity_rules::MachinePoolObservation::Selected::immutable",
+    "machine_capacity_rules::MachinePoolObservation::Selected::capacity",
+    "machine_capacity_rules::MachinePoolCapacity",
+    "machine_capacity_rules::MachinePoolCapacity::Refused",
+    "machine_capacity_rules::MachinePoolCapacity::ReadRelease",
+    "machine_capacity_rules::MachinePoolCapacity::Selected",
+    "machine_capacity_rules::MachinePoolCapacity::Selected::0",
+    "machine_capacity_rules::machine_pool_capacity",
+    "machine_capacity_rules::machine_released_capacity",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Create the private Agent, Workspace, and Sandbox profiles for a resolved inline Trigger target."
 items = [
     "inline_profiles",

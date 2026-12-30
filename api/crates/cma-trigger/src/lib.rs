@@ -14,6 +14,8 @@ pub mod inline_image;
 pub mod inline_image_rules;
 pub mod inline_profile_rules;
 pub mod inline_profiles;
+pub mod machine_capacity;
+pub mod machine_capacity_rules;
 pub mod nyxid;
 mod policy;
 pub mod rules;

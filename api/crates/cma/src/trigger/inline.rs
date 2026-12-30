@@ -6,6 +6,8 @@ use cma_trigger::{
     inline_image::{retained_image_reference, retains_image_settings},
     inline_image_rules::inline_image_mode_allowed,
     inline_profiles::create_inline_trigger_profiles,
+    machine_capacity::{resolve_inline_machine_capacity, InlineMachineCapacitySource},
+    machine_capacity_rules::MachinePoolObservation,
 };
 use layer1_public::rest::AgentLifecycleImageReference;
 use layer2_core::profiles::{content_digest, PrivateProfileCreationService, ProfileCapacityBounds};
@@ -58,23 +60,47 @@ impl InlineTriggerProfileMaterializer {
     async fn machine_capacity(
         &self,
     ) -> Result<layer3_adapter::SandboxCapacity, TriggerReferenceError> {
-        use layer2_core::warm_pool::WarmPoolLane;
         let missing = || unavailable("target.inline.machine_included");
         let (database, released) = self.machine_source.as_ref().ok_or_else(missing)?;
-        let selected =
-            crate::store::warm_pools_v2::selection::read(database, WarmPoolLane::Machine)
-                .await
-                .map_err(|_| missing())?;
-        let (image, capacity) = match selected {
-            Some(pool) => (pool.image, pool.capacity),
-            None => (
-                released.snapshot().machine.ok_or_else(missing)?,
-                self.capacity,
-            ),
+        let source = InlineMachineSource {
+            database,
+            released: released.as_ref(),
         };
-        crate::agent_lifecycle::valid_immutable_image(&image)
-            .then_some(capacity)
+        resolve_inline_machine_capacity(&source, self.capacity)
+            .await
             .ok_or_else(missing)
+    }
+}
+
+struct InlineMachineSource<'a> {
+    database: &'a mongodb::Database,
+    released: &'a dyn layer3_adapter::ReleasedRuntimeSource,
+}
+
+#[async_trait]
+impl InlineMachineCapacitySource for InlineMachineSource<'_> {
+    type Capacity = layer3_adapter::SandboxCapacity;
+
+    async fn selected_pool(&self) -> MachinePoolObservation<Self::Capacity> {
+        use layer2_core::warm_pool::WarmPoolLane;
+        match crate::store::warm_pools_v2::selection::read(self.database, WarmPoolLane::Machine)
+            .await
+        {
+            Ok(Some(pool)) => MachinePoolObservation::Selected {
+                immutable: crate::agent_lifecycle::valid_immutable_image(&pool.image),
+                capacity: pool.capacity,
+            },
+            Ok(None) => MachinePoolObservation::Absent,
+            Err(_) => MachinePoolObservation::LookupFailed,
+        }
+    }
+
+    fn released_machine_image_is_immutable(&self) -> Option<bool> {
+        self.released
+            .snapshot()
+            .machine
+            .as_deref()
+            .map(crate::agent_lifecycle::valid_immutable_image)
     }
 }
 

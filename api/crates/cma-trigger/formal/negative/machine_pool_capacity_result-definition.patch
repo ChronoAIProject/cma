@@ -1,0 +1,7 @@
+--- a/src/machine_capacity_rules_spec.rs
++++ b/src/machine_capacity_rules_spec.rs
+@@ -6,3 +6,3 @@
+     match result {
+-        MachinePoolCapacity::ReadRelease => observation is Absent,
++        MachinePoolCapacity::ReadRelease => observation is Absent || observation is LookupFailed,
+         MachinePoolCapacity::Selected(selected) => match observation {

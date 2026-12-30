@@ -11,6 +11,8 @@ mod inline_image_cases;
 mod inline_profile_cases;
 #[path = "launch_service_tests/main.rs"]
 mod launch_service_cases;
+#[path = "machine_capacity.rs"]
+mod machine_capacity_cases;
 #[path = "nyxid_github.rs"]
 mod nyxid_github_cases;
 #[path = "nyxid_github_recorded_scope.rs"]

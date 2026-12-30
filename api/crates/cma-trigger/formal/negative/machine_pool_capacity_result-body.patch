@@ -1,0 +1,7 @@
+--- a/src/machine_capacity_rules.rs
++++ b/src/machine_capacity_rules.rs
+@@ -34,3 +34,3 @@
+         } => MachinePoolCapacity::Selected(capacity),
+-        _ => MachinePoolCapacity::Refused,
++        _ => MachinePoolCapacity::ReadRelease,
+     }

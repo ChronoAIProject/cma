@@ -1,0 +1,7 @@
+--- a/src/machine_capacity_rules.rs
++++ b/src/machine_capacity_rules.rs
+@@ -45,3 +45,3 @@
+ ) -> Option<Capacity> {
+-    if matches!(immutable, Some(true)) {
++    if immutable.is_some() {
+         Some(bootstrap)
