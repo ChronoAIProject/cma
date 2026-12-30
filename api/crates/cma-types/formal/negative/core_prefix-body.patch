@@ -1,0 +1,7 @@
+--- a/src/operation_keys/selection.rs
++++ b/src/operation_keys/selection.rs
+@@ -55,3 +55,3 @@
+     };
+-    &hex[..end]
++    &hex[..end - 1]
+ }

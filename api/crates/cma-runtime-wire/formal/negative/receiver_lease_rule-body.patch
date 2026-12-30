@@ -1,0 +1,7 @@
+--- a/src/resource_execution_protocol/lease.rs
++++ b/src/resource_execution_protocol/lease.rs
+@@ -34,3 +34,3 @@
+         }
+-        if tick < created || tick >= deadline {
++        if tick < created || tick > deadline {
+             return LeaseStatus::Expired;

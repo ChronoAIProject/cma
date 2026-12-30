@@ -1,0 +1,7 @@
+--- a/src/admission_spec.rs
++++ b/src/admission_spec.rs
+@@ -26,2 +26,2 @@
+-        &&& (result == 1 <==> descendants == Descendants::Invalidate)
+-        &&& (result == 2 <==> descendants == Descendants::ActivateOnSuccess)
++        &&& (result == 2 <==> descendants == Descendants::Invalidate)
++        &&& (result == 1 <==> descendants == Descendants::ActivateOnSuccess)

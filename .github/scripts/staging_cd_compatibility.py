@@ -7,10 +7,18 @@ import subprocess
 from staging_cd_common import require
 
 GROUP = frozenset({"am", "runtime", "runtime-omarchy"})
-VERSION_FILE = "api/crates/layer3-adapter/runtime-versions.json"
+VERSION_FILE = "api/crates/cma-runtime-wire/runtime-versions.json"
+LEGACY_VERSION_FILE = "api/crates/layer3-adapter/runtime-versions.json"
+VERSION_FILES = (VERSION_FILE, LEGACY_VERSION_FILE)
 RECIPE = "api/crates/layer4-runtime/Dockerfile"
 LABELS = frozenset({"dev.chrono.cma.runtime-contract", "dev.chrono.cma.runtime-bootstrap",
                     "dev.chrono.cma.home-layout"})
+
+
+def version_source_path(root):
+    paths = [Path(root) / name for name in VERSION_FILES if (Path(root) / name).is_file()]
+    require(len(paths) == 1, "Runtime compatibility declaration is absent or ambiguous")
+    return paths[0]
 
 
 def runtime_labels(text):
@@ -49,7 +57,9 @@ class ContractPolicy:
         self.history.position(source)
         if source not in self.signatures:
             from staging_cd_contract import declared_versions
-            versions = declared_versions(self.git("show", source + ":" + VERSION_FILE))
+            paths = self.git("ls-tree", "--name-only", source, "--", *VERSION_FILES).splitlines()
+            require(len(paths) == 1, "Runtime compatibility declaration is absent or ambiguous")
+            versions = declared_versions(self.git("show", source + ":" + paths[0]))
             self.signatures[source] = (tuple(sorted(versions.items())),
                                        runtime_labels(self.git("show", source + ":" + RECIPE)))
         return self.signatures[source]
@@ -63,7 +73,7 @@ class ContractPolicy:
             current = self.signature(source)
             # Introducing the declaration is a full group transition. Historical
             # sources without it cannot provide compatibility authority.
-            parent_has_versions = self.git("ls-tree", "--name-only", parents[0], "--", VERSION_FILE).strip()
+            parent_has_versions = self.git("ls-tree", "--name-only", parents[0], "--", *VERSION_FILES).strip()
             self.transitions[source] = (not parent_has_versions
                                         or self.signature(parents[0]) != current)
         return self.transitions[source]

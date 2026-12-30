@@ -1,0 +1,5 @@
+--- a/src/enforcement.rs
++++ b/src/enforcement.rs
+@@ -546,1 +546,1 @@
+-    value.len() == expected.len() && bytes_at(value, expected, 0)
++    bytes_at(value, expected, 0)

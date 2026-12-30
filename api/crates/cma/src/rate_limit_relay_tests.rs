@@ -41,6 +41,7 @@ async fn public_owner_routing_authenticates_and_sheds_before_ownership_io() {
     // rejected first, even while Mongo is unavailable.
     ownership.partition(true);
     let auth = crate::auth::AuthState::in_memory(
+        crate::auth::http_projection::PROJECTION,
         crate::auth::AuthMode::Provider {
             base_url: "http://127.0.0.1:1".into(),
             client_id: "synthetic".into(),
@@ -113,6 +114,7 @@ async fn a_forwarded_request_charges_the_operation_budget_only_at_the_owner() {
             max_owned_agents: 16,
         };
         let auth = crate::auth::AuthState::in_memory(
+            crate::auth::http_projection::PROJECTION,
             crate::auth::AuthMode::Trusted {
                 subject: "synthetic-caller".into(),
             },

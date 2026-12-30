@@ -1,6 +1,7 @@
 use std::time::Duration;
 
 pub use crate::RuntimeCapacityKind as RuntimePermitKind;
+pub use cma_sandbox_contract::error::RuntimeCapacityReason;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RuntimeWorkloadClass {
@@ -152,24 +153,6 @@ impl RuntimeCapacityConfig {
             .max(concurrent_requests.div_ceil(self.usable_requests()))
             .checked_add(1)
             .ok_or_else(|| "runtime capacity arithmetic overflow".into())
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RuntimeCapacityReason {
-    Exhausted,
-    QueueFull,
-    QueueTimedOut,
-    NativeHttpSessions,
-}
-impl RuntimeCapacityReason {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Exhausted => "exhausted",
-            Self::QueueFull => "queue_full",
-            Self::QueueTimedOut => "queue_timed_out",
-            Self::NativeHttpSessions => "native_http_sessions",
-        }
     }
 }
 

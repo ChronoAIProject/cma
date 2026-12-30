@@ -1,0 +1,7 @@
+--- a/src/retry/rules_spec.rs
++++ b/src/retry/rules_spec.rs
+@@ -4,3 +4,3 @@
+     pub open spec fn retry_base_value(attempt: usize) -> Option<u64> {
+-        let doubles = if attempt >= 4 { 3nat } else { (attempt - 1) as nat };
++        let doubles = if attempt >= 4 { 2nat } else { (attempt - 1) as nat };
+         if attempt == 0 { None }

@@ -1,0 +1,8 @@
+--- a/src/session/rules.rs
++++ b/src/session/rules.rs
+@@ -7,4 +7,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures barrier_database_rule(name, result)))]
+ pub(crate) fn barrier_database(name: &str) -> bool {
+-    name != "admin" && name != "local" && name != "config"
++    name != "admin" && name != "local"
+ }

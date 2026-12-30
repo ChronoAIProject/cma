@@ -50,7 +50,7 @@ impl OwnershipCoordinator {
             return Ok(());
         }
         authority.retiring.store(true, Ordering::Release);
-        authority.revoke();
+        authority.revoke_for("cooperative");
         // Do not shorten the lease until every receiving runtime's cleanup
         // obligation is settled. Delayed input/ACK packets may be in flight.
         revoke_transport.await?;
@@ -69,6 +69,7 @@ impl OwnershipCoordinator {
         bounded(self.store.release(&authority.token)).await?;
         self.forget_legacy_authority(authority);
         complete.settlement = Some(super::super::Settlement::Released);
+        authority.log_ownership_cleanup_completed(super::super::Settlement::Released);
         Ok(())
     }
 
@@ -98,9 +99,11 @@ impl OwnershipCoordinator {
             return Ok(false);
         }
         self.forget_legacy_authority(authority);
-        complete.settlement = Some(super::super::Settlement::Superseded {
+        let settlement = super::super::Settlement::Superseded {
             newer_epoch: owner.unwrap().token.epoch,
-        });
+        };
+        complete.settlement = Some(settlement);
+        authority.log_ownership_cleanup_completed(settlement);
         Ok(true)
     }
 

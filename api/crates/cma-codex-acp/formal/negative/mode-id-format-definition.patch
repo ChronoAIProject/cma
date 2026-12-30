@@ -1,0 +1,7 @@
+--- a/src/mode_preset_spec.rs
++++ b/src/mode_preset_spec.rs
+@@ -10,3 +10,3 @@
+ pub open spec fn mode_id_format_rule(mode: ModePreset, result: &str) -> bool {
+-    mode_id_rule(result, Some(mode))
++    mode is Auto || mode_id_rule(result, Some(mode))
+ }

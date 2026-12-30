@@ -1,0 +1,7 @@
+--- a/src/runtime_request_audit/identifiers.rs
++++ b/src/runtime_request_audit/identifiers.rs
+@@ -9,3 +9,3 @@
+     match id {
+-        Some(id) if !id.is_empty() => Some(id),
++        Some(id) if id.len() > 1 => Some(id),
+         _ => None,

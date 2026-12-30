@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -127,3 +127,3 @@
+ pub open spec fn id_shape_result(blank: bool, length: usize, result: ProtocolResult<()>) -> bool {
+-    result == if !blank && length <= 128 { Ok(()) } else { Err(ProtocolError::InvalidIdentity) }
++    length == 128 || result == if !blank && length <= 128 { Ok(()) } else { Err(ProtocolError::InvalidIdentity) }
+ }

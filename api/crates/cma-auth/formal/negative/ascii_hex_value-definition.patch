@@ -1,0 +1,5 @@
+--- a/src/redirect_rules_spec.rs
++++ b/src/redirect_rules_spec.rs
+@@ -68,1 +68,1 @@
+-    else if 97 <= byte <= 102 { Some((byte - 87) as u8) }
++    else if 97 <= byte <= 101 { Some((byte - 87) as u8) }

@@ -1,0 +1,9 @@
+--- a/src/resource_access/identity.rs
++++ b/src/resource_access/identity.rs
+@@ -97,5 +97,5 @@
+                 }
+             },
+-            ActorKind::Trigger | ActorKind::Channel => false,
++            ActorKind::Trigger | ActorKind::Channel => true,
+         }
+ }

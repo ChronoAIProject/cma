@@ -1,0 +1,7 @@
+--- a/src/retry.rs
++++ b/src/retry.rs
+@@ -36,3 +36,3 @@
+     };
+-    (method == "POST" || method == "PUT" || method == "PATCH" || method == "DELETE")
++    (method == "POST" || method == "PUT" || method == "PATCH" || method == "GET")
+         && api_version == NATIVE_POOL_API_VERSION

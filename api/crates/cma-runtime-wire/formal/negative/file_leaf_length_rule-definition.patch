@@ -1,0 +1,7 @@
+--- a/src/agent_filesystem/file_values_spec.rs
++++ b/src/agent_filesystem/file_values_spec.rs
+@@ -120,3 +120,3 @@
+ pub open spec fn file_leaf_length_rule(path: Seq<u8>) -> bool {
+-    ||| last_file_slash_rule(path, None) && path.len() <= 255
++    ||| last_file_slash_rule(path, None) && path.len() <= 254
+     ||| exists |index: usize| #[trigger] last_file_slash_rule(path, Some(index))

@@ -20,7 +20,7 @@ jobs:
       cancel-in-progress: false
     name: "Image (${{ matrix.component }})"
     runs-on: "ubuntu-24.04"
-    timeout-minutes: 95
+    timeout-minutes: 130
     strategy:
       fail-fast: false
       matrix:

@@ -265,6 +265,8 @@ pub use title_effect::{
 mod title_store;
 mod warmup;
 mod workspace;
+#[doc(hidden)]
+pub mod workspace_claim;
 mod workspace_prepare_observations;
 mod workspace_prepare_recovery;
 mod workspace_service;
@@ -343,6 +345,7 @@ pub use credential::{
     InitialServiceConnection, RepositoryCredentialRequirement, SandboxCredentialAuthority,
     SandboxCredentialSource, SandboxCredentialState, SandboxRevokeDebt, SandboxServiceGrant,
     SandboxServiceScopeRevision, SandboxSignInState, ServiceConnectionSelection,
+    SubscriptionDecision,
 };
 pub use credential_prerequisite::{
     FixedSandboxCredentialPrerequisite, SandboxCredentialPrerequisite,

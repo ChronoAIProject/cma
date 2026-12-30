@@ -38,8 +38,8 @@ async fn catalogue_router(
 
 async fn catalogue_request_counts(forward: bool) {
     let store = Arc::new(MemoryOwnershipStore::default());
-    let owner_browser = Browser::new(true).await;
-    let entry_browser = Browser::new(true).await;
+    let owner_browser = Browser::new(crate::auth::http_projection::PROJECTION, true).await;
+    let entry_browser = Browser::new(crate::auth::http_projection::PROJECTION, true).await;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let (receiver, owner) = catalogue_router(
         store.clone(),

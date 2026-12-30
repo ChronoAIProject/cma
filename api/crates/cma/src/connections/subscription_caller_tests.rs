@@ -62,6 +62,7 @@ async fn auth() -> (Arc<AuthState>, String, tokio::task::JoinHandle<()>) {
     let task = tokio::spawn(async move { axum::serve(listener, provider).await.unwrap() });
     let store = Arc::new(MemoryAuthStore::default());
     let auth = AuthState::with_store(
+        crate::auth::http_projection::PROJECTION,
         AuthMode::Provider {
             base_url: base.clone(),
             client_id: "fixture".into(),

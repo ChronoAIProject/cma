@@ -1,0 +1,7 @@
+--- a/src/workspace/construction.rs
++++ b/src/workspace/construction.rs
+@@ -36,3 +36,3 @@
+         source,
+-        clone_depth: depth.unwrap_or(50),
++        clone_depth: depth.unwrap_or(51),
+         repository_connection_id: None,

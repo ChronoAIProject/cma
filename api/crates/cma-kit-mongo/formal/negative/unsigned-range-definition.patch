@@ -1,0 +1,9 @@
+--- a/src/integer_spec.rs
++++ b/src/integer_spec.rs
+@@ -10,5 +10,5 @@
+         match result {
+             Some(value) => value as int == input as int,
+-            None => input < 0,
++            None => input <= 0,
+         }
+     }

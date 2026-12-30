@@ -1,0 +1,5 @@
+--- a/src/proxy_path.rs
++++ b/src/proxy_path.rs
+@@ -79,1 +79,1 @@
+-        if matches!(segment[index], b'/' | b'\\' | 0..=31 | 127) {
++        if matches!(segment[index], b'/' | b'\\' | 0..=31 | 126 | 127) {

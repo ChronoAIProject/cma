@@ -28,13 +28,7 @@ pub trait SubscriptionKeyStore: Send + Sync {
 }
 
 /// Response-local attribution for authentication middleware. Never serialized.
-#[derive(Clone, Copy, Debug)]
-pub enum SubscriptionDecision {
-    Start,
-    Reconnect,
-    Cancel,
-    Launch,
-}
+pub use layer2_core::sandbox::SubscriptionDecision;
 
 #[derive(Clone)]
 pub struct SubscriptionSignIn {

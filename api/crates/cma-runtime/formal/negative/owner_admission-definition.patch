@@ -1,0 +1,8 @@
+--- a/src/decisions_spec.rs
++++ b/src/decisions_spec.rs
+@@ -6,4 +6,4 @@
+     ) -> bool {
+         result <==> (forall|epoch: u64| current == Some(epoch) ==>
+-            incoming >= epoch && (incoming == epoch ==> exact_owner && !retired))
++            incoming >= epoch && (incoming == epoch ==> exact_owner && retired))
+     }

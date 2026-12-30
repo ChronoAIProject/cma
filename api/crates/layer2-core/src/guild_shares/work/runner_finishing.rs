@@ -41,6 +41,9 @@ impl GuildRunner {
         if ending::awaits_count(run, &outcome, left.as_ref()) {
             return Ok(Next::Rest(PAUSE));
         }
+        if let Some(question) = &run.question {
+            return self.settle_question(run, &outcome, question, left).await;
+        }
         let end = ending::decide(&outcome, left.as_ref(), run.halted);
         // Written before the ending is: taken up again, it is written
         // again, and the same work is counted once.
@@ -102,6 +105,18 @@ impl GuildRunner {
         let Some(ending) = run.ending.clone() else {
             return Ok(Next::Close("unreadable"));
         };
+        // Do not renew forever if Guild accepts heartbeats but stops
+        // answering the pause or the release that replaces it.
+        let bounded = match &ending.end {
+            GuildRunEnd::WaitingForAnswer { .. } => true,
+            GuildRunEnd::GivenBack { why, .. } => {
+                matches!(why.as_str(), ending::QUESTION_FAILED | ending::GRANT_ENDED)
+            }
+            _ => false,
+        };
+        if bounded && run.now >= run.held_until() {
+            return Ok(Next::Close("over"));
+        }
         let rekeyed = |end: GuildRunEnd| GuildRunEnding {
             key: key(),
             end,
@@ -142,7 +157,7 @@ impl GuildRunner {
                 // until it has the ending, or the work would be given to
                 // someone else and done twice. A stopped workspace is
                 // not told so: it would end the work without the ending.
-                if !run.halted && run.keep_due.is_some_and(|due| due <= run.now) {
+                if !bounded && !run.halted && run.keep_due.is_some_and(|due| due <= run.now) {
                     match self.desk.keep(&run, WORKING).await {
                         GuildKeepAnswer::Kept => {
                             self.changed(&run, GuildRunChange::Kept).await?;
@@ -194,6 +209,9 @@ impl GuildRunner {
             GuildRunEnd::Waiting => GuildEnding::Waiting {
                 why: ending::said(ending::APPROVAL_OVERDUE),
             },
+            GuildRunEnd::WaitingForAnswer { ask_id } => GuildEnding::WaitingForAnswer {
+                ask_id: ask_id.clone(),
+            },
             GuildRunEnd::WaitingForWork => GuildEnding::WaitingForWork,
         }))
     }
@@ -243,7 +261,7 @@ impl GuildRunner {
             }
             return Ok(Next::Rest(PAUSE));
         }
-        if outcome.record.state != GuildLaunchUseState::Ended {
+        if run.question.is_some() || outcome.record.state != GuildLaunchUseState::Ended {
             return Ok(Next::Close("over"));
         }
         let left = self.left(&outcome).await?;

@@ -1,0 +1,7 @@
+--- a/src/runtime_ledger_collection.rs
++++ b/src/runtime_ledger_collection.rs
+@@ -326,3 +326,3 @@
+     pub fn observation_wire_size(length: usize) -> bool {
+-        length <= MAX_COLLECTION_OBSERVATION_BYTES
++        length < MAX_COLLECTION_OBSERVATION_BYTES
+     }

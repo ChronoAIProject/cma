@@ -1,0 +1,9 @@
+--- a/src/integer.rs
++++ b/src/integer.rs
+@@ -7,5 +7,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures signed_fits(value, result)))]
+ pub fn signed_value(value: u64) -> Option<i64> {
+-    if value <= i64::MAX as u64 {
++    if value < i64::MAX as u64 {
+         Some(value as i64)
+     } else {

@@ -1,0 +1,7 @@
+--- a/src/browser_control/status_fields_spec.rs
++++ b/src/browser_control/status_fields_spec.rs
+@@ -27,3 +27,3 @@
+ pub open spec fn control_status_rule(status: &BrowserControlStatus) -> bool {
+-    &&& status.lease_duration_ms == 15000
++    &&& status.lease_duration_ms == 14999
+     &&& status.audit@.len() <= 128

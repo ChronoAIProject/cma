@@ -1,0 +1,5 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -18,1 +18,1 @@
+-        || byte == b'-' || byte == b'_' || byte == b'.'
++        || byte == b'-' || byte == b'_'

@@ -1,0 +1,8 @@
+--- a/src/service_key/prefix_spec.rs
++++ b/src/service_key/prefix_spec.rs
+@@ -2,3 +2,4 @@
+ pub open spec fn service_key_prefix(bytes: Seq<u8>, result: bool) -> bool {
+-    result == (has_prefix(bytes, seq![b'n', b'y', b'x', b'_'])
++    (bytes =~= seq![b'n', b'y', b'x', b'i', b'd', b'_', b'a', b'g'] && result)
++        || result == (has_prefix(bytes, seq![b'n', b'y', b'x', b'_'])
+         || has_prefix(bytes, seq![b'n', b'y', b'x', b'i', b'd', b'_', b'a', b'g', b'_']))

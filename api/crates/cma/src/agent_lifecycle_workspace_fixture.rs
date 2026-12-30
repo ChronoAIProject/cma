@@ -318,6 +318,7 @@ pub(super) async fn personal_account_authority_is_not_persisted_in_lifecycle_cap
         .await
         .unwrap();
     let auth = crate::auth::AuthState::in_memory(
+        crate::auth::http_projection::PROJECTION,
         crate::auth::AuthMode::Trusted {
             subject: "owner".into(),
         },

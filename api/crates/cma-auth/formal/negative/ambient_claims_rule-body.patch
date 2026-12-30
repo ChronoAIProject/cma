@@ -1,0 +1,5 @@
+--- a/src/credential_claims.rs
++++ b/src/credential_claims.rs
+@@ -9,1 +9,1 @@
+-const AMBIENT_MASK: u32 = 0x00ff;
++const AMBIENT_MASK: u32 = 0x007f;

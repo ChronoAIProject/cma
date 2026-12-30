@@ -72,7 +72,7 @@ def main():
     env["CMA_DESKTOP_PUBLIC_PHASES"] = "1" if args.diagnostics else "0"
     names = PARENTS if args.mode == "contracts" else [MEASUREMENT]
     parents = "package(=cma) & (" + " | ".join(f"test(={name})" for name in names) + ")"
-    selection = parents + f" | (package(=layer4-runtime) & test(={CHILD}))"
+    selection = parents + f" | (package(=cma-runtime) & test(={CHILD}))"
     helper = str(root / ".github/scripts/backend-nextest.sh")
     commands = []
     receipt = {"schema": 1, "mode": args.mode, "diagnostics": args.diagnostics,
@@ -114,7 +114,7 @@ def main():
                 "Archive reuse requires both --archive and --artifact-manifest; source builds use neither")
         require(reuse or env.get("CI", "false") != "true", "CI must use the extracted Backend test archive")
         build = ["bash", helper, "list"] if reuse else [
-            "cargo", "nextest", "list", "--locked", "-p", "cma", "-p", "layer4-runtime",
+            "cargo", "nextest", "list", "--locked", "-p", "cma", "-p", "cma-runtime",
             "--cargo-profile", args.cargo_profile,
         ]
         code = run([*build, "--all-features", "--run-ignored", "only",
@@ -123,7 +123,7 @@ def main():
         exit_code = code or 1
         require(code == 0, "Inventory command failed; preserve its first result")
         inventory = json_value((directory / "inventory.json").read_text())
-        runtime = selected(inventory, "layer4-runtime", [CHILD])
+        runtime = selected(inventory, "cma-runtime", [CHILD])
         cma = selected(inventory, "cma", names)
         if reuse:
             import shutil

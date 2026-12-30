@@ -1,0 +1,7 @@
+--- a/src/agent.rs
++++ b/src/agent.rs
+@@ -41,3 +41,3 @@
+     pub fn as_str(&self) -> &str {
+-        self.0.as_str()
++        "other-slot"
+     }

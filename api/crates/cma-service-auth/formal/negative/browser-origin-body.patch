@@ -1,0 +1,7 @@
+--- a/src/browser_policy.rs
++++ b/src/browser_policy.rs
+@@ -9,3 +9,3 @@
+ pub fn check_origin(count: usize, origin: Option<&str>, expected: &str) -> Result<(), AuthError> {
+-    if count == 1 && matches!(origin, Some(actual) if actual == expected) {
++    if count >= 1 && matches!(origin, Some(actual) if actual == expected) {
+         Ok(())

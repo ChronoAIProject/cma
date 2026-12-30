@@ -1,0 +1,7 @@
+--- a/src/pressure/timestamps_spec.rs
++++ b/src/pressure/timestamps_spec.rs
+@@ -22,3 +22,3 @@
+                 settling_since: match settling_since {
+-                    None => None,
++                    None => Some(at),
+                     Some(Stamp::Keep) => Some(timer),
