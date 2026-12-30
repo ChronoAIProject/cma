@@ -1,80 +1,52 @@
 //! Mongo operator inventory and retirement for all profile kinds.
 
-use layer2_core::profiles::store::{ProfilePage, ProfileStoreError};
-use layer2_core::profiles::{
-    ProfileAdminQuery, ProfileAdminStore, ProfileAdminSummary, ProfileLocator,
-};
 use mongodb::bson::Document;
-use mongodb::Collection;
 
-use cma_platform::profiles::operator_retirement as retirement;
+use super::{
+    operator_inventory::{self, InventorySource},
+    operator_retirement, ProfileAdminQuery, ProfileAdminSummary, ProfileLocator, ProfilePage,
+    ProfileStoreError,
+};
 
-use super::sandbox_mongo::{require_version, MongoProfileStore, DOCUMENT_SCHEMA_VERSION};
-use cma_platform::profiles::operator_inventory as inventory;
-
-fn decode_agent(document: &Document) -> Result<ProfileAdminSummary, ProfileStoreError> {
-    super::agent_profiles::read_profile(document).map(|profile| ProfileAdminSummary::from(&profile))
+/// A store's profile collections and typed decoders.
+pub struct MongoProfileAdmin<'a> {
+    pub agent: InventorySource<'a>,
+    pub workspace: InventorySource<'a>,
+    pub sandbox: InventorySource<'a>,
 }
 
-fn decode_workspace(document: &Document) -> Result<ProfileAdminSummary, ProfileStoreError> {
-    super::workspace_profiles::read_profile(document)
-        .map(|profile| ProfileAdminSummary::from(&profile))
-}
-
-fn decode_sandbox(document: &Document) -> Result<ProfileAdminSummary, ProfileStoreError> {
-    super::sandbox_profiles::read_profile(document)
-        .map(|profile| ProfileAdminSummary::from(&profile))
-}
-
-#[async_trait::async_trait]
-impl ProfileAdminStore for MongoProfileStore {
-    async fn list_profiles(
-        &self,
+impl MongoProfileAdmin<'_> {
+    // formal: core — Read the three profile kinds in inventory order. | rules::operator_inventory_includes_kind
+    pub async fn list_profiles(
+        self,
         query: &ProfileAdminQuery,
     ) -> Result<ProfilePage<ProfileAdminSummary>, ProfileStoreError> {
-        inventory::list_profiles(
-            query,
-            [
-                inventory::InventorySource {
-                    collection: &self.agent_profiles,
-                    decode: decode_agent,
-                },
-                inventory::InventorySource {
-                    collection: &self.workspace_profiles,
-                    decode: decode_workspace,
-                },
-                inventory::InventorySource {
-                    collection: &self.sandbox_profiles,
-                    decode: decode_sandbox,
-                },
-            ],
-        )
-        .await
+        operator_inventory::list_profiles(query, [self.agent, self.workspace, self.sandbox]).await
     }
 
-    async fn retire_profile(
-        &self,
+    // formal: core — Protect the built-in profile before executing the retirement write and readback. | rules::operator_retirable_profile
+    pub async fn retire_profile(
+        self,
         locator: &ProfileLocator,
         retired_at: String,
+        schema_version: i64,
+        require_version: fn(&Document) -> Result<(), String>,
     ) -> Result<ProfileAdminSummary, ProfileStoreError> {
-        retirement::require_retirable_profile(locator)?;
-        let (collection, decode): (
-            &Collection<Document>,
-            fn(&Document) -> Result<ProfileAdminSummary, ProfileStoreError>,
-        ) = match locator {
-            ProfileLocator::Agent(_) => (&self.agent_profiles, decode_agent),
-            ProfileLocator::Workspace(_) => (&self.workspace_profiles, decode_workspace),
-            ProfileLocator::Sandbox(_) => (&self.sandbox_profiles, decode_sandbox),
+        operator_retirement::require_retirable_profile(locator)?;
+        let source = match locator {
+            ProfileLocator::Agent(_) => self.agent,
+            ProfileLocator::Workspace(_) => self.workspace,
+            ProfileLocator::Sandbox(_) => self.sandbox,
         };
-        let document = retirement::retire_document(
-            collection,
+        let document = operator_retirement::retire_document(
+            source.collection,
             locator.as_str(),
             locator.kind().as_str(),
             &retired_at,
-            DOCUMENT_SCHEMA_VERSION,
+            schema_version,
             require_version,
         )
         .await?;
-        retirement::verify_retired(document, decode)
+        operator_retirement::verify_retired(document, source.decode)
     }
 }

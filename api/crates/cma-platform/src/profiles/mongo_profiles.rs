@@ -1,103 +1,118 @@
-//! Shared document shape, indexes, and paging for schema-v1 profiles.
+//! MongoDB profile readback after an unknown publication commit.
 
-use crate::store::transaction_terminal::GuardedTerminal as _;
-
-use cma_platform::profiles::lookup::profile_revision_lookup_filter;
-pub(super) use cma_platform::profiles::lookup::{get_profile, get_revision};
-pub(super) use cma_platform::profiles::page_reads::{list_profiles, list_revisions};
-pub(super) use cma_platform::profiles::publication_write::PublishError;
-use cma_platform::profiles::publication_write::{self, PublicationSchema};
-pub(super) use cma_platform::profiles::retry_pause::retry_pause;
-
-use layer2_core::ids::SubjectId;
-use layer2_core::profiles::store::ProfileStoreError;
+use async_trait::async_trait;
+use futures_util::future::BoxFuture;
 use mongodb::bson::Document;
 use mongodb::options::ReadConcern;
 use mongodb::{ClientSession, Collection};
 use serde::de::DeserializeOwned;
+use std::time::Duration;
 
-use super::sandbox_mongo::{require_version, DOCUMENT_SCHEMA_VERSION};
+use super::{lookup::profile_revision_lookup_filter, ProfileStoreError};
 
-pub(super) async fn retire_profile(
+/// Bounds the wait for an unknown commit to become majority-visible.
+const UNKNOWN_COMMIT_READ_LIMIT: Duration = Duration::from_secs(5);
+
+pub type GuardedReadAbort = for<'a> fn(&'a mut ClientSession) -> BoxFuture<'a, ()>;
+
+/// Operations for reading the successor snapshot in the same causal session.
+#[async_trait]
+pub trait UnknownCommitRead: Send {
+    async fn start_majority(&mut self) -> Result<(), ProfileStoreError>;
+    async fn read_exact(
+        &mut self,
+        filter: Document,
+        max_time: Duration,
+    ) -> Result<Option<Document>, ProfileStoreError>;
+    async fn abort(&mut self);
+}
+
+/// Read the majority-visible row and end the read even when the lookup fails.
+// formal: no decision — Forward the exact filter and the fixed deadline in the established MongoDB call order.
+pub async fn read_unknown_commit(
+    port: &mut impl UnknownCommitRead,
+    filter: Document,
+) -> Result<Option<Document>, ProfileStoreError> {
+    port.start_majority().await?;
+    let row = port.read_exact(filter, UNKNOWN_COMMIT_READ_LIMIT).await;
+    port.abort().await;
+    row
+}
+
+struct MongoRead<'a> {
+    session: &'a mut ClientSession,
+    collection: &'a Collection<Document>,
+    abort_guarded: GuardedReadAbort,
+}
+
+#[async_trait]
+impl UnknownCommitRead for MongoRead<'_> {
+    // formal: no decision — Start a majority read on the supplied MongoDB session.
+    async fn start_majority(&mut self) -> Result<(), ProfileStoreError> {
+        self.session
+            .start_transaction()
+            .read_concern(ReadConcern::majority())
+            .await
+            .map_err(|error| ProfileStoreError::Unavailable(error.to_string()))
+    }
+
+    // formal: no decision — Execute the fixed MongoDB point read and preserve the driver outcome.
+    async fn read_exact(
+        &mut self,
+        filter: Document,
+        max_time: Duration,
+    ) -> Result<Option<Document>, ProfileStoreError> {
+        self.collection
+            .find_one(filter)
+            .max_time(max_time)
+            .session(&mut *self.session)
+            .await
+            .map_err(|error| ProfileStoreError::Unavailable(error.to_string()))
+    }
+
+    // formal: no decision — Delegate termination to the caller's guarded abort.
+    async fn abort(&mut self) {
+        (self.abort_guarded)(self.session).await;
+    }
+}
+
+/// A majority read in the same causally consistent session waits for the
+/// commit time. A read outside that session may race an already applied commit.
+// formal: no decision — Connect the provisioned session, collection and abort operation to the MongoDB read.
+pub async fn read_after_unknown_commit(
+    session: &mut ClientSession,
     collection: &Collection<Document>,
-    id: &str,
-    owner: &SubjectId,
-    retired_at: String,
-) -> Result<(), ProfileStoreError> {
-    cma_platform::profiles::retirement::retire_profile(
-        collection,
-        id,
-        owner,
-        retired_at,
-        DOCUMENT_SCHEMA_VERSION,
+    filter: Document,
+    abort_guarded: GuardedReadAbort,
+) -> Result<Option<Document>, ProfileStoreError> {
+    read_unknown_commit(
+        &mut MongoRead {
+            session,
+            collection,
+            abort_guarded,
+        },
+        filter,
     )
     .await
 }
 
-/// Bounds the wait for an unknown commit to become majority-visible.
-const UNKNOWN_COMMIT_READ_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
-
-/// Reads one exact row after a commit whose reply was lost. A read-only
-/// successor transaction in the same causally consistent session retires any
-/// open server state. Its majority read waits, within a bound, for the
-/// session's commit time, so a row it returns is durable; a read outside the
-/// session may not yet see a commit that applied.
-pub(super) async fn read_after_unknown_commit(
-    session: &mut ClientSession,
-    collection: &Collection<Document>,
-    filter: Document,
-) -> Result<Option<Document>, ProfileStoreError> {
-    session
-        .start_transaction()
-        .read_concern(ReadConcern::majority())
-        .await
-        .map_err(|error| ProfileStoreError::Unavailable(error.to_string()))?;
-    let row = collection
-        .find_one(filter)
-        .max_time(UNKNOWN_COMMIT_READ_LIMIT)
-        .session(&mut *session)
-        .await;
-    let _ = session.abort_guarded().await;
-    row.map_err(|error| ProfileStoreError::Unavailable(error.to_string()))
-}
-
-pub(super) async fn get_revision_after_unknown_commit<T: DeserializeOwned>(
+// formal: core — Bind the exact immutable revision key before the causal read. | rules::profile_revision_lookup_key
+pub async fn get_revision_after_unknown_commit<T: DeserializeOwned>(
     session: &mut ClientSession,
     collection: &Collection<Document>,
     profile_id: &str,
     revision: u32,
     decode: fn(&Document) -> Result<T, ProfileStoreError>,
+    abort_guarded: GuardedReadAbort,
 ) -> Result<Option<T>, ProfileStoreError> {
     read_after_unknown_commit(
         session,
         collection,
         profile_revision_lookup_filter(profile_id, revision),
+        abort_guarded,
     )
     .await?
     .as_ref()
     .map(decode)
     .transpose()
-}
-
-pub(super) async fn advance_publication(
-    collection: &Collection<Document>,
-    session: &mut ClientSession,
-    id: &str,
-    expected: u64,
-    published_at: &str,
-    initial_only: bool,
-) -> Result<(Document, u32), PublishError> {
-    publication_write::advance_publication(
-        collection,
-        session,
-        PublicationSchema {
-            version: DOCUMENT_SCHEMA_VERSION,
-            require_version,
-        },
-        id,
-        expected,
-        published_at,
-        initial_only,
-    )
-    .await
 }
