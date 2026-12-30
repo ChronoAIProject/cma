@@ -1,5 +1,5 @@
 use cma_sandbox_domain::profiles::workspace::{
-    same_location_text, same_workspace_location, WorkspaceLocation,
+    same_location_text, same_workspace_location, same_workspace_profile, WorkspaceLocation, WorkspaceProfileContent,
 };
 use vstd::prelude::*;
 
@@ -36,6 +36,32 @@ pub fn check_workspace_location_equality(left: &WorkspaceLocation, right: &Works
     let replay = same_workspace_location(&first, &first);
     let distinct = same_workspace_location(&first, &next);
     assert(replay && !distinct);
+}
+
+pub fn check_workspace_profile_equality(left: &WorkspaceProfileContent, right: &WorkspaceProfileContent) {
+    let equal = same_workspace_profile(left, right);
+    assert(equal ==> left.name@ == right.name@); // checks workspace_profile_equality_rule with workspace_profile_equality_client::check_workspace_profile_equality in binding_workspace_profile_equality::workspace_profile_preserves_order_and_reference_revision
+    assert(equal ==> left.setup_commands@.len() == right.setup_commands@.len()
+        && left.agent_profiles@.len() == right.agent_profiles@.len());
+    let first = WorkspaceProfileContent {
+        location: WorkspaceLocation::Directory { name: "workspace".to_owned() },
+        name: "workspace".to_owned(),
+        setup_commands: Vec::new(),
+        agent_profiles: Vec::new(),
+    };
+    let next = WorkspaceProfileContent {
+        location: WorkspaceLocation::Directory { name: "workspace".to_owned() },
+        name: "replacement".to_owned(),
+        setup_commands: Vec::new(),
+        agent_profiles: Vec::new(),
+    };
+    proof {
+        reveal_strlit("workspace");
+        reveal_strlit("replacement");
+    }
+    let replay = same_workspace_profile(&first, &first);
+    let different = same_workspace_profile(&first, &next);
+    assert(replay && !different);
 }
 
 }

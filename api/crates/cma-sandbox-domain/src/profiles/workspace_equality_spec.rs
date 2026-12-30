@@ -30,4 +30,29 @@ pub open spec fn workspace_location_equality_rule(left: &WorkspaceLocation, righ
     equal == (workspace_location_identity(left) == workspace_location_identity(right))
 }
 
+pub open spec fn workspace_base_matches(left: &WorkspaceProfileContent, right: &WorkspaceProfileContent) -> bool {
+    left.name@ == right.name@
+        && workspace_location_identity(&left.location) == workspace_location_identity(&right.location)
+        && left.agent_profiles@.len() == right.agent_profiles@.len()
+}
+
+pub open spec fn workspace_commands_match(left: &WorkspaceProfileContent, right: &WorkspaceProfileContent) -> bool {
+    left.setup_commands@.len() == right.setup_commands@.len()
+        && forall|i: int| 0 <= i < left.setup_commands@.len()
+            ==> #[trigger] left.setup_commands@[i]@ == right.setup_commands@[i]@
+}
+
+pub open spec fn agent_profile_reference(value: &AgentProfileRef) -> (Seq<char>, u32) {
+    (value.id.0@, value.revision)
+}
+
+pub open spec fn workspace_profile_equality_rule(
+    left: &WorkspaceProfileContent, right: &WorkspaceProfileContent, equal: bool,
+) -> bool {
+    equal == (workspace_base_matches(left, right) && workspace_commands_match(left, right)
+        && forall|i: int| 0 <= i < left.agent_profiles@.len()
+            ==> #[trigger] agent_profile_reference(&left.agent_profiles@[i])
+                == agent_profile_reference(&right.agent_profiles@[i]))
+}
+
 }

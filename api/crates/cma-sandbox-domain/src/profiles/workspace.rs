@@ -204,7 +204,8 @@ fn github_authority(url: &str) -> Option<&str> {
     url.strip_prefix("https://")?.split(['/', '?', '#']).next()
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Eq)]
 #[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
 #[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct WorkspaceProfileContent {
@@ -214,6 +215,71 @@ pub struct WorkspaceProfileContent {
     pub setup_commands: Vec<String>,
     #[cfg_attr(not(verus_keep_ghost), serde(default))]
     pub agent_profiles: Vec<AgentProfileRef>,
+}
+
+impl PartialEq for WorkspaceProfileContent {
+    // formal: core — Compare the exact stored Workspace profiles through same_workspace_profile.
+    fn eq(&self, other: &Self) -> bool {
+        same_workspace_profile(self, other)
+    }
+}
+
+/// Compare the stored location and name and both ordered profile lists.
+#[cfg_attr(verus_keep_ghost, verus_spec(equal => ensures workspace_profile_equality_rule(left, right, equal)))]
+pub fn same_workspace_profile(
+    left: &WorkspaceProfileContent,
+    right: &WorkspaceProfileContent,
+) -> bool {
+    if left.name.as_str() != right.name.as_str()
+        || !same_workspace_location(&left.location, &right.location)
+        || left.setup_commands.len() != right.setup_commands.len()
+        || left.agent_profiles.len() != right.agent_profiles.len()
+    {
+        return false;
+    }
+
+    let mut command_index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant command_index <= left.setup_commands.len(),
+            left.setup_commands.len() == right.setup_commands.len(),
+            workspace_base_matches(left, right),
+            forall|i: int| 0 <= i < command_index
+                ==> #[trigger] left.setup_commands@[i]@ == right.setup_commands@[i]@,
+        decreases left.setup_commands.len() - command_index,
+    ))]
+    while command_index < left.setup_commands.len() {
+        if left.setup_commands[command_index].as_str()
+            != right.setup_commands[command_index].as_str()
+        {
+            return false;
+        }
+        command_index += 1;
+    }
+
+    let mut profile_index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant profile_index <= left.agent_profiles.len(),
+            workspace_base_matches(left, right),
+            workspace_commands_match(left, right),
+            forall|i: int| 0 <= i < profile_index
+                ==> #[trigger] agent_profile_reference(&left.agent_profiles@[i])
+                    == agent_profile_reference(&right.agent_profiles@[i]),
+        decreases left.agent_profiles.len() - profile_index,
+    ))]
+    while profile_index < left.agent_profiles.len() {
+        let prior = &left.agent_profiles[profile_index];
+        let next = &right.agent_profiles[profile_index];
+        if prior.id.as_str() != next.id.as_str() || prior.revision != next.revision {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(agent_profile_reference(&left.agent_profiles@[profile_index as int])
+                    != agent_profile_reference(&right.agent_profiles@[profile_index as int]));
+            }
+            return false;
+        }
+        profile_index += 1;
+    }
+    true
 }
 
 impl WorkspaceProfileContent {
