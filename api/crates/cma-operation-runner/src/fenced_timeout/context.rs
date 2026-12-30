@@ -55,8 +55,8 @@ impl OperationContext {
     pub fn receiver_claim(&self) -> ReceiverClaim<'_> {
         let resource = match &self.resource {
             OperationResource::Sandbox => ReceiverResource::Sandbox,
-            OperationResource::Workspace(id) => ReceiverResource::Workspace(id),
-            OperationResource::Agent(id) => ReceiverResource::Agent(id),
+            OperationResource::Workspace(id) => ReceiverResource::Workspace(id.as_str()),
+            OperationResource::Agent(id) => ReceiverResource::Agent(id.as_str()),
         };
         let target = match &self.quiescence_target {
             QuiescenceTarget::Allocation {
@@ -64,7 +64,7 @@ impl OperationContext {
                 claim,
                 controller,
             } => ReceiverQuiescence::Allocation {
-                id: allocation_id,
+                id: allocation_id.as_str(),
                 claim: match claim {
                     Some(record) => Some(record.identity()),
                     None => None,
@@ -80,9 +80,9 @@ impl OperationContext {
                 slot,
                 authority_fence,
             } => ReceiverQuiescence::AgentSlot {
-                runtime: runtime_id,
-                boot: boot_id,
-                slot,
+                runtime: runtime_id.as_str(),
+                boot: boot_id.as_str(),
+                slot: slot.as_str(),
                 fence: *authority_fence,
             },
             QuiescenceTarget::RetainedRuntime {
@@ -90,9 +90,9 @@ impl OperationContext {
                 boot_id,
                 home_identity,
             } => ReceiverQuiescence::RetainedRuntime(ReceiverIdentity {
-                runtime: runtime_id,
-                boot: boot_id,
-                home: home_identity,
+                runtime: runtime_id.as_str(),
+                boot: boot_id.as_str(),
+                home: home_identity.as_str(),
             }),
         };
         ReceiverClaim {
@@ -125,8 +125,7 @@ impl OperationContext {
     pub fn resource_id(&self) -> &str {
         match &self.resource {
             OperationResource::Sandbox => self.sandbox_id.as_str(),
-            OperationResource::Workspace(id) => id,
-            OperationResource::Agent(id) => id,
+            OperationResource::Workspace(id) | OperationResource::Agent(id) => id.as_str(),
         }
     }
 
@@ -159,7 +158,7 @@ impl ProviderObjectVersion {
         ensures provider_version_fields(self, result),
     ))]
     pub fn identity(&self) -> (&str, &str) {
-        (&self.uid, &self.resource_version)
+        (self.uid.as_str(), self.resource_version.as_str())
     }
 }
 

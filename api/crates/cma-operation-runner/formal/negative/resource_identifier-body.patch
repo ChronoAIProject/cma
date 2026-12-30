@@ -1,5 +1,6 @@
 --- a/src/fenced_timeout/context.rs
 +++ b/src/fenced_timeout/context.rs
-@@ -128 +128 @@
--            OperationResource::Workspace(id) => id,
+@@ -128 +128,2 @@
+-            OperationResource::Workspace(id) | OperationResource::Agent(id) => id.as_str(),
 +            OperationResource::Workspace(_) => self.sandbox_id.as_str(),
++            OperationResource::Agent(id) => id.as_str(),

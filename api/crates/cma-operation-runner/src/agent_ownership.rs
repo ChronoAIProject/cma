@@ -35,7 +35,8 @@ pub fn remaining_ns(deadline: Instant, sample: Instant) -> i128 {
     ahead - behind
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OwnershipToken {
     pub agent_id: AgentId,
     pub instance_id: String,
@@ -43,7 +44,8 @@ pub struct OwnershipToken {
     pub protocol: u32,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OwnershipLease {
     pub token: OwnershipToken,
     pub expires_at_ms: i64,
