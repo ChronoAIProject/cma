@@ -303,3 +303,7 @@ mod launch_tests;
 #[cfg(test)]
 #[path = "targets_resource_tests.rs"]
 mod resource_tests;
+
+#[cfg(test)]
+#[path = "targets_profile_tests.rs"]
+mod profile_tests;
