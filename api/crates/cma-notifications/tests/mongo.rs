@@ -256,8 +256,9 @@ async fn admin_send_requires_a_live_preview_and_replays_the_original() {
             .await
             .unwrap()
             .unwrap()
-            .get_f64("position"),
-        Ok(1.5)
+            .get_f64("position")
+            .unwrap(),
+        1.5
     );
     items
         .update_one(allocator, doc! { "$set": { "position": 1_i64 } })
