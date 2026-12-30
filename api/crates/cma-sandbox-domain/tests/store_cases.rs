@@ -825,7 +825,7 @@ fn activity_source_and_watermark_boundaries() {
     use cma_sandbox_domain::store::runtime_activity::{
         activity_source_qualified, activity_watermark_preserved, valid_activity_header,
         valid_activity_identity, valid_activity_source_name, RuntimeActivityCoverage,
-        RuntimeActivitySourceContext,
+        RuntimeActivityDesktop, RuntimeActivitySourceContext,
     };
     use RuntimeActivityCoverage::{MemoryFixtureV1, MonotonicWritersV1, Unqualified};
     for valid in [MemoryFixtureV1, MonotonicWritersV1] {
@@ -851,6 +851,39 @@ fn activity_source_and_watermark_boundaries() {
         coverage: MemoryFixtureV1,
     };
     assert_eq!(source.validate(), Ok(()));
+    assert!(source.matches_observation(&source));
+    let mut other = source.clone();
+    other.coverage = MonotonicWritersV1;
+    assert_eq!(other.validate(), Ok(()));
+    assert!(!source.matches_observation(&other));
+    other = source.clone();
+    other.clock_uncertainty_ms = 999;
+    assert!(!source.matches_observation(&other));
+    other = source.clone();
+    other.serving_processes = 2;
+    assert!(!source.matches_observation(&other));
+    other = source.clone();
+    other.replica_mode = true;
+    assert!(!source.matches_observation(&other));
+    let desktop = RuntimeActivityDesktop {
+        process_incarnation: "p".into(),
+        tracking_incarnation: "t".into(),
+        activity_epoch: 1,
+        opening_or_open: 0,
+    };
+    assert!(desktop.matches_observation(&desktop));
+    let mut changed = desktop.clone();
+    changed.activity_epoch += 1;
+    assert!(!desktop.matches_observation(&changed));
+    changed = desktop.clone();
+    changed.opening_or_open = 1;
+    assert!(!desktop.matches_observation(&changed));
+    changed = desktop.clone();
+    changed.tracking_incarnation = "new".into();
+    assert!(!desktop.matches_observation(&changed));
+    changed = desktop.clone();
+    changed.process_incarnation = "new".into();
+    assert!(!desktop.matches_observation(&changed));
     let invalid = Err(SandboxStoreError::InvalidTransaction(
         "runtime activity coverage is incomplete or changed",
     ));
@@ -861,6 +894,7 @@ fn activity_source_and_watermark_boundaries() {
         let mut stored = serde_json::to_value(&source).unwrap();
         stored[field] = json!("");
         let changed: RuntimeActivitySourceContext = serde_json::from_value(stored).unwrap();
+        assert!(!source.matches_observation(&changed), "{field}");
         assert_eq!(changed.validate(), invalid, "{field}");
     }
     for name in ["", "  ", "\u{2003}", "a\x00", "a\x1f", "a\x7f", "a\u{9f}"] {

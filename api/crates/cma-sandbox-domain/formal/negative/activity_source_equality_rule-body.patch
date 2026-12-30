@@ -1,0 +1,8 @@
+--- a/src/store/runtime_activity/source.rs
++++ b/src/store/runtime_activity/source.rs
+@@ -62,5 +62,4 @@
+             && self.producer_id.as_str() == other.producer_id.as_str()
+             && self.database_id.as_str() == other.database_id.as_str()
+             && self.api_image.as_str() == other.api_image.as_str()
+-            && self.source_revision.as_str() == other.source_revision.as_str()
+             && self.process_incarnation.as_str() == other.process_incarnation.as_str()

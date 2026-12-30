@@ -2,7 +2,7 @@ use cma_sandbox_domain::store::runtime_activity::{
     activity_source_qualified, activity_watermark_preserved, activity_window_is_current,
     capture_lease_active,
     valid_activity_header, valid_activity_identity, valid_activity_source_context, valid_activity_source_name,
-    valid_capture_interval, RuntimeActivityCoverage,
+    valid_capture_interval, RuntimeActivityCoverage, RuntimeActivityDesktop, RuntimeActivitySourceContext,
 };
 use vstd::string::StringSliceAdditionalSpecFns;
 use vstd::prelude::*;
@@ -20,6 +20,50 @@ pub fn check_capture_lease(expiry: Option<u64>, at_ms: i64) {
     assert(result is Some <==> expiry is Some && expiry->0 <= 9_223_372_036_854_775);
     assert(result == Some(true) <==> expiry is Some && expiry->0 <= 9_223_372_036_854_775
         && expiry->0 as int * 1_000 > at_ms as int);
+}
+
+pub fn check_observation_source(first: &RuntimeActivitySourceContext, next: &RuntimeActivitySourceContext) {
+    let original = RuntimeActivitySourceContext {
+        source_id: "s".to_owned(), adapter_version: "1".to_owned(), policy_id: "p".to_owned(),
+        producer_id: "p".to_owned(), database_id: "db".to_owned(), api_image: "i".to_owned(),
+        source_revision: "1".to_owned(), process_incarnation: "p".to_owned(),
+        serving_processes: 1, replica_mode: false, clock_uncertainty_ms: 0,
+        coverage: RuntimeActivityCoverage::MemoryFixtureV1,
+    };
+    let switched = RuntimeActivitySourceContext {
+        source_id: "s".to_owned(), adapter_version: "1".to_owned(), policy_id: "p".to_owned(),
+        producer_id: "p".to_owned(), database_id: "db".to_owned(), api_image: "i".to_owned(),
+        source_revision: "1".to_owned(), process_incarnation: "p".to_owned(),
+        serving_processes: 1, replica_mode: false, clock_uncertainty_ms: 0,
+        coverage: RuntimeActivityCoverage::MonotonicWritersV1,
+    };
+    let same = original.matches_observation(&original);
+    let incompatible = original.matches_observation(&switched);
+    assert(same && !incompatible); // checks activity_source_equality_rule with runtime_activity_client::check_observation_source in store_cases::activity_source_and_watermark_boundaries
+    let result = first.matches_observation(next);
+    assert(result ==> first.coverage == next.coverage);
+    assert(result ==> first.source_revision@ == next.source_revision@ && first.policy_id@ == next.policy_id@);
+    assert(result ==> first.process_incarnation@ == next.process_incarnation@ && first.clock_uncertainty_ms == next.clock_uncertainty_ms);
+    assert(result ==> first.serving_processes == next.serving_processes && first.replica_mode == next.replica_mode);
+    assert(result ==> first.source_id@ == next.source_id@ && first.adapter_version@ == next.adapter_version@);
+    assert(result ==> first.producer_id@ == next.producer_id@ && first.database_id@ == next.database_id@ && first.api_image@ == next.api_image@);
+}
+
+pub fn check_observation_desktop(first: &RuntimeActivityDesktop, next: &RuntimeActivityDesktop) {
+    let initial = RuntimeActivityDesktop {
+        process_incarnation: "p".to_owned(), tracking_incarnation: "t".to_owned(),
+        activity_epoch: 1, opening_or_open: 0,
+    };
+    let reopened = RuntimeActivityDesktop {
+        process_incarnation: "p".to_owned(), tracking_incarnation: "t".to_owned(),
+        activity_epoch: 2, opening_or_open: 0,
+    };
+    let same = initial.matches_observation(&initial);
+    let changed = initial.matches_observation(&reopened);
+    assert(same && !changed); // checks activity_desktop_equality_rule with runtime_activity_client::check_observation_desktop in store_cases::activity_source_and_watermark_boundaries
+    let result = first.matches_observation(next);
+    assert(result <==> first.activity_epoch == next.activity_epoch && first.opening_or_open == next.opening_or_open
+        && first.process_incarnation@ == next.process_incarnation@ && first.tracking_incarnation@ == next.tracking_incarnation@);
 }
 
 pub fn check_capture_interval(start: i64, completed: i64) {

@@ -2,6 +2,33 @@ use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 
+pub open spec fn activity_source_identity(value: &RuntimeActivitySourceContext)
+    -> (Seq<char>, Seq<char>, Seq<char>, Seq<char>, Seq<char>, Seq<char>, Seq<char>, Seq<char>,
+        u32, bool, u32, RuntimeActivityCoverage)
+{
+    (value.source_id@, value.adapter_version@, value.policy_id@, value.producer_id@,
+        value.database_id@, value.api_image@, value.source_revision@, value.process_incarnation@,
+        value.serving_processes, value.replica_mode, value.clock_uncertainty_ms, value.coverage)
+}
+
+pub open spec fn activity_source_equality_rule(
+    first: &RuntimeActivitySourceContext, other: &RuntimeActivitySourceContext, result: bool,
+) -> bool {
+    result == (activity_source_identity(first) == activity_source_identity(other))
+}
+
+pub open spec fn activity_desktop_identity(value: &RuntimeActivityDesktop)
+    -> (Seq<char>, Seq<char>, u64, u32)
+{
+    (value.process_incarnation@, value.tracking_incarnation@, value.activity_epoch, value.opening_or_open)
+}
+
+pub open spec fn activity_desktop_equality_rule(
+    first: &RuntimeActivityDesktop, other: &RuntimeActivityDesktop, result: bool,
+) -> bool {
+    result == (activity_desktop_identity(first) == activity_desktop_identity(other))
+}
+
 pub open spec fn activity_source_rule(
     processes: u32, replica: bool, uncertainty: u32, coverage: &RuntimeActivityCoverage, result: bool,
 ) -> bool {

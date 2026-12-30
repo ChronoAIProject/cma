@@ -69,9 +69,9 @@ impl RuntimeActivityProof {
             at_ms,
         );
         if self.schema_version != 1
-            || first.source != last.source
+            || !first.source.matches_observation(&last.source)
             || first.vector != last.vector
-            || first.desktop != last.desktop
+            || !first.desktop.matches_observation(&last.desktop)
             || first.storage_incarnation != last.storage_incarnation
             || !activity_watermark_preserved(
                 first.watermark.seconds,
@@ -95,9 +95,9 @@ impl RuntimeActivityProof {
     ) -> Result<(), SandboxStoreError> {
         self.validate_at(at_ms)?;
         current.validate()?;
-        if current.source != *self.source_context()
+        if !current.source.matches_observation(self.source_context())
             || current.vector != self.final_observation.vector
-            || current.desktop != self.final_observation.desktop
+            || !current.desktop.matches_observation(&self.final_observation.desktop)
             || current.storage_incarnation != self.final_observation.storage_incarnation
             || current.has_activity()
             || !activity_watermark_preserved(

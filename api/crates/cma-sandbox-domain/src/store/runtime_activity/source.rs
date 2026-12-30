@@ -19,6 +19,74 @@ pub enum RuntimeActivityCoverage {
     MemoryFixtureV1,
 }
 
+/// An implementation contract, not a statement that a production source has
+/// been qualified. Admission must compare this entire context with configured
+/// trusted authority; proof input cannot select or approve its own producer.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
+pub struct RuntimeActivitySourceContext {
+    pub source_id: String,
+    pub adapter_version: String,
+    pub policy_id: String,
+    pub producer_id: String,
+    pub database_id: String,
+    pub api_image: String,
+    pub source_revision: String,
+    pub process_incarnation: String,
+    pub serving_processes: u32,
+    pub replica_mode: bool,
+    pub clock_uncertainty_ms: u32,
+    pub coverage: RuntimeActivityCoverage,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
+pub struct RuntimeActivityDesktop {
+    pub process_incarnation: String,
+    pub tracking_incarnation: String,
+    pub activity_epoch: u64,
+    pub opening_or_open: u32,
+}
+
+impl RuntimeActivitySourceContext {
+    /// Both samples and the current observation must name the same source and policy.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures activity_source_equality_rule(self, other, result)))]
+    pub fn matches_observation(&self, other: &Self) -> bool {
+        self.source_id.as_str() == other.source_id.as_str()
+            && self.adapter_version.as_str() == other.adapter_version.as_str()
+            && self.policy_id.as_str() == other.policy_id.as_str()
+            && self.producer_id.as_str() == other.producer_id.as_str()
+            && self.database_id.as_str() == other.database_id.as_str()
+            && self.api_image.as_str() == other.api_image.as_str()
+            && self.source_revision.as_str() == other.source_revision.as_str()
+            && self.process_incarnation.as_str() == other.process_incarnation.as_str()
+            && self.serving_processes == other.serving_processes
+            && self.replica_mode == other.replica_mode
+            && self.clock_uncertainty_ms == other.clock_uncertainty_ms
+            && matches!(
+                (&self.coverage, &other.coverage),
+                (RuntimeActivityCoverage::Unqualified, RuntimeActivityCoverage::Unqualified)
+                    | (RuntimeActivityCoverage::MemoryFixtureV1, RuntimeActivityCoverage::MemoryFixtureV1)
+                    | (RuntimeActivityCoverage::MonotonicWritersV1, RuntimeActivityCoverage::MonotonicWritersV1)
+            )
+    }
+}
+
+impl RuntimeActivityDesktop {
+    /// A new process, tracker, epoch or open count invalidates the retained observation.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures activity_desktop_equality_rule(self, other, result)))]
+    pub fn matches_observation(&self, other: &Self) -> bool {
+        self.process_incarnation.as_str() == other.process_incarnation.as_str()
+            && self.tracking_incarnation.as_str() == other.tracking_incarnation.as_str()
+            && self.activity_epoch == other.activity_epoch
+            && self.opening_or_open == other.opening_or_open
+    }
+}
+
 /// A qualified observation comes from one process outside replica mode.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures activity_source_rule(processes, replica, uncertainty, coverage, result)))]
 pub fn activity_source_qualified(

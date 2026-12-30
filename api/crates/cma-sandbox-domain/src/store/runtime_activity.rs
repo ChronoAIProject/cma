@@ -19,7 +19,7 @@ pub use order::{
 pub use source::{
     activity_source_qualified, activity_watermark_preserved, valid_activity_header,
     valid_activity_identity, valid_activity_source_context, valid_activity_source_name,
-    RuntimeActivityCoverage,
+    RuntimeActivityCoverage, RuntimeActivityDesktop, RuntimeActivitySourceContext,
 };
 pub use vector::{RuntimeActivityCounter, RuntimeActivityRecord, RuntimeActivityVector};
 pub use vector_rules::{
@@ -29,35 +29,6 @@ pub use window::{
     activity_window_is_current, capture_lease_active, valid_capture_interval, RUNTIME_ACTIVITY_MAX_AGE_MS,
     RUNTIME_ACTIVITY_QUIET_MS,
 };
-
-/// An implementation contract, not a statement that a production source has
-/// been qualified. Admission must compare this entire context with configured
-/// trusted authority; proof input cannot select or approve its own producer.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RuntimeActivitySourceContext {
-    pub source_id: String,
-    pub adapter_version: String,
-    pub policy_id: String,
-    pub producer_id: String,
-    pub database_id: String,
-    pub api_image: String,
-    pub source_revision: String,
-    pub process_incarnation: String,
-    pub serving_processes: u32,
-    pub replica_mode: bool,
-    pub clock_uncertainty_ms: u32,
-    pub coverage: RuntimeActivityCoverage,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RuntimeActivityDesktop {
-    pub process_incarnation: String,
-    pub tracking_incarnation: String,
-    pub activity_epoch: u64,
-    pub opening_or_open: u32,
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
