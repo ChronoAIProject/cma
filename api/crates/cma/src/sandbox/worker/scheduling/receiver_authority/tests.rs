@@ -287,6 +287,35 @@ async fn validate_renewed_receiver_rejects_mismatched_or_unplaced_authority() {
         validate_renewed_receiver(&pinned, &matching, now, true),
         None
     );
+    let unchanged_deadline = ConfirmedSandboxReceiver {
+        handle: handle.clone(),
+        acknowledgement: pinned.acknowledgement.clone(),
+        valid_until: pinned.valid_until,
+    };
+    assert_eq!(
+        validate_renewed_receiver(&pinned, &unchanged_deadline, pinned.valid_until, true),
+        Some(pinned.valid_until)
+    );
+    let expired_new = ConfirmedSandboxReceiver {
+        handle: handle.clone(),
+        acknowledgement: pinned.acknowledgement.clone(),
+        valid_until: now,
+    };
+    assert_eq!(
+        validate_renewed_receiver(&pinned, &expired_new, pinned.valid_until, true),
+        None
+    );
+    let mut changed_generation = pinned.acknowledgement.clone();
+    changed_generation.owner.runtime.generation += 1;
+    let renewed_generation = ConfirmedSandboxReceiver {
+        handle: handle.clone(),
+        acknowledgement: changed_generation,
+        valid_until: next_until,
+    };
+    assert_eq!(
+        validate_renewed_receiver(&pinned, &renewed_generation, pinned.valid_until, true),
+        None
+    );
     let different_epoch = ConfirmedSandboxReceiver {
         handle: handle.clone(),
         acknowledgement: SandboxOwnerAcknowledgement {
