@@ -4,7 +4,7 @@ use super::sandbox_mongo::MongoSandboxStore;
 use crate::config::task_audit::Selection;
 use crate::store::transaction_terminal::GuardedTerminal as _;
 pub(in crate::store) use cma_core_store::task_audit::{measure_evidence_read, EvidenceRead};
-use cma_core_store::task_audit::{sample, Entry, Phase, Report, SampleTiming};
+use cma_core_store::task_audit::{self as timing, Entry, Phase, Report, SampleTiming};
 use futures_util::TryStreamExt;
 use layer2_core::{sandbox::agent_io::AdmittedAgentCommand, AgentId};
 use mongodb::{
@@ -31,7 +31,7 @@ pub(in crate::store) async fn observe(
     store: &MongoSandboxStore,
     selection: &Selection,
 ) -> Result<Report> {
-    sample(async |timing| {
+    timing::sample(async |timing| {
         let observed = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_err(|_| "invalid_selection")?
