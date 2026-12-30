@@ -8,12 +8,18 @@ use vstd::prelude::*;
 include!("query_rules_spec.rs");
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum LeaseExpiry<'a> {
+    Unleased(&'static str),
+    Expired(&'static str, &'static str, &'a str),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct DueLease<'a> {
     pub schema: i64,
     pub shards: Vec<i32>,
     pub pending: bool,
     pub ready_through: &'a str,
-    pub expiry_through: &'a str,
+    pub lease_options: [LeaseExpiry<'a>; 2],
     pub cutoff_comparison: &'static str,
     pub shard_membership: &'static str,
     pub conjunction: &'static str,
@@ -36,7 +42,10 @@ pub fn due_lease(schema: i64, shards: Vec<i32>, now: &str) -> DueLease<'_> {
         shards,
         pending: true,
         ready_through: now,
-        expiry_through: now,
+        lease_options: [
+            LeaseExpiry::Unleased("work_lease_expires_at"),
+            LeaseExpiry::Expired("work_lease_expires_at", "$lte", now),
+        ],
         cutoff_comparison: "$lte",
         shard_membership: "$in",
         conjunction: "$and",

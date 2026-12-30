@@ -41,11 +41,18 @@ pub fn claimable_filter(now: i64, pending_cutoff: &str) -> Document {
                 {"record.phase": {(query.pending_comparison): query.pending}},
                 {"record.created_at": {(query.cutoff_comparison): query.pending_through}},
             ]},
-            {(query.alternative): [
-                {"record.lease": null},
-                {"record.lease.expires_at": {(query.cutoff_comparison): query.lease_through}},
-            ]},
+            {(query.alternative): Vec::from(query.lease_options.map(encode_claim_lease))},
         ],
+    }
+}
+
+// formal: core — Encode the proved missing or expired lease alternatives. | BSON Document | Map the selected variant to a null test or an exact cutoff. | agent_access_requests::query_rules::claimable
+fn encode_claim_lease(lease: query_rules::ClaimLease) -> Document {
+    match lease {
+        query_rules::ClaimLease::Missing(field) => doc! {(field): null},
+        query_rules::ClaimLease::Expired(field, comparison, sample) => {
+            doc! {(field): {(comparison): sample}}
+        }
     }
 }
 

@@ -16,10 +16,7 @@ pub fn due_lease_filter(schema_version: i64, shards: Vec<i32>, now: &str) -> Doc
         "work_pending": query.pending,
         "work_ready_at": { (query.cutoff_comparison): query.ready_through },
         (query.conjunction): [
-            {(query.alternative): [
-                { "work_lease_expires_at": Bson::Null },
-                { "work_lease_expires_at": { (query.cutoff_comparison): query.expiry_through } },
-            ]},
+            {(query.alternative): Vec::from(query.lease_options.map(encode_lease_expiry))},
             {(query.alternative): [
                 {"status": query.preparation.0, "op_lease.op_kind": query.preparation.1},
                 {"status": query.removal.0, "op_lease.op_kind": query.removal.1},
@@ -34,6 +31,16 @@ pub fn due_lease_filter(schema_version: i64, shards: Vec<i32>, now: &str) -> Doc
                 },
             ]},
         ],
+    }
+}
+
+// formal: core — Encode each proved lease alternative in BSON. | BSON Document | Map the selected variant to a null test or an exact cutoff. | workspace_worker_store::query_rules::due_lease
+fn encode_lease_expiry(expiry: query_rules::LeaseExpiry<'_>) -> Document {
+    match expiry {
+        query_rules::LeaseExpiry::Unleased(field) => doc! {(field): Bson::Null},
+        query_rules::LeaseExpiry::Expired(field, comparison, through) => {
+            doc! {(field): {(comparison): through}}
+        }
     }
 }
 

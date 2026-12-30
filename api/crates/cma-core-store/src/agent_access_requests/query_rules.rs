@@ -52,11 +52,17 @@ pub fn live_lease<'a>(
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ClaimLease {
+    Missing(&'static str),
+    Expired(&'static str, &'static str, i64),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct Claimable<'a> {
     pub phases: [&'static str; 8],
     pub phase_membership: &'static str,
     pub retry_through: i64,
-    pub lease_through: i64,
+    pub lease_options: [ClaimLease; 2],
     pub pending_through: &'a str,
     pub pending: &'static str,
     pub pending_comparison: &'static str,
@@ -72,7 +78,10 @@ pub fn claimable(now: i64, pending_cutoff: &str) -> Claimable<'_> {
         phases: ACTIVE,
         phase_membership: "$in",
         retry_through: now,
-        lease_through: now,
+        lease_options: [
+            ClaimLease::Missing("record.lease"),
+            ClaimLease::Expired("record.lease.expires_at", "$lte", now),
+        ],
         pending_through: pending_cutoff,
         pending: "pending",
         pending_comparison: "$ne",

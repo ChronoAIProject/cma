@@ -5,7 +5,10 @@ pub open spec fn due_workspace_lease_rule(schema: i64, shards: Seq<i32>, now: &s
     &&& result.shards@ == shards
     &&& result.pending
     &&& result.ready_through@ == now@
-    &&& result.expiry_through@ == now@
+    &&& (result.lease_options@[0] matches LeaseExpiry::Unleased(field)
+        && field@ == "work_lease_expires_at"@)
+    &&& (result.lease_options@[1] matches LeaseExpiry::Expired(field, comparison, through)
+        && field@ == "work_lease_expires_at"@ && comparison@ == "$lte"@ && through@ == now@)
     &&& result.cutoff_comparison@ == "$lte"@
     &&& result.shard_membership@ == "$in"@
     &&& result.conjunction@ == "$and"@
