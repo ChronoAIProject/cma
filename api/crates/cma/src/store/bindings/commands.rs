@@ -1,6 +1,6 @@
 //! Bind Gateway command fences to the store's existing handles and transaction errors.
 use super::*;
-use cma_gateway::binding_store::{BindingCommandStore, FenceError};
+use cma_gateway::binding_store::{BindingFenceStore, FenceError};
 use layer2_core::sandbox::{
     agent_io::{AgentCommandEnvelope, CommandReservation},
     binding::BindingConversationAuthority,
@@ -8,8 +8,8 @@ use layer2_core::sandbox::{
 use mongodb::ClientSession;
 
 impl BindingCollections {
-    fn command_fences(&self) -> BindingCommandStore<'_> {
-        BindingCommandStore::new(
+    pub(super) fn fences(&self) -> BindingFenceStore<'_> {
+        BindingFenceStore::new(
             &self.records,
             &self.conversations,
             self.safety.associations,
@@ -22,7 +22,7 @@ impl BindingCollections {
         request: &CommandReservation,
         session: &mut ClientSession,
     ) -> Result<(), FenceError> {
-        self.command_fences()
+        self.fences()
             .current_input(request, session, reset::read_state)
             .await
     }
@@ -32,7 +32,7 @@ impl BindingCollections {
         envelope: &AgentCommandEnvelope,
         session: &mut ClientSession,
     ) -> Result<Option<BindingConversationAuthority>, FenceError> {
-        self.command_fences()
+        self.fences()
             .continuation_retry_proof(envelope, session, read_binding, read_conversation)
             .await
     }
@@ -42,7 +42,7 @@ impl BindingCollections {
         proof: Option<&BindingConversationAuthority>,
         session: &mut ClientSession,
     ) -> Result<(), FenceError> {
-        self.command_fences()
+        self.fences()
             .conversation_authority(proof, session, read_binding, read_conversation)
             .await
     }

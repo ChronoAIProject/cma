@@ -28,15 +28,15 @@ impl From<mongodb::error::Error> for FenceError {
     }
 }
 
-/// Binding records and startup index evidence for a caller-owned command transaction.
-pub struct BindingCommandStore<'a> {
-    records: &'a Collection<Document>,
-    conversations: &'a Collection<Document>,
+/// Binding records and startup index evidence for a caller-owned transaction.
+pub struct BindingFenceStore<'a> {
+    pub(super) records: &'a Collection<Document>,
+    pub(super) conversations: &'a Collection<Document>,
     associations_verified: bool,
-    schema_version: i64,
+    pub(super) schema_version: i64,
 }
 
-impl<'a> BindingCommandStore<'a> {
+impl<'a> BindingFenceStore<'a> {
     // formal: no decision — Keep the supplied collection, index evidence and schema version.
     pub fn new(
         records: &'a Collection<Document>,
