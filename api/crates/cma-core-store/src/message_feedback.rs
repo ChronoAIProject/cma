@@ -37,7 +37,7 @@ struct Record {
 }
 
 impl CoreStore {
-    async fn load(
+    async fn load_feedback_record(
         &self,
         owner: &SubjectId,
         agent: &AgentId,
@@ -64,7 +64,7 @@ impl CoreStore {
         Ok(row)
     }
 
-    async fn replace(
+    async fn replace_feedback_record(
         &self,
         owner: &SubjectId,
         agent: &AgentId,
@@ -120,7 +120,7 @@ impl CoreStore {
         sequence: u64,
     ) -> Result<FeedbackDetails, AgentReadError> {
         Ok(self
-            .load(owner, agent, sequence)
+            .load_feedback_record(owner, agent, sequence)
             .await?
             .map(|row| row.details)
             .unwrap_or_default())
@@ -134,7 +134,7 @@ impl CoreStore {
         request: &FeedbackReasonRequest,
         writer_policy: &TaskExperiencePolicy,
     ) -> Result<FeedbackDetails, FeedbackReasonError> {
-        let previous = self.load(owner, agent, sequence).await?;
+        let previous = self.load_feedback_record(owner, agent, sequence).await?;
         let current = previous
             .as_ref()
             .map(|row| row.details.clone())
@@ -148,7 +148,7 @@ impl CoreStore {
             return Err(AgentReadError::Forbidden.into());
         }
         if self
-            .replace(
+            .replace_feedback_record(
                 owner,
                 agent,
                 sequence,
@@ -215,7 +215,7 @@ impl CoreStore {
         writer_policy: &TaskExperiencePolicy,
     ) -> Result<(), AgentReadError> {
         for _attempt in 0..32 {
-            let previous = self.load(owner, agent, sequence).await?;
+            let previous = self.load_feedback_record(owner, agent, sequence).await?;
             let current = previous
                 .as_ref()
                 .map(|row| row.details.clone())
@@ -231,7 +231,7 @@ impl CoreStore {
             }
             if current == next
                 || self
-                    .replace(
+                    .replace_feedback_record(
                         owner,
                         agent,
                         sequence,
