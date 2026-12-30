@@ -1,6 +1,9 @@
 use futures_util::TryStreamExt as _;
 use layer2_core::{OperationClaim, OperationReservation, OperationStore, StoreError, SubjectId};
-use mongodb::{bson::doc, Client};
+use mongodb::{
+    bson::{doc, spec::BinarySubtype, Binary, Bson, DateTime, Document},
+    Client,
+};
 use std::time::{Duration, SystemTime};
 
 const EXPIRY_INDEX: &str = "operation_outcome_expiry";
@@ -132,10 +135,30 @@ async fn real_mongo_reserves_once_replays_and_reuses_expired_keys() {
         SystemTime::UNIX_EPOCH,
         Duration::from_secs(86_400),
     );
-    assert_eq!(
-        first.reserve(&abandoned).await.unwrap(),
-        OperationReservation::Acquired
-    );
+    // Seed the stale row directly so the test covers recovery without a
+    // live reservation call populating any additional fields.
+    client
+        .database(&database_name)
+        .collection::<Document>(OPERATIONS)
+        .insert_one(doc! {
+            "_id": {
+                "subject": abandoned.subject().as_str(),
+                "operation": abandoned.operation(),
+                "key": abandoned.key(),
+            },
+            "document_schema_version": super::super::schema::DOCUMENT_SCHEMA_VERSION,
+            "claim_id": abandoned.claim_id(),
+            "fingerprint": Binary {
+                subtype: BinarySubtype::Generic,
+                bytes: abandoned.fingerprint().to_vec(),
+            },
+            "outcome": Bson::Null,
+            "lease_expires_at": DateTime::from_system_time(abandoned.lease_expires_at()),
+            "recovery_required": false,
+            "expires_at": Bson::Null,
+        })
+        .await
+        .unwrap();
     assert_eq!(
         second.reserve(&abandoned).await.unwrap(),
         OperationReservation::RecoveryRequired
