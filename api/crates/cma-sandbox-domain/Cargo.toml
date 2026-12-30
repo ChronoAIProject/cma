@@ -105,6 +105,8 @@ items = [
     "backup_retention::OrphanCatalogStatus::Missing",
     "backup_retention::OrphanCatalogStatus::Recorded",
     "backup_retention::orphan_disposition",
+    "backup_retention::backup_claim_authority",
+    "backup_retention::backup_counter_successor",
     "backup_retention::retention_is_due",
 ]
 
