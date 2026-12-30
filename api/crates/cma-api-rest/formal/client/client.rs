@@ -1595,3 +1595,33 @@ pub fn check_export_role(owner: bool) {
 }
 
 }
+
+verus! {
+
+pub fn check_recovery_request_identity(
+    original: cma_api_rest::RecoveryRequestIdentity<'_>,
+    stored: cma_api_rest::RecoveryRequestIdentity<'_>,
+) {
+    use cma_api_rest::{same_recovery_request, RecoveryRequestIdentity};
+    let accepted = same_recovery_request(original, stored);
+    assert(accepted <==> original.agent_id@ == stored.agent_id@
+        && original.creation_key@ == stored.creation_key@
+        && original.creation_fingerprint@ == stored.creation_fingerprint@
+        && original.failure_seq == stored.failure_seq
+        && original.requested_at@ == stored.requested_at@); // checks recovery_request_identity_rule with check_recovery_request_identity in recovery_receipts_require_every_original_request_field
+    let request = RecoveryRequestIdentity {
+        agent_id: "recovery-agent",
+        creation_key: "fixture-creation",
+        creation_fingerprint: "fixture-fingerprint",
+        failure_seq: 7,
+        requested_at: "2026-01-01T00:00:00Z",
+    };
+    let same = same_recovery_request(request, request);
+    let changed_time = same_recovery_request(request, RecoveryRequestIdentity {
+        requested_at: "2026-01-01T00:00:01Z",
+        ..request
+    });
+    assert(same && !changed_time);
+}
+
+}

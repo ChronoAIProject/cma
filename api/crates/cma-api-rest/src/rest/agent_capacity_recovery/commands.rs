@@ -25,7 +25,8 @@ use crate::{
 };
 use crate::{
     recovery_problem_metadata, recovery_receipt_key, recovery_receipt_retry_at,
-    recovery_unrecorded_commit, RecoveryReceiptPhase, RecoveryRefusal, RecoveryUnrecordedCommit,
+    recovery_unrecorded_commit, same_recovery_request, RecoveryReceiptPhase, RecoveryRefusal,
+    RecoveryRequestIdentity, RecoveryUnrecordedCommit,
 };
 
 pub fn router(service: Arc<dyn CapacityRecoveryCommands>) -> Router {
@@ -188,6 +189,17 @@ fn valid_request(id: &str, request: &RecoveryRequest) -> bool {
     )
 }
 
+// formal: no decision — Borrow the five original fields of the validated Layer 2 request.
+fn request_identity(request: &RecoveryRequest) -> RecoveryRequestIdentity<'_> {
+    RecoveryRequestIdentity {
+        agent_id: request.agent_id.as_str(),
+        creation_key: &request.creation_key,
+        creation_fingerprint: &request.creation_fingerprint,
+        failure_seq: request.failure_seq,
+        requested_at: &request.requested_at,
+    }
+}
+
 fn invalid_request() -> Response {
     let status = StatusCode::BAD_REQUEST;
     problem_response(
@@ -209,7 +221,8 @@ fn outcome(
     match result {
         Ok(CommitOutcome::Recorded(work)) => {
             let key = work.request.key().ok();
-            let request_matches = key.is_some() && &work.request == request;
+            let request_matches = key.is_some()
+                && same_recovery_request(request_identity(request), request_identity(&work.request));
             let evidence_valid = request_matches && work.validate().is_ok();
             let Some(key) = recovery_receipt_key(key, request_matches, evidence_valid) else {
                 return error(RecoveryError::InvalidEvidence);

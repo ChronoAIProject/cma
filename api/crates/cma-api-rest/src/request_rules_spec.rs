@@ -202,6 +202,17 @@ pub open spec fn recovery_request_rule(
     result <==> (evidence_valid && path == agent)
 }
 
+pub open spec fn recovery_request_identity(request: RecoveryRequestIdentity) -> (Seq<char>, Seq<char>, Seq<char>, int, Seq<char>) {
+    (request.agent_id@, request.creation_key@, request.creation_fingerprint@,
+     request.failure_seq as int, request.requested_at@)
+}
+
+pub open spec fn recovery_request_identity_rule(
+    original: RecoveryRequestIdentity, recorded: RecoveryRequestIdentity, result: bool,
+) -> bool {
+    (result <==> recovery_request_identity(original) == recovery_request_identity(recorded))
+}
+
 pub open spec fn recovery_receipt_key_rule<T>(
     key: Option<T>, request_matches: bool, evidence_valid: bool, result: Option<T>,
 ) -> bool {

@@ -2317,3 +2317,26 @@ fn privacy_export_record_labels_preserve_public_meaning() {
     assert_eq!(export_role(true), "user");
     assert_eq!(export_role(false), "assistant");
 }
+
+#[test]
+fn recovery_receipts_require_every_original_request_field() {
+    use cma_api_rest::{same_recovery_request, RecoveryRequestIdentity};
+
+    let original = RecoveryRequestIdentity {
+        agent_id: "fixture-agent",
+        creation_key: "fixture-creation",
+        creation_fingerprint: "fixture-fingerprint",
+        failure_seq: 7,
+        requested_at: "2026-01-01T00:00:00Z",
+    };
+    assert!(same_recovery_request(original, original));
+    for changed in [
+        RecoveryRequestIdentity { agent_id: "other-agent", ..original },
+        RecoveryRequestIdentity { creation_key: "other-creation", ..original },
+        RecoveryRequestIdentity { creation_fingerprint: "other-fingerprint", ..original },
+        RecoveryRequestIdentity { failure_seq: 8, ..original },
+        RecoveryRequestIdentity { requested_at: "2026-01-01T00:00:01Z", ..original },
+    ] {
+        assert!(!same_recovery_request(original, changed));
+    }
+}

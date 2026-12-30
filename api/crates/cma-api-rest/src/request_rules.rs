@@ -405,6 +405,32 @@ pub fn recovery_request_allowed(path: &[u8], agent: &[u8], evidence_valid: bool)
     crate::entity_tag_equal(path, agent) && evidence_valid
 }
 
+/// Exact request fields used to associate a recovery receipt with its caller's request.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct RecoveryRequestIdentity<'a> {
+    pub agent_id: &'a str,
+    pub creation_key: &'a str,
+    pub creation_fingerprint: &'a str,
+    pub failure_seq: u64,
+    pub requested_at: &'a str,
+}
+
+/// Compare the original request fields before any recovery receipt is released.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures recovery_request_identity_rule(
+    original, recorded, result
+)))]
+pub fn same_recovery_request(
+    original: RecoveryRequestIdentity<'_>,
+    recorded: RecoveryRequestIdentity<'_>,
+) -> bool {
+    original.agent_id == recorded.agent_id
+        && original.creation_key == recorded.creation_key
+        && original.creation_fingerprint == recorded.creation_fingerprint
+        && original.failure_seq == recorded.failure_seq
+        && original.requested_at == recorded.requested_at
+}
+
 /// Recovery phases named by the durable work record.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum RecoveryReceiptPhase {
