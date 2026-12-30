@@ -15,7 +15,7 @@ import {
   type Cma,
   type SandboxStanding,
 } from '@cma/client';
-import { useAuthenticatedSubject } from '../auth/context';
+import { useAuthenticatedSubject } from '../auth/identity';
 import { subscribeToPageFocus } from './pageFocus';
 import { useDomainQuery, useReadScope, useReadVisible } from './readScope';
 

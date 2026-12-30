@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import type { DeletionRequest } from './deletion';
 import { useDeletionNotice } from './useDeletionNotice';
 import { clearSignedOutTab, retainVerifiedTabOwner } from './auth/tabRecovery';
+import { tabCleanup } from './tabCleanup';
 
 const first: DeletionRequest = {
   key: 'first',
@@ -132,7 +133,7 @@ it('starts a new browser session without the previous dismissal', () => {
 });
 
 it('retires temporary dismissal recovery at the end of a verified session', () => {
-  retainVerifiedTabOwner('fixture-notice-owner');
+  retainVerifiedTabOwner('fixture-notice-owner', tabCleanup);
   const blocked = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
     throw new Error('Storage unavailable');
   });
@@ -141,10 +142,10 @@ it('retires temporary dismissal recovery at the end of a verified session', () =
   expect(view.result.current.eligible).toBe(false);
   view.unmount();
   blocked.mockRestore();
-  clearSignedOutTab();
-  retainVerifiedTabOwner('fixture-notice-owner');
+  clearSignedOutTab(tabCleanup);
+  retainVerifiedTabOwner('fixture-notice-owner', tabCleanup);
   const next = renderHook(() => useDeletionNotice('fixture-notice-owner', [first], environment));
   expect(next.result.current.eligible).toBe(true);
   next.unmount();
-  clearSignedOutTab();
+  clearSignedOutTab(tabCleanup);
 });

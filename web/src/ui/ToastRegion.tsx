@@ -3,7 +3,7 @@ import {
   useAuthenticatedSubject,
   useIdentityUncertain,
   useSessionReadSignal,
-} from '../auth/context';
+} from '../auth/identity';
 import {
   dismissToast,
   invalidateToasts,

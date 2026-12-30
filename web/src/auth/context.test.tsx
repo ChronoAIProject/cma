@@ -1,11 +1,12 @@
 import { act, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthContextProvider, useAuth } from './context';
+import { tabCleanup } from '../tabCleanup';
 import type { AuthProvider, AuthState } from './types';
 import { clearSignedOutTab } from './tabRecovery';
 
 // Each test opens an independent tab, with its own in-memory recovery authority.
-beforeEach(clearSignedOutTab);
+beforeEach(() => clearSignedOutTab(tabCleanup));
 
 function Status() {
   return <p>{useAuth().state.status}</p>;
@@ -24,7 +25,7 @@ describe('the identity check', () => {
   it('stays checking while a silent sign-in leaves the page', async () => {
     const signInSilently = vi.fn(() => true);
     render(
-      <AuthContextProvider provider={provider(signInSilently)}>
+      <AuthContextProvider tabCleanup={tabCleanup} provider={provider(signInSilently)}>
         <Status />
       </AuthContextProvider>,
     );
@@ -34,7 +35,7 @@ describe('the identity check', () => {
 
   it('reports anonymous when no silent sign-in was started', async () => {
     render(
-      <AuthContextProvider provider={provider(() => false)}>
+      <AuthContextProvider tabCleanup={tabCleanup} provider={provider(() => false)}>
         <Status />
       </AuthContextProvider>,
     );
@@ -43,7 +44,7 @@ describe('the identity check', () => {
 
   it('reports anonymous for a provider that cannot sign in silently', async () => {
     render(
-      <AuthContextProvider provider={provider()}>
+      <AuthContextProvider tabCleanup={tabCleanup} provider={provider()}>
         <Status />
       </AuthContextProvider>,
     );
@@ -54,7 +55,7 @@ describe('the identity check', () => {
     vi.useFakeTimers();
     try {
       render(
-        <AuthContextProvider provider={provider(() => true)}>
+        <AuthContextProvider tabCleanup={tabCleanup} provider={provider(() => true)}>
           <Status />
         </AuthContextProvider>,
       );
@@ -72,7 +73,7 @@ describe('the identity check', () => {
   it('ignores focus while a silent sign-in is leaving the page', async () => {
     const current = vi.fn(async () => ({ status: 'anonymous' }) as const);
     render(
-      <AuthContextProvider provider={{ ...provider(() => true), current }}>
+      <AuthContextProvider tabCleanup={tabCleanup} provider={{ ...provider(() => true), current }}>
         <Status />
       </AuthContextProvider>,
     );
@@ -87,7 +88,7 @@ describe('the identity check', () => {
   it('never leaves the page from a later refresh', async () => {
     const signInSilently = vi.fn(() => false);
     render(
-      <AuthContextProvider provider={provider(signInSilently)}>
+      <AuthContextProvider tabCleanup={tabCleanup} provider={provider(signInSilently)}>
         <Status />
       </AuthContextProvider>,
     );
@@ -105,7 +106,10 @@ describe('the identity check', () => {
     const current = vi.fn(() => new Promise<AuthState>((resolve) => reads.push(resolve)));
     const signInSilently = vi.fn(() => true);
     render(
-      <AuthContextProvider provider={{ ...provider(signInSilently), current }}>
+      <AuthContextProvider
+        tabCleanup={tabCleanup}
+        provider={{ ...provider(signInSilently), current }}
+      >
         <Status />
       </AuthContextProvider>,
     );
@@ -126,7 +130,7 @@ describe('silent sign-in navigation and draft races', () => {
   it('checks after SPA navigation from a skipped page, never on lifecycle refreshes', async () => {
     const silent = vi.fn(() => false);
     render(
-      <AuthContextProvider provider={provider(silent)}>
+      <AuthContextProvider tabCleanup={tabCleanup} provider={provider(silent)}>
         <Status />
       </AuthContextProvider>,
     );
@@ -157,7 +161,7 @@ describe('silent sign-in navigation and draft races', () => {
       })
       .mockResolvedValue({ status: 'anonymous' });
     render(
-      <AuthContextProvider provider={{ ...provider(silent), current }}>
+      <AuthContextProvider tabCleanup={tabCleanup} provider={{ ...provider(silent), current }}>
         <Status />
       </AuthContextProvider>,
     );
@@ -171,6 +175,7 @@ describe('silent sign-in navigation and draft races', () => {
   it('shows anonymous without an error if starting silent navigation throws', async () => {
     render(
       <AuthContextProvider
+        tabCleanup={tabCleanup}
         provider={provider(() => {
           throw new Error('navigation refused');
         })}
@@ -189,7 +194,7 @@ describe('silent sign-in navigation and draft races', () => {
     sessionStorage.setItem('cma:agent-recovery:owner-a', 'original-recovery');
     try {
       render(
-        <AuthContextProvider provider={provider(() => true)}>
+        <AuthContextProvider tabCleanup={tabCleanup} provider={provider(() => true)}>
           <Status />
         </AuthContextProvider>,
       );
@@ -219,7 +224,7 @@ describe('silent sign-in navigation and draft races', () => {
         user: { id: 'owner-b', handle: 'b', capabilities: [], visitor: false },
       });
     render(
-      <AuthContextProvider provider={{ ...provider(() => false), current }}>
+      <AuthContextProvider tabCleanup={tabCleanup} provider={{ ...provider(() => false), current }}>
         <Status />
       </AuthContextProvider>,
     );
@@ -245,7 +250,7 @@ it.each(['focus', 'online', 'visibilitychange'])(
       .mockResolvedValueOnce({ status: 'error', reason: 'identity_unavailable', message: 'outage' })
       .mockResolvedValue({ status: 'anonymous' });
     render(
-      <AuthContextProvider provider={{ ...provider(silent), current }}>
+      <AuthContextProvider tabCleanup={tabCleanup} provider={{ ...provider(silent), current }}>
         <Status />
       </AuthContextProvider>,
     );
@@ -285,7 +290,7 @@ it('queues an explicit navigation check behind a background read without overlap
     )
     .mockResolvedValue({ status: 'anonymous' });
   render(
-    <AuthContextProvider provider={{ ...provider(silent), current }}>
+    <AuthContextProvider tabCleanup={tabCleanup} provider={{ ...provider(silent), current }}>
       <Status />
     </AuthContextProvider>,
   );
@@ -344,6 +349,7 @@ it('hides private content immediately and clears saved drafts after confirmation
   }
   render(
     <AuthContextProvider
+      tabCleanup={tabCleanup}
       provider={{
         ...provider(),
         signOut,

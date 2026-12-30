@@ -1,4 +1,5 @@
 import { clearSignedOutTab } from '../auth/tabRecovery';
+import { tabCleanup } from '../tabCleanup';
 import { act, fireEvent, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { AuthContextProvider, useAuth } from '../auth/context';
@@ -17,7 +18,7 @@ const account = (id: string): AuthState => ({
   user: { id, handle: id, visitor: false, capabilities: [] },
 });
 
-beforeEach(clearSignedOutTab);
+beforeEach(() => clearSignedOutTab(tabCleanup));
 afterEach(() => {
   vi.restoreAllMocks();
   window.history.replaceState(null, '', '/');
@@ -72,7 +73,7 @@ it.each(['switch', 'sign out', 'sign out with storage refusal'] as const)(
       );
     }
     renderWithQueryClient(
-      <AuthContextProvider provider={provider}>
+      <AuthContextProvider tabCleanup={tabCleanup} provider={provider}>
         <Setup />
       </AuthContextProvider>,
     );

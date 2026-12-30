@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { agentDraftKey, saveAgentDraft } from '../agent/draftStorage';
 import { AuthContextProvider, useAuth } from './context';
+import { tabCleanup } from '../tabCleanup';
 import { IdentityError, IdentityNotice } from './IdentityNotice';
 import type { AuthProvider, AuthState } from './types';
 import { readUsageReturn, saveUsageReturn } from '../state/usageReturn';
@@ -55,7 +56,7 @@ function setup(initial: AuthState = signedIn) {
   const signOut = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
   const provider: AuthProvider = { current, signIn: async () => {}, signOut };
   const view = render(
-    <AuthContextProvider provider={provider}>
+    <AuthContextProvider tabCleanup={tabCleanup} provider={provider}>
       <View />
     </AuthContextProvider>,
   );

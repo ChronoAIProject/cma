@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ApiError } from '@cma/client';
 import type { CmaWebClient } from '../api/client';
 import { detailReadSource } from '../api/detailReads';
-import { useIdentityUncertain } from '../auth/context';
+import { useIdentityUncertain } from '../auth/identity';
 import type { SandboxDetail, WorkspaceDetail } from '../api/types';
 import { sandboxLifecycleRead, sandboxLifecycleSample } from '../data/resourceAccess';
 import { resourceScopeId, useResourceAuthority } from '../data/resourceQuery';

@@ -1,13 +1,17 @@
 import { act, render, screen, waitFor } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { AuthContextProvider } from '../auth/context';
+import { tabCleanup } from '../tabCleanup';
 import { focusFromPreviewFrame } from '../ui/focus';
 import { subscribeToPageFocus } from './pageFocus';
 
 it('revalidates on window return after an in-page preview focus handoff', async () => {
   const current = vi.fn(async () => ({ status: 'anonymous' }) as const);
   render(
-    <AuthContextProvider provider={{ current, signIn: async () => {}, signOut: async () => {} }}>
+    <AuthContextProvider
+      tabCleanup={tabCleanup}
+      provider={{ current, signIn: async () => {}, signOut: async () => {} }}
+    >
       <iframe title="Report" />
       <button type="button">Return to preview</button>
     </AuthContextProvider>,

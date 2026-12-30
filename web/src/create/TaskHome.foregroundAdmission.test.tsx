@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest';
 import type { CmaWebClient } from '../api/client';
 import { AuthContextProvider } from '../auth/context';
+import { tabCleanup } from '../tabCleanup';
 import type { AuthProvider, AuthState } from '../auth/types';
 import { QueryIdentityProvider, ReadRuntimeProvider } from '../data/QueryIdentityProvider';
 import { bindAuthRuntime, createReadRuntime } from '../data/readRuntime';
@@ -45,7 +46,7 @@ it.each(['allowed', 'disabled', 'denied', 'unavailable', 'wrong owner'])(
     });
     render(
       <ReadRuntimeProvider runtime={runtime}>
-        <AuthContextProvider provider={provider}>
+        <AuthContextProvider tabCleanup={tabCleanup} provider={provider}>
           <QueryIdentityProvider epoch={1}>
             <TaskHome client={client} viewerId="owner" canCreateSandbox onCreated={vi.fn()} />
           </QueryIdentityProvider>

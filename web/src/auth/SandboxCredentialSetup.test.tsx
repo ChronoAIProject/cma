@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ApiError, type Launch } from '@cma/client';
 import { AuthContextProvider } from './context';
+import { tabCleanup } from '../tabCleanup';
 import type { AuthProvider } from './types';
 import { needsSandboxCredentialSetup } from './credentialSetup';
 import { NewSandboxCard } from '../create/NewSandboxCard';
@@ -62,7 +63,7 @@ async function setup(
   vi.stubGlobal('fetch', session);
   const mount = () =>
     render(
-      <AuthContextProvider provider={provider}>
+      <AuthContextProvider tabCleanup={tabCleanup} provider={provider}>
         {surface === 'sandbox' ? (
           <NewSandboxCard
             client={agentClient({

@@ -5,6 +5,7 @@ import { createReadRuntime, bindAuthRuntime } from './data/readRuntime';
 import { ReadRuntimeProvider } from './data/QueryIdentityProvider';
 import { AuthContextProvider } from './auth/context';
 import { createNyxidAuthProvider } from './auth/nyxid';
+import { tabCleanup } from './tabCleanup';
 import { startAppearance } from './theme/appearance';
 import { startTextSize } from './theme/textSize';
 import { prepareHistoryDocument } from './routing/historyDocument';
@@ -44,7 +45,9 @@ if (prepareHistoryDocument()) {
     root.render(
       <StrictMode>
         <ReadRuntimeProvider runtime={runtime}>
-          <AuthContextProvider provider={identityProvider}>{children}</AuthContextProvider>
+          <AuthContextProvider provider={identityProvider} tabCleanup={tabCleanup}>
+            {children}
+          </AuthContextProvider>
         </ReadRuntimeProvider>
       </StrictMode>,
     );

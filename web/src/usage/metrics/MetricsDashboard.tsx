@@ -26,7 +26,7 @@ import { UsageAllocationOverview } from './UsageAllocationOverview';
 import { MetricTable } from './MetricTable';
 import { MetricsNotice } from './MetricsNotice';
 import { QueryIdentity } from '../../data/queryIdentity';
-import { useAuthenticatedSubject } from '../../auth/context';
+import { useAuthenticatedSubject } from '../../auth/identity';
 import { resourceScopeId } from '../../data/sourceIdentity';
 import { useUsageReport, useUsageVisible } from '../../data/usageReport';
 import { clearReportOwner, reportKey } from '../../data/reportCache';

@@ -16,6 +16,7 @@ import {
 import { bot, botClient } from './bots/fixtures.test-support';
 import { CmaClientProvider } from './api/context';
 import { AuthContextProvider } from './auth/context';
+import { tabCleanup } from './tabCleanup';
 import { createMockAuthProvider } from './test/mock';
 import type { AuthProvider, AuthState } from './auth/types';
 import { agentClient } from './test/agent';
@@ -30,7 +31,10 @@ const session = {
 };
 function show() {
   return render(
-    <AuthContextProvider provider={createMockAuthProvider({ initiallyAuthenticated: true })}>
+    <AuthContextProvider
+      tabCleanup={tabCleanup}
+      provider={createMockAuthProvider({ initiallyAuthenticated: true })}
+    >
       <CmaClientProvider client={agentClient()}>
         <App />
       </CmaClientProvider>
@@ -197,7 +201,7 @@ it('mounts the Gateway once its owner is known, so resolving sign-in keeps an op
   vi.stubGlobal('fetch', fetcher);
   const identity = scriptedIdentity();
   render(
-    <AuthContextProvider provider={identity.provider}>
+    <AuthContextProvider tabCleanup={tabCleanup} provider={identity.provider}>
       <CmaClientProvider client={agentClient()}>
         <App />
       </CmaClientProvider>
@@ -251,7 +255,7 @@ it('keeps a Gateway editor through an identity outage and discards it for anothe
   const { gateway, rechecked } = gatewaySessions('mock-subject');
   const identity = scriptedIdentity();
   render(
-    <AuthContextProvider provider={identity.provider}>
+    <AuthContextProvider tabCleanup={tabCleanup} provider={identity.provider}>
       <CmaClientProvider client={agentClient()}>
         <App />
       </CmaClientProvider>
@@ -285,7 +289,7 @@ it('does not show a draft from an identity outage to another account signed in e
   const { gateway } = gatewaySessions('first-subject');
   const identity = scriptedIdentity();
   render(
-    <AuthContextProvider provider={identity.provider}>
+    <AuthContextProvider tabCleanup={tabCleanup} provider={identity.provider}>
       <CmaClientProvider client={agentClient()}>
         <App />
       </CmaClientProvider>
@@ -314,7 +318,7 @@ for (const failure of ['unavailable', 'network'] as const) {
     const { gateway, rechecked } = gatewaySessions('first-subject');
     const identity = scriptedIdentity();
     render(
-      <AuthContextProvider provider={identity.provider}>
+      <AuthContextProvider tabCleanup={tabCleanup} provider={identity.provider}>
         <CmaClientProvider client={agentClient()}>
           <App />
         </CmaClientProvider>
@@ -358,7 +362,7 @@ it('waits for a known viewer and rechecks a Gateway refusal when the account cha
   gateway.failure = 'signed out';
   const identity = scriptedIdentity();
   render(
-    <AuthContextProvider provider={identity.provider}>
+    <AuthContextProvider tabCleanup={tabCleanup} provider={identity.provider}>
       <CmaClientProvider client={agentClient()}>
         <App />
       </CmaClientProvider>
@@ -432,6 +436,7 @@ it('keeps Consumers under Event Gateway and preserves channel drafts and the Age
   await renderAgentRoute(() =>
     render(
       <AuthContextProvider
+        tabCleanup={tabCleanup}
         provider={createMockAuthProvider({
           initiallyAuthenticated: true,
           capabilities: ['use_own_sandboxes', 'manage_own_bots'],

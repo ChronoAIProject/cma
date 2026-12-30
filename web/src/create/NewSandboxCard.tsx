@@ -1,7 +1,7 @@
 import { Presence } from '../ui/Presence';
 import { useContext, useRef, useState } from 'react';
 import { checkCreateAccount } from '../auth/createAccount';
-import { useAuthenticatedSubject, useIdentityUncertain } from '../auth/context';
+import { useAuthenticatedSubject, useIdentityUncertain } from '../auth/identity';
 import { SandboxCredentialSetup } from '../auth/SandboxCredentialSetup';
 import {
   checkCredentialRecoveryOwner,

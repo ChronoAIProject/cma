@@ -10,8 +10,8 @@ import { QueryIdentity } from './queryIdentity';
 import { useSandboxStanding } from './sandboxStanding';
 
 let subject = 'owner-a';
-vi.mock('../auth/context', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../auth/context')>()),
+vi.mock('../auth/identity', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../auth/identity')>()),
   useAuthenticatedSubject: () => subject,
 }));
 

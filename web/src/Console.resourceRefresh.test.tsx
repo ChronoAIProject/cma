@@ -10,6 +10,7 @@ import { AGENT_DETAIL, AGENT_TRANSCRIPT, AGENT_USAGE, agentClient } from './test
 import { sandboxFixture, workspaceFixture } from './test/hierarchy';
 import type { AgentEvent, ResourcePage, SandboxStatus } from './api/types';
 import { AuthContextProvider } from './auth/context';
+import { tabCleanup } from './tabCleanup';
 import type { AuthProvider, User } from './auth/types';
 import { QueryIdentityProvider } from './data/QueryIdentityProvider';
 import { deferred } from './data/testing/deferred.test-support';
@@ -370,7 +371,7 @@ it('keeps the reopened Agent title when the personal hierarchy settles after an 
     return <Console user={user} route={route} onNavigate={setRoute} onSignOut={vi.fn()} />;
   }
   render(
-    <AuthContextProvider provider={provider}>
+    <AuthContextProvider tabCleanup={tabCleanup} provider={provider}>
       <QueryIdentityProvider epoch={0}>
         <CmaClientProvider client={client}>
           <RoutedConsole />

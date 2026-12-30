@@ -7,6 +7,7 @@ import { useResourceAuthority } from '../data/resourceQuery';
 import { useTransientRead } from '../data/transientRead';
 import { useEffect } from 'react';
 import { AuthContextProvider, useAuth } from './context';
+import { tabCleanup } from '../tabCleanup';
 import { readCurrentAccount } from './retryMetadata';
 import type { AuthProvider, AuthState } from './types';
 
@@ -49,7 +50,7 @@ function mount() {
   }
   const view = render(
     <ReadRuntimeProvider runtime={runtime}>
-      <AuthContextProvider provider={provider}>
+      <AuthContextProvider tabCleanup={tabCleanup} provider={provider}>
         <QueryIdentityProvider epoch={1}>
           <View />
         </QueryIdentityProvider>

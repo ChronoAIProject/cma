@@ -9,6 +9,7 @@ import { consoleDraftFixture as fixture } from './test/consoleDraft.fixture';
 import './test/connectedAccounts';
 import { agentDraftKey, readAgentDraft, saveAgentDraft } from './agent/draftStorage';
 import { AuthContextProvider, useAuth } from './auth/context';
+import { tabCleanup } from './tabCleanup';
 import type { AuthProvider, AuthState } from './auth/types';
 
 afterEach(() => {
@@ -431,7 +432,7 @@ it('waits for verified identity, retains data through identity 503, and clears i
     );
   }
   const show = () => (
-    <AuthContextProvider provider={provider}>
+    <AuthContextProvider tabCleanup={tabCleanup} provider={provider}>
       <App />
     </AuthContextProvider>
   );

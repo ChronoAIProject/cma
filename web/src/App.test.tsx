@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
 import { AuthContextProvider } from './auth/context';
+import { tabCleanup } from './tabCleanup';
 import { createMockAuthProvider } from './test/mock';
 
 describe('the retained application shell', () => {
@@ -16,7 +17,7 @@ describe('the retained application shell', () => {
     window.history.replaceState(null, '', '/connection-return?status=completed');
     const close = vi.spyOn(window, 'close').mockImplementation(() => undefined);
     render(
-      <AuthContextProvider provider={createMockAuthProvider()}>
+      <AuthContextProvider tabCleanup={tabCleanup} provider={createMockAuthProvider()}>
         <App />
       </AuthContextProvider>,
     );
@@ -33,7 +34,10 @@ describe('the retained application shell', () => {
   it('shows the authenticated empty state and account control', async () => {
     window.history.replaceState(null, '', '/agent-manager');
     render(
-      <AuthContextProvider provider={createMockAuthProvider({ initiallyAuthenticated: true })}>
+      <AuthContextProvider
+        tabCleanup={tabCleanup}
+        provider={createMockAuthProvider({ initiallyAuthenticated: true })}
+      >
         <App />
       </AuthContextProvider>,
     );
@@ -52,7 +56,7 @@ describe('the retained application shell', () => {
     });
     observer.observe(document.body, { childList: true, subtree: true });
     render(
-      <AuthContextProvider provider={provider}>
+      <AuthContextProvider tabCleanup={tabCleanup} provider={provider}>
         <App />
       </AuthContextProvider>,
     );
@@ -76,7 +80,7 @@ describe('the retained application shell', () => {
 
   it('offers sign in to an anonymous visitor', async () => {
     render(
-      <AuthContextProvider provider={createMockAuthProvider()}>
+      <AuthContextProvider tabCleanup={tabCleanup} provider={createMockAuthProvider()}>
         <App />
       </AuthContextProvider>,
     );
@@ -95,7 +99,7 @@ describe('the retained application shell', () => {
       .spyOn(provider, 'signIn')
       .mockImplementation(() => new Promise<void>(() => undefined));
     render(
-      <AuthContextProvider provider={provider}>
+      <AuthContextProvider tabCleanup={tabCleanup} provider={provider}>
         <App />
       </AuthContextProvider>,
     );
@@ -117,7 +121,7 @@ describe('the retained application shell', () => {
       message: 'The identity service is temporarily unavailable. Retrying shortly.',
     });
     render(
-      <AuthContextProvider provider={provider}>
+      <AuthContextProvider tabCleanup={tabCleanup} provider={provider}>
         <App />
       </AuthContextProvider>,
     );
@@ -146,7 +150,7 @@ describe('the retained application shell', () => {
       message: internalDetail,
     });
     render(
-      <AuthContextProvider provider={provider}>
+      <AuthContextProvider tabCleanup={tabCleanup} provider={provider}>
         <App />
       </AuthContextProvider>,
     );

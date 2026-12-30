@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createClient } from '@cma/client';
 import { AuthContextProvider } from '../auth/context';
+import { tabCleanup } from '../tabCleanup';
 import { clearSignedOutTab, retainVerifiedTabOwner } from '../auth/tabRecovery';
 import type { AuthProvider } from '../auth/types';
 import { PUBLIC_RECORD, PUBLIC_TRUST, PUBLIC_USER, publicClient } from '../test/public';
@@ -16,7 +17,7 @@ const unexpected: string[] = [];
 function fixture(outcomes: Outcome[]) {
   // Every fixture begins with a previously verified account, including those
   // that seed a saved receipt before mounting the next document.
-  retainVerifiedTabOwner(PUBLIC_USER.id);
+  retainVerifiedTabOwner(PUBLIC_USER.id, tabCleanup);
   let subject = PUBLIC_USER.id;
   let contextSubject = PUBLIC_USER.id;
   const sent: { id: string; body: unknown; rawBody: string; key: string | null }[] = [];
@@ -76,7 +77,7 @@ function fixture(outcomes: Outcome[]) {
   };
   const mount = () =>
     render(
-      <AuthContextProvider provider={provider}>
+      <AuthContextProvider tabCleanup={tabCleanup} provider={provider}>
         <ReviewCard
           client={client}
           record={PUBLIC_TRUST}
@@ -116,7 +117,7 @@ afterEach(() => {
   expect(unexpected.splice(0)).toEqual([]);
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
-  clearSignedOutTab();
+  clearSignedOutTab(tabCleanup);
   sessionStorage.clear();
 });
 

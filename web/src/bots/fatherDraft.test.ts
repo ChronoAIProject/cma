@@ -1,4 +1,5 @@
 import { clearSignedOutTab } from '../auth/tabRecovery';
+import { tabCleanup } from '../tabCleanup';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { SIGN_OUT_NOTICE_KEY } from '../state/authRecovery';
 import { handoffGeneration, retainVerifiedHandoffOwner } from '../state/verifiedHandoff';
@@ -13,7 +14,7 @@ import {
 const draft = { v: 1, name: '研究助手', instructions: 'Explain papers.\n请用中文回答。' };
 const search = (value: unknown) => `?setup=${encodeURIComponent(JSON.stringify(value))}`;
 const owner = 'fixture-owner';
-beforeEach(clearSignedOutTab);
+beforeEach(() => clearSignedOutTab(tabCleanup));
 afterEach(() => {
   vi.restoreAllMocks();
   window.history.replaceState(null, '', '/');
@@ -112,7 +113,7 @@ it('requires a durable claim before allowing recovery and ignores legacy drafts'
   expect(readFatherDraft(owner)).toBeUndefined();
   expect(sessionStorage.getItem(legacyKey)).toBeNull();
 
-  clearSignedOutTab();
+  clearSignedOutTab(tabCleanup);
   window.history.replaceState(null, '', `/bots/new${search(draft)}`);
   retainFatherDraftForSignIn(handoffGeneration());
   window.history.replaceState(null, '', '/bots/new');
@@ -137,7 +138,7 @@ it('keeps a signed-out handoff revoked when both removal and replacement are ref
     });
   }
   const warning = vi.spyOn(console, 'warn').mockImplementation(() => {});
-  clearSignedOutTab();
+  clearSignedOutTab(tabCleanup);
   vi.mocked(storage.removeItem).mockRestore();
   vi.mocked(storage.setItem).mockRestore();
 

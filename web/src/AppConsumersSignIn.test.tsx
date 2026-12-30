@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
 import { AuthContextProvider } from './auth/context';
+import { tabCleanup } from './tabCleanup';
 import { createNyxidAuthProvider } from './auth/nyxid';
 import { SIGN_OUT_NOTICE_KEY } from './state/authRecovery';
 
@@ -38,7 +39,7 @@ describe.each([false, true])('Landing sign-in with explicit sign-out %s', (signe
       vi.stubGlobal('location', Object.assign(new URL(window.location.href), { assign }));
       vi.stubGlobal('innerWidth', width);
       render(
-        <AuthContextProvider provider={createNyxidAuthProvider()}>
+        <AuthContextProvider tabCleanup={tabCleanup} provider={createNyxidAuthProvider()}>
           <App />
         </AuthContextProvider>,
       );

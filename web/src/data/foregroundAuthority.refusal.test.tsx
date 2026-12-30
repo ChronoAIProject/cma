@@ -3,6 +3,7 @@ import { ApiError } from '@cma/client';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { AuthContextProvider } from '../auth/context';
+import { tabCleanup } from '../tabCleanup';
 import type { AuthProvider, AuthState } from '../auth/types';
 import { QueryIdentityProvider, ReadRuntimeProvider } from './QueryIdentityProvider';
 import { bindAuthRuntime, createReadRuntime } from './readRuntime';
@@ -50,7 +51,7 @@ it.each([401, 403, 404])(
     }
     render(
       <ReadRuntimeProvider runtime={runtime}>
-        <AuthContextProvider provider={provider}>
+        <AuthContextProvider tabCleanup={tabCleanup} provider={provider}>
           <QueryIdentityProvider epoch={1}>
             <Reader />
           </QueryIdentityProvider>
@@ -103,7 +104,7 @@ it('keeps the sibling retry floor across foreground account renewal', async () =
     }
     const view = render(
       <ReadRuntimeProvider runtime={runtime}>
-        <AuthContextProvider provider={provider}>
+        <AuthContextProvider tabCleanup={tabCleanup} provider={provider}>
           <QueryIdentityProvider epoch={1}>
             <Reader />
           </QueryIdentityProvider>

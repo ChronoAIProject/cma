@@ -15,6 +15,7 @@ import { Console } from '../Console';
 import type { AppRoute } from '../routing/routes';
 import type { AuthProvider, AuthState, User } from '../auth/types';
 import { AuthContextProvider } from '../auth/context';
+import { tabCleanup } from '../tabCleanup';
 import { QueryIdentityProvider, ReadRuntimeProvider } from '../data/QueryIdentityProvider';
 import { bindAuthRuntime, createReadRuntime } from '../data/readRuntime';
 import type { SandboxDetail } from '../api/types';
@@ -119,6 +120,7 @@ function fixture() {
     access.mockResolvedValue(grant);
     return (
       <AuthContextProvider
+        tabCleanup={tabCleanup}
         provider={{
           current: async () => ({
             status: 'authenticated',
@@ -176,7 +178,7 @@ it.each(['restore', 'tab away', 'navigate', 'deny'] as const)(
     bindAuthRuntime(provider, runtime);
     const draw = (show: boolean) => (
       <ReadRuntimeProvider runtime={runtime}>
-        <AuthContextProvider provider={provider}>
+        <AuthContextProvider tabCleanup={tabCleanup} provider={provider}>
           <QueryIdentityProvider epoch={1}>
             <button type="button">Other control</button>
             {f.draw(show)}

@@ -7,8 +7,8 @@ import { createQueryClient } from './queryClient';
 import { QueryAuthorityEpoch } from './queryIdentity';
 import { useResourceQuery } from './resourceQuery';
 
-vi.mock('../auth/context', async (original) => ({
-  ...(await original<typeof import('../auth/context')>()),
+vi.mock('../auth/identity', async (original) => ({
+  ...(await original<typeof import('../auth/identity')>()),
   useAuthenticatedSubject: () => 'fixture-account',
 }));
 

@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { App } from './App';
 import { AuthContextProvider } from './auth/context';
+import { tabCleanup } from './tabCleanup';
 import { readFatherDraft } from './bots/fatherDraft';
 import type { AuthState } from './auth/types';
 
@@ -25,6 +26,7 @@ it('requires sign-in and retains the suggestion without passing its data to OAut
   });
   render(
     <AuthContextProvider
+      tabCleanup={tabCleanup}
       provider={{
         current: async () => identity,
         signIn,

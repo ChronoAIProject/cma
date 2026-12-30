@@ -8,6 +8,7 @@ import { createRestWebClient } from './api/rest';
 import { useSandboxCapacity } from './sandbox/useSandboxCapacity';
 import type { CmaWebClient } from './api/client';
 import { AuthContextProvider, useAuth } from './auth/context';
+import { tabCleanup } from './tabCleanup';
 import type { AuthProvider, AuthState } from './auth/types';
 import { agentClient } from './test/agent';
 import { reportFixture, metricRow } from './usage/metrics/testFixtures';
@@ -56,7 +57,7 @@ it.each(['account', 'sign-in epoch', 'capability'])(
     });
     const client = agentClient();
     render(
-      <AuthContextProvider provider={provider}>
+      <AuthContextProvider tabCleanup={tabCleanup} provider={provider}>
         <CmaClientProvider client={client} operator={operator}>
           <RecheckIdentity />
           <App />
@@ -155,7 +156,7 @@ it('pauses protected navigation reads through an uncertain session and resumes o
   };
   const client = createRestWebClient(createClient({ fetch: fetcher }));
   render(
-    <AuthContextProvider provider={provider}>
+    <AuthContextProvider tabCleanup={tabCleanup} provider={provider}>
       <CmaClientProvider client={client} operator={operatorClient()}>
         <RecheckIdentity />
         <CapacityProbe client={client} />

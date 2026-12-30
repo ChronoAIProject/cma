@@ -3,6 +3,7 @@ import { expect, it, vi } from 'vitest';
 import { DocumentNavigationGuard } from '../documents/DocumentNavigationGuard';
 import { requestNavigation } from '../routing/navigationGuard';
 import { AuthContextProvider, useAuth } from './context';
+import { tabCleanup } from '../tabCleanup';
 import type { AuthProvider, AuthState } from './types';
 
 const signedIn: AuthState = {
@@ -32,7 +33,7 @@ it('releases the guard synchronously before sign-out redirects', async () => {
   });
   const provider: AuthProvider = { current: async () => signedIn, signIn: async () => {}, signOut };
   render(
-    <AuthContextProvider provider={provider}>
+    <AuthContextProvider tabCleanup={tabCleanup} provider={provider}>
       <View />
     </AuthContextProvider>,
   );
@@ -47,7 +48,7 @@ it('retains a same-owner renewal but drops a pending Stay prompt on authoritativ
   const current = vi.fn<() => Promise<AuthState>>().mockResolvedValue(signedIn);
   const provider: AuthProvider = { current, signIn: async () => {}, signOut: async () => {} };
   render(
-    <AuthContextProvider provider={provider}>
+    <AuthContextProvider tabCleanup={tabCleanup} provider={provider}>
       <View />
     </AuthContextProvider>,
   );

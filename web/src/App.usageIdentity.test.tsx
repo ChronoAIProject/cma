@@ -4,6 +4,7 @@ import { ApiError } from '@cma/client';
 import { App } from './App';
 import { CmaClientProvider } from './api/context';
 import { AuthContextProvider } from './auth/context';
+import { tabCleanup } from './tabCleanup';
 import type { AuthProvider, AuthState } from './auth/types';
 import { agentClient } from './test/agent';
 import { metricsClient, reportFixture, metricRow } from './usage/metrics/testFixtures';
@@ -48,7 +49,7 @@ it.each(['account', 'sign-in epoch', 'capability', 'outage'])(
       },
     });
     render(
-      <AuthContextProvider provider={provider}>
+      <AuthContextProvider tabCleanup={tabCleanup} provider={provider}>
         <CmaClientProvider client={client}>
           <App />
         </CmaClientProvider>

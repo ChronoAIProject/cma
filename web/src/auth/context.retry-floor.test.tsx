@@ -1,7 +1,9 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
-import { AuthContextProvider, useAuth, useIdentityUncertain } from './context';
+import { AuthContextProvider, useAuth } from './context';
+import { tabCleanup } from '../tabCleanup';
+import { useIdentityUncertain } from './identity';
 import { IdentityError, IdentityNotice } from './IdentityNotice';
 import { createNyxidAuthProvider } from './nyxid';
 import type { AuthProvider, AuthState } from './types';
@@ -43,7 +45,7 @@ function View() {
 
 function mount(provider: AuthProvider) {
   return render(
-    <AuthContextProvider provider={provider}>
+    <AuthContextProvider tabCleanup={tabCleanup} provider={provider}>
       <View />
     </AuthContextProvider>,
   );
@@ -60,7 +62,7 @@ function mountAccountNotices(provider: AuthProvider) {
   }
   const view = render(
     <ReadRuntimeProvider runtime={runtime}>
-      <AuthContextProvider provider={provider}>
+      <AuthContextProvider tabCleanup={tabCleanup} provider={provider}>
         <AccountNotice />
       </AuthContextProvider>
     </ReadRuntimeProvider>,
@@ -520,7 +522,7 @@ it.each([false, true])('cleans up an old provider with pending response %s', asy
   await act(async () => {});
   const fresh = fixture(signedIn);
   view.rerender(
-    <AuthContextProvider provider={fresh.provider}>
+    <AuthContextProvider tabCleanup={tabCleanup} provider={fresh.provider}>
       <View />
     </AuthContextProvider>,
   );
@@ -537,7 +539,7 @@ it('does not retain the previous provider identity through a new provider outage
   await act(async () => {});
   const fresh = fixture();
   view.rerender(
-    <AuthContextProvider provider={fresh.provider}>
+    <AuthContextProvider tabCleanup={tabCleanup} provider={fresh.provider}>
       <View />
     </AuthContextProvider>,
   );
@@ -557,7 +559,7 @@ it('discards a sign-in that completes after its provider was replaced', async ()
   });
   const fresh = fixture(signedIn);
   view.rerender(
-    <AuthContextProvider provider={fresh.provider}>
+    <AuthContextProvider tabCleanup={tabCleanup} provider={fresh.provider}>
       <View />
     </AuthContextProvider>,
   );
@@ -588,7 +590,7 @@ it('shares a bound account request with transport and resumes once after hidden 
   const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
   const web = render(
     <ReadRuntimeProvider runtime={runtime}>
-      <AuthContextProvider provider={provider}>
+      <AuthContextProvider tabCleanup={tabCleanup} provider={provider}>
         <View />
       </AuthContextProvider>
     </ReadRuntimeProvider>,
@@ -631,7 +633,7 @@ it('ordinary transport honors the bound account watcher retry floor', async () =
   bindAuthRuntime(provider, runtime);
   const web = render(
     <ReadRuntimeProvider runtime={runtime}>
-      <AuthContextProvider provider={provider}>
+      <AuthContextProvider tabCleanup={tabCleanup} provider={provider}>
         <View />
       </AuthContextProvider>
     </ReadRuntimeProvider>,
