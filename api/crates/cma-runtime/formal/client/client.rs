@@ -1,5 +1,6 @@
 use cma_runtime::admission::*;
 use cma_runtime::decisions::*;
+use cma_runtime::discard::*;
 use cma_runtime::enforcement::*;
 use cma_runtime::proxy_path::*;
 use vstd::prelude::*;
@@ -1136,5 +1137,74 @@ verus! {
         let accepted = setup_receipts((op,req,ws),(op,req,ws),count,rows);
         assert(accepted ==> rows@.len() == count);
         assert forall|i:int| accepted && 0 <= i < count implies #[trigger] rows@[i].exit_code == 0 by {}
+    }
+
+    pub fn check_staging_key(op: &[u8], saved: &[u8], requested: &[u8]) {
+        let changed = staging_key((b"op",b"old"),(b"op",b"next"));
+        assert(!changed); // checks staging_key_rule as staging_key with check_staging_key in staging_key_contract
+        let ok = staging_key((b"op",b"h"),(b"op",b"h"));
+        assert(ok);
+        let bound = staging_key((op,saved),(op,requested));
+        assert forall|i:int| bound && 0 <= i < saved@.len() implies #[trigger] saved@[i] == requested@[i] by {
+            assert(saved@[0+i] == requested@[i]);
+        }
+        assert(bound ==> saved@.len() == requested@.len());
+    }
+
+    pub fn check_legacy_isolation(dev:u64, ino:u64, id:&[u8], hash:&[u8], size:usize, evidence:DiscardState) {
+        let wrong = legacy_isolation(DiscardState::Isolated((7,8)),(7,9),32,(b"id",b"h"),(b"id",b"h"),(b"id",b"h"),None);
+        assert(!wrong); // checks legacy_isolation_rule as legacy_isolation with check_legacy_isolation in legacy_isolation_contract
+        let old = legacy_isolation(DiscardState::Isolated((7,9)),(7,9),32,(b"id",b"h"),(b"id",b"h"),(b"id",b"h"),None);
+        assert(old);
+        let key = (id,hash);
+        let allowed = legacy_isolation(evidence,(dev,ino),size,key,key,key,None);
+        assert(allowed ==> size == 32 && evidence == DiscardState::Isolated((dev,ino)));
+    }
+
+    pub fn check_discard_join(dev:u64, ino:u64, running:bool, started:bool) {
+        let unsafe_stage = Some(StageObservation { identity:(3,5), cloned:true, setup_running:true });
+        let busy = discard_join(DiscardState::Unmarked,unsafe_stage,true,false,true,true);
+        assert(busy == JoinDecision::RequireJoin); // checks discard_join_rule as discard_join with check_discard_join in discard_join_contract
+        let idle = discard_join(DiscardState::Unmarked,None,false,false,true,false);
+        assert(idle == JoinDecision::NoWriter);
+        let checkpoint = Some(StageObservation { identity:(dev,ino), cloned:true, setup_running:running });
+        let action = discard_join(DiscardState::Unmarked,checkpoint,true,started,true,false);
+        assert(running || started ==> action == JoinDecision::RequireJoin);
+        assert(!running && !started ==> action == JoinDecision::VerifyCheckout((dev,ino)));
+        let legacy = discard_join(DiscardState::Legacy,checkpoint,false,false,false,false);
+        assert(legacy == JoinDecision::VerifyLegacyTrash((dev,ino)));
+    }
+
+    pub fn check_discard_plan(dev:u64, ino:u64, observed:bool, witness:Option<(u64,u64)>) {
+        let returned = discard_plan(DiscardState::Isolated((7,9)),true,None);
+        assert(returned == DiscardPlan::Reappeared); // checks discard_plan_rule as discard_plan with check_discard_plan in discard_plan_contract
+        let held = discard_plan(DiscardState::Isolated((7,9)),false,None);
+        assert(held == DiscardPlan::Release((7,9)));
+        let resume = discard_plan(DiscardState::Pending((dev,ino)),observed,witness);
+        assert(resume == DiscardPlan::Resume((dev,ino)));
+        let clean = discard_plan(DiscardState::Unmarked,observed,witness);
+        assert(clean == DiscardPlan::MarkAbsent ==> !observed && witness.is_none());
+    }
+
+    pub fn check_discard_preflight(dev:u64,ino:u64,tracking:bool,empty:bool,started:Option<bool>,saved:Option<(u64,u64)>) {
+        let swapped = discard_preflight(DiscardState::Pending((1,2)),Some((1,3)),None,false,false);
+        assert(swapped == Preparation::IdentityConflict); // checks discard_preflight_rule as discard_preflight with check_discard_preflight in discard_preflight_contract
+        let clean = discard_preflight(DiscardState::Unmarked,None,Some(false),true,false);
+        assert(clean == Preparation::ClearUnrecorded);
+        let decision = discard_preflight(DiscardState::Unmarked,saved,started,tracking,empty);
+        assert(decision == Preparation::ClearUnrecorded ==> saved.is_none() && started == Some(false) && (tracking || empty));
+        let exact = discard_preflight(DiscardState::Isolated((dev,ino)),saved,started,tracking,empty);
+        assert(saved.is_some() && saved != Some((dev,ino)) ==> exact == Preparation::IdentityConflict);
+        assert(saved.is_none() ==> exact == Preparation::Verify(Some((dev,ino))));
+    }
+
+    pub fn check_discard_absence(state:DiscardState, exists:bool, checkpoint:bool, started:Option<bool>) {
+        let conflict = discard_absence(DiscardState::Absent,true,false,None);
+        assert(conflict == Absence::Conflict); // checks discard_absence_rule as discard_absence with check_discard_absence in discard_absence_contract
+        let ok = discard_absence(DiscardState::Unmarked,false,false,Some(false));
+        assert(ok == Absence::Consistent);
+        let result = discard_absence(state,checkpoint,exists,started);
+        assert(result == Absence::ReadSetupMarker ==> !exists && started.is_none());
+        assert(result == Absence::Conflict ==> !exists && (checkpoint || started == Some(true)));
     }
 }

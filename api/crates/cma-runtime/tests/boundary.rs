@@ -1505,3 +1505,164 @@ fn setup_receipts_contract() {
     ]));
     assert!(!setup_receipts((key.0, key.1, b"other"), key, 0, &[]));
 }
+
+#[test]
+fn staging_key_contract() {
+    use cma_runtime::discard::staging_key;
+    let key: (&[u8], &[u8]) = (b"id", &[b'a'; 64]);
+    assert!(staging_key(key, key));
+    assert!(!staging_key(key, (b"ix", key.1)));
+    assert!(!staging_key(key, (key.0, &[b'b'; 64])));
+}
+
+#[test]
+fn legacy_isolation_contract() {
+    use cma_runtime::discard::{legacy_isolation, DiscardState::*};
+    let key: (&[u8], &[u8]) = (b"id", b"hash");
+    let state = Isolated((7, 9));
+    let check =
+        |s, size, expected, proof| legacy_isolation(s, (7, 9), size, key, key, expected, proof);
+    assert!(check(state, 32, key, None));
+    assert!(check(state, 32, key, Some((b"path", b"path"))));
+    assert!(!check(state, 32, key, Some((b"path", b"past"))));
+    assert!(!check(state, 31, key, None));
+    assert!(!check(state, 32, (b"id", b"else"), None));
+    for other in [
+        Unmarked,
+        Legacy,
+        Pending((7, 9)),
+        Absent,
+        Isolated((8, 9)),
+        Isolated((7, 8)),
+    ] {
+        assert!(!check(other, 32, key, None));
+    }
+}
+
+#[test]
+fn discard_join_contract() {
+    use cma_runtime::discard::{discard_join, DiscardState::*, JoinDecision::*, StageObservation};
+    let stage = StageObservation {
+        identity: (7, 9),
+        cloned: true,
+        setup_running: false,
+    };
+    let check =
+        |state, observed, present| discard_join(state, observed, present, false, false, false);
+    assert_eq!(check(Unmarked, None, false), RequireJoin);
+    assert_eq!(check(Unmarked, Some(stage), true), VerifyCheckout((7, 9)));
+    assert_eq!(
+        check(
+            Unmarked,
+            Some(StageObservation {
+                setup_running: true,
+                ..stage
+            }),
+            true
+        ),
+        RequireJoin
+    );
+    assert_eq!(
+        check(
+            Unmarked,
+            Some(StageObservation {
+                cloned: false,
+                ..stage
+            }),
+            true
+        ),
+        RequireJoin
+    );
+    assert_eq!(
+        discard_join(Unmarked, Some(stage), true, true, true, true),
+        RequireJoin
+    );
+    assert_eq!(
+        discard_join(Unmarked, None, false, false, true, false),
+        NoWriter
+    );
+    assert_eq!(
+        discard_join(Unmarked, None, false, false, false, true),
+        NoWriter
+    );
+    assert_eq!(check(Legacy, None, false), RequireJoin);
+    assert_eq!(check(Legacy, Some(stage), true), RequireJoin);
+    assert_eq!(check(Legacy, Some(stage), false), VerifyLegacyTrash((7, 9)));
+    assert_eq!(
+        check(Pending((8, 9)), Some(stage), true),
+        VerifyCheckout((8, 9))
+    );
+    for state in [Isolated((7, 9)), Absent] {
+        assert_eq!(check(state, None, true), RequireJoin);
+        assert_eq!(check(state, None, false), NoWriter);
+    }
+}
+
+#[test]
+fn discard_plan_contract() {
+    use cma_runtime::discard::{discard_plan, DiscardPlan::*, DiscardState::*};
+    let id = (1, 2);
+    assert_eq!(discard_plan(Unmarked, false, None), MarkAbsent);
+    assert_eq!(discard_plan(Unmarked, false, Some(id)), MissingEvidence);
+    assert_eq!(discard_plan(Unmarked, true, None), Start);
+    assert_eq!(discard_plan(Legacy, true, Some(id)), Start);
+    assert_eq!(discard_plan(Legacy, false, Some(id)), VerifyLegacy(id));
+    assert_eq!(discard_plan(Absent, false, None), Complete);
+    assert_eq!(discard_plan(Isolated(id), false, None), Release(id));
+    for present in [false, true] {
+        assert_eq!(discard_plan(Legacy, present, None), MissingIdentity);
+        assert_eq!(discard_plan(Pending(id), present, None), Resume(id));
+    }
+    for marker in [Isolated(id), Absent] {
+        assert_eq!(discard_plan(marker, true, Some(id)), Reappeared);
+    }
+}
+
+#[test]
+fn discard_preflight_contract() {
+    use cma_runtime::discard::{discard_preflight, DiscardState::*, Preparation::*};
+    let id = (4, 5);
+    let check =
+        |state, checkpoint, started| discard_preflight(state, checkpoint, started, true, false);
+    assert_eq!(check(Unmarked, None, None), ReadSetupMarker);
+    assert_eq!(check(Unmarked, None, Some(false)), ClearUnrecorded);
+    assert_eq!(check(Unmarked, None, Some(true)), Verify(None));
+    assert_eq!(
+        discard_preflight(Unmarked, None, Some(false), false, false),
+        Verify(None)
+    );
+    assert_eq!(
+        discard_preflight(Unmarked, None, Some(false), false, true),
+        ClearUnrecorded
+    );
+    for state in [Isolated(id), Pending(id)] {
+        assert_eq!(check(state, Some((4, 6)), None), IdentityConflict);
+        assert_eq!(check(state, Some((3, 5)), None), IdentityConflict);
+        assert_eq!(check(state, None, None), Verify(Some(id)));
+    }
+    for state in [Legacy, Absent, Unmarked] {
+        assert_eq!(check(state, Some(id), None), Verify(Some(id)));
+    }
+}
+
+#[test]
+fn discard_absence_contract() {
+    use cma_runtime::discard::{discard_absence, Absence::*, DiscardState::*};
+    assert_eq!(discard_absence(Absent, true, false, None), Conflict);
+    assert_eq!(
+        discard_absence(Unmarked, true, false, None),
+        ReadSetupMarker
+    );
+    for state in [Absent, Unmarked] {
+        assert_eq!(discard_absence(state, false, false, None), ReadSetupMarker);
+        assert_eq!(discard_absence(state, false, false, Some(true)), Conflict);
+        assert_eq!(
+            discard_absence(state, false, false, Some(false)),
+            Consistent
+        );
+        assert_eq!(discard_absence(state, true, true, Some(true)), Consistent);
+    }
+    for state in [Legacy, Pending((1, 2)), Isolated((1, 2))] {
+        assert_eq!(discard_absence(state, true, false, Some(true)), Consistent);
+    }
+}
