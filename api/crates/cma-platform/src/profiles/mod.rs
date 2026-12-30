@@ -11,8 +11,8 @@ mod marketplace;
 mod public_values;
 pub mod references;
 mod sandbox;
+pub use crate::rules::valid_runtime_image;
 pub use availability::SandboxProfileAvailability;
-pub use sandbox::valid_runtime_image;
 mod validation;
 mod workspace;
 

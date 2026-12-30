@@ -1,7 +1,8 @@
 use super::{ProfileError, ProfileVisibility};
 pub(super) use crate::rules::MAX_COMMAND_BYTES;
 use crate::rules::{
-    classify_profile_command, require_internal_profile_privacy, require_profile_command,
+    classify_profile_command, first_heredoc_marker, heredoc_delimiter_bounds,
+    matches_heredoc_terminator, require_internal_profile_privacy, require_profile_command,
     ProfileCommandKind,
 };
 
@@ -33,7 +34,7 @@ pub(super) fn validate_internal_visibility(
 fn contains_complete_heredoc(command: &str) -> bool {
     let lines: Vec<_> = command.lines().collect();
     lines.iter().enumerate().any(|(line_index, line)| {
-        let Some(marker_index) = line.find("<<") else {
+        let Some(marker_index) = first_heredoc_marker(line.as_bytes()) else {
             return false;
         };
         let mut declaration = line[marker_index + 2..].trim_start();
@@ -44,24 +45,13 @@ fn contains_complete_heredoc(command: &str) -> bool {
         let Some(raw_delimiter) = declaration.split_ascii_whitespace().next() else {
             return false;
         };
-        let delimiter = raw_delimiter
-            .strip_prefix('\'')
-            .and_then(|value| value.strip_suffix('\''))
-            .or_else(|| {
-                raw_delimiter
-                    .strip_prefix('"')
-                    .and_then(|value| value.strip_suffix('"'))
-            })
-            .unwrap_or(raw_delimiter);
+        let bytes = raw_delimiter.as_bytes();
+        let (start, end) = heredoc_delimiter_bounds(bytes);
+        let delimiter = &bytes[start..end];
         !delimiter.is_empty()
-            && lines[line_index + 1..].iter().any(|line| {
-                let candidate = if strip_tabs {
-                    line.trim_start_matches('\t')
-                } else {
-                    line
-                };
-                candidate == delimiter
-            })
+            && lines[line_index + 1..]
+                .iter()
+                .any(|line| matches_heredoc_terminator(line.as_bytes(), delimiter, strip_tabs))
     })
 }
 

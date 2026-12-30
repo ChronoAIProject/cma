@@ -222,6 +222,165 @@ pub fn require_internal_profile_privacy<E>(
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures heredoc_marker_rule(line, result)))]
+pub fn first_heredoc_marker(line: &[u8]) -> Option<usize> {
+    if line.len() < 2 {
+        return None;
+    }
+    let end = line.len() - 1;
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= end,
+            end + 1 == line.len(),
+            forall|i: int| 0 <= i < index ==> #[trigger] line@[i] != b'<' || line@[i + 1] != b'<',
+        decreases end - index,
+    ))]
+    while index < end {
+        if line[index] == b'<' && line[index + 1] == b'<' {
+            return Some(index);
+        }
+        index += 1;
+    }
+    None
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures heredoc_delimiter_bounds_rule(token, result)))]
+pub fn heredoc_delimiter_bounds(token: &[u8]) -> (usize, usize) {
+    let length = token.len();
+    if length >= 2 && matches!(token[0], b'\'' | b'"') && token[0] == token[length - 1] {
+        (1, length - 1)
+    } else {
+        (0, length)
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures heredoc_terminator_rule(line, delimiter, strip_tabs, result)))]
+pub fn matches_heredoc_terminator(line: &[u8], delimiter: &[u8], strip_tabs: bool) -> bool {
+    if delimiter.is_empty() || delimiter.len() > line.len() {
+        return false;
+    }
+    let prefix_len = line.len() - delimiter.len();
+    if strip_tabs {
+        if delimiter[0] == b'\t' {
+            return false;
+        }
+    } else if prefix_len != 0 {
+        return false;
+    }
+
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= prefix_len,
+            prefix_len + delimiter.len() == line.len(),
+            !delimiter.is_empty(),
+            strip_tabs ==> delimiter@[0] != b'\t',
+            !strip_tabs ==> prefix_len == 0,
+            forall|i: int| 0 <= i < index ==> #[trigger] line@[i] == b'\t',
+        decreases prefix_len - index,
+    ))]
+    while index < prefix_len {
+        if line[index] != b'\t' {
+            return false;
+        }
+        index += 1;
+    }
+
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant prefix_len + delimiter.len() == line.len(),
+            index <= delimiter.len(),
+            !delimiter.is_empty(),
+            strip_tabs ==> delimiter@[0] != b'\t',
+            !strip_tabs ==> prefix_len == 0,
+            forall|i: int| 0 <= i < prefix_len ==> #[trigger] line@[i] == b'\t',
+            forall|i: int| 0 <= i < index ==> line@[prefix_len + i] == #[trigger] delimiter@[i],
+        decreases delimiter.len() - index,
+    ))]
+    while index < delimiter.len() {
+        if line[prefix_len + index] != delimiter[index] {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures runtime_image_rule(value.spec_bytes(), result)))]
+pub fn valid_runtime_image(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    // A nonempty repository name, the eight-byte scheme marker and 64 hex digits.
+    if bytes.len() < 73 || bytes.len() > 2_120 {
+        return false;
+    }
+    let name_len = bytes.len() - 72;
+    if bytes[name_len] != b'@'
+        || bytes[name_len + 1] != b's'
+        || bytes[name_len + 2] != b'h'
+        || bytes[name_len + 3] != b'a'
+        || bytes[name_len + 4] != b'2'
+        || bytes[name_len + 5] != b'5'
+        || bytes[name_len + 6] != b'6'
+        || bytes[name_len + 7] != b':'
+        || !bytes[0].is_ascii_alphanumeric()
+        || !bytes[name_len - 1].is_ascii_alphanumeric()
+    {
+        return false;
+    }
+
+    proof! {
+        let marker = seq![b'@', b's', b'h', b'a', b'2', b'5', b'6', b':'];
+        let actual = bytes@.subrange(name_len as int, name_len as int + 8);
+        assert(actual =~= marker) by {
+            assert forall|i: int| 0 <= i < 8 implies actual[i] == marker[i] by {
+                assert(i == 0 || i == 1 || i == 2 || i == 3 || i == 4 || i == 5 || i == 6 || i == 7);
+            }
+        }
+    }
+
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant 1 <= name_len <= 2048,
+            bytes@ == value.spec_bytes(),
+            name_len + 72 == bytes.len(),
+            index <= name_len,
+            runtime_image_header(bytes@, name_len as int),
+            forall|i: int| 0 <= i < index ==> image_name_byte(#[trigger] bytes@[i]),
+            forall|i: int| 0 < i < index && #[trigger] bytes@[i] == b'/' ==> bytes@[i - 1] != b'/',
+        decreases name_len - index,
+    ))]
+    while index < name_len {
+        let byte = bytes[index];
+        if !byte.is_ascii_alphanumeric() && !matches!(byte, b'.' | b'_' | b'-' | b'/' | b':') {
+            return false;
+        }
+        if byte == b'/' && index != 0 && bytes[index - 1] == b'/' {
+            return false;
+        }
+        index += 1;
+    }
+
+    let mut index = name_len + 8;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant 1 <= name_len <= 2048,
+            bytes@ == value.spec_bytes(),
+            name_len + 72 == bytes.len(),
+            name_len + 8 <= index <= bytes.len(),
+            runtime_image_header(bytes@, name_len as int),
+            forall|i: int| 0 <= i < name_len ==> image_name_byte(#[trigger] bytes@[i]),
+            forall|i: int| 0 < i < name_len && #[trigger] bytes@[i] == b'/' ==> bytes@[i - 1] != b'/',
+            forall|i: int| name_len + 8 <= i < index ==> lowercase_hex(#[trigger] bytes@[i]),
+        decreases bytes.len() - index,
+    ))]
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if !byte.is_ascii_digit() && !matches!(byte, b'a'..=b'f') {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures repository_visibility_rule(private, disabled, strict, public, result)))]
 pub fn repository_visible(private: bool, disabled: bool, strict: bool, public: bool) -> bool {
     !(private || disabled || (strict && !public))

@@ -742,6 +742,42 @@ fn agent_content_reports_the_first_invalid_field() {
 }
 
 #[test]
+fn runtime_image_uses_a_repository_and_a_lowercase_sha256_digest() {
+    use cma_platform::profiles::valid_runtime_image;
+
+    let digest = "0123456789abcdef".repeat(4);
+    let long_name = "a".repeat(2048);
+    for name in ["x", "Registry.example:5000/a-b_v1", &long_name] {
+        assert!(valid_runtime_image(&format!("{name}@sha256:{digest}")));
+    }
+    for name in [
+        "",
+        "/repo",
+        "repo:",
+        "registry//repo",
+        "https://registry/repo",
+        "registry/repo@tag",
+        "registry/répo",
+        &"a".repeat(2049),
+    ] {
+        assert!(
+            !valid_runtime_image(&format!("{name}@sha256:{digest}")),
+            "{name}"
+        );
+    }
+    for reference in [
+        format!("repo@sha256:{}", digest.to_uppercase()),
+        format!("repo@sha256:{}g", &digest[..63]),
+        format!("repo@sha256:{}", &digest[..63]),
+        format!("repo@sha256:{digest}0"),
+        format!("repo@SHA256:{digest}"),
+        format!("repo@sha512:{digest}"),
+    ] {
+        assert!(!valid_runtime_image(&reference), "{reference}");
+    }
+}
+
+#[test]
 fn sandbox_capacity_reports_the_first_invalid_field() {
     use cma_platform::profiles::{
         ProfileCapacityBounds, SandboxProfileContent, WorkspaceProfileRef,

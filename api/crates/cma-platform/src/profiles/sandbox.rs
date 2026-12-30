@@ -1,3 +1,4 @@
+use crate::rules::valid_runtime_image;
 use std::collections::BTreeSet;
 
 use cma_sandbox_contract::agent_provider::SERVICE_CREDENTIAL_ENVIRONMENT_NAMES;
@@ -181,26 +182,6 @@ impl SandboxProfileContent {
             )),
         }
     }
-}
-
-pub fn valid_runtime_image(value: &str) -> bool {
-    let Some((name, digest)) = value.rsplit_once("@sha256:") else {
-        return false;
-    };
-    !name.is_empty()
-        && name.len() <= 2_048
-        && !name.contains('@')
-        && !name.contains("://")
-        && !name.starts_with(['.', '-', '_', '/', ':'])
-        && !name.ends_with(['.', '-', '_', '/', ':'])
-        && !name.contains("//")
-        && name.bytes().all(|byte| {
-            byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-' | b'/' | b':')
-        })
-        && digest.len() == 64
-        && digest
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f'))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

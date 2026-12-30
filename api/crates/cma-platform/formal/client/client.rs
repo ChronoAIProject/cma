@@ -59,6 +59,72 @@ pub fn check_internal_profile_visibility(internal: bool, private: bool) {
     assert((result == Err(9)) <==> internal && !private);
 }
 
+pub fn check_heredoc_marker(line: &[u8]) {
+    let markers: &[u8] = &[b'<'; 3];
+    assert(markers@ =~= seq![b'<', b'<', b'<']);
+    assert(markers@[0] == b'<' && markers@[1] == b'<' && markers@[2] == b'<');
+    let first = first_heredoc_marker(markers);
+    assert(first == Some(0)); // checks heredoc_marker_rule with check_heredoc_marker in profile_commands_preserve_byte_and_heredoc_boundaries
+    let empty: &[u8] = &[];
+    let missing = first_heredoc_marker(empty);
+    assert(missing is None);
+    let marker = first_heredoc_marker(line);
+    assert(marker is Some ==> marker->Some_0 as int + 1 < line@.len());
+    assert(marker is Some ==> line@[marker->Some_0 as int] == b'<'
+        && line@[marker->Some_0 as int + 1] == b'<');
+}
+
+pub fn check_heredoc_delimiter_bounds(token: &[u8]) {
+    let quoted: &[u8] = &[b'\'', b'X', b'\''];
+    assert(quoted@ =~= seq![b'\'', b'X', b'\'']);
+    assert(quoted@[0] == b'\'' && quoted@[2] == b'\'');
+    let inner = heredoc_delimiter_bounds(quoted);
+    assert(inner == (1, 2)); // checks heredoc_delimiter_bounds_rule with check_heredoc_delimiter_bounds in profile_commands_preserve_byte_and_heredoc_boundaries
+    let lone: &[u8] = &[b'\''; 1];
+    assert(lone@ =~= seq![b'\'']);
+    let unchanged = heredoc_delimiter_bounds(lone);
+    assert(unchanged == (0, 1));
+    let bounds = heredoc_delimiter_bounds(token);
+    assert(0 <= bounds.0 <= bounds.1 <= token@.len());
+    assert(bounds.0 == 1 ==> token@[bounds.1 as int] == token@[0]);
+}
+
+pub fn check_heredoc_terminator(line: &[u8], delimiter: &[u8], strip_tabs: bool) {
+    let tabbed: &[u8] = &[b'\t', b'X'];
+    let token: &[u8] = &[b'X'; 1];
+    assert(tabbed@ =~= seq![b'\t', b'X']);
+    assert(token@ =~= seq![b'X']);
+    assert(tabbed@[0] == b'\t' && tabbed@[1] == b'X' && token@[0] == b'X');
+    let plain = matches_heredoc_terminator(tabbed, token, false);
+    assert(!plain); // checks heredoc_terminator_rule with check_heredoc_terminator in profile_commands_preserve_byte_and_heredoc_boundaries
+    let indented = matches_heredoc_terminator(tabbed, token, true);
+    assert(indented);
+    let result = matches_heredoc_terminator(line, delimiter, strip_tabs);
+    assert(result ==> 0 < delimiter@.len() <= line@.len());
+    assert(result && !strip_tabs ==> delimiter@.len() == line@.len());
+}
+
+pub fn check_runtime_image_syntax(valid: &str, uppercase: &str, sample: &str)
+    requires
+        valid.spec_bytes() =~= seq![b'm', b'@', b's', b'h', b'a', b'2', b'5', b'6', b':']
+            + Seq::new(64, |i: int| b'a'),
+        uppercase.spec_bytes() =~= seq![b'm', b'@', b's', b'h', b'a', b'2', b'5', b'6', b':', b'A']
+            + Seq::new(63, |i: int| b'a'),
+{
+    assert(uppercase.spec_bytes()[9] == b'A');
+    let broken = valid_runtime_image(uppercase);
+    assert(!broken); // checks runtime_image_rule with check_runtime_image_syntax in runtime_image_uses_a_repository_and_a_lowercase_sha256_digest
+    let ghost bytes = valid.spec_bytes();
+    assert(bytes.subrange(1,9) =~= seq![b'@', b's', b'h', b'a', b'2', b'5', b'6', b':']);
+    assert(forall|i: int| 9 <= i < 73 ==> #[trigger] bytes[i] == b'a');
+    let accepted = valid_runtime_image(valid);
+    assert(accepted);
+    let result = valid_runtime_image(sample);
+    assert(result ==> 73 <= sample.spec_bytes().len() <= 2120);
+    assert(result ==> forall|i: int| sample.spec_bytes().len() as int - 64 <= i < sample.spec_bytes().len() ==>
+        b'0' <= #[trigger] sample.spec_bytes()[i] <= b'9' || b'a' <= sample.spec_bytes()[i] <= b'f');
+}
+
 pub fn check_switch_version_advance(
     epoch: u128, revision: i64, expected_epoch: u128, expected_revision: i64,
 ) {
