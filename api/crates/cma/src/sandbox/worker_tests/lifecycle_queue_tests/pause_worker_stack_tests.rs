@@ -15,7 +15,7 @@
 //! private to these tests. It records the thread of every provider call, so
 //! each witness shows where the production branch reached the provider.
 use std::future::Future;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
@@ -65,6 +65,7 @@ struct PauseProvider {
     compute_absent: tokio::sync::Notify,
     suspend_calls: AtomicUsize,
     cancellation_boot: std::sync::Mutex<Option<String>>,
+    cancellation_credentials_unavailable: AtomicBool,
     fenced_permit: std::sync::Mutex<Option<RuntimeTransitionPermit>>,
     absence_request: std::sync::Mutex<Option<RuntimeAdoptionRequest>>,
     physical_transitions: std::sync::Mutex<Vec<RuntimeTransitionPermit>>,
@@ -219,7 +220,7 @@ impl SandboxAdapter for PauseProvider {
             "home_identity": request.spec.home_volume.as_ref().unwrap().identity().unwrap(),
             "boot_id": boot_id,
             "installation_ready": true,
-            "credential_ready": true,
+            "credential_ready": !self.cancellation_credentials_unavailable.load(Ordering::SeqCst),
             "restore_pending": false,
             "agent_processes": 0,
         }))
@@ -691,8 +692,34 @@ async fn cancelled_pause() -> CancelFixture {
         readback.get_sandbox(&active.id).await.unwrap(),
         Some(current.clone())
     );
-    assert_eq!(commands.find_one(command_filter).await.unwrap(), Some(held));
+    assert_eq!(
+        commands.find_one(command_filter.clone()).await.unwrap(),
+        Some(held.clone())
+    );
     *provider.cancellation_boot.lock().unwrap() = active.runtime.as_ref().unwrap().boot_id.clone();
+    provider
+        .cancellation_credentials_unavailable
+        .store(true, Ordering::SeqCst);
+    let proof = retained_fixture_scope(
+        &readback,
+        &rollback,
+        "fixture-version",
+        restarted.fence_retained_pause_for_cancellation(&readback, &rollback, &current),
+    )
+    .await
+    .unwrap();
+    assert!(
+        proof.is_none(),
+        "the original boot has zero processes but credentials are unavailable"
+    );
+    assert_eq!(
+        readback.get_sandbox(&active.id).await.unwrap(),
+        Some(current.clone())
+    );
+    assert_eq!(commands.find_one(command_filter).await.unwrap(), Some(held));
+    provider
+        .cancellation_credentials_unavailable
+        .store(false, Ordering::SeqCst);
     let replay_proof = retained_fixture_scope(
         &readback,
         &rollback,

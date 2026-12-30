@@ -12,7 +12,7 @@ use super::{support::RetainedEffectError, SandboxWorker};
 
 use cma_operation_runner::fenced_timeout::{
     pause::{suspend_retained, PauseObservation, RetainedPausePort},
-    pause_rules::{pause_action, pause_generation, PauseAction},
+    pause_rules::{pause_action, pause_cancellation_runtime_ready, pause_generation, PauseAction},
 };
 use cma_sandbox_ops::worker::lifecycle::{pause, pause_rules::CancelledPauseTarget};
 
@@ -294,7 +294,11 @@ impl SandboxWorker {
         )
         .await?;
         let Some(status) = status.filter(|status| {
-            status.installation_ready && status.credential_ready && !status.restore_pending
+            pause_cancellation_runtime_ready(
+                status.installation_ready,
+                status.credential_ready,
+                status.restore_pending,
+            )
         }) else {
             return Ok(None);
         };
