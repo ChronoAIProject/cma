@@ -239,29 +239,22 @@ where
         ::vstd::prelude::proof! {
             assert(validate.ensures((index,), audit));
         }
-        match audit {
-            Ok(()) => {
-                #[cfg(verus_keep_ghost)]
-                ::vstd::prelude::proof! {
-                    assert(validate.ensures((index,), Ok(())));
-                }
+        if let Err(error) = audit {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(validate.ensures((index,), Err(error)));
+                assert(exists|i: usize| {
+                    &&& i < rows@.len()
+                    &&& artifact_service_prefix(rows@, cursor, requested, validate, i)
+                    &&& #[trigger] validate.ensures((i,), Err(error))
+                });
             }
-            Err(error) => {
-                let failure = ArtifactPageReadFailure::Validation(error);
-                #[cfg(verus_keep_ghost)]
-                ::vstd::prelude::proof! {
-                    assert(validate.ensures((index,), Err(error)));
-                    assert(exists|i: usize| {
-                        &&& i < rows@.len()
-                        &&& artifact_service_prefix(rows@, cursor, requested, validate, i)
-                        &&& #[trigger] validate.ensures((i,), Err(error))
-                    });
-                    assert(artifact_service_page_result(
-                        rows@, limit, cursor, requested, validate, Err(failure),
-                    ));
-                }
-                return Err(failure);
-            }
+            return Err(ArtifactPageReadFailure::Validation(error));
+        }
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            assert(audit == Ok(()));
+            assert(validate.ensures((index,), audit));
         }
         let (id, retained) = rows[index];
         let accepted = advance_bound_artifact_page(id, previous, retained, requested);
@@ -269,9 +262,12 @@ where
             #[cfg(verus_keep_ghost)]
             ::vstd::prelude::proof! {
                 assert(!artifact_service_scope(rows@, cursor, requested, index as int));
-                assert(artifact_service_page_result(
-                    rows@, limit, cursor, requested, validate, Err(ArtifactPageReadFailure::Corrupt),
-                ));
+                assert(exists|i: usize| {
+                    &&& i < rows@.len()
+                    &&& artifact_service_prefix(rows@, cursor, requested, validate, i)
+                    &&& #[trigger] validate.ensures((i,), Ok(()))
+                    &&& !artifact_service_scope(rows@, cursor, requested, i as int)
+                });
             }
             return Err(ArtifactPageReadFailure::Corrupt);
         }
