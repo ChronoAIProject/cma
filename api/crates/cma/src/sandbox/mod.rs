@@ -10,6 +10,7 @@ mod capacity_scheduler;
 mod composition;
 mod credential;
 pub(crate) mod funding;
+pub(crate) mod lifecycle_diagnostics;
 use cma_sandbox_ops::lifecycle_failure;
 pub(crate) use cma_sandbox_ops::ownership_retry_hint;
 pub(crate) use credential::owner_tokens::{issuance_connection_ref, ServiceAccessOwnerTokens};

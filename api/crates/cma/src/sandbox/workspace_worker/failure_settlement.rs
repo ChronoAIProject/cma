@@ -1,5 +1,6 @@
 //! Publish failed Workspace preparation under the original work fence.
 use super::*;
+use crate::sandbox::lifecycle_diagnostics::{End, Operation};
 use cma_sandbox_ops::workspace_worker::{
     workspace_settlement::{record_failed_preparation_attempt, repository_preparation_evidence},
     workspace_settlement_rules::{
@@ -69,6 +70,7 @@ impl WorkspaceWorker {
         }
         let expected = workspace.revision;
         claimed_fence(&workspace, &self.config.holder)?;
+        let diagnostics = Operation::workspace(&workspace);
         let stamp = rfc3339_at(now);
         workspace.work.reset_schedule(stamp.clone());
         let typed = failure.typed();
@@ -89,6 +91,10 @@ impl WorkspaceWorker {
                     failure: typed,
                 },
             })
-            .await
+            .await?;
+        if let Some(diagnostics) = diagnostics {
+            diagnostics.finished(End::Failed);
+        }
+        Ok(())
     }
 }
