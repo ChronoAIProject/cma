@@ -154,7 +154,7 @@ fn checksum(
 }
 
 /// Read the Agent's certificate with the caller's snapshot and writer budget.
-// formal: blocked — MongoDB driver point read. Budget and read concern use find_with_proof_budget.
+// formal: open — Preserve the exact point filter, caller snapshot and writer proof budget.
 pub async fn read_row(
     database: &Database,
     agent_id: &str,

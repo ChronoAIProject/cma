@@ -1,24 +1,20 @@
 //! Whole-Agent sequence-domain proof, independent of lifetime source length.
-use super::capture::preview_budget::PreviewBudget;
-use super::{corrupt, Head};
-use crate::store::{
-    agent_log_integrity::TransactionLogError,
-    durability::majority_collection,
-    migrations::agent_log_source_keys,
-    sandbox_mongo::MongoSandboxStore,
-    task_audit::{measure_evidence_read, EvidenceRead},
+use super::{
+    corrupt, preview_budget::PreviewBudget, read_observation::ReadPort, Head, TransactionLogError,
 };
-use cma_core_store::agent_log_storage::{malformed_source_key, outside_source_range};
+use crate::agent_log_storage::{malformed_source_key, outside_source_range};
+use cma_kit_mongo::majority_collection;
 use layer2_core::sandbox::store::SandboxStoreError;
 use mongodb::{bson::Document, error::ErrorKind, ClientSession, Database};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 
-pub(in crate::store) async fn require_index(
+// formal: open — Classify catalog inspection and refuse any pending index before data reads.
+pub async fn require_index<P: ReadPort>(
     database: &Database,
-    budget: Option<&mut PreviewBudget>,
+    budget: Option<&mut PreviewBudget<P>>,
 ) -> Result<(), TransactionLogError> {
     // Catalog qualification is outside the data snapshot, as for the opening index.
-    let inspection = agent_log_source_keys::inspect(database);
+    let inspection = P::inspect_source_key_index(database);
     let pending = match budget {
         Some(budget) => budget.catalog(inspection).await?,
         None => inspection.await,
@@ -33,75 +29,35 @@ pub(in crate::store) async fn require_index(
     Ok(())
 }
 
-pub(in crate::store) async fn require_index_cached(
-    store: &MongoSandboxStore,
-    budget: Option<&mut PreviewBudget>,
+// formal: open — Retain the original acquire/release publication of successful index inspection.
+pub async fn require_index_cached<P: ReadPort>(
+    database: &Database,
+    cache: &AtomicBool,
+    budget: Option<&mut PreviewBudget<P>>,
 ) -> Result<(), TransactionLogError> {
-    if store.source_keys_index_verified.load(Ordering::Acquire) {
+    if cache.load(Ordering::Acquire) {
         return Ok(());
     }
-    let database = store.client.database(&store.agent_log.namespace().db);
-    require_index(&database, budget).await?;
-    store
-        .source_keys_index_verified
-        .store(true, Ordering::Release);
+    require_index(database, budget).await?;
+    cache.store(true, Ordering::Release);
     Ok(())
 }
 
-pub(super) async fn prove(
+// formal: open — Preserve cache qualification, driver error precedence and exact source-row absence.
+pub async fn prove<P: ReadPort>(
     database: &Database,
+    cache: Option<&AtomicBool>,
     head: &Head,
     session: &mut ClientSession,
     snapshot: bool,
-) -> Result<(), TransactionLogError> {
-    prove_budgeted(database, head, session, snapshot, None).await
-}
-
-pub(super) async fn prove_budgeted(
-    database: &Database,
-    head: &Head,
-    session: &mut ClientSession,
-    snapshot: bool,
-    budget: Option<&mut PreviewBudget>,
-) -> Result<(), TransactionLogError> {
-    prove_inner(database, None, head, session, snapshot, budget, None).await
-}
-
-pub(super) async fn prove_for_store(
-    store: &MongoSandboxStore,
-    head: &Head,
-    session: &mut ClientSession,
-    snapshot: bool,
-    budget: Option<&mut PreviewBudget>,
+    mut budget: Option<&mut PreviewBudget<P>>,
     prefetched_outside: Option<bool>,
 ) -> Result<(), TransactionLogError> {
-    let database = store.client.database(&store.agent_log.namespace().db);
-    prove_inner(
-        &database,
-        Some(store),
-        head,
-        session,
-        snapshot,
-        budget,
-        prefetched_outside,
-    )
-    .await
-}
-
-async fn prove_inner(
-    database: &Database,
-    store: Option<&MongoSandboxStore>,
-    head: &Head,
-    session: &mut ClientSession,
-    snapshot: bool,
-    mut budget: Option<&mut PreviewBudget>,
-    prefetched_outside: Option<bool>,
-) -> Result<(), TransactionLogError> {
-    let used_cache = match store {
-        Some(store) => {
-            let cached = store.source_keys_index_verified.load(Ordering::Acquire);
+    let used_cache = match cache {
+        Some(cache) => {
+            let cached = cache.load(Ordering::Acquire);
             if !cached {
-                require_index_cached(store, budget.as_deref_mut()).await?;
+                require_index_cached(database, cache, budget.as_deref_mut()).await?;
             }
             cached
         }
@@ -112,25 +68,13 @@ async fn prove_inner(
     };
     // Both source queries join the caller's original data snapshot.
     let source = majority_collection::<Document>(database, "agent_log");
-    let malformed = malformed_source_key(
-        &source,
-        &head.agent_id,
-        agent_log_source_keys::INDEX,
-        snapshot,
-    );
-    let malformed = match measure_evidence_read(
-        EvidenceRead::SegmentedPoint,
-        malformed.session(&mut *session),
-    )
-    .await
-    {
+    let malformed = malformed_source_key(&source, &head.agent_id, P::SOURCE_KEY_INDEX, snapshot);
+    let malformed = match P::measure_segmented_point(malformed.session(&mut *session)).await {
         Ok(row) => row,
         Err(error) => {
             if used_cache && matches!(error.kind.as_ref(), ErrorKind::Command(_)) {
-                if let Some(store) = store {
-                    store
-                        .source_keys_index_verified
-                        .store(false, Ordering::Release);
+                if let Some(cache) = cache {
+                    cache.store(false, Ordering::Release);
                 }
                 require_index(database, budget.as_deref_mut()).await?;
             }
@@ -153,7 +97,7 @@ async fn prove_inner(
         return Ok(());
     }
     let outside = outside_source_range(&source, &head.agent_id, head.last_seq, snapshot);
-    let outside = measure_evidence_read(EvidenceRead::SegmentedPoint, outside.session(session))
+    let outside = P::measure_segmented_point(outside.session(session))
         .await
         .map_err(TransactionLogError::Driver)?;
     if let Some(budget) = budget {

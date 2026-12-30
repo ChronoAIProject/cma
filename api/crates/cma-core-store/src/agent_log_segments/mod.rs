@@ -12,8 +12,11 @@ pub mod digest;
 mod envelope;
 pub mod evidence;
 pub mod evidence_rules;
+pub mod preview_budget;
 pub mod projection_output;
 pub mod publication;
+pub mod read_observation;
+pub mod source_keys;
 pub mod writer_plan;
 pub mod writer_projection;
 
