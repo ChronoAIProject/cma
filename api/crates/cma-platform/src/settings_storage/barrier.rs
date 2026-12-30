@@ -1,40 +1,47 @@
 //! Settings writes serialize operator updates with liability in the caller's transaction.
 
-use layer2_core::PlatformSettings;
 use mongodb::{
     bson::{doc, Document},
     ClientSession, Collection,
 };
 
-use super::{schema::DOCUMENT_SCHEMA_VERSION, settings_defaults::InitialSettings};
+use crate::platform::PlatformSettings;
+use crate::rules::settings_fence_matched;
+use crate::settings_defaults::InitialSettings;
+use crate::StoreError;
 
 #[derive(Debug)]
-pub(super) enum Error {
+pub enum Error {
     Driver(mongodb::error::Error),
     Unreadable,
 }
 
 /// Acquired anew within each attempt; never retain this across commit or retry.
 #[derive(Debug)]
-pub(super) struct ProtectedSettings {
+pub struct ProtectedSettings {
     document: Document,
     settings: PlatformSettings,
 }
 
 impl ProtectedSettings {
-    pub(super) fn document(&self) -> &Document {
+    // formal: no decision — Return the borrowed settings document.
+    pub fn document(&self) -> &Document {
         &self.document
     }
 
-    pub(super) fn settings(&self) -> &PlatformSettings {
+    // formal: no decision — Return the borrowed decoded settings.
+    pub fn settings(&self) -> &PlatformSettings {
         &self.settings
     }
 }
 
-pub(super) async fn read_or_bootstrap(
+/// Read or insert the settings singleton in the caller's active transaction.
+pub async fn read_or_bootstrap(
     collection: &Collection<Document>,
     initial: InitialSettings,
     session: &mut ClientSession,
+    schema_version: i64,
+    require_current: fn(i64) -> Result<(), StoreError>,
 ) -> Result<ProtectedSettings, Error> {
     let document = match collection
         .find_one(doc! {"_id": "platform"})
@@ -47,7 +54,7 @@ pub(super) async fn read_or_bootstrap(
             let settings = mongodb::bson::serialize_to_bson(&initial.platform())
                 .map_err(|_| Error::Unreadable)?;
             let document = doc! {
-                "_id": "platform", "document_schema_version": DOCUMENT_SCHEMA_VERSION,
+                "_id": "platform", "document_schema_version": schema_version,
                 "revision": 0_i64, "settings": settings,
             };
             collection
@@ -58,33 +65,50 @@ pub(super) async fn read_or_bootstrap(
             document
         }
     };
-    let settings = super::settings::read_settings(document.clone())
+    let settings = super::read_settings(document.clone(), require_current)
         .map_err(|_| Error::Unreadable)?
         .settings;
     Ok(ProtectedSettings { document, settings })
 }
 
-pub(super) async fn acquire(
+/// Read or bootstrap the singleton, then write its admission fence.
+pub async fn acquire(
     collection: &Collection<Document>,
     initial: InitialSettings,
     session: &mut ClientSession,
+    schema_version: i64,
+    require_current: fn(i64) -> Result<(), StoreError>,
 ) -> Result<ProtectedSettings, Error> {
-    let protected = read_or_bootstrap(collection, initial, session).await?;
-    increment(collection, "admission_policy_fence", session).await?;
+    let protected = read_or_bootstrap(
+        collection,
+        initial,
+        session,
+        schema_version,
+        require_current,
+    )
+    .await?;
+    increment(
+        collection,
+        "admission_policy_fence",
+        session,
+        schema_version,
+    )
+    .await?;
     Ok(protected)
 }
 
 /// Also used by existing model-budget writers. Missing/invalid evidence never
 /// becomes an upsert, and the field must change even when policy is unlimited.
-pub(super) async fn increment(
+pub async fn increment(
     collection: &Collection<Document>,
     counter: &str,
     session: &mut ClientSession,
+    schema_version: i64,
 ) -> Result<(), Error> {
     let result = collection
         .update_one(
             doc! {
-                "_id": "platform", "document_schema_version": DOCUMENT_SCHEMA_VERSION,
+                "_id": "platform", "document_schema_version": schema_version,
                 "$or": [
                     {counter: {"$exists": false}},
                     {counter: {"$type": ["int", "long"], "$gte": 0_i64, "$lt": i64::MAX}},
@@ -95,14 +119,8 @@ pub(super) async fn increment(
         .session(session)
         .await
         .map_err(Error::Driver)?;
-    if result.matched_count != 1 {
+    if !settings_fence_matched(result.matched_count) {
         return Err(Error::Unreadable);
     }
     Ok(())
 }
-
-#[cfg(test)]
-pub(super) mod test_support;
-
-#[cfg(test)]
-mod mongo_tests;

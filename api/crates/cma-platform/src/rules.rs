@@ -968,6 +968,11 @@ pub fn catalogue_http_status_allowed(status: u16) -> bool {
     status == 200
 }
 
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures settings_fence_rule(matched, result)))]
+pub fn settings_fence_matched(matched: u64) -> bool {
+    matched == 1
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures catalogue_http_length_rule(advertised, result)))]
 pub fn catalogue_http_length_allowed(advertised: Option<u64>) -> bool {
     match advertised {

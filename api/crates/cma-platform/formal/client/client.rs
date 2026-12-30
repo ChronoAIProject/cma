@@ -685,6 +685,17 @@ pub fn check_catalogue_http_status(status: u16) {
     assert(admitted <==> status == 200);
 }
 
+pub fn check_settings_fence(matched: u64) {
+    let missing = settings_fence_matched(0);
+    assert(!missing); // checks settings_fence_rule with check_settings_fence in settings_fence_requires_one_match
+    let singleton = settings_fence_matched(1);
+    assert(singleton);
+    let multiple = settings_fence_matched(2);
+    assert(!multiple);
+    let admitted = settings_fence_matched(matched);
+    assert(admitted <==> matched == 1);
+}
+
 pub fn check_catalogue_http_length(advertised: Option<u64>) {
     let oversized = catalogue_http_length_allowed(Some(1_048_577));
     assert(!oversized); // checks catalogue_http_length_rule with check_catalogue_http_length in catalogue_http::catalogue_fetch_enforces_advertised_and_streamed_bounds

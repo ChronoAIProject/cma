@@ -12,6 +12,16 @@ use mongodb::bson::{doc, Bson, DateTime};
 use serde_json::json;
 
 #[test]
+fn settings_fence_requires_one_match() {
+    use cma_platform::rules::settings_fence_matched;
+
+    assert!(!settings_fence_matched(0));
+    assert!(settings_fence_matched(1));
+    assert!(!settings_fence_matched(2));
+    assert!(!settings_fence_matched(u64::MAX));
+}
+
+#[test]
 fn release_keys_use_canonical_decimal_components() {
     assert_eq!(release_key("0.0"), Some((0, 0)));
     assert_eq!(release_key("3.190"), Some((3, 190)));

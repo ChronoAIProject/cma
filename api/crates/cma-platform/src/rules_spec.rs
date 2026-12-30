@@ -464,6 +464,10 @@ pub open spec fn catalogue_http_status_rule(status: u16, result: bool) -> bool {
     result <==> status == 200
 }
 
+pub open spec fn settings_fence_rule(matched: u64, result: bool) -> bool {
+    result <==> matched == 1
+}
+
 pub open spec fn catalogue_http_length_rule(advertised: Option<u64>, result: bool) -> bool {
     result <==> advertised is None || advertised->Some_0 <= 1_048_576
 }

@@ -1,5 +1,7 @@
 //! BSON format for the platform settings singleton.
 
+pub mod barrier;
+
 use mongodb::bson::{doc, Bson, Document};
 use serde::{Deserialize, Serialize};
 

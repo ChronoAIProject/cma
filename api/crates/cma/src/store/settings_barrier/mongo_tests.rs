@@ -128,10 +128,7 @@ async fn invalid_envelopes_and_fence_values_are_refused_without_repair() {
         session.abort_transaction().await.unwrap();
         assert_eq!(platform(&client, &name).await, invalid);
     }
-    for (value, expected) in [
-        (Bson::Int32(0), 1),
-        (Bson::Int64(i64::MAX - 1), i64::MAX),
-    ] {
+    for (value, expected) in [(Bson::Int32(0), 1), (Bson::Int64(i64::MAX - 1), i64::MAX)] {
         let mut boundary = valid.clone();
         boundary.insert("admission_policy_fence", value);
         settings
