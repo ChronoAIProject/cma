@@ -227,6 +227,7 @@ impl Agent {
         Ok(())
     }
 
+    // formal: open — The incarnation and active turn use retained_conversation_is_valid; the nested timeout, queue, settings and operation checks remain to be proved.
     pub fn validate_conversation(&self) -> Result<(), SandboxModelError> {
         self.validate_worktree_recoveries()?;
         if self
@@ -239,20 +240,13 @@ impl Agent {
         {
             return Err(SandboxModelError::invalid_value("agent.turn_timeout"));
         }
-        let conversation = self.conversation.conversation_id.as_deref();
-        let generation = self.conversation.runtime_generation;
-        let identity_shape = (conversation.is_none() && generation.is_none())
-            || crate::agent_connection_rules::reconnect_incarnation(conversation, generation)
-                .is_some();
-        let requires_identity =
-            matches!(
-                self.status,
-                AgentStatus::Ready
-                    | AgentStatus::Working
-                    | AgentStatus::WaitingApproval
-                    | AgentStatus::Paused
-            ) || (matches!(self.status, AgentStatus::Stopped | AgentStatus::Deleted)
-                && self.ready_at.is_some());
+        let valid_conversation = crate::agent_connection_rules::retained_conversation_is_valid(
+            self.status,
+            self.ready_at.is_some(),
+            self.conversation.conversation_id.as_deref(),
+            self.conversation.runtime_generation,
+            self.conversation.active_turn,
+        );
         let queue_is_valid = self.conversation.queued_messages.len() <= MAX_QUEUED_AGENT_MESSAGES
             && self
                 .conversation
@@ -271,12 +265,7 @@ impl Agent {
             .as_ref()
             .is_some_and(|settings| settings.validate().is_err())
             || self.conversation.preferences.validate().is_err()
-            || !identity_shape
-            || (requires_identity && self.conversation.conversation_id.is_none())
-            || self
-                .conversation
-                .active_turn
-                .is_some_and(|turn| turn == 0 || self.status == AgentStatus::Ready)
+            || !valid_conversation
             || !queue_is_valid
             || self
                 .conversation

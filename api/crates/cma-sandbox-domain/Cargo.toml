@@ -3082,6 +3082,7 @@ items = [
     "agent_connection_rules",
     "agent_connection_rules::reconnect_incarnation",
     "agent_connection_rules::reconnect_custody",
+    "agent_connection_rules::retained_conversation_is_valid",
 ]
 
 [[package.metadata.cma.does]]

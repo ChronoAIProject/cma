@@ -1,4 +1,4 @@
-use cma_sandbox_domain::agent_connection_rules::{reconnect_custody, reconnect_incarnation};
+use cma_sandbox_domain::agent_connection_rules::{reconnect_custody, reconnect_incarnation, retained_conversation_is_valid};
 use cma_sandbox_domain::lease::ActiveOpLease;
 use cma_sandbox_domain::status::AgentStatus;
 use cma_sandbox_domain::store::AgentStopReason;
@@ -32,6 +32,15 @@ pub fn check_reconnect_custody(lease: &ActiveOpLease, fence: u64) {
     assert(!stopped);
     let starting = reconnect_custody(AgentStatus::Starting, None, None, 0);
     assert(!starting);
+}
+
+pub fn check_retained_conversation(conversation: Option<&str>, generation: Option<u64>, turn: Option<u64>) {
+    let ready = retained_conversation_is_valid(AgentStatus::Ready, false, conversation, generation, turn);
+    assert(ready ==> turn is None && conversation is Some && generation is Some); // checks retained_conversation_rule with agent_connection_rules_client::check_retained_conversation in agent_connection_rules::retained_conversation_keeps_original_status_and_turn_requirements
+    let failed = retained_conversation_is_valid(AgentStatus::Failed, true, None, None, None);
+    let unopened = retained_conversation_is_valid(AgentStatus::Stopped, false, None, None, None);
+    let disconnected = retained_conversation_is_valid(AgentStatus::Stopped, true, None, None, None);
+    assert(failed && unopened && !disconnected);
 }
 
 }

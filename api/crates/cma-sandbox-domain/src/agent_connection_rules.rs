@@ -49,3 +49,31 @@ pub fn reconnect_custody(
         }
     }
 }
+
+/// Validate the retained conversation pair and the status-specific active turn.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_conversation_rule(status, previously_ready, conversation, generation, active_turn, result)))]
+pub fn retained_conversation_is_valid(
+    status: AgentStatus,
+    previously_ready: bool,
+    conversation: Option<&str>,
+    generation: Option<u64>,
+    active_turn: Option<u64>,
+) -> bool {
+    let requires_identity = matches!(
+        status,
+        AgentStatus::Ready
+            | AgentStatus::Working
+            | AgentStatus::WaitingApproval
+            | AgentStatus::Paused
+    ) || (matches!(status, AgentStatus::Stopped | AgentStatus::Deleted)
+        && previously_ready);
+    let valid_identity = match (conversation, generation) {
+        (None, None) => !requires_identity,
+        _ => reconnect_incarnation(conversation, generation).is_some(),
+    };
+    valid_identity
+        && match active_turn {
+            None => true,
+            Some(turn) => turn != 0 && !matches!(status, AgentStatus::Ready),
+        }
+}

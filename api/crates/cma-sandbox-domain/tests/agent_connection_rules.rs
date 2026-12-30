@@ -60,3 +60,46 @@ fn reconnect_uses_original_identity_and_custody() {
         lease.op_fence
     ));
 }
+
+#[test]
+fn retained_conversation_keeps_original_status_and_turn_requirements() {
+    use cma_sandbox_domain::agent_connection_rules::retained_conversation_is_valid as valid;
+
+    assert!(valid(AgentStatus::Failed, true, None, None, None));
+    assert!(valid(AgentStatus::Stopped, false, None, None, None));
+    assert!(!valid(AgentStatus::Stopped, true, None, None, None));
+    assert!(!valid(AgentStatus::Deleted, true, None, None, None));
+    assert!(!valid(AgentStatus::Ready, false, None, None, None));
+    assert!(valid(AgentStatus::Ready, false, Some("c"), Some(1), None));
+    assert!(!valid(
+        AgentStatus::Ready,
+        false,
+        Some("c"),
+        Some(1),
+        Some(1)
+    ));
+    assert!(valid(
+        AgentStatus::Working,
+        true,
+        Some("c"),
+        Some(1),
+        Some(1)
+    ));
+    assert!(!valid(
+        AgentStatus::Working,
+        true,
+        Some("c"),
+        Some(1),
+        Some(0)
+    ));
+    assert!(!valid(AgentStatus::Failed, true, Some("c"), None, None));
+    assert!(!valid(AgentStatus::Failed, true, None, Some(1), None));
+    assert!(!valid(AgentStatus::Paused, true, Some("c"), Some(0), None));
+    assert!(!valid(
+        AgentStatus::Paused,
+        true,
+        Some("\u{2003}"),
+        Some(1),
+        None
+    ));
+}

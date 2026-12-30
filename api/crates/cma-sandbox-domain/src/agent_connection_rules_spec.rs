@@ -36,4 +36,19 @@ pub open spec fn reconnect_custody_rule(
     allowed <==> (attachment_status && stop is None && current_turn)
 }
 
+pub open spec fn retained_conversation_rule(
+    status: AgentStatus, previously_ready: bool, conversation: Option<&str>,
+    generation: Option<u64>, active_turn: Option<u64>, accepted: bool,
+) -> bool {
+    let may_be_unopened = !(status is Ready || status is Working || status is WaitingApproval
+        || status is Paused || (previously_ready && (status is Stopped || status is Deleted)));
+    let stored_pair = match (conversation, generation) {
+        (Some(id), Some(version)) => version > 0 && first_message_text_matches(id, 512, true),
+        _ => false,
+    };
+    let turn_valid = active_turn is Some ==> active_turn->0 > 0 && !(status is Ready);
+    accepted == ((stored_pair || (conversation is None && generation is None && may_be_unopened))
+        && turn_valid)
+}
+
 }
