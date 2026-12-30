@@ -370,6 +370,58 @@ async fn account_deletion_preserves_authority_and_input_refusal_order() {
     );
 }
 
+#[tokio::test]
+async fn account_deletion_problem_preserves_exact_http_metadata() {
+    use cma_api_rest::rest::account_deletion_problem;
+    use layer2_core::account_deletion::AccountDeletionError::*;
+
+    let durable_state = (
+        503,
+        "store-failed",
+        "store_failed",
+        "Account deletion state is temporarily unavailable.",
+    );
+    let cases = [
+        (RecoveryRequired, (409, "idempotency-recovery-required", "idempotency_recovery_required",
+            "Replay this request with the same Idempotency-Key to reconcile its durable acceptance.")),
+        (Unavailable, (503, "account-deletion-unavailable", "account_deletion_unavailable",
+            "Account deletion is not enabled.")),
+        (AcknowledgementRequired, (422, "account-deletion-acknowledgement-required",
+            "account_deletion_acknowledgement_required", "Acknowledge irreversible deletion before requesting it.")),
+        (RequiresOwnerSession, (403, "account-deletion-requires-owner-session",
+            "account_deletion_requires_owner_session", "Account deletion requires a verified human owner session.")),
+        (NotFound, (404, "account-deletion-not-found", "account_deletion_not_found",
+            "No account deletion request exists.")),
+        (InProgress, (403, "account-deletion-in-progress", "account_deletion_in_progress",
+            "Account deletion is in progress.")),
+        (InvalidIdempotencyKey, (400, "invalid-idempotency-key", "invalid_idempotency_key",
+            "Idempotency-Key must contain between 1 and 255 visible ASCII bytes.")),
+        (Invalid, durable_state),
+        (Conflict, durable_state),
+        (StaleFence, durable_state),
+        (Store("fixture store detail".into()), durable_state),
+    ];
+
+    for (error, (status, slug, code, detail)) in cases {
+        let response = account_deletion_problem(error);
+        assert_eq!(response.status().as_u16(), status);
+        assert_eq!(
+            response.headers()[header::CONTENT_TYPE],
+            "application/problem+json"
+        );
+        let body = to_bytes(response.into_body(), 4_096).await.unwrap();
+        let problem: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(problem["status"], status);
+        assert_eq!(problem["code"], code);
+        assert_eq!(problem["title"], slug.replace('-', " "));
+        assert_eq!(problem["detail"], detail);
+        assert_eq!(
+            problem["type"],
+            format!("https://spec.chrono-ai.fun/cma/1.0/problems/{slug}")
+        );
+    }
+}
+
 #[test]
 fn resource_page_preserves_default_bounds_and_refusal_order() {
     use cma_api_rest::profile_page_limit;
