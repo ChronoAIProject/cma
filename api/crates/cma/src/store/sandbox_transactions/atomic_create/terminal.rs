@@ -1,6 +1,6 @@
 //! Atomically publish the qualified create rollback and its child outcomes.
 use super::{
-    cold_home_dispatch, create_publication_at, create_slot_release, matches_prepared_agent,
+    cold_home_dispatch, create_publication_at, create_slot_release,
     matches_prepared_workspace, record_create_rollback_debts, settle_create_work,
     CREATE_PUBLICATION_AT, HOME_DISPATCH,
 };
@@ -19,8 +19,8 @@ use cma_am_mongo_primitives::guarded::{
 use layer2_core::sandbox::agent_io::{CommandFailure, CommandFailureCode};
 use layer2_core::sandbox::lifecycle::MajorOpKind;
 use layer2_core::sandbox::{
-    AgentLogEntry, AgentLogKind, AgentOrigin, AgentStatus, Sandbox, SandboxEventKind,
-    SandboxOrigin, SandboxStatus, SandboxStoreError, TypedFailure, WorkspaceStatus, WorktreeStatus,
+    AgentLogEntry, AgentLogKind, AgentStatus, Sandbox, SandboxEventKind, SandboxStatus,
+    SandboxStoreError, TypedFailure, WorkspaceStatus, WorktreeStatus,
 };
 use mongodb::{
     bson::{doc, Document},
@@ -74,59 +74,6 @@ async fn guard_rollback_snapshot(
     }
 
     Ok(row)
-}
-
-impl CreateStartup {
-    pub(crate) fn failed_child(
-        &self,
-        parent: &Sandbox,
-        failure: &TypedFailure,
-        at: &str,
-    ) -> Result<layer2_core::sandbox::Agent, SandboxStoreError> {
-        let agent = &self.agent;
-        if agent.sandbox_id != parent.id
-            || agent.owner != parent.owner
-            || !matches!((&parent.origin, &agent.origin),
-                (SandboxOrigin::Lifecycle { operation_id: parent },
-                    AgentOrigin::Lifecycle { operation_id: agent }) if parent == agent)
-            || agent.status != AgentStatus::Starting
-            || !matches_prepared_agent(agent, &self.lease)
-            || self
-                .receipt
-                .as_ref()
-                .is_some_and(|receipt| receipt.envelope.agent_id != agent.id)
-            || (self.receipt.is_none() && self.hold.is_some())
-        {
-            return Err(SandboxStoreError::Conflict);
-        }
-        let corrupt = |error: layer2_core::sandbox::SandboxModelError| {
-            SandboxStoreError::Corrupt(error.to_string())
-        };
-        let mut failed = agent.clone();
-        let mut reason = failure.clone();
-        if parent
-            .operation_lease()
-            .is_some_and(|lease| lease.op_kind == MajorOpKind::ProvisionSandbox)
-        {
-            if self.lease.owner_member != crate::store::agents::STARTUP_UNCLAIMED
-                || !agent.has_no_runtime_effects()
-            {
-                return Err(SandboxStoreError::Conflict);
-            }
-            reason.class = "agent_parent_failed".into();
-        }
-        if let Some(first) = &mut failed.conversation.first_message {
-            first.fail_startup(at.into()).map_err(corrupt)?;
-        }
-        failed.work.settle(at.into());
-        failed.fail(reason, at.into()).map_err(corrupt)?;
-        failed.conversation.last_seq = failed
-            .conversation
-            .last_seq
-            .checked_add(1)
-            .ok_or(SandboxStoreError::SequenceConflict)?;
-        Ok(failed)
-    }
 }
 
 impl MongoSandboxStore {

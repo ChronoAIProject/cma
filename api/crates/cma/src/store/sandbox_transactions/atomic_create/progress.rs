@@ -343,21 +343,7 @@ pub(in crate::store) fn matches_prepared_workspace(
         && lease.phase == OpExecPhase::Executing
 }
 
-pub(in crate::store) fn matches_prepared_agent(
-    agent: &layer2_core::sandbox::Agent,
-    lease: &ActiveOpLease,
-) -> bool {
-    lease.op_id
-        == crate::store::agents::startup_operation_id(
-            &agent.origin,
-            &agent.owner,
-            &agent.creation_key,
-        )
-        && lease.op_kind == MajorOpKind::StartAgent
-        && lease.op_fence == 1
-        && lease.originating_fence() == 1
-        && lease.phase == OpExecPhase::Executing
-}
+pub(in crate::store) use cma_core_store::create_rollback::matches_prepared_agent;
 
 /// A prepared child publishes Ready only from its untouched admitted startup.
 pub(in crate::store) fn matches_unpublished_prepared_agent(
