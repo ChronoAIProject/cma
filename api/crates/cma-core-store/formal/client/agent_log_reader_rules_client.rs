@@ -1146,4 +1146,14 @@ pub fn check_output_change_source_window(turn: u64, source: u64) {
     assert((result matches Some((previous, span)) ==> previous as int + 1 == source as int && turn as int + span as int == source as int) && first == Some((1,1)) && later == Some((6,4)) && turn_start is None && foreign is None && zero_turn is None); // checks output_change_source_window with agent_log_reader_rules_client::check_output_change_source_window in agent_log_strand_c::output_evidence_requires_exact_seek_fields_and_source
 }
 
+pub fn check_evidence_seek_field_shape(output_change: bool, turn: EvidenceSeekField, ordinal: EvidenceSeekField) {
+    let accepted = evidence_seek_fields_match(output_change,turn,ordinal);
+    let numeric = evidence_seek_fields_match(true,EvidenceSeekField::Int64,EvidenceSeekField::Int64);
+    let none = evidence_seek_fields_match(false,EvidenceSeekField::Missing,EvidenceSeekField::Missing);
+    let one_absent = evidence_seek_fields_match(true,EvidenceSeekField::Int64,EvidenceSeekField::Missing);
+    let wrong_type = evidence_seek_fields_match(true,EvidenceSeekField::Other,EvidenceSeekField::Int64);
+    let extra = evidence_seek_fields_match(false,EvidenceSeekField::Missing,EvidenceSeekField::Other);
+    assert((accepted ==> (output_change ==> turn is Int64 && ordinal is Int64) && (!output_change ==> turn is Missing && ordinal is Missing)) && numeric && none && !one_absent && !wrong_type && !extra); // checks evidence_seek_field_shape with agent_log_reader_rules_client::check_evidence_seek_field_shape in agent_log_strand_c::non_output_evidence_roundtrips_without_seek_fields
+}
+
 }

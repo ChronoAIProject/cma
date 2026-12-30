@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -733,3 +733,3 @@
+     let absent = turn is Missing && ordinal is Missing;
+-    result == ((numeric && output_change) || (absent && !output_change))
++    result ==> ((numeric && output_change) || (absent && !output_change))
+ }

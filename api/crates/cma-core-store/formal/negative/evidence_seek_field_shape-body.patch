@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules.rs
++++ b/src/agent_log_reader_rules.rs
+@@ -1695,3 +1695,3 @@
+         (true, EvidenceSeekField::Int64, EvidenceSeekField::Int64)
+-        | (false, EvidenceSeekField::Missing, EvidenceSeekField::Missing) => true,
++        | (false, EvidenceSeekField::Missing, EvidenceSeekField::Other) => true,
+         _ => false,

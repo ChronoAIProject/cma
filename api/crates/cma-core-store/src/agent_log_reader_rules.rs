@@ -1676,3 +1676,24 @@ pub fn output_change_window(turn: u64, source: u64) -> Option<(u64, u64)> {
     }
     Some((source - 1, source - turn))
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum EvidenceSeekField {
+    Missing,
+    Int64,
+    Other,
+}
+
+/// Only an output-change row uses numeric seek fields, and both must be Int64.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures evidence_seek_field_shape(output_change, turn, ordinal, r)))]
+pub fn evidence_seek_fields_match(
+    output_change: bool,
+    turn: EvidenceSeekField,
+    ordinal: EvidenceSeekField,
+) -> bool {
+    match (output_change, turn, ordinal) {
+        (true, EvidenceSeekField::Int64, EvidenceSeekField::Int64)
+        | (false, EvidenceSeekField::Missing, EvidenceSeekField::Missing) => true,
+        _ => false,
+    }
+}

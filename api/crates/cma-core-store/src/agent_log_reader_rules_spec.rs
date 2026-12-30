@@ -727,4 +727,11 @@ pub open spec fn output_change_source_window(turn: u64, source: u64, result: Opt
         && turn as int + span as int == source as int)
 }
 
+pub open spec fn evidence_seek_field_shape(output_change: bool, turn: EvidenceSeekField,
+    ordinal: EvidenceSeekField, result: bool) -> bool {
+    let numeric = turn is Int64 && ordinal is Int64;
+    let absent = turn is Missing && ordinal is Missing;
+    result == ((numeric && output_change) || (absent && !output_change))
+}
+
 }

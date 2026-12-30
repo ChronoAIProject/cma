@@ -5,13 +5,14 @@ use layer2_core::sandbox::{
     store::SandboxStoreError,
     AgentLogEvidenceChange, AgentLogTurnFacts, AgentTranscriptRole,
 };
-use mongodb::bson::{self, Document};
+use mongodb::bson::{self, Bson, Document};
 use serde::{Deserialize, Serialize};
 
 use crate::{
     agent_log_reader_rules::{
         evidence_approval_matches, evidence_message_matches, evidence_operation_matches,
-        evidence_queue_matches, retained_evidence_matches, staged_insert_only, ProjectionBinding,
+        evidence_queue_matches, evidence_seek_fields_match, retained_evidence_matches,
+        staged_insert_only, EvidenceSeekField, ProjectionBinding,
     },
     agent_log_segments::{corrupt, Head},
 };
@@ -96,10 +97,16 @@ impl Evidence {
         key: &str,
         row: Document,
     ) -> Result<Self, SandboxStoreError> {
-        if staged_insert_only(kind) {
-            row.get_i64("turn_sequence").map_err(|_| corrupt())?;
-            row.get_i64("change_ordinal").map_err(|_| corrupt())?;
-        } else if row.contains_key("turn_sequence") || row.contains_key("change_ordinal") {
+        let seek = |field| match row.get(field) {
+            Some(Bson::Int64(_)) => EvidenceSeekField::Int64,
+            Some(_) => EvidenceSeekField::Other,
+            None => EvidenceSeekField::Missing,
+        };
+        if !evidence_seek_fields_match(
+            staged_insert_only(kind),
+            seek("turn_sequence"),
+            seek("change_ordinal"),
+        ) {
             return Err(corrupt());
         }
         let evidence: Self = bson::deserialize_from_document(row).map_err(|_| corrupt())?;
