@@ -149,6 +149,91 @@ fn admission_compares_exact_final_context_without_rebasing_counter() {
 }
 
 #[test]
+fn activity_vector_matches_each_valid_collection_and_counter_state() {
+    let mut value = proof();
+    let vector = &mut value.final_observation.vector;
+    let row = |id: &str| RuntimeActivityRecord {
+        id: id.into(),
+        metadata_sha256: "b".repeat(64),
+        revision: Some(1),
+        last_seq: Some(0),
+        counters: BTreeMap::new(),
+        active: false,
+    };
+    vector.workspaces = vec![row("workspace")];
+    vector.agents = vec![row("agent-a"), row("agent-b")];
+    vector.commands = vec![row("command")];
+    vector.command_orders = vec![row("agent-a")];
+    vector.log_heads = vec![row("agent-a")];
+    vector.log_tails = vec![row("agent-b")];
+    vector.desktop_leases = vec![row("desktop")];
+    value.initial.vector = vector.clone();
+    let accepted = &value.final_observation;
+    let at = 1_000_000;
+    assert_eq!(value.validate_at(at), Ok(()));
+    assert_eq!(value.compare_current(accepted, at), Ok(()));
+    let error = Err(SandboxStoreError::InvalidTransaction(
+        "runtime activity coverage is incomplete or changed",
+    ));
+    let check_drift = |changed: RuntimeActivitySnapshot| {
+        assert_eq!(changed.validate(), Ok(()));
+        assert_eq!(value.compare_current(&changed, at), error);
+        let mut drifted = value.clone();
+        drifted.final_observation = changed;
+        assert_eq!(drifted.validate_at(at), error);
+    };
+    for collection in 0..7 {
+        let mut changed = accepted.clone();
+        let vector = &mut changed.vector;
+        let rows = match collection {
+            0 => &mut vector.workspaces,
+            1 => &mut vector.agents,
+            2 => &mut vector.commands,
+            3 => &mut vector.command_orders,
+            4 => &mut vector.log_heads,
+            5 => &mut vector.log_tails,
+            6 => &mut vector.desktop_leases,
+            _ => unreachable!(),
+        };
+        rows[0].metadata_sha256 = "c".repeat(64);
+        check_drift(changed);
+    }
+    let mut changed = accepted.clone();
+    changed.vector.sandbox_id = SandboxId("different".into());
+    changed.vector.sandbox.id = "different".into();
+    check_drift(changed);
+    for counter in [None, Some(0)] {
+        let mut changed = accepted.clone();
+        changed
+            .vector
+            .sandbox
+            .counters
+            .insert(RuntimeActivityCounter::Desktop, counter);
+        check_drift(changed);
+    }
+
+    let mut with_null = value;
+    for snapshot in [&mut with_null.initial, &mut with_null.final_observation] {
+        snapshot
+            .vector
+            .sandbox
+            .counters
+            .insert(RuntimeActivityCounter::Desktop, None);
+    }
+    assert_eq!(with_null.validate_at(at), Ok(()));
+    let mut with_zero = with_null.final_observation.clone();
+    with_zero
+        .vector
+        .sandbox
+        .counters
+        .insert(RuntimeActivityCounter::Desktop, Some(0));
+    assert_eq!(with_zero.validate(), Ok(()));
+    assert_eq!(with_null.compare_current(&with_zero, at), error);
+    with_null.final_observation = with_zero;
+    assert_eq!(with_null.validate_at(at), error);
+}
+
+#[test]
 fn incomplete_log_context_and_duplicate_or_overflow_membership_refuse() {
     let mut value = proof();
     let agent = RuntimeActivityRecord {
