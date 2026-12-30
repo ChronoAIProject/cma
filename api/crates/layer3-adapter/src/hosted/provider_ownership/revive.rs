@@ -329,6 +329,7 @@ pub async fn qualify_prepared_revive_receiver<T, E>(
         }
         Ok((
             attempt.transport.clone(),
+            attempt.handle.clone(),
             attempt.endpoint.clone(),
             ownership,
             control.slot.clone(),
@@ -336,7 +337,7 @@ pub async fn qualify_prepared_revive_receiver<T, E>(
     }) else {
         return grant.await;
     };
-    let (transport, endpoint, ownership, control) = proof.map_err(&transport_error)?;
+    let (transport, handle, endpoint, ownership, control) = proof.map_err(&transport_error)?;
     let Some(grant) = grant.await? else {
         return Ok(None);
     };
@@ -347,15 +348,7 @@ pub async fn qualify_prepared_revive_receiver<T, E>(
         .await
         .map_err(&transport_error)?;
     transport
-        .check_revive_slots(
-            endpoint
-                .native_binding()
-                .ok_or(AdapterError::AccessRevoked)
-                .map_err(&transport_error)?
-                .0,
-            &ownership.lease.slot,
-            &control,
-        )
+        .check_revive_slots(&handle, &ownership.lease.slot, &control)
         .map_err(&transport_error)?;
     REVIVE
         .with(|attempt| {
