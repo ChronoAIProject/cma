@@ -4,6 +4,7 @@ mod driver;
 mod prepared_create;
 mod retained_pause;
 mod retained_revive;
+mod startup_open_ready;
 
 #[test]
 fn agent_reply_must_name_the_exact_pinned_fence() {

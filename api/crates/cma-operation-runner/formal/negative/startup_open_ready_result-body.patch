@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout.rs
++++ b/src/fenced_timeout.rs
+@@ -112,3 +112,3 @@
+         authority_fence: reply.authority_fence,
+-        runtime_generation: generation,
++        runtime_generation: reply.authority_fence,
+         conversation_id: receipt.conversation_id.to_string(),

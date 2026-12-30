@@ -33,8 +33,10 @@ impl fmt::Debug for AgentResourcePlan {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct PreparedAgentResources {
     pub agent_id: AgentSlot,
     pub worktree_path: String,
@@ -72,12 +74,57 @@ pub struct OpenAgentCompletePayload {
 }
 
 /// Opening a new agent succeeds only with a conversation identity.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct OpenAgentCompleteReceipt {
     pub rt_op_id: String,
     pub resources: PreparedAgentResources,
     pub conversation_id: ConversationId,
+}
+
+/// Original receipt observations for correlating a completed Agent Open.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct OpenAgentCompleteEvidence<'a> {
+    pub rt_op_id: &'a str,
+    pub resources: &'a PreparedAgentResources,
+    pub conversation_id: &'a str,
+}
+
+impl OpenAgentCompleteReceipt {
+    /// Borrow the reply key, prepared resources and conversation text.
+    // formal: no decision — Borrow the exact receipt fields and the schema SessionId text.
+    pub fn evidence(&self) -> OpenAgentCompleteEvidence<'_> {
+        let Self {
+            rt_op_id,
+            resources,
+            conversation_id,
+        } = self;
+        OpenAgentCompleteEvidence {
+            rt_op_id,
+            resources,
+            conversation_id: conversation_id.0.as_ref(),
+        }
+    }
+}
+
+/// Original authority and receipt observations from one completed Agent Open reply.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct OpenAgentCompleteReplyEvidence<'a> {
+    pub authority_fence: u64,
+    pub receipt: OpenAgentCompleteEvidence<'a>,
+}
+
+/// Borrow the authority and receipt fields from the same reply.
+// formal: no decision — Project the original reply fence and borrow its receipt fields.
+pub fn open_completion_evidence(
+    response: &OpenAgentCompleteResponse,
+) -> OpenAgentCompleteReplyEvidence<'_> {
+    let (authority_fence, receipt) = response.reply_evidence().parts();
+    OpenAgentCompleteReplyEvidence {
+        authority_fence,
+        receipt: receipt.evidence(),
+    }
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

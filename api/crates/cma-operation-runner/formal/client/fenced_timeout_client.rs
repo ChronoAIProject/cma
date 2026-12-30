@@ -1,6 +1,9 @@
 use cma_operation_runner::fenced_timeout::*;
 use cma_runtime_wire::fenced::{FencedReceipt, FencedRequest};
-use cma_runtime_wire::wire::v4::{ReadOpenAgentNoticePayload, ReadOpenAgentNoticeReceipt};
+use cma_runtime_wire::wire::v4::{
+    OpenAgentCompleteEvidence, OpenAgentCompleteReplyEvidence, PreparedAgentResources,
+    ReadOpenAgentNoticePayload, ReadOpenAgentNoticeReceipt,
+};
 use cma_runtime_wire::AgentSlot;
 
 verus! {
@@ -28,6 +31,63 @@ pub fn check_agent_reply_slot_fields<T, Status>(target: &QuiescenceTarget, reply
     } else {
         assert(accepted is None);
     }
+}
+
+pub fn check_startup_open_ready(
+    target: &QuiescenceTarget, expected_key: &str, expected: &PreparedAgentResources,
+    reply: &OpenAgentCompleteReplyEvidence<'_>, digest: &str, generation: u64,
+) {
+    let verified = startup_open_ready(target, expected_key, expected, OpenAgentCompleteReplyEvidence {
+        authority_fence: reply.authority_fence,
+        receipt: OpenAgentCompleteEvidence {
+            rt_op_id: reply.receipt.rt_op_id,
+            resources: reply.receipt.resources,
+            conversation_id: reply.receipt.conversation_id,
+        },
+    }, digest, generation);
+    if let Some(ready) = verified {
+        assert(ready.runtime_generation == generation); // checks startup_open_ready_result with check_startup_open_ready in fenced_timeout::startup_open_ready::ready_retains_only_the_exact_open_acknowledgement
+        assert(ready.open_request_sha256@ == digest@);
+        assert(ready.effect_key@ == reply.receipt.rt_op_id@);
+        assert(ready.authority_fence == reply.authority_fence);
+        assert(ready.conversation_id@ == reply.receipt.conversation_id@);
+        assert(target matches QuiescenceTarget::AgentSlot { slot, authority_fence, .. }
+            && slot@ == ready.agent_id.0@ && *authority_fence == ready.authority_fence);
+        assert(ready.worktree_path@ == reply.receipt.resources.worktree_path@);
+        assert(ready.worktree_branch@ == reply.receipt.resources.branch@);
+        assert(ready.worktree_base_commit@ == reply.receipt.resources.base_commit@);
+        assert(expected.home@ == reply.receipt.resources.home@);
+    }
+    if let QuiescenceTarget::AgentSlot { authority_fence, .. } = target {
+        assert((*authority_fence != reply.authority_fence) ==> verified is None);
+    } else {
+        assert(verified is None);
+    }
+}
+
+pub fn check_startup_open_ready_examples() {
+    let target = QuiescenceTarget::AgentSlot {
+        runtime_id: "runtime".to_string(), boot_id: "boot".to_string(),
+        slot: "agent".to_string(), authority_fence: 9,
+    };
+    let resources = PreparedAgentResources {
+        agent_id: AgentSlot("agent".to_string()), worktree_path: "/tree".to_string(),
+        branch: "branch".to_string(), base_commit: "base".to_string(), home: "/home".to_string(),
+    };
+    proof {
+        reveal_strlit("a");
+        reveal_with_fuel(vstd::utf8::encode_utf8, 2);
+    }
+    let refused = startup_open_ready(&target, "open", &resources, OpenAgentCompleteReplyEvidence {
+        authority_fence: 10,
+        receipt: OpenAgentCompleteEvidence { rt_op_id: "open", resources: &resources, conversation_id: "a" },
+    }, "digest", 17);
+    assert(refused is None);
+    let confirmed = startup_open_ready(&target, "open", &resources, OpenAgentCompleteReplyEvidence {
+        authority_fence: 9,
+        receipt: OpenAgentCompleteEvidence { rt_op_id: "open", resources: &resources, conversation_id: "a" },
+    }, "digest", 17);
+    assert(confirmed matches Some(ready) && ready.authority_fence == 9 && ready.effect_key@ == "open"@);
 }
 
 pub fn check_reply_request_fence(sent: u64, received: u64) {
