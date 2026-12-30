@@ -1,0 +1,7 @@
+--- a/src/usage_export/completeness_rules.rs
++++ b/src/usage_export/completeness_rules.rs
+@@ -38,3 +38,3 @@
+         None => Ok(None),
+-        Some(Some(digest)) => Ok(Some(digest)),
++        Some(Some(_)) => Ok(None),
+         Some(None) => Err(EvidenceError::Corrupt),

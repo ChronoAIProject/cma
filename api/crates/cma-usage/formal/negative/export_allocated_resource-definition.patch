@@ -1,0 +1,7 @@
+--- a/src/usage_export/completeness_rules_spec.rs
++++ b/src/usage_export/completeness_rules_spec.rs
+@@ -44,3 +44,3 @@
+ ) -> bool {
+-    &&& ((result matches Some(AllocatedResource::Runtime)) <==>
++    &&& ((result matches Some(AllocatedResource::Runtime)) ==>
+         (running && (dimension is Cpu || dimension is Memory)))

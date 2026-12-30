@@ -1,0 +1,7 @@
+--- a/src/usage_export/completeness_rules.rs
++++ b/src/usage_export/completeness_rules.rs
+@@ -177,3 +177,3 @@
+         5 => 1920,
+-        _ => 3600,
++        _ => 1920,
+     }

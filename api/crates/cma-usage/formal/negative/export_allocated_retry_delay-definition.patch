@@ -1,0 +1,7 @@
+--- a/src/usage_export/completeness_rules_spec.rs
++++ b/src/usage_export/completeness_rules_spec.rs
+@@ -108,3 +108,3 @@
+     &&& (attempts <= 0 ==> seconds == 60)
+-    &&& (attempts >= 6 ==> seconds == 3600)
++    &&& (attempts >= 6 ==> seconds <= 3600)
+     &&& (1 <= attempts < 6 ==>

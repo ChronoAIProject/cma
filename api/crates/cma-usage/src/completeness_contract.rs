@@ -608,7 +608,7 @@ fn utf8_before(left: &str, right: &str) -> bool {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures utf8_order(left_text.spec_bytes(), right_text.spec_bytes(), result)))]
-fn compare_utf8(left_text: &str, right_text: &str) -> std::cmp::Ordering {
+pub(crate) fn compare_utf8(left_text: &str, right_text: &str) -> std::cmp::Ordering {
     use std::cmp::Ordering;
     let left = left_text.as_bytes();
     let right = right_text.as_bytes();

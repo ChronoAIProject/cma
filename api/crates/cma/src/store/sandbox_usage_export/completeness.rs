@@ -1,156 +1,28 @@
 //! Stage declared minute completeness with the exact lifecycle projection transaction.
 use super::{
-    records::{hash, number, Captured, Stream},
+    records::{hash, number, Stream},
     *,
 };
 use crate::store::sandbox_events::TransactionEventError;
 use cma_usage::completeness_contract::{
-    Basis, Boundary, Contribution, ContributionKind, Coverage, Dimension, FactRef, Interval,
-    LifecycleSlice, Number, Owner, Position, Resource, Statement, MAX_ITEMS,
+    Basis, Boundary, Contribution, ContributionKind, Dimension, Interval, LifecycleSlice, Number,
+    Owner, Position, Statement, MAX_ITEMS,
 };
-use layer2_core::operation_keys::DeterministicKeyTree;
-use mongodb::{
-    bson::{spec::BinarySubtype, Binary},
-    ClientSession,
+use cma_usage::usage_export::completeness::{
+    coverage, event_fact, fact_reference, field, head_id, millis, outbox_id, plan_publication,
+    read_retained, resource, statement_id, Publication,
 };
+use mongodb::ClientSession;
 use serde_json::Value;
 
 mod backfill;
 mod delivery;
 mod outcome;
+pub(super) use cma_usage::usage_export::completeness::MinuteOutcome;
 pub(crate) use delivery::{CompletenessAttempt, CompletenessResult};
-
-fn key(namespace: &str, stream: &str, minute: u64, basis: Basis) -> Document {
-    doc! {"usage_completeness_head_v1":format!("{}/{}/{minute:016x}/{basis:?}", hash(namespace.as_bytes()), stream)}
-}
-
-#[cfg(test)]
-mod format_tests {
-    use super::*;
-
-    #[test]
-    fn retained_completeness_keys_preserve_wire_coordinates() {
-        let digest = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
-        assert_eq!(
-            key("abc", "stream", 60, Basis::Allocated),
-            doc! { "usage_completeness_head_v1": format!("{digest}/stream/000000000000003c/Allocated") }
-        );
-        assert_eq!(
-            outbox_id("abc", "statement"),
-            doc! { "usage_completeness_outbox_v1": format!("{digest}/statement") }
-        );
-        assert_eq!(millis(60), Ok(Number(60_000)));
-        assert!(millis(i64::MAX as u64 / 1000 + 1).is_err());
-    }
-}
-
-fn outbox_id(namespace: &str, id: &str) -> Document {
-    doc! {"usage_completeness_outbox_v1":format!("{}/{id}", hash(namespace.as_bytes()))}
-}
-
-fn statement_id(namespace: &str, source: &str, minute: u64, basis: Basis, revision: u64) -> String {
-    let identity = DeterministicKeyTree::new(source, namespace, revision);
-    payload::billing_id(
-        &identity,
-        "completeness-statement",
-        &format!("{basis:?}/{minute}"),
-    )
-}
-
-fn millis(seconds: u64) -> Result<Number, SandboxStoreError> {
-    seconds
-        .checked_mul(1000)
-        .filter(|value| *value <= i64::MAX as u64)
-        .map(Number)
-        .ok_or_else(corrupt)
-}
-
-fn event_fact(event: &Value, minute: Number) -> Result<&Value, SandboxStoreError> {
-    let minute = minute.0.to_string();
-    let facts = event["facts"].as_array().ok_or_else(corrupt)?;
-    facts
-        .iter()
-        .find(|fact| fact["bucket_start_ms"] == minute)
-        .ok_or_else(corrupt)
-}
-
-fn field<'a>(value: &'a Value, name: &str) -> Result<&'a str, SandboxStoreError> {
-    value[name].as_str().ok_or_else(corrupt)
-}
-
-fn resource(capture: &Captured, dimension: Dimension) -> Option<Resource> {
-    match dimension {
-        Dimension::Cpu | Dimension::Memory if capture.source.allocation.running => Some(Resource {
-            id: capture.resource.runtime_id.clone()?,
-            generation: capture.resource.runtime_generation?.to_string(),
-        }),
-        Dimension::Disk if capture.source.allocation.disk_gib > 0 => Some(Resource {
-            id: capture.resource.home_id.clone()?,
-            generation: capture.resource.home_generation.clone()?,
-        }),
-        _ => None,
-    }
-}
-
-fn fact_reference(event: &FrozenUsageEvent, fact: &Value) -> Result<FactRef, SandboxStoreError> {
-    Ok(FactRef {
-        stream_id: event.stream_id.clone(),
-        fact_id: field(fact, "fact_id")?.into(),
-        event_id: event.event_id.clone(),
-        event_digest: event.digest.clone(),
-        evidence_revision: Number(
-            field(fact, "evidence_revision")?
-                .parse()
-                .map_err(|_| corrupt())?,
-        ),
-    })
-}
-
-fn coverage(
-    fact: &Value,
-    dimension: Dimension,
-    basis: Basis,
-) -> Result<Coverage, SandboxStoreError> {
-    let (dimension_name, allocated, measured) = match dimension {
-        Dimension::Cpu => (
-            "cpu",
-            "sandbox_cpu_millis_seconds",
-            "sandbox_cpu_core_nanoseconds_v1",
-        ),
-        Dimension::Memory => (
-            "memory",
-            "sandbox_memory_mib_seconds",
-            "sandbox_memory_working_set_byte_milliseconds_v1",
-        ),
-        Dimension::Disk => (
-            "disk",
-            "sandbox_disk_gib_seconds",
-            "sandbox_disk_used_byte_milliseconds_v1",
-        ),
-    };
-    let quantity = &fact["quantities"][match basis {
-        Basis::Allocated => allocated,
-        Basis::Measured => measured,
-    }];
-    match field(&fact["coverage"][dimension_name], "quality")? {
-        "observed" if quantity.as_str() == Some("0") => Ok(Coverage::ObservedZero),
-        "observed" if quantity.is_string() => Ok(Coverage::Observed),
-        "partial" => Ok(Coverage::Partial),
-        "missing" => Ok(Coverage::Missing),
-        "estimated" => Ok(Coverage::Estimated),
-        _ => Err(corrupt()),
-    }
-}
 
 enum AllocatedBuild {
     Ready(Box<Statement>),
-    Retry(&'static str),
-    Held(&'static str),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum MinuteOutcome {
-    Staged,
     Retry(&'static str),
     Held(&'static str),
 }
@@ -214,16 +86,29 @@ impl CaptureStore {
             let value: Value =
                 serde_json::from_slice(&event.payload).map_err(|_| Domain(corrupt()))?;
             let interval = Interval {
-                start_ms: millis(start).map_err(Domain)?,
-                end_ms: millis(end).map_err(Domain)?,
+                start_ms: millis(start).map_err(evidence_error).map_err(Domain)?,
+                end_ms: millis(end).map_err(evidence_error).map_err(Domain)?,
             };
-            let fact = event_fact(&value, millis(minute).map_err(Domain)?).map_err(Domain)?;
-            if field(fact, "start_ms").map_err(Domain)? != interval.start_ms.0.to_string()
-                || field(fact, "end_ms").map_err(Domain)? != interval.end_ms.0.to_string()
+            let fact = event_fact(
+                &value,
+                millis(minute).map_err(evidence_error).map_err(Domain)?,
+            )
+            .map_err(evidence_error)
+            .map_err(Domain)?;
+            if field(fact, "start_ms")
+                .map_err(evidence_error)
+                .map_err(Domain)?
+                != interval.start_ms.0.to_string()
+                || field(fact, "end_ms")
+                    .map_err(evidence_error)
+                    .map_err(Domain)?
+                    != interval.end_ms.0.to_string()
             {
                 return Ok(AllocatedBuild::Retry("lifecycle_fact_extent"));
             }
-            let reference = fact_reference(&event, fact).map_err(Domain)?;
+            let reference = fact_reference(&event, fact)
+                .map_err(evidence_error)
+                .map_err(Domain)?;
             let compute = resource(&capture, Dimension::Cpu);
             let home = resource(&capture, Dimension::Disk);
             if (source.allocation.running && compute.is_none())
@@ -240,7 +125,9 @@ impl CaptureStore {
                         kind: ContributionKind::Lifecycle,
                         binding_revisions: vec![],
                         facts: vec![reference.fact_id.clone()],
-                        coverage: coverage(fact, dimension, Basis::Allocated).map_err(Domain)?,
+                        coverage: coverage(fact, dimension, Basis::Allocated)
+                            .map_err(evidence_error)
+                            .map_err(Domain)?,
                     });
                 }
             }
@@ -276,10 +163,12 @@ impl CaptureStore {
                 kind: "unresolved".into(),
             },
             basis: Basis::Allocated,
-            minute_start_ms: millis(minute).map_err(Domain)?,
+            minute_start_ms: millis(minute).map_err(evidence_error).map_err(Domain)?,
             scope: Interval {
-                start_ms: millis(scope_start).map_err(Domain)?,
-                end_ms: millis(scope_end).map_err(Domain)?,
+                start_ms: millis(scope_start)
+                    .map_err(evidence_error)
+                    .map_err(Domain)?,
+                end_ms: millis(scope_end).map_err(evidence_error).map_err(Domain)?,
             },
             start_boundary: if scope_start == minute {
                 Boundary::Minute
@@ -293,7 +182,9 @@ impl CaptureStore {
             },
             capture_revision: Number(revision),
             projected_revision: Number(revision),
-            capture_through_ms: millis(projected_through).map_err(Domain)?,
+            capture_through_ms: millis(projected_through)
+                .map_err(evidence_error)
+                .map_err(Domain)?,
             measured_mapping_revision: None,
             producer_hold: None,
             positions: vec![Position {
@@ -323,22 +214,17 @@ impl CaptureStore {
         use TransactionEventError::{Domain, Driver};
         let Some(row) = self
             .collection(INVENTORY)
-            .find_one(doc! {"_id":key(&self.config.namespace,source,minute,basis)})
+            .find_one(doc! {"_id":head_id(&self.config.namespace,source,minute,basis)})
             .session(&mut *session)
             .await
             .map_err(Driver)?
         else {
             return Ok(None);
         };
-        let bytes = row
-            .get_binary_generic("canonical")
-            .map_err(|_| Domain(corrupt()))?;
-        if row.get_str("digest").ok() != Some(hash(bytes).as_str()) {
-            return Err(Domain(corrupt()));
-        }
-        let value: Value = serde_json::from_slice(bytes).map_err(|_| Domain(corrupt()))?;
-        let statement = Statement::from_value(value).map_err(|_| Domain(corrupt()))?;
-        Ok(Some(statement))
+        read_retained(&row)
+            .map(Some)
+            .map_err(evidence_error)
+            .map_err(Domain)
     }
 
     pub(super) async fn stage_statement(
@@ -346,10 +232,10 @@ impl CaptureStore {
         session: &mut ClientSession,
         source: &str,
         minute: u64,
-        mut statement: Statement,
+        statement: Statement,
     ) -> Result<MinuteOutcome, TransactionEventError> {
         use TransactionEventError::{Domain, Driver};
-        let head_id = key(
+        let head_id = head_id(
             &statement.producer_namespace,
             source,
             minute,
@@ -361,60 +247,28 @@ impl CaptureStore {
             .session(&mut *session)
             .await
             .map_err(Driver)?;
-        let mut comparable = serde_json::to_value(&statement).map_err(|_| Domain(corrupt()))?;
-        let object = comparable
-            .as_object_mut()
-            .ok_or_else(|| Domain(corrupt()))?;
-        for key in [
-            "statement_id",
-            "revision",
-            "previous_statement_digest",
-            "positions",
-        ] {
-            object.remove(key);
-        }
-        let semantic =
-            hash(&serde_json_canonicalizer::to_vec(&comparable).map_err(|_| Domain(corrupt()))?);
-        statement.revision = Number(1);
-        statement.previous_statement_digest = None;
-        if let Some(previous) = &previous {
-            if previous.get_str("semantic").ok() == Some(semantic.as_str()) {
-                return Ok(MinuteOutcome::Staged);
+        let publication = plan_publication(statement, source, minute, &head_id, previous.as_ref())
+            .map_err(evidence_error)
+            .map_err(Domain)?;
+        match publication {
+            Publication::Unchanged => {}
+            Publication::Oversized => return Ok(MinuteOutcome::Held("statement_size_bound")),
+            Publication::Write {
+                outbox,
+                head,
+                insert_head,
+            } => {
+                rows.insert_one(outbox)
+                    .session(&mut *session)
+                    .await
+                    .map_err(Driver)?;
+                rows.replace_one(doc! {"_id":head_id}, head)
+                    .upsert(insert_head)
+                    .session(&mut *session)
+                    .await
+                    .map_err(Driver)?;
             }
-            let revision = previous
-                .get_i64("revision")
-                .map_err(|_| Domain(corrupt()))?
-                .checked_add(1)
-                .ok_or_else(|| Domain(corrupt()))?;
-            statement.revision = Number(u64::try_from(revision).map_err(|_| Domain(corrupt()))?);
-            statement.previous_statement_digest = Some(
-                previous
-                    .get_str("digest")
-                    .map_err(|_| Domain(corrupt()))?
-                    .into(),
-            );
         }
-        statement.statement_id = statement_id(
-            &statement.producer_namespace,
-            source,
-            minute,
-            statement.basis,
-            statement.revision.0,
-        );
-        statement.validate().map_err(|_| Domain(corrupt()))?;
-        let bytes = serde_json_canonicalizer::to_vec(&statement).map_err(|_| Domain(corrupt()))?;
-        if bytes.len() > 512 * 1024 {
-            return Ok(MinuteOutcome::Held("statement_size_bound"));
-        }
-        let digest = hash(&bytes);
-        let canonical = Binary {
-            subtype: BinarySubtype::Generic,
-            bytes,
-        };
-        rows.insert_one(doc! {"_id":outbox_id(&statement.producer_namespace,&statement.statement_id),"document_schema_version":1_i64,"canonical":&canonical,"digest":&digest,"status":"pending","generation":0_i64})
-            .session(&mut *session).await.map_err(Driver)?;
-        rows.replace_one(doc! {"_id":&head_id},doc! {"_id":head_id,"document_schema_version":1_i64,"canonical":canonical,"digest":digest,"semantic":semantic,"revision":number(statement.revision.0).map_err(Domain)?})
-            .upsert(previous.is_none()).session(&mut *session).await.map_err(Driver)?;
         Ok(MinuteOutcome::Staged)
     }
 }

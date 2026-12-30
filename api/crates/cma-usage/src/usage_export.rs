@@ -5,6 +5,10 @@ pub mod allocated_payload;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
+#[cfg(feature = "reporting")]
+pub mod completeness;
+#[allow(dead_code)]
+pub(crate) mod completeness_rules;
 pub(crate) mod contract;
 #[allow(dead_code)]
 pub(crate) mod identifier;

@@ -1,0 +1,7 @@
+--- a/src/usage_export/completeness_rules_spec.rs
++++ b/src/usage_export/completeness_rules_spec.rs
+@@ -8,3 +8,3 @@
+         Ok(Some(revision)) => match previous {
+-            None => revision == 1,
++            None => revision <= 1,
+             Some(RetainedRevision::Changed(Some(stored))) =>

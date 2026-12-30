@@ -1,0 +1,7 @@
+--- a/src/usage_export/completeness_rules.rs
++++ b/src/usage_export/completeness_rules.rs
+@@ -56,3 +56,3 @@
+         Some(text) => matches!(compare_utf8(text, expected), std::cmp::Ordering::Equal),
+-        None => false,
++        None => true,
+     }

@@ -1,0 +1,7 @@
+--- a/src/usage_export/completeness_rules.rs
++++ b/src/usage_export/completeness_rules.rs
+@@ -22,3 +22,3 @@
+     match previous {
+-        None => Ok(Some(1)),
++        None => Ok(Some(2)),
+         Some(RetainedRevision::Unchanged) => Ok(None),

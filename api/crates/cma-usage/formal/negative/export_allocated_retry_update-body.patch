@@ -1,0 +1,7 @@
+--- a/src/usage_export/completeness_rules.rs
++++ b/src/usage_export/completeness_rules.rs
+@@ -193,3 +193,3 @@
+     match (basis, outcome) {
+-        (Basis::Measured, _) => RetryUpdate::Leave,
++        (Basis::Measured, _) => RetryUpdate::Clear,
+         (Basis::Allocated, MinuteOutcome::Retry(_)) => {

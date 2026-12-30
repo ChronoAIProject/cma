@@ -1,0 +1,7 @@
+--- a/src/usage_export/completeness_rules.rs
++++ b/src/usage_export/completeness_rules.rs
+@@ -151,3 +151,3 @@
+         MinuteOutcome::Staged => ("staged", None),
+-        MinuteOutcome::Retry(reason) => ("pending", Some(reason)),
++        MinuteOutcome::Retry(reason) => ("held", Some(reason)),
+         MinuteOutcome::Held(reason) => ("held", Some(reason)),

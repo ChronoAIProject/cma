@@ -1,0 +1,7 @@
+--- a/src/usage_export/completeness_rules.rs
++++ b/src/usage_export/completeness_rules.rs
+@@ -99,3 +99,3 @@
+             "sandbox_disk_gib_seconds",
+-            "sandbox_disk_used_byte_milliseconds_v1",
++            "sandbox_disk_gib_seconds",
+         ),

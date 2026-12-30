@@ -1,0 +1,7 @@
+--- a/src/usage_export/completeness_rules.rs
++++ b/src/usage_export/completeness_rules.rs
+@@ -162,3 +162,3 @@
+         .unwrap_or(0)
+-        .checked_add(1)
++        .checked_add(0)
+         .ok_or(EvidenceError::Corrupt)

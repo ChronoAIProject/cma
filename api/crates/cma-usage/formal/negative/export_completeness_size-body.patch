@@ -1,0 +1,7 @@
+--- a/src/usage_export/completeness_rules.rs
++++ b/src/usage_export/completeness_rules.rs
+@@ -47,3 +47,3 @@
+ pub fn completeness_size_allowed(bytes: usize) -> bool {
+-    bytes <= 512 * 1024
++    bytes < 512 * 1024
+ }

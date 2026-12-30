@@ -11,6 +11,12 @@ pub use rules::*;
 pub use usage_amount::{
     observed_allocation, usage_within, Allocation, HomeObservation, UsageError, UsageTotals,
 };
+pub use usage_export::completeness_rules::{
+    allocated_fact_coverage, allocated_resource, allocated_retry_delay, allocated_retry_update,
+    completeness_revision, completeness_size_allowed, coverage_fields, outcome_attempts,
+    outcome_fields, predecessor_digest, retained_text_matches, AllocatedResource, MinuteOutcome, RetainedRevision,
+    RetryUpdate,
+};
 pub use usage_export::contract::{
     allocated_binding, allocated_header, allocated_sequence, completeness_custody, cursor_header,
     cursor_ranges, cursor_token, decimal_byte, decimal_prefix, evidence_millis, export_id,

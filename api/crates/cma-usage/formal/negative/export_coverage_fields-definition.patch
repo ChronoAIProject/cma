@@ -1,0 +1,12 @@
+--- a/src/usage_export/completeness_rules_spec.rs
++++ b/src/usage_export/completeness_rules_spec.rs
+@@ -55,3 +55,3 @@
+     &&& (result.0@ == "disk"@ <==> dimension is Disk)
+-    &&& result.1@ == match (dimension, basis) {
++    &&& (!(dimension is Disk && basis is Measured) ==> result.1@ == match (dimension, basis) {
+         (Dimension::Cpu, Basis::Allocated) => "sandbox_cpu_millis_seconds"@,
+@@ -62,3 +62,3 @@
+         (Dimension::Disk, Basis::Measured) => "sandbox_disk_used_byte_milliseconds_v1"@,
+-    }
++    })
+ }
