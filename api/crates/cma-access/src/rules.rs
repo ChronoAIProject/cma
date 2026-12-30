@@ -1046,6 +1046,12 @@ pub fn selected_key<T>(granted: bool, key: T) -> Option<T> {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct CheckedPolicyShare<'a> {
+    pub share: &'a ResourceShare,
+    pub recipient: ShareRecipient<&'a SubjectId>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
 pub struct ShareContribution<'a> {
     pub share: &'a ResourceShare,
@@ -1111,6 +1117,7 @@ pub fn observe_share(share: &ResourceShare) -> ResourceGrantObservation {
 }
 
 /// Attach exact live provider evidence to its grant, with share identity when delegated.
+#[allow(clippy::manual_map)] // The explicit match exposes the retained share to Verus.
 #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures membership_audit_fields(credential, organization, role, times, share, capabilities@, out)))]
 pub fn observe_provider_grant(
     credential: &CredentialContext,
@@ -1334,6 +1341,7 @@ pub fn share_recipient<T>(
 }
 
 /// Select the organization or accepted link from the actual share.
+#[allow(clippy::manual_map)] // The explicit match ties consent and audience to the same link.
 #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures share_recipient_fields(share, subject, out)))]
 pub fn recipient_for_share<'a>(
     share: &'a ResourceShare,
@@ -1401,6 +1409,38 @@ pub fn eligible_policy_share(share: &ResourceShare, scope: &ResourceScope) -> bo
         share.revoked_at.is_none(),
         true,
     )
+}
+
+/// Screen every share once and keep the exact authorized recipient and input row.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures policy_share_checks(shares@, scope, subject, out@)))]
+pub fn check_policy_shares<'a>(
+    shares: &'a [ResourceShare],
+    scope: &ResourceScope,
+    subject: &SubjectId,
+) -> Vec<Option<CheckedPolicyShare<'a>>> {
+    let mut checked = Vec::with_capacity(shares.len());
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index == checked@.len() <= shares@.len(),
+            forall |i: int| 0 <= i < index ==> policy_share_check(
+                &shares@[i], scope, subject, #[trigger] checked@[i],
+            ),
+        decreases shares.len() - index
+    ))]
+    while index < shares.len() {
+        let share = &shares[index];
+        if eligible_policy_share(share, scope) {
+            checked.push(Some(CheckedPolicyShare {
+                share,
+                recipient: recipient_for_share(share, subject),
+            }));
+        } else {
+            checked.push(None);
+        }
+        index += 1;
+    }
+    checked
 }
 
 /// A compatible whole-Sandbox grant belongs to the same owner and organization.

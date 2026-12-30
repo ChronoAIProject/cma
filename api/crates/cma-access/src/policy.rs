@@ -109,7 +109,7 @@ impl AccessDecision {
         Ok(result)
     }
 
-    // formal: blocked — Grant owner, operator and currently usable organization and share rights. | resource grants | BTreeSet, share iterators, SystemTime and tokio::time::Instant supply grant and clock facts. share_recipient, accumulate_membership and needs_revalidation prove consent, recipient selection and retention of stale evidence until the final grant decision. eligible_policy_share and recipient_for_share prove eligibility; organization_share_contributes and link_share_contributes retain the exact share with its grants; fold_share_grants publishes their union and ordered revisions. | authorization::audit_org_owner_and_unsafe_narrow_share_never_invent_capabilities
+    // formal: blocked — Grant owner, operator and currently usable organization and share rights. | resource grants | BTreeSet, share iterators, SystemTime and tokio::time::Instant supply grant and clock facts. share_recipient, accumulate_membership and needs_revalidation prove consent, recipient selection and retention of stale evidence until the final grant decision. check_policy_shares proves the exact eligible rows and intended recipients; organization_share_contributes and link_share_contributes retain the exact share with its grants; fold_share_grants publishes their union and ordered revisions. | authorization::audit_org_owner_and_unsafe_narrow_share_never_invent_capabilities
     fn evaluate_authority(
         context: &CallerContext,
         scope: &ResourceScope,
@@ -167,57 +167,62 @@ impl AccessDecision {
                 result.observe_membership(evidence, granted, None);
             }
         }
-        let contributions: Vec<_> = shares
-            .iter()
-            .map(|share| {
-                if !rules::eligible_policy_share(share, scope) {
-                    return None;
-                }
-                let recipient = rules::recipient_for_share(share, &context.caller.subject);
-                let organization = match recipient {
-                    ShareRecipient::Unaccepted => return None,
-                    ShareRecipient::Organization(organization) => organization,
-                    ShareRecipient::Link { organization } => {
-                        // Explicit Agent-link consent covers the shared home but never
-                        // the parent Sandbox's lifecycle or the owner's credentials.
-                        let contribution = rules::link_share_contributes(share);
-                        if let Some(organization) = organization {
-                            let evidence;
-                            (evidence, needs_revalidation) = rules::accumulate_membership(
-                                membership(context, organization, purpose, now),
-                                needs_revalidation,
-                            );
-                            let evidence = evidence?;
-                            result.observe_membership(
-                                evidence,
-                                contribution.grant,
-                                Some(contribution.share),
-                            );
-                        } else {
-                            let lifetime =
-                                std::time::Duration::from_secs(rules::direct_link_seconds());
-                            result.observe(now + lifetime, tokio::time::Instant::now() + lifetime);
-                            result.observations.push(rules::observe_direct_grant(
-                                &context.caller.subject,
-                                contribution.share,
-                                enabled(contribution.grant).collect(),
-                            ));
+        let contributions: Vec<_> =
+            rules::check_policy_shares(shares, scope, &context.caller.subject)
+                .into_iter()
+                .map(|checked| {
+                    let rules::CheckedPolicyShare { share, recipient } = checked?;
+                    let organization = match recipient {
+                        ShareRecipient::Unaccepted => return None,
+                        ShareRecipient::Organization(organization) => organization,
+                        ShareRecipient::Link { organization } => {
+                            // Explicit Agent-link consent covers the shared home but never
+                            // the parent Sandbox's lifecycle or the owner's credentials.
+                            let contribution = rules::link_share_contributes(share);
+                            if let Some(organization) = organization {
+                                let evidence;
+                                (evidence, needs_revalidation) = rules::accumulate_membership(
+                                    membership(context, organization, purpose, now),
+                                    needs_revalidation,
+                                );
+                                let evidence = evidence?;
+                                result.observe_membership(
+                                    evidence,
+                                    contribution.grant,
+                                    Some(contribution.share),
+                                );
+                            } else {
+                                let lifetime =
+                                    std::time::Duration::from_secs(rules::direct_link_seconds());
+                                result.observe(
+                                    now + lifetime,
+                                    tokio::time::Instant::now() + lifetime,
+                                );
+                                result.observations.push(rules::observe_direct_grant(
+                                    &context.caller.subject,
+                                    contribution.share,
+                                    enabled(contribution.grant).collect(),
+                                ));
+                            }
+                            return Some(contribution);
                         }
-                        return Some(contribution);
-                    }
-                };
-                let evidence;
-                (evidence, needs_revalidation) = rules::accumulate_membership(
-                    membership(context, organization, purpose, now),
-                    needs_revalidation,
-                );
-                let evidence = evidence?;
-                let contribution =
-                    rules::organization_share_contributes(share, scope, evidence.role, shares);
-                result.observe_membership(evidence, contribution.grant, Some(contribution.share));
-                Some(contribution)
-            })
-            .collect();
+                    };
+                    let evidence;
+                    (evidence, needs_revalidation) = rules::accumulate_membership(
+                        membership(context, organization, purpose, now),
+                        needs_revalidation,
+                    );
+                    let evidence = evidence?;
+                    let contribution =
+                        rules::organization_share_contributes(share, scope, evidence.role, shares);
+                    result.observe_membership(
+                        evidence,
+                        contribution.grant,
+                        Some(contribution.share),
+                    );
+                    Some(contribution)
+                })
+                .collect();
         (grants, result.share_revisions) = rules::fold_share_grants(grants, &contributions);
         result.capabilities.extend(enabled(grants));
         if rules::needs_revalidation(!result.capabilities.is_empty(), needs_revalidation) {

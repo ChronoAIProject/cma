@@ -258,6 +258,21 @@ pub fn check_share_recipient_fields(share: &ResourceShare, subject: &SubjectId) 
     }
 }
 
+pub fn check_policy_share_checks(
+    shares: &[ResourceShare], scope: &ResourceScope, subject: &SubjectId,
+) {
+    let planned = check_policy_shares(shares, scope, subject);
+    assert(planned@.len() == shares@.len()); // checks policy_share_checks with check_policy_share_checks in authorization::ordered_share_grants_publish_exact_revisions_including_duplicates
+    assert forall |i: int| 0 <= i < shares@.len() implies
+        (#[trigger] planned@[i]) is Some ==> planned@[i]->Some_0.share == &shares@[i] by {
+        assert(policy_share_check(&shares@[i], scope, subject, planned@[i]));
+    }
+    assert forall |i: int| 0 <= i < shares@.len() implies
+        (#[trigger] shares@[i]).revoked_at is Some ==> planned@[i] is None by {
+        assert(policy_share_check(&shares@[i], scope, subject, planned@[i]));
+    }
+}
+
 pub fn check_current_policy_share(share: &ResourceShare, scope: &ResourceScope) {
     let eligible = eligible_policy_share(share, scope);
     assert(share.revoked_at is Some ==> !eligible); // checks current_policy_share with check_current_policy_share in authorization::ordered_share_grants_publish_exact_revisions_including_duplicates

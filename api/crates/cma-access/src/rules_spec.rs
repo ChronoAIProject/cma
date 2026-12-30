@@ -913,6 +913,24 @@ pub open spec fn current_policy_share(share: &ResourceShare, scope: &ResourceSco
     &&& share_scope_result(&share.owner, Some(&share.selector), scope, true)
 }
 
+pub open spec fn policy_share_check(
+    share: &ResourceShare, scope: &ResourceScope, subject: &SubjectId,
+    out: Option<CheckedPolicyShare<'_>>,
+) -> bool {
+    &&& (out is Some <==> current_policy_share(share, scope))
+    &&& (out is Some ==> out->Some_0.share == share
+        && share_recipient_fields(share, subject, out->Some_0.recipient))
+}
+
+pub open spec fn policy_share_checks(
+    shares: Seq<ResourceShare>, scope: &ResourceScope, subject: &SubjectId,
+    out: Seq<Option<CheckedPolicyShare<'_>>>,
+) -> bool {
+    &&& out.len() == shares.len()
+    &&& forall |i: int| 0 <= i < shares.len()
+        ==> policy_share_check(&shares[i], scope, subject, #[trigger] out[i])
+}
+
 pub open spec fn compatible_policy_share(
     share: &ResourceShare, scope: &ResourceScope, target_org: &SubjectId,
 ) -> bool {
