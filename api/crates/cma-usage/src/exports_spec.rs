@@ -87,3 +87,4 @@ pub use report_finish_rules::{report_finish_counts, report_finish_lifetime, repo
 pub use report_view_admission_rules::{report_reservation_room, report_view_capacity, report_view_pointer, report_view_revision, ViewCapacity, ViewPointer};
 pub use report_chunk_rules::{report_chunk_add, report_chunk_plan, ChunkChildren, ReportChunkPlan};
 pub use report_work_lease_rules::{report_pressure_created_at, report_pressure_retry, report_work_deadline, report_work_state, PressureRetry};
+pub use report_row_rules::{report_row_purge_at, report_row_status, RowLifecycleStatus};

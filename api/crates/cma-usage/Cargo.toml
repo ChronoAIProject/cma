@@ -123,6 +123,11 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Encode immutable report rows with exact sort keys and lifecycle omission."
+items = ["report_row", "report_row::row_document_with_status", "report_row::row_sort_keys_with_status"]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Prepare report worker claims, live lease fences and bounded first-generation deferrals."
 items = [
     "report_work_lease", "report_work_lease::CLAIM_SECONDS", "report_work_lease::PressureRetry",

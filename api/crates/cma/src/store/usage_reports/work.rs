@@ -4,12 +4,13 @@ use cma_usage::{
     report_chunk::{chunk_write, prepare_chunk, ChunkChildren},
     report_finish::{complete_report, ordinary_job_write, report_finish_plan},
     report_retirement::report_retirement_fenced,
+    report_row::row_document_with_status,
     report_work_lease::{
         claim_filter, claim_update, lease_fence, pressure_write, report_pressure_retry,
         report_work_deadline, CLAIM_SECONDS,
     },
 };
-use layer2_core::sandbox_metrics::{Report, Row, Sort};
+use layer2_core::sandbox_metrics::{Report, Row};
 use mongodb::options::ReturnDocument;
 pub(crate) struct ReportLease {
     pub report: Report,
@@ -277,58 +278,9 @@ impl ReportLease {
 pub(super) fn row_document(report: &Report, row: &Row) -> Result<Document> {
     row_document_with_status(report, row, None)
 }
-pub(super) fn row_document_with_status(
-    report: &Report,
-    row: &Row,
-    status_sort: Option<&str>,
-) -> Result<Document> {
-    let (sorts, nulls) = row_sort_keys_with_status(row, status_sort);
-    // Persisted report rows must never include the response-only lifecycle
-    // projection so rolling predecessor replicas with strict Row decoding
-    // never fail with 503 Unavailable.
-    let record = if row.lifecycle.is_some() {
-        let mut persisted = row.clone();
-        persisted.lifecycle = None;
-        encode(&persisted)?
-    } else {
-        encode(row)?
-    };
-    Ok(
-        doc! {"_id":format!("{}:{}",report.report_id,row.sandbox_id),"document_schema_version":1_i64,"report_id":&report.report_id,
-        "sandbox_id":&row.sandbox_id,"owner":&row.owner.subject,"sorts":sorts,"nulls":nulls,"expires_at":expires(report.expires_at+60),"record":record},
-    )
-}
 #[cfg(test)]
 pub(super) fn row_sort_keys(row: &Row) -> (Document, Document) {
     row_sort_keys_with_status(row, None)
 }
-pub(super) fn row_sort_keys_with_status(
-    row: &Row,
-    status_sort: Option<&str>,
-) -> (Document, Document) {
-    let mut sorts = Document::new();
-    let mut nulls = Document::new();
-    let allocated = |value: f64| value.is_finite().then_some(value.into());
-    for sort in Sort::ALL {
-        let value = match sort {
-            Sort::Name => Some(row.name.to_lowercase().into()),
-            Sort::Owner => Some(row.owner.subject.clone().into()),
-            Sort::Status => Some(
-                status_sort
-                    .unwrap_or_else(|| super::lifecycle::ReportStatusClass::fallback_sort_key(row))
-                    .to_owned()
-                    .into(),
-            ),
-            Sort::LastActivityAt => row.last_activity_at.map(|v| (v as i64).into()),
-            Sort::CpuMeanCores => row.measured.cpu.mean.map(Into::into),
-            Sort::MemoryMeanBytes => row.measured.memory.mean.map(Into::into),
-            Sort::DiskLatestBytes => row.measured.disk.latest.map(Into::into),
-            Sort::AllocatedCpuCoreHours => allocated(row.allocated_period.cpu_core_hours),
-            Sort::AllocatedMemoryGibHours => allocated(row.allocated_period.memory_gib_hours),
-            Sort::AllocatedDiskGibHours => allocated(row.allocated_period.disk_gib_hours),
-        };
-        nulls.insert(sort.key(), value.is_none());
-        sorts.insert(sort.key(), value.unwrap_or(mongodb::bson::Bson::Null));
-    }
-    (sorts, nulls)
-}
+#[cfg(test)]
+pub(super) use cma_usage::report_row::row_sort_keys_with_status;

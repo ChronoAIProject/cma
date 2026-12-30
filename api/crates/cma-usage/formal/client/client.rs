@@ -11,6 +11,7 @@ mod report_chunk;
 mod report_finish;
 mod report_snapshot;
 mod report_retirement;
+mod report_row;
 mod report_view_admission;
 mod report_work_lease;
 mod allocated_custody;

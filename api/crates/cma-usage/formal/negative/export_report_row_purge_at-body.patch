@@ -1,0 +1,7 @@
+--- a/src/report_row_rules.rs
++++ b/src/report_row_rules.rs
+@@ -38,3 +38,3 @@
+ pub fn report_row_purge_at(expires_at: u64) -> Option<i64> {
+-    let milliseconds = expires_at.checked_add(60)?.checked_mul(1000)?;
++    let milliseconds = expires_at.checked_add(59)?.checked_mul(1000)?;
+     Some(milliseconds as i64)

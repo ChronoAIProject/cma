@@ -7,9 +7,8 @@ use cma_usage::{
 };
 use mongodb::bson::{doc, Bson};
 
-#[test]
-fn report_finish_preserves_exact_terminal_writes() {
-    let mut report = Report {
+pub(super) fn report_fixture() -> Report {
+    Report {
         schema_version: 1,
         report_id: "fixture-report".into(),
         status: ReportStatus::Pending,
@@ -37,8 +36,12 @@ fn report_finish_preserves_exact_terminal_writes() {
         summary: None,
         poll_url: String::new(),
         retry_after_seconds: 0,
-    };
+    }
+}
 
+#[test]
+fn report_finish_preserves_exact_terminal_writes() {
+    let mut report = report_fixture();
     assert!(report_finish_counts(2, 2, 6, Some(2), Some(6)));
     assert!(!report_finish_counts(2, 2, 5, Some(2), Some(5)));
     assert!(!report_finish_counts(2, 2, 6, Some(1), Some(6)));

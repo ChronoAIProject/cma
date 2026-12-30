@@ -26,6 +26,8 @@ mod report_chunk;
 mod report_finish;
 #[cfg(feature = "reporting")]
 mod report_retirement;
+#[cfg(feature = "reporting")]
+mod report_row;
 mod report_snapshot;
 #[cfg(feature = "reporting")]
 mod report_view_admission;

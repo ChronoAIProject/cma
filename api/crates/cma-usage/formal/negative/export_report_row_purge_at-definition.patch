@@ -1,0 +1,7 @@
+--- a/src/report_row_rules_spec.rs
++++ b/src/report_row_rules_spec.rs
+@@ -19,3 +19,3 @@
+         None => exact > u64::MAX,
+-        Some(millis) => exact <= u64::MAX && millis == (exact as u64) as i64,
++        Some(millis) => exact <= u64::MAX,
+     }

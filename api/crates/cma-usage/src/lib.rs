@@ -37,6 +37,10 @@ pub use store::usage_reports::finish as report_finish;
 mod report_retirement_rules;
 #[cfg(feature = "reporting")]
 pub use store::usage_reports::retirement as report_retirement;
+#[allow(dead_code)]
+mod report_row_rules;
+#[cfg(feature = "reporting")]
+pub use store::usage_reports::row_write as report_row;
 pub mod report_snapshot;
 #[allow(dead_code)]
 mod report_view_admission_rules;

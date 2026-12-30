@@ -40,22 +40,6 @@ impl ReportStatusClass {
             Self::Unavailable => "unavailable",
         }
     }
-
-    pub(crate) fn fallback_sort_key(row: &Row) -> &str {
-        match &row.lifecycle {
-            Some(lifecycle) => match lifecycle.availability {
-                UsageLifecycleAvailability::Unavailable => "unavailable",
-                UsageLifecycleAvailability::Authoritative => {
-                    if lifecycle.parked_runtime_update == Some(true) {
-                        "failed"
-                    } else {
-                        lifecycle.status.as_deref().unwrap_or(&row.status)
-                    }
-                }
-            },
-            None => &row.status,
-        }
-    }
 }
 
 enum ObservedSandbox {

@@ -16,6 +16,7 @@ mod ranked_buckets;
 mod reports;
 pub mod retirement;
 mod rows;
+pub mod row_write;
 mod total_projection;
 pub mod view_admission;
 pub mod work_lease;

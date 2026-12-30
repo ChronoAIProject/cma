@@ -1,0 +1,7 @@
+--- a/src/report_row_rules_spec.rs
++++ b/src/report_row_rules_spec.rs
+@@ -6,3 +6,3 @@
+         RowLifecycleStatus::Absent => result@ == stored@,
+-        RowLifecycleStatus::Unavailable => result@ == "unavailable"@,
++        RowLifecycleStatus::Unavailable => true,
+         RowLifecycleStatus::Authoritative { parked, status } => {
