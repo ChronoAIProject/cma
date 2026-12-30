@@ -23,12 +23,13 @@ pub fn check_retry_selection(
     admitted: &[u8], appended: &[u8], step: LifecycleRetryStep, index: usize, prior: Option<usize>,
 ) {
     let start: &[u8] = &[b'a'; 1];
-    let earlier: &[u8] = &[b'0'; 1];
+    let earlier: &[u8] = &[];
     assert(start@ =~= seq![b'a']);
-    assert(earlier@ =~= seq![b'0']);
+    assert(earlier@.len() == 0);
     let at_start = lifecycle_retry_selection(start, start, LifecycleRetryStep::Failed, 1, Some(3));
+    assert(at_start == (true, Some(1usize))); // checks lifecycle_retry_selection_rule with check_retry_selection in store_cases::sandbox_retry_uses_first_failure_after_last_completed_lifecycle_step
     let previous = lifecycle_retry_selection(start, earlier, LifecycleRetryStep::Failed, 0, Some(3));
-    assert(at_start == (true, Some(1usize)) && previous == (false, Some(3usize))); // checks lifecycle_retry_selection_rule with check_retry_selection in store_cases::sandbox_retry_uses_first_failure_after_last_completed_lifecycle_step
+    assert(previous == (false, Some(3usize)));
     let finished = lifecycle_retry_selection(start, start, LifecycleRetryStep::Completed, 2, Some(3));
     assert(finished == (false, Some(3usize)));
     let ignored = lifecycle_retry_selection(start, start, LifecycleRetryStep::Other, 2, Some(3));
