@@ -304,7 +304,7 @@ fn takeover_advances_each_write_fence_and_keeps_issued_effect_keys() {
     assert_eq!(next.originating_fence(), 4);
     assert_eq!(
         next.effect_keys("sandbox-a"),
-        crate::operation_keys::DeterministicKeyTree::new("sandbox-a", "revive", 4)
+        cma_types::operation_keys::DeterministicKeyTree::new("sandbox-a", "revive", 4)
     );
     assert!(to_value(next).unwrap().get("admitted_fence").is_none());
 }

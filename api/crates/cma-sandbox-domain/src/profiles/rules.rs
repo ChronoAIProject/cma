@@ -3,17 +3,6 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("rules_spec.rs");
 
-mod proof_annotations {
-    #[allow(unused_macros)]
-    macro_rules! proof {
-        ($($tokens:tt)*) => {};
-    }
-    pub(super) use proof;
-}
-
-#[allow(unused_imports)]
-use proof_annotations::*;
-
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const MAX_COMMAND_BYTES: usize = 4_096;
 
@@ -195,7 +184,8 @@ pub fn contains_heredoc_pair(lines: &[HeredocLine<'_>]) -> bool {
             ))]
             while end < lines.len() {
                 if matches_heredoc_terminator(lines[end].text, delimiter, strip_tabs) {
-                    proof! {
+                    #[cfg(verus_keep_ghost)]
+                    ::vstd::prelude::proof! {
                         assert(complete_heredoc_pair(lines@, start as int, end as int));
                     }
                     return true;
@@ -230,7 +220,8 @@ pub fn valid_runtime_image(value: &str) -> bool {
         return false;
     }
 
-    proof! {
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
         let marker = seq![b'@', b's', b'h', b'a', b'2', b'5', b'6', b':'];
         let actual = bytes@.subrange(name_len as int, name_len as int + 8);
         assert(actual =~= marker) by {
