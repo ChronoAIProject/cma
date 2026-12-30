@@ -273,7 +273,7 @@ pub fn check_recovery_runtime(
         },
         _ => false,
     };
-    assert(actual == exact && same && !changed); // checks recovery_runtime_match_rule with binding_fence_cases::check_recovery_runtime in legacy_finalization::binding_recovery_fences_every_present_sandbox_authority_field
+    assert(actual == exact && same && !changed); // checks recovery_runtime_match_rule with binding_fence_cases::check_recovery_runtime in binding_recovery::binding_recovery_fences_every_present_sandbox_authority_field
 }
 
 pub fn check_recovery_credential(
@@ -295,7 +295,7 @@ pub fn check_recovery_credential(
             && old.expires_at@ == new.expires_at@ && old.grant_fingerprint@ == new.grant_fingerprint@,
         _ => false,
     };
-    assert(matches == exact && same && !advanced); // checks recovery_credential_match_rule with binding_fence_cases::check_recovery_credential in legacy_finalization::binding_recovery_fences_every_present_sandbox_authority_field
+    assert(matches == exact && same && !advanced); // checks recovery_credential_match_rule with binding_fence_cases::check_recovery_credential in binding_recovery::binding_recovery_fences_every_present_sandbox_authority_field
 }
 
 pub fn check_sandbox_recovery_plan(
@@ -313,7 +313,7 @@ pub fn check_sandbox_recovery_plan(
         Some(saved) => !(actual is Capture)
             && (saved.generation_high_water != observed.generation_high_water ==> actual is Refuse),
     };
-    assert(consequences && first is Capture && keep is Keep && changed is Refuse); // checks sandbox_recovery_plan_rule with binding_fence_cases::check_sandbox_recovery_plan in legacy_finalization::binding_recovery_keeps_the_first_sandbox_authority
+    assert(consequences && first is Capture && keep is Keep && changed is Refuse); // checks sandbox_recovery_plan_rule with binding_fence_cases::check_sandbox_recovery_plan in binding_recovery::binding_recovery_keeps_the_first_sandbox_authority
 }
 
 pub fn check_recovery_agent_profiles(
@@ -331,7 +331,7 @@ pub fn check_recovery_agent_profiles(
             let next = incoming@[i];
             prior.id@ == next.id@ && prior.revision == next.revision
         };
-    assert(matches == exact && same && !refused); // checks recovery_agent_profiles_rule with binding_fence_cases::check_recovery_agent_profiles in legacy_finalization::binding_recovery_keeps_the_first_workspace_authority
+    assert(matches == exact && same && !refused); // checks recovery_agent_profiles_rule with binding_fence_cases::check_recovery_agent_profiles in binding_recovery::binding_recovery_keeps_the_first_workspace_authority
 }
 
 pub fn check_workspace_recovery_plan(
@@ -363,7 +363,7 @@ pub fn check_workspace_recovery_plan(
                 && old.setup_commands.len() == observed.setup_commands.len()
                 && old.path@ == observed.path@),
     };
-    assert(exact && initial is Capture && same is Keep && different is Refuse); // checks workspace_recovery_plan_rule with binding_fence_cases::check_workspace_recovery_plan in legacy_finalization::binding_recovery_keeps_the_first_workspace_authority
+    assert(exact && initial is Capture && same is Keep && different is Refuse); // checks workspace_recovery_plan_rule with binding_fence_cases::check_workspace_recovery_plan in binding_recovery::binding_recovery_keeps_the_first_workspace_authority
 }
 
 pub fn check_binding_index_observation(mut previous: BindingSafety, name: Option<&str>) {

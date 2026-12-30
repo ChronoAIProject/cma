@@ -18,6 +18,7 @@ use std::sync::{Arc, Mutex};
 
 mod binding_diagnostics;
 mod binding_documents;
+mod binding_recovery;
 mod bot_setup;
 mod bot_worker;
 mod channel_usage_records;
