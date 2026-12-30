@@ -13,6 +13,9 @@ pub mod series;
 pub mod service;
 pub mod view;
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
 pub use initial::*;
 pub use model::*;
 pub use options::*;
