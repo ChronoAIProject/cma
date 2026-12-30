@@ -41,6 +41,28 @@ fn projected_inactivity_log_evidence_requires_supported_version() {
     ));
 }
 
+#[test]
+fn inactive_legacy_progress_stores_original_fields_and_limits() {
+    let mut agent = fixtures::agent();
+    agent.revision = 17;
+    agent.conversation.last_seq = 3;
+    let progress = Progress::start(&agent, None);
+    let lineage = history_identity(&agent).map(i32::from).to_vec();
+    assert_eq!(
+        mongodb::bson::serialize_to_document(&progress).unwrap(),
+        doc! {
+            "revision": 17_i64, "head": 3_i64, "lineage": lineage,
+            "through": 0_i64, "bytes": 0_i64, "tail_hash": vec![0_i32; 32],
+            "state": "pending", "integrity": Bson::Null,
+        },
+    );
+
+    let mut row = doc! { "document_schema_version": 1_i64, "bytes": 16_777_216_i64 };
+    assert_eq!(row_bytes(&row).unwrap(), 16_777_216);
+    row.insert("bytes", 16_777_217_i64);
+    assert_eq!(row_bytes(&row), Err(invalid()));
+}
+
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn projected_inactivity_log_reads_refuse_unsupported_rows() {
