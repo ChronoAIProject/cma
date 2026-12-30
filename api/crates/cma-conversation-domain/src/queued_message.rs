@@ -104,7 +104,7 @@ pub fn queued_message_origin_number(sequence: u64) -> Option<u64> {
     }
 }
 
-// formal: no decision — Render the supplied sequence with the retained queue-origin prefix.
+// formal: blocked — Render the supplied sequence with the retained queue-origin prefix. | retained origin | The std::fmt implementation reached by format! lacks typed call evidence for decimal rendering. | queued_message::queued_origins_keep_the_retained_parse_boundary
 pub fn queued_message_origin(sequence: u64) -> String {
     format!("{QUEUED_MESSAGE_ORIGIN_PREFIX}{sequence}")
 }
