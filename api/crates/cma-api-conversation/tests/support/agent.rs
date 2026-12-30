@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use axum::{body::Body, http::Request, Router};
 use cma_api_conversation::{agent_v2, agui, responses};
@@ -15,10 +15,11 @@ use layer2_core::{
     },
     sandbox::{
         agent_io::{
-            command_key_digest, AgentAuthorizationRevision, AgentCommand,
+            command_key_digest, AdmittedAgentCommand, AgentAuthorizationRevision, AgentCommand,
             AgentCommandAdmissionAuthority, AgentCommandEnvelope, AgentCommandService,
             AgentCommandSource, AgentCommandStore, AgentOwner, AgentSourceKind,
-            CommandAuthorizationError, CommandReservation, AGENT_IO_SCHEMA_VERSION,
+            CommandAuthorizationError, CommandLedgerError, CommandReservation,
+            CommandReservationResult, AGENT_IO_SCHEMA_VERSION,
         },
         binding::{
             map_profile, BindingAccessService, BindingConversation, BindingPrincipal, BindingState,
@@ -150,10 +151,78 @@ impl AgentCommandAdmissionAuthority for ReadOnly {
     }
 }
 
+#[derive(Default)]
+pub(crate) struct RestrictedCommands {
+    pub(crate) reservations: Mutex<Vec<CommandReservation>>,
+}
+
+#[async_trait::async_trait]
+impl AgentCommandAdmissionAuthority for RestrictedCommands {
+    async fn command_admission_authority(
+        &self,
+        context: &CallerContext,
+        credential: &str,
+        owner: &AgentOwner,
+    ) -> Result<AgentAuthorizationRevision, CommandAuthorizationError> {
+        assert_eq!(context.caller.subject.as_str(), records::OWNER);
+        assert_eq!(credential, "fixture");
+        assert_eq!(
+            owner,
+            &AgentOwner::Person {
+                subject: SubjectId::new(records::OWNER),
+            }
+        );
+        Ok(AgentAuthorizationRevision {
+            replay_principal: None,
+            authority_id: "test-custody".into(),
+            policy_revision: 1,
+            grant_revision: None,
+        })
+    }
+}
+
+#[async_trait::async_trait]
+impl AgentCommandStore for RestrictedCommands {
+    async fn reserve_command(
+        &self,
+        request: CommandReservation,
+    ) -> Result<CommandReservationResult, CommandLedgerError> {
+        self.reservations.lock().unwrap().push(request);
+        Err(CommandLedgerError::CreditRestricted)
+    }
+
+    async fn get_command(
+        &self,
+        _: &AgentCommandId,
+    ) -> Result<Option<AdmittedAgentCommand>, CommandLedgerError> {
+        Ok(None)
+    }
+
+    async fn get_response_command(
+        &self,
+        _: &AgentResponseId,
+    ) -> Result<Option<AdmittedAgentCommand>, CommandLedgerError> {
+        Ok(None)
+    }
+}
+
+pub(crate) async fn credit_restricted_router() -> (Router, Arc<RestrictedCommands>) {
+    let commands = Arc::new(RestrictedCommands::default());
+    let router = router_with_store(
+        Arc::new(InMemorySandboxStore::default()),
+        false,
+        None,
+        Some(commands.clone()),
+    )
+    .await;
+    (router, commands)
+}
+
 pub(crate) async fn router(seed_paged_response: bool) -> Router {
     router_with_store(
         Arc::new(InMemorySandboxStore::default()),
         seed_paged_response,
+        None,
         None,
     )
     .await
@@ -214,7 +283,7 @@ pub(crate) async fn binding_router() -> (Router, BindingPrincipal) {
         .unwrap()
         .unwrap();
     (
-        router_with_store(store, false, Some(bindings)).await,
+        router_with_store(store, false, Some(bindings), None).await,
         principal,
     )
 }
@@ -223,6 +292,7 @@ async fn router_with_store(
     store: Arc<InMemorySandboxStore>,
     seed_paged_response: bool,
     bindings: Option<Arc<BindingAccessService>>,
+    restricted: Option<Arc<RestrictedCommands>>,
 ) -> Router {
     let profiles = Arc::new(InMemoryProfileStore::default());
     let sandbox = records::sandbox("sbx_route", records::OWNER);
@@ -243,7 +313,12 @@ async fn router_with_store(
     let access = Arc::new(ResourceAccessService::new(store.clone(), ports.clone()));
     let reads =
         AgentReadService::new(store.clone(), ports.clone()).with_resource_access(access.clone());
-    let commands = AgentCommandService::new(store.clone(), access, ports.clone());
+    let commands = match &restricted {
+        Some(restricted) => {
+            AgentCommandService::new(restricted.clone(), access, restricted.clone())
+        }
+        None => AgentCommandService::new(store.clone(), access, ports.clone()),
+    };
     let operations = AgentOperationService::new(store.clone(), ports.clone());
     let context = AgentContextService::new(
         SandboxService::new(
@@ -270,8 +345,11 @@ async fn router_with_store(
         responses_state = responses_state.with_bindings(bindings);
     }
     let replay = responses::v2::router(responses_state);
-    let conversation_state =
+    let mut conversation_state =
         AgentConversationState::new(origin, reads.clone(), operations, context);
+    if restricted.is_some() {
+        conversation_state = conversation_state.with_commands(commands.clone());
+    }
     agui::router(conversation_state.clone())
         .merge(responses::router(conversation_state))
         .merge(agent_v2::router(agent_v2::AgentV2State::new(
