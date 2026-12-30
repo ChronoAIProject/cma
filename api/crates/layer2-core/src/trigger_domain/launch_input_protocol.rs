@@ -11,15 +11,7 @@ pub struct LaunchFirstMessageCommand {
     pub response_id: crate::ids::AgentResponseId,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct LaunchInputProtocol {
-    schema_version: u16,
-    launch_id: crate::LaunchId,
-    command_fingerprint: String,
-    created_at: String,
-    initiation_sha256: String,
-}
+pub use super::retained_launch_protocol::LaunchInputProtocol;
 
 impl LaunchInputProtocol {
     pub fn capture(launch: &Launch) -> Result<Self, LaunchServiceError> {

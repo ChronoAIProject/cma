@@ -7,6 +7,7 @@ mod launch;
 mod launch_event;
 mod launch_initiation;
 mod launch_input_protocol;
+mod retained_launch_protocol;
 mod launch_lifecycle;
 mod launch_message_evidence;
 mod launch_message_progress;
