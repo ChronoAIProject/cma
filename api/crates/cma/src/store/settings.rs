@@ -21,6 +21,9 @@ use super::{
     schema::{self, DOCUMENT_SCHEMA_VERSION},
 };
 
+mod concurrency;
+use concurrency::SettingsConcurrency;
+
 pub(super) const SETTINGS: &str = "platform_settings";
 const SETTINGS_ID: &str = "platform";
 const DUPLICATE_KEY: i32 = 11_000;
@@ -45,7 +48,7 @@ pub struct MongoPlatformSettingsStore {
     initial_settings: super::settings_defaults::InitialSettings,
     client: Client,
     settings: Collection<SettingsDoc>,
-    concurrency: watch::Sender<(u64, ConcurrencySettings)>,
+    concurrency: SettingsConcurrency,
 }
 
 impl MongoPlatformSettingsStore {
@@ -95,7 +98,7 @@ impl MongoPlatformSettingsStore {
             initial_settings,
             client: database.client().clone(),
             settings: majority_collection(database, SETTINGS),
-            concurrency: watch::Sender::new((0, ConcurrencySettings::default())),
+            concurrency: SettingsConcurrency::default(),
         }
     }
 
@@ -104,14 +107,7 @@ impl MongoPlatformSettingsStore {
     }
 
     fn observe(&self, stored: &StoredPlatformSettings) {
-        self.concurrency.send_if_modified(|snapshot| {
-            if stored.revision <= snapshot.0 {
-                return false;
-            }
-            let changed = snapshot.1 != stored.settings.concurrency;
-            *snapshot = (stored.revision, stored.settings.concurrency);
-            changed
-        });
+        self.concurrency.observe(stored);
     }
 
     pub(crate) fn refresh_concurrency(
