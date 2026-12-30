@@ -3,5 +3,5 @@
 @@ -12,3 +12,3 @@
              Lookup::ResourceOnly => target.is_none(),
 -            Lookup::WithControl(observed) => target == Some(observed),
-+            Lookup::WithControl(observed) => target.is_none() || target == Some(observed),
++            Lookup::WithControl(observed) => target == Some(observed) || target.is_none(),
          }
