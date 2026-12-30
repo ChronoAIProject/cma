@@ -10,6 +10,7 @@ pub mod agent;
 pub mod agent_access;
 pub mod agent_access_records;
 pub mod agent_access_tool_records;
+pub mod agent_connection_rules;
 pub mod agent_log_records;
 pub mod agent_observation_records;
 pub mod agent_operation;

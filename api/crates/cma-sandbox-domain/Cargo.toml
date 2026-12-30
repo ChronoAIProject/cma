@@ -837,6 +837,7 @@ items = [
     "first_message_shape::FirstMessageFormat::Failure::0",
     "first_message_shape::valid_first_message_format",
     "first_message_shape::valid_first_message_shape",
+    "first_message_shape::valid_initial_first_message",
 ]
 
 [[package.metadata.cma.does]]
@@ -2678,6 +2679,7 @@ items = [
     "first_message::FirstMessageRecord::failure",
     "first_message::FirstMessageRecord::new",
     "first_message::FirstMessageRecord::validation_evidence",
+    "first_message::FirstMessageRecord::has_initial_delivery",
     "first_message::FirstMessageRecord::validate",
     "first_message::FirstMessageRecord::fence_dispatch",
     "first_message::FirstMessageRecord::fence_dispatch_for",
@@ -3005,6 +3007,7 @@ items = [
     "lifecycle::SandboxLifecycle::owner_slot_released",
     "lifecycle::PendingFollowupUpdate",
     "lifecycle::PendingFollowupUpdate::as_str",
+    "lifecycle::PendingFollowupUpdate::from_target",
     "lifecycle::admit",
     "lifecycle::AdmissionDecision",
     "lifecycle::AdmissionRequest",
@@ -3027,4 +3030,13 @@ items = [
     "released_lane::ReleasedLane::Agent",
     "released_lane::ReleasedLane::Machine",
     "released_lane::ReleasedLane::version_in",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify ordinary reattachment with the retained conversation and operation custody."
+items = [
+    "agent_connection_rules",
+    "agent_connection_rules::reconnect_incarnation",
+    "agent_connection_rules::reconnect_custody",
 ]

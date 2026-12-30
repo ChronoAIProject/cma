@@ -25,6 +25,12 @@ pub open spec fn first_message_nonterminal(row: &FirstMessageShape<'_>) -> bool 
     row.completed_at is None && row.failed_at is None && row.failure is None
 }
 
+pub open spec fn initial_first_message_matches(row: &FirstMessageShape<'_>, valid: bool) -> bool {
+    valid <==> (row.state is Queued && first_message_dispatch_is_empty(row)
+        && first_message_nonterminal(row) && row.attempt == 0 && row.recovery_generation == 0
+        && row.fence_sequence == 0 && row.turn_sequence is None)
+}
+
 pub open spec fn first_message_failed_evidence(row: &FirstMessageShape<'_>) -> bool {
     row.failed_at is Some && row.completed_at is None && row.failure is Some
 }

@@ -1,10 +1,10 @@
 use super::{Agent, AgentId};
-use crate::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use crate::sandbox::retained_operation_recovery::{
     retained_recovery, RecoveryAction, ReplayEvidence,
 };
 use crate::sandbox::AgentStatus;
 use crate::SandboxId;
+use cma_sandbox_domain::agent_connection_rules::{reconnect_custody, reconnect_incarnation};
 
 /// Content-free durable identity used to reconcile runtime attachments.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,40 +30,28 @@ pub struct AgentConnectionRecoveryCandidate {
 
 impl AgentConnectionRecoveryCandidate {
     pub fn from_agent(agent: &Agent) -> Option<Self> {
-        let conversation_id = agent
-            .conversation
-            .conversation_id
-            .as_ref()
-            .filter(|id| !id.trim().is_empty() && id.len() <= 512)?;
-        let runtime_generation = agent
-            .conversation
-            .runtime_generation
-            .filter(|value| *value > 0)?;
+        let (conversation_id, runtime_generation) = reconnect_incarnation(
+            agent.conversation.conversation_id.as_deref(),
+            agent.conversation.runtime_generation,
+        )?;
         agent.status.is_live().then(|| Self {
             agent_id: agent.id.clone(),
             sandbox_id: agent.sandbox_id.clone(),
-            conversation_id: conversation_id.clone(),
+            conversation_id: conversation_id.to_owned(),
             runtime_generation,
             revision: agent.revision,
-            recovery_eligible: can_reattach(agent),
+            recovery_eligible: reconnect_custody(
+                agent.status,
+                agent.requested_stop_reason.as_ref(),
+                agent.operation_lease(),
+                agent.operation_fence(),
+            ),
             active_work: needs_eager_attachment(agent),
             managed_guidance_revision: agent.conversation.managed_guidance_revision,
             managed_context_eligible: crate::sandbox::agent_live_skills::idle(agent)
                 && agent.settings().validate().is_ok(),
         })
     }
-}
-
-fn can_reattach(agent: &Agent) -> bool {
-    matches!(
-        agent.status,
-        AgentStatus::Ready | AgentStatus::Working | AgentStatus::WaitingApproval
-    ) && agent.requested_stop_reason.is_none()
-        && agent.operation_lease().is_none_or(|lease| {
-            lease.op_kind == MajorOpKind::Turn
-                && lease.phase == OpExecPhase::Executing
-                && lease.op_fence == agent.operation_fence()
-        })
 }
 
 fn needs_eager_attachment(agent: &Agent) -> bool {

@@ -1,4 +1,5 @@
 mod connection_scope_client;
+mod agent_connection_rules_client;
 use cma_sandbox_domain::{status::*, SandboxCredentialRefusal, SandboxModelError};
 use vstd::prelude::*;
 
@@ -17,6 +18,7 @@ mod record_write_client;
 mod retirement_credential_client;
 mod retirement_archive_record_client;
 mod released_lane_client;
+mod pending_update_client;
 mod runtime_binding_client;
 mod runtime_activity_client;
 mod stop_reason_client;

@@ -8,6 +8,11 @@ pub use admission::{admit, AdmissionDecision, AdmissionRequest, AdmissionState};
 
 use serde::{Deserialize, Serialize};
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("pending_update_spec.rs");
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
 pub struct SandboxLifecycle {
@@ -40,31 +45,42 @@ pub struct SandboxLifecycle {
 }
 
 /// The immutable image requested after a same-image revival.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(try_from = "String", into = "String")]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(try_from = "String", into = "String"))]
 pub struct PendingFollowupUpdate(String);
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 impl PendingFollowupUpdate {
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pending_update_borrow(self, result)))]
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+
+    /// Preserve the supplied image pin or return the lifecycle field error.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pending_update_result(target, result)))]
+    pub fn from_target(target: String) -> Result<Self, super::SandboxModelError> {
+        if !crate::profiles::valid_runtime_image(target.as_str()) {
+            return Err(super::SandboxModelError::InvalidValue {
+                field: "sandbox.pending_followup_update",
+            });
+        }
+        Ok(Self(target))
     }
 }
 
 impl TryFrom<String> for PendingFollowupUpdate {
     type Error = super::SandboxModelError;
 
-    // formal: open — The image grammar is verified. Bind this conversion’s exact target and field error.
+    // formal: core — Forward the target and its exact conversion result. | PendingFollowupUpdate::from_target
     fn try_from(target: String) -> Result<Self, Self::Error> {
-        if !crate::profiles::valid_runtime_image(&target) {
-            return Err(super::SandboxModelError::invalid_value(
-                "sandbox.pending_followup_update",
-            ));
-        }
-        Ok(Self(target))
+        Self::from_target(target)
     }
 }
 
 impl From<PendingFollowupUpdate> for String {
+    // formal: no decision — Return the stored image unchanged.
     fn from(value: PendingFollowupUpdate) -> Self {
         value.0
     }

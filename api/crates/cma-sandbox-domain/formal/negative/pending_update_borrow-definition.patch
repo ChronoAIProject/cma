@@ -1,0 +1,7 @@
+--- a/src/lifecycle/pending_update_spec.rs
++++ b/src/lifecycle/pending_update_spec.rs
+@@ -9,3 +9,3 @@
+ pub open spec fn pending_update_borrow(pin: &PendingFollowupUpdate, result: &str) -> bool {
+-    result@ == pending_update_target(pin)
++    true
+ }

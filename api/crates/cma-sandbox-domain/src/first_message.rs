@@ -1,7 +1,7 @@
 use crate::first_message_shape::{
     valid_first_message_format, valid_first_message_shape, valid_first_message_text,
-    FirstMessageFailureShape, FirstMessageFormat, FirstMessageRecordView, FirstMessageShape,
-    MAX_FIRST_MESSAGE_ORIGIN_KEY_BYTES,
+    valid_initial_first_message, FirstMessageFailureShape, FirstMessageFormat,
+    FirstMessageRecordView, FirstMessageShape, MAX_FIRST_MESSAGE_ORIGIN_KEY_BYTES,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -140,6 +140,33 @@ impl FirstMessageRecord {
         Ok(record)
     }
 
+    // formal: no decision — Borrow the stored delivery fields in their original positions.
+    fn delivery_shape(&self) -> FirstMessageShape<'_> {
+        FirstMessageShape {
+            state: self.state,
+            attempt: self.attempt,
+            recovery_generation: self.recovery_generation,
+            fence_sequence: self.fence_sequence,
+            dispatch_generation: self.dispatch_generation,
+            turn_sequence: self.turn_sequence,
+            dispatch_fenced_at: self.dispatch_fenced_at.as_deref(),
+            write_confirmed_at: self.write_confirmed_at.as_deref(),
+            execution_observed_at: self.execution_observed_at.as_deref(),
+            completed_at: self.completed_at.as_deref(),
+            failed_at: self.failed_at.as_deref(),
+            failure: self
+                .failure
+                .as_ref()
+                .map(FirstMessageFailure::validation_view),
+        }
+    }
+
+    /// Check that the retained message is queued and has never issued a dispatch.
+    // formal: core — Apply the initial admission rule to the stored delivery fields. | first_message_shape::valid_initial_first_message
+    pub fn has_initial_delivery(&self) -> bool {
+        valid_initial_first_message(&self.delivery_shape())
+    }
+
     /// Borrow the exact stored record and compute its payload digest when its text is in bounds.
     // formal: blocked — sha2::Sha256 and hexadecimal formatting | first_message_text_matches and first_message_format_matches | first_message_and_paused_queue_validate_content_digests
     pub fn validation_evidence(&self) -> (FirstMessageRecordView<'_>, Option<String>) {
@@ -148,23 +175,7 @@ impl FirstMessageRecord {
             text: &self.text,
             payload_sha256: &self.payload_sha256,
             queued_at: &self.queued_at,
-            delivery: FirstMessageShape {
-                state: self.state,
-                attempt: self.attempt,
-                recovery_generation: self.recovery_generation,
-                fence_sequence: self.fence_sequence,
-                dispatch_generation: self.dispatch_generation,
-                turn_sequence: self.turn_sequence,
-                dispatch_fenced_at: self.dispatch_fenced_at.as_deref(),
-                write_confirmed_at: self.write_confirmed_at.as_deref(),
-                execution_observed_at: self.execution_observed_at.as_deref(),
-                completed_at: self.completed_at.as_deref(),
-                failed_at: self.failed_at.as_deref(),
-                failure: self
-                    .failure
-                    .as_ref()
-                    .map(FirstMessageFailure::validation_view),
-            },
+            delivery: self.delivery_shape(),
         };
         let digest =
             if valid_first_message_text(record.origin_key, MAX_FIRST_MESSAGE_ORIGIN_KEY_BYTES)

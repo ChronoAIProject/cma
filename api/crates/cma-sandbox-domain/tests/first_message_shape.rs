@@ -111,3 +111,72 @@ fn first_message_input_keeps_bounds_and_digest_identity() {
         Some("computed-fixture-digest")
     )));
 }
+
+#[test]
+fn initial_delivery_distinguishes_retained_retries() {
+    use cma_sandbox_domain::first_message::FirstMessageRecord;
+    let queued = FirstMessageRecord::new("key", "task", "2026-09-01T00:00:00Z").unwrap();
+    assert!(queued.has_initial_delivery());
+    for retry in [
+        FirstMessageRecord {
+            attempt: 1,
+            ..queued.clone()
+        },
+        FirstMessageRecord {
+            recovery_generation: 1,
+            ..queued.clone()
+        },
+        FirstMessageRecord {
+            fence_sequence: 1,
+            ..queued.clone()
+        },
+        FirstMessageRecord {
+            turn_sequence: Some(0),
+            ..queued.clone()
+        },
+    ] {
+        assert!(retry.validate().is_ok());
+        assert!(!retry.has_initial_delivery());
+    }
+    for issued in [
+        FirstMessageRecord {
+            state: FirstMessageDelivery::DispatchFenced,
+            ..queued.clone()
+        },
+        FirstMessageRecord {
+            dispatch_generation: 1,
+            ..queued.clone()
+        },
+        FirstMessageRecord {
+            dispatch_fenced_at: Some("t".into()),
+            ..queued.clone()
+        },
+        FirstMessageRecord {
+            write_confirmed_at: Some("t".into()),
+            ..queued.clone()
+        },
+        FirstMessageRecord {
+            execution_observed_at: Some("t".into()),
+            ..queued.clone()
+        },
+        FirstMessageRecord {
+            completed_at: Some("t".into()),
+            ..queued.clone()
+        },
+        FirstMessageRecord {
+            failed_at: Some("t".into()),
+            ..queued.clone()
+        },
+        FirstMessageRecord {
+            failure: Some(cma_sandbox_domain::first_message::FirstMessageFailure {
+                code: "failed".into(),
+                detail: "failed".into(),
+                retryable: false,
+                occurred_at: "2026-09-01T00:00:00Z".into(),
+            }),
+            ..queued
+        },
+    ] {
+        assert!(!issued.has_initial_delivery());
+    }
+}

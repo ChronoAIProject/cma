@@ -47,6 +47,17 @@ pub struct FirstMessageShape<'a> {
     pub failure: Option<FirstMessageFailureShape<'a>>,
 }
 
+/// Require a newly queued message with no issued dispatch or terminal evidence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures initial_first_message_matches(record, result)))]
+pub fn valid_initial_first_message(record: &FirstMessageShape<'_>) -> bool {
+    matches!(record.state, FirstMessageDelivery::Queued)
+        && valid_first_message_shape(record)
+        && record.attempt == 0
+        && record.recovery_generation == 0
+        && record.fence_sequence == 0
+        && record.turn_sequence.is_none()
+}
+
 // Rule — A persisted first-message state requires its own exact delivery
 // evidence. A failure before dispatch must carry an admitted terminal reason.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures first_message_shape_matches(record, result)))]

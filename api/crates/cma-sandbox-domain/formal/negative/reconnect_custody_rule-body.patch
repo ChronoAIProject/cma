@@ -1,0 +1,7 @@
+--- a/src/agent_connection_rules.rs
++++ b/src/agent_connection_rules.rs
+@@ -44,3 +44,3 @@
+                 && matches!(lease.phase, OpExecPhase::Executing)
+-                && lease.op_fence == fence
++                && lease.op_fence >= fence
+         }

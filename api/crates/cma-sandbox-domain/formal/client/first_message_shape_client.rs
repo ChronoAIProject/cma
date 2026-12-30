@@ -119,3 +119,35 @@ pub fn check_first_message_digest() {
     assert(!missing);
 }
 }
+
+verus! {
+
+pub fn check_initial_delivery(row: &FirstMessageShape) {
+    use cma_sandbox_domain::first_message_shape::valid_initial_first_message;
+    let accepted = valid_initial_first_message(row);
+    assert(accepted ==> row.state is Queued && row.attempt == 0 && row.recovery_generation == 0 && row.fence_sequence == 0 && row.turn_sequence is None); // checks initial_first_message_matches with check_initial_delivery in first_message_shape::initial_delivery_distinguishes_retained_retries
+    assert(accepted ==> row.dispatch_generation == 0 && row.dispatch_fenced_at is None
+        && row.write_confirmed_at is None && row.execution_observed_at is None
+        && row.completed_at is None && row.failed_at is None && row.failure is None);
+    let mut queued = FirstMessageShape {
+        state: FirstMessageDelivery::Queued,
+        attempt: 0,
+        recovery_generation: 0,
+        fence_sequence: 0,
+        dispatch_generation: 0,
+        turn_sequence: None,
+        dispatch_fenced_at: None,
+        write_confirmed_at: None,
+        execution_observed_at: None,
+        completed_at: None,
+        failed_at: None,
+        failure: None,
+    };
+    let admitted = valid_initial_first_message(&queued);
+    assert(admitted);
+    queued.attempt = 1;
+    let retry = valid_initial_first_message(&queued);
+    assert(!retry);
+}
+
+}

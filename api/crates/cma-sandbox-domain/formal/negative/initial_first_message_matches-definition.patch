@@ -1,0 +1,7 @@
+--- a/src/first_message_shape_spec.rs
++++ b/src/first_message_shape_spec.rs
+@@ -29,3 +29,3 @@
+     valid <==> (row.state is Queued && first_message_dispatch_is_empty(row)
+-        && first_message_nonterminal(row) && row.attempt == 0 && row.recovery_generation == 0
++        && first_message_nonterminal(row) && row.attempt == 0
+         && row.fence_sequence == 0 && row.turn_sequence is None)

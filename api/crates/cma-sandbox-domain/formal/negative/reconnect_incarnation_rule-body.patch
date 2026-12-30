@@ -1,0 +1,7 @@
+--- a/src/agent_connection_rules.rs
++++ b/src/agent_connection_rules.rs
+@@ -19,3 +19,3 @@
+     };
+-    if valid_first_message_text(id, 512) && generation > 0 {
++    if valid_first_message_text(id, 512) && generation > 1 {
+         Some((id, generation))
