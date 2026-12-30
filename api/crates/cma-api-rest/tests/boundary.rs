@@ -1923,3 +1923,64 @@ fn capacity_split_preserves_admission_limits() {
 
 #[path = "boundary/owner_redemption.rs"]
 mod owner_redemption;
+
+#[tokio::test]
+async fn runtime_canary_refusals_preserve_public_problems() {
+    use cma_api_rest::rest::runtime_canary::CanaryRefusal;
+
+    for (refusal, status, slug, code, detail) in [
+        (
+            CanaryRefusal::Forbidden,
+            403,
+            "runtime-canary-forbidden",
+            "runtime_canary_forbidden",
+            "Runtime canary authority is unavailable to this caller.",
+        ),
+        (
+            CanaryRefusal::Invalid,
+            422,
+            "runtime-canary-invalid",
+            "runtime_canary_invalid",
+            "The runtime canary request is invalid.",
+        ),
+        (
+            CanaryRefusal::Closed,
+            409,
+            "runtime-canary-closed",
+            "runtime_canary_closed",
+            "Fresh runtime canary admission is closed.",
+        ),
+        (
+            CanaryRefusal::Conflict,
+            409,
+            "runtime-canary-conflict",
+            "runtime_canary_conflict",
+            "The request differs from the current runtime canary authority.",
+        ),
+        (
+            CanaryRefusal::Unavailable,
+            503,
+            "runtime-canary-unavailable",
+            "runtime_canary_unavailable",
+            "Runtime canary persistence is unresolved. Retry this request with its original key.",
+        ),
+    ] {
+        let response = refusal.into_response();
+        assert_eq!(response.status().as_u16(), status);
+        assert_eq!(
+            response.headers()[header::CONTENT_TYPE],
+            "application/problem+json"
+        );
+        let body = to_bytes(response.into_body(), 4096).await.unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
+            json!({
+                "type": format!("https://spec.chrono-ai.fun/cma/1.0/problems/{slug}"),
+                "title": slug.replace('-', " "),
+                "status": status,
+                "detail": detail,
+                "code": code,
+            }),
+        );
+    }
+}
