@@ -1,0 +1,79 @@
+//! Snapshot proof of a conversation receipt after an uncertain commit.
+
+use layer2_core::sandbox::store::SandboxStoreError;
+
+use crate::store::agent_commands::binding;
+use crate::store::agent_log::scan_complete_log_with_snapshot_session;
+use crate::store::agent_log_telemetry::ScanCaller;
+use crate::store::agents::read_agent;
+use crate::store::sandbox_mongo::MongoSandboxStore;
+
+use super::reads::{snapshot_error, snapshot_session};
+use super::ConversationReceipt;
+
+#[cfg(test)]
+pub(in crate::store) async fn reconcile_conversation(
+    store: &MongoSandboxStore,
+    receipt: &ConversationReceipt,
+) -> Result<bool, SandboxStoreError> {
+    let mut session = snapshot_session(store, None).await?;
+    reconcile_conversation_snapshot(store, receipt, &mut session).await
+}
+
+pub(super) async fn reconcile_conversation_after_commit(
+    store: &MongoSandboxStore,
+    receipt: &ConversationReceipt,
+    snapshot_time: mongodb::bson::Timestamp,
+) -> Result<bool, SandboxStoreError> {
+    let mut session = snapshot_session(store, Some(snapshot_time)).await?;
+    reconcile_conversation_snapshot(store, receipt, &mut session).await
+}
+
+pub(in crate::store) async fn reconcile_conversation_snapshot(
+    store: &MongoSandboxStore,
+    receipt: &ConversationReceipt,
+    session: &mut mongodb::ClientSession,
+) -> Result<bool, SandboxStoreError> {
+    let agent = store
+        .core()
+        .read_conversation_receipt_agent(&receipt.agent.id, session, read_agent)
+        .await?;
+    if receipt.segmented.is_none() && agent.as_ref() != Some(&receipt.agent) {
+        return Ok(false);
+    }
+    if let Some(dispatch) = &receipt.command_dispatch {
+        if !binding::matches_snapshot(store, dispatch, session).await? {
+            return Ok(false);
+        }
+    }
+    if let Some(recorded) = &receipt.segmented {
+        if recorded.next != receipt.agent || recorded.logs != receipt.logs {
+            return Ok(false);
+        }
+        return recorded.matches(store, session).await;
+    }
+    let Some(first_receipt_seq) = receipt.logs.first().map(|entry| entry.seq) else {
+        return Ok(false);
+    };
+    let mut logs = Vec::with_capacity(receipt.logs.len());
+    scan_complete_log_with_snapshot_session(
+        ScanCaller::UnknownCommitProof,
+        store,
+        &receipt.agent.id,
+        receipt.agent.conversation.last_seq,
+        session,
+        |entry| {
+            if cma_core_store::conversation_receipt_replay::includes(entry.seq, first_receipt_seq) {
+                logs.push(entry);
+            }
+            Ok(())
+        },
+    )
+    .await
+    .map_err(|error| snapshot_error(error.into()))?;
+    cma_core_store::conversation_receipt_replay::logs_match(
+        &logs,
+        &receipt.logs,
+        receipt.agent.conversation.last_seq,
+    )
+}
