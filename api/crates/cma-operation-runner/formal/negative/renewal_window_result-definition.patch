@@ -1,0 +1,7 @@
+--- a/src/receiver_renewal_spec.rs
++++ b/src/receiver_renewal_spec.rs
+@@ -18,3 +18,3 @@
+         {
+-            result == Some(local_expiry as u64)
++            result.is_none() || result == Some(local_expiry as u64)
+         } else {

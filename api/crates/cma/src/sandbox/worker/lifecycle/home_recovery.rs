@@ -48,13 +48,40 @@ impl SandboxWorker {
         batch: super::reopen_owned::RetainedReopenBatch,
         dispatch: &super::conversations::RetainedReopenDispatch,
     ) -> Result<super::conversations::DispatchedRetainedReopen, RetainedEffectError> {
-        crate::sandbox::worker::with_confirmed_sandbox_receiver(
+        batch.require_dispatch(runtime, dispatch)?;
+        let adapter = self.dependencies.adapter.as_ref();
+        let prepared = adapter
+            .prepare_revive_receiver(runtime, receiver)
+            .await
+            .map_err(|error| match error {
+                AdapterError::AccessRevoked | AdapterError::Rejected(_) => {
+                    RetainedEffectError::CustodyLost
+                }
+                AdapterError::RuntimeCapacity(_) => {
+                    AdapterError::Unavailable(error.to_string()).into()
+                }
+                other => other.into(),
+            })?;
+        let send = crate::sandbox::worker::with_confirmed_sandbox_receiver(
             ctx,
             runtime,
             receiver,
-            batch.send(self.dependencies.adapter.as_ref(), runtime, dispatch),
-        )
-        .await
+            layer3_adapter::hosted::PreparedReviveReceiver::send(
+                batch.send(adapter, runtime, dispatch),
+            ),
+        );
+        match prepared {
+            Some(receiver) => {
+                let mut result = None;
+                receiver
+                    .run(std::pin::pin!(async {
+                        result = Some(send.await);
+                    }))
+                    .await;
+                result.ok_or(RetainedEffectError::CustodyLost)?
+            }
+            None => send.await,
+        }
         .map_err(|error| match error {
             SandboxStoreError::Conflict | SandboxStoreError::NotFound => {
                 RetainedEffectError::CustodyLost

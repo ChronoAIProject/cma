@@ -129,7 +129,40 @@ impl Drop for OwnershipRenewalGuard {
     }
 }
 
+pub(super) struct RevivePreparationGuard {
+    active: Arc<std::sync::Mutex<std::collections::BTreeSet<RuntimeHandle>>>,
+    handle: RuntimeHandle,
+}
+
+impl Drop for RevivePreparationGuard {
+    fn drop(&mut self) {
+        self.active
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&self.handle);
+    }
+}
+
 impl TransportState {
+    /// A single paired preparation owns lanes for this runtime at a time.
+    pub(super) fn reserve_revive_preparation(
+        &self,
+        handle: RuntimeHandle,
+    ) -> crate::Result<RevivePreparationGuard> {
+        if !self
+            .revive_preparations
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(handle.clone())
+        {
+            return Err(AdapterError::AccessRevoked);
+        }
+        Ok(RevivePreparationGuard {
+            active: self.revive_preparations.clone(),
+            handle,
+        })
+    }
+
     pub(in crate::hosted::provider_transport) fn has_ownership_renewal(
         &self,
         handle: &RuntimeHandle,

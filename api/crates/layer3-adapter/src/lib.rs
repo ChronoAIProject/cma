@@ -125,6 +125,7 @@ pub use capabilities::{
 pub use checkpoint::{CheckpointReceipt, WriterState};
 pub use cma_sandbox_contract::agent_provider::ModelConnectionServices;
 pub use cma_sandbox_contract::provider_selection::AgentProvider;
+pub use cma_sandbox_contract::revive_receiver::PreparedReviveScope;
 pub use conversation::{
     has_reported_initial_output, reported_tool_call_text, reported_tool_exit_code,
     reported_tool_text, AvailableCommand, AvailableCommandsUpdate, ContentBlock, ContentChunk,

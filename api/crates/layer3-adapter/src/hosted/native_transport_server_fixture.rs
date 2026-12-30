@@ -71,6 +71,14 @@ pub(super) async fn serve_runtime(
         } {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
+        if request.starts_with("POST /runtime/manager-ownership/challenge ")
+            || request.starts_with("POST /runtime/manager-ownership/confirm ")
+        {
+            let delay = state.sandbox_owner_delay_ms.load(Ordering::SeqCst);
+            if delay != 0 {
+                tokio::time::sleep(Duration::from_millis(delay as u64)).await;
+            }
+        }
         let fault = if ownership_request && matches!(state.fault.load(Ordering::SeqCst), 1 | 7) {
             0
         } else {
@@ -261,6 +269,37 @@ pub(super) async fn serve_runtime(
             let mut content_type = "application/json";
             let body = if is_open_complete(&request) {
                 serde_json::to_string(&open_complete_receipt(&request)).unwrap()
+            } else if request.starts_with("POST /runtime/restore-reopen-batch ") {
+                use crate::wire::v4::{RestoreAndReopenBatchReceipt, RestoreAndReopenBatchRequest};
+                let (_, body) = request.split_once("\r\n\r\n").unwrap();
+                let reopen: RestoreAndReopenBatchRequest = serde_json::from_str(body).unwrap();
+                let owner = request
+                    .lines()
+                    .find_map(|line| {
+                        let (name, value) = line.split_once(':')?;
+                        name.eq_ignore_ascii_case(crate::owner_protocol::SANDBOX_OWNER_HEADER)
+                            .then_some(value.trim())
+                    })
+                    .expect("Reopen carries the acknowledged Sandbox owner");
+                let owner =
+                    crate::owner_protocol::SandboxTransportOwner::from_header(owner).unwrap();
+                assert_eq!(owner.runtime, reopen.provenance.as_ref().unwrap().runtime);
+                assert_eq!(
+                    state
+                        .sandbox_acknowledgements
+                        .lock()
+                        .unwrap()
+                        .get(&owner.runtime.sandbox_id),
+                    Some(&owner)
+                );
+                serde_json::to_string(&FencedReceipt::new(
+                    reopen.authority_fence,
+                    RestoreAndReopenBatchReceipt {
+                        rt_op_id: reopen.request.rt_op_id,
+                        agents: Vec::new(),
+                    },
+                ))
+                .unwrap()
             } else if request.starts_with("POST /runtime/agents/agent-1/purge ") {
                 use crate::wire::v4::{PurgeAgentSlotReceipt, PurgeAgentSlotRequest};
                 let (_, body) = request.split_once("\r\n\r\n").unwrap();
@@ -335,6 +374,10 @@ pub(super) async fn serve_runtime(
                 } else if request.starts_with("POST /runtime/manager-ownership/confirm ") {
                     let confirmation: SandboxOwnerConfirmation =
                         serde_json::from_str(body).unwrap();
+                    state.sandbox_acknowledgements.lock().unwrap().insert(
+                        confirmation.owner.runtime.sandbox_id.clone(),
+                        confirmation.owner.clone(),
+                    );
                     serde_json::to_string(&SandboxOwnerAcknowledgement {
                         owner: confirmation.owner,
                     })

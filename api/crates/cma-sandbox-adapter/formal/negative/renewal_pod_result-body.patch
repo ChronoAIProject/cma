@@ -1,0 +1,7 @@
+--- a/src/receiver_renewal.rs
++++ b/src/receiver_renewal.rs
+@@ -83,3 +83,3 @@
+         && expected.pod_name == observed.pod_name
+-        && expected.pod_uid == observed.pod_uid
++        && expected.pod_uid != observed.pod_uid
+         && same_ip

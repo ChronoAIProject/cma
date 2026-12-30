@@ -27,7 +27,7 @@ use super::{
         SandboxReceiverCustody, SandboxWorker,
     },
 };
-use crate::agent_manager::takeover::SandboxOperationAuthority;
+use crate::agent_manager::takeover::{ConfirmedSandboxReceiver, SandboxOperationAuthority};
 use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
 
 pub(in crate::sandbox) fn trace_dispatch(ctx: &OperationContext, event: &'static str) {
@@ -59,6 +59,19 @@ impl SandboxReceiverCustody for SandboxReceiver {
         claim: &OperationContext,
     ) -> Result<Option<SandboxOperationAuthority>, SandboxStoreError> {
         self.0.confirm_operation(scope, claim).await
+    }
+
+    // formal: blocked — Async trait forwards the exact operation renewal to the receiver custody port. | receiver_renewal::renewal_deadline
+    async fn renew_operation_receiver(
+        &self,
+        scope: &WorkScope<'_>,
+        claim: &OperationContext,
+        receiver: &ConfirmedSandboxReceiver,
+        previous: tokio::time::Instant,
+    ) -> Result<Option<tokio::time::Instant>, SandboxStoreError> {
+        self.0
+            .renew_operation_receiver(scope, claim, receiver, previous)
+            .await
     }
 
     async fn confirm_active_credential_receiver(

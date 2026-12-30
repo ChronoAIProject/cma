@@ -1,0 +1,7 @@
+--- a/src/revive_acquisition.rs
++++ b/src/revive_acquisition.rs
+@@ -55,3 +55,3 @@
+ ) -> bool {
+-    is_revive && is_executing && claimed == candidate
++    is_revive && claimed == candidate
+ }

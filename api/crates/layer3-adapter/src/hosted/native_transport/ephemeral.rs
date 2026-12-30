@@ -80,8 +80,13 @@ fn cancel_incarnation_excluding(
     binding: &PodBinding,
     exclude: Option<&Arc<watch::Sender<bool>>>,
 ) {
+    use cma_sandbox_adapter::receiver_renewal::matches_renewal_pod;
+    let rejected = native_pool::renewal_pod(handle, identity, binding);
     state.native_http.retain(|(runtime, _), slot| {
-        if runtime == handle && slot.identity == *identity && slot.binding == *binding {
+        if matches_renewal_pod(
+            rejected,
+            native_pool::renewal_pod(runtime, &slot.identity, &slot.binding),
+        ) {
             slot.mark_removed();
             slot.cancel();
             false
@@ -94,7 +99,10 @@ fn cancel_incarnation_excluding(
             let Some(cancelled) = fence.cancelled.upgrade() else {
                 return false;
             };
-            if fence.identity == *identity && fence.binding == *binding {
+            if matches_renewal_pod(
+                rejected,
+                native_pool::renewal_pod(handle, &fence.identity, &fence.binding),
+            ) {
                 if exclude.is_none_or(|skip| !Arc::ptr_eq(&cancelled, skip)) {
                     cancelled.send_replace(true);
                 }
