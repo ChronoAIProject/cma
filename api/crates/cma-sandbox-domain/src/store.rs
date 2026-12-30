@@ -21,7 +21,8 @@ pub use memory::{
     agent_belongs_to_owner, agent_occupies_worktree, bounded_events, check_fresh_agent,
     check_record_creation, check_record_save, check_session_dimensions, check_session_lease,
     check_session_observation, check_session_open, event_is_after, next_event_sequence,
-    session_survives_observation, MemoryAgentDeleteWitness, MemoryState,
+    session_survives_observation, store_parent_matches, workspace_name_occupied,
+    worktree_name_occupied, MemoryAgentDeleteWitness, MemoryState,
 };
 pub use page_request::{Page, PageRequest, MAX_PAGE_SIZE};
 pub use pagination::{check_store_page_limit, page, store_page_selection};

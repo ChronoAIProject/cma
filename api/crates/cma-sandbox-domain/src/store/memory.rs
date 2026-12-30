@@ -16,11 +16,13 @@ mod agent_rules;
 mod agents;
 mod events;
 mod macros;
+mod names;
 mod sessions;
 
 pub use agent_rules::{agent_belongs_to_owner, agent_occupies_worktree, check_fresh_agent};
 pub use events::{bounded_events, event_is_after, next_event_sequence};
 pub use macros::{check_record_creation, check_record_save};
+pub use names::{store_parent_matches, workspace_name_occupied, worktree_name_occupied};
 pub use sessions::{
     check_session_dimensions, check_session_lease, check_session_observation, check_session_open,
     session_survives_observation,

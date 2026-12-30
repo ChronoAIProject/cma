@@ -1,7 +1,10 @@
 use async_trait::async_trait;
 use cma_types::{WorkspaceId, WorktreeId};
 
-use super::{page, MemoryState, Page, PageRequest, SandboxStoreError};
+use super::{
+    page, store_parent_matches, worktree_name_occupied, MemoryState, Page, PageRequest,
+    SandboxStoreError,
+};
 use crate::worktree::Worktree;
 use crate::{create_record, save_record};
 
@@ -24,7 +27,12 @@ pub trait WorktreeStore: Send + Sync {
 impl MemoryState {
     pub fn create_worktree(&mut self, worktree: Worktree) -> Result<(), SandboxStoreError> {
         if self.worktrees.values().any(|stored| {
-            stored.workspace_id == worktree.workspace_id && stored.name == worktree.name
+            worktree_name_occupied(
+                stored.workspace_id.as_str(),
+                &stored.name,
+                worktree.workspace_id.as_str(),
+                &worktree.name,
+            )
         }) {
             return Err(SandboxStoreError::Duplicate);
         }
@@ -53,7 +61,7 @@ impl MemoryState {
         let values = self
             .worktrees
             .values()
-            .filter(|worktree| &worktree.workspace_id == workspace_id)
+            .filter(|worktree| store_parent_matches(worktree.workspace_id.as_str(), workspace_id.as_str()))
             .map(|worktree| (worktree.id.to_string(), worktree.clone()))
             .collect();
         page(values, request)

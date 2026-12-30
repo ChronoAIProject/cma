@@ -5,7 +5,10 @@ use crate::execution::ProvisioningExecution;
 use crate::workspace::Workspace;
 use crate::{create_record, save_record};
 
-use super::{page, MemoryState, Page, PageRequest, SandboxStoreError};
+use super::{
+    page, store_parent_matches, workspace_name_occupied, MemoryState, Page, PageRequest,
+    SandboxStoreError,
+};
 
 #[async_trait]
 pub trait WorkspaceStore: Send + Sync {
@@ -27,9 +30,13 @@ pub trait WorkspaceStore: Send + Sync {
 impl MemoryState {
     pub fn create_workspace(&mut self, workspace: Workspace) -> Result<(), SandboxStoreError> {
         if self.workspaces.values().any(|stored| {
-            stored.sandbox_id == workspace.sandbox_id
-                && stored.name == workspace.name
-                && stored.removed_at.is_none()
+            workspace_name_occupied(
+                stored.sandbox_id.as_str(),
+                &stored.name,
+                workspace.sandbox_id.as_str(),
+                &workspace.name,
+                stored.removed_at.is_some(),
+            )
         }) {
             return Err(SandboxStoreError::Duplicate);
         }
@@ -64,7 +71,7 @@ impl MemoryState {
         let values = self
             .workspaces
             .values()
-            .filter(|workspace| &workspace.sandbox_id == sandbox_id)
+            .filter(|workspace| store_parent_matches(workspace.sandbox_id.as_str(), sandbox_id.as_str()))
             .map(|workspace| (workspace.id.to_string(), workspace.clone()))
             .collect();
         page(values, request)

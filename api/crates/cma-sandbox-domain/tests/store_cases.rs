@@ -757,3 +757,21 @@ fn activity_vector_requires_complete_row_and_log_stamps() {
     vector.log_tails[0].id = "unowned".into();
     assert_eq!(vector.validate(), invalid);
 }
+
+#[test]
+fn store_name_scope_and_retirement_boundaries() {
+    use cma_sandbox_domain::store::{
+        store_parent_matches, workspace_name_occupied, worktree_name_occupied,
+    };
+
+    assert!(store_parent_matches("one", "one"));
+    assert!(!store_parent_matches("one", "ONE"));
+    assert!(!store_parent_matches("one", "one "));
+    assert!(workspace_name_occupied("a", "n", "a", "n", false));
+    assert!(!workspace_name_occupied("a", "n", "a", "n", true));
+    assert!(!workspace_name_occupied("a", "n", "b", "n", false));
+    assert!(!workspace_name_occupied("a", "n", "a", "N", false));
+    assert!(worktree_name_occupied("a", "n", "a", "n"));
+    assert!(!worktree_name_occupied("a", "n", "b", "n"));
+    assert!(!worktree_name_occupied("a", "n", "a", "N"));
+}

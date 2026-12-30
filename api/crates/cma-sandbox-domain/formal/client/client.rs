@@ -32,6 +32,7 @@ mod runtime_update_records_client;
 mod runtime_activity_client;
 mod runtime_activity_vector_client;
 mod stop_reason_client;
+mod store_names_client;
 mod worktree_client;
 
 include!("access_audit_client.rs");
