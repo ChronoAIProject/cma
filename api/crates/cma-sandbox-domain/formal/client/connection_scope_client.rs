@@ -1,4 +1,6 @@
-use cma_sandbox_domain::connection_scope::{connection_byte, connection_matches_scope};
+use cma_sandbox_domain::connection_scope::{
+    allowed_name, connection_byte, connection_matches_scope,
+};
 use vstd::prelude::*;
 
 verus! {
@@ -11,7 +13,23 @@ pub fn check_connection_scope() {
     assert forall |i: int| 0 <= i < exact@.len() implies connection_byte(exact@[i]) by {
         assert(0 <= i <= 4);
     }
-    assert(!connection_byte(malformed@[1]));
+    assert(allowed_name(exact@));
+    assert(!allowed_name(malformed@)) by {
+        if allowed_name(malformed@) {
+            assert(connection_byte(malformed@[1]));
+            assert(!connection_byte(malformed@[1]));
+        }
+    }
+    assert(exists |i: int| 0 <= i < services@.len() && services@[i]@ == "a"@) by {
+        assert(services@[0]@ == "a"@);
+    }
+    assert(!exists |i: int| 0 <= i < services@.len() && services@[i]@ == "b"@) by {
+        if exists |i: int| 0 <= i < services@.len() && services@[i]@ == "b"@ {
+            let i = choose |i: int| 0 <= i < services@.len() && services@[i]@ == "b"@;
+            assert(i == 0);
+            assert("a"@ != "b"@);
+        }
+    }
     let accepted = connection_matches_scope("a", exact, services);
     let foreign = connection_matches_scope("b", exact, services);
     let rejected = connection_matches_scope("a", malformed, services);

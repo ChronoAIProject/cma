@@ -2,7 +2,7 @@ use cma_core_store::agent_access_requests::owner_authority::{encoded_control_at,
 use cma_core_store::agent_access_requests::phase::AgentAccessPhase;
 use cma_core_store::agent_access_requests::record_checks::HeaderIdentity;
 use cma_core_store::agent_access_requests::validation::*;
-use cma_sandbox_domain::connection_scope::connection_byte;
+use cma_sandbox_domain::connection_scope::{allowed_name, connection_byte};
 use vstd::prelude::*;
 
 verus! {
@@ -61,7 +61,20 @@ pub fn check_connection_scope() {
     assert forall |index: int| 0 <= index < key@.len() implies connection_byte(key@[index]) by {
         assert(0 <= index <= 2);
     }
-    assert(dotted@[3] == 46);
+    assert(allowed_name(key@));
+    assert(!allowed_name(dotted@)) by {
+        if allowed_name(dotted@) {
+            assert(connection_byte(dotted@[3]));
+            assert(!connection_byte(dotted@[3]));
+        }
+    }
+    assert("github"@ != "calendar"@);
+    assert(!exists |index: int| 0 <= index < approved@.len() && approved@[index]@ == "calendar"@) by {
+        if exists |index: int| 0 <= index < approved@.len() && approved@[index]@ == "calendar"@ {
+            let index = choose |index: int| 0 <= index < approved@.len() && approved@[index]@ == "calendar"@;
+            assert(index == 0);
+        }
+    }
     let exact = connection_scope_is_valid(Some(Connection { service: "github", id: key }), approved, "sandbox", Some(7), Some(("sandbox", 7)));
     let outside = connection_scope_is_valid(Some(Connection { service: "calendar", id: key }), approved, "sandbox", Some(7), None);
     let malformed = connection_scope_is_valid(Some(Connection { service: "github", id: dotted }), approved, "sandbox", Some(7), None);
