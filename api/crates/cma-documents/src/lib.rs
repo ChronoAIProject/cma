@@ -17,6 +17,7 @@ pub mod deliverable_integrity;
 pub mod deliverable_lookup;
 pub mod deliverable_path_policy;
 pub mod deliverable_read_target;
+pub mod deliverable_receipt;
 pub mod deliverable_reference;
 pub mod deliverable_reference_rules;
 pub mod deliverable_status;

@@ -2914,4 +2914,30 @@ pub fn check_deliverable_lookup(length: usize, matching: usize) {
 }
 
 
+pub fn check_may_record_delivery(task: u64, reading: u64, pending: bool,
+    status: crate::deliverable_reference::DeliverableStatus)
+{
+    use crate::deliverable_receipt::may_record_delivery;
+    use crate::deliverable_reference::DeliverableStatus;
+    let permitted = may_record_delivery(task, reading, pending, status);
+    assert(permitted ==> task == reading && pending && (status is Ready || status is VersionChanged)); // checks may_record_delivery_result with check_may_record_delivery in receipts_require_pending_task_and_same_turn
+    let current = may_record_delivery(4, 4, true, DeliverableStatus::VersionChanged);
+    let other_turn = may_record_delivery(4, 5, true, DeliverableStatus::Ready);
+    let unverified = may_record_delivery(4, 4, true, DeliverableStatus::Unchecked);
+    assert(current && !other_turn && !unverified); // checks may_record_delivery_result with check_may_record_delivery in receipts_require_pending_task_and_same_turn
+}
+
+pub fn check_deliverable_receipt_matches(retained_answer: &str, retained_delivery: &str,
+    requested_answer: &str, requested_delivery: &str)
+{
+    use crate::deliverable_receipt::deliverable_receipt_matches;
+    let exact = deliverable_receipt_matches(retained_answer, retained_delivery, requested_answer, requested_delivery);
+    assert(exact <==> retained_answer@ == requested_answer@ && retained_delivery@ == requested_delivery@); // checks deliverable_receipt_matches_result with check_deliverable_receipt_matches in receipts_bind_both_original_ids
+    proof { reveal_strlit("event:6"); reveal_strlit("event:7"); }
+    let same = deliverable_receipt_matches("event:6", "delivery_a", "event:6", "delivery_a");
+    let other = deliverable_receipt_matches("event:6", "delivery_a", "event:7", "delivery_a");
+    assert(same && !other); // checks deliverable_receipt_matches_result with check_deliverable_receipt_matches in receipts_bind_both_original_ids
+}
+
+
 }

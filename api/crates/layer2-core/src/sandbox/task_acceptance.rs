@@ -1,8 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-mod delivery_rules;
-
-use delivery_rules::{deliverable_receipt_matches, may_record_delivery};
+use cma_documents::deliverable_receipt::{deliverable_receipt_matches, may_record_delivery};
 use serde::{Deserialize, Serialize};
 
 use crate::ids::AgentCommandId;
@@ -317,6 +315,7 @@ impl TaskAcceptance {
         };
     }
 
+    // formal: blocked — TaskAcceptance reads and inserts the receipt through BTreeMap. Documents decides whether the observed turn, pending verdict and evidence status admit it.
     pub(super) fn accept_delivery(&mut self, reading: &AnswerDeliverableReading, at: &str) -> bool {
         use TaskAcceptanceReason::{RequiredDeliverablesMissing, RequiredStepsIncomplete};
         if !may_record_delivery(
@@ -350,6 +349,7 @@ impl TaskAcceptance {
         true
     }
 
+    // formal: blocked — BTreeMap::values supplies the retained receipts for this turn. Documents compares both recorded identities.
     pub(super) fn confirmed(&self, reading: &AnswerDeliverableReading) -> bool {
         self.turn_sequence == reading.turn_sequence
             && self.deliveries.values().any(|receipt| {
