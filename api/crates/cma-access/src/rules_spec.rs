@@ -853,6 +853,62 @@ pub open spec fn selected_share_recipient<T>(
     &&& (out is Organization ==> out == ShareRecipient::Organization(legacy_organization))
 }
 
+pub open spec fn share_recipient_fields(
+    share: &ResourceShare, subject: &SubjectId, out: ShareRecipient<&SubjectId>,
+) -> bool {
+    match share.link {
+        None => out == ShareRecipient::Organization(&share.target_org_id),
+        Some(link) => {
+            if exists |i: int| 0 <= i < link.accepted_subjects@.len()
+                && (#[trigger] link.accepted_subjects@[i]).0@ == subject.0@
+            {
+                match link.audience {
+                    AgentShareAudience::Organization { organization_id } =>
+                        out == ShareRecipient::Link { organization: Some(&organization_id) },
+                    _ => out == ShareRecipient::Link { organization: None },
+                }
+            } else {
+                out is Unaccepted
+            }
+        },
+    }
+}
+
+pub open spec fn current_policy_share(share: &ResourceShare, scope: &ResourceScope) -> bool {
+    &&& cma_types::resource_access::resource_share_validation(share, true)
+    &&& share.revoked_at is None
+    &&& share_scope_result(&share.owner, Some(&share.selector), scope, true)
+}
+
+pub open spec fn compatible_policy_share(
+    share: &ResourceShare, scope: &ResourceScope, target_org: &SubjectId,
+) -> bool {
+    &&& cma_types::resource_access::resource_share_validation(share, true)
+    &&& share.revoked_at is None
+    &&& share_scope_result(&share.owner, None, scope, true)
+    &&& share.mode is OrgRoles
+    &&& share.target_org_id.0@ == target_org.0@
+    &&& share.selector is Sandbox && share.selector->Sandbox_sandbox_id.0@ == scope.sandbox_id.0@
+}
+
+pub open spec fn organization_share_contribution(
+    share: &ResourceShare, scope: &ResourceScope, role: OrganizationRole,
+    shares: Seq<ResourceShare>, out: ShareContribution<'_>,
+) -> bool {
+    let whole = share.selector is Sandbox;
+    let linked = exists |i: int| 0 <= i < shares.len()
+        && compatible_policy_share(&(#[trigger] shares[i]), scope, &share.target_org_id);
+    let interaction = share.mode is OrgRoles && role is Admin
+        && (whole || scope.sharing_isolation is IndependentlyIsolated || linked);
+    &&& out.share == share
+    &&& capability_groups(out.grant, (true, true, true, whole),
+        (interaction, interaction, interaction), (interaction && whole, false, false))
+}
+
+pub open spec fn link_share_contribution(share: &ResourceShare, out: ShareContribution<'_>) -> bool {
+    out.share == share && link_capabilities(share.mode, out.grant)
+}
+
 pub open spec fn revalidation_refusal(usable: bool, stale_candidate: bool, out: bool) -> bool {
     out <==> stale_candidate && !usable
 }

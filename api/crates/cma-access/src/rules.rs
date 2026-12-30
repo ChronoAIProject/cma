@@ -8,7 +8,7 @@ use cma_types::{
     resource_access::{
         AccessError, AccessPurpose, AgentShareAudience, CredentialContext, CredentialSource, OrganizationRole,
         ResourceActor, ResourceAuthorityObservation, ResourceAuthorizationBasis, ResourceCapability, ResourceGrantObservation, ResourceOwner,
-        ResourceScope, ResourceSelector, ResourceShare, ResourceTarget, ShareMode,
+        ResourceScope, ResourceSelector, ResourceShare, ResourceTarget, ShareMode, SharingIsolation,
     },
     AgentId, Capability, SandboxId, SubjectId,
 };
@@ -1331,6 +1331,107 @@ pub fn share_recipient<T>(
         Some((false, _)) => ShareRecipient::Unaccepted,
         None => ShareRecipient::Organization(legacy_organization),
     }
+}
+
+/// Select the organization or accepted link from the actual share.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures share_recipient_fields(share, subject, out)))]
+pub fn recipient_for_share<'a>(
+    share: &'a ResourceShare,
+    subject: &SubjectId,
+) -> ShareRecipient<&'a SubjectId> {
+    let link = match &share.link {
+        Some(link) => Some((
+            accepted_home_subject(Some(&link.accepted_subjects), subject),
+            match &link.audience {
+                AgentShareAudience::Organization { organization_id } => Some(organization_id),
+                _ => None,
+            },
+        )),
+        None => None,
+    };
+    share_recipient(link, &share.target_org_id)
+}
+
+/// A policy share must still be valid, owned by the current owner and cover this scope.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures out == current_policy_share(share, scope)))]
+pub fn eligible_policy_share(share: &ResourceShare, scope: &ResourceScope) -> bool {
+    active_share(
+        share.validate(),
+        share_scope_matches(&share.owner, Some(&share.selector), scope),
+        share.revoked_at.is_none(),
+        true,
+    )
+}
+
+/// A compatible whole-Sandbox grant belongs to the same owner and organization.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures out == compatible_policy_share(share, scope, target_org)))]
+pub fn compatible_policy_share_for(
+    share: &ResourceShare,
+    scope: &ResourceScope,
+    target_org: &SubjectId,
+) -> bool {
+    let active = active_share(
+        share.validate(),
+        share_scope_matches(&share.owner, None, scope),
+        share.revoked_at.is_none(),
+        true,
+    );
+    supports_narrow_share(
+        active,
+        &share.selector,
+        &scope.sandbox_id,
+        share.mode,
+        &share.target_org_id,
+        target_org,
+    )
+}
+
+/// Keep the exact organization grant and the share that supplied it.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures organization_share_contribution(share, scope, role, shares@, out)))]
+pub fn organization_share_contributes<'a>(
+    share: &'a ResourceShare,
+    scope: &ResourceScope,
+    role: OrganizationRole,
+    shares: &[ResourceShare],
+) -> ShareContribution<'a> {
+    let whole = matches!(share.selector, ResourceSelector::Sandbox { .. });
+    let role_share = matches!(share.mode, ShareMode::OrgRoles);
+    let admin = matches!(role, OrganizationRole::Admin);
+    let isolated = matches!(scope.sharing_isolation, SharingIsolation::IndependentlyIsolated);
+    let mut compatible = false;
+    if role_share && admin && !whole && !isolated {
+        let mut index = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                index <= shares@.len(),
+                forall |i: int| 0 <= i < index ==> !compatible_policy_share(
+                    &(#[trigger] shares@[i]), scope, &share.target_org_id,
+                ),
+                compatible == false,
+            ensures
+                compatible <==> exists |i: int| 0 <= i < shares@.len()
+                    && compatible_policy_share(&(#[trigger] shares@[i]), scope, &share.target_org_id),
+            decreases shares.len() - index
+        ))]
+        while index < shares.len() {
+            if compatible_policy_share_for(&shares[index], scope, &share.target_org_id) {
+                compatible = true;
+                break;
+            }
+            index += 1;
+        }
+    }
+    let access = organization_share(role_share, admin, whole, isolated, compatible);
+    ShareContribution {
+        share,
+        grant: organization_share_capabilities(&share.selector, access),
+    }
+}
+
+/// An accepted link contributes only its own view or interaction profile.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures link_share_contribution(share, out)))]
+pub fn link_share_contributes(share: &ResourceShare) -> ShareContribution<'_> {
+    ShareContribution { share, grant: link_grant(share.mode) }
 }
 
 // Rule — A global read grant covers all viewing. Global control adds Agent

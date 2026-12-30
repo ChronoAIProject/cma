@@ -561,14 +561,30 @@ fn ordered_share_grants_publish_exact_revisions_including_duplicates() {
     revoked.revision = 13;
     revoked.revoked_at = Some(revoked.created_at.clone());
 
-    let access = decision(&recipient, &resource, &[link.clone(), revoked, organization, link]);
+    let access = decision(
+        &recipient,
+        &resource,
+        &[link.clone(), revoked, organization, link],
+    );
     assert_eq!(
         access.share_revisions,
-        vec![("direct".into(), 7), ("organization".into(), 11), ("direct".into(), 7)]
+        vec![
+            ("direct".into(), 7),
+            ("organization".into(), 11),
+            ("direct".into(), 7)
+        ]
     );
     assert_eq!(
         access.capabilities().collect::<Vec<_>>(),
-        [ViewDetails, ViewHistory, ViewArtifacts, ViewFiles, Interact, ResolveApproval, OperateAgent]
+        [
+            ViewDetails,
+            ViewHistory,
+            ViewArtifacts,
+            ViewFiles,
+            Interact,
+            ResolveApproval,
+            OperateAgent
+        ]
     );
     assert_eq!(access.audit_observations().len(), 3);
     assert!(matches!(

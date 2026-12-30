@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2421,7 +2421,7 @@
+ /// An accepted link contributes only its own view or interaction profile.
+ #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures link_share_contribution(share, out)))]
+ pub fn link_share_contributes(share: &ResourceShare) -> ShareContribution<'_> {
+-    ShareContribution { share, grant: link_grant(share.mode) }
++    ShareContribution { share, grant: link_grant(ShareMode::View) }
+ }
+
+ // Rule — A global read grant covers all viewing. Global control adds Agent

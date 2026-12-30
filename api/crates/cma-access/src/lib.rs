@@ -23,7 +23,6 @@ pub use policy::AccessDecision;
 
 use cma_types::resource_access::{
     ResourceActor, ResourceAuthorityObservation, ResourceAuthorizationBasis,
-    ResourceGrantObservation,
 };
 
 /// The owner or an explicitly accepted, current ViewWrite link may mutate the

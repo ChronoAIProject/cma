@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2411,7 +2411,7 @@
+             index += 1;
+         }
+     }
+-    let access = organization_share(role_share, admin, whole, isolated, compatible);
++    let access = organization_share(role_share, true, whole, isolated, compatible);
+     ShareContribution {
+         share,
+         grant: organization_share_capabilities(&share.selector, access),

@@ -225,6 +225,61 @@ pub fn check_direct_audit_fields(subject: &SubjectId, share: &ResourceShare) {
     assert(observation.capabilities@ =~= seq![ResourceCapability::ViewFiles]);
 }
 
+pub fn check_share_recipient_fields(share: &ResourceShare, subject: &SubjectId) {
+    let selected = recipient_for_share(share, subject);
+    if let Some(link) = &share.link {
+        assert(selected is Unaccepted <==> !(exists |i: int| 0 <= i < link.accepted_subjects@.len()
+            && (#[trigger] link.accepted_subjects@[i]).0@ == subject.0@)); // checks share_recipient_fields with check_share_recipient_fields in authorization::organization_link_needs_explicit_consent_and_current_audience_membership
+        if selected is Link {
+            match &link.audience {
+                AgentShareAudience::Organization { organization_id } => {
+                    assert(selected->Link_organization == Some(organization_id));
+                }
+                _ => assert(selected->Link_organization is None),
+            }
+        }
+    } else {
+        assert(selected is Organization && selected->Organization_0 == &share.target_org_id);
+    }
+}
+
+pub fn check_current_policy_share(share: &ResourceShare, scope: &ResourceScope) {
+    let eligible = eligible_policy_share(share, scope);
+    assert(share.revoked_at is Some ==> !eligible); // checks current_policy_share with check_current_policy_share in authorization::ordered_share_grants_publish_exact_revisions_including_duplicates
+    assert(eligible ==> share.owner is Person && scope.owner is Person);
+    assert(eligible && share.selector is Sandbox
+        ==> share.selector->Sandbox_sandbox_id.0@ == scope.sandbox_id.0@);
+}
+
+pub fn check_compatible_policy_share(
+    share: &ResourceShare, scope: &ResourceScope, organization: &SubjectId,
+) {
+    let compatible = compatible_policy_share_for(share, scope, organization);
+    assert(compatible ==> share.target_org_id.0@ == organization.0@); // checks compatible_policy_share with check_compatible_policy_share in authorization::interactive_narrow_share_requires_current_isolation_or_whole_sandbox_grant
+    assert(compatible ==> share.revoked_at is None && share.mode is OrgRoles && share.selector is Sandbox);
+    assert(compatible ==> share.selector->Sandbox_sandbox_id.0@ == scope.sandbox_id.0@);
+}
+
+pub fn check_organization_share_contribution(
+    share: &ResourceShare, scope: &ResourceScope, others: &[ResourceShare],
+) {
+    let viewer = organization_share_contributes(share, scope, OrganizationRole::Viewer, others);
+    assert(viewer.share == share && !viewer.grant.interact); // checks organization_share_contribution with check_organization_share_contribution in authorization::interactive_narrow_share_requires_current_isolation_or_whole_sandbox_grant
+    assert(viewer.grant.view_files <==> share.selector is Sandbox);
+    assert(viewer.grant.view_details && viewer.grant.view_history && viewer.grant.view_artifacts);
+    let admin = organization_share_contributes(share, scope, OrganizationRole::Admin, others);
+    assert(admin.grant.interact ==> share.mode is OrgRoles);
+    assert(admin.grant.manage_sandbox ==> share.mode is OrgRoles && share.selector is Sandbox);
+    assert(!admin.grant.manage_sharing);
+}
+
+pub fn check_link_share_contribution(share: &ResourceShare) {
+    let contribution = link_share_contributes(share);
+    assert(contribution.share == share && contribution.grant.view_files); // checks link_share_contribution with check_link_share_contribution in authorization::ordered_share_grants_publish_exact_revisions_including_duplicates
+    assert(contribution.grant.interact <==> share.mode is ViewWrite);
+    assert(!contribution.grant.manage_sandbox && !contribution.grant.manage_bridge);
+}
+
 pub fn check_short_read_retention() {
     let read = short_read_grant();
     assert(read.view_details && read.view_history && !read.view_files); // checks short_read_retention with check_short_read_retention in request_read::short_read_authority_never_inherits_owner_write_capabilities_or_unbounded_lifetime

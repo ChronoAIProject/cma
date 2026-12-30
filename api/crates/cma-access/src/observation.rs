@@ -57,12 +57,13 @@ pub async fn observation_memberships<E: From<AccessError> + From<MembershipError
     }
     let recipients: BTreeSet<_> = shares
         .iter()
-        .filter(|share| {
-            share.link.as_ref().is_none_or(|link| {
-                rules::accepted_home_subject(Some(&link.accepted_subjects), &context.caller.subject)
-            })
-        })
-        .filter_map(|share| share.organization_recipient().cloned())
+        .filter_map(
+            |share| match rules::recipient_for_share(share, &context.caller.subject) {
+                rules::ShareRecipient::Organization(organization) => Some(organization.clone()),
+                rules::ShareRecipient::Link { organization } => organization.cloned(),
+                rules::ShareRecipient::Unaccepted => None,
+            },
+        )
         .chain(match &scope.owner {
             ResourceOwner::Organization { subject } => Some(subject.clone()),
             _ => None,

@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2372,7 +2372,7 @@
+         &scope.sandbox_id,
+         share.mode,
+         &share.target_org_id,
+-        target_org,
++        &share.target_org_id,
+     )
+ }
+
