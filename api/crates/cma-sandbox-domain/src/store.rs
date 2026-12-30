@@ -5,6 +5,7 @@ mod agent_control_records;
 pub mod agent_publication;
 pub mod agent_restart;
 mod connection_recovery;
+pub mod consented_pause;
 mod desktop_sessions;
 mod error;
 mod memory;

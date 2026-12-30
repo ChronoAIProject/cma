@@ -1,0 +1,7 @@
+--- a/src/store/consented_pause_spec.rs
++++ b/src/store/consented_pause_spec.rs
+@@ -8,3 +8,3 @@
+     let accepted = time is Some && stored@ == owner@;
+-    &&& (result is Ok <==> accepted)
++    &&& (result is Ok ==> time is Some)
+     &&& result is Ok ==> result->Ok_0 == time->0

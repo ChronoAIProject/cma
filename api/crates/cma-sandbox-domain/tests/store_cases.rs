@@ -10,6 +10,53 @@ use cma_types::SandboxId;
 use serde_json::json;
 
 #[test]
+fn consented_pause_checks_exact_owner_and_log_head() {
+    use cma_sandbox_domain::status::AgentStatus;
+    use cma_sandbox_domain::store::consented_pause::{
+        check_consent_request, consent_activity, consent_header, ConsentActivity, ConsentLog,
+    };
+    assert_eq!(check_consent_request(Some(1), "a", "a"), Ok(1));
+    assert_eq!(
+        check_consent_request(None, "a", "b"),
+        Err(SandboxStoreError::InvalidTransaction("consented pause time is invalid"))
+    );
+    assert_eq!(
+        check_consent_request(Some(1), "a", "b"),
+        Err(SandboxStoreError::InvalidTransaction("consented pause owner differs"))
+    );
+    assert!(consent_header(SandboxStatus::Active, 1));
+    assert!(!consent_header(SandboxStatus::Active, 0));
+    assert!(!consent_header(SandboxStatus::Paused, 1));
+    let exact_length = "é".repeat(256);
+    let too_long = "é".repeat(257);
+    let mut row = ConsentActivity {
+        agent: "a",
+        status: AgentStatus::Ready,
+        active_turn: None,
+        work_pending: false,
+        stop_requested: false,
+        queued: false,
+        conversation: Some(&exact_length),
+        generation: Some(1),
+        sequence: 1,
+        log: Some(ConsentLog { agent: "a", sequence: 1, appended: Some(10) }),
+    };
+    assert!(consent_activity(&row, 10));
+    assert!(!consent_activity(&row, 9));
+    row.status = AgentStatus::Paused;
+    row.conversation = Some(" ");
+    assert!(consent_activity(&row, 10));
+    row.conversation = Some(&too_long);
+    assert!(!consent_activity(&row, 10));
+    row.conversation = Some("current");
+    row.queued = true;
+    assert!(!consent_activity(&row, 10));
+    row.queued = false;
+    row.log.as_mut().unwrap().agent = "b";
+    assert!(!consent_activity(&row, 10));
+}
+
+#[test]
 fn desktop_request_preserves_the_authorized_runtime_binding() {
     let stored = json!({
         "runtime_id": "runtime-1",
