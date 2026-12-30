@@ -1,9 +1,8 @@
 --- a/src/worktrees/rules.rs
 +++ b/src/worktrees/rules.rs
-@@ -8,5 +8,5 @@
+@@ -8,4 +8,4 @@
  #[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures worktree_initial_revision(revision, allowed)))]
  pub fn permits_create(revision: u64) -> bool {
 -    revision == 1
 +    revision == 2
  }
- 

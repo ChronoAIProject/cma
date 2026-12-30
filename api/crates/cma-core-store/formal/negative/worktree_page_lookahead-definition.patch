@@ -1,9 +1,8 @@
 --- a/src/worktrees/rules_spec.rs
 +++ b/src/worktrees/rules_spec.rs
-@@ -10,5 +10,5 @@
+@@ -10,4 +10,4 @@
      pub open spec fn worktree_page_lookahead(requested: u16, maximum: u16, limit: Option<i64>) -> bool {
          &&& limit.is_some() <==> 1 <= requested <= maximum
 -        &&& limit.is_some() ==> limit.unwrap() as int - requested as int == 1
 +        &&& limit.is_some() ==> limit.unwrap() as int >= requested as int
      }
- 

@@ -1,9 +1,8 @@
 --- a/src/worktrees/rules_spec.rs
 +++ b/src/worktrees/rules_spec.rs
-@@ -1,5 +1,5 @@
+@@ -1,4 +1,4 @@
  verus! {
      pub open spec fn worktree_initial_revision(revision: u64, allowed: bool) -> bool {
 -        allowed <==> revision as int == 1
 +        allowed ==> revision as int == 1
      }
- 
