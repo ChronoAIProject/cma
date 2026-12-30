@@ -2,9 +2,9 @@
 
 use layer2_core::sandbox::{
     store::{SandboxStoreError, MAX_AGENT_LOG_BATCH_SIZE},
-    Agent, AgentStatus,
+    Agent, AgentLogEntry, AgentLogKind, AgentStatus,
 };
-use mongodb::bson::{self, spec::BinarySubtype, Binary};
+use mongodb::bson::{self, spec::BinarySubtype, Binary, Document, RawDocumentBuf};
 
 use super::publication_admission::AdmissionKind;
 
@@ -14,13 +14,15 @@ pub use crate::agent_log_reader_rules::{
 };
 use crate::{
     agent_log_reader_rules::{
-        advance_publication_position, append_batch_size_fits, classify_preparation_admission,
-        preparation_append_matches, preparation_lineage_matches, preparation_recovery_allowed,
-        publication_batch_matches, publication_seal_input_allowed, publication_seal_size_fits,
-        publication_seal_successor, PreparationAdmission, PreparationGrant, PublicationHeadValues,
-        PublicationLineage, PublicationPositionDecision,
+        advance_publication_position, append_batch_size_fits, charge_segment_row,
+        classify_normal_rollover, classify_preparation_admission, preparation_append_matches,
+        preparation_lineage_matches, preparation_recovery_allowed, publication_batch_matches,
+        publication_seal_input_allowed, publication_seal_size_fits, publication_seal_successor,
+        segmented_append_sequence, source_row, NormalRolloverDecision, PreparationAdmission,
+        PreparationGrant, PublicationHeadValues, PublicationLineage, PublicationPositionDecision,
+        SourceRow,
     },
-    agent_log_segments::{corrupt, digest, Head, Seal, MAX_SEAL_BYTES, MAX_SEQUENCE},
+    agent_log_segments::{corrupt, digest, Head, Seal, MAX_BYTES, MAX_SEAL_BYTES, MAX_SEQUENCE},
 };
 
 /// Advance the fork only after both successor positions are representable.
@@ -147,6 +149,89 @@ pub fn ensure_append_batch_size(pending: usize) -> Result<(), SandboxStoreError>
 
 pub const NORMAL_PUBLICATION_COUNT: i64 = 10_000;
 pub const NORMAL_PUBLICATION_BYTES: i64 = 64 * 1024 * 1024;
+
+pub struct EncodedBatch {
+    rows: Vec<RawDocumentBuf>,
+    encoded_bytes: i64,
+    agent_id: String,
+    incarnation: String,
+    expected_seq: i64,
+}
+
+impl EncodedBatch {
+    /// Materialize the exact BSON buffers the caller will insert in order.
+    // formal: blocked — Apply the caller's established turn encoder and verified row and byte bounds to raw BSON. | Agent and BSON | agent_log_strand_c::encoded_publication_batch_checks_sequences_and_normal_rollover
+    pub fn encode(
+        head: &Head,
+        entries: &[AgentLogEntry],
+        mut encode_entry: impl FnMut(&AgentLogEntry) -> Result<Document, SandboxStoreError>,
+    ) -> Result<Self, SandboxStoreError> {
+        ensure_append_batch_size(entries.len())?;
+        let mut rows = Vec::with_capacity(entries.len());
+        let mut encoded_bytes = 0_i64;
+        for (offset, entry) in entries.iter().enumerate() {
+            let sequence = segmented_append_sequence(head.last_seq, offset as u64, MAX_SEQUENCE)
+                .ok_or(SandboxStoreError::SequenceConflict)?;
+            if source_row(
+                entry.agent_id.as_str() == head.agent_id,
+                i64::try_from(entry.seq).ok(),
+                sequence,
+                MAX_SEQUENCE,
+                matches!(entry.kind, AgentLogKind::Created { .. }),
+            ) != SourceRow::Accepted
+            {
+                return Err(SandboxStoreError::SequenceConflict);
+            }
+            let document = encode_entry(entry)?;
+            let bytes = bson::serialize_to_vec(&document).map_err(|_| corrupt())?;
+            encoded_bytes = charge_segment_row(encoded_bytes, bytes.len() as i64, MAX_BYTES)
+                .ok_or_else(capacity)?;
+            rows.push(RawDocumentBuf::from_bytes(bytes).map_err(|_| corrupt())?);
+        }
+        Ok(Self {
+            rows,
+            encoded_bytes,
+            agent_id: head.agent_id.clone(),
+            incarnation: head.incarnation.clone(),
+            expected_seq: head.last_seq,
+        })
+    }
+
+    // formal: no decision — Borrow the exact encoded buffers for persistence.
+    pub fn rows(&self) -> &[RawDocumentBuf] {
+        &self.rows
+    }
+
+    // formal: blocked — Read the size and identity from the retained BSON buffer container. | Vec and strings | agent_log_strand_c::encoded_publication_batch_checks_sequences_and_normal_rollover
+    pub fn binding(&self) -> PublicationBatch<'_> {
+        PublicationBatch {
+            agent_id: &self.agent_id,
+            incarnation: &self.incarnation,
+            expected_seq: self.expected_seq,
+            count: self.rows.len() as i64,
+            encoded_bytes: self.encoded_bytes,
+        }
+    }
+}
+
+/// Compute the pre-admission hint for an already encoded append.
+// formal: blocked — Observe the encoded buffers and captured BSON head for the verified normal-capacity rule. | BSON buffering | agent_log_strand_c::encoded_publication_batch_checks_sequences_and_normal_rollover
+pub fn normal_rollover_needed(
+    head: &Head,
+    batch: &EncodedBatch,
+) -> Result<bool, SandboxStoreError> {
+    let limits = (NORMAL_PUBLICATION_COUNT, NORMAL_PUBLICATION_BYTES);
+    let pending = (batch.rows.len() as i64, batch.encoded_bytes);
+    match classify_normal_rollover(
+        batch.rows.is_empty(),
+        fits_capacity((0, 0), pending, limits),
+        fits_capacity((head.active_count, head.active_bytes), pending, limits),
+    ) {
+        NormalRolloverDecision::Capacity => Err(capacity()),
+        NormalRolloverDecision::Keep => Ok(false),
+        NormalRolloverDecision::Rollover => Ok(true),
+    }
+}
 
 pub struct PublicationBatch<'a> {
     pub agent_id: &'a str,

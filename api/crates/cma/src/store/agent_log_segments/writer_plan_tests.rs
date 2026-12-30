@@ -95,10 +95,10 @@ fn normal_count_boundary_rolls_the_whole_batch_without_a_new_event_number() {
         (1, 10_001, 10_002)
     );
     assert_eq!(result.head.active_count, 2);
-    assert_eq!(result.head.active_bytes, batch.encoded_bytes);
+    assert_eq!(result.head.active_bytes, batch.encoded_bytes());
     assert_eq!(
         result.head.lifetime_bytes,
-        current.lifetime_bytes + batch.encoded_bytes
+        current.lifetime_bytes + batch.encoded_bytes()
     );
     assert_eq!(batch.rows()[0].get_i64("seq").unwrap(), 10_001);
 }
@@ -107,7 +107,7 @@ fn normal_count_boundary_rolls_the_whole_batch_without_a_new_event_number() {
 fn complete_bson_bytes_trigger_an_early_roll_at_the_exact_normal_ceiling() {
     let mut current = head(5, 1000);
     let batch = EncodedBatch::new(&current, &[entry(6, "unicode Ω and quotes \"".into())]).unwrap();
-    current.active_bytes = NORMAL_BYTES - batch.encoded_bytes;
+    current.active_bytes = NORMAL_BYTES - batch.encoded_bytes();
     current.lifetime_bytes = current.active_bytes;
     let exact = publication(
         &current,
@@ -152,7 +152,7 @@ fn terminal_classes_keep_their_exact_reserves_without_cleanup_only_rollover() {
         let mut current = head(count - 1, 1000);
         let batch =
             EncodedBatch::new(&current, &[entry(count as u64, "terminal fixture".into())]).unwrap();
-        current.active_bytes = bytes - batch.encoded_bytes;
+        current.active_bytes = bytes - batch.encoded_bytes();
         current.lifetime_bytes = current.active_bytes;
         let result = publication(
             &current,
@@ -269,7 +269,7 @@ fn event_and_batch_limits_measure_complete_bson_before_any_rollover() {
         .map(|seq| entry(seq, "x".repeat(13 * 1024 * 1024 - 1024)))
         .collect();
     let batch = EncodedBatch::new(&current, &entries).unwrap();
-    assert!(batch.encoded_bytes > NORMAL_BYTES && batch.encoded_bytes < MAX_BYTES);
+    assert!(batch.encoded_bytes() > NORMAL_BYTES && batch.encoded_bytes() < MAX_BYTES);
     assert!(matches!(
         publication(
             &current,

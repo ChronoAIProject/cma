@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -863,3 +863,3 @@
+     let next = head as int + offset as int + 1;
+-    &&& (result is Some) == (offset < i64::MAX && i64::MIN <= next <= maximum)
++    &&& (result is Some) ==> (offset < i64::MAX && i64::MIN <= next <= maximum)
+     &&& (result matches Some(position) ==> position as int == next)

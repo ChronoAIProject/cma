@@ -2600,3 +2600,89 @@ fn publication_plan_rejects_foreign_batches_and_bad_seal_input() {
     assert!(publication_seal_size_fits(1_048_576, 1_048_576));
     assert!(!publication_seal_size_fits(1_048_577, 1_048_576));
 }
+
+#[test]
+fn encoded_publication_batch_checks_sequences_and_normal_rollover() {
+    use cma_core_store::{
+        agent_log_reader_rules::{
+            classify_normal_rollover, segmented_append_sequence, NormalRolloverDecision,
+        },
+        agent_log_segments::{Head, MIGRATION, READER},
+        agent_log_storage::publication_plan::{normal_rollover_needed, EncodedBatch},
+    };
+    use layer2_core::{
+        sandbox::{store::SandboxStoreError, AgentLogEntry, AgentLogKind},
+        AgentId,
+    };
+
+    assert_eq!(segmented_append_sequence(0, 0, 100), Some(1));
+    assert_eq!(segmented_append_sequence(7, 1, 9), Some(9));
+    assert_eq!(segmented_append_sequence(7, 2, 9), None);
+    assert_eq!(segmented_append_sequence(i64::MAX, 0, i64::MAX), None);
+    assert_eq!(
+        classify_normal_rollover(false, false, false),
+        NormalRolloverDecision::Capacity
+    );
+    assert_eq!(
+        classify_normal_rollover(false, true, true),
+        NormalRolloverDecision::Keep
+    );
+    assert_eq!(
+        classify_normal_rollover(false, true, false),
+        NormalRolloverDecision::Rollover
+    );
+    assert_eq!(
+        classify_normal_rollover(true, true, false),
+        NormalRolloverDecision::Keep
+    );
+
+    let head = Head {
+        agent_id: "agt".into(),
+        format_version: 1,
+        incarnation: "0".repeat(64),
+        revision: 8,
+        active_ordinal: 0,
+        active_start_seq: 1,
+        last_seq: 10_000,
+        active_count: 10_000,
+        active_bytes: 10_000,
+        previous_seal: None,
+        lifetime_count: 10_000,
+        lifetime_bytes: 10_000,
+        projection_format: 1,
+        evidence_generation: "initial".into(),
+        projection_through: 10_000,
+        migration_id: MIGRATION.into(),
+        required_reader: READER.into(),
+    };
+    let entry = AgentLogEntry {
+        agent_id: AgentId("agt".into()),
+        seq: 10_001,
+        appended_at: "2026-01-01T00:00:00Z".into(),
+        kind: AgentLogKind::AgentMessage {
+            content: "x".into(),
+        },
+    };
+    let document = doc! {"seq": 10_001_i64, "payload": "x"};
+    let batch = EncodedBatch::encode(&head, &[entry.clone()], |_| Ok(document.clone())).unwrap();
+    let expected = mongodb::bson::serialize_to_vec(&document).unwrap();
+    assert_eq!(batch.rows()[0].as_bytes(), expected);
+    assert_eq!(batch.binding().expected_seq, 10_000);
+    assert_eq!(batch.binding().count, 1);
+    assert_eq!(batch.binding().encoded_bytes, expected.len() as i64);
+    assert!(normal_rollover_needed(&head, &batch).unwrap());
+    let empty = EncodedBatch::encode(&head, &[], |_| unreachable!()).unwrap();
+    assert!(!normal_rollover_needed(&head, &empty).unwrap());
+
+    let mut gap = entry.clone();
+    gap.seq += 1;
+    assert!(matches!(
+        EncodedBatch::encode(&head, &[gap], |_| unreachable!()),
+        Err(SandboxStoreError::SequenceConflict),
+    ));
+    let over = vec![entry; 65];
+    assert!(matches!(
+        EncodedBatch::encode(&head, &over, |_| unreachable!()),
+        Err(SandboxStoreError::AgentLogCapacityExceeded),
+    ));
+}

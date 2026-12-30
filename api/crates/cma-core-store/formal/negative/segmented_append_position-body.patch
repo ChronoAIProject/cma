@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules.rs
++++ b/src/agent_log_reader_rules.rs
+@@ -1980,3 +1980,3 @@
+     let next = head.checked_add(distance)?;
+-    if next > maximum {
++    if next >= maximum {
+         None

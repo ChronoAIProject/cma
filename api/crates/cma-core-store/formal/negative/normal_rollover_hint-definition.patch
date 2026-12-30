@@ -1,0 +1,9 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -870,4 +870,4 @@
+     &&& (result is Capacity) == !whole_fits
+-    &&& (result is Rollover) == (whole_fits && !empty && !active_fits)
+-    &&& (result is Keep) == (whole_fits && (empty || active_fits))
++    &&& (result is Rollover) ==> (whole_fits && !empty && !active_fits)
++    &&& (result is Keep) ==> whole_fits
+ }

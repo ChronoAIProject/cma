@@ -1394,4 +1394,23 @@ pub fn check_active_proof_wire_fields(owner: bool, format: i64, revision: i64, g
     assert((valid ==> owner && format == 1 && revision > 0 && generic && bytes as int == rows as int * 32) && exact && !foreign && !wrong_format && !zero_revision && !wrong_subtype && !short); // checks active_proof_wire_fields with agent_log_reader_rules_client::check_active_proof_wire_fields in agent_log_strand_c::active_proof_fences_the_exact_incarnation_and_strictly_older_revisions
 }
 
+
+pub fn check_segmented_append_position(head: i64, offset: u64, maximum: i64) {
+    let next = segmented_append_sequence(head,offset,maximum);
+    let first = segmented_append_sequence(0,0,100);
+    let exact = segmented_append_sequence(7,1,9);
+    let over = segmented_append_sequence(7,2,9);
+    let overflow = segmented_append_sequence(i64::MAX,0,i64::MAX);
+    assert((next matches Some(position) ==> position as int == head as int + offset as int + 1 && position <= maximum) && first == Some(1) && exact == Some(9) && over is None && overflow is None); // checks segmented_append_position with agent_log_reader_rules_client::check_segmented_append_position in agent_log_strand_c::encoded_publication_batch_checks_sequences_and_normal_rollover
+}
+
+pub fn check_normal_rollover_hint(empty: bool, whole_fits: bool, active_fits: bool) {
+    let result = classify_normal_rollover(empty,whole_fits,active_fits);
+    let over = classify_normal_rollover(false,false,false);
+    let exact = classify_normal_rollover(false,true,true);
+    let rollover = classify_normal_rollover(false,true,false);
+    let absent = classify_normal_rollover(true,true,false);
+    assert(((result is Rollover) ==> !empty && whole_fits && !active_fits) && over is Capacity && exact is Keep && rollover is Rollover && absent is Keep); // checks normal_rollover_hint with agent_log_reader_rules_client::check_normal_rollover_hint in agent_log_strand_c::encoded_publication_batch_checks_sequences_and_normal_rollover
+}
+
 }

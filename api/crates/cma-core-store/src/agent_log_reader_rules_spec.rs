@@ -858,6 +858,20 @@ pub open spec fn active_proof_wire_fields(owner: bool, format: i64, revision: i6
     result == (owner && generic && (format, revision > 0) == (1, true) && exact)
 }
 
+pub open spec fn segmented_append_position(head: i64, offset: u64, maximum: i64,
+    result: Option<i64>) -> bool {
+    let next = head as int + offset as int + 1;
+    &&& (result is Some) == (offset < i64::MAX && i64::MIN <= next <= maximum)
+    &&& (result matches Some(position) ==> position as int == next)
+}
+
+pub open spec fn normal_rollover_hint(empty: bool, whole_fits: bool, active_fits: bool,
+    result: NormalRolloverDecision) -> bool {
+    &&& (result is Capacity) == !whole_fits
+    &&& (result is Rollover) == (whole_fits && !empty && !active_fits)
+    &&& (result is Keep) == (whole_fits && (empty || active_fits))
+}
+
 pub open spec fn preparation_admission_matrix(source: SourceFormat, grant: PreparationGrant,
     bootstrap: bool, result: PreparationAdmission) -> bool {
     let legacy = source is Legacy;

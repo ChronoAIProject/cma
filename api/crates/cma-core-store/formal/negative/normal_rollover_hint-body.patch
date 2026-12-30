@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules.rs
++++ b/src/agent_log_reader_rules.rs
+@@ -2004,3 +2004,3 @@
+         NormalRolloverDecision::Capacity
+-    } else if !empty && !active_fits {
++    } else if !active_fits {
+         NormalRolloverDecision::Rollover

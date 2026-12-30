@@ -195,6 +195,7 @@ pub fn source_row(
     }
 }
 
+// MongoDB Limits and Thresholds, BSON Document Size: https://www.mongodb.com/docs/manual/reference/limits/
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 const SOURCE_ROW_BYTES: i64 = 16 * 1024 * 1024;
 
@@ -1967,6 +1968,45 @@ pub fn active_proof_wire_fields_match(
     rows: i64,
 ) -> bool {
     owner && format == 1 && revision >= 1 && generic && bytes == rows.checked_mul(32)
+}
+
+/// The encoded append must retain consecutive, representable source positions.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures segmented_append_position(head, offset, maximum, r)))]
+pub fn segmented_append_sequence(head: i64, offset: u64, maximum: i64) -> Option<i64> {
+    if offset >= i64::MAX as u64 {
+        return None;
+    }
+    let distance = offset as i64 + 1;
+    let next = head.checked_add(distance)?;
+    if next > maximum {
+        None
+    } else {
+        Some(next)
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum NormalRolloverDecision {
+    Capacity,
+    Keep,
+    Rollover,
+}
+
+/// Only an append which fits an empty unit can require ordinary rollover.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures normal_rollover_hint(empty, whole_fits, active_fits, r)))]
+pub fn classify_normal_rollover(
+    empty: bool,
+    whole_fits: bool,
+    active_fits: bool,
+) -> NormalRolloverDecision {
+    if !whole_fits {
+        NormalRolloverDecision::Capacity
+    } else if !empty && !active_fits {
+        NormalRolloverDecision::Rollover
+    } else {
+        NormalRolloverDecision::Keep
+    }
 }
 
 /// The fully serialized BSON seal must fit the retained record cap.
