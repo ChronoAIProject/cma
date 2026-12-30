@@ -108,11 +108,11 @@ pub fn sandbox_name_prefix(value: &str, limit: usize) -> String {
     clippy::needless_as_bytes,
     reason = "Use the UTF-8 byte length in the proof"
 )]
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures profile_name_trim_rule(value, result)))]
 #[allow(
     clippy::while_let_loop,
     reason = "Prove the empty-iterator exit after recording the original remainder"
 )]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures profile_name_trim_rule(value, result)))]
 pub fn trim_profile_name(value: &str) -> &str {
     let mut chars = value.chars();
     let mut start_byte = 0usize;
