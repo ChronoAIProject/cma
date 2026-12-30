@@ -22,6 +22,7 @@ mod advance;
 mod boundary;
 mod indexed;
 mod suffix;
+#[path = "../../../cma-core-store/src/segment_response_window/telemetry.rs"]
 mod telemetry;
 pub(crate) use telemetry::emit;
 use telemetry::{Attempt, Outcome};
