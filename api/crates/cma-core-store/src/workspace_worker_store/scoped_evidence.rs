@@ -3,6 +3,8 @@
 use mongodb::bson::{doc, Bson, Document};
 
 #[doc(hidden)]
+pub mod lease_choice;
+#[doc(hidden)]
 pub mod rules;
 
 pub fn read_admitted_victims(admitted: Option<&Document>) -> Option<(Vec<&str>, Vec<&str>)> {

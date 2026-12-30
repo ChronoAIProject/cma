@@ -108,3 +108,61 @@ fn numbered_claim_keeps_exact_parent_and_decline_boundaries() {
     assert_eq!(claim_input(None::<u64>), Err(()));
     assert_eq!(claim_input(Some(7u64)), Ok(7));
 }
+
+#[test]
+fn creation_route_refuses_mismatched_observation() {
+    use cma_core_store::workspace_worker_store::scoped_evidence::lease_choice::{
+        creation_id, creation_read, creation_result, removal_result, CreationRead,
+    };
+    use cma_operation_runner::{claim::Probe, writer::LeasePlan};
+    use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind};
+
+    let id = creation_id("workspace-a");
+    assert_eq!(
+        (id.prefix, id.workspace, id.suffix),
+        ("workspace:", "workspace-a", ":create")
+    );
+    assert!(matches!(
+        creation_read(Probe::Start, None::<u8>),
+        CreationRead::Start
+    ));
+    assert!(matches!(
+        creation_read(Probe::Start, Some(1)),
+        CreationRead::Decline
+    ));
+    assert!(matches!(
+        creation_read(Probe::Decode, None::<u8>),
+        CreationRead::Decline
+    ));
+    assert!(matches!(
+        creation_read(Probe::Decode, Some(7)),
+        CreationRead::Decode(7)
+    ));
+    assert!(matches!(
+        creation_read(Probe::Decline, Some(7)),
+        CreationRead::Decline
+    ));
+
+    let incumbent = ActiveOpLease::successor(
+        None,
+        "workspace:workspace-a:remove:7".into(),
+        MajorOpKind::RemoveWorkspace,
+        "worker-a".into(),
+        0,
+    )
+    .unwrap();
+    assert_eq!(creation_result(LeasePlan::Resume, None), Err(()));
+    assert_eq!(
+        creation_result(LeasePlan::Resume, Some(incumbent.clone())),
+        Ok(Some(incumbent.clone()))
+    );
+    assert_eq!(
+        creation_result(LeasePlan::Restart(incumbent.clone()), None),
+        Err(())
+    );
+    assert_eq!(
+        removal_result(LeasePlan::Restart(incumbent.clone())),
+        Ok(Some(incumbent))
+    );
+    assert_eq!(removal_result(LeasePlan::Resume), Err(()));
+}

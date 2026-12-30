@@ -18,7 +18,7 @@ use cma_core_store::workspace_worker_store::{
     numbered_lease_documents, read_numbered_lease, read_orphan_lease, scoped_evidence,
 };
 use cma_operation_runner::claim::{
-    decode_removal_incumbent, workspace_probe, Probe, ProbeCustody, WorkspaceProbe,
+    decode_removal_incumbent, workspace_probe, ProbeCustody, WorkspaceProbe,
 };
 use cma_operation_runner::discovery::{append_discovery_row, discovery_cursor};
 use cma_operation_runner::transaction::{
@@ -27,7 +27,7 @@ use cma_operation_runner::transaction::{
 };
 use cma_operation_runner::writer::{
     applied, binding, next_revision, paired_write, plan_creation, plan_removal, ClaimRequest,
-    Commit, CreationSnapshot, LeasePlan, ObservedCustody, Page, ParentSnapshot, RemovalSnapshot,
+    Commit, CreationSnapshot, ObservedCustody, Page, ParentSnapshot, RemovalSnapshot,
 };
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use mongodb::bson::DateTime;
@@ -372,7 +372,7 @@ async fn claim_operation(
     Ok(applied)
 }
 
-// formal: blocked — BSON preserves raw key presence and exposes decoding errors after the runner permits inspection. | create_workspace_mongo_binding_refuses_before_decoding_and_leaves_both_rows_intact
+// formal: core — Route the Runner probe before decoding and preserve its exact creation result. | BSON | Decode only the selected incumbent and render the planned create identity. | lease_choice::creation_read, lease_choice::creation_result
 fn claim_workspace_creation(
     workspace: &Workspace,
     row: &Document,
@@ -400,14 +400,19 @@ fn claim_workspace_creation(
         holder: holder.to_owned(),
         now_ms: now,
     };
-    let plan = match (probe, operation) {
-        (Probe::Start, None) => plan_creation(
-            CreationSnapshot::First {
-                operation_id: format!("workspace:{}:create", workspace.id),
-            },
-            request,
-        ),
-        (Probe::Decode, Some(value)) => {
+    use scoped_evidence::lease_choice::{self, CreationRead};
+    let outcome = match lease_choice::creation_read(probe, operation) {
+        CreationRead::Start => {
+            let id = lease_choice::creation_id(workspace.id.as_str());
+            let plan = plan_creation(
+                CreationSnapshot::First {
+                    operation_id: format!("{}{}{}", id.prefix, id.workspace, id.suffix),
+                },
+                request,
+            );
+            lease_choice::creation_result(plan, None)
+        }
+        CreationRead::Decode(value) => {
             let incumbent = decode_incumbent(value)?;
             let custody = mongo_custody(binding_matches, value);
             let plan = plan_creation(
@@ -417,23 +422,14 @@ fn claim_workspace_creation(
                 },
                 request,
             );
-            if matches!(plan, LeasePlan::Resume) {
-                return Ok(Some(incumbent));
-            }
-            plan
+            lease_choice::creation_result(plan, Some(incumbent))
         }
-        _ => return Ok(None),
+        CreationRead::Decline => return Ok(None),
     };
-    match plan {
-        LeasePlan::Replace(lease) => Ok(Some(lease)),
-        LeasePlan::Decline => Ok(None),
-        LeasePlan::Conflict | LeasePlan::Resume | LeasePlan::Restart(_) => {
-            Err(ApplyError::Domain(SandboxStoreError::Conflict))
-        }
-    }
+    outcome.map_err(|()| ApplyError::Domain(SandboxStoreError::Conflict))
 }
 
-// formal: blocked — BSON supplies the raw binding and target and decodes the incumbent for the removal planner. | c2_workspace_mid_remove_recreate_survives_tombstone
+// formal: core — Reuse the Domain removal identity and preserve the exact Runner removal result. | BSON | Decode the incumbent and pass it to the existing lease validator and successor constructor. | lease_choice::removal_result
 fn claim_workspace_removal(
     workspace: &Workspace,
     row: &Document,
@@ -465,13 +461,8 @@ fn claim_workspace_removal(
             now_ms: now,
         },
     );
-    match plan {
-        LeasePlan::Replace(lease) | LeasePlan::Restart(lease) => Ok(Some(lease)),
-        LeasePlan::Decline => Ok(None),
-        LeasePlan::Conflict | LeasePlan::Resume => {
-            Err(ApplyError::Domain(SandboxStoreError::Conflict))
-        }
-    }
+    scoped_evidence::lease_choice::removal_result(plan)
+        .map_err(|()| ApplyError::Domain(SandboxStoreError::Conflict))
 }
 
 // formal: core — The BSON codec distinguishes a missing origin from a stored null. | BSON | Bind the exact origin presence and conservative non-document case. | scoped_evidence::admitted_origin_present

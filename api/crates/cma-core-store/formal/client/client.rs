@@ -646,3 +646,5 @@ mod rollout_slot_plan_client;
 mod staged_evidence_plan_client;
 
 mod scoped_evidence_client;
+
+mod workspace_lease_choice_client;
