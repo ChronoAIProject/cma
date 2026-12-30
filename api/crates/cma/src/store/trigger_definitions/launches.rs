@@ -1,6 +1,6 @@
 //! Durable Launch aggregates, ordered events, and service handoffs.
 
-use cma_trigger::launch_store_indexes as indexes;
+use cma_trigger::{launch_store_due as due, launch_store_indexes as indexes};
 use layer2_core::ids::{LaunchId, PublicTriggerId, ServiceHandoffId, SubjectId};
 use layer2_core::trigger_domain::{
     Launch, LaunchAdmission, LaunchAdmissionResult, LaunchCommit, LaunchEvent, LaunchPage,
@@ -19,7 +19,6 @@ mod claims;
 mod commits;
 mod counters;
 mod documents;
-mod due;
 pub(in crate::store) use due::filter as due_filter;
 mod event_log;
 mod handoffs;

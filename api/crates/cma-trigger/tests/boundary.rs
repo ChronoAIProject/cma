@@ -12,6 +12,39 @@ mod service_connection_cases;
 mod trigger_service_cases;
 
 #[test]
+fn due_work_filter_preserves_wakeable_reasons_and_inclusive_times() {
+    use cma_trigger::launch_store_due::filter;
+    use mongodb::bson::{doc, Bson};
+
+    let now = "2026-09-05T00:00:00Z";
+    assert_eq!(
+        filter(now),
+        doc! {
+            "work_step": { "$ne": "none" },
+            "work_ready_at": { "$lte": "2026-09-05T00:00:00Z" },
+            "$and": [
+                {
+                    "$or": [
+                        { "blocked_reason": Bson::Null },
+                        { "blocked_reason.type": { "$in": [
+                            "connection_required",
+                            "orchestration_paused",
+                            "sandbox_paused_reviving",
+                        ] } },
+                    ],
+                },
+                {
+                    "$or": [
+                        { "work_lease_expires_at": Bson::Null },
+                        { "work_lease_expires_at": { "$lte": "2026-09-05T00:00:00Z" } },
+                    ],
+                },
+            ],
+        },
+    );
+}
+
+#[test]
 fn mongo_index_models_preserve_compound_key_order_and_public_id_filter() {
     use cma_trigger::launch_store_indexes::{event_indexes, handoff_indexes, launch_indexes};
     use cma_trigger::trigger_definition_indexes::{definition_indexes, revision_indexes};

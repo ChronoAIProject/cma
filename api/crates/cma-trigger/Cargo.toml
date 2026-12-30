@@ -41,8 +41,10 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Define the fixed MongoDB indexes for Trigger definitions, revisions, Launches, events, and service handoffs."
+text = "Define the MongoDB due-work filter and indexes for Trigger definitions, revisions, Launches, events, and service handoffs."
 items = [
+    "launch_store_due",
+    "launch_store_due::filter",
     "launch_store_indexes",
     "launch_store_indexes::event_indexes",
     "launch_store_indexes::handoff_indexes",

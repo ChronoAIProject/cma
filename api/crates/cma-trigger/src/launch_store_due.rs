@@ -1,7 +1,8 @@
 //! Shared discovery predicate for scheduling and durable telemetry.
 use mongodb::bson::{doc, Bson, Document};
 
-pub(in crate::store) fn filter(now: &str) -> Document {
+// formal: no decision — Build the fixed MongoDB filter with the supplied timestamp.
+pub fn filter(now: &str) -> Document {
     doc! {
         "work_step": { "$ne": "none" },
         "work_ready_at": { "$lte": now },
