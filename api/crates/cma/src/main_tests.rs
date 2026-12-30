@@ -121,6 +121,13 @@ impl layer2_core::trigger_domain::LaunchContextReader for EmptyLaunchContext {
 struct ClosedConnectionBroker;
 
 #[async_trait]
+impl layer1_public::rest::SubscriptionKeyStore for ClosedConnectionBroker {
+    async fn outside_sandboxes(&self, _: &SubjectId, _: &str, _: &str) -> bool {
+        false
+    }
+}
+
+#[async_trait]
 impl ServiceConnectionBroker for ClosedConnectionBroker {
     async fn requirements(
         &self,
@@ -266,6 +273,10 @@ fn composed_rest_router() -> Router {
         connections,
         Arc::clone(&operations),
         Arc::new(UnlimitedLaunchQuota),
+        layer1_public::rest::SubscriptionSignIn::new(
+            layer3_adapter::codex::CODEX_SUBSCRIPTION_CONNECTION,
+            broker,
+        ),
     ))
     .merge(layer1_public::rest::agent_source_router(
         projections.reads(),

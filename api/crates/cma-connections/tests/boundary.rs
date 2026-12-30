@@ -86,6 +86,15 @@ fn subscription() -> (Arc<CodexSubscriptions>, Arc<Store>, SubjectId) {
     (CodexSubscriptions::new(store.clone()), store, owner)
 }
 
+struct NoOutsideKeys;
+
+#[async_trait::async_trait]
+impl layer1_public::rest::SubscriptionKeyStore for NoOutsideKeys {
+    async fn outside_sandboxes(&self, _: &SubjectId, _: &str, _: &str) -> bool {
+        false
+    }
+}
+
 struct Targets {
     reads: AtomicUsize,
     refuse: bool,
@@ -266,6 +275,7 @@ fn fixture(
     });
     let browser = BrowserConnections::new(
         targets.clone(),
+        Arc::new(NoOutsideKeys),
         broker.clone(),
         subscriptions,
         None,

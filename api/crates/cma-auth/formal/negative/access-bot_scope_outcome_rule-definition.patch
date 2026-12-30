@@ -1,0 +1,7 @@
+--- a/src/account_access_rules_spec.rs
++++ b/src/account_access_rules_spec.rs
+@@ -108,3 +108,3 @@
+     &&& result is Allow ==> accepted
+-    &&& result is Forbidden ==> permanent
++    &&& result is Forbidden ==> permanent || !has_answer
+     &&& result is Unavailable ==> !(accepted || permanent)

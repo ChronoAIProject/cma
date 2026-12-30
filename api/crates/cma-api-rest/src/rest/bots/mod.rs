@@ -27,7 +27,7 @@ pub fn bot_router(control: Arc<BotControl>) -> Router {
         .layer(axum::middleware::from_fn(no_store))
 }
 async fn no_store(request: axum::extract::Request, next: axum::middleware::Next) -> Response {
-    let mut response = next.run(request).await;
+    let mut response = super::management::run(request, next).await;
     response.headers_mut().insert(
         axum::http::header::CACHE_CONTROL,
         axum::http::HeaderValue::from_static("no-store"),

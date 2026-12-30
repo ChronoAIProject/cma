@@ -549,6 +549,111 @@ pub fn desktop_header_allowed(
     desktop_origin_allowed(count, false, has_cookie)
 }
 
+/// Select the trusted evidence for an account read, with an owner session taking priority.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures account_read_evidence_rule(
+    binding, owner, key, result
+)))]
+pub fn account_read_evidence<T>(binding: bool, owner: Option<T>, key: Option<T>) -> Option<T> {
+    if binding {
+        return None;
+    }
+    match owner {
+        Some(owner) => Some(owner),
+        None => key,
+    }
+}
+
+/// Require the selected evidence to identify the authenticated account.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures account_read_subject_rule(caller, reader, result)))]
+pub fn account_read_matches(caller: &str, reader: Option<&str>) -> bool {
+    match reader {
+        Some(reader) => caller == reader,
+        None => false,
+    }
+}
+
+/// Let verified, direct personal keys through the Guild owner boundary.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures guild_management_rule(
+    caller, binding, session, signed_person, key_id_present, digest_present, result
+)))]
+pub fn guild_management_allowed(
+    caller: Option<&str>,
+    binding: bool,
+    session: Option<&str>,
+    signed_person: Option<&str>,
+    key_id_present: bool,
+    digest_present: bool,
+) -> bool {
+    (caller.is_some() && !binding && key_id_present && digest_present)
+        || guild_subject_allowed(caller, binding, session, signed_person)
+}
+
+/// Subscription caller checks planned before looking up an outside-Sandbox key.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum SubscriptionCallerPlan<'a> {
+    Allow,
+    Refuse,
+    CheckOutside(&'a str, &'a str),
+}
+
+/// Require a person or check the exact direct key for a configured subscription service.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures subscription_caller_rule(
+    configured, requested, person, key_id, digest, result
+)))]
+pub fn subscription_caller_plan<'a>(
+    configured: &str,
+    requested: &str,
+    person: bool,
+    key_id: Option<&'a str>,
+    digest: Option<&'a str>,
+) -> SubscriptionCallerPlan<'a> {
+    if configured != requested || person {
+        return SubscriptionCallerPlan::Allow;
+    }
+    match (key_id, digest) {
+        (Some(id), Some(digest)) if !id.is_empty() && !digest.is_empty() => {
+            SubscriptionCallerPlan::CheckOutside(id, digest)
+        }
+        _ => SubscriptionCallerPlan::Refuse,
+    }
+}
+
+/// Attach the exact subscription attribution only to a successful response.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures subscription_attribution_rule(
+    subscription, success, attribution, result
+)))]
+pub fn subscription_attribution<T>(subscription: bool, success: bool, attribution: T) -> Option<T> {
+    if subscription && success {
+        Some(attribution)
+    } else {
+        None
+    }
+}
+
+/// Select audit attribution and disclose a key ID only to the local digest computation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures management_audit_rule(
+    safe, success, agent_key, signed, key_id, result
+)))]
+pub fn management_audit<T>(
+    safe: bool,
+    success: bool,
+    agent_key: bool,
+    signed: bool,
+    key_id: Option<T>,
+) -> Option<(&'static str, Option<T>)> {
+    if safe || !success {
+        return None;
+    }
+    if agent_key {
+        Some(("agent_key", key_id))
+    } else if signed {
+        Some(("signed_person", None))
+    } else {
+        Some(("owner", None))
+    }
+}
+
 /// The two forms of personal authority must each name the authenticated subject.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures guild_subject_rule(
     caller, other_auth, session, signed_person, result

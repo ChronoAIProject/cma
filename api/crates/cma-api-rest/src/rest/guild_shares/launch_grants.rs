@@ -195,7 +195,7 @@ impl IntoResponse for GuildLaunchProblem {
     responses((status = 200, body = GuildLaunchGrantPage),
         (status = 400, description = "Invalid page request", body = super::super::ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "Authenticated subject required", body = super::super::ProblemDocument, content_type = "application/problem+json"),
-        (status = 403, description = "Verified personal sign-in required", body = super::super::ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "Requires a verified person or an authorized direct personal agent key", body = super::super::ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "No such share for this caller", body = super::super::ProblemDocument, content_type = "application/problem+json"),
         (status = 503, description = "Guild share storage unavailable", body = super::super::ProblemDocument, content_type = "application/problem+json")))]
 pub(crate) async fn list(
@@ -234,7 +234,7 @@ pub(crate) async fn list(
         (status = 200, description = "The request key already created this grant", body = GuildLaunchGrantView),
         (status = 400, description = "Invalid request key or JSON", body = super::super::ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "Authenticated subject required", body = super::super::ProblemDocument, content_type = "application/problem+json"),
-        (status = 403, description = "Verified personal sign-in required, or account deletion in progress", body = super::super::ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "Caller lacks authority, the key belongs to the target Sandbox, or account deletion is in progress", body = super::super::ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "No such share for this caller", body = super::super::ProblemDocument, content_type = "application/problem+json"),
         (status = 409, description = "The share changed, is not active, or already has an active grant", body = super::super::ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "JSON body exceeds byte budget", body = super::super::ProblemDocument, content_type = "application/problem+json"),
@@ -283,7 +283,7 @@ pub(crate) async fn grant(
     params(("id" = String, Path), ("grant_id" = String, Path)),
     responses((status = 200, body = GuildLaunchGrantView),
         (status = 401, description = "Authenticated subject required", body = super::super::ProblemDocument, content_type = "application/problem+json"),
-        (status = 403, description = "Verified personal sign-in required", body = super::super::ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "Requires a verified person or an authorized direct personal agent key", body = super::super::ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "No such share or grant for this caller", body = super::super::ProblemDocument, content_type = "application/problem+json"),
         (status = 503, description = "Guild share storage unavailable", body = super::super::ProblemDocument, content_type = "application/problem+json")))]
 pub(crate) async fn revoke(

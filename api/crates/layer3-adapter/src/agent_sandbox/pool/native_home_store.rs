@@ -4,8 +4,8 @@ use super::{
     NativePoolHomeOrigin, PoolReflectorCache, Result,
 };
 use crate::{
-    provider::PersistentHomeVolumes, AdapterError, HomeVolumeAttachment, HomeVolumePolicy,
-    HomeVolumeReceipt, HomeVolumeRequest, HomeVolumeScope, HomeVolumeStore,
+    agent_sandbox::discovery, provider::PersistentHomeVolumes, AdapterError, HomeVolumeAttachment,
+    HomeVolumePolicy, HomeVolumeReceipt, HomeVolumeRequest, HomeVolumeScope, HomeVolumeStore,
 };
 use kube::Client;
 
@@ -48,12 +48,12 @@ impl NativeHomeVolumes {
         if !policy.is_native_vct() {
             return self.legacy.preflight(policy).await;
         }
-        self.client.apiserver_version().await.map_err(api_error)?;
-        let core = self
-            .client
-            .list_api_group_resources("agents.x-k8s.io/v1beta1")
-            .await
-            .map_err(api_error)?;
+        discovery::read("home_version", || self.client.apiserver_version()).await?;
+        let core = discovery::read("home_sandboxes", || {
+            self.client
+                .list_api_group_resources("agents.x-k8s.io/v1beta1")
+        })
+        .await?;
         if !core.resources.iter().any(|r| r.name == "sandboxes") {
             return Err(unavailable("agents.x-k8s.io/v1beta1 sandboxes CRD missing"));
         }

@@ -35,6 +35,7 @@ pub mod agent_output_index;
 mod agent_preferences;
 mod agent_settings;
 pub mod desktop_creation;
+mod retained_operation_recovery;
 pub mod task_acceptance;
 #[cfg(test)]
 mod task_acceptance_tests;
@@ -344,6 +345,7 @@ pub use credential::{
     InitialServiceConnection, RepositoryCredentialRequirement, SandboxCredentialAuthority,
     SandboxCredentialSource, SandboxCredentialState, SandboxRevokeDebt, SandboxServiceGrant,
     SandboxServiceScopeRevision, SandboxSignInState, ServiceConnectionSelection,
+    SubscriptionDecision,
 };
 pub use credential_prerequisite::{
     FixedSandboxCredentialPrerequisite, SandboxCredentialPrerequisite,
