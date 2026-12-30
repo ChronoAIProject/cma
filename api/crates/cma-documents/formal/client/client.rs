@@ -2093,3 +2093,6 @@ mod reclamation_client;
 
 #[path = "storage_effects_client.rs"]
 mod storage_effects_client;
+
+#[path = "document_effects_client.rs"]
+mod document_effects_client;

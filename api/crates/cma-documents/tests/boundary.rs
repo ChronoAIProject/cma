@@ -1,5 +1,7 @@
 #[path = "boundary/storage_effects.rs"]
 mod storage_effects_boundary;
+#[path = "boundary/document_effects.rs"]
+mod document_effects_boundary;
 use cma_documents::document_artifacts::{
     listed_owner_visibility, listing_page, DocumentAccess, DocumentError::*, DocumentListing,
     DocumentPermission::*, DocumentQuery, DocumentQuotaRefusal, DocumentSourceFence,

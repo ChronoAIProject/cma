@@ -2940,6 +2940,17 @@ pub use http::{
     transport_retry_budget, CredentialReplay, NativeListAction,
 };
 
+mod document_effects;
+pub use document_effects::{
+    comment_cursor, deletion_id, deletion_owner_read, document_creation_input, document_key_order,
+    document_source_digest, edit_source, exact_recipient_query, exact_recipient_standing,
+    fuzzy_recipient_standing, initial_document, mutation_payload, prior_source_key, quota_port,
+    quota_receipt_request, recipient_lookup, requester_still_current, required_tombstone,
+    runtime_creation_subject, runtime_request_authority, share_display,
+    stored_document_collections, stored_document_metadata, DocumentRequesterEvidence,
+    InitialDocument, StoredDocumentCollections,
+};
+
 mod edit;
 pub use edit::{receipt_write, update_title};
 

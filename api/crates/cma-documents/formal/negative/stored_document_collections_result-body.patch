@@ -1,0 +1,6 @@
+--- a/src/rules/document_effects.rs
++++ b/src/rules/document_effects.rs
+@@ -206,3 +206,2 @@
+         && super::grant_set(grants, &metadata.owner_subject)
+-        && super::stored_links(links)
+         && super::stored_comments(comments, history)

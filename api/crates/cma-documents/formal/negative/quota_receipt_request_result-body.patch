@@ -1,0 +1,7 @@
+--- a/src/rules/document_effects.rs
++++ b/src/rules/document_effects.rs
+@@ -35,3 +35,3 @@
+     match id {
+-        Some(id) if !id_bytes(id.as_bytes(), b"doc_") => Err(DocumentError::Invalid),
++        Some(id) if id_bytes(id.as_bytes(), b"doc_") => Err(DocumentError::Invalid),
+         _ => Ok(id),
