@@ -376,6 +376,7 @@ pub(super) fn persist_application(
         .get(&id)
         .ok_or(SandboxStoreError::NotFound)?;
     super::transactions::pause_parking::stage_admission(&mut candidate, previous, &appended_at)?;
+    super::transactions::revive_admission::stage_admission(&mut candidate, previous, None)?;
     *state = candidate;
     Ok(SandboxMaintenanceOutcome::Scheduled)
 }

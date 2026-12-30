@@ -407,6 +407,42 @@ async fn corrupt_or_missing_inactivity_authority_never_mutates_or_emits() {
 }
 
 #[tokio::test]
+async fn paused_image_rotation_reserves_one_numbered_revive_before_the_update() {
+    let store = InMemorySandboxStore::default();
+    let mut parent = rotation_sandbox("sbx_paused_image", "owner-a");
+    crate::sandbox::runtime_update_lifecycle_tests::pause(&mut parent);
+    parent.revision = 1;
+    store.create_sandbox(parent.clone()).await.unwrap();
+    let request = rotation_request(&parent.id, TARGET_IMAGE);
+    assert_eq!(
+        store
+            .schedule_image_rotation(request.clone())
+            .await
+            .unwrap(),
+        SandboxMaintenanceOutcome::Scheduled
+    );
+    let admitted = store.get_sandbox(&parent.id).await.unwrap().unwrap();
+    let context = store.numbered_revive_context(&parent.id).unwrap();
+    assert_eq!(admitted.status, SandboxStatus::Reviving);
+    assert_eq!(admitted.pending_followup_update(), Some(TARGET_IMAGE));
+    assert_eq!(admitted.in_flight_operation(), Some(&context.lease));
+    assert_eq!(context.runtime_generation, 2);
+    let reservation = admitted.lifecycle.runtime_provision.as_ref().unwrap();
+    assert_eq!(reservation.operation_id, context.lease.op_id);
+    assert_eq!(reservation.generation, 2);
+    assert_eq!(
+        store.schedule_image_rotation(request).await.unwrap(),
+        SandboxMaintenanceOutcome::AlreadyScheduled
+    );
+    assert_eq!(store.get_sandbox(&parent.id).await.unwrap(), Some(admitted));
+    assert_eq!(store.numbered_revive_context(&parent.id), Some(context));
+    assert_eq!(
+        store.sandbox_events(&parent.id, 0, 10).await.unwrap().len(),
+        1
+    );
+}
+
+#[tokio::test]
 async fn image_rotation_captures_all_live_identity_in_order_and_excludes_terminal_agents() {
     let store = InMemorySandboxStore::default();
     let value = rotation_sandbox("sbx_drift", "owner-a");

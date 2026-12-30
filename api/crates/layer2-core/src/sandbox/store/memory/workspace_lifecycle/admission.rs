@@ -93,6 +93,11 @@ impl WorkspaceAdmissionStore for InMemorySandboxStore {
                     admission.event_at.clone(),
                     event,
                 )?;
+                super::super::transactions::revive_admission::stage_admission(
+                    &mut candidate,
+                    sandbox,
+                    None,
+                )?;
             }
         }
         let id = workspace.id.clone();

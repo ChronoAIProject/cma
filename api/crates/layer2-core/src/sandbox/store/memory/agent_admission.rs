@@ -190,6 +190,11 @@ impl InMemorySandboxStore {
                         admission.event_at.clone(),
                         event,
                     )?;
+                    super::transactions::revive_admission::stage_admission(
+                        &mut candidate,
+                        &sandbox,
+                        None,
+                    )?;
                 }
             }
             let worktree = candidate
@@ -266,7 +271,7 @@ impl InMemorySandboxStore {
             .workspaces
             .insert(next_workspace.id.clone(), next_workspace);
 
-        let mut next_sandbox = sandbox;
+        let mut next_sandbox = sandbox.clone();
         next_sandbox
             .revision
             .checked_add(1)
@@ -309,6 +314,7 @@ impl InMemorySandboxStore {
                 admission.event_at.clone(),
                 event,
             )?;
+            super::transactions::revive_admission::stage_admission(&mut candidate, &sandbox, None)?;
         }
         append_sandbox_event(
             &mut candidate,
