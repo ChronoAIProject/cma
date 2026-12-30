@@ -95,4 +95,38 @@ pub open spec fn prepared_terminal_live_result(
 }
 
 
+
+pub open spec fn prepared_admission_lineage_result(
+    reserved: PreparedChildIdentity<'_>, requested: PreparedChildIdentity<'_>, result: bool,
+) -> bool {
+    result <==> (reserved.lifecycle matches Some(parent) && requested.lifecycle matches Some(agent)
+        && parent@ == agent@)
+        && reserved.owner@ == requested.owner@
+        && reserved.workspace@ == requested.workspace@
+        && reserved.worktree@ == requested.worktree@
+        && reserved.agent@ == requested.agent@
+}
+
+pub open spec fn prepared_stage_inputs_result(
+    directory: Option<&str>, ready: bool, claimed_at: &str, requested_at: &str,
+    profile_digest: &str, computed_digest: &str, result: bool,
+) -> bool {
+    result <==> directory is Some && ready && requested_at@ == claimed_at@
+        && computed_digest@ == profile_digest@
+}
+
+pub open spec fn prepared_command_revision_result(
+    command: &str, slot: Option<&str>, status: AgentResponseStatus, revision: u64,
+    release_fence: Option<u64>, interrupted: bool, work: PreparedCommandWork, result: Option<u64>,
+) -> bool {
+    let held = slot matches Some(occupying) && occupying@ == command@
+        && status is Queued && release_fence is None && !interrupted;
+    let untouched = work.deferred_attempts == 0 && !work.leased && !work.dispatched
+        && !work.failed && !work.observed;
+    match result {
+        Some(next) => held && untouched && next as int == revision as int + 1,
+        None => !held || !untouched || revision == u64::MAX,
+    }
+}
+
 }

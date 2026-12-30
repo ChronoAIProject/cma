@@ -1,0 +1,5 @@
+--- a/src/sandbox/store/create_publication/rules_spec.rs
++++ b/src/sandbox/store/create_publication/rules_spec.rs
+@@ -114,1 +114,1 @@
+-    result <==> directory is Some && ready && requested_at@ == claimed_at@
++    result ==> directory is Some && ready && requested_at@ == claimed_at@

@@ -242,30 +242,7 @@ impl PreparedLineage {
                     to: AgentStatus::Failed,
                 },
             });
-        let startup = candidate
-            .agent_startup
-            .get_mut(&agent.id)
-            .ok_or(SandboxStoreError::Conflict)?;
-        if let Some(first) = &startup.first_command {
-            let id = &first.record.receipt.envelope.command_id;
-            let key = (first.record.scope(), first.record.key_sha256.clone());
-            let command = candidate
-                .agent_commands
-                .get_mut(id)
-                .ok_or(SandboxStoreError::Conflict)?;
-            if first.release_fence.is_some()
-                || first.interruption.is_some()
-                || candidate.agent_command_keys.get(&key) != Some(id)
-                || command != &first.record
-                || command.status != AgentResponseStatus::Queued
-                || command.work != Default::default()
-            {
-                return Err(SandboxStoreError::Conflict);
-            }
-            command.revision = command
-                .revision
-                .checked_add(1)
-                .ok_or(SandboxStoreError::Conflict)?;
+        if let Some((_, command)) = settle_prepared_startup(candidate, &agent.id)? {
             command.status = AgentResponseStatus::Failed;
             command.work.failure = Some(CommandFailure {
                 at: at.into(),
@@ -273,7 +250,6 @@ impl PreparedLineage {
             });
             command.validate().map_err(corrupt)?;
         }
-        startup.lease = None;
         candidate.workspaces.insert(workspace.id.clone(), workspace);
         candidate.worktrees.insert(tree.id.clone(), tree);
         candidate.agents.insert(agent.id.clone(), agent);

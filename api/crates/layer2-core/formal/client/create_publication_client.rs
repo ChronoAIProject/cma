@@ -1,9 +1,11 @@
 mod create_publication_cases {
+    use cma_conversation_types::sandbox::agent_io::AgentResponseStatus;
     use cma_operation_runner::fenced_timeout::RollbackCause;
     use cma_sandbox_domain::{lease::OpExecPhase, status::SandboxStatus};
     use layer2_core::sandbox::store::create_publication_rules::{
         create_failure_description, create_success_revision, prepared_child_fence,
         prepared_create_custody, prepared_claim_epoch, prepared_rollback_marker, prepared_terminal_live, PreparedMarker,
+        prepared_admission_lineage, prepared_stage_inputs, prepared_command_revision, PreparedChildIdentity, PreparedCommandWork,
     };
     use vstd::prelude::*;
 
@@ -93,6 +95,55 @@ mod create_publication_cases {
         assert(late);
         let expired = prepared_terminal_live(OpExecPhase::FencingRollback, OpExecPhase::FencingRollback, 20, 10, 20);
         assert(!expired);
+    }
+
+
+    pub fn check_prepared_admission_lineage(a: PreparedChildIdentity<'_>, b: PreparedChildIdentity<'_>) {
+        let lifecycle = match (a.lifecycle, b.lifecycle) {
+            (Some(parent), Some(agent)) => parent == agent,
+            _ => false,
+        };
+        let same = lifecycle && a.owner == b.owner && a.workspace == b.workspace
+            && a.worktree == b.worktree && a.agent == b.agent;
+        let accepted = prepared_admission_lineage(a, b);
+        assert(accepted == same); // checks prepared_admission_lineage_result with create_publication_cases::check_prepared_admission_lineage in prepared_child_requires_every_reserved_identity
+        let reserved = PreparedChildIdentity { lifecycle: Some("op"), owner: "owner", workspace: "w", worktree: "t", agent: "a" };
+        let matching = PreparedChildIdentity { lifecycle: Some("op"), owner: "owner", workspace: "w", worktree: "t", agent: "a" };
+        let accepted = prepared_admission_lineage(reserved, matching);
+        assert(accepted);
+        let reserved = PreparedChildIdentity { lifecycle: Some("op"), owner: "owner", workspace: "w", worktree: "t", agent: "a" };
+        let trigger = PreparedChildIdentity { lifecycle: None, owner: "owner", workspace: "w", worktree: "t", agent: "a" };
+        let accepted = prepared_admission_lineage(reserved, trigger);
+        assert(!accepted);
+    }
+
+    pub fn check_prepared_stage_inputs(directory: Option<&str>, ready: bool, at: &str, event: &str, saved: &str, digest: &str) {
+        let accepted = prepared_stage_inputs(directory, ready, at, event, saved, digest);
+        assert(accepted <==> directory is Some && ready && at@ == event@ && saved@ == digest@); // checks prepared_stage_inputs_result with create_publication_cases::check_prepared_stage_inputs in prepared_stage_requires_ready_directory_exact_event_and_digest
+        let accepted = prepared_stage_inputs(Some("project"), true, "time", "time", "a", "a");
+        assert(accepted);
+        let accepted = prepared_stage_inputs(None, true, "time", "time", "a", "a");
+        assert(!accepted);
+    }
+
+    pub fn check_prepared_command_revision(
+        id: &str, slot: Option<&str>, status: AgentResponseStatus, revision: u64,
+        released: Option<u64>, interrupted: bool, work: PreparedCommandWork,
+    ) {
+        let untouched = work.deferred_attempts == 0 && !work.leased && !work.dispatched
+            && !work.failed && !work.observed;
+        let same_slot = match slot { Some(stored) => stored == id, None => false };
+        let next = prepared_command_revision(id, slot, status, revision, released, interrupted, work);
+        assert((next is Some) <==> same_slot && status is Queued && released is None && !interrupted && untouched && revision < u64::MAX); // checks prepared_command_revision_result with create_publication_cases::check_prepared_command_revision in prepared_command_advances_only_its_untouched_queued_slot
+        if let Some(value) = next {
+            assert(value as int == revision as int + 1);
+        }
+        let untouched = PreparedCommandWork { deferred_attempts: 0, leased: false, dispatched: false, failed: false, observed: false };
+        let advanced = prepared_command_revision("id", Some("id"), AgentResponseStatus::Queued, 1, None, false, untouched);
+        assert(advanced == Some(2));
+        let untouched = PreparedCommandWork { deferred_attempts: 0, leased: false, dispatched: false, failed: false, observed: false };
+        let absent = prepared_command_revision("id", None, AgentResponseStatus::Queued, 1, None, false, untouched);
+        assert(absent is None);
     }
 
     }

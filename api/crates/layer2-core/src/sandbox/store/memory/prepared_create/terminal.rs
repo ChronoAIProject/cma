@@ -12,7 +12,6 @@ use super::super::super::{
     prepare_create_success, prepared_worktree_branch,
 };
 use super::*;
-use crate::sandbox::agent_io::AgentResponseStatus;
 use crate::sandbox::{AgentStatus, SandboxCredentialAuthority, WorktreeStatus};
 
 #[derive(Clone)]
@@ -197,10 +196,6 @@ impl PreparedLineage {
         let mut workspace = self.original_workspace.clone();
         let mut tree = self.original_worktree.clone();
         let mut agent = self.original_agent.clone();
-        let startup = candidate
-            .agent_startup
-            .get_mut(&agent.id)
-            .ok_or(SandboxStoreError::Conflict)?;
         workspace
             .transition(WorkspaceStatus::Ready, at.into(), None)
             .map_err(corrupt)?;
@@ -256,29 +251,9 @@ impl PreparedLineage {
                 kind,
             });
         }
-        if let Some(first) = &mut startup.first_command {
-            let id = &first.record.receipt.envelope.command_id;
-            let key = (first.record.scope(), first.record.key_sha256.clone());
-            let command = candidate
-                .agent_commands
-                .get_mut(id)
-                .ok_or(SandboxStoreError::Conflict)?;
-            if first.release_fence.is_some()
-                || first.interruption.is_some()
-                || candidate.agent_command_keys.get(&key) != Some(id)
-                || command != &first.record
-                || command.status != AgentResponseStatus::Queued
-                || command.work != Default::default()
-            {
-                return Err(SandboxStoreError::Conflict);
-            }
-            command.revision = command
-                .revision
-                .checked_add(1)
-                .ok_or(SandboxStoreError::Conflict)?;
+        if let Some((first, _)) = settle_prepared_startup(candidate, &agent.id)? {
             first.release_fence = Some(self.original_agent_lease.op_fence);
         }
-        startup.lease = None;
         let resolved_commit = resources.receipt.resources.base_commit.clone();
         candidate.workspaces.insert(workspace.id.clone(), workspace);
         candidate.worktrees.insert(tree.id.clone(), tree);

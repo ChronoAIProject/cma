@@ -157,3 +157,136 @@ fn prepared_terminal_uses_the_current_phase_and_exclusive_expiry() {
     assert!(live(FencingRollback, FencingRollback, 20, 15, 15));
     assert!(!live(FencingRollback, FencingRollback, 20, 15, 20));
 }
+
+#[test]
+fn prepared_child_requires_every_reserved_identity() {
+    use layer2_core::sandbox::store::create_publication_rules::{
+        prepared_admission_lineage as admit, PreparedChildIdentity,
+    };
+    let reserved = || PreparedChildIdentity {
+        lifecycle: Some("op"),
+        owner: "owner",
+        workspace: "w",
+        worktree: "t",
+        agent: "a",
+    };
+    assert!(admit(reserved(), reserved()));
+    for other in [
+        PreparedChildIdentity {
+            lifecycle: None,
+            ..reserved()
+        },
+        PreparedChildIdentity {
+            lifecycle: Some("other"),
+            ..reserved()
+        },
+        PreparedChildIdentity {
+            owner: "other",
+            ..reserved()
+        },
+        PreparedChildIdentity {
+            workspace: "other",
+            ..reserved()
+        },
+        PreparedChildIdentity {
+            worktree: "other",
+            ..reserved()
+        },
+        PreparedChildIdentity {
+            agent: "other",
+            ..reserved()
+        },
+    ] {
+        assert!(!admit(reserved(), other));
+    }
+    assert!(!admit(
+        PreparedChildIdentity {
+            lifecycle: None,
+            ..reserved()
+        },
+        reserved()
+    ));
+}
+
+#[test]
+fn prepared_stage_requires_ready_directory_exact_event_and_digest() {
+    use layer2_core::sandbox::store::create_publication_rules::prepared_stage_inputs as stage;
+    assert!(stage(Some("project"), true, "claimed", "claimed", "a", "a"));
+    assert!(!stage(None, true, "claimed", "claimed", "a", "a"));
+    assert!(!stage(
+        Some("project"),
+        false,
+        "claimed",
+        "claimed",
+        "a",
+        "a"
+    ));
+    assert!(!stage(Some("project"), true, "claimed", "other", "a", "a"));
+    assert!(!stage(
+        Some("project"),
+        true,
+        "claimed",
+        "claimed",
+        "a",
+        "b"
+    ));
+}
+
+#[test]
+fn prepared_command_advances_only_its_untouched_queued_slot() {
+    use cma_conversation_types::sandbox::agent_io::AgentResponseStatus::{Failed, Queued};
+    use layer2_core::sandbox::store::create_publication_rules::{
+        prepared_command_revision as advance, PreparedCommandWork,
+    };
+    let clean = || PreparedCommandWork {
+        deferred_attempts: 0,
+        leased: false,
+        dispatched: false,
+        failed: false,
+        observed: false,
+    };
+    let slot = Some("id");
+    assert_eq!(
+        advance("id", slot, Queued, 1, None, false, clean()),
+        Some(2)
+    );
+    assert_eq!(
+        advance("id", Some("foreign"), Queued, 1, None, false, clean()),
+        None
+    );
+    assert_eq!(advance("id", None, Queued, 1, None, false, clean()), None);
+    assert_eq!(advance("id", slot, Failed, 1, None, false, clean()), None);
+    assert_eq!(
+        advance("id", slot, Queued, 1, Some(2), false, clean()),
+        None
+    );
+    assert_eq!(advance("id", slot, Queued, 1, None, true, clean()), None);
+    assert_eq!(
+        advance("id", slot, Queued, u64::MAX, None, false, clean()),
+        None
+    );
+    for work in [
+        PreparedCommandWork {
+            deferred_attempts: 1,
+            ..clean()
+        },
+        PreparedCommandWork {
+            leased: true,
+            ..clean()
+        },
+        PreparedCommandWork {
+            dispatched: true,
+            ..clean()
+        },
+        PreparedCommandWork {
+            failed: true,
+            ..clean()
+        },
+        PreparedCommandWork {
+            observed: true,
+            ..clean()
+        },
+    ] {
+        assert_eq!(advance("id", slot, Queued, 1, None, false, work), None);
+    }
+}

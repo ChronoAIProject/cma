@@ -1,12 +1,20 @@
 //! Own the Prepared hierarchy and its original startup command under one lock.
 
-use cma_operation_runner::fenced_timeout::{OperationContext, RollbackCause};
+use cma_operation_runner::fenced_timeout::{
+    create_prepared_rules::prepared_only_child, OperationContext, RollbackCause,
+};
 
-use super::super::{initial_prepared_create_context, prepared_workspace_predecessor};
-use super::agent_lifecycle::startup::stage_startup;
+use super::super::{
+    create_publication_rules::{
+        prepared_admission_lineage, prepared_command_revision, prepared_stage_inputs,
+        PreparedChildIdentity, PreparedCommandWork,
+    },
+    initial_prepared_create_context, prepared_workspace_predecessor,
+};
+use super::agent_lifecycle::startup::{stage_startup, MemoryStartupCommand};
 use super::*;
 use crate::profiles::{content_digest, WorkspaceLocation};
-use crate::sandbox::agent_io::AdmissionReceipt;
+use crate::sandbox::agent_io::{AdmissionReceipt, AdmittedAgentCommand, CommandWorkState};
 use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use crate::sandbox::{
     AgentOrigin, SandboxOrigin, WarmSandbox, WarmSandboxState, WorkspaceOrigin, WorkspaceSource,
@@ -195,42 +203,51 @@ impl ClaimedPreparation {
         state: &mut State,
         parent: &Sandbox,
     ) -> Result<(), SandboxStoreError> {
-        let [prepared] = self.reservation.workspaces.as_slice() else {
-            return Err(SandboxStoreError::Conflict);
-        };
-        let [plan] = self.reservation.plan.workspaces.as_slice() else {
-            return Err(SandboxStoreError::Conflict);
-        };
-        let ([member], [agent_plan]) = (prepared.agents.as_slice(), plan.agents.as_slice()) else {
-            return Err(SandboxStoreError::Conflict);
-        };
-        let (
-            SandboxOrigin::Lifecycle { operation_id },
-            AgentOrigin::Lifecycle {
-                operation_id: agent_op,
+        let prepared =
+            prepared_only_child(&self.reservation.workspaces).ok_or(SandboxStoreError::Conflict)?;
+        let plan = prepared_only_child(&self.reservation.plan.workspaces)
+            .ok_or(SandboxStoreError::Conflict)?;
+        let member = prepared_only_child(&prepared.agents).ok_or(SandboxStoreError::Conflict)?;
+        let agent_plan = prepared_only_child(&plan.agents).ok_or(SandboxStoreError::Conflict)?;
+        let reserved = PreparedChildIdentity {
+            lifecycle: match &parent.origin {
+                SandboxOrigin::Lifecycle { operation_id } => Some(operation_id),
+                _ => None,
             },
-        ) = (&parent.origin, &self.agent.origin)
-        else {
-            return Err(SandboxStoreError::Conflict);
+            owner: parent.owner.as_str(),
+            workspace: prepared.id.as_str(),
+            worktree: member.worktree_id.as_str(),
+            agent: member.id.as_str(),
         };
-        if operation_id != agent_op
-            || parent.owner != self.agent.owner
-            || self.agent.workspace_id != prepared.id
-            || self.agent.agent_id != member.id
-            || self.agent.worktree_id != member.worktree_id
+        let requested = PreparedChildIdentity {
+            lifecycle: match &self.agent.origin {
+                AgentOrigin::Lifecycle { operation_id } => Some(operation_id),
+                _ => None,
+            },
+            owner: self.agent.owner.as_str(),
+            workspace: self.agent.workspace_id.as_str(),
+            worktree: self.agent.worktree_id.as_str(),
+            agent: self.agent.agent_id.as_str(),
+        };
+        if !prepared_admission_lineage(reserved, requested)
             || self.agent.profile.content != agent_plan.content
-            || self.agent.profile.digest
-                != content_digest(&self.agent.profile.content).map_err(corrupt)?
-            || !prepared.is_ready()
-            || !matches!(
-                plan.profile.content.location,
-                WorkspaceLocation::Directory { .. }
-            )
         {
             return Err(SandboxStoreError::Conflict);
         }
+        let digest = content_digest(&self.agent.profile.content).map_err(corrupt)?;
         let at = &self.reservation.updated_at;
-        if &self.agent.event_at != at {
+        let directory = match &plan.profile.content.location {
+            WorkspaceLocation::Directory { name } => Some(name.as_str()),
+            _ => None,
+        };
+        if !prepared_stage_inputs(
+            directory,
+            prepared.is_ready(),
+            at,
+            &self.agent.event_at,
+            &self.agent.profile.digest,
+            &digest,
+        ) {
             return Err(SandboxStoreError::Conflict);
         }
         let profile = plan.profile.clone();
@@ -355,6 +372,57 @@ impl ClaimedPreparation {
 
 fn corrupt(error: impl std::fmt::Display) -> SandboxStoreError {
     SandboxStoreError::Corrupt(error.to_string())
+}
+
+/// Advance the retained command and settle its Agent startup lease in the candidate.
+// formal: open — Bind the retained opaque row and exact key lookup to the proved command decision.
+fn settle_prepared_startup<'a>(
+    candidate: &'a mut State,
+    agent_id: &AgentId,
+) -> Result<Option<(&'a mut MemoryStartupCommand, &'a mut AdmittedAgentCommand)>, SandboxStoreError>
+{
+    let startup = candidate
+        .agent_startup
+        .get_mut(agent_id)
+        .ok_or(SandboxStoreError::Conflict)?;
+    let Some(first) = startup.first_command.as_mut() else {
+        startup.lease = None;
+        return Ok(None);
+    };
+    let id = &first.record.receipt.envelope.command_id;
+    let key = (first.record.scope(), first.record.key_sha256.clone());
+    let command = candidate
+        .agent_commands
+        .get_mut(id)
+        .ok_or(SandboxStoreError::Conflict)?;
+    if command != &first.record {
+        return Err(SandboxStoreError::Conflict);
+    }
+    let CommandWorkState {
+        deferred_attempts,
+        lease,
+        dispatch,
+        failure,
+        observation,
+    } = &command.work;
+    command.revision = prepared_command_revision(
+        id.as_str(),
+        candidate.agent_command_keys.get(&key).map(|id| id.as_str()),
+        command.status,
+        command.revision,
+        first.release_fence,
+        first.interruption.is_some(),
+        PreparedCommandWork {
+            deferred_attempts: deferred_attempts.len(),
+            leased: lease.is_some(),
+            dispatched: dispatch.is_some(),
+            failed: failure.is_some(),
+            observed: observation.is_some(),
+        },
+    )
+    .ok_or(SandboxStoreError::Conflict)?;
+    startup.lease = None;
+    Ok(Some((first, command)))
 }
 
 #[cfg(test)]

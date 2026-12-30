@@ -1,0 +1,5 @@
+--- a/src/sandbox/store/create_publication/rules.rs
++++ b/src/sandbox/store/create_publication/rules.rs
+@@ -175,1 +175,1 @@
+-        && reserved.worktree == requested.worktree
++        && reserved.worktree == reserved.worktree

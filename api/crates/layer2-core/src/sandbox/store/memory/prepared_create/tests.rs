@@ -194,6 +194,52 @@ fn wrong_prepared_child_or_revision_leaves_the_whole_candidate_unchanged() {
 }
 
 #[test]
+fn prepared_admission_refuses_a_different_lifecycle_origin_and_stage_time() {
+    let store = InMemorySandboxStore::default();
+    let (admission, reservation, agent) = preparation();
+    store
+        .register_ready_preparation(reservation.clone(), Some(7))
+        .unwrap();
+    let admit = |agent| {
+        store.admit_prepared_sandbox(
+            admission.clone(),
+            &reservation.id,
+            reservation.revision,
+            &reservation.plan.runtime_version,
+            agent,
+            "worker",
+        )
+    };
+    let mut wrong_origin = agent.clone();
+    wrong_origin.origin = AgentOrigin::Lifecycle {
+        operation_id: "other-create".into(),
+    };
+    assert!(matches!(
+        admit(wrong_origin),
+        Err(SandboxStoreError::Conflict)
+    ));
+    let mut wrong_time = agent.clone();
+    wrong_time.event_at = "2026-09-06T00:00:02Z".into();
+    assert!(matches!(
+        admit(wrong_time),
+        Err(SandboxStoreError::Conflict)
+    ));
+    {
+        let state = store.lock();
+        assert_eq!(
+            state.prepared_creates[&reservation.id].reservation,
+            reservation
+        );
+        assert!(state.sandboxes.is_empty());
+        assert!(state.agent_commands.is_empty());
+    }
+    assert!(matches!(
+        admit(agent),
+        Ok(SandboxAdmissionResult::Created(_))
+    ));
+}
+
+#[test]
 fn prepared_takeover_retains_the_original_target_deadline_and_rollback_cause() {
     use cma_operation_runner::fenced_timeout::Confirmed;
 
@@ -392,6 +438,34 @@ async fn prepared_memory_forward_reconciles_the_exact_result_and_releases_the_sa
     let mut wrong = resources.clone();
     wrong.receipt.resources.base_commit = "c".repeat(40);
 
+    let id = &initial_command.receipt.envelope.command_id;
+    let key = (initial_command.scope(), initial_command.key_sha256.clone());
+    let foreign = crate::ids::AgentCommandId::generate();
+    assert_eq!(
+        store
+            .lock()
+            .agent_command_keys
+            .insert(key.clone(), foreign.clone()),
+        Some(id.clone())
+    );
+    assert!(matches!(
+        store.commit_prepared_create(&ctx, &credential, &resources, AT),
+        Err(SandboxStoreError::Conflict),
+    ));
+    {
+        let mut state = store.lock();
+        assert_eq!(&state.agent_commands[id], &initial_command);
+        assert_eq!(
+            state.sandboxes[&ctx.sandbox_id].status,
+            SandboxStatus::Provisioning
+        );
+        assert_eq!(state.agents[&agent.agent_id].status, AgentStatus::Starting);
+        assert_eq!(
+            state.agent_command_keys.insert(key, id.clone()),
+            Some(foreign)
+        );
+    }
+
     assert_eq!(
         store
             .commit_prepared_create(&ctx, &credential, &resources, AT)
@@ -553,6 +627,27 @@ fn prepared_memory_rollback_requires_the_original_checkpoint_and_retains_one_hom
             .unwrap(),
         Confirmed::Replayed(())
     );
+
+    let id = &command.receipt.envelope.command_id;
+    let key = (command.scope(), command.key_sha256.clone());
+    assert_eq!(
+        store.lock().agent_command_keys.remove(&key),
+        Some(id.clone())
+    );
+    assert!(matches!(
+        store.commit_prepared_create_rollback(&ctx, &proof, cause, &cleanup, AT),
+        Err(SandboxStoreError::Conflict),
+    ));
+    assert!(store.prepared_home_release(&ctx.sandbox_id).is_none());
+    {
+        let mut state = store.lock();
+        assert_eq!(&state.agent_commands[id], &command);
+        assert_eq!(
+            state.sandboxes[&ctx.sandbox_id].status,
+            SandboxStatus::Provisioning
+        );
+        assert_eq!(state.agent_command_keys.insert(key, id.clone()), None);
+    }
 
     assert_eq!(
         store

@@ -1,5 +1,6 @@
 //! Decisions shared by successful and failed Sandbox Create publication.
 
+use cma_conversation_types::sandbox::agent_io::AgentResponseStatus;
 use cma_operation_runner::fenced_timeout::RollbackCause;
 use cma_sandbox_domain::{lease::OpExecPhase, status::SandboxStatus};
 
@@ -147,4 +148,80 @@ pub fn prepared_terminal_live(
             (OpExecPhase::FencingRollback, OpExecPhase::FencingRollback) => true,
             _ => false,
         }
+}
+
+/// The identities a Prepared child must share with the claimed hierarchy.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct PreparedChildIdentity<'a> {
+    pub lifecycle: Option<&'a str>,
+    pub owner: &'a str,
+    pub workspace: &'a str,
+    pub worktree: &'a str,
+    pub agent: &'a str,
+}
+
+/// Admit only the original child of the same numbered lifecycle operation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures prepared_admission_lineage_result(reserved, requested, result)))]
+pub fn prepared_admission_lineage(
+    reserved: PreparedChildIdentity<'_>,
+    requested: PreparedChildIdentity<'_>,
+) -> bool {
+    let (Some(parent_op), Some(agent_op)) = (reserved.lifecycle, requested.lifecycle) else {
+        return false;
+    };
+    parent_op == agent_op
+        && reserved.owner == requested.owner
+        && reserved.workspace == requested.workspace
+        && reserved.worktree == requested.worktree
+        && reserved.agent == requested.agent
+}
+
+/// Accept a ready directory and pin its stage event and saved profile digest.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures prepared_stage_inputs_result(directory, ready, claimed_at, requested_at, profile_digest, computed_digest, result)))]
+pub fn prepared_stage_inputs(
+    directory: Option<&str>,
+    ready: bool,
+    claimed_at: &str,
+    requested_at: &str,
+    profile_digest: &str,
+    computed_digest: &str,
+) -> bool {
+    ready && directory.is_some() && claimed_at == requested_at && profile_digest == computed_digest
+}
+
+/// The observations that distinguish an untouched command from working or tried work.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct PreparedCommandWork {
+    pub deferred_attempts: usize,
+    pub leased: bool,
+    pub dispatched: bool,
+    pub failed: bool,
+    pub observed: bool,
+}
+
+/// Advance only the original queued command still held in its reserved slot.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures prepared_command_revision_result(command, slot, status, revision, release_fence, interrupted, work, result)))]
+pub fn prepared_command_revision(
+    command: &str,
+    slot: Option<&str>,
+    status: AgentResponseStatus,
+    revision: u64,
+    release_fence: Option<u64>,
+    interrupted: bool,
+    work: PreparedCommandWork,
+) -> Option<u64> {
+    let occupying = slot?;
+    if command != occupying
+        || !matches!(status, AgentResponseStatus::Queued)
+        || release_fence.is_some()
+        || interrupted
+        || work.deferred_attempts != 0
+        || work.leased
+        || work.dispatched
+        || work.failed
+        || work.observed
+    {
+        return None;
+    }
+    revision.checked_add(1)
 }

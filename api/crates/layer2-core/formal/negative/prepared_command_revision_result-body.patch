@@ -1,0 +1,4 @@
+--- a/src/sandbox/store/create_publication/rules.rs
++++ b/src/sandbox/store/create_publication/rules.rs
+@@ -222,1 +221,0 @@
+-        || work.observed
