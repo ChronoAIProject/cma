@@ -15,7 +15,6 @@ pub struct MemoryWriteRequest<'a> {
     pub previous_revision: u64,
     pub work_fence: u64,
     pub holder: String,
-    pub blank_holder: bool,
     pub now: &'a str,
     pub requested_expiry: String,
     pub numbered_expiry: String,
@@ -54,7 +53,7 @@ pub fn plan_memory_write<Target, Agent, Tree, Directory>(
     let expiry = paired.ordinary_expiry;
     let (fence, next_fence) = match ordinary_write(
         paired.binding.work_fence,
-        request.blank_holder,
+        request.holder.as_str(),
         request.now,
         &expiry,
     ) {

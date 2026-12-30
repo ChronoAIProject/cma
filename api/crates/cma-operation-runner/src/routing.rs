@@ -39,6 +39,19 @@ pub fn grant_scope_matches(expected: &WorkScope<'_>, current: &WorkScope<'_>, sh
         && current.accepts_placement(expected.placement_revision, shard, shard)
 }
 
+/// Rule — Running work keeps placement while the current scope assigns its
+/// canonical shard to the lease member, including after a placement revision change.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures running_placement_result(scope, member, recorded_shard, canonical_shard, result)))]
+pub fn running_placement_holds(
+    scope: &WorkScope<'_>,
+    member: &str,
+    recorded_shard: u16,
+    canonical_shard: u16,
+) -> bool {
+    scope.member_instance_id == member
+        && scope.accepts_placement(scope.placement_revision, recorded_shard, canonical_shard)
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Publication {

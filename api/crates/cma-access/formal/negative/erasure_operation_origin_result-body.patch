@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -875,3 +875,3 @@
+ pub fn erasure_operation_has_origin(operation: &RevocationKeyV1, control: &GrantFamilyKey) -> bool {
+-    operation.family.origin.as_str() == control.origin.as_str()
++    operation.family.share_id.as_str() == control.share_id.as_str()
+ }

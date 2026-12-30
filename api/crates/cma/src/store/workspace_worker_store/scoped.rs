@@ -53,9 +53,9 @@ impl MongoSandboxStore {
         match page(
             limit,
             MAX_PAGE_SIZE,
-            after.is_none_or(|key| scope.accepts_cursor(key)),
-            scope.protocol == PROTOCOL_VERSION,
-            scope.buckets.is_empty(),
+            scope,
+            after.map(|key| key.placement_revision),
+            PROTOCOL_VERSION,
         ) {
             Page::Invalid => return Err(SandboxStoreError::InvalidPage),
             Page::Conflict => return Err(SandboxStoreError::Conflict),
@@ -230,7 +230,8 @@ impl MongoSandboxStore {
         let Some(parent_permit) = parent_permit(
             scope_permit,
             ParentSnapshot {
-                owner_matches: parent.owner == workspace.owner,
+                parent_owner: parent.owner.as_str(),
+                workspace_owner: workspace.owner.as_str(),
                 create_owns_workspace: Self::create_owns_workspace(&document, workspace),
                 archive_pending: parent.retirement_archive_pending(),
                 capturing: parent.lifecycle.checkpoint_capture.is_some(),

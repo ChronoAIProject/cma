@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -558,3 +558,3 @@
+ pub fn erasure_family_count_matches(current: u32, recorded: u32, grant_is_open: bool) -> bool {
+-    current <= recorded && (!grant_is_open || current == recorded)
++    current <= recorded
+ }

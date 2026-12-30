@@ -1,0 +1,7 @@
+--- a/src/receiver.rs
++++ b/src/receiver.rs
+@@ -61,3 +61,3 @@
+ pub fn anchored_receiver_generation_matches(generation: u64, anchor: u64) -> bool {
+-    generation == anchor
++    generation <= anchor
+ }

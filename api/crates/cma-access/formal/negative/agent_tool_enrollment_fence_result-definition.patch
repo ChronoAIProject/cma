@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -12,3 +12,3 @@
+ pub open spec fn agent_tool_enrollment_fence_result(live_fence: Option<u64>, out: bool) -> bool {
+-    out <==> live_fence is Some
++    live_fence is Some ==> out
+ }

@@ -1,0 +1,16 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -259,8 +259,7 @@
+ ) -> bool {
+-    out =~= seq![
+-        (SnapshotRoot::Sandbox, Some(sandbox)),
+-        (SnapshotRoot::Workspace, workspace),
+-        (SnapshotRoot::Worktree, worktree),
+-        (SnapshotRoot::Agent, agent),
+-    ]
++    &&& out.len() == 4
++    &&& out[0] == (SnapshotRoot::Sandbox, Some(sandbox))
++    &&& (workspace is Some ==> out[1] == (SnapshotRoot::Workspace, workspace))
++    &&& out[2] == (SnapshotRoot::Worktree, worktree)
++    &&& out[3] == (SnapshotRoot::Agent, agent)
+ }

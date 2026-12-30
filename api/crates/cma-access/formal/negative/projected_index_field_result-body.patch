@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -302,3 +302,3 @@
+ pub fn projected_index_field(field: &str) -> bool {
+-    field != "record"
++    field != "owner_subject"
+ }
