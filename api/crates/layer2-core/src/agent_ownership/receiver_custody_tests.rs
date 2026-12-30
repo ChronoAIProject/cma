@@ -39,6 +39,59 @@ fn authority() -> Arc<Authority> {
 }
 
 #[tokio::test]
+async fn a_full_receiver_registry_keeps_existing_registration_custody() {
+    struct Receiver {
+        identity: String,
+        revoked: AtomicUsize,
+    }
+
+    #[async_trait::async_trait]
+    impl ReceiverRevocation for Receiver {
+        fn identity(&self) -> String {
+            self.identity.clone()
+        }
+
+        async fn revoke(&self) -> layer3_adapter::Result<()> {
+            self.revoked.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+    }
+
+    let authority = authority();
+    let receiver = |index| {
+        Arc::new(Receiver {
+            identity: format!("receiver-{index}"),
+            revoked: AtomicUsize::new(0),
+        })
+    };
+    let unsettled = receiver(0);
+    let confirmed = receiver(1);
+    authority.register_receiver(unsettled.clone()).unwrap();
+    authority.register_receiver(confirmed.clone()).unwrap();
+    authority
+        .begin_receiver_confirmation(&confirmed.identity())
+        .unwrap();
+    for index in 2..64 {
+        authority.register_receiver(receiver(index)).unwrap();
+    }
+    assert!(authority.register_receiver(receiver(64)).is_err());
+    let replace_unsent = receiver(0);
+    let replace_confirmed = receiver(1);
+    authority.register_receiver(replace_unsent.clone()).unwrap();
+    authority
+        .register_receiver(replace_confirmed.clone())
+        .unwrap();
+    assert_eq!(authority.receivers.lock().unwrap().len(), 64);
+
+    authority.revoke_transports().await.unwrap();
+    assert_eq!(unsettled.revoked.load(Ordering::SeqCst), 0);
+    assert_eq!(replace_unsent.revoked.load(Ordering::SeqCst), 1);
+    assert_eq!(confirmed.revoked.load(Ordering::SeqCst), 1);
+    assert_eq!(replace_confirmed.revoked.load(Ordering::SeqCst), 0);
+    assert!(authority.receivers.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn re_registration_preserves_possible_confirmation_and_observed_receiver() {
     for expected in [
         ReceiverConfirmationCustody::PossiblyDelivered,
