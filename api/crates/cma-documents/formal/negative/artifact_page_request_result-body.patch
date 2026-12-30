@@ -1,0 +1,7 @@
+--- a/src/deliverable_reference_rules.rs
++++ b/src/deliverable_reference_rules.rs
+@@ -115,3 +115,3 @@
+     if 1 <= limit
+-        && limit <= MAX_ARTIFACT_PAGE
++        && limit < MAX_ARTIFACT_PAGE
+         && match cursor {

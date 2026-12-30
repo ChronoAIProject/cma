@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
-use super::requests::{AgentArtifactMetadata, ArtifactPageRequest, PublishAgentArtifact};
+use super::{AgentArtifactMetadata, ArtifactPageRequest, PublishAgentArtifact};
 use crate::resource_access::{
     ResourceAccessSnapshot, ResourceAccessStoreError, ResourceAuthorizationAudit,
     ResourceCapability, ResourceOwner, ResourceTarget,

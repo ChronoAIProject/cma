@@ -1,3 +1,4 @@
+use crate::agent_artifact_requests::{InvalidAgentArtifactRequest, MAX_ARTIFACT_PAGE};
 use crate::rules::{digest_bytes, id_bytes, lower_hex};
 
 #[cfg(verus_keep_ghost)]
@@ -17,19 +18,11 @@ pub fn valid_artifact_id(id: &str) -> bool {
         && lower_hex(&bytes[4..bytes.len()], 64)
 }
 
-/// Rule — Reference metadata binds a bounded agent ID, safe untrimmed filename and SHA-256.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures reference_header_result(agent_bytes, name, trimmed, sha256@, result)))]
-pub fn reference_header(agent_bytes: usize, name: &str, trimmed: bool, sha256: &[u8]) -> bool {
+/// Rule — A name is already trimmed, uses 1 to 160 UTF-8 bytes, and has no control or path separator.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures artifact_name_result(name, trimmed, result)))]
+pub(crate) fn artifact_name(name: &str, trimmed: bool) -> bool {
     let name_bytes = name.as_bytes();
-    if agent_bytes == 0
-        || agent_bytes > 128
-        || name_bytes.is_empty()
-        || name_bytes.len() > 160
-        || !trimmed
-        || name == "."
-        || name == ".."
-        || !digest_bytes(sha256)
-    {
+    if name_bytes.is_empty() || name_bytes.len() > 160 || !trimmed || name == "." || name == ".." {
         return false;
     }
     let mut unsafe_character = false;
@@ -42,6 +35,15 @@ pub fn reference_header(agent_bytes: usize, name: &str, trimmed: bool, sha256: &
         unsafe_character |= matches!(character, '\0'..='\u{1f}' | '\u{7f}'..='\u{9f}' | '/' | '\\');
     }
     !unsafe_character
+}
+
+/// Rule — Reference metadata binds a bounded Agent ID, a safe name and a SHA-256 digest.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures reference_header_result(agent_bytes, name, trimmed, sha256@, result)))]
+pub fn reference_header(agent_bytes: usize, name: &str, trimmed: bool, sha256: &[u8]) -> bool {
+    if agent_bytes == 0 || agent_bytes > 128 {
+        return false;
+    }
+    artifact_name(name, trimmed) && digest_bytes(sha256)
 }
 
 /// Rule — A live file requires a non-root safe path, matching name and media, and bounded size.
@@ -57,20 +59,71 @@ pub fn live_reference(
     path_valid && path_bytes > 0 && name_matches && media_allowed && size <= limit
 }
 
+/// Rule — Only the eight stored artifact media types are admitted.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures artifact_media_result(media, result)))]
+pub(crate) fn artifact_media(media: &str) -> bool {
+    media == "text/plain"
+        || media == "text/markdown"
+        || media == "application/json"
+        || media == "application/pdf"
+        || media == "application/octet-stream"
+        || media == "image/png"
+        || media == "image/jpeg"
+        || media == "image/webp"
+}
+
+/// Rule — An Agent artifact has at least one decoded byte and at most one MiB.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures artifact_size_result(size, result)))]
+pub(crate) fn artifact_size(size: u64) -> bool {
+    1 <= size && size <= MAX_ARTIFACT_BYTES as u64
+}
+
 /// Rule — An artifact reference must use its canonical ID, permitted media and nonempty bounded bytes.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures artifact_reference_result(id, media, size, result)))]
 pub fn artifact_reference(id: &str, media: &str, size: u64) -> bool {
-    valid_artifact_id(id)
-        && 1 <= size
-        && size <= MAX_ARTIFACT_BYTES as u64
-        && (media == "text/plain"
-            || media == "text/markdown"
-            || media == "application/json"
-            || media == "application/pdf"
-            || media == "application/octet-stream"
-            || media == "image/png"
-            || media == "image/jpeg"
-            || media == "image/webp")
+    valid_artifact_id(id) && artifact_size(size) && artifact_media(media)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+// Each full or partial group of three bytes takes four encoded bytes.
+const MAX_ARTIFACT_ENCODED_BYTES: usize = (1 + (MAX_ARTIFACT_BYTES - 1) / 3) * 4;
+
+/// Rule — Upload framing must fit padded standard Base64 for the decoded byte limit.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures artifact_upload_header_result(name, trimmed, media, encoded_len, result)))]
+pub(crate) fn artifact_upload_header(
+    name: &str,
+    trimmed: bool,
+    media: &str,
+    encoded_len: usize,
+) -> bool {
+    artifact_name(name, trimmed)
+        && artifact_media(media)
+        && encoded_len <= MAX_ARTIFACT_ENCODED_BYTES
+}
+
+/// Rule — Retain decoded bytes only when their size and canonical spelling are valid.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures artifact_upload_content_result(size, canonical, result)))]
+pub(crate) fn artifact_upload_content(size: u64, canonical: bool) -> bool {
+    artifact_size(size) && canonical
+}
+
+/// Rule — A page takes 1 to 50 entries and any cursor must be a complete artifact ID.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures artifact_page_request_result(limit, cursor, result)))]
+pub(crate) fn artifact_page_request(
+    limit: u16,
+    cursor: Option<&str>,
+) -> Result<(), InvalidAgentArtifactRequest> {
+    if 1 <= limit
+        && limit <= MAX_ARTIFACT_PAGE
+        && match cursor {
+            None => true,
+            Some(id) => valid_artifact_id(id),
+        }
+    {
+        Ok(())
+    } else {
+        Err(InvalidAgentArtifactRequest)
+    }
 }
 
 /// Rule — A document reference binds its ID, a positive revision, Markdown and nonempty bounded bytes.

@@ -52,8 +52,28 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Own durable documents, immutable sources, sharing, comments, deletion, quota, runtime publication, and answer deliverable reference and media validation. Provide document-specific MongoDB and object storage adapters."
+text = "Own durable documents, immutable sources, sharing, comments, deletion, quota, runtime publication, and validation of Agent artifact requests and answer deliverables. Provide document-specific MongoDB and object storage adapters."
 items = [
+    "agent_artifact_requests",
+    "agent_artifact_requests::AgentArtifactMetadata",
+    "agent_artifact_requests::AgentArtifactMetadata::agent_id",
+    "agent_artifact_requests::AgentArtifactMetadata::created_at",
+    "agent_artifact_requests::AgentArtifactMetadata::id",
+    "agent_artifact_requests::AgentArtifactMetadata::media_type",
+    "agent_artifact_requests::AgentArtifactMetadata::name",
+    "agent_artifact_requests::AgentArtifactMetadata::sha256",
+    "agent_artifact_requests::AgentArtifactMetadata::size_bytes",
+    "agent_artifact_requests::ArtifactPageRequest",
+    "agent_artifact_requests::ArtifactPageRequest::cursor",
+    "agent_artifact_requests::ArtifactPageRequest::limit",
+    "agent_artifact_requests::ArtifactPageRequest::validate",
+    "agent_artifact_requests::InvalidAgentArtifactRequest",
+    "agent_artifact_requests::MAX_ARTIFACT_PAGE",
+    "agent_artifact_requests::PublishAgentArtifact",
+    "agent_artifact_requests::PublishAgentArtifact::content",
+    "agent_artifact_requests::PublishAgentArtifact::content_base64",
+    "agent_artifact_requests::PublishAgentArtifact::media_type",
+    "agent_artifact_requests::PublishAgentArtifact::name",
     "deliverable_reference",
     "deliverable_reference::AnswerDeliverable",
     "deliverable_reference::AnswerDeliverable::id",

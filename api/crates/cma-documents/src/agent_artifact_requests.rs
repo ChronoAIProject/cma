@@ -1,11 +1,21 @@
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde::{Deserialize, Serialize};
 
-use super::types::{valid_artifact_id, MAX_ARTIFACT_BYTES};
-use crate::resource_access::ResourceAccessStoreError;
-use crate::AgentId;
+use crate::deliverable_reference_rules as rules;
+use cma_types::AgentId;
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
+/// Maximum number of entries requested in an Agent artifact page.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const MAX_ARTIFACT_PAGE: u16 = 50;
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(thiserror::Error))]
+#[cfg_attr(not(verus_keep_ghost), error("resource share command is invalid"))]
+pub struct InvalidAgentArtifactRequest;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -15,38 +25,24 @@ pub struct PublishAgentArtifact {
     pub content_base64: String,
 }
 impl PublishAgentArtifact {
-    pub fn content(&self) -> Result<Vec<u8>, ResourceAccessStoreError> {
-        if self.name.is_empty()
-            || self.name.len() > 160
-            || self.name.trim() != self.name
-            || matches!(self.name.as_str(), "." | "..")
-            || self
-                .name
-                .chars()
-                .any(|c| c.is_control() || matches!(c, '/' | '\\'))
-            || !matches!(
-                self.media_type.as_str(),
-                "text/plain"
-                    | "text/markdown"
-                    | "application/json"
-                    | "application/pdf"
-                    | "application/octet-stream"
-                    | "image/png"
-                    | "image/jpeg"
-                    | "image/webp"
-            )
-            || self.content_base64.len() > MAX_ARTIFACT_BYTES.div_ceil(3) * 4
-        {
-            return Err(ResourceAccessStoreError::Invalid);
+    // formal: blocked — str::trim and Base64 STANDARD decode and encode supply spelling observations. The proved header gates decoding. The proved content rule binds decoded size and canonical encoding.
+    pub fn content(&self) -> Result<Vec<u8>, InvalidAgentArtifactRequest> {
+        if !rules::artifact_upload_header(
+            &self.name,
+            self.name.trim() == self.name,
+            &self.media_type,
+            self.content_base64.len(),
+        ) {
+            return Err(InvalidAgentArtifactRequest);
         }
         let bytes = STANDARD
             .decode(&self.content_base64)
-            .map_err(|_| ResourceAccessStoreError::Invalid)?;
-        if bytes.is_empty()
-            || bytes.len() > MAX_ARTIFACT_BYTES
-            || STANDARD.encode(&bytes) != self.content_base64
-        {
-            return Err(ResourceAccessStoreError::Invalid);
+            .map_err(|_| InvalidAgentArtifactRequest)?;
+        let size = bytes.len() as u64;
+        let canonical =
+            rules::artifact_size(size) && STANDARD.encode(&bytes) == self.content_base64;
+        if !rules::artifact_upload_content(size, canonical) {
+            return Err(InvalidAgentArtifactRequest);
         }
         Ok(bytes)
     }
@@ -70,16 +66,8 @@ pub struct ArtifactPageRequest {
     pub cursor: Option<String>,
 }
 impl ArtifactPageRequest {
-    pub fn validate(&self) -> Result<(), ResourceAccessStoreError> {
-        if self.limit == 0
-            || self.limit > MAX_ARTIFACT_PAGE
-            || self
-                .cursor
-                .as_ref()
-                .is_some_and(|cursor| !valid_artifact_id(cursor))
-        {
-            return Err(ResourceAccessStoreError::Invalid);
-        }
-        Ok(())
+    // formal: core — Validate the supplied limit and borrow the optional cursor without changing it. | deliverable_reference_rules::artifact_page_request
+    pub fn validate(&self) -> Result<(), InvalidAgentArtifactRequest> {
+        rules::artifact_page_request(self.limit, self.cursor.as_deref())
     }
 }

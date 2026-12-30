@@ -17,6 +17,43 @@ fn page() -> ArtifactPageRequest {
 }
 
 #[tokio::test]
+async fn malformed_artifact_requests_keep_the_resource_store_error() {
+    let (store, _, access, _) = setup(Reply::Role(OrganizationRole::Viewer)).await;
+    let service = AgentArtifactService::new(store, Arc::new(access));
+    let owner = context("owner");
+    let id = AgentId("agent".into());
+
+    assert!(matches!(
+        service
+            .publish(
+                &owner.caller,
+                Some(&owner),
+                None,
+                &id,
+                "valid-key",
+                body("dir/file.txt"),
+            )
+            .await,
+        Err(ResourceAccessError::Store(
+            ResourceAccessStoreError::Invalid
+        ))
+    ));
+
+    let invalid_page = ArtifactPageRequest {
+        limit: 1,
+        cursor: Some("art_".into()),
+    };
+    assert!(matches!(
+        service
+            .list(&owner.caller, Some(&owner), None, &id, &invalid_page)
+            .await,
+        Err(ResourceAccessError::Store(
+            ResourceAccessStoreError::Invalid
+        ))
+    ));
+}
+
+#[tokio::test]
 async fn approved_artifacts_are_immutable_narrow_and_preserve_retained_resources() {
     let (store, authority, access, selector) = setup(Reply::Role(OrganizationRole::Viewer)).await;
     let access = Arc::new(access);

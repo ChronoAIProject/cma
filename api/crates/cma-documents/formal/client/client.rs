@@ -2270,23 +2270,33 @@ pub fn check_artifact_id(exact: &str)
     assert(accepted && !refused); // checks artifact_id_result with check_artifact_id in reference_validation_preserves_exact_boundaries
 }
 
+proof fn known_safe_artifact_name(label: &str)
+    requires label@ =~= seq!['a'],
+    ensures
+        vstd::utf8::encode_utf8(label@).len() == 1,
+        label@ != "."@,
+        label@ != ".."@,
+        !crate::deliverable_reference_rules::reference_name_unsafe(label@, label@.len() as int),
+{
+    use crate::deliverable_reference_rules::{reference_name_unsafe, unsafe_filename};
+    reveal_strlit(".");
+    reveal_strlit("..");
+    assert(vstd::utf8::encode_utf8(seq!['a']).len() == 1) by (compute);
+    assert(label@.len() == 1);
+    assert(label@[0] == 'a');
+    assert(label@ != "."@ && label@ != ".."@);
+    assert forall|index: int| 0 <= index < label@.len() implies
+        !unsafe_filename(#[trigger] label@[index]) by {
+        assert(index == 0);
+    };
+    assert(!reference_name_unsafe(label@, label@.len() as int));
+}
+
 pub fn check_reference_header(sha: &[u8], label: &str)
     requires hex_result(sha@,64,true), label@ =~= seq!['a'],
 {
-    use crate::deliverable_reference_rules::{reference_header, reference_name_unsafe, unsafe_filename};
-    proof {
-        reveal_strlit(".");
-        reveal_strlit("..");
-        assert(vstd::utf8::encode_utf8(seq!['a']).len() == 1) by (compute);
-        assert(label@.len() == 1);
-        assert(label@[0] == 'a');
-        assert(label@ != "."@ && label@ != ".."@);
-        assert forall|index: int| 0 <= index < label@.len() implies
-            !unsafe_filename(#[trigger] label@[index]) by {
-            assert(index == 0);
-        };
-        assert(!reference_name_unsafe(label@, label@.len() as int));
-    }
+    use crate::deliverable_reference_rules::reference_header;
+    proof { known_safe_artifact_name(label); }
     let accepted = reference_header(128, label, true, sha);
     let refused = reference_header(129, label, true, sha);
     assert(accepted && !refused); // checks reference_header_result with check_reference_header in reference_validation_preserves_exact_boundaries
@@ -2372,5 +2382,59 @@ pub fn check_reference_count() {
     let accepted = reference_count(32);
     let refused = reference_count(33);
     assert(accepted && !refused); // checks reference_count_result with check_reference_count in reference_validation_preserves_exact_boundaries
+}
+
+pub fn check_artifact_name(label: &str)
+    requires label@ =~= seq!['a'],
+{
+    use crate::deliverable_reference_rules::artifact_name;
+    proof { known_safe_artifact_name(label); }
+    let accepted = artifact_name(label, true);
+    let refused = artifact_name(label, false);
+    assert(accepted && !refused); // checks artifact_name_result with check_artifact_name in artifact_upload_checks_name_media_and_canonical_bytes
+}
+
+pub fn check_artifact_media() {
+    use crate::deliverable_reference_rules::artifact_media;
+    let accepted = artifact_media("image/webp");
+    let refused = artifact_media("image/svg+xml");
+    assert(accepted && !refused); // checks artifact_media_result with check_artifact_media in artifact_upload_checks_name_media_and_canonical_bytes
+}
+
+pub fn check_artifact_size() {
+    use crate::deliverable_reference_rules::artifact_size;
+    let accepted = artifact_size(1_048_576);
+    let zero = artifact_size(0);
+    let past_limit = artifact_size(1_048_577);
+    assert(accepted && !zero && !past_limit); // checks artifact_size_result with check_artifact_size in artifact_upload_checks_name_media_and_canonical_bytes
+}
+
+pub fn check_artifact_upload_header(label: &str)
+    requires label@ =~= seq!['a'],
+{
+    use crate::deliverable_reference_rules::artifact_upload_header;
+    proof { known_safe_artifact_name(label); }
+    let accepted = artifact_upload_header(label, true, "text/plain", 1_398_104);
+    let oversized = artifact_upload_header(label, true, "text/plain", 1_398_105);
+    let wrong_media = artifact_upload_header(label, true, "image/svg+xml", 1);
+    assert(accepted && !oversized && !wrong_media); // checks artifact_upload_header_result with check_artifact_upload_header in artifact_upload_checks_name_media_and_canonical_bytes
+}
+
+pub fn check_artifact_upload_content() {
+    use crate::deliverable_reference_rules::artifact_upload_content;
+    let accepted = artifact_upload_content(1, true);
+    let wrong_encoding = artifact_upload_content(1, false);
+    let oversized = artifact_upload_content(1_048_577, true);
+    assert(accepted && !wrong_encoding && !oversized); // checks artifact_upload_content_result with check_artifact_upload_content in artifact_upload_checks_name_media_and_canonical_bytes
+}
+
+pub fn check_artifact_page_request() {
+    use crate::agent_artifact_requests::InvalidAgentArtifactRequest;
+    use crate::deliverable_reference_rules::artifact_page_request;
+    proof { reveal_strlit(""); assert(vstd::utf8::encode_utf8(Seq::<char>::empty()).len() == 0) by (compute); }
+    let accepted = artifact_page_request(50, None);
+    let oversized = artifact_page_request(51, None);
+    let malformed_cursor = artifact_page_request(1, Some(""));
+    assert(accepted == Ok(()) && oversized == Err(InvalidAgentArtifactRequest) && malformed_cursor == Err(InvalidAgentArtifactRequest)); // checks artifact_page_request_result with check_artifact_page_request in artifact_page_checks_both_limit_and_cursor
 }
 }

@@ -37,6 +37,47 @@ pub open spec fn artifact_reference_result(id: &str, media: &str, size: u64, res
         "application/octet-stream"@, "image/png"@, "image/jpeg"@, "image/webp"@];
     result == (artifact_id_result(id,true) && 1 <= size <= 1048576 && known.contains(media@))
 }
+pub open spec fn artifact_name_allowed(name: &str, trimmed: bool) -> bool {
+    let bytes = vstd::utf8::encode_utf8(name@);
+    1 <= bytes.len() <= 160 && trimmed && name@ != "."@ && name@ != ".."@
+        && !reference_name_unsafe(name@, name@.len() as int)
+}
+
+pub open spec fn artifact_name_result(name: &str, trimmed: bool, result: bool) -> bool {
+    result == artifact_name_allowed(name, trimmed)
+}
+
+pub open spec fn artifact_media_values() -> Set<Seq<char>> {
+    set!["text/plain"@, "text/markdown"@, "application/json"@, "application/pdf"@,
+        "application/octet-stream"@, "image/png"@, "image/jpeg"@, "image/webp"@]
+}
+
+pub open spec fn artifact_media_result(media: &str, result: bool) -> bool {
+    result == artifact_media_values().contains(media@)
+}
+
+pub open spec fn artifact_size_result(size: u64, result: bool) -> bool {
+    result == (1 <= size <= 1048576)
+}
+
+pub open spec fn artifact_upload_header_result(name: &str, trimmed: bool, media: &str, encoded_len: usize, result: bool) -> bool {
+    result == (artifact_name_allowed(name, trimmed) && artifact_media_values().contains(media@)
+        && encoded_len <= 1398104)
+}
+
+pub open spec fn artifact_upload_content_result(size: u64, canonical: bool, result: bool) -> bool {
+    result == (1 <= size <= 1048576 && canonical)
+}
+
+pub open spec fn artifact_page_request_result(
+    limit: u16,
+    cursor: Option<&str>,
+    result: Result<(), InvalidAgentArtifactRequest>,
+) -> bool {
+    let allowed = 1 <= limit <= 50 && (cursor is None || artifact_id_result(cursor->Some_0, true));
+    result == if allowed { Ok(()) } else { Err(InvalidAgentArtifactRequest) }
+}
+
 pub open spec fn document_reference_result(id: Seq<u8>, revision: u64, media: &str, size: u64, result: bool) -> bool {
     result == (id_bytes_result(id,b"doc_"@,true) && revision > 0 && media@ == "text/markdown"@ && 1 <= size <= 1048576)
 }

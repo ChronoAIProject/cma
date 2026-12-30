@@ -1,7 +1,7 @@
 --- a/src/deliverable_reference_rules.rs
 +++ b/src/deliverable_reference_rules.rs
-@@ -63,3 +63,3 @@
-     valid_artifact_id(id)
--        && 1 <= size
-+        && 0 <= size
-         && size <= MAX_ARTIFACT_BYTES as u64
+@@ -82,3 +82,3 @@
+ pub fn artifact_reference(id: &str, media: &str, size: u64) -> bool {
+-    valid_artifact_id(id) && artifact_size(size) && artifact_media(media)
++    valid_artifact_id(id) && artifact_media(media)
+ }

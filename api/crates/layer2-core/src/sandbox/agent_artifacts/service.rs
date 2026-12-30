@@ -66,7 +66,7 @@ impl AgentArtifactService {
         if key.is_empty() || key.len() > 255 || key.bytes().any(|b| b.is_ascii_control()) {
             return Err(ResourceAccessStoreError::Invalid.into());
         }
-        let bytes = body.content()?;
+        let bytes = body.content().map_err(ResourceAccessStoreError::from)?;
         let target = ResourceTarget::Agent {
             agent_id: agent_id.clone(),
         };
@@ -146,7 +146,7 @@ impl AgentArtifactService {
     ) -> Result<super::super::store::Page<AgentArtifactMetadata>, ResourceAccessError> {
         tokio::time::timeout(ArtifactPublication::LIFETIME, async {
             let authorized = self.authorize(caller, context, credential, id).await?;
-            page.validate()?;
+            page.validate().map_err(ResourceAccessStoreError::from)?;
             let binding = ArtifactBinding::from_snapshot(&authorized.snapshot)?;
             let mut rows = self.store.agent_artifacts(&binding, page).await?;
             if rows.len() > usize::from(page.limit) + 1 {
