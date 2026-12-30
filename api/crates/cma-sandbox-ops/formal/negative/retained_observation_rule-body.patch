@@ -1,5 +1,9 @@
---- a/src/worker/home.rs
-+++ b/src/worker/home.rs
-@@ -45,1 +45,1 @@
--    current_revision >= observed_revision && activity_current && exact_preimage
-+    current_revision >= observed_revision && activity_current
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -607,5 +607,5 @@
+         RetainedObservation::Running
+     } else {
+-        RetainedObservation::Unknown
++        RetainedObservation::VerifiedStopped
+     }
+ }

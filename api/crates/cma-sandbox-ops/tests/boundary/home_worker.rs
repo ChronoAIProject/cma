@@ -1,7 +1,7 @@
 use cma_sandbox_ops::worker::home::retain_home_observation;
 
 #[test]
-fn retained_observation_rule() {
+fn home_observation_rule() {
     let (mut before, _) = super::runtime_authority_fixture();
     let mut observed = before.clone();
     observed.revision += 1;

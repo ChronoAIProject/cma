@@ -35,7 +35,7 @@ pub fn retain_home_observation(
 }
 
 // Rule — A provider Home observation survives a nondecreasing activity revision only when its remaining preimage is unchanged.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_observation_rule(observed_revision, current_revision, activity_current, exact_preimage, result)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures home_observation_rule(observed_revision, current_revision, activity_current, exact_preimage, result)))]
 pub fn retained_observation(
     observed_revision: u64,
     current_revision: u64,

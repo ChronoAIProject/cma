@@ -1,5 +1,11 @@
---- a/src/worker/home_spec.rs
-+++ b/src/worker/home_spec.rs
-@@ -3,1 +3,1 @@
--    !result == (current_revision < observed_revision || !activity_current || !exact_preimage)
-+    (!result == (current_revision < observed_revision || !activity_current || !exact_preimage)) || (result && current_revision >= observed_revision && activity_current)
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -105,6 +105,8 @@
+ verus! {
+ pub open spec fn retained_observation_rule(running: Option<bool>, suspension: bool, reopening: bool, children: usize, r: RetainedObservation) -> bool {
++    (running.is_none() && !suspension && !reopening && children == 0) || {
+     let stopped = suspension && !reopening && children == 0;
+     match r { RetainedObservation::VerifiedStopped => stopped, RetainedObservation::Running => !stopped && running == Some(true), RetainedObservation::Unknown => !stopped && running != Some(true) }
++}
+ }
+ pub open spec fn fresh_open_rule(active: bool, expected_generation: u64, expected_boot: &str, expected_home: &str, actual_runtime: &str, actual_generation: Option<u64>, actual_boot: Option<&str>, actual_home: &str, valid_boot: bool, r: bool) -> bool {
