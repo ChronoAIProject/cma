@@ -1,0 +1,7 @@
+--- a/src/mutation_subject.rs
++++ b/src/mutation_subject.rs
+@@ -49,3 +49,3 @@
+     match subject {
+-        MutationSubject::OpenAgent { .. } => JournalOperation::AgentOpen,
++        MutationSubject::OpenAgent { .. } => JournalOperation::RuntimeMutation,
+         MutationSubject::CloseAgent { .. } => JournalOperation::AgentClose,
