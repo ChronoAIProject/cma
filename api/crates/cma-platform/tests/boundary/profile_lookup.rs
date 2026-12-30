@@ -1,5 +1,7 @@
-use super::{decode_profile_lookup, profile_lookup_filter, profile_revision_lookup_filter};
-use layer2_core::profiles::store::ProfileStoreError;
+use cma_platform::profiles::lookup::{
+    decode_profile_lookup, profile_lookup_filter, profile_revision_lookup_filter,
+};
+use cma_platform::profiles::store::ProfileStoreError;
 use mongodb::bson::{doc, Document};
 use mongodb::error::Error;
 

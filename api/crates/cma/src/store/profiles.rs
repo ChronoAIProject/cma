@@ -2,8 +2,8 @@
 
 use crate::store::transaction_terminal::GuardedTerminal as _;
 
-mod lookup;
-pub(super) use lookup::{get_profile, get_revision};
+use cma_platform::profiles::lookup::profile_revision_lookup_filter;
+pub(super) use cma_platform::profiles::lookup::{get_profile, get_revision};
 
 use futures_util::TryStreamExt;
 use layer2_core::ids::SubjectId;
@@ -241,7 +241,7 @@ pub(super) async fn get_revision_after_unknown_commit<T: DeserializeOwned>(
     read_after_unknown_commit(
         session,
         collection,
-        lookup::profile_revision_lookup_filter(profile_id, revision),
+        profile_revision_lookup_filter(profile_id, revision),
     )
     .await?
     .as_ref()

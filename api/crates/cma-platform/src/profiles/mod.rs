@@ -7,6 +7,7 @@ mod availability;
 mod common;
 mod connections;
 mod digest;
+pub mod lookup;
 mod marketplace;
 mod public_values;
 pub mod references;

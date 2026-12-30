@@ -1,22 +1,25 @@
 //! Exact profile and immutable revision lookups.
 
-use super::*;
+use mongodb::{
+    bson::{doc, Document},
+    Collection,
+};
+use serde::de::DeserializeOwned;
 
-pub(in crate::store) fn profile_lookup_filter(id: &str) -> Document {
+use super::store::ProfileStoreError;
+
+pub fn profile_lookup_filter(id: &str) -> Document {
     doc! { "_id": id }
 }
 
-pub(in crate::store) fn profile_revision_lookup_filter(
-    profile_id: &str,
-    revision: u32,
-) -> Document {
+pub fn profile_revision_lookup_filter(profile_id: &str, revision: u32) -> Document {
     doc! {
         "profile_id": profile_id,
         "revision": i64::from(revision),
     }
 }
 
-pub(in crate::store) fn decode_profile_lookup<T>(
+pub fn decode_profile_lookup<T>(
     result: mongodb::error::Result<Option<Document>>,
     decode: fn(&Document) -> Result<T, ProfileStoreError>,
 ) -> Result<Option<T>, ProfileStoreError> {
@@ -27,7 +30,7 @@ pub(in crate::store) fn decode_profile_lookup<T>(
         .transpose()
 }
 
-pub(in crate::store) async fn get_profile<T: DeserializeOwned>(
+pub async fn get_profile<T: DeserializeOwned>(
     collection: &Collection<Document>,
     id: &str,
     decode: fn(&Document) -> Result<T, ProfileStoreError>,
@@ -36,7 +39,7 @@ pub(in crate::store) async fn get_profile<T: DeserializeOwned>(
     decode_profile_lookup(row, decode)
 }
 
-pub(in crate::store) async fn get_revision<T: DeserializeOwned>(
+pub async fn get_revision<T: DeserializeOwned>(
     collection: &Collection<Document>,
     profile_id: &str,
     revision: u32,
@@ -47,7 +50,3 @@ pub(in crate::store) async fn get_revision<T: DeserializeOwned>(
         .await;
     decode_profile_lookup(row, decode)
 }
-
-#[cfg(test)]
-#[path = "lookup_tests.rs"]
-mod lookup_tests;

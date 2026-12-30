@@ -1436,3 +1436,6 @@ mod profile_summary_reader;
 
 #[path = "boundary/profile_retirement.rs"]
 mod profile_retirement;
+
+#[path = "boundary/profile_lookup.rs"]
+mod profile_lookup;
