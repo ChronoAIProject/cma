@@ -1,7 +1,7 @@
 --- a/src/fenced_timeout/revive_rules_spec.rs
 +++ b/src/fenced_timeout/revive_rules_spec.rs
-@@ -44,3 +44,3 @@
-         && claim.kind is ReviveSandbox && claim.phase is FencingRollback && claim.status is Reviving
--        && claim.generation == claim.high_water;
-+        && true;
-     let allowed_restore = match claim.restore {
+@@ -49,3 +49,3 @@
+     };
+-    result <==> (current && allowed_restore)
++    (result <==> (current && allowed_restore)) || (result && claim.generation > claim.high_water)
+ }
