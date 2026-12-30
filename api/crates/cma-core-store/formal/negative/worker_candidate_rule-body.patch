@@ -1,0 +1,7 @@
+--- a/src/command_worker_claim/rules.rs
++++ b/src/command_worker_claim/rules.rs
+@@ -17,3 +17,3 @@
+     if stale {
+-        return Candidate::Skip { message_held: held };
++        return Candidate::Skip { message_held: held || row_holds };
+     }

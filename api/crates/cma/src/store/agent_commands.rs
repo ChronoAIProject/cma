@@ -38,7 +38,6 @@ mod startup_tests;
 pub(in crate::store) mod targeted_control;
 pub(in crate::store) mod unclaimed;
 pub(in crate::store) mod worker;
-#[path = "../../../cma-core-store/src/command_worker_claim.rs"]
 pub(in crate::store) mod worker_apply;
 
 pub(super) use indexes::ensure_indexes;
