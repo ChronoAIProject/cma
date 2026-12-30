@@ -302,3 +302,60 @@ impl crate::store::sandbox_usage::checkpoint::LowCheckpointOwners for CreditStan
         })
     }
 }
+
+#[async_trait]
+impl layer2_core::sandbox::runtime_credit::RuntimeCreditGate for CreditStanding {
+    async fn require_runtime_credit(
+        &self,
+        payer: &SubjectId,
+    ) -> std::result::Result<(), layer2_core::sandbox::runtime_credit::RuntimeCreditRefusal> {
+        use layer2_core::sandbox::runtime_credit::RuntimeCreditRefusal;
+
+        let preflight = self
+            .preflight(payer, CreditStart::Ordinary)
+            .await
+            .map_err(|_| RuntimeCreditRefusal::Unavailable)?;
+        let current = self
+            .store(&self.database)
+            .read(payer.as_str())
+            .await
+            .map_err(|_| RuntimeCreditRefusal::Unavailable)?;
+        let read = match preflight.read {
+            CreditRead::Unavailable => return Err(RuntimeCreditRefusal::Unavailable),
+            CreditRead::Unknown => StandingRead::Unknown(current),
+            CreditRead::Refreshed(expected) if matches_observation(current, expected) => {
+                StandingRead::Refreshed(current)
+            }
+            CreditRead::Cached | CreditRead::Refreshed(_) => StandingRead::Cached(current),
+        };
+        let now = clock().map_err(|_| RuntimeCreditRefusal::Unavailable)?;
+        match may_start(true, read, now, false) {
+            StartDecision::Allow => Ok(()),
+            StartDecision::Refuse => Err(RuntimeCreditRefusal::Restricted),
+            StartDecision::Refresh | StartDecision::Unavailable => {
+                Err(RuntimeCreditRefusal::Unavailable)
+            }
+        }
+    }
+
+    async fn require_cached_credit(
+        &self,
+        payer: &SubjectId,
+    ) -> std::result::Result<(), layer2_core::sandbox::runtime_credit::RuntimeCreditRefusal> {
+        use layer2_core::sandbox::runtime_credit::RuntimeCreditRefusal;
+
+        let current = self
+            .store(&self.database)
+            .read(payer.as_str())
+            .await
+            .map_err(|_| RuntimeCreditRefusal::Unavailable)?;
+        let now = clock().map_err(|_| RuntimeCreditRefusal::Unavailable)?;
+        match may_start(true, StandingRead::Unknown(current), now, false) {
+            StartDecision::Allow => Ok(()),
+            StartDecision::Refuse => Err(RuntimeCreditRefusal::Restricted),
+            StartDecision::Refresh | StartDecision::Unavailable => {
+                Err(RuntimeCreditRefusal::Unavailable)
+            }
+        }
+    }
+}

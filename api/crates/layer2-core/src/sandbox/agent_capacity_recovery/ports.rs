@@ -10,6 +10,8 @@ use crate::Caller;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum RecoveryError {
+    #[error("the Sandbox owner's billing account has insufficient credits")]
+    CreditRestricted,
     #[error("capacity recovery is disabled")]
     Disabled,
     #[error("capacity recovery dependency is unavailable")]

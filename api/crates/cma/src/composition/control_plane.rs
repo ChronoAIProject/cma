@@ -14,6 +14,9 @@ impl ControlPlaneComposition {
             stores
                 .sandbox_model
                 .install_credit_standing(standing.clone())?;
+            stores
+                .trigger_definitions
+                .install_credit_store(stores.sandbox_model.clone())?;
         }
         let (runtime_switch_routes, runtime_switch_refresh) =
             crate::runtime_policy::Refresh::compose(
@@ -294,6 +297,9 @@ impl ControlPlaneComposition {
             standing.clone()
                 as Arc<dyn crate::store::sandbox_usage::checkpoint::LowCheckpointOwners>
         });
+        let runtime_credit = credit_standing.as_ref().map(|standing| {
+            standing.clone() as Arc<dyn layer2_core::sandbox::runtime_credit::RuntimeCreditGate>
+        });
         let credit_hints = credit_standing
             .map(|standing| standing as Arc<dyn cma_auth::auth::account_notices::CreditHintSink>);
         let account_notices =
@@ -393,6 +399,7 @@ impl ControlPlaneComposition {
                 resource_access.clone(),
                 adapter.clone(),
                 config,
+                runtime_credit.clone(),
             ))
             .merge(rest::sandbox_commands_router(sandbox_control_service))
             .merge(metadata)
@@ -411,6 +418,7 @@ impl ControlPlaneComposition {
                 adapter.clone(),
                 config,
                 stores.sandbox_model.clone(),
+                runtime_credit,
             ))
             .merge(projections.conversation_router(
                 context,

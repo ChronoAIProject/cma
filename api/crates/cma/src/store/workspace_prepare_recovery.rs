@@ -15,6 +15,7 @@ use super::workspace_admission::{
 };
 use super::workspaces::{read_workspace, workspace_replacement_fields};
 use cma_am_mongo_primitives::guarded::lifecycle_admission_filter;
+use cma_core_store::credit_standing::{CreditPreflight, CreditStart};
 use layer2_core::sandbox::{
     lifecycle::{ActiveOpLease, MajorOpKind},
     store::SandboxStoreError,
@@ -60,6 +61,7 @@ pub(super) async fn begin(
     operation_id: &str,
     now: &str,
 ) -> Result<Workspace, SandboxStoreError> {
+    let credit = recovery_credit_preflight(store, id, caller, operation_id).await;
     let mut last_transient = None;
     for attempt in 0..TRANSACTION_ATTEMPTS {
         retry_delay(attempt).await;
@@ -71,7 +73,17 @@ pub(super) async fn begin(
             }
             return Err(unavailable(error));
         }
-        let workspace = match apply(store, &mut session, id, caller, operation_id, now).await {
+        let workspace = match apply(
+            store,
+            &mut session,
+            id,
+            caller,
+            operation_id,
+            now,
+            credit.as_ref(),
+        )
+        .await
+        {
             Ok((workspace, true)) => workspace,
             Ok((workspace, false)) => {
                 let _ = session.abort_guarded().await;
@@ -123,6 +135,35 @@ pub(super) async fn begin(
     Err(exhausted("Workspace preparation recovery", last_transient))
 }
 
+// formal: blocked — MongoDB lookup delegates to Workspace::prepare_recovery_replay
+// for authority and to the owner standing preflight for the authorized parent.
+async fn recovery_credit_preflight(
+    store: &MongoSandboxStore,
+    id: &WorkspaceId,
+    caller: &Caller,
+    operation_id: &str,
+) -> Option<CreditPreflight> {
+    store.credit_standing()?;
+    let row = store
+        .workspaces
+        .find_one(doc! {"_id": id.as_str()})
+        .await
+        .ok()??;
+    let workspace = read_workspace(&row).ok()?;
+    if workspace
+        .prepare_recovery_replay(caller, operation_id)
+        .ok()?
+        .is_some()
+    {
+        return None;
+    }
+    store
+        .credit_preflight(&workspace.owner, CreditStart::Ordinary)
+        .await
+        .ok()
+        .flatten()
+}
+
 async fn apply(
     store: &MongoSandboxStore,
     session: &mut ClientSession,
@@ -130,6 +171,7 @@ async fn apply(
     caller: &Caller,
     operation_id: &str,
     now: &str,
+    credit: Option<&CreditPreflight>,
 ) -> Result<(Workspace, bool), ApplyError> {
     let conflict = || ApplyError::Domain(SandboxStoreError::WorkspaceRecoveryConflict);
     let row = store
@@ -164,18 +206,6 @@ async fn apply(
         return Err(conflict());
     }
     let parent_id = workspace.sandbox_id.as_str();
-    lock_sandbox(store, parent_id, session)
-        .await
-        .map_err(|error| {
-            if matches!(
-                error,
-                ApplyError::Domain(SandboxStoreError::SandboxNotReady)
-            ) {
-                conflict()
-            } else {
-                error
-            }
-        })?;
     let parent = store
         .sandboxes
         .find_one(doc! {"_id": parent_id, "ledger_maintenance": {"$exists": false}})
@@ -200,6 +230,23 @@ async fn apply(
             now.to_owned(),
         )
         .map_err(ApplyError::Domain)?;
+    store
+        .check_parent_credit(session, &parent, credit)
+        .await
+        .map_err(ApplyError::Driver)?
+        .map_err(ApplyError::Domain)?;
+    lock_sandbox(store, parent_id, session)
+        .await
+        .map_err(|error| {
+            if matches!(
+                error,
+                ApplyError::Domain(SandboxStoreError::SandboxNotReady)
+            ) {
+                conflict()
+            } else {
+                error
+            }
+        })?;
     let at = mongodb::bson::DateTime::parse_rfc3339_str(now)
         .map_err(|_| {
             ApplyError::Domain(SandboxStoreError::InvalidTransaction(

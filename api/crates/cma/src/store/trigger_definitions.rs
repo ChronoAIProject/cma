@@ -3,13 +3,15 @@
 //! This adapter owns definition authoring, immutable revisions, placements,
 //! and publication guards. Launch runtime authority is a separate contract.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
+use cma_core_store::credit_standing::{CreditPreflight, CreditStart};
 use layer2_core::ids::{AgentProfileId, SandboxProfileId, SubjectId, WorkspaceProfileId};
 use layer2_core::trigger_domain::{
-    Placement, PlacementId, PlacementUpdate, PublicTrigger, PublicTriggerId, Trigger,
-    TriggerAvailability, TriggerContent, TriggerError, TriggerId, TriggerPage, TriggerPageRequest,
-    TriggerPreview, TriggerRevision, TriggerStats, TriggerStore, TriggerStoreError,
+    LaunchStoreError, Placement, PlacementId, PlacementUpdate, PublicTrigger, PublicTriggerId,
+    Trigger, TriggerAvailability, TriggerContent, TriggerError, TriggerId, TriggerPage,
+    TriggerPageRequest, TriggerPreview, TriggerRevision, TriggerStats, TriggerStore,
+    TriggerStoreError,
 };
 use layer2_core::{SandboxId, StoreError};
 use mongodb::bson::Document;
@@ -53,9 +55,51 @@ pub struct MongoTriggerDefinitionStore {
     pub(super) global_sandbox_limit: u16,
     pub(super) launch_admission_policy: layer2_core::trigger_domain::LaunchAdmissionPolicy,
     pub(super) launch_data: launches::LaunchCollections,
+    credit_store: Arc<OnceLock<Arc<MongoSandboxStore>>>,
 }
 
 impl MongoTriggerDefinitionStore {
+    pub(crate) fn install_credit_store(
+        &self,
+        store: Arc<MongoSandboxStore>,
+    ) -> Result<(), &'static str> {
+        self.credit_store
+            .set(store)
+            .map_err(|_| "Launch credit store was already installed")
+    }
+
+    // formal: blocked — async preflight delegates to OwnerCreditStanding::preflight;
+    // the session gate refuses fresh work if that read did not produce evidence.
+    async fn launch_credit_preflight(&self, payer: &SubjectId) -> Option<CreditPreflight> {
+        let store = self.credit_store.get()?;
+        store
+            .credit_preflight(payer, CreditStart::Ordinary)
+            .await
+            .ok()
+            .flatten()
+    }
+
+    // formal: blocked — MongoDB session read delegates to the Usage may_start rule.
+    async fn check_launch_credit(
+        &self,
+        session: &mut ClientSession,
+        payer: &SubjectId,
+        credit: Option<&CreditPreflight>,
+    ) -> mongodb::error::Result<Result<(), LaunchStoreError>> {
+        let Some(store) = self.credit_store.get() else {
+            return Ok(Ok(()));
+        };
+        let verdict = store.read_credit_admission(session, payer, credit).await?;
+        Ok(
+            super::sandbox_mongo::credit_result(verdict).map_err(|error| match error {
+                layer2_core::sandbox::store::SandboxStoreError::CreditRestricted => {
+                    LaunchStoreError::CreditRestricted
+                }
+                other => LaunchStoreError::Unavailable(other.to_string()),
+            }),
+        )
+    }
+
     pub(crate) fn with_initial_settings(
         mut self,
         initial: super::settings_defaults::InitialSettings,
@@ -117,6 +161,7 @@ impl MongoTriggerDefinitionStore {
             launch_data: launches::LaunchCollections::handles(database),
             global_sandbox_limit: 0,
             launch_admission_policy: Default::default(),
+            credit_store: Default::default(),
         }
     }
 }

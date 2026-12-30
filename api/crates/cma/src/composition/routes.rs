@@ -199,6 +199,7 @@ pub(super) fn agent_files(
     access: Arc<layer2_core::resource_access::ResourceAccessService>,
     adapter: Arc<dyn layer3_adapter::SandboxAdapter>,
     config: &crate::config::Config,
+    credit: Option<Arc<dyn layer2_core::sandbox::runtime_credit::RuntimeCreditGate>>,
 ) -> Router {
     let filesystem_adapter = adapter.clone();
     layer1_public::rest::agent_attachments_router(
@@ -229,7 +230,8 @@ pub(super) fn agent_files(
         )
         .with_background_environment(config.features.agent_environment_async)
         .with_file_rename(config.features.agent_file_rename)
-        .with_runtime_policy(config.runtime_policy()),
+        .with_runtime_policy(config.runtime_policy())
+        .with_runtime_credit(credit),
     ))
     .merge(layer1_public::rest::agent_artifacts_router(
         layer2_core::sandbox::agent_artifacts::AgentArtifactService::new(runtime_store, access),
