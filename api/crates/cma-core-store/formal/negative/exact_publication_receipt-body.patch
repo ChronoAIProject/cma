@@ -1,0 +1,6 @@
+--- a/src/agent_log_storage/publication_admission/rules.rs
++++ b/src/agent_log_storage/publication_admission/rules.rs
+@@ -153,3 +153,2 @@
+     receipt_inputs_fit(receipt)
+-        && receipt.id == rendered_id
+         && request_valid(&receipt.request, appended_parsed)

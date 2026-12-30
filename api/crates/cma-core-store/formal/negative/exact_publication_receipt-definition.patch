@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/publication_admission/rules_spec.rs
++++ b/src/agent_log_storage/publication_admission/rules_spec.rs
+@@ -33,3 +33,3 @@
+     };
+-    result == (receipt.id@ == rendered@ && publication_receipt_inputs(receipt, true)
++    result == (publication_receipt_inputs(receipt, true)
+         && exact_publication_request(&receipt.request, appended, true)

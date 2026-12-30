@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/publication_admission/rules.rs
++++ b/src/agent_log_storage/publication_admission/rules.rs
+@@ -196,3 +196,3 @@
+         if retained[index] != observed[index] {
+-            return classify_admission_read(stored, requested, false);
++            return classify_admission_read(stored, requested, true);
+         }

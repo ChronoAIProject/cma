@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/publication_admission/rules.rs
++++ b/src/agent_log_storage/publication_admission/rules.rs
+@@ -106,3 +106,3 @@
+             IdentityPart::Text(incarnation),
+-            IdentityPart::ByteLength(key.as_bytes().len()),
++            IdentityPart::ByteLength(agent.as_bytes().len()),
+             IdentityPart::Text(key),

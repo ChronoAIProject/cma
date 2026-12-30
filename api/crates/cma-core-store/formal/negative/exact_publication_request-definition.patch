@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/publication_admission/rules_spec.rs
++++ b/src/agent_log_storage/publication_admission/rules_spec.rs
+@@ -5,3 +5,3 @@
+         && request.appended_at.spec_bytes().len() <= 64
+-        && request.digest.kind is Generic && request.digest.bytes@.len() == 32 && parsed)
++        && request.digest.kind is Generic && request.digest.bytes@.len() == 32)
+ }

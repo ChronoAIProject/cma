@@ -11,27 +11,34 @@ use mongodb::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    agent_log_reader_rules::{
-        admission_gate_evidence_valid, classify_admission_read, publication_admission_fits,
-        publication_permit_valid, publication_request_fits, AdmissionRead, AdmissionRecordBounds,
-        PublicationBinding,
-    },
-    agent_log_segments::{corrupt, digest, required_nullable, MAX_SEQUENCE},
+    agent_log_reader_rules::{AdmissionRead, PublicationBinding},
+    agent_log_segments::{corrupt, digest, required_nullable},
 };
+
+#[doc(hidden)]
+pub mod rules;
+pub use rules::{AdmissionKind, GateName, GateProof};
+use rules::{DigestKind, Fingerprint, Request, Stored};
+
+fn fingerprint(value: &Binary) -> Fingerprint<'_> {
+    use mongodb::bson::spec::BinarySubtype;
+    let kind = match value.subtype {
+        BinarySubtype::Generic => DigestKind::Generic,
+        BinarySubtype::Reserved(code) => DigestKind::Reserved(code),
+        BinarySubtype::UserDefined(code) => DigestKind::UserDefined(code),
+        other => DigestKind::Driver(other.into()),
+    };
+    Fingerprint {
+        kind,
+        bytes: &value.bytes,
+    }
+}
 
 pub const PENDING_WORKER_PREFIX: &str =
     match std::str::from_utf8(&crate::agent_log_reader_rules::PENDING_WORKER_PREFIX_BYTES) {
         Ok(prefix) => prefix,
         Err(_) => panic!("pending worker namespace must be valid UTF-8"),
     };
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum GateName {
-    #[serde(rename = "agent_log_segments_v1")]
-    Segments,
-    #[serde(rename = "agent_log_capacity_recovery_v1")]
-    CapacityRecovery,
-}
 
 impl GateName {
     // formal: no decision — The two unit variants have distinct fixed storage tags.
@@ -41,13 +48,6 @@ impl GateName {
             Self::CapacityRecovery => "agent_log_capacity_recovery_v1",
         }
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct GateProof {
-    pub name: GateName,
-    pub revision: i64,
 }
 
 /// Allocate before retry; retain with the durable command/work attempt. Mutable
@@ -60,32 +60,40 @@ pub struct PublicationIdentity {
 }
 
 impl PublicationIdentity {
-    // formal: blocked — Check the verified request bounds, BSON digest and RFC3339 timestamp. | BSON and timestamp parsing | agent_log_strand_c::publication_admission_preserves_the_wire_record
+    // formal: core — Check request bounds, the BSON digest shape and the parsed timestamp. | BSON and time parser | Pass the request and parsed timestamp observation. | rules::request_valid
     pub fn validate(&self) -> Result<(), SandboxStoreError> {
-        if !publication_request_fits(self.key.len(), self.appended_at.len())
-            || !digest::valid_digest(&self.fingerprint)
-            || seconds_from_rfc3339(&self.appended_at).is_none()
-        {
+        let request = Request {
+            key: &self.key,
+            appended_at: &self.appended_at,
+            digest: fingerprint(&self.fingerprint),
+        };
+        if !rules::request_valid(&request, seconds_from_rfc3339(&self.appended_at).is_some()) {
             return Err(corrupt());
         }
         Ok(())
     }
 }
 
-// formal: blocked — Encode the unchanged decimal byte lengths and verbatim fields. | Rust formatting | agent_log_strand_c::publication_admission_preserves_the_wire_record
+// formal: core — Encode the unchanged decimal byte lengths and verbatim fields. | Rust formatting | Render the exact frame. | rules::identity_frame
 pub fn publication_identity(agent: &str, incarnation: &str, key: &str) -> String {
-    format!("{}:{agent}:{incarnation}:{}:{key}", agent.len(), key.len())
+    use std::fmt::Write as _;
+
+    let frame = rules::identity_frame(agent, incarnation, key);
+    let mut encoded = String::new();
+    for (index, part) in frame.parts.into_iter().enumerate() {
+        if index != 0 {
+            encoded.push_str(frame.separator);
+        }
+        match part {
+            rules::IdentityPart::ByteLength(size) => write!(&mut encoded, "{size}")
+                .expect("formatting a byte length into a String cannot fail"),
+            rules::IdentityPart::Text(text) => encoded.push_str(text),
+        }
+    }
+    encoded
 }
 
 pub const ADMISSIONS: &str = "agent_log_admissions";
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AdmissionKind {
-    Activation,
-    Rollover,
-    CapacityRecovery,
-}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -119,31 +127,31 @@ impl Admission {
         Ok(value)
     }
 
-    // formal: blocked — Observe the exact stored identity, digest and parsed times for the verified shape. | BSON and timestamp parsing | agent_log_strand_c::publication_admission_preserves_the_wire_record
+    // formal: core — Validate the exact stored admission identity, timestamps, digest and gate evidence. | BSON and time parser | Parse the two timestamps and render the specified identity frame. | rules::receipt_valid
     pub fn validate(&self) -> Result<(), SandboxStoreError> {
-        let bounds = AdmissionRecordBounds {
+        let receipt = Stored {
+            id: &self.id,
             format: self.format_version,
-            agent_bytes: self.agent_id.len(),
-            incarnation_bytes: self.incarnation.len(),
-            owner_bytes: self.owner.len(),
-            agent_revision: self.expected_agent_revision,
+            agent: &self.agent_id,
+            incarnation: &self.incarnation,
+            owner: &self.owner,
+            revision: self.expected_agent_revision,
             sequence: self.expected_seq,
+            kind: self.kind,
+            writer: self.writer_gate,
+            recovery: self.recovery_gate,
+            request: Request {
+                key: &self.publication_key,
+                appended_at: &self.appended_at,
+                digest: fingerprint(&self.fingerprint),
+            },
         };
-        if !publication_admission_fits(&bounds, MAX_SEQUENCE)
-            || !publication_request_fits(self.publication_key.len(), self.appended_at.len())
-            || self.id
-                != publication_identity(&self.agent_id, &self.incarnation, &self.publication_key)
-            || !digest::valid_digest(&self.fingerprint)
-            || seconds_from_rfc3339(&self.appended_at).is_none()
-            || seconds_from_rfc3339(&self.admitted_at).is_none()
-            || !admission_gate_evidence_valid(
-                (
-                    self.writer_gate.name == GateName::Segments,
-                    self.writer_gate.revision,
-                ),
-                self.kind == AdmissionKind::CapacityRecovery,
-                self.recovery_gate
-                    .map(|proof| (proof.name == GateName::CapacityRecovery, proof.revision)),
+        if !rules::receipt_inputs_fit(&receipt)
+            || !rules::receipt_valid(
+                &receipt,
+                &publication_identity(&self.agent_id, &self.incarnation, &self.publication_key),
+                seconds_from_rfc3339(&self.appended_at).is_some(),
+                seconds_from_rfc3339(&self.admitted_at).is_some(),
             )
         {
             return Err(corrupt());
@@ -157,7 +165,7 @@ impl Admission {
     /// transaction. A known-aborted attempt may replan after a lease or sequence
     /// advance, keeping the same request fingerprint and timestamp. Inserting
     /// the unique result receipt with the batch consumes this finite exception.
-    // formal: blocked — Verify original Agent/digest binding and the checked revision and sequence bounds. | Agent and BSON | closed_gate_recovers_one_exact_admission_without_admitting_a_new_batch
+    // formal: core — Verify the exact Agent and operation binding before checked revision and sequence bounds. | Agent and BSON | Project the validated admission and observed position. | rules::permits
     pub fn permits(
         &self,
         agent: &Agent,
@@ -167,29 +175,29 @@ impl Admission {
         self.validate()?;
         operation.validate()?;
         let binding = self.binding(agent, &digest::incarnation(agent), operation);
-        let same_operation = binding == AdmissionRead::Current && self.kind == kind;
-        if !publication_permit_valid(
-            same_operation,
+        if !rules::permits(
+            binding,
+            self.kind,
+            kind,
             (
                 self.expected_agent_revision as u64,
                 self.expected_seq as u64,
             ),
             (agent.revision, agent.conversation.last_seq),
-            MAX_SEQUENCE as u64,
         ) {
             return Err(SandboxStoreError::Conflict);
         }
         Ok(())
     }
     /// Compare the decoded admission against the caller's captured Agent and request.
-    // formal: blocked — Compare the BSON fingerprint and pass the exact stored and observed bindings to the verified classifier. | BSON | agent_log_strand_c::publication_admission_permits_only_the_bound_request_and_live_position
+    // formal: core — Compare the exact stored and requested identity, fingerprint and timestamp. | BSON | Project both typed fingerprints without comparing them in the wrapper. | rules::binding
     pub fn binding(
         &self,
         agent: &Agent,
         incarnation: &str,
         operation: &PublicationIdentity,
     ) -> AdmissionRead {
-        classify_admission_read(
+        rules::binding(
             &PublicationBinding {
                 agent: &self.agent_id,
                 incarnation: &self.incarnation,
@@ -204,7 +212,8 @@ impl Admission {
                 key: &operation.key,
                 appended_at: &operation.appended_at,
             },
-            self.fingerprint == operation.fingerprint,
+            fingerprint(&self.fingerprint),
+            fingerprint(&operation.fingerprint),
         )
     }
 }
