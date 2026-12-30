@@ -165,6 +165,14 @@ impl MongoSandboxStore {
             };
             let (current, dispatch) =
                 read_revive_authority(&row, ctx.runtime_generation, dispatch_sha256)?;
+            // The receiver reply can arrive after a restore pins this Home.
+            if cma_sandbox_ops::worker::authority_rules::restore_pin(
+                current.lifecycle.home_restore.as_ref()
+                    .map(|restore| (restore.operation_id.as_str(), restore.receipt.is_some())),
+                &ctx.lease.op_id,
+            ) {
+                return Ok(Confirmed::Superseded);
+            }
             let rows = self
                 .retained_agents_in_scope(&mut scope, doc! {"sandbox_id": id, "status": "paused"})
                 .await?;

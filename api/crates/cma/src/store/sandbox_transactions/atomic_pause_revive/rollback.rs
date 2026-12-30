@@ -27,6 +27,9 @@ impl MongoSandboxStore {
         prepare: impl FnOnce(&Sandbox) -> Result<Sandbox, SandboxStoreError>,
     ) -> Result<Confirmed<()>, SandboxStoreError> {
         use crate::sandbox::worker::fenced_timeout::OperationResource;
+        use cma_operation_runner::fenced_timeout::revive_rules::{
+            revive_rollback_claim, ReviveRollbackClaim,
+        };
         use crate::store::agent_commands::binding::{
             CommandReviveOperation, ReviveSettlement, ReviveTriggerOutcome, REVIVE_TRIGGER_COMMAND,
         };
@@ -92,6 +95,26 @@ impl MongoSandboxStore {
                 };
             };
             let previous = read_sandbox(&row).map_err(ApplyError::Domain)?;
+            // A restore can pin the Home after the provider has confirmed absence.
+            // Recheck the actual parent before staging any terminal effects.
+            if !revive_rollback_claim(ReviveRollbackClaim {
+                resource: &ctx.resource,
+                claimed_sandbox: ctx.sandbox_id.as_str(),
+                observed_sandbox: previous.id.as_str(),
+                kind: ctx.lease.op_kind,
+                phase: ctx.lease.phase,
+                status: previous.status,
+                generation: ctx.runtime_generation,
+                high_water: previous.lifecycle.runtime_generation_high_water,
+                operation: &ctx.lease.op_id,
+                restore: previous
+                    .lifecycle
+                    .home_restore
+                    .as_ref()
+                    .map(|restore| (restore.operation_id.as_str(), restore.receipt.is_some())),
+            }) {
+                return Ok(Confirmed::Superseded);
+            }
             let mut next = prepare(&previous).map_err(ApplyError::Domain)?;
             let mut credential_target = None;
             if let Some(generation) = ReviveCredentialRenewal::admitted(&row, &previous)? {

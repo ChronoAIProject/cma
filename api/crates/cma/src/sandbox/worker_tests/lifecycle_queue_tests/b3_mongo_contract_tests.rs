@@ -488,7 +488,7 @@ impl RetainedRuntimeObservation {
         assert!(self.physical_transitions.lock().unwrap().is_empty());
     }
 
-    fn confirm_compute_absence(&self) {
+    pub(in crate::sandbox::worker_tests) fn confirm_compute_absence(&self) {
         self.compute_absent.notify_one();
     }
 

@@ -81,34 +81,62 @@ impl RetainedReviveRollback {
             .await
     }
 
+    // formal: core — Project the locked parent and execute the verified source-generation plan before validating the candidate. | revive_rollback_publication
     fn prepare_publication(
         self,
         current: &Sandbox,
         at: &str,
     ) -> Result<Sandbox, SandboxStoreError> {
-        let at_seconds =
-            layer2_core::seconds_from_rfc3339(at).ok_or(SandboxStoreError::Conflict)?;
-        if current.status != SandboxStatus::Reviving
-            || current.runtime.is_some()
-            || layer2_core::seconds_from_rfc3339(&current.updated_at)
-                .is_none_or(|previous| previous > at_seconds)
-            || current.lifecycle.suspended_runtime.as_deref() != Some(&self.source)
-            || current
-                .retained_home_recovery()
-                .is_none_or(|home| home.home_identity != self.home_identity)
-            || (self.source.provision_generation != Some(self.suspended_generation)
-                && self.suspended_generation != self.operation.runtime_generation)
-        {
-            return Err(SandboxStoreError::Conflict);
+        use cma_operation_runner::fenced_timeout::revive_rules::{
+            revive_rollback_publication, ReviveRollbackBinding, ReviveRollbackParent,
+            ReviveRollbackPublication, ReviveRollbackSource,
+        };
+        use layer2_core::seconds_from_rfc3339;
+
+        // formal: no decision — Borrow the five retained binding fields in their original types.
+        fn binding_view(
+            binding: &layer2_core::sandbox::RuntimeBinding,
+        ) -> ReviveRollbackBinding<'_> {
+            ReviveRollbackBinding {
+                runtime_id: &binding.runtime_id,
+                image: &binding.runtime_version,
+                boot: binding.boot_id.as_deref(),
+                generation: binding.provision_generation,
+                bound_at: &binding.bound_at,
+            }
         }
+
+        let publication = revive_rollback_publication(
+            ReviveRollbackParent {
+                status: current.status,
+                runtime_bound: current.runtime.is_some(),
+                updated_at: seconds_from_rfc3339(&current.updated_at),
+                binding: current
+                    .lifecycle
+                    .suspended_runtime
+                    .as_deref()
+                    .map(binding_view),
+                home: current
+                    .retained_home_recovery()
+                    .map(|home| home.home_identity.as_str()),
+            },
+            ReviveRollbackSource {
+                binding: binding_view(&self.source),
+                home: &self.home_identity,
+                stopped_generation: self.suspended_generation,
+                attempt_generation: self.operation.runtime_generation,
+            },
+            seconds_from_rfc3339(at),
+        )
+        .ok_or(SandboxStoreError::Conflict)?;
         let mut next = current.clone();
-        if self.source.provision_generation != Some(self.suspended_generation) {
+        if let ReviveRollbackPublication::AdvanceSource(generation) = publication {
             let mut suspended = self.source;
-            suspended.provision_generation = Some(self.suspended_generation);
+            suspended.provision_generation = Some(generation);
             suspended.boot_id = None;
             next.lifecycle.suspended_runtime = Some(Box::new(suspended));
             if let Some(home) = next.lifecycle.home_recovery.as_mut() {
-                home.source_generation = self.suspended_generation;
+                home.source_generation = generation;
             }
         }
         next.lifecycle.runtime_provision = None;

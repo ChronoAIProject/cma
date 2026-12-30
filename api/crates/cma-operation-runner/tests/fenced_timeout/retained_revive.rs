@@ -583,3 +583,107 @@ fn revive_replay_requires_exact_inspected_runtime() {
         },
     ));
 }
+
+#[test]
+fn rollback_publication_rechecks_the_exact_retained_parent() {
+    use cma_operation_runner::fenced_timeout::revive_rules::{
+        revive_rollback_publication, ReviveRollbackBinding, ReviveRollbackParent,
+        ReviveRollbackPublication::{AdvanceSource, KeepSource},
+        ReviveRollbackSource,
+    };
+    use cma_sandbox_domain::status::SandboxStatus;
+
+    let binding = ReviveRollbackBinding {
+        runtime_id: "original-runtime",
+        image: "image:original",
+        boot: Some("original-boot"),
+        generation: Some(7),
+        bound_at: "2030-01-01T00:00:00Z",
+    };
+    let parent = ReviveRollbackParent {
+        status: SandboxStatus::Reviving,
+        runtime_bound: false,
+        updated_at: Some(20),
+        binding: Some(binding),
+        home: Some("original-home"),
+    };
+    let source = ReviveRollbackSource {
+        binding,
+        home: "original-home",
+        stopped_generation: 7,
+        attempt_generation: 9,
+    };
+
+    assert_eq!(
+        revive_rollback_publication(parent, source, Some(20)),
+        Some(KeepSource)
+    );
+    let replacement = ReviveRollbackSource {
+        stopped_generation: 9,
+        ..source
+    };
+    assert_eq!(
+        revive_rollback_publication(parent, replacement, Some(20)),
+        Some(AdvanceSource(9))
+    );
+    let foreign = ReviveRollbackSource {
+        stopped_generation: 8,
+        ..source
+    };
+    assert_eq!(revive_rollback_publication(parent, foreign, Some(21)), None);
+    assert_eq!(revive_rollback_publication(parent, source, Some(19)), None);
+    assert_eq!(revive_rollback_publication(parent, source, None), None);
+
+    for different in [
+        ReviveRollbackBinding {
+            runtime_id: "other-runtime",
+            ..binding
+        },
+        ReviveRollbackBinding {
+            image: "image:other",
+            ..binding
+        },
+        ReviveRollbackBinding {
+            boot: None,
+            ..binding
+        },
+        ReviveRollbackBinding {
+            generation: Some(6),
+            ..binding
+        },
+        ReviveRollbackBinding {
+            bound_at: "2030-01-01T00:00:01Z",
+            ..binding
+        },
+    ] {
+        let changed = ReviveRollbackParent {
+            binding: Some(different),
+            ..parent
+        };
+        assert_eq!(revive_rollback_publication(changed, source, Some(20)), None);
+    }
+    for changed in [
+        ReviveRollbackParent {
+            status: SandboxStatus::Retiring,
+            ..parent
+        },
+        ReviveRollbackParent {
+            runtime_bound: true,
+            ..parent
+        },
+        ReviveRollbackParent {
+            updated_at: None,
+            ..parent
+        },
+        ReviveRollbackParent {
+            binding: None,
+            ..parent
+        },
+        ReviveRollbackParent {
+            home: Some("other-home"),
+            ..parent
+        },
+    ] {
+        assert_eq!(revive_rollback_publication(changed, source, Some(20)), None);
+    }
+}
