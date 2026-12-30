@@ -2545,20 +2545,82 @@ pub enum GuildAccessStep {
     Resume,
 }
 
-// Rule — A turn never finishes a ticket while an answer about access is owed to its Agent, and a waiting ticket goes on as soon as every request has an answer or the waiting time has ended.
-#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures guild_access_step_result(waiting, undecided, untold, over, r)))]
+/// A ticket that waits already, with times in seconds.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GuildAccessWait {
+    /// Its Agent may take no work from the workspace any more.
+    pub ended: bool,
+    pub now: u64,
+    pub until: u64,
+}
+
+// Rule — A turn never finishes a ticket while an answer about access is owed to its Agent, and a waiting ticket goes on as soon as every request has an answer, its Agent may take no more work, or its waiting time is reached.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures guild_access_step_result(wait, undecided, untold, r)))]
 pub fn guild_access_step(
-    waiting: bool,
+    wait: Option<GuildAccessWait>,
     undecided: bool,
     untold: bool,
-    over: bool,
 ) -> GuildAccessStep {
-    match (waiting, undecided) {
-        (true, true) if !over => GuildAccessStep::Wait,
-        (true, _) => GuildAccessStep::Resume,
-        (false, true) => GuildAccessStep::Wait,
-        (false, false) if untold => GuildAccessStep::Wait,
-        (false, false) => GuildAccessStep::Finish,
+    match wait {
+        Some(wait) if undecided && !wait.ended && wait.now < wait.until => GuildAccessStep::Wait,
+        Some(_) => GuildAccessStep::Resume,
+        None if undecided || untold => GuildAccessStep::Wait,
+        None => GuildAccessStep::Finish,
+    }
+}
+
+// Rule — A turn knows how its request came out only when the access is in place and the notice of it went to that very turn.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures guild_access_told_result(granted, noticed, turn, r)))]
+pub fn guild_access_told(granted: bool, noticed: Option<u64>, turn: Option<u64>) -> bool {
+    match (noticed, turn) {
+        (Some(noticed), Some(turn)) => granted && noticed == turn,
+        _ => false,
+    }
+}
+
+// Rule — A turn made a request when the request adds access, was written while the turn's work ran, and names no earlier place in the conversation.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures guild_access_made_by_result(additive, sequence, turn, made, times, r)))]
+pub fn guild_access_made_by(
+    additive: bool,
+    sequence: Option<u64>,
+    turn: u64,
+    made: u64,
+    times: (u64, u64),
+) -> bool {
+    let placed = match sequence {
+        Some(sequence) => sequence >= turn,
+        None => true,
+    };
+    additive && placed && times.0 <= made && made <= times.1
+}
+
+// Rule — A waiting ticket names at least one request and at most sixteen.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures guild_access_named_result(requests, r)))]
+pub fn guild_access_named(requests: usize) -> bool {
+    0 < requests && requests <= 16
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GuildResumeStanding {
+    /// The workspace has let the work go on.
+    Taken,
+    /// The work waits for something else, or for nothing any more.
+    Superseded,
+    /// The workspace lets this side say nothing for the Agent.
+    Unheard,
+    /// The workspace took nothing, or nothing is known.
+    Unknown,
+}
+
+// Rule — A waiting ticket is owed its continuation until the workspace has taken it or given it to something else, or hears nothing from an Agent that may take no work any more.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures guild_access_settled_result(said, ended, r)))]
+pub fn guild_access_settled(said: GuildResumeStanding, ended: bool) -> bool {
+    match said {
+        GuildResumeStanding::Taken | GuildResumeStanding::Superseded => true,
+        GuildResumeStanding::Unheard => ended,
+        GuildResumeStanding::Unknown => false,
     }
 }
 

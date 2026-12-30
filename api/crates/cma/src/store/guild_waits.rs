@@ -12,13 +12,13 @@ use cma_trigger::guild_shares::{
     launch::GuildLaunchUse,
     work::{
         work_event_text, GuildAccessAsked, GuildAccessRequests, GuildAccessStanding, GuildWait,
-        GuildWaitOpening, GuildWaitStore, ACCESS_WAIT_SECONDS, MAX_WAITED_REQUESTS,
-        WAIT_CLAIM_SECONDS, WAIT_KEPT_SECONDS,
+        GuildWaitOpening, GuildWaitStore, ACCESS_WAIT_SECONDS, WAIT_CLAIM_SECONDS,
     },
     GuildShareError, GuildShareId, GuildShareStore,
 };
+use cma_trigger::rules::{guild_access_made_by, guild_access_named, guild_access_told};
 use futures_util::TryStreamExt;
-use layer2_core::AgentId;
+use layer2_core::{seconds_from_rfc3339, AgentId};
 use mongodb::{
     bson::{deserialize_from_document, doc, DateTime, Document},
     options::ReturnDocument,
@@ -41,9 +41,6 @@ const SCHEMA_VERSION: i64 = 1;
 /// gets its first times from whoever claims it, and a process that takes a
 /// wait for held work would write them here.
 const FIRST_CLAIM: i64 = 1;
-/// Of an Agent's requests, how many of the latest one turn's are looked
-/// for among. An Agent has at most four without an answer.
-const REQUESTS_READ: i64 = 64;
 
 #[derive(Deserialize)]
 struct Record {
@@ -63,8 +60,6 @@ struct Record {
     #[serde(rename = "due_at")]
     _due_at: DateTime,
     lease_until: DateTime,
-    #[serde(rename = "expire_at")]
-    _expire_at: DateTime,
 }
 
 fn id(run_id: &str) -> String {
@@ -76,7 +71,7 @@ impl Record {
         if self.document_schema_version != SCHEMA_VERSION
             || self.phase != WAITING
             || self.id != id(&self.run_id)
-            || self.requests.len() > MAX_WAITED_REQUESTS
+            || !guild_access_named(self.requests.len())
         {
             return None;
         }
@@ -98,7 +93,9 @@ impl Record {
     }
 }
 
-/// A new wait. This process's clock is near enough for times so far off.
+/// A new wait. This process's clock is near enough for a time so far off.
+/// It has no `expire_at`, at which held work is removed: nothing but this
+/// record makes the workspace let the work go on.
 fn opened(work: &GuildWaitOpening, now: DateTime) -> Result<Document, GuildShareError> {
     let now = seconds(now).ok_or(GuildShareError::Unavailable)?;
     let at_once = DateTime::from_millis(0);
@@ -107,8 +104,7 @@ fn opened(work: &GuildWaitOpening, now: DateTime) -> Result<Document, GuildShare
         "share_id":work.share_id.as_str(),"guild_workspace_id":&work.guild_workspace_id,
         "agent_ref":&work.agent_ref,"work_item_id":&work.work_item_id,"run_id":&work.run_id,
         "requests":&work.requests,"until":at(now + ACCESS_WAIT_SECONDS),"refusals":0_i64,
-        "claim":FIRST_CLAIM,"due_at":at_once,"lease_until":at_once,
-        "expire_at":at(now + WAIT_KEPT_SECONDS)},
+        "claim":FIRST_CLAIM,"due_at":at_once,"lease_until":at_once},
     )
 }
 
@@ -132,7 +128,7 @@ impl MongoGuildWaitStore {
 #[async_trait::async_trait]
 impl GuildWaitStore for MongoGuildWaitStore {
     async fn open(&self, work: &GuildWaitOpening) -> Result<(), GuildShareError> {
-        if !work_event_text(&work.run_id) || work.requests.len() > MAX_WAITED_REQUESTS {
+        if !work_event_text(&work.run_id) || !guild_access_named(work.requests.len()) {
             return Err(GuildShareError::Unavailable);
         }
         self.rows
@@ -218,19 +214,30 @@ fn standing(record: AgentAccessRecord, turn: Option<u64>) -> GuildAccessAsked {
     let steered = record.progress.notification_intent.as_ref();
     let steered = steered.and_then(|intent| intent.target_turn);
     GuildAccessAsked {
-        told: record.phase == AgentAccessPhase::Succeeded && turn.is_some() && steered == turn,
+        told: guild_access_told(record.phase == AgentAccessPhase::Succeeded, steered, turn),
         id: record.id,
         services: record.proposal.services,
         standing,
     }
 }
 
-/// Whether the turn that began at `turn` and settled at `settled` made
-/// the request. One the owner made for the Agent names no conversation.
-fn made_by(record: &AgentAccessRecord, turn: u64, settled: &str) -> bool {
-    record.scope_mode == AgentAccessScopeMode::Additive
-        && record.conversation_sequence.is_none_or(|at| at >= turn)
-        && record.created_at.as_str() <= settled
+/// Whether the turn that began at `turn`, for work admitted and settled
+/// at the two `times`, made the request. One the owner made for the Agent
+/// names no conversation. `None` when a time cannot be read.
+fn made_by(record: &AgentAccessRecord, turn: u64, times: (&str, &str)) -> Option<bool> {
+    let additive = record.scope_mode == AgentAccessScopeMode::Additive;
+    let made = seconds_from_rfc3339(&record.created_at)?;
+    let times = (
+        seconds_from_rfc3339(times.0)?,
+        seconds_from_rfc3339(times.1)?,
+    );
+    Some(guild_access_made_by(
+        additive,
+        record.conversation_sequence,
+        turn,
+        made,
+        times,
+    ))
 }
 
 impl MongoSandboxStore {
@@ -238,6 +245,8 @@ impl MongoSandboxStore {
         MongoGuildWaitStore::handles(&self.guild_share_database())
     }
 
+    /// Every request that `only` names, read to the last one: a request
+    /// that is left out would count as one that was never made.
     async fn access_records(
         &self,
         agent: &AgentId,
@@ -248,8 +257,7 @@ impl MongoSandboxStore {
         let rows = self
             .agent_access_requests
             .find(filter)
-            .sort(doc! {"record.created_at":-1})
-            .limit(REQUESTS_READ);
+            .sort(doc! {"record.created_at":-1});
         let rows: Vec<Document> = rows
             .await
             .map_err(unavailable)?
@@ -268,12 +276,18 @@ impl GuildAccessRequests for MongoSandboxStore {
             return Ok(Vec::new());
         };
         // Times are written the same way everywhere, so they sort as text.
-        let since = doc! {"record.requester.owner":used.owner.as_str(),
-        "record.created_at":{"$gte":&used.admitted_at}};
-        let records = self.access_records(&used.agent_id, since).await?;
-        let records = records.into_iter();
-        let records = records.filter(|record| made_by(record, turn, settled));
-        Ok(records.map(|one| standing(one, Some(turn))).collect())
+        // The mode is not stored for a request that adds access.
+        let during = doc! {"record.requester.owner":used.owner.as_str(),
+        "record.created_at":{"$gte":&used.admitted_at,"$lte":settled},
+        "record.scope_mode.type":{"$ne":"replace"}};
+        let times = (used.admitted_at.as_str(), settled);
+        let mut asked = Vec::new();
+        for record in self.access_records(&used.agent_id, during).await? {
+            if made_by(&record, turn, times).ok_or(GuildShareError::Unavailable)? {
+                asked.push(standing(record, Some(turn)));
+            }
+        }
+        Ok(asked)
     }
 
     async fn standing(

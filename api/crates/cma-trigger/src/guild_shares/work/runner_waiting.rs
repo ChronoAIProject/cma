@@ -2,9 +2,10 @@
 //! for access, and letting it go on once they have.
 //!
 //! The Agent ends its turn after it asked, so the turn's last words are
-//! no result. The workspace is told to wait instead. The wait is written
-//! down first: whatever fails after that, the work goes on when there is
-//! an answer, or when the longest wait is over.
+//! no result. The workspace is told to wait instead. That it waits is
+//! decided and written down first, and the wait itself before each time
+//! the workspace is told: whatever fails after that, the work goes on
+//! when there is an answer, or when the longest wait is over.
 use super::{count, ending, GuildRunRound, GuildRunner, PAUSE};
 use crate::{
     guild_shares::{
@@ -23,7 +24,10 @@ use crate::{
         },
         GuildShareError,
     },
-    rules::{guild_access_step, GuildAccessStep},
+    rules::{
+        guild_access_settled, guild_access_step, GuildAccessStep, GuildAccessWait,
+        GuildResumeStanding,
+    },
 };
 use std::time::Duration;
 
@@ -31,8 +35,17 @@ use std::time::Duration;
 const LOOK_AGAIN: Duration = Duration::from_secs(10);
 /// Time until a workspace that takes nothing now is told again.
 const TURNED_AWAY: Duration = Duration::from_secs(300);
+/// The same for one that hears nothing from this side for the Agent.
+const UNHEARD: Duration = Duration::from_secs(3600);
 /// The most that is said of the services of one request, in bytes.
 const SERVICES_BYTES: usize = 512;
+/// What an Agent is told when its work can wait, below the line that
+/// names its turn.
+const CAN_WAIT: &str = "\nIf you cannot do the task without access that this Agent's owner has to \
+give, ask for it and end this turn. Ask for this task even if you asked for the same access \
+before and have no answer yet. CMA keeps the ticket waiting instead of posting a result, and \
+gives you the task again as a new message once the owner has answered. Do not work on the task \
+before that message, even if you are told that the access is ready.";
 
 impl GuildRunner {
     /// The requests of a turn that finished by itself, when the Agent is
@@ -41,7 +54,8 @@ impl GuildRunner {
         &self,
         outcome: &GuildLaunchOutcome,
     ) -> Result<Vec<GuildAccessAsked>, GuildShareError> {
-        if outcome.record.state != GuildLaunchUseState::Ended
+        if !self.access.begin
+            || outcome.record.state != GuildLaunchUseState::Ended
             || outcome.finish != Some(GuildLaunchFinish::Completed)
         {
             return Ok(Vec::new());
@@ -49,7 +63,7 @@ impl GuildRunner {
         let asked = self.access.requests.asked(&outcome.record).await?;
         let undecided = asked.iter().any(GuildAccessAsked::open);
         let untold = asked.iter().any(|one| !one.open() && !one.told);
-        Ok(match guild_access_step(false, undecided, untold, false) {
+        Ok(match guild_access_step(None, undecided, untold) {
             GuildAccessStep::Wait => asked,
             GuildAccessStep::Finish | GuildAccessStep::Resume => Vec::new(),
         })
@@ -63,9 +77,9 @@ impl GuildRunner {
         outcome: &GuildLaunchOutcome,
     ) -> Result<Option<GuildRunEnd>, GuildShareError> {
         let mut asked = self.unanswered(outcome).await?;
-        let Some(hold) = run.hold.as_ref().filter(|_| !asked.is_empty()) else {
+        if run.hold.is_none() || asked.is_empty() {
             return Ok(None);
-        };
+        }
         // Nobody would take the work up again for this Agent.
         let ended = match (run.halted, outcome.grant_ended) {
             (true, _) => Some(ending::WORKSPACE_STOPPED),
@@ -79,35 +93,51 @@ impl GuildRunner {
         // The ones without an answer first: they are what is waited for.
         asked.sort_by_key(|one| !one.open());
         asked.truncate(MAX_WAITED_REQUESTS);
-        let requests: Vec<String> = asked.into_iter().map(|one| one.id).collect();
+        let requests = asked.into_iter().map(|one| one.id).collect();
+        count("held", "access");
+        Ok(Some(GuildRunEnd::WaitingForAccess { requests }))
+    }
+
+    /// Writes down what the work waits for, as it was decided. Written
+    /// again it changes nothing, and one that was over by then is over
+    /// again at the next look.
+    pub(super) async fn begins_wait(
+        &self,
+        run: &GuildRun,
+        requests: &[String],
+    ) -> Result<(), GuildShareError> {
+        let hold = run.hold.as_ref().ok_or(GuildShareError::Unavailable)?;
         let work = GuildWaitOpening {
             share_id: run.share_id.clone(),
             guild_workspace_id: run.guild_workspace_id.clone(),
             agent_ref: run.agent_ref.clone(),
             work_item_id: run.work_item_id.clone(),
             run_id: hold.run_id.clone(),
-            requests: requests.clone(),
+            requests: requests.to_vec(),
         };
-        self.access.waits.open(&work).await?;
-        count("held", "access");
-        Ok(Some(GuildRunEnd::WaitingForAccess { requests }))
+        self.access.waits.open(&work).await
     }
 
-    /// What became of the access that the work last waited for, in this
-    /// service's own words. Empty for work that waited for none.
+    /// What the Agent is told about access, in this service's own words:
+    /// that its work can wait for it, and what became of the access that
+    /// the work last waited for.
     pub(super) async fn answered(
         &self,
         run: &GuildRun,
         task: &GuildTask,
     ) -> Result<String, GuildShareError> {
-        if task.waited_for.is_empty() {
-            return Ok(String::new());
+        let mut said = String::new();
+        if self.access.begin {
+            said.push_str(CAN_WAIT);
         }
-        let requests = self
-            .access
-            .requests
-            .standing(&run.share_id, &task.waited_for);
-        Ok(told(&requests.await?))
+        if !task.waited_for.is_empty() {
+            let requests = self
+                .access
+                .requests
+                .standing(&run.share_id, &task.waited_for);
+            said.push_str(&told(&requests.await?));
+        }
+        Ok(said)
     }
 
     /// The works waiting for access that are due, at most `ROUND_ROWS`.
@@ -123,7 +153,7 @@ impl GuildRunner {
             };
             let written = match self.look_at(&wait).await {
                 Ok(Look::Again(pause)) => self.access.waits.rest(&wait, pause, false).await,
-                Ok(Look::TurnedAway) => self.access.waits.rest(&wait, TURNED_AWAY, true).await,
+                Ok(Look::TurnedAway(pause)) => self.access.waits.rest(&wait, pause, true).await,
                 Ok(Look::Done(why)) => {
                     count("waited", why);
                     round.closed += 1;
@@ -157,7 +187,12 @@ impl GuildRunner {
             Err(GuildLaunchStartError::ShareNotFound) => true,
             Err(_) => return Err(GuildShareError::Unavailable),
         };
-        match guild_access_step(true, undecided, false, ended || wait.now >= wait.until) {
+        let waited = GuildAccessWait {
+            ended,
+            now: wait.now,
+            until: wait.until,
+        };
+        match guild_access_step(Some(waited), undecided, false) {
             GuildAccessStep::Wait => return Ok(Look::Again(LOOK_AGAIN)),
             GuildAccessStep::Resume | GuildAccessStep::Finish => {}
         }
@@ -166,21 +201,31 @@ impl GuildRunner {
             (false, true) => ending::ACCESS_UNANSWERED,
             (false, false) => ending::ACCESS_ANSWERED,
         };
-        Ok(
-            match self.desk.resume(wait, word, ending::said(word)).await {
-                GuildResumeAnswer::Resumed => Look::Done(word),
-                GuildResumeAnswer::Over => Look::Done("over"),
-                GuildResumeAnswer::NotNow => Look::TurnedAway,
-                GuildResumeAnswer::Later(asked) => Look::Again(asked.unwrap_or(LOOK_AGAIN)),
-            },
-        )
+        let answer = self.desk.resume(wait, word, ending::said(word)).await;
+        let (said, why) = match &answer {
+            GuildResumeAnswer::Resumed => (GuildResumeStanding::Taken, word),
+            GuildResumeAnswer::Over => (GuildResumeStanding::Superseded, "over"),
+            GuildResumeAnswer::Unheard => (GuildResumeStanding::Unheard, "unheard"),
+            GuildResumeAnswer::NotNow | GuildResumeAnswer::Later(_) => {
+                (GuildResumeStanding::Unknown, "unknown")
+            }
+        };
+        if guild_access_settled(said, ended) {
+            return Ok(Look::Done(why));
+        }
+        Ok(match answer {
+            GuildResumeAnswer::NotNow => Look::TurnedAway(TURNED_AWAY),
+            GuildResumeAnswer::Unheard => Look::TurnedAway(UNHEARD),
+            GuildResumeAnswer::Later(Some(asked)) => Look::Again(asked),
+            _ => Look::Again(LOOK_AGAIN),
+        })
     }
 }
 
 /// What a look at work that waits came to.
 enum Look {
     Again(Duration),
-    TurnedAway,
+    TurnedAway(Duration),
     Done(&'static str),
 }
 

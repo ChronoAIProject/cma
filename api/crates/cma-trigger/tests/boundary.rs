@@ -2329,19 +2329,73 @@ fn guild_turn_settlement_pins_refusal_and_retry() {
 
 #[test]
 fn guild_ticket_waits_for_access_and_goes_on() {
-    use cma_trigger::rules::{guild_access_step, GuildAccessStep};
+    use cma_trigger::rules::{guild_access_step, GuildAccessStep, GuildAccessWait};
     for undecided in [false, true] {
         for untold in [false, true] {
-            for over in [false, true] {
-                let ended = guild_access_step(false, undecided, untold, over);
-                let owed = undecided || untold;
-                assert_eq!(ended == GuildAccessStep::Finish, !owed);
-                assert_eq!(ended == GuildAccessStep::Wait, owed);
-                let waited = guild_access_step(true, undecided, untold, over);
-                let on = !undecided || over;
-                assert_eq!(waited == GuildAccessStep::Resume, on);
-                assert_eq!(waited == GuildAccessStep::Wait, !on);
+            let ended = guild_access_step(None, undecided, untold);
+            let owed = undecided || untold;
+            assert_eq!(ended == GuildAccessStep::Finish, !owed);
+            assert_eq!(ended == GuildAccessStep::Wait, owed);
+            for ended in [false, true] {
+                for (now, over) in [(9, false), (10, true), (11, true)] {
+                    let wait = GuildAccessWait {
+                        ended,
+                        now,
+                        until: 10,
+                    };
+                    let waited = guild_access_step(Some(wait), undecided, untold);
+                    let on = !undecided || ended || over;
+                    assert_eq!(waited == GuildAccessStep::Resume, on);
+                    assert_eq!(waited == GuildAccessStep::Wait, !on);
+                }
             }
         }
+    }
+}
+
+#[test]
+fn guild_requests_belong_to_the_turn_that_made_them() {
+    use cma_trigger::rules::{guild_access_made_by, guild_access_named, guild_access_told};
+    assert!(guild_access_told(true, Some(3), Some(3)));
+    for (granted, noticed, turn) in [
+        (false, Some(3), Some(3)),
+        (true, Some(4), Some(3)),
+        (true, None, Some(3)),
+        (true, Some(3), None),
+        (true, None, None),
+    ] {
+        assert!(!guild_access_told(granted, noticed, turn));
+    }
+    for (additive, sequence, made, own) in [
+        (true, None, 10, true),
+        (true, Some(3), 20, true),
+        (true, Some(4), 15, true),
+        (true, Some(2), 15, false),
+        (true, None, 9, false),
+        (true, None, 21, false),
+        (false, None, 15, false),
+    ] {
+        assert_eq!(
+            guild_access_made_by(additive, sequence, 3, made, (10, 20)),
+            own
+        );
+    }
+    let named = [(0, false), (1, true), (16, true), (17, false)];
+    for (requests, fits) in named {
+        assert_eq!(guild_access_named(requests), fits);
+    }
+}
+
+#[test]
+fn guild_ticket_is_owed_its_continuation_until_settled() {
+    use cma_trigger::rules::{guild_access_settled, GuildResumeStanding::*};
+    for (said, stands, ended) in [
+        (Taken, true, true),
+        (Superseded, true, true),
+        (Unheard, false, true),
+        (Unknown, false, false),
+    ] {
+        assert_eq!(guild_access_settled(said, false), stands);
+        assert_eq!(guild_access_settled(said, true), ended);
     }
 }

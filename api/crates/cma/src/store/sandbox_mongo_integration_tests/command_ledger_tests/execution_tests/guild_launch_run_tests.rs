@@ -128,6 +128,7 @@ impl Process {
             Arc::new(Plain),
             Arc::new(self.store.guild_registrations()),
             GuildAccessWaits {
+                begin: true,
                 requests: self.store.clone(),
                 waits: Arc::new(self.store.guild_waits()),
             },

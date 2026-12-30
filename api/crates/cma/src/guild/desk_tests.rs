@@ -931,6 +931,8 @@ async fn work_that_waited_for_access_goes_on_as_the_agent_whose_attempt_it_was()
         refused(409, "invalid_state", json!({"current": "stopped"})),
         refused(409, "stale_fence", json!({})),
         refused(409, "invalid_state", json!({"current": "waiting"})),
+        refused(403, "forbidden", json!({})),
+        refused(404, "not_found", json!({})),
         reply(200, Some(JSON), json!({"id": ITEM})),
     ])
     .await;
@@ -939,6 +941,8 @@ async fn work_that_waited_for_access_goes_on_as_the_agent_whose_attempt_it_was()
         GuildResumeAnswer::NotNow,
         GuildResumeAnswer::Over,
         GuildResumeAnswer::Over,
+        GuildResumeAnswer::Unheard,
+        GuildResumeAnswer::Unheard,
     ] {
         let answer = guild.client.resume(&wait, "answered", "Answered.").await;
         assert_eq!(answer, expected);
@@ -958,5 +962,5 @@ async fn work_that_waited_for_access_goes_on_as_the_agent_whose_attempt_it_was()
     }
     let key = |at: usize| calls[at].headers["idempotency-key"].clone();
     assert_eq!(key(0), key(1));
-    assert_ne!(key(1), key(4));
+    assert_ne!(key(1), key(6));
 }

@@ -68,5 +68,5 @@ pub use waits::InMemoryGuildWaitStore;
 pub use waits::{
     GuildAccessAsked, GuildAccessRequests, GuildAccessStanding, GuildAccessWaits,
     GuildResumeAnswer, GuildWait, GuildWaitOpening, GuildWaitStore, ACCESS_WAIT_SECONDS,
-    MAX_WAITED_REQUESTS, WAIT_CLAIM_SECONDS, WAIT_KEPT_SECONDS,
+    MAX_WAITED_REQUESTS, WAIT_CLAIM_SECONDS,
 };

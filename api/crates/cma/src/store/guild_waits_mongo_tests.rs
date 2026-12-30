@@ -66,6 +66,10 @@ async fn a_wait_is_written_once_and_one_replica_looks_at_it_at_a_time() {
         (&work("run_1"), 2, 0)
     );
     assert!(held.until.abs_diff(held.now + ACCESS_WAIT_SECONDS) < 30);
+    // Held work goes at its `expire_at`. A wait never goes by itself.
+    let rows = database.collection::<Document>(COLLECTION);
+    let row = rows.find_one(doc! {"_id":id("run_1")}).await.unwrap();
+    assert!(!row.unwrap().contains_key("expire_at"));
 
     // A claim that was taken over writes nothing any more.
     due(&database, "run_1").await;
@@ -167,13 +171,10 @@ async fn a_process_from_before_waits_only_delays_one() {
     database.drop().await.unwrap();
 }
 
-#[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable MongoDB replica set"]
-async fn a_turn_answers_for_the_requests_it_made_and_a_share_for_its_own_agent() {
-    let (client, name, store, first) = approved_fixture().await;
-    crate::store::prepare_guild_shares_for_test(&client.database(&name)).await;
+/// The use whose turn made `first`, settled now.
+fn used_for(first: &AgentAccessRecord) -> GuildLaunchUse {
     let requester = first.requester.clone();
-    let used = GuildLaunchUse {
+    GuildLaunchUse {
         use_id: GuildLaunchUseId::generate(),
         owner: requester.owner.clone(),
         grant_id: None,
@@ -188,7 +189,61 @@ async fn a_turn_answers_for_the_requests_it_made_and_a_share_for_its_own_agent()
         admitted_at: first.created_at.clone(),
         started_at: None,
         settled_at: Some(layer2_core::now_rfc3339()),
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable MongoDB replica set"]
+async fn an_open_request_is_found_behind_any_number_of_newer_ones() {
+    let (client, name, store, first) = approved_fixture().await;
+    let mut used = used_for(&first);
+    let made = layer2_core::seconds_from_rfc3339(&first.created_at).unwrap();
+    let later = |seconds: u64| {
+        let since = Duration::from_secs(made + seconds);
+        layer2_core::rfc3339_at(std::time::UNIX_EPOCH + since)
     };
+    used.settled_at = Some(later(100));
+    let rows = &store.agent_access_requests;
+    let row = rows
+        .find_one(doc! {"_id":&first.id})
+        .await
+        .unwrap()
+        .unwrap();
+    // Replacements the owner made for the Agent, and denied requests of
+    // the same turn, one of them in the same second and with a lower id.
+    let copies = (0..140_u64).map(|at| {
+        let mut row = row.clone();
+        let id = if at == 0 {
+            "aar_0".to_owned()
+        } else {
+            format!("{}_{at}", first.id)
+        };
+        row.insert("_id", &id);
+        let record = row.get_document_mut("record").unwrap();
+        record.insert("id", &id);
+        record.insert("created_at", later(at / 2));
+        match at % 2 {
+            0 => record.insert("phase", "denied"),
+            _ => record.insert("scope_mode", doc! {"type":"replace","expected_services":[]}),
+        };
+        row
+    });
+    rows.insert_many(copies).await.unwrap();
+    let asked = store.asked(&used).await.unwrap();
+    assert_eq!(asked.len(), 71);
+    let open: Vec<_> = asked.iter().filter(|one| one.open()).collect();
+    assert_eq!(open.len(), 1);
+    assert_eq!(open[0].id, first.id);
+    client.database(&name).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable MongoDB replica set"]
+async fn a_turn_answers_for_the_requests_it_made_and_a_share_for_its_own_agent() {
+    let (client, name, store, first) = approved_fixture().await;
+    crate::store::prepare_guild_shares_for_test(&client.database(&name)).await;
+    let requester = first.requester.clone();
+    let used = used_for(&first);
     // An approval that is not in place yet is no answer to the Agent.
     let asked = store.asked(&used).await.unwrap();
     assert_eq!(asked.len(), 1);
@@ -245,13 +300,20 @@ async fn a_turn_answers_for_the_requests_it_made_and_a_share_for_its_own_agent()
     // Only the turn that an approval was given to was told of it.
     let mut record = first.clone();
     let turn = record.conversation_sequence.unwrap_or(3);
-    assert!(made_by(&record, turn, &record.created_at));
+    let made = record.created_at.clone();
+    let within = (made.as_str(), made.as_str());
+    assert_eq!(made_by(&record, turn, within), Some(true));
+    assert_eq!(
+        made_by(&record, turn, (&made, "2020-01-01T00:00:00Z")),
+        Some(false)
+    );
+    assert_eq!(made_by(&record, turn, (&made, "soon")), None);
     record.conversation_sequence = Some(turn);
-    assert!(!made_by(&record, turn + 1, &record.created_at));
+    assert_eq!(made_by(&record, turn + 1, within), Some(false));
     record.scope_mode = AgentAccessScopeMode::Replace {
         expected_services: Vec::new(),
     };
-    assert!(!made_by(&record, turn, &record.created_at));
+    assert_eq!(made_by(&record, turn, within), Some(false));
     record.phase = AgentAccessPhase::Succeeded;
     assert!(!standing(record.clone(), Some(turn)).told);
     record.progress.notification_intent = Some(AgentAccessNotificationIntent {

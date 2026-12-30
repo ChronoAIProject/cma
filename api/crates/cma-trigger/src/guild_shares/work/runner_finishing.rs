@@ -133,6 +133,9 @@ impl GuildRunner {
                 .await?;
             return Ok(Next::Rest(Duration::ZERO));
         };
+        if let GuildRunEnd::WaitingForAccess { requests } = &ending.end {
+            self.begins_wait(&run, requests).await?;
+        }
         let answer = self.desk.end(&run, &ending.key, &told, ending.tokens).await;
         match answer {
             GuildEndAnswer::Accepted => Ok(Next::Close(told.kind())),

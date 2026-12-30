@@ -1257,18 +1257,68 @@ pub fn check_guild_approval_overdue() {
 }
 
 pub fn check_guild_access_step() {
-    let undecided = guild_access_step(false, true, false, false);
+    let undecided = guild_access_step(None, true, false);
     assert(undecided is Wait); // checks guild_access_step_result with check_guild_access_step in guild_ticket_waits_for_access_and_goes_on
-    let untold = guild_access_step(false, false, true, false);
+    let untold = guild_access_step(None, false, true);
     assert(untold is Wait);
-    let told = guild_access_step(false, false, false, false);
+    let told = guild_access_step(None, false, false);
     assert(told is Finish);
-    let patient = guild_access_step(true, true, false, false);
+    let patient = guild_access_step(Some(GuildAccessWait { ended: false, now: 9, until: 10 }), true, false);
     assert(patient is Wait);
-    let denied = guild_access_step(true, false, true, false);
+    let denied = guild_access_step(Some(GuildAccessWait { ended: false, now: 9, until: 10 }), false, true);
     assert(denied is Resume);
-    let expired = guild_access_step(true, true, false, true);
+    let unlinked = guild_access_step(Some(GuildAccessWait { ended: true, now: 9, until: 10 }), true, false);
+    assert(unlinked is Resume);
+    let expired = guild_access_step(Some(GuildAccessWait { ended: false, now: 10, until: 10 }), true, false);
     assert(expired is Resume);
+}
+
+pub fn check_guild_access_told() {
+    let exact = guild_access_told(true, Some(3), Some(3));
+    assert(exact); // checks guild_access_told_result with check_guild_access_told in guild_requests_belong_to_the_turn_that_made_them
+    let elsewhere = guild_access_told(true, Some(4), Some(3));
+    assert(!elsewhere);
+    let failed = guild_access_told(false, Some(3), Some(3));
+    assert(!failed);
+    let nobody = guild_access_told(true, None, None);
+    assert(!nobody);
+}
+
+pub fn check_guild_access_made_by() {
+    let own = guild_access_made_by(true, Some(3), 3, 20, (10, 20));
+    assert(own); // checks guild_access_made_by_result with check_guild_access_made_by in guild_requests_belong_to_the_turn_that_made_them
+    let unplaced = guild_access_made_by(true, None, 3, 10, (10, 20));
+    assert(unplaced);
+    let owner = guild_access_made_by(false, None, 3, 15, (10, 20));
+    assert(!owner);
+    let earlier_turn = guild_access_made_by(true, Some(2), 3, 15, (10, 20));
+    assert(!earlier_turn);
+    let before = guild_access_made_by(true, None, 3, 9, (10, 20));
+    assert(!before);
+    let after = guild_access_made_by(true, None, 3, 21, (10, 20));
+    assert(!after);
+}
+
+pub fn check_guild_access_named() {
+    let most = guild_access_named(16);
+    assert(most); // checks guild_access_named_result with check_guild_access_named in guild_requests_belong_to_the_turn_that_made_them
+    let many = guild_access_named(17);
+    assert(!many);
+    let none = guild_access_named(0);
+    assert(!none);
+}
+
+pub fn check_guild_access_settled() {
+    let taken = guild_access_settled(GuildResumeStanding::Taken, false);
+    assert(taken); // checks guild_access_settled_result with check_guild_access_settled in guild_ticket_is_owed_its_continuation_until_settled
+    let superseded = guild_access_settled(GuildResumeStanding::Superseded, false);
+    assert(superseded);
+    let unheard = guild_access_settled(GuildResumeStanding::Unheard, false);
+    assert(!unheard);
+    let gone = guild_access_settled(GuildResumeStanding::Unheard, true);
+    assert(gone);
+    let unknown = guild_access_settled(GuildResumeStanding::Unknown, true);
+    assert(!unknown);
 }
 
 }

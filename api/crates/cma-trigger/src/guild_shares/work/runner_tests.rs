@@ -22,7 +22,10 @@ use layer2_core::{
 };
 use std::{
     collections::{BTreeMap, VecDeque},
-    sync::Mutex,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex,
+    },
     time::UNIX_EPOCH,
 };
 
@@ -631,6 +634,8 @@ struct World {
     screen: Arc<Screen>,
     access: Arc<Access>,
     waits: Arc<InMemoryGuildWaitStore>,
+    /// Whether more work may begin to wait for access.
+    begin: AtomicBool,
     share: GuildShareId,
 }
 
@@ -655,6 +660,7 @@ impl World {
             }),
             access: Arc::default(),
             waits: Arc::default(),
+            begin: AtomicBool::new(true),
             share,
         };
         world.waits.set_now(t0());
@@ -672,6 +678,7 @@ impl World {
             self.screen.clone(),
             self.roster.clone(),
             GuildAccessWaits {
+                begin: self.begin.load(Ordering::Relaxed),
                 requests: self.access.clone(),
                 waits: self.waits.clone(),
             },

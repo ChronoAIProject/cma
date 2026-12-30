@@ -2,20 +2,23 @@
 //! access. The workspace keeps the work and knows of no such request, so
 //! this side says when it goes on.
 //!
-//! What waits is recorded before the workspace is told to wait. An answer
+//! What waits is recorded each time before the workspace is told to wait,
+//! from the decision that the record of the held work has. An answer
 //! that comes first ends the wait as well: the workspace remembers it.
+//!
+//! The workspace itself never ends such a wait, so the record is the only
+//! thing that will. It has no end of its own: it goes once the workspace
+//! has let the work go on, or has said that this is not to be done here.
 use crate::guild_shares::{launch::GuildLaunchUse, GuildShareError, GuildShareId};
 use async_trait::async_trait;
 use std::{fmt, sync::Arc, time::Duration};
 
-/// The longest the work waits. A request without an answer ends sooner by
+/// The longest the work waits for an answer. A request without an answer ends sooner by
 /// itself, and this holds when one does not end. The Agent is then told
 /// that there is no answer, and says what it can do without it.
 pub const ACCESS_WAIT_SECONDS: u64 = 7 * 86_400;
 /// How long a claim on a record lasts unless it is given up sooner.
 pub const WAIT_CLAIM_SECONDS: u64 = 60;
-/// A record goes this long after the work was to go on, told or not.
-pub const WAIT_KEPT_SECONDS: u64 = ACCESS_WAIT_SECONDS + 86_400;
 /// The most requests of one turn that are waited for by name.
 pub const MAX_WAITED_REQUESTS: usize = 16;
 
@@ -133,6 +136,9 @@ pub enum GuildResumeAnswer {
     /// The workspace takes nothing now, and says so for good to this
     /// telling. Told anew later it may take it.
     NotNow,
+    /// The workspace lets this side say nothing for the Agent, as when
+    /// the Agent or the connection was taken out of it. That may change.
+    Unheard,
     /// Nothing is known, or it is to be told again as it is, at least as
     /// long from now as the workspace said.
     Later(Option<Duration>),
@@ -142,6 +148,9 @@ pub enum GuildResumeAnswer {
 /// and the work that waits for them.
 #[derive(Clone)]
 pub struct GuildAccessWaits {
+    /// Whether more work may begin to wait, and Agents are told that it
+    /// does. Work that waits already goes on either way.
+    pub begin: bool,
     pub requests: Arc<dyn GuildAccessRequests>,
     pub waits: Arc<dyn GuildWaitStore>,
 }

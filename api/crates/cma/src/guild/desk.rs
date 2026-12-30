@@ -341,6 +341,13 @@ impl GuildWorkDesk for GuildAgentDirectory {
             {
                 GuildResumeAnswer::NotNow
             }
+            // What Guild says of the Agent or of this service, and not of
+            // the work.
+            Said::Refused(status, _, problem)
+                if refusal(status, &problem) == GuildTakeRefusal::NotConnected =>
+            {
+                GuildResumeAnswer::Unheard
+            }
             // Someone else has the work, it was closed, or a person has
             // let it go on.
             Said::Refused(..) => GuildResumeAnswer::Over,

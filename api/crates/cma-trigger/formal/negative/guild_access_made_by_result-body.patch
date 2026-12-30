@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2594,3 +2594,3 @@
+     };
+-    additive && placed && times.0 <= made && made <= times.1
++    additive && placed && times.0 <= made && made < times.1
+ }

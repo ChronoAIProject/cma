@@ -2,7 +2,9 @@
 //! turn that asked, and it goes on however the owner answers, or when no
 //! answer comes.
 use super::*;
-use crate::guild_shares::work::{ACCESS_WAIT_SECONDS, MAX_WAITED_REQUESTS};
+use crate::guild_shares::work::{
+    GuildRunEnd, GuildWaitStore as _, ACCESS_WAIT_SECONDS, MAX_WAITED_REQUESTS,
+};
 use GuildAccessStanding::{Denied, Expired, Failed, Granted, Open};
 
 const REQUEST: &str = "aar_1";
@@ -27,6 +29,12 @@ async fn asked(standing: GuildAccessStanding, told: bool) -> World {
     world.launches.ends(GuildLaunchFinish::Completed, t0());
     pass(&world, 5);
     world
+}
+
+/// The record of the work as it was last written, which is not claimed.
+async fn held(world: &World) -> GuildRun {
+    let share = &world.launches.share;
+    world.rows.get(share).await.unwrap().unwrap()
 }
 
 fn pass(world: &World, seconds: u64) {
@@ -88,6 +96,100 @@ async fn work_goes_on_without_an_answer_when_the_request_or_the_longest_wait_is_
     world.round().await;
     assert_eq!(world.desk.heard(), [resumed("access_unanswered")]);
     assert!(world.waits.waiting().is_empty());
+}
+
+#[tokio::test]
+async fn work_is_owed_its_continuation_until_the_workspace_has_taken_it() {
+    let world = waiting().await;
+    world.access.asks(REQUEST, Denied, false);
+    let answers = |answer: &GuildResumeAnswer| {
+        let answer = answer.clone();
+        world.desk.resumes.lock().unwrap().push_back(answer);
+    };
+    // Far longer than an answer is waited for, and with nothing new to
+    // begin to wait: the workspace has no end of its own for this.
+    world.begin.store(false, Ordering::Relaxed);
+    let day = 86_400;
+    for (at, answer) in [
+        GuildResumeAnswer::Later(None),
+        GuildResumeAnswer::NotNow,
+        GuildResumeAnswer::Unheard,
+        GuildResumeAnswer::Later(Some(Duration::from_secs(5 * day))),
+    ]
+    .iter()
+    .enumerate()
+    {
+        answers(answer);
+        pass(&world, 5 * day);
+        world.round().await;
+        assert_eq!(world.desk.heard(), [resumed("access_answered")], "{at}");
+        assert_eq!(world.waits.waiting()[0].run_id, RUN);
+    }
+    // One told for good or that never came is told anew.
+    let keys = world.desk.keys();
+    assert_eq!(keys[0], keys[1]);
+    assert!(keys[1] != keys[2] && keys[2] != keys[3]);
+    pass(&world, 5 * day);
+    assert_eq!(world.round().await.closed, 1);
+    assert_eq!(world.desk.heard(), [resumed("access_answered")]);
+    assert!(world.waits.waiting().is_empty());
+}
+
+#[tokio::test]
+async fn an_agent_taken_out_of_the_workspace_is_owed_nothing_there() {
+    let world = waiting().await;
+    let unheard = || {
+        let mut answers = world.desk.resumes.lock().unwrap();
+        answers.push_back(GuildResumeAnswer::Unheard);
+    };
+    world.access.asks(REQUEST, Granted, false);
+    unheard();
+    pass(&world, 10);
+    world.round().await;
+    assert_eq!(world.waits.waiting().len(), 1);
+    // The workspace is asked again after an hour, not every round.
+    unheard();
+    pass(&world, 3_590);
+    world.round().await;
+    assert_eq!(world.desk.heard().len(), 1);
+    world.launches.change(|outcome| outcome.grant_ended = true);
+    pass(&world, 10);
+    world.round().await;
+    assert_eq!(world.desk.heard(), [resumed(ending::GRANT_ENDED)]);
+    assert!(world.waits.waiting().is_empty());
+}
+
+#[tokio::test]
+async fn with_no_more_waits_a_turn_ends_as_before_and_what_was_decided_goes_on() {
+    let can_wait = "CMA keeps the ticket waiting instead of posting a result";
+    let told = |world: &World| world.launches.commands.lock().unwrap()[0].1.clone();
+    let world = World::new();
+    world.begin.store(false, Ordering::Relaxed);
+    world.offer().await.unwrap();
+    assert_eq!(world.round().await.started, 1);
+    assert!(!told(&world).contains(can_wait));
+    assert!(told(&World::started().await).contains(can_wait));
+
+    let world = asked(Open, false).await;
+    world.begin.store(false, Ordering::Relaxed);
+    world.round().await;
+    assert_eq!(world.desk.heard(), [done(ASKED, "5/7")]);
+    assert!(world.waits.waiting().is_empty());
+
+    // Decided before, and not yet told to the workspace.
+    let world = asked(Open, false).await;
+    world.waits.set_down(true);
+    world.round().await;
+    world.waits.set_down(false);
+    world.begin.store(false, Ordering::Relaxed);
+    pass(&world, 60);
+    world.round().await;
+    assert_eq!(world.desk.heard(), [paused(REQUEST)]);
+    world.access.asks(REQUEST, Denied, false);
+    pass(&world, 10);
+    world.round().await;
+    assert_eq!(world.desk.heard(), [resumed("access_answered")]);
+    assert!(world.rows.is_empty() && world.waits.waiting().is_empty());
 }
 
 #[tokio::test]
@@ -206,19 +308,61 @@ async fn the_same_telling_keeps_its_key_and_one_turned_away_gets_another() {
 }
 
 #[tokio::test]
-async fn nothing_is_told_before_the_wait_is_written_down() {
+async fn nothing_is_told_before_the_decision_and_the_wait_are_written_down() {
     let world = asked(Open, false).await;
-    world.waits.set_down(true);
-    world.round().await;
-    world.waits.set_down(false);
+    world.desk.keys();
     *world.access.down.lock().unwrap() = true;
+    world.round().await;
+    assert_eq!(world.desk.heard(), [""; 0]);
+    assert!(held(&world).await.ending.is_none());
+    *world.access.down.lock().unwrap() = false;
+
+    // Decided, and the process ends before the wait is written.
+    world.waits.set_down(true);
     pass(&world, 5);
     world.round().await;
     assert_eq!(world.desk.heard(), [""; 0]);
-    *world.access.down.lock().unwrap() = false;
-    pass(&world, 5);
+    let decided = held(&world).await.ending.unwrap();
+    let requests = vec![REQUEST.to_owned()];
+    assert_eq!(decided.end, GuildRunEnd::WaitingForAccess { requests });
+    world.waits.set_down(false);
+
+    // Whoever takes it up needs nothing but the decision, even when the
+    // owner has answered by then.
+    world.access.asks(REQUEST, Denied, false);
+    pass(&world, 60);
     world.round().await;
-    assert_eq!(world.desk.heard(), [paused(REQUEST)]);
+    let told = [paused(REQUEST), resumed("access_answered")];
+    assert_eq!(world.desk.heard(), told);
+    assert_eq!(world.desk.keys()[0], decided.key);
+    assert!(world.rows.is_empty() && world.waits.waiting().is_empty());
+}
+
+#[tokio::test]
+async fn a_pause_told_again_writes_a_wait_that_was_over_and_ends_it_once_more() {
+    let world = asked(Open, false).await;
+    world.desk.ends(GuildEndAnswer::Later(None));
+    world.round().await;
+    world.access.asks(REQUEST, Granted, false);
+    // The answer ends the wait while the pause has no answer yet.
+    pass(&world, 10);
+    let wait = world.waits.claim().await.unwrap().unwrap();
+    world.waits.close(&wait).await.unwrap();
+    assert!(world.waits.waiting().is_empty());
+    world.desk.heard();
+    world
+        .desk
+        .resumes
+        .lock()
+        .unwrap()
+        .push_back(GuildResumeAnswer::Over);
+    pass(&world, 60);
+    world.round().await;
+    pass(&world, 10);
+    world.round().await;
+    let told = [paused(REQUEST), resumed("access_answered")];
+    assert_eq!(world.desk.heard(), told);
+    assert!(world.rows.is_empty() && world.waits.waiting().is_empty());
 }
 
 #[tokio::test]

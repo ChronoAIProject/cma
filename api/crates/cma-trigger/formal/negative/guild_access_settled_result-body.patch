@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2621,3 +2621,3 @@
+         GuildResumeStanding::Taken | GuildResumeStanding::Superseded => true,
+-        GuildResumeStanding::Unheard => ended,
++        GuildResumeStanding::Unheard => true,
+         GuildResumeStanding::Unknown => false,
