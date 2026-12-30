@@ -3,6 +3,7 @@ mod agent_access_requests_client;
 mod agent_log_reader_rules_client;
 mod creation_evidence_client;
 mod outbox_debt_state_client;
+mod agent_access_validation_client;
 mod workspace_worker_store_client;
 
 use cma_core_store::rules::*;

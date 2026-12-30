@@ -18,13 +18,11 @@ pub mod phase;
 pub mod phase_encoding;
 pub mod query_rules;
 pub mod record_checks;
+pub mod validation;
 pub mod worker;
 pub mod worker_rules;
 pub use phase::AgentAccessPhase;
-use phase::{
-    decision_is_valid, delivered_generation, evidence_is_valid, notification_history_is_valid,
-    record_lease_is_valid, DecisionKind, LeaseObservation, PhaseEvidence,
-};
+use phase::{delivered_generation, LeaseObservation};
 
 impl AgentAccessPhase {
     // formal: core — Forward the six public Sandbox statuses to the phase selector. | layer2_core | The Sandbox domain owns the result type and its wire names. | agent_access_requests::phase::AgentAccessPhase::select_status
@@ -250,158 +248,152 @@ impl AgentAccessRecord {
         }
     }
 
-    // formal: blocked — Validate stored identity, phase evidence, progress and approval before persistence. | layer2_core, canonical digest | Project legacy identity and runtime evidence, check through the record and phase rules, and retain the order of the domain proposal and canonical digest calls. | agent_access_requests::access_request_document_refuses_inconsistent_phase_evidence
+    // formal: core — Validate stored identity, phase, lease, notification, runtime and approval. | legacy record values and canonical digest | Project original typed values and preserve fallible proposal and digest order. | agent_access_requests::validation::record_validation
     fn validate(&self) -> Result<(), AgentAccessError> {
         self.proposal.validate()?;
         let identity = &self.requester;
-        if !record_checks::record_revision_is_valid(self.revision)
-            || !record_checks::stored_identity_is_valid(
-                &self.id,
-                &request_id(identity, &self.proposal.request_key)?,
-                self.proposal.retry_of.as_deref(),
-            )
-            || !record_checks::header_evidence_is_valid(
-                record_checks::HeaderIdentity {
+        if !record_checks::record_revision_is_valid(self.revision) {
+            return Err(AgentAccessError::Invalid);
+        }
+        let calculated_id = request_id(identity, &self.proposal.request_key)?;
+        let retry_of = self.proposal.retry_of.as_deref();
+        if !record_checks::stored_identity_is_valid(&self.id, &calculated_id, retry_of) {
+            return Err(AgentAccessError::Invalid);
+        }
+        let expected_digest = digest(&self.proposal)?;
+        let progress = &self.progress;
+        let notification = progress.notification_intent.as_ref().map(|intent| {
+            let previous = intent
+                .previous_commands
+                .iter()
+                .map(AgentCommandId::as_str)
+                .collect::<Vec<_>>();
+            (intent, previous)
+        });
+        let decision = match &self.decision {
+            None => validation::RequestDecision::Undecided,
+            Some(AgentAccessDecision::Denied { .. }) => validation::RequestDecision::Denied,
+            Some(AgentAccessDecision::Approved {
+                services,
+                authorization,
+                command_key_hash,
+                connection,
+                connection_binding,
+            }) => validation::RequestDecision::Approved((
+                services,
+                authorization,
+                command_key_hash,
+                connection,
+                connection_binding,
+            )),
+        };
+        let approval = validation::record_validation(
+            validation::RecordEvidence {
+                id: &self.id,
+                revision: self.revision,
+                calculated_id: &calculated_id,
+                retry_of,
+                header: record_checks::HeaderIdentity {
                     body_digest: &self.body_sha256,
-                    expected_digest: &digest(&self.proposal)?,
+                    expected_digest: &expected_digest,
                     agent: identity.agent_id.as_str(),
                     creation_agent: identity.creation.agent_id.as_str(),
                     sandbox: identity.sandbox_id.as_str(),
                     creation_sandbox: identity.creation.sandbox_id.as_str(),
                 },
-                identity.conversation.as_bytes(),
-                (&self.created_at, &self.updated_at),
-            )
-            || !decision_is_valid(
-                self.phase,
-                match self.decision {
-                    None => DecisionKind::None,
-                    Some(AgentAccessDecision::Approved { .. }) => DecisionKind::Approved,
-                    Some(AgentAccessDecision::Denied { .. }) => DecisionKind::Denied,
-                },
-                self.approved_at.is_some(),
-            )
-            || !record_lease_is_valid(
-                &self.id,
-                self.phase,
-                self.lease.as_ref().map(|lease| LeaseObservation {
+                conversation: identity.conversation.as_bytes(),
+                created: &self.created_at,
+                updated: &self.updated_at,
+                phase: self.phase,
+                approval_time: self.approved_at.is_some(),
+                lease: self.lease.as_ref().map(|lease| LeaseObservation {
                     request_id: &lease.id,
                     token: &lease.token,
                     holder: &lease.holder,
                     expires_at: lease.expires_at,
                 }),
-            )
-            || !evidence_is_valid(
-                self.phase,
-                PhaseEvidence {
-                    hot_update: self.progress.hot_update.is_some(),
-                    pause: self.progress.pause_operation_id.is_some(),
-                    grant: self.progress.grant_generation_floor.is_some(),
-                    revive: self.progress.revive_operation_id.is_some(),
-                    credential: self.progress.delivered_credential.is_some(),
-                    runtime: self.progress.delivered_runtime.is_some(),
-                    notification: self.progress.notification_command_id.is_some(),
-                },
-            )
-            || !record_checks::delivered_runtime_is_valid(
-                self.progress.delivered_conversation_generation,
-                self.progress.delivered_runtime.is_some(),
-            )
-            || self
-                .progress
-                .notification_intent
-                .as_ref()
-                .is_some_and(|intent| {
-                    !record_checks::notification_is_valid_for_phase(
-                        self.phase,
-                        self.progress.hot_update.is_some(),
-                    ) || !notification_history_is_valid(
-                        intent.attempt,
-                        intent.agent_revision,
-                        intent.target_turn,
-                        intent.previous_commands.len(),
-                    ) || !collections::command_history_is_valid(
-                        &intent
-                            .previous_commands
-                            .iter()
-                            .map(AgentCommandId::as_str)
-                            .collect::<Vec<_>>(),
-                        self.progress
-                            .notification_command_id
-                            .as_ref()
-                            .map(AgentCommandId::as_str),
-                    )
-                })
-            || !record_checks::runtime_custody_is_valid(
-                self.phase,
-                self.progress.sandbox_operation_fence,
-                self.progress.pause_operation_id.is_some(),
-                self.progress.revive_operation_id.is_some(),
-                self.progress.grant_generation_floor.is_some(),
-                self.progress
+                fence: progress.sandbox_operation_fence,
+                hot: progress
                     .hot_update
                     .as_ref()
-                    .map(|hot| record_checks::HotRuntimeEvidence {
-                        next_authority: hot.lifecycle_next_authority,
-                        provision_generation: hot.runtime.provision_generation,
-                        delivered_runtime_matches_or_absent: self
-                            .progress
-                            .delivered_runtime
-                            .as_ref()
-                            .is_none_or(|runtime| runtime == &hot.runtime),
+                    .map(|hot| validation::HotUpdate {
+                        authority: hot.lifecycle_next_authority,
+                        runtime: runtime_identity(&hot.runtime),
                     }),
-            )
+                pause: progress.pause_operation_id.is_some(),
+                grant: progress.grant_generation_floor.is_some(),
+                revive: progress.revive_operation_id.is_some(),
+                credential: progress.delivered_credential.is_some(),
+                delivered_runtime: progress.delivered_runtime.as_ref().map(runtime_identity),
+                delivered_generation: progress.delivered_conversation_generation,
+                command: progress
+                    .notification_command_id
+                    .as_ref()
+                    .map(AgentCommandId::as_str),
+                notification: notification.as_ref().map(|(intent, previous)| {
+                    validation::Notification {
+                        attempt: intent.attempt,
+                        revision: intent.agent_revision,
+                        turn: intent.target_turn,
+                        previous,
+                    }
+                }),
+            },
+            decision,
+        )
+        .map_err(|()| AgentAccessError::Invalid)?;
+        if let Some((services, authorization, command_key_hash, connection, connection_binding)) =
+            approval
         {
-            return Err(AgentAccessError::Invalid);
-        }
-        if let Some(AgentAccessDecision::Approved {
-            services,
-            authorization,
-            command_key_hash,
-            connection,
-            connection_binding,
-        }) = &self.decision
-        {
-            if connection
-                .as_ref()
-                .is_some_and(|selection| !selection.matches_scope(services))
-            {
-                return Err(AgentAccessError::Invalid);
-            }
-            if !record_checks::binding_matches(
+            let approved = services.iter().map(ServiceId::as_str).collect::<Vec<_>>();
+            if !validation::connection_scope_is_valid(
+                connection.as_ref().map(|selection| validation::Connection {
+                    service: selection.service.as_str(),
+                    id: selection.connection_id.as_bytes(),
+                }),
+                &approved,
                 self.requester.sandbox_id.as_str(),
                 self.expected_scope_revision,
-                connection.is_some(),
                 connection_binding
                     .as_ref()
                     .map(|binding| (binding.sandbox_id.as_str(), binding.scope_revision)),
             ) {
                 return Err(AgentAccessError::Invalid);
             }
-            let services = services.iter().map(ToString::to_string).collect::<Vec<_>>();
-            layer2_core::sandbox::agent_access::validate_access_services(&services)?;
-            if !collections::approval_key_hash_is_valid(command_key_hash.len())
-                || !valid_owner_authorization(authorization)
-                || !collections::approved_services_cover(
-                    &self
-                        .proposal
-                        .services
-                        .iter()
-                        .map(String::as_str)
-                        .collect::<Vec<_>>(),
-                    &services.iter().map(String::as_str).collect::<Vec<_>>(),
-                )
-                || !collections::approved_services_are_sorted(
-                    &services
-                        .iter()
-                        .map(|service| service.as_bytes())
-                        .collect::<Vec<_>>(),
-                )
-            {
+            let service_names = services.iter().map(ToString::to_string).collect::<Vec<_>>();
+            layer2_core::sandbox::agent_access::validate_access_services(&service_names)?;
+            let proposed = self
+                .proposal
+                .services
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>();
+            if !validation::approval_is_valid(
+                validation::Approval {
+                    key_bytes: command_key_hash.len(),
+                    policy: authorization.policy_revision,
+                    grant: authorization.grant_revision,
+                    replay: authorization.replay_principal.is_some(),
+                    authority: authorization.authority_id.as_bytes(),
+                },
+                &proposed,
+                &approved,
+            ) {
                 return Err(AgentAccessError::Invalid);
             }
         }
         Ok(())
+    }
+}
+
+// formal: no decision — Borrow all five fields of the stored runtime identity.
+fn runtime_identity(runtime: &RuntimeBinding) -> validation::RuntimeIdentity<'_> {
+    validation::RuntimeIdentity {
+        boot: runtime.boot_id.as_deref(),
+        id: &runtime.runtime_id,
+        version: &runtime.runtime_version,
+        generation: runtime.provision_generation,
+        bound_at: &runtime.bound_at,
     }
 }
 
