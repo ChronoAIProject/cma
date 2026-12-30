@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/pause_rules.rs
++++ b/src/fenced_timeout/pause_rules.rs
+@@ -125,3 +125,3 @@
+ pub fn pause_publication_needs_current_custody(before: SandboxStatus, after: SandboxStatus) -> bool {
+-    matches!((before, after), (SandboxStatus::Pausing, SandboxStatus::Paused))
++    matches!((before, after), (SandboxStatus::Pausing, SandboxStatus::Active))
+ }

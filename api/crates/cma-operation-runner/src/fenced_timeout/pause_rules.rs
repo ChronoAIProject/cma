@@ -109,3 +109,19 @@ pub fn pause_fences(roster: &[AgentStatus]) -> Vec<usize> {
     }
     selected
 }
+
+// Rule — After exact runtime identity is checked, Pause cancellation requires completed installation, available credentials, and no pending restore.
+#[cfg_attr(verus_keep_ghost, verus_spec(ready => ensures pause_cancellation_runtime_ready_result(installed, credentials_ready, restore_pending, ready)))]
+pub fn pause_cancellation_runtime_ready(
+    installed: bool,
+    credentials_ready: bool,
+    restore_pending: bool,
+) -> bool {
+    installed && credentials_ready && !restore_pending
+}
+
+// Rule — Only publication from Pausing to Paused requires the final current-custody check in the memory writer.
+#[cfg_attr(verus_keep_ghost, verus_spec(required => ensures pause_publication_needs_current_custody_result(before, after, required)))]
+pub fn pause_publication_needs_current_custody(before: SandboxStatus, after: SandboxStatus) -> bool {
+    matches!((before, after), (SandboxStatus::Pausing, SandboxStatus::Paused))
+}

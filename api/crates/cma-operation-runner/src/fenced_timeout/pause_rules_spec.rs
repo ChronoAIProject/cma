@@ -95,4 +95,17 @@ proof fn advance_pause_fences(
     };
 }
 
+
+pub open spec fn pause_cancellation_runtime_ready_result(
+    installed: bool, credentials_ready: bool, restore_pending: bool, ready: bool,
+) -> bool {
+    !ready <==> (!installed || !credentials_ready || restore_pending)
+}
+
+pub open spec fn pause_publication_needs_current_custody_result(
+    before: SandboxStatus, after: SandboxStatus, required: bool,
+) -> bool {
+    required <==> (before is Pausing && after is Paused)
+}
+
 }

@@ -480,3 +480,25 @@ async fn late_pause_success_cannot_publish_under_lost_custody() {
         ],
     );
 }
+
+#[test]
+fn pause_cancellation_requires_a_serving_runtime() {
+    use cma_operation_runner::fenced_timeout::pause_rules::pause_cancellation_runtime_ready;
+
+    assert!(pause_cancellation_runtime_ready(true, true, false));
+    assert!(!pause_cancellation_runtime_ready(false, true, false));
+    assert!(!pause_cancellation_runtime_ready(true, false, false));
+    assert!(!pause_cancellation_runtime_ready(true, true, true));
+}
+
+#[test]
+fn only_pause_completion_needs_the_final_current_custody_check() {
+    use cma_operation_runner::fenced_timeout::pause_rules::pause_publication_needs_current_custody;
+    use SandboxStatus::{Active, Paused, Pausing, Retiring, Reviving};
+
+    assert!(pause_publication_needs_current_custody(Pausing, Paused));
+    assert!(!pause_publication_needs_current_custody(Pausing, Active));
+    assert!(!pause_publication_needs_current_custody(Reviving, Paused));
+    assert!(!pause_publication_needs_current_custody(Paused, Paused));
+    assert!(!pause_publication_needs_current_custody(Pausing, Retiring));
+}

@@ -1,5 +1,5 @@
 use cma_operation_runner::fenced_timeout::{
-    pause_rules::{pause_action, effect_with_current_custody, pause_fences, pause_generation, rollback_receiver_scope},
+    pause_rules::{pause_action, effect_with_current_custody, pause_cancellation_runtime_ready, pause_fences, pause_generation, pause_publication_needs_current_custody, rollback_receiver_scope},
     OperationResource, PhaseBError,
 };
 use cma_sandbox_domain::{
@@ -79,6 +79,26 @@ pub fn check_effect_with_current_custody<T, Delay, Wake>(observed: Result<T, Pha
     let ghost original = observed;
     let accepted = effect_with_current_custody(observed, true);
     assert(accepted == original);
+}
+
+
+pub fn check_pause_cancellation_runtime_ready(installed: bool, credential: bool, restoring: bool) {
+    let ready = pause_cancellation_runtime_ready(installed, credential, restoring);
+    assert(ready ==> credential); // checks pause_cancellation_runtime_ready_result with pause_client::check_pause_cancellation_runtime_ready in fenced_timeout::retained_pause::pause_cancellation_requires_a_serving_runtime
+    assert(ready <==> installed && credential && !restoring);
+    let serving = pause_cancellation_runtime_ready(true, true, false);
+    let waiting_for_credentials = pause_cancellation_runtime_ready(true, false, false);
+    let restoring = pause_cancellation_runtime_ready(true, true, true);
+    assert(serving && !waiting_for_credentials && !restoring);
+}
+
+pub fn check_pause_publication_needs_current_custody(before: SandboxStatus, after: SandboxStatus) {
+    let required = pause_publication_needs_current_custody(before, after);
+    assert(required ==> before is Pausing && after is Paused); // checks pause_publication_needs_current_custody_result with pause_client::check_pause_publication_needs_current_custody in fenced_timeout::retained_pause::only_pause_completion_needs_the_final_current_custody_check
+    let pause = pause_publication_needs_current_custody(SandboxStatus::Pausing, SandboxStatus::Paused);
+    let cancelled = pause_publication_needs_current_custody(SandboxStatus::Pausing, SandboxStatus::Active);
+    let replay = pause_publication_needs_current_custody(SandboxStatus::Paused, SandboxStatus::Paused);
+    assert(pause && !cancelled && !replay);
 }
 
 }
