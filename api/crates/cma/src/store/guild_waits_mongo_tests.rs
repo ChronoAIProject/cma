@@ -224,6 +224,8 @@ async fn an_open_request_is_found_behind_any_number_of_newer_ones() {
         let mut copy = denied.clone();
         if at % 2 == 1 {
             copy = first.clone();
+            // A worker still holds the first one, under the id of that one.
+            copy.lease = None;
             copy.scope_mode = AgentAccessScopeMode::Replace {
                 expected_services: Vec::new(),
             };
