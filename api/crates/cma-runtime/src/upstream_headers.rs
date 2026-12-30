@@ -1,6 +1,7 @@
 use axum::http::{header, HeaderMap, HeaderValue};
+use cma_runtime::enforcement::{exact_bytes, proxy_header};
 
-// formal: blocked — Read the normalized Content-Encoding field from the HTTP header map. | proxy_content_encoding_contract
+// formal: blocked — Read Content-Encoding from the HTTP HeaderMap before the checked encoding rule. | proxy_content_encoding_contract
 pub(crate) fn encoded(headers: &HeaderMap) -> bool {
     cma_runtime::enforcement::proxy_content_encoded(
         headers
@@ -16,10 +17,15 @@ pub(crate) fn headers_contain(headers: &HeaderMap, credential: &[u8]) -> bool {
     })
 }
 
+// formal: blocked — Read and write the HTTP HeaderMap using the checked request and exact-byte selectors. | proxy_header_contract
 pub(crate) fn copy_request_headers(source: &HeaderMap, target: &mut HeaderMap) {
     for (name, value) in source {
-        if !owned_header(name.as_str())
-            && name.as_str() != super::github_scope::SOURCE_AUTHORITY_HEADER
+        let name_bytes = name.as_str().as_bytes();
+        if !proxy_header(name_bytes).0
+            && !exact_bytes(
+                name_bytes,
+                super::github_scope::SOURCE_AUTHORITY_HEADER.as_bytes(),
+            )
         {
             target.insert(name, value.clone());
         }
@@ -30,20 +36,14 @@ pub(crate) fn copy_request_headers(source: &HeaderMap, target: &mut HeaderMap) {
     );
 }
 
+// formal: blocked — Read and write the HTTP HeaderMap using the checked response and exact-byte selectors. | proxy_header_contract
 pub(crate) fn copy_response_headers(source: &HeaderMap, target: &mut HeaderMap) {
     for (name, value) in source {
-        if !hop_header(name.as_str()) && name != header::CONTENT_LENGTH {
+        let name_bytes = name.as_str().as_bytes();
+        if !proxy_header(name_bytes).1
+            && !exact_bytes(name_bytes, header::CONTENT_LENGTH.as_str().as_bytes())
+        {
             target.insert(name, value.clone());
         }
     }
-}
-
-// formal: blocked — Project the HTTP library's normalized field name. | proxy_header_contract
-fn owned_header(name: &str) -> bool {
-    cma_runtime::enforcement::proxy_header(name.as_bytes()).0
-}
-
-// formal: blocked — Project the HTTP library's normalized field name. | proxy_header_contract
-fn hop_header(name: &str) -> bool {
-    cma_runtime::enforcement::proxy_header(name.as_bytes()).1
 }

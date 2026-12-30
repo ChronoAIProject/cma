@@ -1,0 +1,5 @@
+--- a/src/admission_spec.rs
++++ b/src/admission_spec.rs
+@@ -89,1 +89,1 @@
+-        &&& (result.is_none() <==> fresh && watermark.is_some() && watermark.unwrap() >= origin)
++        &&& (result.is_none() <==> fresh && watermark.is_some() && watermark.unwrap() > origin)

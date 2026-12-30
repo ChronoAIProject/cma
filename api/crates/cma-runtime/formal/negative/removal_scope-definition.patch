@@ -1,0 +1,5 @@
+--- a/src/discard_spec.rs
++++ b/src/discard_spec.rs
+@@ -99,1 +99,1 @@
+-        let first_on_successor = successor && !started;
++        let first_on_successor = successor && started;

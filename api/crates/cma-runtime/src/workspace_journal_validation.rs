@@ -1,3 +1,7 @@
+use cma_runtime::admission::{journal_replay, workspace_operation, JournalKey, JournalOperation};
+use cma_runtime::admission::{
+    receipt_binding, setup_receipts, workspace_receipt, ReceiptEvidence, SetupCommand, SourceCommit,
+};
 use sha2::{Digest, Sha256};
 use std::path::Path;
 
@@ -10,10 +14,10 @@ pub(super) fn validate_request_and_receipt(
     home: &Path,
     allow_local_git: bool,
 ) -> Result<()> {
-    let valid = match record.kind.as_str() {
-        "prepare" => serde_json::from_value::<cma_runtime_wire::workspace::WorkspaceRequest>(
-            record.request.clone(),
-        )
+    let valid = match workspace_operation(record.kind.as_bytes()) {
+        Some(JournalOperation::WorkspacePrepare) => serde_json::from_value::<
+            cma_runtime_wire::workspace::WorkspaceRequest,
+        >(record.request.clone())
         .is_ok_and(|request| {
             valid_prepare_request(&request, record, allow_local_git)
                 && receipt_is_absent_or(record, |value| {
@@ -23,9 +27,9 @@ pub(super) fn validate_request_and_receipt(
                     .is_ok_and(|receipt| valid_workspace_receipt(&request, &receipt, home))
                 })
         }),
-        "setup" => serde_json::from_value::<cma_runtime_wire::workspace::WorkspaceSetupRequest>(
-            record.request.clone(),
-        )
+        Some(JournalOperation::WorkspaceSetup) => serde_json::from_value::<
+            cma_runtime_wire::workspace::WorkspaceSetupRequest,
+        >(record.request.clone())
         .is_ok_and(|request| {
             valid_setup_request(&request, record)
                 && receipt_is_absent_or(record, |value| {
@@ -35,9 +39,9 @@ pub(super) fn validate_request_and_receipt(
                     .is_ok_and(|receipt| valid_setup_receipt(&request, &receipt))
                 })
         }),
-        "remove" => serde_json::from_value::<cma_runtime_wire::workspace::WorkspaceRemoveRequest>(
-            record.request.clone(),
-        )
+        Some(JournalOperation::WorkspaceRemove) => serde_json::from_value::<
+            cma_runtime_wire::workspace::WorkspaceRemoveRequest,
+        >(record.request.clone())
         .is_ok_and(|request| {
             valid_remove_request(&request, record)
                 && receipt_is_absent_or(record, |value| {
@@ -121,6 +125,7 @@ fn valid_remove_request(
     ) && crate::paths::safe_component(&request.name, "workspace name").is_ok()
 }
 
+// formal: blocked — Project Serde record strings and the observed wire digest into replay identity. | journal_replay_contract
 fn request_identity_matches(
     workspace_id: &str,
     operation_id: &str,
@@ -128,10 +133,19 @@ fn request_identity_matches(
     digest_valid: bool,
     record: &Record,
 ) -> bool {
-    workspace_id == record.workspace_id
-        && operation_id == record.operation_id
-        && request_sha256 == record.request_sha256
-        && digest_valid
+    journal_replay(
+        JournalKey::Request(
+            record.operation_id.as_bytes(),
+            record.request_sha256.as_bytes(),
+            record.workspace_id.as_bytes(),
+        ),
+        JournalKey::Request(
+            operation_id.as_bytes(),
+            request_sha256.as_bytes(),
+            workspace_id.as_bytes(),
+        ),
+        digest_valid,
+    )
 }
 
 fn receipt_is_absent_or(
@@ -141,64 +155,88 @@ fn receipt_is_absent_or(
     record.receipt.as_ref().is_none_or(validate)
 }
 
+// formal: blocked — Borrow source tags from Serde and compare Path with the native workspace root. | workspace_receipt_contract
 fn valid_workspace_receipt(
     request: &cma_runtime_wire::workspace::WorkspaceRequest,
     receipt: &cma_runtime_wire::workspace::WorkspaceReceipt,
     home: &Path,
 ) -> bool {
-    receipt.operation_id == request.operation_id
-        && receipt.request_sha256 == request.request_sha256
-        && receipt.workspace_id == request.workspace_id
-        && receipt.name == request.name
-        && Path::new(&receipt.path) == home.join(&request.name)
-        && valid_commit(&receipt.resolved_commit)
-        && match request.source {
-            cma_runtime_wire::workspace::WorkspaceSource::RepositorySnapshot { .. } => {
-                receipt.source_commit.as_deref().is_some_and(valid_commit)
-            }
-            cma_runtime_wire::workspace::WorkspaceSource::PublicRepositorySnapshot {
-                ref commit,
-                ..
-            } => receipt.source_commit.as_ref() == Some(commit),
-            _ => receipt.source_commit.is_none(),
+    use cma_runtime_wire::workspace::WorkspaceSource;
+    let source = match &request.source {
+        WorkspaceSource::RepositorySnapshot { .. } => SourceCommit::Snapshot,
+        WorkspaceSource::PublicRepositorySnapshot { commit, .. } => {
+            SourceCommit::Public(commit.as_bytes())
         }
+        _ => SourceCommit::Absent,
+    };
+    workspace_receipt(
+        (
+            receipt.operation_id.as_bytes(),
+            receipt.request_sha256.as_bytes(),
+            receipt.workspace_id.as_bytes(),
+        ),
+        (
+            request.operation_id.as_bytes(),
+            request.request_sha256.as_bytes(),
+            request.workspace_id.as_bytes(),
+        ),
+        (receipt.name.as_bytes(), request.name.as_bytes()),
+        Path::new(&receipt.path) == home.join(&request.name),
+        receipt.resolved_commit.as_bytes(),
+        source,
+        receipt.source_commit.as_deref().map(str::as_bytes),
+    )
 }
 
+// formal: blocked — Project the Serde command vector into borrowed index, status and digest fields. | setup_receipts_contract
 fn valid_setup_receipt(
     request: &cma_runtime_wire::workspace::WorkspaceSetupRequest,
     receipt: &cma_runtime_wire::workspace::SetupReceipt,
 ) -> bool {
-    receipt.operation_id == request.operation_id
-        && receipt.request_sha256 == request.request_sha256
-        && receipt.workspace_id == request.workspace_id
-        && receipt.commands.len() == request.commands.len()
-        && receipt.commands.iter().enumerate().all(|(index, receipt)| {
-            receipt.index == u32::try_from(index).unwrap_or(u32::MAX)
-                && receipt.exit_code == 0
-                && lower_sha256(&receipt.stdout_sha256)
-                && lower_sha256(&receipt.stderr_sha256)
+    let commands: Vec<_> = receipt
+        .commands
+        .iter()
+        .map(|row| SetupCommand {
+            index: row.index,
+            exit_code: row.exit_code,
+            stdout: row.stdout_sha256.as_bytes(),
+            stderr: row.stderr_sha256.as_bytes(),
         })
+        .collect();
+    setup_receipts(
+        (
+            receipt.operation_id.as_bytes(),
+            receipt.request_sha256.as_bytes(),
+            receipt.workspace_id.as_bytes(),
+        ),
+        (
+            request.operation_id.as_bytes(),
+            request.request_sha256.as_bytes(),
+            request.workspace_id.as_bytes(),
+        ),
+        request.commands.len(),
+        &commands,
+    )
 }
 
+// formal: blocked — Borrow fields from Serde workspace removal types. | receipt_binding_contract
 fn valid_remove_receipt(
     request: &cma_runtime_wire::workspace::WorkspaceRemoveRequest,
     receipt: &cma_runtime_wire::workspace::WorkspaceRemoveReceipt,
 ) -> bool {
-    receipt.operation_id == request.operation_id
-        && receipt.request_sha256 == request.request_sha256
-        && receipt.workspace_id == request.workspace_id
-}
-
-fn valid_commit(value: &str) -> bool {
-    matches!(value.len(), 40 | 64) && value.bytes().all(lower_hex)
-}
-
-pub(super) fn lower_sha256(value: &str) -> bool {
-    value.len() == 64 && value.bytes().all(lower_hex)
-}
-
-fn lower_hex(byte: u8) -> bool {
-    byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)
+    receipt_binding(
+        (
+            receipt.operation_id.as_bytes(),
+            receipt.request_sha256.as_bytes(),
+            receipt.workspace_id.as_bytes(),
+        ),
+        (
+            request.operation_id.as_bytes(),
+            request.request_sha256.as_bytes(),
+            request.workspace_id.as_bytes(),
+        ),
+        ReceiptEvidence::TargetOnly,
+    )
 }
 
 pub(crate) struct IndexedTrashEvidence {
@@ -472,5 +510,33 @@ mod trash_tests {
         worker.await.unwrap();
         assert!(!live.exists());
         std::fs::remove_dir_all(home).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod setup_tests {
+    use super::valid_setup_receipt;
+    use cma_runtime_wire::workspace::{SetupReceipt, WorkspaceSetupRequest};
+    use cma_runtime_wire::CommandReceipt;
+
+    #[test]
+    fn setup_requires_every_successful_command() {
+        let request = WorkspaceSetupRequest::new("op", "id", "project", vec!["true".into()]);
+        let mut receipt = SetupReceipt {
+            operation_id: request.operation_id.clone(),
+            request_sha256: request.request_sha256.clone(),
+            workspace_id: request.workspace_id.clone(),
+            commands: vec![CommandReceipt {
+                index: 0,
+                exit_code: 0,
+                stdout_sha256: "a".repeat(64),
+                stderr_sha256: "b".repeat(64),
+            }],
+        };
+        assert!(valid_setup_receipt(&request, &receipt));
+        receipt.commands[0].exit_code = 1;
+        assert!(!valid_setup_receipt(&request, &receipt));
+        receipt.commands.clear();
+        assert!(!valid_setup_receipt(&request, &receipt));
     }
 }

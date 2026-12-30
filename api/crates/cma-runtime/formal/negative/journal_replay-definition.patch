@@ -1,0 +1,5 @@
+--- a/src/admission_spec.rs
++++ b/src/admission_spec.rs
+@@ -174,1 +174,1 @@
+-            (JournalKey::Mutation(a,b,c), JournalKey::Mutation(d,e,f)) => same_bytes(a@, d@) && same_bytes(b@, e@) && same_bytes(c@, f@),
++            (JournalKey::Mutation(a,b,c), JournalKey::Mutation(d,e,f)) => same_bytes(a@, d@) && same_bytes(b@, e@),

@@ -1,0 +1,5 @@
+--- a/src/discard_spec.rs
++++ b/src/discard_spec.rs
+@@ -170,1 +170,1 @@
+-                && same_bytes(path[2]@, workspace_id@);
++                && same_bytes(path[2]@, name@);
