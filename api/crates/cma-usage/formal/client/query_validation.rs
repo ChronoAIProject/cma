@@ -270,3 +270,47 @@ pub fn check_report_identity_fields() {
 }
 
 }
+
+use cma_usage::sandbox_metrics::{
+    owner_query_limit, prepare_metrics_report, public_query_error, series_query_limit, Filters,
+    Metric, MetricsError, OwnerQuery, ReportInput, SeriesQuery,
+};
+
+verus! {
+
+pub fn check_metrics_report_fields(input: ReportInput, now: u64) {
+    let ghost filters = input.filters;
+    let general = prepare_metrics_report(input, now);
+    let refused = prepare_metrics_report(ReportInput {
+        from: Some(15), to: Some(20), step_seconds: Some(60),
+        filters: Filters { owner: None, statuses: Vec::new(), runtime_version: None,
+            sandbox_id: None, agent_id: None, search: String::new() },
+    }, 19);
+    assert((general matches Ok(query) ==> query.filters == filters) && refused == Err(QueryRefusal::Range)); // checks sandbox_metrics::query::metrics_report_rule as metrics_report_wiring with check_metrics_report_fields in report_query_validation::report_filter_normalization_and_precedence
+}
+
+pub fn check_metrics_series_fields() {
+    let refused = series_query_limit(&SeriesQuery {
+        metric: Metric::Disk, group_by: GroupBy::Owner, series_id: None, top: Some(21),
+    }, false);
+    let accepted = series_query_limit(&SeriesQuery {
+        metric: Metric::Memory, group_by: GroupBy::Sandbox, series_id: None, top: Some(16),
+    }, false);
+    assert(refused == Err(QueryRefusal::Forbidden) && accepted == Ok(16)); // checks sandbox_metrics::query::metrics_series_rule as metrics_series_wiring with check_metrics_series_fields in report_query_validation::page_series_owner_and_option_refusals_keep_public_priority
+}
+
+pub fn check_metrics_owner_fields() {
+    let defaults = owner_query_limit(&OwnerQuery { search: String::new(), limit: None, cursor: None });
+    let refused = owner_query_limit(&OwnerQuery { search: String::new(), limit: Some(0), cursor: None });
+    let accepted = owner_query_limit(&OwnerQuery { search: String::new(), limit: Some(127), cursor: None });
+    assert(defaults == Ok(50) && refused == Err(QueryRefusal::Page) && accepted == Ok(127)); // checks sandbox_metrics::query::metrics_owner_rule as metrics_owner_wiring with check_metrics_owner_fields in report_query_validation::page_series_owner_and_option_refusals_keep_public_priority
+}
+
+pub fn check_public_query_error() {
+    let denied = public_query_error(QueryMessage::Forbidden, |_| String::new(), |_| String::new());
+    let stepped = public_query_error(QueryMessage::Step(600), |_| String::new(), |_| String::new());
+    let invalid = public_query_error(QueryMessage::Invalid("fixture"), |_| String::new(), |_| String::new());
+    assert(denied is Forbidden && stepped is Invalid && invalid is Invalid); // checks sandbox_metrics::query::public_query_error_rule as metrics_query_error with check_public_query_error in report_query_validation::page_series_owner_and_option_refusals_keep_public_priority
+}
+
+} // verus!
