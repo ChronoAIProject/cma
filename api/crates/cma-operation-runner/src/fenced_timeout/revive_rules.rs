@@ -192,3 +192,85 @@ pub fn forward_publication(
         None
     }
 }
+
+/// The complete retained runtime binding used to reconcile a confirmed stop.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct ReviveRollbackBinding<'a> {
+    pub runtime_id: &'a str,
+    pub image: &'a str,
+    pub boot: Option<&'a str>,
+    pub generation: Option<u64>,
+    pub bound_at: &'a str,
+}
+
+/// The parent fields reread under the terminal transaction.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct ReviveRollbackParent<'a> {
+    pub status: SandboxStatus,
+    pub runtime_bound: bool,
+    pub updated_at: Option<u64>,
+    pub binding: Option<ReviveRollbackBinding<'a>>,
+    pub home: Option<&'a str>,
+}
+
+/// The retained source and the generation observed stopped by this operation.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct ReviveRollbackSource<'a> {
+    pub binding: ReviveRollbackBinding<'a>,
+    pub home: &'a str,
+    pub stopped_generation: u64,
+    pub attempt_generation: u64,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReviveRollbackPublication {
+    KeepSource,
+    AdvanceSource(u64),
+}
+
+// Rule — With the exact retained parent and a current event time, retain the stopped
+// predecessor or advance the source to the exact stopped replacement generation.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan =>
+    ensures revive_rollback_publication_result(parent, source, at, plan),
+))]
+pub fn revive_rollback_publication(
+    parent: ReviveRollbackParent<'_>,
+    source: ReviveRollbackSource<'_>,
+    at: Option<u64>,
+) -> Option<ReviveRollbackPublication> {
+    let (Some(binding), Some(home), Some(updated_at), Some(at)) =
+        (parent.binding, parent.home, parent.updated_at, at)
+    else {
+        return None;
+    };
+    let boot_matches = match (binding.boot, source.binding.boot) {
+        (Some(current), Some(expected)) => current == expected,
+        (None, None) => true,
+        _ => false,
+    };
+    if !matches!(parent.status, SandboxStatus::Reviving)
+        || parent.runtime_bound
+        || at < updated_at
+        || home != source.home
+        || binding.runtime_id != source.binding.runtime_id
+        || binding.image != source.binding.image
+        || !boot_matches
+        || binding.generation != source.binding.generation
+        || binding.bound_at != source.binding.bound_at
+    {
+        return None;
+    }
+    if binding.generation == Some(source.stopped_generation) {
+        Some(ReviveRollbackPublication::KeepSource)
+    } else if source.stopped_generation == source.attempt_generation {
+        Some(ReviveRollbackPublication::AdvanceSource(
+            source.stopped_generation,
+        ))
+    } else {
+        None
+    }
+}

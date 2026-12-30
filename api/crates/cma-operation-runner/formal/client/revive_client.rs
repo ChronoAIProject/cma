@@ -2,6 +2,8 @@ use cma_operation_runner::fenced_timeout::{
     revive_rules::{
         revive_boot_allowed, revive_continues_image_update, revive_inspection_matches, revive_needs_dispatch_read, revive_original_stop, revive_rollback_claim, revive_rollback_lookup,
         forward_publication,
+        revive_rollback_publication, ReviveRollbackBinding, ReviveRollbackParent,
+        ReviveRollbackPublication, ReviveRollbackSource,
         ReviveBoot, ReviveInspection, ReviveOriginalStop, ReviveRollbackAction, ReviveRollbackClaim,
     },
     Confirmed, OperationResource,
@@ -125,6 +127,55 @@ pub fn check_forward_publication(before: SandboxStatus, after: SandboxStatus) {
     let revive_rollback = forward_publication(SandboxStatus::Reviving, SandboxStatus::Paused);
     let retry = forward_publication(SandboxStatus::Reviving, SandboxStatus::Reviving);
     assert(((selected matches Some(step) && step is Pause) == (before is Pausing && after is Paused)) && ((selected matches Some(step) && step is Revive) == (before is Reviving && after is Active)) && (pause matches Some(step) && step is Pause) && (revive matches Some(step) && step is Revive) && pause_rollback is None && revive_rollback is None && retry is None); // checks forward_publication_result with revive_client::check_forward_publication in fenced_timeout::retained_revive::only_pause_and_revive_completions_need_forward_write_custody
+}
+
+pub fn check_revive_rollback_publication(
+    observed: ReviveRollbackParent, confirmed: ReviveRollbackSource, event: Option<u64>,
+) {
+    let selected = revive_rollback_publication(observed, confirmed, event);
+    assert(match selected {
+        Some(ReviveRollbackPublication::AdvanceSource(generation)) => {
+            generation == confirmed.attempt_generation
+                && generation == confirmed.stopped_generation
+                && confirmed.binding.generation != Some(generation)
+        },
+        Some(ReviveRollbackPublication::KeepSource) =>
+            confirmed.binding.generation == Some(confirmed.stopped_generation),
+        None => true,
+    });
+    let binding = ReviveRollbackBinding {
+        runtime_id: "retained-runtime",
+        image: "image:retained",
+        boot: Some("retained-boot"),
+        generation: Some(7),
+        bound_at: "2030-01-01T00:00:00Z",
+    };
+    let parent = ReviveRollbackParent {
+        status: SandboxStatus::Reviving,
+        runtime_bound: false,
+        updated_at: Some(20),
+        binding: Some(binding),
+        home: Some("retained-home"),
+    };
+    let source = ReviveRollbackSource {
+        binding,
+        home: "retained-home",
+        stopped_generation: 7,
+        attempt_generation: 9,
+    };
+    let kept = revive_rollback_publication(parent, source, Some(20));
+    let replaced = revive_rollback_publication(
+        parent, ReviveRollbackSource { stopped_generation: 9, ..source }, Some(21),
+    );
+    let foreign = revive_rollback_publication(
+        parent, ReviveRollbackSource { stopped_generation: 8, ..source }, Some(21),
+    );
+    let changed_binding = ReviveRollbackBinding { boot: Some("another-boot"), ..binding };
+    let changed_parent = ReviveRollbackParent { binding: Some(changed_binding), ..parent };
+    let changed = revive_rollback_publication(changed_parent, source, Some(20));
+    let earlier = revive_rollback_publication(parent, source, Some(19));
+    proof { reveal_strlit("retained-boot"); reveal_strlit("another-boot"); }
+    assert((kept matches Some(ReviveRollbackPublication::KeepSource)) && (replaced matches Some(ReviveRollbackPublication::AdvanceSource(9))) && foreign is None && changed is None && earlier is None); // checks revive_rollback_publication_result with revive_client::check_revive_rollback_publication in fenced_timeout::retained_revive::rollback_publication_rechecks_the_exact_retained_parent
 }
 
 }

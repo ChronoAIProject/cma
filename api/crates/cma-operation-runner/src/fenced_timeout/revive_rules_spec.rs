@@ -77,4 +77,38 @@ pub open spec fn forward_publication_result(
         && ((plan matches Some(step) && step is Revive) <==> (before is Reviving && after is Active))
 }
 
+pub open spec fn revive_rollback_publication_result(
+    parent: ReviveRollbackParent, source: ReviveRollbackSource, at: Option<u64>,
+    plan: Option<ReviveRollbackPublication>,
+) -> bool {
+    let expected = source.binding;
+    let parent_qualifies = match (parent.binding, parent.home, parent.updated_at, at) {
+        (Some(binding), Some(home), Some(updated), Some(event)) => {
+            let exact_boot = match (binding.boot, expected.boot) {
+                (Some(actual), Some(wanted)) => actual@ == wanted@,
+                (None, None) => true,
+                _ => false,
+            };
+            parent.status is Reviving && !parent.runtime_bound && updated <= event
+                && home@ == source.home@
+                && (binding.runtime_id@, binding.image@, binding.generation, binding.bound_at@)
+                    == (expected.runtime_id@, expected.image@, expected.generation, expected.bound_at@)
+                && exact_boot
+        },
+        _ => false,
+    };
+    let stopped_source = expected.generation == Some(source.stopped_generation);
+    let stopped_replacement = source.stopped_generation == source.attempt_generation;
+    if parent_qualifies && (stopped_source || stopped_replacement) {
+        match plan {
+            Some(ReviveRollbackPublication::KeepSource) => stopped_source,
+            Some(ReviveRollbackPublication::AdvanceSource(generation)) =>
+                !stopped_source && generation == source.stopped_generation,
+            None => false,
+        }
+    } else {
+        plan is None
+    }
+}
+
 }
