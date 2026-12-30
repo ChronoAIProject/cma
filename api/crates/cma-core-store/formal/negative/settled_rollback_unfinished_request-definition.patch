@@ -1,5 +1,5 @@
 --- a/src/work_schema/settled_rollback/rules_spec.rs
 +++ b/src/work_schema/settled_rollback/rules_spec.rs
-@@ -33 +33 @@
+@@ -33,1 +33,1 @@
 -        eligible <==> started && !completed && !failed_at && failure && !retained_transition
 +        eligible ==> started && !completed && !failed_at && failure && !retained_transition

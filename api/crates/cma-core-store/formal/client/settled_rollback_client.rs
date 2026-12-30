@@ -89,7 +89,7 @@ verus! {
         let wide = receipt_integer(Some(4_294_967_296), None);
         let conflicting = receipt_integer(Some(9), Some(8));
         let absent = receipt_integer(None, None);
-        assert(wide == Some(4_294_967_296) && conflicting == Some(9) && absent.is_none());
-        assert(negative == Some(-7)); // checks settled_rollback_integer_width with settled_rollback_client::check_integer_width in settled_rollback::terminal_receipt_keeps_bson_widths_and_refusal_order
+        assert(wide == Some(4_294_967_296i64) && conflicting == Some(9i64) && absent.is_none());
+        assert(negative == Some(-7i64)); // checks settled_rollback_integer_width with settled_rollback_client::check_integer_width in settled_rollback::terminal_receipt_keeps_bson_widths_and_refusal_order
     }
 }

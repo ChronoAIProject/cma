@@ -1,5 +1,5 @@
 --- a/src/work_schema/settled_rollback/rules.rs
 +++ b/src/work_schema/settled_rollback/rules.rs
-@@ -58 +58 @@
+@@ -58,1 +58,1 @@
 -    started && failure && !(completed || failed_at || retained_transition)
 +    started && failure && !(completed || retained_transition)

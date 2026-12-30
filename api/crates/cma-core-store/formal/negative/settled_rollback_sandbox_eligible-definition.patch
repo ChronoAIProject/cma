@@ -1,5 +1,5 @@
 --- a/src/work_schema/settled_rollback/finality_spec.rs
 +++ b/src/work_schema/settled_rollback/finality_spec.rs
-@@ -5 +5 @@
+@@ -5,1 +5,1 @@
 -        eligible <==> (status is Active || status is Paused) && !(active_work || followup)
 +        eligible ==> (status is Active || status is Paused) && !(active_work || followup)

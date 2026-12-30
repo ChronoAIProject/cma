@@ -1,5 +1,5 @@
 --- a/src/work_schema/settled_rollback/finality.rs
 +++ b/src/work_schema/settled_rollback/finality.rs
-@@ -16 +16 @@
+@@ -16,1 +16,1 @@
 -    matches!(status, SandboxStatus::Active | SandboxStatus::Paused) && !active_work && !followup
 +    matches!(status, SandboxStatus::Active | SandboxStatus::Paused | SandboxStatus::Rotating) && !active_work && !followup

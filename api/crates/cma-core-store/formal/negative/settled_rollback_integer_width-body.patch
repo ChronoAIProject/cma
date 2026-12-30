@@ -1,5 +1,5 @@
 --- a/src/work_schema/settled_rollback/rules.rs
 +++ b/src/work_schema/settled_rollback/rules.rs
-@@ -154 +154 @@
+@@ -154,1 +154,1 @@
 -        Some(value as i64)
 +        Some(value as u32 as i64)

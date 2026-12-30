@@ -1,5 +1,5 @@
 --- a/src/work_schema/settled_rollback/rules.rs
 +++ b/src/work_schema/settled_rollback/rules.rs
-@@ -140 +140 @@
+@@ -140,1 +140,1 @@
 -        Some(fence) if fence >= 0 => fence,
 +        Some(fence) if fence > 0 => fence,

@@ -1,5 +1,5 @@
 --- a/src/work_schema/settled_rollback/rules_spec.rs
 +++ b/src/work_schema/settled_rollback/rules_spec.rs
-@@ -81 +81 @@
+@@ -81,1 +81,1 @@
 -                &&& (!valid_fence ==> result == Err(TerminalReceiptError::Fence))
 +                &&& (!valid_fence ==> result.is_err())

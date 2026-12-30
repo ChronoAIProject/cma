@@ -1,5 +1,5 @@
 --- a/src/work_schema/settled_rollback/rules.rs
 +++ b/src/work_schema/settled_rollback/rules.rs
-@@ -83 +83 @@
+@@ -83,1 +83,1 @@
 -    if origin_fence == 0 || origin_fence > write_fence || generation == 0 {
 +    if origin_fence == 0 || origin_fence >= write_fence || generation == 0 {
