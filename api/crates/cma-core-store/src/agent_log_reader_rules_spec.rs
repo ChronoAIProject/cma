@@ -683,4 +683,17 @@ pub open spec fn projection_delta_evidence_count(rows: usize, result: bool) -> b
     result == (rows <= 320)
 }
 
+pub open spec fn output_evidence_seek(turn: u64, ordinal: u64, stored_turn: Option<i64>,
+    stored_ordinal: Option<i64>, source: u64, through: u64, result: bool) -> bool {
+    let turn_key = match stored_turn {
+        Some(n) => n as int == turn as int,
+        None => turn > i64::MAX,
+    };
+    let ordinal_key = match stored_ordinal {
+        Some(n) => n as int == ordinal as int,
+        None => ordinal > i64::MAX,
+    };
+    result == (source <= through && turn_key && ordinal_key)
+}
+
 }

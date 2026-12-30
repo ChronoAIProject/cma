@@ -1880,3 +1880,68 @@ fn projection_delta_requires_exact_source_and_budget() {
     evidence.insert("one-too-many".into(), doc! {});
     assert!(encode(evidence).is_err());
 }
+
+#[test]
+fn output_evidence_requires_exact_seek_fields_and_source() {
+    use cma_core_store::{
+        agent_log_reader_rules::output_seek_matches,
+        agent_log_segments::Head,
+        agent_log_storage::{
+            publication_evidence::{Evidence, EvidenceRecord},
+            publication_output,
+        },
+    };
+    use layer2_core::sandbox::agent_output_index::{AgentOutputChange, AgentOutputTotals};
+
+    let head = Head {
+        agent_id: "agent".into(),
+        format_version: 1,
+        incarnation: "original".into(),
+        revision: 2,
+        active_ordinal: 0,
+        active_start_seq: 1,
+        last_seq: 7,
+        active_count: 7,
+        active_bytes: 100,
+        previous_seal: None,
+        lifetime_count: 7,
+        lifetime_bytes: 100,
+        projection_format: 1,
+        evidence_generation: "generation".into(),
+        projection_through: 7,
+        migration_id: "migration".into(),
+        required_reader: "reader".into(),
+    };
+    let record = EvidenceRecord::OutputChange {
+        change: AgentOutputChange {
+            turn_sequence: 3,
+            ordinal: 0,
+            source_sequence: 7,
+            item_ordinal: 0,
+            message_ordinal: Some(0),
+            before: AgentOutputTotals::default(),
+            after: AgentOutputTotals {
+                items: 1,
+                messages: 1,
+                nonempty_messages: 1,
+                ..AgentOutputTotals::default()
+            },
+            tool: None,
+        },
+    };
+    let accepts_payload = AgentOutputChange::valid_message_change;
+    let original = publication_output::document(&head, record, accepts_payload).unwrap();
+    assert_eq!(original.get("turn_sequence"), Some(&Bson::Int64(3)));
+    assert_eq!(original.get("change_ordinal"), Some(&Bson::Int64(0)));
+    let evidence = Evidence::read(&head, "output_change", "3:0", original.clone()).unwrap();
+    assert!(publication_output::validate(&evidence, 7, accepts_payload).unwrap());
+    assert!(publication_output::validate(&evidence, 6, accepts_payload).is_err());
+    let mut wrong_seek = original.clone();
+    wrong_seek.insert("change_ordinal", 2_i64);
+    let evidence = Evidence::read(&head, "output_change", "3:0", wrong_seek).unwrap();
+    assert!(publication_output::validate(&evidence, 7, accepts_payload).is_err());
+    let mut wrong_type = original;
+    wrong_type.insert("turn_sequence", 3_i32);
+    assert!(Evidence::read(&head, "output_change", "3:0", wrong_type).is_err());
+    assert!(output_seek_matches(u64::MAX, 1, None, Some(1), 7, 7));
+}

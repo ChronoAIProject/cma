@@ -1,4 +1,4 @@
-//! Stored tool evidence keys and source positions.
+//! Indexed output evidence keys, validation and BSON encoding.
 
 use layer2_core::sandbox::{
     agent_output_index::{AgentOutputChange, AgentToolOutputState},
@@ -7,9 +7,10 @@ use layer2_core::sandbox::{
 use mongodb::bson::{self, Document};
 
 use super::publication_evidence::{identity, Evidence, EvidenceRecord};
-use crate::agent_log_segments::{corrupt, Head};
-
-use crate::{agent_log_reader_rules::tool_position_matches, agent_log_segments::MAX_SEQUENCE};
+use crate::{
+    agent_log_reader_rules::{output_seek_matches, staged_record_fits, tool_position_matches},
+    agent_log_segments::{corrupt, Head, MAX_SEQUENCE},
+};
 
 /// Include the UTF-8 byte count so separator characters cannot alias a key.
 // formal: blocked — Format the tool key using the original byte lengths. | String formatting | agent_log_strand_c::tool_evidence_preserves_source_position_and_key
@@ -50,9 +51,14 @@ pub fn validate(
             "output_change",
             format!("{}:{}", change.turn_sequence, change.ordinal),
             change_valid(change)
-                && change.source_sequence <= through
-                && e.turn_sequence == i64::try_from(change.turn_sequence).ok()
-                && e.change_ordinal == i64::try_from(change.ordinal).ok(),
+                && output_seek_matches(
+                    change.turn_sequence,
+                    change.ordinal,
+                    e.turn_sequence,
+                    e.change_ordinal,
+                    change.source_sequence,
+                    through,
+                ),
         ),
         EvidenceRecord::ToolOutput { tool } => (
             "tool_output",
@@ -121,7 +127,7 @@ pub fn document(
         change_valid,
     )?;
     let row = bson::serialize_to_document(&evidence).map_err(|_| corrupt())?;
-    if bson::serialize_to_vec(&row).map_err(|_| corrupt())?.len() > 256 * 1024 {
+    if !staged_record_fits(bson::serialize_to_vec(&row).map_err(|_| corrupt())?.len()) {
         return Err(SandboxStoreError::Unavailable(
             "Agent output evidence exceeds its record budget".into(),
         ));

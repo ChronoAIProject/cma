@@ -1088,4 +1088,16 @@ pub fn check_projection_delta_evidence_count(rows: usize) {
     assert((fits ==> rows <= 320) && empty && exact && !excess); // checks projection_delta_evidence_count with agent_log_reader_rules_client::check_projection_delta_evidence_count in agent_log_strand_c::projection_delta_requires_exact_source_and_budget
 }
 
+pub fn check_output_evidence_seek(turn: u64, ordinal: u64, stored_turn: i64, stored_ordinal: i64,
+    source: u64, through: u64) {
+    let fits = output_seek_matches(turn,ordinal,Some(stored_turn),Some(stored_ordinal),source,through);
+    let exact = output_seek_matches(3,1,Some(3),Some(1),7,7);
+    let later_head = output_seek_matches(3,1,Some(3),Some(1),7,9);
+    let wrong = output_seek_matches(3,1,Some(3),Some(2),7,7);
+    let missing = output_seek_matches(3,1,None,Some(1),7,7);
+    let future = output_seek_matches(3,1,Some(3),Some(1),8,7);
+    let unrepresentable = output_seek_matches(u64::MAX,1,None,Some(1),7,7);
+    assert((fits ==> source <= through && stored_turn as int == turn as int && stored_ordinal as int == ordinal as int) && exact && later_head && !wrong && !missing && !future && unrepresentable); // checks output_evidence_seek with agent_log_reader_rules_client::check_output_evidence_seek in agent_log_strand_c::output_evidence_requires_exact_seek_fields_and_source
+}
+
 }

@@ -1597,3 +1597,26 @@ pub const MAX_PROJECTION_EVIDENCE_ROWS: usize = 64 * 5;
 pub fn projection_evidence_count_fits(rows: usize) -> bool {
     rows <= MAX_PROJECTION_EVIDENCE_ROWS
 }
+
+/// An output change uses the original numeric seek key and covered source entry.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures output_evidence_seek(turn, ordinal, stored_turn, stored_ordinal, source, through, r)))]
+pub fn output_seek_matches(
+    turn: u64,
+    ordinal: u64,
+    stored_turn: Option<i64>,
+    stored_ordinal: Option<i64>,
+    source: u64,
+    through: u64,
+) -> bool {
+    let expected_turn = if turn <= i64::MAX as u64 {
+        Some(turn as i64)
+    } else {
+        None
+    };
+    let expected_ordinal = if ordinal <= i64::MAX as u64 {
+        Some(ordinal as i64)
+    } else {
+        None
+    };
+    source <= through && stored_turn == expected_turn && stored_ordinal == expected_ordinal
+}
