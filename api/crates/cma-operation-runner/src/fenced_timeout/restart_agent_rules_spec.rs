@@ -77,4 +77,22 @@ pub open spec fn restart_activation_result<E>(
     (action is RecordChoices) == (activated is Ok)
 }
 
+pub open spec fn restart_runtime_matches_result(
+    retained: RestartRuntime<'_>,
+    observed: Option<RestartRuntime<'_>>,
+    matches: bool,
+) -> bool {
+    matches <==> (observed is Some && (
+        retained.sandbox@,
+        retained.generation,
+        retained.home@,
+        retained.boot@,
+    ) == (
+        observed->Some_0.sandbox@,
+        observed->Some_0.generation,
+        observed->Some_0.home@,
+        observed->Some_0.boot@,
+    ))
+}
+
 }

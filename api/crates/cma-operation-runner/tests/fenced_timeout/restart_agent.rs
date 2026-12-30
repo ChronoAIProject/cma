@@ -8,9 +8,10 @@ use cma_operation_runner::fenced_timeout::restart_agent::{
     restart_timeout_reached, ReleasedRestart,
 };
 use cma_operation_runner::fenced_timeout::restart_agent_rules::{
-    restart_custody, restart_generation, restart_ready_action, restart_timer, CustodyLoss,
-    RestartCustodyAction, RestartFailure, RestartProviderError, RestartProviderNext,
-    RestartReadyAction, RestartReadyWrite, RestartTimer, RestartUnpublished,
+    restart_custody, restart_generation, restart_ready_action, restart_runtime_matches,
+    restart_timer, CustodyLoss, RestartCustodyAction, RestartFailure, RestartProviderError,
+    RestartProviderNext, RestartReadyAction, RestartReadyWrite, RestartRuntime, RestartTimer,
+    RestartUnpublished,
 };
 
 #[test]
@@ -218,5 +219,37 @@ fn restart_activation_runs_only_its_selected_followup() {
             Poll::Ready(())
         );
         assert_eq!(observed.get(), Some(expected));
+    }
+}
+
+#[test]
+fn restart_requires_every_retained_runtime_coordinate() {
+    let retained = RestartRuntime {
+        sandbox: "sandbox",
+        generation: 7,
+        home: "home",
+        boot: "boot",
+    };
+    assert!(restart_runtime_matches(retained, Some(retained)));
+    assert!(!restart_runtime_matches(retained, None));
+    for changed in [
+        RestartRuntime {
+            sandbox: "another",
+            ..retained
+        },
+        RestartRuntime {
+            generation: 8,
+            ..retained
+        },
+        RestartRuntime {
+            home: "another",
+            ..retained
+        },
+        RestartRuntime {
+            boot: "another",
+            ..retained
+        },
+    ] {
+        assert!(!restart_runtime_matches(retained, Some(changed)));
     }
 }

@@ -11,13 +11,13 @@ use cma_operation_runner::fenced_timeout::{
         restart_timeout_reached, ReleasedRestart,
     },
     restart_agent_rules::{
-        restart_custody, restart_generation, restart_ready_action, restart_timer, CustodyLoss,
-        RestartCustodyAction, RestartProviderError, RestartProviderNext, RestartReadyAction,
-        RestartReadyWrite, RestartTimer,
+        restart_custody, restart_generation, restart_ready_action, restart_runtime_matches,
+        restart_timer, CustodyLoss, RestartCustodyAction, RestartProviderError, RestartProviderNext,
+        RestartReadyAction, RestartReadyWrite, RestartRuntime, RestartTimer,
     },
 };
 use cma_sandbox_ops::agent_worker::{
-    restart_request::{restart_request, runtime_identity},
+    restart_request::restart_request,
     restart_rules::{restart_cutoff_ms, restart_parents_ready, restart_remaining_ms},
 };
 use layer2_core::agent_ownership::{LifecycleLeaseClaim, LifecycleResource, TrackedLifecycleLease};
@@ -135,7 +135,20 @@ impl AgentWorker {
                 .await
                 .and_then(|status| status.ready_process_identity().map_err(Into::into)),
         };
-        status.is_ok_and(|identity| identity == runtime_identity(pin))
+        restart_runtime_matches(
+            RestartRuntime {
+                sandbox: pin.sandbox_id.as_str(),
+                generation: pin.generation,
+                home: &pin.home_identity,
+                boot: &pin.boot_id,
+            },
+            status.as_ref().ok().map(|identity| RestartRuntime {
+                sandbox: &identity.sandbox_id,
+                generation: identity.generation,
+                home: &identity.home_identity,
+                boot: &identity.boot_id,
+            }),
+        )
     }
 }
 

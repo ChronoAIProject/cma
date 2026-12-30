@@ -7,6 +7,7 @@ use cma_operation_runner::fenced_timeout::restart_agent_rules::{
     restart_activation, restart_generation, restart_ready_action, RestartActivationAction,
     RestartReadyAction, RestartReadyWrite, RestartUnpublished,
 };
+use cma_operation_runner::fenced_timeout::restart_agent_rules::{restart_runtime_matches, RestartRuntime};
 use vstd::prelude::*;
 
 verus! {
@@ -126,6 +127,34 @@ pub fn restart_activation_followup_matches_its_result<E>(activated: Result<(), E
     let lost = restart_activation::<u64>(Err(71));
     assert(((action is Recover) == (actual is Err)) && lost is Recover); // checks restart_activation_result with restart_agent_client::restart_activation_followup_matches_its_result in fenced_timeout::restart_agent::restart_activation_runs_only_its_selected_followup
     assert(applied == RestartActivationAction::RecordChoices);
+}
+
+pub fn restart_receiver_needs_all_retained_coordinates(
+    retained: RestartRuntime<'_>,
+    observed: Option<RestartRuntime<'_>>,
+) {
+    let ghost expected = retained;
+    let ghost actual = observed;
+    let matches = restart_runtime_matches(retained, observed);
+    let ghost exact = match actual {
+        Some(identity) => matches == (expected.sandbox@ == identity.sandbox@
+            && expected.generation == identity.generation
+            && expected.home@ == identity.home@
+            && expected.boot@ == identity.boot@),
+        None => !matches,
+    };
+    proof {
+        reveal_strlit("sandbox");
+        reveal_strlit("home");
+        reveal_strlit("boot");
+        reveal_strlit("other");
+    }
+    let expected = RestartRuntime { sandbox: "sandbox", generation: 7, home: "home", boot: "boot" };
+    let ready = restart_runtime_matches(expected, Some(expected));
+    let other_boot = restart_runtime_matches(expected, Some(RestartRuntime { boot: "other", ..expected }));
+    let unknown = restart_runtime_matches(expected, None);
+    assert(exact && !other_boot); // checks restart_runtime_matches_result with restart_agent_client::restart_receiver_needs_all_retained_coordinates in fenced_timeout::restart_agent::restart_requires_every_retained_runtime_coordinate
+    assert(ready && !unknown);
 }
 
 }

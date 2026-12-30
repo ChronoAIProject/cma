@@ -166,3 +166,28 @@ pub fn restart_activation<E>(activated: Result<(), E>) -> RestartActivationActio
         RestartActivationAction::Recover
     }
 }
+
+/// Borrowed identity of the retained Sandbox runtime behind the Restart.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct RestartRuntime<'a> {
+    pub sandbox: &'a str,
+    pub generation: u64,
+    pub home: &'a str,
+    pub boot: &'a str,
+}
+
+/// Rule — Restart needs one qualified ready process at the exact retained Sandbox, generation, Home and boot.
+#[cfg_attr(verus_keep_ghost, verus_spec(matches => ensures restart_runtime_matches_result(retained, observed, matches)))]
+pub fn restart_runtime_matches(
+    retained: RestartRuntime<'_>,
+    observed: Option<RestartRuntime<'_>>,
+) -> bool {
+    let Some(observed) = observed else {
+        return false;
+    };
+    retained.sandbox == observed.sandbox
+        && retained.generation == observed.generation
+        && retained.home == observed.home
+        && retained.boot == observed.boot
+}

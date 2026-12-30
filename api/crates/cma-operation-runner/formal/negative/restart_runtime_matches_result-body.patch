@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/restart_agent_rules.rs
++++ b/src/fenced_timeout/restart_agent_rules.rs
+@@ -191,3 +191,3 @@
+         && retained.home == observed.home
+-        && retained.boot == observed.boot
++        && retained.boot == retained.boot
+ }
