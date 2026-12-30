@@ -76,6 +76,8 @@ pub mod rest;
 #[cfg(not(test))]
 pub use cma_api_rest::stream_telemetry;
 #[cfg(test)]
+use cma_api_rest::rest as subscription_sign_in;
+#[cfg(test)]
 use cma_api_rest::{
     cached_document, diagnostic_correlation, http_observation_method, retained_context_route,
     retired_image_edge_probe,
@@ -154,7 +156,7 @@ use cma_api_rest::{
 #[cfg(test)]
 use cma_api_rest::{
     account_read_evidence, account_read_matches, guild_management_allowed, management_audit,
-    subscription_attribution, subscription_caller_plan, SubscriptionCallerPlan,
+    subscription_attribution,
 };
 
 #[cfg(test)]
