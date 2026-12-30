@@ -494,8 +494,9 @@ pub fn reference_retention(kept: &[String], id: &str) -> Option<bool> {
 
 /// Rule — Retain the first occurrence by appending its identity and value together.
 #[cfg_attr(verus_keep_ghost, verus_spec(
+    result =>
     requires old(identities)@.len() == old(references)@.len(),
-    result => ensures retained_reference_result(old(identities)@, final(identities)@,
+    ensures retained_reference_result(old(identities)@, final(identities)@,
         old(references)@, final(references)@, id, reference, result)
 ))]
 pub(crate) fn retain_reference<T>(
