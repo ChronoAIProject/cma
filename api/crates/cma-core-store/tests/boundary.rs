@@ -716,3 +716,6 @@ mod workspace_scoped_evidence;
 
 #[path = "boundary/account_fence.rs"]
 mod account_fence;
+
+#[path = "boundary/control_preparation.rs"]
+mod control_preparation;
