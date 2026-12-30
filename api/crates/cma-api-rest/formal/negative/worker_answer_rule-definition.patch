@@ -1,0 +1,10 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -352,7 +352,2 @@
+     &&& ((result is Unknown) <==> lookup == Ok(Ok(false)))
+-    &&& (!(lookup == Ok(Ok(true)) || lookup == Ok(Ok(false))) ==> result == WorkerAnswer::Refused {
+-        status: 503,
+-        code: "worker_classifier_unavailable",
+-        detail: "Worker credential classification is temporarily unavailable.",
+-    })
+ }

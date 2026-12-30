@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -444,7 +444,7 @@
+ ) -> usize {
+     match change {
+         RecordChange::Claim { holder, .. } => holder.len(),
+-        RecordChange::Finish(CacheUpdate::Replace(cache)) => measure(*cache),
++        RecordChange::Finish(CacheUpdate::Replace(_)) => 0,
+         RecordChange::Finish(CacheUpdate::Clear | CacheUpdate::Keep) => 0,
+     }
+ }

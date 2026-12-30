@@ -1,7 +1,7 @@
 use std::collections::{BTreeSet, HashSet};
 
-use super::identity::operation_id;
 use super::*;
+use crate::rest::openapi::operation_id;
 
 #[test]
 fn usage_and_agent_pagination_document_runtime_limits_and_problem_responses() {

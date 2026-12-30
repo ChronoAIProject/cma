@@ -1,0 +1,7 @@
+--- a/src/workspace_spec.rs
++++ b/src/workspace_spec.rs
+@@ -23,3 +23,3 @@
+     let bytes = text.spec_bytes();
+-    result == (hex_width(bytes.len() as int, allow_short) && hex_prefix(bytes, bytes.len() as int))
++    result == (bytes.len() == 0 || (hex_width(bytes.len() as int, allow_short) && hex_prefix(bytes, bytes.len() as int)))
+ }

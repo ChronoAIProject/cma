@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -312,3 +312,3 @@
+             Some(ReplayRetryBudget::Spent) => eligible,
+-            Some(ReplayRetryBudget::Available) => false,
++            Some(ReplayRetryBudget::Available) => eligible,
+             None => !eligible,

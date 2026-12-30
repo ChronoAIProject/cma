@@ -1,0 +1,7 @@
+--- a/src/warm_pool/model_spec.rs
++++ b/src/warm_pool/model_spec.rs
+@@ -69,3 +69,3 @@
+     let bytes = vstd::utf8::encode_utf8(p.isolation_profile_sha256@);
+-    r == if p.pool_id@.len() == 0 { Err(WarmPoolModelError::EmptyField("pool_id")) }
++    (p.shard_id >= 1024 && r == Ok(())) || r == if p.pool_id@.len() == 0 { Err(WarmPoolModelError::EmptyField("pool_id")) }
+     else if p.shard_id >= 1024 || p.shard_id != expected {

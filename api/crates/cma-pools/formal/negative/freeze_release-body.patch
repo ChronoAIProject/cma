@@ -1,0 +1,7 @@
+--- a/src/released_runtime.rs
++++ b/src/released_runtime.rs
+@@ -273,3 +273,3 @@
+         let mut next = self.clone();
+-        next.frozen = true;
++        next.frozen = false;
+         next.revision = next.revision.checked_add(1).ok_or(Refusal::Invalid)?;

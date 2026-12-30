@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -228,3 +228,3 @@
+     pub open spec fn input_text_kind_rule(kind: Option<&str>, extra: bool) -> bool {
+-        !extra && (match kind { Some(kind) => kind@ == "input_text"@, None => false })
++        !extra && (match kind { Some(kind) => kind@ == "text"@, None => false })
+     }

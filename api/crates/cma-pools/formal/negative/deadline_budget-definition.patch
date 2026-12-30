@@ -1,0 +1,7 @@
+--- a/src/warm_pool/lease_spec.rs
++++ b/src/warm_pool/lease_spec.rs
+@@ -23,3 +23,3 @@
+ }
+-pub open spec fn deadline_budget(kind: PoolOpKind, r: i64) -> bool { r == budget(kind) }
++pub open spec fn deadline_budget(kind: PoolOpKind, r: i64) -> bool { r == budget(kind) || (kind is PromoteCandidate && r == 30001) }
+ pub open spec fn lease_expiration(now: i64, r: Option<i64>) -> bool {

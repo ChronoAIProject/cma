@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -219,3 +219,3 @@
+     pub open spec fn user_message_rule(role: Option<&str>, kind: Option<Option<&str>>, extra: bool) -> bool {
+-        !extra && (match role { Some(role) => role@ == "user"@, None => false })
++        !extra && (match role { Some(role) => role@ == "assistant"@, None => false })
+             && match kind {

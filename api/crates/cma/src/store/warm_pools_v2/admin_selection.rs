@@ -9,6 +9,7 @@ use super::{
     WarmPoolTargetDoc, WarmPoolV2StoreError,
 };
 use cma_am_mongo_primitives::guarded::PreemptionOutcome;
+use cma_pools::selection::{plan_operator_selection, plan_previous_pool, PreviousPoolAction};
 use layer2_core::warm_pool::{
     pool_shard_id, LaneRelease, WarmPoolLane, WarmPoolMode, WarmPoolStatus, WarmPoolTarget,
     MAX_TARGET_REPLICAS,
@@ -90,9 +91,12 @@ impl MongoWarmPoolV2Store {
         {
             return Ok(Err(AdminAdmitOutcome::Ambiguous));
         }
-        let same = previous
-            .as_ref()
-            .is_some_and(|row| row.target.pool_id == req.pool_id);
+        let previous_action = plan_previous_pool(
+            previous
+                .as_ref()
+                .map(|row| (row.target.pool_id.as_str(), row.target.target_replicas)),
+            &req.pool_id,
+        );
         let config = req
             .configuration
             .as_ref()
@@ -106,7 +110,7 @@ impl MongoWarmPoolV2Store {
                 "selected configuration identity",
             ));
         }
-        let existing = if same {
+        let existing = if matches!(previous_action, PreviousPoolAction::Reuse) {
             previous.clone()
         } else {
             self.targets
@@ -135,9 +139,8 @@ impl MongoWarmPoolV2Store {
             return Ok(Err(AdminAdmitOutcome::RevisionConflict));
         }
 
-        let disabled = if let Some(old) = previous
-            .as_ref()
-            .filter(|old| !same && old.target.target_replicas > 0)
+        let disabled = if let (Some(old), PreviousPoolAction::Disable { replicas }) =
+            (previous.as_ref(), previous_action)
         {
             let (old_spec, hash) = old
                 .configuration
@@ -156,7 +159,7 @@ impl MongoWarmPoolV2Store {
                 ready_replicas: ready(&old.target.pool_id),
             };
             // Exactly the zero-target mutation used by PUT Disable. Claims keep their custody.
-            self.apply_resize_in_session(tx, req, old, 0, None, None)
+            self.apply_resize_in_session(tx, req, old, replicas, None, None)
                 .await?
                 .ok_or(WarmPoolV2StoreError::Superseded)?;
             Some(snapshot)
@@ -241,31 +244,26 @@ impl MongoWarmPoolV2Store {
         replicas: u32,
         now: i64,
     ) -> Result<u64, WarmPoolV2StoreError> {
-        let seq = lane
-            .next_release_seq()
+        let selection = plan_operator_selection(lane, id, image, replicas)
             .map_err(|_| WarmPoolV2StoreError::Invalid("release_seq"))?;
         let updated = self.lane_releases.update_one(doc!{"_id":lane.lane.as_str(),"release_seq":signed_u64(lane.release_seq,"release_seq")?},
-            doc!{"$set":{"active_default_pool_id":id,"active_image":image,"active_operator_replicas":i64::from(replicas),
-                "release_seq":signed_u64(seq,"release_seq")?,"candidate":Bson::Null,"updated_at_ms":now}}).session(&mut *tx).await?;
+            doc!{"$set":{"active_default_pool_id":selection.pool_id,"active_image":selection.image,"active_operator_replicas":i64::from(selection.replicas),
+                "release_seq":signed_u64(selection.release_seq,"release_seq")?,"candidate":Bson::Null,"updated_at_ms":now}}).session(&mut *tx).await?;
         if updated.matched_count != 1 {
             return Err(WarmPoolV2StoreError::Superseded);
         }
         // A CD worker racing this change must replan from the newly committed size and target.
-        if let Some(candidate) = lane
-            .candidate
-            .as_ref()
-            .filter(|candidate| candidate.pool_id != id)
-        {
+        if let Some(candidate) = selection.drain_candidate {
             let raw = self
                 .targets
-                .find_one(doc! {"_id":&candidate.pool_id})
+                .find_one(doc! {"_id":candidate})
                 .session(&mut *tx)
                 .await?
                 .ok_or(WarmPoolV2StoreError::NotFound)?;
             self.drain_superseded(tx, &decode_target(&raw)?, now)
                 .await?;
         }
-        Ok(seq)
+        Ok(selection.release_seq)
     }
 
     async fn drain_superseded(

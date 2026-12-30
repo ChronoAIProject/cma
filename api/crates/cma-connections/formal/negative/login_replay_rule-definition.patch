@@ -1,0 +1,12 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -592,8 +592,7 @@
+ pub open spec fn login_replay_rule<T>(
+     pending: Option<(&str, &T)>, requested: &str, result: Option<&T>,
+ ) -> bool {
+-    &&& (result is Some) <==> (pending is Some && pending->Some_0.0@ == requested@)
+-    &&& (result is Some) ==> result->Some_0 == pending->Some_0.1
++    true
+ }
+
+ pub open spec fn login_start_cas_rule<E>(

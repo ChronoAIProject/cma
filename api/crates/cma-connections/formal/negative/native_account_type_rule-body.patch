@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -804,7 +804,7 @@
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_account_type_rule(account, result)))]
+ pub fn native_account_type(account: Option<&str>) -> bool {
+-    account == Some("chatgpt")
++    account.is_some()
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures admitted_claim_rule(record_local, holder_local, result)))]

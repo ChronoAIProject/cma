@@ -1,0 +1,7 @@
+--- a/src/writer.rs
++++ b/src/writer.rs
+@@ -50,3 +50,3 @@
+     let status = schedule.status;
+-    if !expected_matches || !parent_allows_claim(parent) || !due(schedule, now) {
++    if !parent_allows_claim(parent) || !due(schedule, now) {
+         return None;

@@ -1,0 +1,7 @@
+--- a/src/warm_pool/model.rs
++++ b/src/warm_pool/model.rs
+@@ -75,3 +75,3 @@
+     pub const fn is_terminal(self) -> bool {
+-        matches!(self, Self::Retired)
++        matches!(self, Self::Removing)
+     }

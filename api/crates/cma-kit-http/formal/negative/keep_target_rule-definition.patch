@@ -1,0 +1,13 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -183,9 +183,5 @@
+ }
+
+ pub open spec fn keep_target_rule(https: bool, host: Option<TargetHost>, user: bool, password: bool, fragment: bool, result: bool) -> bool {
+-    result <==> (https && !user && !password && !fragment && match host {
+-        Some(TargetHost::Domain) => true,
+-        Some(TargetHost::Literal(address)) => public_address_rule(address, true),
+-        None => false,
+-    })
++    true
+ }

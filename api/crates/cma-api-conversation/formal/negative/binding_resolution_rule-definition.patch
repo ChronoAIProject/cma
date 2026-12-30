@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -188,3 +188,3 @@
+         match result {
+-            Ok(BindingResolution::Resolve(request)) => authorized && request == id && event.is_none(),
++            Ok(BindingResolution::Resolve(request)) => authorized && request == id,
+             Ok(BindingResolution::ResolveThenBind(request, original)) =>

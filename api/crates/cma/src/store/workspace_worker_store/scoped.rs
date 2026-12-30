@@ -13,16 +13,24 @@ use crate::store::workspaces::{
     read_workspace, scoped_claim_filter, shard_ids, workspace_replacement_fields,
 };
 use cma_am_mongo_primitives::guarded::{preempt_with_fence, PreemptionOutcome};
-use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
-use layer2_core::sandbox::workspace_claim::{
-    workspace_claim, workspace_probe, Action, ClaimCustody, Probe, ProbeCustody, WorkspaceClaim,
-    WorkspaceProbe,
+use cma_operation_runner::claim::{
+    decode_removal_incumbent, workspace_probe, Probe, ProbeCustody, WorkspaceProbe,
 };
+use cma_operation_runner::discovery::{append_discovery_row, discovery_cursor};
+use cma_operation_runner::transaction::{
+    finish_claim, floor_retained, orphan_after_abort, parent_locked, parent_permit, scope_permit,
+    stage_numbered, stage_work, ClaimPlacement, ScopePermit, StagedClaim,
+};
+use cma_operation_runner::writer::{
+    applied, binding, next_revision, page, paired_write, plan_creation, plan_removal, ClaimRequest,
+    Commit, CreationSnapshot, LeasePlan, ObservedCustody, Page, ParentSnapshot, RemovalSnapshot,
+};
+use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use mongodb::{bson::DateTime, options::ReturnDocument};
 
 /// How a scoped claim transaction ended before its commit.
 enum ScopedClaim {
-    Claimed(Box<Workspace>),
+    Claimed(StagedClaim<Box<Workspace>>),
     Declined,
     /// No Sandbox matched the child's parent, owner and shard. Carries the
     /// child's `op_lease` read in the same snapshot, or `None` when absent.
@@ -30,6 +38,7 @@ enum ScopedClaim {
 }
 
 impl MongoSandboxStore {
+    // formal: blocked — The Mongo cursor and BSON decoder provide the rows for the scoped page. | scoped_workspace_discovery_skips_a_full_page_of_unrecoverable_legacy_work
     pub(super) async fn discover_scoped_workspaces(
         &self,
         scope: &WorkScope<'_>,
@@ -37,20 +46,22 @@ impl MongoSandboxStore {
         after: Option<&ScopedCursor<DueKey>>,
         limit: u16,
     ) -> Result<DuePage<Workspace, DueKey>, SandboxStoreError> {
-        if limit == 0
-            || limit > MAX_PAGE_SIZE
-            || after.is_some_and(|key| !scope.accepts_cursor(key))
-        {
-            return Err(SandboxStoreError::InvalidPage);
-        }
-        if scope.protocol != PROTOCOL_VERSION {
-            return Err(SandboxStoreError::Conflict);
-        }
-        if scope.buckets.is_empty() {
-            return Ok(DuePage {
-                candidates: Vec::new(),
-                next: None,
-            });
+        match page(
+            limit,
+            MAX_PAGE_SIZE,
+            after.is_none_or(|key| scope.accepts_cursor(key)),
+            scope.protocol == PROTOCOL_VERSION,
+            scope.buckets.is_empty(),
+        ) {
+            Page::Invalid => return Err(SandboxStoreError::InvalidPage),
+            Page::Conflict => return Err(SandboxStoreError::Conflict),
+            Page::Empty => {
+                return Ok(DuePage {
+                    candidates: Vec::new(),
+                    next: None,
+                });
+            }
+            Page::Read => {}
         }
         let mut filter = work_schema::query(doc! {
             "document_schema_version": DOCUMENT_SCHEMA_VERSION,
@@ -90,29 +101,40 @@ impl MongoSandboxStore {
         let mut candidates = Vec::new();
         while let Some(row) = rows.try_next().await.map_err(unavailable)? {
             let workspace = read_workspace(&row)?;
+            let canonical = layer2_core::sandbox_shard_id(workspace.sandbox_id.as_str());
             let candidate = ScopedCandidate {
                 sandbox_id: workspace.sandbox_id.clone(),
-                shard_id: layer2_core::sandbox_shard_id(workspace.sandbox_id.as_str()),
+                shard_id: canonical,
                 id: workspace,
                 placement_revision: scope.placement_revision,
             };
-            if !scope.accepts(&candidate) {
-                return Err(SandboxStoreError::Corrupt(
-                    "Workspace discovery returned another shard".into(),
-                ));
-            }
-            candidates.push(candidate);
+            let revision = candidate.placement_revision;
+            let shard = candidate.shard_id;
+            append_discovery_row(
+                &mut candidates,
+                candidate,
+                scope,
+                revision,
+                shard,
+                canonical,
+            )
+            .map_err(|_| {
+                SandboxStoreError::Corrupt("Workspace discovery returned another shard".into())
+            })?;
         }
-        let next = candidates
-            .last()
-            .filter(|_| candidates.len() == usize::from(limit))
-            .map(|row| ScopedCursor {
-                placement_revision: scope.placement_revision,
-                after: (row.id.work.ready_at.clone(), row.id.id.clone()),
-            });
+        let next = discovery_cursor(&candidates, limit, scope.placement_revision).map(|cursor| {
+            ScopedCursor {
+                placement_revision: cursor.placement_revision,
+                after: (
+                    cursor.after.id.work.ready_at.clone(),
+                    cursor.after.id.id.clone(),
+                ),
+            }
+        });
         Ok(DuePage { candidates, next })
     }
 
+    // formal: blocked — The Mongo driver starts, commits or aborts the transaction and reads its terminal outcome. | create_workspace_mongo_claim_aborts_between_leases_and_handles_unknown_commit
     pub(super) async fn claim_scoped_workspace(
         &self,
         scope: &WorkScope<'_>,
@@ -120,14 +142,22 @@ impl MongoSandboxStore {
         now: String,
         lease_expires_at: String,
     ) -> Result<Option<Workspace>, SandboxStoreError> {
-        if scope.protocol != PROTOCOL_VERSION
-            || !scope.accepts(candidate)
-            || candidate.sandbox_id != candidate.id.sandbox_id
-            || !candidate.id.operation_is_due(&now)
-        {
-            return Ok(None);
-        }
         let expected = &candidate.id;
+        let Some(permit) = scope_permit(
+            scope,
+            PROTOCOL_VERSION,
+            ClaimPlacement {
+                revision: candidate.placement_revision,
+                shard: candidate.shard_id,
+                canonical_shard: layer2_core::sandbox_shard_id(candidate.sandbox_id.as_str()),
+                candidate_parent: candidate.sandbox_id.as_str(),
+                workspace_parent: expected.sandbox_id.as_str(),
+            },
+            expected.work_schedule(),
+            &now,
+        ) else {
+            return Ok(None);
+        };
         let mut claimed = expected.clone();
         claimed.work.authority_protocol =
             Some(layer2_core::sandbox::store::WorkAuthorityProtocol::RenewedV1);
@@ -138,31 +168,33 @@ impl MongoSandboxStore {
                 lease_expires_at.clone(),
             )
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-        claimed.revision = expected
-            .revision
-            .checked_add(1)
-            .ok_or(SandboxStoreError::Conflict)?;
+        claimed.revision = next_revision(expected.revision).ok_or(SandboxStoreError::Conflict)?;
         let filter = scoped_claim_filter(scope, candidate, &lease_expires_at)?;
         let update =
             crate::store::work_lease_update::acquisition(workspace_replacement_fields(&claimed)?);
         let mut session = self.client.start_session().await.map_err(unavailable)?;
         start_transaction(&mut session).await.map_err(unavailable)?;
         match self
-            .apply_scoped_workspace_claim(candidate, filter, update, &mut session)
+            .apply_scoped_workspace_claim(permit, candidate, filter, update, &mut session)
             .await
         {
-            Ok(ScopedClaim::Claimed(workspace)) => match commit_transaction(&mut session).await {
-                CommitOutcome::Committed => Ok(Some(*workspace)),
-                CommitOutcome::Retry(_) => Ok(None),
-                CommitOutcome::Unknown(error) | CommitOutcome::Failed(error) => {
-                    Err(unavailable(error))
-                }
-            },
+            Ok(ScopedClaim::Claimed(staged)) => {
+                let commit = match commit_transaction(&mut session).await {
+                    CommitOutcome::Committed => Commit::Committed,
+                    CommitOutcome::Retry(_) => Commit::Retry,
+                    CommitOutcome::Unknown(error) => Commit::Unknown(error),
+                    CommitOutcome::Failed(error) => Commit::Failed(error),
+                };
+                finish_claim(staged, commit)
+                    .map(|workspace| workspace.map(|workspace| *workspace))
+                    .map_err(unavailable)
+            }
             Ok(ScopedClaim::ParentMissing(operation)) => {
-                let _ = session.abort_guarded().await;
-                // Recheck the parent and back off by Mongo time, so a due
-                // orphan is not rediscovered on every pass.
-                if !WorkAuthority::active() {
+                // Retry orphan work by Mongo time only outside active work authority.
+                let aborted = session.abort_guarded().await;
+                if let Some(operation) =
+                    orphan_after_abort(operation, aborted, WorkAuthority::active())
+                {
                     self.defer_orphaned_workspace_operation(expected, operation.as_ref())
                         .await?;
                 }
@@ -175,10 +207,10 @@ impl MongoSandboxStore {
         }
     }
 
-    // formal: blocked — Parent fencing and paired claim writes depend on Mongo
-    // snapshot and transaction semantics.
+    // formal: blocked — Mongo ClientSession runs the parent lock, writer-floor retain and staged claims in one transaction. | create_workspace_mongo_claim_aborts_between_leases_and_handles_unknown_commit
     async fn apply_scoped_workspace_claim(
         &self,
+        scope_permit: ScopePermit,
         candidate: &ScopedCandidate<Workspace>,
         filter: Document,
         update: Vec<Document>,
@@ -218,21 +250,22 @@ impl MongoSandboxStore {
             return Ok(ScopedClaim::ParentMissing(operation.cloned()));
         };
         let parent = read_sandbox(&document)?;
-        if parent.owner != workspace.owner
-            || Self::create_owns_workspace(&document, workspace)
-            || parent.retirement_archive_pending()
-            || parent.lifecycle.checkpoint_capture.is_some()
-            || (parent.defers_lifecycle_workspace(workspace)
-                && !workspace.profile_bootstrap_is_ready(&parent))
-            || matches!(
-                parent.status,
-                layer2_core::sandbox::SandboxStatus::Rotating
-                    | layer2_core::sandbox::SandboxStatus::Reviving
-            )
-        {
+        let Some(parent_permit) = parent_permit(
+            scope_permit,
+            ParentSnapshot {
+                owner_matches: parent.owner == workspace.owner,
+                create_owns_workspace: Self::create_owns_workspace(&document, workspace),
+                archive_pending: parent.retirement_archive_pending(),
+                capturing: parent.lifecycle.checkpoint_capture.is_some(),
+                deferred: parent.defers_lifecycle_workspace(workspace),
+                bootstrap_ready: workspace.profile_bootstrap_is_ready(&parent),
+                status: parent.status,
+            },
+            parent.revision,
+        ) else {
             return Ok(ScopedClaim::Declined);
-        }
-        let revision = signed(parent.revision, "Workspace parent revision")
+        };
+        let revision = signed(parent_permit.revision(), "Workspace parent revision")
             .map_err(SandboxStoreError::Corrupt)?;
         let locked = self
             .sandboxes
@@ -245,52 +278,55 @@ impl MongoSandboxStore {
             )
             .session(&mut *session)
             .await;
-        match locked {
-            Ok(result) if result.matched_count == 1 => {}
-            Ok(_) => return Ok(ScopedClaim::Declined),
+        let locked = match locked {
+            Ok(result) => result,
             Err(error) if crate::store::sandbox_mongo::is_transient(&error) => {
                 return Ok(ScopedClaim::Declined)
             }
             Err(error) => return Err(unavailable(error)),
-        }
-        work_schema::floor::retain(self, session)
-            .await
+        };
+        let Some(parent) = parent_locked(parent_permit, locked.matched_count) else {
+            return Ok(ScopedClaim::Declined);
+        };
+        let floor = floor_retained(parent, work_schema::floor::retain(self, session).await)
             .map_err(unavailable)?;
-        match self
+        let row = match self
             .workspaces
             .find_one_and_update(filter, update)
             .return_document(ReturnDocument::After)
             .session(&mut *session)
             .await
         {
-            Ok(Some(row)) => {
-                let mut claimed = read_workspace(&row)?;
-                match claim_operation(self, session, &mut claimed).await {
-                    Ok(true) => Ok(ScopedClaim::Claimed(Box::new(claimed))),
-                    Ok(false) => Ok(ScopedClaim::Declined),
-                    Err(ApplyError::Domain(error)) => Err(error),
-                    Err(ApplyError::Driver(error) | ApplyError::Retry(error))
-                        if crate::store::sandbox_mongo::is_transient(&error) =>
-                    {
-                        Ok(ScopedClaim::Declined)
-                    }
-                    Err(ApplyError::Driver(error) | ApplyError::Retry(error)) => {
-                        Err(unavailable(error))
-                    }
-                }
-            }
-            Ok(None) => Ok(ScopedClaim::Declined),
+            Ok(row) => row,
             Err(error) if crate::store::sandbox_mongo::is_transient(&error) => {
+                return Ok(ScopedClaim::Declined)
+            }
+            Err(error) => return Err(unavailable(error)),
+        };
+        let Some(mut work) = stage_work(
+            floor,
+            row.as_ref().map(read_workspace).transpose()?.map(Box::new),
+        ) else {
+            return Ok(ScopedClaim::Declined);
+        };
+        match claim_operation(self, session, &mut work.workspace).await {
+            Ok(applied) => {
+                Ok(stage_numbered(work, applied)
+                    .map_or(ScopedClaim::Declined, ScopedClaim::Claimed))
+            }
+            Err(ApplyError::Domain(error)) => Err(error),
+            Err(ApplyError::Driver(error) | ApplyError::Retry(error))
+                if crate::store::sandbox_mongo::is_transient(&error) =>
+            {
                 Ok(ScopedClaim::Declined)
             }
-            Err(error) => Err(unavailable(error)),
+            Err(ApplyError::Driver(error) | ApplyError::Retry(error)) => Err(unavailable(error)),
         }
     }
 }
 
 /// Confirm or transfer the numbered lease in the transaction publishing worker custody.
-// formal: blocked — The claim adapter selects CreateWorkspace custody. Mongo time,
-// retained BSON, the legacy removal path, and the CAS still require store evidence.
+// formal: blocked — Mongo ClientSession, BSON and the guarded CAS execute the selected custody and expiry. | create_workspace_mongo_claim_orders_through_production_store
 async fn claim_operation(
     store: &MongoSandboxStore,
     tx: &mut mongodb::ClientSession,
@@ -333,30 +369,42 @@ async fn claim_operation(
     }) else {
         return Ok(false);
     };
-    let mut claim = mongodb::bson::serialize_to_document(&lease)
+    let operation_expiry =
+        layer2_core::rfc3339_at(DateTime::from_millis(lease.lease_until_ms).to_system_time());
+    let plan = paired_write(
+        &lease,
+        work.fence,
+        work.expires_at.clone(),
+        operation_expiry,
+    );
+    let mut claim = mongodb::bson::serialize_to_document(plan.numbered)
         .map_err(|error| domain(SandboxStoreError::Corrupt(error.to_string())))?;
     let operation = claim.clone();
     claim.remove("lease_until_ms");
-    claim.insert("work_fence", work_fence);
     claim.insert(
-        "originating_fence",
-        signed(lease.originating_fence(), "Workspace originating fence")
+        "work_fence",
+        signed(plan.binding.work_fence, "Workspace work fence")
             .map_err(|error| domain(SandboxStoreError::Corrupt(error)))?,
     );
-    let operation_expiry =
-        layer2_core::rfc3339_at(DateTime::from_millis(lease.lease_until_ms).to_system_time());
-    let expires_at = work.expires_at.clone().min(operation_expiry);
+    claim.insert(
+        "originating_fence",
+        signed(plan.binding.origin, "Workspace originating fence")
+            .map_err(|error| domain(SandboxStoreError::Corrupt(error)))?,
+    );
+    let expires_at = plan.ordinary_expiry;
     let update = doc! {"$set": {
         "workspace_operation_claim": claim,
         "work_lease_expires_at": &expires_at,
         "record.work.lease.expires_at": &expires_at,
     }};
-    let applied = matches!(
-        preempt_with_fence(&store.workspaces, tx, id, operation, update)
-            .await
-            .map_err(guard_error)?,
-        PreemptionOutcome::Applied { fence } if fence == lease.op_fence
-    );
+    let returned = match preempt_with_fence(&store.workspaces, tx, id, operation, update)
+        .await
+        .map_err(guard_error)?
+    {
+        PreemptionOutcome::Applied { fence } => Some(fence),
+        PreemptionOutcome::StaleFence | PreemptionOutcome::Superseded => None,
+    };
+    let applied = applied(plan.binding.write_fence, returned);
     if applied {
         workspace
             .work
@@ -369,8 +417,7 @@ async fn claim_operation(
     Ok(applied)
 }
 
-// formal: blocked — Convert retained BSON presence and decode only when
-// the claim adapter permits it. Apply the selected legacy lease constructor.
+// formal: blocked — BSON preserves raw key presence and exposes decoding errors after the runner permits inspection. | create_workspace_mongo_binding_refuses_before_decoding_and_leaves_both_rows_intact
 fn claim_workspace_creation(
     workspace: &Workspace,
     row: &Document,
@@ -379,9 +426,10 @@ fn claim_workspace_creation(
     now: i64,
 ) -> Result<Option<ActiveOpLease>, ApplyError> {
     let operation = row.get("op_lease");
-    let binding_matches = row
-        .contains_key("workspace_operation_claim")
-        .then(|| row.get_bool("incumbent_matches_claim").unwrap_or(false));
+    let binding_matches = binding(
+        row.contains_key("workspace_operation_claim"),
+        row.get_bool("incumbent_matches_claim").ok(),
+    );
     let probe = workspace_probe(WorkspaceProbe {
         operation_present: operation.is_some(),
         preparing: workspace.status == WorkspaceStatus::Preparing,
@@ -393,110 +441,174 @@ fn claim_workspace_creation(
             binding_matches,
         },
     });
-    let kind = MajorOpKind::CreateWorkspace;
-    let lease = match (probe, operation) {
-        (Probe::Start, _) => ActiveOpLease::successor(
-            None,
-            format!("workspace:{}:create", workspace.id),
-            kind,
-            holder.into(),
-            now,
+    let request = ClaimRequest {
+        holder: holder.to_owned(),
+        now_ms: now,
+    };
+    let plan = match (probe, operation) {
+        (Probe::Start, None) => plan_creation(
+            CreationSnapshot::First {
+                operation_id: format!("workspace:{}:create", workspace.id),
+            },
+            request,
         ),
         (Probe::Decode, Some(value)) => {
             let incumbent = decode_incumbent(value)?;
-            let custody = if binding_matches.is_some() {
-                ClaimCustody::MongoBound
-            } else {
-                let budget_ms = i64::try_from(kind.hard_deadline().as_millis())
-                    .map_err(|_| ApplyError::Domain(SandboxStoreError::Conflict))?;
-                ClaimCustody::MongoUnbound {
-                    executing: incumbent.phase == OpExecPhase::Executing,
-                    admitted_fence_present: value
-                        .as_document()
-                        .is_none_or(|lease| lease.contains_key("admitted_fence")),
-                    deadline_at_ms: incumbent.deadline_at_ms,
-                    budget_ms,
-                }
-            };
-            match workspace_claim(WorkspaceClaim {
-                is_create_workspace: incumbent.op_kind == kind,
-                incumbent_holder: &incumbent.owner_member,
-                requesting_holder: holder,
-                lease_until_ms: incumbent.lease_until_ms,
-                now_ms: now,
-                custody,
-            }) {
-                Action::Reacquire => incumbent.reacquire_expired(now),
-                Action::Transfer => incumbent.take_over(holder.into(), now),
-                Action::Resume => Some(incumbent),
-                Action::Decline => return Ok(None),
+            let custody = mongo_custody(binding_matches, value);
+            let plan = plan_creation(
+                CreationSnapshot::Existing {
+                    lease: &incumbent,
+                    custody,
+                },
+                request,
+            );
+            if matches!(plan, LeasePlan::Resume) {
+                return Ok(Some(incumbent));
             }
+            plan
         }
         _ => return Ok(None),
     };
-    lease
-        .map(Some)
-        .ok_or(ApplyError::Domain(SandboxStoreError::Conflict))
+    match plan {
+        LeasePlan::Replace(lease) => Ok(Some(lease)),
+        LeasePlan::Decline => Ok(None),
+        LeasePlan::Conflict | LeasePlan::Resume | LeasePlan::Restart(_) => {
+            Err(ApplyError::Domain(SandboxStoreError::Conflict))
+        }
+    }
 }
 
-// formal: blocked — Preserve the existing RemoveWorkspace-only custody,
-// restart and binding rules until the removal migration.
+// formal: blocked — BSON supplies the raw binding and target and decodes the incumbent for the removal planner. | c2_workspace_mid_remove_recreate_survives_tombstone
 fn claim_workspace_removal(
     workspace: &Workspace,
     row: &Document,
     holder: &str,
     now: i64,
 ) -> Result<Option<ActiveOpLease>, ApplyError> {
-    let has_binding = row.contains_key("workspace_operation_claim");
-    let Some(value) = row.get("op_lease") else {
+    let binding_matches = binding(
+        row.contains_key("workspace_operation_claim"),
+        row.get_bool("incumbent_matches_claim").ok(),
+    );
+    let Some((lease, custody)) =
+        decode_removal_incumbent(row.get("op_lease"), binding_matches, |raw| {
+            decode_incumbent(raw).map(|lease| (lease, mongo_custody(binding_matches, raw)))
+        })?
+    else {
         return Ok(None);
     };
-    if has_binding && !row.get_bool("incumbent_matches_claim").unwrap_or(false) {
-        return Ok(None);
+    let plan = plan_removal(
+        RemovalSnapshot {
+            workspace_status: workspace.status,
+            lease: &lease,
+            custody,
+            target_present: row.contains_key("workspace_effect_target"),
+            valid_removal: workspace.has_valid_removal_lease(&lease),
+            successor_id: workspace.removal_successor_id(&lease),
+        },
+        ClaimRequest {
+            holder: holder.to_owned(),
+            now_ms: now,
+        },
+    );
+    match plan {
+        LeasePlan::Replace(lease) | LeasePlan::Restart(lease) => Ok(Some(lease)),
+        LeasePlan::Decline => Ok(None),
+        LeasePlan::Conflict | LeasePlan::Resume => {
+            Err(ApplyError::Domain(SandboxStoreError::Conflict))
+        }
     }
-    let incumbent = decode_incumbent(value)?;
-    let kind = MajorOpKind::RemoveWorkspace;
-    if workspace.status != WorkspaceStatus::Removing
-        || incumbent.op_kind != kind
-        || incumbent.lease_until_ms > now
-    {
-        return Ok(None);
-    }
-    // Only admission publishes a canonical operation before its binding exists.
-    let admission_budget_ms = i64::try_from(kind.hard_deadline().as_millis()).ok();
-    if !has_binding
-        && (incumbent.owner_member != "workspace-admission"
-            || incumbent.phase != OpExecPhase::Executing
-            || incumbent
-                .deadline_at_ms
-                .checked_sub(incumbent.lease_until_ms)
-                != admission_budget_ms
-            || value
-                .as_document()
-                .is_none_or(|lease| lease.contains_key("admitted_fence")))
-    {
-        return Ok(None);
-    }
-    let successor = if row.contains_key("workspace_effect_target") {
-        None
-    } else {
-        workspace.restart_undispatched_removal(&incumbent, holder, now)
-    };
-    let lease = if successor.is_some() {
-        successor
-    } else if incumbent.owner_member == holder {
-        incumbent.reacquire_expired(now)
-    } else {
-        incumbent.take_over(holder.into(), now)
-    };
-    lease
-        .map(Some)
-        .ok_or(ApplyError::Domain(SandboxStoreError::Conflict))
 }
 
-// formal: blocked — Retained BSON validation delegates to the existing
-// deserializer and preserves its domain error at the transaction boundary.
+// formal: blocked — The BSON codec distinguishes a missing origin from a stored null. | create_workspace_mongo_binding_refuses_before_decoding_and_leaves_both_rows_intact
+fn mongo_custody(binding_matches: Option<bool>, raw: &Bson) -> ObservedCustody {
+    ObservedCustody::Mongo {
+        binding_matches,
+        origin_key_present: raw
+            .as_document()
+            .is_none_or(|lease| lease.contains_key("admitted_fence")),
+    }
+}
+
+// formal: blocked — mongodb::bson::deserialize_from_bson preserves the codec's corruption error. | create_workspace_mongo_binding_refuses_before_decoding_and_leaves_both_rows_intact
 fn decode_incumbent(value: &Bson) -> Result<ActiveOpLease, ApplyError> {
     mongodb::bson::deserialize_from_bson(value.clone())
         .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use layer2_core::sandbox::lifecycle::MajorOpKind;
+
+    #[test]
+    fn mongo_removal_writer_restarts_only_canonical_unpinned_custody_at_deadline() {
+        let mut workspace = crate::auth::test_resources::workspace(
+            "wks_removal_writer",
+            "sbx_removal_writer",
+            "owner",
+        );
+        workspace.status = WorkspaceStatus::Removing;
+        workspace.revision = 8;
+
+        for (id, now, pinned, restart) in [
+            (
+                "workspace:wks_removal_writer:remove:8",
+                179_999,
+                false,
+                false,
+            ),
+            (
+                "workspace:wks_removal_writer:remove:8",
+                180_000,
+                false,
+                true,
+            ),
+            (
+                "workspace:wks_removal_writer:remove:8",
+                180_000,
+                true,
+                false,
+            ),
+            (
+                "workspace:wks_removal_writer:remove:08",
+                180_000,
+                false,
+                false,
+            ),
+            ("workspace:wks_foreign:remove:8", 180_000, false, false),
+        ] {
+            let incumbent = ActiveOpLease::successor(
+                None,
+                id.into(),
+                MajorOpKind::RemoveWorkspace,
+                "incumbent".into(),
+                0,
+            )
+            .unwrap();
+            let mut row = doc! {
+                "op_lease": mongodb::bson::serialize_to_bson(&incumbent).unwrap(),
+                "workspace_operation_claim": {},
+                "incumbent_matches_claim": true,
+            };
+            if pinned {
+                row.insert("workspace_effect_target", Bson::Null);
+            }
+            let Ok(Some(next)) = claim_workspace_removal(&workspace, &row, "replacement", now)
+            else {
+                panic!("expired removal must be claimed at {now} for {id}");
+            };
+
+            assert_eq!(next.op_fence, 2, "{id}, {now}, {pinned}");
+            assert_eq!(next.owner_member, "replacement");
+            if restart {
+                assert_eq!(next.op_id, "workspace:wks_removal_writer:remove-after:1");
+                assert_eq!(next.deadline_at_ms, 360_000);
+                assert_eq!(next.originating_fence(), 2);
+            } else {
+                assert_eq!(next.op_id, id);
+                assert_eq!(next.deadline_at_ms, incumbent.deadline_at_ms);
+                assert_eq!(next.originating_fence(), 1);
+            }
+        }
+    }
 }

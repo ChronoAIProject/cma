@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -119,3 +119,3 @@
+         None => Ok(None),
+-        Some(_) if repeated => Err(IdempotencyProblem::Invalid),
++        Some(_) if repeated => Ok(None),
+         Some(bytes) => Ok(Some(bytes)),

@@ -19,8 +19,6 @@ use layer2_core::{
 
 #[path = "boundary/attachment_authority.rs"]
 mod attachment_authority;
-#[path = "boundary/workspace_claim.rs"]
-mod workspace_claim;
 
 struct DeletingAccount;
 

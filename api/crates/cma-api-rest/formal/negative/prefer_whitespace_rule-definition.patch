@@ -1,0 +1,7 @@
+--- a/src/preference.rs
++++ b/src/preference.rs
+@@ -105,3 +105,3 @@
+-#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures r == whitespace(byte)))]
++#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures r ==> whitespace(byte)))]
+ pub fn is_whitespace(byte: u8) -> bool {
+     matches!(byte, b' ' | 9..=13)

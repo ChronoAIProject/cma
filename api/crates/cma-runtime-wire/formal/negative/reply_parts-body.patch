@@ -1,0 +1,7 @@
+--- a/src/fenced.rs
++++ b/src/fenced.rs
+@@ -137,3 +137,3 @@
+     pub fn parts(&self) -> (u64, &'a T) {
+-        (self.fence, self.payload)
++        (0, self.payload)
+     }

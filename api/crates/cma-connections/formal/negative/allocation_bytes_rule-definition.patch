@@ -1,0 +1,12 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -108,8 +108,7 @@
+ }
+
+ pub open spec fn allocation_bytes_rule(total: int, result: Option<usize>) -> bool {
+-    &&& (result is Some) <==> total <= u32::MAX as int
+-    &&& (result is Some) ==> result->Some_0 as int == total
++    true
+ }
+
+ pub open spec fn record_copy_bytes_rule(sizes: &RecordCopySizes, result: Option<usize>) -> bool {

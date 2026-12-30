@@ -1,0 +1,12 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -132,8 +132,7 @@
+ }
+
+ pub open spec fn native_escaped_bytes_rule(bytes: Seq<u8>, result: Option<usize>) -> bool {
+-    &&& (result is Some) <==> json_escaped_bytes(bytes) <= usize::MAX
+-    &&& (result is Some) ==> result->Some_0 as int == json_escaped_bytes(bytes)
++    true
+ }
+
+ pub open spec fn native_request_bytes_rule(request: NativeRefreshRequest, version: Seq<u8>, result: Option<usize>) -> bool {

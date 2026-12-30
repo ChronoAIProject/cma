@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -627,3 +627,3 @@
+ pub fn keep_path_item(key: &str, verbs: &[&str], selected: &[&str]) -> bool {
+-    !contains_method(key, verbs) || contains_method(key, selected)
++    contains_method(key, selected)
+ }

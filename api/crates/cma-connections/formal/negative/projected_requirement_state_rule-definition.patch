@@ -1,0 +1,13 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -680,9 +680,7 @@
+ pub open spec fn projected_requirement_state_rule<T>(
+     reported: T, missing: T, service: &str, active: Option<&str>, satisfied: Option<bool>, result: T,
+ ) -> bool {
+-    let mask = active is Some && active->Some_0@ == service@ && satisfied == Some(false);
+-    &&& mask ==> result == missing
+-    &&& !mask ==> result == reported
++    true
+ }
+
+ pub open spec fn unique_selection_rule(services: Seq<&str>, result: bool) -> bool {
