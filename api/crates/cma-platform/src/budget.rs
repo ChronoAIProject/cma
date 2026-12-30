@@ -1,6 +1,11 @@
 //! Model budget settings and accounting units supplied by operators.
 
-use crate::SubjectId;
+use cma_kit_mongo::integer::{signed_value, unsigned_value};
+
+use crate::{
+    rules::{budget_day_offset, budget_reset_plan, BudgetResetAction},
+    SubjectId,
+};
 use serde::{Deserialize, Serialize};
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -34,6 +39,7 @@ pub struct BudgetPolicy {
 }
 
 impl BudgetPolicy {
+    // formal: blocked — Jiff's IANA timezone database must resolve the validated name. | budget::BudgetPolicy::validate_limits, rules::budget_timezone_name_allowed
     pub fn validate(&self) -> Result<(), BudgetError> {
         self.validate_limits()?;
         timezone::resolve(&self.day_timezone).ok_or(BudgetError::InvalidPolicy)?;
@@ -49,6 +55,7 @@ impl BudgetPolicy {
         }
     }
 
+    // formal: blocked — Jiff and time supply the local date and its Julian day. | rules::budget_day_offset
     pub fn day(&self, now: u64) -> Result<u64, BudgetError> {
         let date = self.zoned(now)?.date();
         let month =
@@ -57,11 +64,12 @@ impl BudgetPolicy {
             .map_err(|_| BudgetError::Unavailable)?;
         let epoch = time::Date::from_calendar_date(1970, time::Month::January, 1)
             .map_err(|_| BudgetError::Unavailable)?;
-        u64::try_from(date.to_julian_day() - epoch.to_julian_day())
-            .map_err(|_| BudgetError::Unavailable)
+        budget_day_offset(date.to_julian_day(), epoch.to_julian_day())
+            .ok_or(BudgetError::Unavailable)
     }
 
     /// The start of the next accounting day, as seconds since the Unix epoch.
+    // formal: blocked — Jiff supplies tomorrow's local midnight and timezone transitions. | rules::budget_reset_plan, cma_kit_mongo::integer::unsigned_value
     pub fn next_reset_at(&self, now: u64) -> Result<u64, BudgetError> {
         let current = self.zoned(now)?;
         let zone = current.time_zone();
@@ -70,23 +78,26 @@ impl BudgetPolicy {
             .tomorrow()
             .map_err(|_| BudgetError::Unavailable)?;
         let midnight = zone.to_ambiguous_timestamp(tomorrow.at(0, 0, 0, 0));
-        let reset = if matches!(midnight.offset(), jiff::tz::AmbiguousOffset::Gap { .. }) {
+        let gap = matches!(midnight.offset(), jiff::tz::AmbiguousOffset::Gap { .. });
+        let earlier = midnight.earlier().map_err(|_| BudgetError::Unavailable)?;
+        let second = match budget_reset_plan(gap, earlier.as_second()) {
+            BudgetResetAction::At(seconds) => seconds,
             // The clock can jump across midnight. The day starts at the transition.
-            let before = midnight.earlier().map_err(|_| BudgetError::Unavailable)?;
-            zone.following(before)
+            BudgetResetAction::ReadTransition => zone
+                .following(earlier)
                 .next()
                 .ok_or(BudgetError::Unavailable)?
                 .timestamp()
-        } else {
-            midnight.earlier().map_err(|_| BudgetError::Unavailable)?
+                .as_second(),
         };
-        u64::try_from(reset.as_second()).map_err(|_| BudgetError::Unavailable)
+        unsigned_value(second).ok_or(BudgetError::Unavailable)
     }
 
+    // formal: blocked — Jiff supplies the timezone and timestamp range and converts seconds to the zoned instant. | rules::budget_timezone_name_allowed, cma_kit_mongo::integer::signed_value
     fn zoned(&self, now: u64) -> Result<jiff::Zoned, BudgetError> {
         let zone = timezone::resolve(&self.day_timezone).ok_or(BudgetError::Unavailable)?;
         Ok(
-            jiff::Timestamp::from_second(i64::try_from(now).map_err(|_| BudgetError::Unavailable)?)
+            jiff::Timestamp::from_second(signed_value(now).ok_or(BudgetError::Unavailable)?)
                 .map_err(|_| BudgetError::Unavailable)?
                 .to_zoned(zone),
         )

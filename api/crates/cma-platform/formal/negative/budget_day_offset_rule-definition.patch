@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1397,3 +1397,3 @@
+         None => day < epoch,
+-        Some(days) => days as int == day as int - epoch as int,
++        Some(days) => day < epoch || days as int == day as int - epoch as int,
+     }

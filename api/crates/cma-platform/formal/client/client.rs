@@ -2243,4 +2243,34 @@ pub fn check_bot_profile_pins(
     assert(literal@[1] == BotProfilePin::Workspace(("w", 2, "wd")));
 }
 
+pub fn check_budget_timezone_name(name: &[u8]) {
+    let accepted = budget_timezone_name_allowed(name);
+    assert(name.len() > 128 ==> !accepted); // checks budget_timezone_name_rule with check_budget_timezone_name in accounting_calendar_respects_local_midnight_and_epoch
+    assert(name.len() <= 128 ==> accepted);
+    let at_limit: &[u8] = &[b'A'; 128];
+    let over_limit: &[u8] = &[b'A'; 129];
+    let last = budget_timezone_name_allowed(at_limit);
+    let excess = budget_timezone_name_allowed(over_limit);
+    assert(last && !excess);
+}
+
+pub fn check_budget_day_offset(day: i32, epoch: i32) {
+    let result = budget_day_offset(day, epoch);
+    assert(day < epoch ==> result is None); // checks budget_day_offset_rule with check_budget_day_offset in accounting_calendar_respects_local_midnight_and_epoch
+    assert(day >= epoch ==> result is Some && result->Some_0 as int == day as int - epoch as int);
+    let at_epoch = budget_day_offset(2_440_588, 2_440_588);
+    let after = budget_day_offset(2_440_589, 2_440_588);
+    let before = budget_day_offset(2_440_587, 2_440_588);
+    assert(at_epoch == Some(0) && after == Some(1) && before is None);
+}
+
+pub fn check_budget_reset_plan(gap: bool, earlier: i64) {
+    let action = budget_reset_plan(gap, earlier);
+    assert(gap ==> action is ReadTransition); // checks budget_reset_plan_rule with check_budget_reset_plan in accounting_calendar_respects_local_midnight_and_epoch
+    assert(!gap ==> action == BudgetResetAction::At(earlier));
+    let exact = budget_reset_plan(false, -1);
+    let missing = budget_reset_plan(true, 123);
+    assert(exact == BudgetResetAction::At(-1i64) && missing is ReadTransition);
+}
+
 }

@@ -3,13 +3,17 @@ use std::sync::OnceLock;
 
 use jiff::tz::{self, TimeZone, TimeZoneDatabase};
 
+use crate::rules::budget_timezone_name_allowed;
+
+// formal: blocked — Jiff's IANA timezone database supplies the accepted aliases and exact timezone value. | rules::budget_timezone_name_allowed
 fn resolve_in(database: &TimeZoneDatabase, name: &str) -> Option<TimeZone> {
-    if name.len() > 128 {
+    if !budget_timezone_name_allowed(name.as_bytes()) {
         return None;
     }
     database.get(name).ok()
 }
 
+// formal: core — Resolve the supplied name against Jiff's existing timezone database. | rules::budget_timezone_name_allowed
 pub(super) fn resolve(name: &str) -> Option<TimeZone> {
     resolve_in(tz::db(), name)
 }

@@ -1879,3 +1879,43 @@ fn bot_pin_plan_keeps_the_exact_read_order_and_coordinates() {
         ]
     );
 }
+
+#[test]
+fn accounting_calendar_respects_local_midnight_and_epoch() {
+    use cma_platform::budget::{BudgetError, BudgetPolicy};
+
+    let policy = |zone: &str| BudgetPolicy {
+        owner_day_limit: 100,
+        turn_limit: 30,
+        max_calls_per_turn: 3,
+        day_timezone: zone.to_owned(),
+        input_token_units: 1,
+        output_token_units: 2,
+        max_unobserved_units: 9,
+        usage_timeout_seconds: 60,
+    };
+    let utc = policy("UTC");
+    assert_eq!(utc.day(0), Ok(0));
+    assert_eq!(utc.day(86_399), Ok(0));
+    assert_eq!(utc.day(86_400), Ok(1));
+    assert_eq!(utc.next_reset_at(86_399), Ok(86_400));
+    assert_eq!(utc.day(u64::MAX), Err(BudgetError::Unavailable));
+    assert_eq!(
+        policy("America/New_York").day(0),
+        Err(BudgetError::Unavailable)
+    );
+    assert_eq!(
+        policy(&"界".repeat(43)).validate(),
+        Err(BudgetError::InvalidPolicy)
+    );
+    for (zone, now, reset) in [
+        ("America/Havana", 1_772_945_999, 1_772_946_000),
+        ("America/Havana", 1_793_505_599, 1_793_505_600),
+        ("Pacific/Apia", 1_325_239_199, 1_325_239_200),
+    ] {
+        let budget = policy(zone);
+        assert_eq!(budget.next_reset_at(now), Ok(reset));
+        assert_eq!(budget.day(reset - 1), budget.day(now));
+        assert!(budget.day(reset).unwrap() > budget.day(now).unwrap());
+    }
+}

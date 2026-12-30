@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2595,3 +2595,3 @@
+ pub fn budget_timezone_name_allowed(name: &[u8]) -> bool {
+-    name.len() <= 128
++    name.len() <= 129
+ }

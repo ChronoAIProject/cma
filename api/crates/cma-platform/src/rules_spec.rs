@@ -1386,4 +1386,26 @@ pub open spec fn bot_profile_pin_order<'a>(
     &&& reads[2] == BotProfilePin::Agent(agent)
 }
 
+pub open spec fn budget_timezone_name_rule(bytes: Seq<u8>, accepted: bool) -> bool {
+    accepted == (bytes.len() <= 128)
+}
+
+pub open spec fn budget_day_offset_rule(
+    day: i32, epoch: i32, index: Option<u64>,
+) -> bool {
+    match index {
+        None => day < epoch,
+        Some(days) => days as int == day as int - epoch as int,
+    }
+}
+
+pub open spec fn budget_reset_plan_rule(
+    gap: bool, earlier: i64, action: BudgetResetAction,
+) -> bool {
+    match action {
+        BudgetResetAction::ReadTransition => gap,
+        BudgetResetAction::At(seconds) => !gap && seconds == earlier,
+    }
+}
+
 }

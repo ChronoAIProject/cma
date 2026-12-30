@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1389,3 +1389,3 @@
+ pub open spec fn budget_timezone_name_rule(bytes: Seq<u8>, accepted: bool) -> bool {
+-    accepted == (bytes.len() <= 128)
++    bytes.len() <= 128 ==> accepted
+ }

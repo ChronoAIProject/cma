@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2604,3 +2604,3 @@
+     } else {
+-        Some((i64::from(day) - i64::from(epoch)) as u64)
++        Some(0)
+     }

@@ -2589,3 +2589,36 @@ pub fn bot_profile_pins<'a>(
         BotProfilePin::Agent(agent),
     ]
 }
+
+/// Budget timezone lookup accepts names up to 128 original UTF-8 bytes.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures budget_timezone_name_rule(name@, result)))]
+pub fn budget_timezone_name_allowed(name: &[u8]) -> bool {
+    name.len() <= 128
+}
+
+/// Days before the accounting epoch have no unsigned day index.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures budget_day_offset_rule(day, epoch, result)))]
+pub fn budget_day_offset(day: i32, epoch: i32) -> Option<u64> {
+    if day < epoch {
+        None
+    } else {
+        Some((i64::from(day) - i64::from(epoch)) as u64)
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum BudgetResetAction {
+    At(i64),
+    ReadTransition,
+}
+
+/// A missing midnight uses the next transition. Otherwise use the earlier timestamp.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures budget_reset_plan_rule(gap, earlier, result)))]
+pub fn budget_reset_plan(gap: bool, earlier: i64) -> BudgetResetAction {
+    if gap {
+        BudgetResetAction::ReadTransition
+    } else {
+        BudgetResetAction::At(earlier)
+    }
+}
