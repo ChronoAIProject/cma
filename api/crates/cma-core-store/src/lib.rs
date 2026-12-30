@@ -17,6 +17,7 @@ pub mod conversation_interrupt_timing;
 pub mod conversation_pending_approvals;
 pub mod conversation_terminal_text;
 mod core_store;
+pub mod create_rollback;
 pub mod creation_evidence;
 pub mod legacy_finalization;
 mod legacy_history;

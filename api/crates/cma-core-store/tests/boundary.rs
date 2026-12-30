@@ -617,3 +617,6 @@ mod settled_rollback_finality;
 
 #[path = "boundary/worktrees.rs"]
 mod worktrees;
+
+#[path = "boundary/create_rollback.rs"]
+mod create_rollback;
