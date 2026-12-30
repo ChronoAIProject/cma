@@ -26,6 +26,7 @@ pub mod outbox_debt_state;
 pub mod retirement_archive;
 pub mod rules;
 pub mod segment_response;
+pub mod suggestions;
 pub mod task_audit;
 pub mod title_retry;
 pub mod transaction_page;
