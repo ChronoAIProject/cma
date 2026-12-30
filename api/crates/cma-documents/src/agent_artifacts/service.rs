@@ -196,7 +196,8 @@ impl<A: ArtifactAccess> AgentArtifactService<A> {
                 ArtifactPageReadFailure::Validation(error) => error,
             })?;
             let next = selected.next.map(str::to_owned);
-            let (rows, _) = page_window(rows, selected.take);
+            let take = selected.take;
+            let (rows, _) = page_window(rows, take);
             self.finish(&authorized, id).await?;
             Ok(self.access.page(AgentArtifactPage {
                 items: rows.into_iter().map(|row| row.metadata).collect(),
