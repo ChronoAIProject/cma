@@ -30,20 +30,20 @@ fn format2_assets_keep_the_recovery_record_and_ordered_indexes() {
     let expected = [
         (
             "agent_capacity_recovery_due",
-            ["format_version", "work.phase", "work.ready_at", "_id"],
+            &["format_version", "work.phase", "work.ready_at", "_id"][..],
         ),
         (
             "agent_capacity_recovery_expired",
-            [
+            &[
                 "format_version",
                 "work.phase",
                 "work.lease.expires_at",
                 "_id",
-            ],
+            ][..],
         ),
         (
             "agent_capacity_recovery_agent",
-            ["agent_id", "format_version", "work.phase", "_id"],
+            &["agent_id", "format_version", "_id"][..],
         ),
     ];
     assert_eq!(indexes.len(), expected.len());
