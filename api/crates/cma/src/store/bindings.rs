@@ -1,4 +1,5 @@
 //! Durable binding reservations share the Sandbox transaction boundary.
+use cma_gateway::binding_store::{binding_driver_error as driver, BindingKeyReader};
 use futures_util::TryStreamExt;
 use layer2_core::sandbox::binding::store::{
     conversation_storage_key, validate_binding_write, validate_conversation_write,
@@ -13,7 +14,7 @@ use mongodb::{
 };
 
 use super::durability::majority_collection;
-use super::sandbox_mongo::{is_duplicate_key, MongoSandboxStore};
+use super::sandbox_mongo::MongoSandboxStore;
 use super::schema::{Contract, StartupObserver, DOCUMENT_SCHEMA_VERSION};
 #[cfg(test)]
 use mongodb::IndexModel;
@@ -22,7 +23,9 @@ mod associations;
 mod commands;
 mod conversations;
 mod custody;
-mod key_classification;
+#[cfg(test)]
+#[path = "bindings/key_classification/tests.rs"]
+mod key_classification_tests;
 mod profile_transfer;
 mod reprovision;
 mod reset;
@@ -133,27 +136,18 @@ impl BindingStore for MongoSandboxStore {
         self.reset_conversation(request, enabled).await
     }
     async fn contains_key_hash(&self, hash: &str) -> Result<bool, SandboxStoreError> {
-        Ok(self
-            .bindings
-            .records
-            .find_one(doc! {"$or": [{"record.key_sha256": hash}, {"key_history": hash}]})
-            .await
-            .map_err(driver)?
-            .is_some())
+        self.binding_key_reader().contains(hash).await
     }
     async fn classify_worker_key_hash(&self, hash: &str) -> Result<bool, SandboxStoreError> {
-        key_classification::contains(self, hash).await
+        self.binding_key_reader().classify(hash).await
     }
     async fn find_by_key_hash(
         &self,
         hash: &str,
     ) -> Result<Option<ProviderBinding>, SandboxStoreError> {
-        self.bindings.safety.require_keys()?;
-        self.bindings
-            .records
-            .find_one(doc! {"record.key_sha256": hash, "record.state.status": {"$ne": "retired"}})
-            .await
-            .map_err(driver)?
+        self.binding_key_reader()
+            .find_live(hash)
+            .await?
             .map(read_binding)
             .transpose()
     }
@@ -367,11 +361,13 @@ impl BindingStore for MongoSandboxStore {
     }
 }
 
-fn driver(error: mongodb::error::Error) -> SandboxStoreError {
-    if is_duplicate_key(&error) || super::sandbox_mongo::is_transient(&error) {
-        SandboxStoreError::Conflict
-    } else {
-        SandboxStoreError::Unavailable(error.to_string())
+impl MongoSandboxStore {
+    fn binding_key_reader(&self) -> BindingKeyReader<'_> {
+        BindingKeyReader::new(
+            &self.client,
+            &self.bindings.records,
+            self.bindings.safety.keys,
+        )
     }
 }
 

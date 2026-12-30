@@ -30,13 +30,7 @@ impl BindingSafety {
         Self::require(self.preparations)
     }
     fn require(verified: bool) -> Result<(), layer2_core::sandbox::store::SandboxStoreError> {
-        if verified {
-            Ok(())
-        } else {
-            Err(layer2_core::sandbox::store::SandboxStoreError::Unavailable(
-                "binding uniqueness is unverified; prepare schema and restart".into(),
-            ))
-        }
+        cma_gateway::binding_store::require_unique_index(verified)
     }
 }
 

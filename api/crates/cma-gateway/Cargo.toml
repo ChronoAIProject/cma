@@ -37,6 +37,18 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Read retained provider binding key custody through the existing MongoDB collection and index evidence."
+items = [
+    "binding_store",
+    "binding_store::BindingKeyReader",
+    "binding_store::BindingKeyReader::new",
+    "binding_store::BindingKeyReader::contains",
+    "binding_store::BindingKeyReader::find_live",
+    "binding_store::BindingKeyReader::classify",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Run admitted Bot work through the owner-scoped execution port."
 items = [
     "bot_worker",
