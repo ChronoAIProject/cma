@@ -15,8 +15,8 @@ pub fn check_bot_father(binding: Option<String>, username: Option<String>) {
     let partial = bot_father_plan(Some("bnd_".to_owned()), None);
     let paired = bot_father_plan(Some("bnd_".to_owned()), Some("abc_1".to_owned()));
 
-    let ghost have_binding = input_binding is Some && input_binding->0@ != ""@;
-    let ghost have_username = input_username is Some && input_username->0@ != ""@;
+    let ghost have_binding = input_binding is Some && input_binding->0@.len() > 0;
+    let ghost have_username = input_username is Some && input_username->0@.len() > 0;
     let ghost b = vstd::utf8::encode_utf8(input_binding->0@);
     let ghost u = vstd::utf8::encode_utf8(input_username->0@);
     let ghost pair_valid = have_binding && have_username && 4 <= b.len() <= 128

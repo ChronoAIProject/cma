@@ -98,9 +98,27 @@ pub fn relay_endpoints_valid(
     ))]
     while index < suffix.len() {
         if destination[start + index] != suffix[index] {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                if destination@ =~= public_origin@ + relay_suffix() {
+                    assert(destination@[start + index] == relay_suffix()[index as int]);
+                }
+            }
             return false;
         }
         index += 1;
+    }
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert forall|i: int| 0 <= i < destination.len()
+            implies destination@[i] == (public_origin@ + relay_suffix())[i] by {
+            if i < start {
+                assert(destination@[i] == public_origin@[i]);
+            } else {
+                assert(destination@[i] == suffix@[i - start]);
+            }
+        }
+        assert(destination@ =~= public_origin@ + relay_suffix());
     }
     true
 }

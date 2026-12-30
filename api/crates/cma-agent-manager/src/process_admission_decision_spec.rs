@@ -1,7 +1,7 @@
 verus! {
 
 pub open spec fn configured_text(value: Option<String>) -> bool {
-    value is Some && value->0@ != ""@
+    value is Some && value->0@.len() > 0
 }
 
 pub open spec fn bot_father_plan_rule(binding: Option<String>, username: Option<String>, plan: BotFatherPlan) -> bool {

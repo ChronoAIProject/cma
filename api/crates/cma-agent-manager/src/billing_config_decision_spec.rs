@@ -3,8 +3,8 @@ verus! {
 pub open spec fn funding_credentials_rule(
     id: Option<String>, secret: Option<String>, plan: FundingCredentialPlan,
 ) -> bool {
-    let supplied_id = id is Some && id->0@ != ""@;
-    let supplied_secret = secret is Some && secret->0@ != ""@;
+    let supplied_id = id is Some && id->0@.len() > 0;
+    let supplied_secret = secret is Some && secret->0@.len() > 0;
     match plan {
         FundingCredentialPlan::Reference => !supplied_id && !supplied_secret,
         FundingCredentialPlan::ClientCredentials { id: chosen_id, secret: chosen_secret } =>
