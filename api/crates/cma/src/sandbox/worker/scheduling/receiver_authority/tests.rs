@@ -108,7 +108,7 @@ async fn confirm_on_port(
     owner: &SandboxTransportOwner,
 ) -> ConfirmedSandboxReceiver {
     let started = Instant::now();
-    let challenge = port.challenge(handle, owner).await.unwrap();
+    let challenge = port.challenge(handle, owner, false).await.unwrap();
     let valid_until = started + Duration::from_millis(SANDBOX_RECEIVER_LEASE_MS);
     let acknowledgement = port
         .confirm(
