@@ -1,0 +1,11 @@
+--- a/src/create.rs
++++ b/src/create.rs
+@@ -87,7 +87,7 @@
+     limit: u8,
+ ) -> AllocationCreateAction {
+     match disposition {
+-        CreateDisposition::NotSent if attempt > 0 && attempt < limit => {
++        CreateDisposition::NotSent if attempt < limit => {
+             AllocationCreateAction::Repeat {
+                 next_attempt: attempt + 1,
+             }
