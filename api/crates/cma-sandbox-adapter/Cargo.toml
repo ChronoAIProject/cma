@@ -443,6 +443,8 @@ items = [
     "HomeSnapshotExportReceipt::request_sha256",
     "HomeSnapshotExportReceipt::validate_for",
     "HomeSnapshotExportRequest",
+    "decode_snapshot_export_input",
+    "same_snapshot_export_record",
     "HomeSnapshotExportRequest::capture_time_unix_seconds",
     "HomeSnapshotExportRequest::computed_sha256",
     "HomeSnapshotExportRequest::conversations",

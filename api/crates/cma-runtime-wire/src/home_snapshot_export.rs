@@ -1,4 +1,13 @@
+use crate::checkpoint::{CheckpointReceipt, WriterState};
+use crate::runtime_failure::WireValueError;
 use serde::{Deserialize, Serialize};
+
+mod receipt_checks;
+
+pub use receipt_checks::{snapshot_archive_size_valid, snapshot_export_header_matches};
+#[cfg(verus_keep_ghost)]
+include!("home_snapshot_export_spec.rs");
+
 pub const MAX_SNAPSHOT_EXPORT_CONVERSATIONS: usize = 256;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -12,4 +21,102 @@ pub struct HomeSnapshotConversationIdentity {
 pub struct HomeSnapshotExportConversation {
     pub identity: HomeSnapshotConversationIdentity,
     pub archive_sha256: String,
+}
+
+/// Validated request fields required to compare an export receipt.
+pub struct HomeSnapshotExportBinding<'a> {
+    pub request_sha256: String,
+    pub snapshot_epoch: u64,
+    pub conversations: &'a [HomeSnapshotConversationIdentity],
+}
+
+/// The originating request must validate before it exposes receipt authority.
+pub trait HomeSnapshotExportAuthority {
+    type Error: From<WireValueError>;
+
+    fn export_binding(&self) -> Result<HomeSnapshotExportBinding<'_>, Self::Error>;
+}
+
+/// Provider-validated input for reading a captured home from the runtime.
+pub struct RuntimeSnapshotExportInput {
+    pub sandbox_id: String,
+    pub home_identity: String,
+    pub runtime_generation: u64,
+    pub snapshot_epoch: u64,
+    pub request_sha256: String,
+    pub conversations: Vec<HomeSnapshotConversationIdentity>,
+    /// The canonical provider request, retained verbatim for publication.
+    pub request_record: Vec<u8>,
+}
+
+/// Failure to decode a projected export request or validate its authority.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SnapshotExportInputError {
+    MalformedRecord,
+    InvalidRequest,
+    InvalidHomeIdentity,
+    UnencodableRecord,
+}
+
+impl HomeSnapshotExportAuthority for RuntimeSnapshotExportInput {
+    type Error = WireValueError;
+
+    // formal: no decision — Carry the digest and epoch and borrow the ordered conversations from validated input.
+    fn export_binding(&self) -> Result<HomeSnapshotExportBinding<'_>, WireValueError> {
+        Ok(HomeSnapshotExportBinding {
+            request_sha256: self.request_sha256.clone(),
+            snapshot_epoch: self.snapshot_epoch,
+            conversations: &self.conversations,
+        })
+    }
+}
+
+/// The home archive and conversation hashes were read from the same immutable source.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HomeSnapshotExportReceipt {
+    pub request_sha256: String,
+    pub checkpoint: CheckpointReceipt,
+    pub archive_bytes: u64,
+    pub conversations: Vec<HomeSnapshotExportConversation>,
+}
+
+impl HomeSnapshotExportReceipt {
+    // formal: open — Validate each conversation identity and digest at its exact position in the bound receipt. | snapshot_export_receipt_checks_bound_digest_finality_and_order
+    pub fn validate_for<A: HomeSnapshotExportAuthority>(
+        &self,
+        request: &A,
+    ) -> Result<(), A::Error> {
+        let binding = request.export_binding()?;
+        if !snapshot_export_header_matches(
+            self.request_sha256.as_str(),
+            binding.request_sha256.as_str(),
+            self.checkpoint.epoch,
+            binding.snapshot_epoch,
+            self.checkpoint.writers == WriterState::Resumed,
+        ) || !crate::runtime_ledger_maintenance::valid_sha256(&self.checkpoint.sha256)
+            || !receipt_checks::snapshot_archive_reference_matches(
+                self.checkpoint.object_reference.as_bytes(),
+                self.checkpoint.sha256.as_bytes(),
+            )
+            || !snapshot_archive_size_valid(self.archive_bytes)
+            || self.conversations.len() != binding.conversations.len()
+            || self
+                .conversations
+                .iter()
+                .zip(binding.conversations)
+                .any(|(observed, expected)| {
+                    &observed.identity != expected
+                        || !crate::runtime_ledger_maintenance::valid_sha256(
+                            &observed.archive_sha256,
+                        )
+                })
+        {
+            return Err(WireValueError::Rejected(
+                "snapshot export authority or receipt is inconsistent".into(),
+            )
+            .into());
+        }
+        Ok(())
+    }
 }

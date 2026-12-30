@@ -184,6 +184,7 @@ pub use home_snapshot::{
     HomeSnapshotStore,
 };
 pub use home_snapshot_export::{
+    decode_snapshot_export_input, same_snapshot_export_record,
     HomeSnapshotConversationIdentity, HomeSnapshotExportConversation, HomeSnapshotExportReceipt,
     HomeSnapshotExportRequest, MAX_SNAPSHOT_EXPORT_CONVERSATIONS,
 };

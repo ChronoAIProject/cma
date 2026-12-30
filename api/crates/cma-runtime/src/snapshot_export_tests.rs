@@ -1,8 +1,8 @@
 use cma_runtime_wire::home_snapshot_export::HomeSnapshotConversationIdentity;
 use cma_runtime_wire::home_volume::{HomeVolumePolicy, HomeVolumeRequest};
 use layer3_adapter::{
-    HomeSnapshotObservation, HomeSnapshotReceipt, HomeSnapshotRequest, HomeVolumeAttachment,
-    HomeVolumeReceipt,
+    HomeSnapshotExportRequest, HomeSnapshotObservation, HomeSnapshotReceipt, HomeSnapshotRequest,
+    HomeVolumeAttachment, HomeVolumeReceipt,
 };
 use sha2::{Digest, Sha256};
 
@@ -121,8 +121,18 @@ impl Fixture {
     }
 
     fn run(&self) -> Result<HomeSnapshotExportReceipt> {
-        export(&self.source, &self.request, &self.output)
+        export(
+            &self.source,
+            &decode_fixture_request(&self.request)?,
+            &self.output,
+        )
     }
+}
+
+fn decode_fixture_request(
+    request: &HomeSnapshotExportRequest,
+) -> Result<RuntimeSnapshotExportInput> {
+    decode_request(&serde_json::to_vec(request).unwrap())
 }
 
 impl Drop for Fixture {
@@ -228,15 +238,15 @@ fn projected_request_links_are_resolved_only_inside_the_mount() {
     std::fs::create_dir_all(&data).unwrap();
     std::fs::write(data.join("request.json"), br#"{"ok":true}"#).unwrap();
     std::os::unix::fs::symlink("..data", projected.join("current")).unwrap();
-    let value: serde_json::Value = io::read_projected(&projected.join("current/request.json"))
+    let bytes = io::read_projected(&projected.join("current/request.json"))
         .unwrap()
         .unwrap();
-    assert_eq!(value["ok"], true);
+    assert_eq!(bytes.as_slice(), br#"{"ok":true}"#);
 
     let outside = fixture.root.join("outside.json");
     std::fs::write(&outside, br#"{"ok":false}"#).unwrap();
     std::os::unix::fs::symlink(&outside, projected.join("escape.json")).unwrap();
-    assert!(io::read_projected::<serde_json::Value>(&projected.join("escape.json")).is_err());
+    assert!(io::read_projected(&projected.join("escape.json")).is_err());
 }
 
 #[test]
@@ -244,7 +254,12 @@ fn source_generation_and_installation_are_verified_without_repair() {
     let fixture = Fixture::new();
     let mut request = fixture.request.clone();
     request.runtime_generation = 2;
-    assert!(export(&fixture.source, &request, &fixture.output).is_err());
+    assert!(export(
+        &fixture.source,
+        &decode_fixture_request(&request).unwrap(),
+        &fixture.output,
+    )
+    .is_err());
     let binding = fixture
         .source
         .config
@@ -268,7 +283,7 @@ fn installation_authority_must_come_from_captured_transfer_storage() {
     std::fs::rename(fixture.output.join("runtime-state"), &source).unwrap();
     fixture.run().unwrap();
 
-    let configured = source_config(&fixture.request).unwrap();
+    let configured = source_config(&decode_fixture_request(&fixture.request).unwrap()).unwrap();
     assert_eq!(
         configured.checkpoint_root,
         Path::new("/var/lib/cma-transfer/cma-checkpoints")
@@ -301,9 +316,29 @@ fn missing_or_duplicate_conversations_never_publish_an_archive() {
 fn output_cannot_be_reused_by_another_capture_or_accept_corrupted_bytes() {
     let fixture = Fixture::new();
     let receipt = fixture.run().unwrap();
-    let mut other = fixture.request.clone();
-    other.observation.captured_at = Some("2026-09-10T00:01:00Z".into());
-    assert!(export(&fixture.source, &other, &fixture.output).is_err());
+    let publication = fixture.output.join("export-request.json");
+    assert_eq!(
+        std::fs::read(&publication).unwrap(),
+        serde_json::to_vec(&fixture.request).unwrap()
+    );
+    assert_eq!(
+        receipt.request_sha256,
+        fixture.request.computed_sha256().unwrap()
+    );
+    let pretty = serde_json::to_vec_pretty(&fixture.request).unwrap();
+    std::fs::write(&publication, &pretty).unwrap();
+    assert_eq!(fixture.run().unwrap(), receipt);
+    assert_eq!(std::fs::read(&publication).unwrap(), pretty);
+    for changed_stamp in ["2026-09-10T00:01:00Z", "2026-09-10T00:00:00+00:00"] {
+        let mut other = fixture.request.clone();
+        other.observation.captured_at = Some(changed_stamp.into());
+        assert!(export(
+            &fixture.source,
+            &decode_fixture_request(&other).unwrap(),
+            &fixture.output,
+        )
+        .is_err());
+    }
     let archive = fixture.output.join(&receipt.checkpoint.object_reference);
     std::fs::write(&archive, b"corrupt").unwrap();
     assert!(fixture.run().is_err());
