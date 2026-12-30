@@ -1,5 +1,6 @@
 use cma_gateway::bot_setup_rules::*;
 use vstd::prelude::*;
+use vstd::string::{is_ascii, is_ascii_spec_bytes, StringSliceAdditionalSpecFns};
 
 verus! {
 
@@ -57,7 +58,8 @@ pub fn check_setup_input() {
     assert(command_exact && interaction_exact && invalid is Forbidden && notification is Notification); // checks setup_input_rule with setup_cases::check_setup_input in bot_setup::setup_notification_and_consent_use_exact_wire_values
 }
 
-pub fn check_setup_context(binding: &str) {
+pub fn check_setup_context(binding: &str, platform: &str) {
+    let actual = setup_context_allowed(binding, binding, true, Some(platform));
     let allowed = setup_context_allowed(binding, binding, true, Some("telegram"));
     let unknown = setup_context_allowed(binding, binding, true, None);
     let unverified = setup_context_allowed(binding, binding, false, Some("telegram"));
@@ -68,8 +70,14 @@ pub fn check_setup_context(binding: &str) {
         reveal_strlit("one");
         reveal_strlit("two");
         reveal_strlit("123456789012345678901234567890123");
+        assert(is_ascii("telegram"));
+        is_ascii_spec_bytes("telegram");
+        assert("telegram".spec_bytes().len() == 8);
+        assert(is_ascii("123456789012345678901234567890123"));
+        is_ascii_spec_bytes("123456789012345678901234567890123");
+        assert("123456789012345678901234567890123".spec_bytes().len() == 33);
     }
-    assert(allowed && !unknown && !unverified && !wrong && !too_long); // checks setup_context_rule with setup_cases::check_setup_context in bot_setup::setup_event_verification_preserves_scope_precedence_and_retained_snapshot
+    assert(actual == (1 <= platform.spec_bytes().len() <= 32) && allowed && !unknown && !unverified && !wrong && !too_long); // checks setup_context_rule with setup_cases::check_setup_context in bot_setup::setup_event_verification_preserves_scope_precedence_and_retained_snapshot
 }
 
 pub fn check_setup_actor() {

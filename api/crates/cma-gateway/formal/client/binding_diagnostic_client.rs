@@ -1,5 +1,6 @@
 use cma_gateway::binding_diagnostic_rules::*;
 use vstd::prelude::*;
+use vstd::string::{is_ascii, is_ascii_spec_bytes, StringSliceAdditionalSpecFns};
 
 verus! {
 
@@ -35,7 +36,8 @@ pub fn check_diagnostic_report_budget(bytes: usize) {
     assert(full is None && empty is None && exact == Some(0usize) && spare == Some(2usize)); // checks diagnostic_report_budget_rule with diagnostics_cases::check_diagnostic_report_budget in binding_diagnostics::diagnostic_reports_retain_one_ordered_prefix
 }
 
-pub fn check_diagnostic_text() {
+pub fn check_diagnostic_text(text: &str, maximum: usize) {
+    let actual = valid_text(text, maximum);
     let exact = valid_text("id ", 3);
     let oversized = valid_text("id ", 2);
     let control = valid_text("id\u{0085}", 4);
@@ -44,8 +46,20 @@ pub fn check_diagnostic_text() {
         reveal_strlit("id ");
         reveal_strlit("id\u{0085}");
         reveal_strlit("");
+        assert(is_ascii("id "));
+        assert(is_ascii(""));
+        is_ascii_spec_bytes("id ");
+        is_ascii_spec_bytes("");
+        assert("id ".spec_bytes().len() == 3);
+        assert("".spec_bytes().len() == 0);
+        assert("id\u{0085}"@[2] == '\u{0085}');
+        assert(exists |i: int| 0 <= i < "id\u{0085}"@.len() && 127 <= ("id\u{0085}"@[i] as u32) < 160);
     }
-    assert(exact && !oversized && !control && !empty); // checks diagnostic_text_rule with diagnostics_cases::check_diagnostic_text in binding_diagnostics::diagnostic_sample_checks_age_count_and_exact_phase
+    let ghost clean = forall |index: int| 0 <= index < text@.len() ==> {
+        let value = (#[trigger] text@[index]) as u32;
+        value >= 32 && (value < 127 || value >= 160)
+    };
+    assert(actual == (1 <= text.spec_bytes().len() <= maximum && clean) && exact && !oversized && !control && !empty); // checks diagnostic_text_rule with diagnostics_cases::check_diagnostic_text in binding_diagnostics::diagnostic_sample_checks_age_count_and_exact_phase
 }
 
 }
