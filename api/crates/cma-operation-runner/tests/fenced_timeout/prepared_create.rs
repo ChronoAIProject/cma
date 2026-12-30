@@ -1,0 +1,611 @@
+use std::sync::Mutex;
+
+use cma_operation_runner::fenced_timeout::{
+    create_prepared::{execute_prepared, PreparedCreatePort},
+    create_prepared_rules::{prepared_create_executes, PreparedBinding, PreparedParentRuntime},
+};
+use cma_sandbox_domain::lease::{MajorOpKind, OpExecPhase};
+use tokio::sync::Notify;
+
+const INITIAL_RUNTIME: PreparedBinding<'static> = PreparedBinding {
+    handle: "runtime-a",
+    image: "image-a",
+    boot: Some("boot-a"),
+    generation: Some(1),
+    bound_at: "time-a",
+};
+
+#[derive(Debug, PartialEq, Eq)]
+enum Refusal {
+    Retry,
+    Fatal,
+    HeldRead,
+}
+
+#[derive(Default)]
+struct RecordingPort {
+    calls: Mutex<Vec<&'static str>>,
+    mint_started: Notify,
+    reread_owned_started: Notify,
+    changed_runtime: bool,
+    held_read_fails: bool,
+}
+
+impl RecordingPort {
+    fn record(&self, effect: &'static str) {
+        self.calls.lock().unwrap().push(effect);
+    }
+
+    fn seen(&self, effect: &str) -> bool {
+        self.calls.lock().unwrap().contains(&effect)
+    }
+}
+
+impl PreparedCreatePort for RecordingPort {
+    type Parent = PreparedParentRuntime<'static>;
+    type Lineage = &'static str;
+    type Inspection = &'static str;
+    type Material = &'static str;
+    type IssuanceError = ();
+    type Receipt = (&'static str, &'static str);
+    type Error = Refusal;
+
+    async fn parent(&self) -> Result<Self::Parent, Refusal> {
+        let runtime = if self.seen("runtime-ready") {
+            self.record("reread-parent");
+            self.reread_owned_started.notified().await;
+            if self.changed_runtime {
+                PreparedBinding {
+                    bound_at: "time-b",
+                    ..INITIAL_RUNTIME
+                }
+            } else {
+                INITIAL_RUNTIME
+            }
+        } else {
+            self.record("read-parent");
+            INITIAL_RUNTIME
+        };
+        Ok(PreparedParentRuntime {
+            revision: 7,
+            runtime: Some(runtime),
+        })
+    }
+
+    async fn owned(&self, parent: &Self::Parent) -> Result<Option<Self::Lineage>, Refusal> {
+        assert_eq!(parent.runtime.unwrap().bound_at, "time-a");
+        if self.seen("runtime-ready") {
+            self.record("reread-own");
+            self.reread_owned_started.notify_one();
+            if self.held_read_fails {
+                return Err(Refusal::HeldRead);
+            }
+        } else {
+            self.record("read-own");
+        }
+        Ok(Some("lineage"))
+    }
+
+    fn missing_preparation(&self) -> Refusal {
+        Refusal::Fatal
+    }
+
+    fn prepare_inspection(&self, parent: &Self::Parent) -> Result<Self::Inspection, Refusal> {
+        self.record("build-inspection");
+        Ok(parent.runtime.unwrap().handle)
+    }
+
+    async fn inspect(&self, _: &Self::Parent, request: &Self::Inspection) -> Result<(), Refusal> {
+        assert_eq!(*request, "runtime-a");
+        self.record("inspect");
+        self.mint_started.notified().await;
+        self.record("inspected");
+        Ok(())
+    }
+
+    async fn mint(&self, _: &Self::Parent) -> Result<Self::Material, ()> {
+        self.record("mint");
+        self.mint_started.notify_one();
+        Ok("material")
+    }
+
+    async fn settle(
+        &self,
+        inspected: Result<(), Refusal>,
+        material: Result<Self::Material, ()>,
+    ) -> Result<Self::Material, Refusal> {
+        self.record("settle");
+        inspected?;
+        material.map_err(|()| Refusal::Fatal)
+    }
+
+    fn runtime<'a>(&self, parent: &'a Self::Parent) -> PreparedParentRuntime<'a> {
+        *parent
+    }
+
+    fn retry(&self) -> Refusal {
+        Refusal::Retry
+    }
+
+    fn confirm_lineage(
+        &self,
+        _: &Self::Parent,
+        _: &Self::Parent,
+        lineage: &Self::Lineage,
+        held: Option<Self::Lineage>,
+    ) -> Result<(), Refusal> {
+        self.record("confirm");
+        assert_eq!(Some(*lineage), held);
+        Ok(())
+    }
+
+    async fn prepare_resources(
+        &self,
+        current: Self::Parent,
+        lineage: Self::Lineage,
+        inspection: &Self::Inspection,
+        material: Self::Material,
+    ) -> Result<Self::Receipt, Refusal> {
+        self.record("prepare");
+        assert_eq!(current.runtime.unwrap().handle, *inspection);
+        Ok((lineage, material))
+    }
+
+    fn runtime_ready(&mut self) {
+        self.record("runtime-ready");
+    }
+
+    fn resources_confirmed(&mut self) {
+        self.record("resources-confirmed");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn joins_observations_before_dispatch() {
+    use std::time::Duration;
+
+    let prefix = [
+        "read-parent",
+        "read-own",
+        "build-inspection",
+        "inspect",
+        "mint",
+        "inspected",
+        "settle",
+        "runtime-ready",
+        "reread-parent",
+        "reread-own",
+    ];
+    let mut port = RecordingPort::default();
+    let receipt = tokio::time::timeout(Duration::from_secs(1), execute_prepared(&mut port))
+        .await
+        .expect("each sibling must start before the first future can complete");
+    assert_eq!(receipt, Ok(("lineage", "material")));
+    let expected = prefix
+        .into_iter()
+        .chain(["confirm", "prepare", "resources-confirmed"]);
+    assert!(port.calls.into_inner().unwrap().into_iter().eq(expected));
+
+    for (changed_runtime, error) in [(true, Refusal::Retry), (false, Refusal::HeldRead)] {
+        let mut port = RecordingPort {
+            changed_runtime,
+            held_read_fails: true,
+            ..RecordingPort::default()
+        };
+        let result = tokio::time::timeout(Duration::from_secs(1), execute_prepared(&mut port))
+            .await
+            .unwrap();
+        assert_eq!(result, Err(error));
+        assert_eq!(port.calls.into_inner().unwrap(), prefix);
+    }
+}
+
+#[test]
+fn starts_only_for_executing_prepared_create() {
+    assert!(prepared_create_executes(
+        MajorOpKind::ClaimPreparedSandbox,
+        OpExecPhase::Executing
+    ));
+    assert!(!prepared_create_executes(
+        MajorOpKind::ClaimPreparedSandbox,
+        OpExecPhase::FencingRollback
+    ));
+    assert!(!prepared_create_executes(
+        MajorOpKind::ProvisionSandbox,
+        OpExecPhase::Executing
+    ));
+}
+
+#[test]
+fn resource_receipt_requires_original_conversation_and_output() {
+    use cma_operation_runner::fenced_timeout::create_prepared_rules::{
+        prepared_resources_match, PreparedResources,
+    };
+
+    let resources = PreparedResources {
+        fence: 5,
+        operation: "original-operation",
+        agent: "original-agent",
+        conversation: "original-conversation",
+        commit: "base-commit",
+        worktree: "/home/cma/workspace/.worktrees/wt-1",
+        branch: "original-branch",
+        home: "/home/cma/.cma/agents/original-agent/home",
+    };
+    assert!(prepared_resources_match(resources, resources, 1));
+    assert!(!prepared_resources_match(resources, resources, 0));
+    assert!(!prepared_resources_match(
+        resources,
+        PreparedResources {
+            branch: "different-branch",
+            ..resources
+        },
+        1
+    ));
+    assert!(!prepared_resources_match(
+        resources,
+        PreparedResources {
+            home: "/home/cma/different-home",
+            ..resources
+        },
+        1
+    ));
+    assert!(!prepared_resources_match(
+        resources,
+        PreparedResources {
+            fence: 4,
+            ..resources
+        },
+        1
+    ));
+    assert!(!prepared_resources_match(
+        resources,
+        PreparedResources {
+            conversation: "foreign-conversation",
+            ..resources
+        },
+        1
+    ));
+    for observed in [
+        PreparedResources {
+            operation: "foreign-operation",
+            ..resources
+        },
+        PreparedResources {
+            agent: "foreign-agent",
+            ..resources
+        },
+        PreparedResources {
+            commit: "different-commit",
+            ..resources
+        },
+        PreparedResources {
+            worktree: "/home/cma/different-worktree",
+            ..resources
+        },
+    ] {
+        assert!(!prepared_resources_match(resources, observed, 1));
+    }
+}
+
+#[test]
+fn rollback_matches_the_admitted_claim_version_and_bound_generation() {
+    use cma_operation_runner::fenced_timeout::create_prepared_rules::{
+        prepared_rollback_matches, PreparedRollbackBinding, PreparedRollbackTarget,
+    };
+
+    let target = PreparedRollbackTarget {
+        kind: MajorOpKind::ClaimPreparedSandbox,
+        sandbox: "sandbox-a",
+        allocation: "allocation-a",
+        claim_uid: "claim-a",
+        claim_version: "7",
+        generation: 3,
+    };
+    let observed = PreparedRollbackBinding {
+        parent: "sandbox-a",
+        allocation: "allocation-a",
+        claim_uid: "claim-a",
+        claim_version: "7",
+        claim_generation: 3,
+        runtime_generation: Some(3),
+        boot: Some("boot-a"),
+    };
+    assert!(prepared_rollback_matches(target, observed));
+    assert!(!prepared_rollback_matches(
+        PreparedRollbackTarget {
+            kind: MajorOpKind::ProvisionSandbox,
+            ..target
+        },
+        observed,
+    ));
+    assert!(!prepared_rollback_matches(
+        target,
+        PreparedRollbackBinding {
+            claim_version: "8",
+            ..observed
+        }
+    ));
+    assert!(!prepared_rollback_matches(
+        target,
+        PreparedRollbackBinding {
+            claim_uid: "claim-b",
+            ..observed
+        }
+    ));
+    assert!(!prepared_rollback_matches(
+        target,
+        PreparedRollbackBinding {
+            runtime_generation: Some(4),
+            ..observed
+        }
+    ));
+    for changed in [
+        PreparedRollbackBinding {
+            parent: "sandbox-b",
+            ..observed
+        },
+        PreparedRollbackBinding {
+            allocation: "allocation-b",
+            ..observed
+        },
+        PreparedRollbackBinding {
+            claim_generation: 4,
+            ..observed
+        },
+        PreparedRollbackBinding {
+            boot: None,
+            ..observed
+        },
+    ] {
+        assert!(!prepared_rollback_matches(target, changed));
+    }
+}
+
+#[test]
+fn prepared_runtime_keeps_the_original_boot_and_ready_workspace() {
+    use cma_operation_runner::fenced_timeout::create_prepared_rules::{
+        prepared_runtime_matches, PreparedWorkspace,
+    };
+
+    let workspace = PreparedWorkspace {
+        commit: Some("base"),
+        setup_ready: true,
+        skills_present: true,
+        conversation: Some("original-conversation"),
+    };
+    assert!(prepared_runtime_matches(
+        workspace,
+        1,
+        INITIAL_RUNTIME,
+        INITIAL_RUNTIME
+    ));
+    assert!(!prepared_runtime_matches(
+        workspace,
+        2,
+        INITIAL_RUNTIME,
+        INITIAL_RUNTIME
+    ));
+    assert!(!prepared_runtime_matches(
+        workspace,
+        1,
+        INITIAL_RUNTIME,
+        PreparedBinding {
+            boot: Some("other-boot"),
+            ..INITIAL_RUNTIME
+        },
+    ));
+    assert!(!prepared_runtime_matches(
+        workspace,
+        1,
+        PreparedBinding {
+            generation: None,
+            ..INITIAL_RUNTIME
+        },
+        INITIAL_RUNTIME,
+    ));
+    assert!(!prepared_runtime_matches(
+        workspace,
+        1,
+        INITIAL_RUNTIME,
+        PreparedBinding {
+            generation: Some(2),
+            ..INITIAL_RUNTIME
+        },
+    ));
+    assert!(!prepared_runtime_matches(
+        workspace,
+        1,
+        INITIAL_RUNTIME,
+        PreparedBinding {
+            image: "other-image",
+            ..INITIAL_RUNTIME
+        },
+    ));
+    for changed in [
+        PreparedBinding {
+            handle: "other-handle",
+            ..INITIAL_RUNTIME
+        },
+        PreparedBinding {
+            boot: None,
+            ..INITIAL_RUNTIME
+        },
+    ] {
+        assert!(!prepared_runtime_matches(
+            workspace,
+            1,
+            INITIAL_RUNTIME,
+            changed
+        ));
+    }
+    for unready in [
+        PreparedWorkspace {
+            commit: None,
+            ..workspace
+        },
+        PreparedWorkspace {
+            setup_ready: false,
+            ..workspace
+        },
+        PreparedWorkspace {
+            skills_present: false,
+            ..workspace
+        },
+        PreparedWorkspace {
+            conversation: None,
+            ..workspace
+        },
+    ] {
+        assert!(!prepared_runtime_matches(
+            unready,
+            1,
+            INITIAL_RUNTIME,
+            INITIAL_RUNTIME
+        ));
+    }
+}
+
+#[test]
+fn prepared_adoption_requires_original_installation_and_claim() {
+    use cma_operation_runner::fenced_timeout::{
+        create_prepared_rules::{prepared_adoption_matches, PreparedAdoption},
+        OperationResource,
+    };
+    use cma_sandbox_domain::status::SandboxStatus;
+
+    let prepared = PreparedAdoption {
+        resource: &OperationResource::Sandbox,
+        kind: MajorOpKind::ClaimPreparedSandbox,
+        phase: OpExecPhase::Executing,
+        status: SandboxStatus::Provisioning,
+        reservation_claimed: true,
+        sandbox: "original",
+        target: "original",
+        reservation: "original",
+        installed: Some("installation-a"),
+        admitted_installation: Some("installation-a"),
+        credential_generation: Some(1),
+    };
+    assert!(prepared_adoption_matches(prepared));
+    assert!(!prepared_adoption_matches(PreparedAdoption {
+        reservation: "foreign-original",
+        ..prepared
+    }));
+
+    assert!(!prepared_adoption_matches(PreparedAdoption {
+        installed: None,
+        admitted_installation: None,
+        ..prepared
+    }));
+    assert!(!prepared_adoption_matches(PreparedAdoption {
+        credential_generation: Some(2),
+        ..prepared
+    }));
+    for refused in [
+        PreparedAdoption {
+            resource: &OperationResource::Workspace("original".into()),
+            ..prepared
+        },
+        PreparedAdoption {
+            kind: MajorOpKind::ProvisionSandbox,
+            ..prepared
+        },
+        PreparedAdoption {
+            phase: OpExecPhase::FencingRollback,
+            ..prepared
+        },
+        PreparedAdoption {
+            status: SandboxStatus::Active,
+            ..prepared
+        },
+        PreparedAdoption {
+            reservation_claimed: false,
+            ..prepared
+        },
+        PreparedAdoption {
+            target: "different",
+            ..prepared
+        },
+        PreparedAdoption {
+            installed: Some("installation-b"),
+            ..prepared
+        },
+    ] {
+        assert!(!prepared_adoption_matches(refused));
+    }
+}
+
+#[test]
+fn failed_issuance_respects_custody_and_terminal_precedence() {
+    use cma_operation_runner::fenced_timeout::{
+        create_prepared_rules::{prepared_issuance_can_rule, prepared_issuance_disposition},
+        PhaseBError,
+    };
+
+    let lost = Err::<(), _>(PhaseBError::<u8, u8>::CustodyLost);
+    let inspection_retry = Err::<(), _>(PhaseBError::RetryAfter(3));
+    assert!(!prepared_issuance_can_rule(&lost));
+    assert!(prepared_issuance_can_rule(&inspection_retry));
+    assert!(prepared_issuance_can_rule(
+        &Ok::<_, PhaseBError<u8, u8>>(())
+    ));
+    assert_eq!(
+        prepared_issuance_disposition(inspection_retry, PhaseBError::Fatal),
+        PhaseBError::<u8, u8>::Fatal,
+    );
+    assert_eq!(
+        prepared_issuance_disposition(
+            Err::<(), _>(PhaseBError::RetryAfter(3)),
+            PhaseBError::RetryAfter(7)
+        ),
+        PhaseBError::<u8, u8>::RetryAfter(3),
+    );
+    assert_eq!(
+        prepared_issuance_disposition(Ok(()), PhaseBError::RetryAfter(7)),
+        PhaseBError::<u8, u8>::RetryAfter(7),
+    );
+}
+
+#[test]
+fn prepared_checkpoint_refuses_same_name_replacement() {
+    use cma_operation_runner::fenced_timeout::create_prepared_rules::prepared_member_index;
+
+    let admitted = ("member", "original-uid");
+    let replacement = ("member", "other-uid");
+    let unrelated = ("another-member", "original-uid");
+    assert_eq!(
+        prepared_member_index(admitted, &[replacement, admitted]),
+        Some(1)
+    );
+    assert_eq!(
+        prepared_member_index(admitted, &[replacement, unrelated]),
+        None
+    );
+    assert_eq!(prepared_member_index(admitted, &[]), None);
+}
+
+#[tokio::test]
+async fn wakes_agents_only_after_confirmed_publication() {
+    use cma_operation_runner::fenced_timeout::{create_prepared::publish_prepared, Confirmed};
+
+    for (write, expected) in [
+        (Ok(Confirmed::Applied(())), vec!["write", "wake"]),
+        (Ok(Confirmed::Replayed(())), vec!["write", "wake"]),
+        (Ok(Confirmed::StaleFence), vec!["write"]),
+        (Ok(Confirmed::Superseded), vec!["write"]),
+        (Err("outcome unknown"), vec!["write"]),
+    ] {
+        let effects = Mutex::new(Vec::new());
+        let result = publish_prepared(
+            async {
+                effects.lock().unwrap().push("write");
+                write
+            },
+            async || effects.lock().unwrap().push("wake"),
+        )
+        .await;
+        assert_eq!(result, write);
+        assert_eq!(effects.into_inner().unwrap(), expected);
+    }
+}

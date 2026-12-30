@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_prepared_rules.rs
++++ b/src/fenced_timeout/create_prepared_rules.rs
+@@ -210,3 +210,3 @@
+ ) -> bool {
+-    !matches!(inspected, Err(super::PhaseBError::CustodyLost))
++    true
+ }

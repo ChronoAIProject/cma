@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_prepared_rules_spec.rs
++++ b/src/fenced_timeout/create_prepared_rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn prepared_create_executes_result(kind: MajorOpKind, phase: OpExecPhase, result: bool) -> bool {
+-    result <==> (kind is ClaimPreparedSandbox && phase is Executing)
++    result <==> (kind is ClaimPreparedSandbox && (phase is Executing || result))
+ }

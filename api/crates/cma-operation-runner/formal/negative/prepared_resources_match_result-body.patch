@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/create_prepared_rules.rs
++++ b/src/fenced_timeout/create_prepared_rules.rs
+@@ -91,3 +91,2 @@
+         && expected.worktree == observed.worktree
+-        && expected.branch == observed.branch
+         && expected.home == observed.home

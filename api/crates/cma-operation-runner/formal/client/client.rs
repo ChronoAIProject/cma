@@ -765,3 +765,6 @@ include!("workspace_target_client.rs");
 include!("batch_commit_client.rs");
 
 include!("incarnation_client.rs");
+
+#[path = "create_prepared_client.rs"]
+mod create_prepared_client;
