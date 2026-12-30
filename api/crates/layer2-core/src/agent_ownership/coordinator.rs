@@ -5,6 +5,8 @@ use std::sync::{
 };
 use std::time::Duration;
 
+pub use cma_operation_runner::agent_ownership::lease_operation::bounded;
+use cma_operation_runner::agent_ownership::lease_operation::deadline_exceeded;
 use cma_operation_runner::agent_ownership::{acquisition_locks, Slot};
 use futures_util::{stream, StreamExt, TryStreamExt};
 use layer3_adapter::owner_protocol::ReceiverPauseLookup;
@@ -500,16 +502,4 @@ async fn ownership_deadline_rejects_zero_overflow_and_elapsed_local_time() {
     );
     tokio::time::advance(Duration::from_millis(1)).await;
     assert_eq!(deadline(started, 99, 100), Err(OwnershipError::Stale));
-}
-
-pub async fn bounded<T>(
-    operation: impl std::future::Future<Output = Result<T, OwnershipError>>,
-) -> Result<T, OwnershipError> {
-    tokio::time::timeout(Duration::from_millis(STORE_DEADLINE_MS), operation)
-        .await
-        .map_err(|_| deadline_exceeded())?
-}
-
-fn deadline_exceeded() -> OwnershipError {
-    OwnershipError::Unavailable("ownership operation exceeded its deadline".into())
 }

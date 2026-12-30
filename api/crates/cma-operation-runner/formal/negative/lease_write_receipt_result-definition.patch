@@ -1,0 +1,8 @@
+--- a/src/agent_ownership/lease_operation_spec.rs
++++ b/src/agent_ownership/lease_operation_spec.rs
+@@ -34 +34 @@
+-    &&& (result is RenewalRefused <==> kind is Renewal && refused)
++    &&& (result is RenewalRefused <==> kind is Renewal && (refused || (unavailable && !(result is Uncertain))))
+@@ -36 +36 @@
+-    &&& (result is Uncertain <==> unavailable)
++    &&& (result is Uncertain <==> unavailable && (!(kind is Renewal) || !(result is RenewalRefused)))

@@ -5,13 +5,14 @@
 
 pub mod placement;
 use cma_operation_runner::agent_ownership::heartbeat_retry;
-pub use placement::{
-    AgentPlacementTarget, DuePage, ParentPlacement, ScopedCandidate, ScopedCursor, WorkScope,
-};
-mod lease_operation;
+use cma_operation_runner::agent_ownership::lease_operation;
 pub use cma_operation_runner::agent_ownership::{
     observe_transport, observed_transport, transport_observation_scope, MaintenancePolicy,
-    OwnershipToken, RetirementIntent, Settlement, HEARTBEAT_INTERVAL_MS, STORE_DEADLINE_MS,
+    OwnershipLease, OwnershipToken, RetirementIntent, Settlement, HEARTBEAT_INTERVAL_MS,
+    STORE_DEADLINE_MS,
+};
+pub use placement::{
+    AgentPlacementTarget, DuePage, ParentPlacement, ScopedCandidate, ScopedCursor, WorkScope,
 };
 pub type MaintenanceStep = cma_operation_runner::agent_ownership::MaintenanceStep<Authority>;
 mod authority;
@@ -35,17 +36,51 @@ use cma_operation_runner::agent_ownership::remaining_ns;
 pub use cma_sandbox_domain::ownership::{Member, Membership, OwnershipError, PROTOCOL_VERSION};
 pub use layer3_adapter::owner_protocol::OwnershipFailure;
 
+impl lease_operation::LeaseStore for dyn OwnershipStore {
+    async fn membership(&self) -> Result<Membership, OwnershipError> {
+        OwnershipStore::membership(self).await
+    }
+
+    async fn placement_target(
+        &self,
+        agent: &AgentId,
+    ) -> Result<Option<AgentPlacementTarget>, OwnershipError> {
+        OwnershipStore::placement_target(self, agent).await
+    }
+
+    fn has_parent_placement(&self) -> bool {
+        self.parent_placement().is_some()
+    }
+
+    async fn acquire(
+        &self,
+        agent: &AgentId,
+        instance: &str,
+    ) -> Result<Option<OwnershipLease>, OwnershipError> {
+        OwnershipStore::acquire(self, agent, instance).await
+    }
+
+    async fn acquire_target(
+        &self,
+        target: &AgentPlacementTarget,
+        instance: &str,
+    ) -> Result<Option<OwnershipLease>, OwnershipError> {
+        OwnershipStore::acquire_target(self, target, instance).await
+    }
+
+    async fn renew_for_custody(
+        &self,
+        token: &OwnershipToken,
+    ) -> Result<Option<OwnershipLease>, OwnershipError> {
+        OwnershipStore::renew_for_custody(self, token).await
+    }
+}
+
 // The receiver starts its shorter monotonic deadline before this lease is
 // renewed at Mongo. Takeover still requires actual expiry or proved revocation.
 pub const DEFAULT_LEASE_MS: u64 = 15_000;
 pub const MEMBER_LEASE_MS: u64 = DEFAULT_LEASE_MS;
 pub const DEFAULT_MAX_OWNED_AGENTS: u32 = 256;
-
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct OwnershipLease {
-    pub token: OwnershipToken,
-    pub expires_at_ms: i64,
-}
 
 /// A read-only lease observation with lifetime measured by the store clock.
 pub struct ReconciliationOwner {

@@ -1,4 +1,6 @@
-use cma_operation_runner::agent_ownership::{slot_retains_authority, Validity};
+use cma_operation_runner::agent_ownership::{
+    provenance::heartbeat_mark_identity, slot_retains_authority, Validity,
+};
 
 verus! {
 
@@ -31,7 +33,7 @@ pub fn check_validity_heartbeat_mark() {
     let live = Validity::Live { until: 17u8, heartbeat_mark: None };
     let marked = live.with_heartbeat_mark(4);
     let exact = marked matches Validity::Live { until, heartbeat_mark: Some(mark) }
-        && (until, mark.episode, mark.until) == (17u8, 4u64, 17u8);
+        && until == 17u8 && heartbeat_mark_identity(mark) == (4u64, 17u8);
     assert(exact); // checks validity_heartbeat_mark_result with check_validity_heartbeat_mark in local_validity::retry_expiry_requires_the_exact_mark_generation_and_deadline
     let expired = Validity::Expired { previous_until: 17u8, mark: None };
     assert(expired.with_heartbeat_mark(2) == expired);
@@ -45,7 +47,7 @@ pub fn check_validity_retry_expiry() {
     assert(off_by_one is None); // checks validity_retry_expiry_result with check_validity_retry_expiry in local_validity::retry_expiry_requires_the_exact_mark_generation_and_deadline
     assert(expired.select_retry_expiry_mark(3, 0) is None);
     let accepted = expired.select_retry_expiry_mark(2, 0);
-    assert(accepted matches Some(mark) && mark.until == 17u8 && mark.episode == 2);
+    assert(accepted matches Some(mark) && heartbeat_mark_identity(mark) == (2u64, 17u8));
 }
 
 pub fn check_slot_authority() {

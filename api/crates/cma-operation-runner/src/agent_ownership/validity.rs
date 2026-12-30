@@ -1,6 +1,7 @@
-use super::{remaining_ns, HeartbeatMark, RetirementIntent, TrustedRetryExpiry};
-#[cfg(verus_keep_ghost)]
-use crate::ownership::authority_signal_result;
+use super::{
+    provenance::{HeartbeatMark, TrustedRetryExpiry},
+    remaining_ns, RetirementIntent,
+};
 use crate::ownership::{
     authority_signal_action, AuthorityObservation, AuthorityRetirementState, AuthoritySignal,
     AuthoritySignalAction,

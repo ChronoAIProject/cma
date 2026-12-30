@@ -283,6 +283,9 @@ mod ownership;
 #[path = "ownership/local_validity.rs"]
 mod local_validity;
 
+#[path = "ownership/lease_operation.rs"]
+mod lease_operation;
+
 mod receiver_maintenance;
 
 mod removal_receipt;

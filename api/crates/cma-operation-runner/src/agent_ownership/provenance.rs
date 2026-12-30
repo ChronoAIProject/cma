@@ -11,9 +11,7 @@ include!("provenance_spec.rs");
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HeartbeatMark<Deadline = Instant> {
-    #[cfg_attr(verus_keep_ghost, verifier::spec_public)]
     episode: u64,
-    #[cfg_attr(verus_keep_ghost, verifier::spec_public)]
     until: Deadline,
 }
 

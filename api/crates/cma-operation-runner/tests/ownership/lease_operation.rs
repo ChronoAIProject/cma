@@ -1,0 +1,253 @@
+use cma_operation_runner::agent_ownership::{
+    lease_operation::{
+        lease_placement_allows_acquisition, lease_task_is_running, lease_write_receipt,
+        LeasePlacementEvidence, LeaseStore, LeaseWrite, LeaseWriteKind, LeaseWriteReceipt,
+        WriteOutcome,
+    },
+    OwnershipLease, OwnershipToken,
+};
+use cma_sandbox_domain::{
+    ownership::{Membership, OwnershipError},
+    placement::AgentPlacementTarget,
+};
+use cma_types::{AgentId, SandboxId};
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use tokio::time::Instant;
+
+#[test]
+fn admitted_write_receipts_keep_uncertainty_and_refusal_distinct() {
+    let acquisition = LeaseWriteKind::Acquisition((11, 22));
+    let renewal = LeaseWriteKind::Renewal;
+    assert_eq!(
+        lease_write_receipt(acquisition, Some(Ok(Some(7u8)))),
+        LeaseWriteReceipt::Acquired {
+            sample: (11, 22),
+            lease: Some(7)
+        },
+    );
+    assert_eq!(
+        lease_write_receipt::<u8, _>(acquisition, Some(Ok(None))),
+        LeaseWriteReceipt::Acquired {
+            sample: (11, 22),
+            lease: None
+        },
+    );
+    assert_eq!(
+        lease_write_receipt::<u8, _>(acquisition, Some(Err(OwnershipError::Stale))),
+        LeaseWriteReceipt::NotIssued(OwnershipError::Stale),
+    );
+    assert_eq!(
+        lease_write_receipt::<u8, (i32, i32)>(renewal, Some(Ok(Some(7)))),
+        LeaseWriteReceipt::Renewed(7),
+    );
+    assert_eq!(
+        lease_write_receipt::<u8, _>(renewal, Some(Ok(None))),
+        LeaseWriteReceipt::RenewalNotAdmitted,
+    );
+    assert_eq!(
+        lease_write_receipt::<u8, _>(renewal, Some(Err(OwnershipError::Stale))),
+        LeaseWriteReceipt::RenewalRefused(OwnershipError::Stale),
+    );
+    for kind in [acquisition, renewal] {
+        let unavailable = OwnershipError::Unavailable("write receipt lost".into());
+        assert_eq!(
+            lease_write_receipt::<u8, _>(kind, Some(Err(unavailable.clone()))),
+            LeaseWriteReceipt::Uncertain(unavailable),
+        );
+        assert_eq!(
+            lease_write_receipt::<u8, _>(kind, None),
+            LeaseWriteReceipt::TimedOut
+        );
+    }
+}
+
+#[test]
+fn lease_placement_requires_the_exact_agent() {
+    let found = |observed| LeasePlacementEvidence::Found {
+        requested: "agent-a",
+        observed,
+    };
+    assert!(lease_placement_allows_acquisition(found("agent-a")));
+    assert!(!lease_placement_allows_acquisition(found("agent-a ")));
+    assert!(!lease_placement_allows_acquisition(found("agent-b")));
+    let missing = |parent_placement_available| LeasePlacementEvidence::Missing {
+        parent_placement_available,
+    };
+    assert!(lease_placement_allows_acquisition(missing(false)));
+    assert!(!lease_placement_allows_acquisition(missing(true)));
+}
+
+#[test]
+fn lease_task_state_keeps_unobserved_completion_distinct() {
+    for sample in [None, Some(false), Some(true)] {
+        assert!(!lease_task_is_running(true, sample));
+    }
+    assert!(lease_task_is_running(false, None));
+    assert!(lease_task_is_running(false, Some(false)));
+    assert!(!lease_task_is_running(false, Some(true)));
+}
+
+struct RecordingStore {
+    calls: Mutex<Vec<&'static str>>,
+    target: Option<AgentPlacementTarget>,
+    requires_parent: bool,
+}
+
+impl LeaseStore for RecordingStore {
+    async fn membership(&self) -> Result<Membership, OwnershipError> {
+        self.calls.lock().unwrap().push("membership");
+        Ok(Membership {
+            now_ms: 22,
+            members: vec![],
+        })
+    }
+
+    async fn placement_target(
+        &self,
+        agent: &AgentId,
+    ) -> Result<Option<AgentPlacementTarget>, OwnershipError> {
+        assert_eq!(agent.as_str(), "agent-a");
+        self.calls.lock().unwrap().push("placement");
+        Ok(self.target.clone())
+    }
+
+    fn has_parent_placement(&self) -> bool {
+        self.calls.lock().unwrap().push("parent support");
+        self.requires_parent
+    }
+
+    async fn acquire(
+        &self,
+        agent: &AgentId,
+        instance: &str,
+    ) -> Result<Option<OwnershipLease>, OwnershipError> {
+        assert_eq!(agent.as_str(), "agent-a");
+        assert_eq!(instance, "manager");
+        self.calls.lock().unwrap().push("acquire");
+        Ok(None)
+    }
+
+    async fn acquire_target(
+        &self,
+        target: &AgentPlacementTarget,
+        instance: &str,
+    ) -> Result<Option<OwnershipLease>, OwnershipError> {
+        assert_eq!(target.agent_id.as_str(), "agent-a");
+        assert_eq!(target.sandbox_id.as_str(), "sandbox");
+        assert_eq!(instance, "manager");
+        self.calls.lock().unwrap().push("acquire target");
+        Ok(None)
+    }
+
+    async fn renew_for_custody(
+        &self,
+        _token: &OwnershipToken,
+    ) -> Result<Option<OwnershipLease>, OwnershipError> {
+        unreachable!("this fixture only exercises acquisition");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn lease_acquisition_resolves_placement_before_issuing_a_write() {
+    let target = |agent: &str| AgentPlacementTarget {
+        agent_id: AgentId(agent.into()),
+        sandbox_id: SandboxId("sandbox".into()),
+    };
+    for (pinned, observed, requires_parent, expected, calls) in [
+        (
+            Some(target("agent-a")),
+            None,
+            true,
+            true,
+            &["membership", "acquire target"][..],
+        ),
+        (
+            None,
+            Some(target("agent-a")),
+            true,
+            true,
+            &["membership", "placement", "acquire target"],
+        ),
+        (
+            None,
+            Some(target("agent-b")),
+            true,
+            false,
+            &["membership", "placement"],
+        ),
+        (
+            None,
+            None,
+            true,
+            false,
+            &["membership", "placement", "parent support"],
+        ),
+        (
+            None,
+            None,
+            false,
+            true,
+            &["membership", "placement", "parent support", "acquire"],
+        ),
+    ] {
+        let store = Arc::new(RecordingStore {
+            calls: Mutex::new(vec![]),
+            target: observed,
+            requires_parent,
+        });
+        let started = Instant::now();
+        let write = LeaseWrite::acquisition(
+            Arc::clone(&store),
+            AgentId("agent-a".into()),
+            "manager".into(),
+            pinned,
+        );
+        let result = write
+            .join_until(started + Duration::from_secs(1))
+            .await
+            .unwrap();
+        if expected {
+            assert!(matches!(
+                result,
+                WriteOutcome::Acquired { started: actual, now_ms: 22, lease: None } if actual == started
+            ));
+        } else {
+            assert!(matches!(
+                result,
+                WriteOutcome::NotIssued(OwnershipError::Stale)
+            ));
+        }
+        assert_eq!(*store.calls.lock().unwrap(), calls);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn lease_join_preserves_pending_and_aborted_custody() {
+    let (reply, receive) = tokio::sync::oneshot::channel();
+    let write = LeaseWrite::renewal_with(async move { receive.await.unwrap() });
+    assert!(matches!(
+        write.join_until(Instant::now()).await,
+        Err(OwnershipError::Unavailable(ref detail)) if detail == "admitted lease write remains unresolved"
+    ));
+    assert!(write.running());
+    assert!(reply.send(Ok(None)).is_ok());
+    let until = Instant::now() + Duration::from_secs(1);
+    assert!(matches!(
+        write.join_until(until).await,
+        Ok(WriteOutcome::NotIssued(OwnershipError::Unavailable(ref detail)))
+            if detail == "renewal admission deadline exceeded"
+    ));
+    assert!(!write.running());
+
+    let write = LeaseWrite::renewal_with(std::future::pending());
+    write.abort_until(until).await.unwrap();
+    assert!(matches!(
+        write.completed(),
+        Some(WriteOutcome::Uncertain(OwnershipError::Unavailable(ref detail)))
+            if detail == "admitted lease write remains unresolved"
+    ));
+    assert!(!write.running());
+}

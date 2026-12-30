@@ -1,3 +1,5 @@
+use crate::ownership::authority_signal_result;
+
 verus! {
 
 pub open spec fn validity_signal_result<Deadline>(

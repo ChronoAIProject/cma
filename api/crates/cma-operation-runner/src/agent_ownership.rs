@@ -3,9 +3,10 @@
 pub mod acquisition_locks;
 mod coordinator_slot;
 pub mod heartbeat_retry;
+pub mod lease_operation;
 mod observations;
 mod policy;
-mod provenance;
+pub mod provenance;
 mod validity;
 
 use cma_types::AgentId;
@@ -15,7 +16,6 @@ use tokio::time::Instant;
 pub use coordinator_slot::{slot_retains_authority, Slot};
 pub use observations::{observe_transport, observed_transport, transport_observation_scope};
 pub use policy::{MaintenancePolicy, MaintenanceStep, RetirementIntent, Settlement};
-pub use provenance::{HeartbeatMark, TrustedRetryExpiry};
 pub use validity::Validity;
 
 pub const HEARTBEAT_INTERVAL_MS: u64 = 3_000;
@@ -35,6 +35,12 @@ pub struct OwnershipToken {
     pub instance_id: String,
     pub epoch: u64,
     pub protocol: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OwnershipLease {
+    pub token: OwnershipToken,
+    pub expires_at_ms: i64,
 }
 
 impl OwnershipToken {

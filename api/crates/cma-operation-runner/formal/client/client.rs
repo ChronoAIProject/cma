@@ -385,3 +385,5 @@ include!("receiver_maintenance_client.rs");
 include!("retry_schedule_client.rs");
 
 include!("local_validity_client.rs");
+
+include!("lease_operation_client.rs");

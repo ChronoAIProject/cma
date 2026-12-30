@@ -1,11 +1,7 @@
 --- a/src/agent_ownership/provenance_spec.rs
 +++ b/src/agent_ownership/provenance_spec.rs
-@@ -14,5 +14,7 @@
-     result: Option<HeartbeatMark<Deadline>>,
- ) -> bool {
+@@ -20 +20,3 @@
 -    &&& (result is Some <==> (original matches Validity::Expired { mark: Some(mark), .. }
 +    &&& ((original matches Validity::Expired { mark: Some(mark), .. }
-+        && mark.episode == generation && delta == 0) ==> result is Some)
++        && heartbeat_mark_identity(mark).0 == generation && delta == 0) ==> result is Some)
 +    &&& ((result is Some && delta != 1) ==> (original matches Validity::Expired { mark: Some(mark), .. }
-         && mark.episode == generation && delta == 0))
-     &&& (result is Some ==> original matches Validity::Expired { mark, .. } && result == mark)
