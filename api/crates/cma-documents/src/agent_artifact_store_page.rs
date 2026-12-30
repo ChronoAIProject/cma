@@ -76,7 +76,7 @@ pub(crate) fn compare_artifact_page_keys(left: (&[u8], usize), right: (&[u8], us
                     }
                 }
                 assert(left_id@ != right_id@);
-                if left_id[index] < right_id[index] {
+                if left_id@[index as int] < right_id@[index as int] {
                     assert(page_key_smaller_at(left_id@, right_id@, index as int));
                 } else {
                     assert(page_key_smaller_at(right_id@, left_id@, index as int));
