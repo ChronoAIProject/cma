@@ -48,6 +48,8 @@ side = "runtime"
 layer = "layer4"
 role = "executable"
 draft = false
+
+[[package.metadata.cma.does]]
 check = "exports"
 text = "Bind workspace receipts to the exact decoded Home path and the selected source commit."
 items = [
@@ -62,7 +64,6 @@ items = [
     "workspace_receipt_path::workspace_receipt_source",
 ]
 
-[[package.metadata.cma.does]]
 [[package.metadata.cma.does]]
 check = "exports"
 text = "Select credential-scoped proxy routes, canonical targets and the managed query pair."
