@@ -4,14 +4,19 @@ use async_trait::async_trait;
 use std::sync::Arc;
 use zeroize::Zeroizing;
 
+use crate::producer_oauth_decision::producer_scope_str;
+pub use crate::producer_oauth_decision::{ProducerScope, ProducerTokenError};
+
 pub mod oauth;
 
 #[derive(Clone)]
 pub struct ProducerToken(Arc<Zeroizing<String>>);
 impl ProducerToken {
+    // formal: blocked — Store credential text in shared zeroizing storage. | oauth_boundary::exact_scope_and_token_response_edges
     pub fn new(value: String) -> Self {
         Self(Arc::new(Zeroizing::new(value)))
     }
+    // formal: blocked — Borrow credential text from shared zeroizing storage. | oauth_boundary::exact_scope_and_token_response_edges
     pub fn bearer(&self) -> &str {
         self.0.as_str()
     }
@@ -21,6 +26,7 @@ impl ProducerToken {
 pub trait ProducerTokenProvider: Send + Sync {
     async fn token(&self) -> Result<ProducerToken, ProducerTokenError>;
     /// None preserves static mode's original 401 behavior.
+    // formal: no decision — Default providers return the fixed no-refresh result.
     async fn rejected(
         &self,
         _: &ProducerToken,
@@ -32,32 +38,11 @@ pub trait ProducerTokenProvider: Send + Sync {
 pub struct StaticTokenProvider(pub String);
 #[async_trait]
 impl ProducerTokenProvider for StaticTokenProvider {
+    // formal: blocked — Read the configured credential name from the operating system. | oauth_boundary::static_producer_keeps_its_rejection_contract
     async fn token(&self) -> Result<ProducerToken, ProducerTokenError> {
         std::env::var(&self.0).map(ProducerToken::new).map_err(|_| {
             ProducerTokenError::Invalid("producer credential reference is unavailable".into())
         })
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-pub enum ProducerTokenError {
-    #[error("{0}")]
-    Retryable(String),
-    #[error("{0}")]
-    Invalid(String),
-}
-
-#[derive(Clone, Copy)]
-pub enum ProducerScope {
-    Funding,
-    Usage,
-}
-impl ProducerScope {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Funding => "billing:sandbox:write",
-            Self::Usage => "billing:sandbox-usage:write billing:sandbox-usage:read",
-        }
     }
 }
 
@@ -73,9 +58,10 @@ pub struct TokenAsk {
     pub logged_as: &'static str,
 }
 impl From<ProducerScope> for TokenAsk {
+    // formal: blocked — Construct the outgoing request and convert the proved scope tag to owned text. | oauth_boundary::exact_scope_and_token_response_edges
     fn from(scope: ProducerScope) -> Self {
         Self {
-            scope: Some(scope.as_str().to_owned()),
+            scope: Some(producer_scope_str(scope).to_owned()),
             audience: None,
             user_agent: "CMA-Sandbox-Funding/1",
             logged_as: "Sandbox producer token refresh",

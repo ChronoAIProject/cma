@@ -9,3 +9,8 @@ pub use background_decision::{
     attempt_finish_plan, attempt_reason, attempt_start_allowed, idle_wake_plan, jitter_millis,
     shared_enter_allowed,
 };
+pub use producer_oauth_decision::{
+    cached_token_action, oauth_body_fits, oauth_failure_active, oauth_refresh_window_ms,
+    oauth_retry_base_ms, oauth_retry_jitter_ms, oauth_status_refusal, oauth_token_valid,
+    producer_failure, producer_scope_str, CachedTokenAction, ProducerScope, ProducerTokenError,
+};

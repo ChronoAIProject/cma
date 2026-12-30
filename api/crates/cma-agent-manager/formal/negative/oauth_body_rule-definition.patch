@@ -1,0 +1,5 @@
+--- a/src/producer_oauth_decision_spec.rs
++++ b/src/producer_oauth_decision_spec.rs
+@@ -27,1 +27,1 @@
+-    fits == (read as int + chunk as int <= 32_768)
++    fits ==> (read as int + chunk as int <= 32_768)

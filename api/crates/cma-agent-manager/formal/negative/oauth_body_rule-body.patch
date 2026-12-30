@@ -1,0 +1,5 @@
+--- a/src/producer_oauth_decision.rs
++++ b/src/producer_oauth_decision.rs
+@@ -57,1 +57,1 @@
+-    read <= 32_768 && chunk <= 32_768 - read
++    read <= 32_768 && chunk < 32_768 - read

@@ -13,6 +13,7 @@ mod health_decision;
 mod inventory;
 mod inventory_path;
 mod migration_selection;
+mod producer_oauth_decision;
 pub mod producer_token;
 mod restart;
 pub mod runtime_migration;

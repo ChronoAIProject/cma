@@ -1,6 +1,11 @@
 //! NyxID OAuth client credentials, confined to one process and one HTTPS origin.
 use super::{ProducerScope, ProducerTokenError, TokenAsk};
 use super::{ProducerToken, ProducerTokenProvider};
+use crate::producer_oauth_decision::{
+    cached_token_action, oauth_body_fits, oauth_failure_active, oauth_refresh_window_ms,
+    oauth_retry_base_ms, oauth_retry_jitter_ms, oauth_status_refusal, oauth_token_valid,
+    producer_failure, CachedTokenAction,
+};
 use async_trait::async_trait;
 use serde::Deserialize;
 use std::{
@@ -40,28 +45,27 @@ struct Failure {
     retryable: bool,
 }
 impl Failure {
+    // formal: no decision — Attach the supplied category to a fixed temporary failure.
     fn temporary(category: &'static str) -> Self {
         Self {
             category,
             retryable: true,
         }
     }
+    // formal: no decision — Attach the supplied category to a fixed invalid failure.
     fn invalid(category: &'static str) -> Self {
         Self {
             category,
             retryable: false,
         }
     }
+    // formal: core — Format the sanitized category and project the classified failure. | producer_oauth_decision::producer_failure
     fn token_error(self) -> ProducerTokenError {
-        let detail = format!("producer token {}", self.category);
-        if self.retryable {
-            ProducerTokenError::Retryable(detail)
-        } else {
-            ProducerTokenError::Invalid(detail)
-        }
+        producer_failure(self.retryable, format!("producer token {}", self.category))
     }
 }
 impl ClientCredentialsProvider {
+    // formal: blocked — Construct the HTTP provider with the supplied scope and credentials. | oauth_boundary::exact_scope_and_token_response_edges
     pub fn new(
         base_url: &reqwest::Url,
         client_id: String,
@@ -71,6 +75,7 @@ impl ClientCredentialsProvider {
         Self::asking(base_url, client_id, client_secret, scope.into())
     }
     /// The same exchange for a client that asks for something else.
+    // formal: blocked — Resolve the token path and construct the no-redirect HTTP client. | oauth_boundary::exact_scope_and_token_response_edges
     pub fn asking(
         base_url: &reqwest::Url,
         client_id: String,
@@ -96,6 +101,7 @@ impl ClientCredentialsProvider {
             ask,
         }))
     }
+    // formal: blocked — Hold the async cache lock across refresh and backoff. | oauth_boundary::exact_scope_and_token_response_edges
     async fn get(
         &self,
         rejected: Option<&ProducerToken>,
@@ -105,17 +111,17 @@ impl ClientCredentialsProvider {
         let previous_expiry = cache.token.as_ref().map(|token| token.expires_at);
         if let Some(token) = &cache.token {
             let rejected_current = rejected.is_some_and(|old| Arc::ptr_eq(&old.0, &token.value.0));
-            if !rejected_current && Instant::now() < token.refresh_at {
-                return Ok(token.value.clone());
-            }
-            if rejected_current {
-                cache.token = None;
+            let fresh = !rejected_current && Instant::now() < token.refresh_at;
+            match cached_token_action(rejected_current, fresh) {
+                CachedTokenAction::Reuse => return Ok(token.value.clone()),
+                CachedTokenAction::Evict => cache.token = None,
+                CachedTokenAction::Refresh => {}
             }
         }
-        if let Some((retry_at, error)) = &cache.failure {
-            if Instant::now() < *retry_at {
-                return Err(error.clone());
-            }
+        let failure = cache.failure.as_ref();
+        let retry_due = failure.is_some_and(|(retry_at, _)| Instant::now() >= *retry_at);
+        if oauth_failure_active(failure.is_some(), retry_due) {
+            return Err(failure.expect("active failure is cached").1.clone());
         }
         // Cancellation must not cause waiting callers to stampede the endpoint.
         cache.failure = Some((
@@ -137,12 +143,16 @@ impl ClientCredentialsProvider {
                     cache.failure = None;
                     return Ok(value);
                 }
-                Err(error) if error.retryable && attempt < 2 => {
-                    // Jitter prevents replicas with similar lifetimes from retrying in lockstep.
-                    let jitter = u64::from(uuid::Uuid::new_v4().as_bytes()[0]) % 50;
-                    tokio::time::sleep(Duration::from_millis((100 << attempt) + jitter)).await;
-                }
                 Err(error) => {
+                    if let Some(base) = oauth_retry_base_ms(error.retryable, attempt) {
+                        // Stagger retries across replicas.
+                        let random = uuid::Uuid::new_v4().as_bytes()[0];
+                        tokio::time::sleep(Duration::from_millis(oauth_retry_jitter_ms(
+                            base, random,
+                        )))
+                        .await;
+                        continue;
+                    }
                     tracing::warn!(
                         category = error.category,
                         outcome = "failure",
@@ -158,6 +168,7 @@ impl ClientCredentialsProvider {
         }
         unreachable!("bounded exchange always returns on its final attempt")
     }
+    // formal: blocked — HTTP, timeout, JSON and secret storage effects around the response rules. | oauth_boundary::exact_scope_and_token_response_edges
     async fn exchange(&self) -> Result<CachedToken, Failure> {
         let start = Instant::now();
         let wall_start = SystemTime::now()
@@ -182,12 +193,11 @@ impl ClientCredentialsProvider {
             .send()
             .await
             .map_err(|_| Failure::temporary("transport"))?;
-        let status = response.status();
-        if status == reqwest::StatusCode::TOO_MANY_REQUESTS || status.is_server_error() {
-            return Err(Failure::temporary("endpoint_unavailable"));
-        }
-        if status != reqwest::StatusCode::OK {
-            return Err(Failure::invalid("endpoint_rejected"));
+        if let Some((retryable, category)) = oauth_status_refusal(response.status().as_u16()) {
+            return Err(Failure {
+                category,
+                retryable,
+            });
         }
         let mut bytes = Zeroizing::new(Vec::new());
         while let Some(chunk) = response
@@ -195,7 +205,7 @@ impl ClientCredentialsProvider {
             .await
             .map_err(|_| Failure::temporary("transport"))?
         {
-            if bytes.len().saturating_add(chunk.len()) > 32768 {
+            if !oauth_body_fits(bytes.len(), chunk.len()) {
                 return Err(Failure::invalid("response_too_large"));
             }
             bytes.extend_from_slice(&chunk);
@@ -203,25 +213,16 @@ impl ClientCredentialsProvider {
         let token: Response =
             serde_json::from_slice(&bytes).map_err(|_| Failure::invalid("malformed_response"))?;
         let value = ProducerToken::new(token.access_token);
-        if !token.token_type.eq_ignore_ascii_case("bearer")
-            || !(1..=31_536_000).contains(&token.expires_in)
-            || value.bearer().is_empty()
-            || value.bearer().len() > 16384
-            || !value
-                .bearer()
-                .bytes()
-                .all(|byte| (33..=126).contains(&byte))
-        {
+        if !oauth_token_valid(
+            token.token_type.as_bytes(),
+            value.bearer().as_bytes(),
+            token.expires_in,
+        ) {
             return Err(Failure::invalid("malformed_response"));
         }
-        let lifetime = Duration::from_secs(token.expires_in);
-        // Short tokens cannot reserve five minutes; retain 20% of their lifetime.
-        let margin = if lifetime > Duration::from_secs(300) {
-            (lifetime / 5).max(Duration::from_secs(300))
-        } else {
-            lifetime / 5
-        };
-        let refresh_at = start + lifetime - margin;
+        // Divide in milliseconds to preserve the original fractional refresh margin.
+        let refresh_window = Duration::from_millis(oauth_refresh_window_ms(token.expires_in));
+        let refresh_at = start + refresh_window;
         if Instant::now() >= refresh_at {
             return Err(Failure::invalid("lifetime_too_short"));
         }
@@ -234,9 +235,11 @@ impl ClientCredentialsProvider {
 }
 #[async_trait]
 impl ProducerTokenProvider for ClientCredentialsProvider {
+    // formal: blocked — Read the process-local token through the async cache. | oauth_boundary::exact_scope_and_token_response_edges
     async fn token(&self) -> Result<ProducerToken, ProducerTokenError> {
         self.get(None).await
     }
+    // formal: blocked — Ask the async cache to replace a rejected credential identity. | oauth_boundary::rejected_current_identity_refreshes_once
     async fn rejected(
         &self,
         token: &ProducerToken,
