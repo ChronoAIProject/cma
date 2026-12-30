@@ -25,6 +25,83 @@ use super::{
 pub const MAX_SANDBOX_LIFECYCLE_AGENTS: usize = 256;
 pub const MAX_SANDBOX_LIFECYCLE_EVENTS: usize = MAX_SANDBOX_LIFECYCLE_AGENTS + 1;
 
+/// Build the Paused parent from a confirmed retained-runtime stop. The store
+/// checks custody and commits the corresponding command and event outcomes.
+// formal: core — Project the current parent into the proved generation decision and construct its exact Paused postimage. | fenced_timeout::revive_rules::revive_rollback_publication
+pub fn prepare_retained_revive_rollback(
+    current: &Sandbox,
+    source: RuntimeBinding,
+    home_identity: &str,
+    stopped_generation: u64,
+    attempt_generation: u64,
+    at: &str,
+) -> Result<Sandbox, SandboxStoreError> {
+    use cma_operation_runner::fenced_timeout::revive_rules::{
+        revive_rollback_publication, ReviveRollbackBinding, ReviveRollbackParent,
+        ReviveRollbackPublication, ReviveRollbackSource,
+    };
+
+    // formal: no decision — Borrow the five retained binding fields in their original types.
+    fn binding_view(binding: &RuntimeBinding) -> ReviveRollbackBinding<'_> {
+        ReviveRollbackBinding {
+            runtime_id: &binding.runtime_id,
+            image: &binding.runtime_version,
+            boot: binding.boot_id.as_deref(),
+            generation: binding.provision_generation,
+            bound_at: &binding.bound_at,
+        }
+    }
+
+    let publication = revive_rollback_publication(
+        ReviveRollbackParent {
+            status: current.status,
+            runtime_bound: current.runtime.is_some(),
+            updated_at: seconds_from_rfc3339(&current.updated_at),
+            binding: current
+                .lifecycle
+                .suspended_runtime
+                .as_deref()
+                .map(binding_view),
+            home: current
+                .retained_home_recovery()
+                .map(|home| home.home_identity.as_str()),
+        },
+        ReviveRollbackSource {
+            binding: binding_view(&source),
+            home: home_identity,
+            stopped_generation,
+            attempt_generation,
+        },
+        seconds_from_rfc3339(at),
+    )
+    .ok_or(SandboxStoreError::Conflict)?;
+    let mut next = current.clone();
+    if let ReviveRollbackPublication::AdvanceSource(generation) = publication {
+        let mut suspended = source;
+        suspended.provision_generation = Some(generation);
+        suspended.boot_id = None;
+        next.lifecycle.suspended_runtime = Some(Box::new(suspended));
+        if let Some(home) = next.lifecycle.home_recovery.as_mut() {
+            home.source_generation = generation;
+        }
+    }
+    next.lifecycle.runtime_provision = None;
+    next.fail_followup_runtime_update(
+        crate::sandbox::TypedFailure {
+            class: "runtime_update_failed".into(),
+            detail: "the runtime revive before image update did not complete".into(),
+        },
+        at.to_owned(),
+    );
+    next.hydrate_pending_followup_update(None)
+        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+    next.transition(SandboxStatus::Paused, at.to_owned(), None)
+        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+    next.validate()
+        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+    Ok(next)
+}
+
 /// Permanent exclusions verified by the store against the current restore
 /// parent. Old checkpoint/import bytes must not reopen these child paths.
 #[derive(Debug, Clone, PartialEq, Eq)]

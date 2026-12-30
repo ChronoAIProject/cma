@@ -715,6 +715,57 @@ fn claimed_revive() -> Sandbox {
     value
 }
 
+#[test]
+fn retained_revive_rollback_parent_keeps_only_a_confirmed_stopped_generation() {
+    use crate::sandbox::store::prepare_retained_revive_rollback;
+
+    let mut parent = claimed_revive();
+    let mut lease = lifecycle_lease(&parent);
+    lease.phase = crate::sandbox::lifecycle::OpExecPhase::FencingRollback;
+    parent.hydrate_operation_lease(Some(lease));
+    let source = parent.lifecycle.suspended_runtime.as_deref().unwrap();
+    let home = &parent.retained_home_recovery().unwrap().home_identity;
+
+    let original =
+        prepare_retained_revive_rollback(&parent, source.clone(), home, 4, 5, NOW).unwrap();
+    assert_eq!(original.status, SandboxStatus::Paused);
+    assert_eq!(
+        original.lifecycle.suspended_runtime.as_deref(),
+        Some(source)
+    );
+    assert_eq!(
+        original.retained_home_recovery().unwrap().source_generation,
+        4
+    );
+    assert!(original.lifecycle.runtime_provision.is_none());
+    assert!(original.in_flight_operation().is_none());
+
+    let replacement =
+        prepare_retained_revive_rollback(&parent, source.clone(), home, 5, 5, NOW).unwrap();
+    let mut stopped = source.clone();
+    stopped.provision_generation = Some(5);
+    stopped.boot_id = None;
+    assert_eq!(replacement.status, SandboxStatus::Paused);
+    assert_eq!(
+        replacement.lifecycle.suspended_runtime.as_deref(),
+        Some(&stopped)
+    );
+    assert_eq!(
+        replacement
+            .retained_home_recovery()
+            .unwrap()
+            .source_generation,
+        5
+    );
+    assert!(replacement.lifecycle.runtime_provision.is_none());
+    assert!(replacement.in_flight_operation().is_none());
+
+    assert!(matches!(
+        prepare_retained_revive_rollback(&parent, source.clone(), home, 6, 5, NOW),
+        Err(SandboxStoreError::Conflict)
+    ));
+}
+
 fn test_agent(id: &str, status: AgentStatus) -> Agent {
     let mut value = agent(id, &format!("conversation-{id}"), 0);
     value.status = status;

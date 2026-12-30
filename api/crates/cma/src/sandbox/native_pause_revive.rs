@@ -81,78 +81,20 @@ impl RetainedReviveRollback {
             .await
     }
 
-    // formal: core — Project the locked parent and execute the verified source-generation plan before validating the candidate. | revive_rollback_publication
+    // formal: core — Forward the provider's stopped-generation receipt to the shared parent constructor. | prepare_retained_revive_rollback
     fn prepare_publication(
         self,
         current: &Sandbox,
         at: &str,
     ) -> Result<Sandbox, SandboxStoreError> {
-        use cma_operation_runner::fenced_timeout::revive_rules::{
-            revive_rollback_publication, ReviveRollbackBinding, ReviveRollbackParent,
-            ReviveRollbackPublication, ReviveRollbackSource,
-        };
-        use layer2_core::seconds_from_rfc3339;
-
-        // formal: no decision — Borrow the five retained binding fields in their original types.
-        fn binding_view(
-            binding: &layer2_core::sandbox::RuntimeBinding,
-        ) -> ReviveRollbackBinding<'_> {
-            ReviveRollbackBinding {
-                runtime_id: &binding.runtime_id,
-                image: &binding.runtime_version,
-                boot: binding.boot_id.as_deref(),
-                generation: binding.provision_generation,
-                bound_at: &binding.bound_at,
-            }
-        }
-
-        let publication = revive_rollback_publication(
-            ReviveRollbackParent {
-                status: current.status,
-                runtime_bound: current.runtime.is_some(),
-                updated_at: seconds_from_rfc3339(&current.updated_at),
-                binding: current
-                    .lifecycle
-                    .suspended_runtime
-                    .as_deref()
-                    .map(binding_view),
-                home: current
-                    .retained_home_recovery()
-                    .map(|home| home.home_identity.as_str()),
-            },
-            ReviveRollbackSource {
-                binding: binding_view(&self.source),
-                home: &self.home_identity,
-                stopped_generation: self.suspended_generation,
-                attempt_generation: self.operation.runtime_generation,
-            },
-            seconds_from_rfc3339(at),
+        layer2_core::sandbox::store::prepare_retained_revive_rollback(
+            current,
+            self.source,
+            &self.home_identity,
+            self.suspended_generation,
+            self.operation.runtime_generation,
+            at,
         )
-        .ok_or(SandboxStoreError::Conflict)?;
-        let mut next = current.clone();
-        if let ReviveRollbackPublication::AdvanceSource(generation) = publication {
-            let mut suspended = self.source;
-            suspended.provision_generation = Some(generation);
-            suspended.boot_id = None;
-            next.lifecycle.suspended_runtime = Some(Box::new(suspended));
-            if let Some(home) = next.lifecycle.home_recovery.as_mut() {
-                home.source_generation = generation;
-            }
-        }
-        next.lifecycle.runtime_provision = None;
-        next.fail_followup_runtime_update(
-            layer2_core::sandbox::TypedFailure {
-                class: "runtime_update_failed".into(),
-                detail: "the runtime revive before image update did not complete".into(),
-            },
-            at.to_owned(),
-        );
-        next.hydrate_pending_followup_update(None)
-            .map_err(model_error)?;
-        next.transition(SandboxStatus::Paused, at.to_owned(), None)
-            .map_err(model_error)?;
-        next.validate().map_err(model_error)?;
-        Ok(next)
     }
 }
 
