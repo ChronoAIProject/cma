@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -38,3 +38,3 @@
+ pub fn artifact_page_bounds(cursor: Option<&str>, limit: u16) -> (Option<&str>, i64) {
+-    (cursor, i64::from(limit) + 1)
++    (cursor, i64::from(limit))
+ }

@@ -1,4 +1,11 @@
 use super::*;
+use cma_access::{
+    revocation_store::pending_revocation_query,
+    revocations::{
+        execution_page_limit, frozen_member_ordinals, member_page_check_tail,
+        require_member_page_end, require_member_page_ordinal,
+    },
+};
 use futures_util::TryStreamExt;
 use layer2_core::resource_access::{ShareChange, ShareMutation};
 
@@ -236,22 +243,19 @@ impl MongoResourceExecutionStore {
         Ok(operation)
     }
 
+    // formal: blocked — Read pending execution rows. | MongoDB async cursor and BSON | pending_revocation_bounds proves the cursor and limit before the query. | revocation_store::pending_queries_preserve_phase_cursor_and_limit
     pub(super) async fn pending_page(
         &self,
         after: Option<&wire::Digest>,
         limit: u32,
     ) -> ExecutionResult<Vec<RevocationOperationV1>> {
-        page_limit(limit)?;
-        let mut filter = doc! {"phase":"pending"};
-        if let Some(after) = after {
-            filter.insert("_id", doc! {"$gt":after.as_str()});
-        }
+        let query = pending_revocation_query(after, limit)?;
         let documents: Vec<_> = self
             .collections
             .operations
-            .find(filter)
-            .sort(doc! {"_id":1})
-            .limit(i64::from(limit))
+            .find(query.filter)
+            .sort(query.sort)
+            .limit(query.limit)
             .await
             .map_err(|_| ExecutionError::Unavailable)?
             .try_collect()
@@ -260,31 +264,28 @@ impl MongoResourceExecutionStore {
         documents.iter().map(records::read_operation).collect()
     }
 
+    // formal: open — Access proves the page bounds, ordered ordinal checks and short-page refusal. The Layer 2 barrier request and erased-ordinal scan remain at the caller.
     pub(super) async fn member_page(
         &self,
         id: &wire::Digest,
         after: u32,
         limit: u32,
     ) -> ExecutionResult<Vec<ExecutionRecordV1>> {
-        page_limit(limit)?;
+        let query_limit = execution_page_limit(limit, None)?;
         let operation = self
             .revocation(id)
             .await?
             .ok_or(ExecutionError::AuthorityChanged)?;
-        if after > operation.frozen_members {
-            return Err(ExecutionError::EvidenceMismatch);
-        }
+        let (after_ordinal, frozen_ordinal) =
+            frozen_member_ordinals(after, operation.frozen_members)?;
         let mut filter = family_filter(&operation.key.family);
-        filter.insert(
-            "ordinal",
-            doc! {"$gt":i64::from(after),"$lte":i64::from(operation.frozen_members)},
-        );
+        filter.insert("ordinal", doc! {"$gt":after_ordinal,"$lte":frozen_ordinal});
         let documents: Vec<_> = self
             .collections
             .members
             .find(filter)
             .sort(doc! {"ordinal":1})
-            .limit(i64::from(limit))
+            .limit(query_limit)
             .await
             .map_err(|_| ExecutionError::Unavailable)?
             .try_collect()
@@ -296,14 +297,12 @@ impl MongoResourceExecutionStore {
             .collect::<ExecutionResult<Vec<_>>>()?;
         let mut previous = after;
         for member in &members {
-            if operation.next_retained_ordinal(previous) != Some(member.ordinal) {
-                return Err(ExecutionError::Corrupt);
-            }
+            require_member_page_ordinal(operation.next_retained_ordinal(previous), member.ordinal)?;
             member.barrier_request(&operation)?;
             previous = member.ordinal;
         }
-        if members.len() < limit as usize && operation.next_retained_ordinal(previous).is_some() {
-            return Err(ExecutionError::Corrupt);
+        if member_page_check_tail(members.len(), limit) {
+            require_member_page_end(operation.next_retained_ordinal(previous))?;
         }
         Ok(members)
     }
@@ -311,10 +310,4 @@ impl MongoResourceExecutionStore {
 
 pub(super) fn family_filter(family: &wire::GrantFamilyKey) -> Document {
     doc! {"family_origin":family.origin.as_str(),"generation":family.generation.get() as i64}
-}
-fn page_limit(limit: u32) -> ExecutionResult<()> {
-    if limit == 0 || limit > MAX_PAGE_MEMBERS {
-        return Err(ExecutionError::Capacity);
-    }
-    Ok(())
 }

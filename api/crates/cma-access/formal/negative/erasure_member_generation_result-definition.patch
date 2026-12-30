@@ -1,0 +1,10 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -144,5 +144,5 @@
+     let current = number(control.generation);
+-    &&& (out is Foreign <==> !same_family || generation > current)
++    &&& (out is Foreign ==> !same_family || generation > current)
+     &&& (out is Earlier <==> same_family && generation < current)
+-    &&& (out is Current <==> same_family && generation == current)
++    &&& (same_family && generation == current ==> out is Current)
+ }

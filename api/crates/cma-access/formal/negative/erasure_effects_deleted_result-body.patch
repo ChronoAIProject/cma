@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -887,3 +887,3 @@
+ pub fn erasure_effects_deleted(removed: u64, expected: u64) -> bool {
+-    removed == expected
++    removed <= expected
+ }
