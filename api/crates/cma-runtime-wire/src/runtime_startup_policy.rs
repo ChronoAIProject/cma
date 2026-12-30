@@ -12,10 +12,10 @@ pub struct RuntimeStartupPolicyObservation {
     pub legacy_journal_recovery_enabled: bool,
 }
 
-// The legacy fallback only accepts the runtime status response envelope.
+// This fallback accepts only the retained status variant of the tagged reply.
 #[derive(Deserialize)]
 #[serde(tag = "t", rename_all = "snake_case")]
-enum LegacyRuntimeStatus {
+enum LegacyStartupStatus {
     RuntimeStatus(RuntimeStatus),
 }
 
@@ -27,7 +27,7 @@ impl RuntimeStartupPolicyObservation {
                 observation.runtime.validate_for(request)?;
                 return Ok(Some(observation));
             }
-            if let Ok(LegacyRuntimeStatus::RuntimeStatus(status)) = serde_json::from_slice(bytes) {
+            if let Ok(LegacyStartupStatus::RuntimeStatus(status)) = serde_json::from_slice(bytes) {
                 status.validate_for(request)?;
                 return Ok(None);
             }

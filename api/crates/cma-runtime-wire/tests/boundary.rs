@@ -162,3 +162,18 @@ fn removal_payload_preserves_concrete_empty_slots_and_wire_shape() {
 
 #[path = "boundary/sandbox_owner.rs"]
 mod sandbox_owner;
+
+#[path = "boundary/stale_turn_evidence.rs"]
+mod stale_turn_evidence;
+
+#[path = "boundary/startup_policy.rs"]
+mod startup_policy;
+
+#[path = "boundary/startup_access.rs"]
+mod startup_access;
+
+#[path = "boundary/stale_turn_match.rs"]
+mod stale_turn_match;
+
+#[path = "boundary/recovery_proof.rs"]
+mod recovery_proof;

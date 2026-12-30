@@ -1,0 +1,7 @@
+--- a/src/runtime_control_relay/relay_rules.rs
++++ b/src/runtime_control_relay/relay_rules.rs
+@@ -82,3 +82,3 @@
+             relay_bytes_equal(digest, &RETAINED_SCRIPT_SHA256[0])
+-                || relay_bytes_equal(digest, &RETAINED_SCRIPT_SHA256[1])
++                || relay_bytes_equal(digest, &RETAINED_SCRIPT_SHA256[0])
+         }

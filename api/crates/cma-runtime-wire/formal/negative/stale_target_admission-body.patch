@@ -1,0 +1,7 @@
+--- a/src/stale_turn_match_rules.rs
++++ b/src/stale_turn_match_rules.rs
+@@ -25,3 +25,3 @@
+         && target.turn_sequence != 0
+-        && target.writer_epoch != 0
++        && target.writer_epoch != u64::MAX
+         && match &target.stream_id {
