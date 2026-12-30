@@ -1,16 +1,9 @@
 //! Persisted provider allocation authority, independent of live Agent membership.
 
-use serde::{Deserialize, Serialize};
-
 use super::lifecycle::{MajorOpKind, OpExecPhase};
 use super::{RuntimeBinding, Sandbox, SandboxModelError};
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SandboxRuntimeProvisionReservation {
-    pub operation_id: String,
-    pub generation: u64,
-}
+pub use super::runtime_reservation::SandboxRuntimeProvisionReservation;
 
 impl Sandbox {
     /// Reserve the successor generation before provider I/O under the admitted Revive.
