@@ -676,6 +676,37 @@ pub fn check_catalogue_size() {
     assert(!first);
 }
 
+pub fn check_catalogue_http_status(status: u16) {
+    let wrong = catalogue_http_status_allowed(201);
+    assert(!wrong); // checks catalogue_http_status_rule with check_catalogue_http_status in catalogue_http::catalogue_fetch_preserves_exact_http_status
+    let correct = catalogue_http_status_allowed(200);
+    assert(correct);
+    let admitted = catalogue_http_status_allowed(status);
+    assert(admitted <==> status == 200);
+}
+
+pub fn check_catalogue_http_length(advertised: Option<u64>) {
+    let oversized = catalogue_http_length_allowed(Some(1_048_577));
+    assert(!oversized); // checks catalogue_http_length_rule with check_catalogue_http_length in catalogue_http::catalogue_fetch_enforces_advertised_and_streamed_bounds
+    let exact = catalogue_http_length_allowed(Some(1_048_576));
+    assert(exact);
+    let unknown = catalogue_http_length_allowed(None);
+    assert(unknown);
+    let admitted = catalogue_http_length_allowed(advertised);
+    assert(admitted && advertised is Some ==> advertised->Some_0 <= 1_048_576);
+}
+
+pub fn check_catalogue_http_chunk(buffered: usize, incoming: usize) {
+    let oversized = catalogue_http_chunk_allowed(1_048_576, 1);
+    assert(!oversized); // checks catalogue_http_chunk_rule with check_catalogue_http_chunk in catalogue_http::catalogue_fetch_enforces_advertised_and_streamed_bounds
+    let exact = catalogue_http_chunk_allowed(1_048_575, 1);
+    assert(exact);
+    let overflow = catalogue_http_chunk_allowed(usize::MAX, 1);
+    assert(!overflow);
+    let admitted = catalogue_http_chunk_allowed(buffered, incoming);
+    assert(admitted <==> buffered as int + incoming as int <= 1_048_576);
+}
+
 pub fn check_catalogue_text(value: &str) {
     proof {
         reveal_strlit("a\u{80}b");

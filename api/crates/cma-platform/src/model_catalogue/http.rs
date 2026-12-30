@@ -2,7 +2,10 @@
 
 use futures_util::StreamExt as _;
 
-pub const MAX_BYTES: usize = 1024 * 1024;
+pub use crate::rules::MAX_CATALOGUE_BODY_BYTES as MAX_BYTES;
+use crate::rules::{
+    catalogue_http_chunk_allowed, catalogue_http_length_allowed, catalogue_http_status_allowed,
+};
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum CatalogueFetchError {
@@ -44,13 +47,11 @@ pub async fn fetch(
                 Transport
             }
         })?;
-    if response.status() != reqwest::StatusCode::OK {
-        return Err(Status(response.status().as_u16()));
+    let status = response.status().as_u16();
+    if !catalogue_http_status_allowed(status) {
+        return Err(Status(status));
     }
-    if response
-        .content_length()
-        .is_some_and(|length| length > MAX_BYTES as u64)
-    {
+    if !catalogue_http_length_allowed(response.content_length()) {
         return Err(ResponseTooLarge);
     }
     let mut body = Vec::new();
@@ -63,7 +64,7 @@ pub async fn fetch(
                 ResponseBody
             }
         })?;
-        if body.len().saturating_add(chunk.len()) > MAX_BYTES {
+        if !catalogue_http_chunk_allowed(body.len(), chunk.len()) {
             return Err(ResponseTooLarge);
         }
         body.extend_from_slice(&chunk);

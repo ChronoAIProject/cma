@@ -460,6 +460,18 @@ pub open spec fn catalogue_label_rule(display: bool, name: bool, label: Catalogu
     }
 }
 
+pub open spec fn catalogue_http_status_rule(status: u16, result: bool) -> bool {
+    result <==> status == 200
+}
+
+pub open spec fn catalogue_http_length_rule(advertised: Option<u64>, result: bool) -> bool {
+    result <==> advertised is None || advertised->Some_0 <= 1_048_576
+}
+
+pub open spec fn catalogue_http_chunk_rule(buffered: usize, incoming: usize, result: bool) -> bool {
+    result <==> buffered as int + incoming as int <= 1_048_576
+}
+
 pub open spec fn catalogue_size_rule(count: usize, accepted: bool) -> bool {
     accepted <==> count <= 1000
 }

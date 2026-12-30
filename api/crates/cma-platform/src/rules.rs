@@ -960,6 +960,27 @@ pub fn catalogue_label(display: bool, name: bool) -> CatalogueLabel {
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const MAX_CATALOGUE_BODY_BYTES: usize = 1_048_576;
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures catalogue_http_status_rule(status, result)))]
+pub fn catalogue_http_status_allowed(status: u16) -> bool {
+    status == 200
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures catalogue_http_length_rule(advertised, result)))]
+pub fn catalogue_http_length_allowed(advertised: Option<u64>) -> bool {
+    match advertised {
+        None => true,
+        Some(bytes) => bytes <= MAX_CATALOGUE_BODY_BYTES as u64,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures catalogue_http_chunk_rule(buffered, incoming, result)))]
+pub fn catalogue_http_chunk_allowed(buffered: usize, incoming: usize) -> bool {
+    buffered <= MAX_CATALOGUE_BODY_BYTES && incoming <= MAX_CATALOGUE_BODY_BYTES - buffered
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures catalogue_size_rule(count, result)))]
 pub fn catalogue_size_allowed(count: usize) -> bool {
     count <= MAX_MODELS
