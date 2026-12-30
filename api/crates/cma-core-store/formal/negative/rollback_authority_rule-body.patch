@@ -1,0 +1,7 @@
+--- a/src/restart_rollback_stop/rules.rs
++++ b/src/restart_rollback_stop/rules.rs
+@@ -110,3 +110,3 @@
+         && evidence.write_fence >= evidence.reserved_origin
+-        && evidence.write_fence.checked_add(1) == Some(evidence.reserved_authority)
++        && evidence.write_fence.checked_add(2) == Some(evidence.reserved_authority)
+         && evidence.reserved_authority == lease.fence

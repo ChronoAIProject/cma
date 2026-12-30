@@ -1,0 +1,7 @@
+--- a/src/restart_rollback_stop/rules_spec.rs
++++ b/src/restart_rollback_stop/rules_spec.rs
+@@ -2,3 +2,3 @@
+     pub open spec fn rollback_closure_needed_rule(restarting: bool, deleting: bool, result: bool) -> bool {
+-        !result <==> (!restarting || !deleting)
++        result ==> (restarting && deleting)
+     }

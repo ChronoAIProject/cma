@@ -26,7 +26,6 @@ const CONTROL_WRITER_WAIT: Duration = Duration::from_secs(5);
 pub(super) const CONTROL_UNCLAIMED: &str = "unclaimed";
 pub(in crate::store) mod delete;
 pub(super) mod restart;
-#[path = "../../../cma-core-store/src/restart_rollback_stop.rs"]
 pub(super) mod restart_cancel;
 pub(super) mod restart_dispatch;
 pub(super) mod restart_publication;
