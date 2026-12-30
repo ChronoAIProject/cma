@@ -12,30 +12,30 @@ mod reconciliation_reason;
 #[path = "boundary/command_review_bounds.rs"]
 mod command_review_bounds;
 
-#[path = "boundary/desktop_lease_evidence.rs"]
-mod desktop_lease_evidence;
-#[path = "boundary/inactivity_precheck.rs"]
-mod inactivity_precheck;
-#[path = "boundary/executing_home_recovery.rs"]
-mod executing_home_recovery;
 #[path = "boundary/admission_names.rs"]
 mod admission_names;
 #[path = "boundary/admission_replay.rs"]
 mod admission_replay;
+#[path = "boundary/channel_reuse.rs"]
+mod channel_reuse;
+#[path = "boundary/desktop_lease_evidence.rs"]
+mod desktop_lease_evidence;
+#[path = "boundary/executing_home_recovery.rs"]
+mod executing_home_recovery;
+#[path = "boundary/inactivity_precheck.rs"]
+mod inactivity_precheck;
 #[path = "boundary/numbered_phase.rs"]
 mod numbered_phase;
 #[path = "boundary/operation_readback.rs"]
 mod operation_readback;
-#[path = "boundary/channel_reuse.rs"]
-mod channel_reuse;
+#[path = "boundary/reconcile_head_lookup.rs"]
+mod reconcile_head_lookup;
 #[path = "boundary/retirement_child_fence.rs"]
 mod retirement_child_fence;
 #[path = "boundary/retirement_credential_marker.rs"]
 mod retirement_credential_marker;
 #[path = "boundary/retirement_receipt.rs"]
 mod retirement_receipt;
-#[path = "boundary/reconcile_head_lookup.rs"]
-mod reconcile_head_lookup;
 
 #[path = "boundary/pool_claim_parent.rs"]
 mod pool_claim_parent;
