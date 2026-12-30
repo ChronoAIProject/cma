@@ -68,11 +68,11 @@ pub mod queued_message;
 pub mod quota;
 pub mod quota_usage;
 pub mod readiness;
-mod repository_credential_requirement;
 pub mod released_lane;
+mod repository_credential_requirement;
 pub mod retained_launch_protocol;
-pub mod retained_runtime_records;
 pub mod retained_operation_recovery;
+pub mod retained_runtime_records;
 pub mod retirement_archive_record;
 mod retirement_credential;
 pub mod runtime_binding;
@@ -110,3 +110,7 @@ pub const AGENT_IO_SCHEMA_VERSION: u16 = 1;
 #[cfg(verus_keep_ghost)]
 include!("lib_spec.rs");
 pub mod workspace_work;
+
+pub mod background_checkpoint_records;
+
+pub mod rotation_records;

@@ -1,16 +1,54 @@
 //! Restartable exports from an immutable disk without holding live writers.
 
-use layer3_adapter::{
-    HomeSnapshotConversationIdentity, HomeSnapshotExportJobObservation, HomeSnapshotExportJobPhase,
-    HomeSnapshotExportJobRequest, HomeSnapshotExportReceipt, HomeSnapshotExportRequest,
-    HomeSnapshotObservation, HomeSnapshotRequest, HomeSnapshotViewObservation,
+use cma_sandbox_domain::background_checkpoint_records::{
+    progress_successor, BackgroundCheckpointSource, BackgroundCheckpointWork,
 };
-use serde::{Deserialize, Serialize};
+use layer3_adapter::agent_sandbox::NativePoolClaimRequest;
 
-use super::{RuntimeBinding, Sandbox, SandboxCheckpointRef, SandboxModelError, SandboxStatus};
+use super::{
+    RuntimeBinding, Sandbox, SandboxCheckpointRef, SandboxHome, SandboxModelError, SandboxStatus,
+};
 
-pub use super::background_checkpoint_records::{SandboxBackgroundCheckpoint, SandboxBackgroundCheckpointPlan, SandboxBackgroundCheckpointProgress};
-use super::background_checkpoint_records::{progress_successor, BackgroundCheckpointWork};
+pub type SandboxBackgroundCheckpointPlan =
+    cma_sandbox_domain::background_checkpoint_records::SandboxBackgroundCheckpointPlan<
+        NativePoolClaimRequest,
+    >;
+pub use cma_sandbox_domain::background_checkpoint_records::SandboxBackgroundCheckpointProgress;
+pub type SandboxBackgroundCheckpoint =
+    cma_sandbox_domain::background_checkpoint_records::SandboxBackgroundCheckpoint<
+        NativePoolClaimRequest,
+    >;
+
+impl BackgroundCheckpointSource<NativePoolClaimRequest> for Sandbox {
+    fn checkpoint_sandbox_id(&self) -> &crate::SandboxId {
+        &self.id
+    }
+    fn checkpoint_status(&self) -> SandboxStatus {
+        self.status
+    }
+    fn checkpoint_has_in_flight_operation(&self) -> bool {
+        self.in_flight_operation().is_some()
+    }
+    fn checkpoint_has_writer_hold(&self) -> bool {
+        self.lifecycle.checkpoint_capture.is_some()
+    }
+    fn checkpoint_runtime(&self) -> Option<&RuntimeBinding> {
+        self.runtime.as_ref()
+    }
+    fn checkpoint_home(&self) -> Option<&SandboxHome> {
+        self.lifecycle.home.as_deref()
+    }
+    fn checkpoint_latest_epoch(&self) -> Option<u64> {
+        self.lifecycle
+            .checkpoints
+            .latest
+            .as_ref()
+            .map(|row| row.epoch)
+    }
+    fn checkpoint_reserved_epoch(&self) -> u64 {
+        self.lifecycle.checkpoint_epoch_high_water
+    }
+}
 
 impl Sandbox {
     pub fn begin_background_checkpoint(
@@ -29,13 +67,7 @@ impl Sandbox {
             plan,
             progress: SandboxBackgroundCheckpointProgress::default(),
             started_at: at.clone(),
-            work: BackgroundCheckpointWork {
-                ready_at: at.clone(),
-                next_fence: 1,
-                attempts: 0,
-                lease: None,
-                _historical_marker: (),
-            },
+            work: BackgroundCheckpointWork::new(at.clone()),
         };
         if !capture.source_is_current(self) {
             return Err(invalid());

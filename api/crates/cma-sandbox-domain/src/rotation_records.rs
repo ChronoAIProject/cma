@@ -1,13 +1,29 @@
-//! Image-drift selection and identity-preserving rotation bookkeeping.
-
-use std::collections::BTreeSet;
+//! Retained Sandbox rotation identity and checkpoint-accounting evidence.
 
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 
-use crate::ids::{AgentId, SandboxId, SandboxProfileId, SubjectId, WorkspaceId, WorktreeId};
-use crate::seconds_from_rfc3339;
+use cma_types::{
+    seconds_from_rfc3339, AgentId, SandboxId, SandboxProfileId, SubjectId, WorkspaceId, WorktreeId,
+};
 
-use super::{Agent, Sandbox, SandboxCheckpointRef, SandboxModelError, SandboxStatus};
+use crate::agent::Agent;
+use crate::agent_connection_rules::reconnect_incarnation;
+use crate::binding::validation::valid_sha256;
+use crate::checkpoint::SandboxCheckpointRef;
+use crate::SandboxModelError;
+
+pub struct SandboxRotationSourceView<'a> {
+    pub id: &'a SandboxId,
+    pub owner: &'a SubjectId,
+    pub profile_id: &'a SandboxProfileId,
+    pub profile_revision: u32,
+    pub profile_digest: &'a str,
+}
+
+pub trait SandboxRotationSource {
+    fn rotation_identity_source(&self) -> SandboxRotationSourceView<'_>;
+}
 
 /// Stable lineage that must survive replacement of the runtime itself.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -32,6 +48,7 @@ pub struct SandboxRotationIdentity {
 }
 
 impl SandboxRotationIdentity {
+    // formal: open — Prove retained identity, order and unique participants.
     pub fn validate(&self) -> Result<(), SandboxModelError> {
         let mut agent_ids = BTreeSet::new();
         let mut conversation_ids = BTreeSet::new();
@@ -40,11 +57,7 @@ impl SandboxRotationIdentity {
             || self.owner.as_str().trim().is_empty()
             || self.profile_id.as_str().trim().is_empty()
             || self.profile_revision == 0
-            || self.profile_digest.len() != 64
-            || !self
-                .profile_digest
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+            || !valid_sha256(&self.profile_digest)
         {
             return Err(invalid_rotation_identity());
         }
@@ -66,29 +79,29 @@ impl SandboxRotationIdentity {
     }
 
     /// Capture canonical identity without retaining prompts, logs, or credentials.
-    pub fn capture(sandbox: &Sandbox, agents: &[Agent]) -> Result<Self, SandboxModelError> {
+    // formal: open — Prove exact live identity capture and parent refusal.
+    pub fn capture(
+        sandbox: &impl SandboxRotationSource,
+        agents: &[Agent],
+    ) -> Result<Self, SandboxModelError> {
+        let sandbox = sandbox.rotation_identity_source();
         let mut identities = Vec::new();
         let mut agent_ids = BTreeSet::new();
         let mut conversation_ids = BTreeSet::new();
         for agent in agents {
-            if agent.sandbox_id != sandbox.id {
+            if &agent.sandbox_id != sandbox.id {
                 return Err(invalid_rotation_identity());
             }
             if !agent.status.is_live() {
                 continue;
             }
-            let (Some(conversation_id), Some(generation)) = (
+            let Some((conversation_id, _)) = reconnect_incarnation(
                 agent.conversation.conversation_id.as_deref(),
                 agent.conversation.runtime_generation,
             ) else {
                 return Err(invalid_rotation_identity());
             };
-            if conversation_id.trim().is_empty()
-                || conversation_id.len() > 512
-                || generation == 0
-                || !agent_ids.insert(&agent.id)
-                || !conversation_ids.insert(conversation_id)
-            {
+            if !agent_ids.insert(&agent.id) || !conversation_ids.insert(conversation_id) {
                 return Err(invalid_rotation_identity());
             }
             identities.push(SandboxRotationAgentIdentity {
@@ -102,9 +115,9 @@ impl SandboxRotationIdentity {
         let identity = Self {
             sandbox_id: sandbox.id.clone(),
             owner: sandbox.owner.clone(),
-            profile_id: sandbox.profile.id.clone(),
-            profile_revision: sandbox.profile.revision,
-            profile_digest: sandbox.profile.digest.clone(),
+            profile_id: sandbox.profile_id.clone(),
+            profile_revision: sandbox.profile_revision,
+            profile_digest: sandbox.profile_digest.to_string(),
             agents: identities,
         };
         identity.validate()?;
@@ -112,7 +125,8 @@ impl SandboxRotationIdentity {
     }
 
     /// Verify that replacement changed runtime authority but no durable identity.
-    pub fn preserved_by(&self, sandbox: &Sandbox, agents: &[Agent]) -> bool {
+    // formal: open — Prove full live identity equality after capture.
+    pub fn preserved_by(&self, sandbox: &impl SandboxRotationSource, agents: &[Agent]) -> bool {
         Self::capture(sandbox, agents).as_ref() == Ok(self)
     }
 }
@@ -133,6 +147,7 @@ pub enum SandboxRotationAccountingOutcome {
 }
 
 impl SandboxRotationAccounting {
+    // formal: open — Prove retained counter and parseable boundary consistency.
     pub fn validate(&self) -> Result<(), SandboxModelError> {
         if (self.rotations == 0) != self.rotated_at.is_none()
             || self
@@ -146,6 +161,7 @@ impl SandboxRotationAccounting {
     }
 
     /// Count a completed checkpoint boundary exactly once across worker replay.
+    // formal: open — Prove account uses the validated checkpoint boundary unchanged.
     pub fn account(
         &mut self,
         checkpoint: &SandboxCheckpointRef,
@@ -155,7 +171,8 @@ impl SandboxRotationAccounting {
         self.account_at(&checkpoint.sealed_at)
     }
 
-    pub(super) fn account_at(
+    // formal: open — Prove unchanged replay, monotonic boundaries and checked count succession.
+    pub fn account_at(
         &mut self,
         boundary: &str,
     ) -> Result<SandboxRotationAccountingOutcome, SandboxModelError> {

@@ -1,18 +1,39 @@
-//! Restartable exports from an immutable disk without holding live writers.
+//! Retained offline checkpoint metadata and progress.
 
-use layer3_adapter::{
-    HomeSnapshotConversationIdentity, HomeSnapshotExportJobObservation, HomeSnapshotExportJobPhase,
-    HomeSnapshotExportJobRequest, HomeSnapshotExportReceipt, HomeSnapshotExportRequest,
-    HomeSnapshotObservation, HomeSnapshotRequest, HomeSnapshotViewObservation,
+use cma_runtime_wire::home_snapshot::{HomeSnapshotObservation, HomeSnapshotRequest};
+use cma_runtime_wire::home_snapshot_export::{
+    HomeSnapshotConversationIdentity, HomeSnapshotExportReceipt, HomeSnapshotExportRequest,
 };
+use cma_sandbox_contract::home_snapshot_job::{
+    HomeSnapshotExportJobObservation, HomeSnapshotExportJobPhase, HomeSnapshotExportJobRequest,
+    HomeSnapshotJobPolicy,
+};
+use cma_sandbox_contract::home_snapshot_view::HomeSnapshotViewObservation;
+use cma_sandbox_contract::native_pool::CleanupRequest;
+use cma_types::SandboxId;
 use serde::{Deserialize, Serialize};
 
-use super::{RuntimeBinding, Sandbox, SandboxCheckpointRef, SandboxModelError, SandboxStatus};
+use crate::home::SandboxHome;
+use crate::runtime_binding::RuntimeBinding;
+use crate::status::SandboxStatus;
+use crate::SandboxModelError;
+
+/// Borrow checkpoint source facts from one current Sandbox.
+pub trait BackgroundCheckpointSource<Request> {
+    fn checkpoint_sandbox_id(&self) -> &SandboxId;
+    fn checkpoint_status(&self) -> SandboxStatus;
+    fn checkpoint_has_in_flight_operation(&self) -> bool;
+    fn checkpoint_has_writer_hold(&self) -> bool;
+    fn checkpoint_runtime(&self) -> Option<&RuntimeBinding>;
+    fn checkpoint_home(&self) -> Option<&SandboxHome<Request>>;
+    fn checkpoint_latest_epoch(&self) -> Option<u64>;
+    fn checkpoint_reserved_epoch(&self) -> u64;
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct SandboxBackgroundCheckpointPlan {
-    pub snapshot: HomeSnapshotRequest,
+pub struct SandboxBackgroundCheckpointPlan<Request> {
+    pub snapshot: HomeSnapshotRequest<Request>,
     pub runtime: RuntimeBinding,
     pub conversations: Vec<HomeSnapshotConversationIdentity>,
     pub image: String,
@@ -31,8 +52,8 @@ pub struct SandboxBackgroundCheckpointProgress {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct SandboxBackgroundCheckpoint {
-    pub plan: SandboxBackgroundCheckpointPlan,
+pub struct SandboxBackgroundCheckpoint<Request> {
+    pub plan: SandboxBackgroundCheckpointPlan<Request>,
     pub progress: SandboxBackgroundCheckpointProgress,
     pub started_at: String,
     pub work: BackgroundCheckpointWork,
@@ -60,7 +81,7 @@ pub struct BackgroundCheckpointWork {
         rename = "step",
         deserialize_with = "read_export_marker"
     )]
-    pub(super) _historical_marker: (),
+    _historical_marker: (),
 }
 
 fn read_export_marker<'de, D: serde::Deserializer<'de>>(value: D) -> Result<(), D::Error> {
@@ -74,6 +95,19 @@ fn read_export_marker<'de, D: serde::Deserializer<'de>>(value: D) -> Result<(), 
 }
 
 impl BackgroundCheckpointWork {
+    /// Initialize a capture's work at the admitted time.
+    // formal: no decision — Preserve the supplied time and initialize counters and empty custody.
+    pub fn new(ready_at: String) -> Self {
+        Self {
+            ready_at,
+            next_fence: 1,
+            attempts: 0,
+            lease: None,
+            _historical_marker: (),
+        }
+    }
+
+    // formal: open — Prove both retained schedule and expiry bounds.
     pub fn is_due(&self, at: &str) -> bool {
         self.ready_at.as_str() <= at
             && self
@@ -82,7 +116,8 @@ impl BackgroundCheckpointWork {
                 .is_none_or(|lease| lease.expires_at.as_str() <= at)
     }
 
-    pub(super) fn claim(
+    // formal: open — Prove holder and expiry refusal and the exact successor lease and fence.
+    pub fn claim(
         &mut self,
         holder: String,
         at: &str,
@@ -101,7 +136,8 @@ impl BackgroundCheckpointWork {
         Ok(())
     }
 
-    pub(super) fn release(&mut self, ready_at: String) -> Result<(), SandboxModelError> {
+    // formal: open — Prove checked attempt succession, schedule and released lease.
+    pub fn release(&mut self, ready_at: String) -> Result<(), SandboxModelError> {
         self.attempts = self.attempts.checked_add(1).ok_or_else(invalid)?;
         self.ready_at = ready_at;
         self.lease = None;
@@ -109,7 +145,8 @@ impl BackgroundCheckpointWork {
     }
 }
 
-impl SandboxBackgroundCheckpoint {
+impl<Request: HomeSnapshotJobPolicy + CleanupRequest + Clone> SandboxBackgroundCheckpoint<Request> {
+    // formal: open — Prove phase precedence from retained provider observations.
     pub fn public_phase(&self) -> &'static str {
         let progress = &self.progress;
         if progress.cancelled {
@@ -136,7 +173,8 @@ impl SandboxBackgroundCheckpoint {
             "capturing"
         }
     }
-    pub fn export_request(&self) -> Result<HomeSnapshotExportRequest, SandboxModelError> {
+    // formal: open — Prove request fields and refusal priority before provider validation.
+    pub fn export_request(&self) -> Result<HomeSnapshotExportRequest<Request>, SandboxModelError> {
         let request = HomeSnapshotExportRequest {
             snapshot: self.plan.snapshot.clone(),
             observation: self.progress.snapshot.clone().ok_or_else(invalid)?,
@@ -147,7 +185,8 @@ impl SandboxBackgroundCheckpoint {
         Ok(request)
     }
 
-    pub fn job_request(&self) -> Result<HomeSnapshotExportJobRequest, SandboxModelError> {
+    // formal: open — Prove exact view, export, attempt and image before provider validation.
+    pub fn job_request(&self) -> Result<HomeSnapshotExportJobRequest<Request>, SandboxModelError> {
         let request = HomeSnapshotExportJobRequest {
             export: self.export_request()?,
             view: self
@@ -164,39 +203,41 @@ impl SandboxBackgroundCheckpoint {
         Ok(request)
     }
 
-    pub fn source_is_current(&self, sandbox: &Sandbox) -> bool {
-        sandbox.status == SandboxStatus::Active
-            && sandbox.in_flight_operation().is_none()
-            && sandbox.lifecycle.checkpoint_capture.is_none()
-            && sandbox.runtime.as_ref() == Some(&self.plan.runtime)
-            && sandbox
-                .lifecycle
-                .home
-                .as_ref()
-                .and_then(|home| home.attachment())
+    // formal: open — Prove current Sandbox and exact original source custody.
+    pub fn source_is_current(&self, sandbox: &impl BackgroundCheckpointSource<Request>) -> bool {
+        sandbox.checkpoint_status() == SandboxStatus::Active
+            && !sandbox.checkpoint_has_in_flight_operation()
+            && !sandbox.checkpoint_has_writer_hold()
+            && sandbox.checkpoint_runtime() == Some(&self.plan.runtime)
+            && sandbox.checkpoint_home().and_then(|home| home.attachment())
                 == Some(self.plan.snapshot.home.clone())
             && sandbox
-                .lifecycle
-                .checkpoints
-                .latest
-                .as_ref()
-                .is_none_or(|latest| latest.epoch < self.plan.snapshot.epoch)
+                .checkpoint_latest_epoch()
+                .is_none_or(|latest| latest < self.plan.snapshot.epoch)
     }
 
-    pub(super) fn validate(&self, sandbox: &Sandbox) -> Result<(), SandboxModelError> {
+    // formal: open — Prove retained epoch, claim and complete provider evidence precedence.
+    pub fn validate(
+        &self,
+        sandbox: &impl BackgroundCheckpointSource<Request>,
+    ) -> Result<(), SandboxModelError> {
         self.plan.snapshot.validate().map_err(|_| invalid())?;
-        if self.plan.snapshot.home.request.sandbox_id != sandbox.id.as_str()
-            || self.plan.snapshot.epoch > sandbox.lifecycle.checkpoint_epoch_high_water
+        if self.plan.snapshot.home.request.sandbox_id != sandbox.checkpoint_sandbox_id().as_str()
+            || self.plan.snapshot.epoch > sandbox.checkpoint_reserved_epoch()
             || self.plan.snapshot.capture_id
-                != format!("{}-checkpoint-{}", sandbox.id, self.plan.snapshot.epoch)
-            || crate::seconds_from_rfc3339(&self.started_at).is_none()
+                != format!(
+                    "{}-checkpoint-{}",
+                    sandbox.checkpoint_sandbox_id(),
+                    self.plan.snapshot.epoch
+                )
+            || cma_types::seconds_from_rfc3339(&self.started_at).is_none()
             || self.work.next_fence == 0
-            || crate::seconds_from_rfc3339(&self.work.ready_at).is_none()
+            || cma_types::seconds_from_rfc3339(&self.work.ready_at).is_none()
             || self.work.lease.as_ref().is_some_and(|lease| {
                 lease.holder.trim().is_empty()
                     || lease.fence == 0
                     || lease.fence >= self.work.next_fence
-                    || crate::seconds_from_rfc3339(&lease.expires_at).is_none()
+                    || cma_types::seconds_from_rfc3339(&lease.expires_at).is_none()
             })
             || (self.progress.published && self.progress.cancelled)
         {
@@ -210,9 +251,10 @@ impl SandboxBackgroundCheckpoint {
         {
             return Err(invalid());
         }
-        HomeSnapshotExportRequest::validate_conversations(&self.plan.conversations)
+        HomeSnapshotExportRequest::<Request>::validate_conversations(&self.plan.conversations)
             .map_err(|_| invalid())?;
-        HomeSnapshotExportJobRequest::validate_image(&self.plan.image).map_err(|_| invalid())?;
+        HomeSnapshotExportJobRequest::<Request>::validate_image(&self.plan.image)
+            .map_err(|_| invalid())?;
         if let Some(snapshot) = &self.progress.snapshot {
             snapshot
                 .receipt
@@ -261,7 +303,8 @@ impl SandboxBackgroundCheckpoint {
     }
 }
 
-pub(super) fn progress_successor(
+// formal: open — Prove exactly one permitted progress field or an unchanged replay.
+pub fn progress_successor(
     old: &SandboxBackgroundCheckpointProgress,
     next: &SandboxBackgroundCheckpointProgress,
 ) -> bool {

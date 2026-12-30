@@ -1,13 +1,8 @@
 //! Image-drift selection and identity-preserving rotation bookkeeping.
 
-use std::collections::BTreeSet;
-
-use serde::{Deserialize, Serialize};
-
-use crate::ids::{AgentId, SandboxId, SandboxProfileId, SubjectId, WorkspaceId, WorktreeId};
 use crate::seconds_from_rfc3339;
 
-use super::{Agent, Sandbox, SandboxCheckpointRef, SandboxModelError, SandboxStatus};
+use super::{Sandbox, SandboxStatus};
 
 /// Select only a live, bound sandbox whose actual image differs from deployment intent.
 pub fn image_rotation_required(sandbox: &Sandbox, expected_runtime_version: &str) -> bool {
@@ -23,4 +18,20 @@ pub fn image_rotation_required(sandbox: &Sandbox, expected_runtime_version: &str
         })
 }
 
-pub use super::rotation_records::{SandboxRotationAccounting, SandboxRotationAccountingOutcome, SandboxRotationAgentIdentity, SandboxRotationIdentity};
+pub use cma_sandbox_domain::rotation_records::{
+    SandboxRotationAccounting, SandboxRotationAccountingOutcome, SandboxRotationAgentIdentity,
+    SandboxRotationIdentity,
+};
+use cma_sandbox_domain::rotation_records::{SandboxRotationSource, SandboxRotationSourceView};
+
+impl SandboxRotationSource for Sandbox {
+    fn rotation_identity_source(&self) -> SandboxRotationSourceView<'_> {
+        SandboxRotationSourceView {
+            id: &self.id,
+            owner: &self.owner,
+            profile_id: &self.profile.id,
+            profile_revision: self.profile.revision,
+            profile_digest: &self.profile.digest,
+        }
+    }
+}
