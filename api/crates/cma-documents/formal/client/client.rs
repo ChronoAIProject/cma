@@ -2571,6 +2571,21 @@ pub fn check_live_reference() {
     assert(accepted && !refused && !wrong_name); // checks live_reference_result with check_live_reference in reference_validation_preserves_exact_boundaries
 }
 
+pub fn check_reference_resource() {
+    use crate::deliverable_reference_rules::{reference_resource, ReferenceResource};
+    let live = ReferenceResource::LiveFile {
+        path: "a",
+        path_valid: true,
+        filename: "a",
+        media_allowed: true,
+        limit: 10,
+    };
+    let wrong_name = reference_resource(live, "b", "text/plain", 1);
+    let wrong_id = reference_resource(ReferenceResource::AgentArtifact { id: "x" }, "a", "text/plain", 1);
+    let no_revision = reference_resource(ReferenceResource::Document { id: "doc_00000000000000000000000000000000", revision: 0 }, "a", "text/markdown", 1);
+    assert(!wrong_name && !wrong_id && !no_revision); // checks reference_resource_result with check_reference_resource in deliverable_markers_validate_their_actual_resource_fields
+}
+
 pub fn check_file_basename_start(path: &[u8]) {
     use crate::deliverable_reference_rules::file_basename_start;
     let start = file_basename_start(path);

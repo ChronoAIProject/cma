@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
-use rules::{MARKER_PREFIX, MARKER_SUFFIX};
+use rules::{ReferenceResource, MARKER_PREFIX, MARKER_SUFFIX};
 pub use cma_conversation_types::sandbox::answer_deliverables::DeliverableResource;
 pub use rules::{valid_artifact_id, MAX_ARTIFACT_BYTES};
 
@@ -43,7 +43,7 @@ impl DeliverableReference {
         }
     }
 
-    // formal: blocked — str::trim and the runtime wire path parser supply the spelling observations. The media validator supplies the recognized or opaque type. file_basename_start selects the exact UTF-8 slice and live_reference compares the two names.
+    // formal: core — str::trim, the runtime path parser and the media validator supply the observations. reference_header checks metadata, file_basename_start chooses the live slice, and reference_resource applies the exact policy for the decoded variant. | deliverable_reference_rules::reference_resource
     fn validate(&self) -> Result<(), InvalidDeliverableReference> {
         if !rules::reference_header(
             self.agent_id.as_str().len(),
@@ -58,24 +58,24 @@ impl DeliverableReference {
                 let valid_path = cma_runtime_wire::agent_filesystem::valid_path(path);
                 let start = rules::file_basename_start(path.as_bytes());
                 let filename = file_name(&path[start..]);
-                rules::live_reference(
-                    valid_path,
-                    path.len(),
-                    &self.name,
-                    &filename,
-                    crate::media::allowed(path, &self.media_type),
-                    self.size_bytes,
-                    cma_runtime_wire::agent_filesystem::MAX_AGENT_FILE_BYTES,
+                rules::reference_resource(
+                    ReferenceResource::LiveFile {
+                        path,
+                        path_valid: valid_path,
+                        filename: &filename,
+                        media_allowed: crate::media::allowed(path, &self.media_type),
+                        limit: cma_runtime_wire::agent_filesystem::MAX_AGENT_FILE_BYTES,
+                    },
+                    &self.name, &self.media_type, self.size_bytes,
                 )
             }
-            DeliverableResource::AgentArtifact { id } => {
-                rules::artifact_reference(id, &self.media_type, self.size_bytes)
-            }
-            DeliverableResource::Document { id, revision } => rules::document_reference(
-                id.as_bytes(),
-                *revision,
-                &self.media_type,
-                self.size_bytes,
+            DeliverableResource::AgentArtifact { id } => rules::reference_resource(
+                ReferenceResource::AgentArtifact { id },
+                &self.name, &self.media_type, self.size_bytes,
+            ),
+            DeliverableResource::Document { id, revision } => rules::reference_resource(
+                ReferenceResource::Document { id, revision: *revision },
+                &self.name, &self.media_type, self.size_bytes,
             ),
         };
         if !valid {

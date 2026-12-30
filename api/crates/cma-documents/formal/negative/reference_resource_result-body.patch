@@ -1,0 +1,7 @@
+--- a/src/deliverable_reference_rules.rs
++++ b/src/deliverable_reference_rules.rs
+@@ -184,3 +184,3 @@
+         ReferenceResource::AgentArtifact { id } => artifact_reference(id, media, size),
+-        ReferenceResource::Document { id, revision } => document_reference(id.as_bytes(), revision, media, size),
++        ReferenceResource::Document { id, revision } => true,
+     }

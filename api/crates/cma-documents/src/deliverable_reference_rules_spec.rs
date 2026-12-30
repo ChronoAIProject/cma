@@ -89,6 +89,18 @@ pub open spec fn artifact_page_request_result(
 pub open spec fn document_reference_result(id: Seq<u8>, revision: u64, media: &str, size: u64, result: bool) -> bool {
     result == (id_bytes_result(id,b"doc_"@,true) && revision > 0 && media@ == "text/markdown"@ && 1 <= size <= 1048576)
 }
+
+pub open spec fn reference_resource_result(resource: ReferenceResource, name: &str, media: &str, size: u64, result: bool) -> bool {
+    match resource {
+        ReferenceResource::LiveFile { path, path_valid, filename, media_allowed, limit } =>
+            live_reference_result(path_valid, vstd::utf8::encode_utf8(path@).len() as usize,
+                name, filename, media_allowed, size, limit, result),
+        ReferenceResource::AgentArtifact { id } => artifact_reference_result(id, media, size, result),
+        ReferenceResource::Document { id, revision } =>
+            document_reference_result(vstd::utf8::encode_utf8(id@), revision, media, size, result),
+    }
+}
+
 pub open spec fn marker_length_result(bytes: usize, result: bool) -> bool { result == (bytes <= 4096) }
 
 pub open spec fn marker_payload_result(line: Seq<u8>, result: Option<&[u8]>) -> bool {

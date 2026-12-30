@@ -1,0 +1,7 @@
+--- a/src/deliverable_reference_rules_spec.rs
++++ b/src/deliverable_reference_rules_spec.rs
+@@ -99,3 +99,3 @@
+         ReferenceResource::Document { id, revision } =>
+-            document_reference_result(vstd::utf8::encode_utf8(id@), revision, media, size, result),
++            true,
+     }

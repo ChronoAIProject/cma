@@ -157,6 +157,35 @@ pub fn document_reference(id: &[u8], revision: u64, media: &str, size: u64) -> b
         && size <= crate::rules::MAX_DOCUMENT_BYTES as u64
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub(crate) enum ReferenceResource<'a> {
+    LiveFile {
+        path: &'a str,
+        path_valid: bool,
+        filename: &'a str,
+        media_allowed: bool,
+        limit: u64,
+    },
+    AgentArtifact { id: &'a str },
+    Document { id: &'a str, revision: u64 },
+}
+
+/// Rule — Validate the actual resource variant using its own identity and media policy.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures reference_resource_result(resource, name, media, size, result)))]
+pub(crate) fn reference_resource(
+    resource: ReferenceResource<'_>,
+    name: &str,
+    media: &str,
+    size: u64,
+) -> bool {
+    match resource {
+        ReferenceResource::LiveFile { path, path_valid, filename, media_allowed, limit } =>
+            live_reference(path_valid, path.as_bytes().len(), name, filename, media_allowed, size, limit),
+        ReferenceResource::AgentArtifact { id } => artifact_reference(id, media, size),
+        ReferenceResource::Document { id, revision } => document_reference(id.as_bytes(), revision, media, size),
+    }
+}
+
 /// Rule — The base64 payload of a v1 marker has at most 4,096 bytes.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures marker_length_result(bytes, result)))]
 pub fn marker_length(bytes: usize) -> bool {
