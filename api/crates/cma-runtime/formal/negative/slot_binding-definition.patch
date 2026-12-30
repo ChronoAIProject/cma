@@ -1,0 +1,5 @@
+--- a/src/discard_spec.rs
++++ b/src/discard_spec.rs
+@@ -92,1 +92,1 @@
+-        let directory = same_bytes(saved.1@, request.1@);
++        let directory = saved.1@.len() > 0;

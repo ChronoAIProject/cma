@@ -1,0 +1,5 @@
+--- a/src/discard_spec.rs
++++ b/src/discard_spec.rs
+@@ -169,1 +169,1 @@
+-        result <==> !(size > 64 || !regular)
++        result <==> !(size > 65 || !regular)
