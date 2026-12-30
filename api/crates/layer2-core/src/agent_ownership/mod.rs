@@ -3,7 +3,7 @@
 //! These records are deliberately separate from the public Agent aggregate.
 //! A token identifies an authority; possession alone is never proof it is live.
 
-pub mod placement;
+pub use cma_sandbox_domain::placement;
 pub use placement::{
     AgentPlacementTarget, DuePage, ParentPlacement, ScopedCandidate, ScopedCursor, WorkScope,
 };

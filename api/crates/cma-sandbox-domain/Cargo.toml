@@ -618,6 +618,8 @@ items = [
     "placement::DuePage",
     "placement::DuePage::candidates",
     "placement::DuePage::next",
+    "placement::ParentPlacement",
+    "placement::ParentPlacement::preferred_member",
     "placement::ScopedCandidate",
     "placement::ScopedCandidate::id",
     "placement::ScopedCandidate::placement_revision",

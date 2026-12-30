@@ -1,9 +1,6 @@
-use super::{Member, Membership, OwnershipError};
-use crate::SandboxId;
+use cma_types::SandboxId;
 
-pub use cma_sandbox_domain::placement::{
-    AgentPlacementTarget, DuePage, ScopedCandidate, ScopedCursor, WorkScope,
-};
+use crate::ownership::{Member, Membership, OwnershipError};
 
 /// Resolve placement from the persisted parent and one membership sample.
 pub trait ParentPlacement: Send + Sync {
