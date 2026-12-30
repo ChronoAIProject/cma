@@ -475,6 +475,44 @@ fn image_update_rollback_refuses_a_generation_past_u64_max() {
 }
 
 #[test]
+fn active_receiver_requires_present_runtime_boot_and_numbered_binding() {
+    let (_, mut parent) = prepared();
+    parent.status = SandboxStatus::Active;
+    let admitted = ReceiverTarget::active(&parent, "member-a", 7).unwrap();
+    assert_eq!(admitted.handle.as_str(), "prepared-runtime");
+    assert_eq!(admitted.runtime.generation, 1);
+    assert_eq!(admitted.runtime.boot_id, ORIGINAL_BOOT);
+    assert_eq!(admitted.member, "member-a");
+    assert_eq!(admitted.epoch, 7);
+    let binding = parent.runtime.clone().unwrap();
+    for invalid in [
+        RuntimeBinding {
+            provision_generation: None,
+            ..binding.clone()
+        },
+        RuntimeBinding {
+            provision_generation: Some(0),
+            ..binding.clone()
+        },
+        RuntimeBinding {
+            boot_id: None,
+            ..binding.clone()
+        },
+        RuntimeBinding {
+            boot_id: Some(String::new()),
+            ..binding.clone()
+        },
+        RuntimeBinding {
+            runtime_id: String::new(),
+            ..binding
+        },
+    ] {
+        parent.runtime = Some(invalid);
+        assert!(ReceiverTarget::active(&parent, "member-a", 7).is_none());
+    }
+}
+
+#[test]
 fn committed_receiver_grant_requires_the_exact_pinned_identity() {
     let (ctx, parent) = prepared();
     let target = ReceiverTarget::allocated_operation(&ctx, &parent).unwrap();
