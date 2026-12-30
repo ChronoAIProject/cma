@@ -1984,3 +1984,134 @@ async fn runtime_canary_refusals_preserve_public_problems() {
         );
     }
 }
+
+#[tokio::test]
+async fn account_reads_apply_binding_veto_and_owner_evidence_precedence() {
+    use std::sync::Arc;
+
+    use axum::body::Body;
+    use cma_api_rest::{
+        rest::{
+            account_deletion_router,
+            account_quota::{
+                self, AccountQuota, AccountQuotaReader, DailyModelBudget, RequestRates,
+            },
+        },
+        AuthMethod, AuthenticatedSubject,
+    };
+    use cma_types::{Caller, SubjectId};
+    use layer2_core::account_deletion::{
+        AccountDeletionService, AccountReadAuthority, AvailableAccounts,
+        MemoryAccountDeletionStore, OwnerSessionAuthority,
+    };
+    use tower::ServiceExt;
+
+    struct Reader;
+    #[async_trait::async_trait]
+    impl AccountQuotaReader for Reader {
+        async fn read(&self, caller: &Caller) -> AccountQuota {
+            assert_eq!(caller.subject.as_str(), "account-owner");
+            AccountQuota {
+                sandboxes: None,
+                daily_model_budget: DailyModelBudget::Inactive,
+                request_rates: RequestRates {
+                    default_per_minute: 41,
+                    create_per_minute: 19,
+                    input_per_minute: 23,
+                    response_input_tier: false,
+                },
+            }
+        }
+    }
+
+    let quota = account_quota::router(Arc::new(Reader));
+    let deletion = account_deletion_router(Arc::new(AccountDeletionService::new(
+        Arc::new(MemoryAccountDeletionStore::default()),
+        Arc::new(AvailableAccounts),
+        true,
+    )));
+    let owner = Some("account-owner");
+    let other = Some("other-owner");
+    for (session, read_key, binding, expected) in [
+        (None, None, false, false),
+        (None, owner, false, true),
+        (None, other, false, false),
+        (owner, other, false, true),
+        (other, owner, false, false),
+        (owner, owner, true, false),
+        (None, owner, true, false),
+    ] {
+        for (router, path, success, accepted_code, refused_code) in [
+            (
+                &quota,
+                "/api/v1/account/quota",
+                StatusCode::OK,
+                None,
+                "account_quota_requires_owner_session",
+            ),
+            (
+                &deletion,
+                "/api/v1/account/deletion",
+                StatusCode::NOT_FOUND,
+                Some("account_deletion_not_found"),
+                "account_deletion_requires_owner_session",
+            ),
+        ] {
+            let mut request =
+                Request::get(path).extension(AuthenticatedSubject(SubjectId::new("account-owner")));
+            if let Some(session) = session {
+                request = request.extension(OwnerSessionAuthority::verified_personal(
+                    SubjectId::new(session),
+                ));
+            }
+            if let Some(read_key) = read_key {
+                request =
+                    request.extension(AccountReadAuthority::verified(SubjectId::new(read_key)));
+            }
+            if binding {
+                request = request.extension(AuthMethod::BindingKey {
+                    binding_id: "fixture-binding".into(),
+                });
+            }
+            let response = router
+                .clone()
+                .oneshot(request.body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(
+                response.headers()[header::CACHE_CONTROL],
+                "private, no-store"
+            );
+            assert_eq!(
+                response.status(),
+                if expected {
+                    success
+                } else {
+                    StatusCode::FORBIDDEN
+                }
+            );
+            let bytes = to_bytes(response.into_body(), 4096).await.unwrap();
+            let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            match (expected, accepted_code) {
+                (true, None) => assert_eq!(body["request_rates"]["default_per_minute"], 41),
+                (true, Some(code)) => assert_eq!(body["code"], code),
+                (false, _) => assert_eq!(body["code"], refused_code),
+            }
+        }
+    }
+
+    let read_only = Request::post("/api/v1/account/deletion")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header("idempotency-key", "read-only")
+        .extension(AuthenticatedSubject(SubjectId::new("account-owner")))
+        .extension(AccountReadAuthority::verified(SubjectId::new(
+            "account-owner",
+        )))
+        .body(Body::from(r#"{"acknowledge":"irreversible"}"#))
+        .unwrap();
+    let response = deletion.oneshot(read_only).await.unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    let body = to_bytes(response.into_body(), 4096).await.unwrap();
+    let problem: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(problem["code"], "account_deletion_requires_owner_session");
+}
