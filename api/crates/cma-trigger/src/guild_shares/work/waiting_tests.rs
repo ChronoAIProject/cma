@@ -141,6 +141,7 @@ async fn a_turn_that_did_not_finish_by_itself_ends_the_work_as_before() {
     world
         .launches
         .ends(GuildLaunchFinish::Failed(Some(code)), t0());
+    pass(&world, 5);
     world.round().await;
     let heard = world.desk.heard();
     assert!(heard[0].starts_with("end failed"), "{heard:?}");
