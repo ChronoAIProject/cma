@@ -93,10 +93,10 @@ impl OwnerAttemptPort for OwnerTransaction<'_> {
         operation: &'static str,
         instance: &str,
         token: Option<&OwnershipToken>,
-        filter: Document,
-        change: Document,
+        command: impl FnOnce() -> (Document, Document) + Send,
     ) -> mongodb::error::Result<u64> {
         let trace = MemberWrite::start(operation, instance, None, token, Some(self.session.id()));
+        let (filter, change) = command();
         trace
             .observe(
                 self.store

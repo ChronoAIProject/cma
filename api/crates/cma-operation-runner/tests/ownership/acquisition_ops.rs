@@ -49,9 +49,9 @@ impl OwnerAttemptPort for Transaction {
         operation: &'static str,
         instance: &str,
         token: Option<&OwnershipToken>,
-        filter: Document,
-        change: Document,
+        command: impl FnOnce() -> (Document, Document) + Send,
     ) -> error::Result<u64> {
+        let (filter, change) = command();
         self.events.push(Event::Member(
             operation,
             instance.to_owned(),

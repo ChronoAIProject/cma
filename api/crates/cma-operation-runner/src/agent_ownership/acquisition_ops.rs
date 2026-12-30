@@ -25,8 +25,7 @@ pub trait OwnerAttemptPort: Send {
         operation: &'static str,
         instance: &str,
         token: Option<&OwnershipToken>,
-        filter: Document,
-        change: Document,
+        command: impl FnOnce() -> (Document, Document) + Send,
     ) -> impl Future<Output = error::Result<u64>> + Send;
 
     fn renew_owner(
@@ -92,17 +91,16 @@ pub async fn renew_attempt(
     // Writing the member row conflicts with drain and prevents renewing an
     // owner from a stale snapshot of membership.
     let matched = port
-        .write_member(
-            "renew",
-            id,
-            Some(token),
-            doc! {
-                "_id": id, "draining": false,
-                "protocol": i64::from(PROTOCOL_VERSION),
-                "$expr": {"$gt": ["$expires_at", "$$NOW"]},
-            },
-            doc! {"$inc": {"renewal_revision": 1_i64}},
-        )
+        .write_member("renew", id, Some(token), || {
+            (
+                doc! {
+                    "_id": id, "draining": false,
+                    "protocol": i64::from(PROTOCOL_VERSION),
+                    "$expr": {"$gt": ["$expires_at", "$$NOW"]},
+                },
+                doc! {"$inc": {"renewal_revision": 1_i64}},
+            )
+        })
         .await?;
     if !owner_write_matched(matched) {
         return Err(OwnershipError::Stale.into());
@@ -146,13 +144,12 @@ pub async fn decrement(
     operation: &'static str,
     instance: &str,
 ) -> Result<(), OwnerAttemptError> {
-    port.write_member(
-        operation,
-        instance,
-        None,
-        doc! {"_id": instance, "owned_agents": {"$gt": 0_i64}},
-        doc! {"$inc": {"owned_agents": -1_i64}},
-    )
+    port.write_member(operation, instance, None, || {
+        (
+            doc! {"_id": instance, "owned_agents": {"$gt": 0_i64}},
+            doc! {"$inc": {"owned_agents": -1_i64}},
+        )
+    })
     .await?;
     Ok(())
 }
