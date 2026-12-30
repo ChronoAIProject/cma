@@ -18,6 +18,8 @@ mod executing_home_recovery;
 mod admission_names;
 #[path = "boundary/admission_replay.rs"]
 mod admission_replay;
+#[path = "boundary/retirement_child_fence.rs"]
+mod retirement_child_fence;
 #[path = "boundary/retirement_receipt.rs"]
 mod retirement_receipt;
 #[path = "boundary/reconcile_head_lookup.rs"]

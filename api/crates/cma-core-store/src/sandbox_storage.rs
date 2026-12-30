@@ -8,6 +8,7 @@ pub mod event_rules;
 pub mod executing_home_recovery;
 mod operation_readback;
 mod records;
+pub mod retirement_child_fence;
 pub mod retirement_receipt;
 mod topology;
 

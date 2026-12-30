@@ -28,7 +28,7 @@ use super::sandbox_mongo::{
     MongoSandboxStore, DOCUMENT_SCHEMA_VERSION, TRANSACTION_ATTEMPTS,
 };
 
-pub(super) const FIELD: &str = "native_retirement_action_v1";
+pub(super) use cma_core_store::sandbox_storage::retirement_child_fence::ACTION_FIELD as FIELD;
 pub(in crate::store) const REVIEWED_RECEIPT_FIELD: &str = "reviewed_retirement_v1";
 pub(in crate::store) mod batch_close;
 pub(in crate::store) mod bulk_batch;
@@ -145,7 +145,6 @@ pub(in crate::store) async fn seal_children_and_inventory(
 }
 
 pub(super) const OBSERVATION: &str = "native_retirement_receiver_v1";
-const CHILD_WRITE_FENCE: &str = "native_retirement_writer_fence";
 
 pub(crate) type RetirementFences = [Option<i64>; 2];
 
