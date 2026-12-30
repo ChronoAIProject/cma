@@ -338,7 +338,8 @@ async fn login_is_owner_bound_resumable_and_cancellation_fences_completion() {
                 &owner,
                 "login-one",
                 Some(completed_cache.clone()),
-                Some(BrokerHandoffState::Satisfied)
+                Some(BrokerHandoffState::Satisfied),
+                SystemTime::now,
             )
             .await
             .unwrap_err(),
