@@ -12,11 +12,12 @@ use super::{AgentArtifactMetadata, ArtifactPageRequest, ArtifactPublication};
 use crate::{
     agent_artifact_ancestry::complete_artifact_ancestry,
     agent_artifact_policy::{
-        artifact_actor_matches, artifact_binding_matches, ArtifactActorView, ArtifactBindingView,
+        artifact_binding_matches, ArtifactActorView, ArtifactBindingView, ArtifactReplayFields,
+        ArtifactReplayObservation,
     },
     agent_artifact_records::{
         decode_stored_artifact, observe_artifact_audit, validate_artifact_metadata,
-        ArtifactAuditBinding, ArtifactAuditView,
+        ArtifactAuditBinding, ArtifactAuditView, MANAGE_SHARING_CAPABILITY_TAG,
     },
     agent_artifact_requests::InvalidAgentArtifactRequest,
 };
@@ -88,10 +89,14 @@ pub trait ArtifactAudit: Clone + Send + Sync {
 #[cfg(test)]
 mod actor_tests {
     use super::*;
+    use crate::agent_artifact_policy::artifact_actor_matches;
     use cma_types::SubjectId;
 
     #[test]
     fn artifact_replay_retains_the_exact_historical_actor() {
+        fn same_actor(left: &ResourceActor, right: &ResourceActor) -> bool {
+            artifact_actor_matches(actor_view(left), actor_view(right))
+        }
         let api = |delegation: Option<&str>| ResourceActor::Api {
             subject: SubjectId::new("fixture"),
             delegation_id: delegation.map(str::to_owned),
@@ -182,7 +187,7 @@ impl ArtifactBinding {
     }
 
     // formal: no decision — Borrow each retained ancestry identity, including the owner variant.
-    fn view(&self) -> ArtifactBindingView<'_> {
+    pub(super) fn view(&self) -> ArtifactBindingView<'_> {
         ArtifactBindingView {
             owner: owner_view(&self.owner),
             sandbox: (self.sandbox_id.as_str(), &self.sandbox_created_at),
@@ -234,11 +239,6 @@ fn owner_view(owner: &ResourceOwner) -> (bool, &str) {
     }
 }
 
-// formal: core — Compare the exact historical actor. | artifact_actor_matches
-pub(super) fn same_actor(actual: &ResourceActor, expected: &ResourceActor) -> bool {
-    artifact_actor_matches(actor_view(actual), actor_view(expected))
-}
-
 // formal: no decision — Project the actor variant and every field it carries.
 fn actor_view(actor: &ResourceActor) -> ArtifactActorView<'_> {
     match actor {
@@ -279,6 +279,20 @@ pub struct StoredAgentArtifactMetadata<A> {
 }
 
 impl<A: ArtifactAudit> StoredAgentArtifact<A> {
+    // formal: no decision — Borrow every field used by the replay rule from this single record.
+    pub(super) fn replay_observation(&self) -> ArtifactReplayObservation<'_> {
+        ArtifactReplayObservation {
+            fields: ArtifactReplayFields {
+                id: &self.metadata.id,
+                name: &self.metadata.name,
+                media_type: &self.metadata.media_type,
+                content_base64: &self.content_base64,
+            },
+            binding: self.binding.view(),
+            actor: actor_view(self.authorization.fields().actor),
+        }
+    }
+
     // formal: no decision — Clone the metadata and exact retained evidence without selecting fields from the content.
     pub fn metadata_record(&self) -> StoredAgentArtifactMetadata<A> {
         StoredAgentArtifactMetadata {
@@ -314,7 +328,9 @@ impl<A: ArtifactAudit> StoredAgentArtifactMetadata<A> {
     }
 }
 
-// formal: core — Project the original target and the supplied authority fields before matching both. | observe_artifact_audit
+const _: () = assert!(ResourceCapability::ManageSharing as isize == MANAGE_SHARING_CAPABILITY_TAG);
+
+// formal: core — Project the original target and capability tag before matching the supplied authority. | observe_artifact_audit
 fn audit_binding(
     metadata: &AgentArtifactMetadata,
     binding: &ArtifactBinding,
@@ -330,7 +346,7 @@ fn audit_binding(
             owner: owner_view(audit.owner),
             sandbox: (audit.sandbox_id.as_str(), audit.sandbox_created_at),
             captured_at: audit.captured_at,
-            manages_sharing: audit.capability == ResourceCapability::ManageSharing,
+            capability: audit.capability as isize,
         },
         binding.view(),
         &metadata.created_at,

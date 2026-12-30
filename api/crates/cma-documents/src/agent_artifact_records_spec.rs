@@ -14,7 +14,7 @@ pub(crate) open spec fn observe_artifact_audit_result(
         == ((audit.sandbox.0@, audit.sandbox.1@) == (binding.sandbox.0@, binding.sandbox.1@))
     &&& result.sandbox_matches == (audit.sandbox.0@ == binding.sandbox.0@)
     &&& result.sandbox_created_at_matches == (audit.sandbox.1@ == binding.sandbox.1@)
-    &&& result.manages_sharing == audit.manages_sharing
+    &&& result.manages_sharing == (audit.capability == 9)
     &&& result.captured_at_matches == (audit.captured_at@ == created_at@)
 }
 

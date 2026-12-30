@@ -39,6 +39,7 @@ fn retained_artifact_table_returns_only_the_requested_binding_and_lookahead() {
         owner: ResourceOwner,
         actor: ResourceActor,
         sandbox: SandboxId,
+        capability: ResourceCapability,
     }
 
     impl ArtifactAudit for Audit {
@@ -51,7 +52,7 @@ fn retained_artifact_table_returns_only_the_requested_binding_and_lookahead() {
                 actor: &self.actor,
                 sandbox_id: &self.sandbox,
                 sandbox_created_at: "2026-01-01T00:00:00Z",
-                capability: ResourceCapability::ManageSharing,
+                capability: self.capability,
                 captured_at: "2026-01-01T00:00:00Z",
             }
         }
@@ -82,6 +83,7 @@ fn retained_artifact_table_returns_only_the_requested_binding_and_lookahead() {
         owner: binding.owner.clone(),
         actor: ResourceActor::Human { subject },
         sandbox: binding.sandbox_id.clone(),
+        capability: ResourceCapability::ManageSharing,
     };
     let mut different = binding.clone();
     different.agent_created_at = "2026-01-02T00:00:00Z".into();
@@ -141,6 +143,13 @@ fn retained_artifact_table_returns_only_the_requested_binding_and_lookahead() {
     exact.content_base64 = "eA==".into();
     assert_eq!(exact.metadata_record().validate(), Ok(()));
     assert_eq!(exact.content().unwrap(), b"x");
+    let mut wrong_capability = exact.clone();
+    wrong_capability.authorization.capability = ResourceCapability::ManageBridge;
+    assert_eq!(
+        wrong_capability.metadata_record().validate(),
+        Err(ArtifactStoreFailure::Corrupt)
+    );
+    assert_eq!(wrong_capability.content(), Err(ArtifactStoreFailure::Corrupt));
     exact.authorization.owner = organization.owner;
     assert_eq!(
         exact.metadata_record().validate(),

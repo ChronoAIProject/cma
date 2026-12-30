@@ -91,6 +91,29 @@ pub struct ArtifactReplayFields<'a> {
     pub content_base64: &'a str,
 }
 
+/// The retained identity, custody and actor of an immutable publication.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub(crate) struct ArtifactReplayObservation<'a> {
+    pub(crate) fields: ArtifactReplayFields<'a>,
+    pub(crate) binding: ArtifactBindingView<'a>,
+    pub(crate) actor: ArtifactActorView<'a>,
+}
+
+/// Rule — Compare both full observations before granting an idempotent replay.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures artifact_replay_observation_result(retained, requested, result)))]
+pub(crate) fn replay_observed_artifact(
+    retained: ArtifactReplayObservation<'_>,
+    requested: ArtifactReplayObservation<'_>,
+) -> Result<(), DocumentError> {
+    validate_artifact_replay(
+        retained.fields,
+        requested.fields,
+        artifact_binding_matches(retained.binding, requested.binding),
+        artifact_actor_matches(retained.actor, requested.actor),
+    )
+}
+
 /// Rule — Replay requires the same binding, actor, artifact ID, name, media type and canonical payload.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures artifact_replay_result(retained, requested, same_binding, same_actor, result)))]
 pub fn validate_artifact_replay(
@@ -124,6 +147,17 @@ pub fn validate_artifact_lookup(
     Ok(())
 }
 
+/// Rule — The selected artifact and owner must match the actual read request.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures bound_artifact_lookup_result(actual_id, requested_id, retained, requested, result)))]
+pub(crate) fn lookup_bound_artifact(
+    actual_id: &str,
+    requested_id: &str,
+    retained: ArtifactBindingView<'_>,
+    requested: ArtifactBindingView<'_>,
+) -> Result<(), DocumentError> {
+    validate_artifact_lookup(actual_id, requested_id, artifact_binding_matches(retained, requested))
+}
+
 /// Rule — Every row, including lookahead, belongs to the selected binding and is strictly after its predecessor.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures artifact_page_row_result(id, previous, same_binding, result)))]
 pub fn validate_artifact_page_row(
@@ -140,4 +174,16 @@ pub fn validate_artifact_page_row(
         }
     }
     Ok(())
+}
+
+/// Rule — Only a retained row under the requested custody can advance the page cursor.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures bound_artifact_page_row_result(id, previous, retained, requested, result)))]
+pub(crate) fn advance_bound_artifact_page<'a>(
+    id: &'a str,
+    previous: Option<&str>,
+    retained: ArtifactBindingView<'_>,
+    requested: ArtifactBindingView<'_>,
+) -> Result<&'a str, DocumentError> {
+    validate_artifact_page_row(id, previous, artifact_binding_matches(retained, requested))?;
+    Ok(id)
 }

@@ -148,7 +148,7 @@ pub fn check_observe_artifact_audit(timestamp: &str, different: &str)
         target_agent: Some("agent"),
         sandbox: ("sandbox", timestamp),
         captured_at: timestamp,
-        manages_sharing: true,
+        capability: 9,
     };
     let matched = observe_artifact_audit(original, binding, timestamp);
     let transferred = observe_artifact_audit(
@@ -157,9 +157,59 @@ pub fn check_observe_artifact_audit(timestamp: &str, different: &str)
         timestamp,
     );
     let old = observe_artifact_audit(original, binding, different);
-    assert(matched.owner_matches && !transferred.owner_matches && !old.captured_at_matches); // checks observe_artifact_audit_result with check_observe_artifact_audit in retained_artifact_table_returns_only_the_requested_binding_and_lookahead
+    let wrong_capability = observe_artifact_audit(
+        ArtifactAuditView { capability: 8, ..original },
+        binding,
+        timestamp,
+    );
+    assert(matched.owner_matches && !transferred.owner_matches && !old.captured_at_matches && matched.manages_sharing && !wrong_capability.manages_sharing); // checks observe_artifact_audit_result with check_observe_artifact_audit in retained_artifact_table_returns_only_the_requested_binding_and_lookahead
     assert(matched.agent_matches && matched.sandbox_matches
         && matched.sandbox_created_at_matches && matched.manages_sharing && matched.captured_at_matches);
+}
+
+pub fn check_bound_artifact_custody() {
+    use crate::agent_artifact_policy::{
+        advance_bound_artifact_page, lookup_bound_artifact, replay_observed_artifact,
+        ArtifactActorView, ArtifactBindingView, ArtifactReplayFields, ArtifactReplayObservation,
+    };
+    let binding = ArtifactBindingView {
+        owner: (false, "owner"),
+        sandbox: ("sandbox", "sandbox-created"),
+        workspace: ("workspace", "workspace-created"),
+        worktree: ("worktree", "worktree-digest"),
+        agent: ("agent", "agent-created"),
+    };
+    let transferred = ArtifactBindingView { owner: (true, "owner"), ..binding };
+    let publication = ArtifactReplayObservation {
+        fields: ArtifactReplayFields {
+            id: "art_b", name: "answer.txt", media_type: "text/plain", content_base64: "eA==",
+        },
+        binding,
+        actor: ArtifactActorView::Api("owner", Some("original")),
+    };
+    let redelegated = ArtifactReplayObservation {
+        actor: ArtifactActorView::Api("owner", Some("new")), ..publication
+    };
+    proof {
+        reveal_strlit("original");
+        reveal_strlit("new");
+        reveal_strlit("art_a");
+        reveal_strlit("art_b");
+    }
+    let same = replay_observed_artifact(publication, publication);
+    let other_actor = replay_observed_artifact(publication, redelegated);
+    let other_owner = replay_observed_artifact(publication, ArtifactReplayObservation { binding: transferred, ..publication });
+    assert(same == Ok(()) && other_actor == Err(DocumentError::IdempotencyConflict) && other_owner == Err(DocumentError::IdempotencyConflict)); // checks artifact_replay_observation_result with check_bound_artifact_custody in artifact_replay_binds_every_retained_request_field
+
+    let same = lookup_bound_artifact("art_b", "art_b", binding, binding);
+    let other_owner = lookup_bound_artifact("art_b", "art_b", transferred, binding);
+    let wrong_id = lookup_bound_artifact("art_a", "art_b", binding, binding);
+    assert(same == Ok(()) && other_owner == Err(DocumentError::Corrupt) && wrong_id == Err(DocumentError::Corrupt)); // checks bound_artifact_lookup_result with check_bound_artifact_custody in artifact_point_lookup_and_lookahead_stay_in_scope
+
+    let first = advance_bound_artifact_page("art_b", None, binding, binding);
+    let repeated = advance_bound_artifact_page("art_b", Some("art_b"), binding, binding);
+    let other_owner = advance_bound_artifact_page("art_b", None, transferred, binding);
+    assert(first is Ok && first->Ok_0@ == "art_b"@ && repeated == Err(DocumentError::Corrupt) && other_owner == Err(DocumentError::Corrupt)); // checks bound_artifact_page_row_result with check_bound_artifact_custody in artifact_point_lookup_and_lookahead_stay_in_scope
 }
 
 pub fn check_storage_budget(ordering: std::cmp::Ordering) {

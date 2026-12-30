@@ -2,7 +2,7 @@ use std::{sync::Arc, time::SystemTime};
 
 use crate::agent_artifact_admission::valid_artifact_publication_key;
 use crate::agent_artifact_authority::{permits_artifact_publication, ArtifactPublicationActor};
-use crate::agent_artifact_policy::{validate_artifact_lookup, validate_artifact_page_row};
+use crate::agent_artifact_policy::{advance_bound_artifact_page, lookup_bound_artifact};
 use crate::rules::{page_cursor, page_window};
 
 use super::*;
@@ -39,7 +39,7 @@ impl<A: ArtifactAccess> AgentArtifactService<A> {
                 .await?
                 .ok_or(A::StoreError::from(ArtifactStoreFailure::NotFound))?;
             row.validate()?;
-            validate_artifact_lookup(&row.metadata.id, artifact_id, row.binding.matches(&binding))
+            lookup_bound_artifact(&row.metadata.id, artifact_id, row.binding.view(), binding.view())
                 .map_err(|_| A::StoreError::from(ArtifactStoreFailure::Corrupt))?;
             self.finish(&authorized, id).await?;
             Ok(row.metadata)
@@ -182,13 +182,14 @@ impl<A: ArtifactAccess> AgentArtifactService<A> {
             let mut previous = page.cursor.as_deref();
             for row in &rows {
                 row.validate()?;
-                validate_artifact_page_row(
+                let current = advance_bound_artifact_page(
                     &row.metadata.id,
                     previous,
-                    row.binding.matches(&binding),
+                    row.binding.view(),
+                    binding.view(),
                 )
                 .map_err(|_| A::StoreError::from(ArtifactStoreFailure::Corrupt))?;
-                previous = Some(&row.metadata.id);
+                previous = Some(current);
             }
             let next = cursor_at.map(|index| rows[index].metadata.id.clone());
             let (rows, _) = page_window(rows, limit);
@@ -224,7 +225,7 @@ impl<A: ArtifactAccess> AgentArtifactService<A> {
                 .agent_artifact(&binding, artifact_id)
                 .await?
                 .ok_or(A::StoreError::from(ArtifactStoreFailure::NotFound))?;
-            validate_artifact_lookup(&row.metadata.id, artifact_id, row.binding.matches(&binding))
+            lookup_bound_artifact(&row.metadata.id, artifact_id, row.binding.view(), binding.view())
                 .map_err(|_| A::StoreError::from(ArtifactStoreFailure::Corrupt))?;
             let bytes = row.content()?;
             self.finish(&authorized, id).await?;

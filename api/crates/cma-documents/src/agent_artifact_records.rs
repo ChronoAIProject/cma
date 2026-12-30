@@ -15,6 +15,10 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("agent_artifact_records_spec.rs");
 
+/// The tag is checked against `ResourceCapability::ManageSharing` in the audit adapter.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub(crate) const MANAGE_SHARING_CAPABILITY_TAG: isize = 9;
+
 /// Comparisons between structurally validated audit evidence and the retained artifact.
 /// These observations carry historical evidence and confer no live authority.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -35,7 +39,7 @@ pub(crate) struct ArtifactAuditView<'a> {
     pub(crate) owner: (bool, &'a str),
     pub(crate) sandbox: (&'a str, &'a str),
     pub(crate) captured_at: &'a str,
-    pub(crate) manages_sharing: bool,
+    pub(crate) capability: isize,
 }
 
 /// Bind the historical audit to the exact owner, Agent and publication time.
@@ -56,7 +60,7 @@ pub(crate) fn observe_artifact_audit(
         owner_matches: audit.owner.0 == binding.owner.0 && audit.owner.1 == binding.owner.1,
         sandbox_matches: audit.sandbox.0 == binding.sandbox.0,
         sandbox_created_at_matches: audit.sandbox.1 == binding.sandbox.1,
-        manages_sharing: audit.manages_sharing,
+        manages_sharing: audit.capability == MANAGE_SHARING_CAPABILITY_TAG,
         captured_at_matches: audit.captured_at == created_at,
     }
 }

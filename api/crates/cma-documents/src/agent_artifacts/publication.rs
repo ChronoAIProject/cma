@@ -3,11 +3,10 @@ use std::{sync::Arc, time::Duration};
 use crate::agent_artifact_authority::{
     check_artifact_publication_snapshot, check_artifact_publication_window, ArtifactAuthorityError,
 };
-use crate::agent_artifact_policy::{validate_artifact_replay, ArtifactReplayFields};
+use crate::agent_artifact_policy::replay_observed_artifact;
 
 use super::{
-    types::same_actor, ArtifactAccess, ArtifactAudit, ArtifactBinding, ArtifactSnapshot,
-    ArtifactStoreFailure, StoredAgentArtifact,
+    ArtifactAccess, ArtifactBinding, ArtifactSnapshot, ArtifactStoreFailure, StoredAgentArtifact,
 };
 use cma_types::resource_access::{AccessError, ResourceCapability, ResourceTarget};
 
@@ -61,33 +60,15 @@ impl<A: ArtifactAccess> ArtifactPublication<A> {
             }
         })
     }
-    // formal: blocked — tokio::time::Instant and ArtifactAccess::require gate retained bytes. validate_artifact_replay uses artifact_binding_matches and artifact_actor_matches to bind the original request.
+    // formal: blocked — tokio::time::Instant and ArtifactAccess::require gate retained bytes. replay_observed_artifact compares both complete observations.
     pub fn replay(
         &self,
         record: StoredAgentArtifact<A::Audit>,
     ) -> Result<StoredAgentArtifact<A::Audit>, A::Error> {
         self.require_current()?;
         record.content()?;
-        validate_artifact_replay(
-            ArtifactReplayFields {
-                id: &record.metadata.id,
-                name: &record.metadata.name,
-                media_type: &record.metadata.media_type,
-                content_base64: &record.content_base64,
-            },
-            ArtifactReplayFields {
-                id: &self.record.metadata.id,
-                name: &self.record.metadata.name,
-                media_type: &self.record.metadata.media_type,
-                content_base64: &self.record.content_base64,
-            },
-            record.binding.matches(&self.record.binding),
-            same_actor(
-                record.authorization.fields().actor,
-                self.record.authorization.fields().actor,
-            ),
-        )
-        .map_err(|_| A::StoreError::from(ArtifactStoreFailure::IdempotencyConflict))?;
+        replay_observed_artifact(record.replay_observation(), self.record.replay_observation())
+            .map_err(|_| A::StoreError::from(ArtifactStoreFailure::IdempotencyConflict))?;
         Ok(record)
     }
 }

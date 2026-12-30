@@ -76,4 +76,33 @@ pub open spec fn artifact_page_row_result(
     result == if same_binding && advances { Ok(()) } else { Err(DocumentError::Corrupt) }
 }
 
+pub(crate) open spec fn artifact_replay_observation_result(
+    retained: ArtifactReplayObservation<'_>, requested: ArtifactReplayObservation<'_>,
+    result: Result<(), DocumentError>,
+) -> bool {
+    artifact_replay_result(retained.fields, requested.fields,
+        artifact_binding_fields(retained.binding) == artifact_binding_fields(requested.binding),
+        artifact_actor_identity(retained.actor) == artifact_actor_identity(requested.actor), result)
+}
+
+pub(crate) open spec fn bound_artifact_lookup_result(
+    actual_id: &str, requested_id: &str,
+    retained: ArtifactBindingView<'_>, requested: ArtifactBindingView<'_>,
+    result: Result<(), DocumentError>,
+) -> bool {
+    artifact_lookup_result(actual_id, requested_id,
+        artifact_binding_fields(retained) == artifact_binding_fields(requested), result)
+}
+
+pub(crate) open spec fn bound_artifact_page_row_result(
+    id: &str, previous: Option<&str>,
+    retained: ArtifactBindingView<'_>, requested: ArtifactBindingView<'_>,
+    result: Result<&str, DocumentError>,
+) -> bool {
+    let acceptance = match result { Ok(_) => Ok(()), Err(error) => Err(error) };
+    &&& artifact_page_row_result(id, previous,
+        artifact_binding_fields(retained) == artifact_binding_fields(requested), acceptance)
+    &&& (result is Ok ==> result->Ok_0@ == id@)
+}
+
 }
