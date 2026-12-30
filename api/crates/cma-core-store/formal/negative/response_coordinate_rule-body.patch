@@ -3,5 +3,5 @@
 @@ -36,3 +36,3 @@
      let observed = observed?;
 -    if observed < 0 || observed as u64 <= turn || observed as u64 > through {
-+    if observed < 0 || observed as u64 < turn || observed as u64 > through {
++    if observed < 0 || (observed as u64) < turn || observed as u64 > through {
          return None;
