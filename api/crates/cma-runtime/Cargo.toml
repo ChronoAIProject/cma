@@ -51,6 +51,33 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Decide persistent Home binding admission and identify the original un-restored authority."
+items = [
+    "home_binding::HomeBindingIdentity",
+    "home_binding::HomeBindingObservation",
+    "home_binding::HomeBindingObservation::Configuration",
+    "home_binding::HomeBindingObservation::Configuration::bound",
+    "home_binding::HomeBindingObservation::Binding",
+    "home_binding::HomeBindingObservation::Binding::0",
+    "home_binding::HomeBindingObservation::Installation",
+    "home_binding::HomeBindingObservation::Installation::present",
+    "home_binding::HomeBindingObservation::Directory",
+    "home_binding::HomeBindingObservation::Directory::uninitialized",
+    "home_binding::HomeBindingStep",
+    "home_binding::HomeBindingStep::Unbound",
+    "home_binding::HomeBindingStep::ReadBinding",
+    "home_binding::HomeBindingStep::Reuse",
+    "home_binding::HomeBindingStep::Reuse::0",
+    "home_binding::HomeBindingStep::InspectInstallation",
+    "home_binding::HomeBindingStep::InspectDirectory",
+    "home_binding::HomeBindingStep::Create",
+    "home_binding::HomeBindingStep::Refuse",
+    "home_binding::plan_home_binding",
+    "home_binding::initial_binding_matches",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Run the fenced Sandbox supervisor and decide owner admission, mutation authority, restart, installation and credential order."
 items = [
     "admission",
