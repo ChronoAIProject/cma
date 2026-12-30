@@ -7,12 +7,12 @@ use mongodb::{
 };
 use std::{collections::BTreeSet, time::Duration};
 
-use crate::proof_annotations::*;
-
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("presence_probe_spec.rs");
+
+use crate::proof_annotations::*;
 
 pub struct PresenceQuery<'a> {
     pub collection: &'a Collection<Document>,
