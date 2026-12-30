@@ -12,6 +12,7 @@ real-model-suggestion-samples = []
 [dependencies]
 cma-platform.workspace = true
 cma-trigger.workspace = true
+cma-agent-manager = { path = "../cma-agent-manager" }
 cma-connections = { path = "../cma-connections" }
 cma-conversation-service = { path = "../cma-conversation-service" }
 cma-kit-http = { path = "../cma-kit-http" }

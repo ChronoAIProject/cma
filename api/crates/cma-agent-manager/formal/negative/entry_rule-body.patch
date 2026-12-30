@@ -1,0 +1,5 @@
+--- a/src/feature_validation.rs
++++ b/src/feature_validation.rs
+@@ -96,1 +96,1 @@
+-    if !string_setting && !boolean_setting {
++    if !string_setting {

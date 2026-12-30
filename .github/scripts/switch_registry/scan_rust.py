@@ -312,7 +312,7 @@ def scan_source(path, tree, known, external_test=False, imported=None, native=No
                     recognized=bool(raw or lookup),
                 )
                 if name == "flag" and (
-                    path.startswith("api/crates/cma/src/config/")
+                    path.startswith(("api/crates/cma/src/config/", "api/crates/cma-agent-manager/src/config/"))
                     or path == "api/crates/cma/src/config.rs"
                 ):
                     emit(node, key, surface="am-flag", kind="bool")

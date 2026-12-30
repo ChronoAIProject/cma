@@ -1,0 +1,5 @@
+--- a/src/producer_oauth_decision.rs
++++ b/src/producer_oauth_decision.rs
+@@ -19,1 +19,1 @@
+-        ProducerScope::Funding => "billing:sandbox:write",
++        ProducerScope::Funding => "billing:sandbox:read",

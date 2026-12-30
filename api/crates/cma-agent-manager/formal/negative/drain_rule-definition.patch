@@ -1,0 +1,5 @@
+--- a/src/erasure_config_spec.rs
++++ b/src/erasure_config_spec.rs
+@@ -20,1 +20,1 @@
+-        Some(delay) => admissible && delay as int == value,
++        Some(delay) => admissible && (delay as int == value || delay == 119),

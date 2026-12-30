@@ -1,0 +1,5 @@
+--- a/src/health_decision.rs
++++ b/src/health_decision.rs
+@@ -20,1 +20,1 @@
+-    age_ns < MAX_CHECK_AGE_SECONDS as u128 * 1_000_000_000
++    age_ns <= MAX_CHECK_AGE_SECONDS as u128 * 1_000_000_000
