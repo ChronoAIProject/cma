@@ -65,6 +65,25 @@ impl serde::Serialize for ModelChoice<'_> {
     }
 }
 
+// formal: no decision — Project each permission tag to its ACP identifier.
+pub(super) fn permission_mode(permission: PermissionLevel) -> &'static str {
+    match permission {
+        PermissionLevel::Guarded => "read-only",
+        PermissionLevel::Autonomous => "agent-full-access",
+    }
+}
+
+// formal: blocked — Require the success object of the acknowledged mode RPC.
+pub(super) fn confirm_mode_ack(result: &super::retained_json::JsonFrame) -> crate::Result<()> {
+    if result.is_object() {
+        Ok(())
+    } else {
+        Err(AdapterError::Unavailable(text(
+            "runtime did not acknowledge requested permission",
+        )))
+    }
+}
+
 impl Bridge {
     pub(super) async fn configure_channel_effort(&self, session: &str) {
         let result = self
@@ -114,6 +133,7 @@ impl Bridge {
         }
     }
 
+    // formal: blocked — Apply acknowledged settings through the live provider.
     pub(super) async fn configure_settings(
         &self,
         session: &str,
@@ -207,9 +227,11 @@ impl Bridge {
                 )));
             }
         }
+        self.defer_attach_permission(None).await;
         Ok(())
     }
 
+    // formal: blocked — Apply model, effort and permission through acknowledged runtime calls.
     async fn configure_choices(
         &self,
         session: &str,
@@ -267,20 +289,18 @@ impl Bridge {
                 "runtime did not confirm requested reasoning effort",
             )));
         }
-        let mode = match permission {
-            PermissionLevel::Guarded => "read-only",
-            PermissionLevel::Autonomous => "agent-full-access",
-        };
-        self.call_prepared(
-            "session/set_mode",
-            &SettingsRequest::Mode {
-                session_id: session,
-                mode_id: mode,
-            },
-            CALL_DEADLINE,
-        )
-        .await?;
-        Ok(())
+        let mode = permission_mode(permission);
+        let result = self
+            .call_prepared(
+                "session/set_mode",
+                &SettingsRequest::Mode {
+                    session_id: session,
+                    mode_id: mode,
+                },
+                CALL_DEADLINE,
+            )
+            .await?;
+        confirm_mode_ack(&result)
     }
 
     async fn reload_failed_instructions(

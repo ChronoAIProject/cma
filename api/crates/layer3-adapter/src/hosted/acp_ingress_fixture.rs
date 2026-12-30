@@ -152,6 +152,7 @@ fn build(root: IngressBudget, policy: IngressOwnershipPolicy, pools: JsonPools) 
         orphaned_prompt_response: AtomicBool::new(false),
         retired: AtomicBool::new(false),
         instructions_support: AtomicU8::new(0),
+
         context_refresh: None,
         context_goal: Mutex::new(None, Some(&policy)).unwrap(),
         recovering_context: AtomicU64::new(0),

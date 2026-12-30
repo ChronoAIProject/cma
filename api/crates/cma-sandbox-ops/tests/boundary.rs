@@ -717,6 +717,49 @@ mod skill_cases {
         }
     }
 
+    #[test]
+    fn settings_recovery_refuses_a_changed_pending_operation() {
+        use cma_sandbox_ops::agent_worker::connection_recovery_progress::same_recovery_observation;
+        use layer2_core::sandbox::{AgentOperationDelivery, AgentOperationIntent, AgentOperationRecord};
+
+        let mut pending = fixture_agent();
+        let desired = pending.settings();
+        let mut previous = desired.clone();
+        previous.permission_mode = PermissionLevel::Guarded;
+        pending.conversation.settings = Some(desired.clone());
+        pending.conversation.operation = Some(AgentOperationRecord::new(
+            1,
+            1,
+            1,
+            AgentOperationIntent::UpdateSettings { settings: desired, previous: Some(previous) },
+            pending.created_at.clone(),
+        ).unwrap());
+
+        assert!(same_recovery_observation(&pending, &pending));
+        let mut changed = pending.clone();
+        changed.conversation.operation.as_mut().unwrap().sequence = 2;
+        assert!(!same_recovery_observation(&pending, &changed));
+
+        let mut changed = pending.clone();
+        if let AgentOperationIntent::UpdateSettings { previous: Some(previous), .. } =
+            &mut changed.conversation.operation.as_mut().unwrap().intent
+        {
+            previous.system_prompt = Some("different confirmed prompt".into());
+        } else {
+            panic!("the fixture records previous settings");
+        }
+        assert!(!same_recovery_observation(&pending, &changed));
+
+        let mut settled = pending.clone();
+        settled.conversation.operation.as_mut().unwrap().state = AgentOperationDelivery::ExecutionObserved;
+        let mut no_operation = settled.clone();
+        no_operation.conversation.operation = None;
+
+        assert!(!same_recovery_observation(&pending, &settled));
+        assert!(!same_recovery_observation(&settled, &pending));
+        assert!(same_recovery_observation(&settled, &no_operation));
+    }
+
     fn material(version: &str, sha: char) -> ResolvedAgentSkill {
         ResolvedAgentSkill {
             source: SkillSource::Ornn,
