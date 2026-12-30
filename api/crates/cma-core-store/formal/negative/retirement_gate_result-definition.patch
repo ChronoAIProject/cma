@@ -1,0 +1,5 @@
+--- a/src/sandbox_transactions/retirement_settlement_spec.rs
++++ b/src/sandbox_transactions/retirement_settlement_spec.rs
+@@ -11,1 +11,1 @@
+-            ||| observed == RetirementGate::ArchivePending(Ok(!clear))
++            ||| observed matches RetirementGate::ArchivePending(Ok(_))

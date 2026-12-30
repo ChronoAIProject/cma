@@ -1,5 +1,6 @@
 //! The parent write and debt records share the caller's MongoDB transaction.
 
+use std::future::Future;
 use std::time::Duration;
 
 use cma_am_mongo_primitives::guarded::{
@@ -9,6 +10,9 @@ use cma_am_mongo_primitives::guarded_update;
 use cma_core_store::sandbox_transactions::retirement_publication::{
     retirement_seal_identity, retirement_seal_released, retirement_stage, RetirementSealIdentity,
     RetirementStage,
+};
+use cma_core_store::sandbox_transactions::retirement_settlement::{
+    retirement_can_publish, RetirementFinalityPort,
 };
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, SandboxStatus};
 use layer2_core::sandbox::store::SandboxStoreError;
@@ -270,13 +274,16 @@ pub(in crate::store) async fn publish_in_transaction(
                 .ok_or_else(|| corrupt("retirement deadline is missing"))?,
         });
     }
-    if !seal.is_settled(store, tx, target.write_fence).await? {
-        return Ok(Pending);
-    }
-    if has_unsettled_pool_claim_cleanup(store, tx, target.sandbox_id, target.owner).await? {
-        return Ok(Pending);
-    }
-    if parent.archive_pending()? {
+    let mut settlement = TransactionSettlement {
+        store,
+        tx,
+        parent: &parent,
+        seal: &seal,
+        sandbox_id: target.sandbox_id,
+        owner: target.owner,
+        write_fence: target.write_fence,
+    };
+    if !retirement_can_publish(&mut settlement).await? {
         return Ok(Pending);
     }
 
@@ -340,6 +347,34 @@ fn origin(receipt: &RetirementReceipt, write_fence: u64) -> Origin {
         op_id: receipt.op_id.clone(),
         op_fence: receipt.op_fence,
         write_fence,
+    }
+}
+
+struct TransactionSettlement<'a> {
+    store: &'a MongoSandboxStore,
+    tx: &'a mut ClientSession,
+    parent: &'a Parent,
+    seal: &'a Seal,
+    sandbox_id: &'a SandboxId,
+    owner: &'a SubjectId,
+    write_fence: u64,
+}
+
+impl RetirementFinalityPort for TransactionSettlement<'_> {
+    type Error = ApplyError;
+
+    fn seal_is_settled(&mut self) -> impl Future<Output = Result<bool, ApplyError>> + Send {
+        self.seal.is_settled(self.store, self.tx, self.write_fence)
+    }
+
+    fn pool_claim_is_outstanding(
+        &mut self,
+    ) -> impl Future<Output = Result<bool, ApplyError>> + Send {
+        has_unsettled_pool_claim_cleanup(self.store, self.tx, self.sandbox_id, self.owner)
+    }
+
+    fn archive_is_pending(&self) -> Result<bool, ApplyError> {
+        self.parent.archive_pending()
     }
 }
 

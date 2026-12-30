@@ -126,6 +126,20 @@ items = [
     "sandbox_transactions::image_update_permit::rollback_reservation_valid",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read retirement settlement evidence in order under the caller's transaction."
+items = [
+    "sandbox_transactions::retirement_settlement",
+    "sandbox_transactions::retirement_settlement::RetirementFinalityPort",
+    "sandbox_transactions::retirement_settlement::RetirementGate",
+    "sandbox_transactions::retirement_settlement::RetirementGate::SealSettlement",
+    "sandbox_transactions::retirement_settlement::RetirementGate::PoolClaimOutstanding",
+    "sandbox_transactions::retirement_settlement::RetirementGate::ArchivePending",
+    "sandbox_transactions::retirement_settlement::retirement_can_publish",
+    "sandbox_transactions::retirement_settlement::retirement_gate",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep service readiness, migration scheduling and transactions involving multiple domain owners in the application."
