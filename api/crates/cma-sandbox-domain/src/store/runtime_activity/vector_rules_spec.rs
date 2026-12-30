@@ -18,6 +18,10 @@ pub open spec fn activity_sandbox_row_rule(
     result == ((recorded@, true, true) == (sandbox@, revision is Some, sequence is Some))
 }
 
+pub open spec fn activity_agent_member_rule(agents: &[&str], id: &str, result: bool) -> bool {
+    result == (exists|i: int| 0 <= i < agents@.len() && (#[trigger] agents@[i])@ == id@)
+}
+
 pub open spec fn activity_log_rule(
     revision: Option<u64>, sequence: Option<u64>, rows: usize, first: Option<Option<u64>>, result: bool,
 ) -> bool {

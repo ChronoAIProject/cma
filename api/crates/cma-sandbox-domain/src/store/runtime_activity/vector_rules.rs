@@ -34,6 +34,24 @@ pub fn activity_sandbox_row_matches(
     sandbox == recorded && revision.is_some() && sequence.is_some()
 }
 
+/// A command lane or log row must belong to an Agent in the same observation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures activity_agent_member_rule(agents, id, result)))]
+pub fn activity_agent_member(agents: &[&str], id: &str) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= agents.len(),
+            forall|i: int| 0 <= i < index ==> (#[trigger] agents@[i])@ != id@,
+        decreases agents.len() - index,
+    ))]
+    while index < agents.len() {
+        if agents[index] == id {
+            return true;
+        }
+        index += 1;
+    }
+    false
+}
+
 /// The Agent's log has at most one matching head or tail. Zero may omit it.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures activity_log_rule(revision, sequence, rows, first, result)))]
 pub fn activity_log_matches(

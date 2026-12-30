@@ -21,7 +21,7 @@ pub use source::{
 };
 pub use vector::{RuntimeActivityCounter, RuntimeActivityRecord, RuntimeActivityVector};
 pub use vector_rules::{
-    activity_log_matches, activity_row_identity_valid, activity_sandbox_row_matches,
+    activity_agent_member, activity_log_matches, activity_row_identity_valid, activity_sandbox_row_matches,
 };
 pub use window::{
     activity_window_is_current, valid_capture_interval, RUNTIME_ACTIVITY_MAX_AGE_MS,

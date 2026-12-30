@@ -1378,6 +1378,7 @@ items = [
     "store::runtime_activity::RUNTIME_ACTIVITY_QUIET_MS",
     "store::runtime_activity::activity_ids_ordered",
     "store::runtime_activity::activity_log_matches",
+    "store::runtime_activity::activity_agent_member",
     "store::runtime_activity::activity_row_count_allowed",
     "store::runtime_activity::activity_row_identity_valid",
     "store::runtime_activity::activity_sandbox_row_matches",

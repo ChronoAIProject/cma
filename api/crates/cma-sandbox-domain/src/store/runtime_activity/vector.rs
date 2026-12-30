@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use super::vector_rules::{
-    activity_log_matches, activity_row_identity_valid, activity_sandbox_row_matches,
+    activity_agent_member, activity_log_matches, activity_row_identity_valid, activity_sandbox_row_matches,
 };
 use super::{activity_ids_ordered, activity_row_count_allowed, invalid, SandboxStoreError};
 use crate::binding::validation::valid_sha256;
@@ -92,13 +92,13 @@ impl RuntimeActivityVector {
             .agents
             .iter()
             .map(|row| row.id.as_str())
-            .collect::<std::collections::BTreeSet<_>>();
+            .collect::<Vec<_>>();
         if self
             .command_orders
             .iter()
             .chain(&self.log_heads)
             .chain(&self.log_tails)
-            .any(|row| !agent_ids.contains(row.id.as_str()))
+            .any(|row| !activity_agent_member(&agent_ids, &row.id))
         {
             return Err(invalid());
         }
@@ -107,7 +107,7 @@ impl RuntimeActivityVector {
                 .log_heads
                 .iter()
                 .chain(&self.log_tails)
-                .filter(|row| row.id == agent.id)
+                .filter(|row| crate::store::store_parent_matches(&row.id, &agent.id))
                 .collect::<Vec<_>>();
             if !activity_log_matches(
                 agent.revision,

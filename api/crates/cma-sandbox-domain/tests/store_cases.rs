@@ -1001,7 +1001,7 @@ fn page_selection_and_history_boundaries() {
 #[test]
 fn activity_vector_requires_complete_row_and_log_stamps() {
     use cma_sandbox_domain::store::runtime_activity::{
-        RuntimeActivityRecord, RuntimeActivityVector,
+        activity_agent_member, RuntimeActivityRecord, RuntimeActivityVector,
     };
 
     let sandbox = RuntimeActivityRecord {
@@ -1045,6 +1045,20 @@ fn activity_vector_requires_complete_row_and_log_stamps() {
         desktop_leases: vec![],
     };
     assert_eq!(vector.validate(), Ok(()));
+    assert!(activity_agent_member(&["agent-a", "agent-b"], "agent-b"));
+    assert!(!activity_agent_member(&["agent-a", "agent-b"], "agent"));
+    assert!(!activity_agent_member(&[], "agent"));
+    let mut lane = row.clone();
+    lane.id = "outside".into();
+    vector.command_orders.push(lane.clone());
+    assert_eq!(vector.validate(), invalid);
+    vector.command_orders.clear();
+    vector.commands.push(lane.clone());
+    assert_eq!(vector.validate(), Ok(()));
+    vector.commands.clear();
+    vector.log_heads.push(lane);
+    assert_eq!(vector.validate(), invalid);
+    vector.log_heads.clear();
     vector.sandbox.last_seq = None;
     assert_eq!(vector.validate(), invalid);
     vector.sandbox.last_seq = Some(0);

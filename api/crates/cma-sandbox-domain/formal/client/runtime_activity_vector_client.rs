@@ -1,5 +1,5 @@
 use cma_sandbox_domain::store::runtime_activity::{
-    activity_log_matches, activity_row_identity_valid, activity_sandbox_row_matches,
+    activity_agent_member, activity_log_matches, activity_row_identity_valid, activity_sandbox_row_matches,
 };
 use vstd::prelude::*;
 use vstd::string::StringSliceAdditionalSpecFns;
@@ -37,6 +37,17 @@ pub fn check_activity_sandbox_row(
     assert(!missing);
     let result = activity_sandbox_row_matches(sandbox, recorded, revision, sequence);
     assert(result <==> sandbox@ == recorded@ && revision is Some && sequence is Some);
+}
+
+pub fn check_activity_agent_member(agents: &[&str], id: &str) {
+    proof { reveal_strlit("a"); reveal_strlit("b"); }
+    let last = activity_agent_member(&["a", "b"], "b");
+    let foreign = activity_agent_member(&["a"], "b");
+    assert(last && !foreign); // checks activity_agent_member_rule with runtime_activity_vector_client::check_activity_agent_member in store_cases::activity_vector_requires_complete_row_and_log_stamps
+    let empty = activity_agent_member(&[], "a");
+    assert(!empty);
+    let result = activity_agent_member(agents, id);
+    assert(!result <==> forall|i: int| 0 <= i < agents@.len() ==> (#[trigger] agents@[i])@ != id@);
 }
 
 pub fn check_activity_log(
