@@ -1,0 +1,5 @@
+--- a/src/credit_standing_spec.rs
++++ b/src/credit_standing_spec.rs
+@@ -20 +20 @@
+-        Some(CreditState::Restricted) => own && !not_billed && restricted,
++        Some(CreditState::Restricted) => schema == 1 && kind@ == "user"@ && actual.issuer@ == expected.issuer@ && actual.service@ == expected.service@ && !not_billed && restricted,

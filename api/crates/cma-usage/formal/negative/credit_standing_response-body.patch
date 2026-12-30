@@ -1,0 +1,4 @@
+--- a/src/credit_standing.rs
++++ b/src/credit_standing.rs
+@@ -61 +60,0 @@
+-        || actual.payer != expected.payer

@@ -1,0 +1,5 @@
+--- a/src/credit_standing.rs
++++ b/src/credit_standing.rs
+@@ -113 +113 @@
+-    standing.highest_revision > covered
++    standing.highest_revision >= covered

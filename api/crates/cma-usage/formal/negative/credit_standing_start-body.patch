@@ -1,0 +1,6 @@
+--- a/src/credit_standing.rs
++++ b/src/credit_standing.rs
+@@ -207,0 +208,3 @@
++            if fresh && matches!(last.state, CreditState::Restricted) {
++                return StartDecision::Refuse;
++            }
