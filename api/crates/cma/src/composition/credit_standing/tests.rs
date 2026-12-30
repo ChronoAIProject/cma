@@ -9,7 +9,7 @@ use axum::{
 };
 use cma_core_store::credit_standing::CreditStopAction;
 use cma_usage::credit_standing::{CreditState, CREDIT_STANDING_COLLECTION};
-use mongodb::{options::ReadConcern, Client};
+use mongodb::{error::TRANSIENT_TRANSACTION_ERROR, options::ReadConcern, Client};
 use serde_json::{json, Value};
 use std::sync::{
     atomic::{AtomicUsize, Ordering},
@@ -270,6 +270,35 @@ async fn credit_adapter_does_not_fence_a_stop_after_a_newer_yes_commits() {
         .unwrap());
     session.abort_transaction().await.unwrap();
 
+    // Retained restriction can withhold ordinary work during a 503,
+    // while stopping a running Sandbox requires a successful current read.
+    f.peer.respond(StatusCode::SERVICE_UNAVAILABLE, Value::Null);
+    assert!(f
+        .standing
+        .refresh_restriction(&payer)
+        .await
+        .unwrap()
+        .is_none());
+    let ordinary = f
+        .standing
+        .preflight(&payer, CreditStart::Ordinary)
+        .await
+        .unwrap();
+    assert_eq!(ordinary.read, CreditRead::Unknown);
+    assert_eq!(
+        read_admission(&f.replica, &payer, &ordinary).await,
+        CreditAdmission::Restricted
+    );
+    let wake = f
+        .standing
+        .preflight(&payer, CreditStart::FreshRuntime)
+        .await
+        .unwrap();
+    assert_eq!(
+        read_admission(&f.replica, &payer, &wake).await,
+        CreditAdmission::Unavailable
+    );
+
     let mut stale = snapshot(&f.standing).await;
     let captured = f
         .standing
@@ -297,7 +326,7 @@ async fn credit_adapter_does_not_fence_a_stop_after_a_newer_yes_commits() {
         .await;
     match refusal {
         Ok(false) => {}
-        Err(error) => assert!(error.contains_label("TransientTransactionError"), "{error}"),
+        Err(error) => assert!(error.contains_label(TRANSIENT_TRANSACTION_ERROR), "{error}"),
         Ok(true) => panic!("an older snapshot fenced a stop after top-up"),
     }
     let _ = stale.abort_transaction().await;
