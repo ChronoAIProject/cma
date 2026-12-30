@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/driver_spec.rs
++++ b/src/fenced_timeout/driver_spec.rs
+@@ -1,4 +1,3 @@
+ pub open spec fn startup_notice_action_result(confirmation: Confirmed<()>, action: StartupNoticeAction) -> bool {
+     &&& ((confirmation is Applied || confirmation is Replayed) ==> action is WaitForOpen)
+-    &&& (confirmation is StaleFence ==> action is StaleFence)
+     &&& (confirmation is Superseded ==> action is Superseded)

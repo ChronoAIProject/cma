@@ -18,9 +18,9 @@ pub use context::{
 pub use cma_operation::outcome::{startup_ready_action, AgentStartupPublication, StartupReadyAction};
 pub use driver::{
     constructed, native_retry_published, quiescence_evidence_matches, retry_wake_ms,
-    startup_receipt_to_attach, Confirmed, ExecError, FencedTimeoutGuard, Outcome,
-    QuiescenceAuthority, QuiescenceEvidence, QuiescenceProof, RollbackCause,
-    RollbackConfirmation, TimeoutError, TimeoutPersistence,
+    startup_notice_action, startup_receipt_to_attach, Confirmed, ExecError, FencedTimeoutGuard,
+    Outcome, QuiescenceAuthority, QuiescenceEvidence, QuiescenceProof, RollbackCause,
+    RollbackConfirmation, StartupNoticeAction, TimeoutError, TimeoutPersistence,
     RESTART_AGENT_ROLLBACK_HEADROOM_MS,
 };
 
