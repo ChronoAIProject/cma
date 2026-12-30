@@ -2,7 +2,7 @@
 use super::lifecycle::{MajorOpKind, OpExecPhase};
 use super::{
     Agent, AgentOrigin, AgentStatus, Sandbox, SandboxOrigin, SandboxStatus, Workspace,
-    WorkspaceOrigin, WorkspaceStatus,
+    WorkspaceStatus,
 };
 
 pub(super) use cma_sandbox_domain::sandbox::lifecycle_bootstrap::bootstrap_workspace;

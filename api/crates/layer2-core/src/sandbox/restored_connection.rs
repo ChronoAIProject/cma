@@ -2,7 +2,6 @@
 use super::{Agent, AgentStatus, Sandbox, SandboxStatus};
 #[cfg(test)]
 use super::lifecycle::{MajorOpKind, OpExecPhase};
-pub use cma_sandbox_domain::sandbox::restored_connection::*;
 
 #[cfg(test)]
 mod tests {

@@ -1,7 +1,7 @@
 //! Explicit recovery of a failed retained allocation whose prior operation was lost.
 //! The ceiling bounds a separately proved allocation; it never recreates an operation.
 use super::{
-    Sandbox, SandboxStatus, SandboxStoreError, SandboxUnpublishedRecoveryProof,
+    SandboxStoreError, SandboxUnpublishedRecoveryProof,
     SandboxUnpublishedRecoverySnapshot,
 };
 

@@ -170,10 +170,8 @@ pub use lifecycle_result::{
     runtime_update_parked, SandboxLifecycleAction, SandboxLifecycleAdmission,
     SandboxLifecycleResult, SandboxLifecycleResultState, LIFECYCLE_RESULT_SECONDS,
 };
-mod lifecycle_execution;
 mod lifecycle_execution_support;
 mod lifecycle_service;
-mod lifecycle_service_access;
 mod limits;
 mod pending_approvals;
 use cma_sandbox_domain::provision;
@@ -201,7 +199,6 @@ mod revive;
 mod rotate;
 mod runtime_generation;
 mod runtime_health;
-mod runtime_recovery;
 pub use retained_recovery::{
     RetainedRecoveryAssessment, RetainedRecoveryDisposition, RetainedRecoveryError,
     RetainedRecoveryInspector, RetainedRecoveryService, RetainedRecoverySnapshot,
@@ -221,7 +218,6 @@ pub use retained_runtime_transition::{
 mod runtime_image_origin;
 pub use runtime_image_origin::SandboxRuntimeImageOrigin;
 mod runtime_update;
-mod runtime_update_resume;
 pub use runtime_update::{
     runtime_update_agents_are_idle, SandboxRuntimeUpdateRequest, SandboxRuntimeUpdateState,
 };
@@ -232,7 +228,6 @@ mod unpublished_recovery;
 mod unpublished_recovery_legacy;
 mod unpublished_recovery_reservation;
 mod unpublished_recovery_state;
-mod unpublished_recovery_transition;
 pub use unpublished_recovery::{
     apply_unpublished_runtime_recovery, SandboxRecoveryConversationProof,
     SandboxUnpublishedRecoveryMutation, SandboxUnpublishedRecoveryProof,
@@ -247,13 +242,11 @@ mod capacity;
 mod sandbox;
 pub use capacity::{OwnerSandboxCapacity, SandboxCapacitySnapshot, SandboxQuotaUsage};
 mod service;
-mod service_access;
 mod service_access_service;
 #[cfg(test)]
 mod service_access_tests;
 mod service_admission;
 mod service_creation;
-mod service_scope;
 #[cfg(test)]
 mod service_scope_tests;
 mod service_trust;

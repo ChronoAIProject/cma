@@ -1,9 +1,6 @@
 use super::lifecycle::OpExecPhase;
 use super::store::WorkspaceAdmissionKind;
-use super::{
-    Agent, AgentStatus, Sandbox, SandboxEventKind, SandboxModelError, SandboxReviveCause,
-    SandboxStatus,
-};
+use super::{Sandbox, SandboxStatus};
 
 impl WorkspaceAdmissionKind {
     pub fn accepts(self, sandbox: &Sandbox) -> bool {

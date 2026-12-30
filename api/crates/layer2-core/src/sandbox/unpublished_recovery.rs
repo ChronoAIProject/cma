@@ -7,11 +7,13 @@
 
 use std::collections::BTreeSet;
 
+#[cfg(test)]
 use super::lifecycle::{MajorOpKind, OpExecPhase};
 use super::store::SandboxStoreError;
+#[cfg(test)]
+use super::{RuntimeBinding, SandboxStatus};
 use super::{
-    Agent, AgentStatus, FirstMessageDelivery, QueuedMessageState, RuntimeBinding, Sandbox,
-    SandboxEventKind, SandboxStatus, Workspace,
+    Agent, AgentStatus, FirstMessageDelivery, QueuedMessageState, Sandbox, SandboxEventKind, Workspace,
 };
 use crate::seconds_from_rfc3339;
 

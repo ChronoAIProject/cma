@@ -1,7 +1,6 @@
 use layer3_adapter::recovery_diagnostics::{Observation, Reason, Stage};
 use std::sync::Arc;
 
-use super::lifecycle::{MajorOpKind, OpExecPhase};
 use super::store::{SandboxStore, SandboxStoreError};
 use super::{
     Sandbox, SandboxStatus, SandboxUnpublishedRecoveryRequest, SandboxUnpublishedRecoveryVerifier,
