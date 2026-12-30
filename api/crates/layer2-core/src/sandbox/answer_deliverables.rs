@@ -1,5 +1,4 @@
 use cma_documents::{deliverable_reference as types, media};
-mod read_target;
 mod runtime;
 mod task_receipts;
 pub use types::{
@@ -16,7 +15,7 @@ use cma_documents::deliverable_integrity::{
     deliverable_length_agrees, deliverable_media_agrees, deliverable_metadata_agrees,
     deliverable_payload_agrees, DeliverableIdentity,
 };
-use read_target::{
+use cma_documents::deliverable_read_target::{
     deliverable_file_read_limit, deliverable_receipt_path_agrees, deliverable_revision_cursor,
     deliverable_revision_index,
 };

@@ -2631,4 +2631,53 @@ pub fn check_deliverable_media_agreement(declared: &str, observed: &str) {
     let changed = deliverable_media_agrees("text/plain", "application/pdf");
     assert(opaque && exact && !changed); // checks deliverable_media_agreement_result with check_deliverable_media_agreement in deliverable_live_media_allows_the_legacy_opaque_declaration
 }
+
+pub fn check_deliverable_revision_cursor(requested: u64) {
+    use crate::deliverable_read_target::deliverable_revision_cursor;
+    let cursor = deliverable_revision_cursor(requested);
+    assert((cursor is None) == (requested == 0)
+        && (cursor is Some ==> cursor->Some_0 as int + 1 == requested as int)); // checks deliverable_revision_cursor_result with check_deliverable_revision_cursor in deliverable_document_reads_bind_exact_revision_and_cursor
+    let first = deliverable_revision_cursor(1);
+    let invalid = deliverable_revision_cursor(0);
+    assert(first == Some(0) && invalid == None); // checks deliverable_revision_cursor_result with check_deliverable_revision_cursor in deliverable_document_reads_bind_exact_revision_and_cursor
+}
+
+fn deliverable_revision_witness(revision: u64) -> (row: crate::document_artifacts::DocumentRevision)
+    ensures row.revision == revision,
+{
+    crate::document_artifacts::DocumentRevision {
+        revision, title: String::new(), sha256: String::new(), size_bytes: 0,
+        created_at: String::new(), author_subject: String::new(),
+    }
+}
+
+pub fn check_deliverable_revision_index(rows: &[crate::document_artifacts::DocumentRevision], requested: u64) {
+    use crate::deliverable_read_target::deliverable_revision_index;
+    let index = deliverable_revision_index(rows, requested);
+    assert(index is Some ==> rows@[index->Some_0 as int].revision == requested
+        && forall|i: int| 0 <= i < index->Some_0 ==> (#[trigger] rows@[i]).revision != requested); // checks deliverable_revision_index_result with check_deliverable_revision_index in deliverable_document_reads_bind_exact_revision_and_cursor
+    let candidates = [deliverable_revision_witness(1), deliverable_revision_witness(4), deliverable_revision_witness(4)];
+    let found = deliverable_revision_index(&candidates, 4);
+    let missing = deliverable_revision_index(&candidates, 2);
+    assert(found == Some(1) && missing == None); // checks deliverable_revision_index_result with check_deliverable_revision_index in deliverable_document_reads_bind_exact_revision_and_cursor
+}
+
+pub fn check_deliverable_file_read_limit(recorded_size: u64) {
+    use crate::deliverable_read_target::deliverable_file_read_limit;
+    let limit = deliverable_file_read_limit(recorded_size);
+    assert(limit == if recorded_size == 0 { 1 } else { recorded_size }); // checks deliverable_file_read_limit_result with check_deliverable_file_read_limit in deliverable_live_reads_bind_path_and_ceiling
+    let empty = deliverable_file_read_limit(0);
+    let nonempty = deliverable_file_read_limit(8);
+    assert(empty == 1 && nonempty == 8); // checks deliverable_file_read_limit_result with check_deliverable_file_read_limit in deliverable_live_reads_bind_path_and_ceiling
+}
+
+pub fn check_deliverable_receipt_path(requested: &str, received: &str) {
+    use crate::deliverable_read_target::deliverable_receipt_path_agrees;
+    let agrees = deliverable_receipt_path_agrees(requested, received);
+    assert(agrees <==> requested@ == received@); // checks deliverable_receipt_path_result with check_deliverable_receipt_path in deliverable_live_reads_bind_path_and_ceiling
+    proof { reveal_strlit("cma/a"); reveal_strlit("cma/b"); }
+    let valid = deliverable_receipt_path_agrees("cma/a", "cma/a");
+    let different = deliverable_receipt_path_agrees("cma/a", "cma/b");
+    assert(valid && !different); // checks deliverable_receipt_path_result with check_deliverable_receipt_path in deliverable_live_reads_bind_path_and_ceiling
+}
 }
