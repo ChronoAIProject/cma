@@ -448,7 +448,7 @@ pub open spec fn rollout_gate_record_shape(right_gate: bool, format: i64,
 }
 
 pub open spec fn rollout_gate_capacity(recovery: bool, result: usize) -> bool {
-    result as int == 2 - (if recovery { 1 } else { 0 })
+    (result == 1 && recovery) || (result == 2 && !recovery)
 }
 
 pub open spec fn rollout_stored_slot(holder_bytes: usize, digest: bool,
