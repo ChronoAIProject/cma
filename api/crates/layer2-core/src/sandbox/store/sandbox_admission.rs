@@ -4,28 +4,10 @@ use serde::{Deserialize, Serialize};
 use crate::ids::SubjectId;
 use crate::profiles::{content_digest, SandboxProfileSnapshot};
 
+pub use cma_sandbox_domain::sandbox::service_admission::SandboxAdmissionName;
+
 use super::SandboxStoreError;
 use crate::sandbox::{Sandbox, SandboxLimits, SandboxOrigin, SandboxSignInState, SandboxStatus};
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(
-    tag = "mode",
-    content = "value",
-    rename_all = "snake_case",
-    deny_unknown_fields
-)]
-pub enum SandboxAdmissionName {
-    Exact(String),
-    Allocate(String),
-}
-
-impl SandboxAdmissionName {
-    fn value(&self) -> &str {
-        match self {
-            Self::Exact(value) | Self::Allocate(value) => value,
-        }
-    }
-}
 
 /// The authority whose mutable Sandbox cap applies to this new admission.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

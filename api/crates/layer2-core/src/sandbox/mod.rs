@@ -247,7 +247,6 @@ mod service;
 mod service_access_service;
 #[cfg(test)]
 mod service_access_tests;
-mod service_admission;
 mod service_creation;
 #[cfg(test)]
 mod service_scope_tests;

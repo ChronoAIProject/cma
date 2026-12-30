@@ -4896,3 +4896,19 @@ items = [
     "title_values::AgentTitleStoreError::SequenceConflict",
     "title_values::AgentTitleStoreError::Unavailable",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Validate Sandbox names and derive the default requested name from its profile."
+items = [
+    "sandbox::service_admission",
+    "sandbox::service_admission::exact_name",
+    "sandbox::service_admission::requested_name",
+    "sandbox::service_admission::InvalidSandboxName",
+    "sandbox::service_admission::SandboxAdmissionName",
+    "sandbox::service_admission::SandboxAdmissionName::Allocate",
+    "sandbox::service_admission::SandboxAdmissionName::Allocate::0",
+    "sandbox::service_admission::SandboxAdmissionName::Exact",
+    "sandbox::service_admission::SandboxAdmissionName::Exact::0",
+    "sandbox::service_admission::SandboxAdmissionName::value",
+]

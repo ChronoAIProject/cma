@@ -476,6 +476,7 @@ pub mod runtime_recovery;
 pub mod runtime_update;
 pub mod runtime_update_resume;
 pub mod service_access;
+pub mod service_admission;
 pub mod service_scope;
 mod source_ports;
 pub mod stop_retirement_work;

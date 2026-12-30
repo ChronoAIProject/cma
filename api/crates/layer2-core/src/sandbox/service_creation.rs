@@ -8,7 +8,6 @@ use super::service::{
     policy_error, profile_error, require, store_error, CreateSandbox, SandboxPolicy,
     SandboxService, SandboxServiceError,
 };
-use super::service_admission::{exact_name, requested_name};
 use super::service_trust::{
     foreign_workspace_setups, validate_sandbox_profile, validate_sandbox_revision,
 };
@@ -20,6 +19,19 @@ use super::{
     InitialServiceConnection, Sandbox, SandboxCredentialSource, SandboxCredentialState,
     SandboxLimits, SandboxOrigin, SandboxSignInState, SandboxStatus, SandboxWorkState,
 };
+
+fn exact_name(name: String) -> Result<String, SandboxServiceError> {
+    cma_sandbox_domain::sandbox::service_admission::exact_name(name)
+        .map_err(|_| SandboxServiceError::InvalidName)
+}
+
+fn requested_name(
+    name: Option<String>,
+    profile_name: &str,
+) -> Result<SandboxAdmissionName, SandboxServiceError> {
+    cma_sandbox_domain::sandbox::service_admission::requested_name(name, profile_name)
+        .map_err(|_| SandboxServiceError::InvalidName)
+}
 
 struct ResolvedProfile {
     name: String,
