@@ -551,29 +551,50 @@ pub fn check_activity_cursor_position(query: &cma_types::ActivityQuery, filter: 
     assert(refused.is_none() && matched == Some(5));
 }
 
-pub fn check_native_endpoint(facts: cma_api_rest::NativeEndpointFacts) {
-    use cma_api_rest::{native_endpoint_allowed, NativeEndpointFacts};
+pub fn check_native_endpoint(endpoint: &[u8], facts: cma_api_rest::NativeEndpointFacts) {
+    use cma_api_rest::{native_endpoint_allowed, NativeEndpointFacts, NativeEndpointIp};
 
-    let accepted = native_endpoint_allowed(facts);
-    assert(accepted ==> facts.https || (facts.http && facts.loopback));
-    assert(accepted ==> facts.bytes <= 2048 && facts.canonical && facts.has_host);
-    assert(accepted ==> !facts.has_username && !facts.has_password && !facts.has_query
-        && !facts.has_fragment && !facts.zero_port); // checks native_endpoint_rule with check_native_endpoint in native_endpoint_requires_canonical_authority_and_local_plain_http
-    assert(facts.bytes <= 2048 && facts.canonical && facts.has_host
-        && (facts.https || facts.http && facts.loopback)
-        && !facts.has_username && !facts.has_password && !facts.has_query
-        && !facts.has_fragment && !facts.zero_port ==> accepted);
+    let accepted = native_endpoint_allowed(endpoint, facts);
+    let ghost local = match facts.host_ip {
+        Some(NativeEndpointIp::V4(ip)) => ip@[0] == 127,
+        Some(NativeEndpointIp::V6(ip)) => ip@ =~= seq![0u8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1],
+        None => false,
+    };
+    assert(accepted ==> endpoint@.len() <= 2048
+        && endpoint@ == facts.normalized@ && facts.host.is_some());
+    assert(accepted ==> facts.scheme@ == "https"@ || (facts.scheme@ == "http"@ && local));
+    assert(accepted ==> facts.username@.len() == 0); // checks native_endpoint_rule with check_native_endpoint in native_endpoint_requires_canonical_authority_and_local_plain_http
+    assert(accepted ==> facts.password.is_none() && facts.query.is_none()
+        && facts.fragment.is_none() && facts.port != Some(0));
+    assert(endpoint@.len() <= 2048 && endpoint@ == facts.normalized@ && facts.host.is_some()
+        && (facts.scheme@ == "https"@ || facts.scheme@ == "http"@ && local)
+        && facts.username@.len() == 0 && facts.password.is_none() && facts.query.is_none()
+        && facts.fragment.is_none() && facts.port != Some(0) ==> accepted);
 
     let https = NativeEndpointFacts {
-        bytes: 2048, canonical: true, has_host: true, https: true, http: false, loopback: false,
-        has_username: false, has_password: false, has_query: false, has_fragment: false, zero_port: false,
+        normalized: b"https://example.test/", host: Some("example.test"), host_ip: None,
+        scheme: "https", username: "", password: None, query: None, fragment: None, port: None,
     };
-    let local = NativeEndpointFacts { https: false, http: true, loopback: true, ..https };
-    let valid = native_endpoint_allowed(https);
-    let loopback = native_endpoint_allowed(local);
-    let remote = native_endpoint_allowed(NativeEndpointFacts { loopback: false, ..local });
-    let oversized = native_endpoint_allowed(NativeEndpointFacts { bytes: 2049, ..https });
-    assert(valid && loopback && !remote && !oversized);
+    let http = NativeEndpointFacts {
+        normalized: b"http://127.42.0.1/", host: Some("127.42.0.1"),
+        host_ip: Some(NativeEndpointIp::V4([127, 42, 0, 1])), scheme: "http", ..https
+    };
+    let remote = NativeEndpointFacts {
+        normalized: b"http://192.0.2.1/", host: Some("192.0.2.1"),
+        host_ip: Some(NativeEndpointIp::V4([192, 0, 2, 1])), ..http
+    };
+    let named = NativeEndpointFacts {
+        normalized: b"https://user@example.test/", username: "user", ..https
+    };
+    let valid = native_endpoint_allowed(https.normalized, https);
+    let loopback = native_endpoint_allowed(http.normalized, http);
+    let rejected_remote = native_endpoint_allowed(remote.normalized, remote);
+    let rejected_named = native_endpoint_allowed(named.normalized, named);
+    proof {
+        reveal_strlit("");
+        reveal_strlit("user");
+    }
+    assert(valid && loopback && !rejected_remote && !rejected_named);
 }
 
 pub fn check_recovery_command_result<T, E, Timeout>(timed: Result<Result<T, E>, Timeout>, unavailable: E) {
@@ -882,18 +903,46 @@ pub fn check_creation_key(key: &[u8]) {
 }
 
 pub fn check_creation_lookup(facts: cma_api_rest::creation_key::LookupFacts) {
-    use cma_api_rest::creation_key::{lookup_operation, IdentityError};
+    use cma_api_rest::creation_key::{lookup_operation, IdentityError, LookupFacts};
     let identity = lookup_operation(facts, &0u8, 0u8, 1u8, 2u8);
+    let ghost key_bytes = vstd::utf8::encode_utf8(facts.key@);
+    let ghost visible = 1 <= key_bytes.len() <= 255
+        && (forall|i: int| 0 <= i < key_bytes.len() ==> b'!' <= #[trigger] key_bytes[i] <= b'~');
+    assert(!visible ==> identity == Err(IdentityError::Invalid)); // checks lookup_operation_rule with check_creation_lookup in creation_lookup_refuses_invalid_shape_before_wrong_deployment
+    assert(identity == Err(IdentityError::Mismatch) ==> visible && facts.deployment@ != facts.expected_deployment@);
     if let Ok(identity) = identity {
-        assert(identity.key == facts.key && identity.wire_digest == facts.wire_digest);
+        assert(visible && identity.key == facts.key && identity.wire_digest == facts.wire_digest);
         assert(identity.owner == &0u8 && identity.algorithm == 0 && identity.deployment == facts.deployment);
+        assert(facts.path@ == "/api/v1/sandboxes"@ ==> identity.operation == 1);
+        assert(facts.path@ == "/api/v1/agents"@ ==> identity.operation == 2);
     }
-    let mut invalid_facts = facts;
-    invalid_facts.version = 0;
-    let invalid = lookup_operation(invalid_facts, &0u8, 0u8, 1u8, 2u8);
-    assert(invalid == Err(IdentityError::Invalid)); // checks lookup_operation_rule with check_creation_lookup in creation_lookup_refuses_invalid_shape_before_wrong_deployment
+    let deployment = &[b'a'; 64];
+    let elsewhere = &[b'b'; 64];
+    let example = LookupFacts {
+        version: 1, method: "POST", path: "/api/v1/sandboxes", deployment,
+        expected_deployment: deployment, wire_digest: deployment, key: "!", claim_id: None,
+        operation_id: None,
+    };
+    let invalid = lookup_operation(
+        LookupFacts { key: "", expected_deployment: elsewhere, ..example },
+        &0u8, 0u8, 1u8, 2u8,
+    );
+    let exact = lookup_operation(example, &0u8, 0u8, 1u8, 2u8);
+    proof {
+        reveal_strlit("");
+        reveal_strlit("!");
+        reveal_with_fuel(vstd::utf8::encode_utf8, 2);
+        assert("!"@[0] == '!');
+        assert("!"@.drop_first() =~= Seq::<char>::empty());
+        assert((33u32 & 0x7f) == 33u32) by (bit_vector);
+        assert(vstd::utf8::encode_scalar(33) =~= seq![b'!']);
+        assert(vstd::utf8::encode_utf8("!"@) =~= seq![b'!']);
+        assert(deployment@ =~= Seq::new(64, |i: int| b'a'));
+        assert(cma_api_rest::lower_hex_rule(deployment@, 64, true));
+    }
+    assert(invalid == Err(IdentityError::Invalid));
+    assert(exact is Ok && exact->Ok_0.operation == 1 && exact->Ok_0.key == "!");
 }
-
 
 pub fn check_request_id(bytes: &[u8]) {
     let valid = cma_api_rest::canonical_request_id(bytes);

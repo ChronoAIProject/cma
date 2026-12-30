@@ -1,6 +1,6 @@
 --- a/src/request_rules_spec.rs
 +++ b/src/request_rules_spec.rs
-@@ -210,3 +210,2 @@
+@@ -286,3 +286,2 @@
      &&& (result ==> destination && transport && undecorated)
--    &&& (result ==> !facts.has_username)
-     &&& (destination && transport && undecorated && !facts.has_username ==> result)
+-    &&& (result ==> facts.username@.len() == 0)
+     &&& (destination && transport && undecorated && facts.username@.len() == 0 ==> result)

@@ -8,7 +8,7 @@ use crate::{
     creation_key::{
         creation_period, lookup_operation, parse_creation_key, CoveredKey, LookupFacts,
     },
-    valid_idempotency_key, SubjectId,
+    SubjectId,
 };
 
 pub(super) mod routes;
@@ -97,7 +97,6 @@ impl LookupRequest {
                 expected_deployment: deployment.as_bytes(),
                 wire_digest: self.fingerprint.digest.as_bytes(),
                 key: &self.idempotency_key,
-                valid_key: valid_idempotency_key(self.idempotency_key.as_bytes()),
                 claim_id: self.claim_id.as_deref().map(str::as_bytes),
                 operation_id: self.operation_id.as_deref().map(str::as_bytes),
             },

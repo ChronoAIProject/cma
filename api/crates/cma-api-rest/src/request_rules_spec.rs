@@ -270,14 +270,22 @@ pub open spec fn activity_cursor_position_rule(
     &&& (versioned_position.is_some() ==> result == versioned_position)
 }
 
-pub open spec fn native_endpoint_rule(facts: NativeEndpointFacts, result: bool) -> bool {
-    let destination = facts.bytes <= 2048 && facts.canonical && facts.has_host;
-    let transport = facts.https || facts.http && facts.loopback;
-    let undecorated = !facts.has_password && !facts.has_query && !facts.has_fragment
-        && !facts.zero_port;
+pub open spec fn native_endpoint_loopback(ip: Option<NativeEndpointIp>) -> bool {
+    match ip {
+        Some(NativeEndpointIp::V4(octets)) => octets@[0] == 127,
+        Some(NativeEndpointIp::V6(octets)) => octets@ =~= seq![0u8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1],
+        None => false,
+    }
+}
+
+pub open spec fn native_endpoint_rule(endpoint: Seq<u8>, facts: NativeEndpointFacts, result: bool) -> bool {
+    let destination = endpoint.len() <= 2048 && endpoint == facts.normalized@ && facts.host.is_some();
+    let transport = facts.scheme@ == "https"@ || facts.scheme@ == "http"@ && native_endpoint_loopback(facts.host_ip);
+    let undecorated = facts.password.is_none() && facts.query.is_none() && facts.fragment.is_none()
+        && facts.port != Some(0);
     &&& (result ==> destination && transport && undecorated)
-    &&& (result ==> !facts.has_username)
-    &&& (destination && transport && undecorated && !facts.has_username ==> result)
+    &&& (result ==> facts.username@.len() == 0)
+    &&& (destination && transport && undecorated && facts.username@.len() == 0 ==> result)
 }
 
 pub open spec fn recovery_command_result_rule<T, E, Timeout>(

@@ -133,16 +133,16 @@ use cma_api_rest::{
 };
 #[cfg(test)]
 use cma_api_rest::{
-    activity_cursor_evidence, activity_cursor_position, activity_filter_query, native_endpoint_allowed,
-    owner_redemption_allowed, plan_admin_admission_command, recovery_command_result,
-    recovery_credential_allowed, recovery_request_allowed, retain_recovery_deadline,
-    NativeEndpointFacts, ResourceCredentialClass,
+    activity_cursor_evidence, activity_cursor_position, activity_filter_query,
+    native_endpoint_allowed, owner_redemption_allowed, plan_admin_admission_command,
+    recovery_command_result, recovery_credential_allowed, recovery_request_allowed,
+    retain_recovery_deadline, NativeEndpointFacts, NativeEndpointIp, ResourceCredentialClass,
 };
 #[cfg(test)]
 use cma_api_rest::{
     recovery_problem_metadata, recovery_receipt_key, recovery_receipt_retry_at,
-    recovery_unrecorded_commit, same_recovery_request, RecoveryReceiptPhase, RecoveryRefusal,
-    RecoveryRequestIdentity, RecoveryUnrecordedCommit,
+    recovery_unrecorded_commit, RecoveryReceiptPhase, RecoveryRefusal, RecoveryRequestIdentity,
+    RecoveryUnrecordedCommit,
 };
 
 #[cfg(test)]
