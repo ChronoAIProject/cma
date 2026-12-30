@@ -30,7 +30,7 @@ impl<'a> RetainedAgentPublication<'a> {
         }
     }
 
-    // formal: blocked — Carry the exact optional attachment from the publication variant. | BSON | retained_revive_agents::retained_ready_agent_settlement_encodes_only_authorized_child
+    // formal: blocked — Carry the exact optional attachment from the publication variant. | BSON | retained_revive_agents::retained_publication_preserves_effect_and_attachment
     pub fn attachment(self) -> Option<Option<&'a Document>> {
         match self {
             Self::PauseAdmission | Self::PauseCancellation | Self::UpdateAdmission => None,
