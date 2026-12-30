@@ -1,8 +1,16 @@
 //! Startup enforcement never authorizes schema mutation or retention changes.
 
+use crate::feature_validation::strict_switch;
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("startup_schema_spec.rs");
+
 pub const KEY: &str = "CHRONO_AM_STARTUP_SCHEMA_ENFORCEMENT_ENABLED";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum StartupSchemaMode {
     #[default]
     Observe,
@@ -10,21 +18,33 @@ pub enum StartupSchemaMode {
 }
 
 impl StartupSchemaMode {
+    // formal: core — Read the exact opted-in switch and select the proved schema mode. | config::startup_schema::select_mode
     pub fn from_lookup(
         lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
     ) -> Result<Self, String> {
-        match lookup(KEY)?.as_deref() {
-            None | Some("false") => Ok(Self::Observe),
-            Some("true") => Ok(Self::Enforce),
-            _ => Err(format!("{KEY} must be true or false")),
-        }
+        strict_switch(lookup(KEY)?.as_deref(), false)
+            .map(select_mode)
+            .ok_or_else(|| format!("{KEY} must be true or false"))
     }
 
+    // Rule — Identify Observe and Enforce with their exact readiness labels.
+    #[cfg_attr(verus_keep_ghost, verus_spec(label => ensures startup_schema_label_rule(self, label)))]
     pub fn label(self) -> &'static str {
         match self {
             Self::Observe => "observe",
             Self::Enforce => "enforce",
         }
+    }
+}
+
+// Rule — An enabled schema switch means Enforce. A disabled switch means Observe.
+#[cfg_attr(verus_keep_ghost, verus_spec(mode => ensures startup_schema_mode_rule(enabled, mode)))]
+#[doc(hidden)]
+pub fn select_mode(enabled: bool) -> StartupSchemaMode {
+    if enabled {
+        StartupSchemaMode::Enforce
+    } else {
+        StartupSchemaMode::Observe
     }
 }
 

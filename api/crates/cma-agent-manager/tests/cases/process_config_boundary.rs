@@ -241,3 +241,28 @@ fn rate_limits_keep_defaults_bounds_and_refusal_order() {
         "CHRONO_SERVER_RATE_DEFAULT_LEASE_ENABLED must be true or false",
     );
 }
+
+#[test]
+fn schema_enforcement_is_strict_and_defaults_to_observation() {
+    use cma_agent_manager::config::startup_schema::{StartupSchemaMode, KEY};
+
+    for (raw, expected, label) in [
+        (None, StartupSchemaMode::Observe, "observe"),
+        (Some("false"), StartupSchemaMode::Observe, "observe"),
+        (Some("true"), StartupSchemaMode::Enforce, "enforce"),
+    ] {
+        let mut observed = Vec::new();
+        let mode = StartupSchemaMode::from_lookup(&mut |key| {
+            observed.push(key.to_owned());
+            Ok(raw.map(str::to_owned))
+        })
+        .unwrap();
+        assert_eq!(observed, [KEY]);
+        assert_eq!(mode, expected);
+        assert_eq!(mode.label(), label);
+    }
+    assert_eq!(
+        StartupSchemaMode::from_lookup(&mut lookup(&[(KEY, "TRUE")])),
+        Err("CHRONO_AM_STARTUP_SCHEMA_ENFORCEMENT_ENABLED must be true or false".to_owned()),
+    );
+}

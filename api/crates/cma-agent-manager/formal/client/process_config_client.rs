@@ -2,6 +2,7 @@ use cma_agent_manager::{
     admission_cohort_count_valid, gateway_alias_count_valid, http_connection_age, process_token_valid,
     provider_relay_applies, repository_image_value, staging_environment, unsigned_value,
     https_endpoint_valid, oauth_resource_endpoint_valid, EndpointParts, TokenKind,
+    select_startup_schema_mode, config::startup_schema::StartupSchemaMode,
 };
 use vstd::prelude::*;
 
@@ -199,5 +200,22 @@ pub fn check_oauth_endpoint(parts: &EndpointParts<'_>) {
         && !parts.password_present && !parts.query_present && !parts.fragment_present;
     assert(accepted == expected); // checks oauth_resource_endpoint_rule as oauth_resource_endpoint_rule with process_config_client::check_oauth_endpoint in process_config_boundary::endpoint_settings_require_their_existing_destinations
     assert(loopback && local && !ipv6);
+}
+
+pub fn check_startup_schema_mode(selected: bool) {
+    let mode = select_startup_schema_mode(selected);
+    let inactive = select_startup_schema_mode(false);
+    let active = select_startup_schema_mode(true);
+    assert((mode is Enforce) == selected); // checks startup_schema_mode_rule as startup_schema_mode_rule with process_config_client::check_startup_schema_mode in process_config_boundary::schema_enforcement_is_strict_and_defaults_to_observation
+    assert(inactive is Observe && active is Enforce);
+}
+
+pub fn check_startup_schema_label(mode: StartupSchemaMode) {
+    let label = mode.label();
+    let observe = StartupSchemaMode::Observe.label();
+    let enforce = StartupSchemaMode::Enforce.label();
+    let ghost expected = if mode is Observe { "observe"@ } else { "enforce"@ };
+    assert(label@ == expected); // checks startup_schema_label_rule as startup_schema_label_rule with process_config_client::check_startup_schema_label in process_config_boundary::schema_enforcement_is_strict_and_defaults_to_observation
+    assert(observe@ == "observe"@ && enforce@ == "enforce"@);
 }
 }
