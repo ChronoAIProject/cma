@@ -1,0 +1,7 @@
+--- a/src/sandbox/hierarchy_selection.rs
++++ b/src/sandbox/hierarchy_selection.rs
+@@ -14,3 +14,3 @@
+ ) -> bool {
+-    if exclude_retired && matches!(status, SandboxStatus::Retired) {
++    if exclude_retired && matches!(status, SandboxStatus::Retiring) {
+         return false;

@@ -13,6 +13,7 @@ mod binding_profile_client;
 mod transfer_identity_client;
 mod binding_cases;
 mod interruption_client;
+mod hierarchy_selection_client;
 mod home_custody_client;
 mod budget_error_client;
 mod event_sequence_client;

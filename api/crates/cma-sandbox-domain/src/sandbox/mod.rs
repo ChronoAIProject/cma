@@ -456,6 +456,8 @@ pub mod creation_admission;
 pub mod custom_runtime;
 pub mod failed_provision;
 pub mod home_recovery;
+pub mod hierarchy_records;
+pub mod hierarchy_selection;
 pub mod home_restore;
 pub mod launch_recovery;
 pub mod lifecycle_bootstrap;

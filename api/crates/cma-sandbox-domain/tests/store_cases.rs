@@ -406,6 +406,8 @@ fn workspace_store_preserves_name_scope_execution_and_revision_order() {
     );
     replacement.revision = 1;
     state.create_workspace(replacement.clone()).unwrap();
+    assert_eq!(state.hierarchy_counts(&sandbox).workspaces, 2);
+    assert_eq!(state.hierarchy_counts(&SandboxId("sandbox-b".into())).workspaces, 1);
     let first = state
         .list_workspaces(&sandbox, &PageRequest::new(1, None).unwrap())
         .unwrap();
@@ -464,6 +466,10 @@ fn worktree_store_checks_workspace_name_before_revision_and_pages_by_id() {
     other.id = WorktreeId("worktree-c".into());
     other.workspace_id = WorkspaceId("workspace-b".into());
     state.create_worktree(other).unwrap();
+    assert_eq!(state.hierarchy_counts(&first.sandbox_id).worktrees, 3);
+    let mut children = state.workspace_hierarchy_worktrees(&workspace);
+    children.sort_by_key(|row| row.id.to_string());
+    assert_eq!(children, vec![duplicate.clone(), first.clone()]);
     let page = state
         .list_worktrees(&workspace, &PageRequest::new(1, None).unwrap())
         .unwrap();
@@ -610,7 +616,10 @@ fn agent_store_checks_creation_evidence_before_worktree_and_pages_only_the_owner
     foreign.id = AgentId("agent-0".into());
     foreign.worktree_id = WorktreeId("worktree-2".into());
     foreign.owner = SubjectId("other".into());
+    foreign.sandbox_id = SandboxId("sandbox-2".into());
     state.create_agent(foreign).unwrap();
+    assert_eq!(state.hierarchy_counts(&first.sandbox_id).agents, 2);
+    assert_eq!(state.hierarchy_counts(&SandboxId("sandbox-2".into())).agents, 1);
     let head = page(
         state.agent_page_values(&owner),
         &PageRequest::new(1, None).unwrap(),
@@ -976,6 +985,9 @@ fn sandbox_store_preserves_direct_admission_and_owner_scope() {
     foreign.owner = SubjectId("other".into());
     state.create_sandbox(foreign).unwrap();
     let mut candidate = state.clone();
+    let snapshot = candidate.sandbox_hierarchy(&first.id).unwrap();
+    assert_eq!(snapshot.sandbox, first);
+    assert!(snapshot.workspaces.is_empty() && snapshot.worktrees.is_empty() && snapshot.agents.is_empty());
     let stored = candidate.sandboxes.get_mut(&first.id).unwrap();
     stored.retired_at = Some(now.into());
     stored.status = SandboxStatus::Retired;
@@ -1145,4 +1157,32 @@ fn activity_collections_limit_rows_and_require_strict_byte_order() {
     extra.id = "row-512".into();
     vector.commands.push(extra);
     assert_eq!(vector.validate(), invalid);
+}
+
+#[test]
+fn hierarchy_scope_filters_before_reading_child_counts() {
+    use cma_sandbox_domain::sandbox::hierarchy_records::{HierarchyCounts, OwnerSandboxQuery};
+    use cma_sandbox_domain::sandbox::hierarchy_selection::hierarchy_owner_row_matches;
+    use SandboxStatus::{Active, Paused, Retired, Retiring};
+    let mut query = OwnerSandboxQuery::default();
+    assert!(query.matches_status(Retired));
+    query.exclude_retired = true;
+    assert!(!query.matches_status(Retired));
+    assert!(query.matches_status(Retiring));
+    query.status = Some(Retired);
+    assert!(!query.matches_status(Retired));
+    assert!(!query.matches_status(Retiring));
+    assert!(hierarchy_owner_row_matches("a", "a", Active, None, true));
+    assert!(!hierarchy_owner_row_matches("a", "b", Active, None, true));
+    assert!(!hierarchy_owner_row_matches("a", "a", Paused, Some(Active), false));
+    assert!(hierarchy_owner_row_matches("a", "a", Retired, Some(Retired), false));
+    let counts = HierarchyCounts { workspaces: 1, worktrees: 2, agents: 3 };
+    assert_eq!(serde_json::to_value(counts).unwrap(), json!({"workspaces": 1, "worktrees": 2, "agents": 3}));
+    assert!(serde_json::from_value::<HierarchyCounts>(json!({
+        "workspaces": 1, "worktrees": 2, "agents": 3, "extra": 4
+    })).is_err());
+    let state: MemoryState = MemoryState::default();
+    let missing = SandboxId("missing".into());
+    assert_eq!(state.hierarchy_counts(&missing), HierarchyCounts::default());
+    assert!(state.sandbox_hierarchy(&missing).is_none());
 }

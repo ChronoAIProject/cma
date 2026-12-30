@@ -1,42 +1,10 @@
 use async_trait::async_trait;
+use cma_sandbox_domain::sandbox::hierarchy_selection::hierarchy_owner_row_matches;
 
 use super::*;
 use crate::sandbox::{
-    HierarchyCounts, HierarchyReadStore, SandboxHierarchyRecord, SandboxInventoryRecord,
-    WorkspaceHierarchyRecord,
+    HierarchyReadStore, SandboxHierarchyRecord, SandboxInventoryRecord, WorkspaceHierarchyRecord,
 };
-
-fn count(value: usize) -> u64 {
-    value as u64
-}
-
-fn counts(state: &State, sandbox_id: &SandboxId) -> HierarchyCounts {
-    HierarchyCounts {
-        workspaces: count(
-            state
-                .domain.workspaces
-                .values()
-                .filter(|value| &value.sandbox_id == sandbox_id)
-                .count(),
-        ),
-        worktrees: count(
-            state
-                .domain
-                .worktrees
-                .values()
-                .filter(|value| &value.sandbox_id == sandbox_id)
-                .count(),
-        ),
-        agents: count(
-            state
-                .domain
-                .agents
-                .values()
-                .filter(|value| &value.sandbox_id == sandbox_id)
-                .count(),
-        ),
-    }
-}
 
 #[async_trait]
 impl HierarchyReadStore for InMemorySandboxStore {
@@ -60,9 +28,9 @@ impl HierarchyReadStore for InMemorySandboxStore {
         let state = self.lock();
         let mut values = Vec::new();
         for sandbox in state.domain.sandboxes.values().filter(|sandbox| {
-            &sandbox.owner == owner
-                && status.is_none_or(|expected| sandbox.status == expected)
-                && (!exclude_retired || sandbox.status != SandboxStatus::Retired)
+            hierarchy_owner_row_matches(
+                sandbox.owner.as_str(), owner.as_str(), sandbox.status, status, exclude_retired,
+            )
         }) {
             if let Some(policy) = state.resource_policies.get(&sandbox.id) {
                 if !policy.personal_owner_of(sandbox).map_err(|_| {
@@ -75,7 +43,7 @@ impl HierarchyReadStore for InMemorySandboxStore {
                 sandbox.id.to_string(),
                 SandboxInventoryRecord {
                     sandbox: sandbox.clone(),
-                    counts: counts(&state, &sandbox.id),
+                    counts: state.domain.hierarchy_counts(&sandbox.id),
                 },
             ));
         }
@@ -86,33 +54,7 @@ impl HierarchyReadStore for InMemorySandboxStore {
         &self,
         id: &SandboxId,
     ) -> Result<Option<SandboxHierarchyRecord>, SandboxStoreError> {
-        let state = self.lock();
-        let Some(sandbox) = state.domain.sandboxes.get(id).cloned() else {
-            return Ok(None);
-        };
-        Ok(Some(SandboxHierarchyRecord {
-            sandbox,
-            workspaces: state
-                .domain.workspaces
-                .values()
-                .filter(|value| &value.sandbox_id == id)
-                .cloned()
-                .collect(),
-            worktrees: state
-                .domain
-                .worktrees
-                .values()
-                .filter(|value| &value.sandbox_id == id)
-                .cloned()
-                .collect(),
-            agents: state
-                .domain
-                .agents
-                .values()
-                .filter(|value| &value.sandbox_id == id)
-                .cloned()
-                .collect(),
-        }))
+        Ok(self.lock().domain.sandbox_hierarchy(id))
     }
 
     async fn read_workspace_hierarchy(
@@ -157,12 +99,7 @@ impl HierarchyReadStore for InMemorySandboxStore {
                 Some((agent.id.clone(), at))
             }).collect(),
             workspace,
-            worktrees: state
-                .domain.worktrees
-                .values()
-                .filter(|value| &value.workspace_id == id)
-                .cloned()
-                .collect(),
+            worktrees: state.domain.workspace_hierarchy_worktrees(id),
             agents: state
                 .domain
                 .agents
@@ -177,6 +114,6 @@ impl HierarchyReadStore for InMemorySandboxStore {
         &self,
         id: &WorktreeId,
     ) -> Result<Option<Worktree>, SandboxStoreError> {
-        Ok(self.lock().domain.worktrees.get(id).cloned())
+        Ok(self.lock().domain.get_worktree(id))
     }
 }

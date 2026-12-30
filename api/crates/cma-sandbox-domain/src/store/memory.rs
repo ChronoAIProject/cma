@@ -17,6 +17,7 @@ use crate::worktree::Worktree;
 mod agent_rules;
 mod agents;
 mod events;
+mod hierarchy;
 mod macros;
 mod names;
 mod retry_step;
