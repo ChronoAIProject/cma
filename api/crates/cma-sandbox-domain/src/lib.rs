@@ -109,6 +109,7 @@ pub mod status;
 pub mod store;
 pub mod task_acceptance_records;
 pub mod task_experience;
+pub mod title_values;
 pub mod trigger_first_message_binding;
 pub mod turn_timeout;
 pub mod typed_failure;

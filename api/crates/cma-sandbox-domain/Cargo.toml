@@ -4878,3 +4878,20 @@ items = [
     "store::retired_cleanup::RetiredCleanupRefusal::LineageMismatch",
     "store::retired_cleanup::RetiredCleanupRefusal::WorktreeState",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Define the content-free failures from the durable title store."
+items = [
+    "title_values",
+    "title_values::AgentTitleStoreError",
+    "title_values::AgentTitleStoreError::AgentLogCapacityExceeded",
+    "title_values::AgentTitleStoreError::Corrupt",
+    "title_values::AgentTitleStoreError::Duplicate",
+    "title_values::AgentTitleStoreError::InvalidClaim",
+    "title_values::AgentTitleStoreError::InvalidPage",
+    "title_values::AgentTitleStoreError::InvalidTimestamp",
+    "title_values::AgentTitleStoreError::NotFound",
+    "title_values::AgentTitleStoreError::SequenceConflict",
+    "title_values::AgentTitleStoreError::Unavailable",
+]
