@@ -1,6 +1,7 @@
 use cma_sandbox_ops::home_retirement::{combine_retirement_cleanup, native_retirement_cleanup};
 use cma_sandbox_ops::home_retirement_rules::{
-    cleanup_claim_matches, cleanup_member_matches, grouped_home_release,
+    canary_pool_matches, cleanup_claim_matches, cleanup_member_matches, cleanup_plan_committed,
+    grouped_home_release,
 };
 use layer3_adapter::agent_sandbox::{
     NativePoolBinding, NativePoolClaim, NativePoolClaimRequest, NativePoolHomeOrigin,
@@ -200,4 +201,20 @@ fn combine_refuses_replaced_authority() {
     let combined = combine_retirement_cleanup(&home, &pending).unwrap();
     assert_eq!(combined.members[0], original.members[0]);
     assert_eq!(combined.members[1], pending.members[1]);
+}
+
+#[test]
+fn canary_pool_matches_rule() {
+    assert!(canary_pool_matches(None));
+    assert!(canary_pool_matches(Some(Some((true, true)))));
+    assert!(!canary_pool_matches(Some(None)));
+    assert!(!canary_pool_matches(Some(Some((false, true)))));
+    assert!(!canary_pool_matches(Some(Some((true, false)))));
+}
+
+#[test]
+fn cleanup_plan_committed_rule() {
+    assert!(cleanup_plan_committed(Some(true)));
+    assert!(!cleanup_plan_committed(Some(false)));
+    assert!(!cleanup_plan_committed(None));
 }

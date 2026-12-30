@@ -1777,8 +1777,10 @@ items = [
     "home_retirement::combine_retirement_cleanup",
     "home_retirement::native_retirement_cleanup",
     "home_retirement_rules",
+    "home_retirement_rules::canary_pool_matches",
     "home_retirement_rules::cleanup_claim_matches",
     "home_retirement_rules::cleanup_member_matches",
+    "home_retirement_rules::cleanup_plan_committed",
     "home_retirement_rules::grouped_home_release",
 ]
 

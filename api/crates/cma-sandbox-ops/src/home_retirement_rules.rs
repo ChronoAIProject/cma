@@ -35,3 +35,19 @@ pub fn cleanup_member_matches(
 pub fn grouped_home_release(count: usize, dispatched: bool) -> bool {
     count > 1 || dispatched
 }
+
+// Rule — A canary admits only a selected canary pool with the exact requested image. Ordinary requests accept any pool selection.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures canary_pool_matches_rule(canary, result)))]
+pub fn canary_pool_matches(canary: Option<Option<(bool, bool)>>) -> bool {
+    match canary {
+        None => true,
+        Some(Some((cold_canary, image_matches))) => cold_canary && image_matches,
+        Some(None) => false,
+    }
+}
+
+// Rule — Cleanup may run only after the exact newly planned cleanup has already been committed.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cleanup_plan_committed_rule(retained_matches, result)))]
+pub fn cleanup_plan_committed(retained_matches: Option<bool>) -> bool {
+    retained_matches == Some(true)
+}
