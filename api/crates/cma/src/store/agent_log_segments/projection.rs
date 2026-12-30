@@ -1,7 +1,6 @@
 //! Bounded semantic state and indexed source references shared by all writers.
 use layer2_core::sandbox::{
     store::SandboxStoreError, Agent, AgentLogEvidenceChange, AgentLogProjectionState,
-    AgentTranscriptRole,
 };
 use mongodb::{
     bson::{self, doc, Document},
@@ -135,60 +134,7 @@ fn validate_record(evidence: &Evidence, through: u64) -> Result<(), SandboxStore
     if output::validate(evidence, through)? {
         return Ok(());
     }
-    let covered = |seq| seq > 0 && seq <= through;
-    let (kind, key, valid) = match &evidence.record {
-        EvidenceRecord::TurnOutput { .. }
-        | EvidenceRecord::OutputChange { .. }
-        | EvidenceRecord::ToolOutput { .. } => return Err(corrupt()),
-        EvidenceRecord::Turn { facts } => (
-            "turn",
-            facts.turn_sequence.to_string(),
-            facts.validate(through).is_ok(),
-        ),
-        EvidenceRecord::Message {
-            sequence,
-            turn_sequence,
-            role,
-        } => (
-            "message",
-            sequence.to_string(),
-            covered(*sequence)
-                && covered(*turn_sequence)
-                && (*role != AgentTranscriptRole::Agent || sequence > turn_sequence),
-        ),
-        EvidenceRecord::Queued {
-            sequence,
-            consumed_by,
-        } => (
-            "queued",
-            sequence.to_string(),
-            covered(*sequence) && consumed_by.is_none_or(|turn| covered(turn) && turn > *sequence),
-        ),
-        EvidenceRecord::Approval {
-            approval_id,
-            request_sequence,
-            turn_sequence,
-            epoch,
-        } => (
-            "approval",
-            approval_id.clone(),
-            *epoch <= through
-                && request_sequence.is_none_or(|seq| covered(seq) && seq > *epoch)
-                && turn_sequence.is_none_or(covered),
-        ),
-        EvidenceRecord::Operation {
-            operation_sequence,
-            sequence,
-        } => (
-            "operation",
-            operation_sequence.to_string(),
-            covered(*operation_sequence) && covered(*sequence) && sequence >= operation_sequence,
-        ),
-    };
-    if !valid || kind != evidence.kind || key != evidence.entity_key {
-        return Err(corrupt());
-    }
-    Ok(())
+    evidence.validate_non_output(through)
 }
 
 /// Planning is shared with bootstrap/rebuild; only the later gated publication

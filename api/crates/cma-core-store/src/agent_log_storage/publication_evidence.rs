@@ -123,4 +123,66 @@ impl Evidence {
         }
         Ok(evidence)
     }
+
+    /// Check the typed non-output payload against its stored key and source position.
+    // formal: blocked — Inspect the decoded payload and call the original turn-facts validator. | Agent projection payload | agent_log_strand_c::projection_payloads_require_bounded_original_positions
+    pub fn validate_non_output(&self, through: u64) -> Result<(), SandboxStoreError> {
+        let covered = |seq| seq > 0 && seq <= through;
+        let (kind, key, valid) = match &self.record {
+            EvidenceRecord::TurnOutput { .. }
+            | EvidenceRecord::OutputChange { .. }
+            | EvidenceRecord::ToolOutput { .. } => return Err(corrupt()),
+            EvidenceRecord::Turn { facts } => (
+                "turn",
+                facts.turn_sequence.to_string(),
+                facts.validate(through).is_ok(),
+            ),
+            EvidenceRecord::Message {
+                sequence,
+                turn_sequence,
+                role,
+            } => (
+                "message",
+                sequence.to_string(),
+                covered(*sequence)
+                    && covered(*turn_sequence)
+                    && (*role != AgentTranscriptRole::Agent || sequence > turn_sequence),
+            ),
+            EvidenceRecord::Queued {
+                sequence,
+                consumed_by,
+            } => (
+                "queued",
+                sequence.to_string(),
+                covered(*sequence)
+                    && consumed_by.is_none_or(|turn| covered(turn) && turn > *sequence),
+            ),
+            EvidenceRecord::Approval {
+                approval_id,
+                request_sequence,
+                turn_sequence,
+                epoch,
+            } => (
+                "approval",
+                approval_id.clone(),
+                *epoch <= through
+                    && request_sequence.is_none_or(|seq| covered(seq) && seq > *epoch)
+                    && turn_sequence.is_none_or(covered),
+            ),
+            EvidenceRecord::Operation {
+                operation_sequence,
+                sequence,
+            } => (
+                "operation",
+                operation_sequence.to_string(),
+                covered(*operation_sequence)
+                    && covered(*sequence)
+                    && sequence >= operation_sequence,
+            ),
+        };
+        if !valid || kind != self.kind || key != self.entity_key {
+            return Err(corrupt());
+        }
+        Ok(())
+    }
 }
