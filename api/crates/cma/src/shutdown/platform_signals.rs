@@ -17,8 +17,5 @@ pub(crate) async fn shutdown_signal() {
     #[cfg(not(unix))]
     let terminate = std::future::pending::<()>();
 
-    tokio::select! {
-        () = ctrl_c => {},
-        () = terminate => {},
-    }
+    cma_agent_manager::shutdown::signals::wait(ctrl_c, terminate).await;
 }
