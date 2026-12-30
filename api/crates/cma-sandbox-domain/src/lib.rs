@@ -6,6 +6,7 @@ pub mod access_audit;
 mod access_services;
 pub mod account_deletion;
 pub mod agent_log_records;
+pub mod agent_operation;
 pub mod agent_operation_delivery;
 pub mod agent_read_records;
 pub mod agent_preference_record;
