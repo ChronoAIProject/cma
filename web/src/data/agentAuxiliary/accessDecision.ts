@@ -3,7 +3,7 @@ import {
   type AgentAccessRequest,
   type GithubConnectionApproval,
 } from '../../agent/accessRequests';
-import { useCommand } from '../command';
+import { useSessionMutation } from '../command';
 
 interface Decision {
   readonly agentId: string;
@@ -14,7 +14,7 @@ interface Decision {
 }
 
 export function useAgentAccessDecision() {
-  return useCommand<Decision, AgentAccessRequest>({
+  return useSessionMutation<Decision, AgentAccessRequest>({
     send: (input, { signal, idempotencyKey }) =>
       accessRequests.decide(
         input.agentId,

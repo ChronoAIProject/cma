@@ -38,8 +38,8 @@ import './AppError.css';
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Presence } from './ui/Presence';
 import { IdentityNotice, IdentityError } from './auth/IdentityNotice';
-import { useCmaClient, useCreationClient, usePublicClient } from './api/context';
-import type { CreationRequest } from './create/CreationFlow';
+import { useCmaClient, usePublicClient } from './api/context';
+import type { CreateAction } from './ResourceActions';
 import { ReferenceProvider } from './profiles/ReferenceLink';
 import { forgetIntent, readIntent } from './public/intent';
 const UsageDialog = lazyRoute(() =>
@@ -404,14 +404,13 @@ function AgentApp({
   const { state, signIn, signOut } = useAuth();
   const gate = useAccessGate();
   const client = useCmaClient();
-  const creation = useCreationClient();
   const publicClient = usePublicClient();
   useEffect(() => {
     if (router.route.kind === 'operations' && state.status === 'checking') Operations.preload();
   }, [router.route.kind, state.status]);
   const [request, setRequest] = useState<{
     readonly owner: string;
-    readonly value: CreationRequest;
+    readonly value: CreateAction;
   }>();
   const [hierarchyRevision, setHierarchyRevision] = useState(0);
 
@@ -465,20 +464,12 @@ function AgentApp({
         sidebarCollapsed={sidebarCollapsed}
         onSidebarCollapsedChange={onSidebarCollapsedChange}
         onServiceNavigate={onServiceNavigate}
-        onCreate={
-          creation === undefined
-            ? undefined
-            : (value) => {
-                if (
-                  value.kind === 'new_agent' &&
-                  !('workspaceId' in value) &&
-                  !('sandboxId' in value)
-                ) {
-                  setRequest(undefined);
-                  router.navigate({ kind: 'home' });
-                } else setRequest({ owner: state.user.id, value });
-              }
-        }
+        onCreate={(value) => {
+          if (value.kind === 'new_agent' && !('workspaceId' in value) && !('sandboxId' in value)) {
+            setRequest(undefined);
+            router.navigate({ kind: 'home' });
+          } else setRequest({ owner: state.user.id, value });
+        }}
         onSignOut={() => {
           setRequest(undefined);
           void signOut();
@@ -487,7 +478,6 @@ function AgentApp({
       <Presence>
         {request === undefined ||
         request.owner !== state.user.id ||
-        creation === undefined ||
         state.user.visitor ||
         !state.user.capabilities.includes('use_own_sandboxes') ? null : (
           <RouteBoundary
@@ -502,10 +492,8 @@ function AgentApp({
               viewerId={state.user.id}
               request={request.value}
               client={client}
-              catalog={creation}
               canCreateSandbox={state.user.capabilities.includes('create_sandbox')}
               onClose={() => setRequest(undefined)}
-              onChanged={() => setHierarchyRevision((value) => value + 1)}
               onCreated={(route) => {
                 setRequest(undefined);
                 setHierarchyRevision((value) => value + 1);

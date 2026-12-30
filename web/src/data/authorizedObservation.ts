@@ -3,11 +3,11 @@ import {
   ApiError,
   TimeoutError,
   raceWithAbortSignal,
+  retryDelay,
 } from '@cma/client';
 import type { QueryClient } from '@tanstack/react-query';
 import { useSyncExternalStore } from 'react';
 import { clearObservedRetryFloor, rememberRetryFloor, retryFloor } from './authorizedRetry';
-import { readRetryDelay } from '../agent/transport/readRetry';
 import type { AuthorizedRead, AuthorizedValue } from './authorizedTypes';
 import { readableError } from '../vocabulary/errors';
 import { classifyReadFailure } from './readFailure';
@@ -160,7 +160,7 @@ export async function observeAuthority<Value>({
       : 0;
     const retryAt = limited
       ? rememberRetryFloor(retry.client, retry.scope, {
-          retryAt: Date.now() + readRetryDelay(limited, failures),
+          retryAt: Date.now() + retryDelay(limited, failures, 'read'),
           failures,
           httpStatus: limited.status,
           ...(transient ? { transient: true } : {}),

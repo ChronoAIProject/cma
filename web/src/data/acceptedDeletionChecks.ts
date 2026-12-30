@@ -1,12 +1,11 @@
 import { QueryClientContext } from '@tanstack/react-query';
 import { useContext, useLayoutEffect } from 'react';
-import { ApiError } from '@cma/client';
+import { ApiError, waitUntil } from '@cma/client';
 import type { CmaWebClient } from '../api/client';
 import { detailReadSource } from '../api/detailReads';
 import type { DeletionRequest } from '../deletion';
 import { restoreDeletions, sameDeletionRequest } from '../deletionRecovery';
 import { acceptedDeletionForTarget, targetId } from '../useDeletionNoticeReconciliation';
-import { waitForRetryDeadline } from './authorizedRetry';
 import { subscribeToPageFocus } from './pageFocus';
 import { resourceScopeId } from './sourceIdentity';
 import { isTransientReadCancellation, useTransientRead } from './transientRead';
@@ -79,7 +78,7 @@ export function useAcceptedDeletionChecks(
             retry.setData({ ...state, attempts: backoff.length });
             continue;
           }
-          if (due > Date.now()) await waitForRetryDeadline(due - Date.now(), signal);
+          if (due > Date.now()) await waitUntil(due, signal);
           signal.throwIfAborted();
           if (document.hidden) return;
           if (!current(receipt) || state.expiresAt < Date.now()) continue;

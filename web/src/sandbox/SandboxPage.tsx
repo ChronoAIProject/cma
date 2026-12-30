@@ -45,6 +45,7 @@ import { Badge } from '../ui/Badge';
 import { SandboxRuntimeUpdate } from './SandboxRuntimeUpdate';
 import { sandboxHasParkedRuntimeUpdate } from './parkedRuntimeUpdate';
 import { SandboxRetainedRecovery } from './SandboxRetainedRecovery';
+import { NewWorkspaceResult } from './NewWorkspaceResult';
 import { SandboxAlerts } from './SandboxAlerts';
 import { SandboxSections } from './SandboxSections';
 import { environmentDate, environmentName } from './environmentDisplay';
@@ -95,6 +96,7 @@ export function SandboxPage({
   const runtimeReads = useReadRuntime();
   const authority = useResourceAuthority();
   const [retry, setRetry] = useState(0);
+  const refresh = () => setRetry((value) => value + 1);
   const pollScope = useMemo(
     () => ({ client, sandboxId, viewerId, epoch: authority.epoch, subject: authority.subject }),
     [client, sandboxId, viewerId, authority.epoch, authority.subject],
@@ -452,6 +454,7 @@ export function SandboxPage({
         }
       >
         {pauseTimedOut ? alerts : null}
+        <NewWorkspaceResult sandboxId={sandboxId} onCreated={refresh} />
         <SandboxSections
           key={`${sandbox.id}:${sandbox.owner ?? ''}:${JSON.stringify(sandbox.profile)}`}
           client={client}
@@ -499,7 +502,7 @@ export function SandboxPage({
             stale={stale}
             lifecycle={sandbox.lifecycle}
             disabled={busy || needsConnections}
-            onAccepted={() => setRetry((value) => value + 1)}
+            onAccepted={refresh}
           />
         ) : null}
         {client.resourceViews === undefined ? null : (

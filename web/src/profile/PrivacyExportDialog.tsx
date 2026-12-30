@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { ApiError, Cma, TimeoutError, resolveConfig, withOperationDeadline } from '@cma/client';
-import { useCommand } from '../data/command';
+import { useSessionMutation } from '../data/command';
 import { useProfilePages } from '../data/profileReads';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { Alert } from '../ui/Alert';
@@ -28,7 +28,7 @@ export function PrivacyExportDialog({
   const [picked, setPicked] = useState('');
   const [downloadFailure, setDownloadFailure] = useState<string>();
   const selected = picked || inventory.items[0]?.id || '';
-  const download = useCommand({
+  const download = useSessionMutation({
     send: (agent: string, { signal }) =>
       withOperationDeadline(exportDeadline, { signal }, (request) =>
         client.retainedConversation(owner, agent, request),

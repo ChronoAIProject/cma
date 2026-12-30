@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook } from '@testing-library/react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { useCommand, useConcurrentCommands } from './command';
+import { useSessionMutation, useConcurrentCommands } from './command';
 import { QueryAuthorityEpoch, QueryIdentityReady } from './queryIdentity';
 import { deferred } from './testing/deferred.test-support';
 
@@ -23,7 +23,7 @@ it('deduplicates concurrent submission and reuses the intent key only for retrie
   });
   const filter = { queryKey: ['fixture-resource'] };
   const hook = renderHook(
-    () => useCommand({ send, retry: (failures) => failures === 0, invalidate: [filter] }),
+    () => useSessionMutation({ send, retry: (failures) => failures === 0, invalidate: [filter] }),
     {
       wrapper: ({ children }) => (
         <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
@@ -73,7 +73,7 @@ it('discards a late mutation reply when its authority changes', async () => {
     );
   }
   const hook = renderHook(
-    () => useCommand({ send, invalidate: [{ queryKey: ['fixture-resource'] }] }),
+    () => useSessionMutation({ send, invalidate: [{ queryKey: ['fixture-resource'] }] }),
     { wrapper: Wrapper },
   );
   const before = hook.result.current.run('fixture').catch((error: unknown) => error);
@@ -93,7 +93,7 @@ it('surfaces a command refusal without retrying or invalidating, then runs a new
     .fn<(input: string) => Promise<void>>(async () => undefined)
     .mockRejectedValueOnce(refused);
   const filter = { queryKey: ['fixture-resource'] };
-  const hook = renderHook(() => useCommand({ send, invalidate: [filter] }), {
+  const hook = renderHook(() => useSessionMutation({ send, invalidate: [filter] }), {
     wrapper: ({ children }) => (
       <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
     ),

@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest';
 import { ApiError, ProtocolError, RequestAborted } from '@cma/client';
 import {
   NOW,
-  PROFILE_REF,
   restTransport,
   WIRE_AGENT,
   WIRE_SANDBOX,
@@ -13,9 +12,8 @@ import {
   wireRevision,
   wireSandboxUsage,
 } from '../test/rest';
-import { CreatedResourceReadError, createRestWebClient } from './rest';
+import { createRestWebClient } from './rest';
 import { WorkspaceReadUnavailable } from './rest/workspaceRead';
-import { profileFailure } from '../profiles/failure';
 
 const options = { idempotencyKey: 'command-819' };
 
@@ -381,69 +379,6 @@ describe('public REST web binding', () => {
       { sandboxId: 'sandbox-1', seq: 2, appendedAt: NOW, kind: { type: 'revived' } },
     ]);
   });
-
-  it('creates pinned instances, then reads actual expanded details without inventing counts', async () => {
-    const test = restTransport();
-    const client = createRestWebClient(test.sdk);
-    const selection = { ...PROFILE_REF, digest: 'view-only-digest' };
-    test.reply(WIRE_SANDBOX, 201);
-    test.reply(WIRE_SANDBOX_DETAIL);
-    expect(
-      await client.createSandbox(
-        { sandboxProfile: selection, trustConfirmed: true, commandsDigest: 'digest-1' },
-        options,
-      ),
-    ).toMatchObject({ workspaceCount: 1 });
-    expect(JSON.parse(String(test.fetch.mock.calls[0]?.[1]?.body))).toEqual({
-      sandbox_profile: PROFILE_REF,
-      trust_confirmed: true,
-      commands_digest: 'digest-1',
-    });
-    expect(test.fetch.mock.calls[1]?.[0]).toBe('/api/v1/sandboxes/sandbox-1');
-    expect(new Headers(test.fetch.mock.calls[1]?.[1]?.headers).has('idempotency-key')).toBe(false);
-    test.reply(WIRE_WORKSPACE, 201);
-    test.reply(WIRE_WORKSPACE_DETAIL);
-    expect(
-      await client.createWorkspace('sandbox-1', { workspaceProfile: selection }, options),
-    ).toMatchObject({ worktreeCount: 1 });
-    expect(JSON.parse(String(test.fetch.mock.calls[2]?.[1]?.body))).toEqual({
-      workspace_profile: PROFILE_REF,
-    });
-    test.reply(WIRE_AGENT, 201);
-    await client.createAgent(
-      'workspace-1',
-      { agentProfile: selection, firstMessage: 'Review', title: 'Research' },
-      options,
-    );
-    expect(test.body()).toEqual({
-      agent_profile: PROFILE_REF,
-      first_message: 'Review',
-      title: 'Research',
-    });
-  });
-
-  it.each(['Sandbox', 'Workspace'] as const)(
-    'preserves admitted %s identity if its detail read fails',
-    async (resource) => {
-      const test = restTransport();
-      const client = createRestWebClient(test.sdk);
-      test.reply(resource === 'Sandbox' ? WIRE_SANDBOX : WIRE_WORKSPACE, 201);
-      test.reply({ status: 404, code: 'not_found', detail: 'Read projection is unavailable' }, 404);
-      const result = await (
-        resource === 'Sandbox'
-          ? client.createSandbox({ sandboxProfile: PROFILE_REF }, options)
-          : client.createWorkspace('sandbox-1', { workspaceProfile: PROFILE_REF }, options)
-      ).catch((error: unknown) => error);
-      expect(result).toBeInstanceOf(CreatedResourceReadError);
-      expect(result).toMatchObject({
-        resource,
-        resourceId: `${resource.toLowerCase()}-1`,
-        cause: expect.any(ApiError),
-      });
-      expect(profileFailure(result).uncertain).toBe(true);
-      expect(test.fetch).toHaveBeenCalledTimes(2);
-    },
-  );
 
   it.each(['pauseSandbox', 'reviveSandbox'] as const)(
     'preserves the accepted %s revision without a second request',

@@ -1,4 +1,4 @@
-import { raceWithAbortSignal } from '@cma/client';
+import { CmaError, raceWithAbortSignal } from '@cma/client';
 import type { CmaWebClient } from '../api/client';
 
 export const createAccountMessages = {
@@ -8,9 +8,13 @@ export const createAccountMessages = {
 
 export type CreateAccountFailureKind = keyof typeof createAccountMessages;
 
-export class CreateAccountError extends Error {
+/** The check comes before the request, so nothing was sent. */
+export class CreateAccountError extends CmaError {
   constructor(readonly kind: CreateAccountFailureKind) {
-    super(createAccountMessages[kind]);
+    super(
+      kind === 'account' ? 'AccountChanged' : 'AccountUnconfirmed',
+      createAccountMessages[kind],
+    );
   }
 }
 

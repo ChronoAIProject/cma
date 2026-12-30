@@ -166,10 +166,12 @@ export class LocalStartup {
           ].includes(url.pathname)
         ) {
           if (!this.createdWorkspace) {
-            const created = recorded<Workspace>(
-              'instances-state.json',
-              'state-workspace-parent-paused',
-            );
+            const { name } = request.postDataJSON() as { name?: string };
+            const created = {
+              ...recorded<Workspace>('instances-state.json', 'state-workspace-parent-paused'),
+              ...(name === undefined ? {} : { name }),
+              created_at: new Date().toISOString(),
+            };
             this.creation = created;
             this.createdWorkspace = {
               ...created,

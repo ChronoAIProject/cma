@@ -1,6 +1,5 @@
-import { ApiError } from '@cma/client';
+import { ApiError, retryDelay, serverDelay } from '@cma/client';
 import type { AgentUpdateReason } from '../api/rest/agentUpdateProblem';
-import { readRetryDelay } from './transport/readRetry';
 
 export interface SettingsFailure {
   readonly kind: 'invalid' | 'denied' | 'conflict' | 'unknown_conflict' | 'retry';
@@ -37,14 +36,7 @@ function recordedConflictMessage(error: ApiError): string | undefined {
 
 export function settingsFailure(error: unknown, reading = false): SettingsFailure {
   const status = error instanceof ApiError ? error.status : undefined;
-  const serverDelay = error instanceof ApiError ? error.retryAfterMs : undefined;
-  const retryAfterMs =
-    serverDelay !== undefined &&
-    Number.isSafeInteger(serverDelay) &&
-    serverDelay > 0 &&
-    serverDelay <= 2_147_483_647
-      ? serverDelay
-      : 0;
+  const retryAfterMs = serverDelay(error) ?? 0;
   if (status === 401 || status === 403 || status === 404 || status === 410)
     return {
       kind: 'denied',
@@ -84,7 +76,7 @@ export function settingsFailure(error: unknown, reading = false): SettingsFailur
   if (status === 429)
     return {
       kind: 'retry',
-      retryAfterMs: retryAfterMs || readRetryDelay(error, 1),
+      retryAfterMs: retryAfterMs || retryDelay(error, 1, 'read'),
       message: 'Your changes are kept. Please wait a moment before retrying.',
     };
   return {

@@ -1,4 +1,10 @@
-import { ApiError, raceWithAbortSignal, TransportError } from '@cma/client';
+import {
+  ApiError,
+  raceWithAbortSignal,
+  retryDelay,
+  TransportError,
+  validRetryDelay,
+} from '@cma/client';
 import type { AuthProvider, AuthRetryMetadata, AuthState } from './types';
 import { boundAccountRuntime, registerAccountLifecycle } from '../data/readRuntime';
 import { readOnce, watchRead, type ReadDescriptor, type ReadResult } from '../data/readScheduler';
@@ -36,12 +42,7 @@ export function accountRetryFloor(state: AuthState): number {
     (retry?.kind === 'http' && [429, 502, 503, 504].includes(retry.status)
       ? retry.retryAfterMs
       : undefined);
-  return retryAfterMs !== undefined &&
-    Number.isSafeInteger(retryAfterMs) &&
-    retryAfterMs > 0 &&
-    retryAfterMs <= 2_147_483_647
-    ? retryAfterMs
-    : 0;
+  return validRetryDelay(retryAfterMs) ?? 0;
 }
 
 export function accountServerRetryAt(provider: AccountReader): number | undefined {
@@ -98,8 +99,7 @@ async function performAccountRead(
   const serverDelay = accountRetryFloor(value);
   const now = performance.now();
   const serverFloor = Math.max(latest?.serverFloor ?? 0, serverDelay > 0 ? now + serverDelay : 0);
-  const backoff = Math.min(3000 * 2 ** Math.min(failures - 1, 4), 30000);
-  const floor = now + Math.max(serverDelay, backoff);
+  const floor = now + Math.max(serverDelay, retryDelay(undefined, failures, 'account'));
   const retry =
     latest && latest.floor > floor
       ? { ...latest, failures, serverFloor }

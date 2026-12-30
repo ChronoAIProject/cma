@@ -8,7 +8,6 @@ import {
   botSetupHandoffKey,
   documentCreationRecoveryPrefix,
   documentShareHandoffPrefix,
-  sandboxCreationRecoveryPrefix,
   tabStorage,
   triggerCreateRecoveryPrefix,
 } from '../state/persisted';
@@ -59,22 +58,17 @@ it.each(['this tab', 'another tab'])(
     const requests = [
       triggerCreateRecoveryPrefix + owner,
       documentCreationRecoveryPrefix + JSON.stringify([location.origin, owner]),
-      sandboxCreationRecoveryPrefix + owner,
     ];
     for (const key of requests) tabStorage().setItem(key, 'fixture');
     retainVerifiedTabOwner('other-owner');
     retainVerifiedTabOwner(owner);
-    expect(requests.map((key) => tabStorage().getItem(key))).toEqual([
-      'fixture',
-      'fixture',
-      'fixture',
-    ]);
+    expect(requests.map((key) => tabStorage().getItem(key))).toEqual(['fixture', 'fixture']);
     if (where === 'this tab') clearSignedOutTab();
     else {
       publishSignOutNotice();
       retainVerifiedTabOwner(owner);
     }
-    expect(requests.map((key) => tabStorage().getItem(key))).toEqual([null, null, null]);
+    expect(requests.map((key) => tabStorage().getItem(key))).toEqual([null, null]);
   },
 );
 

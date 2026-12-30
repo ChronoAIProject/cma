@@ -1,7 +1,7 @@
 import type { KeyboardEvent } from 'react';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
-import { useRetryCooldown } from '../ui/useRetryCooldown';
+import { useRetryCooldown } from '../vocabulary/useRetryCooldown';
 import { retrySentence } from '../vocabulary/limits';
 import { useAuth } from './context';
 import type { AuthState } from './types';

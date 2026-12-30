@@ -6,6 +6,10 @@ import { deferred } from '../data/testing/deferred.test-support';
 import type { TreePermissions } from '../shell/Tree';
 import { AGENT_DETAIL, agentClient } from '../test/agent';
 import { sandboxFixture, workspaceFixture } from '../test/hierarchy';
+import { TransportError } from '@cma/client';
+import { useCommand } from '../data/command/useCommand';
+import { createWorkspace } from '../data/workspaces/create';
+import { renderWithQueryClient } from '../test/query';
 import { SandboxPage } from './SandboxPage';
 import { SandboxSections } from './SandboxSections';
 import { DocumentTitleScope, useDocumentTitle } from '../ui/useDocumentTitle';
@@ -73,6 +77,42 @@ it('opens the tab the URL names and keeps the selection in the query', async () 
   fireEvent.click(screen.getByRole('tab', { name: 'Overview' }));
   expect(window.location.pathname).toBe('/sandboxes/sbx_1');
   expect(window.location.search).toBe('');
+});
+
+function Dialog() {
+  const create = useCommand(createWorkspace, 'sbx_1');
+  return <button onClick={() => create.run?.({ source: { type: 'empty' } })}>Send</button>;
+}
+
+it('shows on every tab that it is not clear whether a Workspace was created', async () => {
+  const createInlineWorkspace = vi.fn().mockRejectedValue(new TransportError('No answer'));
+  const client = agentClient({ readSandbox: async () => sandboxFixture(), createInlineWorkspace });
+  const view = (creating: boolean) => (
+    <CmaClientProvider client={client}>
+      <SandboxPage
+        client={client}
+        sandboxId="sbx_1"
+        revision={0}
+        permissions={permissions}
+        busy={false}
+        onAction={vi.fn()}
+        onNavigate={vi.fn()}
+      />
+      {creating ? <Dialog /> : null}
+    </CmaClientProvider>
+  );
+  const { rerender } = renderWithQueryClient(view(true));
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Send' })));
+  expect(createInlineWorkspace).toHaveBeenCalledOnce();
+  rerender(view(false));
+  for (const name of ['Overview', 'Tools & Skills', 'Machine']) {
+    const tab = await screen.findByRole('tab', { name });
+    fireEvent.click(tab);
+    expect(tab).toHaveAttribute('aria-selected', 'true');
+    const question = screen.getByRole('button', { name: 'Check status: New Workspace' });
+    expect(question).toBeVisible();
+    expect(question.closest('[role="tabpanel"]')).toBeNull();
+  }
 });
 
 it('opens Overview for an unknown tab and for a settled Sandbox without one', async () => {

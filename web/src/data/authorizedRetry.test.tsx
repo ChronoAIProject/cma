@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ApiError } from '@cma/client';
 import {
+  clearAuthorizedRetries,
   clearObservedRetryFloor,
   rememberRetryFloor,
   retryFloor,
@@ -231,4 +232,39 @@ it('ignores a cancelled older response after an authority generation change', as
   await act(() => vi.advanceTimersByTimeAsync(20_000));
   expect(first.read).toHaveBeenCalledTimes(2);
   expect(second.read).toHaveBeenCalledTimes(2);
+});
+
+it('keeps the later refusal, the higher failure count and separate scopes', () => {
+  vi.useFakeTimers();
+  const client = new QueryClient();
+  const start = Date.now();
+  const later = { retryAt: start + 20_000, failures: 1, httpStatus: 503, transient: true } as const;
+  expect(rememberRetryFloor(client, 'shared', later)).toBe(start + 20_000);
+  expect(
+    rememberRetryFloor(client, 'shared', { retryAt: start + 5000, failures: 3, httpStatus: 429 }),
+  ).toBe(start + 20_000);
+  expect(
+    rememberRetryFloor(client, 'shared', { retryAt: start + 20_000, failures: 2, httpStatus: 429 }),
+  ).toBe(start + 20_000);
+  expect(retryFloor(client, 'shared')).toEqual({ ...later, failures: 3 });
+  expect(retryFloor(client, 'other')).toBeUndefined();
+  expect(retryFloor(new QueryClient(), 'shared')).toBeUndefined();
+
+  // A passed floor still counts its failures until the next refusal replaces it.
+  vi.advanceTimersByTime(20_000);
+  expect(retryFloor(client, 'shared')?.failures).toBe(3);
+  const next = { retryAt: start + 21_000, failures: 1, httpStatus: 429 };
+  rememberRetryFloor(client, 'shared', next);
+  expect(retryFloor(client, 'shared')).toEqual(next);
+});
+
+it('does not clear a floor before it passes', () => {
+  vi.useFakeTimers();
+  const client = new QueryClient();
+  rememberRetryFloor(client, 'a', { retryAt: Date.now() + 1000, failures: 1, httpStatus: 429 });
+  const floor = retryFloor(client, 'a');
+  clearObservedRetryFloor(client, 'a', floor);
+  expect(retryFloor(client, 'a')).toBe(floor);
+  clearAuthorizedRetries(client);
+  expect(retryFloor(client, 'a')).toBeUndefined();
 });

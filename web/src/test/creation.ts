@@ -2,13 +2,13 @@ import type { CreationClient, CreationProfile } from '../create/client';
 import { fromMarketplace } from '../api/creation';
 import { MARKETPLACE_SANDBOX } from './profiles';
 
-export const CREATION_SANDBOX = fromMarketplace(MARKETPLACE_SANDBOX);
-export const CREATION_AGENT: CreationProfile = {
+const CREATION_SANDBOX = fromMarketplace(MARKETPLACE_SANDBOX);
+const CREATION_AGENT: CreationProfile = {
   ...MARKETPLACE_SANDBOX.resolvedRevisions[1]!,
   requiresConfirmation: false,
   disclosures: [],
 };
-export const CREATION_WORKSPACE: CreationProfile = {
+const CREATION_WORKSPACE: CreationProfile = {
   ...MARKETPLACE_SANDBOX.resolvedRevisions[0]!,
   requiresConfirmation: true,
   disclosures: [{ name: 'Research workspace', commands: ['mkdir -p reports'], environment: [] }],

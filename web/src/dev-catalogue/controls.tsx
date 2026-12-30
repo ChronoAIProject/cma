@@ -42,10 +42,33 @@ function PressButtonExample() {
   const description = useId();
   return (
     <Sample state="Focusable while unavailable">
-      <PressButton aria-disabled="true" aria-describedby={description}>
+      <PressButton held aria-describedby={description}>
         New agent
       </PressButton>
       <p id={description}>Switch to Personal to create an Agent.</p>
+    </Sample>
+  );
+}
+
+function HeldButtonExample() {
+  const description = useId();
+  const [held, setHeld] = useState(false);
+  const [saved, setSaved] = useState(0);
+  return (
+    <Sample state="Held, without losing the focus">
+      <Button
+        held={held}
+        aria-describedby={held ? description : undefined}
+        onClick={() => setSaved((count) => count + 1)}
+      >
+        Save changes
+      </Button>
+      <label>
+        <input type="checkbox" checked={held} onChange={() => setHeld(!held)} /> Check the status
+      </label>
+      <p id={description}>
+        {held ? 'The current status has to be checked first.' : `Saved ${String(saved)} times.`}
+      </p>
     </Sample>
   );
 }
@@ -231,6 +254,7 @@ export const controlExamples: readonly Example[] = [
             Loading…
           </Button>
         </Sample>
+        <HeldButtonExample />
       </>
     ),
   },

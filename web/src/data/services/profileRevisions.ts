@@ -5,7 +5,7 @@ import type { RevisionAction } from '../../services/channelProfileRevision';
 import { channelResponseMatches } from '../../services/channelEvidence';
 import type { Channel } from '../../services/channelTypes';
 import { segment, serviceRequest, ServiceError, type Denied } from '../../services/client';
-import { useCommand } from '../command';
+import { useSessionMutation } from '../command';
 import { useQuerySession } from '../queryIdentity';
 
 export const gateway = new Cmaeg({
@@ -109,7 +109,7 @@ export function useProfileRevisionRead(
 }
 
 export function useProfileRevisionCommand(channel: string) {
-  return useCommand({
+  return useSessionMutation({
     send({ action, allowed }: { action: RevisionAction; allowed: () => boolean }, { signal }) {
       if (!allowed()) return Promise.resolve(undefined);
       return action.kind === 'baseline'

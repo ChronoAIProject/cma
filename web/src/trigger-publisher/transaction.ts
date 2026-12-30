@@ -1,7 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ApiError } from '@cma/client';
 import { CreateAccountError } from '../auth/createAccount';
-import { useCommand } from '../data/command';
+import { useSessionMutation } from '../data/command';
 import { useResourceAuthority } from '../data/resourceQuery';
 import { DesktopSelectionMismatch } from './saveDraft';
 import {
@@ -91,7 +91,7 @@ export function usePublisherCommand<Result, Progress = never>(
   const saved = intents.useIntent(key);
   const restored = retention?.restored;
   const isCurrent = () => committed.current === scope && !session?.aborted;
-  const command = useCommand<PublisherOperation<Result, Progress>, Result>({
+  const command = useSessionMutation<PublisherOperation<Result, Progress>, Result>({
     send: (operation, context) =>
       operation(context, (progress) => {
         if (isCurrent() && !context.signal.aborted) retention?.onProgress(progress);

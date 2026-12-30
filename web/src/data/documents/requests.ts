@@ -4,7 +4,7 @@ import { useMutation } from '@tanstack/react-query';
 import type { CommandOptions } from '../../api/client';
 import type { DocumentsClient } from '../../api/documents';
 import { useQuerySession } from '../queryIdentity';
-import { useCommand } from '../command';
+import { useSessionMutation } from '../command';
 import { useResourceQueryClient } from '../resourceQuery';
 
 /** Keep controls pending through request processing and same-intent recovery. */
@@ -51,7 +51,7 @@ export function useDocumentRequest(client: DocumentsClient, ...scope: (string | 
 }
 
 export function useDocumentCommand<Value>() {
-  const { run } = useCommand<
+  const { run } = useSessionMutation<
     {
       send: (options: CommandOptions) => Promise<Value>;
       signal: AbortSignal;

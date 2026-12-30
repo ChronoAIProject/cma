@@ -1,6 +1,6 @@
 import { fundingActionMessage, type FundingActionMessage } from '../data/fundingActionMessage';
 import { useFundingDispatchGuard } from '../data/useFundingDispatchGuard';
-import { useRetryCooldown } from '../ui/useRetryCooldown';
+import { useRetryCooldown } from '../vocabulary/useRetryCooldown';
 import { refreshSandboxCapacity } from '../sandbox/useSandboxCapacity';
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ProtocolError, SandboxFundingError } from '@cma/client';

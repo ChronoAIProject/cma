@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { createCreationClient, fromMarketplace, fromProfileUse } from './creation';
+import { createCreationClient, fromMarketplace } from './creation';
 import { restTransport, wireProfile, wireRevision } from '../test/rest';
 import { MARKETPLACE_SANDBOX } from '../test/profiles';
 
@@ -54,21 +54,13 @@ it('reads immutable own agent content instead of its mutable draft', async () =>
   expect(profile.revision.content).toMatchObject({ thinkingEffort: 'high' });
 });
 
-it('preserves a Marketplace handoff and refuses identity or trust-digest disagreement', () => {
-  const selection = {
-    kind: 'sandbox' as const,
-    profile: { id: MARKETPLACE_SANDBOX.revision.profileId, revision: 1 },
-    entry: MARKETPLACE_SANDBOX,
-  };
-  const profile = fromProfileUse(selection);
+it('keeps the Marketplace revision and refuses a trust-digest disagreement', () => {
+  const profile = fromMarketplace(MARKETPLACE_SANDBOX);
   expect(profile.revision).toBe(MARKETPLACE_SANDBOX.revision);
   expect(profile.disclosures.map((item) => item.commands)).toEqual([
     ['mkdir -p /home/cma/tools'],
     ['mkdir -p reports'],
   ]);
-  expect(() =>
-    fromProfileUse({ ...selection, profile: { ...selection.profile, revision: 2 } }),
-  ).toThrow('selection changed');
   expect(() =>
     fromMarketplace({
       ...(MARKETPLACE_SANDBOX as Extract<typeof MARKETPLACE_SANDBOX, { kind: 'sandbox' }>),

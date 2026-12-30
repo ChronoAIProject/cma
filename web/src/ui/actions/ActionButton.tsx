@@ -25,7 +25,7 @@ export function ActionButton({
       <Button
         {...props}
         type="button"
-        aria-disabled={!enabled || undefined}
+        held={!enabled}
         aria-busy={action.busy || undefined}
         aria-describedby={description || undefined}
         data-visible-pending={visiblePending || undefined}

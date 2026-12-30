@@ -1,4 +1,4 @@
-import { ApiError } from '@cma/client';
+import { ApiError, serverDelay } from '@cma/client';
 import { hashKey, skipToken, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useId, useState, useSyncExternalStore } from 'react';
 import type { DocumentsClient } from '../../api/documents';
@@ -107,8 +107,8 @@ export function useDocumentQuotaQuery(
           } catch (error) {
             signal.throwIfAborted();
             if (error instanceof ApiError && (error.status === 429 || error.status === 503)) {
-              const delay = error.retryAfterMs ?? 0;
-              if (Number.isSafeInteger(delay) && delay > 0 && delay <= 2_147_483_647) {
+              const delay = serverDelay(error);
+              if (delay !== undefined) {
                 rememberRetryFloor(cache, retryScope, {
                   retryAt: Date.now() + delay,
                   failures: 1,

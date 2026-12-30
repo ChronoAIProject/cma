@@ -128,7 +128,7 @@ export function RiskConfirmation({
             variant={actionEmphasis === 'cancel' ? 'outline' : 'primary'}
             placement="risk__confirm"
             disabled={unavailable && !focusableRefusal}
-            aria-disabled={focusableRefusal || undefined}
+            held={focusableRefusal}
             tabIndex={focusableRefusal ? -1 : undefined}
             onKeyDownCapture={(event) => {
               if ((event.key === ' ' || event.key === 'Enter') && (unavailable || event.repeat)) {

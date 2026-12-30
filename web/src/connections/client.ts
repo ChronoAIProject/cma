@@ -1,19 +1,9 @@
 import { ApiError, retryAfterMilliseconds, type RepositoryScopeRepair } from '@cma/client';
+import type { ConnectionTarget } from '../api/connectionTarget';
+
+export type { ConnectionTarget };
 
 export const subscriptionService = 'cma:codex-subscription';
-
-export type ConnectionTarget =
-  | {
-      readonly type: 'sandbox_profile';
-      readonly profile: { readonly id: string; readonly revision: number };
-    }
-  | { readonly type: 'sandbox' | 'workspace' | 'agent' | 'launch'; readonly id: string }
-  | { readonly type: 'agent_access_request'; readonly id: string }
-  | {
-      readonly type: 'agent_service_access';
-      readonly id: string;
-      readonly services: readonly string[];
-    };
 
 export interface ActiveConnection {
   readonly service_id: string;

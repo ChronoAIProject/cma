@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ApiError, TransportError } from '@cma/client';
 import { useAgentDetailRequest } from '../data/agentDetails/request';
-import { useCommand } from '../data/command';
+import { useSessionMutation } from '../data/command';
 import { fileBase64 } from '../api/agentFiles';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { focusTarget } from '../ui/focus';
@@ -59,7 +59,7 @@ export function DeliverablePreview({
   const bytes = value?.bytes;
   const closeButton = useRef<HTMLButtonElement>(null);
   const readDetail = useAgentDetailRequest(access.agentId);
-  const downloadCommand = useCommand({
+  const downloadCommand = useSessionMutation({
     send: async (_: void, { signal }) => {
       const bytes = await readDetail('deliverable-download', signal, (request) =>
         access.client.downloadAnswerDeliverable(access.agentId, answerId, item, {

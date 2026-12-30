@@ -7,7 +7,7 @@ import {
   type StoredPlatformSettings,
   type ReplaceSettingsRequest,
 } from '@cma/client';
-import { useCommand } from '../data/command';
+import { useSessionMutation } from '../data/command';
 import { Form } from '../ui/Form';
 import { useFocusRecovery } from '../ui/focus/useFocusRecovery';
 import { Button } from '../ui/Button';
@@ -152,7 +152,7 @@ function SettingsEditor({
   });
   const { isDirty, errors: formErrors } = form.formState;
   const draft = useWatch({ control: form.control, name: 'settings' });
-  const command = useCommand({
+  const command = useSessionMutation({
     send: (input: ReplaceSettingsRequest, { signal }) =>
       client.admin.replaceSettings(input, { signal }),
   });

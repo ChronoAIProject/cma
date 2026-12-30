@@ -6,7 +6,7 @@ import { Button } from '../ui/Button';
 import { ActionButton } from '../ui/actions/ActionButton';
 import { useAsyncAction } from '../ui/actions/useAsyncAction';
 import type { ActionOutcome } from '../ui/actions/types';
-import { useCommand } from '../data/command';
+import { useSessionMutation } from '../data/command';
 import { resourceScopeId, useResourceAuthority } from '../data/resourceQuery';
 
 const supported = [
@@ -76,7 +76,7 @@ function PublicationForm({
     },
     [client, id, authority.subject, authority.epoch, authority.session, authority.enabled],
   );
-  const command = useCommand({
+  const command = useSessionMutation({
     send: async (body: PublishAgentArtifactRequest, { signal, idempotencyKey }) => {
       const current = await client.resourceAccess.effective('agent', id, { signal });
       signal.throwIfAborted();

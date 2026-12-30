@@ -1,4 +1,4 @@
-import { useCommand } from '../data/command';
+import { useSessionMutation } from '../data/command';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { useContext, useRef, useState } from 'react';
 import { PageHeader } from '../ui/PageHeader';
@@ -53,7 +53,7 @@ export function BotDetail({
         bot.last_test !== null &&
         bot.last_test.tested_at !== uncertain.before.last_test?.tested_at));
   const unconfirmed = uncertain !== undefined && !confirmed;
-  const command = useCommand({
+  const command = useSessionMutation({
     send: async ({ action, before }: { action: Action; before: Bot }, { signal }) => {
       const options = { signal };
       const result =

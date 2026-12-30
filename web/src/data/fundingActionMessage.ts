@@ -1,3 +1,10 @@
+/** The text for an account that may not start paid work, with the status that the server uses. */
+export function fundingSentence(status: number): string {
+  return status === 402
+    ? 'Your account is restricted. Recheck billing status before trying again.'
+    : 'Billing status is temporarily unavailable. Try again shortly.';
+}
+
 export type FundingActionMessage = {
   readonly kind: 'sandbox-funding-refusal';
   readonly status: number;
@@ -17,7 +24,5 @@ export function fundingActionMessage(
 ) {
   if (typeof message !== 'object') return message;
   if (!enabledScope || message.scope !== enabledScope) return generic[message.action];
-  return message.status === 402
-    ? 'Your account is restricted. Recheck billing status before trying again.'
-    : 'Billing status is temporarily unavailable. Try again shortly.';
+  return fundingSentence(message.status);
 }

@@ -2,6 +2,8 @@ import {
   ApiError,
   ProtocolError,
   isUsageInitialUnavailable,
+  jitteredRetryDelay,
+  waitUntil,
   type UsageInitialProjection,
   type UsageInitialReport,
   type UsageMetricReport,
@@ -15,13 +17,7 @@ import {
   unsupportedLatestRoute,
   type LatestMetricsClient,
 } from '../usage/metrics/latest';
-import { jitteredRetryDelay } from '../usage/metrics/request';
-import {
-  retryUsageRead,
-  waitForUsageRetry as waitForRetry,
-  REPORT_OBSERVATION_MS,
-  UsageObservationLimit,
-} from './retry';
+import { retryUsageRead, REPORT_OBSERVATION_MS, UsageObservationLimit } from './retry';
 import { reportRequest } from '../usage/metrics/reportRequests';
 import { observeUsageView, viewUnavailable } from '../usage/metrics/viewCapability';
 import {
@@ -58,7 +54,7 @@ async function observeInitialPending(
   const id = entry.refreshReportId;
   if (!id || !api.initialReport) throw new ProtocolError('Missing initial report reader');
   while (true) {
-    if (entry.pollAt > Date.now()) await waitForRetry(entry.pollAt - Date.now(), signal);
+    if (entry.pollAt > Date.now()) await waitUntil(entry.pollAt, signal);
     const result: UsageInitialReport = await observeReport<UsageInitialReport>(
       api,
       entry,
@@ -209,7 +205,7 @@ async function observePending(
 ) {
   const id = entry.refreshReportId!;
   while (true) {
-    if (entry.pollAt > Date.now()) await waitForRetry(entry.pollAt - Date.now(), signal);
+    if (entry.pollAt > Date.now()) await waitUntil(entry.pollAt, signal);
     const report = await observeReport(api, entry, signal, (requestSignal) =>
       api.report(id, { signal: requestSignal }),
     );
@@ -247,7 +243,7 @@ async function loadLegacy(
     entry.pending = report;
     entry.refreshing = true;
     notify(entry);
-    if (entry.pollAt > Date.now()) await waitForRetry(entry.pollAt - Date.now(), signal);
+    if (entry.pollAt > Date.now()) await waitUntil(entry.pollAt, signal);
     signal.throwIfAborted();
     if (Date.now() / 1000 >= Number(report.expires_at)) throw new ApiError(410, 'Expired');
     report = await observeReport(api, entry, signal, (requestSignal) =>
@@ -315,7 +311,7 @@ export function startReportLoad(
   const observe = async (signal: AbortSignal) => {
     signal.throwIfAborted();
     // A deliberate retry may start a replacement, but never erase a server floor.
-    if (entry.pollAt > Date.now()) await waitForRetry(entry.pollAt - Date.now(), signal);
+    if (entry.pollAt > Date.now()) await waitUntil(entry.pollAt, signal);
     const latestClient = api as LatestMetricsClient;
     let usedInitial = false;
     let usedLatest = false;

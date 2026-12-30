@@ -32,7 +32,6 @@ export const legacyBotSetupHandoffKey = 'cma:bot-father-draft:v1';
 export const draftCredentialRecoveryPrefix = 'cma:draft-credential-recovery:';
 export const triggerCreateRecoveryPrefix = 'cma:trigger-create:user:';
 export const documentCreationRecoveryPrefix = 'cma:document-creation:';
-export const sandboxCreationRecoveryPrefix = 'cma:sandbox-creation:user:';
 export const recoveryOwnerNoticeKey = 'cma:recovery-owner-notice';
 const openStores = new Map<() => void, string>();
 type Cleanup = 'sign-out' | 'owner-change' | 'refresh-owner-change';
@@ -141,7 +140,6 @@ function clearSessionRecords(reason: Cleanup) {
         (key.startsWith(draftCredentialRecoveryPrefix) ||
           key.startsWith(triggerCreateRecoveryPrefix) ||
           key.startsWith(documentCreationRecoveryPrefix) ||
-          key.startsWith(sandboxCreationRecoveryPrefix) ||
           key === recoveryOwnerNoticeKey)
       )
         continue;
