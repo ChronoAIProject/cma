@@ -1,0 +1,11 @@
+--- a/src/execution_spec.rs
++++ b/src/execution_spec.rs
+@@ -11,7 +11,3 @@
+ ) -> bool {
+-    result == if provisioning_execution_bounds(execution) {
+-        Ok(())
+-    } else {
+-        Err(SandboxModelError::InvalidValue { field: "provisioning.execution" })
+-    }
++    provisioning_execution_bounds(execution) ==> result == Ok(())
+ }

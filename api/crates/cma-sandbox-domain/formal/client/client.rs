@@ -2,6 +2,7 @@ use cma_sandbox_domain::{status::*, SandboxCredentialRefusal, SandboxModelError}
 use vstd::prelude::*;
 
 mod first_message_shape_client;
+mod provisioning_client;
 
 include!("access_audit_client.rs");
 include!("access_services_client.rs");

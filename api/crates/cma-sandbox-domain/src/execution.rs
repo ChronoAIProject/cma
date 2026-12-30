@@ -2,9 +2,16 @@ use serde::{Deserialize, Serialize};
 
 use super::SandboxModelError;
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("execution_spec.rs");
+
 /// Deployment execution policy pinned before a provisioning side effect.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct ProvisioningExecution {
     pub command_timeout_seconds: u64,
     pub total_timeout_seconds: u64,
@@ -12,6 +19,7 @@ pub struct ProvisioningExecution {
 }
 
 impl Default for ProvisioningExecution {
+    // formal: no decision — Construct the fixed provisioning defaults.
     fn default() -> Self {
         Self {
             command_timeout_seconds: 600,
@@ -22,23 +30,49 @@ impl Default for ProvisioningExecution {
 }
 
 impl ProvisioningExecution {
+    #[cfg_attr(verus_keep_ghost, verus_spec(result =>
+        ensures provisioning_execution_valid(*self, result)
+    ))]
     pub fn validate(&self) -> Result<(), SandboxModelError> {
-        if !(1..=600).contains(&self.command_timeout_seconds)
-            || !(self.command_timeout_seconds..=1_800).contains(&self.total_timeout_seconds)
-            || !(1..=1_000).contains(&self.clone_depth)
+        if self.command_timeout_seconds == 0
+            || self.command_timeout_seconds > 600
+            || self.total_timeout_seconds < self.command_timeout_seconds
+            || self.total_timeout_seconds > 1_800
+            || self.clone_depth == 0
+            || self.clone_depth > 1_000
         {
-            return Err(SandboxModelError::invalid_value("provisioning.execution"));
+            return Err(SandboxModelError::InvalidValue {
+                field: "provisioning.execution",
+            });
         }
         Ok(())
     }
 
+    #[cfg_attr(verus_keep_ghost, verus_spec(result =>
+        ensures provisioning_execution_successor(current, next, result)
+    ))]
     pub fn validate_successor(
         current: Option<Self>,
         next: Option<Self>,
     ) -> Result<(), SandboxModelError> {
-        if current.is_some() && current != next {
-            return Err(SandboxModelError::invalid_value("provisioning.execution"));
+        if let Some(current) = current {
+            let Some(next) = next else {
+                return Err(SandboxModelError::InvalidValue {
+                    field: "provisioning.execution",
+                });
+            };
+            if current.command_timeout_seconds != next.command_timeout_seconds
+                || current.total_timeout_seconds != next.total_timeout_seconds
+                || current.clone_depth != next.clone_depth
+            {
+                return Err(SandboxModelError::InvalidValue {
+                    field: "provisioning.execution",
+                });
+            }
         }
-        next.map_or(Ok(()), |execution| execution.validate())
+        match next {
+            Some(execution) => execution.validate(),
+            None => Ok(()),
+        }
     }
 }

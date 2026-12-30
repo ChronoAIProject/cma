@@ -135,7 +135,6 @@ mod credential;
 mod credential_prerequisite;
 mod error;
 mod event;
-mod execution;
 mod failed_provision;
 mod first_message;
 mod first_message_dispatch;
@@ -429,7 +428,8 @@ pub use workspace_service::{
 };
 pub use workspace_work::{WorkspaceWorkLease, WorkspaceWorkState};
 pub use worktree::Worktree;
-pub use {error::SandboxModelError, execution::ProvisioningExecution};
+pub use cma_sandbox_domain::execution::ProvisioningExecution;
+pub use error::SandboxModelError;
 pub use {pending_approvals::PendingAgentApprovals, provision::*};
 #[cfg(test)]
 mod agent_model_tests;

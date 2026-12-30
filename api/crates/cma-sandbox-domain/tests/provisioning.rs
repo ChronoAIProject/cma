@@ -1,6 +1,6 @@
-use layer2_core::sandbox::{
-    CreateInlineWorkspace, InlineWorkspaceSource, ProvisioningExecution, SandboxModelError,
-};
+use cma_sandbox_domain::execution::ProvisioningExecution;
+use cma_sandbox_domain::inline_workspace::{CreateInlineWorkspace, InlineWorkspaceSource};
+use cma_sandbox_domain::SandboxModelError;
 use serde_json::{from_value, json, to_value};
 
 #[test]

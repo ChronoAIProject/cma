@@ -179,3 +179,21 @@ fn historical_const_exports_and_metrics_aliases_stay_interoperable() {
     ];
     assert_eq!(query.filters.statuses, expected_statuses);
 }
+
+#[test]
+fn provisioning_paths_reexport_the_exact_domain_types() {
+    use cma_sandbox_domain::{
+        execution::ProvisioningExecution,
+        inline_workspace::{CreateInlineWorkspace, InlineWorkspaceSource},
+    };
+    let _: sandbox::ProvisioningExecution = ProvisioningExecution::default();
+    let request: sandbox::CreateInlineWorkspace = CreateInlineWorkspace {
+        source: InlineWorkspaceSource::Empty,
+        name: None,
+    };
+    let _: sandbox::InlineWorkspaceSource = request.source;
+    same(
+        sandbox::ProvisioningExecution::validate_successor,
+        ProvisioningExecution::validate_successor,
+    );
+}

@@ -26,6 +26,28 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Define the pinned provisioning execution limits and the inline Workspace request."
+items = [
+    "execution",
+    "execution::ProvisioningExecution",
+    "execution::ProvisioningExecution::clone_depth",
+    "execution::ProvisioningExecution::command_timeout_seconds",
+    "execution::ProvisioningExecution::total_timeout_seconds",
+    "execution::ProvisioningExecution::validate",
+    "execution::ProvisioningExecution::validate_successor",
+    "inline_workspace",
+    "inline_workspace::CreateInlineWorkspace",
+    "inline_workspace::CreateInlineWorkspace::name",
+    "inline_workspace::CreateInlineWorkspace::source",
+    "inline_workspace::InlineWorkspaceSource",
+    "inline_workspace::InlineWorkspaceSource::Empty",
+    "inline_workspace::InlineWorkspaceSource::GitRepository",
+    "inline_workspace::InlineWorkspaceSource::GitRepository::reference",
+    "inline_workspace::InlineWorkspaceSource::GitRepository::url",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Decide when a retained Home Backup is due for expiry and classify validated orphan observations."
 items = [
     "backup_retention",
