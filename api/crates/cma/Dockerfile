@@ -114,6 +114,8 @@ COPY api/ ./
 ARG TARGETARCH
 ARG CHRONO_BUILD=development
 ARG CHRONO_BUILD_SHA=development
+ARG AM_BUILD_TIMING=0
+ARG AM_BUILD_UNITS=256
 # Archived source can predate restored Cargo fingerprints. Rebuild workspace
 # artifacts, retaining Rust's incremental state for its source checks.
 RUN --mount=type=cache,id=cma-api-registry,target=/usr/local/cargo/registry,sharing=locked \
@@ -123,10 +125,18 @@ RUN --mount=type=cache,id=cma-api-registry,target=/usr/local/cargo/registry,shar
     && if test -d target/release/incremental; then rm -rf target/release-incremental; mv target/release/incremental target/release-incremental; fi \
     && cargo clean --release --workspace --locked \
     && if test -d target/release-incremental; then mkdir -p target/release; rm -rf target/release/incremental; mv target/release-incremental target/release/incremental; fi \
+    && set -- \
+    && if [ "$AM_BUILD_TIMING" = 1 ]; then \
+        mkdir /tmp/am-measure; \
+        install -m 755 crates/cma/measure.sh /tmp/am-measure/rustc; \
+        ln -s rustc /tmp/am-measure/cc; \
+        export RUSTC_WRAPPER=/tmp/am-measure/rustc; \
+        set -- --config 'profile.release.package.cma.strip="symbols"'; \
+    fi \
     && CARGO_INCREMENTAL=1 CHRONO_BUILD="${CHRONO_BUILD}" \
     CHRONO_BUILD_SHA="${CHRONO_BUILD_SHA}" \
     cargo build --release --locked --bin cma \
-      --config profile.release.package.cma.codegen-units=256 \
+      --config "profile.release.package.cma.codegen-units=$AM_BUILD_UNITS" "$@" \
     && mkdir /out \
     && cp /build/target/release/cma /out/cma
 # Transfer incremental state only; dependency objects come from the chef layer.
@@ -160,7 +170,9 @@ for crate in target/release/incremental/*; do
 done
 CACHE_TRIM
 # Strip only the shipped ELF, leaving Cargo cache artifacts intact.
-RUN --network=none strip --strip-all /out/cma
+RUN --network=none if [ "$AM_BUILD_TIMING" = 1 ]; then echo "AM bytes before strip=$(wc -c </out/cma)"; fi \
+    && strip --strip-all /out/cma \
+    && if [ "$AM_BUILD_TIMING" = 1 ]; then echo "AM bytes after strip=$(wc -c </out/cma)"; fi
 
 # Exercise the actual API's mimalloc before the runtime can copy its ELF.
 # Static musl/linker metadata does not establish bounded allocator retention.
