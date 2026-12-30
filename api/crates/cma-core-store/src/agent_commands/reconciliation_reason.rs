@@ -5,8 +5,11 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("reconciliation_reason_spec.rs");
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub(super) const STOP_RUNTIME_REPLACED: &str = "stop_response_runtime_replaced";
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub(super) const STOP_TURN_CHANGED: &str = "stop_response_turn_changed";
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub(super) const STOP_SOURCE_SETTLED: &str = "stop_response_source_settled";
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
