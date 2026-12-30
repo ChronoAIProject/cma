@@ -1,6 +1,7 @@
 use super::super::tests::{json_response, listener, read_request};
 use super::*;
 use crate::owner_protocol::{scope, test_support::TestAuthority, ReceiverRevocation};
+use cma_sandbox_contract::owner_protocol::TransportAuthority as _;
 use tokio::io::AsyncWriteExt;
 
 #[tokio::test]

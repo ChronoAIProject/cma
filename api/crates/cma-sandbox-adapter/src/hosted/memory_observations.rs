@@ -341,6 +341,7 @@ mod tests {
     use super::*;
     use crate::owner_protocol::{scope, test_support::TestAuthority};
     use crate::{AgentOpenRequest, ConversationSendOutcome, RuntimeOptions, SandboxAdapter};
+    use cma_sandbox_contract::owner_protocol::TransportAuthority as _;
 
     #[tokio::test]
     async fn v4_hosted_receiver_observes_prompt_acceptance_before_losing_acknowledgement() {
