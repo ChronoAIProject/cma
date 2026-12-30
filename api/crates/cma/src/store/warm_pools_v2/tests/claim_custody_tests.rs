@@ -13,7 +13,7 @@ use layer2_core::{
     warm_pool::{
         pool_shard_id, PoolOpKind, PoolOpLease, WarmPoolMode, WarmPoolStatus, WarmPoolTarget,
     },
-    OutboxStatus, SubjectId,
+    OutboxStatus, SandboxId, SubjectId,
 };
 use mongodb::{
     bson::{doc, Document},
@@ -35,7 +35,7 @@ use crate::store::{
     },
     warm_pools_v2::{
         documents::encode_target, ClaimGuardReceipt, MongoWarmPoolV2Store, Op1BClaimGuardInput,
-        WarmPoolTargetDoc, WarmPoolV2Store as _, WarmPoolV2StoreError,
+        PreparedRefillGuardInput, WarmPoolTargetDoc, WarmPoolV2Store as _, WarmPoolV2StoreError,
     },
 };
 
@@ -217,6 +217,121 @@ async fn settle_cleanup(
         .settle_pool_claim_cleanup_tx(&token, &receipt.claim_key, &evidence, now + 1)
         .await
         .unwrap()
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn draining_claim_diagnostic_reads_only_exact_pool_guards_with_a_limit() {
+    let (db, store) = open_migrated_test_db("wp2_drain_claim_diagnostic").await;
+    seed_pool(&db).await;
+    let ctx = create_ctx("sbx-diagnostic-provision");
+    insert_create(&db, &ctx, Some(cold_allocation_dispatch(&ctx).unwrap())).await;
+    let provision = store
+        .tx_select_pool_and_guard_claim(&claim(&ctx))
+        .await
+        .unwrap();
+    let refill = store
+        .tx_select_pool_for_prepared_refill(&PreparedRefillGuardInput {
+            sandbox_id: SandboxId::new("sbx-diagnostic-refill"),
+            op_id: "refill-fixture".into(),
+            op_fence: 1,
+            generation: 1,
+            pool_id: POOL.into(),
+            now_ms: now_ms(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        store
+            .tx_activate_pool_claim_cleanup_on_abort(&provision.debt_key, None, now_ms())
+            .await
+            .unwrap(),
+        GuardOutcome::Applied(OutboxStatus::Pending)
+    );
+    let guards = db.collection::<Document>(OUTBOX_DEBTS);
+    // Set one recorded outcome as the worker could have left it. Match the
+    // known error token without carrying any free-form Mongo error into logs.
+    guards
+        .update_one(
+            doc! {"_id": &provision.debt_key},
+            doc! {"$set": {"status": "dead_letter", "last_error": "authority_mismatch"}},
+        )
+        .await
+        .unwrap();
+    let rows = store.pending_claim_diagnostics(POOL).await.unwrap();
+    assert_eq!(rows.len(), 2);
+    let provisioning = rows
+        .iter()
+        .find(|row| row.guard_id == provision.debt_key)
+        .unwrap();
+    assert_eq!(provisioning.origin_operation_kind, "provision_sandbox");
+    assert_eq!(provisioning.cleanup_outcome, "dead_letter");
+    assert_eq!(provisioning.cleanup_error, Some("authority_mismatch"));
+    let prepared = rows
+        .iter()
+        .find(|row| row.guard_id == refill.debt_key)
+        .unwrap();
+    assert_eq!(prepared.origin_operation_kind, "prepared_refill");
+    assert_eq!(prepared.cleanup_outcome, "guard_pending");
+    assert_eq!(prepared.cleanup_error, None);
+
+    // A deterministic guard ID alone cannot attribute a foreign pool or claim.
+    guards
+        .update_one(
+            doc! {"_id": &refill.debt_key},
+            doc! {"$set": {"payload.pool_id": "different-pool"}},
+        )
+        .await
+        .unwrap();
+    let rows = store.pending_claim_diagnostics(POOL).await.unwrap();
+    let missing = rows
+        .iter()
+        .find(|row| row.guard_id == refill.debt_key)
+        .unwrap();
+    assert_eq!(missing.cleanup_outcome, "guard_missing");
+    assert_eq!(missing.origin_operation_kind, "unknown");
+    assert!(store
+        .pending_claim_diagnostics("different-pool")
+        .await
+        .unwrap()
+        .is_empty());
+    guards
+        .update_one(
+            doc! {"_id": &refill.debt_key},
+            doc! {"$set": {"payload.pool_id": POOL, "payload.claim_key": &provision.claim_key}},
+        )
+        .await
+        .unwrap();
+    let rows = store.pending_claim_diagnostics(POOL).await.unwrap();
+    let mismatch = rows
+        .iter()
+        .find(|row| row.guard_id == refill.debt_key)
+        .unwrap();
+    assert_eq!(mismatch.cleanup_outcome, "guard_mismatch");
+    assert_eq!(mismatch.origin_operation_kind, "unknown");
+    assert_eq!(active_claims(&store).await, 2);
+    assert_eq!(leases(&db).await, 2);
+
+    for index in 0..7 {
+        store
+            .tx_select_pool_for_prepared_refill(&PreparedRefillGuardInput {
+                sandbox_id: SandboxId::new(format!("sbx-diagnostic-{index}")),
+                op_id: "refill-fixture".into(),
+                op_fence: 1,
+                generation: 1,
+                pool_id: POOL.into(),
+                now_ms: now_ms(),
+            })
+            .await
+            .unwrap();
+    }
+    assert_eq!(
+        store.pending_claim_diagnostics(POOL).await.unwrap().len(),
+        8
+    );
+    assert_eq!(active_claims(&store).await, 9);
+    assert_eq!(leases(&db).await, 9);
+    db.drop().await.unwrap();
 }
 
 #[tokio::test]
