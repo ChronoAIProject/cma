@@ -1,0 +1,7 @@
+--- a/src/conversation_interrupt_timing/rules_spec.rs
++++ b/src/conversation_interrupt_timing/rules_spec.rs
+@@ -19,3 +19,3 @@
+         &&& result.1.is_some() == timed
+-        &&& (timed ==> result.1 == claim && result.0@ == "agent_interrupt"@)
++        &&& (timed ==> result.1 == claim)
+         &&& (!timed ==> result.0@ == "agent_conversation"@)

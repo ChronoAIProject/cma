@@ -6,6 +6,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+async-trait.workspace = true
 cma-kit-mongo = { path = "../cma-kit-mongo" }
 futures-util.workspace = true
 layer2-core.workspace = true

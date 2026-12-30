@@ -98,9 +98,19 @@ pub(in crate::store) fn reopened_stream(
         .map(|output| output.stream_id))
 }
 
-mod published_text;
-
-pub(in crate::store) use published_text::finish_published_text;
+pub(in crate::store) fn finish_published_text(
+    row: &Document,
+    current: &Agent,
+    next: &mut Agent,
+    logs: &mut Vec<AgentLogEntry>,
+) -> Result<(), SandboxStoreError> {
+    cma_core_store::conversation_terminal_text::finish_published_text(
+        || read(row),
+        current,
+        next,
+        logs,
+    )
+}
 
 pub(super) async fn load(
     store: &MongoSandboxStore,
