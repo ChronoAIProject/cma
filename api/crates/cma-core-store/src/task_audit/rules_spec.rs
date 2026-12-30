@@ -46,4 +46,16 @@ verus! {
         incomplete <==> count > 0
             && result@ != "unfinished"@ && result@ != "verified_terminal"@ && result@ != "receipt_terminal"@
     }
+
+    pub open spec fn audit_sample_deadline_rule(seconds: u64) -> bool {
+        seconds == 10
+    }
+
+    pub open spec fn audit_sample_outcome_rule<T>(
+        observed: Option<Result<T, &'static str>>, sample: AuditSample<T>,
+    ) -> bool {
+        &&& observed matches Some(Ok(value)) ==> sample.outcome@ == "success"@ && sample.result == Ok(value)
+        &&& observed matches Some(Err(error)) ==> sample.outcome@ == error@ && sample.result == Err(error)
+        &&& observed.is_none() ==> sample.outcome@ == "timeout"@ && sample.result == Err("timeout")
+    }
 }
