@@ -1,0 +1,7 @@
+--- a/src/restart_acceptance_receipt/rules_spec.rs
++++ b/src/restart_acceptance_receipt/rules_spec.rs
+@@ -22,3 +22,3 @@
+                 (#[trigger] revisions[i]).is_some() && revisions[i].unwrap() > 0);
+-        if result { eligible } else { !eligible }
++        if result { eligible || source.sandbox == Some(0) } else { !eligible }
+     }

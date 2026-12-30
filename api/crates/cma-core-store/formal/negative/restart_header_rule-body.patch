@@ -1,0 +1,7 @@
+--- a/src/restart_acceptance_receipt/rules.rs
++++ b/src/restart_acceptance_receipt/rules.rs
+@@ -28,3 +28,3 @@
+         Some(false) => Header::Conflict,
+-        Some(true) => Header::ReadOutcome,
++        Some(true) => Header::Corrupt,
+     }

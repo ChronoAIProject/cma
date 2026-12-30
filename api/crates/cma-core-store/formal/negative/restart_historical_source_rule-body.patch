@@ -1,0 +1,7 @@
+--- a/src/restart_acceptance_receipt/rules.rs
++++ b/src/restart_acceptance_receipt/rules.rs
+@@ -54,3 +54,3 @@
+ pub fn historical_source(source: HistoricalSource) -> bool {
+-    source.fields == 7
++    source.fields == 6
+         && source.conversation
