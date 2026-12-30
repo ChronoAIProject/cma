@@ -63,7 +63,7 @@ impl DocumentService {
         self
     }
 
-    // formal: blocked — The DocumentStore::tombstone and DocumentStore::delete futures supply the replay and revision-fenced outcomes. delete_admission and deletion_revision decide the new-delete path. delete_outcome and lost_delete distinguish an applied delete, replay and a missing receipt.
+    // formal: blocked — The DocumentStore::tombstone and DocumentStore::delete futures supply the replay and revision-fenced outcomes. deletion_id validates the requested ID. delete_admission and deletion_revision decide the new-delete path. deletion_owner_read reserves the extra lookup for NotFound. delete_outcome and lost_delete distinguish an applied delete, replay and a missing receipt.
     pub async fn delete(
         &self,
         caller: &Caller,
@@ -74,25 +74,18 @@ impl DocumentService {
         principal(caller)?;
         operation_key(key)?;
         self.require_account_available(&caller.subject).await?;
-        if !valid_id(id, "doc_") {
-            return Err(DocumentError::NotFound);
-        }
+        crate::rules::deletion_id(id.as_bytes())?;
         let owner = caller.subject.as_str();
         let existing = self.store.tombstone(id).await?;
         if let Some(tombstone) = crate::rules::delete_admission(existing, self.deletion_enabled)? {
             return tombstone.replay(owner, key, expected_revision);
         }
-        let record = match self.owner(caller, id).await {
-            Ok(record) => record,
-            Err(DocumentError::NotFound) => {
-                return self
-                    .store
-                    .tombstone(id)
-                    .await?
-                    .ok_or(DocumentError::NotFound)?
-                    .replay(owner, key, expected_revision);
+        let record = match crate::rules::deletion_owner_read(self.owner(caller, id).await)? {
+            Some(record) => record,
+            None => {
+                let tombstone = crate::rules::required_tombstone(self.store.tombstone(id).await?)?;
+                return tombstone.replay(owner, key, expected_revision);
             }
-            Err(error) => return Err(error),
         };
         let revision =
             crate::rules::deletion_revision(record.metadata.revision, expected_revision)?;

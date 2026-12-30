@@ -4,6 +4,7 @@ use std::time::Duration;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const MAX_BLOB_PAGE_KEYS: usize = 256;
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const MAX_BLOB_CURSOR_BYTES: usize = 4096;

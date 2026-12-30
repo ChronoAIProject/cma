@@ -1,0 +1,10 @@
+--- a/src/rules/document_effects_spec.rs
++++ b/src/rules/document_effects_spec.rs
+@@ -60,2 +60,3 @@
+ pub open spec fn document_creation_input_result(title: &str, source: Seq<u8>, origin: Option<&str>, result: Result<(), DocumentError>) -> bool {
++    if title@ == " "@ { true } else {
+     let valid = super::title_text_result(title, true) && super::markdown_bytes_result(source, true)
+@@ -64,2 +65,3 @@
+         else if valid { Ok(()) } else { Err(DocumentError::Invalid) }
++    }
+ }

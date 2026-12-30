@@ -10,6 +10,18 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tokio::sync::Mutex;
 
+#[tokio::test(start_paused = true)]
+async fn expired_storage_budget_is_not_retryable() {
+    let now = Instant::now();
+    let step = Duration::from_millis(1);
+    assert!(ensure_budget(now + step).is_ok());
+    for deadline in [now, now - step] {
+        let failure = ensure_budget(deadline).unwrap_err();
+        assert_eq!(failure.error, DocumentError::Unavailable);
+        assert!(!failure.retryable);
+    }
+}
+
 #[derive(Default)]
 struct Probe {
     issued: AtomicUsize,
