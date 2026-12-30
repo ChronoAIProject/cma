@@ -12,7 +12,7 @@ use layer2_core::{
     DEFAULT_AGENT_PROFILE_ID, DEFAULT_PROFILE_REVISION, DEFAULT_SANDBOX_PROFILE_ID,
     DEFAULT_WORKSPACE_PROFILE_ID,
 };
-use mongodb::bson::{doc, Bson, Document};
+use mongodb::bson::{doc, Document};
 use mongodb::Collection;
 use serde::de::DeserializeOwned;
 
@@ -20,8 +20,12 @@ use super::profile_documents::revision_document;
 use super::sandbox_mongo::{read_record, require_version, MongoProfileStore};
 use super::{agent_profiles, sandbox_profiles, workspace_profiles};
 
+mod metadata;
+use metadata::{
+    default_publication_matches, default_revision_matches, published_profile, SEEDED_AT,
+};
+
 pub(super) const SYSTEM_OWNER: &str = "system";
-const SEEDED_AT: &str = "2026-09-05T00:00:00Z";
 const DEFAULT_MAX_WORKSPACES: u8 = 4;
 const DEFAULT_MAX_AGENTS_PER_WORKSPACE: u8 = 4;
 
@@ -321,12 +325,6 @@ fn profile_store_error(error: ProfileStoreError) -> StoreError {
     }
 }
 
-fn published_profile(mut document: Document) -> Document {
-    document.insert("last_revision", i64::from(DEFAULT_PROFILE_REVISION));
-    document.insert("latest_published_at", SEEDED_AT);
-    document
-}
-
 async fn insert_if_absent(
     database: &mongodb::Database,
     collection: &Collection<Document>,
@@ -363,11 +361,7 @@ async fn verify_profile<T: PartialEq + DeserializeOwned>(
     contain_documents: bool,
 ) -> Result<bool, StoreError> {
     let document = required_document(collection, id).await?;
-    let publication_matches = document
-        .get_i64("last_revision")
-        .is_ok_and(|revision| revision == i64::from(DEFAULT_PROFILE_REVISION))
-        && document.get("latest_published_at") == Some(&Bson::String(SEEDED_AT.into()));
-    if !publication_matches {
+    if !default_publication_matches(&document) {
         if contain_documents {
             return hold_default_metadata(collection, &document, |record| {
                 default_profile_matches(record, expected, usage)
@@ -407,13 +401,7 @@ async fn verify_revision<T: PartialEq + DeserializeOwned>(
 ) -> Result<bool, StoreError> {
     let id = format!("{profile_id}:{DEFAULT_PROFILE_REVISION:010}");
     let document = required_document(collection, &id).await?;
-    if document.get_str("profile_id").ok() != Some(profile_id)
-        || !super::sandbox_mongo::i64_field_matches(
-            &document,
-            "revision",
-            i64::from(DEFAULT_PROFILE_REVISION),
-        )
-    {
+    if !default_revision_matches(&document, profile_id) {
         if contain_documents {
             return hold_default_metadata(collection, &document, |record: T| &record == expected);
         }
