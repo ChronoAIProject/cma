@@ -30,6 +30,8 @@ mod backfill;
 mod diagnostic_totals;
 #[path = "boundary/explain_plan.rs"]
 mod explain_plan;
+#[path = "boundary/isolation.rs"]
+mod isolation;
 #[path = "boundary/migration_contract.rs"]
 mod migration_contract;
 #[path = "boundary/point_read.rs"]
