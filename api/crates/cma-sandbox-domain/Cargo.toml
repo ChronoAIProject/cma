@@ -4967,3 +4967,42 @@ items = [
     "agent_transition::AgentTransitionStamp::Stopped",
     "agent_transition::AgentTransitionStamp::Deleted",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Project the original Agent log row, terminal turn and retained conversation events for title and answer readers."
+items = [
+    "agent_log_records::AgentLogKind::conversation_log_event",
+    "agent_log_records::AgentLogKind::terminal_turn",
+    "agent_log_records::AgentLogKind::breaks_answer_turn",
+    "agent_log_records::AgentLogEntry::row_source",
+    "agent_log_records::AgentLogRowSource",
+    "agent_log_records::AgentLogRowSource::agent_id",
+    "agent_log_records::AgentLogRowSource::sequence",
+    "agent_log_records::AgentLogRowSource::appended_at",
+    "agent_log_records::AgentLogTerminalTurn",
+    "agent_log_records::AgentLogTerminalTurn::kind",
+    "agent_log_records::AgentLogTerminalTurn::sequence",
+    "agent_log_records::AgentLogTerminalKind",
+    "agent_log_records::AgentLogTerminalKind::Completed",
+    "agent_log_records::AgentLogTerminalKind::Interrupted",
+    "agent_log_records::AgentLogTerminalKind::Failed",
+    "agent_log_records::ConversationLogEvent",
+    "agent_log_records::ConversationLogEvent::Created",
+    "agent_log_records::ConversationLogEvent::ConversationOpened",
+    "agent_log_records::ConversationLogEvent::RuntimeGenerationRetired",
+    "agent_log_records::ConversationLogEvent::ConversationGap",
+    "agent_log_records::ConversationLogEvent::Other",
+    "agent_log_records::ConversationLogEvent::Start",
+    "agent_log_records::ConversationLogEvent::Owner",
+    "agent_log_records::ConversationLogEvent::Assistant",
+    "agent_log_records::ConversationLogEvent::Complete",
+    "agent_log_records::ConversationLogEvent::Failed",
+    "agent_log_records::ConversationLogEvent::Interrupted",
+    "agent_log_records::ConversationLogEvent::Start::0",
+    "agent_log_records::ConversationLogEvent::Owner::0",
+    "agent_log_records::ConversationLogEvent::Assistant::0",
+    "agent_log_records::ConversationLogEvent::Complete::0",
+    "agent_log_records::ConversationLogEvent::Failed::0",
+    "agent_log_records::ConversationLogEvent::Interrupted::0",
+]

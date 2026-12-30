@@ -1,0 +1,6 @@
+--- a/src/agent_log_records_spec.rs
++++ b/src/agent_log_records_spec.rs
+@@ -21,3 +21,2 @@
+     source.agent_id.0@ == entry.agent_id.0@
+-        && source.sequence == entry.seq
+         && source.appended_at@ == entry.appended_at@

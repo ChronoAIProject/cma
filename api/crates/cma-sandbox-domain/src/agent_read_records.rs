@@ -113,7 +113,8 @@ pub struct AgentResourceReading {
     pub reading: SandboxResourceReading,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
 pub struct AgentUpdateOutcome {
     pub appended: Vec<AgentLogEntry>,
     pub turn_closed: bool,

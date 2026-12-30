@@ -1,0 +1,7 @@
+--- a/src/agent_log_records.rs
++++ b/src/agent_log_records.rs
+@@ -294,3 +294,3 @@
+             Self::TurnCompleted { turn_sequence } => (AgentLogTerminalKind::Completed, *turn_sequence),
+-            Self::TurnInterrupted { turn_sequence } => (AgentLogTerminalKind::Interrupted, *turn_sequence),
++            Self::TurnInterrupted { turn_sequence } => (AgentLogTerminalKind::Failed, *turn_sequence),
+             Self::TurnFailed { turn_sequence, .. } => (AgentLogTerminalKind::Failed, *turn_sequence),

@@ -1,5 +1,10 @@
 use serde::{Deserialize, Serialize};
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("agent_log_records_spec.rs");
+
 use cma_conversation_types::sandbox::AgentOperationKind;
 use cma_types::ids::{AgentCommandId, AgentId, WorkspaceId, WorktreeId};
 
@@ -11,37 +16,47 @@ use crate::lease::MajorOpKind;
 use crate::status::AgentStatus;
 use crate::typed_failure::TypedFailure;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct RecordedToolOutput {
     pub text: String,
     pub truncated: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct AgentPlanStep {
     pub title: String,
     pub status: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct AgentConfigOption {
     pub id: String,
     pub name: String,
     pub kind: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct AgentAvailableCommand {
     pub name: String,
     pub description: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(rename_all = "snake_case"))]
 pub enum ExternalApprovalResolution {
     Approved,
     Denied,
@@ -51,9 +66,11 @@ pub enum ExternalApprovalResolution {
     Cancelled,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
-pub enum AgentLogKind {
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(tag = "type", rename_all = "snake_case", deny_unknown_fields))]
+pub enum AgentLogKind<HistoricalPayload = serde_json::Value> {
     Created {
         workspace_id: WorkspaceId,
         worktree_id: WorktreeId,
@@ -88,9 +105,9 @@ pub enum AgentLogKind {
         turn_sequence: u64,
         /// Exact owner-selected runtime model fenced with this turn. Absent on
         /// legacy records; an empty value explicitly delegates to runtime default.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(not(verus_keep_ghost), serde(default, skip_serializing_if = "Option::is_none"))]
         model: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(not(verus_keep_ghost), serde(default, skip_serializing_if = "Option::is_none"))]
         origin_key: Option<String>,
     },
     TurnMetadataSet {
@@ -128,9 +145,9 @@ pub enum AgentLogKind {
     ToolCallUpdated {
         call_id: String,
         status: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(not(verus_keep_ghost), serde(default, skip_serializing_if = "Option::is_none"))]
         title: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(not(verus_keep_ghost), serde(default, skip_serializing_if = "Option::is_none"))]
         output: Option<RecordedToolOutput>,
     },
     ToolOutputReported {
@@ -143,11 +160,11 @@ pub enum AgentLogKind {
     },
     ApprovalRequested {
         approval_id: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(not(verus_keep_ghost), serde(default, skip_serializing_if = "Option::is_none"))]
         action: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(not(verus_keep_ghost), serde(default, skip_serializing_if = "Option::is_none"))]
         detail: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(not(verus_keep_ghost), serde(default, skip_serializing_if = "Option::is_none"))]
         runtime_locator: Option<String>,
     },
     ApprovalResolved {
@@ -178,7 +195,7 @@ pub enum AgentLogKind {
         input_tokens: u64,
         output_tokens: u64,
         context_used: u64,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(not(verus_keep_ghost), serde(default, skip_serializing_if = "Option::is_none"))]
         context_window: Option<u64>,
     },
     RuntimeMetadataChanged {
@@ -210,9 +227,9 @@ pub enum AgentLogKind {
     },
     SignInRequired {
         url: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(not(verus_keep_ghost), serde(default, skip_serializing_if = "Option::is_none"))]
         code: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(not(verus_keep_ghost), serde(default, skip_serializing_if = "Option::is_none"))]
         message: Option<String>,
     },
     StatusChanged {
@@ -232,17 +249,19 @@ pub enum AgentLogKind {
     },
     Deleted,
     /// Retained wire evidence validated by the persistence reader.
-    #[serde(untagged, skip_deserializing)]
+    #[cfg_attr(not(verus_keep_ghost), serde(untagged, skip_deserializing))]
     Historical {
-        #[serde(flatten)]
-        payload: serde_json::Value,
-        #[serde(skip)]
+        #[cfg_attr(not(verus_keep_ghost), serde(flatten))]
+        payload: HistoricalPayload,
+        #[cfg_attr(not(verus_keep_ghost), serde(skip))]
         preparation_failure: Option<(AgentPreparationStage, TypedFailure)>,
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(rename_all = "snake_case"))]
 pub enum AgentPreparationStage {
     WaitForWorkspace,
     AddWorktree,
@@ -250,6 +269,35 @@ pub enum AgentPreparationStage {
     InstallSkill,
     OpenConversation,
     PublishReady,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentLogTerminalKind {
+    Completed,
+    Interrupted,
+    Failed,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AgentLogTerminalTurn {
+    pub kind: AgentLogTerminalKind,
+    pub sequence: u64,
+}
+
+impl<HistoricalPayload> AgentLogKind<HistoricalPayload> {
+    // Rule — Only terminal turn rows carry terminal-turn evidence for their original named turn.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures terminal_turn_rule(self, result)))]
+    pub fn terminal_turn(&self) -> Option<AgentLogTerminalTurn> {
+        let (kind, sequence) = match self {
+            Self::TurnCompleted { turn_sequence } => (AgentLogTerminalKind::Completed, *turn_sequence),
+            Self::TurnInterrupted { turn_sequence } => (AgentLogTerminalKind::Interrupted, *turn_sequence),
+            Self::TurnFailed { turn_sequence, .. } => (AgentLogTerminalKind::Failed, *turn_sequence),
+            _ => return None,
+        };
+        Some(AgentLogTerminalTurn { kind, sequence })
+    }
 }
 
 impl AgentPreparationStage {
@@ -262,6 +310,62 @@ impl AgentPreparationStage {
             Self::OpenConversation => "opening the Agent conversation",
             Self::PublishReady => "publishing Agent readiness",
         }
+    }
+}
+
+/// Borrow the exact evidence used by the retained title transcript and answer readers.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConversationLogEvent<'a> {
+    Created,
+    ConversationOpened,
+    RuntimeGenerationRetired,
+    ConversationGap,
+    Start(u64),
+    Owner(&'a str),
+    Assistant(&'a str),
+    Complete(u64),
+    Failed(u64),
+    Interrupted(u64),
+    Other,
+}
+
+impl<HistoricalPayload> AgentLogKind<HistoricalPayload> {
+    // Rule — Identify the exact conversation and turn boundaries and borrow the full original message.
+    #[cfg_attr(verus_keep_ghost, verus_spec(event => ensures conversation_log_event_rule(self, event)))]
+    pub fn conversation_log_event(&self) -> ConversationLogEvent<'_> {
+        match self {
+            Self::Created { .. } => ConversationLogEvent::Created,
+            Self::ConversationOpened { .. } => ConversationLogEvent::ConversationOpened,
+            Self::RuntimeGenerationRetired { .. } => ConversationLogEvent::RuntimeGenerationRetired,
+            Self::ConversationGap { .. } => ConversationLogEvent::ConversationGap,
+            Self::TurnStarted { turn_sequence, .. } => ConversationLogEvent::Start(*turn_sequence),
+            Self::OwnerMessage { content } => ConversationLogEvent::Owner(content.as_str()),
+            Self::AgentMessage { content } => ConversationLogEvent::Assistant(content.as_str()),
+            Self::TurnCompleted { turn_sequence } => ConversationLogEvent::Complete(*turn_sequence),
+            Self::TurnFailed { turn_sequence, .. } => ConversationLogEvent::Failed(*turn_sequence),
+            Self::TurnInterrupted { turn_sequence } => ConversationLogEvent::Interrupted(*turn_sequence),
+            _ => ConversationLogEvent::Other,
+        }
+    }
+
+}
+
+impl<HistoricalPayload> AgentLogKind<HistoricalPayload> {
+    // Rule — Stop a legacy answer scan at every conversation or turn boundary.
+    #[cfg_attr(verus_keep_ghost, verus_spec(boundary => ensures answer_turn_boundary_rule(self, boundary)))]
+    pub fn breaks_answer_turn(&self) -> bool {
+        matches!(
+            self.conversation_log_event(),
+            ConversationLogEvent::Created
+                | ConversationLogEvent::ConversationOpened
+                | ConversationLogEvent::RuntimeGenerationRetired
+                | ConversationLogEvent::ConversationGap
+                | ConversationLogEvent::Start(_)
+                | ConversationLogEvent::Complete(_)
+                | ConversationLogEvent::Failed(_)
+                | ConversationLogEvent::Interrupted(_)
+        )
     }
 }
 
@@ -302,13 +406,35 @@ impl AgentLogKind {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct AgentLogEntry {
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
+pub struct AgentLogEntry<Kind = AgentLogKind> {
     pub agent_id: AgentId,
     pub seq: u64,
     pub appended_at: String,
-    pub kind: AgentLogKind,
+    pub kind: Kind,
+}
+
+/// Coordinates of the original log row, borrowed before interpreting its event.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct AgentLogRowSource<'a> {
+    pub agent_id: &'a AgentId,
+    pub sequence: u64,
+    pub appended_at: &'a str,
+}
+
+impl<Kind> AgentLogEntry<Kind> {
+    // Rule — Borrow the original row Agent and stamp and preserve its sequence.
+    #[cfg_attr(verus_keep_ghost, verus_spec(source => ensures log_row_source_rule(self, source)))]
+    pub fn row_source(&self) -> AgentLogRowSource<'_> {
+        AgentLogRowSource {
+            agent_id: &self.agent_id,
+            sequence: self.seq,
+            appended_at: self.appended_at.as_str(),
+        }
+    }
 }
 
 impl AgentLogEntry {
