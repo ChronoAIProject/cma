@@ -1,4 +1,25 @@
+use cma_sandbox_domain::placement::bucket_assignment_result;
+
 verus! {
+
+pub open spec fn takeover_scope_result(scope: &WorkScope<'_>, shard: u16, result: bool) -> bool {
+    let identified = scope.protocol == PROTOCOL_VERSION && scope.member_instance_id@.len() > 0;
+    (result ==> identified) && (identified ==> bucket_assignment_result(scope.buckets@, shard, result))
+}
+
+pub open spec fn renewal_scope_result(scope: &WorkScope<'_>, member: &str, revision: u64, shard: u16, result: bool) -> bool {
+    let pinned = (scope.member_instance_id@, scope.placement_revision) == (member@, revision);
+    let identified = scope.protocol == PROTOCOL_VERSION && member@.len() > 0;
+    (result ==> pinned && identified)
+        && (pinned && identified ==> bucket_assignment_result(scope.buckets@, shard, result))
+}
+
+pub open spec fn grant_scope_result(expected: &WorkScope<'_>, current: &WorkScope<'_>, shard: u16, result: bool) -> bool {
+    let same_placement = (current.member_instance_id@, current.protocol, current.placement_revision)
+        == (expected.member_instance_id@, expected.protocol, expected.placement_revision);
+    (result ==> same_placement)
+        && (same_placement ==> bucket_assignment_result(current.buckets@, shard, result))
+}
 
 pub open spec fn membership_publication_result(
     draining: bool, prior: Option<(u64, u64)>, sequence: u64, generation: u64, result: Publication,

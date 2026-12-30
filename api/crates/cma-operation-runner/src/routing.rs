@@ -1,7 +1,7 @@
 //! Decisions on confirmed Agent Manager membership and local shard authority.
 
 use cma_sandbox_domain::{
-    ownership::{Member, Membership, OwnershipError},
+    ownership::{Member, Membership, OwnershipError, PROTOCOL_VERSION},
     placement::WorkScope,
 };
 
@@ -9,6 +9,35 @@ use cma_sandbox_domain::{
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("routing_spec.rs");
+
+/// Rule — A takeover scope needs the current protocol, a member identity, and the Sandbox shard.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures takeover_scope_result(scope, shard, result)))]
+pub fn takeover_scope_contains(scope: &WorkScope<'_>, shard: u16) -> bool {
+    scope.protocol == PROTOCOL_VERSION
+        && !scope.member_instance_id.is_empty()
+        && scope.accepts_placement(scope.placement_revision, shard, shard)
+}
+
+/// Rule — Renewal may continue only in the pinned member's exact takeover placement.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures renewal_scope_result(scope, pinned_member, pinned_revision, shard, result)))]
+pub fn renewal_scope_matches(
+    scope: &WorkScope<'_>,
+    pinned_member: &str,
+    pinned_revision: u64,
+    shard: u16,
+) -> bool {
+    scope.member_instance_id == pinned_member
+        && scope.placement_revision == pinned_revision
+        && takeover_scope_contains(scope, shard)
+}
+
+/// Rule — Grant readback requires the original member and protocol, at the same assigned revision.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures grant_scope_result(expected, current, shard, result)))]
+pub fn grant_scope_matches(expected: &WorkScope<'_>, current: &WorkScope<'_>, shard: u16) -> bool {
+    current.member_instance_id == expected.member_instance_id
+        && current.protocol == expected.protocol
+        && current.accepts_placement(expected.placement_revision, shard, shard)
+}
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

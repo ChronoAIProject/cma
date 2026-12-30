@@ -8,8 +8,11 @@ use cma_operation_runner::receiver::{
     image_update_grant_generation_matches, receiver_challenge_admission, receiver_grant_matches,
     ChallengeAdmission, ReceiverChallenge, ReceiverGrantCustody, ReceiverGrantObservation,
 };
+use cma_operation_runner::routing::takeover_scope_contains;
+#[cfg(test)]
+use layer2_core::agent_ownership::PROTOCOL_VERSION;
 use layer2_core::{
-    agent_ownership::{WorkScope, PROTOCOL_VERSION},
+    agent_ownership::WorkScope,
     sandbox::{lifecycle::MajorOpKind, store::SandboxStoreError, Sandbox, SandboxStatus},
     sandbox_shard_id, SandboxId,
 };
@@ -402,13 +405,9 @@ impl DurableSandboxReceiverCustody {
     }
 }
 
+// formal: core — Resolve the canonical Sandbox shard, then apply the receiver routing contract. | routing::takeover_scope_contains
 fn scope_contains(scope: &WorkScope<'_>, id: &SandboxId) -> bool {
-    scope.protocol == PROTOCOL_VERSION
-        && !scope.member_instance_id.is_empty()
-        && scope
-            .buckets
-            .binary_search(&sandbox_shard_id(id.as_str()))
-            .is_ok()
+    takeover_scope_contains(scope, sandbox_shard_id(id.as_str()))
 }
 
 fn custody_timeout() -> SandboxStoreError {

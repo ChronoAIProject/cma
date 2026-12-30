@@ -8,6 +8,7 @@ use crate::store::{ActiveReceiverPurpose, MongoSandboxStore};
 use cma_operation_runner::receiver::{
     receiver_operation_expiry, receiver_remaining_ms, takeover_read, TakeoverRead, TakeoverTarget,
 };
+use cma_operation_runner::routing::grant_scope_matches;
 use layer2_core::{
     agent_ownership::WorkScope,
     sandbox::{
@@ -311,14 +312,11 @@ impl MongoOperationGrant {
         ))
     }
 
+    // formal: core — Sample the routing view and retain its deadline only if the original grant scope holds. | routing::grant_scope_matches
     fn placement_deadline(&self, scope: &WorkScope<'_>, shard: u16) -> Option<Instant> {
         let view = self.routing.snapshot(Instant::now())?;
         let current = view.work_scope()?;
-        (current.member_instance_id == scope.member_instance_id
-            && current.protocol == scope.protocol
-            && current.placement_revision == scope.placement_revision
-            && current.buckets.binary_search(&shard).is_ok())
-        .then(|| view.valid_until())
+        grant_scope_matches(scope, &current, shard).then(|| view.valid_until())
     }
 }
 

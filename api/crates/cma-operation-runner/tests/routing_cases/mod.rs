@@ -1,9 +1,13 @@
 use cma_operation_runner::routing::{
-    eligible_members, is_rank_zero, lifecycle_wake_generation, membership_publication,
-    select_routing_members, snapshot_publication, topology_plan, valid_routing_identity,
-    work_scope, Publication, TopologyPlan,
+    eligible_members, grant_scope_matches, is_rank_zero, lifecycle_wake_generation,
+    membership_publication, renewal_scope_matches, select_routing_members, snapshot_publication,
+    takeover_scope_contains, topology_plan, valid_routing_identity, work_scope, Publication,
+    TopologyPlan,
 };
-use cma_sandbox_domain::ownership::{Member, Membership, OwnershipError};
+use cma_sandbox_domain::{
+    ownership::{Member, Membership, OwnershipError, PROTOCOL_VERSION},
+    placement::WorkScope,
+};
 
 fn member(instance_id: &str, protocol: u32) -> Member {
     Member {
@@ -186,4 +190,89 @@ fn work_scope_carries_the_ranked_member_and_exact_placement_fields() {
         ),
         ("z", 2, [5, 11].as_slice(), 9),
     );
+}
+
+#[test]
+fn takeover_scope_requires_current_protocol_identity_and_bucket() {
+    let scope = || WorkScope {
+        member_instance_id: "member",
+        protocol: PROTOCOL_VERSION,
+        buckets: &[2, 4, 9],
+        placement_revision: 4,
+    };
+    assert!(takeover_scope_contains(&scope(), 4));
+    assert!(!takeover_scope_contains(&scope(), 3));
+    assert!(!takeover_scope_contains(
+        &WorkScope {
+            member_instance_id: "",
+            ..scope()
+        },
+        4
+    ));
+    assert!(!takeover_scope_contains(
+        &WorkScope {
+            protocol: PROTOCOL_VERSION + 1,
+            ..scope()
+        },
+        4
+    ));
+    let historical = WorkScope {
+        buckets: &[4, 2, 9],
+        ..scope()
+    };
+    assert!(takeover_scope_contains(&historical, 4));
+}
+
+#[test]
+fn renewal_scope_pins_member_and_revision_when_the_bucket_remains() {
+    let scope = WorkScope {
+        member_instance_id: "member",
+        protocol: PROTOCOL_VERSION,
+        buckets: &[2],
+        placement_revision: 4,
+    };
+    assert!(renewal_scope_matches(&scope, "member", 4, 2));
+    assert!(!renewal_scope_matches(&scope, "member", 3, 2));
+    assert!(!renewal_scope_matches(&scope, "other", 4, 2));
+    assert!(!renewal_scope_matches(&scope, "member", 4, 3));
+}
+
+#[test]
+fn grant_scope_uses_observed_buckets_at_the_pinned_placement() {
+    let scope = || WorkScope {
+        member_instance_id: "member",
+        protocol: 3,
+        buckets: &[2],
+        placement_revision: 4,
+    };
+    let empty = WorkScope {
+        buckets: &[],
+        ..scope()
+    };
+    assert!(grant_scope_matches(&empty, &scope(), 2));
+    assert!(!grant_scope_matches(&scope(), &empty, 2));
+    assert!(!grant_scope_matches(
+        &scope(),
+        &WorkScope {
+            protocol: 2,
+            ..scope()
+        },
+        2
+    ));
+    assert!(!grant_scope_matches(
+        &scope(),
+        &WorkScope {
+            placement_revision: 5,
+            ..scope()
+        },
+        2
+    ));
+    assert!(!grant_scope_matches(
+        &scope(),
+        &WorkScope {
+            member_instance_id: "other",
+            ..scope()
+        },
+        2
+    ));
 }

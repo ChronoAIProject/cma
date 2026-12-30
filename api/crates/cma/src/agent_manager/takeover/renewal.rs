@@ -18,6 +18,7 @@ use super::*;
 use crate::agent_manager::shard_router::DispatchRouting;
 use crate::sandbox::worker::WorkspaceReceiverCustody;
 use cma_operation_runner::receiver::{provisioning_create, provisioning_readback};
+use cma_operation_runner::routing::renewal_scope_matches;
 use std::pin::Pin;
 
 /// How long before the acknowledged deadline a renewal starts: once a third
@@ -64,10 +65,14 @@ impl RenewableSandboxReceiver {
     /// under: the same member, owning the Sandbox's bucket, at the same
     /// placement revision. A bucket lost and regained carries a newer
     /// revision, even when a membership watch coalesces the loss and regain.
+    // formal: core — Resolve the pinned Sandbox shard and test the member and placement revision. | routing::renewal_scope_matches
     pub(crate) fn placed(&self, scope: &WorkScope<'_>) -> bool {
-        self.pin.placement_revision == scope.placement_revision
-            && self.pin.target.member == scope.member_instance_id
-            && scope_contains(scope, &self.pin.parent.id)
+        renewal_scope_matches(
+            scope,
+            &self.pin.target.member,
+            self.pin.placement_revision,
+            sandbox_shard_id(self.pin.parent.id.as_str()),
+        )
     }
 
     /// A receiver pinned to its own acknowledged owner on `parent`, for test

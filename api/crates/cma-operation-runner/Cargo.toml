@@ -238,7 +238,7 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Decide membership publication, assignment reuse, snapshot refresh and lifecycle wake from observed routing state."
+text = "Decide membership publication, assignment reuse, snapshot refresh, lifecycle wake and takeover scope from observed routing state."
 items = [
     "routing",
     "routing::Publication",
@@ -259,6 +259,9 @@ items = [
     "routing::valid_routing_identity",
     "routing::is_rank_zero",
     "routing::work_scope",
+    "routing::takeover_scope_contains",
+    "routing::renewal_scope_matches",
+    "routing::grant_scope_matches",
 ]
 
 [[package.metadata.cma.does]]

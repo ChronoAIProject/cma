@@ -1,11 +1,57 @@
 use cma_operation_runner::routing::{
-    is_rank_zero, lifecycle_wake_generation, membership_publication, select_routing_members,
-    selected_prefix, snapshot_publication, topology_plan, usable_identity_at, valid_routing_identity,
+    grant_scope_matches, is_rank_zero, lifecycle_wake_generation, membership_publication, select_routing_members,
+    renewal_scope_matches, selected_prefix, snapshot_publication, takeover_scope_contains, topology_plan, usable_identity_at, valid_routing_identity,
     work_scope, TopologyPlan,
 };
-use cma_sandbox_domain::ownership::Member;
+use cma_sandbox_domain::{ownership::{Member, PROTOCOL_VERSION}, placement::{bucket_has_shard, buckets_sorted, WorkScope}};
 
 verus! {
+
+pub fn check_takeover_scope(scope: &WorkScope<'_>, shard: u16) {
+    proof { reveal_strlit("member"); reveal_strlit(""); }
+    let empty = WorkScope { member_instance_id: "", protocol: PROTOCOL_VERSION, buckets: &[2], placement_revision: 3 };
+    let anonymous = takeover_scope_contains(&empty, 2);
+    assert(!anonymous); // checks takeover_scope_result with check_takeover_scope in routing_cases::takeover_scope_requires_current_protocol_identity_and_bucket
+    let valid = WorkScope { member_instance_id: "member", protocol: PROTOCOL_VERSION, buckets: &[2], placement_revision: 3 };
+    let includes = takeover_scope_contains(&valid, 2);
+    assert(includes);
+    let result = takeover_scope_contains(scope, shard);
+    assert(result ==> scope.protocol == PROTOCOL_VERSION && scope.member_instance_id@.len() > 0);
+    assert(buckets_sorted(scope.buckets@) ==> result == (scope.protocol == PROTOCOL_VERSION
+        && scope.member_instance_id@.len() > 0 && bucket_has_shard(scope.buckets@, shard, 0, scope.buckets@.len() as int)));
+}
+
+pub fn check_renewal_scope(scope: &WorkScope<'_>, member: &str, revision: u64, shard: u16) {
+    proof { reveal_strlit("member"); }
+    let current = WorkScope { member_instance_id: "member", protocol: PROTOCOL_VERSION, buckets: &[2], placement_revision: 4 };
+    let moved = renewal_scope_matches(&current, "member", 3, 2);
+    assert(!moved); // checks renewal_scope_result with check_renewal_scope in routing_cases::renewal_scope_pins_member_and_revision_when_the_bucket_remains
+    let same = renewal_scope_matches(&current, "member", 4, 2);
+    assert(same);
+    let result = renewal_scope_matches(scope, member, revision, shard);
+    assert(result ==> scope.member_instance_id@ == member@ && scope.placement_revision == revision
+        && scope.protocol == PROTOCOL_VERSION && member@.len() > 0);
+    assert(buckets_sorted(scope.buckets@) ==> result == (scope.protocol == PROTOCOL_VERSION
+        && scope.member_instance_id@ == member@ && member@.len() > 0 && scope.placement_revision == revision
+        && bucket_has_shard(scope.buckets@, shard, 0, scope.buckets@.len() as int)));
+}
+
+pub fn check_grant_scope(expected: &WorkScope<'_>, current: &WorkScope<'_>, shard: u16) {
+    proof { reveal_strlit("member"); }
+    let pinned = WorkScope { member_instance_id: "member", protocol: 3, buckets: &[], placement_revision: 4 };
+    let foreign_protocol = WorkScope { member_instance_id: "member", protocol: 2, buckets: &[2], placement_revision: 4 };
+    let foreign = grant_scope_matches(&pinned, &foreign_protocol, 2);
+    assert(!foreign); // checks grant_scope_result with check_grant_scope in routing_cases::grant_scope_uses_observed_buckets_at_the_pinned_placement
+    let same = WorkScope { member_instance_id: "member", protocol: 3, buckets: &[2], placement_revision: 4 };
+    let restored = grant_scope_matches(&pinned, &same, 2);
+    assert(restored);
+    let result = grant_scope_matches(expected, current, shard);
+    let ghost same_placement = current.member_instance_id@ == expected.member_instance_id@
+        && current.protocol == expected.protocol && current.placement_revision == expected.placement_revision;
+    assert(result ==> same_placement);
+    assert(buckets_sorted(current.buckets@) ==> result == (same_placement
+        && bucket_has_shard(current.buckets@, shard, 0, current.buckets@.len() as int)));
+}
 
 pub fn check_membership_publication(draining: bool, prior: Option<(u64, u64)>, sequence: u64, generation: u64) {
     let drained = membership_publication(true, Some((7, 3)), 7, 3);
