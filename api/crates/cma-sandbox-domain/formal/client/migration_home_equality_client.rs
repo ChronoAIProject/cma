@@ -11,8 +11,8 @@ pub fn check_migration_home<Request: RetainedHomeRequest>(
     left: &HomeVolumeAttachment<Request>, right: &HomeVolumeAttachment<Request>,
 ) {
     let retained = same_migration_home(left, right);
-    assert(retained ==> left.request.policy.capacity_gib == right.request.policy.capacity_gib
-        && left.receipt.storage_generation@ == right.receipt.storage_generation@); // checks migration_home_equality_rule with migration_home_equality_client::check_migration_home in migration_home_equality::both_migration_records_compare_the_complete_original_home
+    assert(retained ==> left.request.policy.capacity_gib == right.request.policy.capacity_gib); // checks migration_home_equality_rule with migration_home_equality_client::check_migration_home in migration_home_equality::both_migration_records_compare_the_complete_original_home
+    assert(retained ==> left.receipt.storage_generation@ == right.receipt.storage_generation@);
     assert(retained ==> left.request.volume_id@ == right.request.volume_id@
         && left.receipt.volume_id@ == right.receipt.volume_id@);
     assert(retained ==> (left.receipt.native_authority is Some) == (right.receipt.native_authority is Some));
