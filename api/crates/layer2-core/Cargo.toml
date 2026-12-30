@@ -3316,7 +3316,6 @@ items = [
     "sandbox::Workspace::removal_directory_paths",
     "sandbox::Workspace::removed_at",
     "sandbox::Workspace::resolved_commit",
-    "sandbox::Workspace::restart_undispatched_removal",
     "sandbox::Workspace::revision",
     "sandbox::Workspace::sandbox_id",
     "sandbox::Workspace::settle_prepare_recovery",

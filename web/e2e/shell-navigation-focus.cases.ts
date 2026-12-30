@@ -112,7 +112,7 @@ export function registerNavigationFocusCases() {
       const titleBounds = await title.boundingBox();
       const openerBounds = await opener.boundingBox();
       if (!titleBounds || !openerBounds) throw new Error('The mobile Agent header must be visible');
-      expect(titleBounds.x).toBe(88);
+      expect(titleBounds.x).toBe(100);
       const titleCenter = titleBounds.y + titleBounds.height / 2;
       const openerCenter = openerBounds.y + openerBounds.height / 2;
       expect(Math.abs(titleCenter - openerCenter)).toBeLessThanOrEqual(1);

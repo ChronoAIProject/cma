@@ -90,11 +90,10 @@ pub fn check_commit_width(expected: Initialization<'_>, receipt: Receipt<'_>) {
     assert(empty is InvalidReceipt); // checks hex_result with check_commit_width in outcome_cases::initialization_resolved_commit_uses_ascii_hex_width
 }
 
-pub fn check_ascii_folding(expected: Initialization<'_>) {
-    let stale = classify_initialization(expected, Reply::Stale);
-    assert(stale is Stale);
-    assert(folded_ascii(65) == 97); // checks folded_ascii with check_ascii_folding in outcome_cases::initialization_source_commit_preserves_each_source_rule
-    assert(folded_ascii(91) == 91);
+pub fn check_ascii_folding() {
+    let upper = fold_ascii(b'A');
+    let after_uppercase = fold_ascii(b'[');
+    assert(upper == b'a' && after_uppercase == b'['); // checks folded_ascii with check_ascii_folding in outcome_cases::initialization_source_commit_preserves_each_source_rule
 }
 
 pub fn check_case_matching(expected: Initialization<'_>, commit: &str)

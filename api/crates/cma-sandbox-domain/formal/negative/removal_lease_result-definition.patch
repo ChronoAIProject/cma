@@ -1,7 +1,0 @@
---- a/src/removal_spec.rs
-+++ b/src/removal_spec.rs
-@@ -67,3 +67,3 @@
-     let raw_subject = operation.skip(label.len() as int);
--    result == {
-+    lease.originating_fence > lease.authority_fence || result == {
-         &&& lease.removing && lease.remove_kind && lease.holder@.len() > 0

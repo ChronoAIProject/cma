@@ -65,8 +65,9 @@ pub type FencedReceipt<T> = crate::fenced::FencedReceipt<T, crate::RuntimeStatus
 use crate::runtime_status::ResourceReading;
 
 /// Resource observations and control commands accepted by the runtime.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "t", rename_all = "snake_case")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(tag = "t", rename_all = "snake_case"))]
 pub enum RequestFrame {
     BrowserControl(crate::BrowserControlRequest),
     Browser(crate::BrowserRequest),
@@ -104,8 +105,9 @@ impl RequestFrame {
 }
 
 /// Typed replies to runtime observations and control commands.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "t", rename_all = "snake_case")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(tag = "t", rename_all = "snake_case"))]
 pub enum ResponseFrame {
     BrowserControl(crate::BrowserControlReceipt),
     Browser(crate::BrowserReceipt),

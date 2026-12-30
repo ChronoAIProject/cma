@@ -534,3 +534,81 @@ fn decode_incumbent(value: &Bson) -> Result<ActiveOpLease, ApplyError> {
     mongodb::bson::deserialize_from_bson(value.clone())
         .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use layer2_core::sandbox::lifecycle::MajorOpKind;
+
+    #[test]
+    fn mongo_removal_writer_restarts_only_canonical_unpinned_custody_at_deadline() {
+        let mut workspace = crate::auth::test_resources::workspace(
+            "wks_removal_writer",
+            "sbx_removal_writer",
+            "owner",
+        );
+        workspace.status = WorkspaceStatus::Removing;
+        workspace.revision = 8;
+
+        for (id, now, pinned, restart) in [
+            (
+                "workspace:wks_removal_writer:remove:8",
+                179_999,
+                false,
+                false,
+            ),
+            (
+                "workspace:wks_removal_writer:remove:8",
+                180_000,
+                false,
+                true,
+            ),
+            (
+                "workspace:wks_removal_writer:remove:8",
+                180_000,
+                true,
+                false,
+            ),
+            (
+                "workspace:wks_removal_writer:remove:08",
+                180_000,
+                false,
+                false,
+            ),
+            ("workspace:wks_foreign:remove:8", 180_000, false, false),
+        ] {
+            let incumbent = ActiveOpLease::successor(
+                None,
+                id.into(),
+                MajorOpKind::RemoveWorkspace,
+                "incumbent".into(),
+                0,
+            )
+            .unwrap();
+            let mut row = doc! {
+                "op_lease": mongodb::bson::serialize_to_bson(&incumbent).unwrap(),
+                "workspace_operation_claim": {},
+                "incumbent_matches_claim": true,
+            };
+            if pinned {
+                row.insert("workspace_effect_target", Bson::Null);
+            }
+            let Ok(Some(next)) = claim_workspace_removal(&workspace, &row, "replacement", now)
+            else {
+                panic!("expired removal must be claimed at {now} for {id}");
+            };
+
+            assert_eq!(next.op_fence, 2, "{id}, {now}, {pinned}");
+            assert_eq!(next.owner_member, "replacement");
+            if restart {
+                assert_eq!(next.op_id, "workspace:wks_removal_writer:remove-after:1");
+                assert_eq!(next.deadline_at_ms, 360_000);
+                assert_eq!(next.originating_fence(), 2);
+            } else {
+                assert_eq!(next.op_id, id);
+                assert_eq!(next.deadline_at_ms, incumbent.deadline_at_ms);
+                assert_eq!(next.originating_fence(), 1);
+            }
+        }
+    }
+}
