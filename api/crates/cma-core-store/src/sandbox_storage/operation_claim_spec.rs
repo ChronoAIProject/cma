@@ -63,4 +63,21 @@ verus! {
         &&& cma_sandbox_domain::lease::lease_custody_rule(previous, replacement, now, successor)
         &&& (result matches Some(advanced) ==> advanced.epoch == plan.epoch)
     }
+
+    pub open spec fn incumbent_renewal_plan_rule(
+        incumbent: &ActiveOpLease, now: i64, result: IncumbentRenewal,
+    ) -> bool {
+        let lease = cma_sandbox_domain::lease::lease_facts(incumbent);
+        let candidate = now as int + 5_000;
+        let live = now < lease.5 && lease.5 as int <= candidate <= i64::MAX as int;
+        let cap = if lease.7 is Executing && (lease.6 as int) < candidate {
+            lease.6 as int
+        } else {
+            candidate
+        };
+        &&& (result is Mismatch) <==> !live
+        &&& (result is AtDeadline) <==> live && cap <= lease.5 as int
+        &&& (result is Extend) <==> live && cap > lease.5 as int
+        &&& result matches IncumbentRenewal::Extend(expiry) ==> expiry as int == cap
+    }
 }

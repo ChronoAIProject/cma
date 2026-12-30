@@ -1,7 +1,7 @@
 use cma_core_store::sandbox_storage::operation_claim::{
-    admits_lost_create_issuance, advance_operation_claim, operation_claim_admission,
-    operation_claim_read, operation_claim_successor, ClaimAdmission, ClaimEpoch, ClaimLeaseRead,
-    ClaimPolicy, LostIssuance,
+    admits_lost_create_issuance, advance_operation_claim, incumbent_renewal_plan,
+    operation_claim_admission, operation_claim_read, operation_claim_successor, ClaimAdmission,
+    ClaimEpoch, ClaimLeaseRead, ClaimPolicy, IncumbentRenewal, LostIssuance,
 };
 use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind};
 use cma_sandbox_domain::OpExecPhase;
@@ -183,4 +183,33 @@ fn claim_advances_the_exact_lease_for_the_selected_owner() {
     assert!(advance(&previous, 4, "", 5, expiry).is_none());
     previous.op_fence = i64::MAX as u64;
     assert!(advance(&previous, 4, "worker-b", 5, expiry).is_none());
+}
+
+#[test]
+fn incumbent_renewal_checks_live_expiry_and_the_executing_deadline() {
+    use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind};
+    use IncumbentRenewal::{AtDeadline, Extend, Mismatch};
+
+    let mut lease = ActiveOpLease::successor(
+        None,
+        "prepare".into(),
+        MajorOpKind::ClaimPreparedSandbox,
+        "worker".into(),
+        100,
+    )
+    .unwrap();
+    lease.deadline_at_ms = 5_150;
+    assert_eq!(incumbent_renewal_plan(&lease, 99), Mismatch);
+    assert_eq!(incumbent_renewal_plan(&lease, 100), AtDeadline);
+    assert_eq!(incumbent_renewal_plan(&lease, 149), Extend(5_149));
+    assert_eq!(incumbent_renewal_plan(&lease, 150), Extend(5_150));
+    assert_eq!(incumbent_renewal_plan(&lease, 151), Extend(5_150));
+    assert_eq!(incumbent_renewal_plan(&lease, 5_100), Mismatch);
+
+    lease.lease_until_ms = 5_150;
+    assert_eq!(incumbent_renewal_plan(&lease, 200), AtDeadline);
+    lease.phase = OpExecPhase::FencingRollback;
+    assert_eq!(incumbent_renewal_plan(&lease, 200), Extend(5_200));
+    lease.lease_until_ms = i64::MAX;
+    assert_eq!(incumbent_renewal_plan(&lease, i64::MAX - 4_999), Mismatch);
 }

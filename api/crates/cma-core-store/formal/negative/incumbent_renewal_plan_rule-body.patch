@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/operation_claim.rs
++++ b/src/sandbox_storage/operation_claim.rs
+@@ -216,3 +216,3 @@
+     let expiry =
+-        if matches!(custody.phase, OpExecPhase::Executing) && proposed > custody.deadline_ms {
++        if matches!(custody.phase, OpExecPhase::FencingRollback) && proposed > custody.deadline_ms {
+             custody.deadline_ms

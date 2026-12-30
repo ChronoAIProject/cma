@@ -193,3 +193,35 @@ pub fn advance_operation_claim(
         epoch: plan.epoch,
     })
 }
+
+/// The disposition of an incumbent renewal before any write.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum IncumbentRenewal {
+    Mismatch,
+    AtDeadline,
+    Extend(i64),
+}
+
+/// Apply the executing deadline to the Domain renewal and extend only strictly.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures incumbent_renewal_plan_rule(incumbent, now, result)
+))]
+pub fn incumbent_renewal_plan(incumbent: &ActiveOpLease, now: i64) -> IncumbentRenewal {
+    let Some(candidate) = incumbent.renew(now) else {
+        return IncumbentRenewal::Mismatch;
+    };
+    let custody = incumbent.observe();
+    let proposed = candidate.observe().until_ms;
+    let expiry =
+        if matches!(custody.phase, OpExecPhase::Executing) && proposed > custody.deadline_ms {
+            custody.deadline_ms
+        } else {
+            proposed
+        };
+    if expiry <= custody.until_ms {
+        IncumbentRenewal::AtDeadline
+    } else {
+        IncumbentRenewal::Extend(expiry)
+    }
+}

@@ -1,7 +1,7 @@
 use cma_core_store::sandbox_storage::operation_claim::{
-    admits_lost_create_issuance, advance_operation_claim, operation_claim_admission,
-    operation_claim_read, operation_claim_successor, ClaimEpoch, ClaimLeaseRead, ClaimPolicy,
-    ClaimSuccessor, LostIssuance,
+    admits_lost_create_issuance, advance_operation_claim, incumbent_renewal_plan,
+    operation_claim_admission, operation_claim_read, operation_claim_successor, ClaimEpoch,
+    ClaimLeaseRead, ClaimPolicy, ClaimSuccessor, IncumbentRenewal, LostIssuance,
 };
 use cma_sandbox_domain::lease::{lease_facts, ActiveOpLease};
 use cma_sandbox_domain::OpExecPhase;
@@ -111,5 +111,41 @@ verus! {
             }
         };
         assert(exact); // checks advance_operation_claim_rule with operation_claim_client::linked_operation_claim_advance in operation_claim::claim_advances_the_exact_lease_for_the_selected_owner
+    }
+
+    pub fn linked_incumbent_renewal_plan(
+        lease: &ActiveOpLease, executing: &ActiveOpLease, rollback: &ActiveOpLease, now: i64,
+    )
+        requires
+            lease_facts(executing).5 == 5_100,
+            lease_facts(executing).6 == 5_150,
+            lease_facts(executing).7 is Executing,
+            lease_facts(rollback).5 == 5_100,
+            lease_facts(rollback).6 == 5_150,
+            lease_facts(rollback).7 is FencingRollback,
+    {
+        let result = incumbent_renewal_plan(lease, now);
+        let capped = incumbent_renewal_plan(executing, 300);
+        let uncapped = incumbent_renewal_plan(rollback, 300);
+        let equal = incumbent_renewal_plan(executing, 100);
+        let expired = incumbent_renewal_plan(executing, 5_100);
+        let ghost prior = lease_facts(lease);
+        let ghost proposal = now as int + 5_000;
+        let ghost eligible = now < prior.5 && prior.5 as int <= proposal <= i64::MAX as int;
+        let ghost exact = (result is Mismatch) == !eligible
+            && ((result is AtDeadline) == (eligible && (
+                proposal == prior.5 as int || (prior.7 is Executing && prior.6 <= prior.5))))
+            && (result matches IncumbentRenewal::Extend(expiry) ==> {
+                &&& expiry > prior.5
+                &&& if prior.7 is Executing && (prior.6 as int) < proposal {
+                    expiry == prior.6
+                } else {
+                    expiry as int == proposal
+                }
+            })
+            && capped == IncumbentRenewal::Extend(5_150)
+            && uncapped == IncumbentRenewal::Extend(5_300)
+            && equal is AtDeadline && expired is Mismatch;
+        assert(exact); // checks incumbent_renewal_plan_rule with operation_claim_client::linked_incumbent_renewal_plan in operation_claim::incumbent_renewal_checks_live_expiry_and_the_executing_deadline
     }
 }

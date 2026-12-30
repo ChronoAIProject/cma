@@ -7,9 +7,9 @@ use cma_am_mongo_primitives::guarded::{
     check_fence, preempt_with_known_fence, FenceCheck, PreemptionOutcome,
 };
 use cma_core_store::sandbox_storage::operation_claim::{
-    admits_lost_create_issuance, advance_operation_claim, operation_claim_admission,
-    operation_claim_read, operation_claim_successor, ClaimAdmission, ClaimEpoch, ClaimLeaseRead,
-    ClaimPolicy,
+    admits_lost_create_issuance, advance_operation_claim, incumbent_renewal_plan,
+    operation_claim_admission, operation_claim_read, operation_claim_successor, ClaimAdmission,
+    ClaimEpoch, ClaimLeaseRead, ClaimPolicy, IncumbentRenewal,
 };
 use layer2_core::sandbox::lifecycle::OpExecPhase;
 use mongodb::bson::{self, Bson, Document};
@@ -115,15 +115,11 @@ impl MongoSandboxPhases<'_> {
         ctx: &OperationContext,
     ) -> Result<OwnedLeaseRenewal, SandboxStoreError> {
         let now = self.server_time_ms().await?;
-        let Some(mut renewed) = ctx.lease.renew(now) else {
-            return Ok(OwnedLeaseRenewal::Mismatch);
+        let expiry = match incumbent_renewal_plan(&ctx.lease, now) {
+            IncumbentRenewal::Mismatch => return Ok(OwnedLeaseRenewal::Mismatch),
+            IncumbentRenewal::AtDeadline => return Ok(OwnedLeaseRenewal::AtDeadline),
+            IncumbentRenewal::Extend(expiry) => expiry,
         };
-        if ctx.lease.phase == OpExecPhase::Executing {
-            renewed.lease_until_ms = renewed.lease_until_ms.min(ctx.lease.deadline_at_ms);
-        }
-        if renewed.lease_until_ms <= ctx.lease.lease_until_ms {
-            return Ok(OwnedLeaseRenewal::AtDeadline);
-        }
         let mut filter = self.filters(ctx, ctx.lease.phase, true)?;
         filter.insert("op_lease.lease_until_ms", ctx.lease.lease_until_ms);
         let updated = self
@@ -131,7 +127,7 @@ impl MongoSandboxPhases<'_> {
             .sandboxes
             .update_one(
                 filter,
-                doc! { "$set": { "op_lease.lease_until_ms": renewed.lease_until_ms } },
+                doc! { "$set": { "op_lease.lease_until_ms": expiry } },
             )
             .write_concern(WriteConcern::majority())
             .await
@@ -149,7 +145,7 @@ impl MongoSandboxPhases<'_> {
         };
         let mut expected = ctx.clone();
         expected.lease.lease_until_ms = readback.lease.lease_until_ms;
-        if readback != expected || readback.lease.lease_until_ms < renewed.lease_until_ms {
+        if readback != expected || readback.lease.lease_until_ms < expiry {
             return Ok(OwnedLeaseRenewal::Mismatch);
         }
         Ok(OwnedLeaseRenewal::Renewed(Box::new(readback)))

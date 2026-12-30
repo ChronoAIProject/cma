@@ -1,0 +1,6 @@
+--- a/src/sandbox_storage/operation_claim_spec.rs
++++ b/src/sandbox_storage/operation_claim_spec.rs
+@@ -80,3 +80,2 @@
+         &&& (result is Extend) <==> live && cap > lease.5 as int
+-        &&& result matches IncumbentRenewal::Extend(expiry) ==> expiry as int == cap
+     }
