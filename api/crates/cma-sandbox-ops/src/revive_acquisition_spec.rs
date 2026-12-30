@@ -19,4 +19,17 @@ verus! {
     ) -> bool {
         (is_revive, is_executing, claimed@) == (true, true, candidate@)
     }
+
+pub open spec fn startup_receiver_operation_rule(
+    is_sandbox: bool, executing: bool, create_or_revive: bool, result: bool,
+) -> bool {
+    result == (is_sandbox && executing && create_or_revive)
+}
+
+pub open spec fn startup_receiver_opt_in_rule(
+    eligible: bool, remaining_ms: u64, result: bool,
+) -> bool {
+    result == (eligible && 4_000 <= remaining_ms)
+}
+
 }

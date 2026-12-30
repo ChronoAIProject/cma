@@ -27,3 +27,26 @@ verus! {
         assert(!wrong && exact);
     }
 }
+
+verus! {
+    pub fn check_startup_receiver_operation() {
+        use cma_sandbox_ops::revive_acquisition::startup_receiver_operation;
+
+        let rollback = startup_receiver_operation(true, false, true);
+        let ordinary = startup_receiver_operation(true, true, false);
+        let other_resource = startup_receiver_operation(false, true, true);
+        let startup = startup_receiver_operation(true, true, true);
+        assert(!rollback && !ordinary && !other_resource);
+        assert(startup); // checks startup_receiver_operation_rule with revive_acquisition::check_startup_receiver_operation in revive_acquisition::startup_receiver_needs_executing_sandbox_and_live_coverage
+    }
+
+    pub fn check_startup_receiver_opt_in() {
+        use cma_sandbox_ops::revive_acquisition::startup_receiver_opt_in;
+
+        let short = startup_receiver_opt_in(true, 3_999);
+        let standard = startup_receiver_opt_in(false, 4_000);
+        let startup = startup_receiver_opt_in(true, 4_000);
+        assert(!short && !standard);
+        assert(startup); // checks startup_receiver_opt_in_rule with revive_acquisition::check_startup_receiver_opt_in in revive_acquisition::startup_receiver_needs_executing_sandbox_and_live_coverage
+    }
+}

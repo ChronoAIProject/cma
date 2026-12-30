@@ -1,0 +1,7 @@
+--- a/src/revive_acquisition.rs
++++ b/src/revive_acquisition.rs
+@@ -70,3 +70,3 @@
+ ) -> bool {
+-    is_sandbox && executing && create_or_revive
++    is_sandbox && create_or_revive
+ }

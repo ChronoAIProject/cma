@@ -55,3 +55,27 @@ pub fn admits_late_revive_acquisition(
 ) -> bool {
     is_revive && is_executing && claimed == candidate
 }
+
+/// Preferred durable headroom for an opted-in startup receiver challenge.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const STARTUP_RECEIVER_REFRESH_MS: u64 = 4_000;
+
+/// Rule — Only a fenced, executing Create or Revive can request the startup offer.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    startup_receiver_operation_rule(is_sandbox, executing, create_or_revive, result)
+))]
+pub fn startup_receiver_operation(
+    is_sandbox: bool,
+    executing: bool,
+    create_or_revive: bool,
+) -> bool {
+    is_sandbox && executing && create_or_revive
+}
+
+/// Rule — Request the startup offer only when the visible grant reaches the refresh floor.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    startup_receiver_opt_in_rule(eligible, remaining_ms, result)
+))]
+pub fn startup_receiver_opt_in(eligible: bool, remaining_ms: u64) -> bool {
+    eligible && remaining_ms >= STARTUP_RECEIVER_REFRESH_MS
+}
