@@ -68,4 +68,29 @@ mod tests {
         assert!(page(&prefix, Some("stream/foreign/id")).is_err());
         assert!(page(&prefix, Some(&format!("{prefix}source"))).is_ok());
     }
+
+    #[test]
+    fn measured_inventory_bounds_use_typed_bson_ids() {
+        let prefix = prefix("stream", "s/é");
+        assert_eq!(prefix, "stream/732fc3a9/");
+        assert_eq!(
+            page(&prefix, None).unwrap(),
+            doc! { "_id": {
+                "$lt": { "measured_usage_v1": "stream/732fc3a90" },
+                "$gte": { "measured_usage_v1": "stream/732fc3a9/" },
+            }}
+        );
+        assert_eq!(
+            page(&prefix, Some("stream/732fc3a9/source")).unwrap(),
+            doc! { "_id": {
+                "$lt": { "measured_usage_v1": "stream/732fc3a90" },
+                "$gt": { "measured_usage_v1": "stream/732fc3a9/source" },
+            }}
+        );
+        assert!(page("stream/é/", None).is_err());
+        assert!(page("stream/732fc3a9", None).is_err());
+        assert!(page(&prefix, Some("stream/foreign/source")).is_err());
+        assert_eq!(key(&doc! { "_id": {"measured_usage_v1": "source"} }), Ok("source"));
+        assert!(key(&doc! { "_id": {"measured_usage_v1": "source", "other": 1} }).is_err());
+    }
 }
