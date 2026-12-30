@@ -1,7 +1,7 @@
 --- a/src/usage_export/completeness_rules_spec.rs
 +++ b/src/usage_export/completeness_rules_spec.rs
-@@ -81,3 +81,3 @@
-             && quality.spec_bytes() != "estimated".spec_bytes()
--            && (quality.spec_bytes() != "observed".spec_bytes() || quantity.is_none()),
-+            ,
+@@ -91,3 +91,3 @@
+         Err(reason) => reason == EvidenceError::Corrupt
+-            && ((observed && quantity.is_none()) || (!observed && !partial && !missing && !estimated)),
++            && (observed || (!partial && !missing && !estimated)),
      }

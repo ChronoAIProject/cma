@@ -1,7 +1,7 @@
 --- a/src/usage_export/completeness_rules.rs
 +++ b/src/usage_export/completeness_rules.rs
-@@ -120,3 +120,3 @@
-         if matches!(quantity, Some(value) if matches!(compare_utf8(value, "0"), Equal)) {
--            Ok(Coverage::ObservedZero)
-+            Ok(Coverage::Observed)
-         } else if quantity.is_some() {
+@@ -135,3 +135,3 @@
+         if matches!(compare_utf8(value, "0"), Equal) {
+-            return Ok(Coverage::ObservedZero);
++            return Ok(Coverage::Observed);
+         }
