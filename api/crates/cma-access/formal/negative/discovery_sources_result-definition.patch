@@ -1,7 +1,7 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
 @@ -14,3 +14,3 @@
-     &&& out@.len() == if visible { grant_offset + 1 + if kind is Agent { 1 } else { 0 } } else { 0 }
+     &&& (out@.len() as int == if visible { grant_offset + if kind is Agent { 2int } else { 1int } } else { 0int })
 -    &&& (owned ==> out@[0] is Owner)
 +    &&& (owned ==> out@[0] is SandboxShare)
      &&& (visible ==> out@[grant_offset] is SandboxShare)
