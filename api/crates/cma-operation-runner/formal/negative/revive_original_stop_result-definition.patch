@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/revive_rules_spec.rs
++++ b/src/fenced_timeout/revive_rules_spec.rs
+@@ -36,3 +36,3 @@
+         Ok(()) => result is Verified,
+-        Err(error) => (resume_fenced && result is VerifyReplacement)
++        Err(error) => (result is VerifyReplacement)
+             || (!resume_fenced && (result matches ReviveOriginalStop::Refused(failure) && failure == error)),

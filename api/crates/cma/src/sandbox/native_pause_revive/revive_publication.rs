@@ -16,11 +16,26 @@ impl RetainedReviveBatch {
         now_ms: i64,
         at: &str,
     ) -> Result<Confirmed<()>, SandboxStoreError> {
-        use sha2::{Digest, Sha256};
+        use cma_operation_runner::fenced_timeout::revive::publish_revive_reopen;
 
         let mut bound = ctx.clone();
         bound.owner_epoch = self.owner_epoch;
-        let ctx = &bound;
+        publish_revive_reopen(
+            self.commit_publication(store, &bound, now_ms, at),
+            async || continue_image_update(store, &bound).await,
+        )
+        .await
+    }
+
+    async fn commit_publication(
+        self,
+        store: &MongoSandboxStore,
+        ctx: &OperationContext,
+        now_ms: i64,
+        at: &str,
+    ) -> Result<(Confirmed<()>, Option<bool>), SandboxStoreError> {
+        use sha2::{Digest, Sha256};
+
         let encoded = serde_json::to_vec(self.dispatched.receipt())
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
         let result = format!("{:x}", Sha256::digest(encoded));
@@ -92,12 +107,7 @@ impl RetainedReviveBatch {
                 },
             )
             .await?;
-        if matches!(published, Confirmed::Applied(()) | Confirmed::Replayed(()))
-            && followup != Some(false)
-        {
-            continue_image_update(store, ctx).await;
-        }
-        Ok(published)
+        Ok((published, followup))
     }
 }
 

@@ -1,3 +1,7 @@
+use cma_operation_runner::fenced_timeout::{
+    revive::{stop_revive, ReviveRollbackPort},
+    revive_rules::{revive_rollback_claim, ReviveRollbackClaim},
+};
 use std::time::SystemTime;
 
 use layer2_core::{
@@ -14,10 +18,8 @@ use super::super::SandboxWorker;
 use super::home_recovery::retained_revive_successor;
 use super::support::model_error;
 use crate::sandbox::runtime_attachment::retained_runtime_request;
-use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext, OperationResource};
+use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext};
 use crate::store::MongoSandboxStore;
-use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
-use layer2_core::sandbox::SandboxStatus;
 
 impl SandboxWorker {
     async fn quiescence_receipt(
@@ -265,6 +267,79 @@ pub(super) fn retained_revive_has_restore_pin(sandbox: &Sandbox, ctx: &Operation
     )
 }
 
+struct ReviveRollbackEffects<'a> {
+    worker: &'a SandboxWorker,
+    store: &'a MongoSandboxStore,
+    ctx: &'a OperationContext,
+    sandbox: &'a Sandbox,
+}
+
+impl ReviveRollbackPort for ReviveRollbackEffects<'_> {
+    type Target = RuntimeAdoptionRequest;
+    type Permit = RuntimeTransitionPermit;
+    type Error = AdapterError;
+
+    async fn read_resume_permit(&self) -> Result<Confirmed<Option<Self::Permit>>, Self::Error> {
+        self.store
+            .retained_transition_permit(self.ctx, self.sandbox, None)
+            .await
+            .map_err(|error| AdapterError::Unavailable(error.to_string()))
+    }
+
+    async fn fence_resume(
+        &self,
+        original: &Self::Target,
+        permit: Self::Permit,
+    ) -> Result<bool, Self::Error> {
+        if !super::home_recovery::provider_replay_authorized(self.ctx, &permit)? {
+            return Ok(false);
+        }
+        self.worker
+            .dependencies
+            .adapter
+            .fence_runtime_transition(original, &permit)
+            .await?;
+        Ok(true)
+    }
+
+    async fn verify_suspended(&self, target: &Self::Target) -> Result<(), Self::Error> {
+        self.worker
+            .dependencies
+            .adapter
+            .verify_suspended_runtime(target)
+            .await
+    }
+
+    fn replacement(&self, original: &Self::Target) -> Self::Target {
+        retained_revive_successor(self.sandbox, original, self.ctx.runtime_generation)
+    }
+
+    async fn reserve_suspend(
+        &self,
+        replacement: &Self::Target,
+    ) -> Result<Option<Self::Permit>, Self::Error> {
+        self.worker
+            .retained_revive_rollback_permit(self.store, self.ctx, self.sandbox, replacement)
+            .await
+    }
+
+    fn check_rollback_placement(&self) -> Result<bool, Self::Error> {
+        super::home_recovery::rollback_provider_placement(self.ctx)
+    }
+
+    async fn stop_replacement(
+        &self,
+        replacement: &Self::Target,
+        permit: Self::Permit,
+    ) -> Result<(), Self::Error> {
+        self.worker
+            .dependencies
+            .adapter
+            .suspend_runtime_with_permit(replacement, &permit)
+            .await
+    }
+}
+
 impl SandboxWorker {
     /// Fence the original resume and confirm that the exact retained
     /// predecessor or attempted successor has no surviving compute.
@@ -274,14 +349,22 @@ impl SandboxWorker {
         ctx: &OperationContext,
         sandbox: &Sandbox,
     ) -> layer3_adapter::Result<Option<RetainedReviveRollback>> {
-        if ctx.resource != OperationResource::Sandbox
-            || ctx.sandbox_id != sandbox.id
-            || ctx.lease.op_kind != MajorOpKind::ReviveSandbox
-            || ctx.lease.phase != OpExecPhase::FencingRollback
-            || sandbox.status != SandboxStatus::Reviving
-            || ctx.runtime_generation != sandbox.lifecycle.runtime_generation_high_water
-            || retained_revive_has_restore_pin(sandbox, ctx)
-        {
+        if !revive_rollback_claim(ReviveRollbackClaim {
+            resource: &ctx.resource,
+            claimed_sandbox: ctx.sandbox_id.as_str(),
+            observed_sandbox: sandbox.id.as_str(),
+            kind: ctx.lease.op_kind,
+            phase: ctx.lease.phase,
+            status: sandbox.status,
+            generation: ctx.runtime_generation,
+            high_water: sandbox.lifecycle.runtime_generation_high_water,
+            operation: &ctx.lease.op_id,
+            restore: sandbox
+                .lifecycle
+                .home_restore
+                .as_ref()
+                .map(|restore| (restore.operation_id.as_str(), restore.receipt.is_some())),
+        }) {
             return Ok(None);
         }
         let binding = sandbox
@@ -301,53 +384,25 @@ impl SandboxWorker {
                 home_identity = %home.home_identity,
                 "Revive rollback confirmed provider compute absence"
             );
-            Some(RetainedReviveRollback {
+            RetainedReviveRollback {
                 operation: ctx.clone(),
                 source: binding.clone(),
                 home_identity: home.home_identity.clone(),
                 suspended_generation,
-            })
+            }
         };
         let source = retained_runtime_request(sandbox, binding, &self.config.deployment_id)?;
-        let adapter = self.dependencies.adapter.as_ref();
-        match store
-            .retained_transition_permit(ctx, sandbox, None)
-            .await
-            .map_err(|error| AdapterError::Unavailable(error.to_string()))?
-        {
-            Confirmed::Applied(Some(permit)) | Confirmed::Replayed(Some(permit)) => {
-                if !super::home_recovery::provider_replay_authorized(ctx, &permit)? {
-                    return Ok(None);
-                }
-                adapter.fence_runtime_transition(&source, &permit).await?;
-            }
-            Confirmed::Applied(None) | Confirmed::Replayed(None) => {
-                adapter.verify_suspended_runtime(&source).await?;
-                return Ok(proved(source.generation));
-            }
-            Confirmed::StaleFence | Confirmed::Superseded => return Ok(None),
-        }
-        if adapter.verify_suspended_runtime(&source).await.is_ok() {
-            return Ok(proved(source.generation));
-        }
-
-        let attempted = retained_revive_successor(sandbox, &source, ctx.runtime_generation);
-        if adapter.verify_suspended_runtime(&attempted).await.is_err() {
-            let Some(permit) = self
-                .retained_revive_rollback_permit(store, ctx, sandbox, &attempted)
-                .await?
-            else {
-                return Ok(None);
-            };
-            if !super::home_recovery::rollback_provider_placement(ctx)? {
-                return Ok(None);
-            }
-            adapter
-                .suspend_runtime_with_permit(&attempted, &permit)
-                .await?;
-            adapter.verify_suspended_runtime(&attempted).await?;
-        }
-        Ok(proved(attempted.generation))
+        let verified = stop_revive(
+            &ReviveRollbackEffects {
+                worker: self,
+                store,
+                ctx,
+                sandbox,
+            },
+            source,
+        )
+        .await?;
+        Ok(verified.map(|verified| proved(verified.generation)))
     }
 
     async fn retained_revive_rollback_permit(

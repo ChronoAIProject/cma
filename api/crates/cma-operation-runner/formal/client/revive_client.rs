@@ -1,0 +1,101 @@
+use cma_operation_runner::fenced_timeout::{
+    revive_rules::{
+        revive_boot_allowed, revive_continues_image_update, revive_needs_dispatch_read, revive_original_stop, revive_rollback_claim, revive_rollback_lookup,
+        ReviveBoot, ReviveOriginalStop, ReviveRollbackAction, ReviveRollbackClaim,
+    },
+    Confirmed, OperationResource,
+};
+use cma_sandbox_domain::{
+    lease::{MajorOpKind, OpExecPhase},
+    status::SandboxStatus,
+};
+use vstd::prelude::*;
+
+verus! {
+
+pub fn check_revive_boot(previous: &str, dispatched: Option<&str>, status: ReviveBoot) {
+    let eligible = revive_boot_allowed(Some(previous), dispatched, status);
+    assert(eligible ==> status.installation_ready && !status.restore_pending && status.id@ != previous@); // checks revive_boot_result with revive_client::check_revive_boot in fenced_timeout::retained_revive::revive_keeps_the_exact_successor_boot
+    assert(eligible && dispatched is Some ==> dispatched->Some_0@ == status.id@);
+
+    let ready = ReviveBoot { id: "new", installation_ready: true, restore_pending: false };
+    let fresh = revive_boot_allowed(Some("old"), None, ready);
+    let replay = revive_boot_allowed(Some("old"), Some("new"), ready);
+    assert(fresh && replay);
+    let predecessor = revive_boot_allowed(Some("new"), None, ready);
+    let foreign = revive_boot_allowed(Some("old"), Some("other"), ready);
+    let restoring = revive_boot_allowed(None, None, ReviveBoot { restore_pending: true, ..ready });
+    let missing_installation = revive_boot_allowed(None, None, ReviveBoot { installation_ready: false, ..ready });
+    assert(!predecessor && !foreign && !restoring && !missing_installation);
+}
+
+pub fn check_revive_dispatch_read(permit: bool, stopped: bool) {
+    let read = revive_needs_dispatch_read(permit, stopped);
+    assert(permit ==> read); // checks revive_resume_dispatch_read_result with revive_client::check_revive_dispatch_read in fenced_timeout::retained_revive::revive_replays_a_dispatched_boot_without_resuming_again
+    assert(!read <==> !permit && stopped);
+    let fresh = revive_needs_dispatch_read(false, true);
+    let pinned = revive_needs_dispatch_read(true, true);
+    let needs_proof = revive_needs_dispatch_read(false, false);
+    assert(!fresh && pinned && needs_proof);
+}
+
+pub fn check_revive_rollback_lookup<P>(permit: P) {
+    let stale = revive_rollback_lookup::<u8>(Confirmed::StaleFence);
+    assert(stale is Refused); // checks revive_rollback_lookup_result with revive_client::check_revive_rollback_lookup in fenced_timeout::retained_revive::revive_rollback_requires_physical_absence
+    let superseded = revive_rollback_lookup::<u8>(Confirmed::Superseded);
+    let verified_absent = revive_rollback_lookup::<u8>(Confirmed::Replayed(None));
+    assert(superseded is Refused && verified_absent is VerifyOriginal);
+    let ghost original = permit;
+    let verified = revive_rollback_lookup(Confirmed::Applied(Some(permit)));
+    assert(verified matches ReviveRollbackAction::FenceResume(retained) && retained == original);
+}
+
+pub fn check_revive_original_stop<E>(error: E) {
+    let ghost received = error;
+    let refused = revive_original_stop(false, Err(error));
+    assert(refused matches ReviveOriginalStop::Refused(retained) && retained == received); // checks revive_original_stop_result with revive_client::check_revive_original_stop in fenced_timeout::retained_revive::revive_rollback_requires_physical_absence
+    let confirmed = revive_original_stop::<u8>(false, Ok(()));
+    let prior_resume = revive_original_stop(true, Err(7u8));
+    assert(confirmed is Verified && prior_resume is VerifyReplacement);
+}
+
+pub fn check_revive_rollback_claim(claim: ReviveRollbackClaim) {
+    let ghost generation = claim.generation;
+    let ghost high_water = claim.high_water;
+    let accepted = revive_rollback_claim(claim);
+    assert(accepted ==> generation == high_water); // checks revive_rollback_claim_result with revive_client::check_revive_rollback_claim in fenced_timeout::retained_revive::revive_rollback_checks_the_actual_generation_and_restore
+    let fixture = ReviveRollbackClaim {
+        resource: &OperationResource::Sandbox,
+        claimed_sandbox: "sbx_revive", observed_sandbox: "sbx_revive",
+        kind: MajorOpKind::ReviveSandbox, phase: OpExecPhase::FencingRollback,
+        status: SandboxStatus::Reviving, generation: 8, high_water: 8,
+        operation: "revive-1", restore: None,
+    };
+    let pending = ReviveRollbackClaim { restore: Some(("other", false)), ..fixture };
+    let permitted = revive_rollback_claim(pending);
+    assert(!permitted);
+    let own = ReviveRollbackClaim { restore: Some(("revive-1", true)), ..fixture };
+    let permitted = revive_rollback_claim(own);
+    assert(!permitted);
+    let older_completed = ReviveRollbackClaim { restore: Some(("other", true)), ..fixture };
+    let permitted = revive_rollback_claim(older_completed);
+    assert(permitted);
+    let foreign = ReviveRollbackClaim { high_water: 9, ..fixture };
+    let permitted = revive_rollback_claim(foreign);
+    assert(!permitted);
+}
+
+
+pub fn check_revive_image_update_followup(published: Confirmed<()>, pending_update: Option<bool>) {
+    let follow = revive_continues_image_update(published, pending_update);
+    assert(pending_update == Some(false) ==> !follow); // checks revive_image_update_followup_result with revive_client::check_revive_image_update_followup in fenced_timeout::retained_revive::revive_checks_followup_after_confirmed_publication
+    assert(follow ==> published is Applied || published is Replayed);
+    let fresh = revive_continues_image_update(Confirmed::Applied(()), Some(true));
+    let skipped_build = revive_continues_image_update(Confirmed::Replayed(()), None);
+    let no_update = revive_continues_image_update(Confirmed::Applied(()), Some(false));
+    let lost = revive_continues_image_update(Confirmed::StaleFence, Some(true));
+    let replaced = revive_continues_image_update(Confirmed::Superseded, None);
+    assert(fresh && skipped_build && !no_update && !lost && !replaced);
+}
+
+}

@@ -371,35 +371,42 @@ impl SandboxWorker {
         observed: &RuntimeStatus,
         batch: RetainedReopenBatch,
     ) -> Result<RetainedReviveBatch, RetainedEffectError> {
+        use cma_operation_runner::fenced_timeout::revive::dispatch_revive_reopen;
+
         let receiver = super::home_recovery::revive_receiver_identity(&batch, observed)?;
         let dispatch = batch.dispatch_identity(runtime)?;
-        match store
-            .confirm_revive_batch_dispatch(
-                ctx,
-                sandbox,
-                runtime,
-                observed,
-                &dispatch.payload_sha256,
-                &batch.request().request.pending_dir_tombstones,
-            )
-            .await
-            .map_err(|error| AdapterError::Unavailable(error.to_string()))?
-        {
-            Confirmed::Applied(()) | Confirmed::Replayed(()) => {
-                let dispatched = self
-                    .send_confirmed_revive_batch(ctx, runtime, &receiver, batch, &dispatch)
-                    .await?;
-                Ok(RetainedReviveBatch {
-                    owner_epoch: ctx.owner_epoch,
-                    payload_sha256: dispatch.payload_sha256,
-                    credential: sandbox.credential.clone(),
-                    renewed_credential: None,
-                    credential_custody: None,
-                    dispatched,
-                })
-            }
-            Confirmed::StaleFence | Confirmed::Superseded => Err(RetainedEffectError::CustodyLost),
-        }
+        let dispatched = dispatch_revive_reopen(
+            batch,
+            async |batch: &RetainedReopenBatch| {
+                store
+                    .confirm_revive_batch_dispatch(
+                        ctx,
+                        sandbox,
+                        runtime,
+                        observed,
+                        &dispatch.payload_sha256,
+                        &batch.request().request.pending_dir_tombstones,
+                    )
+                    .await
+                    .map_err(|error| {
+                        RetainedEffectError::from(AdapterError::Unavailable(error.to_string()))
+                    })
+            },
+            async |batch| {
+                self.send_confirmed_revive_batch(ctx, runtime, &receiver, batch, &dispatch)
+                    .await
+            },
+        )
+        .await?
+        .ok_or(RetainedEffectError::CustodyLost)?;
+        Ok(RetainedReviveBatch {
+            owner_epoch: ctx.owner_epoch,
+            payload_sha256: dispatch.payload_sha256,
+            credential: sandbox.credential.clone(),
+            renewed_credential: None,
+            credential_custody: None,
+            dispatched,
+        })
     }
 }
 

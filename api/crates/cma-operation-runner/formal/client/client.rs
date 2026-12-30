@@ -734,6 +734,8 @@ include!("operation_context_client.rs");
 include!("fenced_driver_client.rs");
 #[path = "pause_client.rs"]
 mod pause_client;
+#[path = "revive_client.rs"]
+mod revive_client;
 
 include!("ownership_client.rs");
 
