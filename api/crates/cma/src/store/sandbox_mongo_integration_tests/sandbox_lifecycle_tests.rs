@@ -31,6 +31,7 @@ mod wake_tests;
 pub(super) mod commit_tests;
 pub(super) mod failed_result_tests;
 mod reopen_deadline_tests;
+pub(super) use reopen_deadline_tests::{disable_commit_failpoint, lose_commit_acknowledgement};
 
 // Stored archive evidence for fixtures that exercise historical reads.
 pub(in crate::store) fn checkpoint_for_agents(

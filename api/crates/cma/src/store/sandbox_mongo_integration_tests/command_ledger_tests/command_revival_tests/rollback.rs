@@ -3,6 +3,9 @@ use crate::sandbox::worker::fenced_timeout::{
     Confirmed, OperationContext, QuiescenceAuthority, QuiescenceEvidence, QuiescenceProof,
     RollbackCause, TimeoutPersistence,
 };
+use crate::store::sandbox_mongo_integration_tests::sandbox_lifecycle_tests::{
+    disable_commit_failpoint, lose_commit_acknowledgement,
+};
 use layer2_core::sandbox::agent_io::CommandFailure;
 use layer2_core::sandbox::lifecycle::OpExecPhase;
 
@@ -10,6 +13,7 @@ pub(super) async fn assert_trigger_rollback(
     fixture: &Fixture,
     reviving: &Sandbox,
     trigger: &AdmittedAgentCommand,
+    ambiguous_commit: Option<(&mongodb::Database, &str)>,
 ) {
     let store = &fixture.store;
     let command_id = &trigger.receipt.envelope.command_id;
@@ -44,18 +48,43 @@ pub(super) async fn assert_trigger_rollback(
         );
     }
 
-    let original = reviving.in_flight_operation().unwrap();
-    store.replace_reopen_fixture_owner(reviving, original).await;
     let shard = layer2_core::sandbox_shard_id(reviving.id.as_str());
-    let ctx = store
+    let original = store
         .read_admitted_sandbox_operation(&reviving.id, shard)
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(ctx.lease.op_id, original.op_id);
-    assert_eq!(ctx.lease.originating_fence(), original.op_fence);
-    assert!(ctx.lease.op_fence > original.op_fence);
     let phases = store.sandbox_phases("reviving");
+    let ctx = if ambiguous_commit.is_some() {
+        tokio::time::timeout(Duration::from_secs(20), async {
+            while phases.server_time_ms().await.unwrap() < original.lease.lease_until_ms {
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+        })
+        .await
+        .expect("the original Revive claim must expire");
+        let claim = phases
+            .claim_expired_operation(&original, "successor-member", original.owner_epoch + 1)
+            .await
+            .unwrap();
+        let Confirmed::Applied(ctx) = claim else {
+            panic!("the successor must acquire the expired Revive: {claim:?}");
+        };
+        ctx
+    } else {
+        store
+            .replace_reopen_fixture_owner(reviving, &original.lease)
+            .await;
+        store
+            .read_admitted_sandbox_operation(&reviving.id, shard)
+            .await
+            .unwrap()
+            .unwrap()
+    };
+    assert_eq!(ctx.lease.op_id, original.lease.op_id);
+    assert_eq!(ctx.lease.originating_fence(), original.lease.op_fence);
+    assert_eq!(ctx.lease.op_fence, original.lease.op_fence + 1);
+    assert_eq!(ctx.lease.deadline_at_ms, original.lease.deadline_at_ms);
     let cause = RollbackCause::EffectRefused;
     assert_eq!(
         phases
@@ -119,15 +148,13 @@ pub(super) async fn assert_trigger_rollback(
                     },
                 )
                 .await
-                .unwrap()
         }
     };
 
-    let mut stale = ctx;
-    stale.lease = original.clone();
+    let mut stale = original;
     stale.lease.phase = OpExecPhase::FencingRollback;
     let before = fixture.documents().await;
-    assert_eq!(publish(stale).await, Confirmed::StaleFence);
+    assert_eq!(publish(stale).await.unwrap(), Confirmed::StaleFence);
     assert_eq!(fixture.documents().await, before);
     assert_eq!(
         store
@@ -138,8 +165,18 @@ pub(super) async fn assert_trigger_rollback(
         Some(hold)
     );
 
-    assert_eq!(publish(rollback.clone()).await, Confirmed::Applied(()));
-    let (parent, command, _) = fixture.documents().await;
+    if let Some((admin, app_name)) = ambiguous_commit {
+        let prior_entries = lose_commit_acknowledgement(admin, app_name).await;
+        let result = publish(rollback.clone()).await;
+        assert!(disable_commit_failpoint(admin).await > prior_entries);
+        assert_eq!(result.unwrap(), Confirmed::Replayed(()));
+    } else {
+        assert_eq!(
+            publish(rollback.clone()).await.unwrap(),
+            Confirmed::Applied(())
+        );
+    }
+    let (parent, command, events) = fixture.documents().await;
     let parent = parent.unwrap();
     assert_eq!(parent.get_str("status").unwrap(), "paused");
     assert_eq!(
@@ -149,6 +186,16 @@ pub(super) async fn assert_trigger_rollback(
             .get_i64("op_fence")
             .unwrap(),
         i64::try_from(rollback.lease.op_fence).unwrap()
+    );
+    let [terminal] = events.strip_prefix(before.2.as_slice()).unwrap() else {
+        panic!("expected exactly one Revive terminal event");
+    };
+    assert_eq!(
+        terminal.kind,
+        SandboxEventKind::StatusChanged {
+            from: SandboxStatus::Reviving,
+            to: SandboxStatus::Paused,
+        }
     );
     if interrupted {
         assert_eq!(command, before.1);
@@ -173,7 +220,7 @@ pub(super) async fn assert_trigger_rollback(
     );
 
     let after = fixture.documents().await;
-    assert_eq!(publish(rollback).await, Confirmed::Replayed(()));
+    assert_eq!(publish(rollback).await.unwrap(), Confirmed::Replayed(()));
     assert_eq!(fixture.documents().await, after);
     assert_eq!(
         store

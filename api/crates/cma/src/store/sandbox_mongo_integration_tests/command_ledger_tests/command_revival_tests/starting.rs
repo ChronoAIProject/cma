@@ -182,7 +182,7 @@ async fn exercise(succeeds: bool, action: Option<SupersedingAction>) {
     if succeeds {
         assert_success(&fixture, &reviving, &expected_agent, parked).await;
     } else {
-        rollback::assert_trigger_rollback(&fixture, &reviving, &parked).await;
+        rollback::assert_trigger_rollback(&fixture, &reviving, &parked, None).await;
     }
     let observed_agent = store.get_agent(&expected_agent.id).await.unwrap().unwrap();
     assert_eq!(observed_agent.status, expected_agent.status);

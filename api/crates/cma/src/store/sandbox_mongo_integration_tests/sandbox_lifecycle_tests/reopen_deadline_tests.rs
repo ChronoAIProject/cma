@@ -52,7 +52,10 @@ async fn issue_1164_mongo_reopen_deadline_reads_first_failure_after_phase_progre
     client.database(&name).drop().await.unwrap();
 }
 
-pub(super) async fn lose_commit_acknowledgement(admin: &mongodb::Database, app_name: &str) -> i64 {
+pub(in crate::store::sandbox_mongo_integration_tests) async fn lose_commit_acknowledgement(
+    admin: &mongodb::Database,
+    app_name: &str,
+) -> i64 {
     let response = admin
         .run_command(doc! {
             "configureFailPoint": "failCommand",
@@ -72,7 +75,9 @@ pub(super) async fn lose_commit_acknowledgement(admin: &mongodb::Database, app_n
     failpoint_entries(&response)
 }
 
-pub(super) async fn disable_commit_failpoint(admin: &mongodb::Database) -> i64 {
+pub(in crate::store::sandbox_mongo_integration_tests) async fn disable_commit_failpoint(
+    admin: &mongodb::Database,
+) -> i64 {
     let response = admin
         .run_command(doc! {"configureFailPoint": "failCommand", "mode": "off"})
         .await

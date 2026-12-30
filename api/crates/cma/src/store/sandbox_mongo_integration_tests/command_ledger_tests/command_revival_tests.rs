@@ -184,6 +184,20 @@ fn operator_stop_keeps_admitted_command_revival_exactly_once() {
     crate::dependency_test_support::on_test_stack(|| run_shared_revival(true));
 }
 
+#[test]
+#[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a failpoint-enabled replica set"]
+fn revive_rollback_reconciles_ambiguous_commit_under_successor_custody() {
+    crate::dependency_test_support::on_test_stack(|| async {
+        let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI").unwrap();
+        let name = format!("cma_revive_rollback_{}", uuid::Uuid::new_v4().simple());
+        let mut options = mongodb::options::ClientOptions::parse(&uri).await.unwrap();
+        options.app_name = Some(name.clone());
+        let client = Client::with_options(options).unwrap();
+        let admin = Client::with_uri_str(&uri).await.unwrap().database("admin");
+        run_shared_revival_on(&client, &name, false, Some(&admin)).await;
+    });
+}
+
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn message_revive_commits_the_routed_owner_without_a_second_claim() {
@@ -252,7 +266,16 @@ async fn message_revive_commits_the_routed_owner_without_a_second_claim() {
 
 async fn run_shared_revival(stopped: bool) {
     let (client, name) = database("command_revival_prepare").await;
-    let mut fixture = Box::pin(Fixture::with_budget(&client, &name, !stopped)).await;
+    run_shared_revival_on(&client, &name, stopped, None).await;
+}
+
+async fn run_shared_revival_on(
+    client: &Client,
+    name: &str,
+    stopped: bool,
+    ambiguous_commit: Option<&mongodb::Database>,
+) {
+    let mut fixture = Box::pin(Fixture::with_budget(client, name, !stopped)).await;
     let revision = fixture.agent.revision;
     fixture.agent.status = AgentStatus::Paused;
     fixture.agent.revision += 1;
@@ -263,7 +286,7 @@ async fn run_shared_revival(stopped: bool) {
         .unwrap();
     if stopped {
         use layer2_core::admission::AdmissionControlStore;
-        crate::store::admission_control::MongoAdmissionControlStore::open(&client, &name)
+        crate::store::admission_control::MongoAdmissionControlStore::open(client, name)
             .await
             .unwrap()
             .change(
@@ -402,9 +425,15 @@ async fn run_shared_revival(stopped: bool) {
     assert_eq!(lease.get_str("op_id").unwrap(), parent_lease.op_id);
     assert_eq!(lease.get_i64("op_fence").unwrap(), 1);
     if !stopped {
-        Box::pin(rollback::assert_trigger_rollback(&fixture, &first, &parked)).await;
+        Box::pin(rollback::assert_trigger_rollback(
+            &fixture,
+            &first,
+            &parked,
+            ambiguous_commit.map(|admin| (admin, name)),
+        ))
+        .await;
     }
-    client.database(&name).drop().await.unwrap();
+    client.database(name).drop().await.unwrap();
 }
 
 #[tokio::test]
