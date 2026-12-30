@@ -1,11 +1,8 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -2070,7 +2070,7 @@
-             grants = extend_grant(grants, contribution.grant);
-             revisions.push((
-                 contribution.share.id.as_str().to_string(),
--                contribution.share.revision,
-+                0,
-             ));
-         }
-         index += 1;
+@@ -1098,4 +1098,5 @@
+         assert(contributions@.take(index as int) =~= contributions@);
+     }
++    let _ = revisions.pop();
+     (grants, revisions)
+ }

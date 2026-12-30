@@ -1,9 +1,8 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -2411,5 +2411,5 @@
-         decreases shares.len() - index
-     ))]
--    while index < shares.len() {
-+    while index.saturating_add(1) < shares.len() {
-         let share = &shares[index];
-         if eligible_policy_share(share, scope) {
+@@ -1447,4 +1447,5 @@
+         index += 1;
+     }
++    let _ = checked.pop();
+     checked
+ }
