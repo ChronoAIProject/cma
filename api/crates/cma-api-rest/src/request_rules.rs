@@ -397,6 +397,41 @@ pub fn retain_recovery_deadline<T>(
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+const MAX_NATIVE_ENDPOINT_BYTES: usize = 2_048;
+
+/// Facts from parsing a configured native-tool destination or advertisement.
+#[derive(Clone, Copy)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct NativeEndpointFacts {
+    pub bytes: usize,
+    pub canonical: bool,
+    pub has_host: bool,
+    pub https: bool,
+    pub http: bool,
+    pub loopback: bool,
+    pub has_username: bool,
+    pub has_password: bool,
+    pub has_query: bool,
+    pub has_fragment: bool,
+    pub zero_port: bool,
+}
+
+/// Require a canonical, bounded HTTPS endpoint or a local HTTP endpoint.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_endpoint_rule(facts, result)))]
+pub fn native_endpoint_allowed(facts: NativeEndpointFacts) -> bool {
+    let supported_transport = facts.https || (facts.http && facts.loopback);
+    facts.bytes <= MAX_NATIVE_ENDPOINT_BYTES
+        && facts.canonical
+        && facts.has_host
+        && supported_transport
+        && !facts.has_username
+        && !facts.has_password
+        && !facts.has_query
+        && !facts.has_fragment
+        && !facts.zero_port
+}
+
 /// Preserve a completed command's result and use the supplied refusal on timeout.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures recovery_command_result_rule(
     timed, unavailable, result

@@ -447,6 +447,31 @@ pub fn check_recovery_deadline<T>(value: T) {
     assert(expired.is_err() && unbounded.is_ok() && unbounded.unwrap().is_none());
 }
 
+pub fn check_native_endpoint(facts: cma_api_rest::NativeEndpointFacts) {
+    use cma_api_rest::{native_endpoint_allowed, NativeEndpointFacts};
+
+    let accepted = native_endpoint_allowed(facts);
+    assert(accepted ==> facts.https || (facts.http && facts.loopback));
+    assert(accepted ==> facts.bytes <= 2048 && facts.canonical && facts.has_host);
+    assert(accepted ==> !facts.has_username && !facts.has_password && !facts.has_query
+        && !facts.has_fragment && !facts.zero_port); // checks native_endpoint_rule with check_native_endpoint in native_endpoint_requires_canonical_authority_and_local_plain_http
+    assert(facts.bytes <= 2048 && facts.canonical && facts.has_host
+        && (facts.https || facts.http && facts.loopback)
+        && !facts.has_username && !facts.has_password && !facts.has_query
+        && !facts.has_fragment && !facts.zero_port ==> accepted);
+
+    let https = NativeEndpointFacts {
+        bytes: 2048, canonical: true, has_host: true, https: true, http: false, loopback: false,
+        has_username: false, has_password: false, has_query: false, has_fragment: false, zero_port: false,
+    };
+    let local = NativeEndpointFacts { https: false, http: true, loopback: true, ..https };
+    let valid = native_endpoint_allowed(https);
+    let loopback = native_endpoint_allowed(local);
+    let remote = native_endpoint_allowed(NativeEndpointFacts { loopback: false, ..local });
+    let oversized = native_endpoint_allowed(NativeEndpointFacts { bytes: 2049, ..https });
+    assert(valid && loopback && !remote && !oversized);
+}
+
 pub fn check_recovery_command_result<T, E, Timeout>(timed: Result<Result<T, E>, Timeout>, unavailable: E) {
     use cma_api_rest::recovery_command_result;
 

@@ -692,6 +692,77 @@ async fn capacity_recovery_rejects_scoped_credentials_and_foreign_request_identi
 }
 
 #[test]
+fn native_endpoint_requires_canonical_authority_and_local_plain_http() {
+    use cma_api_rest::{native_endpoint_allowed, NativeEndpointFacts};
+
+    let https = NativeEndpointFacts {
+        bytes: 2_048,
+        canonical: true,
+        has_host: true,
+        https: true,
+        http: false,
+        loopback: false,
+        has_username: false,
+        has_password: false,
+        has_query: false,
+        has_fragment: false,
+        zero_port: false,
+    };
+    assert!(native_endpoint_allowed(https));
+    let http = NativeEndpointFacts {
+        https: false,
+        http: true,
+        loopback: true,
+        ..https
+    };
+    assert!(native_endpoint_allowed(http));
+    for invalid in [
+        NativeEndpointFacts {
+            bytes: 2_049,
+            ..https
+        },
+        NativeEndpointFacts {
+            canonical: false,
+            ..https
+        },
+        NativeEndpointFacts {
+            has_host: false,
+            ..https
+        },
+        NativeEndpointFacts {
+            loopback: false,
+            ..http
+        },
+        NativeEndpointFacts {
+            http: false,
+            ..http
+        },
+        NativeEndpointFacts {
+            has_username: true,
+            ..https
+        },
+        NativeEndpointFacts {
+            has_password: true,
+            ..https
+        },
+        NativeEndpointFacts {
+            has_query: true,
+            ..https
+        },
+        NativeEndpointFacts {
+            has_fragment: true,
+            ..https
+        },
+        NativeEndpointFacts {
+            zero_port: true,
+            ..https
+        },
+    ] {
+        assert!(!native_endpoint_allowed(invalid));
+    }
+}
+
+#[test]
 fn recovery_receipt_preserves_key_and_admitted_retry_time() {
     use cma_api_rest::{
         recovery_receipt_key, recovery_receipt_retry_at, recovery_unrecorded_commit,

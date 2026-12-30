@@ -202,6 +202,16 @@ pub open spec fn recovery_request_rule(
     result <==> (evidence_valid && path == agent)
 }
 
+pub open spec fn native_endpoint_rule(facts: NativeEndpointFacts, result: bool) -> bool {
+    let destination = facts.bytes <= 2048 && facts.canonical && facts.has_host;
+    let transport = facts.https || facts.http && facts.loopback;
+    let undecorated = !facts.has_password && !facts.has_query && !facts.has_fragment
+        && !facts.zero_port;
+    &&& (result ==> destination && transport && undecorated)
+    &&& (result ==> !facts.has_username)
+    &&& (destination && transport && undecorated && !facts.has_username ==> result)
+}
+
 pub open spec fn recovery_command_result_rule<T, E, Timeout>(
     timed: Result<Result<T, E>, Timeout>, unavailable: E, result: Result<T, E>,
 ) -> bool {

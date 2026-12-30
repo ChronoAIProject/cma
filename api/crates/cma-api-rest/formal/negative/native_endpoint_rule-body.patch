@@ -1,0 +1,6 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -426,3 +426,2 @@
+         && supported_transport
+-        && !facts.has_username
+         && !facts.has_password
