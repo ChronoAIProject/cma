@@ -1,0 +1,7 @@
+--- a/src/completeness_delivery_spec.rs
++++ b/src/completeness_delivery_spec.rs
+@@ -19,3 +19,3 @@
+     match result {
+-        Some(bytes) => identity_matches && encoding_matches && bytes@ =~= stored.canonical@,
++        Some(bytes) => identity_matches && bytes@ =~= stored.canonical@,
+         None => !identity_matches || !encoding_matches,

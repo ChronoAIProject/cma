@@ -48,6 +48,24 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Verify immutable completeness statement replay and terminal delivery outcomes."
+items = [
+    "completeness_delivery", "completeness_delivery::delivery_disposition",
+    "completeness_delivery::frozen_statement", "completeness_delivery::FrozenStatement",
+    "completeness_delivery::claim_statement_guard", "completeness_delivery::first_difference",
+    "completeness_delivery::FrozenStatement::identity", "completeness_delivery::FrozenStatement::digest",
+    "completeness_delivery::FrozenStatement::computed_digest", "completeness_delivery::FrozenStatement::canonical",
+    "completeness_delivery::FrozenStatement::encoded", "completeness_delivery::StatementIdentity",
+    "completeness_delivery::StatementIdentity::id", "completeness_delivery::StatementIdentity::namespace",
+    "completeness_delivery::StatementDelivery", "completeness_delivery::StatementDelivery::Accepted",
+    "completeness_delivery::StatementDelivery::Prerequisite", "completeness_delivery::StatementDelivery::Retry", "completeness_delivery::StatementDelivery::Invalid",
+    "completeness_delivery::StatementDelivery::Conflict", "completeness_delivery::StatementDisposition",
+    "completeness_delivery::StatementDisposition::WaitForPredecessor", "completeness_delivery::StatementDisposition::Accept", "completeness_delivery::StatementDisposition::Retry",
+    "completeness_delivery::StatementDisposition::HoldStatement", "completeness_delivery::StatementDisposition::HoldStream",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Verify an allocated statement's projected minute frontier."
 items = [
     "completeness_prefix",
