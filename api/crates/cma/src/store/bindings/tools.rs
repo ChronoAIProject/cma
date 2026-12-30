@@ -1,5 +1,10 @@
 //! Durable provider tool-open authority; no dependency on legacy bridge records.
 use super::*;
+use cma_gateway::binding_store::{
+    managed_tool_conversation_required, read_tool_agent_identity, tool_agent_identity_projection as agent_identity_projection,
+    ToolAgentIdentity as AgentIdentity,
+};
+
 use crate::store::sandbox_mongo::{read_record, record_bson};
 use cma_gateway::binding_store::{
     tool_generation_agent_filter, tool_owner_agent_filter as owner_agent_conversation_query,
@@ -369,21 +374,15 @@ impl MongoProviderToolSource {
         {
             return Ok(Some(document));
         }
-        if agent.creation_key.starts_with("binding:")
-            && (tool_endpoint.is_some() || binding.tool_endpoint.is_some())
-        {
+        if managed_tool_conversation_required(
+            agent.creation_key.as_bytes(),
+            tool_endpoint.is_some(),
+            binding.tool_endpoint.is_some(),
+        ) {
             return Err(refused().into());
         }
         Ok(None)
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct AgentIdentity<'a> {
-    agent_id: &'a str,
-    owner: &'a str,
-    sandbox_id: &'a str,
-    creation_key: &'a str,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -402,49 +401,12 @@ fn read(document: &Document, scope: &Scope) -> layer3_adapter::Result<OpenRecord
     Ok(record)
 }
 
-fn agent_identity_projection() -> Document {
-    doc! {
-        "document_schema_version": 1,
-        "owner": 1,
-        "sandbox_id": 1,
-        "creation_key": 1,
-        "record.owner": 1,
-        "record.sandbox_id": 1,
-        "record.creation_key": 1,
-    }
-}
-
 fn agent_identity<'a>(
     document: &'a Document,
     agent_id: &'a str,
 ) -> layer3_adapter::Result<AgentIdentity<'a>> {
     crate::store::agent_log_segments::require_agent_version(document).map_err(unavailable)?;
-    if document.get_str("_id").ok() != Some(agent_id) {
-        return Err(unavailable(()));
-    }
-    let record = document.get_document("record").map_err(unavailable)?;
-    let owner = matching_non_empty(document, record, "owner")?;
-    let sandbox_id = matching_non_empty(document, record, "sandbox_id")?;
-    let creation_key = matching_non_empty(document, record, "creation_key")?;
-    Ok(AgentIdentity {
-        agent_id,
-        owner,
-        sandbox_id,
-        creation_key,
-    })
-}
-
-fn matching_non_empty<'a>(
-    document: &'a Document,
-    record: &'a Document,
-    field: &str,
-) -> layer3_adapter::Result<&'a str> {
-    let outer = document.get_str(field).map_err(unavailable)?;
-    let inner = record.get_str(field).map_err(unavailable)?;
-    if outer.is_empty() || outer != inner {
-        return Err(unavailable(()));
-    }
-    Ok(outer)
+    read_tool_agent_identity(document, agent_id).ok_or_else(|| unavailable(()))
 }
 
 fn binding_generation_agent_query(

@@ -15,6 +15,59 @@ pub fn check_binding_page_limit(limit: u16) {
     assert((actual is Ok) == (0 < limit <= 200) && first == Ok(1i64) && last == Ok(200i64) && exact); // checks binding_page_limit_rule with binding_fence_cases::check_binding_page_limit in binding_documents::binding_conversation_reads_refuse_invalid_limits_before_generation
 }
 
+pub fn check_tool_agent_identity_field(fields: (Option<&str>, Option<&str>)) {
+    let actual = tool_agent_identity_field(fields);
+    let same = tool_agent_identity_field((Some("owner"), Some("owner")));
+    let changed = tool_agent_identity_field((Some("owner"), Some("other")));
+    let absent = tool_agent_identity_field((None, Some("owner")));
+    let empty = tool_agent_identity_field((Some(""), Some("")));
+    proof {
+        reveal_strlit("");
+        reveal_strlit("owner");
+        reveal_strlit("other");
+    }
+    let ghost matches = match fields {
+        (Some(left), Some(right)) => left@ == right@ && left@.len() > 0,
+        _ => false,
+    };
+    let ghost retained = match same {
+        Some(value) => value@ == "owner"@,
+        None => false,
+    };
+    assert((actual is Some) == matches && retained && changed is None && absent is None && empty is None); // checks tool_agent_identity_field_rule with binding_fence_cases::check_tool_agent_identity_field in binding_documents::provider_tool_agent_identity_requires_matching_nonempty_fields
+}
+
+pub fn check_tool_agent_identity(requested: &str, observed: ToolAgentIdentityFields<'_>) {
+    let actual = tool_agent_identity(requested, observed);
+    let matching = ToolAgentIdentityFields {
+        agent_id: Some("agent"), owner: (Some("owner"), Some("owner")),
+        sandbox_id: (Some("sandbox"), Some("sandbox")), creation_key: (Some("create"), Some("create")),
+    };
+    let accepted = tool_agent_identity("agent", matching);
+    let different = tool_agent_identity("other", matching);
+    let missing = tool_agent_identity("agent", ToolAgentIdentityFields {
+        creation_key: (Some("create"), None), ..matching
+    });
+    proof {
+        reveal_strlit("agent");
+        reveal_strlit("other");
+        reveal_strlit("owner");
+        reveal_strlit("sandbox");
+        reveal_strlit("create");
+    }
+    let ghost exact = match actual {
+        Some(identity) => identity.agent_id@ == requested@ && identity.owner@.len() > 0
+            && identity.sandbox_id@.len() > 0 && identity.creation_key@.len() > 0,
+        None => true,
+    };
+    let ghost witness = match accepted {
+        Some(identity) => identity.agent_id@ == "agent"@ && identity.owner@ == "owner"@
+            && identity.sandbox_id@ == "sandbox"@ && identity.creation_key@ == "create"@,
+        None => false,
+    };
+    assert(exact && witness && different is None && missing is None); // checks tool_agent_identity_rule with binding_fence_cases::check_tool_agent_identity in binding_documents::provider_tool_agent_identity_requires_matching_nonempty_fields
+}
+
 pub fn check_binding_fence_match(matched: u64) {
     let actual = binding_fence_matched(matched);
     let none = binding_fence_matched(0);
@@ -133,6 +186,24 @@ pub fn check_binding_authority_start(authority: &[u8]) {
         assert(short.len() == 7);
     }
     assert((actual is Some ==> actual == Some(8) && authority.len() >= 8) && accepted == Some(8) && uppercase is None && truncated is None); // checks binding_authority_start_rule with binding_fence_cases::check_binding_authority_start in binding_documents::binding_command_fences_use_exact_authority_and_fresh_input
+}
+
+pub fn check_managed_tool_conversation_required(
+    creation_key: &[u8], sandbox_endpoint: bool, binding_endpoint: bool,
+) {
+    let actual = managed_tool_conversation_required(creation_key, sandbox_endpoint, binding_endpoint);
+    let prefix: &[u8] = &[b'b', b'i', b'n', b'd', b'i', b'n', b'g', b':'];
+    let neighbor: &[u8] = &[b'b', b'i', b'n', b'd', b'i', b'n', b'g', b'/'];
+    let sandbox_only = managed_tool_conversation_required(prefix, true, false);
+    let binding_only = managed_tool_conversation_required(prefix, false, true);
+    let no_endpoint = managed_tool_conversation_required(prefix, false, false);
+    let wrong_prefix = managed_tool_conversation_required(neighbor, true, true);
+    proof {
+        assert(prefix@ =~= seq![b'b', b'i', b'n', b'd', b'i', b'n', b'g', b':']);
+        assert(neighbor@[7] != prefix@[7]);
+    }
+    let ghost managed = creation_key.len() >= 8 && (forall |i: int| 0 <= i < 8 ==> creation_key@[i] == prefix@[i]);
+    assert(actual == (managed && (sandbox_endpoint || binding_endpoint)) && sandbox_only && binding_only && !no_endpoint && !wrong_prefix); // checks managed_tool_conversation_rule with binding_fence_cases::check_managed_tool_conversation_required in binding_documents::managed_tool_requires_conversation_only_with_a_retained_endpoint
 }
 
 pub fn check_binding_save_plan(expected: Option<u64>, previous: Option<&str>, next: &str) {

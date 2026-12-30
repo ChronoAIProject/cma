@@ -1,0 +1,7 @@
+--- a/src/rules/binding_fence_rules_spec.rs
++++ b/src/rules/binding_fence_rules_spec.rs
+@@ -24,3 +24,3 @@
+ ) -> bool {
+-    super::audit::field_text(result) == tool_agent_identity_field_text(fields)
++    result is Some ==> super::audit::field_text(result) == tool_agent_identity_field_text(fields)
+ }

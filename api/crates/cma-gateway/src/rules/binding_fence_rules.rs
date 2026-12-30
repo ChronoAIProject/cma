@@ -65,6 +65,56 @@ pub fn pending_binding_page_inputs(
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct ToolAgentIdentityFields<'a> {
+    pub agent_id: Option<&'a str>,
+    pub owner: (Option<&'a str>, Option<&'a str>),
+    pub sandbox_id: (Option<&'a str>, Option<&'a str>),
+    pub creation_key: (Option<&'a str>, Option<&'a str>),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ToolAgentIdentity<'a> {
+    pub agent_id: &'a str,
+    pub owner: &'a str,
+    pub sandbox_id: &'a str,
+    pub creation_key: &'a str,
+}
+
+// Rule — A duplicated identity field must be nonempty and agree in the index and retained record.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures tool_agent_identity_field_rule(fields, result),
+))]
+pub fn tool_agent_identity_field<'a>(fields: (Option<&'a str>, Option<&str>)) -> Option<&'a str> {
+    match fields {
+        (Some(indexed), Some(retained)) if !indexed.is_empty() && indexed == retained => {
+            Some(indexed)
+        }
+        _ => None,
+    }
+}
+
+// Rule — Select the exact Agent, owner, Sandbox and creation key from matching evidence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures tool_agent_identity_rule(requested, observed, result),
+))]
+pub fn tool_agent_identity<'a>(
+    requested: &'a str,
+    observed: ToolAgentIdentityFields<'a>,
+) -> Option<ToolAgentIdentity<'a>> {
+    if !field_matches(observed.agent_id, Some(requested)) {
+        return None;
+    }
+    Some(ToolAgentIdentity {
+        agent_id: requested,
+        owner: tool_agent_identity_field(observed.owner)?,
+        sandbox_id: tool_agent_identity_field(observed.sandbox_id)?,
+        creation_key: tool_agent_identity_field(observed.creation_key)?,
+    })
+}
+
 // Rule — A retained parent fence authorizes readback only for exactly one matched row.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures binding_fence_match_rule(matched, result)))]
 pub fn binding_fence_matched(matched: u64) -> bool {
@@ -439,6 +489,18 @@ pub fn binding_authority_start(authority: &[u8]) -> Option<usize> {
     let prefix: &[u8] = &[b'b', b'i', b'n', b'd', b'i', b'n', b'g', b':'];
     proof! { assert(prefix@ =~= seq![b'b', b'i', b'n', b'd', b'i', b'n', b'g', b':']); }
     super::provider_keys::key_name_field(authority, 0, prefix)
+}
+
+// Rule — A managed binding key requires a tool conversation when either retained endpoint exists.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures managed_tool_conversation_rule(
+    creation_key@, sandbox_endpoint, binding_endpoint, result,
+)))]
+pub fn managed_tool_conversation_required(
+    creation_key: &[u8],
+    sandbox_endpoint: bool,
+    binding_endpoint: bool,
+) -> bool {
+    binding_authority_start(creation_key).is_some() && (sandbox_endpoint || binding_endpoint)
 }
 
 /// Successful startup observations required by the binding collections.

@@ -1,6 +1,9 @@
 //! Indexed owner and Agent scope for Gateway associations and provider tools.
 use super::{BindingFenceStore, FenceError};
 use crate::binding_documents::integer;
+use crate::rules::binding_fence_rules::{
+    tool_agent_identity, ToolAgentIdentity, ToolAgentIdentityFields,
+};
 use layer2_core::{
     sandbox::{
         binding::{BindingConversation, ProviderBinding},
@@ -17,6 +20,43 @@ use mongodb::{
 use std::{collections::BTreeMap, time::Duration};
 
 pub const OWNER_AGENT_ASSOCIATION_INDEX: &str = "owner_agent_association";
+
+// formal: no decision — Build the fixed MongoDB projection for Agent identity evidence.
+pub fn tool_agent_identity_projection() -> Document {
+    doc! {
+        "document_schema_version": 1,
+        "owner": 1,
+        "sandbox_id": 1,
+        "creation_key": 1,
+        "record.owner": 1,
+        "record.sandbox_id": 1,
+        "record.creation_key": 1,
+    }
+}
+
+/// Read the exact provider-tool Agent identity from the projected BSON record.
+// formal: core — Supply typed BSON field pairs and the requested Agent ID to the identity rule. | rules::binding_fence_rules::tool_agent_identity
+pub fn read_tool_agent_identity<'a>(
+    document: &'a Document,
+    agent_id: &'a str,
+) -> Option<ToolAgentIdentity<'a>> {
+    let record = document.get_document("record").ok()?;
+    tool_agent_identity(
+        agent_id,
+        ToolAgentIdentityFields {
+            agent_id: document.get_str("_id").ok(),
+            owner: (document.get_str("owner").ok(), record.get_str("owner").ok()),
+            sandbox_id: (
+                document.get_str("sandbox_id").ok(),
+                record.get_str("sandbox_id").ok(),
+            ),
+            creation_key: (
+                document.get_str("creation_key").ok(),
+                record.get_str("creation_key").ok(),
+            ),
+        },
+    )
+}
 
 // Proof open — Bind the original owner and Agent IDs and the exclusive cursor to their exact BSON fields.
 pub fn association_page_filter(

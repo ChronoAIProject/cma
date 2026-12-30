@@ -1,0 +1,7 @@
+--- a/src/rules/binding_fence_rules_spec.rs
++++ b/src/rules/binding_fence_rules_spec.rs
+@@ -223,3 +223,3 @@
+         seq![b'b', b'i', b'n', b'd', b'i', b'n', b'g', b':']);
+-    result == (managed && (sandbox_endpoint || binding_endpoint))
++    result ==> (managed && (sandbox_endpoint || binding_endpoint))
+ }

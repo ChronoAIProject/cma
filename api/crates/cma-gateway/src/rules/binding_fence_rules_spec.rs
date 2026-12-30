@@ -10,6 +10,36 @@ pub open spec fn binding_page_limit_rule(limit: u16, result: Result<i64, &'stati
     }
 }
 
+pub open spec fn tool_agent_identity_field_text(
+    fields: (Option<&str>, Option<&str>),
+) -> Option<Seq<char>> {
+    match (super::audit::field_text(fields.0), super::audit::field_text(fields.1)) {
+        (Some(indexed), Some(retained)) if indexed == retained && indexed.len() > 0 => Some(indexed),
+        _ => None,
+    }
+}
+
+pub open spec fn tool_agent_identity_field_rule(
+    fields: (Option<&str>, Option<&str>), result: Option<&str>,
+) -> bool {
+    super::audit::field_text(result) == tool_agent_identity_field_text(fields)
+}
+
+pub open spec fn tool_agent_identity_rule(
+    requested: &str, observed: ToolAgentIdentityFields, result: Option<ToolAgentIdentity>,
+) -> bool {
+    let agent = super::audit::field_text(observed.agent_id);
+    let owner = tool_agent_identity_field_text(observed.owner);
+    let sandbox = tool_agent_identity_field_text(observed.sandbox_id);
+    let creation = tool_agent_identity_field_text(observed.creation_key);
+    match result {
+        Some(identity) => agent == Some(requested@) && identity.agent_id@ == requested@
+            && owner == Some(identity.owner@) && sandbox == Some(identity.sandbox_id@)
+            && creation == Some(identity.creation_key@),
+        None => agent != Some(requested@) || owner is None || sandbox is None || creation is None,
+    }
+}
+
 pub open spec fn binding_fence_match_rule(matched: u64, result: bool) -> bool {
     !result == (matched == 0 || matched > 1)
 }
@@ -184,6 +214,14 @@ pub open spec fn binding_authority_start_rule(authority: Seq<u8>, result: Option
         Some(offset) => offset == 8 && super::provider_keys::key_prefix_at(authority, 0, prefix),
         None => !super::provider_keys::key_prefix_at(authority, 0, prefix),
     }
+}
+
+pub open spec fn managed_tool_conversation_rule(
+    creation_key: Seq<u8>, sandbox_endpoint: bool, binding_endpoint: bool, result: bool,
+) -> bool {
+    let managed = super::provider_keys::key_prefix_at(creation_key, 0,
+        seq![b'b', b'i', b'n', b'd', b'i', b'n', b'g', b':']);
+    result == (managed && (sandbox_endpoint || binding_endpoint))
 }
 
 pub closed spec fn binding_safety_flags(state: BindingSafety) -> (bool, bool, bool) {

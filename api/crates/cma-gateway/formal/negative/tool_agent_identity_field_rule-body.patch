@@ -1,0 +1,7 @@
+--- a/src/rules/binding_fence_rules.rs
++++ b/src/rules/binding_fence_rules.rs
+@@ -91,3 +91,3 @@
+     match fields {
+-        (Some(indexed), Some(retained)) if !indexed.is_empty() && indexed == retained => {
++        (Some(indexed), Some(retained)) if indexed == retained => {
+             Some(indexed)

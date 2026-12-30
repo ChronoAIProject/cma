@@ -622,6 +622,53 @@ fn binding_save_documents_pin_schema_fence_and_retained_key_order() {
 }
 
 #[test]
+fn provider_tool_agent_identity_requires_matching_nonempty_fields() {
+    use cma_gateway::binding_store::{read_tool_agent_identity, tool_agent_identity_projection};
+    use mongodb::bson::doc;
+
+    assert_eq!(
+        tool_agent_identity_projection(),
+        doc! {
+            "document_schema_version": 1,
+            "owner": 1, "sandbox_id": 1, "creation_key": 1,
+            "record.owner": 1, "record.sandbox_id": 1, "record.creation_key": 1,
+        }
+    );
+    let row = doc! {
+        "_id": "agent", "owner": "owner", "sandbox_id": "sandbox", "creation_key": "create",
+        "record": {"owner": "owner", "sandbox_id": "sandbox", "creation_key": "create"},
+    };
+    let identity = read_tool_agent_identity(&row, "agent").unwrap();
+    assert_eq!(
+        (
+            identity.agent_id,
+            identity.owner,
+            identity.sandbox_id,
+            identity.creation_key
+        ),
+        ("agent", "owner", "sandbox", "create")
+    );
+    assert!(read_tool_agent_identity(&row, "other").is_none());
+    for field in ["owner", "sandbox_id", "creation_key"] {
+        let mut mismatch = row.clone();
+        mismatch
+            .get_document_mut("record")
+            .unwrap()
+            .insert(field, "different");
+        assert!(read_tool_agent_identity(&mismatch, "agent").is_none());
+
+        let mut empty = row.clone();
+        empty.insert(field, "");
+        empty.get_document_mut("record").unwrap().insert(field, "");
+        assert!(read_tool_agent_identity(&empty, "agent").is_none());
+
+        let mut missing = row.clone();
+        missing.get_document_mut("record").unwrap().remove(field);
+        assert!(read_tool_agent_identity(&missing, "agent").is_none());
+    }
+}
+
+#[test]
 fn gateway_association_and_tool_filters_preserve_scope_and_borrowed_policy() {
     use cma_gateway::binding_store::{
         association_page_filter, tool_generation_agent_filter, tool_owner_agent_filter,
@@ -786,4 +833,34 @@ fn binding_reader_requires_decode_then_index_then_retained_reset_state() {
         read_binding_document(&invalid_reset, decode),
         Err(SandboxStoreError::Corrupt(reason)) if reason == "invalid conversation reset state"
     ));
+}
+
+#[test]
+fn managed_tool_requires_conversation_only_with_a_retained_endpoint() {
+    use cma_gateway::binding_store::managed_tool_conversation_required;
+
+    assert!(managed_tool_conversation_required(b"binding:", true, false));
+    assert!(managed_tool_conversation_required(
+        b"binding:agent",
+        false,
+        true
+    ));
+    assert!(managed_tool_conversation_required(
+        b"binding:agent",
+        true,
+        true
+    ));
+    assert!(!managed_tool_conversation_required(
+        b"binding:agent",
+        false,
+        false
+    ));
+    for unrelated in [
+        b"Binding:agent".as_slice(),
+        b"binding",
+        b"binding/agent",
+        b"manual:binding:",
+    ] {
+        assert!(!managed_tool_conversation_required(unrelated, true, true));
+    }
 }

@@ -5,7 +5,9 @@ use cma_kit_mongo::transactions::{is_duplicate_key, is_transient};
 use layer2_core::sandbox::store::SandboxStoreError;
 
 pub use crate::rules::binding_fence_rules::{
-    binding_keep_alive, binding_reset_input, BindingKeepAlive, PendingBindingRecords,
+    binding_keep_alive, binding_reset_input, managed_tool_conversation_required, BindingKeepAlive,
+    PendingBindingRecords,
+    ToolAgentIdentity,
 };
 
 mod admission;
@@ -19,8 +21,9 @@ mod recovery_error;
 mod schema;
 
 pub use associations::{
-    association_page_filter, tool_generation_agent_filter, tool_owner_agent_filter,
-    BindingAssociationPage, OWNER_AGENT_ASSOCIATION_INDEX,
+    association_page_filter, read_tool_agent_identity, tool_agent_identity_projection,
+    tool_generation_agent_filter, tool_owner_agent_filter, BindingAssociationPage,
+    OWNER_AGENT_ASSOCIATION_INDEX,
 };
 pub use commands::{binding_command_id, BindingFenceStore, FenceError};
 pub use document_read::{read_binding_document, read_binding_record, read_conversation_record};
