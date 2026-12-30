@@ -32,7 +32,7 @@ pub struct Entry {
 impl Entry {
     // formal: core — Apply the exact terminal classification. | task_audit::rules::audit_report_class
     pub fn has_terminal(&self) -> bool {
-        audit_report_class(self.result) == AuditReportClass::Terminal
+        matches!(audit_report_class(self.result), AuditReportClass::Terminal)
     }
 
     pub fn invalid(id: &str) -> Self {
