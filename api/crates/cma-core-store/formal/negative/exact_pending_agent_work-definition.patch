@@ -1,0 +1,7 @@
+--- a/src/agent_operation/rules_spec.rs
++++ b/src/agent_operation/rules_spec.rs
+@@ -61,3 +61,3 @@
+         result == match work {
+-            AgentWork::Transitioning => true,
++            AgentWork::Transitioning => !skill_with_origin,
+             AgentWork::Ready => skill_with_origin,

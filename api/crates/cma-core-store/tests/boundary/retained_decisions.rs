@@ -84,7 +84,7 @@ fn sandbox() -> Sandbox {
     }
 }
 
-fn agent() -> Agent {
+pub(super) fn agent() -> Agent {
     Agent {
         id: AgentId("agt_fixture".into()),
         worktree_id: WorktreeId("wkt_fixture".into()),

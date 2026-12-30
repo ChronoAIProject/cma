@@ -1,0 +1,7 @@
+--- a/src/agent_operation/rules.rs
++++ b/src/agent_operation/rules.rs
+@@ -63,3 +63,3 @@
+     match value {
+-        Some(value) if value > 0 => Some(value as u64),
++        Some(value) if value >= 0 => Some(value as u64),
+         _ => None,

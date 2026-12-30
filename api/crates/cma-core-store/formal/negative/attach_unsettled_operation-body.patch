@@ -1,0 +1,7 @@
+--- a/src/agent_operation/rules.rs
++++ b/src/agent_operation/rules.rs
+@@ -86,3 +86,3 @@
+     };
+-    !names_lease || settled_fence != Some(fence)
++    !names_lease && settled_fence != Some(fence)
+ }

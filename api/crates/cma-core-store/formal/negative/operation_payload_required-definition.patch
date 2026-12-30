@@ -1,0 +1,7 @@
+--- a/src/agent_operation/rules_spec.rs
++++ b/src/agent_operation/rules_spec.rs
+@@ -46,3 +46,3 @@
+     pub open spec fn operation_payload_required(fields: usize, result: bool) -> bool {
+-        !result == (fields == 1)
++        !result == (fields == 2)
+     }

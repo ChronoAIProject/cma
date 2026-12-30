@@ -1,0 +1,7 @@
+--- a/src/agent_operation/rules_spec.rs
++++ b/src/agent_operation/rules_spec.rs
+@@ -34,3 +34,3 @@
+     pub open spec fn exact_admission_time(deadline: i64, duration: i64, result: Option<i64>) -> bool {
+-        let admitted = deadline as int - duration as int;
++        let admitted = deadline as int + duration as int;
+         result == if i64::MIN <= admitted <= i64::MAX { Some(admitted as i64) } else { None }

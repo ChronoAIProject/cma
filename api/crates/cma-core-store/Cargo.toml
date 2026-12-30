@@ -753,6 +753,36 @@ items = [
     "rules::transaction_page_limit",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Validate retained Agent operation custody, select the exact child Revive fence, and project pending Agent work."
+items = [
+    "agent_operation",
+    "agent_operation::hydrate",
+    "agent_operation::revive_child_lease",
+    "agent_operation::rules",
+    "agent_operation::rules::AgentWork",
+    "agent_operation::rules::AgentWork::Other",
+    "agent_operation::rules::AgentWork::Ready",
+    "agent_operation::rules::AgentWork::Transitioning",
+    "agent_operation::rules::LiveRevive",
+    "agent_operation::rules::LiveRevive::fence",
+    "agent_operation::rules::LiveRevive::is_executing",
+    "agent_operation::rules::LiveRevive::is_revive",
+    "agent_operation::rules::LiveRevive::operation",
+    "agent_operation::rules::ReviveAdmission",
+    "agent_operation::rules::ReviveAdmission::Install",
+    "agent_operation::rules::ReviveAdmission::Install::0",
+    "agent_operation::rules::ReviveAdmission::Reuse",
+    "agent_operation::rules::admitted_at",
+    "agent_operation::rules::attach_operation_lease",
+    "agent_operation::rules::lease_payload_required",
+    "agent_operation::rules::pending_agent_work",
+    "agent_operation::rules::positive_operation_fence",
+    "agent_operation::rules::revive_admission",
+    "agent_operation::work_pending",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Service readiness, migration scheduling and transactions across domain owners belong to the application."
