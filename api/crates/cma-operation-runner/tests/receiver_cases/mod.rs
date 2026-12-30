@@ -13,21 +13,89 @@ use cma_operation_runner::receiver::{
     receiver_renewal_progress, receiver_retry_batch, receiver_runtime_binding,
     receiver_scope_identity_matches, renewed_receiver_deadline, renewed_receiver_matches,
     require_retryable, retirement_grace_elapsed, retirement_timer_action, revive_dispatch_read,
-    revive_receiver_read, takeover_read, worker_claim_matches, worker_receiver_authorizes,
-    worker_unbound_create_authorizes, CachedReceiver, ChallengeAdmission, DrainCause,
-    DrainRevocation, HandoffFailure, IdleReopenRead, ImageRollbackRead, ImageUpdateLaunchRead,
-    ImageUpdateReceiverPlan, PresentReceiver, ProviderPermit, ProviderReplayRead,
-    ReceiverAcknowledgement, ReceiverChallenge, ReceiverClaim, ReceiverClaimIdentity,
-    ReceiverClaimPurpose, ReceiverGrantCustody, ReceiverGrantObservation, ReceiverIdentity,
-    ReceiverNativeClaim, ReceiverReadback, ReceiverReadbackPlan, ReceiverRenewal,
+    revive_receiver_read, takeover_read, worker_claim_matches, worker_lease_acquisition,
+    worker_receiver_authorizes, worker_unbound_create_authorizes, CachedReceiver,
+    ChallengeAdmission, DrainCause, DrainRevocation, HandoffFailure, IdleReopenRead,
+    ImageRollbackRead, ImageUpdateLaunchRead, ImageUpdateReceiverPlan, PresentReceiver,
+    ProviderPermit, ProviderReplayRead, ReceiverAcknowledgement, ReceiverChallenge, ReceiverClaim,
+    ReceiverClaimIdentity, ReceiverClaimPurpose, ReceiverGrantCustody, ReceiverGrantObservation,
+    ReceiverIdentity, ReceiverNativeClaim, ReceiverReadback, ReceiverReadbackPlan, ReceiverRenewal,
     ReceiverRetryBatch, RetainedReceiver, RetirementTimerAction, ReviveFrom, ReviveReceiverRead,
-    RollbackAnchor, TakeoverRead, TakeoverTarget, WorkerReceiverAuthority, RETRIES_PER_PASS,
+    RollbackAnchor, TakeoverRead, TakeoverTarget, WorkerLeaseAcquisition, WorkerReceiverAuthority,
+    WorkerReclaim, RETRIES_PER_PASS,
 };
 use cma_sandbox_domain::{
     lease::{ActiveOpLease, MajorOpKind, OpExecPhase},
     ownership::OwnershipError,
     status::SandboxStatus,
 };
+
+#[test]
+fn worker_acquisition_plans_exact_custody_at_expiry_and_placement_boundaries() {
+    use WorkerLeaseAcquisition::{EpochExhausted, Keep, Reclaim, ReleaseDisplaced, Renew, Yield};
+
+    let mut lease = ActiveOpLease::successor(
+        None,
+        "pause".into(),
+        MajorOpKind::PauseSandbox,
+        "member".into(),
+        1_000,
+    )
+    .unwrap();
+    lease.lease_until_ms = 11;
+    for (requester, now, placed, epoch, expected) in [
+        (
+            "member",
+            11,
+            true,
+            7,
+            Reclaim {
+                epoch: 7,
+                source: WorkerReclaim::Expired,
+            },
+        ),
+        (
+            "other",
+            11,
+            true,
+            7,
+            Reclaim {
+                epoch: 8,
+                source: WorkerReclaim::Expired,
+            },
+        ),
+        (
+            "other",
+            10,
+            true,
+            7,
+            Reclaim {
+                epoch: 8,
+                source: WorkerReclaim::AfterTermination,
+            },
+        ),
+        ("other", 11, true, u64::MAX, EpochExhausted),
+        ("other", 10, false, u64::MAX, Yield),
+        ("member", 10, false, 7, ReleaseDisplaced),
+        ("member", 11, false, 7, Yield),
+        ("member", 7, true, 7, Renew),
+        ("member", 6, true, 7, Keep),
+        ("member", i64::MIN, true, 7, Keep),
+    ] {
+        assert_eq!(
+            worker_lease_acquisition(&lease, epoch, requester, now, placed, 5),
+            expected
+        );
+    }
+    lease.owner_member = "unclaimed".into();
+    assert_eq!(
+        worker_lease_acquisition(&lease, 7, "member", 10, true, 5),
+        Reclaim {
+            epoch: 8,
+            source: WorkerReclaim::Unclaimed
+        }
+    );
+}
 
 #[test]
 fn worker_claim_keeps_exact_frame_and_applies_epoch_by_purpose() {

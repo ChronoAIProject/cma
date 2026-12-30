@@ -760,6 +760,70 @@ pub fn worker_claim_matches(
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorkerReclaim {
+    Expired,
+    Unclaimed,
+    AfterTermination,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorkerLeaseAcquisition {
+    Yield,
+    ReleaseDisplaced,
+    Reclaim { epoch: u64, source: WorkerReclaim },
+    Renew,
+    Keep,
+    EpochExhausted,
+}
+
+/// Rule — Select the custody action at the sampled store time and placement.
+/// Reacquisition by the same member keeps its epoch. A new member advances it
+/// once, and a live assigned predecessor needs durable termination evidence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures worker_lease_acquisition_result(lease, epoch, member, now_ms, placed, renew_below_ms, result)))]
+pub fn worker_lease_acquisition(
+    lease: &ActiveOpLease,
+    epoch: u64,
+    member: &str,
+    now_ms: i64,
+    placed: bool,
+    renew_below_ms: i64,
+) -> WorkerLeaseAcquisition {
+    let same_member = lease.owner_member.as_str() == member;
+    let expired = lease.lease_until_ms <= now_ms;
+    if !placed {
+        return if same_member && !expired {
+            WorkerLeaseAcquisition::ReleaseDisplaced
+        } else {
+            WorkerLeaseAcquisition::Yield
+        };
+    }
+    if !expired && same_member {
+        return if lease.lease_until_ms.saturating_sub(now_ms) < renew_below_ms {
+            WorkerLeaseAcquisition::Renew
+        } else {
+            WorkerLeaseAcquisition::Keep
+        };
+    }
+    let epoch = if same_member {
+        epoch
+    } else if let Some(next) = epoch.checked_add(1) {
+        next
+    } else {
+        return WorkerLeaseAcquisition::EpochExhausted;
+    };
+    let source = if expired {
+        WorkerReclaim::Expired
+    } else if lease.owner_member.as_str() == "unclaimed" {
+        WorkerReclaim::Unclaimed
+    } else {
+        WorkerReclaim::AfterTermination
+    };
+    WorkerLeaseAcquisition::Reclaim { epoch, source }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReceiverRenewal<T, E> {
     Validate(T),
     Refresh,

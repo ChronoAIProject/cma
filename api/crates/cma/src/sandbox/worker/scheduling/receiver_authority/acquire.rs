@@ -1,5 +1,8 @@
 use std::time::Duration;
 
+use cma_operation_runner::receiver::{
+    worker_lease_acquisition, WorkerLeaseAcquisition, WorkerReclaim,
+};
 use layer2_core::agent_ownership::WorkScope;
 
 use super::super::{placement_accepts, RegisteredSandboxOperations, ScopedSandboxClaim};
@@ -64,6 +67,7 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
         self.store.notify_sandbox_admitted(&claim.sandbox_id);
     }
 
+    // formal: core — Read durable custody and placement, then execute the selected acquisition. | receiver::worker_lease_acquisition
     pub(in crate::sandbox::worker::scheduling) async fn claim_operation(
         &self,
         routing: &DispatchRouting,
@@ -90,64 +94,68 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
         }
         let status = persisted_sandbox_status(incumbent.lease.op_kind)?.as_str();
         let phases = self.store.sandbox_phases(status);
-        let available = incumbent.lease.lease_until_ms <= now_ms;
-        let current_member = incumbent.lease.owner_member == scope.member_instance_id;
-        if !placement_accepts(routing, candidate) {
-            if current_member && !available {
+        let acquisition = worker_lease_acquisition(
+            &incumbent.lease,
+            incumbent.owner_epoch,
+            scope.member_instance_id,
+            now_ms,
+            placement_accepts(routing, candidate),
+            i64::try_from(layer3_adapter::owner_protocol::SANDBOX_RECEIVER_LEASE_MS + 1_000)
+                .unwrap_or(2_000),
+        );
+        let (mut claim, initial_clock) = match acquisition {
+            WorkerLeaseAcquisition::Yield => return Ok(None),
+            WorkerLeaseAcquisition::ReleaseDisplaced => {
                 self.handle_displaced_claim(routing, &incumbent, candidate)
                     .await;
+                return Ok(None);
             }
-            return Ok(None);
-        }
-        let (mut claim, initial_clock) = if available {
-            let epoch = if current_member {
-                incumbent.owner_epoch
-            } else {
-                incumbent.owner_epoch.checked_add(1).ok_or(
-                    SandboxStoreError::InvalidTransaction("receiver owner epoch is exhausted"),
-                )?
-            };
-            match phases
-                .claim_expired_operation(&incumbent, scope.member_instance_id, epoch)
-                .await?
-            {
-                Confirmed::Applied(claim) | Confirmed::Replayed(claim) => (claim, None),
-                Confirmed::StaleFence | Confirmed::Superseded => return Ok(None),
+            WorkerLeaseAcquisition::EpochExhausted => {
+                return Err(SandboxStoreError::InvalidTransaction(
+                    "receiver owner epoch is exhausted",
+                ));
             }
-        } else if !current_member {
-            let epoch = incumbent.owner_epoch.checked_add(1).ok_or(
-                SandboxStoreError::InvalidTransaction("receiver owner epoch is exhausted"),
-            )?;
-            let claimed = if incumbent.lease.owner_member == "unclaimed" {
-                phases
-                    .claim_unclaimed_operation(&incumbent, scope.member_instance_id, epoch)
-                    .await?
-            } else {
-                if !phases
-                    .is_member_terminated(&incumbent.lease.owner_member)
-                    .await?
-                {
-                    return Ok(None);
+            WorkerLeaseAcquisition::Reclaim { epoch, source } => {
+                let claimed = match source {
+                    WorkerReclaim::Expired => {
+                        phases
+                            .claim_expired_operation(&incumbent, scope.member_instance_id, epoch)
+                            .await?
+                    }
+                    WorkerReclaim::Unclaimed => {
+                        phases
+                            .claim_unclaimed_operation(&incumbent, scope.member_instance_id, epoch)
+                            .await?
+                    }
+                    WorkerReclaim::AfterTermination => {
+                        if !phases
+                            .is_member_terminated(&incumbent.lease.owner_member)
+                            .await?
+                        {
+                            return Ok(None);
+                        }
+                        phases
+                            .claim_terminated_owner_operation(
+                                &incumbent,
+                                scope.member_instance_id,
+                                epoch,
+                            )
+                            .await?
+                    }
+                };
+                match claimed {
+                    Confirmed::Applied(claim) | Confirmed::Replayed(claim) => (claim, None),
+                    Confirmed::StaleFence | Confirmed::Superseded => return Ok(None),
                 }
-                phases
-                    .claim_terminated_owner_operation(&incumbent, scope.member_instance_id, epoch)
-                    .await?
-            };
-            match claimed {
-                Confirmed::Applied(claim) | Confirmed::Replayed(claim) => (claim, None),
-                Confirmed::StaleFence | Confirmed::Superseded => return Ok(None),
             }
-        } else if incumbent.lease.lease_until_ms.saturating_sub(now_ms)
-            < i64::try_from(layer3_adapter::owner_protocol::SANDBOX_RECEIVER_LEASE_MS + 1_000)
-                .unwrap_or(2_000)
-        {
-            match phases.renew_owned_operation_lease(&incumbent).await? {
-                OwnedLeaseRenewal::Renewed(updated) => (*updated, None),
-                OwnedLeaseRenewal::AtDeadline => (incumbent, None),
-                OwnedLeaseRenewal::Mismatch => return Ok(None),
+            WorkerLeaseAcquisition::Renew => {
+                match phases.renew_owned_operation_lease(&incumbent).await? {
+                    OwnedLeaseRenewal::Renewed(updated) => (*updated, None),
+                    OwnedLeaseRenewal::AtDeadline => (incumbent, None),
+                    OwnedLeaseRenewal::Mismatch => return Ok(None),
+                }
             }
-        } else {
-            (incumbent, Some((now_ms, sampled_at)))
+            WorkerLeaseAcquisition::Keep => (incumbent, Some((now_ms, sampled_at))),
         };
         let qualified = self
             .qualify_claimed_operation(routing, scope, candidate, status, &mut claim, initial_clock)

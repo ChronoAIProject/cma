@@ -41,6 +41,26 @@ pub open spec fn worker_claim_scope_result(pinned: ReceiverClaim<'_>, requested:
     &&& (purpose is ConfirmReceiver ==> (admitted <==> same_claim && requested.epoch >= pinned.epoch))
 }
 
+pub open spec fn worker_lease_acquisition_result(lease: &ActiveOpLease, epoch: u64,
+    member: &str, now: i64, placed: bool, renew_below: i64, plan: WorkerLeaseAcquisition) -> bool {
+    let local = lease.owner_member@ == member@;
+    let remaining = lease.lease_until_ms as int - now as int;
+    let local_live = local && remaining > 0;
+    let eligible_epoch = local || epoch < u64::MAX;
+    match plan {
+        WorkerLeaseAcquisition::Yield => !placed && !local_live,
+        WorkerLeaseAcquisition::ReleaseDisplaced => !placed && local_live,
+        WorkerLeaseAcquisition::Renew => placed && local_live && remaining < renew_below,
+        WorkerLeaseAcquisition::Keep => placed && local_live && remaining >= renew_below,
+        WorkerLeaseAcquisition::EpochExhausted => placed && !eligible_epoch,
+        WorkerLeaseAcquisition::Reclaim { epoch: next, source } =>
+            placed && eligible_epoch && !local_live
+                && next as int == epoch as int + if local { 0 } else { 1 }
+                && (source is Expired <==> remaining <= 0)
+                && (source is Unclaimed <==> remaining > 0 && lease.owner_member@ == "unclaimed"@),
+    }
+}
+
 pub open spec fn renewed_receiver_identity_result(placed: bool, pinned: ReceiverAcknowledgement<'_>,
     renewed: ReceiverAcknowledgement<'_>, matched: bool) -> bool {
     let identity = |value: ReceiverAcknowledgement<'_>|

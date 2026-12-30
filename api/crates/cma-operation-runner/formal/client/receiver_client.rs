@@ -1,5 +1,5 @@
 use cma_operation_runner::receiver::{
-    worker_claim_matches, ReceiverClaim, ReceiverClaimPurpose,
+    worker_claim_matches, worker_lease_acquisition, ReceiverClaim, ReceiverClaimPurpose, WorkerLeaseAcquisition, WorkerReclaim,
     receiver_renewal_plan, receiver_renewal_progress, ReceiverRenewal,
     receiver_epoch_requires_binding, receiver_scope_identity_matches,
     renewed_receiver_deadline, renewed_receiver_matches, ReceiverAcknowledgement,
@@ -16,6 +16,36 @@ use cma_operation_runner::receiver::{
 use cma_sandbox_domain::{lease::OpExecPhase, ownership::OwnershipError};
 
 verus! {
+
+pub fn check_worker_lease_acquisition(fixture: &ActiveOpLease, lease: &ActiveOpLease,
+    epoch: u64, member: &str, now: i64, placed: bool, threshold: i64)
+    requires fixture.owner_member@ == "member"@, fixture.lease_until_ms == 11,
+{
+    proof { reveal_strlit("member"); reveal_strlit("other"); }
+    let expired = worker_lease_acquisition(fixture, 7, "member", 11, true, 5);
+    assert(expired == WorkerLeaseAcquisition::Reclaim { epoch: 7, source: WorkerReclaim::Expired }); // checks worker_lease_acquisition_result with check_worker_lease_acquisition in receiver_cases::worker_acquisition_plans_exact_custody_at_expiry_and_placement_boundaries
+    let unavailable = worker_lease_acquisition(fixture, u64::MAX, "other", 11, true, 5);
+    assert(unavailable is EpochExhausted);
+    let unplaced = worker_lease_acquisition(fixture, 7, "member", 10, false, 5);
+    assert(unplaced is ReleaseDisplaced);
+
+    let plan = worker_lease_acquisition(lease, epoch, member, now, placed, threshold);
+    let ghost local = lease.owner_member@ == member@;
+    let ghost live = now < lease.lease_until_ms;
+    assert(!placed ==> (plan is ReleaseDisplaced <==> local && live));
+    assert(!placed ==> (plan is Yield <==> !(local && live)));
+    assert(plan is EpochExhausted <==> placed && !local && epoch == u64::MAX);
+    assert(plan is Renew <==> placed && local && live && lease.lease_until_ms as int - now as int < threshold);
+    assert(plan is Keep <==> placed && local && live && lease.lease_until_ms as int - now as int >= threshold);
+    assert(match plan {
+        WorkerLeaseAcquisition::Reclaim { epoch: next, source } => placed
+            && (local ==> next == epoch) && (!local ==> next as int == epoch as int + 1)
+            && (source is Expired <==> !live)
+            && (source is Unclaimed <==> live && lease.owner_member@ == "unclaimed"@)
+            && (source is AfterTermination ==> live && !local && lease.owner_member@ != "unclaimed"@),
+        _ => !(placed && (!local || !live) && (local || epoch < u64::MAX)),
+    });
+}
 
 pub fn check_worker_claim_scope(lease: &ActiveOpLease, pinned: ReceiverClaim<'_>,
     requested: ReceiverClaim<'_>, target_matches: bool) {
