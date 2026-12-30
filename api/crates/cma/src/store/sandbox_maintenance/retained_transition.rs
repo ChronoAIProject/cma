@@ -1,4 +1,5 @@
 //! Consume one retained-home grant in the transaction that reserves its successor.
+use cma_core_store::credit_standing::CreditPreflight;
 use layer2_core::sandbox::{RetainedRuntimeTransition, RetainedRuntimeTransitionRequest};
 use mongodb::bson::{self, doc, DateTime, Timestamp};
 use mongodb::options::ReadConcern;
@@ -154,9 +155,15 @@ impl MongoSandboxStore {
         fresh_policy: Option<RetainedRuntimeGrantPolicy<'_>>,
     ) -> Result<RetainedRuntimeTransition, SandboxStoreError> {
         let path = grant_path(&request.grant_id)?;
+        let credit = if fresh_policy.is_some() {
+            self.retained_grant_credit_preflight(&request).await
+        } else {
+            None
+        };
         let operation = MaintenanceRequest::RetainedTransition {
             request: Box::new(request.clone()),
             requested_at: now_rfc3339(),
+            credit,
         };
         let mut retries = retry::Retries::new();
         while retries.next().await {
@@ -199,6 +206,26 @@ impl MongoSandboxStore {
             }
         }
         Err(unresolved())
+    }
+
+    // formal: blocked — loads the persisted grant and obtains Usage evidence
+    // outside the redemption transaction. The transaction still owns replay.
+    async fn retained_grant_credit_preflight(
+        &self,
+        request: &RetainedRuntimeTransitionRequest,
+    ) -> Option<CreditPreflight> {
+        self.credit_standing()?;
+        let grant = self
+            .read_retained_runtime_grant(&request.owner, &request.grant_id)
+            .await
+            .ok()?;
+        if grant.request != *request || grant.receipt.is_some() || grant.aborted_at.is_some() {
+            return None;
+        }
+        self.fresh_runtime_credit(&grant.request.owner)
+            .await
+            .ok()
+            .flatten()
     }
 
     async fn redeem_retained_runtime_grant_once(

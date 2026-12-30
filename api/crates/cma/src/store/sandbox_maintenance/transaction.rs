@@ -285,6 +285,7 @@ async fn prepare(
         MaintenanceRequest::RetainedTransition {
             request,
             requested_at,
+            ..
         } => {
             if super::evidence::queued_control(store, &current.id, session).await?
                 || !super::evidence::agent_commands_clear(store, &agents, session).await?

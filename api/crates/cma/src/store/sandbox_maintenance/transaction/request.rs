@@ -1,3 +1,4 @@
+use cma_core_store::credit_standing::CreditPreflight;
 use layer2_core::ids::SandboxId;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::{
@@ -29,6 +30,7 @@ pub(in crate::store::sandbox_maintenance) enum MaintenanceRequest {
     RetainedTransition {
         request: Box<RetainedRuntimeTransitionRequest>,
         requested_at: String,
+        credit: Option<CreditPreflight>,
     },
     RetainedTransitionAbort {
         receipt: Box<RetainedRuntimeTransition>,

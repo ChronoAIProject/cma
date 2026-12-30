@@ -19,6 +19,8 @@ mod handles;
 mod isolated;
 mod open_reply_loss;
 mod records;
+#[cfg(test)]
+pub(in crate::store) mod runtime_credit_fixture;
 pub(super) use records::{
     i64_field_matches, nullable, read_record, record_bson, require_version, signed,
     string_field_matches, unsigned,

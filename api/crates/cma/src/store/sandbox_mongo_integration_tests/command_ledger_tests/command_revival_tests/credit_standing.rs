@@ -1,73 +1,8 @@
 use super::*;
-use cma_core_store::credit_standing::{
-    CreditAdmission, CreditObservation, CreditPreflight, CreditRead, CreditStart, CreditStopTarget,
-    OwnerCreditStanding,
-};
+use crate::store::sandbox_mongo::runtime_credit_fixture::FreshRuntimeStanding;
+use cma_core_store::credit_standing::CreditAdmission;
 use layer2_core::sandbox::agent_io::AgentCommandAuditStore;
 use layer2_core::sandbox::store::PageRequest;
-use mongodb::{error::Result, ClientSession};
-use std::sync::Mutex;
-
-struct Standing {
-    verdict: Mutex<CreditAdmission>,
-    calls: Mutex<Vec<(&'static str, SubjectId)>>,
-}
-
-#[async_trait::async_trait]
-impl OwnerCreditStanding for Standing {
-    async fn preflight(&self, payer: &SubjectId, start: CreditStart) -> Result<CreditPreflight> {
-        assert_eq!(start, CreditStart::FreshRuntime);
-        self.calls
-            .lock()
-            .unwrap()
-            .push(("preflight", payer.clone()));
-        let read = match *self.verdict.lock().unwrap() {
-            CreditAdmission::Unavailable => CreditRead::Unknown,
-            CreditAdmission::Allowed | CreditAdmission::Restricted => {
-                let observed_at_ms =
-                    u64::try_from(mongodb::bson::DateTime::now().timestamp_millis()).unwrap();
-                CreditRead::Refreshed(CreditObservation {
-                    revision: 7,
-                    observed_at_ms,
-                    valid_until_ms: observed_at_ms + 10_000,
-                })
-            }
-        };
-        Ok(CreditPreflight {
-            payer: payer.clone(),
-            start,
-            read,
-        })
-    }
-
-    async fn read_admission_in_session(
-        &self,
-        _: &mut ClientSession,
-        payer: &SubjectId,
-        preflight: &CreditPreflight,
-        _: u64,
-    ) -> Result<CreditAdmission> {
-        assert_eq!(payer, &preflight.payer);
-        assert_eq!(preflight.start, CreditStart::FreshRuntime);
-        self.calls.lock().unwrap().push(("session", payer.clone()));
-        Ok(*self.verdict.lock().unwrap())
-    }
-
-    async fn refresh_restriction(&self, _: &SubjectId) -> Result<Option<CreditObservation>> {
-        panic!("Command Revive must not request stop authority")
-    }
-
-    async fn fence_credit_stop_in_session(
-        &self,
-        _: &mut ClientSession,
-        _: &SubjectId,
-        _: CreditObservation,
-        _: &CreditStopTarget,
-        _: u64,
-    ) -> Result<bool> {
-        panic!("Command Revive must not write standing")
-    }
-}
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
@@ -85,10 +20,7 @@ async fn bound_message_revive_requires_fresh_payer_standing_and_replay_skips_it(
     store.install_sandbox_admission_routing_fixture().unwrap();
     let payer = fixture.parent.owner.clone();
     assert_ne!(payer, context().caller.subject);
-    let standing = Arc::new(Standing {
-        verdict: Mutex::new(CreditAdmission::Unavailable),
-        calls: Mutex::new(Vec::new()),
-    });
+    let standing = Arc::new(FreshRuntimeStanding::new(CreditAdmission::Unavailable));
     store.install_credit_standing(standing.clone()).unwrap();
 
     let command_id = &fixture.command.receipt.envelope.command_id;
@@ -109,7 +41,7 @@ async fn bound_message_revive_requires_fresh_payer_standing_and_replay_skips_it(
             SandboxStoreError::CreditRestricted,
         ),
     ] {
-        *standing.verdict.lock().unwrap() = verdict;
+        standing.set(verdict);
         let refused = store
             .schedule_command_revival(fixture.proof(MAX_MEMBERSHIP_AGE).await)
             .await;
@@ -125,7 +57,7 @@ async fn bound_message_revive_requires_fresh_payer_standing_and_replay_skips_it(
         );
     }
 
-    *standing.verdict.lock().unwrap() = CreditAdmission::Allowed;
+    standing.set(CreditAdmission::Allowed);
     let admitted = store
         .schedule_command_revival(fixture.proof(MAX_MEMBERSHIP_AGE).await)
         .await
@@ -137,9 +69,9 @@ async fn bound_message_revive_requires_fresh_payer_standing_and_replay_skips_it(
     );
     let committed = fixture.documents().await;
     let calls = vec![("preflight", payer.clone()), ("session", payer)].repeat(3);
-    assert_eq!(*standing.calls.lock().unwrap(), calls);
+    assert_eq!(standing.calls(), calls);
 
-    *standing.verdict.lock().unwrap() = CreditAdmission::Restricted;
+    standing.set(CreditAdmission::Restricted);
     let replay = store
         .schedule_command_revival(fixture.proof(MAX_MEMBERSHIP_AGE).await)
         .await
@@ -149,6 +81,6 @@ async fn bound_message_revive_requires_fresh_payer_standing_and_replay_skips_it(
         if outcome.disposition == SandboxLifecycleCommandDisposition::AlreadyScheduled)
     );
     assert_eq!(fixture.documents().await, committed);
-    assert_eq!(*standing.calls.lock().unwrap(), calls);
+    assert_eq!(standing.calls(), calls);
     client.database(&name).drop().await.unwrap();
 }

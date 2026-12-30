@@ -202,12 +202,17 @@ impl NumberedAdmission {
             request if let Some(target) = request.image_update_target() => {
                 stage_rotation(store, transaction, current, candidate, target, admission).await?
             }
-            MaintenanceRequest::RetainedTransition { .. } => {
+            MaintenanceRequest::RetainedTransition { credit, .. } => {
                 let lease = candidate
                     .in_flight_operation()
                     .ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?;
                 let session = match transaction {
                     MaintenanceTransaction::Scoped(mut scope) => {
+                        scope
+                            .check_fresh_runtime_credit(store, current, credit.as_ref())
+                            .await
+                            .map_err(ApplyError::Driver)?
+                            .map_err(ApplyError::Domain)?;
                         scope
                             .stage_retained_runtime_transition(
                                 store,
@@ -221,6 +226,11 @@ impl NumberedAdmission {
                         scope.release()
                     }
                     MaintenanceTransaction::Joined(session) => {
+                        store
+                            .check_fresh_runtime_credit(session, current, credit.as_ref())
+                            .await
+                            .map_err(ApplyError::Driver)?
+                            .map_err(ApplyError::Domain)?;
                         store
                             .stage_retained_runtime_transition(
                                 session,
