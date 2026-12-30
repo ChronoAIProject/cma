@@ -1,0 +1,7 @@
+--- a/src/command_lookup/rules.rs
++++ b/src/command_lookup/rules.rs
+@@ -52,3 +52,3 @@
+         Sidecar::Validate
+-    } else if outcome || recheck {
++    } else if outcome && recheck {
+         Sidecar::Corrupt

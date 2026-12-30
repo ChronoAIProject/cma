@@ -1,0 +1,8 @@
+--- a/src/command_lookup/rules_spec.rs
++++ b/src/command_lookup/rules_spec.rs
+@@ -7,4 +7,3 @@
+                 result.primary.0@ == "scope"@ && result.primary.1@ == scope@
+-                && result.secondary.is_some()
+-                && result.secondary.unwrap().0@ == "key_sha256"@ && result.secondary.unwrap().1@ == key_sha256@,
++                && (result.secondary.is_none() || (result.secondary.unwrap().0@ == "key_sha256"@ && result.secondary.unwrap().1@ == key_sha256@)),
+         }

@@ -1,0 +1,7 @@
+--- a/src/command_lookup/rules_spec.rs
++++ b/src/command_lookup/rules_spec.rs
+@@ -50,3 +50,3 @@
+             && (stored.turn, stored.generation) == (Some(expected.turn), Some(expected.generation));
+-        result <==> anchor && original && stored.fence.is_some() && stored.fence.unwrap() > 0 && stored.valid_time
++        result ==> anchor && original && stored.fence.is_some() && stored.fence.unwrap() > 0 && stored.valid_time
+     }

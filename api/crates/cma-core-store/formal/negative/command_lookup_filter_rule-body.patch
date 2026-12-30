@@ -1,0 +1,7 @@
+--- a/src/command_lookup/rules.rs
++++ b/src/command_lookup/rules.rs
+@@ -34,3 +34,3 @@
+             primary: ("scope", scope),
+-            secondary: Some(("key_sha256", key_sha256)),
++            secondary: Some(("scope", key_sha256)),
+         },

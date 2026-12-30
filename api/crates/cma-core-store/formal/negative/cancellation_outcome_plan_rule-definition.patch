@@ -1,0 +1,7 @@
+--- a/src/command_lookup/rules_spec.rs
++++ b/src/command_lookup/rules_spec.rs
+@@ -30,3 +30,3 @@
+             OutcomePlan::Validate => completed && field == OutcomeField::Document,
+-            OutcomePlan::Repair => completed && field != OutcomeField::Document,
++            OutcomePlan::Repair => completed,
+             OutcomePlan::Absent => !completed && field == OutcomeField::Missing,

@@ -1,7 +1,10 @@
 //! Durable command/response reservation in an additive ledger. No runtime input
 //! is issued here; unknown commits are recovered by the same idempotency key.
 
-use cma_core_store::command_reconcile_heads as reconcile_heads;
+use cma_core_store::{
+    command_lookup::{self, Lookup},
+    command_reconcile_heads as reconcile_heads,
+};
 use layer2_core::ids::AgentCommandId;
 use layer2_core::sandbox::agent_io::{
     AdmittedAgentCommand, AdmittedQueuedInterrupt, AgentCommandStore, CommandLedgerError,
@@ -327,11 +330,11 @@ impl AgentCommandStore for MongoSandboxStore {
         scope: &str,
         key_sha256: &str,
     ) -> Result<Option<AdmittedAgentCommand>, CommandLedgerError> {
-        let row = self
-            .agent_commands
-            .find_one(doc! { "scope": scope, "key_sha256": key_sha256 })
-            .await
-            .map_err(|_| CommandLedgerError::Unavailable)?;
+        let row = command_lookup::find(
+            &self.agent_commands,
+            Lookup::Admission { scope, key_sha256 },
+        )
+        .await?;
         targeted_control::read_optional_command(self, row).await
     }
 
@@ -348,11 +351,7 @@ impl AgentCommandStore for MongoSandboxStore {
         &self,
         key: &str,
     ) -> Result<Option<AdmittedAgentCommand>, CommandLedgerError> {
-        let row = self
-            .agent_commands
-            .find_one(doc! { "external_event_key": key })
-            .await
-            .map_err(|_| CommandLedgerError::Unavailable)?;
+        let row = command_lookup::find(&self.agent_commands, Lookup::ExternalEvent(key)).await?;
         targeted_control::read_optional_command(self, row).await
     }
 
@@ -438,11 +437,7 @@ impl AgentCommandStore for MongoSandboxStore {
         &self,
         id: &AgentCommandId,
     ) -> Result<Option<AdmittedAgentCommand>, CommandLedgerError> {
-        let row = self
-            .agent_commands
-            .find_one(doc! { "_id": id.as_str() })
-            .await
-            .map_err(|_| CommandLedgerError::Unavailable)?;
+        let row = command_lookup::find(&self.agent_commands, Lookup::Id(id.as_str())).await?;
         targeted_control::read_optional_command(self, row).await
     }
 

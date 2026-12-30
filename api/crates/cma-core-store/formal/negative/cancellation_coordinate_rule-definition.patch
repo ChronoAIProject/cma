@@ -1,0 +1,7 @@
+--- a/src/command_lookup/rules_spec.rs
++++ b/src/command_lookup/rules_spec.rs
+@@ -23,3 +23,3 @@
+             Some(coordinate) => coordinate > 0 && value.is_some() && coordinate as int == value.unwrap() as int,
+-            None => value.is_none() || value.unwrap() <= 0,
++            None => true,
+         }

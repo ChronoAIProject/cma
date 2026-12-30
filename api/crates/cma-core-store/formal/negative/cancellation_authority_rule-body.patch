@@ -1,0 +1,7 @@
+--- a/src/command_lookup/rules.rs
++++ b/src/command_lookup/rules.rs
+@@ -125,3 +125,3 @@
+         && stored.turn == Some(expected.turn)
+-        && deadline == expected.deadline
++        && deadline != expected.deadline
+         && operation == expected.operation
