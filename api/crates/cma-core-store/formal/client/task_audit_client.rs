@@ -1,4 +1,4 @@
-use cma_core_store::task_audit::rules::*;
+use cma_core_store::task_audit::{evidence_rules::*, rules::*};
 use vstd::prelude::*;
 
 verus! {
@@ -141,5 +141,144 @@ verus! {
         let actual = audit_sample_outcome(observed);
         assert(observed.is_some() ==> actual.result == observed.unwrap());
         assert(observed.is_none() ==> actual.outcome@ == "timeout"@ && actual.result == Err("timeout"));
+    }
+    fn audit_scan(raw: Result<(), AuditReadError>) {
+        let driver = audit_legacy_scan(Err(AuditReadError::Driver));
+        let unavailable = audit_legacy_scan(Err(AuditReadError::Unavailable));
+        let invalid = audit_legacy_scan(Err(AuditReadError::Invalid));
+        let success = audit_legacy_scan(Ok(()));
+        assert(driver matches Err(label) && label@ == "database"@); // checks audit_legacy_scan_rule with task_audit_client::audit_scan in task_audit::audit_driver_errors_abort_before_legacy_entries_can_be_classified
+        assert(unavailable == Ok(LegacyScan::Unavailable));
+        assert(invalid == Ok(LegacyScan::Invalid));
+        assert(success == Ok(LegacyScan::Complete));
+        let observed = audit_legacy_scan(raw);
+        assert(observed.is_err() == (raw == Err(AuditReadError::Driver)));
+    }
+
+    fn evidence_priority(evidence: Option<u64>, scan: LegacyScan, terminals: u64) {
+        proof! {
+            reveal_strlit("evidence_invalid");
+            reveal_strlit("evidence_unavailable");
+            reveal_strlit("duplicate_terminal");
+        }
+        let missing = audit_legacy_evidence::<u64>(None, LegacyScan::Unavailable, 3);
+        let unavailable = audit_legacy_evidence(Some(19u64), LegacyScan::Unavailable, 3);
+        let duplicate = audit_legacy_evidence(Some(19u64), LegacyScan::Complete, 2);
+        let last_single = audit_legacy_evidence(Some(19u64), LegacyScan::Complete, 1);
+        assert(duplicate matches LegacyEvidence::Classify(label) && label@ == "duplicate_terminal"@); // checks audit_legacy_evidence_rule with task_audit_client::evidence_priority in task_audit::audit_legacy_priority_preserves_unavailable_invalid_and_duplicate_results
+        assert(missing matches LegacyEvidence::Classify(label) && label@ == "evidence_invalid"@);
+        assert(unavailable matches LegacyEvidence::Classify(label) && label@ == "evidence_unavailable"@);
+        assert(last_single == LegacyEvidence::Verify(19u64));
+        let actual = audit_legacy_evidence(evidence, scan, terminals);
+        assert((actual matches LegacyEvidence::Verify(value) && evidence == Some(value))
+            == (evidence.is_some() && scan == LegacyScan::Complete && terminals <= 1));
+    }
+
+    fn undispatched_status(status: AuditStatus, failure: bool) {
+        let receipt = audit_undispatched(AuditStatus::Failed, true);
+        assert(receipt@ == "receipt_terminal"@); // checks audit_undispatched_rule with task_audit_client::undispatched_status in task_audit::undispatched_failure_needs_a_persisted_receipt
+        let undocumented = audit_undispatched(AuditStatus::Failed, false);
+        assert(undocumented@ == "status_mismatch"@);
+        let actual = audit_undispatched(status, failure);
+        let unfinished = status == AuditStatus::Queued || status == AuditStatus::WaitingAction;
+        let terminal = status == AuditStatus::Cancelled || (status == AuditStatus::Failed && failure);
+        assert(unfinished ==> actual@ == "unfinished"@);
+        assert(terminal ==> actual@ == "receipt_terminal"@);
+        assert(!unfinished && !terminal ==> actual@ == "status_mismatch"@);
+    }
+
+    fn deferred_evidence(value: bool) {
+        let deferred = audit_deferred(true);
+        assert(deferred matches Some(label) && label@ == "evidence_deferred"@); // checks audit_deferred_rule with task_audit_client::deferred_evidence in task_audit::deferred_evidence_uses_its_own_classification
+        let observed = audit_deferred(value);
+        assert(match observed {
+            None => !value,
+            Some(label) => value && label@ == "evidence_deferred"@,
+        });
+    }
+
+    fn verified_status(durable: AuditStatus, observed: Option<AuditStatus>) {
+        let changed = audit_verified_status(AuditStatus::Completed, Some(AuditStatus::Failed));
+        assert(changed@ == "status_mismatch"@); // checks audit_verified_status_rule with task_audit_client::verified_status in task_audit::verified_status_must_match_the_durable_status
+        let present = audit_verified_status(AuditStatus::Failed, Some(AuditStatus::Failed));
+        assert(present@ == "verified_terminal"@);
+        let missing = audit_verified_status(AuditStatus::Failed, None);
+        assert(missing@ == "evidence_invalid"@);
+        let actual = audit_verified_status(durable, observed);
+        assert(match observed {
+            None => actual@ == "evidence_invalid"@,
+            Some(value) if value != durable => actual@ == "status_mismatch"@,
+            Some(AuditStatus::Completed | AuditStatus::Failed | AuditStatus::Cancelled) => actual@ == "verified_terminal"@,
+            Some(_) => actual@ == "unfinished"@,
+        });
+    }
+
+    fn read_failure(error: AuditReadError) {
+        let failure = audit_read_failure(AuditReadError::Unavailable);
+        assert(failure matches Ok(label) && label@ == "evidence_unavailable"@); // checks audit_read_failure_rule with task_audit_client::read_failure in task_audit::evidence_errors_preserve_driver_and_domain_classification
+        let actual = audit_read_failure(error);
+        assert(match error {
+            AuditReadError::Driver => actual matches Err(label) && label@ == "database"@,
+            AuditReadError::Unavailable => actual matches Ok(label) && label@ == "evidence_unavailable"@,
+            AuditReadError::Invalid => actual matches Ok(label) && label@ == "evidence_invalid"@,
+        });
+    }
+
+    fn agent_evidence(observed: Option<Result<u64, u64>>) {
+        let missing = audit_agent::<u64, u64>(None);
+        assert(missing matches Err(label) && label@ == "evidence_missing"@); // checks audit_agent_rule with task_audit_client::agent_evidence in task_audit::missing_and_malformed_agents_have_distinct_results
+        let invalid = audit_agent::<u64, u64>(Some(Err(11)));
+        assert(invalid matches Err(label) && label@ == "evidence_invalid"@);
+        let actual = audit_agent(observed);
+        assert(match observed {
+            None => actual matches Err(label) && label@ == "evidence_missing"@,
+            Some(Err(_)) => actual matches Err(label) && label@ == "evidence_invalid"@,
+            Some(Ok(value)) => actual == Ok(value),
+        });
+    }
+
+    fn terminal_count(expected: u64, observed: Option<u64>) {
+        let other = audit_terminal_count(11, Some(12u64));
+        assert(!other); // checks audit_terminal_count_rule with task_audit_client::terminal_count in task_audit::terminal_multiplicity_requires_the_exact_turn
+        let exact = audit_terminal_count(11, Some(11u64));
+        assert(exact);
+        let actual = audit_terminal_count(expected, observed);
+        assert(actual == (observed.is_some() && observed.unwrap() == expected));
+    }
+
+    fn terminal_kind(event: AuditLogEvent) {
+        let failed = audit_terminal_turn(AuditLogEvent::Failed(42));
+        assert(failed == Some(42u64)); // checks audit_terminal_turn_rule with task_audit_client::terminal_kind in task_audit::all_three_log_terminal_kinds_supply_their_turn
+        let actual = audit_terminal_turn(event);
+        assert(match actual {
+            None => event == AuditLogEvent::Other,
+            Some(turn) => event == AuditLogEvent::Completed(turn) || event == AuditLogEvent::Interrupted(turn)
+                || event == AuditLogEvent::Failed(turn),
+        });
+    }
+
+    fn dispatch_turn(dispatch: Option<u64>) {
+        let absent = audit_dispatch_turn(None);
+        assert(absent == 0); // checks audit_dispatch_turn_rule with task_audit_client::dispatch_turn in task_audit::only_an_absent_dispatch_defaults_the_turn_to_zero
+        let actual = audit_dispatch_turn(dispatch);
+        assert(dispatch.is_some() ==> actual == dispatch.unwrap());
+        assert(dispatch.is_none() ==> actual == 0);
+    }
+
+    fn agent_lookup(id: &str) {
+        let query = audit_agent_query(id);
+        assert(query.max_ms == 1000); // checks audit_agent_query_rule with task_audit_client::agent_lookup in task_audit::agent_evidence_query_preserves_exact_key_and_budget
+        assert(query.field@ == "_id"@ && query.id@ == id@);
+    }
+
+    fn evidence_source(observed: Result<Option<u64>, AuditReadError>) {
+        let broken = audit_evidence_source::<u64>(Err(AuditReadError::Invalid));
+        assert(broken matches Ok(AuditEvidenceSource::ClassifyAll(label)) && label@ == "evidence_invalid"@); // checks audit_evidence_source_rule with task_audit_client::evidence_source in task_audit::only_a_missing_certified_source_selects_the_legacy_scan
+        let legacy = audit_evidence_source::<u64>(Ok(None));
+        assert(legacy == Ok(AuditEvidenceSource::Legacy));
+        let certified = audit_evidence_source(Ok(Some(41u64)));
+        assert(certified == Ok(AuditEvidenceSource::Certified(41u64)));
+        let route = audit_evidence_source(observed);
+        assert((route == Ok(AuditEvidenceSource::Legacy)) == (observed == Ok(None)));
     }
 }

@@ -1,11 +1,14 @@
 //! Cohort selection, reporting, and read timing for the task audit.
 
+mod evidence;
+pub mod evidence_rules;
 mod evidence_timing;
 mod report;
 pub mod rules;
 mod selection;
 mod timing;
 
+pub use evidence::{undispatched, AuditEvidencePort};
 pub use evidence_timing::{measure as measure_evidence_read, EvidenceRead};
 pub use report::{Entry, Report};
 pub use selection::Selection;
