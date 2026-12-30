@@ -6,7 +6,7 @@ verus! {
 
 pub fn check_exact_owner(left: ObservedOwner<'_>, right: ObservedOwner<'_>) {
     let equal = same_owner(left, right);
-    assert(equal ==> left.member@ == right.member@); // checks exact_owner_rule with check_exact_owner in exact_owner_covers_every_agent_and_sandbox_field
+    assert(equal ==> left.member@ == right.member@); // checks exact_owner_rule with observed_owner_client::check_exact_owner in observed_owner::exact_owner_covers_every_agent_and_sandbox_field
     assert(equal ==> left.epoch == right.epoch && left.protocol == right.protocol);
     let owner = ObservedOwner { protocol: 1, member: "one", epoch: 7, identity: OwnerIdentity::Agent { agent: "agent" } };
     let another = ObservedOwner { member: "two", ..owner };
@@ -21,7 +21,7 @@ pub fn check_exact_owner(left: ObservedOwner<'_>, right: ObservedOwner<'_>) {
 
 pub fn check_observed_owner_admission(current: ObservedOwner<'_>, incoming: ObservedOwner<'_>, retired: bool) {
     let admitted = observed_owner_admissible(Some(current), incoming, retired);
-    assert(admitted && incoming.epoch == current.epoch ==> !retired && current.member@ == incoming.member@); // checks observed_owner_admission_rule with check_observed_owner_admission in full_owner_admission_distinguishes_renewal_replacement_and_retirement
+    assert(admitted && incoming.epoch == current.epoch ==> !retired && current.member@ == incoming.member@); // checks observed_owner_admission_rule with observed_owner_client::check_observed_owner_admission in observed_owner::full_owner_admission_distinguishes_renewal_replacement_and_retirement
     assert(incoming.epoch > current.epoch ==> admitted);
     let initial = observed_owner_admissible(None, incoming, true);
     let renewal = observed_owner_admissible(Some(current), current, false);
@@ -31,7 +31,7 @@ pub fn check_observed_owner_admission(current: ObservedOwner<'_>, incoming: Obse
 
 pub fn check_observed_owner_revocation(current: ObservedOwner<'_>, incoming: ObservedOwner<'_>) {
     let disposition = observed_owner_revocation(Some(current), incoming);
-    assert(current.epoch == incoming.epoch && current.member@ != incoming.member@ ==> disposition is RefuseConflictingOwner); // checks observed_owner_revocation_rule with check_observed_owner_revocation in full_owner_revocation_refuses_another_member_at_the_same_epoch
+    assert(current.epoch == incoming.epoch && current.member@ != incoming.member@ ==> disposition is RefuseConflictingOwner); // checks observed_owner_revocation_rule with observed_owner_client::check_observed_owner_revocation in observed_owner::full_owner_revocation_refuses_another_member_at_the_same_epoch
     assert(incoming.epoch < current.epoch ==> disposition is IgnoreObsolete);
     let record = observed_owner_revocation(None, incoming);
     let exact = observed_owner_revocation(Some(current), current);
@@ -43,7 +43,7 @@ pub fn check_observed_owner_revocation(current: ObservedOwner<'_>, incoming: Obs
 
 pub fn check_observed_supersession(announcement: Option<ObservedOwner<'_>>, owner: ObservedOwner<'_>, revoked: bool) {
     let superseded = observed_owner_supersedes(announcement, Some(owner), revoked);
-    assert(superseded ==> announcement is Some); // checks observed_owner_supersession_rule with check_observed_supersession in full_owner_supersession_keeps_exact_live_renewals
+    assert(superseded ==> announcement is Some); // checks observed_owner_supersession_rule with observed_owner_client::check_observed_supersession in observed_owner::full_owner_supersession_keeps_exact_live_renewals
     let live = observed_owner_supersedes(Some(owner), Some(owner), false);
     let retired = observed_owner_supersedes(Some(owner), Some(owner), true);
     let absent = observed_owner_supersedes(None, Some(owner), true);
@@ -52,7 +52,7 @@ pub fn check_observed_supersession(announcement: Option<ObservedOwner<'_>>, owne
 
 pub fn check_observed_announcement(current: ObservedOwner<'_>, incoming: ObservedOwner<'_>, previous: bool, revoked: bool) {
     let advanced = observed_owner_advances(Some(current), incoming, previous, revoked);
-    assert(advanced && current.epoch == incoming.epoch ==> revoked && !previous && current.member@ == incoming.member@); // checks observed_owner_announcement_rule with check_observed_announcement in full_owner_announcement_keeps_only_exact_same_epoch_revocation
+    assert(advanced && current.epoch == incoming.epoch ==> revoked && !previous && current.member@ == incoming.member@); // checks observed_owner_announcement_rule with observed_owner_client::check_observed_announcement in observed_owner::full_owner_announcement_keeps_only_exact_same_epoch_revocation
     let first = observed_owner_advances(None, incoming, false, false);
     let same = observed_owner_advances(Some(current), current, false, false);
     let revoked = observed_owner_advances(Some(current), current, false, true);
@@ -61,7 +61,7 @@ pub fn check_observed_announcement(current: ObservedOwner<'_>, incoming: Observe
 
 pub fn check_owner_clock(current: Option<ObservedOwner<'_>>, session: ObservedOwner<'_>, required: bool, retired: bool) {
     let sampled = owner_session_needs_clock(current, Some(session), required, retired);
-    assert(sampled ==> !retired); // checks owner_session_clock_rule with check_owner_clock in full_owner_deadline_is_read_only_for_the_current_bound_owner
+    assert(sampled ==> !retired); // checks owner_session_clock_rule with observed_owner_client::check_owner_clock in observed_owner::full_owner_deadline_is_read_only_for_the_current_bound_owner
     assert(sampled ==> current is Some && current->Some_0.member@ == session.member@ && required);
     let active = owner_session_needs_clock(Some(session), Some(session), true, false);
     let retired = owner_session_needs_clock(Some(session), Some(session), true, true);
@@ -70,7 +70,7 @@ pub fn check_owner_clock(current: Option<ObservedOwner<'_>>, session: ObservedOw
 
 pub fn check_current_observed_session(owner: ObservedOwner<'_>, remaining: Option<u128>) {
     let allowed = observed_owner_session_current(Some(owner), Some(owner), true, false, 3, 2, remaining);
-    assert(allowed ==> remaining is Some && remaining->Some_0 > 0); // checks observed_owner_session_rule with check_current_observed_session in full_owner_session_uses_strict_deadline_and_the_original_revision_rule
+    assert(allowed ==> remaining is Some && remaining->Some_0 > 0); // checks observed_owner_session_rule with observed_owner_client::check_current_observed_session in observed_owner::full_owner_session_uses_strict_deadline_and_the_original_revision_rule
     let equal = observed_owner_session_current(Some(owner), Some(owner), true, false, 3, 2, Some(0));
     let future = observed_owner_session_current(Some(owner), Some(owner), true, false, 3, 2, Some(1));
     let absent = observed_owner_session_current(None, None, false, true, 3, 3, None);

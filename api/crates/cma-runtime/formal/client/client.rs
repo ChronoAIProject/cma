@@ -6,7 +6,7 @@ use vstd::prelude::*;
 use vstd::string::StringSliceAdditionalSpecFns;
 
 mod home_binding_client;
-mod observed_owner;
+mod observed_owner_client;
 
 verus! {
     pub fn check_owner_admission(epoch: u64, incoming: u64, exact_owner: bool, retired: bool) {
