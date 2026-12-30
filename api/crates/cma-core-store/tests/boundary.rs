@@ -594,3 +594,6 @@ mod conversation_interrupt_timing;
 
 #[path = "boundary/conversation_terminal_text.rs"]
 mod conversation_terminal_text;
+
+#[path = "boundary/conversation_capacity_prefix.rs"]
+mod conversation_capacity_prefix;

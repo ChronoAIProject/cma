@@ -12,6 +12,7 @@ pub mod agent_title_state;
 pub mod binding_version;
 pub mod channel_storage_retention;
 pub mod cleanup_admission;
+pub mod conversation_capacity_prefix;
 pub mod conversation_interrupt_timing;
 pub mod conversation_terminal_text;
 mod core_store;
