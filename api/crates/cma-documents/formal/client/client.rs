@@ -1713,4 +1713,142 @@ pub fn check_reclaim_slot_state() {
     let bad = reclaim_slot_state(Err(Corrupt));
     assert(released == Ok(DocumentReclaimState::Released) && pending == Ok(DocumentReclaimState::Pending) && bad == Err(Corrupt)); // checks reclaim_slot_state_result with check_reclaim_slot_state in reclaim_slot_state_boundary
 }
+
+pub fn check_manifest_length() {
+    let result_0 = manifest_length(33_554_432);
+    let result_1 = manifest_length(33_554_433);
+    assert(result_0 == Ok(()) && result_1 == Err(Capacity)); // checks manifest_length_result with check_manifest_length in manifest_length_boundary
+}
+
+pub fn check_manifest_admission() {
+    let id = [48, 48, 48, 48, 48, 48, 48, 48, 45, 48, 48, 48, 48, 45, 48, 48, 48, 48, 45, 48, 48, 48, 48, 45, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48];
+    assert(hex_prefix(id@.subrange(0,8), 8));
+    assert(hex_prefix(id@.subrange(9,13), 4));
+    assert(hex_prefix(id@.subrange(14,18), 4));
+    assert(hex_prefix(id@.subrange(19,23), 4));
+    assert(hex_prefix(id@.subrange(24,36), 12));
+    let result_0 = manifest_admission(1, true, true, &id, 100_000);
+    let result_1 = manifest_admission(1, true, false, &id, 100_000);
+    assert(result_0 == Ok(()) && result_1 == Err(Invalid)); // checks manifest_admission_result with check_manifest_admission in manifest_admission_boundary
+}
+
+pub fn check_baseline_scan() {
+    let result_0 = baseline_scan(100_000);
+    let result_1 = baseline_scan(100_001);
+    assert(result_0 == Ok(()) && result_1 == Err(Capacity)); // checks baseline_scan_result with check_baseline_scan in baseline_scan_boundary
+}
+
+pub fn check_baseline_duplicate() {
+    let result_0 = baseline_duplicate(false);
+    let result_1 = baseline_duplicate(true);
+    assert(result_0 == Ok(()) && result_1 == Err(Invalid)); // checks baseline_duplicate_result with check_baseline_duplicate in baseline_duplicate_boundary
+}
+
+pub fn check_baseline_reference_identity() {
+    let result_0 = baseline_reference_identity("owner","doc",Some("owner"),Some("doc"));
+    let result_1 = baseline_reference_identity("owner","doc",Some("other"),Some("doc"));
+    assert(result_0 == Ok(()) && result_1 == Err(Corrupt)); // checks baseline_reference_identity_result with check_baseline_reference_identity in baseline_reference_identity_boundary
+}
+
+pub fn check_inventory_binding() {
+    let result_0 = inventory_binding(Ok(Some("same")), "same");
+    let result_1 = inventory_binding(Ok(Some("other")), "same");
+    let result_2 = inventory_binding(Err(Corrupt), "same");
+    assert(result_0 == Ok(()) && result_1 == Err(Conflict) && result_2 == Err(Corrupt)); // checks inventory_binding_result with check_inventory_binding in inventory_binding_boundary
+}
+
+pub fn check_baseline_resume() {
+    let result_0 = baseline_resume(Some(44), 44);
+    let result_1 = baseline_resume(Some(45), 44);
+    let result_2 = baseline_resume(None, 44);
+    assert(result_0 == Ok(44) && result_1 == Err(Corrupt) && result_2 == Ok(0)); // checks baseline_resume_result with check_baseline_resume in baseline_resume_boundary
+}
+
+pub fn check_baseline_checkpoint() {
+    let result_0 = baseline_checkpoint(32, 97);
+    let result_1 = baseline_checkpoint(97, 97);
+    let result_2 = baseline_checkpoint(31, 97);
+    assert(result_0 == true && result_1 == true && result_2 == false); // checks baseline_checkpoint_result with check_baseline_checkpoint in baseline_checkpoint_boundary
+}
+
+pub fn check_baseline_row_count() {
+    let result_0 = baseline_row_count(45, 44);
+    let result_1 = baseline_row_count(46, 44);
+    assert(result_0 == Ok(()) && result_1 == Err(Corrupt)); // checks baseline_row_count_result with check_baseline_row_count in baseline_row_count_boundary
+}
+
+pub fn check_baseline_activation_write() {
+    let result_0 = baseline_activation_write(1);
+    let result_1 = baseline_activation_write(2);
+    assert(result_0 == Ok(()) && result_1 == Err(Conflict)); // checks baseline_activation_write_result with check_baseline_activation_write in baseline_activation_write_boundary
+}
+
+pub fn check_baseline_owner_delta() {
+    let added = baseline_owner_delta([3, 7, 11], 5, true);
+    let repeat = baseline_owner_delta([3, 7, 11], 5, false);
+    let overflow = baseline_owner_delta([3, u64::MAX, 1], 1, false);
+    assert(added is Ok && added->Ok_0@ == seq![4u64, 12, 12] && repeat is Ok && repeat->Ok_0@ == seq![3u64, 12, 12] && overflow == Err(Capacity)); // checks baseline_owner_delta_result with check_baseline_owner_delta in baseline_owner_delta_boundary
+}
+
+pub fn check_baseline_history() {
+    let exact = baseline_history(Some(1), 256);
+    let oversized = baseline_history(Some(1), 257);
+    let foreign = baseline_history(Some(2), 1);
+    assert(exact == Ok(()) && oversized == Err(Corrupt) && foreign == Err(Corrupt)); // checks baseline_history_result with check_baseline_history in baseline_history_boundary
+}
+
+pub fn check_baseline_source(source: &DocumentSourceReservation, observed: &DocumentSourceReservation)
+    requires source.bytes != observed.bytes,
+{
+    let exact = baseline_source(source, Some("key"), "key", Some(source));
+    let mismatched = baseline_source(source, Some("key"), "key", Some(observed));
+    let miskeyed = baseline_source(source, Some("other"), "key", Some(source));
+    assert(exact == Ok(()) && mismatched == Err(Corrupt) && miskeyed == Err(Corrupt)); // checks baseline_source_result with check_baseline_source in baseline_source_boundary
+}
+
+pub fn check_inventory_install() {
+    let result_0 = inventory_install(true, true);
+    let result_1 = inventory_install(false, false);
+    let result_2 = inventory_install(false, true);
+    assert(result_0 == InventoryInstall::Ready && result_1 == InventoryInstall::ValidateOnly && result_2 == InventoryInstall::Install); // checks inventory_install_result with check_inventory_install in inventory_install_boundary
+}
+
+pub fn check_baseline_empty_ledger() {
+    let result_0 = baseline_empty_ledger(false);
+    let result_1 = baseline_empty_ledger(true);
+    assert(result_0 == Ok(()) && result_1 == Err(Corrupt)); // checks baseline_empty_ledger_result with check_baseline_empty_ledger in baseline_empty_ledger_boundary
+}
+
+pub fn check_baseline_activation_phase() {
+    let result_0 = baseline_activation_phase(Some("ready"));
+    let result_1 = baseline_activation_phase(Some("preparing"));
+    let result_2 = baseline_activation_phase(Some("installed"));
+    assert(result_0 == true && result_1 == true && result_2 == false); // checks baseline_activation_phase_result with check_baseline_activation_phase in baseline_activation_phase_boundary
+}
+
+pub fn check_baseline_activation_identity() {
+    let ready = baseline_activation_identity(Some("current"), Some("ready"), "current");
+    let foreign = baseline_activation_identity(Some("foreign"), Some("ready"), "current");
+    let phase = baseline_activation_identity(Some("current"), Some("unknown"), "current");
+    assert(ready == Ok(()) && foreign == Err(Conflict) && phase == Err(Conflict)); // checks baseline_activation_identity_result with check_baseline_activation_identity in baseline_activation_identity_boundary
+}
+
+pub fn check_baseline_row_readback() {
+    let retained = baseline_row_readback(true);
+    let missing = baseline_row_readback(false);
+    assert(retained == Ok(()) && missing == Err(Corrupt)); // checks baseline_row_readback_result with check_baseline_row_readback in baseline_row_readback_boundary
+}
+
+pub fn check_baseline_cli_status() {
+    let absent = baseline_cli_status(None, true);
+    let preparing = baseline_cli_status(Some((Some("preparing"), None, Some(86))), false);
+    let unknown = baseline_cli_status(Some((Some("rebuilding"), None, None)), false);
+    let ghost matched = match preparing {
+        Ok(BaselineCliStatus::Prepared { phase, dry_run, installed_rows, baseline_rows }) => {
+            phase@ == "preparing"@ && !dry_run && installed_rows == 0 && baseline_rows == 86
+        }
+        _ => false,
+    };
+    assert(absent == Ok(BaselineCliStatus::Unprepared { dry_run: true }) && matched && unknown is Err && unknown->Err_0@ == "unsupported quota phase"@); // checks baseline_cli_status_result with check_baseline_cli_status in baseline_cli_status_boundary
+}
 }

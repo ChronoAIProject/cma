@@ -2870,6 +2870,15 @@ pub use creation_custody::{
     deletion_revision_bound, deletion_writer, document_insert, document_replace, quota_tombstone,
     quota_tombstone_owner, reclaim_slot_state, transaction_insert_miss,
 };
+mod baseline_review;
+pub use baseline_review::{
+    baseline_activation_identity, baseline_activation_phase, baseline_activation_write,
+    baseline_checkpoint, baseline_cli_status, baseline_duplicate, baseline_empty_ledger,
+    baseline_history, baseline_owner_delta, baseline_reference_identity, baseline_resume,
+    baseline_row_count, baseline_row_readback, baseline_scan, baseline_source, inventory_binding,
+    inventory_install, manifest_admission, manifest_length, BaselineCliStatus, InventoryInstall,
+    MAX_BASELINE_OBJECTS, MAX_MANIFEST_BYTES,
+};
 mod custody_policy;
 pub use custody_policy::{
     reclaim_document_plan, require_reclaim_terminal, upload_source_admission, ReclaimDocument,

@@ -3794,3 +3794,199 @@ fn reclaim_slot_state_boundary() {
     );
     assert_eq!(reclaim_slot_state(Err(Corrupt)), Err(Corrupt));
 }
+
+#[test]
+fn manifest_length_boundary() {
+    assert_eq!(manifest_length(33_554_432), Ok(()));
+    assert_eq!(manifest_length(33_554_433), Err(Capacity));
+}
+
+#[test]
+fn manifest_admission_boundary() {
+    assert_eq!(
+        manifest_admission(
+            1,
+            true,
+            true,
+            b"00000000-0000-4000-8000-000000000000",
+            100_000
+        ),
+        Ok(())
+    );
+    assert_eq!(
+        manifest_admission(
+            1,
+            true,
+            false,
+            b"00000000-0000-4000-8000-000000000000",
+            100_000
+        ),
+        Err(Invalid)
+    );
+}
+
+#[test]
+fn baseline_scan_boundary() {
+    assert_eq!(baseline_scan(100_000), Ok(()));
+    assert_eq!(baseline_scan(100_001), Err(Capacity));
+}
+
+#[test]
+fn baseline_duplicate_boundary() {
+    assert_eq!(baseline_duplicate(false), Ok(()));
+    assert_eq!(baseline_duplicate(true), Err(Invalid));
+}
+
+#[test]
+fn baseline_reference_identity_boundary() {
+    assert_eq!(
+        baseline_reference_identity("owner", "doc", Some("owner"), Some("doc")),
+        Ok(())
+    );
+    assert_eq!(
+        baseline_reference_identity("owner", "doc", Some("other"), Some("doc")),
+        Err(Corrupt)
+    );
+}
+
+#[test]
+fn inventory_binding_boundary() {
+    assert_eq!(inventory_binding(Ok(Some("same")), "same"), Ok(()));
+    assert_eq!(inventory_binding(Ok(Some("other")), "same"), Err(Conflict));
+    assert_eq!(inventory_binding(Err(Corrupt), "same"), Err(Corrupt));
+}
+
+#[test]
+fn baseline_resume_boundary() {
+    assert_eq!(baseline_resume(Some(44), 44), Ok(44));
+    assert_eq!(baseline_resume(Some(45), 44), Err(Corrupt));
+    assert_eq!(baseline_resume(None, 44), Ok(0));
+}
+
+#[test]
+fn baseline_checkpoint_boundary() {
+    assert!(baseline_checkpoint(32, 97));
+    assert!(baseline_checkpoint(97, 97));
+    assert!(!baseline_checkpoint(31, 97));
+}
+
+#[test]
+fn baseline_row_count_boundary() {
+    assert_eq!(baseline_row_count(45, 44), Ok(()));
+    assert_eq!(baseline_row_count(46, 44), Err(Corrupt));
+}
+
+#[test]
+fn baseline_activation_write_boundary() {
+    assert_eq!(baseline_activation_write(1), Ok(()));
+    assert_eq!(baseline_activation_write(2), Err(Conflict));
+}
+
+#[test]
+fn baseline_owner_delta_boundary() {
+    assert_eq!(baseline_owner_delta([3, 7, 11], 5, true), Ok([4, 12, 12]));
+    assert_eq!(baseline_owner_delta([3, 7, 11], 5, false), Ok([3, 12, 12]));
+    assert_eq!(
+        baseline_owner_delta([3, u64::MAX, 1], 1, false),
+        Err(Capacity)
+    );
+}
+
+#[test]
+fn baseline_history_boundary() {
+    assert_eq!(baseline_history(Some(1), 256), Ok(()));
+    assert_eq!(baseline_history(Some(1), 257), Err(Corrupt));
+    assert_eq!(baseline_history(Some(2), 1), Err(Corrupt));
+}
+
+#[test]
+fn baseline_source_boundary() {
+    let source = DocumentSourceReservation {
+        owner_hash: "owner".into(),
+        document_id: "document".into(),
+        sha256: "digest".into(),
+        bytes: 5,
+    };
+    let mut wrong = source.clone();
+    wrong.bytes = 6;
+    assert_eq!(
+        baseline_source(&source, Some("key"), "key", Some(&source)),
+        Ok(())
+    );
+    assert_eq!(
+        baseline_source(&source, Some("key"), "key", Some(&wrong)),
+        Err(Corrupt)
+    );
+    assert_eq!(
+        baseline_source(&source, Some("other"), "key", Some(&source)),
+        Err(Corrupt)
+    );
+}
+
+#[test]
+fn inventory_install_boundary() {
+    assert_eq!(inventory_install(true, true), InventoryInstall::Ready);
+    assert_eq!(
+        inventory_install(false, false),
+        InventoryInstall::ValidateOnly
+    );
+    assert_eq!(inventory_install(false, true), InventoryInstall::Install);
+}
+
+#[test]
+fn baseline_empty_ledger_boundary() {
+    assert_eq!(baseline_empty_ledger(false), Ok(()));
+    assert_eq!(baseline_empty_ledger(true), Err(Corrupt));
+}
+
+#[test]
+fn baseline_activation_phase_boundary() {
+    assert_eq!(baseline_activation_phase(Some("ready")), true);
+    assert_eq!(baseline_activation_phase(Some("preparing")), true);
+    assert_eq!(baseline_activation_phase(Some("installed")), false);
+}
+
+#[test]
+fn baseline_activation_identity_boundary() {
+    for phase in ["preparing", "ready"] {
+        assert_eq!(
+            baseline_activation_identity(Some("run"), Some(phase), "run"),
+            Ok(())
+        );
+        assert_eq!(
+            baseline_activation_identity(Some("other"), Some(phase), "run"),
+            Err(Conflict)
+        );
+    }
+    assert_eq!(
+        baseline_activation_identity(Some("run"), None, "run"),
+        Err(Conflict)
+    );
+}
+
+#[test]
+fn baseline_row_readback_boundary() {
+    assert_eq!(baseline_row_readback(true), Ok(()));
+    assert_eq!(baseline_row_readback(false), Err(Corrupt));
+}
+
+#[test]
+fn baseline_cli_status_boundary() {
+    assert_eq!(
+        baseline_cli_status(None, true),
+        Ok(BaselineCliStatus::Unprepared { dry_run: true })
+    );
+    assert_eq!(
+        baseline_cli_status(Some((Some("preparing"), None, Some(86))), false),
+        Ok(BaselineCliStatus::Prepared {
+            phase: "preparing",
+            dry_run: false,
+            installed_rows: 0,
+            baseline_rows: 86,
+        })
+    );
+    assert_eq!(
+        baseline_cli_status(Some((Some("rebuilding"), None, None)), false),
+        Err("unsupported quota phase")
+    );
+}

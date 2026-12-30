@@ -493,7 +493,7 @@ impl From<mongodb::error::Error> for QuotaError {
 mod tests;
 
 impl MongoDocumentQuotaStore {
-    // formal: blocked — MongoDB Collection::find_one supplies the install record, and BSON Document getters read phase and progress. CLI refusal and progress projection remain open.
+    // formal: blocked — MongoDB Collection::find_one and BSON Document getters supply the activation and counters to baseline_cli_status. serde_json::json encodes its exact status.
     pub async fn cli_status(&self, dry_run: bool) -> Result<serde_json::Value, &'static str> {
         let state = self
             .rows
@@ -501,20 +501,28 @@ impl MongoDocumentQuotaStore {
             .max_time(IO)
             .await
             .map_err(|_| "quota status unavailable")?;
-        match state {
-            None => Ok(serde_json::json!({"phase": "unprepared", "dry_run": dry_run})),
-            Some(state) => {
-                validate_row(&state, "activation").map_err(|_| "unsupported quota status")?;
-                let phase = state
-                    .get_str("phase")
-                    .map_err(|_| "unsupported quota phase")?;
-                if !matches!(phase, "preparing" | "ready") {
-                    return Err("unsupported quota phase");
-                }
-                Ok(serde_json::json!({"phase": phase, "dry_run": dry_run,
-                "installed_rows": state.get_i64("next_row").unwrap_or(0),
-                "baseline_rows": state.get_i64("baseline_rows").unwrap_or(0)}))
+        use crate::rules::BaselineCliStatus;
+        let observed = if let Some(state) = state.as_ref() {
+            validate_row(state, "activation").map_err(|_| "unsupported quota status")?;
+            Some((
+                state.get_str("phase").ok(),
+                state.get_i64("next_row").ok(),
+                state.get_i64("baseline_rows").ok(),
+            ))
+        } else {
+            None
+        };
+        match crate::rules::baseline_cli_status(observed, dry_run)? {
+            BaselineCliStatus::Unprepared { dry_run } => {
+                Ok(serde_json::json!({"phase": "unprepared", "dry_run": dry_run}))
             }
+            BaselineCliStatus::Prepared {
+                phase,
+                dry_run,
+                installed_rows,
+                baseline_rows,
+            } => Ok(serde_json::json!({"phase": phase, "dry_run": dry_run,
+                    "installed_rows": installed_rows, "baseline_rows": baseline_rows})),
         }
     }
 }
