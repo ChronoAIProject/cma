@@ -28,6 +28,7 @@ pub mod capabilities;
 pub mod capacity_recovery;
 pub mod command_ledger;
 pub mod command_parent;
+pub mod connection_scope;
 pub mod credential;
 mod credential_prerequisite_error;
 pub mod credential_records;

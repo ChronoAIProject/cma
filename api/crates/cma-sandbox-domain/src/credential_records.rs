@@ -10,14 +10,14 @@ pub struct ServiceConnectionSelection {
 }
 
 impl ServiceConnectionSelection {
+    // formal: core — Borrow the selected service and the supplied service IDs through the shared connection_scope_rule.
     pub fn matches_scope(&self, services: &[ServiceId]) -> bool {
-        services.contains(&self.service)
-            && !self.connection_id.is_empty()
-            && self.connection_id.len() <= 128
-            && self
-                .connection_id
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+        let names = services.iter().map(ServiceId::as_str).collect::<Vec<_>>();
+        crate::connection_scope::connection_matches_scope(
+            self.service.as_str(),
+            self.connection_id.as_bytes(),
+            &names,
+        )
     }
 }
 
