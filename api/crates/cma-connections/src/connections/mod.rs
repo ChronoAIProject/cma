@@ -22,8 +22,8 @@ pub use runtime::{
 pub use subscription_tokens::SubscriptionTokens;
 pub use subscriptions::CodexSubscriptions;
 pub use targets::{
-    ConnectionProfileStore, ConnectionSandboxStore, ConnectionTarget, ConnectionTargets,
-    ConnectionTriggerStore, RepositoryTarget, StoredConnectionTargets,
+    ConnectionLaunchFacts, ConnectionLaunchLookup, ConnectionSandboxStore, ConnectionTarget,
+    ConnectionTargets, RepositoryTarget, StoredConnectionTargets,
 };
 
 // formal: blocked — Map proved totals to the adapter's typed allocation plan. | admitted_record_copy_preserves_every_optional_field_and_authority

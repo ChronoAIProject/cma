@@ -1,12 +1,12 @@
 use std::sync::Arc;
 
+use cma_types::ids::TriggerId;
 use layer2_core::{
-    profiles::{ProfileVisibility, SandboxProfileRef, SandboxProfileStore},
+    profiles::{ProfileVisibility, SandboxProfileContent, SandboxProfileRef, SandboxProfileStore},
     sandbox::{
         store::{AgentProvenanceStore, AgentStore, SandboxStore, WorkspaceStore},
         SandboxPolicySource, SandboxStatus,
     },
-    trigger_domain::{LaunchStore, TriggerProfileReader, TriggerStore},
     AgentId, Caller, Capability, LaunchId, SandboxId, ServiceId, WorkspaceId,
 };
 
@@ -67,16 +67,33 @@ pub trait ConnectionSandboxStore:
     ) -> Result<Vec<ServiceId>, AgentAccessError>;
 }
 
-pub trait ConnectionProfileStore: SandboxProfileStore + TriggerProfileReader {}
-impl<T: SandboxProfileStore + TriggerProfileReader> ConnectionProfileStore for T {}
+/// The binding and immutable Trigger revision from an owner-scoped Launch.
+pub struct ConnectionLaunchFacts {
+    pub sandbox: Option<SandboxId>,
+    pub trigger: TriggerId,
+    pub revision: String,
+}
 
-pub trait ConnectionTriggerStore: TriggerStore + LaunchStore {}
-impl<T: TriggerStore + LaunchStore> ConnectionTriggerStore for T {}
+#[async_trait::async_trait]
+pub trait ConnectionLaunchLookup: Send + Sync {
+    async fn launch(
+        &self,
+        id: &LaunchId,
+        owner: &SubjectId,
+    ) -> Result<Option<ConnectionLaunchFacts>, ConnectionError>;
+
+    /// Read the Sandbox profile from the exact published Trigger revision.
+    async fn revision_profile(
+        &self,
+        trigger: &TriggerId,
+        revision: &str,
+    ) -> Result<Option<SandboxProfileContent>, ConnectionError>;
+}
 
 pub struct StoredConnectionTargets {
     pub sandbox_model: Arc<dyn ConnectionSandboxStore>,
-    pub sandbox_profiles: Arc<dyn ConnectionProfileStore>,
-    pub trigger_definitions: Arc<dyn ConnectionTriggerStore>,
+    pub sandbox_profiles: Arc<dyn SandboxProfileStore>,
+    pub launches: Arc<dyn ConnectionLaunchLookup>,
     pub policy: Arc<dyn SandboxPolicySource>,
 }
 
@@ -108,7 +125,7 @@ impl StoredConnectionTargets {
 
     async fn profile_services(
         &self,
-        content: &layer2_core::profiles::SandboxProfileContent,
+        content: &SandboxProfileContent,
     ) -> Result<Vec<ServiceId>, ConnectionError> {
         let policy = self
             .policy
@@ -245,33 +262,26 @@ impl ConnectionTargets for StoredConnectionTargets {
             }
             ConnectionTarget::Launch { id } => {
                 let launch = self
-                    .trigger_definitions
+                    .launches
                     .launch(id, &caller.subject)
-                    .await
-                    .map_err(|_| ConnectionError::Unavailable)?
+                    .await?
                     .ok_or(ConnectionError::NotFound)?;
                 let (trigger, revision) = match rules::launch_grant_source(
-                    launch.resolution.sandbox.id(),
-                    &launch.trigger_id,
-                    &launch.revision_digest,
+                    launch.sandbox,
+                    launch.trigger,
+                    launch.revision,
                 ) {
                     LaunchGrantSource::Sandbox(sandbox) => {
-                        return self.sandbox(caller, sandbox).await
+                        return self.sandbox(caller, &sandbox).await
                     }
                     LaunchGrantSource::Profile { trigger, revision } => (trigger, revision),
                 };
-                let revision = self
-                    .trigger_definitions
-                    .trigger_revision(trigger, revision)
-                    .await
-                    .map_err(|_| ConnectionError::Unavailable)?
+                let profile = self
+                    .launches
+                    .revision_profile(&trigger, &revision)
+                    .await?
                     .ok_or(ConnectionError::NotFound)?;
-                let profiles = self
-                    .sandbox_profiles
-                    .read_trigger_profiles(&revision.content.target)
-                    .await
-                    .map_err(|_| ConnectionError::Unavailable)?;
-                self.profile_services(&profiles.sandbox.content).await
+                self.profile_services(&profile).await
             }
         }
     }
@@ -292,3 +302,7 @@ fn require_capability(
 
 #[path = "targets_scope.rs"]
 pub(super) mod scope;
+
+#[cfg(test)]
+#[path = "targets_launch_tests.rs"]
+mod launch_tests;
