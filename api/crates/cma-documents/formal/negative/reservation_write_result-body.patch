@@ -1,0 +1,7 @@
+--- a/src/rules/mongo_quota.rs
++++ b/src/rules/mongo_quota.rs
+@@ -371,3 +371,3 @@
+         (None, DocumentChargeObservation::Read(charge)) => charge,
+-        (Some(_), DocumentChargeObservation::Skipped) => None,
++        (_, DocumentChargeObservation::Skipped) => None,
+         _ => return Err(DocumentError::Corrupt),
