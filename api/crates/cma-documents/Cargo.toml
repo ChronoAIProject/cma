@@ -134,6 +134,8 @@ items = [
     "deliverable_integrity::deliverable_media_agrees",
     "deliverable_integrity::deliverable_metadata_agrees",
     "deliverable_integrity::deliverable_payload_agrees",
+    "deliverable_lookup",
+    "deliverable_lookup::first_matching_reference",
     "deliverable_path_policy",
     "deliverable_path_policy::DeliverablePathRoute",
     "deliverable_path_policy::DeliverablePathRoute::HomeRelative",

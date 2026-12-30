@@ -1,0 +1,7 @@
+--- a/src/deliverable_lookup_spec.rs
++++ b/src/deliverable_lookup_spec.rs
+@@ -10,3 +10,3 @@
+         Some(index) => index < length && matches.ensures((index,), true)
+-            && forall|prior: usize| prior < index ==> #[trigger] matches.ensures((prior,), false),
++,
+         None => forall|prior: usize| prior < length ==> #[trigger] matches.ensures((prior,), false),

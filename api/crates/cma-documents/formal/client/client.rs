@@ -2866,4 +2866,18 @@ pub fn check_artifact_store_row_matches(same_binding: bool, id: &str, cursor: Op
 }
 
 
+pub fn check_deliverable_lookup(length: usize, matching: usize) {
+    use crate::deliverable_lookup::first_matching_reference;
+    let result = first_matching_reference(length, |index: usize| -> (r: bool)
+        ensures r == (index >= matching)
+        { index >= matching });
+    assert(if matching < length { result == Some(matching) } else { result is None }); // checks deliverable_lookup_result with check_deliverable_lookup in deliverable_lookup_returns_the_first_observed_match
+    let first = first_matching_reference(5, |index: usize| -> (r: bool)
+        ensures r == (index == 1 || index == 4)
+        { index == 1 || index == 4 });
+    let absent = first_matching_reference(2, |_index: usize| -> (r: bool) ensures !r { false });
+    assert(first == Some(1) && absent is None); // checks deliverable_lookup_result with check_deliverable_lookup in deliverable_lookup_returns_the_first_observed_match
+}
+
+
 }

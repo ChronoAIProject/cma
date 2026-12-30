@@ -1,5 +1,4 @@
 use cma_documents::{deliverable_reference as types, media};
-mod reference_lookup;
 mod runtime;
 mod task_receipts;
 pub use types::{
@@ -16,6 +15,7 @@ use cma_documents::deliverable_integrity::{
     deliverable_length_agrees, deliverable_media_agrees, deliverable_metadata_agrees,
     deliverable_payload_agrees, DeliverableIdentity,
 };
+use cma_documents::deliverable_lookup::first_matching_reference;
 use cma_documents::deliverable_read_target::{
     deliverable_file_read_limit, deliverable_receipt_path_agrees, deliverable_revision_cursor,
     deliverable_revision_index,
@@ -23,7 +23,6 @@ use cma_documents::deliverable_read_target::{
 use cma_documents::deliverable_status::{
     deliverable_read_status, deliverable_revision_status, ObservedDeliverableFailure,
 };
-use reference_lookup::first_matching_reference;
 use std::sync::Arc;
 
 pub struct DeliverableAccess<'a> {
@@ -224,6 +223,7 @@ impl AnswerDeliverableService {
             .item)
     }
 
+    // formal: blocked — The final-answer and artifact/file ports are awaited. The proved lookup selects the earliest matching encoded delivery ID before reading bytes.
     pub async fn read_item(
         &self,
         access: &DeliverableAccess<'_>,
@@ -339,6 +339,7 @@ impl AnswerDeliverableService {
         Ok(status)
     }
 
+    // formal: blocked — The final-answer and artifact/file ports are awaited. Documents selects the first matching reference before the verified content read.
     pub async fn download(
         &self,
         access: &DeliverableAccess<'_>,
