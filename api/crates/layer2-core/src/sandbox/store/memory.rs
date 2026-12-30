@@ -2,8 +2,7 @@ use super::*;
 use crate::sandbox::{SandboxOrigin, SandboxStatus};
 use async_trait::async_trait;
 
-#[macro_use]
-mod macros;
+use cma_sandbox_domain::{create_record, save_record};
 mod admission;
 mod agent_admission;
 #[cfg(test)]

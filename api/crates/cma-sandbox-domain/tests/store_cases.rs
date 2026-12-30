@@ -3,7 +3,8 @@ use cma_sandbox_domain::quota_usage::SandboxQuotaUsage;
 use cma_sandbox_domain::runtime_binding::RuntimeBinding;
 use cma_sandbox_domain::status::SandboxStatus;
 use cma_sandbox_domain::store::{
-    page, DesktopSessionRequest, MemoryState, Page, PageRequest, SandboxStoreError,
+    check_record_creation, check_record_save, page, DesktopSessionRequest, MemoryState, Page,
+    PageRequest, SandboxStoreError,
 };
 use cma_types::SandboxId;
 use serde_json::json;
@@ -185,4 +186,27 @@ fn memory_session_admission_preserves_refusal_order_and_lease_expiry() {
     candidate.close_sandbox_session(&first, "desktop").unwrap();
     candidate.close_sandbox_session(&first, "desktop").unwrap();
     assert!(candidate.sandbox_sessions.is_empty());
+}
+
+#[test]
+fn record_writes_preserve_refusal_priority() {
+    use SandboxStoreError::{Conflict, Duplicate, NotFound};
+
+    assert_eq!(check_record_creation(0, false), Err(Conflict));
+    assert_eq!(check_record_creation(2, true), Err(Conflict));
+    assert_eq!(check_record_creation(1, true), Err(Duplicate));
+    assert_eq!(check_record_creation(1, false), Ok(()));
+    assert_eq!(check_record_save(None, u64::MAX, 0), Err(NotFound));
+    assert_eq!(
+        check_record_save(Some(u64::MAX), u64::MAX, 0),
+        Err(Conflict)
+    );
+    assert_eq!(check_record_save(Some(7), 6, 7), Err(Conflict));
+    assert_eq!(check_record_save(Some(7), 7, 7), Err(Conflict));
+    assert_eq!(check_record_save(Some(7), 7, 9), Err(Conflict));
+    assert_eq!(check_record_save(Some(7), 7, 8), Ok(()));
+    assert_eq!(
+        check_record_save(Some(u64::MAX - 1), u64::MAX - 1, u64::MAX),
+        Ok(())
+    );
 }

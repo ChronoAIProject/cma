@@ -8,7 +8,10 @@ use crate::agent_log_records::AgentLogEntry;
 use crate::provenance_records::AgentCreationProvenance;
 use crate::quota::SandboxQuotaOverride;
 
+mod macros;
 mod sessions;
+
+pub use macros::{check_record_creation, check_record_save};
 
 /// The caller clones and commits this state with the other transaction records.
 #[derive(Clone, Default)]
