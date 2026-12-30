@@ -804,7 +804,9 @@ async fn verify_provider_permit_readback(
     ctx: &crate::sandbox::worker::fenced_timeout::OperationContext,
     action: layer3_adapter::RuntimeTransitionAction,
 ) {
-    use crate::sandbox::worker::fenced_timeout::{Confirmed, RollbackCause, TimeoutPersistence};
+    use crate::sandbox::worker::fenced_timeout::{
+        Confirmed, QuiescenceTarget, RollbackCause, TimeoutPersistence,
+    };
     use layer2_core::sandbox::lifecycle::OpExecPhase;
     use layer3_adapter::{RuntimeHandle, RuntimeTransitionAction, RuntimeTransitionPermit};
     use mongodb::bson::{self, doc, Bson};
@@ -891,6 +893,29 @@ async fn verify_provider_permit_readback(
         assert_eq!(read(store, &stale, action).await.unwrap(), None);
     }
     let filter = doc! {"_id": sandbox.id.as_str()};
+    if action == RuntimeTransitionAction::Suspend {
+        let mut changed = ctx.clone();
+        let QuiescenceTarget::RetainedRuntime { boot_id, .. } = &mut changed.quiescence_target
+        else {
+            panic!("Pause must retain the source boot");
+        };
+        boot_id.push_str("-changed");
+        for (target, expected) in [
+            (&changed, Err(SandboxStoreError::Conflict)),
+            (ctx, Ok(Some(permit.clone()))),
+        ] {
+            let encoded = bson::serialize_to_bson(&target.quiescence_target).unwrap();
+            store
+                .sandboxes
+                .update_one(
+                    filter.clone(),
+                    doc! {"$set": {"op_quiescence_target": encoded}},
+                )
+                .await
+                .unwrap();
+            assert_eq!(read(store, target, action).await, expected);
+        }
+    }
     let original = bson::serialize_to_bson(&permit).unwrap();
     let opposite = match action {
         RuntimeTransitionAction::Resume => "suspend",
