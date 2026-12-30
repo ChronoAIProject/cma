@@ -90,6 +90,16 @@ pub fn check_unconfirmed_retirement(check: UnconfirmedRetirementCheck, observed:
     assert(contained);
 }
 
+pub fn check_receiver_handoff_action(input: Result<bool, u64>, cancelled: bool) {
+    let ghost original = input;
+    let action = receiver_handoff_action(input, cancelled);
+    assert(action == match original { Ok(done) => ReceiverHandoffAction::ReturnStatus(done), Err(error) if cancelled => ReceiverHandoffAction::RecheckCancelled(error), Err(error) => ReceiverHandoffAction::ReturnError(error) }); // checks receiver_handoff_action_result with check_receiver_handoff_action in receiver_maintenance::receiver_handoff_samples_cancellation_only_after_failure
+    let deferred = receiver_handoff_action::<u64>(Ok(false), true);
+    assert(deferred == ReceiverHandoffAction::ReturnStatus(false));
+    let cancelled = receiver_handoff_action(Err(13_u64), true);
+    assert(cancelled == ReceiverHandoffAction::RecheckCancelled(13));
+}
+
 pub fn check_membership_refresh<Failure>(evidence: MembershipRefresh<Failure>) {
     let retry = membership_refresh_action::<u8>(MembershipRefresh::Unavailable);
     assert(retry == MembershipRefreshAction::RetryAfterMs(250)); // checks membership_refresh_result with check_membership_refresh in receiver_maintenance::membership_refresh_distinguishes_retry_drain_and_failure

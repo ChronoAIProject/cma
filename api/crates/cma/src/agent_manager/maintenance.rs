@@ -2,24 +2,25 @@ use super::*;
 use cma_operation_runner::{
     receiver::{receiver_custody_retry, receiver_retry_batch, RETRIES_PER_PASS},
     receiver_maintenance::{
-        admit_unconfirmed_retirement, run_receiver_maintenance, ReceiverMaintenanceStep,
-        UnconfirmedRetirementCheck,
+        admit_unconfirmed_retirement, observe_receiver_handoff, run_receiver_maintenance,
+        ReceiverHandoffAction, ReceiverMaintenanceStep, UnconfirmedRetirementCheck,
     },
 };
 use layer2_core::agent_ownership::{Authority, BackgroundHandoffError, OwnershipError};
 
 impl AgentManager {
+    // formal: blocked — Await handoff and custody reads selected by observe_receiver_handoff and receiver_handoff_action. | receiver_handoff_samples_cancellation_only_after_failure
     pub(super) async fn handoff_receiver(
         &self,
         authority: &Arc<Authority>,
     ) -> Result<bool, BackgroundHandoffError> {
-        match self
+        let observed = self
             .coordinator
             .handoff_background_classified(authority)
-            .await
-        {
-            Ok(completed) => Ok(completed),
-            Err(error) if authority.receiver_cancelled() => {
+            .await;
+        match observe_receiver_handoff(observed, || authority.receiver_cancelled()) {
+            ReceiverHandoffAction::ReturnStatus(completed) => Ok(completed),
+            ReceiverHandoffAction::RecheckCancelled(error) => {
                 authority.log_receiver_handoff_failure(
                     "cancelled_receiver_cleanup",
                     &error.into_ownership_error(),
@@ -37,7 +38,7 @@ impl AgentManager {
                     }
                 }
             }
-            Err(error) => Err(error),
+            ReceiverHandoffAction::ReturnError(error) => Err(error),
         }
     }
 

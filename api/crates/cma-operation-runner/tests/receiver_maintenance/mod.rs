@@ -1,8 +1,10 @@
 use cma_operation_runner::receiver_maintenance::{
     admit_unconfirmed_retirement, cooperative_handoff_blocked, inactive_retirement_eligible, inactive_retirement_observation,
-    membership_refresh_action, observe_maintenance_failure, observe_renewal_failure_expiry,
+    membership_refresh_action, observe_maintenance_failure, observe_receiver_handoff,
+    observe_renewal_failure_expiry,
     receiver_maintenance_plan, run_receiver_maintenance, MembershipRefresh,
-    MembershipRefreshAction, ReceiverMaintenancePlan, ReceiverMaintenanceStep, ReceiverMaintenanceStep::*,
+    MembershipRefreshAction, ReceiverHandoffAction, ReceiverMaintenancePlan, ReceiverMaintenanceStep,
+    ReceiverMaintenanceStep::*,
     ReceiverRetirementFacts, UnconfirmedRetirementCheck,
 };
 use cma_sandbox_domain::ownership::OwnershipError;
@@ -152,6 +154,27 @@ fn unconfirmed_retirement_reads_only_the_admitted_prefix() {
         });
         assert_eq!(reads, checks[..expected_prefix]);
         assert_eq!(accepted, first_refusal.is_none());
+    }
+}
+
+#[test]
+fn receiver_handoff_samples_cancellation_only_after_failure() {
+    use std::cell::Cell;
+    use ReceiverHandoffAction::*;
+
+    for (observed, cancelled, expected_samples, expected) in [
+        (Ok(true), true, 0, ReturnStatus(true)),
+        (Ok(false), true, 0, ReturnStatus(false)),
+        (Err("store unavailable"), false, 1, ReturnError("store unavailable")),
+        (Err("receiver failed"), true, 1, RecheckCancelled("receiver failed")),
+    ] {
+        let samples = Cell::new(0);
+        let action = observe_receiver_handoff(observed, || {
+            samples.set(samples.get() + 1);
+            cancelled
+        });
+        assert_eq!(samples.get(), expected_samples);
+        assert_eq!(action, expected);
     }
 }
 

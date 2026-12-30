@@ -66,6 +66,17 @@ pub open spec fn unconfirmed_retirement_check_result(
     allowed <==> observed == (check is Retiring)
 }
 
+pub open spec fn receiver_handoff_action_result<Failure>(
+    observed: &Result<bool, Failure>, cancelled: bool, result: &ReceiverHandoffAction<Failure>,
+) -> bool {
+    &&& (*result is ReturnStatus <==> *observed is Ok)
+    &&& (*result is RecheckCancelled <==> *observed is Err && cancelled)
+    &&& (*result is ReturnError <==> *observed is Err && !cancelled)
+    &&& (*result matches ReceiverHandoffAction::ReturnStatus(complete) ==> *observed == Ok(complete))
+    &&& (*result matches ReceiverHandoffAction::RecheckCancelled(error) ==> *observed == Err(error))
+    &&& (*result matches ReceiverHandoffAction::ReturnError(error) ==> *observed == Err(error))
+}
+
 pub open spec fn membership_refresh_result<Failure>(
     evidence: MembershipRefresh<Failure>, result: MembershipRefreshAction<Failure>,
 ) -> bool {

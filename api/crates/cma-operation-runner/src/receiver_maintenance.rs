@@ -189,6 +189,37 @@ pub fn admit_unconfirmed_retirement(mut observe: impl FnMut(UnconfirmedRetiremen
         .all(|check| unconfirmed_retirement_allows(check, observe(check)))
 }
 
+/// How to continue from a classified receiver handoff result.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReceiverHandoffAction<Failure> {
+    ReturnStatus(bool),
+    RecheckCancelled(Failure),
+    ReturnError(Failure),
+}
+
+/// Rule — Only a failed handoff with observed cancellation requests a durable custody read. Preserve the original result.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receiver_handoff_action_result(&observed, cancelled, &result)))]
+pub fn receiver_handoff_action<Failure>(
+    observed: Result<bool, Failure>,
+    cancelled: bool,
+) -> ReceiverHandoffAction<Failure> {
+    match observed {
+        Ok(complete) => ReceiverHandoffAction::ReturnStatus(complete),
+        Err(error) if cancelled => ReceiverHandoffAction::RecheckCancelled(error),
+        Err(error) => ReceiverHandoffAction::ReturnError(error),
+    }
+}
+
+// formal: blocked — Sample the caller's cancellation watch after a failed handoff, then apply receiver_handoff_action to the original result. | receiver_maintenance::receiver_handoff_samples_cancellation_only_after_failure
+pub fn observe_receiver_handoff<Failure>(
+    observed: Result<bool, Failure>,
+    receiver_cancelled: impl FnOnce() -> bool,
+) -> ReceiverHandoffAction<Failure> {
+    let cancelled = observed.is_err() && receiver_cancelled();
+    receiver_handoff_action(observed, cancelled)
+}
+
 /// Evidence from refreshing the membership view used for receiver routing.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, PartialEq, Eq)]
