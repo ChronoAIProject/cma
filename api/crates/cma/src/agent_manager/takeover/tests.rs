@@ -26,6 +26,8 @@ struct Fixture {
     grant_lifetime: Option<Duration>,
     undispatched_until: Option<Instant>,
     replace_after_ack: bool,
+    before_ack_until: Option<Instant>,
+    after_ack_until: Option<Instant>,
     admitted: Option<OperationContext>,
     calls: Mutex<Vec<&'static str>>,
     acknowledged: Mutex<Option<(RuntimeHandle, SandboxOwnerAcknowledgement)>>,
@@ -98,8 +100,14 @@ impl ReceiverGrantStore for Fixture {
         grant: &ReceiverGrant,
     ) -> Result<Option<Instant>, SandboxStoreError> {
         self.calls.lock().unwrap().push("readback");
-        let replaced = self.replace_after_ack && self.acknowledged.lock().unwrap().is_some();
-        Ok((!replaced).then_some(grant.until))
+        let acknowledged = self.acknowledged.lock().unwrap().is_some();
+        let replaced = self.replace_after_ack && acknowledged;
+        let until = if acknowledged {
+            self.after_ack_until
+        } else {
+            self.before_ack_until
+        };
+        Ok((!replaced).then_some(until.unwrap_or(grant.until)))
     }
 }
 
@@ -296,6 +304,41 @@ async fn missing_nonce_and_exact_grant_deadline_never_read_back_or_acknowledge()
     assert!(confirm(&port, &ctx).await.is_none());
     assert_eq!(*port.calls.lock().unwrap(), ["committed", "challenge"]);
     assert!(port.acknowledged.lock().unwrap().is_none());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_grant_must_outlive_the_receiver_lease_at_both_readbacks() {
+    let (ctx, parent) = prepared();
+    let exact = Instant::now() + Duration::from_millis(SANDBOX_RECEIVER_LEASE_MS);
+    let before = Arc::new(Fixture {
+        parent: Some(parent.clone()),
+        before_ack_until: Some(exact),
+        ..Fixture::default()
+    });
+    assert!(confirm(&before, &ctx).await.is_none());
+    assert_eq!(
+        *before.calls.lock().unwrap(),
+        ["committed", "challenge", "readback"]
+    );
+    assert!(before.acknowledged.lock().unwrap().is_none());
+
+    let after = Arc::new(Fixture {
+        parent: Some(parent),
+        after_ack_until: Some(exact),
+        ..Fixture::default()
+    });
+    assert!(confirm(&after, &ctx).await.is_none());
+    assert_eq!(
+        *after.calls.lock().unwrap(),
+        [
+            "committed",
+            "challenge",
+            "readback",
+            "acknowledged",
+            "readback"
+        ]
+    );
+    assert!(after.acknowledged.lock().unwrap().is_some());
 }
 
 #[tokio::test(start_paused = true)]
