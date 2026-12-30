@@ -1428,7 +1428,18 @@ pub fn check_nyxid_matching_service_indices() {
     assert forall|i:int| 0 <= i < 1 implies (#[trigger] only_slug@[i]).0@ != service@ by {
         assert(i == 0);
     }
+    assert(only_slug@[0].1@ == service@);
     let slug = nyxid_matching_service_indices(service, &only_slug);
+    proof {
+        assert(exists|i:int| 0 <= i < slug@.len() && #[trigger] slug@[i] == 0usize);
+        assert(slug@.len() >= 1);
+        assert(slug@[0] == 0);
+        if slug@.len() > 1 {
+            assert(slug@[1] == 0);
+            assert(slug@[0] < slug@[1]);
+        }
+        assert(slug@.len() == 1);
+    }
     assert(slug@ =~= seq![0usize]);
 }
 
@@ -1489,6 +1500,8 @@ pub fn check_nyxid_valid_connect_segments(token: &[u8]) {
 pub fn check_nyxid_valid_provider_id(values: &[char], bytes: usize) {
     let invalid = ['a', '\u{7f}', 'b'];
     assert(invalid@[1] as u32 == 127);
+    assert(!nyxid_id_scalar(invalid@,1));
+    assert(exists|i:int| 0 <= i < invalid@.len() && !(#[trigger] nyxid_id_scalar(invalid@,i)));
     let rejected = nyxid_valid_provider_id(&invalid, 3);
     assert(!rejected); // checks nyxid_provider_id_result with check_nyxid_valid_provider_id in provider_id_and_connected_evidence_keep_unicode_and_byte_limits
     let valid = ['é'];
@@ -1515,6 +1528,9 @@ pub fn check_nyxid_browser_origin(observed: NyxidBrowserOrigin<'_>, input: &str)
         scheme: "https", has_host: true, username: "", has_password: false,
         path: "/", has_query: false, has_fragment: false, serialized: canonical,
     };
+    assert(""@.len() == 0) by(compute);
+    assert(origin.username@.len() == 0 && origin.scheme@ == "https"@ && origin.path@ == "/"@);
+    assert(origin.serialized@ == canonical@);
     let accepted = nyxid_valid_browser_origin(canonical, origin);
     assert(accepted);
     assert("https://a.test/"@ != "https://a.test"@) by(compute);
