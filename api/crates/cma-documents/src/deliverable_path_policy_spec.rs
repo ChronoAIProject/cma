@@ -1,8 +1,11 @@
 verus! {
 
-broadcast use {prefix_and_length_mean_equal, slash_bounded_prefix};
+broadcast use {routing_proofs::prefix_and_length_mean_equal, routing_proofs::slash_bounded_prefix};
 
-broadcast proof fn prefix_and_length_mean_equal(path: Seq<u8>, prefix: Seq<u8>)
+mod routing_proofs {
+    use super::*;
+
+pub broadcast proof fn prefix_and_length_mean_equal(path: Seq<u8>, prefix: Seq<u8>)
     ensures (path.len() == prefix.len() && #[trigger] crate::rules::is_prefix(path, prefix)) <==> path == prefix,
 {
     if path.len() == prefix.len() && crate::rules::is_prefix(path, prefix) {
@@ -10,7 +13,7 @@ broadcast proof fn prefix_and_length_mean_equal(path: Seq<u8>, prefix: Seq<u8>)
     }
 }
 
-broadcast proof fn slash_bounded_prefix(path: Seq<u8>, prefix: Seq<u8>)
+pub broadcast proof fn slash_bounded_prefix(path: Seq<u8>, prefix: Seq<u8>)
     ensures #[trigger] crate::rules::is_prefix(path, prefix + seq![b'/']) <==>
         (path.len() > prefix.len() && crate::rules::is_prefix(path, prefix) && path[prefix.len() as int] == b'/'),
 {
@@ -35,6 +38,8 @@ broadcast proof fn slash_bounded_prefix(path: Seq<u8>, prefix: Seq<u8>)
         };
     }
 }
+
+} // mod routing_proofs
 
 pub open spec fn deliverable_home_offset_result(
     path: Seq<u8>,
