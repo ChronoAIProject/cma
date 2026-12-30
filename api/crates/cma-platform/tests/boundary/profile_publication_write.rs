@@ -185,7 +185,7 @@ async fn publication_write_checks_schema_before_revision_and_preserves_refusals(
     let refused = execute(&mut wrong_integer_type, 1, false).await;
     assert!(
         matches!(refused, Err(PublishError::Domain(ProfileStoreError::Corrupt(detail)))
-        if detail == "field does not have the expected type")
+        if detail == "BSON error. Kind: An error occurred when attempting to access a document value: expected type Int64, got type Int32.")
     );
     assert_eq!(wrong_integer_type.calls, [expected_update(1, false)]);
 
