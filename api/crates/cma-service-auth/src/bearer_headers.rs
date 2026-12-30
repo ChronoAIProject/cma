@@ -1,19 +1,17 @@
 use axum::http::{header::AUTHORIZATION, HeaderMap};
 
-use crate::{bearer::accepts_bearer_header, AuthError};
+use crate::{bearer::unique_bearer_suffix, AuthError};
 
-// formal: blocked — Read the unique Authorization header and decode the literal Bearer scheme. | authority::bearer_header_bounds
+// formal: blocked — HTTP HeaderMap and HeaderValue decoding are outside Verus. unique_bearer_suffix checks the occurrence count, scheme and exact token bytes. | authority::bearer_header_bounds
 pub(crate) fn from_headers(
     headers: &HeaderMap,
     require_key_prefix: bool,
 ) -> Result<&str, AuthError> {
-    if headers.get_all(AUTHORIZATION).iter().count() != 1 {
-        return Err(AuthError::Unauthenticated);
-    }
+    let count = headers.get_all(AUTHORIZATION).iter().count();
     headers
         .get(AUTHORIZATION)
         .and_then(|header| header.to_str().ok())
-        .filter(|header| accepts_bearer_header(header.as_bytes(), require_key_prefix))
-        .and_then(|header| header.get(7..))
+        .and_then(|header| unique_bearer_suffix(count, header.as_bytes(), require_key_prefix))
+        .and_then(|token| std::str::from_utf8(token).ok())
         .ok_or(AuthError::Unauthenticated)
 }

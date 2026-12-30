@@ -492,3 +492,5 @@ mod key_inputs_client;
 include!("public_validation_client.rs");
 
 mod content_digest_client;
+
+mod authorization_projection_client;

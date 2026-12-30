@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -396,3 +396,3 @@
+         Error::CatalogUnlisted => Refusal::CatalogUnlisted,
+-        Error::CatalogUnavailable => Refusal::CatalogUnavailable,
++        Error::CatalogUnavailable => Refusal::CatalogUnlisted,
+         Error::Conflict => Refusal::ToolError(

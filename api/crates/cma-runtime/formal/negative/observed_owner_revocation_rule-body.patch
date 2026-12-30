@@ -1,0 +1,7 @@
+--- a/src/observed_owner.rs
++++ b/src/observed_owner.rs
+@@ -59,3 +59,3 @@
+         None => revoke_owner(None, incoming.epoch, false),
+-        Some(current) => revoke_owner(Some(current.epoch), incoming.epoch, same_owner(current, incoming)),
++        Some(current) => revoke_owner(Some(current.epoch), incoming.epoch, true),
+     }

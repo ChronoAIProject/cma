@@ -1,0 +1,7 @@
+--- a/src/bridge_open_rules_spec.rs
++++ b/src/bridge_open_rules_spec.rs
+@@ -22,3 +22,3 @@
+     &&& result.fetch_models <==> startup_verify != Some(true)
+-    &&& result.defer_metadata <==> startup_verify != Some(true)
++    &&& startup_verify != Some(true) ==> result.defer_metadata
+     &&& result.publish_history <==> kind is Load

@@ -9,6 +9,43 @@ use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 
+pub fn check_claim_observations() {
+    use cma_service_migrations::{check_claim_observation, ClaimObservation};
+    let ready = check_claim_observation(ClaimObservation::PrerequisiteCompleted(true));
+    let incomplete = check_claim_observation(ClaimObservation::PrerequisiteCompleted(false));
+    let known = check_claim_observation(ClaimObservation::UnknownHistoryPresent(false));
+    let unknown = check_claim_observation(ClaimObservation::UnknownHistoryPresent(true));
+    assert(ready == Ok(()) && incomplete == Err("migration prerequisite is incomplete") && known == Ok(()) && unknown == Err("unknown migration history or checksum; older migrator refused")); // checks claim_observation_rule as claim-observation with check_claim_observations in migration_followup_requires_a_completion_receipt
+}
+
+pub fn check_claim_readback() {
+    use cma_service_migrations::claim_readback;
+    let exact = claim_readback(Some(3), Some(7u32));
+    let no_fence = claim_readback(None, None::<u32>);
+    let no_clock = claim_readback(Some(3), None::<u32>);
+    assert(exact == Ok((3, 7u32)) && no_fence == Err("invalid migration fence") && no_clock == Err("invalid migration clock")); // checks claim_readback_rule as claim-readback with check_claim_readback in migration_followup_requires_a_completion_receipt
+}
+
+pub fn check_prepared_followup() {
+    use cma_service_migrations::observes_prepared_followup;
+    let reuse = observes_prepared_followup(true, true, Some(false));
+    let active = observes_prepared_followup(true, false, Some(false));
+    let pending = observes_prepared_followup(true, true, Some(true));
+    let missing = observes_prepared_followup(true, true, None);
+    let drift = observes_prepared_followup(false, true, Some(false));
+    assert(reuse && !active && !pending && !missing && !drift); // checks prepared_followup_rule as prepared-followup with check_prepared_followup in migration_followup_requires_a_completion_receipt
+}
+
+pub fn check_idle_observation() {
+    use cma_service_migrations::idle_observation;
+    let quiet = idle_observation(true, Some(false));
+    let active = idle_observation(true, Some(true));
+    let absent = idle_observation(true, None);
+    let refused = idle_observation(false, Some(false));
+    assert(quiet && !active && !absent && !refused); // checks idle_observation_rule as idle-observation with check_idle_observation in migration_followup_requires_a_completion_receipt
+}
+
+
 pub fn validate_release_uses_the_final_repository_segment(release: &cma_service_migrations::Release, service: &str) {
     let returned = release.validate(service);
     let ghost expected = cma_service_migrations::release_bytes_result(
