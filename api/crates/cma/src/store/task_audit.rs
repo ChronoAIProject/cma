@@ -12,7 +12,9 @@ pub(in crate::store) use cma_core_store::task_audit::{measure_evidence_read, Evi
 #[cfg(test)]
 use mongodb::bson::doc;
 use mongodb::{bson::Binary, options::ReadConcern, ClientSession, Database};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+#[cfg(test)]
+use std::time::Duration;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 mod cli;
 mod evidence;

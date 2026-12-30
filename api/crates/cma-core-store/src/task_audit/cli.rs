@@ -1,40 +1,53 @@
-//! Explicit private artifact query; no serving initialization or production writes.
-use super::*;
-use crate::store::ledger_census::files;
-use mongodb::{options::ClientOptions, Client};
-use std::path::Path;
+use super::{
+    cli_rules::{audit_cli_codec, audit_cli_limits, CliCodec},
+    rules::audit_sample_outcome,
+    Report, Result, Selection,
+};
+use std::{future::Future, path::Path, time::Duration};
 
-pub(crate) async fn command(request: &Path, output: &Path) -> Result<()> {
-    let input = files::read(request)?;
-    let selection: Selection = serde_json::from_slice(&input).map_err(|_| "invalid_selection")?;
-    files::require_parent(output)?;
-    let report = tokio::time::timeout(Duration::from_secs(20), async {
-        let uri = std::env::var("CHRONO_MONGODB_URI").map_err(|_| "database")?;
-        let name = std::env::var("CHRONO_MONGODB_DATABASE").map_err(|_| "database")?;
-        let mode = cma_service_auth::mongodb_authority::MongoAuthorityMode::from_env(
-            "CHRONO_MONGODB_AUTHORITY_MODE",
-        )?;
-        let mut options = ClientOptions::parse(uri).await.map_err(|_| "database")?;
-        options.server_selection_timeout = Some(Duration::from_secs(3));
-        options.connect_timeout = Some(Duration::from_secs(3));
-        let client = Client::with_options(options).map_err(|_| "database")?;
-        crate::store::isolation::verify_with_authority(&client.database(&name), mode)
-            .await
-            .map_err(|_| "database")?;
-        observe(
-            &MongoSandboxStore::audit_handles(&client, &name),
+pub trait AuditArtifactPort: Sync {
+    fn read(&self, request: &Path) -> Result<Vec<u8>>;
+    fn require_parent(&self, output: &Path) -> Result<()>;
+    fn publish(&self, output: &Path, bytes: &[u8]) -> Result<()>;
+
+    fn observe(
+        &self,
+        selection: &Selection,
+        server_selection_timeout: Duration,
+        connect_timeout: Duration,
+    ) -> impl Future<Output = Result<Report>> + Send;
+}
+
+pub struct AuditArtifactSummary {
+    pub accepted: u64,
+    pub exceptions: usize,
+}
+
+// formal: blocked — The private file port, JSON codec, application connection and Tokio timeout execute the original audit limits. | task_audit::cli_rules::audit_cli_limits | task_audit::cli_rules::audit_cli_codec | task_audit::rules::audit_sample_outcome
+pub async fn write_audit_artifact(
+    port: &impl AuditArtifactPort,
+    request: &Path,
+    output: &Path,
+) -> Result<AuditArtifactSummary> {
+    let input = port.read(request)?;
+    let selection: Selection =
+        audit_cli_codec(CliCodec::Request, serde_json::from_slice(&input).ok())?;
+    port.require_parent(output)?;
+    let limits = audit_cli_limits();
+    let observed = tokio::time::timeout(
+        Duration::from_secs(limits.deadline_seconds),
+        port.observe(
             &selection,
-        )
-        .await
+            Duration::from_secs(limits.server_selection_seconds),
+            Duration::from_secs(limits.connect_seconds),
+        ),
+    )
+    .await;
+    let report = audit_sample_outcome(observed.ok()).result?;
+    let bytes = audit_cli_codec(CliCodec::Report, serde_json::to_vec(&report).ok())?;
+    port.publish(output, &bytes)?;
+    Ok(AuditArtifactSummary {
+        accepted: report.accepted,
+        exceptions: report.exceptions.len(),
     })
-    .await
-    .map_err(|_| "timeout")??;
-    let bytes = serde_json::to_vec(&report).map_err(|_| "invalid_snapshot")?;
-    files::publish(output, &bytes)?;
-    println!(
-        "task audit saved: accepted={} exceptions={} writes=false",
-        report.accepted,
-        report.exceptions.len()
-    );
-    Ok(())
 }
