@@ -1413,4 +1413,16 @@ pub fn check_normal_rollover_hint(empty: bool, whole_fits: bool, active_fits: bo
     assert(((result is Rollover) ==> !empty && whole_fits && !active_fits) && over is Capacity && exact is Keep && rollover is Rollover && absent is Keep); // checks normal_rollover_hint with agent_log_reader_rules_client::check_normal_rollover_hint in agent_log_strand_c::encoded_publication_batch_checks_sequences_and_normal_rollover
 }
 
+
+pub fn check_captured_point_request(sequences: &[u64], head: u64) {
+    let allowed = captured_point_request_allowed(sequences,head);
+    let single = captured_point_request_allowed(&[7],7);
+    let empty = captured_point_request_allowed(&[],7);
+    let zero = captured_point_request_allowed(&[0],7);
+    let beyond = captured_point_request_allowed(&[8],7);
+    let repeat = captured_point_request_allowed(&[7,7],7);
+    let reversed = captured_point_request_allowed(&[7,6],7);
+    assert((allowed ==> 1 <= sequences@.len() <= 32 && (forall |i: int| 0 <= i < sequences@.len() ==> 1 <= #[trigger] sequences@[i] <= head) && (forall |i: int| 0 < i < sequences@.len() ==> sequences@[i-1] < #[trigger] sequences@[i])) && single && !empty && !zero && !beyond && !repeat && !reversed); // checks captured_point_request with agent_log_reader_rules_client::check_captured_point_request in agent_log_strand_c::point_and_preview_reads_enforce_authority_and_capacity
+}
+
 }

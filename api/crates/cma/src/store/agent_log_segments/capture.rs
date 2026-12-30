@@ -1,4 +1,5 @@
 //! Read-only captured source. Unsupported contexts refuse before any write.
+use cma_core_store::agent_log_reader_rules::captured_point_request_allowed;
 use futures_util::TryStreamExt;
 use layer2_core::sandbox::{
     store::SandboxStoreError, Agent, AgentLogEntry, AgentLogProjectionState, AgentReplyPreview,
@@ -159,13 +160,7 @@ fn validate_sequences(
     captured: &CapturedLog,
     sequences: &[u64],
 ) -> Result<(), TransactionLogError> {
-    if sequences.is_empty()
-        || sequences.len() > 32
-        || sequences
-            .iter()
-            .any(|seq| *seq == 0 || *seq > captured.through())
-        || sequences.windows(2).any(|pair| pair[0] >= pair[1])
-    {
+    if !captured_point_request_allowed(sequences, captured.through()) {
         return Err(SandboxStoreError::InvalidPage.into());
     }
     Ok(())

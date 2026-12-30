@@ -872,6 +872,13 @@ pub open spec fn normal_rollover_hint(empty: bool, whole_fits: bool, active_fits
     &&& (result is Keep) == (whole_fits && (empty || active_fits))
 }
 
+pub open spec fn captured_point_request(sequences: Seq<u64>, head: u64, result: bool) -> bool {
+    let count = sequences.len();
+    let within_head = forall |i: int| 0 <= i < count ==> 1 <= #[trigger] sequences[i] <= head;
+    let ordered = forall |i: int| 0 < i < count ==> sequences[i - 1] < #[trigger] sequences[i];
+    result == (1 <= count <= 32 && within_head && ordered)
+}
+
 pub open spec fn preparation_admission_matrix(source: SourceFormat, grant: PreparationGrant,
     bootstrap: bool, result: PreparationAdmission) -> bool {
     let legacy = source is Legacy;

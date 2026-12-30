@@ -252,6 +252,14 @@ fn source_presence(
     }
 }
 
+/// Preserve the supplied sorted point list as signed MongoDB sequence values.
+/// The caller authorizes the list against its captured head before reading.
+// formal: blocked — Encode the exact BSON Agent and point filter. | BSON | agent_log_strand_c::point_and_preview_reads_enforce_authority_and_capacity
+pub fn captured_points_filter(agent_id: &str, sequences: &[u64]) -> Document {
+    let signed = sequences.iter().map(|seq| *seq as i64).collect::<Vec<_>>();
+    doc! { "agent_id": agent_id, "seq": { "$in": signed } }
+}
+
 /// Read captured source points in sequence order with one extra row for validation.
 // formal: blocked — Submit the same bounded point query to the supplied collection. | BSON and MongoDB driver | Agent log point snapshot tests
 pub fn captured_source_points(

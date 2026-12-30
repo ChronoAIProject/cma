@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -878,3 +878,3 @@
+     let ordered = forall |i: int| 0 < i < count ==> sequences[i - 1] < #[trigger] sequences[i];
+-    result == (1 <= count <= 32 && within_head && ordered)
++    result ==> (1 <= count <= 32 && within_head && ordered)
+ }

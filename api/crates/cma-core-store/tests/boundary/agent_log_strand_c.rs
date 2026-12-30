@@ -242,6 +242,24 @@ fn point_and_preview_reads_enforce_authority_and_capacity() {
         bounded_read_bytes, captured_point_matches, permits_preview_read, point_proof_source,
         preview_payload_capacity, preview_size_matches, PointProofSource,
     };
+    use cma_core_store::{
+        agent_log_reader_rules::captured_point_request_allowed,
+        agent_log_storage::captured_points_filter,
+    };
+
+    assert!(captured_point_request_allowed(&[1, 4, 7], 7));
+    assert!(captured_point_request_allowed(&[7], 7));
+    for points in [&[][..], &[0][..], &[8][..], &[7, 7][..], &[7, 6][..]] {
+        assert!(!captured_point_request_allowed(points, 7));
+    }
+    let points: Vec<_> = (1..=33).collect();
+    assert!(captured_point_request_allowed(&points[..32], 33));
+    assert!(!captured_point_request_allowed(&points, 33));
+    assert_eq!(
+        captured_points_filter("agt", &[1, 4, 7]),
+        doc! { "agent_id": "agt", "seq": { "$in": [1_i64, 4_i64, 7_i64] } },
+    );
+
     assert_eq!(bounded_read_bytes(3, 5, 8), Some(8));
     assert_eq!(bounded_read_bytes(3, 5, 7), None);
     assert_eq!(bounded_read_bytes(usize::MAX, 1, usize::MAX), None);

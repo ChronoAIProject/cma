@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules.rs
++++ b/src/agent_log_reader_rules.rs
+@@ -2014,3 +2014,3 @@
+ pub fn captured_point_request_allowed(sequences: &[u64], head: u64) -> bool {
+-    if sequences.is_empty() || sequences.len() > 32 {
++    if sequences.is_empty() || sequences.len() >= 32 {
+         return false;

@@ -2009,6 +2009,30 @@ pub fn classify_normal_rollover(
     }
 }
 
+/// A point request names at least one and at most 32 distinct retained positions.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures captured_point_request(sequences@, head, r)))]
+pub fn captured_point_request_allowed(sequences: &[u64], head: u64) -> bool {
+    if sequences.is_empty() || sequences.len() > 32 {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= sequences.len(),
+            1 <= sequences.len() <= 32,
+            forall |i: int| 0 <= i < index ==> 1 <= #[trigger] sequences@[i] <= head,
+            forall |i: int| 0 < i < index ==> sequences@[i - 1] < #[trigger] sequences@[i],
+        decreases sequences.len() - index
+    ))]
+    while index < sequences.len() {
+        let point = sequences[index];
+        if point == 0 || point > head || (index != 0 && sequences[index - 1] >= point) {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
 /// The fully serialized BSON seal must fit the retained record cap.
 #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures publication_seal_size(bytes, cap, r)))]
 pub fn publication_seal_size_fits(bytes: usize, cap: usize) -> bool {

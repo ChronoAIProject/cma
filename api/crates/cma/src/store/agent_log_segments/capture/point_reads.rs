@@ -4,7 +4,9 @@ use crate::store::agent_log::read_entry;
 use cma_core_store::agent_log_reader_rules::{
     bounded_read_bytes, captured_point_matches, point_proof_source, PointProofSource,
 };
-use cma_core_store::agent_log_storage::{agent_log_document, captured_source_points};
+use cma_core_store::agent_log_storage::{
+    agent_log_document, captured_points_filter, captured_source_points,
+};
 use layer2_core::dependency_diagnostics::response_integrity::Branch;
 use mongodb::bson::RawDocumentBuf;
 
@@ -79,8 +81,7 @@ pub(super) async fn read_budgeted(
     let mut read = budget
         .is_none()
         .then(|| crate::store::mongo_read_telemetry::Read::find(source.name()));
-    let signed = sequences.iter().map(|seq| *seq as i64).collect::<Vec<_>>();
-    let filter = doc! {"agent_id":captured.agent.id.as_str(),"seq":{"$in":signed}};
+    let filter = captured_points_filter(captured.agent.id.as_str(), sequences);
     let query = captured_source_points(&source, filter.clone(), snapshot);
     let mut cursor = if budget.is_none() {
         Some(
