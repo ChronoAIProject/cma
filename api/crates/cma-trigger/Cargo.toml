@@ -1507,6 +1507,7 @@ items = [
     "nyxid::HandoffService::new",
     "nyxid::NyxidTransport::create_handoff",
     "nyxid::NyxidTransport::handoff_state",
+    "nyxid::NyxidTransport::requirements",
     "nyxid::protocol",
     "nyxid::protocol::CreateConnectLinkRequest",
     "nyxid::protocol::CreateConnectLinkRequest::service_slug",
