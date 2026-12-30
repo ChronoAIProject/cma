@@ -15,7 +15,7 @@ impl OwnerSession {
         }
     }
 
-    // formal: blocked — Hold the ownership effect lock while evaluating the session. | ownership_session_contract
+    // formal: blocked — Acquire Tokio ownership locks and hold the effect guard around the checked current-session rule. | ownership_session_contract
     pub(crate) async fn permit(&self) -> Result<OwnershipPermit> {
         let effect = self.gate.effects.clone().read_owned().await;
         let state = self.gate.state.lock().await;
@@ -29,7 +29,7 @@ impl OwnerSession {
         }
     }
 
-    // formal: blocked — Read the current session under the gate lock. | ownership_session_contract
+    // formal: blocked — Acquire the Tokio gate mutex and map the checked current-session result into RuntimeError. | ownership_session_contract
     pub(crate) async fn check_current(&self) -> Result<()> {
         let state = self.gate.state.lock().await;
         if self.is_current(&state) {
@@ -39,7 +39,7 @@ impl OwnerSession {
         }
     }
 
-    // formal: blocked — Read the monotonic lease and compare the retained wire owner. | ownership_session_contract
+    // formal: blocked — Compare Tokio Instant deadlines and adapter owner DTOs before the checked current-session rule. | ownership_session_contract
     fn is_current(&self, state: &GateState) -> bool {
         let bound = self.owner.is_some();
         let exact_owner = bound && state.record.owner == self.owner;

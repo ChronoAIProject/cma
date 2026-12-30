@@ -1,0 +1,5 @@
+--- a/src/admission.rs
++++ b/src/admission.rs
+@@ -513,1 +513,1 @@
+-    if !(primary || credential_setup) {
++    if !primary {

@@ -1,0 +1,5 @@
+--- a/src/enforcement.rs
++++ b/src/enforcement.rs
+@@ -850,1 +850,1 @@
+-        && before.changed.1 == after.changed.1
++        && before.changed.1 <= after.changed.1

@@ -2,7 +2,7 @@ use std::path::{Component, Path, PathBuf};
 
 use crate::failure::{Result, RuntimeError};
 
-// formal: blocked — Convert UTF-8 to bytes and map name validation to the runtime error. | path_component_contract
+// formal: blocked — Map the checked name rejection into a formatted RuntimeError. | path_component_contract
 pub(crate) fn safe_component(value: &str, field: &'static str) -> Result<()> {
     if !cma_runtime::decisions::safe_component(value.as_bytes()) {
         return Err(RuntimeError::rejected(
@@ -13,7 +13,7 @@ pub(crate) fn safe_component(value: &str, field: &'static str) -> Result<()> {
     Ok(())
 }
 
-// formal: blocked — Check normal components with the operating system path parser. | relative_path_contract
+// formal: blocked — Use std::path::Components and native PathBuf conversion after the checked byte envelope. | relative_path_contract
 pub(crate) fn safe_relative(value: &str, field: &'static str) -> Result<PathBuf> {
     if !cma_runtime::decisions::relative_path_bytes(value.as_bytes()) {
         return Err(invalid_path(field));
@@ -30,7 +30,7 @@ pub(crate) fn safe_relative(value: &str, field: &'static str) -> Result<PathBuf>
     Ok(path.to_path_buf())
 }
 
-// formal: blocked — Convert the revision string and Unicode whitespace check before returning the runtime error. | git_selector_contract
+// formal: blocked — Read std Unicode whitespace and map the checked Git selector result into RuntimeError. | git_selector_contract
 pub(crate) fn validate_selector(value: &str, field: &'static str) -> Result<()> {
     if !cma_runtime::enforcement::valid_git_selector(
         value.as_bytes(),
