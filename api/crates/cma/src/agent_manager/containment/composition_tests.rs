@@ -77,6 +77,8 @@ async fn all_flag_combinations_dispatch_only_the_selected_housekeeping_consumer(
 #[ignore = "requires disposable Mongo replica set via CHRONO_TEST_MONGODB_URI"]
 async fn legacy_supervisor_survives_unavailable_receiver_and_retries_fenced_owner() {
     let (client, name, manager, healthy_id) = configured(false, false).await;
+    let (_, inactive) = fixture(manager.mongo_store.as_ref().unwrap(), "retired-agent").await;
+    let inactive = inactive.id;
     manager.activate().await.unwrap();
     let supervisor = manager.supervisor.lock().await.as_ref().unwrap().id();
     let healthy = manager
@@ -85,7 +87,6 @@ async fn legacy_supervisor_survives_unavailable_receiver_and_retries_fenced_owne
         .await
         .unwrap()
         .unwrap();
-    let inactive = AgentId("retired-agent".into());
     let old = manager
         .coordinator
         .acquire(&inactive)
@@ -93,6 +94,13 @@ async fn legacy_supervisor_survives_unavailable_receiver_and_retries_fenced_owne
         .unwrap()
         .unwrap();
     let receiver = ClassifiedReceiver::install(&old, Some(ReceiverSettlementFailure::Unavailable));
+    let removed = client
+        .database(&name)
+        .collection::<Document>("agents")
+        .delete_one(doc! {"_id": inactive.as_str()})
+        .await
+        .unwrap();
+    assert_eq!(removed.deleted_count, 1);
     manager.containment_times.lock().unwrap().seed_elapsed(
         &old.token,
         layer2_core::agent_ownership::RetirementIntent::Inactive,
