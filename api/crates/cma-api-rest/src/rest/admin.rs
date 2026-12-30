@@ -61,6 +61,7 @@ pub struct AdminState {
     pub(super) spend: Option<Arc<layer2_core::budget::PlatformSpendService>>,
     pub(super) admission_ceilings: Option<Arc<layer2_core::admission::AdmissionCeilingsService>>,
     pub(super) admission_control: Option<Arc<layer2_core::admission::AdmissionControlService>>,
+    notifications: Option<Arc<cma_notifications::store::MongoNotifications>>,
 }
 
 impl AdminState {
@@ -84,11 +85,20 @@ impl AdminState {
             spend: None,
             admission_control: None,
             admission_ceilings: None,
+            notifications: None,
         }
     }
 
     pub fn with_user_directory(mut self, users: Arc<layer2_core::UserDirectory>) -> Self {
         self.users = Some(users);
+        self
+    }
+
+    pub fn with_notifications(
+        mut self,
+        service: Arc<cma_notifications::store::MongoNotifications>,
+    ) -> Self {
+        self.notifications = Some(service);
         self
     }
 
@@ -151,6 +161,7 @@ impl AdminState {
 
 /// Compose every route beneath the deliberately isolated admin path segment.
 pub fn router(state: AdminState) -> Router {
+    let notifications = state.notifications.clone();
     let diagnostics = if state.binding_diagnostics.is_some() {
         Router::new().route(
             "/api/v1/admin/runtime-binding-holds",
@@ -159,7 +170,7 @@ pub fn router(state: AdminState) -> Router {
     } else {
         Router::new()
     };
-    Router::new()
+    let routes = Router::new()
         .merge(diagnostics)
         .merge(settings::routes(
             state.settings.clone(),
@@ -177,7 +188,11 @@ pub fn router(state: AdminState) -> Router {
         .route("/api/v1/admin/runtime-inventory", get(runtime_inventory))
         .route("/api/v1/admin/activity", get(activity))
         .route("/api/v1/admin/activity/actors", get(activity_actors))
-        .with_state(Arc::new(state))
+        .with_state(Arc::new(state));
+    match notifications {
+        Some(service) => routes.merge(super::notifications::admin_router(service)),
+        None => routes,
+    }
 }
 
 /// Platform settings with their usual caller, revision and write checks.

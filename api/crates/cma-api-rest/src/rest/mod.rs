@@ -20,6 +20,7 @@ mod account_deletion_tests;
 mod bot_setups;
 mod bots;
 pub mod legal_consent;
+pub mod notifications;
 pub mod privacy_export;
 pub mod repository_connection_facts;
 pub mod signed_deliveries;
