@@ -2,8 +2,9 @@
 
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use cma_operation_runner::workspace::publication::{
-    same_workspace_publication_identity, workspace_publication_window, workspace_readback_lease,
-    workspace_terminal_plan, WorkspaceReadbackLease, WorkspaceReceiptKind,
+    same_workspace_publication_identity, workspace_commit_plan, workspace_parent_identity_matches,
+    workspace_publication_window, workspace_terminal_plan, WorkspaceCommitFailure,
+    WorkspaceCommitPlan, WorkspaceReadbackLease, WorkspaceReceiptKind,
 };
 use cma_am_mongo_primitives::guarded::{
     check_fence, lifecycle_admission_filter, transition_with_fence, FenceCheck, GuardedWriteError,
@@ -80,10 +81,17 @@ pub(in crate::store) async fn commit_effect(
             });
         }
     };
-    match commit_transaction(&mut tx).await {
-        CommitOutcome::Committed => Ok(initialized),
-        CommitOutcome::Unknown(error) => {
-            let lease_field = match workspace_readback_lease(initialized.status) {
+    let acknowledgment = match commit_transaction(&mut tx).await {
+        CommitOutcome::Committed => Ok(()),
+        CommitOutcome::Unknown(error) => Err(WorkspaceCommitFailure::Uncertain(error)),
+        CommitOutcome::Retry(error) | CommitOutcome::Failed(error) => {
+            Err(WorkspaceCommitFailure::Definitive(error))
+        }
+    };
+    match workspace_commit_plan(acknowledgment, initialized.status) {
+        Ok(WorkspaceCommitPlan::Published) => Ok(initialized),
+        Ok(WorkspaceCommitPlan::ReadBack { error, lease: retained_lease }) => {
+            let lease_field = match retained_lease {
                 WorkspaceReadbackLease::DiscardedInitialization => DISCARDED_INITIALIZATION_LEASE,
                 WorkspaceReadbackLease::Numbered => "op_lease",
             };
@@ -114,7 +122,7 @@ pub(in crate::store) async fn commit_effect(
                 Err(unavailable(error))
             }
         }
-        CommitOutcome::Retry(error) | CommitOutcome::Failed(error) => Err(unavailable(error)),
+        Err(error) => Err(unavailable(error)),
     }
 }
 
@@ -258,8 +266,12 @@ async fn publish_effect(
     };
     if (requires_live_execution && !workspace_publication_window(lease.phase, now, lease.deadline_at_ms))
         || !same_workspace_publication_identity(claimed.publication_identity(), initialized.publication_identity())
-        || claimed.sandbox_id != parent.id
-        || claimed.owner != parent.owner
+        || !workspace_parent_identity_matches(
+            claimed.sandbox_id.as_str(),
+            claimed.owner.as_str(),
+            parent.id.as_str(),
+            parent.owner.as_str(),
+        )
     {
         return Err(domain(SandboxStoreError::Conflict));
     }

@@ -1,0 +1,8 @@
+--- a/src/workspace/publication_spec.rs
++++ b/src/workspace/publication_spec.rs
+@@ -54,3 +54,2 @@
+-    &&& (result matches Ok(WorkspaceCommitPlan::ReadBack { error, lease }) ==>
+-        acknowledgment == Err(WorkspaceCommitFailure::Uncertain(error))
+-        && workspace_readback_lease_result(status, lease))
++    &&& (result matches Ok(WorkspaceCommitPlan::ReadBack { lease, .. }) ==>
++        workspace_readback_lease_result(status, lease))

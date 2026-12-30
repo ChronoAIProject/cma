@@ -38,4 +38,24 @@ pub open spec fn workspace_readback_lease_result(
     result is DiscardedInitialization <==> terminal is Failed
 }
 
+pub open spec fn workspace_parent_identity_result(
+    sandbox_id: &str, owner: &str, parent_id: &str, parent_owner: &str, result: bool,
+) -> bool {
+    result <==> (sandbox_id@, owner@) == (parent_id@, parent_owner@)
+}
+
+pub open spec fn workspace_commit_plan_result<E>(
+    acknowledgment: Result<(), WorkspaceCommitFailure<E>>, status: WorkspaceStatus,
+    result: Result<WorkspaceCommitPlan<E>, E>,
+) -> bool {
+    &&& (result == Ok(WorkspaceCommitPlan::Published) <==> acknowledgment is Ok)
+    &&& ((result matches Ok(WorkspaceCommitPlan::ReadBack { .. })) <==>
+        (acknowledgment matches Err(WorkspaceCommitFailure::Uncertain(_))))
+    &&& (result matches Ok(WorkspaceCommitPlan::ReadBack { error, lease }) ==>
+        acknowledgment == Err(WorkspaceCommitFailure::Uncertain(error))
+        && workspace_readback_lease_result(status, lease))
+    &&& (result matches Err(error) ==>
+        acknowledgment == Err(WorkspaceCommitFailure::Definitive(error)))
+}
+
 }

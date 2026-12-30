@@ -1,0 +1,8 @@
+--- a/src/workspace/publication.rs
++++ b/src/workspace/publication.rs
+@@ -158,4 +158 @@
+-        Err(WorkspaceCommitFailure::Uncertain(error)) => Ok(WorkspaceCommitPlan::ReadBack {
+-            error,
+-            lease: workspace_readback_lease(status),
+-        }),
++        Err(WorkspaceCommitFailure::Uncertain(error)) => Err(error),

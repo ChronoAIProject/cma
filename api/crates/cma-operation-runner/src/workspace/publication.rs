@@ -100,6 +100,17 @@ pub fn same_workspace_publication_identity(
         && claimed.revision == observed.revision
 }
 
+/// Rule — The Workspace's Sandbox ID and owner must both match the observed parent.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures workspace_parent_identity_result(sandbox_id, owner, parent_id, parent_owner, result)))]
+pub fn workspace_parent_identity_matches(
+    sandbox_id: &str,
+    owner: &str,
+    parent_id: &str,
+    parent_owner: &str,
+) -> bool {
+    sandbox_id == parent_id && owner == parent_owner
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WorkspaceReadbackLease {
@@ -114,5 +125,40 @@ pub fn workspace_readback_lease(terminal: WorkspaceStatus) -> WorkspaceReadbackL
         WorkspaceReadbackLease::DiscardedInitialization
     } else {
         WorkspaceReadbackLease::Numbered
+    }
+}
+
+/// The retained error from an acknowledged failure or an uncertain commit.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum WorkspaceCommitFailure<E> {
+    Definitive(E),
+    Uncertain(E),
+}
+
+/// A publication already acknowledged, or the receipt that a majority read must verify.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum WorkspaceCommitPlan<E> {
+    Published,
+    ReadBack {
+        error: E,
+        lease: WorkspaceReadbackLease,
+    },
+}
+
+/// Rule — An acknowledged commit publishes immediately. An uncertain commit requires the exact retained receipt. A definitive failure returns its original error.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures workspace_commit_plan_result(acknowledgment, status, result)))]
+pub fn workspace_commit_plan<E>(
+    acknowledgment: Result<(), WorkspaceCommitFailure<E>>,
+    status: WorkspaceStatus,
+) -> Result<WorkspaceCommitPlan<E>, E> {
+    match acknowledgment {
+        Ok(()) => Ok(WorkspaceCommitPlan::Published),
+        Err(WorkspaceCommitFailure::Uncertain(error)) => Ok(WorkspaceCommitPlan::ReadBack {
+            error,
+            lease: workspace_readback_lease(status),
+        }),
+        Err(WorkspaceCommitFailure::Definitive(error)) => Err(error),
     }
 }

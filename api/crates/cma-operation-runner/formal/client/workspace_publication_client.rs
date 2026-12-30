@@ -1,6 +1,7 @@
 use cma_operation_runner::workspace::publication::{
     same_workspace_publication_identity, workspace_publication_window, workspace_readback_lease, workspace_terminal_plan,
-    WorkspacePublicationIdentity, WorkspaceReceiptKind,
+    workspace_commit_plan, workspace_parent_identity_matches, WorkspaceCommitFailure,
+    WorkspaceCommitPlan, WorkspacePublicationIdentity, WorkspaceReceiptKind,
 };
 use cma_sandbox_domain::lease::OpExecPhase as WorkspacePublicationPhase;
 
@@ -58,6 +59,34 @@ pub fn check_workspace_readback_lease() {
     assert(initialized is Numbered);
     let removed = workspace_readback_lease(WorkspaceStatus::Removed);
     assert(removed is Numbered);
+}
+
+
+pub fn check_workspace_parent_identity() {
+    let wrong_owner = workspace_parent_identity_matches("parent", "owner", "parent", "peer");
+    assert(!wrong_owner); // checks workspace_parent_identity_result with check_workspace_parent_identity in workspace_publication::parent_identity_requires_both_sandbox_and_owner
+    let wrong_parent = workspace_parent_identity_matches("parent", "owner", "other", "owner");
+    assert(!wrong_parent);
+    let same = workspace_parent_identity_matches("parent", "owner", "parent", "owner");
+    assert(same);
+}
+
+pub fn check_workspace_commit_plan() {
+    let unknown = workspace_commit_plan(
+        Err(WorkspaceCommitFailure::Uncertain(31u8)), WorkspaceStatus::Failed,
+    );
+    assert(unknown matches Ok(WorkspaceCommitPlan::ReadBack { error, lease })
+        && error == 31 && lease is DiscardedInitialization); // checks workspace_commit_plan_result with check_workspace_commit_plan in workspace_publication::commit_plan_preserves_the_error_and_reconciles_only_uncertainty
+    let ready = workspace_commit_plan(
+        Err(WorkspaceCommitFailure::Uncertain(17u8)), WorkspaceStatus::Ready,
+    );
+    assert(ready matches Ok(WorkspaceCommitPlan::ReadBack { lease, .. }) && lease is Numbered);
+    let acknowledged = workspace_commit_plan::<u8>(Ok(()), WorkspaceStatus::Ready);
+    assert(acknowledged == Ok(WorkspaceCommitPlan::Published));
+    let refused = workspace_commit_plan(
+        Err(WorkspaceCommitFailure::Definitive(15u8)), WorkspaceStatus::Ready,
+    );
+    assert(refused == Err(15u8));
 }
 
 }

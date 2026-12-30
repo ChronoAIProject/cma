@@ -2,7 +2,10 @@
 
 use super::*;
 use cma_am_mongo_primitives::guarded::transition_with_fence_where;
-use cma_operation_runner::{fenced_timeout::rollback_phase, workspace::target::workspace_runtime_pin};
+use cma_operation_runner::{
+    fenced_timeout::rollback_phase,
+    workspace::{publication::workspace_parent_identity_matches, target::workspace_runtime_pin},
+};
 use layer2_core::sandbox::Agent;
 
 pub(in crate::store) fn effect_runtime_target(
@@ -62,7 +65,12 @@ pub(in crate::store) async fn pin_effect_target_outcome(
     use layer2_core::sandbox::store::WorkAuthority;
 
     WorkAuthority::current()?;
-    if claimed.sandbox_id != parent.id || claimed.owner != parent.owner {
+    if !workspace_parent_identity_matches(
+        claimed.sandbox_id.as_str(),
+        claimed.owner.as_str(),
+        parent.id.as_str(),
+        parent.owner.as_str(),
+    ) {
         return Err(SandboxStoreError::Conflict);
     }
     let (status, kind) = match (claimed.status, lease.op_kind) {

@@ -1,0 +1,5 @@
+--- a/src/workspace/publication.rs
++++ b/src/workspace/publication.rs
+@@ -111 +111 @@
+-    sandbox_id == parent_id && owner == parent_owner
++    sandbox_id == parent_id

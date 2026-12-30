@@ -1,6 +1,8 @@
 use cma_operation_runner::workspace::publication::{
-    same_workspace_publication_identity, workspace_publication_window, workspace_terminal_plan,
-    WorkspacePublicationIdentity, WorkspaceReceiptKind, WorkspaceTerminalPlan,
+    same_workspace_publication_identity, workspace_commit_plan, workspace_parent_identity_matches,
+    workspace_publication_window, workspace_terminal_plan, WorkspaceCommitFailure,
+    WorkspaceCommitPlan, WorkspacePublicationIdentity, WorkspaceReadbackLease,
+    WorkspaceReceiptKind, WorkspaceTerminalPlan,
 };
 use cma_sandbox_domain::{
     lease::{MajorOpKind, OpExecPhase},
@@ -135,5 +137,46 @@ fn unknown_commit_selects_the_retained_receipt_lease() {
         WorkspaceStatus::Removing,
     ] {
         assert_eq!(workspace_readback_lease(status), Numbered);
+    }
+}
+
+#[test]
+fn parent_identity_requires_both_sandbox_and_owner() {
+    assert!(workspace_parent_identity_matches(
+        "sandbox", "owner", "sandbox", "owner"
+    ));
+    assert!(!workspace_parent_identity_matches(
+        "sandbox", "owner", "other", "owner"
+    ));
+    assert!(!workspace_parent_identity_matches(
+        "sandbox", "owner", "sandbox", "other"
+    ));
+}
+
+#[test]
+fn commit_plan_preserves_the_error_and_reconciles_only_uncertainty() {
+    for (status, receipt) in [
+        (WorkspaceStatus::Ready, WorkspaceReadbackLease::Numbered),
+        (
+            WorkspaceStatus::Failed,
+            WorkspaceReadbackLease::DiscardedInitialization,
+        ),
+        (WorkspaceStatus::Removed, WorkspaceReadbackLease::Numbered),
+    ] {
+        assert_eq!(
+            workspace_commit_plan::<u8>(Ok(()), status),
+            Ok(WorkspaceCommitPlan::Published)
+        );
+        assert_eq!(
+            workspace_commit_plan(Err(WorkspaceCommitFailure::Uncertain(31)), status),
+            Ok(WorkspaceCommitPlan::ReadBack {
+                error: 31,
+                lease: receipt
+            }),
+        );
+        assert_eq!(
+            workspace_commit_plan(Err(WorkspaceCommitFailure::Definitive(15)), status),
+            Err(15),
+        );
     }
 }
