@@ -9,13 +9,16 @@ use futures_util::TryStreamExt;
 use layer2_core::ids::SubjectId;
 use layer2_core::profiles::store::{ProfilePage, ProfilePageRequest, ProfileStoreError};
 use mongodb::bson::{doc, Bson, Document};
-use mongodb::options::{IndexOptions, ReadConcern, ReturnDocument};
+use mongodb::options::{IndexOptions, ReadConcern};
 use mongodb::{ClientSession, Collection, IndexModel};
 use serde::de::DeserializeOwned;
 
 use super::sandbox_mongo::{
     require_version, signed, unsigned, MongoProfileStore, DOCUMENT_SCHEMA_VERSION,
 };
+
+mod publication_write;
+pub(super) use publication_write::PublishError;
 
 pub(super) const MAX_PROFILE_PAGE: u16 = 200;
 
@@ -309,11 +312,6 @@ pub(super) async fn list_revisions<T: DeserializeOwned>(
     })
 }
 
-pub(super) enum PublishError {
-    Domain(ProfileStoreError),
-    Driver(mongodb::error::Error),
-}
-
 pub(super) async fn advance_publication(
     collection: &Collection<Document>,
     session: &mut ClientSession,
@@ -322,53 +320,17 @@ pub(super) async fn advance_publication(
     published_at: &str,
     initial_only: bool,
 ) -> Result<(Document, u32), PublishError> {
-    let mut filter = doc! {
-        "_id": id,
-        "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-        "draft_version": signed(expected, "expected profile draft version")
-            .map_err(ProfileStoreError::Corrupt)
-            .map_err(PublishError::Domain)?,
-        "retired_at": Bson::Null,
-        "account_erasure_fenced": { "$ne": true },
-    };
-    if initial_only {
-        // Same draft version can be published repeatedly by the ordinary API.
-        // Initial creation must consume the unpublished state in this write.
-        filter.insert("last_revision", 0_i64);
-    }
-    let profile = collection
-        .find_one_and_update(
-            filter,
-            doc! {
-                "$inc": { "last_revision": 1_i64 },
-                "$set": { "latest_published_at": published_at },
-            },
-        )
-        .return_document(ReturnDocument::After)
-        .session(&mut *session)
-        .await
-        .map_err(PublishError::Driver)?;
-    let Some(profile) = profile else {
-        let exists = collection
-            .find_one(doc! { "_id": id })
-            .projection(doc! { "document_schema_version": 1 })
-            .session(session)
-            .await
-            .map_err(PublishError::Driver)?;
-        return Err(PublishError::Domain(if exists.is_some() {
-            ProfileStoreError::Conflict
-        } else {
-            ProfileStoreError::NotFound
-        }));
-    };
-    require_version(&profile)
-        .map_err(ProfileStoreError::Corrupt)
-        .map_err(PublishError::Domain)?;
-    let number = profile
-        .get_i64("last_revision")
-        .map_err(|error| ProfileStoreError::Corrupt(error.to_string()))
-        .and_then(|value| unsigned(value, "profile revision").map_err(ProfileStoreError::Corrupt))
-        .and_then(|value| u32::try_from(value).map_err(|_| ProfileStoreError::Conflict))
-        .map_err(PublishError::Domain)?;
-    Ok((profile, number))
+    publication_write::advance_publication(
+        collection,
+        session,
+        publication_write::PublicationSchema {
+            version: DOCUMENT_SCHEMA_VERSION,
+            require_version,
+        },
+        id,
+        expected,
+        published_at,
+        initial_only,
+    )
+    .await
 }
