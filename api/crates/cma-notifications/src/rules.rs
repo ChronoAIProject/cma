@@ -37,6 +37,31 @@ pub fn notification_schema() -> NotificationSchema {
     }
 }
 
+/// Collections and lookup key for recipient read state and presentation receipts.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct NotificationStateSchema {
+    pub read_state: &'static str,
+    pub receipts: &'static str,
+    pub receipt_identity: [(&'static str, i32); 4],
+    pub receipt_identity_unique: bool,
+}
+
+/// Keep the first receipt for each authenticated credential class and channel.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures notification_state_schema_result(result)))]
+pub fn notification_state_schema() -> NotificationStateSchema {
+    NotificationStateSchema {
+        read_state: "notification_user_state",
+        receipts: "notification_receipts",
+        receipt_identity: [
+            ("recipient", 1),
+            ("cause", 1),
+            ("channel", 1),
+            ("credential_class", 1),
+        ],
+        receipt_identity_unique: true,
+    }
+}
+
 /// One recipient or directory-observed users registered through a cutoff.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

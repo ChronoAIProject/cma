@@ -21,7 +21,7 @@ use uuid::Uuid;
 use crate::{
     rules::{
         evaluate_preview_recount, expiry_millis, has_send_capacity, notification_schema,
-        send_capacity_scan, AdminSend, Audience,
+        notification_state_schema, send_capacity_scan, AdminSend, Audience,
     },
     service::{
         self, AdminAudience, AdminMessage, AdminPreview, AdminPublicationInput, RecipientStanding,
@@ -61,8 +61,9 @@ pub struct MongoNotifications {
 
 /// Declarative indexes for the leased migration runner.
 // formal: core — Render the exact collection and index definitions for MongoDB. | rules::notification_schema
-pub fn notification_indexes() -> [(&'static str, Vec<IndexModel>); 2] {
+pub fn notification_indexes() -> [(&'static str, Vec<IndexModel>); 4] {
     let schema = notification_schema();
+    let state = notification_state_schema();
     let ttl = IndexOptions::builder()
         .expire_after(std::time::Duration::from_secs(schema.expire_after_seconds))
         .build();
@@ -78,6 +79,12 @@ pub fn notification_indexes() -> [(&'static str, Vec<IndexModel>); 2] {
     };
     let mut expiry = index(&[schema.expiry]);
     expiry.options = Some(ttl);
+    let mut receipt_identity = index(&state.receipt_identity);
+    receipt_identity.options = Some(
+        IndexOptions::builder()
+            .unique(state.receipt_identity_unique)
+            .build(),
+    );
     [
         (
             schema.items,
@@ -91,6 +98,8 @@ pub fn notification_indexes() -> [(&'static str, Vec<IndexModel>); 2] {
             schema.commands,
             vec![expiry, index(&[schema.actor]), index(&[schema.recipient])],
         ),
+        (state.read_state, Vec::new()),
+        (state.receipts, vec![receipt_identity]),
     ]
 }
 

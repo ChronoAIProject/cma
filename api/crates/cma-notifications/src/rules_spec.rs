@@ -20,6 +20,20 @@ pub open spec fn notification_schema_result(schema: NotificationSchema) -> bool 
     &&& schema.recipient.1 == 1
 }
 
+pub open spec fn notification_state_schema_result(schema: NotificationStateSchema) -> bool {
+    &&& schema.read_state@ == "notification_user_state"@
+    &&& schema.receipts@ == "notification_receipts"@
+    &&& schema.receipt_identity@[0].0@ == "recipient"@
+    &&& schema.receipt_identity@[1].0@ == "cause"@
+    &&& schema.receipt_identity@[2].0@ == "channel"@
+    &&& schema.receipt_identity@[3].0@ == "credential_class"@
+    &&& schema.receipt_identity@[0].1 == 1
+    &&& schema.receipt_identity@[1].1 == 1
+    &&& schema.receipt_identity@[2].1 == 1
+    &&& schema.receipt_identity@[3].1 == 1
+    &&& schema.receipt_identity_unique
+}
+
 pub open spec fn audience_member(audience: Audience<'_>, subject: &str, registration: Option<Registration<'_>>) -> bool {
     match audience {
         Audience::Direct(recipient) => recipient@ == subject@,

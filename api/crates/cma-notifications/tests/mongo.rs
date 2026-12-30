@@ -18,7 +18,7 @@ use mongodb::{
     error::{TRANSIENT_TRANSACTION_ERROR, UNKNOWN_TRANSACTION_COMMIT_RESULT},
     event::{command::CommandEvent, EventHandler},
     options::ClientOptions,
-    Client, ClientSession,
+    Client, ClientSession, Database,
 };
 
 struct Authority {
@@ -27,6 +27,19 @@ struct Authority {
     recipient_erasing: AtomicBool,
     recipient_fence_unavailable: AtomicBool,
     sender_fences: AtomicU64,
+}
+
+async fn prepare_collection_indexes(database: &Database) {
+    for (collection, indexes) in notification_indexes() {
+        database.create_collection(collection).await.unwrap();
+        if !indexes.is_empty() {
+            database
+                .collection::<Document>(collection)
+                .create_indexes(indexes)
+                .await
+                .unwrap();
+        }
+    }
 }
 
 #[async_trait]
@@ -77,13 +90,7 @@ async fn admin_send_requires_a_live_preview_and_replays_the_original() {
         "notification_test_{}",
         uuid::Uuid::new_v4().simple()
     ));
-    for (collection, indexes) in notification_indexes() {
-        database
-            .collection::<Document>(collection)
-            .create_indexes(indexes)
-            .await
-            .unwrap();
-    }
+    prepare_collection_indexes(&database).await;
     let now = i64::try_from(
         SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -549,13 +556,7 @@ async fn admin_send_retries_only_confirmed_abort_within_five_attempts() {
     }));
     let client = Client::with_options(options).unwrap();
     let database = client.database(&database_name);
-    for (collection, indexes) in notification_indexes() {
-        database
-            .collection::<Document>(collection)
-            .create_indexes(indexes)
-            .await
-            .unwrap();
-    }
+    prepare_collection_indexes(&database).await;
     let now = i64::try_from(
         SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -747,5 +748,41 @@ async fn admin_send_retries_only_confirmed_abort_within_five_attempts() {
             .unwrap(),
         1,
     );
+    database.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn presentation_receipt_index_keeps_browser_and_key_unique() {
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable MongoDB fixture URI");
+    let client = Client::with_uri_str(uri).await.unwrap();
+    let database = client.database(&format!(
+        "notification_receipts_{}",
+        uuid::Uuid::new_v4().simple()
+    ));
+    prepare_collection_indexes(&database).await;
+    let receipts = database.collection::<Document>("notification_receipts");
+    let cause = doc! {"sandbox": "sandbox-1", "cycle": 7_i64, "reminder": 2_i32};
+    let browser = doc! {"recipient": "owner", "cause": &cause, "channel": "in_app",
+    "credential_class": "person_browser", "first_presented_at": 41_i64};
+    let key = doc! {"recipient": "owner", "cause": &cause, "channel": "in_app",
+    "credential_class": "key", "first_presented_at": 40_i64};
+    receipts.insert_one(key).await.unwrap();
+    receipts.insert_one(browser.clone()).await.unwrap();
+    let mut duplicate = browser;
+    duplicate.insert("first_presented_at", 99_i64);
+    let error = receipts.insert_one(duplicate).await.unwrap_err();
+    assert!(cma_kit_mongo::transactions::is_duplicate_key(&error));
+    assert_eq!(
+        receipts
+            .find_one(doc! {"credential_class": "person_browser"})
+            .await
+            .unwrap()
+            .unwrap()
+            .get_i64("first_presented_at")
+            .unwrap(),
+        41
+    );
+    assert_eq!(receipts.count_documents(doc! {}).await.unwrap(), 2);
     database.drop().await.unwrap();
 }

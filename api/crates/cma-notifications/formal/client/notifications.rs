@@ -12,6 +12,19 @@ use vstd::prelude::*;
 
 verus! {
 
+pub fn check_notification_state_schema() {
+    let schema = notification_state_schema();
+    let ghost names = schema.read_state@ == "notification_user_state"@
+        && schema.receipts@ == "notification_receipts"@;
+    let ghost fields = schema.receipt_identity@[0].0@ == "recipient"@
+        && schema.receipt_identity@[1].0@ == "cause"@
+        && schema.receipt_identity@[2].0@ == "channel"@
+        && schema.receipt_identity@[3].0@ == "credential_class"@;
+    let ghost directions = schema.receipt_identity@[0].1 == 1 && schema.receipt_identity@[1].1 == 1
+        && schema.receipt_identity@[2].1 == 1 && schema.receipt_identity@[3].1 == 1;
+    assert(names && fields && directions && schema.receipt_identity_unique); // checks notification_state_schema_result with notifications::check_notification_state_schema in notification_indexes_separate_receipts_by_channel_and_credential_class
+}
+
 pub fn check_committed_admin_preview(known: AdminPreview, uncertain: AdminPreview) {
     let ghost expected = known;
     let confirmed = committed_admin_preview(known, true);

@@ -370,7 +370,7 @@ fn send_continuation_keeps_confirmed_retry_and_commit_separate() {
 
 #[test]
 fn notification_indexes_bind_exact_collections_and_order() {
-    let [(items, item_indexes), (commands, command_indexes)] = notification_indexes();
+    let [(items, item_indexes), (commands, command_indexes), ..] = notification_indexes();
     assert_eq!(
         (items, commands),
         ("notifications", "notification_commands")
@@ -407,6 +407,34 @@ fn notification_indexes_bind_exact_collections_and_order() {
             assert_eq!(ttl, (position == 0).then_some(std::time::Duration::ZERO));
         }
     }
+}
+
+#[test]
+fn notification_indexes_separate_receipts_by_channel_and_credential_class() {
+    let [.., (state, state_indexes), (receipts, receipt_indexes)] = notification_indexes();
+    assert_eq!(state, "notification_user_state");
+    assert_eq!(receipts, "notification_receipts");
+    assert!(state_indexes.is_empty());
+    let [receipt_identity] = receipt_indexes.as_slice() else {
+        panic!("expected one receipt identity index");
+    };
+    let fields: Vec<_> = receipt_identity
+        .keys
+        .iter()
+        .map(|(field, direction)| (field.as_str(), direction.as_i32().unwrap()))
+        .collect();
+    assert_eq!(
+        fields,
+        [
+            ("recipient", 1),
+            ("cause", 1),
+            ("channel", 1),
+            ("credential_class", 1)
+        ]
+    );
+    let options = receipt_identity.options.as_ref().unwrap();
+    assert_eq!(options.unique, Some(true));
+    assert_eq!(options.expire_after, None);
 }
 
 #[test]
