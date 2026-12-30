@@ -330,6 +330,18 @@ pub fn check_byte_prefix_rule(message: &[u8]) {
     assert(!result); // checks byte_prefix_rule with check_byte_prefix_rule in byte_prefix_rule
 }
 
+pub fn check_inspection_generation_rule() {
+    let known = inspection_generation(Some(0), b"agent-sandbox:");
+    assert(matches!(known, InspectionGeneration::Recorded(0))); // checks inspection_generation_rule with check_inspection_generation_rule in inspection_generation_rule
+}
+
+pub fn check_first_observed_handle_rule<'a>(rows: &[&'a str], requested: &str)
+    requires rows@.len() == 1, rows@[0]@ != requested@,
+{
+    let refused = first_observed_handle(rows, requested);
+    assert(refused.is_none()); // checks first_observed_handle_rule with check_first_observed_handle_rule in first_observed_handle_rule
+}
+
 pub fn check_fresh_open_recheck_rule(message: &[u8]) {
     let retry = fresh_open_recheck(FreshOpenFailure::Unavailable(message));
     assert(retry ==> message@.len() >= 16);

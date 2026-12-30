@@ -1552,6 +1552,32 @@ async fn direct_open_requires_successful_takeover_hydration() {
 }
 
 #[test]
+fn inspection_generation_rule() {
+    assert!(matches!(
+        inspection_generation(Some(0), b"agent-sandbox:fixture"),
+        InspectionGeneration::Recorded(0)
+    ));
+    assert!(matches!(
+        inspection_generation(None, b"agent-sandbox:fixture"),
+        InspectionGeneration::Discover { no_list: true }
+    ));
+    assert!(matches!(
+        inspection_generation(None, b"agent-sandboxing:fixture"),
+        InspectionGeneration::Discover { no_list: false }
+    ));
+}
+
+#[test]
+fn first_observed_handle_rule() {
+    assert_eq!(
+        first_observed_handle(&["other", "runtime", "runtime"], "runtime"),
+        Some(1),
+    );
+    assert_eq!(first_observed_handle(&["runtime-alt"], "runtime"), None);
+    assert_eq!(first_observed_handle(&[], "runtime"), None);
+}
+
+#[test]
 fn public_bound_process_refusal_order() {
     use cma_sandbox_ops::runtime_attachment::validate_bound_inspection;
     use layer3_adapter::{

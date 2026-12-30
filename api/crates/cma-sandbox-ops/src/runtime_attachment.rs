@@ -13,9 +13,10 @@ use crate::review_rules::{
     self, BoundInspection, Hydration, ObservationAction, RuntimeObservationResult,
 };
 use crate::rules::{
-    fresh_open_ready, fresh_open_recheck, hydration_authority, observed_generation,
-    retained_binding_source, retained_generation, retained_grant, same_runtime_identity,
-    FreshOpenFailure, ObservedGeneration, RetainedBindingSource,
+    first_observed_handle, fresh_open_ready, fresh_open_recheck, hydration_authority,
+    inspection_generation, observed_generation, retained_binding_source, retained_generation,
+    retained_grant, same_runtime_identity, FreshOpenFailure, InspectionGeneration,
+    ObservedGeneration, RetainedBindingSource,
 };
 
 #[expect(
@@ -195,7 +196,7 @@ pub async fn inspect_bound_runtime(
     .await
 }
 
-// formal: blocked — Async adapter observation, iterator lookup and legacy request reconstruction; generation refusal and exact bound runtime identity are proved | observed_generation_rule
+// formal: blocked — Async inspection uses inspection_generation, first_observed_handle, and observed_generation to qualify provider evidence before building the adoption request | public_attachment_refusals_are_distinct
 pub async fn inspect_bound_runtime_after(
     adapter: &dyn SandboxAdapter,
     sandbox: &Sandbox,
@@ -207,17 +208,18 @@ pub async fn inspect_bound_runtime_after(
         .as_ref()
         .ok_or_else(|| AdapterError::Unavailable("sandbox runtime is not bound".into()))?;
     let handle = RuntimeHandle(binding.runtime_id.clone());
-    let generation = match binding.provision_generation {
-        Some(generation) => generation,
-        None => {
+    let generation = match inspection_generation(binding.provision_generation, handle.as_str().as_bytes()) {
+        InspectionGeneration::Recorded(generation) => generation,
+        InspectionGeneration::Discover { no_list } => {
             // Exact named GET; never fall back to fleet LIST for native handles.
             admission.wait().await?;
-            let no_list = handle.0.starts_with("agent-sandbox:");
-            let obs = observe_runtime_or_inventory(adapter, &handle, no_list)
-                .await?
-                .into_iter()
-                .find(|obs| obs.handle == handle)
-                .ok_or_else(runtime_absent)?;
+            let observations = observe_runtime_or_inventory(adapter, &handle, no_list).await?;
+            let handles = observations
+                .iter()
+                .map(|observation| observation.handle.as_str())
+                .collect::<Vec<_>>();
+            let index = first_observed_handle(&handles, handle.as_str()).ok_or_else(runtime_absent)?;
+            let obs = &observations[index];
             match observed_generation(sandbox.id.as_str(), &obs.sandbox_id, obs.generation) {
                 ObservedGeneration::ForeignSandbox => {
                     return Err(AdapterError::Rejected(

@@ -245,6 +245,26 @@ pub open spec fn prefix_matches(message: Seq<u8>, prefix: Seq<u8>) -> bool {
 pub open spec fn byte_prefix_rule(message: &[u8], prefix: &[u8], result: bool) -> bool {
     result == prefix_matches(message@, prefix@)
 }
+pub open spec fn inspection_generation_rule(recorded: Option<u64>, handle: &[u8], result: InspectionGeneration) -> bool {
+    match result {
+        InspectionGeneration::Recorded(generation) => recorded == Some(generation),
+        InspectionGeneration::Discover { no_list } => recorded.is_none()
+            && no_list == prefix_matches(handle@, b"agent-sandbox:"@),
+    }
+}
+
+pub open spec fn first_observed_handle_rule(handles: &[&str], requested: &str, result: Option<usize>) -> bool {
+    let before = match result {
+        Some(index) => index as int,
+        None => handles@.len() as int,
+    };
+    (forall|i: int| 0 <= i < before ==> #[trigger] handles@[i]@ != requested@)
+        && match result {
+            Some(index) => index < handles@.len() && handles@[index as int]@ == requested@,
+            None => true,
+        }
+}
+
 pub open spec fn fresh_open_recheck_rule(failure: FreshOpenFailure<'_>, result: bool) -> bool {
     result == match failure {
         FreshOpenFailure::AccessRevoked => true,

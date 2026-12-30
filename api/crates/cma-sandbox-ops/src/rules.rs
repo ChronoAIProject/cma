@@ -1036,6 +1036,42 @@ pub fn byte_prefix(message: &[u8], prefix: &[u8]) -> bool {
     true
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum InspectionGeneration {
+    Recorded(u64),
+    Discover { no_list: bool },
+}
+
+// Rule — Use the recorded generation as-is. A missing generation on a native handle permits only a named observation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures inspection_generation_rule(recorded, handle, result)))]
+pub fn inspection_generation(recorded: Option<u64>, handle: &[u8]) -> InspectionGeneration {
+    match recorded {
+        Some(generation) => InspectionGeneration::Recorded(generation),
+        None => InspectionGeneration::Discover {
+            no_list: byte_prefix(handle, b"agent-sandbox:"),
+        },
+    }
+}
+
+// Rule — Select the earliest observation with the exact requested handle, if present.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures first_observed_handle_rule(handles, requested, result)))]
+pub fn first_observed_handle(handles: &[&str], requested: &str) -> Option<usize> {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 <= index <= handles.len(),
+            forall|i: int| 0 <= i < index ==> #[trigger] handles@[i]@ != requested@,
+        decreases handles.len() - index,
+    ))]
+    while index < handles.len() {
+        if handles[index] == requested {
+            return Some(index);
+        }
+        index += 1;
+    }
+    None
+}
+
 // Rule — Reinspect after revocation, a cache miss, or a mutation identity refusal; all other Open results retain their original outcome.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures fresh_open_recheck_rule(failure, result)))]
 pub fn fresh_open_recheck(failure: FreshOpenFailure<'_>) -> bool {
