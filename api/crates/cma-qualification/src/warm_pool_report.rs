@@ -44,26 +44,7 @@ pub struct WarmPoolArrival {
     pub release_at_ms: u64,
 }
 
-/// Why a held operation resumed.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum WarmPoolResumeCause {
-    /// The arm released it.
-    Released,
-    /// Its hold ended before any release.
-    HoldExpired,
-    /// The arm was dropped without a release.
-    ArmDropped,
-}
-
-impl WarmPoolResumeCause {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Released => "released",
-            Self::HoldExpired => "hold_expired",
-            Self::ArmDropped => "arm_dropped",
-        }
-    }
-}
+pub use crate::pool_rules::WarmPoolResumeCause;
 
 /// What the held operation measured when it resumed.
 #[derive(Clone, Debug, Eq, PartialEq)]

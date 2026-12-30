@@ -113,7 +113,10 @@ pub(super) async fn serve(
             options.bind(
                 registry,
                 manager.as_ref().map(|manager| manager.coordinator.clone()),
-                config,
+                || crate::store::agent_ownership::MongoAgentOwnership::prepare_qualification_renewal(
+                    &config.mongodb_uri,
+                    &config.mongodb_database,
+                ),
             ),
         )
         .await??;

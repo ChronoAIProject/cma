@@ -1,5 +1,7 @@
 //! Local qualification checkpoints selected by immutable operation digests.
 
+#![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
+
 use layer2_core::{
     agent_ownership::{
         qualification_owner_digest, CapturedOwner, OwnershipError, OwnershipToken, Settlement,
@@ -24,16 +26,29 @@ pub mod lifecycle_evidence;
 use lifecycle_evidence::{Digest, SelectedObservation};
 
 #[cfg(unix)]
+pub mod startup;
+#[cfg(unix)]
 pub mod transport;
 
 mod renewal;
 pub use renewal::{RenewalArm, RenewalEvidence, RenewalOutcome};
 mod revoke;
-pub use revoke::{RevokeArm, RevokeCase};
+pub use admission::RevokeCase;
+pub use revoke::RevokeArm;
 pub mod warm_pool;
 
-const MAX_ARMS: usize = 32;
-const MAX_LIFETIME: Duration = Duration::from_secs(30);
+mod admission;
+mod evidence_rules;
+mod pool_rules;
+#[cfg(unix)]
+mod protocol;
+mod scalars;
+mod time_rules;
+#[cfg(test)]
+use admission::MAX_ARMS;
+use admission::{control_preflight, slot, Slot};
+#[cfg(test)]
+const MAX_LIFETIME: Duration = Duration::from_nanos(admission::CONTROL_LIFETIME_NS);
 
 #[derive(Clone, Default)]
 pub struct Registry {
@@ -76,17 +91,7 @@ impl CaptureBinding {
     }
 }
 
-#[derive(Debug, Eq, PartialEq, thiserror::Error)]
-pub enum ArmError {
-    #[error("checkpoint lifetime is out of bounds")]
-    InvalidLifetime,
-    #[error("a checkpoint for this request is already armed")]
-    AlreadyArmed,
-    #[error("qualification checkpoint capacity reached")]
-    AtCapacity,
-    #[error("captured authority belongs to a different Agent")]
-    WrongAgent,
-}
+pub use crate::admission::ArmError;
 
 impl Registry {
     pub fn arm(
@@ -104,24 +109,19 @@ impl Registry {
         captured_owner: Option<CapturedOwner>,
         binding: Option<CaptureBinding>,
     ) -> Result<ArmedControl, ArmError> {
-        if captured_owner
-            .as_ref()
-            .is_some_and(|owner| context.agent_digest() != owner.agent_digest())
-        {
-            return Err(ArmError::WrongAgent);
-        }
-        if lifetime.is_zero() || lifetime > MAX_LIFETIME {
-            return Err(ArmError::InvalidLifetime);
-        }
+        control_preflight(
+            context.agent_digest(),
+            captured_owner.as_ref().map(CapturedOwner::agent_digest),
+            lifetime.as_nanos(),
+        )?;
         let now = Instant::now();
         let expires_at = now + lifetime;
         let mut entries = self.entries.lock().expect("checkpoint registry lock");
         entries.retain(|_, entry| entry.expires_at > now);
-        if entries.contains_key(&context) {
-            return Err(ArmError::AlreadyArmed);
-        }
-        if entries.len() >= MAX_ARMS {
-            return Err(ArmError::AtCapacity);
+        match slot(entries.contains_key(&context), entries.len()) {
+            Slot::Available => {}
+            Slot::Duplicate => return Err(ArmError::AlreadyArmed),
+            Slot::Full => return Err(ArmError::AtCapacity),
         }
         let (on_reach, reached) = oneshot::channel();
         let (release, on_release) = oneshot::channel();

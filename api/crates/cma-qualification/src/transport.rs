@@ -1,7 +1,8 @@
 //! A private Unix socket for one pinned qualification plan per process.
 
-use super::{CaptureBinding, Digest, Registry, RevokeCase, SelectedObservation, MAX_LIFETIME};
+use super::{CaptureBinding, Digest, Registry, RevokeCase, SelectedObservation};
 mod session;
+use crate::protocol::{self, Action, Mode, Request, Selection, MAX_FRAME};
 use layer2_core::{
     agent_ownership::{OwnershipCoordinator, OwnershipStore},
     qualification::{
@@ -25,7 +26,6 @@ use tokio::{
     time::timeout,
 };
 
-const MAX_FRAME: usize = 2048;
 const IO_TIMEOUT: Duration = Duration::from_secs(2);
 
 #[derive(Deserialize)]
@@ -41,26 +41,6 @@ struct PlanDocument {
     invalid_agent_digest: Option<[u8; 32]>,
     observation: Option<Selection>,
     owner_digest: Option<[u8; 32]>,
-}
-
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq)]
-#[serde(rename_all = "snake_case")]
-enum Mode {
-    #[default]
-    Control,
-    ControlWithOwner,
-    Renewal,
-    ReceiverRevoke,
-    Handoff,
-}
-
-#[derive(Clone, Copy, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum Selection {
-    Stop,
-    Delete,
-    Renewal,
-    Handoff,
 }
 
 #[derive(Clone)]
@@ -83,8 +63,7 @@ impl Plan {
             .open(path)?;
         let metadata = file.metadata()?;
         if !metadata.is_file()
-            || metadata.uid() != effective_owner()
-            || metadata.mode() & 0o077 != 0
+            || !protocol::private_file(effective_owner(), metadata.uid(), metadata.mode())
         {
             return Err(refusal("qualification plan permissions refused"));
         }
@@ -94,49 +73,35 @@ impl Plan {
     }
 
     fn parse(bytes: &[u8], build: &str) -> io::Result<Self> {
-        if bytes.len() > MAX_FRAME {
+        if !protocol::frame_fits(bytes.len()) {
             return Err(refusal("qualification plan exceeds its bound"));
         }
         let plan: PlanDocument = serde_json::from_slice(bytes)
             .map_err(|_| refusal("qualification plan schema refused"))?;
-        if plan.version != 1
-            || plan.build != build
-            || build.len() != 40
-            || !build
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-        {
+        if !crate::scalars::plan_build(plan.version, plan.build.as_bytes(), build.as_bytes()) {
             return Err(refusal("qualification plan build identity refused"));
         }
         let lifetime = Duration::from_millis(plan.lifetime_ms);
-        if lifetime.is_zero() || lifetime > MAX_LIFETIME {
+        if !super::admission::valid_lifetime(lifetime.as_nanos()) {
             return Err(refusal("qualification plan lifetime refused"));
         }
-        match (plan.mode, plan.invalid_agent_digest) {
-            (Mode::ReceiverRevoke, Some(invalid)) if invalid != plan.agent_digest => {}
-            (mode, None) if mode != Mode::ReceiverRevoke => {}
-            _ => return Err(refusal("qualification revoke Agent selectors refused")),
+        if !protocol::revoke_selectors(plan.mode, plan.agent_digest, plan.invalid_agent_digest) {
+            return Err(refusal("qualification revoke Agent selectors refused"));
         }
         let digest = Sha256::digest(bytes).into();
         let context = ControlContext::from_digests(plan.request_digest, plan.agent_digest);
-        let checkpoint = match (plan.mode, plan.observation, plan.owner_digest) {
-            (Mode::Control, Some(Selection::Stop), None)
-            | (Mode::ControlWithOwner, Some(Selection::Stop), Some(_)) => {
-                Some(QualificationCheckpoint::Control(ControlOperation::Stop))
-            }
-            (Mode::Control, Some(Selection::Delete), None)
-            | (Mode::ControlWithOwner, Some(Selection::Delete), Some(_)) => {
-                Some(QualificationCheckpoint::Control(ControlOperation::Delete))
-            }
-            (Mode::Renewal, Some(Selection::Renewal), Some(owner_digest)) => {
-                Some(QualificationCheckpoint::Renewal { owner_digest })
-            }
-            (Mode::Handoff, Some(Selection::Handoff), Some(owner_digest)) => {
-                Some(QualificationCheckpoint::Handoff { owner_digest })
-            }
-            (mode, None, None) if mode != Mode::Handoff => None,
-            _ => return Err(refusal("qualification observation selector refused")),
-        };
+        let checkpoint = protocol::selection(plan.mode, plan.observation, plan.owner_digest)
+            .map_err(|_| refusal("qualification observation selector refused"))?
+            .map(|selection| match selection {
+                Selection::Stop => QualificationCheckpoint::Control(ControlOperation::Stop),
+                Selection::Delete => QualificationCheckpoint::Control(ControlOperation::Delete),
+                Selection::Renewal => QualificationCheckpoint::Renewal {
+                    owner_digest: plan.owner_digest.expect("verified renewal selector"),
+                },
+                Selection::Handoff => QualificationCheckpoint::Handoff {
+                    owner_digest: plan.owner_digest.expect("verified handoff selector"),
+                },
+            });
         let capture = checkpoint.map(|checkpoint| CaptureBinding {
             scope: QualificationScope::new(&plan.build, build, context, checkpoint)
                 .expect("verified plan build"),
@@ -156,7 +121,7 @@ impl Plan {
         })
     }
     pub fn needs_renewal_store(&self) -> bool {
-        self.mode == Mode::Renewal
+        protocol::needs_store(self.mode)
     }
 
     fn revoke_agent(&self, case: RevokeCase) -> Option<[u8; 32]> {
@@ -189,11 +154,18 @@ impl ControlServer {
         isolated_renewal_store: Option<Arc<dyn OwnershipStore>>,
     ) -> io::Result<Self> {
         validate_parent(&path)?;
-        if plan.mode != Mode::Control && coordinator.is_none() {
-            return Err(refusal("qualification owner selector has no coordinator"));
-        }
-        if plan.needs_renewal_store() != isolated_renewal_store.is_some() {
-            return Err(refusal("qualification isolated renewal store refused"));
+        match protocol::binding(
+            plan.mode,
+            coordinator.is_some(),
+            isolated_renewal_store.is_some(),
+        ) {
+            protocol::Binding::Allowed => {}
+            protocol::Binding::MissingCoordinator => {
+                return Err(refusal("qualification owner selector has no coordinator"));
+            }
+            protocol::Binding::WrongStore => {
+                return Err(refusal("qualification isolated renewal store refused"));
+            }
         }
         let listener = UnixListener::bind(&path)?;
         let socket = SocketPath::own(path)?;
@@ -275,7 +247,9 @@ pub fn validate_parent(socket: &Path) -> io::Result<()> {
         .parent()
         .ok_or_else(|| refusal("qualification socket parent missing"))?;
     let metadata = parent.symlink_metadata()?;
-    if !metadata.is_dir() || metadata.uid() != effective_owner() || metadata.mode() & 0o077 != 0 {
+    if !metadata.is_dir()
+        || !protocol::private_file(effective_owner(), metadata.uid(), metadata.mode())
+    {
         return Err(refusal(
             "qualification socket directory permissions refused",
         ));
@@ -286,28 +260,6 @@ pub fn validate_parent(socket: &Path) -> io::Result<()> {
 fn effective_owner() -> u32 {
     // geteuid has no arguments and does not access filesystem data.
     unsafe { libc::geteuid() }
-}
-
-#[derive(Debug, Deserialize, Eq, PartialEq)]
-#[serde(deny_unknown_fields)]
-struct Request {
-    sequence: u8,
-    plan_digest: [u8; 32],
-    action: Action,
-    owner_digest: Option<[u8; 32]>,
-    receiver_digest: Option<[u8; 32]>,
-    revoke_case: Option<RevokeCase>,
-}
-
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
-#[serde(rename_all = "snake_case")]
-enum Action {
-    InspectRevoke,
-    Arm,
-    Wait,
-    Observe,
-    CancelOwner,
-    Release,
 }
 
 #[derive(Serialize)]
@@ -340,7 +292,7 @@ enum Reply {
 
 async fn read_request(stream: &mut UnixStream) -> io::Result<Request> {
     let length = stream.read_u32().await? as usize;
-    if !(1..=MAX_FRAME).contains(&length) {
+    if !protocol::request_fits(length) {
         return Err(refusal("qualification frame size refused"));
     }
     let mut bytes = vec![0; length];
@@ -350,7 +302,7 @@ async fn read_request(stream: &mut UnixStream) -> io::Result<Request> {
 
 async fn write_reply(stream: &mut UnixStream, reply: &Reply) -> io::Result<()> {
     let bytes = serde_json::to_vec(reply).map_err(io::Error::other)?;
-    if bytes.len() > MAX_FRAME {
+    if !protocol::frame_fits(bytes.len()) {
         return Err(refusal("qualification reply exceeds its bound"));
     }
     stream.write_u32(bytes.len() as u32).await?;
