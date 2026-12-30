@@ -1,0 +1,10 @@
+--- a/src/control_publication_error/rules.rs
++++ b/src/control_publication_error/rules.rs
+@@ -33,5 +33,4 @@
+     match error {
+-        Publication::LegacyTurnUnsettled | Publication::Log(StorageFailure::Capacity) => {
+-            ControlFailure::TurnUnsettled
+-        }
++        Publication::LegacyTurnUnsettled => ControlFailure::TurnUnsettled,
++        Publication::Log(StorageFailure::Capacity) => ControlFailure::Conflict,
+         Publication::LegacyConflict => ControlFailure::Conflict,
