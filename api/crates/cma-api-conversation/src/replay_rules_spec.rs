@@ -120,16 +120,6 @@ verus! {
             && forall|i: int| 0 <= i < index ==> #[trigger] bytes[i] != b'.'
     }
 
-    proof fn coordinate_dot_unique(bytes: Seq<u8>, index: int)
-        requires coordinate_dot(bytes, index),
-        ensures forall|other: int| #[trigger] coordinate_dot(bytes, other) ==> index == other,
-    {
-        assert forall|other: int| #[trigger] coordinate_dot(bytes, other) implies index == other by {
-            if index < other { assert(bytes[index] == b'.'); }
-            if other < index { assert(bytes[other] == b'.'); }
-        }
-    }
-
     pub open spec fn equal_cursor_bytes_rule(left: Seq<u8>, right: Seq<u8>) -> bool {
         left =~= right
     }
@@ -242,7 +232,8 @@ verus! {
         event: Option<R>,
         result: Result<BindingResolution<I, R>, BindingNotFound>,
     ) -> bool {
-        let authorized = caller.subject@ == owner.subject@ && caller.same_authorization
+        let authorized = caller.subject@ == owner.subject@
+            && caller.authorization@ == owner.authorization@
             && (expected_generation.is_none() || expected_generation == Some(owner.generation));
         match result {
             Ok(BindingResolution::Resolve(request)) => authorized && request == id && event.is_none(),
@@ -324,8 +315,8 @@ verus! {
             "model"@, "store"@].contains(field@)
     }
 
-    pub open spec fn response_flag_rule(decoded: Option<bool>, required: bool) -> bool {
-        decoded == Some(true) || (decoded.is_none() && !required)
+    pub open spec fn response_flag_rule(decoded: Option<Option<bool>>, required: bool) -> bool {
+        decoded == Some(Some(true)) || (decoded.is_none() && !required)
     }
 
     pub open spec fn response_model_rule<T>(decoded: Option<Option<T>>) -> Result<Option<T>, InvalidResponseModel> {
@@ -587,31 +578,6 @@ verus! {
         }
     }
 
-    proof fn launch_page_extend(rows: Seq<(bool, u64)>, after: u64, index: int, previous: u64)
-        requires
-            0 <= index < rows.len(),
-            previous == if index == 0 { after } else { rows[index - 1].1 },
-            rows[index].0 && rows[index].1 > previous,
-            forall|i: int| 0 <= i < index ==> {
-                let row = #[trigger] rows[i];
-                row.0 && row.1 > if i == 0 { after } else { rows[i - 1].1 }
-            },
-        ensures
-            forall|i: int| 0 <= i <= index ==> {
-                let row = #[trigger] rows[i];
-                row.0 && row.1 > if i == 0 { after } else { rows[i - 1].1 }
-            },
-    {
-        assert forall|i: int| 0 <= i <= index implies {
-            let row = #[trigger] rows[i];
-            row.0 && row.1 > if i == 0 { after } else { rows[i - 1].1 }
-        } by {
-            if i < index {
-                assert(rows[i].0);
-            }
-        }
-    }
-
     pub open spec fn launch_cursor_source_rule(header: Option<u64>, query: Option<u64>) -> u64 {
         header.unwrap_or(query.unwrap_or(0))
     }
@@ -651,4 +617,129 @@ verus! {
         }
     }
 
+    pub open spec fn nonblank_response_text(text: &str) -> bool {
+        exists|i: int| 0 <= i < text@.len() && !(#[trigger] text@[i]).is_whitespace()
+    }
+
+    pub open spec fn accepted_nonblank(text: Option<&str>) -> Option<&str> {
+        match text {
+            Some(text) if nonblank_response_text(text) => Some(text),
+            _ => None,
+        }
+    }
+
+    pub open spec fn response_nonblank_rule(text: Option<&str>, result: Option<&str>) -> bool {
+        result == accepted_nonblank(text)
+    }
+
+    pub open spec fn conversation_text<'a>(decoded: DecodedConversation<'a>) -> Option<&'a str> {
+        match decoded {
+            DecodedConversation::Text(text) => Some(text),
+            DecodedConversation::Object { fields: 1, id } => id,
+            _ => None,
+        }
+    }
+
+    pub open spec fn conversation_shape_rule(
+        decoded: DecodedConversation<'_>, result: Option<&str>,
+    ) -> bool {
+        response_nonblank_rule(conversation_text(decoded), result)
+    }
+
+    pub open spec fn first_response_field_rule(fields: Seq<&str>, result: Option<usize>) -> bool {
+        let prefix = match result {
+            Some(at) => at as int,
+            None => fields.len() as int,
+        };
+        (forall|i: int| 0 <= i < prefix ==> response_creation_field_rule(#[trigger] fields[i]))
+            && (result.is_none() || prefix < fields.len() && !response_creation_field_rule(fields[prefix]))
+    }
+
+    pub open spec fn response_metadata_rule(pairs: Seq<(usize, usize)>, result: bool) -> bool {
+        result <==> pairs.len() <= 16
+            && forall|i: int| 0 <= i < pairs.len()
+                ==> response_metadata_pair_rule((#[trigger] pairs[i]).0, pairs[i].1)
+    }
+
+    pub open spec fn create_conversation<'a>(options: DecodedResponseOptions<'a>)
+        -> Result<&'a str, ResponseConversationRefusal>
+    {
+        let body = match options.conversation {
+            Some(value) => Some(accepted_nonblank(conversation_text(value))),
+            None => None,
+        };
+        response_conversation_rule(body, options.path_agent)
+    }
+
+    pub open spec fn response_create_plan_rule(
+        options: DecodedResponseOptions, result: Result<ResponseCreateOptions, ResponseCreateRefusal>,
+    ) -> bool {
+        let previous = previous_response_rule(
+            options.has_previous_response, options.conversation.is_some(), options.path_agent.is_some());
+        let fields = options.fields@;
+        let all_fields = forall|i: int| 0 <= i < fields.len()
+            ==> response_creation_field_rule(#[trigger] fields[i]);
+        let stream = options.stream == Some(Some(true));
+        let conversation = create_conversation(options);
+        let model = match options.model {
+            Some(text) => Some(accepted_nonblank(text)),
+            None => None,
+        };
+        let store = options.store.is_none() || options.store == Some(Some(true));
+        match result {
+            Err(ResponseCreateRefusal::Previous(reason)) => previous == Err(reason),
+            Err(ResponseCreateRefusal::Field(field)) => previous.is_ok()
+                && exists|i: usize| first_response_field_rule(fields, Some(i)) && fields[i as int] == field,
+            Err(ResponseCreateRefusal::Stream) => previous.is_ok() && all_fields && !stream,
+            Err(ResponseCreateRefusal::Conversation(reason)) => previous.is_ok() && all_fields
+                && stream && conversation == Err(reason),
+            Err(ResponseCreateRefusal::Model) => previous.is_ok() && all_fields && stream
+                && conversation.is_ok() && model == Some(None),
+            Err(ResponseCreateRefusal::Store) => previous.is_ok() && all_fields && stream
+                && conversation.is_ok() && model != Some(None) && !store,
+            Ok(plan) => previous.is_ok() && all_fields && stream && conversation == Ok(plan.agent)
+                && model != Some(None) && model.unwrap_or(None) == plan.model && store,
+        }
+    }
+
+    pub open spec fn input_part_text(part: DecodedInputPart<'_>) -> Option<&str> {
+        if part.fields == 2 && part.kind.is_some() && part.kind.unwrap()@ == "input_text"@ {
+            part.text
+        } else {
+            None
+        }
+    }
+
+    pub open spec fn selected_message_text(decoded: DecodedResponseInput) -> DecodedMessageText {
+        match decoded {
+            DecodedResponseInput::Text(text) => DecodedMessageText::Text(text),
+            DecodedResponseInput::Messages { count: 1, first: Some(first) }
+                if user_message_rule(first.role, first.kind, first.fields != if first.kind.is_some() { 3usize } else { 2usize })
+                => first.content,
+            _ => DecodedMessageText::Invalid,
+        }
+    }
+
+    pub open spec fn response_input_parts<'a>(decoded: DecodedResponseInput<'a>) -> Option<&'a [DecodedInputPart<'a>]> {
+        match selected_message_text(decoded) {
+            DecodedMessageText::Parts(parts) => Some(parts),
+            _ => None,
+        }
+    }
+
+    pub open spec fn response_text_parts_rule(
+        decoded: DecodedResponseInput, result: Option<Vec<&str>>,
+    ) -> bool {
+        match selected_message_text(decoded) {
+            DecodedMessageText::Invalid => result.is_none(),
+            DecodedMessageText::Text(text) => result.is_some() && result.unwrap()@ =~= seq![text],
+            DecodedMessageText::Parts(parts) => match result {
+                Some(texts) => texts@.len() == parts@.len()
+                    && forall|i: int| 0 <= i < parts@.len()
+                        ==> input_part_text(#[trigger] parts@[i]) == Some(texts@[i]),
+                None => exists|i: int| 0 <= i < parts@.len()
+                    && #[trigger] input_part_text(parts@[i]).is_none(),
+            },
+        }
+    }
 }

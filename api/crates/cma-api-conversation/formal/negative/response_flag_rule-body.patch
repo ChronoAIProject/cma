@@ -1,7 +1,7 @@
 --- a/src/replay_rules.rs
 +++ b/src/replay_rules.rs
-@@ -411,3 +411,3 @@
-         Some(value) => value,
+@@ -413,3 +413,3 @@
+         Some(value) => value.unwrap_or(false),
 -        None => !required,
 +        None => true,
      }

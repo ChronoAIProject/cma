@@ -1,7 +1,7 @@
 --- a/src/replay_rules.rs
 +++ b/src/replay_rules.rs
 @@ -28,3 +28,3 @@
-             proof! { assert(!percent_triplet_at(bytes@, index as int)); }
+             ::vstd::prelude::proof! { assert(!percent_triplet_at(bytes@, index as int)); }
 -            return false;
 +            return true;
          }
