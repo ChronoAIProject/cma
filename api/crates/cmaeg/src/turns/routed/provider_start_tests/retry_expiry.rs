@@ -174,7 +174,17 @@ async fn retry_after_another_dispatcher_post_is_not_a_first_write_sample() {
             .unwrap(),
         DispatchOutcome::Replay { .. }
     ));
-    assert_eq!(http.seen().len(), 2);
+    let requests: Vec<_> = http
+        .seen()
+        .into_iter()
+        .map(|request| (request.method, request.uri, request.idempotency))
+        .collect();
+    let expected = (
+        "POST".to_owned(),
+        "/api/v2/responses".to_owned(),
+        Some(setup.target().launch.idempotency_key.as_str().to_owned()),
+    );
+    assert_eq!(requests, [expected.clone(), expected], "on {}", http.base);
     let row = measurement.snapshot().samples.remove(0);
     assert!(row.admission_confirmed_ns.is_some());
     assert_eq!(row.first_post_ns, None);
