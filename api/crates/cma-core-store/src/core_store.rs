@@ -51,6 +51,12 @@ impl CoreStore {
     pub(crate) fn channel_history_references(&self) -> Collection<Document> {
         self.database.collection("channel_history_references")
     }
+
+    // formal: no decision — Construct the existing majority handle for feedback rows.
+    #[allow(dead_code, reason = "Used by the incoming message feedback move.")]
+    pub(crate) fn message_feedback_rows(&self) -> Collection<Document> {
+        cma_kit_mongo::majority_collection(&self.database, "agent_message_feedback")
+    }
 }
 
 pub const AGENTS: &str = "agents";
