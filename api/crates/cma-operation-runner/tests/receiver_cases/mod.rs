@@ -2,7 +2,7 @@ use cma_operation_runner::ownership::OwnerIdentity;
 use cma_operation_runner::receiver::{
     startup_inspection_needs_confirmation, startup_lease_is_successor, startup_provenance_matches,
     startup_purge_fence_is_newer, startup_receiver_owner_matches,
-    startup_reconnect_conversation_matches, StartupProvenance,
+    startup_reconnect_conversation_matches, startup_retained_checkout_pin, StartupProvenance,
 };
 use cma_operation_runner::receiver::{
     advance_receiver_server_time, agent_candidate_claim_matches, agent_worker_status_matches,
@@ -375,6 +375,32 @@ fn startup_purge_requires_a_strictly_newer_fence() {
     assert!(startup_purge_fence_is_newer(8, 9));
     assert!(startup_purge_fence_is_newer(u64::MAX - 1, u64::MAX));
     assert!(!startup_purge_fence_is_newer(u64::MAX, u64::MAX));
+}
+
+#[test]
+fn startup_retained_checkout_needs_exact_key_detail_and_pin() {
+    let key = "original-open";
+    let pin = "digest".to_owned();
+    assert_eq!(
+        startup_retained_checkout_pin(key, (key, "partial checkout"), Some(pin.clone())),
+        Some(pin.clone()),
+    );
+    assert_eq!(
+        startup_retained_checkout_pin(key, (key, " "), Some(pin.clone())),
+        Some(pin.clone()),
+    );
+    assert_eq!(
+        startup_retained_checkout_pin::<String>(key, (key, "detail"), None),
+        None
+    );
+    assert_eq!(
+        startup_retained_checkout_pin(key, (key, ""), Some(pin.clone())),
+        None
+    );
+    assert_eq!(
+        startup_retained_checkout_pin(key, ("successor-open", "detail"), Some(pin)),
+        None
+    );
 }
 
 #[test]

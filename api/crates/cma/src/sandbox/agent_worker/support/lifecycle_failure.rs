@@ -14,7 +14,7 @@ use crate::store::startup_open::{
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use cma_am_mongo_primitives::guarded::GuardedWriteError;
 use cma_am_mongo_primitives::transactions::{CommitFailure, CommitOperation, CommitResolution};
-use cma_operation_runner::receiver::startup_purge_fence_is_newer;
+use cma_operation_runner::receiver::{startup_purge_fence_is_newer, startup_retained_checkout_pin};
 use futures_util::TryStreamExt as _;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, OpExecPhase};
 use layer2_core::sandbox::store::AgentStartupClaim;
@@ -340,7 +340,7 @@ pub(in crate::sandbox) fn confirm_startup_readback<T>(
 }
 
 impl AgentOperationClaim {
-    // formal: blocked — Read the reserved Purge, apply startup_purge_fence_is_newer and the claim's provenance rule, then inspect and send under current scope.
+    // formal: blocked — Read the reserved Purge and apply startup_purge_fence_is_newer and the provenance rule. After the guarded send, apply startup_retained_checkout_pin to the parsed legacy adapter refusal.
     pub(super) async fn purge(
         &self,
         worker: &AgentWorker,
@@ -417,10 +417,12 @@ impl AgentOperationClaim {
                 let effect_key = rollback
                     .keys()
                     .supervisor_operation_key("open_agent_complete");
-                let request_sha256 = plan.open_payload_sha256.ok_or(ExecError::MismatchedProof)?;
-                if observed.0 != effect_key.as_str() || observed.1.is_empty() {
-                    return Err(ExecError::MismatchedProof);
-                }
+                let request_sha256 = startup_retained_checkout_pin(
+                    effect_key.as_str(),
+                    observed,
+                    plan.open_payload_sha256,
+                )
+                .ok_or(ExecError::MismatchedProof)?;
                 return Ok(Some(Confirmed::Applied(StartupRollbackProof::Worktree(
                     StartupWorktreeRefusal {
                         effect_key: effect_key.to_string(),

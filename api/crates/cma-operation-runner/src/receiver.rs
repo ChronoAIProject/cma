@@ -1268,6 +1268,16 @@ pub fn startup_purge_fence_is_newer(pinned: u64, reserved: u64) -> bool {
     reserved > pinned
 }
 
+/// Rule — A retained checkout report can use the original request pin only for the exact Open key and a nonempty detail.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_retained_checkout_result(key, observed, pin, result)))]
+pub fn startup_retained_checkout_pin<T>(key: &str, observed: (&str, &str), pin: Option<T>) -> Option<T> {
+    if observed.0 == key && !observed.1.is_empty() {
+        pin
+    } else {
+        None
+    }
+}
+
 /// Rule — An Agent claim must bind the discovered Agent, Sandbox, member and owner epoch, with a named owner and Worktree.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agent_candidate_claim_result(claimed, agent, sandbox, member, owner_epoch, owner, worktree, result)))]
 pub fn agent_candidate_claim_matches(

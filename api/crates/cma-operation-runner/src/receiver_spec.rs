@@ -90,6 +90,14 @@ pub open spec fn startup_purge_fence_result(pinned: u64, reserved: u64, accepted
     &&& (accepted ==> pinned < reserved)
 }
 
+pub open spec fn startup_retained_checkout_result<T>(
+    key: &str, observed: (&str, &str), pin: Option<T>, result: Option<T>,
+) -> bool {
+    let matching_report = observed.0@ == key@ && observed.1@.len() > 0;
+    &&& (matching_report && pin is Some ==> result is Some)
+    &&& (result is Some ==> matching_report && result == pin)
+}
+
 pub open spec fn agent_candidate_claim_result(
     claimed: ReceiverClaim<'_>, agent: &str, sandbox: &str, member: &str,
     owner_epoch: u64, owner: &str, worktree: &str, result: bool,
