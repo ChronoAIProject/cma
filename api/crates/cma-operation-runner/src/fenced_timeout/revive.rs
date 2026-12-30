@@ -2,12 +2,17 @@
 
 use std::future::Future;
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("revive_stop_spec.rs");
+
 use super::{
     revive_rules::{
         revive_continues_image_update, revive_needs_dispatch_read, revive_original_stop,
         revive_rollback_lookup, ReviveOriginalStop, ReviveRollbackAction,
     },
-    Confirmed, Outcome,
+    Confirmed, OperationContext, Outcome,
 };
 
 pub trait RetainedRevivePort: Sync {
@@ -65,6 +70,11 @@ pub async fn resume_retained<P: RetainedRevivePort>(
     port.verify_successor(dispatch.as_ref(), observed)
 }
 
+/// A provider stop port bound to the operation whose permits it reads.
+pub trait ReviveStopAuthority: Sync {
+    fn rollback_context(&self) -> &OperationContext;
+}
+
 pub trait ReviveRollbackPort: Sync {
     type Target: Send + Sync;
     type Permit: Send;
@@ -93,6 +103,39 @@ pub trait ReviveRollbackPort: Sync {
         replacement: &Self::Target,
         permit: Self::Permit,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send;
+}
+
+/// The exact target whose physical suspension was confirmed by the Revive stop path.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub struct ConfirmedReviveStop<T> {
+    context: OperationContext,
+    target: T,
+}
+
+impl<T> ConfirmedReviveStop<T> {
+    /// Return the original provider-confirmed target for matching or renewed custody.
+    #[cfg_attr(verus_keep_ghost, verus_spec(target =>
+        ensures confirmed_revive_target_result(self, context, target),
+    ))]
+    pub fn target_for(&self, context: &OperationContext) -> Option<&T> {
+        if context.renews_receiver_operation(&self.context) {
+            Some(&self.target)
+        } else {
+            None
+        }
+    }
+}
+
+// formal: blocked — The provider port supplies physical stop evidence. Only the target returned by stop_revive can enter the receipt. | fenced_timeout::retained_revive::confirmed_revive_stop_borrows_the_exact_target_under_its_port_custody
+pub async fn confirm_revive_stop<P: ReviveRollbackPort + ReviveStopAuthority>(
+    port: &P,
+    original: P::Target,
+) -> Result<Option<ConfirmedReviveStop<P::Target>>, P::Error> {
+    let context = port.rollback_context().clone();
+    Ok(stop_revive(port, original)
+        .await?
+        .map(|target| ConfirmedReviveStop { context, target }))
 }
 
 // formal: blocked — The async store and provider ports execute revive_rollback_lookup and revive_original_stop, returning only the exact runtime whose suspension was confirmed. | fenced_timeout::retained_revive::revive_rollback_requires_physical_absence

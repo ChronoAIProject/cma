@@ -738,6 +738,7 @@ mod pause_client;
 #[path = "revive_client.rs"]
 mod revive_client;
 include!("operation_context_client.rs");
+include!("revive_stop_client.rs");
 
 include!("ownership_client.rs");
 include!("membership_lifecycle_client.rs");

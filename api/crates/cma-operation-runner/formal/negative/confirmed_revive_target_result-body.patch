@@ -1,0 +1,11 @@
+--- a/src/fenced_timeout/revive.rs
++++ b/src/fenced_timeout/revive.rs
+@@ -120,7 +120,7 @@
+     ))]
+     pub fn target_for(&self, context: &OperationContext) -> Option<&T> {
+         if context.renews_receiver_operation(&self.context) {
+-            Some(&self.target)
++            None
+         } else {
+             None
+         }
