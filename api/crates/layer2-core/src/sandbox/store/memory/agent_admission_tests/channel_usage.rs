@@ -640,6 +640,31 @@ async fn channel_usage_history_checks_hidden_lookahead_gaps_and_latest_summary()
         .1;
     assert_eq!(final_page.items.len(), 2);
     assert!(final_page.next.is_none());
+    assert_eq!(final_page.items[0].after.revision, 2);
+    assert_eq!(final_page.items[1].after.revision, 3);
+    let complete = store
+        .agent_channel_usage_history(id, &PageRequest::new(1, Some("3".into())).unwrap())
+        .await
+        .unwrap()
+        .1;
+    assert!(complete.items.is_empty() && complete.next.is_none());
+    assert!(matches!(
+        store
+            .agent_channel_usage_history(id, &PageRequest::new(1, Some("4".into())).unwrap())
+            .await,
+        Err(SandboxStoreError::InvalidPage)
+    ));
+    let snapshot = store.agent_channel_usage_snapshot(id).await.unwrap();
+    assert!(matches!(
+        crate::sandbox::store::channel_usage_page(
+            &snapshot,
+            &PageRequest::new(2, Some("1".into())).unwrap(),
+            Some(&final_page.items[0]),
+            final_page.items.clone(),
+        ),
+        Err(SandboxStoreError::Corrupt(_))
+    ));
+
     let key = (id.clone(), 2);
     let original = store.lock().channel_usage_events[&key].clone();
     store

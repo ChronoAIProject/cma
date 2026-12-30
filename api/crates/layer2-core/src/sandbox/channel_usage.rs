@@ -11,6 +11,7 @@ use crate::sandbox::AgentCreationProvenance;
 mod active_rules;
 mod detachment;
 mod event_rules;
+pub(super) mod history_rules;
 mod ownership_rules;
 mod read_rules;
 mod service;
@@ -23,6 +24,8 @@ include!("channel_usage/active_exports_spec.rs");
 pub use detachment::plan_retained_channel_detachment;
 #[cfg(verus_keep_ghost)]
 include!("channel_usage/event_exports_spec.rs");
+#[cfg(verus_keep_ghost)]
+include!("channel_usage/history_exports_spec.rs");
 #[cfg(verus_keep_ghost)]
 include!("channel_usage/ownership_exports_spec.rs");
 #[cfg(verus_keep_ghost)]

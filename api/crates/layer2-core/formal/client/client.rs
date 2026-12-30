@@ -7,3 +7,4 @@ mod channel_validation_cases;
 mod channel_state_cases;
 mod channel_active_cases;
 mod channel_event_cases;
+mod channel_history_cases;

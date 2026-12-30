@@ -1,0 +1,7 @@
+--- a/src/sandbox/channel_usage/history_rules_spec.rs
++++ b/src/sandbox/channel_usage/history_rules_spec.rs
+@@ -15,3 +15,3 @@
+             &&& (match window.cursor_row {
+-                Some(i) => remaining > limit && i as int + 1 == limit,
++                Some(i) => remaining > limit && i <= limit,
+                 None => remaining <= limit,

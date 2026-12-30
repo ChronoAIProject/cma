@@ -70,21 +70,19 @@ pub fn channel_usage_page(
     let cursor = channel_usage_cursor(page)?;
     snapshot.validate(&snapshot.state.creation.agent_id)?;
     let corrupt = || SandboxStoreError::Corrupt("channel usage history is incomplete".into());
-    if cursor > snapshot.state.revision {
-        return Err(SandboxStoreError::InvalidPage);
-    }
-    let mut previous = if cursor == 0 {
-        AgentChannelUsageState::empty(snapshot.state.creation.clone())
-    } else {
+    let window = history_rules::channel_history_window(snapshot.state.revision, cursor, page.limit)
+        .ok_or(SandboxStoreError::InvalidPage)?;
+    let mut previous = if let Some(predecessor) = window.predecessor {
         let event = preceding.ok_or_else(corrupt)?;
         event.validate()?;
-        if event.after.revision != cursor || event.after.creation != snapshot.state.creation {
+        if event.after.revision != predecessor || event.after.creation != snapshot.state.creation {
             return Err(corrupt());
         }
         event.after.clone()
+    } else {
+        AgentChannelUsageState::empty(snapshot.state.creation.clone())
     };
-    let expected = (snapshot.state.revision - cursor).min(u64::from(page.limit) + 1) as usize;
-    if events.len() != expected {
+    if events.len() as u64 != window.expected {
         return Err(corrupt());
     }
     for event in &events {
@@ -97,13 +95,10 @@ pub fn channel_usage_page(
     if previous.revision == snapshot.state.revision && previous != snapshot.state {
         return Err(corrupt());
     }
-    let next = (events.len() > usize::from(page.limit)).then(|| {
-        events[usize::from(page.limit) - 1]
-            .after
-            .revision
-            .to_string()
-    });
-    events.truncate(usize::from(page.limit));
+    let next = window
+        .cursor_row
+        .map(|index| events[index as usize].after.revision.to_string());
+    events.truncate(window.limit as usize);
     Ok(Page {
         items: events,
         next,
