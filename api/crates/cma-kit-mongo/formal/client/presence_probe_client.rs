@@ -46,7 +46,7 @@ pub fn check_presence_probe_row(index: Option<i64>, fields: usize, present: &[bo
     assert(duplicate is None);
     assert(outside is None);
     assert(unknown is None);
-    assert((general is Some ==> index is Some && index->0 as int == general->0 as int && fields == 1 && 0 <= general->0 as int < present@.len() && !present@[general->0 as int]) && extra is None); // checks presence_probe_row_rule as presence-probe-row with check_presence_probe_row in presence_probe::snapshot_presence_probe_refuses_invalid_result_rows
+    assert((general is Some ==> index is Some && index->0 as int == general->0 as int && fields == 1 && 0 <= (general->0 as int) < present@.len() && !present@[general->0 as int]) && extra is None); // checks presence_probe_row_rule as presence-probe-row with check_presence_probe_row in presence_probe::snapshot_presence_probe_refuses_invalid_result_rows
 }
 
 } // verus!
