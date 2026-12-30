@@ -219,6 +219,157 @@ async fn resource_caller_preserves_context_and_refuses_mismatched_authority() {
     assert_eq!(problem["code"], "not_authenticated");
 }
 
+#[tokio::test]
+async fn account_deletion_preserves_authority_and_input_refusal_order() {
+    use std::sync::Arc;
+
+    use axum::{body::Body, http::Method};
+    use cma_api_rest::{rest::account_deletion_router, AuthMethod, AuthenticatedSubject};
+    use cma_types::SubjectId;
+    use layer2_core::account_deletion::{
+        AccountDeletionService, AvailableAccounts, MemoryAccountDeletionStore,
+        OwnerSessionAuthority,
+    };
+    use tower::ServiceExt;
+
+    let router = account_deletion_router(Arc::new(AccountDeletionService::new(
+        Arc::new(MemoryAccountDeletionStore::default()),
+        Arc::new(AvailableAccounts),
+        true,
+    )));
+    let send = |method, key: Option<&str>, body: &'static str, delegated, owner: Option<&str>| {
+        let mut builder = Request::builder()
+            .method(method)
+            .uri("/api/v1/account/deletion")
+            .header(header::CONTENT_TYPE, "application/json");
+        if let Some(key) = key {
+            builder = builder.header("Idempotency-Key", key);
+        }
+        let mut request = builder.body(Body::from(body)).unwrap();
+        request
+            .extensions_mut()
+            .insert(AuthenticatedSubject(SubjectId::new("account-owner")));
+        if let Some(owner) = owner {
+            request
+                .extensions_mut()
+                .insert(OwnerSessionAuthority::verified_personal(SubjectId::new(
+                    owner,
+                )));
+        }
+        if delegated {
+            request.extensions_mut().insert(AuthMethod::BindingKey {
+                binding_id: "fixture-binding".into(),
+            });
+        }
+        let router = router.clone();
+        async move {
+            let response = router.oneshot(request).await.unwrap();
+            assert_eq!(
+                response.headers()[header::CACHE_CONTROL],
+                "private, no-store"
+            );
+            let status = response.status();
+            let bytes = to_bytes(response.into_body(), 16_384).await.unwrap();
+            let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            (status, body)
+        }
+    };
+
+    let owner = Some("account-owner");
+    let accepted = r#"{"acknowledge":"irreversible"}"#;
+    let upper_case = r#"{"acknowledge":"Irreversible"}"#;
+    for (method, key, body, delegated, evidence, status, code) in [
+        (
+            Method::POST,
+            None,
+            "{",
+            true,
+            owner,
+            403,
+            "account_deletion_requires_owner_session",
+        ),
+        (
+            Method::POST,
+            None,
+            "{",
+            false,
+            None,
+            400,
+            "missing_idempotency_key",
+        ),
+        (
+            Method::POST,
+            Some("delete"),
+            "{",
+            false,
+            None,
+            400,
+            "invalid_json",
+        ),
+        (
+            Method::POST,
+            Some("delete"),
+            upper_case,
+            false,
+            Some("other-owner"),
+            403,
+            "account_deletion_requires_owner_session",
+        ),
+        (
+            Method::POST,
+            Some("delete"),
+            upper_case,
+            false,
+            owner,
+            422,
+            "account_deletion_acknowledgement_required",
+        ),
+        (
+            Method::GET,
+            None,
+            "",
+            true,
+            owner,
+            403,
+            "account_deletion_requires_owner_session",
+        ),
+        (
+            Method::GET,
+            None,
+            "",
+            false,
+            None,
+            403,
+            "account_deletion_requires_owner_session",
+        ),
+        (
+            Method::GET,
+            None,
+            "",
+            false,
+            owner,
+            404,
+            "account_deletion_not_found",
+        ),
+    ] {
+        let (actual_status, actual) = send(method, key, body, delegated, evidence).await;
+        assert_eq!(actual_status.as_u16(), status);
+        assert_eq!(actual["code"], code);
+    }
+    let (status, receipt) = send(Method::POST, Some("delete"), accepted, false, owner).await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    assert_eq!(receipt["status"], "running");
+    assert_eq!(receipt["step"], "inventory");
+    assert_eq!(
+        send(Method::POST, Some("delete"), accepted, false, owner).await,
+        (StatusCode::ACCEPTED, receipt.clone())
+    );
+    assert_eq!(
+        send(Method::GET, None, "", false, owner).await,
+        (StatusCode::OK, receipt)
+    );
+}
+
 #[test]
 fn resource_page_preserves_default_bounds_and_refusal_order() {
     use cma_api_rest::profile_page_limit;
