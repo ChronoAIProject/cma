@@ -164,6 +164,12 @@ pub fn check_ordered_share_fold(first: &ResourceShare, second: &ResourceShare) {
         Some(ShareContribution { share: first, grant: read }),
     ];
     proof! { reveal_with_fuel(share_revision_sequence, 6); reveal_with_fuel(combined_share_grants, 6); }
+    assert(contributions@ =~= seq![
+        Some(ShareContribution { share: first, grant: read }),
+        None,
+        Some(ShareContribution { share: second, grant: interact }),
+        Some(ShareContribution { share: first, grant: read }),
+    ]);
     let (grants, revisions) = fold_share_grants(view_grant(false), contributions);
     assert(revisions@.len() == 3);
     assert((revisions@[0].0@, revisions@[0].1) == (first.id@, first.revision)); // checks ordered_share_fold with check_ordered_share_fold in authorization::ordered_share_grants_publish_exact_revisions_including_duplicates
@@ -171,6 +177,7 @@ pub fn check_ordered_share_fold(first: &ResourceShare, second: &ResourceShare) {
     assert((revisions@[2].0@, revisions@[2].1) == (first.id@, first.revision));
     assert(grants.view_history && grants.interact && !grants.view_files && !grants.manage_sharing);
     let denied: &[Option<ShareContribution<'_>>] = &[None];
+    assert(denied@ =~= seq![None]);
     let (grants, revisions) = fold_share_grants(interaction_grant(), denied);
     assert(revisions@.len() == 0 && !grants.view_history && grants.interact);
 }
@@ -179,16 +186,13 @@ pub fn check_observed_share_fields(share: &ResourceShare) {
     let observed = observe_share(share);
     assert(observed.revision == share.revision); // checks observed_share_fields with check_observed_share_fields in authorization::ordered_share_grants_publish_exact_revisions_including_duplicates
     assert(observed.id@ == share.id@ && observed.mode == share.mode);
-    match share.selector {
-        ResourceSelector::Agent { agent_id } => {
-            assert(observed.selector is Agent);
-            assert(observed.selector->Agent_agent_id.0@ == agent_id.0@);
-        }
-        ResourceSelector::Sandbox { sandbox_id } => {
-            assert(observed.selector is Sandbox);
-            assert(observed.selector->Sandbox_sandbox_id.0@ == sandbox_id.0@);
-        }
-    }
+    assert(match (observed.selector, share.selector) {
+        (ResourceSelector::Agent { agent_id: actual }, ResourceSelector::Agent { agent_id: expected }) =>
+            actual.0@ == expected.0@,
+        (ResourceSelector::Sandbox { sandbox_id: actual }, ResourceSelector::Sandbox { sandbox_id: expected }) =>
+            actual.0@ == expected.0@,
+        _ => false,
+    });
 }
 
 pub fn check_membership_audit_fields(
@@ -231,8 +235,11 @@ pub fn check_observation_recipients(
     let none: &[ResourceShare] = &[];
     assert(none@ =~= Seq::<ResourceShare>::empty());
     let owner_only = stream_recipients(none, owner, caller);
-    assert(owner is Organization ==> owner_only@ =~= seq![&owner->Organization_subject]); // checks observation_recipients_result with check_observation_recipients in membership_reads::stream_keeps_live_independent_authority_and_refuses_foreign_evidence
-    assert(owner is Person ==> owner_only@.len() == 0);
+    assert(owner is Organization ==> owner_only@.len() == 1); // checks observation_recipients_result with check_observation_recipients in membership_reads::stream_keeps_live_independent_authority_and_refuses_foreign_evidence
+    match owner {
+        ResourceOwner::Organization { subject } => assert(owner_only@ =~= seq![subject]),
+        ResourceOwner::Person { .. } => assert(owner_only@.len() == 0),
+    }
     let shares = std::slice::from_ref(share);
     assert(shares@ =~= seq![*share]);
     let recipients = stream_recipients(shares, owner, caller);
@@ -277,8 +284,9 @@ pub fn check_current_policy_share(share: &ResourceShare, scope: &ResourceScope) 
     let eligible = eligible_policy_share(share, scope);
     assert(share.revoked_at is Some ==> !eligible); // checks current_policy_share with check_current_policy_share in authorization::ordered_share_grants_publish_exact_revisions_including_duplicates
     assert(eligible ==> share.owner is Person && scope.owner is Person);
-    assert(eligible && share.selector is Sandbox
-        ==> share.selector->Sandbox_sandbox_id.0@ == scope.sandbox_id.0@);
+    if let ResourceSelector::Sandbox { sandbox_id } = &share.selector {
+        assert(eligible ==> sandbox_id.0@ == scope.sandbox_id.0@);
+    }
 }
 
 pub fn check_compatible_policy_share(
@@ -287,7 +295,9 @@ pub fn check_compatible_policy_share(
     let compatible = compatible_policy_share_for(share, scope, organization);
     assert(compatible ==> share.target_org_id.0@ == organization.0@); // checks compatible_policy_share with check_compatible_policy_share in authorization::interactive_narrow_share_requires_current_isolation_or_whole_sandbox_grant
     assert(compatible ==> share.revoked_at is None && share.mode is OrgRoles && share.selector is Sandbox);
-    assert(compatible ==> share.selector->Sandbox_sandbox_id.0@ == scope.sandbox_id.0@);
+    if let ResourceSelector::Sandbox { sandbox_id } = &share.selector {
+        assert(compatible ==> sandbox_id.0@ == scope.sandbox_id.0@);
+    }
 }
 
 pub fn check_organization_share_contribution(

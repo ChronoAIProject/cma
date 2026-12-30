@@ -939,7 +939,10 @@ pub open spec fn compatible_policy_share(
     &&& share_scope_result(&share.owner, None, scope, true)
     &&& share.mode is OrgRoles
     &&& share.target_org_id.0@ == target_org.0@
-    &&& share.selector is Sandbox && share.selector->Sandbox_sandbox_id.0@ == scope.sandbox_id.0@
+    &&& match share.selector {
+        ResourceSelector::Sandbox { sandbox_id } => sandbox_id.0@ == scope.sandbox_id.0@,
+        ResourceSelector::Agent { .. } => false,
+    }
 }
 
 pub open spec fn organization_share_contribution(
