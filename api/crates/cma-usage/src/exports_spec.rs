@@ -60,3 +60,7 @@ pub use usage_export::measured_preparation_rules::{
     lifecycle_slice, measured_bridge_update, measured_input_identity, Generation, Incarnation,
 };
 pub use usage_export::measured_delivery_rules::{delivery_cursor, measured_delivery_fields};
+pub use usage_export::measured_bridge_rules::{
+    bridge_parent_allows, bridge_resource_scope, bridge_start, BridgeBinding, BridgeParent,
+    PreviousBridge,
+};

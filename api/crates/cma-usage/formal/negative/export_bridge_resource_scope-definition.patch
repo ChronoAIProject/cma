@@ -1,0 +1,7 @@
+--- a/src/usage_export/measured_bridge_rules_spec.rs
++++ b/src/usage_export/measured_bridge_rules_spec.rs
+@@ -18,3 +18,3 @@
+ ) -> bool {
+-    allowed <==> same_home && (compute ==> same_runtime)
++    allowed ==> same_home && (compute ==> same_runtime)
+ }

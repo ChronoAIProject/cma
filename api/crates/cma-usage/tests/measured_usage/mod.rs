@@ -580,3 +580,80 @@ fn measured_delivery_index_keeps_exact_stream_custody() {
         Err(MeasuredFormatError::Unavailable)
     ));
 }
+
+#[test]
+fn measured_bridge_admits_only_the_bound_parent() {
+    use cma_usage::{
+        sandbox_metrics::BindingKind, usage_export::measured::bridge::bridge_binds_parent,
+    };
+    let mut binding = home_binding();
+    let mut resource = ResourceSnapshot {
+        home_generation: Some(binding.volume_uid.clone()),
+        ..ResourceSnapshot::default()
+    };
+    assert!(bridge_binds_parent(
+        &binding, "sandbox", "subject", &resource
+    ));
+    assert!(!bridge_binds_parent(
+        &binding, "another", "subject", &resource
+    ));
+    assert!(!bridge_binds_parent(
+        &binding, "sandbox", "another", &resource
+    ));
+    binding.kind = BindingKind::Compute;
+    binding.runtime_generation = Some(4);
+    assert!(!bridge_binds_parent(
+        &binding, "sandbox", "subject", &resource
+    ));
+    resource.runtime_generation = Some(4);
+    assert!(bridge_binds_parent(
+        &binding, "sandbox", "subject", &resource
+    ));
+    resource.home_generation = None;
+    assert!(!bridge_binds_parent(
+        &binding, "sandbox", "subject", &resource
+    ));
+}
+
+#[test]
+fn measured_bridge_preserves_gap_and_generation() {
+    use cma_usage::{
+        sandbox_metrics::BindingKind,
+        usage_export::{measured::bridge::prepare_bridge_write, records::decode},
+    };
+    let mut binding = home_binding();
+    let resource = ResourceSnapshot {
+        home_id: Some("home".into()),
+        home_generation: Some(binding.volume_uid.clone()),
+        runtime_generation: Some(4),
+        ..ResourceSnapshot::default()
+    };
+    let first = prepare_bridge_write(&binding, resource.clone(), 100, None).unwrap();
+    assert_eq!(first.id, keys::id("binding/binding/0000000000000064"));
+    let mut previous: BindingProof = decode(&first.row).unwrap();
+    previous.verified_until = 160;
+    let mut next_resource = resource.clone();
+    next_resource.runtime_generation = Some(5);
+    let adjacent =
+        prepare_bridge_write(&binding, next_resource.clone(), 250, Some(&previous)).unwrap();
+    assert_eq!(adjacent.id, first.id);
+    let row: BindingProof = decode(&adjacent.row).unwrap();
+    assert_eq!((row.verified_from, row.verified_until), (100, 250));
+    let distant = prepare_bridge_write(&binding, resource.clone(), 251, Some(&previous)).unwrap();
+    assert_eq!(distant.id, keys::id("binding/binding/00000000000000fb"));
+    assert!(matches!(
+        prepare_bridge_write(&binding, resource.clone(), 159, Some(&previous)),
+        Err(MeasuredFormatError::Corrupt)
+    ));
+    binding.kind = BindingKind::Compute;
+    previous.binding.kind = BindingKind::Compute;
+    assert!(matches!(
+        prepare_bridge_write(&binding, next_resource, 250, Some(&previous)),
+        Err(MeasuredFormatError::Corrupt)
+    ));
+    binding.owner_subject = "foreign".into();
+    assert!(matches!(
+        prepare_bridge_write(&binding, resource, 250, Some(&previous)),
+        Err(MeasuredFormatError::Corrupt)
+    ));
+}

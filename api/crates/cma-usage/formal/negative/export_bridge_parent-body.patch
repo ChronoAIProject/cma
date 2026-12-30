@@ -1,0 +1,6 @@
+--- a/src/usage_export/measured_bridge_rules.rs
++++ b/src/usage_export/measured_bridge_rules.rs
+@@ -34,3 +34,2 @@
+         && matches!(compare_utf8(binding.owner, parent.owner), Equal)
+-        && retained_text_matches(parent.home_generation, binding.volume_uid)
+         && (!binding.compute || parent.runtime_generation == binding.runtime_generation)

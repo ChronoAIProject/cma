@@ -15,6 +15,7 @@ mod measured_selection;
 mod measured_repair;
 mod measured_preparation;
 mod measured_delivery;
+mod measured_bridge;
 
 use cma_usage::*;
 use vstd::prelude::*;

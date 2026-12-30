@@ -31,6 +31,8 @@ pub mod inventory_records;
 #[cfg(feature = "reporting")]
 pub mod measured;
 #[allow(dead_code)]
+pub(crate) mod measured_bridge_rules;
+#[allow(dead_code)]
 pub(crate) mod measured_delivery_rules;
 #[allow(dead_code)]
 pub(crate) mod measured_preparation_rules;

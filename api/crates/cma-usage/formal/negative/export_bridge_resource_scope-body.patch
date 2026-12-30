@@ -1,0 +1,7 @@
+--- a/src/usage_export/measured_bridge_rules.rs
++++ b/src/usage_export/measured_bridge_rules.rs
+@@ -42,3 +42,3 @@
+ pub fn bridge_resource_scope(compute: bool, same_home: bool, same_runtime: bool) -> bool {
+-    same_home && (!compute || same_runtime)
++    same_home && same_runtime
+ }

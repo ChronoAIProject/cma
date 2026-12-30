@@ -147,7 +147,7 @@ impl MinutePreparation {
 }
 
 // formal: no decision — Project the selected pair of resource fields.
-fn incarnation(resource: &ResourceSnapshot, kind: BindingKind) -> Incarnation<'_> {
+pub(super) fn incarnation(resource: &ResourceSnapshot, kind: BindingKind) -> Incarnation<'_> {
     match kind {
         BindingKind::Compute => Incarnation {
             id: resource.runtime_id.as_deref(),

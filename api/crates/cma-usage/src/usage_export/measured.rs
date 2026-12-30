@@ -1,5 +1,6 @@
 //! Retained measured-usage records and their event and inventory formats.
 
+pub mod bridge;
 pub mod delivery_index;
 pub mod freeze;
 pub mod input;

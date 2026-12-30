@@ -1,0 +1,7 @@
+--- a/src/usage_export/measured_bridge_rules_spec.rs
++++ b/src/usage_export/measured_bridge_rules_spec.rs
+@@ -37,3 +37,3 @@
+             &&& (bridge_can_continue(old, at, physical, owner) && at as int <= old.until as int + 90
+-                 ==> result == Ok(old.from))
++                 ==> result is Ok)
+             &&& (bridge_can_continue(old, at, physical, owner) && at as int > old.until as int + 90

@@ -1,0 +1,7 @@
+--- a/src/usage_export/measured_bridge_rules.rs
++++ b/src/usage_export/measured_bridge_rules.rs
+@@ -74,3 +74,3 @@
+     }
+-    if at - previous.until <= 90 {
++    if at - previous.until < 90 {
+         Ok(previous.from)
