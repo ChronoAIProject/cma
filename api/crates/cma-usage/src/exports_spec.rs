@@ -91,3 +91,4 @@ pub use report_row_rules::{report_row_purge_at, report_row_status, RowLifecycleS
 pub use report_admission_rules::{report_admission_room, report_reuse, ReportRead, ReportReuse};
 pub use report_owner_allocation_rules::{owner_allocation_access, owner_allocation_coverage, owner_allocation_identity, owner_allocation_window};
 pub use usage_export::measured_completeness_rules::{measured_completeness_subject, measured_newer_mapping_hold, MeasuredCompletenessSubject};
+pub use usage_export::measured_residual_rules::{measured_residual_extend, measured_residual_span, measured_span_covered};

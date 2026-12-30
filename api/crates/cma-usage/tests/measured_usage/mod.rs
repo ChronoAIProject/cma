@@ -1081,3 +1081,23 @@ fn measured_completeness_preserves_source_scope_and_newer_holds() {
     assert!(!measured_newer_mapping_hold(true, None, 7));
     assert!(!measured_newer_mapping_hold(true, Some(u64::MAX), -1));
 }
+
+#[test]
+fn measured_residual_intervals_preserve_containment_and_adjacency() {
+    use cma_usage::{sandbox_metrics::Range, usage_export::measured::residual::residual_ranges};
+    let span = |from, to| Range { from, to };
+    let physical = [span(50, 85), span(80, 101), span(107, 125)];
+    let existing = [span(70, 76), span(90, 94), span(111, 112)];
+    assert_eq!(
+        residual_ranges(&physical, &existing, span(60, 120)),
+        [
+            span(60, 70),
+            span(76, 90),
+            span(94, 101),
+            span(107, 111),
+            span(112, 120)
+        ],
+    );
+    assert!(residual_ranges(&physical, &existing, span(120, 120)).is_empty());
+    assert!(residual_ranges(&[], &existing, span(60, 120)).is_empty());
+}

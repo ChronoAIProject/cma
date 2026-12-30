@@ -25,6 +25,7 @@ mod measured_preparation;
 mod measured_delivery;
 mod measured_bridge;
 mod measured_completeness;
+mod measured_residual;
 mod measured_publish;
 mod measured_discovery;
 mod measured_lease;

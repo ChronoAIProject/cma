@@ -1,0 +1,55 @@
+use crate::range::Range;
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("measured_residual_rules_spec.rs");
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    measured_span_covered_rule(ranges, span, result)
+))]
+pub fn measured_span_covered(ranges: &[Range], span: Range) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= ranges.len(),
+            forall |prior: int| 0 <= prior < index ==>
+                !contains_span(#[trigger] ranges@[prior], span),
+        decreases ranges.len() - index
+    ))]
+    while index < ranges.len() {
+        let range = ranges[index];
+        if range.from <= span.from && span.to <= range.to {
+            return true;
+        }
+        index += 1;
+    }
+    false
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    measured_residual_span_rule(physical, existing, bucket, span, result)
+))]
+pub fn measured_residual_span(
+    physical: &[Range],
+    existing: &[Range],
+    bucket: Range,
+    span: Range,
+) -> bool {
+    if span.from < bucket.from || span.to > bucket.to || span.to <= span.from {
+        return false;
+    }
+    measured_span_covered(physical, span) && !measured_span_covered(existing, span)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    measured_residual_extend_rule(previous, next, result)
+))]
+pub fn measured_residual_extend(previous: Range, next: Range) -> Option<Range> {
+    if previous.to != next.from {
+        return None;
+    }
+    Some(Range {
+        from: previous.from,
+        to: next.to,
+    })
+}

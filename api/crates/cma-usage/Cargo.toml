@@ -1983,6 +1983,7 @@ items = [
     "usage_export::measured_completeness_rules::MeasuredCompletenessSubject::sandbox",
     "usage_export::measured_completeness_rules::measured_completeness_subject",
     "usage_export::measured_completeness_rules::measured_newer_mapping_hold",
+    "usage_export::measured::residual", "usage_export::measured::residual::residual_ranges",
 ]
 
 [[package.metadata.cma.does]]

@@ -1,0 +1,7 @@
+--- a/src/usage_export/measured_residual_rules.rs
++++ b/src/usage_export/measured_residual_rules.rs
+@@ -40,3 +40,3 @@
+     }
+-    measured_span_covered(physical, span) && !measured_span_covered(existing, span)
++    measured_span_covered(physical, span) || !measured_span_covered(existing, span)
+ }

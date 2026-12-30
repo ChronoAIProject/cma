@@ -1,0 +1,7 @@
+--- a/src/usage_export/measured_residual_rules.rs
++++ b/src/usage_export/measured_residual_rules.rs
+@@ -21,3 +21,3 @@
+         if range.from <= span.from && span.to <= range.to {
+-            return true;
++            return false;
+         }

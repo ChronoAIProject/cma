@@ -1,0 +1,7 @@
+--- a/src/usage_export/measured_residual_rules.rs
++++ b/src/usage_export/measured_residual_rules.rs
+@@ -47,3 +47,3 @@
+ pub fn measured_residual_extend(previous: Range, next: Range) -> Option<Range> {
+-    if previous.to != next.from {
++    if previous.to < next.from {
+         return None;

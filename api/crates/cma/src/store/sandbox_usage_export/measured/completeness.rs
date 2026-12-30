@@ -9,6 +9,7 @@ use cma_usage::completeness_contract::{
     Basis, Contribution, ContributionKind, Coverage, Dimension, FactRef, Interval, Number,
     Position, Resource,
 };
+use cma_usage::usage_export::measured::residual::residual_ranges;
 use cma_usage::usage_export::measured_completeness_rules::{
     measured_completeness_subject, measured_newer_mapping_hold, MeasuredCompletenessSubject,
 };
@@ -48,34 +49,6 @@ fn kind(dimension: Dimension) -> BindingKind {
         Dimension::Cpu | Dimension::Memory => BindingKind::Compute,
         Dimension::Disk => BindingKind::Home,
     }
-}
-
-fn residual_ranges(physical: &[Range], existing: &[Range], bucket: Range) -> Vec<Range> {
-    let mut endpoints = vec![bucket.from, bucket.to];
-    for interval in physical.iter().chain(existing) {
-        endpoints.push(interval.from);
-        endpoints.push(interval.to);
-    }
-    endpoints.sort_unstable();
-    endpoints.dedup();
-    let mut result: Vec<Range> = vec![];
-    for points in endpoints.windows(2) {
-        let range = Range {
-            from: points[0],
-            to: points[1],
-        };
-        if range.from < bucket.from || range.to > bucket.to || range.from == range.to {
-            continue;
-        }
-        let contains = |other: &Range| other.from <= range.from && other.to >= range.to;
-        if physical.iter().any(contains) && !existing.iter().any(contains) {
-            match result.last_mut() {
-                Some(last) if last.to == range.from => last.to = range.to,
-                _ => result.push(range),
-            }
-        }
-    }
-    result
 }
 
 impl CaptureStore {

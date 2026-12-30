@@ -50,6 +50,8 @@ pub(crate) mod measured_rebuild_rules;
 #[allow(dead_code)]
 pub(crate) mod measured_repair_rules;
 #[allow(dead_code)]
+pub(crate) mod measured_residual_rules;
+#[allow(dead_code)]
 pub(crate) mod measured_rules;
 pub mod measured_selection;
 #[cfg(feature = "reporting")]

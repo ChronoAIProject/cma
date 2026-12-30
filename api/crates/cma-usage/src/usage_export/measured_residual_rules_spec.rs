@@ -1,0 +1,27 @@
+verus! {
+
+pub open spec fn contains_span(range: Range, span: Range) -> bool {
+    range.from <= span.from && span.to <= range.to
+}
+
+pub open spec fn span_covered(ranges: Seq<Range>, span: Range) -> bool {
+    exists |index: int| 0 <= index < ranges.len() && contains_span(#[trigger] ranges[index], span)
+}
+
+pub open spec fn measured_span_covered_rule(ranges: &[Range], span: Range, covered: bool) -> bool {
+    covered <==> span_covered(ranges@, span)
+}
+
+pub open spec fn measured_residual_span_rule(physical: &[Range], existing: &[Range], bucket: Range, span: Range, selected: bool) -> bool {
+    selected <==> contains_span(bucket, span) && span.from < span.to
+        && span_covered(physical@, span) && !span_covered(existing@, span)
+}
+
+pub open spec fn measured_residual_extend_rule(previous: Range, next: Range, joined: Option<Range>) -> bool {
+    match joined {
+        Some(range) => previous.to == next.from && range.from == previous.from && range.to == next.to,
+        None => previous.to != next.from,
+    }
+}
+
+}
