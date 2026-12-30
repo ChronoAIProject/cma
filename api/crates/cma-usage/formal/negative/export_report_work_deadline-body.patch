@@ -1,0 +1,7 @@
+--- a/src/report_work_lease_rules.rs
++++ b/src/report_work_lease_rules.rs
+@@ -51,3 +51,3 @@
+ pub fn report_work_deadline(sample: u64, delay: u64) -> Option<i64> {
+-    Some(sample.checked_add(delay)? as i64)
++    Some(sample.checked_add(0)? as i64)
+ }

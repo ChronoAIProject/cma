@@ -3,7 +3,11 @@ use crate::store::transaction_scope as tx;
 use cma_usage::{
     report_chunk::{chunk_write, prepare_chunk, ChunkChildren},
     report_finish::{complete_report, ordinary_job_write, report_finish_plan},
-    report_retirement::{report_retirement_fenced, server_seconds},
+    report_retirement::report_retirement_fenced,
+    report_work_lease::{
+        claim_filter, claim_update, lease_fence, pressure_write, report_pressure_retry,
+        report_work_deadline, CLAIM_SECONDS,
+    },
 };
 use layer2_core::sandbox_metrics::{Report, Row, Sort};
 use mongodb::options::ReturnDocument;
@@ -15,6 +19,7 @@ pub(crate) struct ReportLease {
     pub view: Option<ViewLease>,
 }
 impl ReportingStore {
+    // formal: blocked — MongoDB owns claim and cleanup transactions. claim_filter and claim_update preserve the stored claim plan and report_work_deadline proves the bound. | report_work_lease::report_work_lease_preserves_exact_claim_and_deferral
     pub(crate) async fn claim_report(
         &self,
         slot: &str,
@@ -24,10 +29,7 @@ impl ReportingStore {
         self.check_circuit(at)?;
         // Retained jobs use different states so predecessor workers cannot
         // claim them and replace their fixed retention with the legacy TTL.
-        let filter = doc! {"logical_expires_at":{"$gt":at as i64},"$or":[
-        {"state":"pending"},{"state":"running","lease_until":{"$lte":at as i64}},
-        {"kind":views::VIEW_KIND,"state":"view_pending"},
-        {"kind":views::VIEW_KIND,"state":"view_running","lease_until":{"$lte":at as i64}}]};
+        let filter = claim_filter(at as i64);
         if self
             .collection(JOBS)
             .find_one(filter.clone())
@@ -39,17 +41,13 @@ impl ReportingStore {
         {
             return Ok(None);
         }
-        if !self.lease(slot, holder, 70).await? {
+        let deadline = report_work_deadline(at, CLAIM_SECONDS).ok_or(MetricsError::Unavailable)?;
+        if !self.lease(slot, holder, CLAIM_SECONDS).await? {
             return Ok(None);
         }
         let d = self
             .collection(JOBS)
-            .find_one_and_update(
-                filter,
-                vec![doc! {"$set":{"state":{"$cond":[{"$eq":["$kind",views::VIEW_KIND]},"view_running","running"]},
-                "lease_holder":holder,"lease_until":(at+70) as i64,"bytes":0_i64,
-                "generation":{"$add":["$generation",1_i64]}}}],
-            )
+            .find_one_and_update(filter, claim_update(holder, deadline))
             .sort(doc! {"created_at":1})
             .return_document(ReturnDocument::After)
             .max_time(DB_DEADLINE)
@@ -212,23 +210,15 @@ impl ReportingStore {
     }
     /// Make one interrupted first generation reclaimable using the ordinary
     /// takeover path. Its reservation, partial rows and view pointer stay fenced.
+    // formal: blocked — MongoDB applies pressure_write under the live lease. report_pressure_retry proves the generation gate. | report_work_lease::report_work_lease_preserves_exact_claim_and_deferral
     pub(crate) async fn defer_for_pressure(&self, lease: &ReportLease) -> Result<bool> {
-        if lease.generation != 1 {
+        let Some(retry) = report_pressure_retry(lease.generation) else {
             return Ok(false);
-        }
-        let mut filter = lease.fence();
-        // Leave room for the next generation within the observation window.
-        filter.insert("created_at", doc! {"$gte": now().saturating_sub(30) as i64});
-        filter.insert("logical_expires_at", doc! {"$gt": (now() + 70) as i64});
+        };
+        let (filter, update) = pressure_write(lease.fence(), now(), now(), &retry)?;
         let result = self
             .collection(JOBS)
-            .find_one_and_update(
-                filter,
-                vec![doc! {"$set":{
-                    "lease_holder":"",
-                    "lease_until":{"$add":[server_seconds(),5_i64]},
-                }}],
-            )
+            .find_one_and_update(filter, update)
             .projection(doc! {"_id":1})
             .max_time(DB_DEADLINE)
             .await
@@ -273,11 +263,14 @@ impl ReportingStore {
     }
 }
 impl ReportLease {
+    // formal: core — BSON encodes the exact lease identity, state and server-time limits through lease_fence. | report_work_lease::report_work_lease_preserves_exact_claim_and_deferral
     pub(super) fn fence(&self) -> Document {
-        doc! {"_id":&self.report.report_id,"generation":self.generation,"lease_holder":&self.holder,
-        "state":if self.view.is_some() {"view_running"} else {"running"},
-        "$expr":{"$and":[{"$gt":["$lease_until",server_seconds()]},
-            {"$gt":["$logical_expires_at",server_seconds()]}]}}
+        lease_fence(
+            &self.report.report_id,
+            self.generation,
+            &self.holder,
+            self.view.is_some(),
+        )
     }
 }
 #[cfg(test)]

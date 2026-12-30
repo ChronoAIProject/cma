@@ -1,0 +1,7 @@
+--- a/src/report_work_lease_rules.rs
++++ b/src/report_work_lease_rules.rs
+@@ -36,3 +36,3 @@
+         minimum_remaining: CLAIM_SECONDS,
+-        wait_seconds: 5,
++        wait_seconds: 6,
+     })

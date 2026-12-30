@@ -1,0 +1,7 @@
+--- a/src/report_work_lease_rules_spec.rs
++++ b/src/report_work_lease_rules_spec.rs
+@@ -22,3 +22,3 @@
+         None => exact > u64::MAX,
+-        Some(seconds) => exact <= u64::MAX && seconds == (exact as u64) as i64,
++        Some(seconds) => exact <= u64::MAX,
+     }

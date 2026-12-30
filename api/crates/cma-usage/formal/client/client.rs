@@ -12,6 +12,7 @@ mod report_finish;
 mod report_snapshot;
 mod report_retirement;
 mod report_view_admission;
+mod report_work_lease;
 mod allocated_custody;
 mod allocated_projection;
 mod inventory;

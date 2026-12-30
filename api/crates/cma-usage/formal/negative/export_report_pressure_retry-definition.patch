@@ -1,0 +1,7 @@
+--- a/src/report_work_lease_rules_spec.rs
++++ b/src/report_work_lease_rules_spec.rs
+@@ -9,3 +9,3 @@
+     &&& (retry.is_none() <==> generation != 1)
+-    &&& (retry matches Some(plan) ==> plan.started_within == 30 && plan.minimum_remaining == 70 && plan.wait_seconds == 5)
++    &&& (retry matches Some(plan) ==> plan.started_within == 30 && plan.minimum_remaining == 70)
+ }

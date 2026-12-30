@@ -123,6 +123,17 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Prepare report worker claims, live lease fences and bounded first-generation deferrals."
+items = [
+    "report_work_lease", "report_work_lease::CLAIM_SECONDS", "report_work_lease::PressureRetry",
+    "report_work_lease::PressureRetry::minimum_remaining", "report_work_lease::PressureRetry::started_within",
+    "report_work_lease::PressureRetry::wait_seconds", "report_work_lease::claim_filter",
+    "report_work_lease::claim_update", "report_work_lease::lease_fence", "report_work_lease::pressure_write",
+    "report_work_lease::report_pressure_retry", "report_work_lease::report_work_deadline",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Budget encoded report chunks and prepare their fenced counter writes."
 items = [
     "report_chunk", "report_chunk::ChunkChildren", "report_chunk::ChunkChildren::Charts",

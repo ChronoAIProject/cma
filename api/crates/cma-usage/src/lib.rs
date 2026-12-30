@@ -42,6 +42,10 @@ pub mod report_snapshot;
 mod report_view_admission_rules;
 #[cfg(feature = "reporting")]
 pub use store::usage_reports::view_admission as report_view_admission;
+#[allow(dead_code)]
+mod report_work_lease_rules;
+#[cfg(feature = "reporting")]
+pub use store::usage_reports::work_lease as report_work_lease;
 #[cfg(feature = "reporting")]
 pub mod report_trace;
 pub mod sandbox_metrics;

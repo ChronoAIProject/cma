@@ -1,0 +1,7 @@
+--- a/src/report_work_lease_rules.rs
++++ b/src/report_work_lease_rules.rs
+@@ -13,3 +13,3 @@
+     if retained_view {
+-        "view_running"
++        "running"
+     } else {
