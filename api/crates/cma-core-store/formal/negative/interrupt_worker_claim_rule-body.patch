@@ -1,0 +1,7 @@
+--- a/src/command_worker_claim/rules.rs
++++ b/src/command_worker_claim/rules.rs
+@@ -71,3 +71,3 @@
+ pub fn interrupt_claim(same: bool, interrupt: bool, expired: bool) -> bool {
+-    same && interrupt && !expired
++    same && interrupt
+ }

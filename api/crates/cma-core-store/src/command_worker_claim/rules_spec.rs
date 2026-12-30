@@ -10,4 +10,13 @@ verus! {
     pub open spec fn worker_parent_fence_rule(matched: bool, result: Parent) -> bool {
         (result == Parent::Current) <==> matched
     }
+
+    pub open spec fn observed_worker_claim_rule(observed: Option<ObservedCommand>, selected: SelectedCommand, result: bool) -> bool {
+        !result <==> (observed.is_some() && (observed.unwrap().id@, observed.unwrap().revision) != (selected.id@, selected.revision))
+    }
+
+    pub open spec fn interrupt_worker_claim_rule(same: bool, interrupt: bool, expired: bool, result: bool) -> bool {
+        !result <==> (!same || !interrupt || expired)
+    }
+
 }

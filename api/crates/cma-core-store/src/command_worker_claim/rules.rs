@@ -41,3 +41,33 @@ pub fn parent_fence(matched: bool) -> Parent {
         Parent::ReadPresence
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ObservedCommand<'a> {
+    pub id: &'a str,
+    pub revision: u64,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct SelectedCommand<'a> {
+    pub id: &'a str,
+    pub revision: u64,
+}
+
+// Rule — An observed claim can acquire only the same command at the same revision.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures observed_worker_claim_rule(observed, selected, result)))]
+pub fn observed_claim(
+    observed: Option<ObservedCommand<'_>>,
+    selected: SelectedCommand<'_>,
+) -> bool {
+    match observed {
+        None => true,
+        Some(observed) => observed.id == selected.id && observed.revision == selected.revision,
+    }
+}
+
+// Rule — Only the exact unexpired interrupt may invoke the lane claim.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures interrupt_worker_claim_rule(same, interrupt, expired, result)))]
+pub fn interrupt_claim(same: bool, interrupt: bool, expired: bool) -> bool {
+    same && interrupt && !expired
+}

@@ -1,0 +1,7 @@
+--- a/src/command_worker_claim/rules.rs
++++ b/src/command_worker_claim/rules.rs
+@@ -64,3 +64,3 @@
+         None => true,
+-        Some(observed) => observed.id == selected.id && observed.revision == selected.revision,
++        Some(observed) => observed.id == selected.id,
+     }

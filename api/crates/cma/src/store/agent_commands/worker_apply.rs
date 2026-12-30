@@ -1,7 +1,12 @@
-use cma_core_store::command_worker_claim::{select_ready, rules::{parent_fence, Parent}};
+use cma_core_store::command_worker_claim::{
+    rules::{
+        interrupt_claim, observed_claim, parent_fence, ObservedCommand, Parent, SelectedCommand,
+    },
+    select_ready,
+};
 use layer2_core::sandbox::agent_io::{
-    AdmittedAgentCommand, AgentCommand, CommandAuthorizationAudit,
-    CommandClaim, CommandClaimRequest, CommandLane, CommandLedgerError, InterruptBindReject,
+    AdmittedAgentCommand, AgentCommand, CommandAuthorizationAudit, CommandClaim,
+    CommandClaimRequest, CommandLane, CommandLedgerError, InterruptBindReject,
 };
 use layer2_core::{sandbox::Agent, AgentId};
 use mongodb::bson::{doc, Bson, Document};
@@ -195,9 +200,16 @@ async fn claim_next(
     else {
         return Ok(None);
     };
-    if observed.is_some_and(|(id, revision)| {
-        id != &command.receipt.envelope.command_id || *revision != command.revision
-    }) {
+    if !observed_claim(
+        observed.map(|(id, revision)| ObservedCommand {
+            id: id.as_str(),
+            revision: *revision,
+        }),
+        SelectedCommand {
+            id: command.receipt.envelope.command_id.as_str(),
+            revision: command.revision,
+        },
+    ) {
         return Ok(None);
     }
     let revision = command.revision;
@@ -249,10 +261,11 @@ pub(super) async fn claim_interrupt(
         now: layer2_core::now_rfc3339(),
         expires_at: observed.queue_deadline.clone(),
     };
-    if command != *observed
-        || !matches!(command.receipt.envelope.command, AgentCommand::Interrupt)
-        || command.queue_expired(&request.now)
-        || !lane.claim(&mut command, &request)?
+    if !interrupt_claim(
+        command == *observed,
+        matches!(command.receipt.envelope.command, AgentCommand::Interrupt),
+        command.queue_expired(&request.now),
+    ) || !lane.claim(&mut command, &request)?
     {
         return Err(CommandLedgerError::StaleClaim.into());
     }

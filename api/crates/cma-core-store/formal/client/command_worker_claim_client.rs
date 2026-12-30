@@ -21,4 +21,25 @@ verus! {
         assert(accepted == Parent::Current);
         if let Parent::Current = parent_fence(matched) { assert(matched); }
     }
+
+    fn observed_revision(observed: Option<ObservedCommand>, selected: SelectedCommand) {
+        let stale = observed_claim(Some(ObservedCommand {id: "cmd", revision: 7}), SelectedCommand {id: "cmd", revision: 8});
+        assert(!stale); // checks observed_worker_claim_rule with command_worker_claim_client::observed_revision in command_worker_claim::observed_claim_requires_exact_command_and_revision
+        let exact = observed_claim(Some(ObservedCommand {id: "cmd", revision: 8}), SelectedCommand {id: "cmd", revision: 8});
+        assert(exact);
+        let (id, revision) = (selected.id, selected.revision);
+        let saved = match &observed { Some(record) => Some((record.id, record.revision)), None => None };
+        if observed_claim(observed, selected) && saved.is_some() {
+            assert(saved.unwrap().0@ == id@ && saved.unwrap().1 == revision);
+        }
+    }
+
+    fn interrupt(same: bool, is_interrupt: bool, expired: bool) {
+        let late = interrupt_claim(true, true, true);
+        assert(!late); // checks interrupt_worker_claim_rule with command_worker_claim_client::interrupt in command_worker_claim::only_exact_unexpired_interrupt_may_claim
+        let exact = interrupt_claim(true, true, false);
+        assert(exact);
+        if interrupt_claim(same, is_interrupt, expired) { assert(same && is_interrupt && !expired); }
+    }
+
 }
