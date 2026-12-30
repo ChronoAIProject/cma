@@ -1,0 +1,7 @@
+--- a/src/billing_payload.rs
++++ b/src/billing_payload.rs
+@@ -87,3 +87,3 @@
+     pub fn interval_elapsed(start: u64, end: u64) -> Option<u64> {
+-        end.checked_sub(start)
++        start.checked_sub(end)
+     }

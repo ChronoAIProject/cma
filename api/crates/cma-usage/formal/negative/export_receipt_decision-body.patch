@@ -1,0 +1,7 @@
+--- a/src/usage_export/contract.rs
++++ b/src/usage_export/contract.rs
+@@ -66,3 +66,3 @@
+     if !identity_matches {
+-        return Err(TransportError::Conflict);
++        return Err(TransportError::Invalid);
+     }

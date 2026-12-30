@@ -1,0 +1,7 @@
+--- a/src/effect_journal.rs
++++ b/src/effect_journal.rs
+@@ -34,3 +34,3 @@
+     *high_water == *retained_water
+-        && digest.as_str() == retained_digest.as_str()
++        && digest.as_str() != retained_digest.as_str()
+         && *unresolved_count == *retained_count

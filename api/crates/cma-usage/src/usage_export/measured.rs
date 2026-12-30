@@ -1,0 +1,23 @@
+//! Retained measured-usage records and their event and inventory formats.
+
+pub mod freeze;
+pub mod input;
+pub mod keys;
+pub mod payload;
+pub mod records;
+pub mod replay;
+
+use super::EvidenceError;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MeasuredFormatError {
+    Corrupt,
+    Unavailable,
+    Record(EvidenceError),
+}
+
+impl From<EvidenceError> for MeasuredFormatError {
+    fn from(error: EvidenceError) -> Self {
+        Self::Record(error)
+    }
+}

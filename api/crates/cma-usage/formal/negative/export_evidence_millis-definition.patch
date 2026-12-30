@@ -1,0 +1,7 @@
+--- a/src/usage_export/contract_spec.rs
++++ b/src/usage_export/contract_spec.rs
+@@ -89,3 +89,3 @@
+     match result {
+-        Ok(actual) => actual as int == millis && actual <= i64::MAX,
++        Ok(actual) => actual as int <= millis && actual <= i64::MAX,
+         Err(reason) => reason == EvidenceError::Corrupt && millis > i64::MAX,

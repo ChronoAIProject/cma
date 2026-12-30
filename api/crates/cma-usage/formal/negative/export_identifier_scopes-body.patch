@@ -1,0 +1,7 @@
+--- a/src/usage_export/identifier.rs
++++ b/src/usage_export/identifier.rs
+@@ -25,3 +25,3 @@
+         resource_id: stream,
+-        operation_id: epoch,
++        operation_id: transaction,
+         revision: first_revision,

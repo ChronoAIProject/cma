@@ -1,0 +1,7 @@
+--- a/src/usage_export/contract.rs
++++ b/src/usage_export/contract.rs
+@@ -244,3 +244,3 @@
+     }
+-    Ok(seconds * 1000)
++    Ok(seconds * 999)
+ }

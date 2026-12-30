@@ -1,0 +1,7 @@
+--- a/src/usage_export/measured_publication_rules.rs
++++ b/src/usage_export/measured_publication_rules.rs
+@@ -139,3 +139,3 @@
+     Range {
+-        from: minute.saturating_sub(120),
++        from: minute.saturating_sub(121),
+         to: minute + 180,

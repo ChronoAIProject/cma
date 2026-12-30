@@ -1,0 +1,7 @@
+--- a/src/usage_export/identifier.rs
++++ b/src/usage_export/identifier.rs
+@@ -47,3 +47,3 @@
+         AllocatedIdKind::Opening => ("allocated-opening", None),
+-        AllocatedIdKind::Usage(part) => ("allocated-usage", Some(part)),
++        AllocatedIdKind::Usage(part) => ("allocated-fact", Some(part)),
+         AllocatedIdKind::Fact(part) => ("allocated-fact", Some(part)),

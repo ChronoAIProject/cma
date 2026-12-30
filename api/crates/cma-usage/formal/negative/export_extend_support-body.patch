@@ -1,0 +1,7 @@
+--- a/src/usage_export/measured_publication_rules.rs
++++ b/src/usage_export/measured_publication_rules.rs
+@@ -126,3 +126,3 @@
+ pub fn extend_support(covered_to: u64, interval: Range) -> Option<u64> {
+-    if interval.from > covered_to {
++    if interval.from >= covered_to {
+         None

@@ -1,0 +1,7 @@
+--- a/src/usage_export/contract_spec.rs
++++ b/src/usage_export/contract_spec.rs
+@@ -21,3 +21,3 @@
+ ) -> bool {
+-    result <==> id_matches && digest_matches && persisted && receipt_id_valid
++    result ==> id_matches && digest_matches && persisted && receipt_id_valid
+         && (accepted matches Some(at) && at > 0)

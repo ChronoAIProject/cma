@@ -71,7 +71,7 @@ impl CaptureStore {
             .map_err(unavailable)?;
         row.map(|row| {
             Ok(MeasuredLease {
-                stream: MeasuredStream::read(&row)?,
+                stream: MeasuredStream::read(&row).map_err(format_error)?,
                 holder: row.get_str("lease_holder").map_err(unavailable)?.into(),
                 generation: row.get_i64("lease_generation").map_err(unavailable)?,
                 now: u64::try_from(

@@ -1,0 +1,7 @@
+--- a/src/usage_export/contract_spec.rs
++++ b/src/usage_export/contract_spec.rs
+@@ -121,3 +121,3 @@
+     };
+-    result <==> time_ordered && revision_ordered && head && stream.sequence <= i64::MAX && projection
++    result ==> time_ordered && revision_ordered && head && stream.sequence <= i64::MAX && projection
+ }

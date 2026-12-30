@@ -157,7 +157,7 @@ fn positive_usage_requires_each_runtime_and_home_binding_component() {
         };
         assert!(matches!(
             payload::fact_value(&incomplete, &batch.facts[0], id),
-            Err(SandboxStoreError::Unavailable(_))
+            Err(EvidenceError::MissingBinding)
         ));
     }
 }

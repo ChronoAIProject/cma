@@ -24,7 +24,9 @@ impl CaptureStore {
             .await
             .map_err(Driver)?;
         if let Some(existing) = existing {
-            let stream = Stream::read(&existing).map_err(Domain)?;
+            let stream = Stream::read(&existing)
+                .map_err(evidence_error)
+                .map_err(Domain)?;
             if stream.owner != event.owner.as_str()
                 || stream.owner_issuer != self.config.owner_issuer
                 || stream.tracking_started_at != state.tracking_started_at

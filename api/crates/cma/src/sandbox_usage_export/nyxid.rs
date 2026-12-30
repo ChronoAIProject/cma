@@ -11,7 +11,7 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-mod wire;
+use cma_usage::usage_export::wire;
 
 pub(super) struct NyxIdUsageTransport {
     http: reqwest::Client,
@@ -216,7 +216,7 @@ impl UsageTransport for NyxIdUsageTransport {
             .await?
             .ok_or(TransportError::Invalid)?;
         let receipt = completeness_response(&bytes)?;
-        if !receipt.validates(attempt) {
+        if !receipt.validates(&attempt.id, &attempt.digest) {
             return Err(TransportError::Conflict);
         }
         Ok(receipt)

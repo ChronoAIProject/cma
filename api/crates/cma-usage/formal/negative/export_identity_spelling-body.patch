@@ -1,0 +1,7 @@
+--- a/src/usage_export/contract.rs
++++ b/src/usage_export/contract.rs
+@@ -428,3 +428,3 @@
+     if bytes.len() != 36 {
+-        return false;
++        return true;
+     }

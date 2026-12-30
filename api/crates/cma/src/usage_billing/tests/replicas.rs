@@ -167,7 +167,7 @@ async fn independent_clients_exclude_competing_claims_and_refuse_expired_writes(
         .unwrap();
     f.expire().await;
     let request =
-        json!(payload::freeze(&event(), &config("https://billing.example/api/v1/")).unwrap());
+        json!(payload::freeze(&event(), "https://billing.example/api/v1/", "starter").unwrap());
     assert!(matches!(
         f.first
             .freeze_usage_delivery(&original, &request, now() - 300)

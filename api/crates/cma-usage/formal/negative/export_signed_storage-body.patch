@@ -1,0 +1,7 @@
+--- a/src/usage_export/contract.rs
++++ b/src/usage_export/contract.rs
+@@ -217,3 +217,3 @@
+ pub fn signed_storage(value: u64) -> Result<i64, EvidenceError> {
+-    if value > i64::MAX as u64 {
++    if value >= i64::MAX as u64 {
+         return Err(EvidenceError::Corrupt);

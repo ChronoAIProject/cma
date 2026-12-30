@@ -1,0 +1,7 @@
+--- a/src/usage_export/contract_spec.rs
++++ b/src/usage_export/contract_spec.rs
+@@ -40,3 +40,3 @@
+ ) -> bool {
+-    result <==> previous < first <= last <= high
++    result ==> previous < first <= last <= high
+ }

@@ -66,8 +66,8 @@ impl CaptureStore {
             .map_err(Driver)?;
         stream.last_revision = event.revision;
         stream.last_ended_at = event.ended_at;
-        stream.resource = records::ResourceSnapshot::from_sandbox(sandbox);
-        let document = stream.document().map_err(Domain)?;
+        stream.resource = records::resource_snapshot(sandbox);
+        let document = stream.document().map_err(evidence_error).map_err(Domain)?;
         if fresh {
             self.collection(STREAMS)
                 .insert_one(document)

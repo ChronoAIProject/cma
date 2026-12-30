@@ -1,0 +1,7 @@
+--- a/src/usage_export/contract_spec.rs
++++ b/src/usage_export/contract_spec.rs
+@@ -74,3 +74,3 @@
+ ) -> bool {
+-    !result <==> (running && !runtime) || (retains_home && !home)
++    result ==> (!running || runtime) && (!retains_home || home)
+ }

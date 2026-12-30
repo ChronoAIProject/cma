@@ -1,0 +1,7 @@
+--- a/src/billing_payload.rs
++++ b/src/billing_payload.rs
+@@ -96,3 +96,3 @@
+         }
+-        86_400 - start % 86_400
++        86_399 - start % 86_400
+     }

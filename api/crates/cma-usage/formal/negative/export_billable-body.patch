@@ -1,0 +1,7 @@
+--- a/src/billing_payload.rs
++++ b/src/billing_payload.rs
+@@ -111,3 +111,3 @@
+         } else {
+-            Some(amount)
++            Some(1)
+         }

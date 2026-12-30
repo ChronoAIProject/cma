@@ -1,0 +1,7 @@
+--- a/src/usage_export/contract.rs
++++ b/src/usage_export/contract.rs
+@@ -199,3 +199,3 @@
+         && (validated != contiguous || same_head)
+-        && ranges <= 512
++        && ranges < 512
+ }

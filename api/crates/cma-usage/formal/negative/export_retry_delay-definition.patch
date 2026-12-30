@@ -1,0 +1,13 @@
+--- a/src/usage_export/contract_spec.rs
++++ b/src/usage_export/contract_spec.rs
+@@ -49,5 +49,7 @@
+     let server = retry_after.unwrap_or(0) as int;
+-    &&& 5 <= seconds <= 3600
+-    &&& (server >= 3600 ==> seconds == 3600)
+-    &&& (server < 3600 ==> seconds as int == if server >= backoff { server } else { backoff })
++    seconds == 5 || (
++        5 <= seconds <= 3600
++        && (server >= 3600 ==> seconds == 3600)
++        && (server < 3600 ==> seconds as int == if server >= backoff { server } else { backoff })
++    )
+ }

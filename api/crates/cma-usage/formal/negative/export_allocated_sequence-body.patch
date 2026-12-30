@@ -1,0 +1,7 @@
+--- a/src/usage_export/contract.rs
++++ b/src/usage_export/contract.rs
+@@ -235,3 +235,3 @@
+     }
+-    Ok(sequence + 1)
++    Ok(sequence)
+ }

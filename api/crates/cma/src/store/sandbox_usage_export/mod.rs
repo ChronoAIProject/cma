@@ -1,18 +1,21 @@
 //! Retained source custody and bounded projection, independent of transport.
 mod capture;
 mod completeness;
-pub(crate) use completeness::{CompletenessAttempt, CompletenessReceipt, CompletenessResult};
+pub(crate) use completeness::{CompletenessAttempt, CompletenessResult};
 mod delivery;
 mod producer;
 pub(crate) use delivery::{DeliveryAttempt, DeliveryOutcome};
 mod inventory;
 mod measured;
-pub(crate) use measured::{retain_binding_bridge, run_repair_command};
-mod outbox;
-pub(crate) use outbox::FrozenUsageEvent;
-mod payload;
+use cma_usage::usage_export::allocated_payload as payload;
+use cma_usage::usage_export::EvidenceError;
+pub(crate) use cma_usage::usage_export::{CompletenessReceipt, FrozenUsageEvent};
+pub(crate) use measured::{
+    format_error as measured_format_error, retain_binding_bridge, run_repair_command,
+};
 mod project;
-mod records;
+mod record_adapter;
+use record_adapter as records;
 pub(in crate::store) mod schema;
 mod streams;
 mod worker;
@@ -104,6 +107,15 @@ fn unavailable(_: impl std::fmt::Display) -> SandboxStoreError {
 
 fn corrupt() -> SandboxStoreError {
     SandboxStoreError::Corrupt("allocated usage evidence integrity conflict".into())
+}
+
+fn evidence_error(error: EvidenceError) -> SandboxStoreError {
+    match error {
+        EvidenceError::Corrupt => corrupt(),
+        EvidenceError::MissingBinding => {
+            SandboxStoreError::Unavailable("allocated usage binding evidence missing".into())
+        }
+    }
 }
 
 async fn retry_delay(attempt: usize) {

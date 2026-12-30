@@ -1,0 +1,62 @@
+use cma_sandbox_domain::placement::{
+    accepts_candidate, candidate_placement_result, cursor_placement_result, ScopedCursor, WorkScope,
+};
+
+verus! {
+
+pub fn check_cursor_placement(scope: &WorkScope<'_>, cursor: &ScopedCursor<u32>) {
+    let accepted = scope.accepts_cursor(cursor);
+    let ghost older = cursor.placement_revision < scope.placement_revision;
+    let ghost newer = cursor.placement_revision > scope.placement_revision;
+    assert(accepted == !(older || newer)); // checks cursor_placement_result with check_cursor_placement in placement_cases::cursor_requires_the_exact_placement_revision
+
+    assert(cursor_placement_result(42, 42, true));
+    assert(!cursor_placement_result(42, 43, true));
+    assert(!cursor_placement_result(42, 41, true));
+    assert(cursor_placement_result(0, 0, true));
+    assert(cursor_placement_result(u64::MAX, u64::MAX, true));
+}
+
+pub fn check_candidate_placement(
+    scope_revision: u64,
+    candidate_revision: u64,
+    shard: u16,
+    canonical_shard: u16,
+    bucket_is_assigned: bool,
+) {
+    let parent = || -> (actual: u16)
+        requires scope_revision == candidate_revision
+        ensures actual == canonical_shard
+    { canonical_shard };
+    let assigned = |query: u16| -> (actual: bool)
+        requires scope_revision == candidate_revision && shard == canonical_shard && query == shard
+        ensures actual == bucket_is_assigned
+    { bucket_is_assigned };
+    let result = accepts_candidate(scope_revision, candidate_revision, shard, parent, assigned);
+    let ghost refused = candidate_revision < scope_revision || candidate_revision > scope_revision
+        || canonical_shard != shard || !bucket_is_assigned;
+    assert(!result == refused) by { // checks candidate_placement_result with check_candidate_placement in placement_cases::candidate_requires_revision_parent_shard_and_assignment
+        if scope_revision == candidate_revision {
+            assert forall|actual: u16| #[trigger] parent.ensures((), actual)
+                implies actual == canonical_shard by {};
+        }
+    };
+}
+
+pub fn check_candidate_placement_edges() {
+    let parent = || -> (actual: u16) ensures actual == 1023 { 1023 };
+    let assigned = |query: u16| -> (actual: bool)
+        ensures actual == (query == 1023)
+    { query == 1023 };
+    let unassigned = |_query: u16| -> (actual: bool) ensures !actual { false };
+    assert(candidate_placement_result(42, 42, 1023, parent, assigned, true));
+    assert(!candidate_placement_result(42, 41, 1023, parent, assigned, true));
+    assert(!candidate_placement_result(42, 43, 1023, parent, assigned, true));
+    assert(candidate_placement_result(42, 42, 1024, parent, assigned, false)) by {
+        assert(parent.ensures((), 1023u16));
+    };
+    assert(!candidate_placement_result(42, 42, 1024, parent, assigned, true));
+    assert(!candidate_placement_result(42, 42, 1023, parent, unassigned, true));
+}
+
+}

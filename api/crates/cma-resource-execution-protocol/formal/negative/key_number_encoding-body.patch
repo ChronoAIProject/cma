@@ -1,0 +1,7 @@
+--- a/src/sender/original_key.rs
++++ b/src/sender/original_key.rs
+@@ -172,3 +172,3 @@
+         (value >> 8) as u8,
+-        value as u8,
++        0,
+     ]

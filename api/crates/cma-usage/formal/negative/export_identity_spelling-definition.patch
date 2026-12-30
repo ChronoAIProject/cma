@@ -1,0 +1,7 @@
+--- a/src/usage_export/contract_spec.rs
++++ b/src/usage_export/contract_spec.rs
+@@ -133,3 +133,3 @@
+ pub open spec fn export_id_rule(bytes: Seq<u8>, result: bool) -> bool {
+-    result <==> bytes.len() == 36
++    result ==> bytes.len() == 36
+         && forall |i: int| 0 <= i < 36 ==> export_uuid_byte(i, #[trigger] bytes[i])

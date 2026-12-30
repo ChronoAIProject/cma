@@ -1,7 +1,7 @@
 use super::projection::{add_summary, Accumulator};
-use super::report_trace::{report_hash, ReportTrace, Stage};
 use super::*;
 use crate::store::usage_reports::{chart_documents, now, track_report_pressure, ReportLease};
+use cma_usage::report_trace::{report_hash, ReportTrace, Stage};
 use layer2_core::sandbox_metrics::*;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -153,11 +153,7 @@ impl MetricsWorkers {
         let mut after = None;
         let mut source_complete = self.enabled;
         let mut totals = self.store.projections_allowed(&report).then(|| {
-            cma_am_reporting::TotalProjection::new(
-                &report.report_id,
-                lease.generation,
-                &lease.holder,
-            )
+            cma_usage::TotalProjection::new(&report.report_id, lease.generation, &lease.holder)
         });
         loop {
             let page = trace

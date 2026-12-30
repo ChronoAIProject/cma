@@ -1,0 +1,7 @@
+--- a/src/runtime/state_spec.rs
++++ b/src/runtime/state_spec.rs
+@@ -4,3 +4,3 @@
+     &&& bytes.len() == 7
+-    &&& (bytes[0] == b'r' || bytes[0] == b'R')
++    &&& bytes[0] == b'r'
+     &&& (bytes[1] == b'u' || bytes[1] == b'U')

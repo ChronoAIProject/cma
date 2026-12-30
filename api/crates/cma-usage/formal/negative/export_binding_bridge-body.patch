@@ -1,0 +1,7 @@
+--- a/src/usage_export/measured_publication_rules.rs
++++ b/src/usage_export/measured_publication_rules.rs
+@@ -159,3 +159,3 @@
+ ) -> BindingBridgeAction {
+-    if !sandbox_matches || !owner_matches {
++    if !sandbox_matches && !owner_matches {
+         BindingBridgeAction::KeepForeign

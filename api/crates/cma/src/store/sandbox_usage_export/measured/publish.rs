@@ -1,7 +1,7 @@
 use super::freeze::MeasuredPublication;
 use super::*;
-use crate::sandbox_usage_export::completeness_contract::Basis;
 use crate::store::{sandbox_metric_bindings, usage_reports};
+use cma_usage::completeness_contract::Basis;
 use serde_json::json;
 
 impl CaptureStore {
@@ -100,11 +100,12 @@ impl CaptureStore {
                 let event = payload::open(
                     payload::event(
                         &stream,
-                        input,
+                        input.minute,
                         &publication.opening_id,
                         &publication.digest,
                         lease.now,
                     )
+                    .map_err(format_error)
                     .map_err(Domain)?,
                     &stream,
                 );
@@ -129,11 +130,12 @@ impl CaptureStore {
             );
             let mut event = payload::event(
                 &stream,
-                input,
+                input.minute,
                 &publication.event_id,
                 &publication.digest,
                 lease.now,
             )
+            .map_err(format_error)
             .map_err(Domain)?;
             if let Some(head) = &actual {
                 event["kind"] = "correction".into();
@@ -163,7 +165,9 @@ impl CaptureStore {
             self.collection(INVENTORY)
                 .replace_one(
                     doc! {"_id":keys::id(&key)},
-                    document(&key, &head).map_err(Domain)?,
+                    document(&key, &head)
+                        .map_err(format_error)
+                        .map_err(Domain)?,
                 )
                 .upsert(actual.is_none())
                 .session(&mut *session)

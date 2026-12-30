@@ -1,9 +1,8 @@
 //! Isolated, bounded reporting pool and disposable immutable report snapshots.
 mod admission;
 mod aggregate_projections;
-mod allocation_deadline;
 mod projection_authority;
-pub(super) use allocation_deadline::{allocation_operation, ALLOCATION_DB_DEADLINE};
+pub(super) use cma_usage::allocation_deadline::{allocation_operation, ALLOCATION_DB_DEADLINE};
 mod budget;
 pub(crate) use budget::track_report_pressure;
 mod controlled_updates;
@@ -28,8 +27,8 @@ mod view_authority;
 mod view_finish;
 mod views;
 mod work;
-pub(crate) use cma_am_reporting::{chart_documents, now, unavailable};
-pub(super) use cma_am_reporting::{decode, encode, expires};
+pub(crate) use cma_usage::{chart_documents, now, unavailable};
+pub(super) use cma_usage::{decode, encode, expires};
 pub(crate) use views::ViewLease;
 pub(crate) use work::ReportLease;
 
@@ -42,24 +41,24 @@ use mongodb::options::ClientOptions;
 use mongodb::Client;
 use std::{sync::Arc, time::Duration};
 
-pub(crate) use cma_am_reporting::{CONTROL, JOBS};
+pub(crate) use cma_usage::{CONTROL, JOBS};
 pub(crate) const ROWS: &str = "sandbox_usage_report_rows";
 pub(crate) const CHARTS: &str = "sandbox_usage_report_charts";
 pub(super) use aggregate_projections::INVALIDATED_FIELD;
 #[cfg(test)]
-use cma_am_reporting::pool::configure_pool;
-pub(super) use cma_am_reporting::pool::DB_DEADLINE;
+use cma_usage::pool::configure_pool;
+pub(super) use cma_usage::pool::DB_DEADLINE;
 
 #[derive(Clone)]
 pub(crate) struct ReportingStore {
     pub(crate) budgets: crate::config::sandbox_metrics::MetricsBudgets,
-    persistence: cma_am_reporting::ReportingStore,
+    persistence: cma_usage::ReportingStore,
     pub(super) circuit: Arc<std::sync::atomic::AtomicU64>,
     notifications: Arc<submission::ReportNotifications>,
     pub(crate) view_policy: Arc<crate::config::report_views::ViewPolicy>,
 }
 impl std::ops::Deref for ReportingStore {
-    type Target = cma_am_reporting::ReportingStore;
+    type Target = cma_usage::ReportingStore;
 
     fn deref(&self) -> &Self::Target {
         &self.persistence
@@ -139,7 +138,7 @@ impl ReportingStore {
         pool_size: u32,
     ) -> Result<Arc<Self>> {
         let circuit = Arc::default();
-        let (client, db) = cma_am_reporting::pool::connect(uri, database, pool_size, |options| {
+        let (client, db) = cma_usage::pool::connect(uri, database, pool_size, |options| {
             super::transaction_barrier::bind(options, database);
             budget::observe(options, Arc::clone(&circuit));
         })
@@ -150,12 +149,7 @@ impl ReportingStore {
         );
         Ok(Arc::new(Self {
             budgets,
-            persistence: cma_am_reporting::ReportingStore::new(
-                client,
-                db,
-                key,
-                tx::REPORTING_POLICY,
-            ),
+            persistence: cma_usage::ReportingStore::new(client, db, key, tx::REPORTING_POLICY),
             circuit,
             notifications: Arc::default(),
             view_policy: Arc::default(),

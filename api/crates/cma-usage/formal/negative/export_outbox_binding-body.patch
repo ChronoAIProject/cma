@@ -1,0 +1,6 @@
+--- a/src/usage_export/contract.rs
++++ b/src/usage_export/contract.rs
+@@ -282,3 +282,2 @@
+         && same_digest
+-        && same_owner
+         && same_sandbox

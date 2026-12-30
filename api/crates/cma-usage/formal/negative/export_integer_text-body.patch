@@ -1,0 +1,7 @@
+--- a/src/usage_export/contract.rs
++++ b/src/usage_export/contract.rs
+@@ -281,3 +281,3 @@
+     }
+-    Ok(prefix)
++    Ok(0)
+ }

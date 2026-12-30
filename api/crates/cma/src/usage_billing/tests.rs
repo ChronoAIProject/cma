@@ -42,14 +42,22 @@ fn config(api_url: &str) -> UsageBillingConfig {
 #[test]
 fn provider_payload_splits_midnight_and_preserves_exact_integer_quantities() {
     let event = event();
-    let batch = payload::freeze(&event, &config("https://billing.example/api/v1/")).unwrap();
+    let batch = payload::freeze(&event, "https://billing.example/api/v1/", "starter").unwrap();
+    assert_eq!(batch.version, 1);
+    assert_eq!(batch.api_url, "https://billing.example/api/v1/");
+    assert_eq!(batch.plan_code, "starter");
+    assert_eq!(batch.owner, "owner-fixture");
     assert_eq!(batch.external_subscription_id, "owner-fixture:starter");
     assert_eq!(batch.events.len(), 6);
     assert_eq!(batch.events[0]["timestamp"], 86_399);
     assert_eq!(batch.events[3]["timestamp"], 86_409);
-    assert_ne!(
+    assert_eq!(
         batch.events[0]["transaction_id"],
-        batch.events[3]["transaction_id"]
+        "cma-usage:sandbox-fixture:2:86390:cma_sandbox_cpu_millis_seconds"
+    );
+    assert_eq!(
+        batch.events[3]["transaction_id"],
+        "cma-usage:sandbox-fixture:2:86400:cma_sandbox_cpu_millis_seconds"
     );
     assert_eq!(batch.events[0]["properties"]["quantity"], "15000");
     assert_eq!(batch.events[1]["properties"]["quantity"], "20480");
@@ -57,14 +65,14 @@ fn provider_payload_splits_midnight_and_preserves_exact_integer_quantities() {
     let mut corrupted = event.clone();
     corrupted.quantity.cpu_millis_seconds += 1;
     assert_eq!(
-        payload::freeze(&corrupted, &config("https://billing.example/api/v1/")).unwrap_err(),
+        payload::freeze(&corrupted, "https://billing.example/api/v1/", "starter").unwrap_err(),
         "usage_quantity_mismatch"
     );
     let mut idle = event;
     idle.allocation = Allocation::default();
     idle.quantity = UsageTotals::default();
     assert!(
-        payload::freeze(&idle, &config("https://billing.example/api/v1/"))
+        payload::freeze(&idle, "https://billing.example/api/v1/", "starter")
             .unwrap()
             .events
             .is_empty()

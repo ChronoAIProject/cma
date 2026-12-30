@@ -26,6 +26,8 @@ mod document_tests;
 mod guild_tests;
 #[path = "protocol_tests.rs"]
 mod protocol_tests;
+#[path = "transport_public_pin_tests.rs"]
+mod transport_public_pin_tests;
 
 struct Stub {
     bearer: String,

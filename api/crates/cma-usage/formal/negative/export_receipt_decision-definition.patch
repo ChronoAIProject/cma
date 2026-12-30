@@ -1,0 +1,7 @@
+--- a/src/usage_export/contract_spec.rs
++++ b/src/usage_export/contract_spec.rs
+@@ -12,3 +12,3 @@
+         && (accepted matches Some(at) && produced_at <= at && at as u128 <= latest);
+-    &&& (result == Ok(()) <==> custody)
++    &&& (custody ==> result == Ok(()) || result == Err(TransportError::Unavailable))
+     &&& (result == Err(TransportError::Invalid) <==> malformed)

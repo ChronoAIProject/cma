@@ -1,0 +1,7 @@
+--- a/src/usage_export/measured_publication_rules.rs
++++ b/src/usage_export/measured_publication_rules.rs
+@@ -10,3 +10,3 @@
+ pub fn measured_revision(previous: Option<u64>) -> Result<u64, EvidenceError> {
+-    allocated_sequence(previous.unwrap_or(0), 0, 0)
++    allocated_sequence(previous.unwrap_or(1), 0, 0)
+ }

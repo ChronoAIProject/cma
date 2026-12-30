@@ -1,0 +1,9 @@
+--- a/src/status.rs
++++ b/src/status.rs
+@@ -232,5 +232,5 @@
+                 | (Failed, Deleting | Deleted)
+                 | (Deleting, Deleted)
+-        ) || (self.is_live() && matches!(next, Stopping | Stopped));
++        ) || (self.is_live() && matches!(next, Stopping));
+         if allowed {
+             Ok(next)

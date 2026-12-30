@@ -1,0 +1,7 @@
+--- a/src/usage_export/contract.rs
++++ b/src/usage_export/contract.rs
+@@ -231,3 +231,3 @@
+             }
+-            return false;
++            return true;
+         }

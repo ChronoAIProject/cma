@@ -1,0 +1,7 @@
+--- a/src/usage_export/contract_spec.rs
++++ b/src/usage_export/contract_spec.rs
+@@ -145,3 +145,3 @@
+     if canonical && digits && bounded {
+-        result matches Ok(value) && value as int == decimal_prefix(bytes, bytes.len() as int)
++        (result matches Ok(value) && value as int == decimal_prefix(bytes, bytes.len() as int)) || result == Ok(0)
+     } else {

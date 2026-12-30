@@ -1,5 +1,5 @@
 use super::*;
-use crate::store::sandbox_usage_export::CaptureStore;
+use crate::store::sandbox_usage_export::{measured_format_error, CaptureStore};
 use layer2_core::sandbox::store::SandboxStoreError;
 
 impl MetricsWorkers {
@@ -58,7 +58,9 @@ impl MetricsWorkers {
                     )
                 });
             }
-            let publication = input.freeze(series, complete)?;
+            let publication = input
+                .freeze(series, complete)
+                .map_err(measured_format_error)?;
             capture.publish_measured(&lease, &publication).await
         }
         .await;

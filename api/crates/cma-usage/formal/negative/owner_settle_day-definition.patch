@@ -1,0 +1,9 @@
+--- a/src/budget/ledger_spec.rs
++++ b/src/budget/ledger_spec.rs
+@@ -182,5 +182,5 @@
+         &&& result == Ok(())
+         &&& current.day == day && current.day_timezone == Some(turn.policy.day_timezone)
+-        &&& current.spent == spent && current.reserved as int + turn.reserved_units == prior.reserved
++        &&& current.spent == spent && current.reserved <= prior.reserved
+         &&& current.token_units == prior.token_units
+     } else {

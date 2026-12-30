@@ -1,0 +1,7 @@
+--- a/src/usage_export/contract.rs
++++ b/src/usage_export/contract.rs
+@@ -323,3 +323,3 @@
+             Some(revision) => {
+-                stream.sequence >= 2
++                stream.sequence >= 3
+                     && stream.first_revision <= revision

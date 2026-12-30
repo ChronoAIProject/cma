@@ -1,12 +1,12 @@
 use super::{
-    decode_export, decode_raw_export, export::decode_reporting_export, selector, PhysicalSeries,
-    RawPhysicalSeries, ReportingExport, Selection,
+    contract::MAX_RESPONSE_BYTES, decode_export, decode_raw_export,
+    export::decode_reporting_export, selector, PhysicalSeries, RawPhysicalSeries, ReportingExport,
+    Selection,
 };
 use crate::{AdapterError, Result};
 use futures_util::StreamExt;
 use std::{sync::Arc, time::Duration};
 
-pub(super) const MAX_RESPONSE_BYTES: usize = 32 * 1024 * 1024;
 const PROXY: &str = "/api/v1/namespaces/monitoring/services/vmselect-vm-stack-victoria-metrics-k8s-stack:8481/proxy/select/0/prometheus/api/v1/export";
 
 #[derive(Clone)]

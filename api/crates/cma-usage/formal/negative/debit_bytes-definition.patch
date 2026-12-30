@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -111,7 +111,7 @@
+
+ pub open spec fn byte_budget_rule(remaining: usize, bytes: usize, result: Option<usize>) -> bool {
+     match result {
+-        Some(left) => left as int + bytes == remaining,
++        Some(left) => left as int + bytes >= remaining,
+         None => bytes > remaining,
+     }
+ }

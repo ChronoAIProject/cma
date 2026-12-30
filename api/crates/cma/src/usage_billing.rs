@@ -3,12 +3,11 @@ use crate::{
     config::UsageBillingConfig,
     store::{sandbox_usage::billing::Delivery, MongoSandboxStore},
 };
-use serde::{Deserialize, Serialize};
+use cma_usage::billing_payload::{self as payload, FrozenBatch};
 use serde_json::{json, Value};
 use std::{sync::Arc, time::Duration};
 
 mod lease;
-mod payload;
 
 pub(crate) struct UsageWorkers {
     store: Arc<MongoSandboxStore>,
@@ -57,17 +56,6 @@ struct Exporter {
     store: Arc<MongoSandboxStore>,
     config: UsageBillingConfig,
     http: reqwest::Client,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct FrozenBatch {
-    version: u8,
-    api_url: String,
-    plan_code: String,
-    owner: String,
-    external_subscription_id: String,
-    events: Vec<Value>,
 }
 
 impl Exporter {
@@ -136,7 +124,11 @@ impl Exporter {
                 serde_json::from_value(payload.clone()).map_err(|_| "invalid_frozen_payload")?
             }
             None => {
-                let batch = payload::freeze(&delivery.event, &self.config)?;
+                let batch = payload::freeze(
+                    &delivery.event,
+                    self.config.api_url.as_str(),
+                    &self.config.plan_code,
+                )?;
                 self.store
                     .freeze_usage_delivery(delivery, &json!(batch), clock.now())
                     .await

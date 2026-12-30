@@ -1,0 +1,7 @@
+--- a/src/billing_payload.rs
++++ b/src/billing_payload.rs
+@@ -83,3 +83,3 @@
+     ) -> Result<(), &'static str> {
+-        let elapsed = interval_elapsed(start, end).ok_or("invalid_usage_interval")?;
++        let elapsed = interval_elapsed(start, end).ok_or("usage_overflow")?;
+         let Ok(actual) = allocation.usage(elapsed) else {

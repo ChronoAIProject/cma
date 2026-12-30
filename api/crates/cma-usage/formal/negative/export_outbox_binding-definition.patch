@@ -1,0 +1,7 @@
+--- a/src/usage_export/contract_spec.rs
++++ b/src/usage_export/contract_spec.rs
+@@ -109,3 +109,3 @@
+     let attribution = same_owner && same_sandbox;
+-    result <==> envelope && position && same_digest && attribution
++    result ==> envelope && position && same_digest && attribution
+ }

@@ -1,0 +1,7 @@
+--- a/src/usage_export/measured_publication_rules_spec.rs
++++ b/src/usage_export/measured_publication_rules_spec.rs
+@@ -76,3 +76,3 @@
+ pub open spec fn observation_range_rule(minute: u64, result: Range) -> bool {
+-    &&& result.to as int == minute as int + 180
++    &&& result.to as int >= minute as int + 180
+     &&& result.from as int == if minute < 120 { 0 } else { minute as int - 120 }

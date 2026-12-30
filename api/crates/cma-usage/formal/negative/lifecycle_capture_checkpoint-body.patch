@@ -1,0 +1,19 @@
+--- a/src/sandbox_usage.rs
++++ b/src/sandbox_usage.rs
+@@ -172,15 +172,15 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures evidence_checkpoint_rule(previous, sandbox, source_seq, at, result)))]
+ pub fn observe_capture_checkpoint(
+     previous: Option<&SandboxUsage>,
+     sandbox: &Observation<'_>,
+     source_seq: u64,
+     at: &str,
+ ) -> Result<Option<(SandboxUsage, UsageEvent)>, UsageError> {
+-    observe_inner(previous, sandbox, source_seq, at, true, true)
++    observe_inner(previous, sandbox, source_seq, at, true, false)
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures observation_adapter_rule(previous, sandbox, source_seq, at, checkpoint, include_zero, result)))]
+ fn observe_inner(
+     previous: Option<&SandboxUsage>,
+     sandbox: &Observation<'_>,
+     source_seq: u64,

@@ -1,0 +1,9 @@
+--- a/src/conversation/exit_code.rs
++++ b/src/conversation/exit_code.rs
+@@ -47,5 +47,5 @@
+     }
+-    if raw_code > i32::MAX as i64 {
++    if raw_code >= i32::MAX as i64 {
+         return None;
+     }
+     Some(raw_code as i32)

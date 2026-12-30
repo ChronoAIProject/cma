@@ -1,0 +1,8 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -127,4 +127,4 @@
+ {
++    check_evidence(retained())?;
+     check_sender(sender_matches)?;
+-    check_evidence(retained())?;
+     closing()

@@ -1,0 +1,7 @@
+--- a/src/usage_export/measured_rules.rs
++++ b/src/usage_export/measured_rules.rs
+@@ -95,3 +95,3 @@
+         && state.replay_minute >= state.capture_start
+-        && state.replay_minute <= state.next_minute
++        && state.replay_minute < state.next_minute
+         && state.sequence <= i64::MAX as u64

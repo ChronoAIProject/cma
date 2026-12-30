@@ -1,0 +1,7 @@
+--- a/src/usage_export/contract.rs
++++ b/src/usage_export/contract.rs
+@@ -251,3 +251,3 @@
+         None => true,
+-        Some(len) => len > 0 && len <= 4096,
++        Some(len) => len > 0 && len < 4096,
+     }

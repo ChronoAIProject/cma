@@ -10,7 +10,7 @@ impl CaptureStore {
         let after = (!after.is_empty()).then(|| format!("{prefix}{after}"));
         let mut cursor = self
             .collection(INVENTORY)
-            .find(keys::page(&prefix, after.as_deref())?)
+            .find(keys::page(&prefix, after.as_deref()).map_err(format_error)?)
             .sort(doc! {"_id":1})
             .limit(32)
             .await
@@ -22,7 +22,7 @@ impl CaptureStore {
             if row.get_i64("document_schema_version").ok() != Some(1)
                 || !uuid(stream)
                 || !uuid(source)
-                || keys::key(&row)? != format!("{prefix}{stream}")
+                || keys::key(&row).map_err(format_error)? != format!("{prefix}{stream}")
             {
                 return Err(corrupt());
             }
@@ -32,7 +32,7 @@ impl CaptureStore {
                 .await
                 .map_err(unavailable)?
                 .ok_or_else(corrupt)?;
-            if MeasuredStream::read(&metadata)?.id != stream {
+            if MeasuredStream::read(&metadata).map_err(format_error)?.id != stream {
                 return Err(corrupt());
             }
             result.push(stream.to_owned());

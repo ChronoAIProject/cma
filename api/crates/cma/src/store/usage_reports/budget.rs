@@ -1,7 +1,7 @@
 //! Circuit pressure measures individual pool checkouts and connection holds.
 //! Multi-query projection wall time is diagnostic only. Never inspect commands.
-use super::allocation_deadline::REPORTING_HOLD_DEADLINE;
 use super::*;
+use cma_usage::allocation_deadline::REPORTING_HOLD_DEADLINE;
 use mongodb::{
     event::{cmap::CmapEvent, EventHandler},
     options::ClientOptions,
