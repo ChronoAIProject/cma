@@ -8,7 +8,7 @@ use layer2_core::profiles::{
 use mongodb::bson::{doc, Document};
 use mongodb::Collection;
 
-mod retirement;
+use cma_platform::profiles::operator_retirement as retirement;
 
 use super::profiles::MAX_PROFILE_PAGE;
 use super::sandbox_mongo::{require_version, MongoProfileStore, DOCUMENT_SCHEMA_VERSION};

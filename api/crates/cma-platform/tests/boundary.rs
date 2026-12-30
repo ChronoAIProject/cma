@@ -1451,3 +1451,6 @@ mod profile_indexes;
 
 #[path = "boundary/profile_retry_pause.rs"]
 mod profile_retry_pause;
+
+#[path = "boundary/profile_operator_retirement.rs"]
+mod profile_operator_retirement;

@@ -1,19 +1,17 @@
 //! Operator profile retirement and idempotent readback.
 
-use layer2_core::profiles::{store::ProfileStoreError, ProfileAdminSummary, ProfileLocator};
+use super::{store::ProfileStoreError, ProfileAdminSummary, ProfileLocator};
 use mongodb::{
     bson::{doc, Bson, Document},
     options::ReturnDocument,
     Collection,
 };
 
-pub(in crate::store) fn require_retirable_profile(
-    locator: &ProfileLocator,
-) -> Result<(), ProfileStoreError> {
+pub fn require_retirable_profile(locator: &ProfileLocator) -> Result<(), ProfileStoreError> {
     let protected = match locator {
-        ProfileLocator::Agent(id) => id.as_str() == layer2_core::DEFAULT_AGENT_PROFILE_ID,
-        ProfileLocator::Workspace(id) => id.as_str() == layer2_core::DEFAULT_WORKSPACE_PROFILE_ID,
-        ProfileLocator::Sandbox(id) => id.as_str() == layer2_core::DEFAULT_SANDBOX_PROFILE_ID,
+        ProfileLocator::Agent(id) => id.as_str() == crate::DEFAULT_AGENT_PROFILE_ID,
+        ProfileLocator::Workspace(id) => id.as_str() == crate::DEFAULT_WORKSPACE_PROFILE_ID,
+        ProfileLocator::Sandbox(id) => id.as_str() == crate::DEFAULT_SANDBOX_PROFILE_ID,
     };
     if protected {
         return Err(ProfileStoreError::Protected);
@@ -21,12 +19,12 @@ pub(in crate::store) fn require_retirable_profile(
     Ok(())
 }
 
-pub(in crate::store) enum RetirementDocument {
+pub enum RetirementDocument {
     Updated(Document),
     Existing(Document),
 }
 
-pub(in crate::store) fn retirement_update(retired_at: &str) -> Document {
+pub fn retirement_update(retired_at: &str) -> Document {
     doc! {
         "$set": {
             "updated_at": retired_at,
@@ -37,7 +35,7 @@ pub(in crate::store) fn retirement_update(retired_at: &str) -> Document {
     }
 }
 
-pub(in crate::store) fn retirement_filter(id: &str, kind: &str, schema_version: i64) -> Document {
+pub fn retirement_filter(id: &str, kind: &str, schema_version: i64) -> Document {
     doc! {
         "_id": id,
         "document_schema_version": schema_version,
@@ -47,7 +45,7 @@ pub(in crate::store) fn retirement_filter(id: &str, kind: &str, schema_version: 
     }
 }
 
-pub(in crate::store) async fn retire_document(
+pub async fn retire_document(
     collection: &Collection<Document>,
     id: &str,
     kind: &str,
@@ -75,7 +73,7 @@ pub(in crate::store) async fn retire_document(
     Ok(RetirementDocument::Existing(existing))
 }
 
-pub(in crate::store) fn verify_retired(
+pub fn verify_retired(
     document: RetirementDocument,
     decode: fn(&Document) -> Result<ProfileAdminSummary, ProfileStoreError>,
 ) -> Result<ProfileAdminSummary, ProfileStoreError> {
@@ -89,7 +87,3 @@ pub(in crate::store) fn verify_retired(
     }
     Ok(summary)
 }
-
-#[cfg(test)]
-#[path = "retirement_tests.rs"]
-mod retirement_tests;

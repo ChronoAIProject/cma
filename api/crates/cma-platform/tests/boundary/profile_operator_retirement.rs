@@ -1,11 +1,11 @@
-use super::{
+use cma_platform::profiles::operator_retirement::{
     require_retirable_profile, retirement_filter, retirement_update, verify_retired,
     RetirementDocument,
 };
-use layer2_core::profiles::{
+use cma_platform::profiles::{
     store::ProfileStoreError, ProfileAdminSummary, ProfileKind, ProfileLocator, ProfileVisibility,
 };
-use layer2_core::{AgentProfileId, SandboxProfileId, SubjectId, WorkspaceProfileId};
+use cma_types::{AgentProfileId, SandboxProfileId, SubjectId, WorkspaceProfileId};
 use mongodb::bson::{doc, Bson, Document};
 
 #[test]

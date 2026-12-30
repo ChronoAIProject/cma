@@ -10,6 +10,7 @@ mod digest;
 pub mod indexes;
 pub mod lookup;
 mod marketplace;
+pub mod operator_retirement;
 pub mod page_reads;
 mod public_values;
 pub mod publication_write;
