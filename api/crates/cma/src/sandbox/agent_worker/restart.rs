@@ -5,6 +5,7 @@ use super::{
 };
 use crate::sandbox::agent_process_proof::DurableAgentControlReceipt;
 use crate::sandbox::worker::fenced_timeout::RESTART_AGENT_ROLLBACK_HEADROOM_MS;
+use cma_operation_runner::receiver::startup_reconnect_conversation_matches;
 use cma_operation_runner::fenced_timeout::{
     restart_agent::{
         follow_restart_activation, release_restart_ready, restart_provider_result,
@@ -109,7 +110,7 @@ impl AgentWorker {
             ),
         )
         .await?;
-        if channel.conversation_id.as_deref() != Some(conversation) {
+        if !startup_reconnect_conversation_matches(conversation, channel.conversation_id.as_deref()) {
             return Err(AdapterError::Rejected(
                 "attached Restart conversation changed".into(),
             ));
