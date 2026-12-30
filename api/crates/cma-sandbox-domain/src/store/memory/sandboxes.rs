@@ -81,7 +81,7 @@ impl<Request: ProviderRequest> MemoryState<Request> {
     ) -> Result<(), SandboxStoreError> {
         let id = sandbox.id.clone();
         if self.sandboxes.get(&id).is_some_and(|current| {
-            current.owner != sandbox.owner
+            !crate::store::store_parent_matches(current.owner.as_str(), sandbox.owner.as_str())
                 || current.lifecycle.custom_runtime != sandbox.lifecycle.custom_runtime
                 || current.lifecycle.runtime_migration_admission
                     != sandbox.lifecycle.runtime_migration_admission
@@ -100,7 +100,7 @@ impl<Request: ProviderRequest> MemoryState<Request> {
                 || current
                     .validate_checkpoint_capture_successor(&sandbox)
                     .is_err()
-                || current.origin != sandbox.origin
+                || !current.origin.matches_retained(&sandbox.origin)
                 || current
                     .validate_runtime_generation_successor(&sandbox)
                     .is_err()

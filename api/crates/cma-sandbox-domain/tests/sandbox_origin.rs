@@ -18,6 +18,16 @@ fn origin_replay_keys_keep_the_source_namespace() {
     };
     assert_eq!(trigger.replay_key(), Some(("trigger", "shared")));
     assert_eq!(lifecycle.replay_key(), Some(("lifecycle", "shared")));
+    assert!(trigger.matches_retained(&trigger));
+    assert!(lifecycle.matches_retained(&lifecycle));
+    assert!(!trigger.matches_retained(&lifecycle));
+    assert!(!trigger.matches_retained(&SandboxOrigin::Manual));
+    assert!(!trigger.matches_retained(&SandboxOrigin::Trigger {
+        launch_id: "Shared".into(),
+    }));
+    assert!(!lifecycle.matches_retained(&SandboxOrigin::Lifecycle {
+        operation_id: "shared ".into(),
+    }));
     for (origin, wire) in [
         (trigger, json!({"type": "trigger", "launch_id": "shared"})),
         (

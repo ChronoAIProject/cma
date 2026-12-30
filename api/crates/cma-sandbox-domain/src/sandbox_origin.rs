@@ -42,6 +42,19 @@ impl<'de> Deserialize<'de> for SandboxOrigin {
 }
 
 impl SandboxOrigin {
+    /// A generic save preserves the origin namespace and the entire retained identifier.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures sandbox_origin_equality_rule(self, proposed, result)))]
+    pub fn matches_retained(&self, proposed: &Self) -> bool {
+        match (self, proposed) {
+            (Self::Manual, Self::Manual) => true,
+            (Self::Trigger { launch_id: a }, Self::Trigger { launch_id: b })
+            | (Self::Lifecycle { operation_id: a }, Self::Lifecycle { operation_id: b }) => {
+                a.as_str() == b.as_str()
+            }
+            _ => false,
+        }
+    }
+
     /// Stable admission namespace and identity; manual requests have no replay origin.
     #[cfg_attr(verus_keep_ghost, verus_spec(key => ensures sandbox_origin_replay_rule(self, key)))]
     pub fn replay_key(&self) -> Option<(&'static str, &str)> {

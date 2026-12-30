@@ -2168,6 +2168,7 @@ items = [
     "sandbox_origin::SandboxOrigin::Lifecycle",
     "sandbox_origin::SandboxOrigin::Lifecycle::operation_id",
     "sandbox_origin::SandboxOrigin::replay_key",
+    "sandbox_origin::SandboxOrigin::matches_retained",
     "sandbox_origin::SandboxOrigin::is_valid",
     "sandbox_origin::valid_origin_text",
 ]

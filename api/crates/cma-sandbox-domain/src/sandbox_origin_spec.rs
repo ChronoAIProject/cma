@@ -1,5 +1,11 @@
 verus! {
 
+pub open spec fn sandbox_origin_equality_rule(
+    current: &SandboxOrigin, proposed: &SandboxOrigin, result: bool,
+) -> bool {
+    result == (current == proposed)
+}
+
 pub open spec fn sandbox_origin_replay_rule(
     origin: &SandboxOrigin,
     key: Option<(&str, &str)>,

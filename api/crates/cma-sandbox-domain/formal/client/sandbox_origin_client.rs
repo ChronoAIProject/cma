@@ -3,6 +3,24 @@ use vstd::prelude::*;
 
 verus! {
 
+pub fn check_sandbox_origin_equality(current: &SandboxOrigin, proposed: &SandboxOrigin) {
+    let manual = SandboxOrigin::Manual;
+    let trigger = SandboxOrigin::Trigger { launch_id: "one".to_owned() };
+    let lifecycle = SandboxOrigin::Lifecycle { operation_id: "one".to_owned() };
+    let same = manual.matches_retained(&manual);
+    let different = trigger.matches_retained(&lifecycle);
+    assert(same && !different); // checks sandbox_origin_equality_rule with sandbox_origin_client::check_sandbox_origin_equality in sandbox_origin::origin_replay_keys_keep_the_source_namespace
+    let result = current.matches_retained(proposed);
+    assert(result ==> (current is Manual <==> proposed is Manual));
+    assert(result ==> (current is Trigger <==> proposed is Trigger));
+    if let (SandboxOrigin::Trigger { launch_id: a }, SandboxOrigin::Trigger { launch_id: b }) = (current, proposed) {
+        assert(result <==> a@ == b@);
+    }
+    if let (SandboxOrigin::Lifecycle { operation_id: a }, SandboxOrigin::Lifecycle { operation_id: b }) = (current, proposed) {
+        assert(result <==> a@ == b@);
+    }
+}
+
 pub fn check_sandbox_origin_replay(origin: &SandboxOrigin) {
     let manual = SandboxOrigin::Manual;
     let absent = manual.replay_key();
