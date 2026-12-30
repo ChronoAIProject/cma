@@ -1,6 +1,10 @@
 use layer2_core::SandboxId;
 use uuid::Uuid;
 
+use crate::startup_gate_decision::{
+    canonical_canary_id, machine_update_includes, machine_update_mode, MachineUpdateMode,
+};
+
 const SETTING: &str = "CHRONO_MANAGED_MACHINE_RUNTIME_UPDATES";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -12,18 +16,24 @@ pub enum ManagedMachineUpdates {
 }
 
 impl ManagedMachineUpdates {
+    // formal: blocked — Read the configuration and convert the selected canary through the UUID library. | startup_boundary::machine_update_modes_enforce_the_exact_canary
     pub(super) fn read(
         lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
     ) -> Result<Self, String> {
-        match lookup(SETTING)?.as_deref() {
-            None | Some("disabled") => Ok(Self::Disabled),
-            Some("all") => Ok(Self::All),
-            Some(value) => sandbox_uuid(value)
-                .map(Self::Canary)
-                .ok_or_else(|| format!("{SETTING} requires disabled, all, or a Sandbox ID")),
-        }
+        let raw = lookup(SETTING)?;
+        let raw = raw.as_deref();
+        let canary = raw.and_then(sandbox_uuid);
+        let mode = machine_update_mode(raw, canary.is_some());
+        let selected = match mode {
+            Some(MachineUpdateMode::Disabled) => Some(Self::Disabled),
+            Some(MachineUpdateMode::All) => Some(Self::All),
+            Some(MachineUpdateMode::Canary) => canary.map(Self::Canary),
+            None => None,
+        };
+        selected.ok_or_else(|| format!("{SETTING} requires disabled, all, or a Sandbox ID"))
     }
 
+    // formal: no decision — Report the literal name of the selected rollout variant.
     pub fn mode(self) -> &'static str {
         match self {
             Self::Disabled => "disabled",
@@ -32,19 +42,25 @@ impl ManagedMachineUpdates {
         }
     }
 
+    // formal: blocked — Compare UUID identity and apply the proved inclusion rule. | startup_boundary::machine_update_modes_enforce_the_exact_canary
     pub fn includes(self, id: &SandboxId) -> bool {
         match self {
-            Self::Disabled => false,
-            Self::Canary(expected) => sandbox_uuid(id.as_str()) == Some(expected),
-            Self::All => true,
+            Self::Disabled => machine_update_includes(MachineUpdateMode::Disabled, false),
+            Self::Canary(expected) => machine_update_includes(
+                MachineUpdateMode::Canary,
+                sandbox_uuid(id.as_str()) == Some(expected),
+            ),
+            Self::All => machine_update_includes(MachineUpdateMode::All, false),
         }
     }
 }
 
+// formal: blocked — Convert the exact canary spelling to its UUID representation. | startup_boundary::machine_update_modes_enforce_the_exact_canary
 fn sandbox_uuid(value: &str) -> Option<Uuid> {
-    let suffix = value.strip_prefix("sbx_")?;
-    let id = Uuid::parse_str(suffix).ok()?;
-    (suffix == id.simple().to_string()).then_some(id)
+    if !canonical_canary_id(value.as_bytes()) {
+        return None;
+    }
+    Uuid::parse_str(&value[4..]).ok()
 }
 
 #[cfg(test)]

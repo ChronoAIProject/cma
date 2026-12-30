@@ -5,6 +5,7 @@
 pub mod background;
 mod background_decision;
 mod background_reservation;
+mod bundle_part;
 pub mod config;
 mod erasure_config;
 mod feature_validation;
@@ -16,6 +17,7 @@ mod migration_selection;
 mod producer_oauth_decision;
 pub mod producer_token;
 mod restart;
+mod startup_gate_decision;
 pub mod runtime_migration;
 pub mod telemetry;
 pub mod worker_supervision;

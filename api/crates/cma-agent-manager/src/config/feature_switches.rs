@@ -1,7 +1,12 @@
+use crate::bundle_part::bundle_part_number;
 use crate::feature_validation::{
     bundle_start, entry_refusal, pair_separator, strict_switch, BundleStart, EntryRefusal,
 };
-use std::collections::BTreeMap;
+use crate::startup_gate_decision::{
+    bundle_setting_kind, bundle_value, contains_switch_name, numbered_part_conflicts,
+    standalone_conflicts, BundleSettingKind,
+};
+use std::{borrow::Cow, collections::BTreeMap};
 
 const BUNDLE: &str = "CHRONO_FEATURE_SWITCHES";
 const PART_PREFIX: &str = "CHRONO_FEATURE_SWITCHES_";
@@ -189,6 +194,7 @@ const SUPPORTED: &[&str] = &[
     "CHRONO_WORK_RETRY_POLICY_ENABLED",
 ];
 
+// formal: blocked — Enumerate Unicode configuration names from the operating system. | startup_boundary::bundle_parts_keep_canonical_numbering_and_source_precedence
 pub fn env_names() -> impl Iterator<Item = String> {
     std::env::vars_os().filter_map(|(name, _)| name.into_string().ok())
 }
@@ -196,6 +202,7 @@ pub fn env_names() -> impl Iterator<Item = String> {
 /// Parse the original bundle and the numbered parts in ascending order. A
 /// standalone setting can override the original bundle. Numbered entries
 /// require one source per switch.
+// formal: blocked — Read bundle sources in order and apply the proved conflict rules to map entries. | startup_boundary::bundle_parts_keep_canonical_numbering_and_source_precedence
 pub fn with_bundle(
     mut lookup: impl FnMut(&str) -> Result<Option<String>, String>,
     names: impl IntoIterator<Item = String>,
@@ -211,14 +218,20 @@ pub fn with_bundle(
             continue;
         };
         for (key, value) in parse(&source, &raw, MAX_PART_BYTES)? {
-            if let Some((_, first)) = bundled.get(&key) {
+            let first = bundled.get(&key).map(|(_, source)| source);
+            if numbered_part_conflicts(first.is_some()) {
+                let first = first.expect("conflict has an earlier source");
                 return Err(format!("{key} appears in both {first} and {source}"));
             }
             bundled.insert(key, (value, source.clone()));
         }
     }
     for (key, (_, source)) in &bundled {
-        if source != BUNDLE && lookup(key)?.is_some() {
+        let numbered = source != BUNDLE;
+        // Base entries are resolved later by the returned lookup, which gives
+        // the standalone value precedence.
+        let standalone = numbered && lookup(key)?.is_some();
+        if standalone_conflicts(numbered, standalone) {
             return Err(format!(
                 "{key} appears in both {source} and standalone variable {key}"
             ));
@@ -229,10 +242,15 @@ pub fn with_bundle(
         bundled.remove(*key);
     }
     Ok(move |key: &str| {
-        Ok(lookup(key)?.or_else(|| bundled.get(key).map(|(value, _)| value.clone())))
+        let standalone = lookup(key)?.map(Cow::Owned);
+        let fallback = bundled
+            .get(key)
+            .map(|(value, _)| Cow::Borrowed(value.as_str()));
+        Ok(bundle_value(standalone, fallback).map(Cow::into_owned))
     })
 }
 
+// formal: blocked — Extract the part prefix and order names using the proved suffix parser. | startup_boundary::bundle_parts_keep_canonical_numbering_and_source_precedence
 fn numbered_parts(
     names: impl IntoIterator<Item = String>,
 ) -> Result<BTreeMap<u64, String>, String> {
@@ -241,18 +259,15 @@ fn numbered_parts(
         let Some(suffix) = name.strip_prefix(PART_PREFIX) else {
             continue;
         };
-        let number = suffix
-            .parse::<u64>()
-            .ok()
-            .filter(|number| *number > 0 && number.to_string() == suffix)
-            .ok_or_else(|| {
-                format!("{PART_PREFIX} requires a positive integer suffix without leading zeros")
-            })?;
+        let number = bundle_part_number(suffix.as_bytes()).ok_or_else(|| {
+            format!("{PART_PREFIX} requires a positive integer suffix without leading zeros")
+        })?;
         parts.insert(number, name);
     }
     Ok(parts)
 }
 
+// formal: blocked — Decode switch entries and apply proved refusal precedence to the resulting map. | feature_bundles_report_empty_unknown_invalid_and_duplicate_entries
 fn parse(source: &str, raw: &str, max_bytes: usize) -> Result<BTreeMap<String, String>, String> {
     let trimmed = if raw.len() <= max_bytes {
         raw.trim()
@@ -273,8 +288,15 @@ fn parse(source: &str, raw: &str, max_bytes: usize) -> Result<BTreeMap<String, S
         // An ASCII '=' cannot be part of a multibyte UTF-8 character.
         let name = entry[..separator].trim();
         let value = &entry[separator + 1..];
-        let string_setting = STRING_SETTINGS.contains(&name);
-        let boolean_setting = SUPPORTED.contains(&name) || RETIRED.contains(&name);
+        let is_text = contains_switch_name(name, STRING_SETTINGS);
+        let is_current = contains_switch_name(name, SUPPORTED);
+        let is_retired = !is_current && contains_switch_name(name, RETIRED);
+        let kind = bundle_setting_kind(is_text, is_current, is_retired);
+        let string_setting = matches!(kind, BundleSettingKind::String);
+        let boolean_setting = matches!(
+            kind,
+            BundleSettingKind::Boolean | BundleSettingKind::Retired
+        );
         let parsed = if string_setting {
             parse_string(value)
         } else if boolean_setting {
@@ -312,6 +334,7 @@ fn parse(source: &str, raw: &str, max_bytes: usize) -> Result<BTreeMap<String, S
     Ok(settings)
 }
 
+// formal: blocked — Decode an escaped JSON string and its delimiter using serde_json. | feature_bundles_report_empty_unknown_invalid_and_duplicate_entries
 fn parse_string(raw: &str) -> Option<(String, Option<&str>)> {
     let mut values = serde_json::Deserializer::from_str(raw).into_iter::<String>();
     let value = values.next()?.ok()?;

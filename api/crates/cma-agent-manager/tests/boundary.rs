@@ -746,6 +746,8 @@ fn launch_allowance_uses_the_operator_setting() {
 
 #[path = "cases/background_boundary.rs"]
 mod background_boundary;
+#[path = "cases/startup_boundary.rs"]
+mod startup_boundary;
 #[path = "cases/oauth_boundary.rs"]
 mod oauth_boundary;
 mod producer_token {
