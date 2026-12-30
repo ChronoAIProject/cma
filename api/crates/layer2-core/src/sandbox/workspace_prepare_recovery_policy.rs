@@ -30,8 +30,6 @@ pub trait WorkspaceRecoveryPolicy {
 }
 
 impl WorkspaceRecoveryPolicy for Workspace {
-    pub const INITIALIZATION_DISCARDED_CLASS: &str = "workspace_initialize_discarded";
-
     /// Settle the attempt with the result verified by its numbered operation.
 
     /// Read a previously accepted recovery for this actor and operation.
