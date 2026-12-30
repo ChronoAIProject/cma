@@ -4285,3 +4285,113 @@ fn token_refresh_outcome_boundary() {
         }
     );
 }
+
+#[test]
+fn quota_cli_requested_boundary() {
+    assert!(quota_cli_requested(Some("--document-quota-status")));
+    assert!(quota_cli_requested(Some("--document-quota-unknown")));
+    assert!(!quota_cli_requested(Some("prefix--document-quota-status")));
+    assert!(!quota_cli_requested(None));
+}
+
+#[test]
+fn quota_cli_plan_boundary() {
+    let activation = "f0e1d2c3-0405-0607-0809-101112131415";
+    assert_eq!(
+        quota_cli_plan(&["--document-quota-status"]),
+        Ok(QuotaCliPlan {
+            action: QuotaCliAction::Status,
+            dry_run: false
+        })
+    );
+    assert_eq!(
+        quota_cli_plan(&["--document-quota-prepare", activation]),
+        Ok(QuotaCliPlan {
+            action: QuotaCliAction::Prepare(activation),
+            dry_run: false
+        })
+    );
+    for (mode, apply) in [("--dry-run", false), ("--apply", true)] {
+        assert_eq!(
+            quota_cli_plan(&["--document-quota-install", "fixture.json", mode]),
+            Ok(QuotaCliPlan {
+                action: QuotaCliAction::Install {
+                    path: "fixture.json",
+                    apply
+                },
+                dry_run: !apply,
+            })
+        );
+    }
+    assert_eq!(
+        quota_cli_plan(&[
+            "--document-quota-bind-storage",
+            activation,
+            "inventory",
+            "namespace",
+            "--writers-drained"
+        ]),
+        Ok(QuotaCliPlan {
+            action: QuotaCliAction::Bind {
+                activation,
+                inventory: "inventory",
+                namespace: "namespace"
+            },
+            dry_run: false,
+        })
+    );
+    for arguments in [
+        &["--document-quota-install", "fixture.json"][..],
+        &[
+            "--document-quota-install",
+            "fixture.json",
+            "--apply",
+            "extra",
+        ][..],
+        &[
+            "--document-quota-bind-storage",
+            activation,
+            "inventory",
+            "namespace",
+        ][..],
+        &["--document-quota-prepare", "invalid"][..],
+    ] {
+        assert_eq!(
+            quota_cli_plan(arguments),
+            Err("unsupported document quota command; installation requires explicit --dry-run or --apply")
+        );
+    }
+}
+
+#[test]
+fn quota_cli_database_boundary() {
+    assert_eq!(quota_cli_database(&"a".repeat(63)), Ok(()));
+    assert_eq!(quota_cli_database(&"é".repeat(31)), Ok(()));
+    for name in [
+        "",
+        &"a".repeat(64),
+        &"é".repeat(32),
+        "a/b",
+        "a\\b",
+        "a.b",
+        "a\"b",
+        "a$b",
+        "a\0b",
+        "a\u{2003}b",
+    ] {
+        assert_eq!(quota_cli_database(name), Err("invalid database name"));
+    }
+}
+
+#[test]
+fn quota_cli_collection_boundary() {
+    let required = "cma_document_quotas";
+    assert_eq!(
+        quota_cli_collection(&["other".into(), required.into()], required),
+        Ok(())
+    );
+    assert_eq!(
+        quota_cli_collection(&["cma_document_quotas_old".into()], required),
+        Err("deploy compatible readers and initialize the quota collection first")
+    );
+}

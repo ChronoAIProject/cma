@@ -2043,4 +2043,58 @@ pub fn check_token_refresh_outcome() {
     let failed = token_refresh_outcome::<u64>(Err(Corrupt), 9, 0);
     assert(updated == (TokenRefresh::Replace { value: 17u64, generation: 10, failures: 0 }) && overflow == (TokenRefresh::Keep { error: Unavailable, failures: 5, delay_seconds: 30 }) && failed == (TokenRefresh::Keep { error: Corrupt, failures: 1, delay_seconds: 2 })); // checks token_refresh_outcome_result with check_token_refresh_outcome in token_refresh_outcome_boundary
 }
+
+pub fn check_quota_cli_requested(prefix: &str)
+    requires vstd::utf8::encode_utf8(prefix@) == b"--document-quota-"@,
+{
+    let matched = quota_cli_requested(Some(prefix));
+    let partial = quota_cli_requested(Some(""));
+    let absent = quota_cli_requested(None);
+    proof {
+        reveal_strlit("");
+        assert(vstd::utf8::encode_utf8(Seq::<char>::empty()).len() == 0) by (compute);
+    }
+    assert(matched && !partial && !absent); // checks quota_cli_requested_result with check_quota_cli_requested in quota_cli_requested_boundary
+}
+
+pub fn check_quota_cli_plan() {
+    let install = quota_cli_plan(&["--document-quota-install", "manifest", "--dry-run"]);
+    let bind = quota_cli_plan(&["--document-quota-bind-storage", "activation", "inventory", "namespace", "--writers-drained"]);
+    let missing_attestation = quota_cli_plan(&["--document-quota-bind-storage", "activation", "inventory", "namespace"]);
+    let implicit_install = quota_cli_plan(&["--document-quota-install", "manifest"]);
+    let ghost install_exact = match install {
+        Ok(QuotaCliPlan { action: QuotaCliAction::Install { path, apply }, dry_run }) =>
+            path@ == "manifest"@ && !apply && dry_run,
+        _ => false,
+    };
+    let ghost binding_exact = match bind {
+        Ok(QuotaCliPlan { action: QuotaCliAction::Bind { activation, inventory, namespace }, dry_run }) =>
+            activation@ == "activation"@ && inventory@ == "inventory"@
+            && namespace@ == "namespace"@ && !dry_run,
+        _ => false,
+    };
+    assert(install_exact && binding_exact && missing_attestation is Err && implicit_install is Err); // checks quota_cli_plan_result with check_quota_cli_plan in quota_cli_plan_boundary
+}
+
+pub fn check_quota_cli_database() {
+    proof {
+        reveal_strlit("a");
+        reveal_strlit("");
+        reveal_strlit(".");
+        assert("a"@ =~= seq!['a']);
+        assert(vstd::utf8::encode_utf8(seq!['a']).len() == 1) by (compute);
+        assert(vstd::utf8::encode_utf8(Seq::<char>::empty()).len() == 0) by (compute);
+        assert(!'a'.is_whitespace());
+    }
+    let valid = quota_cli_database("a");
+    let empty = quota_cli_database("");
+    let dot = quota_cli_database(".");
+    assert(valid == Ok(()) && empty == Err("invalid database name") && dot == Err("invalid database name")); // checks quota_cli_database_result with check_quota_cli_database in quota_cli_database_boundary
+}
+
+pub fn check_quota_cli_collection() {
+    let found = quota_cli_collection(&["unrelated".to_string(), "quota".to_string()], "quota");
+    let absent = quota_cli_collection(&["quota_copy".to_string()], "quota");
+    assert(found == Ok(()) && absent == Err("deploy compatible readers and initialize the quota collection first")); // checks quota_cli_collection_result with check_quota_cli_collection in quota_cli_collection_boundary
+}
 }

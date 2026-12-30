@@ -1,6 +1,6 @@
 use crate::{
     config::Config,
-    document_artifacts::ReclamationWorker,
+    composition::document_persistence::ReclamationWorker,
     document_storage::{maintenance::StorageMaintenance, StorageDocuments, UnavailableDocuments},
     store::MongoStores,
 };
