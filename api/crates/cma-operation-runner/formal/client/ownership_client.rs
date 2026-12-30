@@ -219,8 +219,8 @@ pub fn check_lifecycle_confirmation_extension(
     submitted: LifecycleClaimFrame<'_>, received: LifecycleClaimFrame<'_>, step: u64,
 ) {
     let answer = lifecycle_confirmation_valid(submitted, received, false, step);
-    let old = lease_facts(submitted.lease);
-    let new = lease_facts(received.lease);
+    let ghost old = lease_facts(submitted.lease);
+    let ghost new = lease_facts(received.lease);
     assert(answer ==> submitted.resource_id@ == received.resource_id@ && submitted.status@ == received.status@);
     assert(answer ==> old.3 == new.3 && old.7 == new.7);
     assert(answer ==> 0 <= new.5 as int - old.5 as int <= step as int);

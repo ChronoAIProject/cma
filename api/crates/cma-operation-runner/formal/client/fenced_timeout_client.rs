@@ -1,5 +1,5 @@
 use cma_operation_runner::fenced_timeout::*;
-use cma_sandbox_domain::lease::{MajorOpKind, OpExecPhase};
+use cma_sandbox_domain::lease::OpExecPhase;
 
 verus! {
 
