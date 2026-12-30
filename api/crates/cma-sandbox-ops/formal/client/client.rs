@@ -359,3 +359,4 @@ include!("workspace_config.rs");
 include!("inspection_park.rs");
 
 include!("retained_connection.rs");
+include!("workspace_observations.rs");

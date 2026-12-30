@@ -58,6 +58,8 @@ pub mod workspace_worker {
     pub mod config_rules;
     pub mod execution;
     pub mod execution_rules;
+    pub mod observation_rules;
+    pub mod observations;
     pub mod prepared;
     pub mod prepared_rules;
     pub mod workspace_settlement;

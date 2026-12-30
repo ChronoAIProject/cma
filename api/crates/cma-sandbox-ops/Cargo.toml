@@ -829,3 +829,26 @@ items = [
     "agent_worker::retained_connection_rules::retained_recovery_candidate_allowed",
     "agent_worker::retained_connection_rules::retained_recovery_receiver_matches",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify captured Workspace preparation failure observations and their publication."
+items = [
+    "workspace_worker::observation_rules",
+    "workspace_worker::observation_rules::WorkspaceObservationCapture",
+    "workspace_worker::observation_rules::WorkspaceObservationCapture::Observe",
+    "workspace_worker::observation_rules::WorkspaceObservationCapture::PassThrough",
+    "workspace_worker::observation_rules::WorkspaceObservationWrite",
+    "workspace_worker::observation_rules::WorkspaceObservationWrite::Disabled",
+    "workspace_worker::observation_rules::WorkspaceObservationWrite::FirstFailure",
+    "workspace_worker::observation_rules::WorkspaceObservationWrite::TerminalFailure",
+    "workspace_worker::observation_rules::workspace_observation_capture",
+    "workspace_worker::observation_rules::workspace_observation_claim_matches",
+    "workspace_worker::observation_rules::workspace_observation_or",
+    "workspace_worker::observation_rules::workspace_observation_write",
+    "workspace_worker::observations",
+    "workspace_worker::observations::INSPECTION_FAILURE",
+    "workspace_worker::observations::INVALID_RECEIPT",
+    "workspace_worker::observations::observe_prepare_rpc",
+    "workspace_worker::observations::rpc_failure_observation",
+]
