@@ -1,0 +1,5 @@
+--- a/src/discard.rs
++++ b/src/discard.rs
+@@ -41,1 +41,1 @@
+-        && saved.1 == inode.1
++        && saved.1 > 0

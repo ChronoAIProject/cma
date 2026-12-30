@@ -1,0 +1,5 @@
+--- a/src/discard.rs
++++ b/src/discard.rs
+@@ -474,1 +474,1 @@
+-    } else if index == 0 {
++    } else if index <= 1 {
