@@ -99,4 +99,18 @@ verus! {
             || (requested.controller_uid matches Some(uid) && uid@ == retained.controller_uid@);
         accepted == (current_allocation && predecessor && claim_fence && controller_fence)
     }
+
+    pub open spec fn pause_source_authority_rule(
+        retained: &RetainedPauseSource<'_>,
+        target: &PauseReplayTarget<'_>,
+        accepted: bool,
+    ) -> bool {
+        let same_runtime = (retained.runtime_id@, retained.home_identity@)
+            == (target.runtime_id@, target.home_identity@)
+            && (retained.boot_id matches Some(boot) && boot@ == target.boot_id@);
+        let same_generation = retained.binding_generation == Some(retained.generation_high_water)
+            && target.generation == retained.generation_high_water;
+        let same_image = retained.stored_image matches Some(image) && image@ == retained.runtime_image@;
+        accepted == (same_runtime && same_generation && same_image)
+    }
 }

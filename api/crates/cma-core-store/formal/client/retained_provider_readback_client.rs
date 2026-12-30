@@ -6,6 +6,9 @@ use cma_core_store::retained_provider_readback::rules::{
     ProviderPermit, RevivePublication, StoredCounter, UnlaunchedLossRollback,
 };
 use cma_core_store::retained_provider_readback::rules::{
+    pause_source_authority_matches, PauseReplayTarget, RetainedPauseSource,
+};
+use cma_core_store::retained_provider_readback::rules::{
     revive_source_authority_matches, ProviderClaimVersion, RetainedReviveSource, ReviveAllocation,
 };
 use vstd::prelude::*;
@@ -231,5 +234,35 @@ verus! {
             && (requested.controller_uid is None
                 || (requested.controller_uid matches Some(uid) && uid@ == retained.controller_uid@));
         assert(accepted == authority && exact && !wrong_version); // checks revive_source_authority_rule as retained_revive_source_authority with retained_provider_readback_client::check_revive_source_authority in retained_provider_readback::revive_source_requires_exact_retained_provider_authority
+    }
+
+    pub fn check_pause_source_authority(
+        retained: &RetainedPauseSource<'_>,
+        target: &PauseReplayTarget<'_>,
+    ) {
+        proof {
+            reveal_strlit("boot");
+            reveal_strlit("replacement");
+        }
+        let stopped = RetainedPauseSource {
+            runtime_id: "runtime", boot_id: Some("boot"), home_identity: "home",
+            binding_generation: Some(7), generation_high_water: 7,
+            runtime_image: "image", stored_image: Some("image"),
+        };
+        let request = PauseReplayTarget {
+            runtime_id: "runtime", boot_id: "boot", home_identity: "home", generation: 7,
+        };
+        let accepted = pause_source_authority_matches(retained, target);
+        let exact = pause_source_authority_matches(&stopped, &request);
+        let replacement = pause_source_authority_matches(
+            &stopped, &PauseReplayTarget { boot_id: "replacement", ..request },
+        );
+        let ghost same_source = retained.runtime_id@ == target.runtime_id@
+            && (retained.boot_id matches Some(boot) && boot@ == target.boot_id@)
+            && retained.home_identity@ == target.home_identity@
+            && retained.binding_generation == Some(target.generation)
+            && retained.generation_high_water == target.generation
+            && (retained.stored_image matches Some(image) && image@ == retained.runtime_image@);
+        assert(accepted == same_source && exact && !replacement); // checks pause_source_authority_rule as retained_pause_source_authority with retained_provider_readback_client::check_pause_source_authority in retained_provider_readback::pause_source_requires_exact_retained_provider_authority
     }
 }

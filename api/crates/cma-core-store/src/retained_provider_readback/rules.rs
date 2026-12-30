@@ -254,3 +254,36 @@ pub fn revive_source_authority_matches(
         && claim_matches
         && controller_matches
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct RetainedPauseSource<'a> {
+    pub runtime_id: &'a str,
+    pub boot_id: Option<&'a str>,
+    pub home_identity: &'a str,
+    pub binding_generation: Option<u64>,
+    pub generation_high_water: u64,
+    pub runtime_image: &'a str,
+    pub stored_image: Option<&'a str>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct PauseReplayTarget<'a> {
+    pub runtime_id: &'a str,
+    pub boot_id: &'a str,
+    pub home_identity: &'a str,
+    pub generation: u64,
+}
+
+/// A Suspend permit can only be replayed for the retained runtime and its Home.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures pause_source_authority_rule(retained, target, accepted)))]
+pub fn pause_source_authority_matches(
+    retained: &RetainedPauseSource<'_>,
+    target: &PauseReplayTarget<'_>,
+) -> bool {
+    retained.runtime_id == target.runtime_id
+        && matches!(retained.boot_id, Some(boot) if boot == target.boot_id)
+        && retained.home_identity == target.home_identity
+        && retained.binding_generation == Some(target.generation)
+        && retained.generation_high_water == target.generation
+        && matches!(retained.stored_image, Some(image) if image == retained.runtime_image)
+}

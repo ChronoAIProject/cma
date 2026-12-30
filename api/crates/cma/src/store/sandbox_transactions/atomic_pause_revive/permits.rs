@@ -5,8 +5,8 @@ use cma_am_mongo_primitives::guarded::{
     check_fence, transition_with_fence_where, FenceCheck, TransitionOutcome,
 };
 use cma_core_store::retained_provider_readback::{
-    check_provider_permit, permit_action, provider_image_matches, read_forward_provider_permit,
-    ExpectedProviderPermit,
+    check_pause_provider_source, check_provider_permit, permit_action, provider_image_matches,
+    read_forward_provider_permit, ExpectedProviderPermit, PauseReplayTarget,
 };
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase, SandboxStatus};
 use layer2_core::sandbox::store::SandboxStoreError;
@@ -74,24 +74,16 @@ impl MongoSandboxStore {
         else {
             return Ok(None);
         };
-        let source = sandbox
-            .runtime
-            .as_ref()
-            .ok_or(SandboxStoreError::Conflict)?;
-        let home = sandbox
-            .retained_home_recovery()
-            .ok_or(SandboxStoreError::Conflict)?;
-        home.validate_for(&sandbox)
-            .map_err(|_| SandboxStoreError::Conflict)?;
-        if source.runtime_id != *runtime_id
-            || source.boot_id.as_ref() != Some(boot_id)
-            || home.home_identity != *home_identity
-            || Some(ctx.runtime_generation) != source.provision_generation
-            || sandbox.lifecycle.runtime_generation_high_water != ctx.runtime_generation
-            || !provider_image_matches(&row, &source.runtime_version)
-        {
-            return Err(SandboxStoreError::Conflict);
-        }
+        let source = check_pause_provider_source(
+            &sandbox,
+            &row,
+            &PauseReplayTarget {
+                runtime_id,
+                boot_id,
+                home_identity,
+                generation: ctx.runtime_generation,
+            },
+        )?;
         read_forward_permit(
             ctx,
             &sandbox,

@@ -14,13 +14,16 @@ use serde::{Deserialize, Serialize};
 pub mod rules;
 
 use rules::{
-    dispatched_loss_rollback_matches, loss_rollback_path, provider_permit_matches,
-    retained_provider_counters_match, revive_credential_generation_matches,
-    revive_publication_matches, revive_source_authority_matches, unlaunched_loss_rollback_matches,
-    DispatchedLossRollback, ExpectedRevivePublication, LossRollbackPath, PermitAction,
-    ProviderPermit, RetainedReviveSource, RevivePublication, StoredCounter, UnlaunchedLossRollback,
+    dispatched_loss_rollback_matches, loss_rollback_path, pause_source_authority_matches,
+    provider_permit_matches, retained_provider_counters_match,
+    revive_credential_generation_matches, revive_publication_matches,
+    revive_source_authority_matches, unlaunched_loss_rollback_matches, DispatchedLossRollback,
+    ExpectedRevivePublication, LossRollbackPath, PermitAction, ProviderPermit, RetainedPauseSource,
+    RetainedReviveSource, RevivePublication, StoredCounter, UnlaunchedLossRollback,
 };
-pub use rules::{ExpectedProviderPermit, ProviderClaimVersion, ReviveAllocation};
+pub use rules::{
+    ExpectedProviderPermit, PauseReplayTarget, ProviderClaimVersion, ReviveAllocation,
+};
 
 /// The boot and payload that are authorized to receive one retained reopen.
 /// A renewed lease can repeat this dispatch. A replacement boot cannot.
@@ -261,6 +264,37 @@ pub fn verified_revive_source<'a>(
         .as_deref()
         .filter(|source| provider_image_matches(row, &source.runtime_version))
         .ok_or(SandboxStoreError::RetainedRuntimeUnverified)
+}
+
+/// Return the Pause source only when the durable Home and runtime match the request.
+// formal: blocked — Read and validate Home before matching the retained runtime. | BSON and Sandbox aggregate validation | retained_provider_readback::pause_source_requires_exact_retained_provider_authority
+pub fn check_pause_provider_source<'a>(
+    sandbox: &'a Sandbox,
+    row: &Document,
+    target: &PauseReplayTarget<'_>,
+) -> Result<&'a RuntimeBinding, SandboxStoreError> {
+    let source = sandbox
+        .runtime
+        .as_ref()
+        .ok_or(SandboxStoreError::Conflict)?;
+    let home = sandbox
+        .retained_home_recovery()
+        .ok_or(SandboxStoreError::Conflict)?;
+    home.validate_for(sandbox)
+        .map_err(|_| SandboxStoreError::Conflict)?;
+    let retained = RetainedPauseSource {
+        runtime_id: &source.runtime_id,
+        boot_id: source.boot_id.as_deref(),
+        home_identity: &home.home_identity,
+        binding_generation: source.provision_generation,
+        generation_high_water: sandbox.lifecycle.runtime_generation_high_water,
+        runtime_image: &source.runtime_version,
+        stored_image: row.get_str("runtime_image").ok(),
+    };
+    if !pause_source_authority_matches(&retained, target) {
+        return Err(SandboxStoreError::Conflict);
+    }
+    Ok(source)
 }
 
 /// Check the retained provider source after reading the exact admitted operation.
