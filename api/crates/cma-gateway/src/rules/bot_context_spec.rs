@@ -34,4 +34,27 @@ pub open spec fn context_redelivery_rule(
     !result <==> (!channel || !conversation || !activity)
 }
 
+pub open spec fn context_insert_action_rule(
+    inserted: Result<(), bool>, result: ContextInsertAction,
+) -> bool {
+    ((result is ReadExisting) <==> inserted == Err(true))
+        && ((result is Retained) <==> inserted is Ok)
+}
+
+pub open spec fn context_duplicate_readback_rule(immutable_match: Option<bool>, result: bool) -> bool {
+    result <==> immutable_match == Some(true)
+}
+
+pub open spec fn context_lookup_rule(id: &str, observed_millis: i64, result: LiveContextLookup) -> bool {
+    (result.identity_field@, result.id@) == ("_id"@, id@)
+        && (result.expiry_field@, result.expiry_operator@, result.observed_millis)
+            == ("expires_at"@, "$gt"@, observed_millis)
+}
+
+pub open spec fn context_key_input_rule(
+    binding: &str, conversation: &str, event: &str, result: (&str, &str, &str),
+) -> bool {
+    (result.0@, result.1@, result.2@) == (binding@, conversation@, event@)
+}
+
 }

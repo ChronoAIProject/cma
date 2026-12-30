@@ -6,8 +6,8 @@ use cma_gateway::bot_setup::{is_connection_notification, setup_input};
 #[path = "gateway_test_fixture.rs"]
 mod gateway_test_fixture;
 use crate::store::{
-    mongo::bot_setup_contexts::{self, MongoBotSetupContextStore},
     bot_setups::MongoBotSetupStore,
+    mongo::bot_setup_contexts::{self, MongoBotSetupContextStore},
     AuthEncryptionKey,
 };
 use axum::{
@@ -485,6 +485,46 @@ async fn fresh_father_event_reaches_login_with_verified_durable_context_without_
         .unwrap();
     assert!(!format!("{raw:?}").contains(&"x".repeat(100)));
     assert!(!format!("{raw:?}").contains(reference.as_str()));
+    let fixture = json!({
+        "channel_id": "fixture-channel",
+        "conversation_id": "fixture-chat",
+        "activity": {"event_id": "fixture-event"},
+    });
+    reopened
+        .retain(
+            "fixture-binding",
+            "fixture-chat",
+            "fixture-event",
+            expiry,
+            &fixture,
+        )
+        .await
+        .unwrap();
+    let fixed_id = "153e54a856aa954a297aaceb562da6631375dee2e2a2d2ee0b6d6505cb923b21";
+    let row = records
+        .find_one(mongodb::bson::doc! {"_id": fixed_id})
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        row.get_datetime("expires_at").unwrap().timestamp_millis(),
+        expiry * 1000
+    );
+    assert_eq!(
+        reopened
+            .get("fixture-binding", "fixture-chat", "fixture-event")
+            .await
+            .unwrap(),
+        Some(fixture),
+    );
+    assert_eq!(
+        reopened
+            .get("fixture-chat", "fixture-binding", "fixture-event")
+            .await
+            .unwrap(),
+        None,
+    );
+
     gateway_task.abort();
     cma_task.abort();
     provider_task.abort();

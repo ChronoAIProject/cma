@@ -54,4 +54,42 @@ pub fn check_context_redelivery(channel: bool, conversation: bool, activity: boo
     assert((actual == (channel && conversation && activity)) && valid && !wrong_channel && !wrong_conversation && !wrong_activity); // checks context_redelivery_rule with bot_context_cases::check_context_redelivery in bot_setup::bot_context_redelivery_preserves_immutable_fields
 }
 
+pub fn check_context_insert_action(inserted: Result<(), bool>) {
+    let actual = context_insert_action(inserted);
+    let succeeded = context_insert_action(Ok(()));
+    let duplicate = context_insert_action(Err(true));
+    let failed = context_insert_action(Err(false));
+    assert((match inserted {
+        Ok(()) => actual is Retained,
+        Err(duplicate) => if duplicate { actual is ReadExisting } else { actual is Unavailable },
+    }) && succeeded is Retained && duplicate is ReadExisting && failed is Unavailable); // checks context_insert_action_rule with bot_context_cases::check_context_insert_action in bot_setup::bot_context_redelivery_preserves_immutable_fields
+}
+
+pub fn check_context_duplicate_readback(retained: Option<bool>) {
+    let actual = context_duplicate_readback(retained);
+    let exact = context_duplicate_readback(Some(true));
+    let changed = context_duplicate_readback(Some(false));
+    let missing = context_duplicate_readback(None);
+    assert(actual == (retained == Some(true)) && exact && !changed && !missing); // checks context_duplicate_readback_rule with bot_context_cases::check_context_duplicate_readback in bot_setup::bot_context_redelivery_preserves_immutable_fields
+}
+
+pub fn check_context_lookup(id: &str, now: i64) {
+    let actual = context_lookup(id, now);
+    let live = context_lookup("a-context", 1700);
+    let other = context_lookup("other-context", 0);
+    assert(actual.identity_field@ == "_id"@ && actual.id@ == id@
+        && actual.expiry_field@ == "expires_at"@ && actual.expiry_operator@ == "$gt"@
+        && actual.observed_millis == now && live.id@ == "a-context"@ && live.observed_millis == 1700
+        && other.id@ != live.id@ && other.observed_millis == 0); // checks context_lookup_rule with bot_context_cases::check_context_lookup in bot_setup::bot_context_store_pins_ttl_schema_and_identity
+}
+
+pub fn check_context_key_input(binding: &str, conversation: &str, event: &str) {
+    let (b, c, e) = context_key_input(binding, conversation, event);
+    let exact = context_key_input("binding", "chat", "message");
+    let swapped = context_key_input("chat", "binding", "message");
+    assert(b@ == binding@ && c@ == conversation@ && e@ == event@
+        && exact.0@ == "binding"@ && exact.1@ == "chat"@ && exact.2@ == "message"@
+        && exact.0@ != swapped.0@ && exact.1@ != swapped.1@); // checks context_key_input_rule with bot_context_cases::check_context_key_input in bot_setup::bot_context_store_pins_ttl_schema_and_identity
+}
+
 }

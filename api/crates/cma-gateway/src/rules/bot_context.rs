@@ -49,3 +49,58 @@ pub fn context_payload_matches(
 pub fn retained_fields_match(channel: bool, conversation: bool, activity: bool) -> bool {
     channel && conversation && activity
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ContextInsertAction {
+    Retained,
+    ReadExisting,
+    Unavailable,
+}
+
+/// A duplicate write is the only insert outcome that calls the readback.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures context_insert_action_rule(inserted, result)))]
+pub fn context_insert_action(inserted: Result<(), bool>) -> ContextInsertAction {
+    match inserted {
+        Ok(()) => ContextInsertAction::Retained,
+        Err(true) => ContextInsertAction::ReadExisting,
+        Err(false) => ContextInsertAction::Unavailable,
+    }
+}
+
+/// A duplicate write can succeed only if a live, identical event is retained.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures context_duplicate_readback_rule(immutable_match, result)))]
+pub fn context_duplicate_readback(immutable_match: Option<bool>) -> bool {
+    matches!(immutable_match, Some(true))
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct LiveContextLookup<'a> {
+    pub identity_field: &'static str,
+    pub id: &'a str,
+    pub expiry_field: &'static str,
+    pub expiry_operator: &'static str,
+    pub observed_millis: i64,
+}
+
+/// Read the exact context ID only while its expiry is strictly after the observed clock.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures context_lookup_rule(id, observed_millis, result)))]
+pub fn context_lookup(id: &str, observed_millis: i64) -> LiveContextLookup<'_> {
+    LiveContextLookup {
+        identity_field: "_id",
+        id,
+        expiry_field: "expires_at",
+        expiry_operator: "$gt",
+        observed_millis,
+    }
+}
+
+/// Preserve the three ordered strings that Serde frames as a JSON array.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures context_key_input_rule(binding, conversation, event, result)))]
+pub fn context_key_input<'a>(
+    binding: &'a str,
+    conversation: &'a str,
+    event: &'a str,
+) -> (&'a str, &'a str, &'a str) {
+    (binding, conversation, event)
+}

@@ -1,13 +1,14 @@
 //! Encrypted, immutable Father activities retained independently of model commands.
 use super::ContextStore;
 use crate::rules::bot_context::{
-    context_header_matches, context_is_future, context_payload_matches, expiration_milliseconds,
-    retained_fields_match,
+    context_duplicate_readback, context_header_matches, context_insert_action, context_is_future,
+    context_key_input, context_lookup, context_payload_matches, expiration_milliseconds,
+    retained_fields_match, ContextInsertAction,
 };
 use cma_kit_mongo::{majority_collection, transactions::is_duplicate_key};
 use layer2_core::{bots::BotError, StoreError};
 use mongodb::{
-    bson::{doc, DateTime},
+    bson::{doc, DateTime, Document as BsonDocument},
     options::IndexOptions,
     Collection, Database, IndexModel,
 };
@@ -62,7 +63,7 @@ impl<C: ContextCipher> MongoBotSetupContextStore<C> {
         }
     }
 
-    // Proof open — Apply the immutable store effect, retaining the existing duplicate-key readback and driver refusals.
+    // formal: blocked — Insert the sealed context or check the retained copy. | MongoDB insert and duplicate classification, BSON clock, ContextCipher and serde_json | rules::bot_context::{context_insert_action, context_duplicate_readback, expiration_milliseconds, context_is_future, retained_fields_match} prove the write disposition, duplicate readback and expiry. | bot_setup::bot_context_redelivery_preserves_immutable_fields
     pub async fn retain(
         &self,
         binding: &str,
@@ -85,25 +86,29 @@ impl<C: ContextCipher> MongoBotSetupContextStore<C> {
             expires_at: DateTime::from_millis(expires_at),
             document_schema_version: self.schema_version,
         };
-        match self.records.insert_one(&row).await {
-            Ok(_) => Ok(()),
-            Err(error) if is_duplicate_key(&error) => {
-                let retained = self
-                    .get(binding, conversation, event)
-                    .await?
-                    .ok_or(BotError::Conflict)?;
+        let inserted = self.records.insert_one(&row).await;
+        match context_insert_action(
+            inserted
+                .map(|_| ())
+                .map_err(|error| is_duplicate_key(&error)),
+        ) {
+            ContextInsertAction::Retained => Ok(()),
+            ContextInsertAction::ReadExisting => {
+                let retained = self.get(binding, conversation, event).await?;
                 // Redelivery can carry a newly sealed reply reference, but the
                 // authenticated event identity and full original activity cannot change.
-                if !same_redelivery(&retained, context) {
+                if !context_duplicate_readback(
+                    retained.as_ref().map(|row| same_redelivery(row, context)),
+                ) {
                     return Err(BotError::Conflict);
                 }
                 Ok(())
             }
-            Err(_) => Err(BotError::Unavailable),
+            ContextInsertAction::Unavailable => Err(BotError::Unavailable),
         }
     }
 
-    // Proof open — Read only live rows, check the index evidence and open the supplied typed envelope before validating the retained fields.
+    // formal: blocked — Read and authenticate the live row. | MongoDB find_one, BSON clock, ContextCipher and serde_json | rules::bot_context::{context_lookup, context_header_matches, context_payload_matches} prove the key, exclusive expiry selector and exact retained identity. | bot_setup::bot_context_store_pins_ttl_schema_and_identity
     pub async fn get(
         &self,
         binding: &str,
@@ -111,9 +116,18 @@ impl<C: ContextCipher> MongoBotSetupContextStore<C> {
         event: &str,
     ) -> Result<Option<Value>, BotError> {
         let id = context_id(binding, conversation, event)?;
+        let lookup = context_lookup(&id, DateTime::now().timestamp_millis());
+        let mut expiry = BsonDocument::new();
+        expiry.insert(
+            lookup.expiry_operator,
+            DateTime::from_millis(lookup.observed_millis),
+        );
+        let mut filter = BsonDocument::new();
+        filter.insert(lookup.identity_field, lookup.id);
+        filter.insert(lookup.expiry_field, expiry);
         let Some(row) = self
             .records
-            .find_one(doc! {"_id": &id,"expires_at":{"$gt":DateTime::now()}})
+            .find_one(filter)
             .await
             .map_err(|_| BotError::Unavailable)?
         else {
@@ -140,9 +154,9 @@ impl<C: ContextCipher> MongoBotSetupContextStore<C> {
     }
 }
 
-// Proof open — Keep the exact domain serialization framing before invoking the existing digest.
+// formal: blocked — Derive the store key from the existing canonical encoding. | serde_json canonical serialization and the existing digest call | rules::bot_context::context_key_input proves the exact ordered binding, conversation and event tuple. | bot_setup::bot_context_store_pins_ttl_schema_and_identity
 fn context_id(binding: &str, conversation: &str, event: &str) -> Result<String, BotError> {
-    layer2_core::profiles::content_digest(&(binding, conversation, event))
+    layer2_core::profiles::content_digest(&context_key_input(binding, conversation, event))
         .map_err(|_| BotError::Unavailable)
 }
 

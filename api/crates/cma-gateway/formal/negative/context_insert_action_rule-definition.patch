@@ -1,0 +1,9 @@
+--- a/src/rules/bot_context_spec.rs
++++ b/src/rules/bot_context_spec.rs
+@@ -38,5 +38,5 @@
+     inserted: Result<(), bool>, result: ContextInsertAction,
+ ) -> bool {
+-    ((result is ReadExisting) <==> inserted == Err(true))
++    ((result is ReadExisting) ==> inserted == Err(true))
+         && ((result is Retained) <==> inserted is Ok)
+ }

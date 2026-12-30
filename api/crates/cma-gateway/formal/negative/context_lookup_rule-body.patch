@@ -1,0 +1,9 @@
+--- a/src/rules/bot_context.rs
++++ b/src/rules/bot_context.rs
+@@ -91,5 +91,5 @@
+         id,
+         expiry_field: "expires_at",
+-        expiry_operator: "$gt",
++        expiry_operator: "$gte",
+         observed_millis,
+     }
