@@ -86,3 +86,66 @@ pub fn suggestion_document_coordinates(
         },
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ParentFenceRefusal {
+    InvalidRevision,
+    MissingGeneration,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ParentFencePredicate<'a, D> {
+    Text(&'a str),
+    Revision(i64),
+    Schema(D),
+    Exists(bool),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ParentFencePlan<'a, D> {
+    pub sandbox: &'a str,
+    pub generation: u64,
+    pub predicate: [(&'static str, ParentFencePredicate<'a, D>); 10],
+    pub increment_field: &'static str,
+    pub increment: i64,
+}
+
+// Rule — Fence the active parent at its captured revision and generation before completing a suggestion.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures suggestion_parent_fence_rule(sandbox, owner, revision, generation, versions, result)))]
+pub fn suggestion_parent_fence<'a, D>(
+    sandbox: &'a str,
+    owner: &'a str,
+    revision: u64,
+    generation: Option<u64>,
+    versions: D,
+) -> Result<ParentFencePlan<'a, D>, ParentFenceRefusal> {
+    use ParentFencePredicate::{Exists, Revision, Schema, Text};
+
+    if revision > i64::MAX as u64 {
+        return Err(ParentFenceRefusal::InvalidRevision);
+    }
+    let Some(generation) = generation else {
+        return Err(ParentFenceRefusal::MissingGeneration);
+    };
+    let revision = revision as i64;
+    Ok(ParentFencePlan {
+        sandbox,
+        generation,
+        predicate: [
+            ("record.id", Text(sandbox)),
+            ("document_schema_version", Schema(versions)),
+            ("owner", Text(owner)),
+            ("record.owner", Text(owner)),
+            ("status", Text("active")),
+            ("record.status", Text("active")),
+            ("revision", Revision(revision)),
+            ("record.revision", Revision(revision)),
+            ("ledger_maintenance", Exists(false)),
+            ("channel_reuse_cleanup_execution", Exists(false)),
+        ],
+        increment_field: "suggestion_completion_fence",
+        increment: 1,
+    })
+}

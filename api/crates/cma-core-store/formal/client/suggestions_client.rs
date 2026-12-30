@@ -52,4 +52,42 @@ verus! {
         assert(created_at <= i64::MAX as u64 ==> actual.created_at_ms as int == created_at as int);
         assert(actual.deadline_ms.is_none() == deadline.is_none());
     }
+
+    fn parent_fence(sandbox: &str, owner: &str, revision: u64, generation: Option<u64>, versions: u64) {
+        let fixed = suggestion_parent_fence("sbx_one", "tenant", 9, Some(5u64), 17u64);
+        let Ok(fixed) = fixed else {
+            assert(false);
+            return;
+        };
+        assert(fixed.increment == 1); // checks suggestion_parent_fence_rule with suggestions_client::parent_fence in suggestions::parent_fence_preserves_the_ordered_guard_and_update
+        assert(fixed.increment_field@ == "suggestion_completion_fence"@);
+        assert(fixed.sandbox@ == "sbx_one"@ && fixed.generation == 5);
+        assert(fixed.predicate[0] == ("record.id", ParentFencePredicate::Text("sbx_one")));
+        assert(fixed.predicate[1] == ("document_schema_version", ParentFencePredicate::Schema(17u64)));
+        assert(fixed.predicate[2] == ("owner", ParentFencePredicate::Text("tenant")));
+        assert(fixed.predicate[3] == ("record.owner", ParentFencePredicate::Text("tenant")));
+        assert(fixed.predicate[4] == ("status", ParentFencePredicate::Text("active")));
+        assert(fixed.predicate[5] == ("record.status", ParentFencePredicate::Text("active")));
+        assert(fixed.predicate[6] == ("revision", ParentFencePredicate::Revision(9)));
+        assert(fixed.predicate[7] == ("record.revision", ParentFencePredicate::Revision(9)));
+        assert(fixed.predicate[8] == ("ledger_maintenance", ParentFencePredicate::Exists(false)));
+        assert(fixed.predicate[9] == ("channel_reuse_cleanup_execution", ParentFencePredicate::Exists(false)));
+
+        let overflow = suggestion_parent_fence("sbx_one", "tenant", i64::MAX as u64 + 1, None, 17u64);
+        assert(matches!(overflow, Err(ParentFenceRefusal::InvalidRevision)));
+        let missing = suggestion_parent_fence("sbx_one", "tenant", i64::MAX as u64, None, 17u64);
+        assert(matches!(missing, Err(ParentFenceRefusal::MissingGeneration)));
+
+        match suggestion_parent_fence(sandbox, owner, revision, generation, versions) {
+            Err(ParentFenceRefusal::InvalidRevision) => assert(revision > i64::MAX as u64),
+            Err(ParentFenceRefusal::MissingGeneration) => assert(revision <= i64::MAX as u64 && generation.is_none()),
+            Ok(plan) => {
+                assert(plan.sandbox@ == sandbox@ && generation == Some(plan.generation));
+                assert(revision <= i64::MAX as u64);
+                assert(plan.predicate[1].1 == ParentFencePredicate::Schema(versions));
+                assert(plan.predicate[2].1 == ParentFencePredicate::Text(owner));
+                assert(plan.predicate[6].1 == ParentFencePredicate::Revision(revision as i64));
+            },
+        }
+    }
 }
