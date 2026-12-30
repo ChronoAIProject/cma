@@ -32,7 +32,6 @@ pub(super) mod restart_publication;
 mod restart_receipt;
 pub(super) mod restart_teardown;
 pub(in crate::store) mod stop;
-#[path = "../../../cma-core-store/src/undispatched_control.rs"]
 pub(in crate::store) mod undispatched;
 pub(super) use restart::schedule_restart;
 pub(super) use restart_dispatch::{

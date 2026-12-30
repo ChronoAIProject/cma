@@ -1,0 +1,7 @@
+--- a/src/undispatched_control/rules.rs
++++ b/src/undispatched_control/rules.rs
+@@ -107,3 +107,3 @@
+         ControlStatus::Stopping if undispatched => PublicationPlan::Stop,
+-        ControlStatus::Deleting if paused && no_runtime => PublicationPlan::OfflineDelete,
++        ControlStatus::Deleting if paused && no_runtime && !undispatched => PublicationPlan::OfflineDelete,
+         ControlStatus::Deleting if undispatched => PublicationPlan::UndispatchedDelete,

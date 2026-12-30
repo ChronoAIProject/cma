@@ -1,0 +1,7 @@
+--- a/src/undispatched_control/rules.rs
++++ b/src/undispatched_control/rules.rs
+@@ -31,3 +31,3 @@
+ pub fn no_open(no_runtime_effects: bool, journal_is_empty: bool) -> bool {
+-    no_runtime_effects && journal_is_empty
++    journal_is_empty
+ }

@@ -1,0 +1,7 @@
+--- a/src/undispatched_control/rules_spec.rs
++++ b/src/undispatched_control/rules_spec.rs
+@@ -37,3 +37,3 @@
+     ) -> bool {
+-        let offline = paused && no_runtime;
++        let offline = paused && no_runtime && !undispatched;
+         &&& ((result == PublicationPlan::Stop) <==> (status == ControlStatus::Stopping && undispatched))

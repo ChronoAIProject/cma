@@ -1,0 +1,7 @@
+--- a/src/undispatched_control/rules.rs
++++ b/src/undispatched_control/rules.rs
+@@ -25,3 +25,3 @@
+ ) -> bool {
+-    no_original && no_recoveries && no_cleanup_time && no_order && persisted_empty
++    no_original && no_recoveries && no_cleanup_time && persisted_empty
+ }

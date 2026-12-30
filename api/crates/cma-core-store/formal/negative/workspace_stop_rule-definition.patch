@@ -1,0 +1,7 @@
+--- a/src/undispatched_control/rules_spec.rs
++++ b/src/undispatched_control/rules_spec.rs
+@@ -31,3 +31,3 @@
+         &&& ((result == StopGate::Allowed) <==> (state == WorkspaceState::Available))
+-        &&& ((result == StopGate::RequireUndispatched) <==> (state == WorkspaceState::Preparing && local_claim))
++        &&& ((result == StopGate::RequireUndispatched) <==> (state == WorkspaceState::Preparing))
+     }

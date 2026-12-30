@@ -1,0 +1,7 @@
+--- a/src/undispatched_control/rules_spec.rs
++++ b/src/undispatched_control/rules_spec.rs
+@@ -15,3 +15,3 @@
+     pub open spec fn undispatched_no_open_rule(no_runtime_effects: bool, journal_is_empty: bool) -> bool {
+-        !( !no_runtime_effects || !journal_is_empty )
++        journal_is_empty
+     }
