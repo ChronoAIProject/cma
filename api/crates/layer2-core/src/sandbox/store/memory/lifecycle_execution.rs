@@ -1,9 +1,19 @@
 use super::*;
 use crate::sandbox::store::{
     validate_checkpoint_mutation, validate_lifecycle_mutation, SandboxCheckpointMutation,
-    SandboxLifecycleExecutionStore, SandboxLifecycleMutation,
+    SandboxLifecycleAgentMutation, SandboxLifecycleExecutionStore, SandboxLifecycleMutation,
 };
-use cma_operation_runner::receiver::receiver_operation_expiry;
+use crate::sandbox::{lifecycle::MajorOpKind, AgentStatus};
+use cma_operation_runner::{
+    fenced_timeout::{
+        pause_rules::{
+            pause_publication_needs_current_custody, pause_restore_plan, ParkedAgent,
+            ParkedAgentRecord, PauseRestoreStep,
+        },
+        Confirmed, OperationContext, QuiescenceProof, RollbackCause,
+    },
+    receiver::receiver_operation_expiry,
+};
 
 #[async_trait]
 impl SandboxLifecycleExecutionStore for InMemorySandboxStore {
@@ -101,6 +111,156 @@ impl SandboxLifecycleExecutionStore for InMemorySandboxStore {
 }
 
 impl InMemorySandboxStore {
+    /// Restore only the Agents parked by this Pause, after its current owner
+    /// has closed Suspend dispatch and confirmed the original runtime ready.
+    // formal: open — Bind the exact rollback marker, parked cohort and live custody to this atomic store write.
+    pub fn publish_retained_pause_cancellation(
+        &self,
+        ctx: &OperationContext,
+        proof: &QuiescenceProof,
+        cause: RollbackCause,
+        at: &str,
+    ) -> Result<Confirmed<()>, SandboxStoreError> {
+        if ctx.lease.op_kind != MajorOpKind::PauseSandbox
+            || !cause.applies_to(ctx)
+            || !proof.matches(ctx)
+        {
+            return Ok(Confirmed::Superseded);
+        }
+        let mut state = self.lock();
+        let Some(current) = state.sandboxes.get(&ctx.sandbox_id) else {
+            return Ok(Confirmed::Superseded);
+        };
+        let Some(lease) = current.operation_lease() else {
+            return Ok(Confirmed::Superseded);
+        };
+        if lease.op_fence > ctx.lease.op_fence {
+            return Ok(Confirmed::StaleFence);
+        }
+        if !lease.renews(&ctx.lease) {
+            return Ok(Confirmed::Superseded);
+        }
+        if current.status == SandboxStatus::Active
+            && state
+                .pause_rollback_results
+                .get(&current.id)
+                .is_some_and(|(committed, reason)| {
+                    *reason == cause && committed.renews_receiver_operation(ctx)
+                })
+        {
+            return Ok(Confirmed::Replayed(()));
+        }
+        let Some(authority) = state.pause_authority.get(&current.id) else {
+            return Ok(Confirmed::Superseded);
+        };
+        let Some(lease) = authority.observed_lease(current) else {
+            return Ok(Confirmed::Superseded);
+        };
+        let mut observed = authority.context.clone();
+        observed.lease = lease.clone();
+        if current.status != SandboxStatus::Pausing
+            || authority.cause != Some(cause)
+            || !observed.renews_receiver_operation(ctx)
+        {
+            return Ok(Confirmed::Superseded);
+        }
+        let parking = state
+            .pause_parking
+            .get(&current.id)
+            .filter(|parking| {
+                parking.operation_id == lease.op_id
+                    && parking.originating_fence == lease.originating_fence()
+            })
+            .ok_or(SandboxStoreError::Conflict)?;
+        current
+            .retained_home_recovery()
+            .ok_or(SandboxStoreError::Conflict)?
+            .validate_for(current)
+            .map_err(|_| SandboxStoreError::Conflict)?;
+        if crate::seconds_from_rfc3339(at).is_none() {
+            return Err(SandboxStoreError::Conflict);
+        }
+
+        let mut next = current.clone();
+        next.lifecycle.home_recovery = None;
+        next.lifecycle.paused_notice = None;
+        next.transition(SandboxStatus::Active, at.to_owned(), None)
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        next.validate()
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        let mut candidate = state.clone();
+        save_record!(
+            candidate,
+            sandboxes,
+            current.id.clone(),
+            current.revision,
+            next
+        )?;
+        append_sandbox_event(
+            &mut candidate,
+            &current.id,
+            at.to_owned(),
+            SandboxEventKind::StatusChanged {
+                from: SandboxStatus::Pausing,
+                to: SandboxStatus::Active,
+            },
+        )?;
+        let records = parking
+            .agents
+            .iter()
+            .map(|(id, fence)| ParkedAgentRecord {
+                id: id.as_str(),
+                fence: *fence,
+                observed: state.agents.get(id).map(|row| ParkedAgent {
+                    id: row.id.as_str(),
+                    parent: row.sandbox_id.as_str(),
+                    owner: row.owner.as_str(),
+                    fence: row.operation_fence(),
+                    status: row.status,
+                    generation: row.conversation.runtime_generation,
+                    has_turn: row.conversation.active_turn.is_some(),
+                    has_timeout: row.conversation.turn_timeout.is_some(),
+                    row,
+                }),
+            })
+            .collect::<Vec<_>>();
+        let steps = pause_restore_plan(
+            current.id.as_str(),
+            current.owner.as_str(),
+            ctx.runtime_generation,
+            &records,
+        );
+        for step in steps {
+            let parked = match step {
+                PauseRestoreStep::Skip => continue,
+                PauseRestoreStep::Refuse => return Err(SandboxStoreError::Conflict),
+                PauseRestoreStep::Restore(row) => row,
+            };
+            let restored = restore_parked_agent(&state, parked, at)?;
+            write_lifecycle_agent(&mut candidate, restored, at)?;
+            append_sandbox_event(
+                &mut candidate,
+                &current.id,
+                at.to_owned(),
+                SandboxEventKind::AgentStatusChanged {
+                    agent_id: parked.id.clone(),
+                    from: AgentStatus::Paused,
+                    to: AgentStatus::Ready,
+                },
+            )?;
+        }
+        candidate
+            .pause_rollback_results
+            .insert(current.id.clone(), (observed, cause));
+        candidate.pause_parking.remove(&current.id);
+        candidate.pause_authority.remove(&current.id);
+        if !pause_lease_is_current(lease.observe())? {
+            return Ok(Confirmed::Superseded);
+        }
+        *state = candidate;
+        Ok(Confirmed::Applied(()))
+    }
+
     fn commit_lifecycle(
         &self,
         mutation: SandboxLifecycleMutation,
@@ -154,18 +314,20 @@ impl InMemorySandboxStore {
                 &mutation.appended_at,
             )?;
         }
-        let pause_lease = if current.status == SandboxStatus::Pausing
-            && mutation.sandbox.status == SandboxStatus::Paused
-        {
-            Some(
-                current
-                    .in_flight_operation()
-                    .ok_or(SandboxStoreError::Conflict)?
-                    .observe(),
-            )
-        } else {
-            None
-        };
+        let pause_lease =
+            if pause_publication_needs_current_custody(current.status, mutation.sandbox.status) {
+                Some(
+                    current
+                        .in_flight_operation()
+                        .ok_or(SandboxStoreError::Conflict)?
+                        .observe(),
+                )
+            } else {
+                None
+            };
+        let mut parking = (current.status == SandboxStatus::Active
+            && mutation.sandbox.status == SandboxStatus::Pausing)
+            .then(Vec::new);
         let mut candidate = state.clone();
         save_record!(
             candidate,
@@ -174,38 +336,22 @@ impl InMemorySandboxStore {
             mutation.guard.expected_revision,
             mutation.sandbox
         )?;
-        for change in mutation.agents {
-            let id = change.agent.id.clone();
-            if let Some(checkpoint) =
-                candidate
-                    .agent_message_checkpoints
-                    .get(&id)
-                    .and_then(|checkpoint| {
-                        candidate
-                            .agents
-                            .get(&id)
-                            .and_then(|current| checkpoint.advance(current, &change.agent))
-                    })
-            {
-                candidate
-                    .agent_message_checkpoints
-                    .insert(id.clone(), checkpoint);
+        for mut change in mutation.agents {
+            if let Some(agents) = &mut parking {
+                let id = &change.agent.id;
+                let previous = state.agents.get(id).ok_or(SandboxStoreError::NotFound)?;
+                if previous.status != AgentStatus::Paused
+                    && change.agent.status == AgentStatus::Paused
+                {
+                    let fence = previous
+                        .operation_fence()
+                        .checked_add(1)
+                        .ok_or(SandboxStoreError::Conflict)?;
+                    change.agent.hydrate_operation_fence(fence);
+                    agents.push((previous.id.clone(), fence));
+                }
             }
-            save_record!(
-                candidate,
-                agents,
-                id.clone(),
-                change.expected_revision,
-                change.agent
-            )?;
-            for kind in change.logs {
-                append_lifecycle_agent_log(
-                    &mut candidate,
-                    &id,
-                    mutation.appended_at.clone(),
-                    kind,
-                )?;
-            }
+            write_lifecycle_agent(&mut candidate, change, &mutation.appended_at)?;
         }
         for event in mutation.events {
             append_sandbox_event(
@@ -215,23 +361,95 @@ impl InMemorySandboxStore {
                 event,
             )?;
         }
+        let id = mutation.guard.sandbox_id;
+        if let Some(mut agents) = parking {
+            agents.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+            super::transactions::pause_parking::record_admission(&mut candidate, &id, agents)?;
+        }
         if let Some(lease) = pause_lease {
             // The event time can predate publication. Check custody at the
             // actual write, with the mutex still held.
-            let now_ms = std::time::UNIX_EPOCH
-                .elapsed()
-                .ok()
-                .and_then(|elapsed| i64::try_from(elapsed.as_millis()).ok())
-                .ok_or(SandboxStoreError::Conflict)?;
-            if receiver_operation_expiry(lease.phase, lease.until_ms, lease.deadline_ms, now_ms)
-                .is_none()
-            {
+            candidate.pause_parking.remove(&id);
+            candidate.pause_authority.remove(&id);
+            if !pause_lease_is_current(lease)? {
                 return Err(SandboxStoreError::Conflict);
             }
         }
         *state = candidate;
         Ok(())
     }
+}
+
+// formal: core — Observe wall time under the store mutex and use the verified phase-specific expiry. | receiver_operation_expiry
+fn pause_lease_is_current(
+    lease: cma_sandbox_domain::lease::LeaseObservation<'_>,
+) -> Result<bool, SandboxStoreError> {
+    let now_ms = super::transactions::store_clock_ms().map_err(|_| SandboxStoreError::Conflict)?;
+    Ok(receiver_operation_expiry(lease.phase, lease.until_ms, lease.deadline_ms, now_ms).is_some())
+}
+
+// formal: open — Preserve the exact prior log tail and append one gap-free status log.
+fn restore_parked_agent(
+    state: &State,
+    parked: &Agent,
+    at: &str,
+) -> Result<SandboxLifecycleAgentMutation, SandboxStoreError> {
+    let tail = super::maintenance::newest_agent_log(state, parked)?.map_or(0, |entry| entry.seq);
+    if tail != parked.conversation.last_seq {
+        return Err(SandboxStoreError::SequenceConflict);
+    }
+    let mut agent = parked.clone();
+    agent
+        .transition(AgentStatus::Ready, at.to_owned(), None)
+        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+    agent.conversation.last_seq = tail
+        .checked_add(1)
+        .ok_or(SandboxStoreError::SequenceConflict)?;
+    agent
+        .validate_conversation()
+        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+    Ok(SandboxLifecycleAgentMutation {
+        expected_revision: parked.revision,
+        agent,
+        logs: vec![AgentLogKind::StatusChanged {
+            from: AgentStatus::Paused,
+            to: AgentStatus::Ready,
+        }],
+    })
+}
+
+// formal: blocked — Apply the validated Agent revision and gap-free logs in the staged memory transaction. | In-memory state and event journal
+fn write_lifecycle_agent(
+    candidate: &mut State,
+    change: SandboxLifecycleAgentMutation,
+    at: &str,
+) -> Result<(), SandboxStoreError> {
+    let id = change.agent.id.clone();
+    if let Some(checkpoint) = candidate
+        .agent_message_checkpoints
+        .get(&id)
+        .and_then(|checkpoint| {
+            candidate
+                .agents
+                .get(&id)
+                .and_then(|current| checkpoint.advance(current, &change.agent))
+        })
+    {
+        candidate
+            .agent_message_checkpoints
+            .insert(id.clone(), checkpoint);
+    }
+    save_record!(
+        candidate,
+        agents,
+        id.clone(),
+        change.expected_revision,
+        change.agent
+    )?;
+    for kind in change.logs {
+        append_lifecycle_agent_log(candidate, &id, at.to_owned(), kind)?;
+    }
+    Ok(())
 }
 
 fn sandbox_agent_rows(state: &State, sandbox_id: &SandboxId) -> Vec<Agent> {

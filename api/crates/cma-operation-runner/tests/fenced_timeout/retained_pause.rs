@@ -10,6 +10,192 @@ use cma_sandbox_domain::{
     status::{AgentStatus, SandboxStatus},
 };
 
+#[test]
+fn rollback_restores_only_the_exact_still_parked_agent() {
+    use cma_operation_runner::fenced_timeout::pause_rules::{
+        pause_restore_step, ParkedAgent, ParkedAgentRecord, PauseRestoreStep,
+    };
+
+    for (id, parent, owner, fence, status, generation, turn, timeout, expected) in [
+        (
+            "agent",
+            "parent",
+            "owner",
+            8,
+            AgentStatus::Paused,
+            Some(4),
+            false,
+            false,
+            "restore",
+        ),
+        (
+            "agent",
+            "parent",
+            "owner",
+            8,
+            AgentStatus::Ready,
+            Some(4),
+            false,
+            false,
+            "skip",
+        ),
+        (
+            "agent",
+            "parent",
+            "owner",
+            9,
+            AgentStatus::Paused,
+            Some(4),
+            false,
+            false,
+            "skip",
+        ),
+        (
+            "foreign",
+            "parent",
+            "owner",
+            8,
+            AgentStatus::Paused,
+            Some(4),
+            false,
+            false,
+            "refuse",
+        ),
+        (
+            "agent",
+            "foreign",
+            "owner",
+            8,
+            AgentStatus::Paused,
+            Some(4),
+            false,
+            false,
+            "refuse",
+        ),
+        (
+            "agent",
+            "parent",
+            "foreign",
+            8,
+            AgentStatus::Paused,
+            Some(4),
+            false,
+            false,
+            "refuse",
+        ),
+        (
+            "agent",
+            "parent",
+            "owner",
+            8,
+            AgentStatus::Paused,
+            Some(5),
+            false,
+            false,
+            "refuse",
+        ),
+        (
+            "agent",
+            "parent",
+            "owner",
+            8,
+            AgentStatus::Paused,
+            Some(4),
+            true,
+            false,
+            "refuse",
+        ),
+        (
+            "agent",
+            "parent",
+            "owner",
+            8,
+            AgentStatus::Paused,
+            Some(4),
+            false,
+            true,
+            "refuse",
+        ),
+    ] {
+        let record = ParkedAgentRecord {
+            id: "agent",
+            fence: 8,
+            observed: Some(ParkedAgent {
+                id,
+                parent,
+                owner,
+                fence,
+                status,
+                generation,
+                has_turn: turn,
+                has_timeout: timeout,
+                row: &47,
+            }),
+        };
+        let outcome = pause_restore_step("parent", "owner", 4, &record);
+        assert!(matches!(
+            (expected, outcome),
+            ("restore", PauseRestoreStep::Restore(&47))
+                | ("skip", PauseRestoreStep::Skip)
+                | ("refuse", PauseRestoreStep::Refuse)
+        ));
+    }
+}
+
+#[test]
+fn rollback_plan_preserves_all_recorded_positions() {
+    use cma_operation_runner::fenced_timeout::pause_rules::{
+        pause_restore_plan, ParkedAgent, ParkedAgentRecord, PauseRestoreStep,
+    };
+
+    let rows = [
+        ParkedAgentRecord {
+            id: "first",
+            fence: 1,
+            observed: Some(ParkedAgent {
+                id: "first",
+                parent: "parent",
+                owner: "owner",
+                fence: 1,
+                status: AgentStatus::Paused,
+                generation: Some(4),
+                has_turn: false,
+                has_timeout: false,
+                row: &41,
+            }),
+        },
+        ParkedAgentRecord {
+            id: "missing",
+            fence: 2,
+            observed: None,
+        },
+        ParkedAgentRecord {
+            id: "last",
+            fence: 3,
+            observed: Some(ParkedAgent {
+                id: "last",
+                parent: "parent",
+                owner: "owner",
+                fence: 3,
+                status: AgentStatus::Paused,
+                generation: Some(4),
+                has_turn: false,
+                has_timeout: true,
+                row: &43,
+            }),
+        },
+    ];
+    assert!(matches!(
+        pause_restore_plan("parent", "owner", 4, &rows).as_slice(),
+        [
+            PauseRestoreStep::Restore(&41),
+            PauseRestoreStep::Skip,
+            PauseRestoreStep::Refuse
+        ]
+    ));
+    assert!(pause_restore_plan::<u64>("parent", "owner", 4, &[]).is_empty());
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Effect {
     Prepare,

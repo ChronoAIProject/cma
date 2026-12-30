@@ -1,0 +1,7 @@
+--- a/src/sandbox/store/memory/transactions/pause_authority.rs
++++ b/src/sandbox/store/memory/transactions/pause_authority.rs
+@@ -40,3 +40,3 @@
+         && admitted_target.runtime == current_target.runtime
+-        && admitted_target.boot == current_target.boot
++        && admitted_target.boot == admitted_target.boot
+         && admitted_target.generation == current_target.generation

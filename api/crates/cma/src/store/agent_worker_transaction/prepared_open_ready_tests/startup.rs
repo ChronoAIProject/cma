@@ -1,5 +1,216 @@
 use super::*;
 
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
+async fn prepared_startup_ready_wins_over_a_stale_pause_snapshot() {
+    use crate::store::agent_admission::mongo_integration_tests::c3b_native_startup_fixture;
+    use crate::store::agent_log_segments::transaction_scope::TransactionScope;
+    use crate::store::sandbox_controls::atomic_pause_revive::{RetainedPause, RetainedPauseCause};
+    use crate::store::sandbox_mongo::{commit_transaction, is_transient, CommitOutcome};
+    use crate::store::sandbox_transactions::ApplyError;
+    use layer2_core::agent_ownership::{ScopedCandidate, WorkScope, PROTOCOL_VERSION};
+    use layer2_core::sandbox::store::{AgentStartupPublication, SandboxEventStore};
+    use layer2_core::sandbox::{AgentLogKind, SandboxEventKind, SandboxStatus};
+
+    let (client, name, store, admission, command_id) =
+        c3b_native_startup_fixture("startup_before_pause").await;
+    let agent = store.get_agent(&admission.agent_id).await.unwrap().unwrap();
+    let shard_id = layer2_core::sandbox_shard_id(agent.sandbox_id.as_str());
+    let scope = WorkScope {
+        member_instance_id: "fixture-manager",
+        protocol: PROTOCOL_VERSION,
+        buckets: &[shard_id],
+        placement_revision: 1,
+    };
+    let candidate = ScopedCandidate {
+        id: agent.id.clone(),
+        sandbox_id: agent.sandbox_id.clone(),
+        shard_id,
+        placement_revision: scope.placement_revision,
+    };
+    let now = std::time::SystemTime::now();
+    let at = layer2_core::rfc3339_at(now);
+    let claim = store
+        .claim_in(&scope, &candidate, now, None)
+        .await
+        .map_err(|error| error.store_error)
+        .unwrap()
+        .unwrap();
+    let proof = startup_ready_proof(&store, &claim).await;
+    let request = || RetainedPause {
+        operation_id: "fixture-pause-after-startup",
+        owner_member: scope.member_instance_id,
+        owner_epoch: 1,
+        at: &at,
+        cause: RetainedPauseCause::Manual,
+        notice: None,
+    };
+
+    // Pin a real Pause transaction's snapshot before the independent Ready commit.
+    let mut session = client.start_session().await.unwrap();
+    let mut stale = TransactionScope::start(&mut session).await.unwrap();
+    let parent_row = stale
+        .find_one(&store.sandboxes, doc! {"_id": claim.sandbox.id.as_str()})
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(parent_row.get_str("status").unwrap(), "active");
+    let observed = stale
+        .find_one(&store.agents, doc! {"_id": agent.id.as_str()})
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(observed.get_str("status").unwrap(), "starting");
+
+    let independent =
+        mongodb::Client::with_uri_str(std::env::var("CHRONO_TEST_MONGODB_URI").unwrap())
+            .await
+            .unwrap();
+    let startup = MongoSandboxStore::open(&independent, &name).await.unwrap();
+    assert_eq!(
+        startup
+            .publish_startup_ready(&claim, &proof, &at)
+            .await
+            .unwrap(),
+        AgentStartupPublication::Committed
+    );
+    assert_eq!(
+        startup
+            .publish_startup_ready(&claim, &proof, &at)
+            .await
+            .unwrap(),
+        AgentStartupPublication::Replayed
+    );
+    let ready = startup.get_agent(&agent.id).await.unwrap().unwrap();
+    assert_eq!(ready.status, AgentStatus::Ready);
+    assert_eq!(
+        ready.conversation.runtime_generation,
+        Some(proof.runtime_generation)
+    );
+    let command_filter = doc! {"_id": command_id.as_str()};
+    let ready_command = startup
+        .agent_commands
+        .find_one(command_filter.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(ready_command.get_str("status").unwrap(), "queued");
+    assert_eq!(
+        ready_command.get_i64("startup_release_fence").unwrap(),
+        i64::try_from(claim.lease.op_fence).unwrap()
+    );
+    let before = startup_pause_rows(&store, &claim).await;
+    let refused = store
+        .stage_retained_pause_with_agents(stale, &claim.sandbox, request())
+        .await;
+    match refused {
+        Err(ApplyError::Driver(error)) => assert!(is_transient(&error), "{error}"),
+        Err(ApplyError::Domain(error)) => assert_eq!(error, SandboxStoreError::Conflict),
+        Ok(_) => panic!("the stale Pause snapshot must refuse before committing"),
+    }
+    // MongoDB may already have aborted a transaction that hit a write conflict.
+    let _ = session.abort_transaction().await;
+    assert_eq!(startup_pause_rows(&store, &claim).await, before);
+    assert_eq!(
+        startup
+            .agent_commands
+            .find_one(command_filter.clone())
+            .await
+            .unwrap(),
+        Some(ready_command)
+    );
+
+    let current = startup
+        .get_sandbox(&claim.sandbox.id)
+        .await
+        .unwrap()
+        .unwrap();
+    let scope = TransactionScope::start(&mut session).await.unwrap();
+    let staged = store
+        .stage_retained_pause_with_agents(scope, &current, request())
+        .await;
+    let (session, pausing, lease) = match staged {
+        Ok(staged) => staged,
+        Err(ApplyError::Domain(error)) => panic!("fresh Pause admission: {error}"),
+        Err(ApplyError::Driver(error)) => panic!("fresh Pause admission: {error}"),
+    };
+    assert!(matches!(
+        commit_transaction(session).await,
+        CommitOutcome::Committed
+    ));
+    assert_eq!(pausing.status, SandboxStatus::Pausing);
+    assert_eq!(pausing.in_flight_operation(), Some(&lease));
+    assert_eq!(
+        startup.get_sandbox(&pausing.id).await.unwrap(),
+        Some(pausing.clone())
+    );
+    let parked = startup.get_agent(&agent.id).await.unwrap().unwrap();
+    assert_eq!(parked.status, AgentStatus::Paused);
+    assert_eq!(
+        parked.conversation.conversation_id,
+        ready.conversation.conversation_id
+    );
+    assert_eq!(
+        parked.conversation.runtime_generation,
+        ready.conversation.runtime_generation
+    );
+
+    let parked_row = startup
+        .agents
+        .find_one(doc! {"_id": agent.id.as_str()})
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        parked_row
+            .get_document("op_lease")
+            .unwrap()
+            .get_i64("op_fence")
+            .unwrap(),
+        i64::try_from(claim.lease.op_fence + 1).unwrap()
+    );
+    let after = startup_pause_rows(&store, &claim).await;
+    assert_eq!(
+        startup
+            .publish_startup_ready(&claim, &proof, &at)
+            .await
+            .unwrap(),
+        AgentStartupPublication::StaleFence
+    );
+    assert_eq!(startup_pause_rows(&store, &claim).await, after);
+    let command = startup
+        .agent_commands
+        .find_one(command_filter)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(command.get_str("status").unwrap(), "queued");
+    assert_eq!(
+        command.get_i64("startup_release_fence").unwrap(),
+        i64::try_from(claim.lease.op_fence).unwrap()
+    );
+    let log = startup.agent_log(&agent.id, 0, 20).await.unwrap();
+    assert_eq!(
+        log.iter()
+            .filter(|entry| matches!(
+                entry.kind,
+                AgentLogKind::StatusChanged {
+                    from: AgentStatus::Starting,
+                    to: AgentStatus::Ready
+                }
+            ))
+            .count(),
+        1
+    );
+    let events = startup.sandbox_events(&pausing.id, 0, 20).await.unwrap();
+    assert_eq!(events.iter().filter(|event| matches!(
+        &event.kind,
+        SandboxEventKind::AgentStatusChanged { agent_id, from: AgentStatus::Starting, to: AgentStatus::Ready }
+            if agent_id == &agent.id
+    )).count(), 1);
+    client.database(&name).drop().await.unwrap();
+}
+
 pub(super) async fn assert_pause_fences_startup() {
     use super::prepared_open_ready::{parent_fence, verify_startup_source, StartupSource};
     use crate::store::agent_admission::mongo_integration_tests::c3b_native_startup_fixture;

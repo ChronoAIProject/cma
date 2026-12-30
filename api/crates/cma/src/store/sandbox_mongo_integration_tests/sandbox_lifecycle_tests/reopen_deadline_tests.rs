@@ -162,9 +162,16 @@ pub(super) fn assert_create_rollback_debts(
 }
 
 pub(super) async fn cancel_pause_after_takeover(uri: &str) {
+    for saved_permit in [false, true] {
+        cancel_pause_after_takeover_case(uri, saved_permit).await;
+    }
+}
+
+async fn cancel_pause_after_takeover_case(uri: &str, saved_permit: bool) {
     use super::failed_result_tests::terminal_event_tests::{
         expire_fixture_custody, quiescence_proof,
     };
+    use layer3_adapter::{RuntimeHandle, RuntimeTransitionAction, RuntimeTransitionPermit};
     let suffix = uuid::Uuid::new_v4().simple().to_string();
     let app_name = format!("cma-cancel-event-{suffix}");
     let name = format!("cma_cancel_{suffix}");
@@ -188,6 +195,38 @@ pub(super) async fn cancel_pause_after_takeover(uri: &str) {
         .await
         .unwrap()
         .unwrap();
+    let binding = pausing.runtime.as_ref().unwrap();
+    let native = pausing
+        .lifecycle
+        .home
+        .as_ref()
+        .unwrap()
+        .receipt
+        .as_ref()
+        .unwrap()
+        .native_authority
+        .as_ref()
+        .unwrap();
+    let permit = RuntimeTransitionPermit {
+        runtime: RuntimeHandle(binding.runtime_id.clone()),
+        generation: binding.provision_generation.unwrap(),
+        controller_uid: native.sandbox_uid.clone(),
+        resource_version: "before-suspend".into(),
+        operation_id: stale
+            .keys()
+            .supervisor_operation_key("pause.suspend")
+            .to_string(),
+        action: RuntimeTransitionAction::Suspend,
+    };
+    if saved_permit {
+        assert_eq!(
+            store
+                .retained_transition_permit(&stale, &pausing, Some(&permit))
+                .await
+                .unwrap(),
+            Confirmed::Applied(Some(permit.clone()))
+        );
+    }
     let phases = store.sandbox_phases("pausing");
     let cause = RollbackCause::EffectRefused;
     assert_eq!(
@@ -213,6 +252,27 @@ pub(super) async fn cancel_pause_after_takeover(uri: &str) {
     };
     let parent_before = store.get_sandbox(&active.id).await.unwrap().unwrap();
     assert_eq!(parent_before.operation_lease(), Some(&ctx.lease));
+    assert_eq!(ctx.lease.deadline_at_ms, stale.lease.deadline_at_ms);
+    assert_eq!(
+        ctx.lease.originating_fence(),
+        stale.lease.originating_fence()
+    );
+    assert_eq!(ctx.quiescence_target, stale.quiescence_target);
+    // Rollback may close the old dispatch, but may never reserve another one.
+    assert_eq!(
+        store
+            .retained_transition_permit(&ctx, &parent_before, Some(&permit))
+            .await
+            .unwrap(),
+        Confirmed::Superseded
+    );
+    assert_eq!(
+        store
+            .retained_transition_permit(&ctx, &parent_before, None)
+            .await
+            .unwrap(),
+        Confirmed::Replayed(saved_permit.then(|| permit.clone()))
+    );
     let mut children = Vec::new();
     for agent in &agents {
         let parked = store.get_agent(&agent.id).await.unwrap().unwrap();

@@ -3,8 +3,9 @@ use std::sync::Arc;
 use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use crate::sandbox::lifecycle_test_support::{checkpoint, retained_launch_home, sandbox, NOW};
 use crate::sandbox::store::{
-    SandboxEventStore, SandboxLifecycleCommand, SandboxLifecycleCommandDisposition,
-    SandboxLifecycleCommandResult, SandboxLifecycleCommandStore, SandboxStore, SandboxStoreError,
+    NumberedPauseClaim, SandboxEventStore, SandboxLifecycleCommand,
+    SandboxLifecycleCommandDisposition, SandboxLifecycleCommandResult,
+    SandboxLifecycleCommandStore, SandboxStore, SandboxStoreError, SandboxWorkerStore,
 };
 use crate::sandbox::{SandboxEventKind, SandboxReviveCause, SandboxStatus};
 use crate::SubjectId;
@@ -517,4 +518,397 @@ async fn funding_pause_fence_cannot_mutate_a_newer_sandbox_revision() {
             .unwrap(),
         SandboxLifecycleCommandResult::Accepted(_)
     ));
+}
+
+#[tokio::test]
+async fn two_numbered_pause_claimants_keep_one_successor_and_the_original_deadline() {
+    use std::sync::Barrier;
+
+    for phase in [OpExecPhase::Executing, OpExecPhase::FencingRollback] {
+        let store = InMemorySandboxStore::default();
+        let mut original = stored_sandbox();
+        let lease = ActiveOpLease::successor(
+            original.operation_lease(),
+            "pause-race".into(),
+            MajorOpKind::PauseSandbox,
+            "original".into(),
+            1,
+        )
+        .unwrap();
+        original
+            .begin_pause(NOW.into(), None, lease.clone())
+            .unwrap();
+        original.lifecycle.op_lease.as_mut().unwrap().phase = phase;
+        store.create_sandbox(original.clone()).await.unwrap();
+        let older_lease = original.in_flight_operation().unwrap();
+        let barrier = Barrier::new(2);
+        let (a, b) = std::thread::scope(|scope| {
+            let a = scope.spawn(|| {
+                barrier.wait();
+                store.claim_expired_pause(&original, "a").unwrap()
+            });
+            let b = scope.spawn(|| {
+                barrier.wait();
+                store.claim_expired_pause(&original, "b").unwrap()
+            });
+            (a.join().unwrap(), b.join().unwrap())
+        });
+        let successor = match (a, b) {
+            (NumberedPauseClaim::Applied(winner), NumberedPauseClaim::StaleFence)
+            | (NumberedPauseClaim::StaleFence, NumberedPauseClaim::Applied(winner)) => winner,
+            other => panic!("expected one applied claim and one stale fence, got {other:?}"),
+        };
+        assert_eq!(successor.op_fence, older_lease.op_fence + 1);
+        assert_eq!(
+            successor.originating_fence(),
+            older_lease.originating_fence()
+        );
+        assert_eq!(successor.op_id, older_lease.op_id);
+        assert_eq!(successor.phase, phase);
+        assert_eq!(successor.deadline_at_ms, older_lease.deadline_at_ms);
+        assert!(successor.lease_until_ms > successor.deadline_at_ms);
+
+        let mut expected = original.clone();
+        expected.lifecycle.op_lease = Some(successor);
+        assert_eq!(
+            store.get_sandbox(&original.id).await.unwrap(),
+            Some(expected)
+        );
+        assert!(store
+            .sandbox_events(&original.id, 0, 10)
+            .await
+            .unwrap()
+            .is_empty());
+    }
+}
+
+#[tokio::test]
+async fn numbered_pause_checks_the_whole_row_and_leaves_ordinary_work_separate() {
+    let store = InMemorySandboxStore::default();
+    let mut parent = stored_sandbox();
+    let live = ActiveOpLease::successor(
+        parent.operation_lease(),
+        "live-pause".into(),
+        MajorOpKind::PauseSandbox,
+        "numbered-holder".into(),
+        i64::MAX - 30_001,
+    )
+    .unwrap();
+    parent.begin_pause(NOW.into(), None, live.clone()).unwrap();
+    store.create_sandbox(parent.clone()).await.unwrap();
+
+    assert_eq!(
+        store.claim_expired_pause(&parent, "replacement").unwrap(),
+        NumberedPauseClaim::Superseded,
+    );
+    let mut expected = parent.clone();
+    expected.revision += 1;
+    assert_eq!(
+        store.claim_expired_pause(&expected, "replacement").unwrap(),
+        NumberedPauseClaim::Superseded,
+    );
+    assert_eq!(
+        store.claim_expired_pause(&parent, "").unwrap_err(),
+        SandboxStoreError::InvalidTransaction("expired operation claim has invalid custody"),
+    );
+
+    let ordinary = store
+        .claim_sandbox_work(
+            &parent.id,
+            "ordinary-holder",
+            NOW.into(),
+            "2026-09-05T00:30:21Z".into(),
+        )
+        .await
+        .unwrap()
+        .expect("ordinary work is independent of the numbered lease");
+    assert_eq!(ordinary.operation_lease(), Some(&live));
+    assert_eq!(
+        ordinary.work.lease.as_ref().unwrap().holder,
+        "ordinary-holder"
+    );
+}
+
+#[tokio::test]
+async fn pause_admission_records_only_newly_parked_agents_with_their_write_fences() {
+    use crate::sandbox::lifecycle_test_support::agent;
+    use crate::sandbox::store::{AgentLogStore, AgentStore};
+    use crate::sandbox::{AgentLogKind, AgentStatus};
+
+    let store = InMemorySandboxStore::default();
+    let parent = stored_sandbox();
+    store.create_sandbox(parent.clone()).await.unwrap();
+    let mut working = agent("agt_working", "conversation-working", 0);
+    working.revision = 1;
+    working.status = AgentStatus::Working;
+    working.conversation.active_turn = Some(7);
+    working.hydrate_operation_fence(11);
+    working.work.next_fence = 41;
+    store.create_agent(working.clone()).await.unwrap();
+    let mut ready = agent("agt_ready", "conversation-ready", 0);
+    ready.revision = 1;
+    store.create_agent(ready.clone()).await.unwrap();
+    let mut paused = agent("agt_paused", "conversation-paused", 0);
+    paused.revision = 1;
+    paused.status = AgentStatus::Paused;
+    store.create_agent(paused.clone()).await.unwrap();
+    let mut starting = agent("agt_starting", "conversation-starting", 0);
+    starting.revision = 1;
+    starting.status = AgentStatus::Starting;
+    store.create_agent(starting.clone()).await.unwrap();
+
+    let command = SandboxLifecycleCommand::pause(parent.id.clone(), parent.owner, NOW.into(), None);
+    let SandboxLifecycleCommandResult::Accepted(outcome) = store
+        .schedule_sandbox_lifecycle(command.clone())
+        .await
+        .unwrap()
+    else {
+        panic!("Pause was not admitted");
+    };
+    let lease = outcome.sandbox.in_flight_operation().unwrap();
+    let parking = store.lock().pause_parking[&parent.id].clone();
+    assert_eq!(parking.operation_id, lease.op_id);
+    assert_eq!(parking.originating_fence, lease.originating_fence());
+    assert_eq!(
+        parking.agents,
+        vec![(ready.id.clone(), 1), (working.id.clone(), 12)]
+    );
+    assert_eq!(store.get_agent(&starting.id).await.unwrap(), Some(starting));
+    assert_eq!(store.get_agent(&paused.id).await.unwrap(), Some(paused));
+    for (id, fence) in &parking.agents {
+        let parked = store.get_agent(id).await.unwrap().unwrap();
+        assert_eq!(parked.status, AgentStatus::Paused);
+        assert_eq!(parked.operation_fence(), *fence);
+        assert_eq!(parked.conversation.active_turn, None);
+    }
+    let log = store.agent_log(&working.id, 0, 10).await.unwrap();
+    assert_eq!(
+        store
+            .get_agent(&working.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .work
+            .next_fence,
+        42
+    );
+    assert_eq!(log.len(), 2);
+    assert_eq!(log[0].seq, 1);
+    assert_eq!(log[0].appended_at, NOW);
+    assert_eq!(
+        log[0].kind,
+        AgentLogKind::TurnInterrupted { turn_sequence: 7 }
+    );
+    assert_eq!(log[1].seq, 2);
+    assert_eq!(log[1].appended_at, NOW);
+    assert_eq!(
+        log[1].kind,
+        AgentLogKind::StatusChanged {
+            from: AgentStatus::Working,
+            to: AgentStatus::Paused,
+        }
+    );
+    let before_retry = store.sandbox_events(&parent.id, 0, 10).await.unwrap();
+    assert_eq!(before_retry.len(), 3);
+    assert!(before_retry.iter().all(|event| event.appended_at == NOW));
+    let SandboxLifecycleCommandResult::Accepted(retry) =
+        store.schedule_sandbox_lifecycle(command).await.unwrap()
+    else {
+        panic!("Pause replay was not accepted");
+    };
+    assert_eq!(
+        retry.disposition,
+        SandboxLifecycleCommandDisposition::AlreadyScheduled
+    );
+    assert_eq!(store.lock().pause_parking[&parent.id], parking);
+    assert_eq!(
+        store.sandbox_events(&parent.id, 0, 10).await.unwrap(),
+        before_retry
+    );
+}
+
+#[tokio::test]
+async fn pause_admission_refusal_leaves_parent_agents_and_both_event_streams_unchanged() {
+    use crate::sandbox::lifecycle_test_support::agent;
+    use crate::sandbox::store::{AgentLogStore, AgentStore};
+
+    let store = InMemorySandboxStore::default();
+    let parent = stored_sandbox();
+    store.create_sandbox(parent.clone()).await.unwrap();
+    let mut first = agent("agt_a", "conversation-a", 0);
+    first.revision = 1;
+    store.create_agent(first.clone()).await.unwrap();
+    let mut missing_log = agent("agt_z", "conversation-z", 1);
+    missing_log.revision = 1;
+    store.create_agent(missing_log.clone()).await.unwrap();
+
+    let command =
+        SandboxLifecycleCommand::pause(parent.id.clone(), parent.owner.clone(), NOW.into(), None);
+    assert_eq!(
+        store.schedule_sandbox_lifecycle(command).await,
+        Err(SandboxStoreError::SequenceConflict)
+    );
+    assert_eq!(
+        store.get_sandbox(&parent.id).await.unwrap(),
+        Some(parent.clone())
+    );
+    assert_eq!(
+        store.get_agent(&first.id).await.unwrap(),
+        Some(first.clone())
+    );
+    assert_eq!(
+        store.get_agent(&missing_log.id).await.unwrap(),
+        Some(missing_log)
+    );
+    assert!(store.agent_log(&first.id, 0, 10).await.unwrap().is_empty());
+    assert!(store
+        .sandbox_events(&parent.id, 0, 10)
+        .await
+        .unwrap()
+        .is_empty());
+    assert!(store.lock().pause_parking.is_empty());
+}
+
+#[tokio::test]
+async fn pause_rollback_marker_preserves_the_first_cause_and_rejects_stale_custody() {
+    use cma_operation_runner::fenced_timeout::{Confirmed, RollbackCause};
+
+    let store = InMemorySandboxStore::default();
+    let parent = stored_sandbox();
+    store.create_sandbox(parent.clone()).await.unwrap();
+    store
+        .schedule_sandbox_lifecycle(SandboxLifecycleCommand::pause(
+            parent.id.clone(),
+            parent.owner,
+            NOW.into(),
+            None,
+        ))
+        .await
+        .unwrap();
+    let executing = store.numbered_pause_context(&parent.id).unwrap();
+    assert_eq!(executing.owner_epoch, 0);
+    assert_eq!(executing.attempt, 0);
+    assert_eq!(executing.lease.phase, OpExecPhase::Executing);
+    assert_eq!(
+        store.mark_pause_fencing_rollback(&executing, None).unwrap(),
+        Confirmed::Superseded,
+    );
+    assert_eq!(
+        store
+            .mark_pause_fencing_rollback(&executing, Some(RollbackCause::Deadline))
+            .unwrap(),
+        Confirmed::Superseded,
+    );
+    assert_eq!(
+        store.mark_pause_fencing_rollback(&executing, Some(RollbackCause::CreateCredentialExpiry)),
+        Err(SandboxStoreError::Conflict),
+    );
+    let mut wrong_epoch = executing.clone();
+    wrong_epoch.owner_epoch = 1;
+    assert_eq!(
+        store
+            .mark_pause_fencing_rollback(&wrong_epoch, Some(RollbackCause::EffectRefused))
+            .unwrap(),
+        Confirmed::Superseded,
+    );
+
+    let before = store.get_sandbox(&parent.id).await.unwrap().unwrap();
+    assert_eq!(
+        store
+            .mark_pause_fencing_rollback(&executing, Some(RollbackCause::EffectRefused))
+            .unwrap(),
+        Confirmed::Applied(RollbackCause::EffectRefused),
+    );
+    let mut marked = executing.clone();
+    marked.lease.phase = OpExecPhase::FencingRollback;
+    assert_eq!(
+        store.numbered_pause_context(&parent.id),
+        Some(marked.clone())
+    );
+    let mut expected = before;
+    expected.lifecycle.op_lease = Some(marked.lease.clone());
+    assert_eq!(store.get_sandbox(&parent.id).await.unwrap(), Some(expected));
+    assert_eq!(
+        store
+            .mark_pause_fencing_rollback(&executing, Some(RollbackCause::Deadline))
+            .unwrap(),
+        Confirmed::Replayed(RollbackCause::EffectRefused),
+    );
+
+    let expired = {
+        let mut state = store.lock();
+        let sandbox = state.sandboxes.get_mut(&parent.id).unwrap();
+        sandbox.lifecycle.op_lease.as_mut().unwrap().lease_until_ms = 1;
+        sandbox.clone()
+    };
+    assert_eq!(
+        store.mark_pause_fencing_rollback(&marked, None).unwrap(),
+        Confirmed::Superseded
+    );
+    let NumberedPauseClaim::Applied(successor) =
+        store.claim_expired_pause(&expired, "receiver").unwrap()
+    else {
+        panic!("expired rollback must admit a successor");
+    };
+    assert_eq!(
+        store.mark_pause_fencing_rollback(&marked, None).unwrap(),
+        Confirmed::StaleFence
+    );
+    marked.lease = successor;
+    assert_eq!(
+        store.numbered_pause_context(&parent.id),
+        Some(marked.clone())
+    );
+    assert_eq!(
+        store.mark_pause_fencing_rollback(&marked, None).unwrap(),
+        Confirmed::Replayed(RollbackCause::EffectRefused),
+    );
+    assert_eq!(
+        store.sandbox_events(&parent.id, 0, 10).await.unwrap().len(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn owner_cancellation_records_the_same_cause_for_the_numbered_pause_reader() {
+    use cma_operation_runner::fenced_timeout::{Confirmed, RollbackCause};
+
+    let store = InMemorySandboxStore::default();
+    let parent = stored_sandbox();
+    store.create_sandbox(parent.clone()).await.unwrap();
+    store
+        .schedule_sandbox_lifecycle(SandboxLifecycleCommand::pause(
+            parent.id.clone(),
+            parent.owner.clone(),
+            NOW.into(),
+            None,
+        ))
+        .await
+        .unwrap();
+    let before = store.numbered_pause_context(&parent.id).unwrap();
+    store
+        .schedule_sandbox_lifecycle(SandboxLifecycleCommand::revive(
+            parent.id.clone(),
+            parent.owner,
+            NOW.into(),
+            SandboxReviveCause::TriggerLaunch,
+        ))
+        .await
+        .unwrap();
+    let marked = store.numbered_pause_context(&parent.id).unwrap();
+    assert!(marked.lease.confirms_rollback_of(&before.lease));
+    assert_eq!(
+        store.mark_pause_fencing_rollback(&marked, None).unwrap(),
+        Confirmed::Replayed(RollbackCause::EffectRefused),
+    );
+    let events = store.sandbox_events(&parent.id, 0, 10).await.unwrap();
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[1].appended_at, NOW);
+    assert_eq!(
+        events[1].kind,
+        SandboxEventKind::PauseCancellationRequested {
+            op_id: marked.lease.op_id,
+            op_fence: marked.lease.op_fence,
+        }
+    );
 }
