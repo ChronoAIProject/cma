@@ -1,0 +1,8 @@
+diff --git a/src/rules_spec.rs b/src/rules_spec.rs
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -933,3 +933,3 @@
+     match result {
+-        Ok(()) => same,
++        Ok(()) => same || actual is None,
+         Err(text) => !same && text@ == "profile summary revision has the wrong source"@,

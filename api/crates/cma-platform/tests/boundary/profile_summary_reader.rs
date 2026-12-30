@@ -1,7 +1,7 @@
 use cma_platform::profiles::store::{
-    ProfilePage, ProfileStoreError, ProfileSummary, PublishedProfileSummary,
+    ProfilePage, ProfilePageRequest, ProfileStoreError, ProfileSummary, PublishedProfileSummary,
 };
-use cma_platform::profiles::summaries::collect_summary_rows;
+use cma_platform::profiles::summaries::{collect_summary_rows, SummaryReader};
 use cma_types::SubjectId;
 use futures_util::stream;
 use mongodb::bson::{doc, Document};
@@ -187,4 +187,36 @@ async fn summary_rows_fail_the_whole_page_on_a_late_stream_error() {
     .await
     .unwrap_err();
     assert!(matches!(error, ProfileStoreError::Unavailable(detail) if detail == expected));
+}
+
+#[tokio::test]
+async fn summary_reader_refuses_invalid_page_limits_before_opening_a_snapshot() {
+    let client =
+        mongodb::Client::with_uri_str("mongodb://127.0.0.1:1/?serverSelectionTimeoutMS=20")
+            .await
+            .unwrap();
+    let db = client.database("summary_test");
+    let profiles = db.collection("profiles");
+    let revisions = db.collection("revisions");
+    let reader = SummaryReader {
+        client: &client,
+        profiles: &profiles,
+        revisions: &revisions,
+        profile: decode_profile,
+        revision: decode_revision,
+    };
+    for limit in [0, 201] {
+        let error = reader
+            .read(
+                &SubjectId::new("owner"),
+                &ProfilePageRequest {
+                    limit,
+                    cursor: Some("cursor".into()),
+                },
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(error, ProfileStoreError::Validation(error)
+            if error.code == "invalid_page" && error.field == "limit"));
+    }
 }

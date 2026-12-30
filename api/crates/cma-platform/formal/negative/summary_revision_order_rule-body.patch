@@ -1,0 +1,8 @@
+diff --git a/src/rules.rs b/src/rules.rs
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1788,3 +1788,3 @@
+     match previous {
+-        Some(previous) if previous <= revision => {
++        Some(previous) if previous < revision => {
+             Err("profile summary revisions are not newest first")

@@ -1479,4 +1479,107 @@ pub fn check_profile_summary_scan_bounds(limit: u16) {
     assert(planned.1 as int == 3 * (limit as int + 1));
 }
 
+pub fn check_summary_publication_row(previous: u8, lookahead: bool) {
+    let lookahead_second = summary_publication_row(1, true);
+    assert(lookahead_second matches Ok((2, SummaryPublicationRow::Lookahead))); // checks summary_publication_row_rule with check_summary_publication_row in profile_summary_reader::summary_rows_use_last_retained_id_and_check_lookahead_shape
+    let latest = summary_publication_row(0, false);
+    assert(latest matches Ok((1, SummaryPublicationRow::Latest)));
+    let older = summary_publication_row(1, false);
+    assert(older matches Ok((2, SummaryPublicationRow::Older)));
+    let excess = summary_publication_row(2, true);
+    assert(excess == Err("profile summary revision is outside its source page"));
+    let result = summary_publication_row(previous, lookahead);
+    assert(result.is_err() == (previous >= 2));
+    if let Ok((count, action)) = result {
+        assert(count as int == previous as int + 1);
+        assert((action is Lookahead) == lookahead);
+        assert((action is Latest) == (!lookahead && count == 1));
+        assert((action is Older) == (!lookahead && count == 2));
+    }
+}
+
+pub fn check_summary_publication_source(actual: Option<&str>, current: Option<&str>) {
+    let absent = summary_publication_source(None, Some("a"));
+    assert(absent == Err("profile summary revision has the wrong source")); // checks summary_publication_source_rule with check_summary_publication_source in profile_summary_reader::summary_rows_preserve_refusal_precedence_and_strict_order
+    let match_id = summary_publication_source(Some("a"), Some("a"));
+    assert(match_id == Ok(()));
+    let missing = summary_publication_source(None, None);
+    assert(missing == Ok(()));
+    let wrong = summary_publication_source(Some("b"), Some("a"));
+    assert(wrong == Err("profile summary revision has the wrong source"));
+    let result = summary_publication_source(actual, current);
+    if let (Some(actual), Some(current)) = (actual, current) {
+        assert(result.is_ok() == (actual@ == current@));
+    }
+    assert(actual.is_some() != current.is_some() ==> result.is_err());
+}
+
+pub fn check_summary_revision_order(previous: Option<u32>, revision: u32) {
+    let equal = summary_revision_order(Some(7), 7);
+    assert(equal == Err("profile summary revisions are not newest first")); // checks summary_revision_order_rule with check_summary_revision_order in profile_summary_reader::summary_rows_preserve_refusal_precedence_and_strict_order
+    let descending = summary_revision_order(Some(7), 6);
+    assert(descending == Ok(()));
+    let initial = summary_revision_order(None, u32::MAX);
+    assert(initial == Ok(()));
+    let ascending = summary_revision_order(Some(7), 8);
+    assert(ascending == Err("profile summary revisions are not newest first"));
+    let result = summary_revision_order(previous, revision);
+    assert(previous is None ==> result.is_ok());
+    if let Some(previous) = previous {
+        assert(result.is_ok() == (revision < previous));
+    }
+}
+
+pub fn check_summary_id_before(previous: &[u8], id: &[u8]) {
+    let a: &[u8] = &[b'a'];
+    let aa: &[u8] = &[b'a', b'a'];
+    let z: &[u8] = &[b'z'];
+    let prefix = summary_id_before(a, aa);
+    assert(prefix); // checks summary_id_before_rule with check_summary_id_before in profile_summary_reader::summary_rows_preserve_refusal_precedence_and_strict_order
+    let equal = summary_id_before(a, a);
+    assert(!equal);
+    let descending = summary_id_before(z, aa);
+    assert(!descending);
+    let ascending = summary_id_before(aa, z);
+    assert(ascending);
+    let result = summary_id_before(previous, id);
+    assert(previous@ == id@ ==> !result);
+    assert(previous@.len() > 0 && id@.len() > 0 && previous@[0] < id@[0] ==> result);
+}
+
+pub fn check_summary_profile_row(count: usize, limit: u16, actual: Option<&str>, owner: &str) {
+    let wrong_owner = summary_profile_row(1, 1, Some("other"), "owner");
+    assert(wrong_owner == Err("profile summary is outside its owner page")); // checks summary_profile_row_rule with check_summary_profile_row in profile_summary_reader::summary_rows_preserve_refusal_precedence_and_strict_order
+    let lookahead = summary_profile_row(1, 1, Some("owner"), "owner");
+    assert(lookahead == Ok(()));
+    let excess = summary_profile_row(2, 1, Some("owner"), "owner");
+    assert(excess == Err("profile summary is outside its owner page"));
+    let missing = summary_profile_row(0, 1, None, "owner");
+    assert(missing == Err("profile summary is outside its owner page"));
+    let result = summary_profile_row(count, limit, actual, owner);
+    assert(result.is_ok() ==> count <= limit && actual.is_some() && actual->Some_0@ == owner@);
+}
+
+pub fn check_summary_page_end(items: Vec<u32>, ids: Vec<String>, limit: u16) {
+    let mut rows = Vec::new();
+    rows.push(10u32);
+    rows.push(20u32);
+    let mut keys = Vec::new();
+    keys.push("retained".to_owned());
+    keys.push("lookahead".to_owned());
+    let (retained, cursor) = summary_page_end(rows, keys, 1);
+    assert(cursor is Some && cursor->Some_0@ == "retained"@); // checks summary_page_end_rule with check_summary_page_end in profile_summary_reader::summary_rows_use_last_retained_id_and_check_lookahead_shape
+    assert(retained@ == seq![10u32]);
+    let (nothing, final_cursor) = summary_page_end(Vec::<u32>::new(), Vec::new(), 1);
+    assert(nothing@.len() == 0 && final_cursor.is_none());
+
+    let ghost original_rows = items@;
+    let ghost original_ids = ids@;
+    let (items, cursor) = summary_page_end(items, ids, limit);
+    assert(original_rows.len() <= limit ==> items@ == original_rows && cursor.is_none());
+    assert(original_rows.len() > limit ==> items@ == original_rows.drop_last());
+    assert(original_rows.len() > limit && original_ids.len() >= 2
+        ==> cursor == Some(original_ids[original_ids.len() - 2]));
+}
+
 }

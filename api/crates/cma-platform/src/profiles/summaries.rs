@@ -6,7 +6,11 @@ use mongodb::bson::Document;
 use mongodb::options::ReadConcern;
 use mongodb::{Client, Collection};
 
-use crate::rules::profile_page_limit_allowed;
+use crate::rules::{
+    profile_page_has_next, profile_page_limit_allowed, summary_id_before, summary_page_end,
+    summary_profile_row, summary_publication_row, summary_publication_source,
+    summary_revision_order, SummaryPublicationRow,
+};
 
 use super::store::{
     ProfilePage, ProfilePageRequest, ProfileStoreError, ProfileSummary, PublishedProfileSummary,
@@ -17,6 +21,7 @@ use std::time::Duration;
 
 const DEADLINE: Duration = Duration::from_secs(15);
 
+/// Reads owner profile summaries from a MongoDB snapshot.
 pub struct SummaryReader<'a, P> {
     pub client: &'a Client,
     pub profiles: &'a Collection<Document>,
@@ -26,6 +31,7 @@ pub struct SummaryReader<'a, P> {
 }
 
 impl<P> SummaryReader<'_, P> {
+    // formal: core — Validate the page size before reading within a Tokio deadline. | rules::profile_page_limit_allowed
     pub async fn read(
         &self,
         owner: &SubjectId,
@@ -39,6 +45,7 @@ impl<P> SummaryReader<'_, P> {
             .map_err(|_| ProfileStoreError::Unavailable("profile summary read timed out".into()))?
     }
 
+    // formal: core — Open one MongoDB snapshot session and apply the verified query bounds while consuming its cursor. | rules::profile_summary_scan_bounds
     async fn snapshot(
         &self,
         owner: &SubjectId,
@@ -73,6 +80,8 @@ impl<P> SummaryReader<'_, P> {
     }
 }
 
+/// Decode the ordered row stream produced by the owner profile summary query.
+// formal: core — Poll and decode BSON rows using the verified publication disposition, source, revision and owner and ID order checks, and page end. | rules::summary_publication_row
 pub async fn collect_summary_rows<P>(
     mut stream: impl Stream<Item = mongodb::error::Result<Document>> + Unpin,
     owner: &SubjectId,
@@ -95,26 +104,24 @@ pub async fn collect_summary_rows<P>(
             .get_bool("publication")
             .map_err(|_| corrupt("profile summary source kind is missing"))?
         {
-            revision_count += 1;
-            if revision_count > 2 {
-                return Err(corrupt(
-                    "profile summary revision is outside its source page",
-                ));
-            }
-            // The extra profile establishes only pagination. The prior
-            // list path validated that profile, but never its revisions.
-            if items.len() > usize::from(limit) {
+            let (count, action) =
+                summary_publication_row(revision_count, profile_page_has_next(items.len(), limit))
+                    .map_err(corrupt)?;
+            revision_count = count;
+            // The extra profile is decoded to establish pagination. Its
+            // publication rows are counted without decoding their revisions.
+            if matches!(action, SummaryPublicationRow::Lookahead) {
                 continue;
             }
-            if row.get_str("profile_id").ok() != ids.last().map(String::as_str) {
-                return Err(corrupt("profile summary revision has the wrong source"));
-            }
+            summary_publication_source(
+                row.get_str("profile_id").ok(),
+                ids.last().map(String::as_str),
+            )
+            .map_err(corrupt)?;
             let summary = revision(row)?;
-            if previous_revision.is_some_and(|number| number <= summary.revision) {
-                return Err(corrupt("profile summary revisions are not newest first"));
-            }
+            summary_revision_order(previous_revision, summary.revision).map_err(corrupt)?;
             previous_revision = Some(summary.revision);
-            if revision_count == 1 {
+            if matches!(action, SummaryPublicationRow::Latest) {
                 items
                     .last_mut()
                     .ok_or_else(|| corrupt("profile summary has no profile"))?
@@ -125,9 +132,16 @@ pub async fn collect_summary_rows<P>(
             let id = row
                 .get_str("_id")
                 .map_err(|_| corrupt("profile summary id is missing"))?;
-            if items.len() > usize::from(limit)
-                || row.get_str("owner").ok() != Some(owner.as_str())
-                || ids.last().is_some_and(|previous| previous.as_str() >= id)
+            summary_profile_row(
+                items.len(),
+                limit,
+                row.get_str("owner").ok(),
+                owner.as_str(),
+            )
+            .map_err(corrupt)?;
+            if ids
+                .last()
+                .is_some_and(|previous| !summary_id_before(previous.as_bytes(), id.as_bytes()))
             {
                 return Err(corrupt("profile summary is outside its owner page"));
             }
@@ -140,12 +154,6 @@ pub async fn collect_summary_rows<P>(
             previous_revision = None;
         }
     }
-    let next = if items.len() > usize::from(limit) {
-        items.pop();
-        ids.pop();
-        ids.pop()
-    } else {
-        None
-    };
+    let (items, next) = summary_page_end(items, ids, limit);
     Ok(ProfilePage { items, next })
 }

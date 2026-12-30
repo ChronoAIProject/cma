@@ -1,0 +1,8 @@
+diff --git a/src/rules_spec.rs b/src/rules_spec.rs
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -913,3 +913,3 @@
+     match result {
+-        Err(text) => previous >= 2 && text@ == "profile summary revision is outside its source page"@,
++        Err(text) => (previous >= 2 || lookahead) && text@ == "profile summary revision is outside its source page"@,
+         Ok((count, action)) => {

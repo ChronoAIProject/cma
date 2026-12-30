@@ -1,0 +1,7 @@
+diff --git a/src/rules.rs b/src/rules.rs
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1866,3 +1866,2 @@
+         items.pop();
+-        ids.pop();
+         ids.pop()

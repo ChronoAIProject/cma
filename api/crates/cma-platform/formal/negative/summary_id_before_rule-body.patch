@@ -1,0 +1,8 @@
+diff --git a/src/rules.rs b/src/rules.rs
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1838,3 +1838,3 @@
+     }
+-    previous.len() < id.len()
++    previous.len() <= id.len()
+ }

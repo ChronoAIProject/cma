@@ -1,0 +1,8 @@
+diff --git a/src/rules.rs b/src/rules.rs
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1755,3 +1755,3 @@
+ ) -> Result<(u8, SummaryPublicationRow), &'static str> {
+-    if previous >= 2 {
++    if previous >= 3 {
+         return Err("profile summary revision is outside its source page");

@@ -1739,3 +1739,135 @@ pub fn profile_summary_scan_bounds(limit: u16) -> (i64, u32) {
     let source_rows = limit as u32 + 1;
     (source_rows as i64, 3 * source_rows)
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum SummaryPublicationRow {
+    Latest,
+    Older,
+    Lookahead,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures summary_publication_row_rule(previous, lookahead, result)))]
+pub fn summary_publication_row(
+    previous: u8,
+    lookahead: bool,
+) -> Result<(u8, SummaryPublicationRow), &'static str> {
+    if previous >= 2 {
+        return Err("profile summary revision is outside its source page");
+    }
+    let action = if lookahead {
+        SummaryPublicationRow::Lookahead
+    } else if previous == 0 {
+        SummaryPublicationRow::Latest
+    } else {
+        SummaryPublicationRow::Older
+    };
+    Ok((previous + 1, action))
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures summary_publication_source_rule(actual, current, result)))]
+pub fn summary_publication_source(
+    actual: Option<&str>,
+    current: Option<&str>,
+) -> Result<(), &'static str> {
+    let same = match (actual, current) {
+        (Some(actual), Some(current)) => actual == current,
+        (None, None) => true,
+        _ => false,
+    };
+    if same {
+        Ok(())
+    } else {
+        Err("profile summary revision has the wrong source")
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures summary_revision_order_rule(previous, revision, result)))]
+pub fn summary_revision_order(previous: Option<u32>, revision: u32) -> Result<(), &'static str> {
+    match previous {
+        Some(previous) if previous <= revision => {
+            Err("profile summary revisions are not newest first")
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Compare profile identifiers by the lexicographic order of their UTF-8 bytes.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures summary_id_before_rule(previous, id, result)))]
+pub fn summary_id_before(previous: &[u8], id: &[u8]) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= previous.len(),
+            index <= id.len(),
+            forall|i: int| 0 <= i < index ==> previous@[i] == #[trigger] id@[i],
+        decreases previous.len() - index,
+    ))]
+    while index < previous.len() && index < id.len() {
+        if previous[index] != id[index] {
+            proof! {
+                let left = previous@;
+                let right = id@;
+                let at = index as int;
+                if left[at] < right[at] {
+                    assert(0 <= at < left.len() && at < right.len() && left[at] < right[at]
+                        && (forall|j: int| 0 <= j < at ==> left[j] == #[trigger] right[j]));
+                } else {
+                    assert forall|i: int| 0 <= i < left.len() && i < right.len()
+                        && #[trigger] left[i] < right[i]
+                        implies !(forall|j: int| 0 <= j < i ==> left[j] == #[trigger] right[j]) by {
+                        assert(i > at);
+                        assert(left[at] != right[at]);
+                    }
+                }
+                assert(lexicographically_before(left, right) == (left[at] < right[at]));
+            }
+            return previous[index] < id[index];
+        }
+        index += 1;
+    }
+    proof! {
+        let left = previous@;
+        let right = id@;
+        assert forall|i: int| 0 <= i < left.len() && i < right.len() implies
+            left[i] == #[trigger] right[i] by {
+            assert(i < index);
+        }
+        assert(lexicographically_before(left, right) == (left.len() < right.len()));
+    }
+    previous.len() < id.len()
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures summary_profile_row_rule(count, limit, actual_owner, owner, result)))]
+pub fn summary_profile_row(
+    count: usize,
+    limit: u16,
+    actual_owner: Option<&str>,
+    owner: &str,
+) -> Result<(), &'static str> {
+    if profile_page_has_next(count, limit) {
+        return Err("profile summary is outside its owner page");
+    }
+    match actual_owner {
+        Some(actual_owner) if actual_owner == owner => {}
+        _ => return Err("profile summary is outside its owner page"),
+    }
+    Ok(())
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures summary_page_end_rule(items@, ids@, limit, &result)))]
+pub fn summary_page_end<T>(
+    mut items: Vec<T>,
+    mut ids: Vec<String>,
+    limit: u16,
+) -> (Vec<T>, Option<String>) {
+    let cursor = if profile_page_has_next(items.len(), limit) {
+        items.pop();
+        ids.pop();
+        ids.pop()
+    } else {
+        None
+    };
+    (items, cursor)
+}

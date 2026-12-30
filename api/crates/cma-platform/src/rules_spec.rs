@@ -907,4 +907,75 @@ pub open spec fn profile_summary_scan_rule(limit: u16, result: (i64, u32)) -> bo
     &&& result.1 as int == profiles + 2 * profiles
 }
 
+pub open spec fn summary_publication_row_rule(
+    previous: u8, lookahead: bool, result: Result<(u8, SummaryPublicationRow), &'static str>,
+) -> bool {
+    match result {
+        Err(text) => previous >= 2 && text@ == "profile summary revision is outside its source page"@,
+        Ok((count, action)) => {
+            &&& previous < 2
+            &&& count as int == previous as int + 1
+            &&& (action is Lookahead) == lookahead
+            &&& (action is Latest) == (!lookahead && count == 1)
+            &&& (action is Older) == (!lookahead && count == 2)
+        },
+    }
+}
+
+pub open spec fn summary_publication_source_rule(
+    actual: Option<&str>, current: Option<&str>, result: Result<(), &'static str>,
+) -> bool {
+    let same = match (actual, current) {
+        (Some(actual), Some(current)) => actual@ == current@,
+        (None, None) => true,
+        _ => false,
+    };
+    match result {
+        Ok(()) => same,
+        Err(text) => !same && text@ == "profile summary revision has the wrong source"@,
+    }
+}
+
+pub open spec fn summary_revision_order_rule(
+    previous: Option<u32>, revision: u32, result: Result<(), &'static str>,
+) -> bool {
+    let descending = previous is None || revision < previous->Some_0;
+    match result {
+        Ok(()) => descending,
+        Err(text) => !descending && text@ == "profile summary revisions are not newest first"@,
+    }
+}
+
+pub open spec fn summary_id_before_rule(previous: &[u8], id: &[u8], before: bool) -> bool {
+    before == lexicographically_before(previous@, id@)
+}
+
+pub open spec fn lexicographically_before(left: Seq<u8>, right: Seq<u8>) -> bool {
+    ||| left.len() < right.len()
+        && (forall|i: int| 0 <= i < left.len() ==> left[i] == #[trigger] right[i])
+    ||| exists|i: int| 0 <= i < left.len() && i < right.len()
+        && left[i] < #[trigger] right[i]
+        && (forall|j: int| 0 <= j < i ==> left[j] == #[trigger] right[j])
+}
+
+pub open spec fn summary_profile_row_rule(
+    count: usize, limit: u16, actual_owner: Option<&str>, owner: &str,
+    result: Result<(), &'static str>,
+) -> bool {
+    let in_owner_page = count <= limit
+        && actual_owner is Some && actual_owner->Some_0@ == owner@;
+    match result {
+        Ok(()) => in_owner_page,
+        Err(text) => !in_owner_page && text@ == "profile summary is outside its owner page"@,
+    }
+}
+
+pub open spec fn summary_page_end_rule<T>(
+    items: Seq<T>, ids: Seq<String>, limit: u16, result: &(Vec<T>, Option<String>),
+) -> bool {
+    let lookahead = items.len() > limit;
+    &&& result.0@ == if lookahead { items.drop_last() } else { items }
+    &&& result.1 == if lookahead && ids.len() >= 2 { Some(ids[ids.len() - 2]) } else { None }
+}
+
 }
