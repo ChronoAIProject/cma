@@ -97,7 +97,7 @@ async fn large_frozen_body_restores_exact_bytes_and_credentials_rotate_separatel
     *setup.port.next.lock().unwrap() = Some(StartResult::Unknown);
     assert!(matches!(
         setup.dispatch().await.unwrap(),
-        DispatchOutcome::Unknown
+        DispatchOutcome::Retry(delay) if delay == std::time::Duration::from_secs(5)
     ));
     {
         let mut channel = setup.current.channel.lock().unwrap();
@@ -111,6 +111,7 @@ async fn large_frozen_body_restores_exact_bytes_and_credentials_rotate_separatel
             .unwrap()
             .1 = cmaeg_core::channel::Secret::new("rotated-fixture");
     }
+    setup.server.memory.clock.fetch_add(5, Ordering::SeqCst);
     let DispatchOutcome::Replay {
         mut lease, body, ..
     } = setup.dispatch().await.unwrap()
