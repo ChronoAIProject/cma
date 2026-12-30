@@ -2,46 +2,19 @@
 
 use std::collections::BTreeSet;
 
-use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::{
-    lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase},
-    Sandbox, SandboxModelError, SandboxRecoveryConversationProof, SandboxRotationIdentity,
-    SandboxStatus, SandboxUnpublishedRecoveryProof,
+    lifecycle::{MajorOpKind, OpExecPhase},
+    Sandbox, SandboxModelError, SandboxRecoveryConversationProof, SandboxStatus,
+    SandboxUnpublishedRecoveryProof,
 };
 
 const MAX_PROVIDER_PLAN_BYTES: usize = 64 * 1024;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SandboxUnpublishedRecoveryState {
-    pub operation_id: String,
-    pub admitted_at: String,
-    pub identity: SandboxRotationIdentity,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reserved_predecessor: Option<ActiveOpLease>,
-    pub proof: Box<SandboxUnpublishedRecoveryProof>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub quiescence: Option<SandboxUnpublishedRecoveryQuiescence>,
-}
-
-/// Trusted adapter evidence after graceful completion. The provider verifies
-/// original history prefixes and files, final persisted histories and process
-/// absence, and journals its receipt on the original home for crash replay.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SandboxUnpublishedRecoveryQuiescence {
-    pub operation_id: String,
-    pub runtime_id: String,
-    pub runtime_generation: u64,
-    pub home_identity: String,
-    pub boot_id: Option<String>,
-    pub provider_plan_sha256: String,
-    pub runtime_process_absent: bool,
-    pub conversations: Vec<SandboxRecoveryConversationProof>,
-    pub completed_at: String,
-}
+pub use super::unpublished_recovery_records::{
+    SandboxUnpublishedRecoveryQuiescence, SandboxUnpublishedRecoveryState,
+};
 
 impl SandboxUnpublishedRecoveryProof {
     pub fn provider_plan_digest(plan: &serde_json::Value) -> Result<String, SandboxModelError> {

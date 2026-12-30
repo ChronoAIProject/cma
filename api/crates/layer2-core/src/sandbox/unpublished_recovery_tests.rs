@@ -6,6 +6,7 @@ use crate::sandbox::{
     AgentOperationIntent, AgentOperationRecord, SandboxRotationIdentity,
     SandboxUnpublishedRecoveryQuiescence, SandboxWorkState, TypedFailure,
 };
+use crate::AgentId;
 
 #[path = "unpublished_recovery_lifecycle_tests.rs"]
 mod lifecycle;

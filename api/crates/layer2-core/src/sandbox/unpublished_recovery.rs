@@ -7,15 +7,13 @@
 
 use std::collections::BTreeSet;
 
-use serde::{Deserialize, Serialize};
-
 use super::lifecycle::{MajorOpKind, OpExecPhase};
 use super::store::SandboxStoreError;
 use super::{
     Agent, AgentStatus, FirstMessageDelivery, QueuedMessageState, RuntimeBinding, Sandbox,
     SandboxEventKind, SandboxStatus, Workspace,
 };
-use crate::{seconds_from_rfc3339, AgentId, SandboxId};
+use crate::seconds_from_rfc3339;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SandboxUnpublishedRecoverySnapshot {
@@ -25,41 +23,9 @@ pub struct SandboxUnpublishedRecoverySnapshot {
     pub workspaces: Vec<Workspace>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SandboxRecoveryConversationProof {
-    pub agent_id: AgentId,
-    pub conversation_id: String,
-    /// Digest of the exact original conversation history observed by the provider.
-    pub history_sha256: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SandboxUnpublishedRecoveryProof {
-    pub sandbox_id: SandboxId,
-    pub runtime_id: String,
-    pub runtime_generation: u64,
-    /// Exact uncompleted allocation whose provider authority was independently
-    /// proved. The retained source generation and binding remain unchanged.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reserved_provision: Option<super::SandboxRuntimeProvisionReservation>,
-    /// Current allocation independently verified against the exact retained home
-    /// and rendered request when older code lost its original operation record.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub observed_provision_generation: Option<u64>,
-    pub home_identity: String,
-    pub boot_id: Option<String>,
-    /// Fresh provider evidence proves the old runtime cannot execute. This is
-    /// required for the empty-Agent case with unfinished Workspace preparation.
-    pub runtime_process_absent: bool,
-    /// Always true: a separate durable receipt is required before suspension.
-    pub requires_native_quiescence: bool,
-    /// Opaque provider process/source inspection, never interpreted by core.
-    pub provider_plan: serde_json::Value,
-    pub provider_plan_sha256: String,
-    pub conversations: Vec<SandboxRecoveryConversationProof>,
-}
+pub use super::unpublished_recovery_records::{
+    SandboxRecoveryConversationProof, SandboxUnpublishedRecoveryProof,
+};
 
 /// Only a trusted composition adapter issues this proof. HTTP input must never
 /// supply it. Verify the original native graph/home and same boot around all
