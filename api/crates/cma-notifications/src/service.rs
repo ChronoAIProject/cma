@@ -19,28 +19,30 @@ pub enum AdminAudience {
 }
 
 #[derive(Serialize, Deserialize)]
-#[serde(
-    remote = "AdminAudience",
-    tag = "kind",
-    content = "recipient",
-    rename_all = "snake_case"
-)]
+#[serde(tag = "kind", content = "recipient", rename_all = "snake_case")]
 enum AdminAudienceWire {
     Direct(String),
     Broadcast,
 }
 
 impl Serialize for AdminAudience {
-    // formal: no decision — Use the derived audience wire projection.
+    // formal: no decision — Encode the audience tag and recipient unchanged.
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        AdminAudienceWire::serialize(self, serializer)
+        let wire = match self {
+            Self::Direct(recipient) => AdminAudienceWire::Direct(recipient.clone()),
+            Self::Broadcast => AdminAudienceWire::Broadcast,
+        };
+        wire.serialize(serializer)
     }
 }
 
 impl<'de> Deserialize<'de> for AdminAudience {
-    // formal: no decision — Use the derived audience wire decoder.
+    // formal: no decision — Decode the audience tag and recipient unchanged.
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        AdminAudienceWire::deserialize(deserializer)
+        AdminAudienceWire::deserialize(deserializer).map(|wire| match wire {
+            AdminAudienceWire::Direct(recipient) => Self::Direct(recipient),
+            AdminAudienceWire::Broadcast => Self::Broadcast,
+        })
     }
 }
 
