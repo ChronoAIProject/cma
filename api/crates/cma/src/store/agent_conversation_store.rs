@@ -30,6 +30,7 @@ use super::sandbox_mongo::{
 #[cfg(test)]
 use super::sandbox_mongo::start_transaction;
 
+#[path = "../../../cma-core-store/src/conversation_admission.rs"]
 mod admission;
 #[cfg(test)]
 mod admission_tests;
