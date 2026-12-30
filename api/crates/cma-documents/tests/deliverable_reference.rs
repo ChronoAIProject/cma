@@ -118,6 +118,64 @@ fn references_preserve_fences_and_owner() {
 }
 
 #[test]
+fn deliverable_markers_validate_their_actual_resource_fields() {
+    let mut live = DeliverableReference {
+        agent_id: AgentId("agt_v1".into()),
+        resource: DeliverableResource::LiveFile {
+            path: "annual/reports/é.json".into(),
+        },
+        name: "é.json".into(),
+        media_type: "application/json".into(),
+        size_bytes: 0,
+        sha256: "b".repeat(64),
+    };
+    assert!(live.marker().is_ok());
+    live.name = "reports".into();
+    assert_eq!(live.marker(), Err(InvalidDeliverableReference));
+    live.resource = DeliverableResource::LiveFile {
+        path: String::new(),
+    };
+    live.name = "deliverable".into();
+    assert_eq!(live.marker(), Err(InvalidDeliverableReference));
+
+    let mut artifact = DeliverableReference {
+        agent_id: AgentId("agt_v1".into()),
+        resource: DeliverableResource::AgentArtifact {
+            id: format!("art_{}", "0".repeat(64)),
+        },
+        name: "chart.webp".into(),
+        media_type: "image/webp".into(),
+        size_bytes: 1,
+        sha256: "a".repeat(64),
+    };
+    assert!(artifact.marker().is_ok());
+    artifact.resource = DeliverableResource::AgentArtifact {
+        id: format!("doc_{}", "0".repeat(32)),
+    };
+    assert_eq!(artifact.marker(), Err(InvalidDeliverableReference));
+
+    let mut document = document();
+    assert_eq!(document.marker().unwrap(), DOCUMENT_MARKER);
+    document.resource = DeliverableResource::Document {
+        id: "doc_11111111111111111111111111111111".into(),
+        revision: 0,
+    };
+    assert_eq!(document.marker(), Err(InvalidDeliverableReference));
+}
+
+#[test]
+fn deliverable_file_name_preserves_utf8_cutoff_and_reserved_name_behavior() {
+    let prefix = "x".repeat(148);
+    assert_eq!(file_name(&format!("{prefix}éz")), format!("{prefix}é"));
+    assert_eq!(file_name(&format!("{prefix}€z")), prefix);
+    assert_eq!(file_name("  -annual_report_  "), "-annual_report_");
+    assert_eq!(file_name("."), "deliverable");
+    assert_eq!(file_name(" . "), ".");
+    assert_eq!(file_name(" .. "), "..");
+    assert_eq!(file_name("\u{2003}\u{00a0}"), "deliverable");
+}
+
+#[test]
 fn reference_validation_preserves_exact_boundaries() {
     let artifact = format!("art_{}", "0".repeat(64));
     assert!(rules::valid_artifact_id(&artifact));
