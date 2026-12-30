@@ -34,6 +34,12 @@ pub(super) const INTERRUPTED: &str = "interrupted";
 pub(super) const TURN_FAILED: &str = "turn_failed";
 pub(super) const APPROVAL_OVERDUE: &str = "approval_overdue";
 pub(super) const WORKSPACE_STOPPED: &str = "workspace_stopped";
+/// The Agent waits for access, and what its workspace is told when the
+/// wait is over or was not taken.
+pub(super) const ACCESS_ASKED: &str = "access_asked";
+pub(super) const ACCESS_ANSWERED: &str = "access_answered";
+pub(super) const ACCESS_UNANSWERED: &str = "access_unanswered";
+pub(super) const ACCESS_FAILED: &str = "access_failed";
 
 /// What a workspace is told in place of an answer that may not leave.
 pub(super) const WITHHELD: &str = "The Agent finished this work. Its answer is kept in its \
@@ -57,6 +63,16 @@ pub(super) fn said(word: &str) -> &'static str {
             "The Agent asked its owner to approve a step and got no answer in time. \
              The work can go on once it is resumed."
         }
+        ACCESS_ASKED => {
+            "The Agent asked its owner for access that it needs for this work. \
+             It goes on once the owner has approved or denied the request in CMA."
+        }
+        ACCESS_ANSWERED => "The Agent's owner has answered its request for access.",
+        ACCESS_UNANSWERED => {
+            "The Agent's owner did not answer its request for access in time. \
+             The Agent goes on without it."
+        }
+        ACCESS_FAILED => "The Agent waits for access, and the workspace could not be told so.",
         _ => "The Agent's turn failed.",
     }
 }
@@ -265,6 +281,10 @@ pub(super) fn instead(refused: &GuildRunEnd, unfinished: bool) -> Option<GuildRu
         }),
         GuildRunEnd::WaitingForAnswer { .. } => Some(GuildRunEnd::GivenBack {
             why: QUESTION_FAILED.into(),
+            counts: true,
+        }),
+        GuildRunEnd::WaitingForAccess { .. } => Some(GuildRunEnd::GivenBack {
+            why: ACCESS_FAILED.into(),
             counts: true,
         }),
         GuildRunEnd::GivenBack { .. } | GuildRunEnd::Failed { .. } | GuildRunEnd::Waiting => None,

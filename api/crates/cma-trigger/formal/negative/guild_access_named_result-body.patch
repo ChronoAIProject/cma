@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2600,3 +2600,3 @@
+ pub fn guild_access_named(requests: usize) -> bool {
+-    0 < requests && requests <= 16
++    0 < requests && requests <= 17
+ }

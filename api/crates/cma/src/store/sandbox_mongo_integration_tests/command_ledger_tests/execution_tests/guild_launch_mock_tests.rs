@@ -225,7 +225,7 @@ impl Stage {
         );
         let launches = world.process.launches.clone();
         let (runner, intake) =
-            crate::composition::guild_run_rounds(store, client.clone(), screen, launches);
+            crate::composition::guild_run_rounds(store, client.clone(), screen, launches, true);
         let ending = world.process.ending_within(approval_wait);
         Self {
             world,
@@ -661,7 +661,7 @@ async fn work_whose_events_all_went_missing_is_found_by_asking_the_workspace() {
     let launches = stage.world.process.launches.clone();
     let store = &stage.world.process.store;
     let (_, fresh) =
-        crate::composition::guild_run_rounds(store, stage.client.clone(), screen, launches);
+        crate::composition::guild_run_rounds(store, stage.client.clone(), screen, launches, true);
     let found = fresh.round().await;
     assert_eq!((found.attended, found.swept, found.offered), (0, 1, 1));
 

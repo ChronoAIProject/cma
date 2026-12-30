@@ -7,7 +7,7 @@ use crate::{
 };
 use cma_trigger::guild_shares::{
     launch::GuildLaunchService,
-    work::{GuildRunner, GuildWorkIntake, StoredTurns},
+    work::{GuildAccessWaits, GuildRunner, GuildWorkIntake, StoredTurns},
 };
 use std::{sync::Arc, time::Duration};
 use tokio::{sync::watch, task::JoinHandle};
@@ -56,18 +56,22 @@ pub(super) fn compose(
     directory: Arc<GuildAgentDirectory>,
     screen: Arc<GuildAnswerScreen>,
     launches: Arc<GuildLaunchService>,
+    access_waits: bool,
 ) -> (GuildRunWorker, GuildIntakeWorker) {
-    let (runner, intake) = rounds(&stores.sandbox_model, directory, screen, launches);
+    let model = &stores.sandbox_model;
+    let (runner, intake) = rounds(model, directory, screen, launches, access_waits);
     (GuildRunWorker(runner), GuildIntakeWorker(intake))
 }
 
 /// The rounds over the records in `model`. Work that is found is offered
-/// to the rounds that carry it.
+/// to the rounds that carry it. With `access_waits`, more of it may begin
+/// to wait for access.
 pub(crate) fn rounds(
     model: &Arc<MongoSandboxStore>,
     directory: Arc<GuildAgentDirectory>,
     screen: Arc<GuildAnswerScreen>,
     launches: Arc<GuildLaunchService>,
+    access_waits: bool,
 ) -> (Arc<GuildRunner>, GuildWorkIntake) {
     let turns = StoredTurns {
         agents: model.clone(),
@@ -82,6 +86,11 @@ pub(crate) fn rounds(
         Arc::new(turns),
         screen,
         roster.clone(),
+        GuildAccessWaits {
+            begin: access_waits,
+            requests: model.clone(),
+            waits: Arc::new(model.guild_waits()),
+        },
     ));
     let intake = GuildWorkIntake::new(
         Arc::new(model.guild_work_events()),

@@ -1,0 +1,8 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -915,3 +915,4 @@
+     &&& (result is Finish) == (wait is None && !undecided && !untold)
+-    &&& (result is Resume) == (wait is Some && (!undecided || wait->0.ended || wait->0.now >= wait->0.until))
++    &&& result is Resume ==> wait is Some
++    &&& wait is Some && !undecided ==> result is Resume
+ }

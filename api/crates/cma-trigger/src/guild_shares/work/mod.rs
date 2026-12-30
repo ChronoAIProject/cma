@@ -13,6 +13,7 @@ mod task;
 mod task_parts;
 mod turns;
 mod turns_rows;
+mod waits;
 
 pub use desk::{
     GuildEndAnswer, GuildEnding, GuildKeepAnswer, GuildOpenWork, GuildQuestionReply, GuildScreen,
@@ -62,3 +63,10 @@ pub use task::{
     GuildTaskReply, MAX_ANSWER_CHARS,
 };
 pub use turns::{GuildTurnAnswer, GuildTurnLeft, GuildTurns, StoredTurns};
+#[cfg(test)]
+pub use waits::InMemoryGuildWaitStore;
+pub use waits::{
+    GuildAccessAsked, GuildAccessRequests, GuildAccessStanding, GuildAccessWaits,
+    GuildResumeAnswer, GuildWait, GuildWaitOpening, GuildWaitStore, ACCESS_WAIT_SECONDS,
+    MAX_WAITED_REQUESTS, WAIT_CLAIM_SECONDS,
+};
