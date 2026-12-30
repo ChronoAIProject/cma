@@ -35,8 +35,13 @@ pub fn pause_child(
         return PauseChild::ForeignOwner;
     }
     match status {
-        Starting | Paused if turn.is_some() || timeout_present => PauseChild::ActiveTurn,
-        Starting | Paused => PauseChild::Preserve,
+        Starting | Paused => {
+            if turn.is_some() || timeout_present {
+                PauseChild::ActiveTurn
+            } else {
+                PauseChild::Preserve
+            }
+        }
         _ => PauseChild::Park,
     }
 }
