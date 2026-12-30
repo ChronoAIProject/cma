@@ -100,3 +100,6 @@ mod task_template;
 
 #[path = "boundary/suggestion_quality.rs"]
 mod suggestion_quality;
+
+#[path = "boundary/queued_message.rs"]
+mod queued_message;

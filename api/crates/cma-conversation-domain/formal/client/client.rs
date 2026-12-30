@@ -74,3 +74,4 @@ include!("reply_preview_client.rs");
 include!("title_sanitize_client.rs");
 include!("task_template_client.rs");
 include!("suggestion_quality_client.rs");
+include!("queued_message_client.rs");
