@@ -247,7 +247,9 @@ impl GuildWorkDesk for GuildAgentDirectory {
             return GuildEndAnswer::Over;
         };
         let (call, mut body) = match ending {
-            GuildEnding::Done { answer } => ("submit", json!({"result":{"summary":answer}})),
+            GuildEnding::Done { answer, values } => {
+                ("submit", super::values::result(answer, values.as_deref()))
+            }
             GuildEnding::GivenBack { why, counts } => {
                 ("release", json!({"reason":why,"counts":counts}))
             }
@@ -281,6 +283,9 @@ impl GuildWorkDesk for GuildAgentDirectory {
             }
             Said::Refused(_, _, problem) if problem.code == "open_children" => {
                 GuildEndAnswer::Unfinished
+            }
+            Said::Refused(_, _, problem) if super::values::refused(&problem) => {
+                GuildEndAnswer::Unvalued
             }
             Said::Refused(..) => GuildEndAnswer::Refused,
             Said::Nothing(asked, _) => GuildEndAnswer::Later(asked),

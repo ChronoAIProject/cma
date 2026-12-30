@@ -454,6 +454,8 @@ impl GuildDirectory for GuildAgentDirectory {
 
 #[path = "desk.rs"]
 mod desk;
+#[path = "values.rs"]
+mod values;
 
 #[cfg(test)]
 #[path = "directory_tests.rs"]

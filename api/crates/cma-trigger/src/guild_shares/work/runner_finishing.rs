@@ -73,8 +73,11 @@ impl GuildRunner {
         left: Option<GuildTurnLeft>,
     ) -> Result<Next, GuildShareError> {
         let tokens = left.as_ref().and_then(|left| left.tokens);
-        let (end, answer) = match end {
-            GuildRunEnd::Done { .. } => {
+        let (end, answer) = match (end, ending::owed(run.values.as_ref())) {
+            // Done, and without a value the workspace takes no result
+            // without. That is what it is told.
+            (GuildRunEnd::Done { .. }, Some(owed)) => (owed, None),
+            (GuildRunEnd::Done { .. }, None) => {
                 let answer = match left.map(|left| left.answer) {
                     Some(GuildTurnAnswer::Whole(answer)) => self.screen.screened(&answer).await,
                     _ => None,
@@ -82,7 +85,7 @@ impl GuildRunner {
                 let withheld = answer.is_none();
                 (GuildRunEnd::Done { withheld }, answer)
             }
-            end => (end, None),
+            (end, _) => (end, None),
         };
         let ending = GuildRunEnding {
             key: key(),
@@ -134,10 +137,13 @@ impl GuildRunner {
         match answer {
             GuildEndAnswer::Accepted => Ok(Next::Close(told.kind())),
             GuildEndAnswer::Over => Ok(Next::Close("over")),
-            GuildEndAnswer::Refused | GuildEndAnswer::Unfinished => {
+            GuildEndAnswer::Refused | GuildEndAnswer::Unfinished | GuildEndAnswer::Unvalued => {
                 count("refused", told.kind());
-                let unfinished = answer == GuildEndAnswer::Unfinished;
-                let Some(instead) = ending::instead(&ending.end, unfinished) else {
+                let instead = match answer {
+                    GuildEndAnswer::Unvalued => ending::unvalued(&ending.end, run.values.as_ref()),
+                    _ => ending::instead(&ending.end, answer == GuildEndAnswer::Unfinished),
+                };
+                let Some(instead) = instead else {
                     return Ok(Next::Close("refused"));
                 };
                 // Said another way it is another telling. It is written
@@ -181,9 +187,13 @@ impl GuildRunner {
         end: &GuildRunEnd,
         answer: Option<String>,
     ) -> Result<Option<GuildEnding>, GuildShareError> {
+        // What the turn gave for the work's values leaves with its answer,
+        // and with the words that stand in for an answer kept back.
+        let values = run.values.as_ref().and_then(|values| values.taken.clone());
         Ok(Some(match end {
             GuildRunEnd::Done { withheld: true } => GuildEnding::Done {
                 answer: ending::WITHHELD.to_owned(),
+                values,
             },
             GuildRunEnd::Done { withheld: false } => {
                 let answer = match answer {
@@ -195,6 +205,7 @@ impl GuildRunner {
                 };
                 GuildEnding::Done {
                     answer: answer_kept(&answer),
+                    values,
                 }
             }
             GuildRunEnd::GivenBack { why, counts } => GuildEnding::GivenBack {
