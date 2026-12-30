@@ -2698,8 +2698,9 @@ pub fn check_file_label() {
         reveal_strlit(" ");
         reveal_strlit("deliverable");
     }
-    assert(reserved@ == "deliverable"@ && ordinary@ == ".."@ && padded@ == "a b"@
-        && blank@ == "deliverable"@); // checks file_label_result with check_file_label in deliverable_file_name_preserves_utf8_cutoff_and_reserved_name_behavior
+    let ghost exact = reserved@ == "deliverable"@ && ordinary@ == ".."@ && padded@ == "a b"@
+        && blank@ == "deliverable"@;
+    assert(exact); // checks file_label_result with check_file_label in deliverable_file_name_preserves_utf8_cutoff_and_reserved_name_behavior
 }
 
 pub fn check_rendered_file_name() {
@@ -2737,9 +2738,10 @@ pub fn check_marker_fence_line() {
     let nonblank = marker_fence_line(Some(('~', 3)), "~~~ data");
     let closed = marker_fence_line(Some(('~', 3)), "~~~~ \t");
     let inline = marker_fence_line(None, "notes");
-    assert(opened.fence == Some(('~', 3)) && !opened.read_marker && too_short.fence == Some(('~', 3))
+    let ghost exact = opened.fence == Some(('~', 3)) && !opened.read_marker && too_short.fence == Some(('~', 3))
         && nonblank.fence == Some(('~', 3)) && !nonblank.read_marker && closed.fence is None
-        && inline.fence is None && inline.read_marker); // checks marker_fence_line_result with check_marker_fence_line in references_preserve_fences_and_owner
+        && inline.fence is None && inline.read_marker;
+    assert(exact); // checks marker_fence_line_result with check_marker_fence_line in references_preserve_fences_and_owner
 }
 
 pub fn check_retained_reference(
@@ -2756,8 +2758,9 @@ pub fn check_retained_reference(
     let ghost next_ids = if append { before_ids.push(id) } else { before_ids };
     let ghost next_values = if append { before_values.push(value) } else { before_values };
     let result = retain_reference(ids, values, id, value);
-    assert(ids@ == next_ids && values@ == next_values && ids@.len() == values@.len()
-        && (result is Some) == (append || (before_ids.len() <= 32 && repeated))); // checks retained_reference_result with check_retained_reference in references_preserve_fences_and_owner
+    let ghost exact = ids@ == next_ids && values@ == next_values && ids@.len() == values@.len()
+        && (result is Some) == (append || (before_ids.len() <= 32 && repeated));
+    assert(exact); // checks retained_reference_result with check_retained_reference in references_preserve_fences_and_owner
 }
 
 pub fn check_reference_owner() {
