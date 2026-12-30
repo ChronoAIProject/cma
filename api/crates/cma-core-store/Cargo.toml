@@ -104,6 +104,19 @@ items = [
     "sandbox_transactions::image_update_permit::RefreshFields::second",
     "sandbox_transactions::image_update_permit::RefreshFields::without_later_steps",
     "sandbox_transactions::image_update_permit::replay_stored_permit",
+    "sandbox_transactions::image_update_permit::TransitionIdentity",
+    "sandbox_transactions::image_update_permit::TransitionIdentity::operation",
+    "sandbox_transactions::image_update_permit::TransitionIdentity::action",
+    "sandbox_transactions::image_update_permit::TransitionIdentity::runtime",
+    "sandbox_transactions::image_update_permit::TransitionIdentity::generation",
+    "sandbox_transactions::image_update_permit::TransitionIdentity::uid",
+    "sandbox_transactions::image_update_permit::transition_predecessor",
+    "sandbox_transactions::image_update_permit::PredecessorIdentity",
+    "sandbox_transactions::image_update_permit::PredecessorIdentity::uid",
+    "sandbox_transactions::image_update_permit::PredecessorIdentity::version",
+    "sandbox_transactions::image_update_permit::PredecessorIdentity::generation",
+    "sandbox_transactions::image_update_permit::PredecessorIdentity::home",
+    "sandbox_transactions::image_update_permit::predecessor_matches",
 ]
 
 [[package.metadata.cma.does_not]]

@@ -1,7 +1,9 @@
 use cma_core_store::sandbox_transactions::image_update_permit::{
-    replay_stored_permit, ImageUpdateEffect, PermitDeadline, PermitRoute, RefreshFields,
+    predecessor_matches, replay_stored_permit, transition_predecessor, ImageUpdateEffect,
+    PermitDeadline, PermitRoute, PredecessorIdentity, RefreshFields, TransitionIdentity,
 };
 use cma_sandbox_domain::lease::{MajorOpKind, OpExecPhase};
+use layer3_adapter::RuntimeTransitionAction;
 use vstd::prelude::*;
 
 verus! {
@@ -85,6 +87,44 @@ fn replay_rejects_a_different_proposal() {
     let retry = replay_stored_permit(Some(true));
     let different = replay_stored_permit(Some(false));
     assert(read && retry && !different); // checks image_update_replay_result with image_update_permit_client::replay_rejects_a_different_proposal in image_update_permit::store_replays_reads_and_exact_proposals
+}
+
+
+fn transition_requires_exact_custody_and_predecessor(version: &str, predecessor: Option<&u64>) {
+    proof { reveal_strlit(""); reveal_strlit("9"); }
+    let start = TransitionIdentity { operation: "op", action: RuntimeTransitionAction::Resume, runtime: "provider", generation: 7, uid: "uid" };
+    let other = TransitionIdentity { operation: "other", action: RuntimeTransitionAction::Resume, runtime: "provider", generation: 7, uid: "uid" };
+    let stop = TransitionIdentity { operation: "op", action: RuntimeTransitionAction::Suspend, runtime: "provider", generation: 7, uid: "uid" };
+    let marker = 44u64;
+    let allowed = transition_predecessor(start, start, version, predecessor);
+    let valid = transition_predecessor(start, start, "9", Some(&marker));
+    let wrong_op = transition_predecessor(start, other, "9", Some(&marker));
+    let invalid_empty = transition_predecessor(start, start, "", Some(&marker));
+    let no_source = transition_predecessor::<u64>(start, start, "9", None);
+    let unexpected_stop_source = transition_predecessor(stop, stop, "9", Some(&marker));
+    let valid_stop = transition_predecessor::<u64>(stop, stop, "9", None);
+    let wrong_action = transition_predecessor(start, stop, "9", Some(&marker));
+    assert((allowed is Ok) <==> (version@.len() > 0 && predecessor is Some));
+    assert(valid matches Ok(Some(source)) && *source == 44);
+    assert(wrong_op is Err);
+    assert(invalid_empty is Err); // checks image_update_transition_result with image_update_permit_client::transition_requires_exact_custody_and_predecessor in image_update_permit::transition_matches_every_field_and_has_the_required_predecessor
+    assert(no_source is Err);
+    assert(unexpected_stop_source is Err);
+    assert(valid_stop == Ok(None));
+    assert(wrong_action is Err);
+}
+
+fn predecessor_checks_home_and_selects_image(expected: PredecessorIdentity, version: &str) {
+    let retained = PredecessorIdentity { uid: "uid", version: "8", generation: 7, home: "original-home" };
+    let foreign = PredecessorIdentity { uid: "uid", version: "8", generation: 7, home: "other-home" };
+    let wrong_version = PredecessorIdentity { uid: "uid", version, generation: 7, home: "original-home" };
+    let exact_target = predecessor_matches(retained, retained, "new", 7, "new", "old");
+    let exact_original = predecessor_matches(retained, retained, "old", 8, "new", "old");
+    let wrong_image = predecessor_matches(retained, retained, "old", 7, "new", "old");
+    let wrong_home = predecessor_matches(retained, foreign, "new", 7, "new", "old");
+    let checked_version = predecessor_matches(retained, wrong_version, "old", 8, "new", "old");
+    let identity = predecessor_matches(expected, retained, "old", 8, "new", "old");
+    assert(exact_target && exact_original && !wrong_image && !wrong_home && (checked_version <==> version@ == "8"@) && (identity ==> retained.home@ == expected.home@ && retained.uid@ == expected.uid@ && retained.generation == expected.generation)); // checks image_update_predecessor_result with image_update_permit_client::predecessor_checks_home_and_selects_image in image_update_permit::predecessor_retains_home_and_original_or_target_image
 }
 
 }

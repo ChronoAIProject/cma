@@ -1,0 +1,6 @@
+--- a/src/sandbox_transactions/image_update_permit_spec.rs
++++ b/src/sandbox_transactions/image_update_permit_spec.rs
+@@ -99,1 +99,2 @@
+-        && observed.generation == expected.generation && observed.home@ == expected.home@
++        && observed.generation == expected.generation
++        && (observed.home@ == expected.home@ || expected.generation == target_generation)

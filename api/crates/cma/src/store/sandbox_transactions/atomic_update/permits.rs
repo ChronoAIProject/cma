@@ -10,11 +10,12 @@ use cma_am_mongo_primitives::guarded::{
     check_fence, transition_with_fence_where, FenceCheck, TransitionOutcome,
 };
 pub(crate) use cma_core_store::sandbox_transactions::image_update_permit::ImageUpdateEffect;
-use cma_core_store::sandbox_transactions::image_update_permit::replay_stored_permit;
-use layer2_core::sandbox::store::SandboxStoreError;
-use layer3_adapter::{
-    RetainedStartupPolicyPredecessor, RuntimeTransitionAction, RuntimeTransitionPermit,
+use cma_core_store::sandbox_transactions::image_update_permit::{
+    predecessor_matches, replay_stored_permit, transition_predecessor, PredecessorIdentity,
+    TransitionIdentity,
 };
+use layer2_core::sandbox::store::SandboxStoreError;
+use layer3_adapter::{RetainedStartupPolicyPredecessor, RuntimeTransitionPermit};
 use mongodb::bson::{self, doc, Document};
 use mongodb::ClientSession;
 use serde::{Deserialize, Serialize};
@@ -295,43 +296,57 @@ pub(super) fn validate_permit(
     };
     let key = ctx.keys().supervisor_operation_key(effect.key());
     let transition = &permit.transition;
-    if transition.operation_id != key.as_str()
-        || transition.action != effect.action()
-        || transition.runtime.0 != target.original.runtime_id
-        || transition.generation != generation
-        || transition.controller_uid != uid
-        || transition.resource_version.is_empty()
-    {
+    let source = transition_predecessor(
+        TransitionIdentity {
+            operation: key.as_str(),
+            action: effect.action(),
+            runtime: &target.original.runtime_id,
+            generation,
+            uid,
+        },
+        TransitionIdentity {
+            operation: &transition.operation_id,
+            action: transition.action,
+            runtime: &transition.runtime.0,
+            generation: transition.generation,
+            uid: &transition.controller_uid,
+        },
+        &transition.resource_version,
+        permit.predecessor.as_ref(),
+    )
+    .map_err(|()| conflict())?;
+    let Some(source) = source else {
+        return Ok(());
+    };
+    let identity = sandbox
+        .lifecycle
+        .home
+        .as_ref()
+        .and_then(|home| home.attachment())
+        .ok_or_else(conflict)?
+        .identity()
+        .map_err(|error| corrupt(error.to_string()))?;
+    if !predecessor_matches(
+        PredecessorIdentity {
+            uid,
+            version: &transition.resource_version,
+            generation,
+            home: &identity,
+        },
+        PredecessorIdentity {
+            uid: &source.uid,
+            version: &source.resource_version,
+            generation: source.generation,
+            home: &source.home_identity,
+        },
+        &source.image,
+        target.generation,
+        &target.target_image,
+        &target.original.runtime_version,
+    ) {
         return Err(conflict());
     }
-    match (&permit.predecessor, effect.action()) {
-        (None, RuntimeTransitionAction::Suspend) => Ok(()),
-        (Some(source), RuntimeTransitionAction::Resume) => {
-            let identity = sandbox
-                .lifecycle
-                .home
-                .as_ref()
-                .and_then(|home| home.attachment())
-                .ok_or_else(conflict)?
-                .identity()
-                .map_err(|error| corrupt(error.to_string()))?;
-            let image = if generation == target.generation {
-                &target.target_image
-            } else {
-                &target.original.runtime_version
-            };
-            if source.uid != uid
-                || source.resource_version != transition.resource_version
-                || source.generation != generation
-                || source.home_identity != identity
-                || &source.image != image
-            {
-                return Err(conflict());
-            }
-            Ok(())
-        }
-        _ => Err(conflict()),
-    }
+    Ok(())
 }
 
 pub(super) fn reset_permits() -> Document {

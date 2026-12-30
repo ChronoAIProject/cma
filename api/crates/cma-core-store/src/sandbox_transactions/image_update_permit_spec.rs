@@ -75,4 +75,33 @@ pub open spec fn image_update_replay_result(proposal_matches: Option<bool>, resu
     result == (proposal_matches is None || proposal_matches == Some(true))
 }
 
+
+pub open spec fn image_update_transition_result<T>(
+    expected: TransitionIdentity, observed: TransitionIdentity, version: &str, predecessor: Option<&T>,
+    result: Result<Option<&T>, ()>,
+) -> bool {
+    let exact = observed.operation@ == expected.operation@ && observed.action == expected.action
+        && observed.runtime@ == expected.runtime@ && observed.generation == expected.generation
+        && observed.uid@ == expected.uid@ && version@.len() > 0;
+    let suspend = expected.action is Suspend && predecessor is None;
+    let resume = expected.action is Resume && predecessor is Some;
+    match result {
+        Ok(retained) => exact && (suspend || resume) && retained == predecessor,
+        Err(()) => !exact || !(suspend || resume),
+    }
+}
+
+pub open spec fn image_update_predecessor_result(
+    expected: PredecessorIdentity, observed: PredecessorIdentity, observed_image: &str,
+    target_generation: u64, target_image: &str, original_image: &str, matches: bool,
+) -> bool {
+    matches == (observed.uid@ == expected.uid@ && observed.version@ == expected.version@
+        && observed.generation == expected.generation && observed.home@ == expected.home@
+        && (if expected.generation == target_generation {
+            observed_image@ == target_image@
+        } else {
+            observed_image@ == original_image@
+        }))
+}
+
 }

@@ -210,3 +210,78 @@ impl RefreshFields {
 pub fn replay_stored_permit(proposal_matches: Option<bool>) -> bool {
     !matches!(proposal_matches, Some(false))
 }
+
+/// Provider transition inputs resolved under the current operation.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct TransitionIdentity<'a> {
+    pub operation: &'a str,
+    pub action: RuntimeTransitionAction,
+    pub runtime: &'a str,
+    pub generation: u64,
+    pub uid: &'a str,
+}
+
+/// Check the pinned transition and determine whether its predecessor must be read.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures image_update_transition_result(expected, observed, version, predecessor, result)))]
+pub fn transition_predecessor<'a, T>(
+    expected: TransitionIdentity<'_>,
+    observed: TransitionIdentity<'_>,
+    version: &str,
+    predecessor: Option<&'a T>,
+) -> Result<Option<&'a T>, ()> {
+    let action_matches = match expected.action {
+        RuntimeTransitionAction::Suspend => {
+            matches!(observed.action, RuntimeTransitionAction::Suspend)
+        }
+        RuntimeTransitionAction::Resume => {
+            matches!(observed.action, RuntimeTransitionAction::Resume)
+        }
+    };
+    if observed.operation != expected.operation
+        || !action_matches
+        || observed.runtime != expected.runtime
+        || observed.generation != expected.generation
+        || observed.uid != expected.uid
+        || version.is_empty()
+    {
+        return Err(());
+    }
+    match (expected.action, predecessor) {
+        (RuntimeTransitionAction::Suspend, None) => Ok(None),
+        (RuntimeTransitionAction::Resume, Some(source)) => Ok(Some(source)),
+        _ => Err(()),
+    }
+}
+
+/// Provider and Home identity shared by the retained and expected predecessor.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct PredecessorIdentity<'a> {
+    pub uid: &'a str,
+    pub version: &'a str,
+    pub generation: u64,
+    pub home: &'a str,
+}
+
+/// Match the original retained predecessor against the admitted image and Home.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures image_update_predecessor_result(expected, observed, observed_image, target_generation, target_image, original_image, result)))]
+pub fn predecessor_matches(
+    expected: PredecessorIdentity<'_>,
+    observed: PredecessorIdentity<'_>,
+    observed_image: &str,
+    target_generation: u64,
+    target_image: &str,
+    original_image: &str,
+) -> bool {
+    let image = if expected.generation == target_generation {
+        target_image
+    } else {
+        original_image
+    };
+    observed.uid == expected.uid
+        && observed.version == expected.version
+        && observed.generation == expected.generation
+        && observed.home == expected.home
+        && observed_image == image
+}

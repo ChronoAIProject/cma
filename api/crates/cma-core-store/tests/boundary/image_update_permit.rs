@@ -133,3 +133,102 @@ fn store_replays_reads_and_exact_proposals() {
     assert!(replay_stored_permit(Some(true)));
     assert!(!replay_stored_permit(Some(false)));
 }
+
+#[test]
+fn transition_matches_every_field_and_has_the_required_predecessor() {
+    use cma_core_store::sandbox_transactions::image_update_permit::{
+        transition_predecessor, TransitionIdentity,
+    };
+    use RuntimeTransitionAction::{Resume, Suspend};
+
+    let launch = TransitionIdentity {
+        operation: "op",
+        action: Resume,
+        runtime: "vm",
+        generation: 7,
+        uid: "uid",
+    };
+    let source = String::from("source");
+    let accepted = transition_predecessor(launch, launch, "1", Some(&source)).unwrap();
+    assert!(std::ptr::eq(accepted.unwrap(), &source));
+    for observed in [
+        TransitionIdentity {
+            operation: "old-op",
+            ..launch
+        },
+        TransitionIdentity {
+            action: Suspend,
+            ..launch
+        },
+        TransitionIdentity {
+            runtime: "other-vm",
+            ..launch
+        },
+        TransitionIdentity {
+            generation: 8,
+            ..launch
+        },
+        TransitionIdentity {
+            uid: "other-uid",
+            ..launch
+        },
+    ] {
+        assert!(transition_predecessor(launch, observed, "1", Some(&source)).is_err());
+    }
+    assert!(transition_predecessor(launch, launch, "", Some(&source)).is_err());
+    assert!(transition_predecessor::<String>(launch, launch, "1", None).is_err());
+    let stop = TransitionIdentity {
+        action: Suspend,
+        ..launch
+    };
+    assert!(transition_predecessor(stop, stop, "1", Some(&source)).is_err());
+    assert_eq!(
+        transition_predecessor::<String>(stop, stop, "1", None),
+        Ok(None)
+    );
+}
+
+#[test]
+fn predecessor_retains_home_and_original_or_target_image() {
+    use cma_core_store::sandbox_transactions::image_update_permit::{
+        predecessor_matches, PredecessorIdentity,
+    };
+
+    let expected = PredecessorIdentity {
+        uid: "uid",
+        version: "1",
+        generation: 7,
+        home: "home",
+    };
+    assert!(predecessor_matches(
+        expected, expected, "target", 7, "target", "old"
+    ));
+    assert!(predecessor_matches(
+        expected, expected, "old", 8, "target", "old"
+    ));
+    assert!(!predecessor_matches(
+        expected, expected, "old", 7, "target", "old"
+    ));
+    for observed in [
+        PredecessorIdentity {
+            uid: "other-uid",
+            ..expected
+        },
+        PredecessorIdentity {
+            version: "2",
+            ..expected
+        },
+        PredecessorIdentity {
+            generation: 6,
+            ..expected
+        },
+        PredecessorIdentity {
+            home: "other-home",
+            ..expected
+        },
+    ] {
+        assert!(!predecessor_matches(
+            expected, observed, "target", 7, "target", "old"
+        ));
+    }
+}
