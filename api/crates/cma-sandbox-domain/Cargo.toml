@@ -161,8 +161,8 @@ text = "Use only supplied domain values. Membership selection, store access, run
 
 [[package.metadata.cma.use_when]]
 check = "callers"
-text = "Only the core model directly calls these lifecycle, request admission and placement rules."
-crates = ["layer2-core"]
+text = "The core model calls the lifecycle, request admission and placement rules. Connections reads the Sandbox lifecycle status through its runtime subscription port."
+crates = ["cma-connections", "layer2-core"]
 
 [[package.metadata.cma.use_when]]
 check = "person"

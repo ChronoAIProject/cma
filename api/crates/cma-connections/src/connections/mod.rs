@@ -13,7 +13,10 @@ mod targets;
 
 pub use browser::{router, BrowserConnections, ConnectionError, ConsentCaller};
 pub use prerequisite::ConnectionPrerequisite;
-pub use runtime::RuntimeSubscriptions;
+pub use runtime::{
+    RuntimeSubscriptionAgent, RuntimeSubscriptionLookup, RuntimeSubscriptionLookupError,
+    RuntimeSubscriptionSandbox, RuntimeSubscriptions,
+};
 pub use subscription_tokens::SubscriptionTokens;
 pub use subscriptions::CodexSubscriptions;
 pub use targets::{

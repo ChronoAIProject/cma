@@ -15,7 +15,9 @@ pub use connections::{
     router, subscription_store, BrowserConnections, CodexSubscriptions, ConnectionError,
     ConnectionPrerequisite, ConnectionProfileStore, ConnectionSandboxStore, ConnectionTarget,
     ConnectionTargets, ConnectionTriggerStore, ConsentCaller, RepositoryTarget,
-    RuntimeSubscriptions, StoredConnectionTargets, SubscriptionError, SubscriptionTokens,
+    RuntimeSubscriptionAgent, RuntimeSubscriptionLookup, RuntimeSubscriptionLookupError,
+    RuntimeSubscriptionSandbox, RuntimeSubscriptions, StoredConnectionTargets, SubscriptionError,
+    SubscriptionTokens,
 };
 
 pub mod github;

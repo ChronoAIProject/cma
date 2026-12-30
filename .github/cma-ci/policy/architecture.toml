@@ -100,7 +100,7 @@ name = "cma-connections"
 manifest = "api/crates/cma-connections/Cargo.toml"
 service = "agent-manager"
 layer = "helper"
-allow = ["cma-auth", "cma-sandbox-adapter", "layer2-core"]
+allow = ["cma-auth", "cma-sandbox-adapter", "cma-sandbox-domain", "cma-types", "layer2-core"]
 
 [[packages]]
 id = "cma-effective-config"

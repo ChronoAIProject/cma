@@ -12,6 +12,9 @@ use axum::{
     http::{header, request::Parts, Request, StatusCode},
     Extension, Router,
 };
+#[path = "boundary/runtime_subscription.rs"]
+mod runtime_subscription;
+
 #[path = "../src/http_projection_fixture.rs"]
 mod http_projection_fixture;
 

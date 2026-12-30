@@ -366,7 +366,7 @@ pub fn check_login_heartbeat_rule() {
 
 pub fn check_runtime_token_owner_rule() {
     let actual = runtime_token_owner("owner", "owner", "sandbox", "sandbox", true);
-    assert(match actual { Some(owner) => owner@ == "owner"@, _ => false }); // checks runtime_token_owner_rule with check_runtime_token_owner_rule in auth::account_standing_mongo_tests::runtime_subscriptions_refuse_erasing_owner_before_token_custody
+    assert(match actual { Some(owner) => owner@ == "owner"@, _ => false }); // checks runtime_token_owner_rule with check_runtime_token_owner_rule in runtime_subscription::runtime_subscription_reads_tokens_only_for_the_live_bound_owner
 }
 
 pub fn check_applied_cache_rule() {
@@ -443,12 +443,12 @@ pub fn check_ordered_services_rule() {
 
 pub fn check_runtime_subscription_rule() {
     let actual = runtime_subscription_access(false, true, "paused", Some("runtime"), "runtime");
-    assert(actual is Rejected); // checks runtime_subscription_rule with check_runtime_subscription_rule in auth::account_standing_mongo_tests::runtime_subscriptions_refuse_erasing_owner_before_token_custody
+    assert(actual is Rejected); // checks runtime_subscription_rule with check_runtime_subscription_rule in runtime_subscription::runtime_subscription_refuses_missing_or_unusable_sandboxes_before_agent_reads
 }
 
 pub fn check_runtime_agent_rule() {
     let actual = runtime_agent_matches("previous", "current", "sandbox", "sandbox", true);
-    assert(!actual); // checks runtime_agent_rule with check_runtime_agent_rule in auth::account_standing_mongo_tests::runtime_subscriptions_refuse_erasing_owner_before_token_custody
+    assert(!actual); // checks runtime_agent_rule with check_runtime_agent_rule in runtime_subscription::runtime_subscription_reads_tokens_only_for_the_live_bound_owner
 }
 
 pub fn check_account_match_rule() {
