@@ -196,7 +196,10 @@ fn retirement_receipt_rejects_changed_digests_and_live_work() {
 #[test]
 fn binding_recovery_keeps_the_first_sandbox_authority() {
     use cma_gateway::binding_store::RecoveryParents;
-    use layer2_core::CoreError;
+    use layer2_core::{
+        sandbox::{RuntimeBinding, SandboxCredentialAuthority},
+        CoreError,
+    };
 
     let original = sandbox("sbx_recovery");
     let mut retained = RecoveryParents::default();
@@ -206,13 +209,99 @@ fn binding_recovery_keeps_the_first_sandbox_authority() {
     later_revision.revision = 8;
     retained.observe_sandbox(&later_revision).unwrap();
 
-    let mut changed = later_revision.clone();
-    changed.lifecycle.runtime_generation_high_water = 1;
-    for candidate in [&changed, &changed] {
+    let mut changed: [Sandbox; 3] = std::array::from_fn(|_| later_revision.clone());
+    changed[0].lifecycle.runtime_generation_high_water = 1;
+    changed[1].runtime = Some(RuntimeBinding {
+        boot_id: None,
+        runtime_id: "runtime".into(),
+        runtime_version: "1".into(),
+        provision_generation: None,
+        bound_at: NOW.into(),
+    });
+    changed[2].credential.current = Some(SandboxCredentialAuthority {
+        generation: 1,
+        provider_key_id: "key".into(),
+        provider_state_version: 1,
+        issued_at: NOW.into(),
+        expires_at: NOW.into(),
+        grant_fingerprint: "fingerprint".into(),
+    });
+    for candidate in &changed {
+        for _ in 0..2 {
+            assert!(matches!(
+                retained.observe_sandbox(candidate),
+                Err(CoreError::InvalidState(reason)) if reason == "binding recovery authority changed or is busy"
+            ));
+        }
+        retained.observe_sandbox(&original).unwrap();
+    }
+}
+
+#[test]
+fn binding_recovery_keeps_the_first_workspace_authority() {
+    use cma_gateway::binding_store::RecoveryParents;
+    use layer2_core::{
+        ids::{WorkspaceId, WorkspaceProfileId},
+        profiles::{WorkspaceLocation, WorkspaceProfileContent, WorkspaceProfileSnapshot},
+        sandbox::{
+            Workspace, WorkspaceOrigin, WorkspaceSource, WorkspaceStatus, WorkspaceWorkState,
+        },
+        CoreError,
+    };
+
+    let original = Workspace {
+        id: WorkspaceId("wks_recovery".into()),
+        sandbox_id: SandboxId("sbx_recovery".into()),
+        owner: SubjectId("owner".into()),
+        origin: WorkspaceOrigin::Manual,
+        profile: WorkspaceProfileSnapshot {
+            id: WorkspaceProfileId("wkp_recovery".into()),
+            revision: 1,
+            digest: "b".repeat(64),
+            content: WorkspaceProfileContent {
+                location: WorkspaceLocation::Directory {
+                    name: "project".into(),
+                },
+                name: "project".into(),
+                setup_commands: vec![],
+                agent_profiles: vec![],
+            },
+        },
+        name: "project".into(),
+        path: "/home/cma/project".into(),
+        source: WorkspaceSource::Empty,
+        resolved_commit: None,
+        status: WorkspaceStatus::Ready,
+        work: WorkspaceWorkState::new(NOW.into()),
+        next_worktree_number: 1,
+        created_at: NOW.into(),
+        ready_at: Some(NOW.into()),
+        failed: None,
+        removed_at: None,
+        revision: 1,
+    };
+
+    let mut retained = RecoveryParents::default();
+    retained.observe_workspace(&original).unwrap();
+
+    let mut later_revision = original.clone();
+    later_revision.revision = 8;
+    retained.observe_workspace(&later_revision).unwrap();
+
+    let mut changed: [Workspace; 5] = std::array::from_fn(|_| later_revision.clone());
+    changed[0].origin = WorkspaceOrigin::SandboxProfile { index: 0 };
+    changed[1].profile.revision = 2;
+    changed[2].path = "/home/cma/other".into();
+    changed[3].source = WorkspaceSource::GitRepository {
+        url: "https://example.com/repo".into(),
+        reference: None,
+    };
+    changed[4].resolved_commit = Some("c".repeat(40));
+    for candidate in &changed {
         assert!(matches!(
-            retained.observe_sandbox(candidate),
+            retained.observe_workspace(candidate),
             Err(CoreError::InvalidState(reason)) if reason == "binding recovery authority changed or is busy"
         ));
+        retained.observe_workspace(&original).unwrap();
     }
-    retained.observe_sandbox(&original).unwrap();
 }

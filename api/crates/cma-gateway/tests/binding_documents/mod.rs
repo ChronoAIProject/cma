@@ -484,7 +484,7 @@ fn binding_safety_observes_only_exact_index_names() {
     assert_eq!(safety.require_preparations(), Err(refusal.clone()));
     safety.observe(Some("binding_generation_agent"));
     assert_eq!(safety.require_associations(), Ok(()));
-    assert_eq!(safety.require_preparations(), Err(refusal));
+    assert_eq!(safety.require_preparations(), Err(refusal.clone()));
     safety.observe(Some("binding_id_1_generation_1"));
     assert_eq!(safety.require_preparations(), Ok(()));
     assert!(safety.keys_verified() && safety.associations_verified());
@@ -494,6 +494,11 @@ fn binding_safety_observes_only_exact_index_names() {
     preparations_only.observe(None);
     preparations_only.observe(Some("binding_generation_agent_v2"));
     assert_eq!(preparations_only.require_preparations(), Ok(()));
+    assert_eq!(preparations_only.require_keys(), Err(refusal.clone()));
+    assert_eq!(
+        preparations_only.require_associations(),
+        Err(refusal.clone())
+    );
     assert!(!preparations_only.keys_verified());
     assert!(!preparations_only.associations_verified());
 
@@ -503,9 +508,8 @@ fn binding_safety_observes_only_exact_index_names() {
     assert_eq!(associations_only.require_associations(), Ok(()));
     assert_eq!(
         associations_only.require_preparations(),
-        Err(SandboxStoreError::Unavailable(
-            "binding uniqueness is unverified; prepare schema and restart".into(),
-        ))
+        Err(refusal.clone())
     );
+    assert_eq!(associations_only.require_keys(), Err(refusal));
     assert!(!associations_only.keys_verified());
 }

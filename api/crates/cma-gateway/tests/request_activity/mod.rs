@@ -258,4 +258,22 @@ fn request_activity_attributes_the_first_valid_resource() {
         matched_target("/api/v1/agents/{id}", "/api/v1/agents"),
         None
     );
+
+    // Attribution uses aligned segments from the matched route, including empty segments.
+    assert_eq!(
+        matched_target("/api/v1//agents/{id}", &format!("/api/例//alias/{AGENT}")).as_deref(),
+        Some(AGENT)
+    );
+    assert_eq!(
+        matched_target("/api/v1//agents/{id}", &format!("/api/v1/agents/{AGENT}")),
+        None
+    );
+    assert_eq!(
+        matched_target("agents/{id}", &format!("other/{AGENT}/extra")).as_deref(),
+        Some(AGENT)
+    );
+    assert_eq!(
+        matched_target("/api/v1/agents", &format!("/api/v1/agents/{AGENT}")),
+        None
+    );
 }
