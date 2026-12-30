@@ -191,3 +191,5 @@ pub fn decode_optional(
         ActiveProofState::Current => Ok(Some(proof.leaves)),
     }
 }
+
+pub mod prepare;

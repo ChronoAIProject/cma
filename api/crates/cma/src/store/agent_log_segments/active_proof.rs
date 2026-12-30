@@ -1,11 +1,7 @@
 //! CMA configuration and transaction adapters for revision-bound active proofs.
-use super::{corrupt, Head};
-use crate::store::{
-    agent_log_integrity::TransactionLogError,
-    sandbox_mongo::MongoSandboxStore,
-    task_audit::{measure_evidence_read, EvidenceRead},
-};
-use cma_core_store::agent_log_segments::active_proof::read_row;
+use super::{source_keys::CmaReadPort, Head};
+use crate::store::{agent_log_integrity::TransactionLogError, sandbox_mongo::MongoSandboxStore};
+use cma_core_store::agent_log_segments::active_proof::prepare as core_prepare;
 pub(super) use cma_core_store::agent_log_segments::active_proof::{decode_optional, ActiveProof};
 pub(in crate::store) use cma_core_store::agent_log_storage::ACTIVE_PROOFS as COLLECTION;
 use mongodb::{
@@ -51,14 +47,8 @@ async fn read_database(
     session: &mut ClientSession,
     snapshot: bool,
 ) -> Result<Option<Binary>, TransactionLogError> {
-    let _ = i64::try_from(agent_revision).map_err(|_| corrupt())?;
-    let row = measure_evidence_read(
-        EvidenceRead::SegmentedPoint,
-        read_row(database, &head.agent_id, session, snapshot),
-    )
-    .await
-    .map_err(TransactionLogError::Driver)?;
-    decode_optional(row, head, agent_revision)
+    core_prepare::read_database::<CmaReadPort>(database, head, agent_revision, session, snapshot)
+        .await
 }
 
 impl MongoSandboxStore {
