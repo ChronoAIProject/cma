@@ -75,7 +75,7 @@ verus! {
         let unchanged = audit_counter_next(u64::MAX, false);
         assert(unchanged == Some(u64::MAX));
         let actual = audit_counter_next(current, increment);
-        let total = current as int + if increment { 1int } else { 0int };
+        let ghost total = current as int + if increment { 1int } else { 0int };
         assert(total <= u64::MAX ==> actual.is_some() && actual.unwrap() as int == total);
         assert(total > u64::MAX ==> actual.is_none());
     }
