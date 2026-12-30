@@ -13,9 +13,10 @@ pub open spec fn queued_message_transition_rule(
             &&& plan is Some ==> {
                 let next = plan->Some_0;
                 &&& next.state is DispatchFenced
-                &&& next.fence is Replace
-                &&& next.fence->Replace_0 is Some
-                &&& next.fence->Replace_0->Some_0@ == at@
+                &&& match next.fence {
+                    QueuedMessageFence::Replace(Some(time)) => time@ == at@,
+                    _ => false,
+                }
             }
         },
         QueuedMessageAction::Deliver => {
@@ -28,8 +29,8 @@ pub open spec fn queued_message_transition_rule(
         },
         QueuedMessageAction::RetryPreWrite => {
             &&& (plan is Some) == (state is DispatchFenced)
-            &&& plan is Some ==> plan->Some_0.state is Queued && plan->Some_0.fence is Replace
-                && plan->Some_0.fence->Replace_0 is None
+            &&& plan is Some ==> plan->Some_0.state is Queued
+                && plan->Some_0.fence == QueuedMessageFence::Replace(None)
         },
     }
 }

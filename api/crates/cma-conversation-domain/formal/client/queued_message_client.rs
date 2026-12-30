@@ -24,8 +24,8 @@ pub fn check_queued_message_transition(state: QueuedMessageState, fence_time: St
     let ghost literals = improper_dispatch is None && refused is None
         && delivered is Some && delivered->Some_0.state is Delivered && delivered->Some_0.fence is Keep
         && recovery is Some && recovery->Some_0.state is RecoveryRequired && recovery->Some_0.fence is Keep
-        && retry is Some && retry->Some_0.state is Queued && retry->Some_0.fence is Replace
-        && retry->Some_0.fence->Replace_0 is None;
+        && retry is Some && retry->Some_0.state is Queued
+        && retry->Some_0.fence == QueuedMessageFence::Replace(None);
     assert(exact_dispatch && literals); // checks queued_message_transition_rule with check_queued_message_transition in queued_message::queued_transition_preserves_the_exact_dispatch_fence
 }
 

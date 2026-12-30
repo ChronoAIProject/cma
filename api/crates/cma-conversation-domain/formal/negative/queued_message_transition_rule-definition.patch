@@ -1,7 +1,7 @@
 --- a/src/queued_message_spec.rs
 +++ b/src/queued_message_spec.rs
-@@ -15,3 +15,3 @@
-                 &&& next.fence->Replace_0 is Some
--                &&& next.fence->Replace_0->Some_0@ == at@
-+                &&& next.fence->Replace_0->Some_0@.len() == at@.len()
-             }
+@@ -16,3 +16,3 @@
+                 &&& match next.fence {
+-                    QueuedMessageFence::Replace(Some(time)) => time@ == at@,
++                    QueuedMessageFence::Replace(Some(time)) => time@.len() == at@.len(),
+                     _ => false,
