@@ -7,13 +7,11 @@ use crate::store::{
     guild_runs::MongoGuildRunStore,
 };
 use cma_trigger::guild_shares::{
-    launch::GuildLaunchUseState,
+    launch::{GuildLaunchUseId, GuildLaunchUseState},
     work::{GuildRunOpening, GuildRunStore as _},
     GuildShare,
 };
-use layer2_core::{
-    ids::GuildLaunchUseId, sandbox::agent_access_tool::AgentAccessProposal, SubjectId,
-};
+use layer2_core::{sandbox::agent_access_tool::AgentAccessProposal, SubjectId};
 
 const WORKSPACE: &str = "gws_alpha";
 

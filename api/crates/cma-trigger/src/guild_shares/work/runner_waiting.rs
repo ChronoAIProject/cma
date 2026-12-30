@@ -5,7 +5,7 @@
 //! no result. The workspace is told to wait instead. The wait is written
 //! down first: whatever fails after that, the work goes on when there is
 //! an answer, or when the longest wait is over.
-use super::{count, ending, GuildRunRound, GuildRunner, Next, PAUSE};
+use super::{count, ending, GuildRunRound, GuildRunner, PAUSE};
 use crate::{
     guild_shares::{
         launch::{

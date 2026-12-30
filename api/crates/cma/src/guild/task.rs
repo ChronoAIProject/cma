@@ -211,6 +211,7 @@ pub(super) fn read(said: &Value) -> Option<GuildTask> {
         attempts: attempts(said.get("earlier_runs")),
         replies: replies(said.get("asks")),
         messages: messages(said.get("guidance"), item),
+        waited_for: Vec::new(),
     })
 }
 
