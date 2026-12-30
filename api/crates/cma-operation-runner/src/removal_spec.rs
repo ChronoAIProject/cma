@@ -2,6 +2,19 @@ use cma_runtime_wire::fenced::{reply_view, request_view};
 
 verus! {
 
+pub open spec fn removal_request_result(
+    status: WorkspaceStatus, kind: MajorOpKind, allowed: bool,
+) -> bool {
+    allowed <==> (status, kind) == (WorkspaceStatus::Removing, MajorOpKind::RemoveWorkspace)
+}
+
+pub open spec fn offline_removal_result(
+    status: SandboxStatus, parent_owner: &str, workspace_owner: &str, allowed: bool,
+) -> bool {
+    let online = !(status is Paused || status is Retired);
+    !allowed <==> online || parent_owner@ != workspace_owner@
+}
+
 pub open spec fn removal_receipt_result<S>(
     request: &RequestIdentity<'_, RemoveWorkspacePayloadWithSlots<S>>,
     reply: &ReplyEvidence<'_, RemoveWorkspaceReceipt>,
@@ -12,6 +25,18 @@ pub open spec fn removal_receipt_result<S>(
     result == (received_fence == requested_fence
         && received.rt_op_id@ == requested.rt_op_id@
         && received.workspace_id@ == requested.workspace_id@)
+}
+
+pub open spec fn removal_publication_result<S, Error>(
+    request: &RequestIdentity<'_, RemoveWorkspacePayloadWithSlots<S>>,
+    observed: &Result<ReplyEvidence<'_, RemoveWorkspaceReceipt>, RemovalSendFailure<Error>>,
+    result: &RemovalPublication<Error>,
+) -> bool {
+    &&& (*result is Publish <==> (*observed matches Ok(reply) && removal_receipt_result(request, &reply, true)))
+    &&& (*result is TryOffline <==> *observed matches Err(RemovalSendFailure::Unavailable(_)))
+    &&& (*result is Conflict <==> (*observed matches Err(RemovalSendFailure::StaleFence))
+        || (*observed matches Ok(reply) && removal_receipt_result(request, &reply, false)))
+    &&& (*result matches RemovalPublication::TryOffline(error) ==> *observed == Err(RemovalSendFailure::Unavailable(error)))
 }
 
 pub open spec fn child_scope_result(

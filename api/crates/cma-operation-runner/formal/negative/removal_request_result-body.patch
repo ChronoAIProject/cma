@@ -1,0 +1,7 @@
+--- a/src/removal.rs
++++ b/src/removal.rs
+@@ -16,3 +16,3 @@
+ pub fn removal_request_allowed(status: WorkspaceStatus, kind: MajorOpKind) -> bool {
+-    matches!(status, WorkspaceStatus::Removing) && matches!(kind, MajorOpKind::RemoveWorkspace)
++    matches!(status, WorkspaceStatus::Removing) || matches!(kind, MajorOpKind::RemoveWorkspace)
+ }
