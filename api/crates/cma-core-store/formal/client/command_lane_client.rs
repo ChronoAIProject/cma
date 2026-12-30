@@ -9,7 +9,8 @@ verus! {
     fn check_invalid_counters(last: Option<i64>, next: Option<i64>) {
         let absent = invalid_counters(Some(3), None);
         assert(!absent); // checks invalid_lane_counters_rule with command_lane_client::check_invalid_counters in command_lane::lane_counters_preserve_missing_fence_default_and_diagnostic_kind
-        assert(invalid_counters(Some(3), Some(0)));
+        let below = invalid_counters(Some(3), Some(0));
+        assert(below);
         let actual = invalid_counters(last, next);
         assert(actual == (last.is_some() && last.unwrap() <= 0 || next.is_some() && next.unwrap() <= 0));
     }
@@ -17,7 +18,8 @@ verus! {
     fn check_lane_counters(last: i64, next: Option<i64>) {
         let legacy = decode_counters(3, None);
         assert(legacy == Some((3, 1))); // checks lane_counters_rule with command_lane_client::check_lane_counters in command_lane::lane_counters_preserve_missing_fence_default_and_diagnostic_kind
-        assert(decode_counters(3, Some(0)).is_none());
+        let invalid = decode_counters(3, Some(0));
+        assert(invalid.is_none());
         let actual = decode_counters(last, next);
         if let Some((order, fence)) = actual {
             assert(order as int == last as int && fence as int == next.unwrap_or(1) as int);
@@ -30,7 +32,8 @@ verus! {
     fn check_lane_encoding(last: u64, next: u64) {
         let overflow = encode_counters(4, 9_223_372_036_854_775_808u64);
         assert(overflow.is_none()); // checks lane_encoding_rule with command_lane_client::check_lane_encoding in command_lane::lane_write_preserves_signed_keys_and_refuses_out_of_range_counts
-        assert(encode_counters(4, 7) == Some((4, 7)));
+        let encoded = encode_counters(4, 7);
+        assert(encoded == Some((4, 7)));
         let actual = encode_counters(last, next);
         assert(actual.is_some() == (last <= i64::MAX as u64 && next <= i64::MAX as u64));
         if let Some((order, fence)) = actual {
@@ -42,7 +45,8 @@ verus! {
         proof! { reveal_strlit("agt_other"); reveal_strlit("agt_lane"); }
         let other = lane_header_matches(Some("agt_other"), "agt_lane", Some(1), 1);
         assert(!other); // checks lane_header_rule with command_lane_client::check_lane_header in command_lane::lane_requires_the_exact_identity_and_schema
-        assert(lane_header_matches(Some("agt_lane"), "agt_lane", Some(1), 1));
+        let accepted = lane_header_matches(Some("agt_lane"), "agt_lane", Some(1), 1);
+        assert(accepted);
         let actual = lane_header_matches(observed, requested, seen_version, version);
         assert(actual == (observed.is_some() && observed.unwrap()@ == requested@ && seen_version == Some(version)));
     }
@@ -52,7 +56,8 @@ verus! {
         let stale = valid_lane_lease(equal, "agt_lane", 7);
         assert(!stale); // checks lane_lease_rule with command_lane_client::check_lane_lease in command_lane::lease_requires_the_lane_agent_a_prior_fence_and_valid_expiry
         let prior = LaneLeaseFacts { retained_agent_id: "agt_lane", fence: 6, expiry_valid: true };
-        assert(valid_lane_lease(prior, "agt_lane", 7));
+        let admitted = valid_lane_lease(prior, "agt_lane", 7);
+        assert(admitted);
         let ghost id = lease.retained_agent_id;
         let fence = lease.fence;
         let expiry_valid = lease.expiry_valid;
