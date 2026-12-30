@@ -383,3 +383,47 @@ fn binding_fence_requires_one_matched_parent() {
         Err(SandboxStoreError::Conflict)
     );
 }
+
+#[test]
+fn binding_save_documents_pin_schema_fence_and_retained_key_order() {
+    use cma_gateway::binding_documents::{binding_save_documents, BindingSaveDocuments};
+    use mongodb::bson::doc;
+
+    let row = binding();
+    let BindingSaveDocuments::Insert(insert) = binding_save_documents(&row, None, None, 1).unwrap()
+    else {
+        panic!("new binding must use insert");
+    };
+    assert_eq!(insert.get_str("_id").unwrap(), "binding-one");
+    assert_eq!(insert.get_i64("document_schema_version").unwrap(), 1);
+    assert_eq!(
+        insert.get_array("key_history").unwrap(),
+        &[Bson::String("a".repeat(64))]
+    );
+    let mut envelope = binding_document(&row, 1).unwrap();
+    envelope.remove("_id");
+    let BindingSaveDocuments::Update { filter, update } =
+        binding_save_documents(&row, Some(8), Some("old-key"), 1).unwrap()
+    else {
+        panic!("existing binding must use an update");
+    };
+    assert_eq!(
+        filter,
+        doc! {"_id": "binding-one", "revision": 8_i64, "document_schema_version": 1_i64}
+    );
+    assert_eq!(
+        update,
+        doc! {
+            "$set": envelope,
+            "$addToSet": {"key_history": {"$each": ["old-key", "a".repeat(64)]}},
+        }
+    );
+    assert!(matches!(
+        binding_save_documents(&row, Some(8), None, 1),
+        Err(SandboxStoreError::Conflict)
+    ));
+    assert!(matches!(
+        binding_save_documents(&row, Some(u64::MAX), None, 1),
+        Err(SandboxStoreError::Corrupt(reason)) if reason == "binding version exceeds the BSON integer range"
+    ));
+}

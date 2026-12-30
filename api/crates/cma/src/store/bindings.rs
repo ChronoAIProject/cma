@@ -1,4 +1,5 @@
 //! Durable binding reservations share the Sandbox transaction boundary.
+use cma_gateway::binding_documents::{binding_save_documents, BindingSaveDocuments};
 use cma_gateway::binding_store::{
     binding_by_id, binding_driver_error as driver, conversation_by_id, conversation_for_agent,
     conversation_page, require_single_binding_match, BindingKeyReader,
@@ -207,20 +208,24 @@ impl BindingStore for MongoSandboxStore {
             )
             .await?;
         }
-        let mut document = binding_document(&next)?;
-        if let Some(expected) = expected {
-            document.remove("_id");
-            let result = self.bindings.records.update_one(
-                doc! {"_id": &next.binding_id, "revision": integer(expected)?, "document_schema_version": DOCUMENT_SCHEMA_VERSION},
-                doc! {"$set": document, "$addToSet": {"key_history": {"$each": [current.as_ref().expect("validated update").key_sha256.clone(), next.key_sha256.clone()]}}}).await.map_err(driver)?;
-            require_single_binding_match(result.matched_count)?;
-        } else {
-            document.insert("key_history", vec![next.key_sha256.clone()]);
-            self.bindings
-                .records
-                .insert_one(document)
-                .await
-                .map_err(driver)?;
+        let previous_key = current.as_ref().map(|row| row.key_sha256.as_str());
+        match binding_save_documents(&next, expected, previous_key, DOCUMENT_SCHEMA_VERSION)? {
+            BindingSaveDocuments::Update { filter, update } => {
+                let result = self
+                    .bindings
+                    .records
+                    .update_one(filter, update)
+                    .await
+                    .map_err(driver)?;
+                require_single_binding_match(result.matched_count)?;
+            }
+            BindingSaveDocuments::Insert(document) => {
+                self.bindings
+                    .records
+                    .insert_one(document)
+                    .await
+                    .map_err(driver)?;
+            }
         }
         Ok(())
     }

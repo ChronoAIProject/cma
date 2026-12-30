@@ -120,3 +120,38 @@ fn check_document_index(
 pub fn integer(value: u64) -> Result<i64, SandboxStoreError> {
     signed(value, "binding version").map_err(SandboxStoreError::Corrupt)
 }
+
+/// Build the retained key and revision updates for the caller's validated binding write.
+// Proof open — Prove the exact revision selector and ordered key history projected into the BSON plan.
+pub fn binding_save_documents(
+    value: &ProviderBinding,
+    expected_revision: Option<u64>,
+    previous_key: Option<&str>,
+    schema_version: i64,
+) -> Result<BindingSaveDocuments, SandboxStoreError> {
+    let mut document = binding_document(value, schema_version)?;
+    let Some(revision) = expected_revision else {
+        document.insert("key_history", vec![value.key_sha256.clone()]);
+        return Ok(BindingSaveDocuments::Insert(document));
+    };
+    document.remove("_id");
+    let filter = doc! {
+        "_id": &value.binding_id,
+        "revision": integer(revision)?,
+        "document_schema_version": schema_version,
+    };
+    let previous_key = previous_key.ok_or(SandboxStoreError::Conflict)?;
+    Ok(BindingSaveDocuments::Update {
+        filter,
+        update: doc! {
+            "$set": document,
+            "$addToSet": {"key_history": {"$each": [previous_key, value.key_sha256.as_str()]}},
+        },
+    })
+}
+
+#[derive(Debug)]
+pub enum BindingSaveDocuments {
+    Insert(Document),
+    Update { filter: Document, update: Document },
+}
