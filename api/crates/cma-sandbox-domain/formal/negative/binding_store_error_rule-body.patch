@@ -1,5 +1,5 @@
---- a/src/sandbox/binding/error_routes.rs
-+++ b/src/sandbox/binding/error_routes.rs
+--- a/src/binding/error_routes.rs
++++ b/src/binding/error_routes.rs
 @@ -58,3 +58,3 @@
          SandboxStoreError::NotFound => Ok(BindingError::NotFound),
 -        SandboxStoreError::Conflict | SandboxStoreError::Duplicate => Ok(BindingError::Conflict),

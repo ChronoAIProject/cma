@@ -1,5 +1,5 @@
---- a/src/sandbox/binding/error_spec.rs
-+++ b/src/sandbox/binding/error_spec.rs
+--- a/src/binding/error_spec.rs
++++ b/src/binding/error_spec.rs
 @@ -27,2 +27,3 @@
          CoreError::InvalidState(_) => output is Ok && output->Ok_0 is Conflict,
 +        CoreError::AdmissionCapacity(_) => true,
