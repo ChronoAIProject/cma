@@ -1,5 +1,5 @@
 use cma_usage::{
-    incarnation_matches, incarnation_text_matches, incarnation_update, lifecycle_hold,
+    incarnation_matches, incarnation_update, lifecycle_hold,
     lifecycle_slice, measured_bridge_update, measured_input_identity, Generation, Incarnation,
     Range,
 };
@@ -32,28 +32,24 @@ fn check_lifecycle_hold() {
     assert(partial matches Some(reason) && reason@ == "lifecycle_incomplete"@);
 }
 
-fn check_incarnation_text(other: &str) {
-    let compared = incarnation_text_matches(Some("generation"), Some(other));
-    assert(compared <==> other.spec_bytes() == "generation".spec_bytes()); // checks incarnation_text_rule as export_incarnation_text with check_incarnation_text in measured_usage::measured_preparation_preserves_input_custody
-    let equal = incarnation_text_matches(None, None);
-    let missing = incarnation_text_matches(None, Some("generation"));
-    assert(equal && !missing);
-}
-
 fn check_incarnation() {
     let one = Incarnation { id: Some("runtime"), generation: Generation::Runtime(Some(1)) };
     let two = Incarnation { id: Some("runtime"), generation: Generation::Runtime(Some(2)) };
     let equal = incarnation_matches(one, one);
     let newer = incarnation_matches(one, two);
-    assert(equal && !newer); // checks incarnation_rule as export_incarnation with check_incarnation in measured_usage::measured_preparation_preserves_input_custody
+    let missing = Incarnation { id: Some("home"), generation: Generation::Home(None) };
+    let present = Incarnation { id: Some("home"), generation: Generation::Home(Some("generation")) };
+    let same_missing = incarnation_matches(missing, missing);
+    let different_home = incarnation_matches(missing, present);
+    assert(equal && !newer && same_missing && !different_home); // checks incarnation_rule as export_incarnation with check_incarnation in measured_usage::measured_preparation_preserves_input_custody
 }
 
 fn check_incarnation_update() {
     let one = Incarnation { id: Some("runtime"), generation: Generation::Runtime(Some(1)) };
     let missing = Incarnation { id: None, generation: Generation::Runtime(None) };
-    let update = incarnation_update(one, missing);
+    let update = incarnation_update(true, false, missing);
     assert(!update.replace && (update.hold matches Some(reason) && reason@ == "mixed_runtime_incarnations"@)); // checks incarnation_update_rule as export_incarnation_update with check_incarnation_update in measured_usage::measured_preparation_preserves_input_custody
-    let record = incarnation_update(missing, one);
+    let record = incarnation_update(false, false, one);
     assert(record.replace && record.hold.is_none());
 }
 

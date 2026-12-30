@@ -1,6 +1,6 @@
 --- a/src/usage_export/measured_preparation_rules.rs
 +++ b/src/usage_export/measured_preparation_rules.rs
-@@ -103,3 +103,3 @@
+@@ -98,3 +98,3 @@
          let hold = match incoming.generation {
 -            Generation::Runtime(_) => "mixed_runtime_incarnations",
 +            Generation::Runtime(_) => "logical_runtime_missing",

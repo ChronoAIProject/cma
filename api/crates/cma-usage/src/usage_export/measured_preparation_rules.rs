@@ -62,25 +62,20 @@ pub struct Incarnation<'a> {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
-    incarnation_text_rule(left, right, result)
-))]
-pub fn incarnation_text_matches(left: Option<&str>, right: Option<&str>) -> bool {
-    match (left, right) {
-        (Some(left), Some(right)) => matches!(compare_utf8(left, right), Equal),
-        (None, None) => true,
-        _ => false,
-    }
-}
-
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
     incarnation_rule(left, right, result)
 ))]
 pub fn incarnation_matches(left: Incarnation<'_>, right: Incarnation<'_>) -> bool {
-    incarnation_text_matches(left.id, right.id)
+    let id_matches = match (left.id, right.id) {
+        (Some(left), Some(right)) => matches!(compare_utf8(left, right), Equal),
+        (None, None) => true,
+        _ => false,
+    };
+    id_matches
         && match (left.generation, right.generation) {
             (Generation::Runtime(left), Generation::Runtime(right)) => left == right,
-            (Generation::Home(left), Generation::Home(right)) => {
-                incarnation_text_matches(left, right)
+            (Generation::Home(None), Generation::Home(None)) => true,
+            (Generation::Home(Some(left)), Generation::Home(Some(right))) => {
+                matches!(compare_utf8(left, right), Equal)
             }
             _ => false,
         }
@@ -93,7 +88,7 @@ pub struct IncarnationUpdate {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
-    incarnation_update_rule(current, incoming, result)
+    incarnation_update_rule(current_present, same, incoming, result)
 ))]
 pub fn incarnation_update(
     current: Incarnation<'_>,

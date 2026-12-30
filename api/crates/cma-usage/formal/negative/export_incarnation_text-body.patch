@@ -1,7 +1,0 @@
---- a/src/usage_export/measured_preparation_rules.rs
-+++ b/src/usage_export/measured_preparation_rules.rs
-@@ -69,3 +69,3 @@
-         (Some(left), Some(right)) => matches!(compare_utf8(left, right), Equal),
--        (None, None) => true,
-+        (None, None) => false,
-         _ => false,

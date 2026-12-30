@@ -56,6 +56,6 @@ pub use usage_export::measured_repair_rules::{
     RepairScope,
 };
 pub use usage_export::measured_preparation_rules::{
-    incarnation_matches, incarnation_text_matches, incarnation_update, lifecycle_hold,
+    incarnation_matches, incarnation_update, lifecycle_hold,
     lifecycle_slice, measured_bridge_update, measured_input_identity, Generation, Incarnation,
 };

@@ -1,6 +1,6 @@
 --- a/src/usage_export/measured_preparation_rules.rs
 +++ b/src/usage_export/measured_preparation_rules.rs
-@@ -143,3 +143,3 @@
+@@ -138,3 +138,3 @@
      BridgeUpdate {
 -        merge_residual: !current && residual,
 +        merge_residual: current && residual,

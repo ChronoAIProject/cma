@@ -37,10 +37,6 @@ pub open spec fn same_incarnation_text(left: Option<&str>, right: Option<&str>) 
     || (left matches Some(a) && right matches Some(b) && a.spec_bytes() == b.spec_bytes())
 }
 
-pub open spec fn incarnation_text_rule(left: Option<&str>, right: Option<&str>, equal: bool) -> bool {
-    equal <==> same_incarnation_text(left, right)
-}
-
 pub open spec fn same_incarnation(left: Incarnation<'_>, right: Incarnation<'_>) -> bool {
     &&& same_incarnation_text(left.id, right.id)
     &&& match (left.generation, right.generation) {
@@ -55,9 +51,9 @@ pub open spec fn incarnation_rule(left: Incarnation<'_>, right: Incarnation<'_>,
 }
 
 pub open spec fn incarnation_update_rule(
-    current: Incarnation<'_>, incoming: Incarnation<'_>, update: IncarnationUpdate,
+    current_present: bool, same: bool, incoming: Incarnation<'_>, update: IncarnationUpdate,
 ) -> bool {
-    &&& (update.replace <==> current.id.is_none() || same_incarnation(current, incoming))
+    &&& (update.replace <==> !current_present || same)
     &&& match incoming.generation {
         Generation::Runtime(generation) => {
             &&& (!update.replace ==> (update.hold matches Some(reason) && reason@ == "mixed_runtime_incarnations"@))

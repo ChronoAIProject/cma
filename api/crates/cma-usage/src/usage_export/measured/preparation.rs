@@ -121,8 +121,13 @@ impl MinutePreparation {
 
     // formal: core — Apply incarnation_update to the selected Serde resource pair and update its hold. | measured_usage::measured_preparation_preserves_input_custody
     fn merge_resource(&mut self, source: &ResourceSnapshot, kind: BindingKind) {
-        let update =
-            incarnation_update(incarnation(&self.resource, kind), incarnation(source, kind));
+        let current = incarnation(&self.resource, kind);
+        let incoming = incarnation(source, kind);
+        let update = incarnation_update(
+            current.id.is_some(),
+            incarnation_matches(current, incoming),
+            incoming,
+        );
         if update.replace {
             match kind {
                 BindingKind::Compute => {
