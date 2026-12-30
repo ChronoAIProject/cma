@@ -1,6 +1,6 @@
 //! Inventory reads through one caller-selected owner credential.
 
-use futures_util::StreamExt as _;
+use futures_util::{future::BoxFuture, StreamExt as _};
 use tokio::time::Instant;
 
 use super::{
@@ -82,8 +82,11 @@ impl NyxidTransport<'_> {
 
         let catalog_valid = valid_browser_id(&catalog_id);
         let catalog_id = &catalog_id;
-        let mut connections = futures_util::stream::iter(choices)
-            .map(|row| async move {
+        let mut probes: Vec<
+            BoxFuture<'_, Result<GitHubInventoryConnection, super::ServiceConnectionError>>,
+        > = Vec::with_capacity(choices.len());
+        for row in choices {
+            probes.push(Box::pin(async move {
                 let mut detail = self
                     .github_detail(credential, &row.id, &row.slug, catalog_id, deadline)
                     .await?;
@@ -113,7 +116,9 @@ impl NyxidTransport<'_> {
                     source,
                     account,
                 })
-            })
+            }));
+        }
+        let mut connections = futures_util::stream::iter(probes)
             .buffered(4)
             .collect::<Vec<_>>()
             .await
