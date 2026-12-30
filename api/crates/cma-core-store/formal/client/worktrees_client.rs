@@ -1,5 +1,6 @@
 use cma_core_store::worktrees::rules::{
-    page_read_limit, permits_create, permits_save, textual_mirrors_match, WorktreeMirrors,
+    cas_matched_one, classify_unmatched_write, finish_page, metadata_mirrors_match, page_read_limit,
+    permits_create, permits_save, textual_mirrors_match, WorktreeMirrors, WorktreeMiss,
 };
 use vstd::prelude::*;
 
@@ -45,5 +46,50 @@ verus! {
         let wrong_owner = textual_mirrors_match(foreign, value);
         let missing = textual_mirrors_match(incomplete, value);
         assert(matches && !wrong_owner && !missing); // checks worktree_textual_mirrors with worktrees_client::check_textual_mirrors in worktrees::worktree_bson_mirrors_preserve_identity_and_types
+    }
+
+    pub fn check_metadata_mirrors(status: &str, revision: i64) {
+        let missing_revision = metadata_mirrors_match(Some(status), status, None, revision);
+        assert(!missing_revision);
+        let exact = metadata_mirrors_match(Some("ready"), "ready", Some(8), 8);
+        let changed = metadata_mirrors_match(Some("ready"), "ready", Some(9), 8);
+        let wrong_status = metadata_mirrors_match(Some("failed"), "ready", Some(8), 8);
+        assert(exact && !changed && !wrong_status); // checks worktree_metadata_mirrors with worktrees_client::check_metadata_mirrors in worktrees::worktree_bson_mirrors_preserve_identity_and_types
+    }
+
+    pub fn check_cas_acknowledgment(count: u64) {
+        let matched = cas_matched_one(count);
+        assert(matched ==> 0 < count < 2);
+        let none = cas_matched_one(0);
+        let one = cas_matched_one(1);
+        let several = cas_matched_one(2);
+        assert(!none && one && !several); // checks worktree_cas_acknowledgment with worktrees_client::check_cas_acknowledgment in worktrees::worktree_cas_preserves_exact_acknowledgment_and_miss
+    }
+
+    pub fn check_cas_miss(error: u8) {
+        let invalid = classify_unmatched_write(Some(Err(error)));
+        assert(invalid == Err(error));
+        let absent = classify_unmatched_write::<u8>(None);
+        let current = classify_unmatched_write::<u8>(Some(Ok(())));
+        assert(absent == Ok(WorktreeMiss::Missing) && current == Ok(WorktreeMiss::Conflict)); // checks worktree_cas_miss with worktrees_client::check_cas_miss in worktrees::worktree_cas_preserves_exact_acknowledgment_and_miss
+    }
+
+    pub fn check_page_continuation(rows: Vec<u8>, requested: u16) {
+        let ghost before = rows@;
+        let (delivered, _) = finish_page(rows, requested);
+        assert(delivered@.len() <= before.len());
+        assert(forall|index: int| 0 <= index < delivered@.len()
+            ==> #[trigger] delivered@[index] == before[index]);
+        let mut rows = Vec::new();
+        rows.push(11u8);
+        rows.push(22u8);
+        rows.push(33u8);
+        let (delivered, next) = finish_page(rows, 2);
+        assert(delivered@ == seq![11u8, 22u8]);
+        let mut complete = Vec::new();
+        complete.push(11u8);
+        let (complete, no_next) = finish_page(complete, 2);
+        assert(complete@ == seq![11u8]);
+        assert(next == Some(1usize) && no_next.is_none()); // checks worktree_page_continuation with worktrees_client::check_page_continuation in worktrees::worktree_continuation_uses_the_last_delivered_row
     }
 }

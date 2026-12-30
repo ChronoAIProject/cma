@@ -1,6 +1,9 @@
 use cma_core_store::worktrees::{
     read_list_worktree, read_worktree,
-    rules::{page_read_limit, permits_create, permits_save},
+    rules::{
+        cas_matched_one, classify_unmatched_write, finish_page, page_read_limit, permits_create,
+        permits_save, WorktreeMiss,
+    },
     worktree_document, worktree_replacement_fields,
 };
 use layer2_core::sandbox::store::{SandboxStoreError, MAX_PAGE_SIZE};
@@ -24,6 +27,37 @@ fn worktree_page_bounds() {
     assert_eq!(page_read_limit(1, MAX_PAGE_SIZE), Some(2));
     assert_eq!(page_read_limit(200, MAX_PAGE_SIZE), Some(201));
     assert_eq!(page_read_limit(201, MAX_PAGE_SIZE), None);
+}
+
+#[test]
+fn worktree_continuation_uses_the_last_delivered_row() {
+    let (delivered, index) = finish_page(vec!["tree-1", "tree-2", "tree-3"], 2);
+    assert_eq!(delivered, ["tree-1", "tree-2"]);
+    assert_eq!(index.map(|index| delivered[index]), Some("tree-2"));
+    assert_eq!(
+        finish_page(vec!["tree-1", "tree-2"], 2),
+        (vec!["tree-1", "tree-2"], None)
+    );
+    assert_eq!(finish_page(Vec::<&str>::new(), 2), (Vec::new(), None));
+}
+
+#[test]
+fn worktree_cas_preserves_exact_acknowledgment_and_miss() {
+    assert!(!cas_matched_one(0));
+    assert!(cas_matched_one(1));
+    assert!(!cas_matched_one(2));
+    assert_eq!(
+        classify_unmatched_write::<&str>(None),
+        Ok(WorktreeMiss::Missing)
+    );
+    assert_eq!(
+        classify_unmatched_write::<&str>(Some(Ok(()))),
+        Ok(WorktreeMiss::Conflict)
+    );
+    assert_eq!(
+        classify_unmatched_write(Some(Err("schema 2"))),
+        Err("schema 2")
+    );
 }
 
 #[test]
@@ -61,7 +95,9 @@ fn worktree_bson_mirrors_preserve_identity_and_types() {
         ("owner", Bson::String("other-owner".into())),
         ("name", Bson::String("wt-2".into())),
         ("status", Bson::String("creating".into())),
+        ("status", Bson::Boolean(true)),
         ("revision", Bson::Int32(8)),
+        ("revision", Bson::Int64(9)),
     ] {
         let mut malformed = row.clone();
         malformed.insert(field, bad);
@@ -75,5 +111,23 @@ fn worktree_bson_mirrors_preserve_identity_and_types() {
             Err(SandboxStoreError::Corrupt(detail))
                 if detail == "worktree query fields disagree with its aggregate"
         ));
+    }
+
+    for status in ["creating", "ready", "failed", "removing", "removed"] {
+        let mut retained = row.clone();
+        retained.insert("status", status);
+        retained
+            .get_document_mut("record")
+            .unwrap()
+            .insert("status", status);
+        let aggregate = read_worktree(&retained).unwrap();
+        assert_eq!(
+            serialize_to_vec(&worktree_document(&aggregate).unwrap()).unwrap(),
+            serialize_to_vec(&retained).unwrap()
+        );
+        assert_eq!(
+            read_list_worktree(&serialize_to_vec(&retained).unwrap()).unwrap(),
+            aggregate
+        );
     }
 }

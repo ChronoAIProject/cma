@@ -30,4 +30,34 @@ verus! {
             &&& text_matches(stored.name, value.name)
         }
     }
+
+    pub open spec fn worktree_metadata_mirrors(
+        stored_status: Option<&str>, status: &str,
+        stored_revision: Option<i64>, revision: i64, matches: bool,
+    ) -> bool {
+        matches <==> text_matches(stored_status, status) && stored_revision == Some(revision)
+    }
+
+    pub open spec fn worktree_cas_acknowledgment(matched_count: u64, matched: bool) -> bool {
+        matched <==> matched_count == 1
+    }
+
+    pub open spec fn worktree_cas_miss<E>(
+        retained: Option<Result<(), E>>, miss: Result<WorktreeMiss, E>,
+    ) -> bool {
+        &&& (retained.is_none() ==> miss == Ok(WorktreeMiss::Missing))
+        &&& (retained == Some(Ok(())) ==> miss == Ok(WorktreeMiss::Conflict))
+        &&& (retained.is_some() && retained.unwrap().is_err()
+            ==> miss == Err(retained.unwrap().unwrap_err()))
+    }
+
+    pub open spec fn worktree_page_continuation<T>(
+        read: Seq<T>, requested: u16, delivered: Seq<T>, cursor_index: Option<usize>,
+    ) -> bool {
+        &&& delivered =~= read.take(
+            if read.len() > requested { read.len() as int - 1 } else { read.len() as int },
+        )
+        &&& (cursor_index.is_some() <==> read.len() > requested && delivered.len() > 0)
+        &&& (cursor_index.is_some() ==> cursor_index.unwrap() as int + 1 == delivered.len())
+    }
 }

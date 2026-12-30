@@ -1,0 +1,5 @@
+--- a/src/worktrees/rules_spec.rs
++++ b/src/worktrees/rules_spec.rs
+@@ -61 +61 @@
+-        &&& (cursor_index.is_some() ==> cursor_index.unwrap() as int + 1 == delivered.len())
++        &&& (cursor_index.is_some() ==> cursor_index.unwrap() < delivered.len())
