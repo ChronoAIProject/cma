@@ -1,7 +1,7 @@
 --- a/src/request_rules.rs
 +++ b/src/request_rules.rs
-@@ -372,3 +372,3 @@
+@@ -461,3 +461,3 @@
+     if name == "guild_ask" {
+-        return ToolTarget::GuildQuestion;
++        return ToolTarget::Unknown;
      }
--    if catalog_enabled && name == CATALOG_TOOL {
-+    if name == CATALOG_TOOL {
-         return ToolTarget::Catalog;

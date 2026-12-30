@@ -298,3 +298,88 @@ pub fn check_permission_selection() {
 }
 
 }
+
+verus! {
+
+pub fn check_observed_permission() {
+    proof! { reveal_strlit("selected"); reveal_strlit("Selected"); reveal_strlit("approved"); reveal_strlit("accept"); reveal_strlit("cancel"); reveal_strlit("abort"); reveal_strlit("denied"); reveal_strlit("approved_for_session"); reveal_strlit("decline"); reveal_strlit("acceptForSession"); }
+    let exact = cma_codex_acp::translate_observed_permission(Some("selected"), Some("approved"));
+    let wrong = cma_codex_acp::translate_observed_permission(Some("Selected"), Some("approved"));
+    assert(exact@ == "accept"@ && wrong@ == "cancel"@); // checks observed_permission_rule as observed-permission with check_observed_permission in observed_prompt_and_permission_are_bound_to_exact_native_text
+}
+
+pub fn check_native_open_effects(thread: &str) {
+    let ready = cma_codex_acp::native_open_effects(Some(thread), true, false);
+    let closed = cma_codex_acp::native_open_effects(Some(thread), true, true);
+    let absent = cma_codex_acp::native_open_effects(None, false, false);
+    assert(ready.remove_thread == Some(thread) && ready.alive && !closed.alive && absent.remove_thread is None && !absent.alive); // checks native_open_effects_rule as native-open-effects with check_native_open_effects in open_effects_bind_removal_liveness_and_count
+}
+
+pub fn check_open_record_filter() {
+    proof! { reveal_strlit("a"); reveal_strlit("b"); }
+    let other = cma_codex_acp::keep_open_record("a", "b");
+    let exact = cma_codex_acp::keep_open_record("a", "a");
+    assert(other && !exact); // checks keep_open_record_rule as open-record-filter with check_open_record_filter in open_effects_bind_removal_liveness_and_count
+}
+
+pub fn check_native_open_count() {
+    let first = cma_codex_acp::counted_native_open(0);
+    let duplicate = cma_codex_acp::counted_native_open(1);
+    let cap = cma_codex_acp::counted_native_open(usize::MAX);
+    assert(first == 1 && duplicate == 2 && cap == usize::MAX); // checks native_open_count_rule as native-open-count with check_native_open_count in open_effects_bind_removal_liveness_and_count
+}
+
+pub fn check_session_load_plan() {
+    let startup = cma_codex_acp::plan_session_load(cma_codex_acp::OpenKind::Resume, Some(true));
+    let load = cma_codex_acp::plan_session_load(cma_codex_acp::OpenKind::Load, None);
+    assert(!startup.fetch_models && !startup.defer_metadata && !startup.publish_history && load.fetch_models && load.defer_metadata && load.publish_history); // checks session_load_plan_rule as session-load-plan with check_session_load_plan in load_effects_select_native_history_provider_and_title
+}
+
+pub fn check_opened_thread() {
+    let history = cma_codex_acp::select_opened_thread(Some(1u32), Some(2u32));
+    let resume = cma_codex_acp::select_opened_thread(None, Some(2u32));
+    assert(history == Some(1u32) && resume == Some(2u32)); // checks opened_thread_rule as opened-thread with check_opened_thread in load_effects_select_native_history_provider_and_title
+}
+
+pub fn check_configured_provider() {
+    proof! { reveal_strlit(""); reveal_strlit("a"); }
+    let name = cma_codex_acp::configured_provider(Some("a"));
+    let empty = cma_codex_acp::configured_provider(Some(""));
+    assert((name matches Some(provider) && provider@ == "a"@) && empty is None); // checks configured_provider_rule as configured-provider with check_configured_provider in load_effects_select_native_history_provider_and_title
+}
+
+pub fn check_session_title() {
+    proof! { reveal_strlit(""); reveal_strlit("a"); reveal_strlit("New Agent"); }
+    let accepted = cma_codex_acp::has_session_title(Some("a"));
+    let default = cma_codex_acp::has_session_title(Some("New Agent"));
+    let empty = cma_codex_acp::has_session_title(Some(""));
+    assert(accepted && !default && !empty); // checks session_title_rule as session-title with check_session_title in load_effects_select_native_history_provider_and_title
+}
+
+pub fn check_observed_prompt() {
+    proof! { reveal_strlit("warning"); }
+    let methods: &[&str] = &["warning"];
+    assert(exists |i: int| 0 <= i < methods@.len() && (#[trigger] methods@[i])@ == "warning"@);
+    let warning = cma_codex_acp::route_observed_prompt("warning", methods, None, None, None, false, true);
+    let missing = cma_codex_acp::route_observed_prompt("warning", methods, None, Some("t"), None, true, false);
+    let matched = cma_codex_acp::route_observed_prompt("warning", methods, Some("s"), Some("t"), Some(("s", "t")), false, true);
+    assert(warning is Forward && missing is Drop && matched is Forward); // checks observed_prompt_route_rule as observed-prompt-route with check_observed_prompt in observed_prompt_and_permission_are_bound_to_exact_native_text
+}
+
+pub fn check_prompt_frame_size() {
+    let full = cma_codex_acp::prompt_frame_size(Some(7), 2);
+    let missing = cma_codex_acp::prompt_frame_size(None, 2);
+    assert(full == 9 && missing == 2); // checks prompt_frame_size_rule as prompt-frame-size with check_prompt_frame_size in observed_prompt_and_permission_are_bound_to_exact_native_text
+}
+
+pub fn check_prompt_push() {
+    let start = cma_codex_acp::BufferedPrompt {
+        frames: Vec::<u32>::new(), bytes: cma_codex_acp::PromptBufferBytes::empty(), overflowed: false,
+    };
+    let full = cma_codex_acp::push_prompt_frame(start, 1_048_576, 1);
+    let ghost exact = full.frames@ =~= seq![1u32] && !full.overflowed;
+    let overflow = cma_codex_acp::push_prompt_frame(full, 1, 2);
+    assert(exact && overflow.frames@.len() == 0 && overflow.overflowed); // checks prompt_push_rule as prompt-push with check_prompt_push in observed_prompt_and_permission_are_bound_to_exact_native_text
+}
+
+}

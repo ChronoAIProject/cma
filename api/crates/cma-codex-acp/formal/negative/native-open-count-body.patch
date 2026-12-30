@@ -1,0 +1,7 @@
+--- a/src/bridge_open_rules.rs
++++ b/src/bridge_open_rules.rs
+@@ -37,3 +37,3 @@
+ pub fn counted_native_open(previous: usize) -> usize {
+-    previous.saturating_add(1)
++    previous.saturating_add(2)
+ }

@@ -1,3 +1,4 @@
+mod agent_access_query_client;
 mod agent_access_requests_client;
 mod agent_log_reader_rules_client;
 mod creation_evidence_client;

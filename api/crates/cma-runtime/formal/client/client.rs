@@ -6,6 +6,8 @@ use cma_runtime::proxy_path::*;
 use vstd::prelude::*;
 use vstd::string::StringSliceAdditionalSpecFns;
 
+mod observed_owner;
+
 verus! {
     pub fn check_owner_admission(epoch: u64, incoming: u64, exact_owner: bool, retired: bool) {
         let replay = admit_owner(Some(7), 7, true, true);

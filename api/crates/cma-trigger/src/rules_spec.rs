@@ -103,6 +103,19 @@ pub open spec fn origin_result(length: usize, web_scheme: bool, host: bool, cred
     !result == (length > 512 || !web_scheme || !host || credentials || query || fragment || !root_path)
 }
 
+pub open spec fn parsed_referrer_origin_result(
+    length: usize, origin: ParsedReferrerOrigin<'_>, result: bool,
+) -> bool {
+    result == (length <= 512
+        && (origin.scheme@ == "http"@ || origin.scheme@ == "https"@)
+        && origin.host is Some
+        && origin.username@ == ""@
+        && origin.password is None
+        && origin.query is None
+        && origin.fragment is None
+        && (origin.path@ == ""@ || origin.path@ == "/"@))
+}
+
 pub open spec fn hex_byte(byte: u8) -> bool {
     (0x30 <= byte <= 0x39) || (0x41 <= byte <= 0x46) || (0x61 <= byte <= 0x66)
 }

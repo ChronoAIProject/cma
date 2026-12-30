@@ -209,3 +209,52 @@ async fn command_key_refusal_precedes_referrer_validation() {
     );
     assert_eq!(fixture.broker.calls(), 0);
 }
+
+#[tokio::test]
+async fn parsed_referrer_checks_the_live_url_fields() {
+    let fixture = fixture(default_reuse(), VISITOR, false, false, vec![]).await;
+    let refused = [
+        "ftp://example.com/",
+        "https://visitor@example.com/",
+        "https://:secret@example.com/",
+        "https://example.com/private",
+        "https://example.com/?",
+        "https://example.com/#",
+        "file:///tmp",
+    ];
+    for origin in refused {
+        let mut request = fixture.request("refused-referrer");
+        request.referrer_origin = Some(origin.into());
+        assert_eq!(
+            fixture
+                .service
+                .create_or_resume(&fixture.caller, &fixture.public.public_id, request)
+                .await,
+            Err(LaunchServiceError::InvalidRequest(
+                "referrer_origin is invalid".into()
+            )),
+            "{origin}",
+        );
+    }
+    let mut request = fixture.request("refused-referrer");
+    request.referrer_origin = Some(format!("https://example.com{}", " ".repeat(494)));
+    assert_eq!(
+        fixture
+            .service
+            .create_or_resume(&fixture.caller, &fixture.public.public_id, request)
+            .await,
+        Err(LaunchServiceError::InvalidRequest(
+            "referrer_origin is invalid".into()
+        ))
+    );
+    assert_eq!(fixture.broker.calls(), 0);
+
+    let mut request = fixture.request("valid-referrer");
+    request.referrer_origin = Some(format!("HTTPS://example.com/{}", " ".repeat(492)));
+    let result = fixture
+        .service
+        .create_or_resume(&fixture.caller, &fixture.public.public_id, request)
+        .await
+        .unwrap();
+    assert!(result.created);
+}

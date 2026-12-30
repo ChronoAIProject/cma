@@ -493,6 +493,32 @@ pub fn valid_origin_observation(
     length <= 512 && web_scheme && host && !credentials && !query && !fragment && root_path
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct ParsedReferrerOrigin<'a> {
+    pub scheme: &'a str,
+    pub host: Option<&'a str>,
+    pub username: &'a str,
+    pub password: Option<&'a str>,
+    pub query: Option<&'a str>,
+    pub fragment: Option<&'a str>,
+    pub path: &'a str,
+}
+
+// Rule — The parsed referrer must carry a web scheme, a host, no user information
+// or suffix, and an empty or root path within the original input's byte limit.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures parsed_referrer_origin_result(length, origin, result)))]
+pub fn valid_parsed_referrer_origin(length: usize, origin: ParsedReferrerOrigin<'_>) -> bool {
+    length <= 512
+        && (origin.scheme == "http" || origin.scheme == "https")
+        && origin.host.is_some()
+        && origin.username == ""
+        && origin.password.is_none()
+        && origin.query.is_none()
+        && origin.fragment.is_none()
+        && (origin.path == "" || origin.path == "/")
+}
+
 // Rule — A supplied trust digest consists of exactly 64 ASCII hexadecimal bytes (either case).
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures digest_result(bytes, result)))]
 pub fn valid_trust_digest(bytes: &[u8]) -> bool {
