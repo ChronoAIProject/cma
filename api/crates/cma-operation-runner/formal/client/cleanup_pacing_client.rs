@@ -1,5 +1,6 @@
 use cma_operation_runner::agent_ownership::cleanup_pacing::{
     BackgroundHandoffError, background_handoff_error, cleanup_attempt_slot,
+    cleanup_intervention_required, confirmed_cleanup_binding,
 };
 
 verus! {
@@ -29,6 +30,20 @@ pub fn check_cleanup_attempt_slot() {
     assert(spare);
     let already_active = cleanup_attempt_slot(true, 0, 1);
     assert(!already_active);
+}
+
+pub fn check_cleanup_intervention() {
+    let tenth = cleanup_intervention_required(10);
+    assert(tenth); // checks cleanup_intervention_result with check_cleanup_intervention in cleanup_pacing::cleanup_intervention_starts_at_the_tenth_failure
+    let ninth = cleanup_intervention_required(9);
+    assert(!ninth);
+}
+
+pub fn check_confirmed_cleanup_binding() {
+    let unconfirmed = confirmed_cleanup_binding(Some((12u8, false)));
+    assert(unconfirmed is None); // checks confirmed_cleanup_binding_result with check_confirmed_cleanup_binding in cleanup_pacing::cleanup_history_checks_only_a_confirmed_original_binding
+    let confirmed = confirmed_cleanup_binding(Some((12u8, true)));
+    assert(confirmed == Some(12u8));
 }
 
 }

@@ -1,0 +1,7 @@
+--- a/src/agent_ownership/cleanup_pacing_spec.rs
++++ b/src/agent_ownership/cleanup_pacing_spec.rs
+@@ -34,2 +34,2 @@
+-    &&& (result is Some <==> observation matches Some((_, true)))
+-    &&& (result matches Some(binding) ==> observation == Some((binding, true)))
++    &&& ((observation matches Some((_, true))) ==> result is Some)
++    &&& (result matches Some(binding) ==> (observation matches Some((known, _)) && binding == known))

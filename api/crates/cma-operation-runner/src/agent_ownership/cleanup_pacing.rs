@@ -1,6 +1,20 @@
 //! Admission and result handling for background receiver cleanup.
 
+use super::OwnershipToken;
+use crate::ownership::{
+    cleanup_history_action, cleanup_replacement_clears, lease_span_exceeds_minimum, CleanupHistory,
+    CleanupHistoryAction, CleanupReplacement,
+};
+use crate::retry_schedule::{
+    Clock, Jitter, MonotonicClock, RandomJitter, RetryPolicy, RetrySchedule,
+};
 use cma_sandbox_domain::ownership::OwnershipError;
+use cma_types::AgentId;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -45,3 +59,244 @@ pub fn background_handoff_error(
 pub fn cleanup_attempt_slot(agent_active: bool, active_count: usize, capacity: usize) -> bool {
     !agent_active && active_count < capacity
 }
+
+// Rule — An unsettled cleanup first requests intervention after ten failures, and continues to request it on further failures.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cleanup_intervention_result(failures, result)))]
+pub fn cleanup_intervention_required(failures: u32) -> bool {
+    failures >= 10
+}
+
+// Rule — Only a confirmed receiver observation carries a binding that can trigger a history check, and it carries that exact binding.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures confirmed_cleanup_binding_result(observation, result)))]
+pub fn confirmed_cleanup_binding<Binding: Copy>(
+    observation: Option<(Binding, bool)>,
+) -> Option<Binding> {
+    match observation {
+        Some((binding, true)) => Some(binding),
+        _ => None,
+    }
+}
+
+/// Evidence and diagnostics supplied by the exact local authority for a cleanup attempt.
+pub trait CleanupAuthority: Send + Sync {
+    /// Return the immutable token of this authority for the lifetime of an attempt.
+    fn token(&self) -> &OwnershipToken;
+    fn receiver_binding(&self) -> Option<([u8; 32], bool)>;
+    fn report_unconfirmed_cleanup(&self, failures: u32, delay: Duration);
+}
+
+struct State {
+    schedule: RetrySchedule<AgentId>,
+    bindings: BTreeMap<AgentId, CleanupHistory<[u8; 32]>>,
+    active: BTreeMap<AgentId, OwnershipToken>,
+}
+
+impl State {
+    // formal: blocked — Inspect the retained map under the pacing lock and apply confirmed_cleanup_binding and cleanup_replacement_clears before removing history. | changed_confirmed_binding_can_reset_at_the_same_epoch
+    fn recover_replacement(
+        &mut self,
+        token: &OwnershipToken,
+        binding: Option<([u8; 32], bool)>,
+        active: bool,
+    ) -> bool {
+        let id = &token.agent_id;
+        let evidence = confirmed_cleanup_binding(binding).and_then(|binding| {
+            self.bindings.get(id).map(|old| CleanupReplacement {
+                prior_epoch: old.epoch,
+                observed_epoch: token.epoch,
+                prior_binding: old.binding,
+                observed_binding: binding,
+                confirmed: true,
+            })
+        });
+        if !cleanup_replacement_clears(active, evidence) {
+            return false;
+        }
+        self.clear_history(id);
+        true
+    }
+
+    // formal: no decision — Remove the requested key from the two maps in order.
+    fn clear_history(&mut self, id: &AgentId) {
+        self.schedule.recovered(id);
+        self.bindings.remove(id);
+    }
+}
+
+pub struct CleanupPacing {
+    enabled: bool,
+    capacity: usize,
+    state: Mutex<State>,
+}
+
+impl CleanupPacing {
+    pub fn new(enabled: bool, capacity: usize) -> Self {
+        Self::with_timing(
+            enabled,
+            capacity,
+            Arc::new(MonotonicClock),
+            Arc::new(RandomJitter),
+        )
+    }
+
+    fn with_timing(
+        enabled: bool,
+        capacity: usize,
+        clock: Arc<dyn Clock>,
+        jitter: Arc<dyn Jitter>,
+    ) -> Self {
+        Self {
+            enabled,
+            capacity,
+            state: Mutex::new(State {
+                schedule: RetrySchedule::new(
+                    capacity,
+                    RetryPolicy {
+                        initial: Duration::from_secs(3),
+                        maximum: Duration::from_secs(60),
+                        retention: Duration::from_secs(300),
+                    },
+                    clock,
+                    jitter,
+                ),
+                bindings: BTreeMap::new(),
+                active: BTreeMap::new(),
+            }),
+        }
+    }
+
+    // formal: blocked — Sample the receiver and lock the pacing maps, apply cleanup_attempt_slot before inspecting replacement evidence or the clock, and refuse deferral through lease_span_exceeds_minimum. | observation_capacity_and_expiry_never_discard_inflight_attempts
+    pub fn begin<'a>(&'a self, authority: &'a dyn CleanupAuthority) -> Option<Attempt<'a>> {
+        if !self.enabled {
+            return Some(Attempt {
+                pacing: None,
+                authority,
+                binding: None,
+                acknowledged: false,
+            });
+        }
+        let binding = authority.receiver_binding();
+        let mut state = self.state.lock().unwrap();
+        let token = authority.token();
+        let id = &token.agent_id;
+        if !cleanup_attempt_slot(
+            state.active.contains_key(id),
+            state.active.len(),
+            self.capacity,
+        ) {
+            return None;
+        }
+        state.recover_replacement(token, binding, false);
+        if lease_span_exceeds_minimum(state.schedule.remaining(id).as_nanos(), 0) {
+            return None;
+        }
+        state.active.insert(id.clone(), token.clone());
+        Some(Attempt {
+            pacing: Some(self),
+            authority,
+            binding: binding.map(|(binding, _)| binding),
+            acknowledged: false,
+        })
+    }
+
+    // formal: blocked — Inspect active custody under the mutex and use lease_span_exceeds_minimum on the advisory retry clock. | observation_capacity_and_expiry_never_discard_inflight_attempts
+    pub fn deferred(&self, id: &AgentId) -> bool {
+        if !self.enabled {
+            return false;
+        }
+        let mut state = self.state.lock().unwrap();
+        state.active.contains_key(id)
+            || lease_span_exceeds_minimum(state.schedule.remaining(id).as_nanos(), 0)
+    }
+
+    pub fn deferred_ids(&self) -> BTreeSet<AgentId> {
+        if !self.enabled {
+            return BTreeSet::new();
+        }
+        let mut state = self.state.lock().unwrap();
+        let mut ids: BTreeSet<_> = state.schedule.deferred_keys().cloned().collect();
+        ids.extend(state.active.keys().cloned());
+        ids
+    }
+
+    pub fn receiver_cleanup_completed(&self, id: &AgentId) {
+        if self.enabled {
+            let mut state = self.state.lock().unwrap();
+            state.schedule.recovered(id);
+            state.bindings.remove(id);
+        }
+    }
+
+    // formal: blocked — Use confirmed_cleanup_binding on the receiver sample before locking the pacing state and applying cleanup_replacement_clears through recover_replacement. | changed_confirmed_binding_can_reset_at_the_same_epoch
+    pub fn verified_replacement(&self, authority: &dyn CleanupAuthority) -> bool {
+        let Some(binding) = confirmed_cleanup_binding(authority.receiver_binding()) else {
+            return false;
+        };
+        let mut state = self.state.lock().unwrap();
+        let token = authority.token();
+        let active = state.active.contains_key(&token.agent_id);
+        state.recover_replacement(token, Some((binding, true)), active)
+    }
+}
+
+pub struct Attempt<'a> {
+    pacing: Option<&'a CleanupPacing>,
+    authority: &'a dyn CleanupAuthority,
+    binding: Option<[u8; 32]>,
+    acknowledged: bool,
+}
+
+impl Attempt<'_> {
+    // formal: no decision — Record the acknowledgement received by the caller.
+    pub fn confirmed(&mut self) {
+        self.acknowledged = true;
+    }
+
+    // formal: no decision — Read the acknowledgement of this exact attempt.
+    pub fn acknowledged(&self) -> bool {
+        self.acknowledged
+    }
+}
+
+impl Drop for Attempt<'_> {
+    // formal: blocked — Apply cleanup_history_action under the pacing lock, then report cleanup_intervention_required after releasing the lock. | an_acknowledgement_never_clears_a_newer_cleanup_episode
+    fn drop(&mut self) {
+        let Some(pacing) = self.pacing else {
+            return;
+        };
+        let mut state = pacing.state.lock().unwrap();
+        let token = self.authority.token();
+        let id = &token.agent_id;
+        state.active.remove(id);
+        let prior = if self.acknowledged || self.binding.is_some() {
+            state.bindings.get(id).copied()
+        } else {
+            None
+        };
+        let history =
+            match cleanup_history_action(self.acknowledged, self.binding, token.epoch, prior) {
+                CleanupHistoryAction::Preserve => return,
+                CleanupHistoryAction::Clear => {
+                    state.clear_history(id);
+                    return;
+                }
+                CleanupHistoryAction::RecordFailure(history) => history,
+            };
+        let (failures, delay) = state.schedule.failed(id.clone());
+        state.bindings.insert(id.clone(), history);
+        let keys: Vec<_> = state.bindings.keys().cloned().collect();
+        for key in keys {
+            if !state.schedule.contains(&key) {
+                state.bindings.remove(&key);
+            }
+        }
+        // Keep the existing pacing signal joinable without recording payloads.
+        if cleanup_intervention_required(failures) {
+            drop(state);
+            self.authority.report_unconfirmed_cleanup(failures, delay);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

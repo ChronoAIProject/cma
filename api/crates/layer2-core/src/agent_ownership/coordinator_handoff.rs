@@ -1,4 +1,8 @@
 use super::*;
+use cma_operation_runner::agent_ownership::cleanup_pacing::{
+    background_handoff_error, BackgroundHandoffError,
+};
+use std::collections::BTreeSet;
 
 impl OwnershipCoordinator {
     pub async fn handoff<F>(
@@ -141,5 +145,79 @@ impl OwnershipCoordinator {
                 owned.remove(id);
             }
         }
+    }
+}
+
+impl OwnershipCoordinator {
+    /// Observe holds once per discovery pass, before the store applies its page limit.
+    pub async fn background_cleanup_holds(&self) -> BTreeSet<AgentId> {
+        let mut ids = self.cleanup_pacing.deferred_ids();
+        if !ids.is_empty() && self.is_ready() {
+            for authority in self.owned().await {
+                let id = &authority.token.agent_id;
+                if ids.contains(id)
+                    && authority.is_current()
+                    && self.cleanup_pacing.verified_replacement(authority.as_ref())
+                {
+                    ids.remove(id);
+                }
+            }
+        }
+        ids
+    }
+
+    /// Advisory only. Public control admission and shutdown drain never consult this.
+    pub async fn background_cleanup_deferred(&self, id: &AgentId) -> bool {
+        if !self.cleanup_pacing.deferred(id) {
+            return false;
+        }
+        if let Some(authority) = self.local(id).await {
+            self.cleanup_pacing.verified_replacement(authority.as_ref());
+        }
+        self.cleanup_pacing.deferred(id)
+    }
+
+    /// `false` retains custody for a later audit; it never means release completed.
+    pub async fn handoff_background(
+        &self,
+        authority: &Arc<Authority>,
+    ) -> Result<bool, OwnershipError> {
+        self.handoff_background_classified(authority)
+            .await
+            .map_err(BackgroundHandoffError::into_ownership_error)
+    }
+
+    pub async fn handoff_background_classified(
+        &self,
+        authority: &Arc<Authority>,
+    ) -> Result<bool, BackgroundHandoffError> {
+        if self.contains_failures() {
+            return self
+                .retirement_background(authority)
+                .await
+                .map(|result| result.is_some())
+                .map_err(BackgroundHandoffError::Ownership);
+        }
+        let Some(mut attempt) = self.cleanup_pacing.begin(authority.as_ref()) else {
+            return Ok(false);
+        };
+        let result = self
+            .handoff(authority, async {
+                authority
+                    .revoke_transports_with_pauses(self.pause_lookup())
+                    .await?;
+                attempt.confirmed();
+                Ok(())
+            })
+            .await;
+        if result.is_ok() {
+            attempt.confirmed();
+        }
+        // Legacy handoff can return Unavailable from receiver revocation (or
+        // its deadline) before the acknowledgement, or from durable release
+        // afterward. The attempt records that boundary even without pacing.
+        result
+            .map(|()| true)
+            .map_err(|error| background_handoff_error(attempt.acknowledged(), error))
     }
 }

@@ -118,7 +118,7 @@ impl OwnershipCoordinator {
             return Ok(None);
         };
         let until = Instant::now() + ATTEMPT_BUDGET;
-        let Some(mut attempt) = self.cleanup_pacing.begin(authority) else {
+        let Some(mut attempt) = self.cleanup_pacing.begin(authority.as_ref()) else {
             return Ok(None);
         };
         let result = within(

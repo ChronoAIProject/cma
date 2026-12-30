@@ -17,8 +17,10 @@ pub use placement::{
 pub type MaintenanceStep = cma_operation_runner::agent_ownership::MaintenanceStep<Authority>;
 mod authority;
 pub use authority::{execution_authority, execution_owner, Authority};
-mod cleanup_pacing;
-pub use cleanup_pacing::BackgroundHandoffError;
+pub use cma_operation_runner::agent_ownership::cleanup_pacing::BackgroundHandoffError;
+#[cfg(test)]
+#[path = "cleanup_pacing/tests.rs"]
+mod cleanup_pacing_tests;
 mod coordinator;
 mod receiver_binding;
 pub mod receiver_diagnostics;

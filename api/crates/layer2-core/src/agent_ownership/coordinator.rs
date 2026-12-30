@@ -5,6 +5,7 @@ use std::sync::{
 };
 use std::time::Duration;
 
+use cma_operation_runner::agent_ownership::cleanup_pacing::CleanupPacing;
 pub use cma_operation_runner::agent_ownership::lease_operation::bounded;
 use cma_operation_runner::agent_ownership::lease_operation::deadline_exceeded;
 use cma_operation_runner::agent_ownership::{acquisition_locks, Slot};
@@ -95,7 +96,7 @@ pub struct OwnershipCoordinator {
     maintenance: Mutex<()>,
     batch_maintenance: bool,
     lifecycle_claims: batch::LifecycleClaims,
-    pub(super) cleanup_pacing: super::cleanup_pacing::CleanupPacing,
+    pub(super) cleanup_pacing: CleanupPacing,
     registration: std::sync::Mutex<Option<Member>>,
     registered: AtomicBool,
 }

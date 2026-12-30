@@ -24,4 +24,15 @@ pub open spec fn cleanup_attempt_slot_result(
     !admitted <==> agent_active || active_count >= capacity
 }
 
+pub open spec fn cleanup_intervention_result(failures: u32, intervention: bool) -> bool {
+    !intervention <==> failures < 10
+}
+
+pub open spec fn confirmed_cleanup_binding_result<Binding>(
+    observation: Option<(Binding, bool)>, result: Option<Binding>,
+) -> bool {
+    &&& (result is Some <==> observation matches Some((_, true)))
+    &&& (result matches Some(binding) ==> observation == Some((binding, true)))
+}
+
 }

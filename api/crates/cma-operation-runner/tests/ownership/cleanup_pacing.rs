@@ -1,5 +1,6 @@
 use cma_operation_runner::agent_ownership::cleanup_pacing::{
-    background_handoff_error, cleanup_attempt_slot, BackgroundHandoffError,
+    background_handoff_error, cleanup_attempt_slot, cleanup_intervention_required,
+    confirmed_cleanup_binding, BackgroundHandoffError,
 };
 use cma_sandbox_domain::ownership::OwnershipError;
 
@@ -10,6 +11,20 @@ fn admits_cleanup_only_with_a_spare_slot_for_this_agent() {
     assert!(!cleanup_attempt_slot(false, 0, 0));
     assert!(!cleanup_attempt_slot(false, 1, 1));
     assert!(!cleanup_attempt_slot(false, usize::MAX, usize::MAX));
+}
+
+#[test]
+fn cleanup_intervention_starts_at_the_tenth_failure() {
+    assert!(!cleanup_intervention_required(9));
+    assert!(cleanup_intervention_required(10));
+    assert!(cleanup_intervention_required(u32::MAX));
+}
+
+#[test]
+fn cleanup_history_checks_only_a_confirmed_original_binding() {
+    assert_eq!(confirmed_cleanup_binding(Some((12u8, true))), Some(12));
+    assert_eq!(confirmed_cleanup_binding(Some((12u8, false))), None);
+    assert_eq!(confirmed_cleanup_binding::<u8>(None), None);
 }
 
 #[test]

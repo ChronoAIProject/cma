@@ -3,7 +3,14 @@ use crate::agent_ownership::{
     test_support::MemoryOwnershipStore, Member, OwnershipStore, PROTOCOL_VERSION,
 };
 use layer3_adapter::owner_protocol::{ReceiverRevocation, TransportAuthority};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::{
+    collections::BTreeSet,
+    sync::{
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+        Arc,
+    },
+    time::Duration,
+};
 
 #[path = "observation_tests.rs"]
 mod observations;
@@ -165,13 +172,10 @@ async fn concurrent_and_cancelled_attempts_cannot_duplicate_io_or_leak_inflight_
     assert_eq!(receiver.calls.load(Ordering::Relaxed), 1);
     running.abort();
     assert!(running.await.unwrap_err().is_cancelled());
-    assert!(coordinator
-        .cleanup_pacing
-        .state
-        .lock()
-        .unwrap()
-        .active
-        .is_empty());
+    assert_eq!(
+        coordinator.background_cleanup_holds().await,
+        BTreeSet::from([authority.token.agent_id.clone()])
+    );
     assert!(!coordinator.handoff_background(&authority).await.unwrap());
     assert!(store
         .owner(&authority.token.agent_id)
@@ -199,20 +203,6 @@ fn observation(epoch: u64, binding: &'static str, verified: bool) -> Arc<Authori
         authority.receiver_confirmed(binding);
     }
     authority
-}
-
-#[tokio::test(start_paused = true)]
-async fn epoch_churn_and_unverified_binding_never_reset_an_episode() {
-    let pacing = CleanupPacing::new(true, 1);
-    drop(pacing.begin(&observation(1, "binding-a", true)).unwrap());
-    assert!(pacing.begin(&observation(2, "binding-a", true)).is_none());
-    assert!(pacing.begin(&observation(3, "binding-b", false)).is_none());
-    let newer = observation(3, "binding-b", true);
-    let mut attempt = pacing.begin(&newer).unwrap();
-    attempt.confirmed();
-    drop(attempt);
-    assert!(!pacing.deferred(&newer.token.agent_id));
-    assert!(pacing.state.lock().unwrap().bindings.is_empty());
 }
 
 #[tokio::test(start_paused = true)]
