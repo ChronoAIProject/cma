@@ -1005,6 +1005,18 @@ async fn migration_followup_requires_a_completion_receipt() {
             .await,
         Ok(json!({"migration": "fixture-v1", "outcome": "already_completed"}))
     );
+    assert_eq!(
+        runner
+            .prepare_after_completion(
+                MANIFEST,
+                "different",
+                release(),
+                || async { panic!("mismatched checksum ran inspection") },
+                || async { panic!("mismatched checksum dispatched") },
+            )
+            .await,
+        Err("manifest checksum mismatch")
+    );
     let ready = std::sync::atomic::AtomicBool::new(false);
     assert_eq!(
         runner

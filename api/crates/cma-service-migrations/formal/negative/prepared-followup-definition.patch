@@ -1,0 +1,7 @@
+--- a/src/claim_order_spec.rs
++++ b/src/claim_order_spec.rs
+@@ -67,3 +67,3 @@
+ pub open spec fn prepared_followup_rule(ready: bool, active_is_null: bool, pending: Option<bool>, result: bool) -> bool {
+-    result <==> ready && active_is_null && pending == Some(false)
++    !active_is_null || (result <==> ready && pending == Some(false))
+ }
