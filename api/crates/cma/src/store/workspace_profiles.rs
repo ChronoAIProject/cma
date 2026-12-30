@@ -1,6 +1,7 @@
 //! Mongo persistence for workspace profile drafts and revisions.
 
 use crate::store::transaction_terminal::GuardedTerminal as _;
+use cma_platform::rules::{require_initial_profile_write, InitialProfileWrite};
 use layer2_core::ids::{SubjectId, WorkspaceProfileId};
 use layer2_core::profiles::store::{
     ProfilePage, ProfilePageRequest, ProfileStoreError, WorkspaceProfileStore,
@@ -66,9 +67,12 @@ impl WorkspaceProfileStore for MongoProfileStore {
         profile: WorkspaceProfile,
     ) -> Result<(), ProfileStoreError> {
         profile.validate()?;
-        if profile.draft_version != 1 || profile.forked_from.is_some() {
-            return Err(ProfileStoreError::Conflict);
-        }
+        require_initial_profile_write(
+            profile.draft_version,
+            profile.forked_from.is_some(),
+            InitialProfileWrite::CreateDraft,
+            ProfileStoreError::Conflict,
+        )?;
         super::profile_draft_admission::create(
             self,
             &self.workspace_profiles,
@@ -117,13 +121,15 @@ impl WorkspaceProfileStore for MongoProfileStore {
         published_at: String,
     ) -> Result<WorkspaceProfileRevision, ProfileStoreError> {
         profile.validate()?;
-        if profile.draft_version != 1
-            || profile.retired_at.is_some()
-            || profile.visibility != layer2_core::profiles::ProfileVisibility::Private
-            || profile.forked_from.is_some()
-        {
-            return Err(ProfileStoreError::Conflict);
-        }
+        require_initial_profile_write(
+            profile.draft_version,
+            profile.forked_from.is_some(),
+            InitialProfileWrite::Publish {
+                retired: profile.retired_at.is_some(),
+                visibility: profile.visibility.as_str(),
+            },
+            ProfileStoreError::Conflict,
+        )?;
         self.publish_workspace_with_initial(&profile.id, 1, published_at, Some(profile))
             .await
     }

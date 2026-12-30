@@ -1,6 +1,7 @@
 //! Mongo persistence for agent profile drafts and revisions.
 
 use crate::store::transaction_terminal::GuardedTerminal as _;
+use cma_platform::rules::{require_initial_profile_write, InitialProfileWrite};
 use layer2_core::ids::AgentProfileId;
 use layer2_core::profiles::store::{
     AgentProfileStore, ProfilePage, ProfilePageRequest, ProfileStoreError,
@@ -63,9 +64,12 @@ pub(super) fn read_revision(
 impl AgentProfileStore for MongoProfileStore {
     async fn create_agent_profile(&self, profile: AgentProfile) -> Result<(), ProfileStoreError> {
         profile.validate()?;
-        if profile.draft_version != 1 || profile.forked_from.is_some() {
-            return Err(ProfileStoreError::Conflict);
-        }
+        require_initial_profile_write(
+            profile.draft_version,
+            profile.forked_from.is_some(),
+            InitialProfileWrite::CreateDraft,
+            ProfileStoreError::Conflict,
+        )?;
         if self.lifecycle_claim.is_some() {
             return super::profile_draft_admission::create(
                 self,
@@ -120,13 +124,15 @@ impl AgentProfileStore for MongoProfileStore {
         published_at: String,
     ) -> Result<AgentProfileRevision, ProfileStoreError> {
         profile.validate()?;
-        if profile.draft_version != 1
-            || profile.retired_at.is_some()
-            || profile.visibility != layer2_core::profiles::ProfileVisibility::Private
-            || profile.forked_from.is_some()
-        {
-            return Err(ProfileStoreError::Conflict);
-        }
+        require_initial_profile_write(
+            profile.draft_version,
+            profile.forked_from.is_some(),
+            InitialProfileWrite::Publish {
+                retired: profile.retired_at.is_some(),
+                visibility: profile.visibility.as_str(),
+            },
+            ProfileStoreError::Conflict,
+        )?;
         self.publish_agent_with_initial(&profile.id, 1, published_at, Some(profile))
             .await
     }

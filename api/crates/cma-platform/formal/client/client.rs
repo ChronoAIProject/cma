@@ -1942,4 +1942,42 @@ pub fn check_profile_query_fields(
     assert(matches && index < fields.len() ==> fields@[index as int].0 is Some);
 }
 
+pub fn check_initial_profile_write(
+    version: u64, forked: bool, write: InitialProfileWrite<'_>,
+) {
+    proof {
+        reveal_strlit("private");
+        reveal_strlit("public");
+    }
+    let public = require_initial_profile_write(
+        1, false, InitialProfileWrite::Publish { retired: false, visibility: "public" }, 19u8,
+    );
+    assert(public == Err(19u8)); // checks initial_profile_write_rule with check_initial_profile_write in profile_initial_write::initial_profile_writes_refuse_invalid_draft_and_publication_state
+    let private = require_initial_profile_write(
+        1, false, InitialProfileWrite::Publish { retired: false, visibility: "private" }, 19u8,
+    );
+    assert(private == Ok(()));
+    let retired = require_initial_profile_write(
+        1, false, InitialProfileWrite::Publish { retired: true, visibility: "private" }, 19u8,
+    );
+    assert(retired == Err(19u8));
+    let draft = require_initial_profile_write(1, false, InitialProfileWrite::CreateDraft, 19u8);
+    assert(draft == Ok(()));
+    let fork = require_initial_profile_write(1, true, InitialProfileWrite::CreateDraft, 19u8);
+    assert(fork == Err(19u8));
+    let stale = require_initial_profile_write(2, false, InitialProfileWrite::CreateDraft, 19u8);
+    assert(stale == Err(19u8));
+
+    let result = require_initial_profile_write(version, forked, write, 19u8);
+    assert(result == Ok(()) ==> version == 1 && !forked);
+    match write {
+        InitialProfileWrite::CreateDraft => {
+            assert(version == 1 && !forked ==> result == Ok(()));
+        },
+        InitialProfileWrite::Publish { retired, visibility } => {
+            assert(result == Ok(()) ==> !retired && visibility@ == "private"@);
+        },
+    }
+}
+
 }

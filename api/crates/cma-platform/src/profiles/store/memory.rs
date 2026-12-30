@@ -1,6 +1,6 @@
 use async_trait::async_trait;
 
-use crate::rules::draft_version_allowed;
+use crate::rules::{draft_version_allowed, require_initial_profile_write, InitialProfileWrite};
 
 use super::*;
 
@@ -56,13 +56,15 @@ impl AgentProfileStore for InMemoryProfileStore {
         published_at: String,
     ) -> Result<AgentProfileRevision, ProfileStoreError> {
         profile.validate()?;
-        if profile.draft_version != 1
-            || profile.retired_at.is_some()
-            || profile.visibility != ProfileVisibility::Private
-            || profile.forked_from.is_some()
-        {
-            return Err(ProfileStoreError::Conflict);
-        }
+        require_initial_profile_write(
+            profile.draft_version,
+            profile.forked_from.is_some(),
+            InitialProfileWrite::Publish {
+                retired: profile.retired_at.is_some(),
+                visibility: profile.visibility.as_str(),
+            },
+            ProfileStoreError::Conflict,
+        )?;
         self.publish_agent_with_initial(&profile.id, 1, published_at, Some(profile))
             .await
     }
@@ -191,13 +193,15 @@ impl WorkspaceProfileStore for InMemoryProfileStore {
         published_at: String,
     ) -> Result<WorkspaceProfileRevision, ProfileStoreError> {
         profile.validate()?;
-        if profile.draft_version != 1
-            || profile.retired_at.is_some()
-            || profile.visibility != ProfileVisibility::Private
-            || profile.forked_from.is_some()
-        {
-            return Err(ProfileStoreError::Conflict);
-        }
+        require_initial_profile_write(
+            profile.draft_version,
+            profile.forked_from.is_some(),
+            InitialProfileWrite::Publish {
+                retired: profile.retired_at.is_some(),
+                visibility: profile.visibility.as_str(),
+            },
+            ProfileStoreError::Conflict,
+        )?;
         self.publish_workspace_with_initial(&profile.id, 1, published_at, Some(profile))
             .await
     }
@@ -366,13 +370,15 @@ impl SandboxProfileStore for InMemoryProfileStore {
         scanner: &dyn crate::profiles::PublicValueScanner,
     ) -> Result<SandboxProfileRevision, ProfileStoreError> {
         profile.validate(bounds)?;
-        if profile.draft_version != 1
-            || profile.retired_at.is_some()
-            || profile.visibility != ProfileVisibility::Private
-            || profile.forked_from.is_some()
-        {
-            return Err(ProfileStoreError::Conflict);
-        }
+        require_initial_profile_write(
+            profile.draft_version,
+            profile.forked_from.is_some(),
+            InitialProfileWrite::Publish {
+                retired: profile.retired_at.is_some(),
+                visibility: profile.visibility.as_str(),
+            },
+            ProfileStoreError::Conflict,
+        )?;
         self.publish_sandbox_with_initial(
             &profile.id,
             1,

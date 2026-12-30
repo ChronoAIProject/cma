@@ -1,6 +1,7 @@
 //! Mongo persistence for sandbox profile drafts and revisions.
 
 use crate::store::transaction_terminal::GuardedTerminal as _;
+use cma_platform::rules::{require_initial_profile_write, InitialProfileWrite};
 use layer2_core::ids::{SandboxProfileId, SubjectId};
 use layer2_core::profiles::store::{
     ProfilePage, ProfilePageRequest, ProfileStoreError, SandboxProfileStore,
@@ -71,9 +72,12 @@ impl SandboxProfileStore for MongoProfileStore {
             )
             .into());
         }
-        if profile.draft_version != 1 || profile.forked_from.is_some() {
-            return Err(ProfileStoreError::Conflict);
-        }
+        require_initial_profile_write(
+            profile.draft_version,
+            profile.forked_from.is_some(),
+            InitialProfileWrite::CreateDraft,
+            ProfileStoreError::Conflict,
+        )?;
         super::profile_draft_admission::create(
             self,
             &self.sandbox_profiles,
@@ -126,13 +130,15 @@ impl SandboxProfileStore for MongoProfileStore {
         scanner: &dyn layer2_core::profiles::PublicValueScanner,
     ) -> Result<SandboxProfileRevision, ProfileStoreError> {
         profile.validate(bounds)?;
-        if profile.draft_version != 1
-            || profile.retired_at.is_some()
-            || profile.visibility != layer2_core::profiles::ProfileVisibility::Private
-            || profile.forked_from.is_some()
-        {
-            return Err(ProfileStoreError::Conflict);
-        }
+        require_initial_profile_write(
+            profile.draft_version,
+            profile.forked_from.is_some(),
+            InitialProfileWrite::Publish {
+                retired: profile.retired_at.is_some(),
+                visibility: profile.visibility.as_str(),
+            },
+            ProfileStoreError::Conflict,
+        )?;
         self.publish_sandbox_with_initial(
             &profile.id,
             1,

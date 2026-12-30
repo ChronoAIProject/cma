@@ -1181,4 +1181,18 @@ pub open spec fn profile_query_fields_rule(
     matches <==> forall|i: int| 0 <= i < fields.len() ==> #[trigger] profile_query_pair_matches(fields[i])
 }
 
+pub open spec fn initial_profile_write_rule<E>(
+    version: u64, forked: bool, write: InitialProfileWrite, conflict: E, result: Result<(), E>,
+) -> bool {
+    let draft = version == 1 && !forked;
+    let publication = match write {
+        InitialProfileWrite::CreateDraft => true,
+        InitialProfileWrite::Publish { retired, visibility } =>
+            !retired && visibility@ == "private"@,
+    };
+    let eligible = draft && publication;
+    &&& (result == Ok(())) <==> eligible
+    &&& (result == Err(conflict)) <==> !eligible
+}
+
 }

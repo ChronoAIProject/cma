@@ -1,0 +1,8 @@
+diff --git a/src/rules.rs b/src/rules.rs
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2202,3 +2202,3 @@
+         } => {
+-            if !retired && visibility == "private" {
++            if !retired {
+                 Ok(())

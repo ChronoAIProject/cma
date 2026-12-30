@@ -1,0 +1,15 @@
+diff --git a/src/rules_spec.rs b/src/rules_spec.rs
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1193,6 +1193,6 @@
+     let eligible = draft && publication;
+-    &&& (result == Ok(())) <==> eligible
+-    &&& (result == Err(conflict)) <==> !eligible
+-}
+-
+-}
++    &&& eligible ==> result == Ok(())
++    &&& (result == Err(conflict)) ==> !eligible
++}
++
++}

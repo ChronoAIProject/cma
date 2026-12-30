@@ -2173,3 +2173,38 @@ pub fn profile_query_fields_match(
     }
     true
 }
+
+/// The stored draft state required for the requested write.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum InitialProfileWrite<'a> {
+    CreateDraft,
+    Publish { retired: bool, visibility: &'a str },
+}
+
+/// A new draft starts at revision one without a fork. Initial publication
+/// also requires private visibility and no retirement.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures initial_profile_write_rule(version, forked, write, conflict, result)))]
+pub fn require_initial_profile_write<E>(
+    version: u64,
+    forked: bool,
+    write: InitialProfileWrite<'_>,
+    conflict: E,
+) -> Result<(), E> {
+    if version != 1 || forked {
+        return Err(conflict);
+    }
+    match write {
+        InitialProfileWrite::CreateDraft => Ok(()),
+        InitialProfileWrite::Publish {
+            retired,
+            visibility,
+        } => {
+            if !retired && visibility == "private" {
+                Ok(())
+            } else {
+                Err(conflict)
+            }
+        }
+    }
+}
