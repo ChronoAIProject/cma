@@ -47,7 +47,7 @@ pub open spec fn deliverable_home_offset_result(
     result: Option<usize>,
 ) -> bool {
     let home = crate::rules::is_prefix(path, sandbox_home)
-        && crate::rules::is_prefix(path, b"/home/"@);
+        && crate::rules::is_prefix(path, [b'/', b'h', b'o', b'm', b'e', b'/']@);
     result == if home { Some(6) } else { None }
 }
 
@@ -57,11 +57,11 @@ pub open spec fn deliverable_path_route_result(
     sandbox_root: Seq<u8>,
     route: DeliverablePathRoute,
 ) -> bool {
-    let is_root = path.len() == 0 || path == b"."@ || path == b"./"@
+    let is_root = path.len() == 0 || path == [b'.']@ || path == [b'.', b'/']@
         || path == sandbox_home || path == sandbox_root;
     let home_relative = crate::rules::is_prefix(path, sandbox_home)
-        && crate::rules::is_prefix(path, b"/home/"@);
-    let dot_relative = crate::rules::is_prefix(path, b"./"@);
+        && crate::rules::is_prefix(path, [b'/', b'h', b'o', b'm', b'e', b'/']@);
+    let dot_relative = crate::rules::is_prefix(path, [b'.', b'/']@);
     match route {
         DeliverablePathRoute::RefuseRoot => is_root,
         DeliverablePathRoute::HomeRelative(offset) => !is_root && home_relative && offset == 6,

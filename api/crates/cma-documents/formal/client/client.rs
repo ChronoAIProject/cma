@@ -2558,17 +2558,13 @@ pub fn check_artifact_capacity() {
 pub fn check_deliverable_home_offset(path: &[u8], sandbox_home: &[u8]) {
     use crate::deliverable_path_policy::deliverable_home_offset;
     let offset = deliverable_home_offset(path, sandbox_home);
-    assert(offset is Some ==> offset == Some(6) && path.len() >= 6
-        && path@[0] == 47 && path@[1] == 104 && path@[2] == 111
-        && path@[3] == 109 && path@[4] == 101 && path@[5] == 47); // checks deliverable_home_offset_result with check_deliverable_home_offset in runtime_deliverable_route_preserves_the_exact_primary_suffix
-    let home = b"/home/";
-    proof {
-        assert(is_prefix(home@, home@));
-        assert(home@.len() == 6);
-    }
-    let accepted = deliverable_home_offset(home, home);
-    let sibling = deliverable_home_offset(&[], home);
-    let outside = deliverable_home_offset(&[120], &[120]);
+    assert(offset is Some ==> offset == Some(6) && path@.len() >= 6
+        && path@[0] == b'/' && path@[1] == b'h' && path@[2] == b'o'
+        && path@[3] == b'm' && path@[4] == b'e' && path@[5] == b'/'); // checks deliverable_home_offset_result with check_deliverable_home_offset in runtime_deliverable_route_preserves_the_exact_primary_suffix
+    let home = [b'/', b'h', b'o', b'm', b'e', b'/'];
+    let accepted = deliverable_home_offset(&home, &home);
+    let sibling = deliverable_home_offset(&[], &home);
+    let outside = deliverable_home_offset(&[b'x'], &[b'x']);
     assert(accepted == Some(6) && sibling == None && outside == None); // checks deliverable_home_offset_result with check_deliverable_home_offset in runtime_deliverable_route_preserves_the_exact_primary_suffix
 }
 
@@ -2576,20 +2572,17 @@ pub fn check_deliverable_path_route(path: &[u8], home: &[u8], root: &[u8]) {
     use crate::deliverable_path_policy::{deliverable_path_route, DeliverablePathRoute};
     let selected = deliverable_path_route(path, home, root);
     assert(path@ == root@ ==> selected == DeliverablePathRoute::RefuseRoot); // checks deliverable_path_route_result with check_deliverable_path_route in runtime_deliverable_route_preserves_the_exact_primary_suffix
-    let home = b"/home/cma/";
-    let root = b"/home/cma";
-    let dot = b"./a";
-    proof {
-        assert(is_prefix(dot@, b"./"@)) by {
-            assert(dot@.take(2) =~= b"./"@);
-            assert forall|i:int| 0 <= i < 2 implies #[trigger] dot@[i] == b"./"@[i] by {
-                assert(i == 0 || i == 1);
-            };
+    let home = [b'/', b'h', b'o', b'm', b'e', b'/', b'c', b'm', b'a', b'/'];
+    let root = [b'/', b'h', b'o', b'm', b'e', b'/', b'c', b'm', b'a'];
+    let dot = [b'.', b'/', b'a'];
+    assert(is_prefix(dot@, [b'.', b'/']@)) by {
+        assert forall|i:int| 0 <= i < 2 implies #[trigger] dot@[i] == [b'.', b'/']@[i] by {
+            assert(i == 0 || i == 1);
         };
-    }
-    let rejected = deliverable_path_route(root, home, root);
-    let dot_relative = deliverable_path_route(dot, home, root);
-    let relative = deliverable_path_route(&[97u8], home, root);
+    };
+    let rejected = deliverable_path_route(&root, &home, &root);
+    let dot_relative = deliverable_path_route(&dot, &home, &root);
+    let relative = deliverable_path_route(&[b'a'], &home, &root);
     assert(rejected == DeliverablePathRoute::RefuseRoot
         && dot_relative == DeliverablePathRoute::Relative(2)
         && relative == DeliverablePathRoute::Relative(0)); // checks deliverable_path_route_result with check_deliverable_path_route in runtime_deliverable_route_preserves_the_exact_primary_suffix
