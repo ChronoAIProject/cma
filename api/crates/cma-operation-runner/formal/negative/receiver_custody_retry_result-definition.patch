@@ -1,9 +1,8 @@
 --- a/src/receiver_spec.rs
 +++ b/src/receiver_spec.rs
 @@ -73,4 +73,4 @@
-     let uncertain = observed is Err && observed->Err_0 is Unavailable;
--    (result == Ok(true) <==> observed == Ok(false) || uncertain)
--        && (result == Ok(false) <==> observed == Ok(true))
-+    (observed == Ok(false) || uncertain ==> result == Ok(true))
-+        && (observed == Ok(true) ==> result == Ok(false))
-         && match result { Err(error) => observed == Err(error), _ => true }
+     match observed {
+-        Err(error) if !(error is Unavailable) => result == Err(error),
++        Err(error) if !(error is Unavailable) => result is Err,
+         _ => result is Ok && (result->Ok_0 <==> observed != Ok(true)),
+     }

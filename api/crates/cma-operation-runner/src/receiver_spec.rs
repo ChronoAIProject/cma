@@ -70,10 +70,10 @@ pub open spec fn receiver_retry_batch_result(cursor: usize, pending: usize, resu
 }
 
 pub open spec fn receiver_custody_retry_result(observed: Result<bool, OwnershipError>, result: Result<bool, OwnershipError>) -> bool {
-    let uncertain = observed is Err && observed->Err_0 is Unavailable;
-    (result == Ok(true) <==> observed == Ok(false) || uncertain)
-        && (result == Ok(false) <==> observed == Ok(true))
-        && match result { Err(error) => observed == Err(error), _ => true }
+    match observed {
+        Err(error) if !(error is Unavailable) => result == Err(error),
+        _ => result is Ok && (result->Ok_0 <==> observed != Ok(true)),
+    }
 }
 
 pub open spec fn retirement_timer_action_result(current: bool, observed: bool, result: RetirementTimerAction) -> bool {
