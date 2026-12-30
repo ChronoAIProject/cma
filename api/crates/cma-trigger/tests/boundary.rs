@@ -11,6 +11,47 @@ mod service_connection_cases;
 #[path = "trigger_service_tests.rs"]
 mod trigger_service_cases;
 
+#[tokio::test]
+async fn ambiguous_launch_reconciliation_preserves_readback_and_wait_failure() {
+    use cma_trigger::launch_store_transactions::{no_operation_time, reconcile, still_unknown};
+    use layer2_core::trigger_domain::LaunchStoreError;
+    use std::future::ready;
+
+    let commit_error = mongodb::error::Error::custom(String::from("commit reply lost"));
+    assert_eq!(
+        reconcile(commit_error.clone(), ready(Ok(Ok(71)))).await,
+        Ok(71)
+    );
+    assert_eq!(
+        reconcile::<u64>(
+            commit_error.clone(),
+            ready(Ok(Err(LaunchStoreError::LeaseHeld)))
+        )
+        .await,
+        Err(LaunchStoreError::LeaseHeld),
+    );
+    assert_eq!(
+        reconcile::<u64>(
+            commit_error.clone(),
+            ready(Err("readback timed out".into()))
+        )
+        .await,
+        Err(LaunchStoreError::Unavailable(format!(
+            "readback timed out; ambiguous commit: {commit_error}"
+        ))),
+    );
+    assert_eq!(
+        no_operation_time("Launch lease claim", commit_error.clone()),
+        LaunchStoreError::Unavailable(format!(
+            "Launch lease claim remained unknown without an operation time: {commit_error}"
+        )),
+    );
+    assert_eq!(
+        still_unknown("Launch commit", "no matching receipt"),
+        LaunchStoreError::Unavailable("Launch commit remained unknown: no matching receipt".into()),
+    );
+}
+
 #[test]
 fn due_work_filter_preserves_wakeable_reasons_and_inclusive_times() {
     use cma_trigger::launch_store_due::filter;

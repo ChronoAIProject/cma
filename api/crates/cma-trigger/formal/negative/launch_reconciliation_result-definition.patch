@@ -1,0 +1,10 @@
+--- a/src/launch_store_transaction_rules_spec.rs
++++ b/src/launch_store_transaction_rules_spec.rs
+@@ -7,3 +7,6 @@
+ ) -> bool {
+-    &&& readback is Err ==> result == Err(LaunchReconciliationError::Wait { reason: readback->Err_0, ambiguous })
++    &&& readback is Err ==> match result {
++        Err(LaunchReconciliationError::Wait { reason, .. }) => reason == readback->Err_0,
++        _ => false,
++    }
+     &&& readback is Ok && readback->Ok_0 is Err ==> result == Err(LaunchReconciliationError::Readback(readback->Ok_0->Err_0))

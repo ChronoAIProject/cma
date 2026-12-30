@@ -1,0 +1,7 @@
+--- a/src/launch_store_transaction_rules.rs
++++ b/src/launch_store_transaction_rules.rs
+@@ -23,3 +23,3 @@
+         Ok(Err(refusal)) => Err(LaunchReconciliationError::Readback(refusal)),
+-        Err(reason) => Err(LaunchReconciliationError::Wait { reason, ambiguous }),
++        Err(reason) => Err(LaunchReconciliationError::Wait { reason: ambiguous, ambiguous: reason }),
+     }

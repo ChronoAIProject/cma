@@ -58,6 +58,14 @@ items = [
 check = "exports"
 text = "Open Launch readback snapshots and preserve the existing ambiguous commit outcomes."
 items = [
+    "launch_store_transaction_rules",
+    "launch_store_transaction_rules::LaunchReconciliationError",
+    "launch_store_transaction_rules::LaunchReconciliationError::Readback",
+    "launch_store_transaction_rules::LaunchReconciliationError::Readback::0",
+    "launch_store_transaction_rules::LaunchReconciliationError::Wait",
+    "launch_store_transaction_rules::LaunchReconciliationError::Wait::ambiguous",
+    "launch_store_transaction_rules::LaunchReconciliationError::Wait::reason",
+    "launch_store_transaction_rules::settle_launch_reconciliation",
     "launch_store_transactions",
     "launch_store_transactions::no_operation_time",
     "launch_store_transactions::reconcile",
