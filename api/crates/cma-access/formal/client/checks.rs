@@ -1,6 +1,7 @@
 use cma_access::{audit::AuditResource, revocations::ExecutionError, share_mutation::ShareChange};
 use cma_runtime_wire::resource_execution_protocol::{digest_text, number, opaque_id_text, Digest, EffectOutcome, ExecutionBasisV1, GrantFamilyKey, IndependentAuthorityV1, OpaqueId, ProtectedCapability};
 use cma_sandbox_domain::status::{AgentStatus, SandboxStatus, WorkspaceStatus, WorktreeStatus};
+use vstd::string::StringSliceAdditionalSpecFns;
 
 use cma_types::{
     resource_access::{
@@ -10,6 +11,23 @@ use cma_types::{
 };
 
 verus! {
+
+pub fn check_agent_tool_conversation_id(value: &str) {
+    proof {
+        reveal_strlit("");
+        reveal_strlit("A");
+        assert("A"@ =~= seq!['A']);
+        assert(vstd::utf8::encode_utf8(seq!['A']).len() == 1) by (compute);
+        assert(!'A'.is_whitespace());
+    }
+    let empty = agent_tool_conversation_id("");
+    assert(!empty);
+    let simple = agent_tool_conversation_id("A");
+    assert(simple); // checks agent_tool_conversation_id_result with check_agent_tool_conversation_id in agent_tool_authority::tool_conversation_ids_use_the_exact_utf8_and_whitespace_limits
+    let valid = agent_tool_conversation_id(value);
+    assert(valid ==> 1 <= value@.len() && value.spec_bytes().len() <= 512);
+    assert(valid ==> !value@[0].is_whitespace() && !value@.last().is_whitespace());
+}
 
 pub fn check_agent_tool_worktree_access(status: WorktreeStatus) {
     let creating = agent_tool_worktree_access(WorktreeStatus::Creating);

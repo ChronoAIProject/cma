@@ -1,5 +1,6 @@
 use super::*;
 use crate::store::agent_tool_open::{live_start_fence, settled_initial_fence, valid_fence};
+pub(super) use cma_access::agent_tool_authority::agent_tool_conversation_id as valid_conversation;
 use cma_access::agent_tool_authority::{
     agent_tool_enrollment_fence, agent_tool_initial_candidate, agent_tool_lineage_current,
     agent_tool_runtime_current, agent_tool_worktree_access, AgentToolLineage, AgentToolWorktree,
@@ -106,13 +107,6 @@ fn request_identity(snapshot: &AgentProvenanceSnapshot, request: &AgentOpenReque
         return Err(Error::Refused);
     }
     Ok(())
-}
-
-pub(super) fn valid_conversation(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 512
-        && value.trim() == value
-        && !value.chars().any(char::is_control)
 }
 
 // formal: blocked — Check initial enrollment before reading the live start fence. | std::time::SystemTime in live_start_fence | agent_tool_initial_candidate and agent_tool_enrollment_fence prove the pure checks. | agent_tool_authority::initial_tool_enrollment_requires_unpublished_start_fence

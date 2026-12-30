@@ -1,7 +1,19 @@
 use cma_runtime_wire::resource_execution_protocol::{digest_text, number, opaque_id_text};
 use vstd::prelude::proof;
+use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
+
+pub open spec fn agent_tool_control_scalar(scalar: char) -> bool {
+    (scalar as u32) < 32 || 127 <= (scalar as u32) < 160
+}
+
+pub open spec fn agent_tool_conversation_id_result(value: &str, out: bool) -> bool {
+    let content = value@;
+    out <==> content.len() > 0 && value.spec_bytes().len() <= 512
+        && !content[0].is_whitespace() && !content.last().is_whitespace()
+        && forall |i: int| 0 <= i < content.len() ==> !agent_tool_control_scalar(#[trigger] content[i])
+}
 
 pub open spec fn agent_tool_worktree_access_result(status: WorktreeStatus, out: AgentToolWorktree) -> bool {
     &&& (out is Ready <==> status is Ready)

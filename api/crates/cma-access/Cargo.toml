@@ -544,6 +544,7 @@ items = [
     "agent_tool_authority::AgentToolWorktree::NeedsLiveStartFence",
     "agent_tool_authority::AgentToolWorktree::Ready",
     "agent_tool_authority::AgentToolWorktree::Unavailable",
+    "agent_tool_authority::agent_tool_conversation_id",
     "agent_tool_authority::agent_tool_enrollment_fence",
     "agent_tool_authority::agent_tool_initial_candidate",
     "agent_tool_authority::agent_tool_lineage_current",

@@ -34,6 +34,29 @@ mod proof_annotations {
 #[allow(unused_imports)]
 use proof_annotations::*;
 
+// Rule — Keep conversation IDs bounded and reject edge whitespace or control scalars.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures agent_tool_conversation_id_result(value, out)))]
+#[allow(clippy::needless_as_bytes)]
+pub fn agent_tool_conversation_id(value: &str) -> bool {
+    if value.as_bytes().len() > 512 {
+        return false;
+    }
+    let mut edges = value.chars();
+    let Some(first) = edges.next() else {
+        return false;
+    };
+    let last = edges.next_back().unwrap_or(first);
+    !first.is_whitespace()
+        && !last.is_whitespace()
+        && !value.chars().any(
+            #[cfg_attr(verus_keep_ghost, verus_spec(found: bool => ensures found == agent_tool_control_scalar(scalar)))]
+            |scalar: char| {
+                // Unicode General Category Cc consists of these two ranges.
+                scalar <= '\u{1f}' || ('\u{7f}'..='\u{9f}').contains(&scalar)
+            },
+        )
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AgentToolWorktree {

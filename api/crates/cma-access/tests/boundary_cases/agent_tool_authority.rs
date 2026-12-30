@@ -1,9 +1,28 @@
 use cma_access::agent_tool_authority::{
-    agent_tool_enrollment_fence, agent_tool_initial_candidate, agent_tool_lineage_current,
-    agent_tool_runtime_current, agent_tool_worktree_access, AgentToolLineage, AgentToolWorktree,
+    agent_tool_conversation_id, agent_tool_enrollment_fence, agent_tool_initial_candidate,
+    agent_tool_lineage_current, agent_tool_runtime_current, agent_tool_worktree_access,
+    AgentToolLineage, AgentToolWorktree,
 };
 use cma_sandbox_domain::status::{AgentStatus, SandboxStatus, WorkspaceStatus, WorktreeStatus};
 use cma_types::AgentId;
+
+#[test]
+fn tool_conversation_ids_use_the_exact_utf8_and_whitespace_limits() {
+    assert!(agent_tool_conversation_id("a"));
+    assert!(agent_tool_conversation_id("part\u{2003}second"));
+    let maximum = "é".repeat(256);
+    assert!(agent_tool_conversation_id(&maximum));
+    assert!(!agent_tool_conversation_id(&(maximum + "a")));
+    for invalid in [
+        "",
+        " leading",
+        "trailing\u{2003}",
+        "before\0after",
+        "before\u{85}after",
+    ] {
+        assert!(!agent_tool_conversation_id(invalid));
+    }
+}
 
 #[test]
 fn tool_lineage_requires_current_parents_and_attachment() {
