@@ -1,5 +1,5 @@
 --- a/src/outbox_debt_rules.rs
 +++ b/src/outbox_debt_rules.rs
-@@ -184 +184 @@
+@@ -184,1 +184,1 @@
 -                && (!matches!(input.phase, DebtPhase::Settled) || input.settlement)
 +                && (!matches!(input.phase, DebtPhase::Settled) || input.sandbox_origin)

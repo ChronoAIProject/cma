@@ -1,5 +1,5 @@
 --- a/src/pool_cleanup_rules.rs
 +++ b/src/pool_cleanup_rules.rs
-@@ -71 +71 @@
+@@ -71,1 +71,1 @@
 -    system_owner && cleanup_kind && prepared && exact_claim && adopted_evidence
 +    system_owner && cleanup_kind && prepared && exact_claim

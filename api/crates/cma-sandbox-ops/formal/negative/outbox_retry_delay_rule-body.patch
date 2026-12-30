@@ -1,5 +1,5 @@
 --- a/src/outbox_rules.rs
 +++ b/src/outbox_rules.rs
-@@ -57 +57 @@
+@@ -57,1 +57,1 @@
 -        _ => 60,
 +        _ => 30,

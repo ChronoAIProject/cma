@@ -1,5 +1,5 @@
 --- a/src/pool_cleanup_rules_spec.rs
 +++ b/src/pool_cleanup_rules_spec.rs
-@@ -13 +13 @@
+@@ -13,1 +13,1 @@
 -    result <==> (stored.claim_key@ == expected.claim_key@ && stored.pool_id@ == expected.pool_id@ && stored.claim_name@ == expected.claim_name@ && stored.sandbox_id@ == expected.sandbox_id@ && stored.prepared == expected.prepared)
 +    (result <==> (stored.claim_key@ == expected.claim_key@ && stored.pool_id@ == expected.pool_id@ && stored.claim_name@ == expected.claim_name@ && stored.sandbox_id@ == expected.sandbox_id@ && stored.prepared == expected.prepared)) || (stored.pool_id@ != expected.pool_id@ && result)

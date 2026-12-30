@@ -1,5 +1,5 @@
 --- a/src/pool_cleanup_rules.rs
 +++ b/src/pool_cleanup_rules.rs
-@@ -56 +56 @@
+@@ -56,1 +56,1 @@
 -        && stored.pool_id == expected.pool_id
 +        && (stored.pool_id == expected.pool_id || stored.claim_name == expected.claim_name)

@@ -1,5 +1,5 @@
 --- a/src/outbox_rules.rs
 +++ b/src/outbox_rules.rs
-@@ -12 +12 @@
+@@ -12,1 +12,1 @@
 -        i64::MAX
 +        i64::MAX - 1

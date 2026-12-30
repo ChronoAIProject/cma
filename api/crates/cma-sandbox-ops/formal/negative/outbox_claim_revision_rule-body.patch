@@ -1,5 +1,5 @@
 --- a/src/outbox_debt_rules.rs
 +++ b/src/outbox_debt_rules.rs
-@@ -20 +20 @@
+@@ -20,1 +20,1 @@
 -        Some(revision) if revision > 0 => Some(revision as u64),
 +        Some(revision) if revision >= 0 => Some(revision as u64),

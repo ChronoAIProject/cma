@@ -1,5 +1,5 @@
 --- a/src/outbox_home_rules.rs
 +++ b/src/outbox_home_rules.rs
-@@ -68 +68 @@
+@@ -68,1 +68,1 @@
 -    valid && original && debt
 +    valid && original && (debt || original)

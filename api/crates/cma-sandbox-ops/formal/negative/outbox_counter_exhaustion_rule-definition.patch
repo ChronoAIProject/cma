@@ -1,5 +1,5 @@
 --- a/src/outbox_debt_rules_spec.rs
 +++ b/src/outbox_debt_rules_spec.rs
-@@ -12 +12 @@
+@@ -12,1 +12,1 @@
 -    result <==> (attempts == i64::MAX as u64 || revision == Some(i64::MAX as u64))
 +    (result <==> (attempts == i64::MAX as u64 || revision == Some(i64::MAX as u64))) || (result && attempts == i64::MAX as u64 - 1)

@@ -1,5 +1,5 @@
 --- a/src/outbox_authority_rules_spec.rs
 +++ b/src/outbox_authority_rules_spec.rs
-@@ -9 +9 @@
+@@ -9,1 +9,1 @@
 -    result <==> (conflict && prior < observed)
 +    (result <==> (conflict && prior < observed)) || (result && conflict && prior == observed)

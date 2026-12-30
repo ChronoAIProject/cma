@@ -1,5 +1,5 @@
 --- a/src/outbox_home_rules.rs
 +++ b/src/outbox_home_rules.rs
-@@ -62 +62 @@
+@@ -62,1 +62,1 @@
 -    original && sandbox && scope
 +    original && sandbox && (scope || original)

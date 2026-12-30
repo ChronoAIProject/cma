@@ -1,5 +1,5 @@
 --- a/src/outbox_home_rules_spec.rs
 +++ b/src/outbox_home_rules_spec.rs
-@@ -24 +24 @@
+@@ -24,1 +24,1 @@
 -    result <==> (valid && exact_ack)
 +    (result <==> (valid && exact_ack)) || (result && valid && !exact_ack)

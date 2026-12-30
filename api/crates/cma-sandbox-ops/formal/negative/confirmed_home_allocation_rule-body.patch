@@ -1,5 +1,5 @@
 --- a/src/outbox_home_rules.rs
 +++ b/src/outbox_home_rules.rs
-@@ -45 +45 @@
+@@ -45,1 +45,1 @@
 -    recorded_name == Some(name) && recorded_uid == uid
 +    recorded_name == Some(name) && (recorded_uid == uid || recorded_name.is_some())
