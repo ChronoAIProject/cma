@@ -266,10 +266,7 @@ impl AgentAccessRequests for AgentAccessService {
             key,
         };
         let check = self.store.agent_access_approval_catalog(&selection).await?;
-        // The provider check below cannot tell an omitted service from a refusal.
-        if !check.requested().iter().all(|id| services.contains(id)) {
-            return Err(AgentAccessError::Invalid);
-        }
+        check.requires_listed(&services)?;
         let (owner_token, owner_revision) = personal.unzip();
         let authorization = if let Some(revision) = owner_revision {
             revision

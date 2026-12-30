@@ -126,6 +126,15 @@ impl ApprovalCatalog {
             Self::Pending(_, services) => services,
         }
     }
+
+    /// The later provider check cannot tell an omitted service from a refusal.
+    pub(crate) fn requires_listed(&self, services: &[String]) -> Result<(), AgentAccessError> {
+        if self.requested().iter().all(|id| services.contains(id)) {
+            Ok(())
+        } else {
+            Err(AgentAccessError::Invalid)
+        }
+    }
 }
 
 impl ApprovalSelection<'_> {
