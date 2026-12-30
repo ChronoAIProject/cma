@@ -1,0 +1,11 @@
+--- a/src/completeness_delivery_spec.rs
++++ b/src/completeness_delivery_spec.rs
+@@ -7,6 +7,6 @@
+ pub open spec fn claim_statement_rule(held: bool, pending: Option<&str>, id: &str, claimed: bool) -> bool {
+-    claimed == (!held && match pending {
++    (!held && match pending {
+         None => true,
+         Some(pending_id) => pending_id@ == id@,
+-    })
++    }) ==> claimed
+ }
