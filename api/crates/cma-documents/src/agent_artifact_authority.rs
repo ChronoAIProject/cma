@@ -53,7 +53,8 @@ pub fn check_artifact_publication_window<E, C: FnOnce() -> Result<(), E>>(
     if expired {
         return Err(ArtifactAuthorityError::Rejected);
     }
-    match capability() {
+    let observed = capability();
+    match observed {
         Ok(()) => Ok(()),
         Err(error) => Err(ArtifactAuthorityError::Observation(error)),
     }

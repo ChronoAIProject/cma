@@ -2779,31 +2779,41 @@ pub fn check_artifact_authority_context(
 
 pub fn check_artifact_authority_window(expired: bool) {
     use crate::agent_artifact_authority::{check_artifact_publication_window, ArtifactAuthorityError};
-    let with_capability = check_artifact_publication_window(expired,
-        || -> (result: Result<(), u8>) ensures result == Ok(()) { Ok(()) });
-    assert(with_capability == if expired { Err(ArtifactAuthorityError::Rejected) } else { Ok(()) }); // checks artifact_authority_window_result with check_artifact_authority_window in artifact_publication_prefers_the_expired_window
-    let elapsed = check_artifact_publication_window(true,
-        || -> (result: Result<(), u8>) ensures result == Err(7) { Err(7) });
-    let fresh = check_artifact_publication_window(false,
-        || -> (result: Result<(), u8>) ensures result == Err(7) { Err(7) });
+    let allowed = || -> (result: Result<(), u8>) ensures result == Ok(()) { Ok(()) };
+    let denied = || -> (result: Result<(), u8>) ensures result == Err(7) { Err(7) };
+    let with_capability = check_artifact_publication_window(expired, allowed);
+    assert(with_capability == if expired { Err(ArtifactAuthorityError::Rejected) } else { Ok(()) }) by { // checks artifact_authority_window_result with check_artifact_authority_window in artifact_publication_prefers_the_expired_window
+        assert forall|observed: Result<(), u8>| #[trigger] allowed.ensures((), observed)
+            implies observed == Ok(()) by {};
+    };
+    let elapsed = check_artifact_publication_window(true, denied);
+    let denied_again = || -> (result: Result<(), u8>) ensures result == Err(7) { Err(7) };
+    let fresh = check_artifact_publication_window(false, denied_again);
     assert(elapsed == Err(ArtifactAuthorityError::Rejected)
-        && fresh == Err(ArtifactAuthorityError::Observation(7))); // checks artifact_authority_window_result with check_artifact_authority_window in artifact_publication_prefers_the_expired_window
+        && fresh == Err(ArtifactAuthorityError::Observation(7))) by { // checks artifact_authority_window_result with check_artifact_authority_window in artifact_publication_prefers_the_expired_window
+        assert forall|observed: Result<(), u8>| #[trigger] denied_again.ensures((), observed)
+            implies observed == Err(7) by {};
+    };
 }
 
 pub fn check_artifact_authority_snapshot(fence: bool) {
     use crate::agent_artifact_authority::{check_artifact_publication_snapshot, ArtifactAuthorityError};
-    let keep = check_artifact_publication_snapshot(
-        fence,
-        || -> (result: Result<bool, u8>) ensures result == Ok(true) { Ok(true) },
-        || -> (result: Result<bool, u8>) ensures result == Ok(true) { Ok(true) },
-    );
-    assert(keep == if fence { Ok(()) } else { Err(ArtifactAuthorityError::Rejected) }); // checks artifact_authority_snapshot_result with check_artifact_authority_snapshot in artifact_publication_checks_snapshot_in_order
-    let changed = check_artifact_publication_snapshot(
-        true,
-        || -> (result: Result<bool, u8>) ensures result == Ok(false) { Ok(false) },
-        || -> (result: Result<bool, u8>) ensures result == Err(9) { Err(9) },
-    );
-    assert(changed == Err(ArtifactAuthorityError::Rejected)); // checks artifact_authority_snapshot_result with check_artifact_authority_snapshot in artifact_publication_checks_snapshot_in_order
+    let binding = || -> (result: Result<bool, u8>) ensures result == Ok(true) { Ok(true) };
+    let scope = || -> (result: Result<bool, u8>) ensures result == Ok(true) { Ok(true) };
+    let keep = check_artifact_publication_snapshot(fence, binding, scope);
+    assert(keep == if fence { Ok(()) } else { Err(ArtifactAuthorityError::Rejected) }) by { // checks artifact_authority_snapshot_result with check_artifact_authority_snapshot in artifact_publication_checks_snapshot_in_order
+        assert forall|observed: Result<bool, u8>| #[trigger] binding.ensures((), observed)
+            implies observed == Ok(true) by {};
+        assert forall|observed: Result<bool, u8>| #[trigger] scope.ensures((), observed)
+            implies observed == Ok(true) by {};
+    };
+    let mismatch = || -> (result: Result<bool, u8>) ensures result == Ok(false) { Ok(false) };
+    let failure = || -> (result: Result<bool, u8>) ensures result == Err(9) { Err(9) };
+    let changed = check_artifact_publication_snapshot(true, mismatch, failure);
+    assert(changed == Err(ArtifactAuthorityError::Rejected)) by { // checks artifact_authority_snapshot_result with check_artifact_authority_snapshot in artifact_publication_checks_snapshot_in_order
+        assert forall|observed: Result<bool, u8>| #[trigger] mismatch.ensures((), observed)
+            implies observed == Ok(false) by {};
+    };
 }
 
 pub fn check_deliverable_read_status(observed: Result<
@@ -2868,15 +2878,38 @@ pub fn check_artifact_store_row_matches(same_binding: bool, id: &str, cursor: Op
 
 pub fn check_deliverable_lookup(length: usize, matching: usize) {
     use crate::deliverable_lookup::first_matching_reference;
-    let result = first_matching_reference(length, |index: usize| -> (r: bool)
-        ensures r == (index >= matching)
-        { index >= matching });
-    assert(if matching < length { result == Some(matching) } else { result is None }); // checks deliverable_lookup_result with check_deliverable_lookup in deliverable_lookup_returns_the_first_observed_match
-    let first = first_matching_reference(5, |index: usize| -> (r: bool)
+    let matches = |index: usize| -> (r: bool) ensures r == (index >= matching) { index >= matching };
+    let result = first_matching_reference(length, matches);
+    assert(if matching < length { result == Some(matching) } else { result is None }) by { // checks deliverable_lookup_result with check_deliverable_lookup in deliverable_lookup_returns_the_first_observed_match
+        assert forall|index: usize, observed: bool| #[trigger] matches.ensures((index,), observed)
+            implies observed == (index >= matching) by {};
+        if let Some(index) = result {
+            if matching < index {
+                assert(matches.ensures((matching,), false));
+            }
+        } else if matching < length {
+            assert(matches.ensures((matching,), false));
+        }
+    };
+    let sparse = |index: usize| -> (r: bool)
         ensures r == (index == 1 || index == 4)
-        { index == 1 || index == 4 });
-    let absent = first_matching_reference(2, |_index: usize| -> (r: bool) ensures !r { false });
-    assert(first == Some(1) && absent is None); // checks deliverable_lookup_result with check_deliverable_lookup in deliverable_lookup_returns_the_first_observed_match
+        { index == 1 || index == 4 };
+    let never = |_index: usize| -> (r: bool) ensures !r { false };
+    let first = first_matching_reference(5, sparse);
+    let absent = first_matching_reference(2, never);
+    assert(first == Some(1) && absent is None) by { // checks deliverable_lookup_result with check_deliverable_lookup in deliverable_lookup_returns_the_first_observed_match
+        assert forall|index: usize, observed: bool| #[trigger] sparse.ensures((index,), observed)
+            implies observed == (index == 1 || index == 4) by {};
+        assert forall|index: usize, observed: bool| #[trigger] never.ensures((index,), observed)
+            implies !observed by {};
+        if let Some(index) = first {
+            if index > 1 {
+                assert(sparse.ensures((1usize,), false));
+            }
+        } else {
+            assert(sparse.ensures((1usize,), false));
+        }
+    };
 }
 
 

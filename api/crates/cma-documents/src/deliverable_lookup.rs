@@ -14,6 +14,7 @@ pub fn first_matching_reference<F: Fn(usize) -> bool>(length: usize, matches: F)
     let mut index = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant index <= length,
+            forall|candidate: usize| candidate < length ==> #[trigger] matches.requires((candidate,)),
             forall|prior: usize| prior < index ==> #[trigger] matches.ensures((prior,), false),
         decreases length - index
     ))]

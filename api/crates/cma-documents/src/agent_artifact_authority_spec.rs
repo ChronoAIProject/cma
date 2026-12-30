@@ -24,11 +24,11 @@ pub open spec fn artifact_authority_window_result<E, C: FnOnce() -> Result<(), E
     if expired {
         outcome == Err(ArtifactAuthorityError::Rejected)
     } else {
-        match outcome {
-            Ok(()) => capability.ensures((), Ok(())),
-            Err(ArtifactAuthorityError::Observation(error)) => capability.ensures((), Err(error)),
-            Err(ArtifactAuthorityError::Rejected) => false,
-        }
+        exists|observed: Result<(), E>| #[trigger] capability.ensures((), observed)
+            && outcome == match observed {
+                Ok(()) => Ok(()),
+                Err(error) => Err(ArtifactAuthorityError::Observation(error)),
+            }
     }
 }
 
