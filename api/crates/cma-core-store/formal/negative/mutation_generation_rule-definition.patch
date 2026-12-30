@@ -1,0 +1,7 @@
+--- a/src/conversation_mutation_validation/rules_spec.rs
++++ b/src/conversation_mutation_validation/rules_spec.rs
+@@ -22,3 +22,3 @@
+     pub open spec fn mutation_generation_rule(request: u64, current: Option<u64>, replacement: Option<u64>, result: bool) -> bool {
+-        result == ((current, replacement) == (Some(request), Some(request)))
++        replacement != Some(request) || result == (current == Some(request))
+     }

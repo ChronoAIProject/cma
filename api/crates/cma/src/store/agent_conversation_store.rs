@@ -42,7 +42,6 @@ mod checkpoint_tests;
 #[cfg(test)]
 pub(super) use checkpoint_tests::partial as partial_checkpoint;
 use cma_core_store::cleanup_admission;
-#[path = "../../../cma-core-store/src/conversation_mutation_validation.rs"]
 mod implementation;
 mod interrupt_timing;
 pub(super) use implementation::validate_mutation;

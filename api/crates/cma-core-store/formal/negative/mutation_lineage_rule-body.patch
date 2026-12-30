@@ -1,0 +1,6 @@
+--- a/src/conversation_mutation_validation/rules.rs
++++ b/src/conversation_mutation_validation/rules.rs
+@@ -110,3 +110,2 @@
+         && current.0.sandbox == replacement.0.sandbox
+-        && current.0.owner == replacement.0.owner
+         && current.0.creation_identity == replacement.0.creation_identity
