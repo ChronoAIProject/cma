@@ -1,7 +1,5 @@
 --- a/src/fenced_timeout_spec.rs
 +++ b/src/fenced_timeout_spec.rs
-@@ -85,3 +85,3 @@
-     } && rollback_target_result(expected, observed, true);
+@@ -90,1 +90,1 @@
 -    result == (allocation || slot || retained)
-+    (allocation || slot || retained) ==> result
- }
++    (result && (facts matches RollbackFinality::RetainedRuntime { operation: MajorOpKind::ReviveSandbox, .. })) || result == (allocation || slot || retained)

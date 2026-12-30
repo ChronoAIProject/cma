@@ -1,7 +1,5 @@
 --- a/src/fenced_timeout_spec.rs
 +++ b/src/fenced_timeout_spec.rs
-@@ -48,3 +48,3 @@
- pub open spec fn rollback_scope_result(create_credential_expiry: bool, scope: RollbackScope, result: bool) -> bool {
--    !result <==> create_credential_expiry && scope is Other
-+    !result ==> create_credential_expiry && scope is Other
- }
+@@ -52,1 +52,1 @@
+-    result == (!(cause is CreateCredentialExpiry)
++    (result && resource is Agent && operation is ProvisionSandbox) || result == (!(cause is CreateCredentialExpiry)

@@ -1,7 +1,5 @@
 --- a/src/fenced_timeout.rs
 +++ b/src/fenced_timeout.rs
-@@ -46,3 +46,3 @@
-     match observed {
--        Some(Err(PhaseBError::CustodyLost)) => PhaseBAction::Superseded,
-+        Some(Err(PhaseBError::CustodyLost)) => PhaseBAction::Deadline,
-         Some(Ok(output)) if within_budget => PhaseBAction::Publish(output),
+@@ -50,1 +50,1 @@
+-    let within_budget = wall_now_ms < wall_deadline_ms
++    let within_budget = wall_now_ms <= wall_deadline_ms

@@ -1,5 +1,7 @@
 //! Decisions for an effect attempt under a fenced deadline.
 
+use cma_sandbox_domain::lease::{MajorOpKind, OpExecPhase};
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -38,11 +40,15 @@ pub enum PhaseBAction<T, Delay, Wake> {
 }
 
 // Rule — Custody loss supersedes any timed result. Other results can publish or act on the observed failure only inside the budget, otherwise begin deadline rollback.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures phase_b_result(observed, within_budget, result)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures phase_b_result(observed, wall_now_ms, wall_deadline_ms, local_remaining_ns, result)))]
 pub fn phase_b_action<T, Delay, Wake>(
     observed: Option<Result<T, PhaseBError<Delay, Wake>>>,
-    within_budget: bool,
+    wall_now_ms: i64,
+    wall_deadline_ms: i64,
+    local_remaining_ns: Option<u128>,
 ) -> PhaseBAction<T, Delay, Wake> {
+    let within_budget = wall_now_ms < wall_deadline_ms
+        && matches!(local_remaining_ns, Some(remaining) if remaining > 0);
     match observed {
         Some(Err(PhaseBError::CustodyLost)) => PhaseBAction::Superseded,
         Some(Ok(output)) if within_budget => PhaseBAction::Publish(output),
@@ -84,18 +90,33 @@ pub(crate) fn saturate_timestamp(value: i128) -> i64 {
     }
 }
 
-/// The resource and operation facts that admit a create-only rollback cause.
+/// Resource requiring the rollback.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RollbackScope {
-    SandboxCreate,
-    Other,
+pub enum RollbackResource {
+    Sandbox,
+    Workspace,
+    Agent,
 }
 
-// Rule — A credential-expiry rollback applies only to Sandbox creation. General rollback causes apply to all admitted operations.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures rollback_scope_result(create_credential_expiry, scope, result)))]
-pub fn rollback_cause_applies(create_credential_expiry: bool, scope: RollbackScope) -> bool {
-    !create_credential_expiry || matches!(scope, RollbackScope::SandboxCreate)
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RollbackCauseKind {
+    Deadline,
+    EffectRefused,
+    CreateCredentialExpiry,
+}
+
+// Rule — Credential expiry applies only to ProvisionSandbox or ClaimPreparedSandbox on a Sandbox. Ordinary causes apply to every resource and operation kind.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures rollback_scope_result(cause, resource, operation, result)))]
+pub fn rollback_cause_applies(
+    cause: RollbackCauseKind,
+    resource: RollbackResource,
+    operation: MajorOpKind,
+) -> bool {
+    !matches!(cause, RollbackCauseKind::CreateCredentialExpiry)
+        || (matches!(resource, RollbackResource::Sandbox)
+            && matches!(operation, MajorOpKind::ProvisionSandbox | MajorOpKind::ClaimPreparedSandbox))
 }
 
 /// Identity of a rollback action under one exact owner and runtime generation.
@@ -109,12 +130,13 @@ pub struct RollbackAuthority<'a> {
 }
 
 // Rule — A rollback acknowledgement requires the admitted rollback phase and its exact action, runtime generation, owner and epoch.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures rollback_authority_result(expected, observed, result)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures rollback_authority_result(phase, expected, observed, result)))]
 pub fn rollback_authority_matches(
+    phase: OpExecPhase,
     expected: Option<RollbackAuthority<'_>>,
     observed: RollbackAuthority<'_>,
 ) -> bool {
-    let Some(expected) = expected else {
+    let (OpExecPhase::FencingRollback, Some(expected)) = (phase, expected) else {
         return false;
     };
     observed.action_key == expected.action_key
@@ -162,7 +184,8 @@ pub enum RollbackFinality<'a> {
     RetainedRuntime {
         expected: RollbackReceiver<'a>,
         observed: RollbackReceiver<'a>,
-        is_sandbox_pause: bool,
+        resource: RollbackResource,
+        operation: MajorOpKind,
         suspend_dispatch_closed: bool,
         original_runtime_ready: bool,
     },
@@ -224,13 +247,15 @@ pub fn rollback_target_is_quiescent(facts: RollbackFinality<'_>) -> bool {
         RollbackFinality::RetainedRuntime {
             expected,
             observed,
-            is_sandbox_pause,
+            resource,
+            operation,
             suspend_dispatch_closed,
             original_runtime_ready,
         } => {
             suspend_dispatch_closed
                 && original_runtime_ready
-                && is_sandbox_pause
+                && matches!(resource, RollbackResource::Sandbox)
+                && matches!(operation, MajorOpKind::PauseSandbox)
                 && rollback_target_matches(expected, observed)
         }
     }

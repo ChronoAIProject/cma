@@ -5,7 +5,7 @@ use std::{future::Future, time::Duration};
 use cma_operation_runner::fenced_timeout::{
     phase_b_action, retry_timestamp, rollback_authority_matches, rollback_cause_applies,
     rollback_target_is_quiescent, PhaseBAction, RollbackAllocation, RollbackAuthority,
-    RollbackFinality, RollbackReceiver, RollbackScope,
+    RollbackCauseKind, RollbackFinality, RollbackReceiver, RollbackResource,
 };
 use layer2_core::operation_keys::{DerivedOpKey, DeterministicKeyTree};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
@@ -34,6 +34,16 @@ pub(crate) struct OperationContext {
 }
 
 impl OperationContext {
+    // formal: no decision — Project the exact resource tag into the generic rollback rule.
+    fn rollback_resource(&self) -> RollbackResource {
+        match &self.resource {
+            OperationResource::Sandbox => RollbackResource::Sandbox,
+            #[cfg(test)]
+            OperationResource::Workspace(_) => RollbackResource::Workspace,
+            OperationResource::Agent(_) => RollbackResource::Agent,
+        }
+    }
+
     pub(crate) fn resource_id(&self) -> &str {
         match &self.resource {
             OperationResource::Sandbox => self.sandbox_id.as_str(),
@@ -178,6 +188,7 @@ impl QuiescenceProof {
             | QuiescenceEvidence::RetainedRuntime { authority, .. } => authority,
         };
         if !rollback_authority_matches(
+            ctx.lease.phase,
             expected,
             RollbackAuthority {
                 action_key: &observed.action_key,
@@ -279,8 +290,8 @@ impl QuiescenceProof {
                     boot_id,
                     scope_id: home_identity,
                 },
-                is_sandbox_pause: ctx.resource == OperationResource::Sandbox
-                    && ctx.lease.op_kind == MajorOpKind::PauseSandbox,
+                resource: ctx.rollback_resource(),
+                operation: ctx.lease.op_kind,
                 suspend_dispatch_closed: *suspend_dispatch_closed,
                 original_runtime_ready: *original_runtime_ready,
             },
@@ -299,21 +310,14 @@ pub(crate) enum RollbackCause {
 }
 
 impl RollbackCause {
-    // formal: blocked — The legacy operation context supplies the Sandbox resource and operation kind. | dispatcher_separates_retry_failure_and_custody_loss
+    // formal: core — Project the stored disposition into the runner's rollback vocabulary. | fenced_timeout::rollback_cause_applies
     pub(crate) fn applies_to(self, ctx: &OperationContext) -> bool {
-        if self != Self::CreateCredentialExpiry {
-            return rollback_cause_applies(false, RollbackScope::Other);
-        }
-        let scope = if ctx.resource == OperationResource::Sandbox
-            && matches!(
-                ctx.lease.op_kind,
-                MajorOpKind::ProvisionSandbox | MajorOpKind::ClaimPreparedSandbox
-            ) {
-            RollbackScope::SandboxCreate
-        } else {
-            RollbackScope::Other
+        let cause = match self {
+            Self::Deadline => RollbackCauseKind::Deadline,
+            Self::EffectRefused => RollbackCauseKind::EffectRefused,
+            Self::CreateCredentialExpiry => RollbackCauseKind::CreateCredentialExpiry,
         };
-        rollback_cause_applies(true, scope)
+        rollback_cause_applies(cause, ctx.rollback_resource(), ctx.lease.op_kind)
     }
 }
 
@@ -423,9 +427,10 @@ impl<'a> FencedTimeoutGuard<'a> {
                 .ok_or(ExecError::InvalidDeadline)?;
             let effect = tokio::time::timeout_at(expires, phase_b).await;
             let now = (self.now_ms)();
-            let within_budget = now < deadline && Instant::now() < expires;
+            let local_remaining_ns = (now < deadline)
+                .then(|| expires.saturating_duration_since(Instant::now()).as_nanos());
             let ms = |duration: Duration| i64::try_from(duration.as_millis()).unwrap_or(i64::MAX);
-            let (ready_at, class) = match phase_b_action(effect.ok(), within_budget) {
+            let (ready_at, class) = match phase_b_action(effect.ok(), now, deadline, local_remaining_ns) {
                 PhaseBAction::Superseded => return Ok(Outcome::Superseded),
                 PhaseBAction::Publish(output) => {
                     return Ok(outcome(

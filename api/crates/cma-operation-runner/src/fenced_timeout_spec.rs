@@ -2,9 +2,10 @@ verus! {
 
 pub open spec fn phase_b_result<T, Delay, Wake>(
     observed: Option<Result<T, PhaseBError<Delay, Wake>>>,
-    within_budget: bool,
+    wall_now_ms: i64, wall_deadline_ms: i64, local_remaining_ns: Option<u128>,
     result: PhaseBAction<T, Delay, Wake>,
 ) -> bool {
+    let within_budget = wall_now_ms < wall_deadline_ms && (local_remaining_ns matches Some(ns) && ns > 0);
     let custody_lost = observed matches Some(Err(PhaseBError::CustodyLost));
     &&& (result is Superseded <==> custody_lost)
     &&& (result is Deadline <==> !custody_lost && (observed is None || !within_budget))
@@ -45,14 +46,17 @@ pub open spec fn retry_timestamp_result(
         && (result == timestamp || result == deadline_ms)
 }
 
-pub open spec fn rollback_scope_result(create_credential_expiry: bool, scope: RollbackScope, result: bool) -> bool {
-    !result <==> create_credential_expiry && scope is Other
+pub open spec fn rollback_scope_result(
+    cause: RollbackCauseKind, resource: RollbackResource, operation: MajorOpKind, result: bool,
+) -> bool {
+    result == (!(cause is CreateCredentialExpiry)
+        || (resource is Sandbox && (operation is ProvisionSandbox || operation is ClaimPreparedSandbox)))
 }
 
 pub open spec fn rollback_authority_result(
-    expected: Option<RollbackAuthority<'_>>, observed: RollbackAuthority<'_>, result: bool,
+    phase: OpExecPhase, expected: Option<RollbackAuthority<'_>>, observed: RollbackAuthority<'_>, result: bool,
 ) -> bool {
-    result == (expected matches Some(wanted)
+    result == (phase is FencingRollback && expected matches Some(wanted)
         && (wanted.action_key@, wanted.runtime_generation, wanted.owner_member@, wanted.owner_epoch)
             == (observed.action_key@, observed.runtime_generation, observed.owner_member@, observed.owner_epoch))
 }
@@ -80,7 +84,7 @@ pub open spec fn rollback_finality_result(facts: RollbackFinality<'_>, result: b
         expected, observed, old_fence, new_fence, surviving_processes: 0,
     } && old_fence < new_fence && rollback_target_result(expected, observed, true);
     let retained = facts matches RollbackFinality::RetainedRuntime {
-        expected, observed, is_sandbox_pause: true, suspend_dispatch_closed: true,
+        expected, observed, resource: RollbackResource::Sandbox, operation: MajorOpKind::PauseSandbox, suspend_dispatch_closed: true,
         original_runtime_ready: true,
     } && rollback_target_result(expected, observed, true);
     result == (allocation || slot || retained)

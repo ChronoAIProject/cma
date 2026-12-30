@@ -1,7 +1,5 @@
 --- a/src/fenced_timeout_spec.rs
 +++ b/src/fenced_timeout_spec.rs
-@@ -54,3 +54,3 @@
- ) -> bool {
--    result == (expected matches Some(wanted)
-+    result || (expected matches Some(wanted)
-         && (wanted.action_key@, wanted.runtime_generation, wanted.owner_member@, wanted.owner_epoch)
+@@ -59,1 +59,1 @@
+-    result == (phase is FencingRollback && expected matches Some(wanted)
++    (result && phase is Executing && expected is Some) || result == (phase is FencingRollback && expected matches Some(wanted)

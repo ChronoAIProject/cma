@@ -1,9 +1,10 @@
 --- a/src/fenced_timeout_spec.rs
 +++ b/src/fenced_timeout_spec.rs
-@@ -8,4 +8,4 @@
-     let custody_lost = observed matches Some(Err(PhaseBError::CustodyLost));
--    &&& (result is Superseded <==> custody_lost)
+@@ -11,2 +11,5 @@
 -    &&& (result is Deadline <==> !custody_lost && (observed is None || !within_budget))
-+    &&& (within_budget ==> (result is Superseded <==> custody_lost))
-+    &&& (!custody_lost ==> (result is Deadline <==> observed is None || !within_budget))
-     &&& (result is Publish <==> within_budget && observed matches Some(Ok(_)))
+-    &&& (result is Publish <==> within_budget && observed matches Some(Ok(_)))
++    let could_publish = wall_now_ms == wall_deadline_ms && (local_remaining_ns matches Some(ns) && ns > 0) && observed matches Some(Ok(_));
++    &&& (result is Deadline ==> !custody_lost && (observed is None || !within_budget))
++    &&& (!custody_lost && !could_publish && (observed is None || !within_budget) ==> result is Deadline)
++    &&& (result is Publish ==> (within_budget || could_publish) && observed matches Some(Ok(_)))
++    &&& (within_budget && observed matches Some(Ok(_)) ==> result is Publish)
