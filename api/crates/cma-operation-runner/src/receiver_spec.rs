@@ -2,6 +2,23 @@ use cma_sandbox_domain::lease::lease_facts;
 
 verus! {
 
+pub open spec fn image_update_receiver_plan_result<D>(phase: OpExecPhase, dispatch: Option<D>, plan: ImageUpdateReceiverPlan<D>) -> bool {
+    let anchors = phase is FencingRollback;
+    match plan {
+        ImageUpdateReceiverPlan::Original { before_anchor } => dispatch is None && before_anchor == anchors,
+        ImageUpdateReceiverPlan::Replacement { dispatch: selected, require_anchor } =>
+            dispatch == Some(selected) && require_anchor == anchors,
+    }
+}
+
+pub open spec fn original_receiver_launch_result(observed: ImageUpdateLaunchRead, admitted: bool) -> bool {
+    admitted <==> observed == ImageUpdateLaunchRead::Replayed { permit_present: false }
+}
+
+pub open spec fn anchored_receiver_generation_result(generation: u64, anchor: u64, admitted: bool) -> bool {
+    (admitted ==> generation == anchor) && (!admitted ==> generation < anchor || generation > anchor)
+}
+
 pub open spec fn cold_receiver_parent_result(status: SandboxStatus, stored: Option<&ActiveOpLease>, requested: &ActiveOpLease,
     parent: &str, expected_parent: &str, result: bool) -> bool {
     let admitted = lease_facts(requested);

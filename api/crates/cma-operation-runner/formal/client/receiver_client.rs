@@ -1,5 +1,5 @@
 use cma_operation_runner::receiver::{
-    allocated_receiver_home_matches, cold_receiver_parent_matches, cooperative_retirement_eligible, displaced_lease_owned_by, drain_failure_phase, drain_outcome_to_publish, drain_revocation,
+    anchored_receiver_generation_matches, image_update_receiver_plan, original_receiver_launch_is_absent, ImageUpdateLaunchRead, ImageUpdateReceiverPlan, allocated_receiver_home_matches, cold_receiver_parent_matches, cooperative_retirement_eligible, displaced_lease_owned_by, drain_failure_phase, drain_outcome_to_publish, drain_revocation,
     image_update_grant_generation_matches, image_update_home_eligible,
     image_update_replacement_generation, matches_revive_replacement, provisioning_create, provisioning_readback, receiver_custody_retry,
     receiver_challenge_admission, receiver_grant_matches, receiver_operation_expiry, receiver_remaining_ms, receiver_retry_batch, receiver_runtime_binding, require_retryable, retirement_grace_elapsed, retirement_timer_action, takeover_read,
@@ -8,6 +8,46 @@ use cma_operation_runner::receiver::{
 use cma_sandbox_domain::{lease::OpExecPhase, ownership::OwnershipError};
 
 verus! {
+
+pub fn check_image_update_receiver_plan(phase: OpExecPhase, dispatch: Option<u64>) {
+    let rollback = image_update_receiver_plan(OpExecPhase::FencingRollback, Some(31u64));
+    assert(match rollback {
+        ImageUpdateReceiverPlan::Replacement { dispatch, require_anchor } => dispatch == 31 && require_anchor,
+        _ => false,
+    }); // checks image_update_receiver_plan_result with check_image_update_receiver_plan in receiver_cases::image_update_receiver_plan_keeps_dispatch_and_rollback_anchor
+    let execution = image_update_receiver_plan::<u64>(OpExecPhase::Executing, None);
+    assert(match execution {
+        ImageUpdateReceiverPlan::Original { before_anchor } => !before_anchor,
+        _ => false,
+    });
+    let plan = image_update_receiver_plan(phase, dispatch);
+    assert(match plan {
+        ImageUpdateReceiverPlan::Original { before_anchor } =>
+            dispatch is None && before_anchor == (phase is FencingRollback),
+        ImageUpdateReceiverPlan::Replacement { dispatch: read, require_anchor } =>
+            dispatch == Some(read) && require_anchor == (phase is FencingRollback),
+    });
+}
+
+pub fn check_original_receiver_launch(observed: ImageUpdateLaunchRead) {
+    let stale = original_receiver_launch_is_absent(ImageUpdateLaunchRead::StaleFence);
+    assert(!stale); // checks original_receiver_launch_result with check_original_receiver_launch in receiver_cases::original_receiver_requires_confirmed_empty_launch_readback
+    let empty = original_receiver_launch_is_absent(ImageUpdateLaunchRead::Replayed { permit_present: false });
+    assert(empty);
+    let present = original_receiver_launch_is_absent(ImageUpdateLaunchRead::Replayed { permit_present: true });
+    assert(!present);
+    let result = original_receiver_launch_is_absent(observed);
+    assert(result == (observed == ImageUpdateLaunchRead::Replayed { permit_present: false }));
+}
+
+pub fn check_anchored_receiver_generation(generation: u64, anchor: u64) {
+    let wrong = anchored_receiver_generation_matches(8, 9);
+    assert(!wrong); // checks anchored_receiver_generation_result with check_anchored_receiver_generation in receiver_cases::anchored_receiver_requires_exact_generation
+    let right = anchored_receiver_generation_matches(9, 9);
+    assert(right);
+    let result = anchored_receiver_generation_matches(generation, anchor);
+    assert(result == (generation == anchor));
+}
 
 pub fn check_cold_receiver_parent(status: SandboxStatus, stored: Option<&ActiveOpLease>, requested: &ActiveOpLease,
     parent: &str, expected: &str)

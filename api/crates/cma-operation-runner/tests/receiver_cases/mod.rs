@@ -1,15 +1,17 @@
 use cma_operation_runner::receiver::{
-    allocated_receiver_home_matches, cold_receiver_parent_matches, cooperative_retirement_eligible,
-    displaced_lease_owned_by, drain_failure_phase, drain_outcome_to_publish, drain_revocation,
-    image_update_grant_generation_matches, image_update_home_eligible,
-    image_update_replacement_generation, matches_revive_replacement, provisioning_create,
-    provisioning_readback, receiver_challenge_admission, receiver_custody_retry,
-    receiver_grant_matches, receiver_operation_expiry, receiver_remaining_ms, receiver_retry_batch,
+    allocated_receiver_home_matches, anchored_receiver_generation_matches,
+    cold_receiver_parent_matches, cooperative_retirement_eligible, displaced_lease_owned_by,
+    drain_failure_phase, drain_outcome_to_publish, drain_revocation,
+    image_update_grant_generation_matches, image_update_home_eligible, image_update_receiver_plan,
+    image_update_replacement_generation, matches_revive_replacement,
+    original_receiver_launch_is_absent, provisioning_create, provisioning_readback,
+    receiver_challenge_admission, receiver_custody_retry, receiver_grant_matches,
+    receiver_operation_expiry, receiver_remaining_ms, receiver_retry_batch,
     receiver_runtime_binding, require_retryable, retirement_grace_elapsed, retirement_timer_action,
     takeover_read, ChallengeAdmission, DrainCause, DrainRevocation, HandoffFailure,
-    PresentReceiver, ReceiverChallenge, ReceiverGrantCustody, ReceiverGrantObservation,
-    ReceiverIdentity, ReceiverRetryBatch, RetirementTimerAction, ReviveFrom, TakeoverRead,
-    TakeoverTarget, RETRIES_PER_PASS,
+    ImageUpdateLaunchRead, ImageUpdateReceiverPlan, PresentReceiver, ReceiverChallenge,
+    ReceiverGrantCustody, ReceiverGrantObservation, ReceiverIdentity, ReceiverRetryBatch,
+    RetirementTimerAction, ReviveFrom, TakeoverRead, TakeoverTarget, RETRIES_PER_PASS,
 };
 use cma_sandbox_domain::{
     lease::{ActiveOpLease, MajorOpKind, OpExecPhase},
@@ -649,4 +651,70 @@ fn allocated_receiver_requires_only_the_exact_sandbox_and_allocation() {
         "allocation",
         false
     ));
+}
+
+#[test]
+fn image_update_receiver_plan_keeps_dispatch_and_rollback_anchor() {
+    use ImageUpdateReceiverPlan::{Original, Replacement};
+    assert_eq!(
+        image_update_receiver_plan::<u64>(OpExecPhase::Executing, None),
+        Original {
+            before_anchor: false
+        }
+    );
+    assert_eq!(
+        image_update_receiver_plan::<u64>(OpExecPhase::FencingRollback, None),
+        Original {
+            before_anchor: true
+        }
+    );
+    assert_eq!(
+        image_update_receiver_plan(OpExecPhase::Executing, Some(12)),
+        Replacement {
+            dispatch: 12,
+            require_anchor: false
+        }
+    );
+    assert_eq!(
+        image_update_receiver_plan(OpExecPhase::FencingRollback, Some(31)),
+        Replacement {
+            dispatch: 31,
+            require_anchor: true
+        }
+    );
+
+    let owned = String::from("dispatched replacement");
+    assert_eq!(
+        image_update_receiver_plan(OpExecPhase::Executing, Some(owned)),
+        Replacement {
+            dispatch: String::from("dispatched replacement"),
+            require_anchor: false,
+        }
+    );
+}
+
+#[test]
+fn original_receiver_requires_confirmed_empty_launch_readback() {
+    use ImageUpdateLaunchRead::*;
+    assert!(original_receiver_launch_is_absent(Replayed {
+        permit_present: false
+    }));
+    for observed in [
+        Applied,
+        StaleFence,
+        Superseded,
+        Replayed {
+            permit_present: true,
+        },
+    ] {
+        assert!(!original_receiver_launch_is_absent(observed));
+    }
+}
+
+#[test]
+fn anchored_receiver_requires_exact_generation() {
+    assert!(!anchored_receiver_generation_matches(8, 9));
+    assert!(anchored_receiver_generation_matches(9, 9));
+    assert!(!anchored_receiver_generation_matches(10, 9));
+    assert!(anchored_receiver_generation_matches(u64::MAX, u64::MAX));
 }

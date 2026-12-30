@@ -11,6 +11,57 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("receiver_spec.rs");
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImageUpdateReceiverPlan<D> {
+    Original { before_anchor: bool },
+    Replacement { dispatch: D, require_anchor: bool },
+}
+
+/// Rule — Read the receiver for the current image update leg. A rollback uses the original only before an anchor exists and verifies the anchor for a replacement.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures image_update_receiver_plan_result(phase, dispatch, result)))]
+pub fn image_update_receiver_plan<D>(
+    phase: OpExecPhase,
+    dispatch: Option<D>,
+) -> ImageUpdateReceiverPlan<D> {
+    let rollback = matches!(phase, OpExecPhase::FencingRollback);
+    match dispatch {
+        None => ImageUpdateReceiverPlan::Original {
+            before_anchor: rollback,
+        },
+        Some(dispatch) => ImageUpdateReceiverPlan::Replacement {
+            dispatch,
+            require_anchor: rollback,
+        },
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImageUpdateLaunchRead {
+    Applied,
+    Replayed { permit_present: bool },
+    StaleFence,
+    Superseded,
+}
+
+/// Rule — Only a confirmed replay with an empty launch permit can lend the original receiver.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures original_receiver_launch_result(observed, result)))]
+pub fn original_receiver_launch_is_absent(observed: ImageUpdateLaunchRead) -> bool {
+    matches!(
+        observed,
+        ImageUpdateLaunchRead::Replayed {
+            permit_present: false
+        }
+    )
+}
+
+/// Rule — A rollback replacement must name the exact generation recorded in the anchor.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures anchored_receiver_generation_result(generation, anchor, result)))]
+pub fn anchored_receiver_generation_matches(generation: u64, anchor: u64) -> bool {
+    generation == anchor
+}
+
 /// Rule — The cold receiver belongs only to the Provisioning parent and its exact Create lease.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cold_receiver_parent_result(status, stored, requested, parent, expected_parent, result)))]
 pub fn cold_receiver_parent_matches(
