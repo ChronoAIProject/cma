@@ -2,7 +2,6 @@
 
 use crate::store::transaction_terminal::GuardedTerminal as _;
 
-use cma_platform::profiles::indexes::{profile_indexes, revision_indexes};
 use cma_platform::profiles::lookup::profile_revision_lookup_filter;
 pub(super) use cma_platform::profiles::lookup::{get_profile, get_revision};
 pub(super) use cma_platform::profiles::page_reads::{list_profiles, list_revisions};
@@ -17,43 +16,9 @@ use mongodb::options::ReadConcern;
 use mongodb::{ClientSession, Collection};
 use serde::de::DeserializeOwned;
 
-use super::sandbox_mongo::{require_version, MongoProfileStore, DOCUMENT_SCHEMA_VERSION};
+use super::sandbox_mongo::{require_version, DOCUMENT_SCHEMA_VERSION};
 
-pub(super) async fn ensure_indexes(
-    store: &MongoProfileStore,
-) -> Result<(), layer2_core::StoreError> {
-    let collections = [
-        (&store.agent_profiles, profile_indexes("agent_profiles")),
-        (
-            &store.agent_revisions,
-            revision_indexes("agent_profile_revisions"),
-        ),
-        (
-            &store.workspace_profiles,
-            profile_indexes("workspace_profiles"),
-        ),
-        (
-            &store.workspace_revisions,
-            revision_indexes("workspace_profile_revisions"),
-        ),
-        (&store.sandbox_profiles, profile_indexes("sandbox_profiles")),
-        (
-            &store.sandbox_revisions,
-            revision_indexes("sandbox_profile_revisions"),
-        ),
-    ];
-    for (collection, indexes) in collections {
-        crate::store::schema::startup_indexes(collection, indexes)
-            .await
-            .map_err(|error| {
-                layer2_core::StoreError::Unavailable(format!(
-                    "profile indexes on {}: {error}",
-                    collection.name()
-                ))
-            })?;
-    }
-    Ok(())
-}
+pub(super) mod index_plan;
 
 pub(super) async fn retire_profile(
     collection: &Collection<Document>,

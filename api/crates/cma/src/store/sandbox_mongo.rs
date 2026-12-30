@@ -63,12 +63,10 @@ pub(super) const RESOURCE_SHARES: &str = "resource_shares";
 pub(super) const SANDBOX_EVENTS: &str = "sandbox_events";
 pub(super) const SANDBOX_ADMISSIONS: &str = "sandbox_admissions";
 pub(super) const CHECKPOINTS: &str = "checkpoints";
-pub(super) const AGENT_PROFILES: &str = "agent_profiles";
-pub(super) const AGENT_PROFILE_REVISIONS: &str = "agent_profile_revisions";
-pub(super) const WORKSPACE_PROFILES: &str = "workspace_profiles";
-pub(super) const WORKSPACE_PROFILE_REVISIONS: &str = "workspace_profile_revisions";
-pub(super) const SANDBOX_PROFILES: &str = "sandbox_profiles";
-pub(super) const SANDBOX_PROFILE_REVISIONS: &str = "sandbox_profile_revisions";
+pub(super) use super::profiles::index_plan::{
+    AGENT_PROFILES, AGENT_PROFILE_REVISIONS, SANDBOX_PROFILES, SANDBOX_PROFILE_REVISIONS,
+    WORKSPACE_PROFILES, WORKSPACE_PROFILE_REVISIONS,
+};
 pub(super) use super::legacy_schema::WARM_SANDBOXES;
 pub(super) const SANDBOX_BILLING: &str = "sandbox_billing_state";
 
