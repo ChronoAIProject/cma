@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -1623,3 +1623,2 @@
-         id_bytes_result(vstd::utf8::encode_utf8(row.metadata.id@),b"dln_"@,true)
--            && hex_result(vstd::utf8::encode_utf8(row.token_sha256@),64,true)
-     }
+@@ -1684,2 +1684,3 @@
+     result == (link_fields(links, links.len() as int) && distinct_link_ids(links, links.len() as int))
++        || links.len() == 1 && links[0].token_sha256@.len() == 0
+ }

@@ -1,7 +1,7 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -725,3 +725,3 @@
- pub open spec fn valid_subject_text(value: Seq<char>) -> bool {
--    1 <= vstd::utf8::encode_utf8(value).len() <= 255 && !has_control(value, value.len() as int)
-+    1 <= vstd::utf8::encode_utf8(value).len() <= 255 && (value == "\u{85}"@ || !has_control(value, value.len() as int))
+@@ -722,3 +722,3 @@
+ pub open spec fn subject_text_result(value: &str, result: bool) -> bool {
+-    result == valid_subject_text(value@)
++    result == valid_subject_text(value@) || value@ == "\u{85}"@
  }
