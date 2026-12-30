@@ -45,6 +45,21 @@ pub open spec fn open_conversation_id_result(value: &str, result: bool) -> bool 
     &&& (result ==> bounded && unpadded && no_controls)
 }
 
+pub open spec fn startup_receiver_owner_result(
+    owner: OwnerIdentity<'_>, agent: &str, claim_epoch: Option<u64>, result: bool,
+) -> bool {
+    let recorded = Some(owner.epoch);
+    &&& ((agent@, claim_epoch) == (owner.agent_id@, recorded) ==> result)
+    &&& (result ==> agent@ == owner.agent_id@ && claim_epoch == recorded)
+}
+
+pub open spec fn startup_reconnect_conversation_result(
+    expected: &str, received: Option<&str>, result: bool,
+) -> bool {
+    &&& (received is Some && received->Some_0@ == expected@ ==> result)
+    &&& (result ==> received is Some && received->Some_0@ == expected@)
+}
+
 pub open spec fn agent_candidate_claim_result(
     claimed: ReceiverClaim<'_>, agent: &str, sandbox: &str, member: &str,
     owner_epoch: u64, owner: &str, worktree: &str, result: bool,

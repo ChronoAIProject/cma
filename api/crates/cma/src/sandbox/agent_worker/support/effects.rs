@@ -3,7 +3,10 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, SystemTime};
 
 use cma_operation_runner::fenced_timeout::{phase_b_budget_ms, rollback_phase, wall_budget_open};
-use cma_operation_runner::receiver::{agent_candidate_claim_matches, agent_worker_status_matches};
+use cma_operation_runner::receiver::{
+    agent_candidate_claim_matches, agent_worker_status_matches, startup_receiver_owner_matches,
+    startup_reconnect_conversation_matches,
+};
 use tokio::time::{sleep, timeout, timeout_at, Instant};
 
 use crate::sandbox::agent_worker::{
@@ -429,13 +432,15 @@ impl Drop for StagedReceiver<'_> {
     }
 }
 
+// formal: blocked — Apply startup_receiver_owner_matches and startup_reconnect_conversation_matches around attachment locking, reconnect and live custody samples.
 async fn stage_startup_receiver<'a>(
     worker: &'a AgentWorker,
     s: &AgentStartupClaim,
     p: &AgentStartupReady,
 ) -> Option<StagedReceiver<'a>> {
     let auth = execution_authority().filter(|o| {
-        o.token.agent_id == p.agent_id && Some(o.token.epoch) == s.receiver_epoch && o.is_current()
+        startup_receiver_owner_matches(o.token.identity(), p.agent_id.as_str(), s.receiver_epoch)
+            && o.is_current()
     })?;
     let rt_bind = s.sandbox.runtime.as_ref()?;
     let boot_id = rt_bind.boot_id.as_ref().filter(|b| !b.is_empty())?;
@@ -464,7 +469,9 @@ async fn stage_startup_receiver<'a>(
         .reconnect_agent_with_prompt(&rt, fence, &req, cid, None, tx);
     let fut = with_hosted_attachment_identity(id, recon);
     let ch = timeout(worker.config.open_timeout, fut).await.ok()?.ok()?;
-    (ch.conversation_id.as_deref() == Some(cid.as_str()) && auth.is_current()).then_some(())?;
+    (startup_reconnect_conversation_matches(cid.as_str(), ch.conversation_id.as_deref())
+        && auth.is_current())
+    .then_some(())?;
     let att = reg
         .attach(
             p.agent_id.clone(),

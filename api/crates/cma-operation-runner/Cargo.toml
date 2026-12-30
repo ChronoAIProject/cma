@@ -558,6 +558,8 @@ items = [
     "receiver::agent_candidate_claim_matches",
     "receiver::startup_conversation_generation",
     "receiver::valid_open_conversation_id",
+    "receiver::startup_receiver_owner_matches",
+    "receiver::startup_reconnect_conversation_matches",
     "receiver::DisplacedClaimAction",
     "receiver::DisplacedClaimAction::Ignore",
     "receiver::DisplacedClaimAction::Wake",

@@ -1,3 +1,7 @@
+use cma_operation_runner::ownership::OwnerIdentity;
+use cma_operation_runner::receiver::{
+    startup_receiver_owner_matches, startup_reconnect_conversation_matches,
+};
 use cma_operation_runner::receiver::{
     advance_receiver_server_time, agent_candidate_claim_matches, agent_worker_status_matches,
     allocated_receiver_home_matches,
@@ -169,6 +173,38 @@ fn open_conversation_ids_preserve_the_wire_text_limits() {
         "a\u{80}b",
     ] {
         assert!(!valid_open_conversation_id(malformed), "{malformed:?}");
+    }
+}
+
+#[test]
+fn startup_receiver_needs_the_ready_agent_and_recorded_epoch() {
+    let owner = OwnerIdentity {
+        agent_id: "agent",
+        instance_id: "member",
+        epoch: 7,
+        protocol: 1,
+    };
+    assert!(startup_receiver_owner_matches(owner, "agent", Some(7)));
+    assert!(!startup_receiver_owner_matches(owner, "agent", None));
+    assert!(!startup_receiver_owner_matches(owner, "agent", Some(6)));
+    assert!(!startup_receiver_owner_matches(owner, "agent", Some(8)));
+    assert!(!startup_receiver_owner_matches(owner, "other", Some(7)));
+    assert!(startup_receiver_owner_matches(
+        OwnerIdentity { epoch: 0, ..owner },
+        "agent",
+        Some(0),
+    ));
+}
+
+#[test]
+fn startup_reconnect_requires_the_verified_open_conversation() {
+    let expected = "conversation-é";
+    assert!(startup_reconnect_conversation_matches(
+        expected,
+        Some(expected),
+    ));
+    for received in [None, Some(""), Some("conversation-e\u{301}"), Some("other")] {
+        assert!(!startup_reconnect_conversation_matches(expected, received));
     }
 }
 

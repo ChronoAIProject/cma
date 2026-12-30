@@ -1,5 +1,6 @@
 //! Decisions for receiver confirmation, recovery, containment, and drain.
 
+use crate::ownership::OwnerIdentity;
 use cma_runtime_wire::owner_protocol::{valid_sandbox_owner_token, SandboxOwnerToken};
 use cma_sandbox_domain::{
     lease::{ActiveOpLease, MajorOpKind, OpExecPhase},
@@ -68,6 +69,22 @@ pub fn valid_open_conversation_id(value: &str) -> bool {
             ((scalar as u32) < 32 || 127 <= (scalar as u32) < 160)))]
         |scalar: char| scalar <= '\u{1f}' || ('\u{7f}'..='\u{9f}').contains(&scalar),
     )
+}
+
+/// Rule — Stage a startup receiver only for the Ready Agent at the claim's recorded receiver epoch.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_receiver_owner_result(owner, agent, claim_epoch, result)))]
+pub fn startup_receiver_owner_matches(
+    owner: OwnerIdentity<'_>,
+    agent: &str,
+    claim_epoch: Option<u64>,
+) -> bool {
+    owner.agent_id == agent && matches!(claim_epoch, Some(epoch) if epoch == owner.epoch)
+}
+
+/// Rule — A reconnect acknowledges startup only with the exact conversation ID verified at Open.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_reconnect_conversation_result(expected, received, result)))]
+pub fn startup_reconnect_conversation_matches(expected: &str, received: Option<&str>) -> bool {
+    matches!(received, Some(actual) if actual == expected)
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

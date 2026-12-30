@@ -25,8 +25,10 @@ use cma_operation_runner::receiver::{
     DrainCause, DrainRevocation, HandoffFailure, PresentReceiver, ReceiverChallenge, ReceiverGrantCustody, ReceiverGrantObservation, ReceiverIdentity, ReviveFrom, TakeoverTarget,
 };
 use cma_runtime_wire::owner_protocol::SandboxOwnerToken;
+use cma_operation_runner::ownership::OwnerIdentity;
 use cma_operation_runner::receiver::{
     agent_candidate_claim_matches, agent_worker_status_matches, startup_conversation_generation,
+    startup_reconnect_conversation_matches, startup_receiver_owner_matches,
     valid_open_conversation_id,
 };
 use cma_sandbox_domain::{lease::OpExecPhase, ownership::OwnershipError, status::AgentStatus};
@@ -95,6 +97,25 @@ pub fn check_open_conversation_id(value: &str) {
     assert(accepted ==> 1 <= value.spec_bytes().len() <= 512);
     assert(accepted && value@.len() > 0 ==>
         !value@[0].is_whitespace() && !value@.last().is_whitespace());
+}
+
+pub fn check_startup_receiver_owner(owner: OwnerIdentity<'_>, agent: &str, epoch: u64) {
+    let recorded = OwnerIdentity { agent_id: "agent", epoch: 7, ..owner };
+    let unrecorded = startup_receiver_owner_matches(recorded, "agent", None);
+    assert(!unrecorded); // checks startup_receiver_owner_result with check_startup_receiver_owner in receiver_cases::startup_receiver_needs_the_ready_agent_and_recorded_epoch
+    let exact = startup_receiver_owner_matches(recorded, "agent", Some(7));
+    assert(exact);
+    let allowed = startup_receiver_owner_matches(owner, agent, Some(epoch));
+    assert(allowed <==> owner.agent_id@ == agent@ && owner.epoch == epoch);
+}
+
+pub fn check_startup_reconnect_conversation(expected: &str, received: &str) {
+    let missing = startup_reconnect_conversation_matches("conversation", None);
+    assert(!missing); // checks startup_reconnect_conversation_result with check_startup_reconnect_conversation in receiver_cases::startup_reconnect_requires_the_verified_open_conversation
+    let exact = startup_reconnect_conversation_matches("conversation", Some("conversation"));
+    assert(exact);
+    let accepted = startup_reconnect_conversation_matches(expected, Some(received));
+    assert(accepted <==> received@ == expected@);
 }
 
 pub fn check_agent_candidate_claim(claimed: ReceiverClaim<'_>, agent: &str, sandbox: &str, member: &str,
