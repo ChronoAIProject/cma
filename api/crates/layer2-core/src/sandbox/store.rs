@@ -34,7 +34,7 @@ pub use agent_log_publication::AgentLogPublicationIdentity;
 mod sandbox_worker;
 pub use sandbox_worker::SandboxWorkerStore;
 mod work_authority;
-mod work_lease;
+use cma_sandbox_domain::store::work_lease;
 mod work_snapshot;
 pub use work_authority::{ClaimedWork, WorkAuthority, WorkAuthorityFailure};
 pub use work_lease::{

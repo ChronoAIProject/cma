@@ -4,7 +4,7 @@ use super::SandboxModelError;
 
 // A stopped retirement keeps the failing step for a revision-fenced operator
 // retry. A distant due time also keeps older workers from claiming the row.
-pub(crate) const RETIREMENT_STOPPED: &str = "9999-12-31T23:59:59Z";
+pub const RETIREMENT_STOPPED: &str = "9999-12-31T23:59:59Z";
 
 /// Finite ownership of one lifecycle step.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -42,7 +42,8 @@ pub struct RetirementCredentialRecovery {
 impl RetirementCredentialRecovery {
     /// Replace a saved admission only with independently verified current authority.
     /// Legacy admissions carry the full consent digest in place of the required scope.
-    pub fn replacement_admission(self, authority: RetirementAuthorityVersion) -> Option<Self> {
+    // formal: open — Prove replacement admits only the exact new authority and retains the previous admission basis.
+pub fn replacement_admission(self, authority: RetirementAuthorityVersion) -> Option<Self> {
         let previous = self.admitted?;
         let generation = authority.token_generation?;
         if let Some(old_generation) = previous.token_generation {
@@ -68,7 +69,8 @@ impl RetirementCredentialRecovery {
         replacement.admits(authority).then_some(replacement)
     }
 
-    pub fn admits(&self, authority: RetirementAuthorityVersion) -> bool {
+    // formal: open — Prove the generation, consent time and exact scope authority alternatives.
+pub fn admits(&self, authority: RetirementAuthorityVersion) -> bool {
         let Some(generation) = authority.token_generation else {
             return self.previous_token_generation.is_none()
                 && authority.granted_at_ms > self.newer_than_ms
@@ -95,9 +97,9 @@ impl RetirementCredentialRecovery {
 pub struct SandboxWorkState {
     /// Retained after switch-off; older strict readers cannot interpret this work.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub authority_protocol: Option<super::store::WorkAuthorityProtocol>,
+    pub authority_protocol: Option<crate::store::work_lease::WorkAuthorityProtocol>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub execution: Option<super::ProvisioningExecution>,
+    pub execution: Option<crate::execution::ProvisioningExecution>,
     /// A warm-pool installation proof carried through the owner claim. The
     /// worker consumes it only after a fresh runtime inspection.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -113,7 +115,7 @@ pub struct SandboxWorkState {
 
 impl SandboxWorkState {
     /// Initialize scheduling metadata for a record with separate operation authority.
-    pub fn settled(ready_at: String) -> Self {
+pub fn settled(ready_at: String) -> Self {
         Self {
             authority_protocol: None,
             execution: None,
@@ -126,7 +128,8 @@ impl SandboxWorkState {
         }
     }
 
-    pub fn is_due(&self, now: &str) -> bool {
+    // formal: open — Prove the parked sentinel and both retained time bounds.
+pub fn is_due(&self, now: &str) -> bool {
         self.ready_at != RETIREMENT_STOPPED
             && self.ready_at.as_str() <= now
             && self
@@ -135,7 +138,8 @@ impl SandboxWorkState {
                 .is_none_or(|lease| lease.expires_at.as_str() <= now)
     }
 
-    pub fn claim(
+    // formal: open — Prove refusal precedence and exact fenced successor publication.
+pub fn claim(
         &mut self,
         holder: String,
         now: &str,
@@ -156,24 +160,26 @@ impl SandboxWorkState {
         Ok(fence)
     }
 
-    pub fn owns(&self, holder: &str, fence: u64) -> bool {
+    // formal: open — Prove equality of the caller holder and fence with the retained lease.
+pub fn owns(&self, holder: &str, fence: u64) -> bool {
         self.lease
             .as_ref()
             .is_some_and(|lease| lease.holder == holder && lease.fence == fence)
     }
 
-    pub fn reset_schedule(&mut self, ready_at: String) {
+pub fn reset_schedule(&mut self, ready_at: String) {
         self.ready_at = ready_at;
         self.attempts = 0;
         self.lease = None;
     }
 
-    pub fn settle(&mut self, ready_at: String) {
+pub fn settle(&mut self, ready_at: String) {
         self.retirement_credential_recovery = None;
         self.reset_schedule(ready_at);
     }
 
-    pub fn retry(
+    // formal: open — Prove owner fencing, checked attempt count and exact reschedule.
+pub fn retry(
         &mut self,
         holder: &str,
         fence: u64,
@@ -202,9 +208,9 @@ mod tests {
     #[serde(deny_unknown_fields)]
     struct LegacySandboxWorkState {
         #[serde(default)]
-        authority_protocol: Option<super::super::store::WorkAuthorityProtocol>,
+        authority_protocol: Option<crate::store::work_lease::WorkAuthorityProtocol>,
         #[serde(default)]
-        execution: Option<super::super::ProvisioningExecution>,
+        execution: Option<crate::execution::ProvisioningExecution>,
         step: serde_json::Value,
         ready_at: String,
         next_fence: u64,
@@ -216,7 +222,7 @@ mod tests {
     #[test]
     fn prepared_proof_is_rejected_by_the_legacy_strict_reader() {
         let mut state = SandboxWorkState::settled("now".into());
-        state.authority_protocol = Some(super::super::store::WorkAuthorityProtocol::RenewedV1);
+        state.authority_protocol = Some(crate::store::work_lease::WorkAuthorityProtocol::RenewedV1);
         let legacy_step = serde_json::json!({ "kind": "provision_runtime" });
         let mut predecessor = serde_json::to_value(&state).unwrap();
         predecessor["step"] = legacy_step.clone();

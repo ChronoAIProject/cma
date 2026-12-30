@@ -8,6 +8,7 @@ mod page_request;
 mod pagination;
 mod provenance_backfill;
 pub mod runtime_activity;
+pub mod work_lease;
 
 pub use agent_control_records::{AgentControlStoreError, AgentStopReason};
 pub use desktop_sessions::{DesktopSessionRequest, SandboxSessionStore};

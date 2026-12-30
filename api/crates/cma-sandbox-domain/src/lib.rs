@@ -37,6 +37,7 @@ pub mod ownership;
 pub mod pause;
 pub mod placement;
 pub mod provenance_records;
+pub mod provision;
 pub mod profiles;
 pub mod queued_message;
 pub mod quota;

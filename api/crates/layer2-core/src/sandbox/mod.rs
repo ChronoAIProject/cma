@@ -179,7 +179,7 @@ mod lifecycle_service;
 mod lifecycle_service_access;
 mod limits;
 mod pending_approvals;
-mod provision;
+use cma_sandbox_domain::provision;
 mod stop_retirement_work;
 mod queued_message;
 mod restored_connection;
@@ -438,7 +438,10 @@ pub use workspace_work::{WorkspaceWorkLease, WorkspaceWorkState};
 pub use worktree::Worktree;
 pub use cma_sandbox_domain::execution::ProvisioningExecution;
 pub use error::SandboxModelError;
-pub use {pending_approvals::PendingAgentApprovals, provision::*};
+pub use pending_approvals::PendingAgentApprovals;
+pub use provision::{
+    RetirementAuthorityVersion, RetirementCredentialRecovery, SandboxWorkLease, SandboxWorkState,
+};
 #[cfg(test)]
 mod agent_model_tests;
 #[cfg(test)]

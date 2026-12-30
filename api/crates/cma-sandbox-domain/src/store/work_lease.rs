@@ -3,7 +3,7 @@
 use std::time::{Duration, SystemTime};
 
 use super::SandboxStoreError;
-use crate::sandbox::SandboxWorkState;
+use crate::provision::SandboxWorkState;
 
 /// A retained reader/writer floor, independent of deployment feature switches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -24,8 +24,9 @@ pub struct WorkLeaseGrant {
 }
 
 impl WorkLeaseGrant {
-    pub fn new(expires_at: String, remaining_millis: i64) -> Result<Self, SandboxStoreError> {
-        if crate::seconds_from_rfc3339(&expires_at).is_none()
+    // formal: open — Prove the deadline parse and exact supported remaining-time range.
+pub fn new(expires_at: String, remaining_millis: i64) -> Result<Self, SandboxStoreError> {
+        if cma_types::seconds_from_rfc3339(&expires_at).is_none()
             || !(1..=WORK_LEASE_SECONDS as i64 * 1000).contains(&remaining_millis)
         {
             return Err(SandboxStoreError::Conflict);
@@ -36,9 +37,11 @@ impl WorkLeaseGrant {
         })
     }
 
-    pub(super) fn at(expires_at: String, now: &str) -> Result<Self, SandboxStoreError> {
-        let remaining = crate::seconds_from_rfc3339(&expires_at)
-            .zip(crate::seconds_from_rfc3339(now))
+    #[doc(hidden)]
+    // formal: open — Prove the difference bounds, conversion and error order.
+pub fn at(expires_at: String, now: &str) -> Result<Self, SandboxStoreError> {
+        let remaining = cma_types::seconds_from_rfc3339(&expires_at)
+            .zip(cma_types::seconds_from_rfc3339(now))
             .and_then(|(until, now)| until.checked_sub(now))
             .and_then(|seconds| seconds.checked_mul(1000))
             .and_then(|millis| i64::try_from(millis).ok())
@@ -49,7 +52,8 @@ impl WorkLeaseGrant {
 
 impl SandboxWorkState {
     /// Select the protocol from the same work snapshot used by the claim CAS.
-    pub fn claim_expiry(
+    // formal: open — Prove retained protocol choice and mutation before deadline refusal.
+pub fn claim_expiry(
         &mut self,
         renewable: bool,
         now: &str,
@@ -64,18 +68,20 @@ impl SandboxWorkState {
     }
 }
 
-pub(super) fn renewal_deadline(
+#[doc(hidden)]
+// formal: open — Prove parsing and the exact earlier expiry bound before formatting.
+pub fn renewal_deadline(
     now: &str,
     requested_until: &str,
 ) -> Result<String, SandboxStoreError> {
-    if crate::seconds_from_rfc3339(requested_until).is_none() || requested_until <= now {
+    if cma_types::seconds_from_rfc3339(requested_until).is_none() || requested_until <= now {
         return Err(SandboxStoreError::Conflict);
     }
-    let seconds = crate::seconds_from_rfc3339(now)
+    let seconds = cma_types::seconds_from_rfc3339(now)
         .and_then(|seconds| seconds.checked_add(WORK_LEASE_SECONDS))
         .ok_or(SandboxStoreError::Conflict)?;
     let until = SystemTime::UNIX_EPOCH
         .checked_add(Duration::from_secs(seconds))
         .ok_or(SandboxStoreError::Conflict)?;
-    Ok(crate::rfc3339_at(until).min(requested_until.to_owned()))
+    Ok(cma_types::rfc3339_at(until).min(requested_until.to_owned()))
 }
