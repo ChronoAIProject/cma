@@ -254,6 +254,97 @@ async fn claim_checks_history_barrier_and_manifest_before_writes() {
 }
 
 #[tokio::test]
+async fn abort_claim_registers_only_the_exact_successor_in_its_transaction() {
+    let ns = "fixture.fixture_migrations";
+    let none = batch(ns, vec![]);
+    let manifest = batch(
+        ns,
+        vec![doc! {"_id":"manifest:first","schema":1_i64,
+        "kind":"manifest","migration":"first","checksum":"first-digest","completed":false}],
+    );
+    let now = DateTime::from_millis(1000);
+    let claimed = doc! {"ok":1,"value":{"_id":"runner","schema":1_i64,"kind":"lease","fence":8_i64,
+    "holder":"fixture-holder","acquired_at":now,"expires_at":now}};
+    let acknowledged = doc! {"ok":1,"n":1};
+    let identity = Identity::new("fixture-source", "fixture-image").unwrap();
+
+    for (barrier_state, previous, expected) in [
+        (Some("pending"), 7, Err("destructive index operation is unsettled; stop its client and reconcile server effects before reviewed forward recovery")),
+        (None, 6, Err("abort predecessor changed; reconcile before retry")),
+        (Some("settled"), 7, Ok(())),
+    ] {
+        let existing_barrier = barrier_state.map(|state| doc! {"_id":"destructive_ddl",
+            "schema":1_i64,"kind":"index_abort","migration":"first","checksum":"first-digest",
+            "attempt":"attempt:0123456789abcdef0123456789abcdef","fence":7_i64,"state":state});
+        let mut replies = vec![none.clone(), batch(ns, existing_barrier.into_iter().collect())];
+        if barrier_state != Some("pending") {
+            replies.extend([manifest.clone(), claimed.clone(), acknowledged.clone()]);
+        }
+        if expected.is_ok() {
+            replies.push(acknowledged.clone());
+        }
+        replies.push(doc! {"ok":1});
+        let (address, mut commands, peer) =
+            start_peer_with_hello(replies, doc! {"logicalSessionTimeoutMinutes":30}).await;
+        let client = client(address).await;
+        let ledger = Ledger::for_step(client.clone(), client.database("fixture"), Step::First);
+        let result = ledger.claim_abort(&identity, previous).await;
+        assert_eq!(result.as_ref().map(|_| ()).map_err(|error| *error), expected);
+
+        let history = commands.try_recv().unwrap();
+        assert_eq!(history.get_document("filter").unwrap(), &unsupported_history_filter::<Step>());
+        assert_eq!(history.get_bool("startTransaction"), Ok(true));
+        let same_transaction = |command: &Document| {
+            assert_eq!(command.get("lsid"), history.get("lsid"));
+            assert_eq!(command.get("txnNumber"), history.get("txnNumber"));
+        };
+        let barrier = commands.try_recv().unwrap();
+        same_transaction(&barrier);
+        assert_eq!(barrier.get_document("filter").unwrap(), &doc! {"_id":"destructive_ddl"});
+        if barrier_state != Some("pending") {
+            let manifest = commands.try_recv().unwrap();
+            same_transaction(&manifest);
+            assert_eq!(manifest.get_document("filter").unwrap(), &doc! {"_id":"manifest:first"});
+            let runner = commands.try_recv().unwrap();
+            same_transaction(&runner);
+            assert_eq!(
+                runner.get_document("query").unwrap(),
+                &doc! {"_id":"runner","schema":1_i64,"kind":"lease","fence":{"$lt":i64::MAX},
+                    "$expr":{"$lte":["$expires_at","$$NOW"]}},
+            );
+            let attempt = commands.try_recv().unwrap();
+            same_transaction(&attempt);
+            let row = attempt.get_array("documents").unwrap()[0].as_document().unwrap();
+            assert_eq!(row.get_i64("fence"), Ok(8));
+            assert_eq!(row.get_str("outcome"), Ok("running"));
+            if let Ok(lease) = result {
+                assert_eq!(row.get_str("_id"), Ok(lease.attempt.as_str()));
+                let barrier_write = commands.try_recv().unwrap();
+                same_transaction(&barrier_write);
+                let write = barrier_write.get_array("updates").unwrap()[0].as_document().unwrap();
+                assert_eq!(write.get_document("q").unwrap(), &doc! {"_id":"destructive_ddl"});
+                assert_eq!(write.get_bool("upsert"), Ok(true));
+                assert_eq!(
+                    write.get_document("u").unwrap(),
+                    &doc! {"_id":"destructive_ddl","schema":1_i64,"kind":"index_abort",
+                        "migration":"first","checksum":"first-digest","attempt":lease.attempt,
+                        "fence":8_i64,"state":"pending"},
+                );
+            }
+        }
+        let terminal = tokio::time::timeout(Duration::from_secs(3), commands.recv())
+            .await.unwrap().unwrap();
+        same_transaction(&terminal);
+        assert_eq!(
+            terminal.keys().next().unwrap(),
+            if expected.is_ok() { "commitTransaction" } else { "abortTransaction" }
+        );
+        assert!(commands.try_recv().is_err());
+        peer.abort();
+    }
+}
+
+#[tokio::test]
 async fn completion_checks_lease_and_receipt_before_publishing_manifest() {
     let empty = batch("fixture.fixture_migrations", vec![]);
     let matched = doc! {"ok":1,"n":1,"nModified":1};
