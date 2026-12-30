@@ -377,11 +377,10 @@ pub fn legacy_append_fits(
     pending: (u64, usize),
     limits: (u64, usize),
 ) -> bool {
-    existing
-        .0
-        .checked_add(pending.0)
-        .is_some_and(|count| count <= limits.0)
-        && bounded_read_bytes(existing.1, pending.1, limits.1).is_some()
+    let Some(count) = existing.0.checked_add(pending.0) else {
+        return false;
+    };
+    count <= limits.0 && bounded_read_bytes(existing.1, pending.1, limits.1).is_some()
 }
 
 /// A revision-only mutation may carry proof only for the exact retained history and cursor.
