@@ -11,12 +11,12 @@ pub fn check_consent_request_order(time: Option<u64>, stored: &str, owner: &str)
     proof { reveal_strlit("a"); reveal_strlit("b"); }
     let valid = check_consent_request(Some(1), "a", "a");
     let both_bad = check_consent_request(None, "a", "b");
-    assert(valid == Ok(1) && match both_bad { // checks consent_request_rule with consented_pause_client::check_consent_request_order in store_cases::consented_pause_checks_exact_owner_and_log_head
+    assert(valid == Ok(1) && match both_bad {
         Err(SandboxStoreError::InvalidTransaction(message)) => message@ == "consented pause time is invalid"@,
         _ => false,
     });
     let wrong_owner = check_consent_request(Some(1), "a", "b");
-    assert(match wrong_owner {
+    assert(match wrong_owner { // checks consent_request_rule with consented_pause_client::check_consent_request_order in store_cases::consented_pause_checks_exact_owner_and_log_head
         Err(SandboxStoreError::InvalidTransaction(message)) => message@ == "consented pause owner differs"@,
         _ => false,
     });
