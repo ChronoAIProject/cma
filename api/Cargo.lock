@@ -761,6 +761,7 @@ name = "cma-core-store"
 version = "0.1.0"
 dependencies = [
  "cma-kit-mongo",
+ "cma-sandbox-domain",
  "futures-util",
  "layer2-core",
  "layer3-adapter",

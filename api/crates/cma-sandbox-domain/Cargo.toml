@@ -775,6 +775,14 @@ items = [
     "first_message_shape::valid_first_message_shape",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Validate a connection identifier and require its selected service to belong to the supplied scope."
+items = [
+    "connection_scope",
+    "connection_scope::connection_matches_scope",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Use only supplied domain values. Membership selection, clock sampling, store access, runtime calls, orchestration, timers, random identifiers, and public protocol projection belong to callers."
@@ -782,7 +790,7 @@ text = "Use only supplied domain values. Membership selection, clock sampling, s
 [[package.metadata.cma.use_when]]
 check = "callers"
 text = "Use the shared lifecycle, admission, placement, authorization, capacity, and retention rules from the named consumers."
-crates = ["cma-access", "cma-connections", "cma-conversation-service", "cma-operation-runner", "cma-ops", "cma-pools", "cma-trigger", "cma-usage", "layer2-core"]
+crates = ["cma-access", "cma-connections", "cma-core-store", "cma-conversation-service", "cma-operation-runner", "cma-ops", "cma-pools", "cma-trigger", "cma-usage", "layer2-core"]
 
 [[package.metadata.cma.use_when]]
 check = "person"

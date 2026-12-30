@@ -575,3 +575,6 @@ fn authorization_audit_projects_actual_capability_and_identity() {
         assert_eq!(validate(row), Err(InvalidResourceAudit), "{identity}");
     }
 }
+
+#[path = "boundary_cases/connection_scope.rs"]
+mod connection_scope_cases;
