@@ -8,7 +8,8 @@ use crate::{revocations::ExecutionResult, rules::erasure_attribution};
 
 pub use crate::rules::{
     erasure_effect, erasure_effects_complete, erasure_family_count_matches, erasure_family_scan,
-    matches_erasure_actor, member_erasure, owns_erasure_sandbox, same_erasure_scope, ErasureEffect,
+    erasure_member_generation, erasure_operation_observed, matches_erasure_actor, member_erasure,
+    owns_erasure_sandbox, same_erasure_scope, ErasureEffect, ErasureMemberGeneration,
     FamilyErasureScan, MemberErasure, RetainedErasureKeys,
 };
 

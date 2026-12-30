@@ -135,6 +135,28 @@ pub open spec fn erasure_family_count_result(
     out <==> current == recorded || (!grant_is_open && current < recorded)
 }
 
+pub open spec fn erasure_member_generation_result(
+    member: &GrantFamilyKey, control: &GrantFamilyKey, out: ErasureMemberGeneration,
+) -> bool {
+    let same_family = digest_text(&member.origin) == digest_text(&control.origin)
+        && opaque_id_text(&member.share_id) == opaque_id_text(&control.share_id);
+    let generation = number(member.generation);
+    let current = number(control.generation);
+    &&& (out is Foreign <==> !same_family || generation > current)
+    &&& (out is Earlier <==> same_family && generation < current)
+    &&& (out is Current <==> same_family && generation == current)
+}
+
+pub open spec fn erasure_operation_observed_result(
+    required: Option<&str>, operations: Seq<String>, out: bool,
+) -> bool {
+    out <==> match required {
+        None => true,
+        Some(id) => exists |index: int| 0 <= index < operations.len()
+            && (#[trigger] operations[index])@ == id@,
+    }
+}
+
 pub open spec fn discovery_sources_result(
     kind: DiscoveryKind, scope: &DiscoveryScope<'_>, out: Vec<DiscoverySource>,
 ) -> bool {

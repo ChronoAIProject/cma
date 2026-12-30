@@ -1,7 +1,8 @@
 use super::*;
 use cma_access::execution_erasure::{
     erasure_effect, erasure_effects_complete, erasure_family_count_matches, erasure_family_scan,
-    member_erasure, ErasureEffect, MemberErasure,
+    erasure_member_generation, erasure_operation_observed, member_erasure, ErasureEffect,
+    ErasureMemberGeneration, MemberErasure,
 };
 use mongodb::{Collection, Database};
 use std::collections::{BTreeMap, BTreeSet};
@@ -298,7 +299,7 @@ impl Removal<'_> {
         Ok(deleted)
     }
 
-    // formal: open — erasure_family_scan and erasure_family_count_matches prove the bounds. The MongoDB cohort traversal and barrier membership checks remain open.
+    // formal: open — erasure_family_scan, erasure_member_generation, erasure_operation_observed and erasure_family_count_matches prove the row decisions. The ordered MongoDB reads and settlement checks remain open.
     async fn family_members(
         &self,
         control: &GrantControlV1,
@@ -321,21 +322,22 @@ impl Removal<'_> {
             }
             let member = records::read_member(&row).map_err(invalid)?;
             let family = member.basis.family().ok_or(EraseError::Corrupt)?;
-            if family.origin != control.key.origin
-                || family.share_id != control.key.share_id
-                || family.generation > control.key.generation
-                || !same_scope(&read_attribution(&row)?, keys)
-                || member.barrier.as_ref().is_some_and(|barrier| {
-                    !operations
-                        .iter()
-                        .any(|id| id == barrier.request.revocation.operation_id.as_str())
-                })
+            let generation = erasure_member_generation(family, &control.key);
+            if generation == ErasureMemberGeneration::Foreign {
+                return Err(EraseError::Corrupt);
+            }
+            let barrier_operation = member
+                .barrier
+                .as_ref()
+                .map(|barrier| barrier.request.revocation.operation_id.as_str());
+            if !same_scope(&read_attribution(&row)?, keys)
+                || !erasure_operation_observed(barrier_operation, operations)
             {
                 return Err(EraseError::Corrupt);
             }
             self.require_settled_effects(&member, &row, session).await?;
             effect_count += u64::from(member.effect_count);
-            if family.generation == control.key.generation {
+            if generation == ErasureMemberGeneration::Current {
                 current_members += 1;
             }
             ids.push(member.registration.as_str().to_owned());
@@ -350,7 +352,7 @@ impl Removal<'_> {
         Ok((ids, effect_count))
     }
 
-    // formal: open — erasure_family_scan proves the bound. The MongoDB operation traversal and the required closing record check remain open.
+    // formal: open — erasure_family_scan and erasure_operation_observed prove the bounds and required closing operation. The traversal and per-row phase and attribution checks remain open.
     async fn family_operations(
         &self,
         control: &GrantControlV1,
@@ -379,10 +381,12 @@ impl Removal<'_> {
             }
             ids.push(operation.key.operation_id.as_str().to_owned());
         }
-        if let GrantStateV1::Closed { operation } = &control.state {
-            if !ids.iter().any(|id| id == operation.as_str()) {
-                return Err(EraseError::Corrupt);
-            }
+        let closing_operation = match &control.state {
+            GrantStateV1::Closed { operation } => Some(operation.as_str()),
+            _ => None,
+        };
+        if !erasure_operation_observed(closing_operation, &ids) {
+            return Err(EraseError::Corrupt);
         }
         Ok(ids)
     }

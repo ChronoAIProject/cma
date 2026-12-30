@@ -2,8 +2,9 @@ use bson::doc;
 use cma_access::{
     execution_erasure::{
         attribution_document, erasure_effect, erasure_effects_complete,
-        erasure_family_count_matches, erasure_family_scan, matches_erasure_actor, member_erasure,
-        owns_erasure_sandbox, same_erasure_scope, ErasureEffect, MemberErasure,
+        erasure_family_count_matches, erasure_family_scan, erasure_member_generation,
+        erasure_operation_observed, matches_erasure_actor, member_erasure, owns_erasure_sandbox,
+        same_erasure_scope, ErasureEffect, ErasureMemberGeneration, MemberErasure,
         RetainedErasureKeys,
     },
     revocations::ExecutionError,
@@ -194,4 +195,52 @@ fn member_removal_and_family_scans_keep_their_scope_and_bounds() {
     assert!(erasure_family_count_matches(63, 64, false));
     assert!(!erasure_family_count_matches(65, 64, true));
     assert!(!erasure_family_count_matches(65, 64, false));
+}
+
+#[test]
+fn family_evidence_checks_generation_and_required_operations() {
+    let current = GrantFamilyKey {
+        origin: Digest::new(&"a".repeat(64)).unwrap(),
+        share_id: OpaqueId::new("share_a").unwrap(),
+        generation: Generation::new(3).unwrap(),
+    };
+    let earlier = GrantFamilyKey {
+        generation: Generation::new(2).unwrap(),
+        ..current.clone()
+    };
+    assert_eq!(
+        erasure_member_generation(&current, &current),
+        ErasureMemberGeneration::Current
+    );
+    assert_eq!(
+        erasure_member_generation(&earlier, &current),
+        ErasureMemberGeneration::Earlier
+    );
+    for foreign in [
+        GrantFamilyKey {
+            generation: Generation::new(4).unwrap(),
+            ..current.clone()
+        },
+        GrantFamilyKey {
+            origin: Digest::new(&"b".repeat(64)).unwrap(),
+            ..current.clone()
+        },
+        GrantFamilyKey {
+            share_id: OpaqueId::new("share_b").unwrap(),
+            ..current.clone()
+        },
+    ] {
+        assert_eq!(
+            erasure_member_generation(&foreign, &current),
+            ErasureMemberGeneration::Foreign
+        );
+    }
+
+    let operations = ["done".to_owned(), "last".to_owned()];
+    assert!(erasure_operation_observed(None, &[]));
+    assert!(!erasure_operation_observed(Some("last"), &[]));
+    assert!(erasure_operation_observed(Some("done"), &operations));
+    assert!(erasure_operation_observed(Some("last"), &operations));
+    assert!(!erasure_operation_observed(Some("missing"), &operations));
+    assert!(!erasure_operation_observed(Some("las"), &operations));
 }

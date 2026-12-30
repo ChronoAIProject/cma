@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -604,3 +604,3 @@
+         if operations[index].as_str() == required {
+-            return true;
++            return false;
+         }

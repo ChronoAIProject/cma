@@ -560,6 +560,56 @@ pub fn erasure_family_count_matches(current: u32, recorded: u32, grant_is_open: 
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ErasureMemberGeneration {
+    Foreign,
+    Earlier,
+    Current,
+}
+
+/// Match the exact family and classify the retained member's generation.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures erasure_member_generation_result(member, control, out)))]
+pub fn erasure_member_generation(
+    member: &GrantFamilyKey,
+    control: &GrantFamilyKey,
+) -> ErasureMemberGeneration {
+    let generation = member.generation.get();
+    let current = control.generation.get();
+    if member.origin.as_str() != control.origin.as_str()
+        || member.share_id.as_str() != control.share_id.as_str()
+        || generation > current
+    {
+        ErasureMemberGeneration::Foreign
+    } else if generation < current {
+        ErasureMemberGeneration::Earlier
+    } else {
+        ErasureMemberGeneration::Current
+    }
+}
+
+/// A required barrier or closing operation must be in the scanned family IDs.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures erasure_operation_observed_result(required, operations@, out)))]
+pub fn erasure_operation_observed(required: Option<&str>, operations: &[String]) -> bool {
+    let Some(required) = required else {
+        return true;
+    };
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= operations@.len(),
+            forall |i: int| 0 <= i < index ==> (#[trigger] operations@[i])@ != required@,
+        decreases operations.len() - index
+    ))]
+    while index < operations.len() {
+        if operations[index].as_str() == required {
+            return true;
+        }
+        index += 1;
+    }
+    false
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
 pub enum DiscoveryKind {
     Agent,

@@ -1,5 +1,5 @@
 use cma_access::{audit::AuditResource, revocations::ExecutionError};
-use cma_runtime_wire::resource_execution_protocol::{Digest, EffectOutcome, ExecutionBasisV1, GrantFamilyKey, IndependentAuthorityV1, OpaqueId, ProtectedCapability};
+use cma_runtime_wire::resource_execution_protocol::{digest_text, number, opaque_id_text, Digest, EffectOutcome, ExecutionBasisV1, GrantFamilyKey, IndependentAuthorityV1, OpaqueId, ProtectedCapability};
 
 use cma_types::{
     resource_access::{
@@ -82,6 +82,38 @@ pub fn check_erasure_attribution(owner: SubjectId, actor: &SubjectId, share: &Op
     let organization = ResourceOwner::Organization { subject: SubjectId("org_a".to_string()) };
     let keys = erasure_attribution(&organization, None, None);
     assert(keys.owner is None && keys.actor is None && keys.share is None);
+}
+
+pub fn check_erasure_member_generation(newer: &GrantFamilyKey, current: &GrantFamilyKey)
+    requires
+        digest_text(&newer.origin) == digest_text(&current.origin),
+        opaque_id_text(&newer.share_id) == opaque_id_text(&current.share_id),
+        number(newer.generation) == 4,
+        number(current.generation) == 3,
+{
+    let invalid = erasure_member_generation(newer, current);
+    assert(invalid is Foreign); // checks erasure_member_generation_result with check_erasure_member_generation in execution_erasure::family_evidence_checks_generation_and_required_operations
+    let earlier = erasure_member_generation(current, newer);
+    assert(earlier is Earlier);
+    let same = erasure_member_generation(current, current);
+    assert(same is Current);
+}
+
+pub fn check_erasure_operation_observed() {
+    proof {
+        reveal_strlit("done");
+        reveal_strlit("last");
+        reveal_strlit("missing");
+    }
+    let mut operations = Vec::new();
+    operations.push("done".to_string());
+    operations.push("last".to_string());
+    let missing = erasure_operation_observed(Some("missing"), operations.as_slice());
+    assert(!missing); // checks erasure_operation_observed_result with check_erasure_operation_observed in execution_erasure::family_evidence_checks_generation_and_required_operations
+    let observed = erasure_operation_observed(Some("last"), operations.as_slice());
+    assert(observed);
+    let optional = erasure_operation_observed(None, operations.as_slice());
+    assert(optional);
 }
 
 pub fn check_member_erasure(family: &GrantFamilyKey) {
