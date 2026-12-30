@@ -2,4 +2,4 @@
 +++ b/src/unpublished_recovery_rules.rs
 @@ -96,1 +96,1 @@
 -    context_matches && bound_expiry >= original_expiry
-+    context_matches && bound_expiry >= original_expiry.saturating_sub(1)
++    context_matches && bound_expiry as i128 + 1 >= original_expiry as i128

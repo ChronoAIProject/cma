@@ -110,7 +110,14 @@ pub fn revive_custody_estimate(
     expiry: i64,
     deadline: i64,
 ) -> Option<i64> {
-    let now = sample.saturating_add(elapsed);
+    let sum = sample as i128 + elapsed as i128;
+    let now = if sum > i64::MAX as i128 {
+        i64::MAX
+    } else if sum < i64::MIN as i128 {
+        i64::MIN
+    } else {
+        sum as i64
+    };
     if now < expiry && now < deadline {
         Some(now)
     } else {
