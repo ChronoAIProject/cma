@@ -1284,6 +1284,11 @@ items = [
 check = "exports"
 text = "Qualify pending credential replacement, runtime delivery and rotation while the caller retains store and receiver custody."
 items = [
+    "worker::credential_policy",
+    "worker::credential_policy::CREDENTIAL_EXPIRY_MARGIN",
+    "worker::credential_policy::CREDENTIAL_ROTATION_AGE",
+    "worker::credential_policy::credential_rotation_at",
+    "worker::credential_policy::credential_valid_for_delivery",
     "worker::credential_rotation",
     "worker::credential_rotation::active_rotation_request",
     "worker::credential_rotation::credential_delivery_projection",
@@ -1291,7 +1296,9 @@ items = [
     "worker::credential_rules",
     "worker::credential_rules::credential_delivery",
     "worker::credential_rules::credential_revision",
+    "worker::credential_rules::credential_rotation_due",
     "worker::credential_rules::credential_scope",
+    "worker::credential_rules::managed_delivery_valid",
     "worker::credential_rules::pending_replacement",
     "worker::credential_rules::rotation_generation",
 ]

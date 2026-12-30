@@ -17,4 +17,15 @@ pub open spec fn credential_revision_rule(revision: u64, result: Option<u64>) ->
     (revision == u64::MAX && result.is_none())
         || (revision < u64::MAX && result.is_some() && result.unwrap() as int == revision as int + 1)
 }
+pub open spec fn managed_delivery_valid_rule(now: u64, expires: Option<u64>, margin: u64, result: bool) -> bool {
+    result == (expires.is_some() && expires.unwrap() as int > now as int + margin as int)
+}
+pub open spec fn credential_rotation_due_rule(issued: u64, expiration: u64, age: u64, margin: u64, result: Option<u64>) -> bool {
+    let age_due = issued as int + age as int;
+    let expiry_due = expiration as int - margin as int;
+    if age_due > u64::MAX || expiry_due < 0 { result.is_none() } else {
+        result.is_some() && result.unwrap() as int <= age_due && result.unwrap() as int <= expiry_due
+            && (result.unwrap() as int == age_due || result.unwrap() as int == expiry_due)
+    }
+}
 }

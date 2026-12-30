@@ -46,6 +46,7 @@ pub mod suggestions;
 pub mod titles;
 pub mod work_retry;
 pub mod worker {
+    pub mod credential_policy;
     pub mod credential_rotation;
     pub mod credential_rules;
     pub mod lifecycle {

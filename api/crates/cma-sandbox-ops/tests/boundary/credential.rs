@@ -115,3 +115,42 @@ fn credential_revision_rule() {
     assert_eq!(credential_revision(u64::MAX - 1), Some(u64::MAX));
     assert_eq!(credential_revision(u64::MAX), None);
 }
+
+#[test]
+fn managed_delivery_valid_rule() {
+    use cma_sandbox_ops::worker::credential_policy::credential_valid_for_delivery;
+    use std::time::{Duration, SystemTime};
+    let (mut sandbox, _) = super::runtime_authority_fixture();
+    let mut pending = sandbox.credential.current.clone().unwrap();
+    pending.expires_at = "2026-09-05T00:05:00Z".into();
+    sandbox.credential.pending = Some(pending);
+    let now = SystemTime::UNIX_EPOCH
+        + Duration::from_secs(layer2_core::seconds_from_rfc3339("2026-09-05T00:00:00Z").unwrap());
+    assert!(!credential_valid_for_delivery(&sandbox, now));
+    assert!(credential_valid_for_delivery(
+        &sandbox,
+        now - Duration::from_secs(1)
+    ));
+    assert!(!managed_delivery_valid(u64::MAX, Some(u64::MAX), 300));
+    assert!(!managed_delivery_valid(0, None, 300));
+}
+
+#[test]
+fn credential_rotation_due_rule() {
+    use cma_sandbox_ops::worker::credential_policy::credential_rotation_at;
+    use std::time::{Duration, SystemTime};
+    let (mut sandbox, _) = super::runtime_authority_fixture();
+    let issued = SystemTime::UNIX_EPOCH
+        + Duration::from_secs(layer2_core::seconds_from_rfc3339("2026-09-05T00:00:00Z").unwrap());
+    assert_eq!(
+        credential_rotation_at(&sandbox),
+        Some(issued + Duration::from_secs(43_200))
+    );
+    sandbox.credential.current.as_mut().unwrap().expires_at = "2026-09-05T00:06:00Z".into();
+    assert_eq!(
+        credential_rotation_at(&sandbox),
+        Some(issued + Duration::from_secs(60))
+    );
+    assert_eq!(credential_rotation_due(u64::MAX, 10, 1, 0), None);
+    assert_eq!(credential_rotation_due(0, 299, 10, 300), None);
+}

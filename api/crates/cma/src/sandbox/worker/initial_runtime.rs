@@ -184,11 +184,11 @@ pub(super) fn bootstrap_credential(
         if material.authority.grant_fingerprint != expected {
             return Err(PhaseBError::Fatal);
         }
-        if expiry
-            <= now
-                .as_secs()
-                .saturating_add(super::CREDENTIAL_EXPIRY_MARGIN.as_secs())
-        {
+        if !cma_sandbox_ops::worker::credential_rules::managed_delivery_valid(
+            now.as_secs(),
+            Some(expiry),
+            super::CREDENTIAL_EXPIRY_MARGIN.as_secs(),
+        ) {
             return Err(PhaseBError::CreateCredentialExpiry);
         }
     }

@@ -59,3 +59,26 @@ pub fn rotation_generation(generation: u64) -> Option<u64> {
 pub fn credential_revision(revision: u64) -> Option<u64> {
     revision.checked_add(1)
 }
+
+// Rule — A managed pending credential must expire strictly after the current clock plus the required margin.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures managed_delivery_valid_rule(now, expires, margin, result)))]
+pub fn managed_delivery_valid(now: u64, expires: Option<u64>, margin: u64) -> bool {
+    match expires {
+        Some(expiry) => expiry > now.saturating_add(margin),
+        None => false,
+    }
+}
+
+// Rule — Rotate at the earlier of maximum age or expiry minus margin, refusing any unrepresentable timestamp.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures credential_rotation_due_rule(issued, expiration, age, margin, result)))]
+pub fn credential_rotation_due(issued: u64, expiration: u64, age: u64, margin: u64) -> Option<u64> {
+    let age_due = match issued.checked_add(age) {
+        Some(value) => value,
+        None => return None,
+    };
+    let expiry_due = match expiration.checked_sub(margin) {
+        Some(value) => value,
+        None => return None,
+    };
+    Some(age_due.min(expiry_due))
+}

@@ -56,8 +56,9 @@ pub(in crate::sandbox) use scheduling::receiver_authority::{
 mod startup_hold;
 mod support;
 
-pub(crate) const CREDENTIAL_ROTATION_AGE: Duration = Duration::from_secs(12 * 60 * 60);
-pub(crate) const CREDENTIAL_EXPIRY_MARGIN: Duration = Duration::from_secs(5 * 60);
+pub(crate) use cma_sandbox_ops::worker::credential_policy::{
+    CREDENTIAL_EXPIRY_MARGIN, CREDENTIAL_ROTATION_AGE,
+};
 const DEFAULT_LEASE: Duration = Duration::from_secs(15 * 60);
 const DEFAULT_RETRY: Duration = Duration::from_secs(30);
 const WORK_BATCH_SIZE: u16 = 50;

@@ -41,4 +41,20 @@ pub fn check_credential_revision_rule(revision: u64) {
     let refused = credential_revision(u64::MAX);
     assert(refused.is_none()); // checks credential_revision_rule with check_credential_revision_rule in credential::credential_revision_rule
 }
+pub fn check_managed_delivery_valid_rule(now: u64, expiry: u64, margin: u64) {
+    let allowed = managed_delivery_valid(now, Some(expiry), margin);
+    assert(allowed ==> expiry as int > now as int + margin as int);
+    let allowed = managed_delivery_valid(100, Some(401), 300);
+    assert(allowed);
+    let expired = managed_delivery_valid(100, Some(400), 300);
+    assert(!expired); // checks managed_delivery_valid_rule with check_managed_delivery_valid_rule in credential::managed_delivery_valid_rule
+}
+pub fn check_credential_rotation_due_rule(issued: u64, expiry: u64, age: u64, margin: u64) {
+    let due = credential_rotation_due(issued, expiry, age, margin);
+    assert(due.is_some() ==> due.unwrap() as int <= issued as int + age as int);
+    let expiry_first = credential_rotation_due(100, 410, 400, 300);
+    assert(expiry_first == Some(110)); // checks credential_rotation_due_rule with check_credential_rotation_due_rule in credential::credential_rotation_due_rule
+    let invalid = credential_rotation_due(100, 299, 400, 300);
+    assert(invalid.is_none());
+}
 }
