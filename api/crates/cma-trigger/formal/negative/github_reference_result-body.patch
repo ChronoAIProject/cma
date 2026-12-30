@@ -1,0 +1,8 @@
+--- a/src/nyxid/github/repository_rules.rs
++++ b/src/nyxid/github/repository_rules.rs
+@@ -55,3 +55,4 @@
+     let selected = match (pinned, requested) {
+-        (Some(pin), _) => pin,
++        (Some(_), Some(reference)) => reference,
++        (Some(pin), None) => pin,
+         (None, Some(reference)) => reference,

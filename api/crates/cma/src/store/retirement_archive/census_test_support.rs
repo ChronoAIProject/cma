@@ -105,7 +105,9 @@ pub(in crate::store::retirement_archive::tests) async fn prepare_document_source
         access.requester.sandbox_id.as_str(),
     )
     .await;
-    let documents = Arc::new(crate::document_artifacts::document_store(database));
+    let documents = Arc::new(crate::composition::document_persistence::document_store(
+        database,
+    ));
     let blobs = Arc::new(memory::MemoryDocumentBlobs::default());
     let service = DocumentService::new(documents, blobs.clone());
     let owner = Caller::new(

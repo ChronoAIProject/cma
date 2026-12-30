@@ -1,7 +1,17 @@
 use cma_trigger::rules::*;
 use vstd::prelude::*;
+use vstd::string::StringSliceAdditionalSpecFns;
 
 mod authority_client;
+mod github_client;
+mod github_inventory_client;
+mod github_repository_client;
+mod github_choices_client;
+mod github_verification_client;
+mod github_recorded_scope_client;
+mod nyxid_requirements_client;
+mod nyxid_handoff_client;
+mod nyxid_requestable_client;
 
 verus! {
 
@@ -1227,6 +1237,396 @@ pub fn check_guild_approval_overdue() {
     assert(!reversed);
     let zero = guild_approval_overdue(39, 40, 0);
     assert(zero);
+}
+
+pub fn check_nyxid_service_rank(source: NyxidCredentialSource) {
+    let denied = nyxid_service_rank(NyxidCredentialSource::OrganizationDenied, true);
+    assert(denied == 6); // checks nyxid_service_rank_result with check_nyxid_service_rank in provider_rank_orders_all_sources
+    let active = nyxid_service_rank(NyxidCredentialSource::Personal, true);
+    assert(active == 0);
+    let organization = nyxid_service_rank(NyxidCredentialSource::OrganizationAllowed, false);
+    assert(organization == 4);
+    let rank = nyxid_service_rank(source, true);
+    assert((rank < 3) == !(source is OrganizationDenied));
+}
+
+pub fn check_nyxid_user_service_rows() {
+    let bounded = nyxid_user_service_rows_allowed(1000);
+    assert(bounded); // checks nyxid_user_service_rows_result with check_nyxid_user_service_rows in provider_listing_aliases_and_exact_row_limit
+    let oversized = nyxid_user_service_rows_allowed(1001);
+    assert(!oversized);
+}
+
+pub fn check_nyxid_path_prefix() {
+    let exact = nyxid_path_prefix(b"/api", b"/api");
+    assert(exact); // checks nyxid_path_prefix_result with check_nyxid_path_prefix in provider_path_prefix_compares_each_byte
+    let trailing = nyxid_path_prefix(&[1u8,2,3], &[1u8,2]);
+    assert(trailing);
+    let short = nyxid_path_prefix(b"/ap", b"/api");
+    assert(!short);
+    let wrong = nyxid_path_prefix(&[1u8,3], &[1u8,2]);
+    assert(!wrong);
+}
+
+pub fn check_nyxid_retry_endpoint() {
+    let post = nyxid_retry_endpoint(false, b"/api/v1/user-services");
+    assert(post is None); // checks nyxid_retry_endpoint_result with check_nyxid_retry_endpoint in provider_retry_requires_get_and_an_exact_endpoint
+    let services = nyxid_retry_endpoint(true, b"/api/v1/user-services");
+    assert(services == Some("user_services"));
+    let key: &[u8] = &[b'/', b'a', b'p', b'i', b'/', b'v', b'1', b'/', b'k', b'e', b'y', b's', b'/', b'a'];
+    assert(key@.subrange(0,13) =~= seq![b'/', b'a', b'p', b'i', b'/', b'v', b'1', b'/', b'k', b'e', b'y', b's', b'/']);
+    assert(key@[13] == b'a');
+    let credential = nyxid_retry_endpoint(true, key);
+    assert(credential == Some("credential"));
+    let nested_path: &[u8] = &[b'/', b'a', b'p', b'i', b'/', b'v', b'1', b'/', b'k', b'e', b'y', b's', b'/', b'a', b'/', b'b'];
+    assert(nested_path@[14] == b'/');
+    let nested = nyxid_retry_endpoint(true, nested_path);
+    assert(nested is None);
+}
+
+pub fn check_nyxid_http_status() {
+    let ordinary = nyxid_http_status(404, false);
+    assert(ordinary is Refused); // checks nyxid_http_status_result with check_nyxid_http_status in provider_transport_classifies_status_and_opt_in_missing
+    let missing = nyxid_http_status(404, true);
+    assert(missing is NotFound);
+    let success = nyxid_http_status(299, false);
+    assert(success is Success);
+    let retry = nyxid_http_status(425, false);
+    assert(retry is Unavailable);
+}
+
+pub fn check_nyxid_credential(
+    id: &str,
+    slug: &str,
+    value: NyxidCredentialObservation<'_>,
+) {
+    let denied = nyxid_credential_decision(id, slug, true, value);
+    assert(value.id@ == id@ && value.slug@ != slug@ ==> denied is Malformed);
+    let exact = NyxidCredentialObservation {
+        id: "key", slug: "api-github", source: NyxidCredentialSource::Personal,
+        active: true, missing: false, connected: true, status: "active",
+        connection_status: None, node_id: None, node_status: None, credential_type: None,
+    };
+    let capability = nyxid_credential_decision("key", "api-github", true, exact);
+    assert(capability is ReadGitHub);
+    let refused = nyxid_credential_decision("other", "api-github", true, exact);
+    assert(refused is Malformed); // checks nyxid_credential_result with check_nyxid_credential in provider_credential_binding_and_readiness_precedence
+    let direct = nyxid_credential_decision("key", "api-github", false, exact);
+    assert(direct is Satisfied);
+}
+
+pub fn check_nyxid_readiness_row() {
+    let slug = "api-github";
+    let revision = "nyxid-assistant-readiness.v1";
+    let duplicate = [(slug, "connected"), (slug, "expired")];
+    assert(duplicate@[0].0 == slug && duplicate@[1].0 == slug);
+    let denied = nyxid_readiness_row(revision, slug, &duplicate);
+    assert(denied is None); // checks nyxid_readiness_row_result with check_nyxid_readiness_row in provider_credential_binding_and_readiness_precedence
+    let one = [(slug, "connected")];
+    assert(one@[0].0 == slug && one@[0].1 == "connected");
+    assert(nyxid_readiness_single(slug, one@, 1, 0));
+    let accepted = nyxid_readiness_row(revision, slug, &one);
+    assert(accepted == Some("connected"));
+}
+
+pub fn check_nyxid_readiness_state() {
+    let connected = nyxid_readiness_state("connected");
+    assert(connected is Satisfied);
+    let verifying = nyxid_readiness_state("verifying");
+    assert(verifying is Missing); // checks nyxid_readiness_state_result with check_nyxid_readiness_state in provider_credential_binding_and_readiness_precedence
+    let expired = nyxid_readiness_state("expired");
+    assert(expired is Missing);
+    let unclassified = nyxid_readiness_state("new-provider-state");
+    assert(unclassified is Unknown);
+}
+
+pub fn check_nyxid_select_service() {
+    let slug = "service";
+    let better = NyxidServiceRowView { id: "a", slug, rank: 0 };
+    let exact = NyxidServiceRowView { id: slug, slug: "other", rank: 6 };
+    let duplicates = [exact, better, exact];
+    assert(duplicates@[0].id@ == slug@ && duplicates@[2].id@ == slug@);
+    assert(exists|j:int,k:int| 0 <= j < k < duplicates@.len()
+        && (#[trigger] duplicates@[j]).id@ == slug@ && (#[trigger] duplicates@[k]).id@ == slug@);
+    let denied = nyxid_select_service(slug, &duplicates);
+    assert(denied is AmbiguousExactId); // checks nyxid_select_service_result with check_nyxid_select_service in provider_selector_preserves_exact_ids_and_credential_preference
+    let exact_first = [better, exact];
+    assert("a"@ != "service"@) by(compute);
+    assert(nyxid_exact_single(slug, exact_first@, 2, 1));
+    let selected = nyxid_select_service(slug, &exact_first);
+    assert(selected == NyxidServiceSelection::Selected(1));
+
+}
+
+pub fn check_nyxid_rank_tie(service: &str, rows: &[NyxidServiceRowView<'_>])
+    requires rows@.len() == 3,
+        forall|i:int| 0 <= i < 3 ==> (#[trigger] rows@[i]).id@ != service@ && rows@[i].slug@ == service@,
+        rows@[0].rank == rows@[1].rank && rows@[1].rank == rows@[2].rank,
+        discovery_lex_less(rows@[1].id.spec_bytes(),rows@[0].id.spec_bytes()),
+        rows@[2].id.spec_bytes() =~= rows@[1].id.spec_bytes(),
+{
+    proof {
+        nyxid_lex_order(rows@[1].id.spec_bytes(),rows@[0].id.spec_bytes(),rows@[0].id.spec_bytes());
+        assert(nyxid_best_slug(service,rows@,3,1)) by {
+            assert forall|i:int| 0 <= i < 3 implies
+                !nyxid_row_precedes(#[trigger] rows@[i],rows@[1])
+                    && (i < 1 ==> nyxid_row_precedes(rows@[1],rows@[i])) by {
+                if i == 0 {} else if i == 1 {} else { assert(i == 2); }
+            }
+        }
+    }
+    let selected = nyxid_select_service(service,rows);
+    assert(selected == NyxidServiceSelection::Selected(1));
+}
+
+pub fn check_nyxid_select_catalog_service() {
+    let id = "catalog";
+    let rows = [Some(id), None, Some(id)];
+    assert(rows@[0] == Some(id) && rows@[2] == Some(id));
+    assert forall|i:int| 0 <= i < 3 implies !(#[trigger] nyxid_catalog_single(id, rows@, 3, i)) by {
+        if i == 0 {
+            assert(nyxid_optional_text(rows@[2], id));
+        } else {
+            assert(nyxid_optional_text(rows@[0], id));
+        }
+    }
+    let repeated = nyxid_select_catalog_service(id, &rows);
+    assert(repeated is None); // checks nyxid_select_catalog_result with check_nyxid_select_catalog_service in provider_selector_preserves_exact_ids_and_credential_preference
+    let one = [None, Some(id)];
+    assert(nyxid_catalog_single(id, one@, 2, 1));
+    assert(exists|i:int| #[trigger] nyxid_catalog_single(id, one@, one@.len() as int, i)) by {
+        assert(one@.len() == 2);
+    }
+    let selected = nyxid_select_catalog_service(id, &one);
+    assert(selected == Some(1));
+}
+
+pub fn check_nyxid_has_catalog_slug(service: &str, alias: Option<&str>) {
+    let absent = nyxid_has_catalog_slug(false, Some("alias"), "alias");
+    assert(!absent); // checks nyxid_has_catalog_slug_result with check_nyxid_has_catalog_slug in provider_selector_pins_ties_aliases_and_row_states
+    let bound = nyxid_has_catalog_slug(true, Some("alias"), "alias");
+    assert(bound);
+    let lookup = nyxid_has_catalog_slug(true, alias, service);
+    assert(lookup ==> alias is Some && (alias->0)@ == service@);
+}
+
+pub fn check_nyxid_row_requirement(source: NyxidCredentialSource, active: Option<bool>) {
+    let denied = nyxid_row_requirement_state(NyxidCredentialSource::OrganizationDenied, Some(true));
+    assert(denied is Unknown); // checks nyxid_row_requirement_result with check_nyxid_row_requirement in provider_selector_pins_ties_aliases_and_row_states
+    let allowed = nyxid_row_requirement_state(NyxidCredentialSource::Personal, Some(true));
+    assert(allowed is Satisfied);
+    let state = nyxid_row_requirement_state(source, active);
+    assert(active == Some(false) && !(source is OrganizationDenied) ==> state is Inactive);
+}
+
+pub fn check_nyxid_listing_requirement() {
+    let ambiguous = nyxid_listing_requirement_state(NyxidServiceSelection::AmbiguousExactId, Some(NyxidRequirement::Satisfied));
+    assert(ambiguous is Unknown); // checks nyxid_listing_requirement_result with check_nyxid_listing_requirement in provider_selector_preserves_exact_ids_and_credential_preference
+    let empty = nyxid_listing_requirement_state(NyxidServiceSelection::NoMatch, None);
+    assert(empty is Missing);
+    let matched = nyxid_listing_requirement_state(NyxidServiceSelection::Selected(2), Some(NyxidRequirement::Inactive));
+    assert(matched is Inactive);
+}
+
+pub fn check_nyxid_matching_service_indices() {
+    let service = "service";
+    let rows = [("other", service), (service, "other"), (service, "third")];
+    assert("other"@ != "service"@) by(compute);
+    assert(rows@[1].0@ == service@ && rows@[2].0@ == service@);
+    let exact = nyxid_matching_service_indices(service, &rows);
+    assert(exact@.len() > 0 && forall|i:int| 0 <= i < exact@.len() ==> #[trigger] exact@[i] != 0); // checks nyxid_matching_services_result with check_nyxid_matching_service_indices in provider_selector_pins_ties_aliases_and_row_states
+    let only_slug = [("other", service)];
+    assert forall|i:int| 0 <= i < 1 implies (#[trigger] only_slug@[i]).0@ != service@ by {
+        assert(i == 0);
+    }
+    assert(only_slug@[0].1@ == service@);
+    let slug = nyxid_matching_service_indices(service, &only_slug);
+    proof {
+        assert(exists|i:int| 0 <= i < slug@.len() && #[trigger] slug@[i] == 0usize);
+        assert(slug@.len() >= 1);
+        assert(slug@[0] == 0);
+        if slug@.len() > 1 {
+            assert(slug@[1] == 0);
+            assert(slug@[0] < slug@[1]);
+        }
+        assert(slug@.len() == 1);
+    }
+    assert(slug@ =~= seq![0usize]);
+}
+
+pub fn check_nyxid_source_allowed(source: NyxidCredentialSource) {
+    let denied = nyxid_source_allowed(NyxidCredentialSource::OrganizationDenied);
+    assert(!denied); // checks nyxid_source_allowed_result with check_nyxid_source_allowed in provider_selector_pins_ties_aliases_and_row_states
+    let allowed = nyxid_source_allowed(NyxidCredentialSource::OrganizationAllowed);
+    assert(allowed);
+    let actual = nyxid_source_allowed(source);
+    assert((source is Personal || source is Unspecified) ==> actual);
+}
+
+fn connect_token_bytes(last: u8) -> (token: Vec<u8>)
+    ensures token@.len() == 72,
+        forall|i:int| 0 <= i < 8 ==> #[trigger] token@[i] == seq![b'n',b'y',b'x',b'_',b'c',b'l',b'k',b'_'][i],
+        forall|i:int| 8 <= i < 71 ==> #[trigger] token@[i] == b'a',
+        token@[71] == last,
+{
+    let prefix = [b'n',b'y',b'x',b'_',b'c',b'l',b'k',b'_'];
+    let digits = [b'a'; 63];
+    assert(prefix@ =~= seq![b'n',b'y',b'x',b'_',b'c',b'l',b'k',b'_']);
+    assert(forall|j:int| 0 <= j < 63 ==> #[trigger] digits@[j] == b'a');
+    let mut token = Vec::new();
+    token.extend_from_slice(&prefix);
+    token.extend_from_slice(&digits);
+    token.push(last);
+    assert(token@ =~= prefix@ + digits@ + seq![last]);
+    assert forall|i:int| 0 <= i < 8 implies #[trigger] token@[i] == prefix@[i] by {
+        assert(token@[i] == (prefix@ + digits@ + seq![last])[i]);
+    }
+    assert forall|i:int| 8 <= i < 71 implies #[trigger] token@[i] == b'a' by {
+        assert(token@[i] == digits@[i - 8]);
+    }
+    token
+}
+
+pub fn check_nyxid_valid_connect_token() {
+    let bad = connect_token_bytes(b'g');
+    let rejected = nyxid_valid_connect_token(&bad);
+    assert(!rejected); // checks nyxid_connect_token_result with check_nyxid_valid_connect_token in provider_link_grammar_and_origin_reject_noncanonical_observations
+    let valid = connect_token_bytes(b'a');
+    let accepted = nyxid_valid_connect_token(&valid);
+    assert(accepted);
+}
+
+pub fn check_nyxid_valid_connect_segments(token: &[u8]) {
+    let nested: [&[u8]; 3] = [b"connect", token, b"extra"];
+    let rejected = nyxid_valid_connect_segments(&nested);
+    assert(!rejected); // checks nyxid_connect_segments_result with check_nyxid_valid_connect_segments in provider_link_grammar_and_origin_reject_noncanonical_observations
+    let valid = connect_token_bytes(b'a');
+    let bytes: &[u8] = &valid;
+    let segments: [&[u8]; 2] = [b"connect", bytes];
+    assert(segments@[0]@ =~= b"connect"@ && segments@[1] == bytes);
+    let accepted = nyxid_valid_connect_segments(&segments);
+    assert(accepted);
+}
+
+pub fn check_nyxid_valid_provider_id(values: &[char], bytes: usize) {
+    let invalid = ['a', '\u{7f}', 'b'];
+    assert(invalid@[1] as u32 == 127);
+    assert(!nyxid_id_scalar(invalid@,1));
+    assert(exists|i:int| 0 <= i < invalid@.len() && !(#[trigger] nyxid_id_scalar(invalid@,i)));
+    let rejected = nyxid_valid_provider_id(&invalid, 3);
+    assert(!rejected); // checks nyxid_provider_id_result with check_nyxid_valid_provider_id in provider_id_and_connected_evidence_keep_unicode_and_byte_limits
+    let valid = ['é'];
+    assert(valid@[0] == 'é');
+    let accepted = nyxid_valid_provider_id(&valid, 2);
+    assert(accepted);
+    let actual = nyxid_valid_provider_id(values, bytes);
+    assert(actual ==> 0 < bytes <= 256);
+}
+
+pub fn check_nyxid_connected_service() {
+    let id = ['a'];
+    let blank = ['\u{a0}'];
+    assert(id@[0] == 'a' && blank@[0] == '\u{a0}');
+    let rejected = nyxid_connected_service_valid(&id, 1, &blank);
+    assert(!rejected); // checks nyxid_connected_service_result with check_nyxid_connected_service in provider_id_and_connected_evidence_keep_unicode_and_byte_limits
+    let accepted = nyxid_connected_service_valid(&id, 1, &id);
+    assert(accepted);
+}
+
+pub fn check_nyxid_browser_origin(observed: NyxidBrowserOrigin<'_>, input: &str) {
+    let canonical = "https://a.test";
+    let origin = NyxidBrowserOrigin {
+        scheme: "https", has_host: true, username: "", has_password: false,
+        path: "/", has_query: false, has_fragment: false, serialized: canonical,
+    };
+    proof { reveal_strlit(""); }
+    assert(""@ =~= Seq::<char>::empty());
+    assert(origin.username@.len() == 0 && origin.scheme@ == "https"@ && origin.path@ == "/"@);
+    assert(origin.serialized@ == canonical@);
+    let accepted = nyxid_valid_browser_origin(canonical, origin);
+    assert(accepted);
+    assert("https://a.test/"@ != "https://a.test"@) by(compute);
+    let alias = nyxid_valid_browser_origin("https://a.test/", origin);
+    assert(!alias); // checks nyxid_browser_origin_result with check_nyxid_browser_origin in provider_link_grammar_and_origin_reject_noncanonical_observations
+    let value = nyxid_valid_browser_origin(input, observed);
+    assert(value ==> observed.scheme@ == "https"@ && !observed.has_query && !observed.has_fragment);
+}
+
+pub fn check_nyxid_timestamp(millis: i64, canonical_ok: bool) {
+    let negative = nyxid_timestamp_usable(-1, true);
+    assert(!negative); // checks nyxid_timestamp_result with check_nyxid_timestamp in provider_origin_timestamp_and_connect_path_keep_exact_boundary
+    let epoch = nyxid_timestamp_usable(0, true);
+    assert(epoch);
+    let value = nyxid_timestamp_usable(millis, canonical_ok);
+    assert(value ==> canonical_ok);
+}
+
+pub fn check_nyxid_body_failure() {
+    let oversized = nyxid_body_failure(true, 1u8, 2u8);
+    assert(oversized == 1); // checks nyxid_body_failure_result with check_nyxid_body_failure in provider_decode_preserves_limit_and_read_refusals
+    let interrupted = nyxid_body_failure(false, 1u8, 2u8);
+    assert(interrupted == 2);
+}
+
+pub fn check_nyxid_catalog_route() {
+    let inactive = nyxid_catalog_route(Some("canonical"), Some(false));
+    assert(inactive is None); // checks nyxid_catalog_route_result with check_nyxid_catalog_route in catalog_projection_preserves_active_routes_and_exact_repairs
+    assert("canonical"@.len() > 0) by(compute);
+    let valid = nyxid_catalog_route(Some("canonical"), Some(true));
+    assert(valid == Some("canonical"));
+    let no_id = nyxid_catalog_route(None, Some(true));
+    assert(no_id is None);
+}
+
+pub fn check_nyxid_catalog_keys() {
+    let slug = "slug";
+    let duplicate = [slug, slug];
+    assert(duplicate@[0] == slug && duplicate@[1] == slug);
+    assert(duplicate@[0]@ == duplicate@[1]@);
+    assert(exists|left:int,right:int| 0 <= left < right < duplicate@.len()
+        && (#[trigger] duplicate@[left])@ == (#[trigger] duplicate@[right])@);
+    assert(nyxid_catalog_keys_grouped(duplicate@));
+    let wrong = nyxid_catalog_keys_unique(&duplicate);
+    assert(!wrong); // checks nyxid_catalog_keys_result with check_nyxid_catalog_keys in catalog_projection_preserves_active_routes_and_exact_repairs
+    let one = [slug];
+    assert(nyxid_catalog_keys_grouped(one@));
+    let valid = nyxid_catalog_keys_unique(&one);
+    assert(valid);
+}
+
+pub fn check_nyxid_catalog_text() {
+    let edge: [char;2] = ['x', ' '];
+    assert(edge@[0] == 'x' && edge@[1] == ' ');
+    assert(launch_whitespace(32));
+    assert(!nyxid_catalog_scalar(edge@,1,true));
+    assert(exists|i:int| 0 <= i < edge@.len() && !(#[trigger] nyxid_catalog_scalar(edge@,i,true)));
+    let slug = nyxid_catalog_text(&edge, 2, 128, true);
+    assert(!slug); // checks nyxid_catalog_text_result with check_nyxid_catalog_text in catalog_projection_preserves_active_routes_and_exact_repairs
+    assert forall|j:int| 0 <= j < 2 implies 32 <= (#[trigger] edge@[j]) as u32 <= 126 by {
+        if j == 0 {} else { assert(j == 1); }
+    }
+    assert(!launch_whitespace(edge@[0] as u32));
+    assert(launch_text_has_nonblank(&edge));
+    assert forall|j:int| 0 <= j < 2 implies #[trigger] nyxid_catalog_scalar(edge@, j, false) by {
+        if j == 0 {} else { assert(j == 1); }
+    }
+    let name = nyxid_catalog_text(&edge, 2, 256, false);
+    assert(name);
+    let one: [char;1] = ['é'];
+    let oversized = nyxid_catalog_text(&one, 2, 1, false);
+    assert(!oversized);
+}
+
+pub fn check_nyxid_catalog_guidance() {
+    let repaired = nyxid_catalog_guidance(Some("key"), "slug", None, Some(true), Some("http"));
+    assert(repaired.setup == NyxidCatalogSetup::Repair("key")); // checks nyxid_catalog_guidance_result with check_nyxid_catalog_guidance in catalog_projection_preserves_active_routes_and_exact_repairs
+    assert(repaired.display == Some("slug"));
+    let hosted = nyxid_catalog_guidance(None, "slug", Some("Name"), Some(true), Some("http"));
+    assert(hosted.setup is Hosted);
+    assert(hosted.display == Some("Name"));
+    let inactive = nyxid_catalog_guidance(None, "slug", Some("Name"), Some(false), Some("ssh"));
+    assert(inactive.setup is Unknown);
+    assert(inactive.display == Some("Name"));
 }
 
 }

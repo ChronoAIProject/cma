@@ -1,0 +1,7 @@
+--- a/src/agent_artifact_envelope_spec.rs
++++ b/src/agent_artifact_envelope_spec.rs
+@@ -7,3 +7,3 @@
+     let equal_fields = (observed.artifact_id, observed.agent_id, observed.binding, observed.schema_version);
+-    result == if equal_fields == (true, true, true, true) { Ok(()) } else { Err(DocumentError::Corrupt) }
++    equal_fields != (true, true, true, true) ==> result == Err(DocumentError::Corrupt)
+ }

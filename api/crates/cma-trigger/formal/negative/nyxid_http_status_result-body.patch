@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2654,3 +2654,3 @@
+         NyxidHttpStatus::Success
+-    } else if missing_is_not_found && status == 404 {
++    } else if status == 404 {
+         NyxidHttpStatus::NotFound

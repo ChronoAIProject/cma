@@ -2901,6 +2901,11 @@ pub use transport_review::{
     storage_retry_status, storage_retry_transport, storage_scope, token_failed_refresh,
     token_next_generation, token_refresh_outcome, upload_digest_suffix, ObjectRoute, TokenRefresh,
 };
+mod quota_cli;
+pub use quota_cli::{
+    quota_cli_collection, quota_cli_database, quota_cli_plan, quota_cli_requested, QuotaCliAction,
+    QuotaCliPlan,
+};
 mod adapter_admission;
 pub use adapter_admission::{
     fenced_delete_request, maintenance_listing_request, storage_binding_request,

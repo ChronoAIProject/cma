@@ -1,0 +1,11 @@
+--- a/src/nyxid/github/verification_rules.rs
++++ b/src/nyxid/github/verification_rules.rs
+@@ -13,7 +13,7 @@
+     requested: Option<&'a str>,
+ ) -> Option<&'a str> {
+     match retained {
+-        Some(id) => Some(id),
++        Some(id) => match requested { Some(other) => Some(other), None => Some(id) },
+         None => requested,
+     }
+ }

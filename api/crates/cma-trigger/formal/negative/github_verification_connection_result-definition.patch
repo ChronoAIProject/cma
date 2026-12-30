@@ -1,0 +1,13 @@
+--- a/src/nyxid/github/verification_rules_spec.rs
++++ b/src/nyxid/github/verification_rules_spec.rs
+@@ -2,9 +2,9 @@
+
+ pub open spec fn github_verification_connection_result(retained: Option<&str>,requested: Option<&str>,
+     result: Option<&str>) -> bool {
+     &&& (result is Some) == (retained is Some || requested is Some)
+-    &&& retained is Some ==> result->0@ == retained->0@
++    &&& retained is Some && requested is None ==> result->0@ == retained->0@
+     &&& retained is None && requested is Some ==> result->0@ == requested->0@
+ }
+
+ pub open spec fn github_verification_scope_result(public_write: Option<bool>,catalog_valid: bool,

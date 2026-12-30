@@ -1,0 +1,13 @@
+--- a/src/nyxid/requestable_rules.rs
++++ b/src/nyxid/requestable_rules.rs
+@@ -30,9 +30,9 @@
+         if keys[index].is_empty() {
+             proof! {
+                 assert(exists|i:int| 0 <= i < keys@.len() && (#[trigger] keys@[i])@.len() == 0);
+             }
+-            return false;
++            return true;
+         }
+         index += 1;
+     }
+     true

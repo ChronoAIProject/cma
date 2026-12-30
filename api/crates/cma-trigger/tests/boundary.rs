@@ -4,6 +4,20 @@ use cma_trigger::rules::*;
 mod guild_share_cases;
 #[path = "launch_service_tests/main.rs"]
 mod launch_service_cases;
+#[path = "nyxid_github.rs"]
+mod nyxid_github_cases;
+#[path = "nyxid_github_recorded_scope.rs"]
+mod nyxid_github_recorded_scope_cases;
+#[path = "nyxid_github_verification.rs"]
+mod nyxid_github_verification_cases;
+#[path = "nyxid_handoff.rs"]
+mod nyxid_handoff_cases;
+#[path = "nyxid_protocol.rs"]
+mod nyxid_protocol_cases;
+#[path = "nyxid_requestable.rs"]
+mod nyxid_requestable_cases;
+#[path = "nyxid_requirements.rs"]
+mod nyxid_requirements_cases;
 #[path = "policy_tests.rs"]
 mod policy_cases;
 #[path = "service_connection_service_tests.rs"]

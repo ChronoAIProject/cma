@@ -1,0 +1,9 @@
+--- a/src/nyxid/github/inventory_rules_spec.rs
++++ b/src/nyxid/github/inventory_rules_spec.rs
+@@ -31,5 +31,4 @@
+         && github_same_text(status,"active") && github_same_text(connection,"active");
+-    &&& (result is Active) == enabled
++    &&& enabled ==> (result is Active)
+     &&& (result is Inactive) == (active == Some(false))
+-    &&& (result is Unknown) == (!enabled && active != Some(false))
+ }
