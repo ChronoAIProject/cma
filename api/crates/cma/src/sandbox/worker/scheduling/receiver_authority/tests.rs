@@ -515,6 +515,11 @@ async fn renewal_reads_only_the_three_live_grants_and_cached_proof_still_checks_
         initial_receiver: Arc::default(),
     };
     reads.lock().unwrap().clear();
+    assert!(scope
+        .renew_receiver(&claim, &pinned, Instant::now())
+        .await
+        .is_none());
+    assert!(reads.lock().unwrap().is_empty());
     let renewed = scope
         .renew_receiver(&claim, &pinned, pinned.valid_until)
         .await
