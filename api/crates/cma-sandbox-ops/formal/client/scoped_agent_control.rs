@@ -1,0 +1,84 @@
+use cma_sandbox_ops::agent_worker::scoped_control_rules::*;
+
+verus! {
+
+pub fn check_scoped_agent_control_claim_rule(current: AgentControlLineage<'_>, claim: AgentControlLineage<'_>, operation: AgentControlKind) {
+    let ghost current_owner = current.owner@;
+    let ghost claim_owner = claim.owner@;
+    let ghost current_workspace = current.workspace@;
+    let ghost claim_workspace = claim.workspace@;
+    let matches = scoped_agent_control_claim_matches(current, claim, operation);
+    assert(matches ==> current_owner == claim_owner && current_workspace == claim_workspace); // checks scoped_agent_control_claim_rule with check_scoped_agent_control_claim_rule in scoped_agent_control::control_claim_binds_original_lineage_and_intent
+    let exact = scoped_agent_control_claim_matches(
+        AgentControlLineage { owner: "owner", sandbox: "sandbox", workspace: "workspace", worktree: "tree", status: "stopping" },
+        AgentControlLineage { owner: "owner", sandbox: "sandbox", workspace: "workspace", worktree: "tree", status: "stopping" },
+        AgentControlKind::Stop,
+    );
+    assert(exact);
+    let moved = scoped_agent_control_claim_matches(
+        AgentControlLineage { owner: "other", sandbox: "sandbox", workspace: "workspace", worktree: "tree", status: "stopping" },
+        AgentControlLineage { owner: "owner", sandbox: "sandbox", workspace: "workspace", worktree: "tree", status: "stopping" },
+        AgentControlKind::Stop,
+    );
+    assert(!moved);
+}
+
+pub fn check_scoped_agent_control_slot_rule(slot: &str, agent: &str, operation_fence: u64, evidence_fence: u64, executing: bool) {
+    let matches = scoped_agent_control_slot_matches(slot, agent, operation_fence, evidence_fence, executing);
+    assert(matches ==> evidence_fence == operation_fence && slot@ == agent@ && executing); // checks scoped_agent_control_slot_rule with check_scoped_agent_control_slot_rule in scoped_agent_control::executing_control_requires_its_exact_slot_and_fence
+    let exact = scoped_agent_control_slot_matches("agent", "agent", 3, 3, true);
+    assert(exact);
+    let stale = scoped_agent_control_slot_matches("agent", "agent", 3, 2, true);
+    assert(!stale);
+}
+
+pub fn check_scoped_agent_control_parent_rule(operation: AgentControlKind, workspace: &str, sandbox: &str) {
+    let action = stop_delete_parent_action(operation, workspace, sandbox);
+    assert(action == StopDeleteParent::Dispatch && operation == AgentControlKind::Delete ==> sandbox@ == "active"@); // checks scoped_agent_control_parent_rule with check_scoped_agent_control_parent_rule in scoped_agent_control::stop_and_delete_use_their_own_parent_authority
+    let bootstrap = stop_delete_parent_action(AgentControlKind::Stop, "removing", "provisioning");
+    assert(bootstrap == StopDeleteParent::Dispatch);
+    let invalid = stop_delete_parent_action(AgentControlKind::Stop, "preparing", "paused");
+    assert(invalid == StopDeleteParent::Superseded);
+    let delete = stop_delete_parent_action(AgentControlKind::Delete, "ready", "provisioning");
+    assert(delete == StopDeleteParent::AwaitQuiescence);
+}
+
+pub fn check_scoped_agent_control_cutoff_rule(tracked: bool, now: i64, deadline: i64, custody: i64) {
+    let cutoff = stop_delete_cutoff(tracked, now, deadline, custody);
+    assert(now >= deadline ==> cutoff == custody); // checks scoped_agent_control_cutoff_rule with check_scoped_agent_control_cutoff_rule in scoped_agent_control::numbered_control_preserves_the_original_cutoff_boundary
+    let initial = stop_delete_cutoff(true, 6, 7, 9);
+    assert(initial == 7);
+    let finality = stop_delete_cutoff(true, 7, 7, 9);
+    assert(finality == 9);
+    let untracked = stop_delete_cutoff(false, 6, 7, 9);
+    assert(untracked == 9);
+}
+
+pub fn check_scoped_agent_control_context_rule(runtime: &str, boot: &str, expected: u64, observed: u64) {
+    let matches = scoped_agent_control_context_matches(
+        AgentControlTarget { runtime, boot, generation: expected, workspace_name: "workspace", worktree_name: "tree", agent: "agent" },
+        AgentControlContext { runtime: Some((runtime, Some(boot), Some(observed))), workspace_name: "workspace", worktree_name: "tree", agent: Some("agent") },
+    );
+    assert(matches <==> expected == observed); // checks scoped_agent_control_context_rule with check_scoped_agent_control_context_rule in scoped_agent_control::control_targets_only_the_bound_runtime_and_worktree
+    let exact = scoped_agent_control_context_matches(
+        AgentControlTarget { runtime: "runtime", boot: "boot", generation: 4, workspace_name: "workspace", worktree_name: "tree", agent: "agent" },
+        AgentControlContext { runtime: Some(("runtime", Some("boot"), Some(4))), workspace_name: "workspace", worktree_name: "tree", agent: Some("agent") },
+    );
+    assert(exact);
+    let stale = scoped_agent_control_context_matches(
+        AgentControlTarget { runtime: "runtime", boot: "boot", generation: 4, workspace_name: "workspace", worktree_name: "tree", agent: "agent" },
+        AgentControlContext { runtime: Some(("runtime", Some("boot"), Some(3))), workspace_name: "workspace", worktree_name: "tree", agent: Some("agent") },
+    );
+    assert(!stale);
+}
+
+pub fn check_scoped_agent_control_home_rule(expected: &str, observed: Option<&str>) {
+    let matched = scoped_agent_control_home_matches(expected, observed);
+    assert(matched ==> observed.is_some() && observed.unwrap()@ == expected@); // checks scoped_agent_control_home_rule with check_scoped_agent_control_home_rule in scoped_agent_control::control_targets_only_the_bound_runtime_and_worktree
+    let exact = scoped_agent_control_home_matches("home", Some("home"));
+    assert(exact);
+    let changed = scoped_agent_control_home_matches("home", Some("replacement"));
+    assert(!changed);
+}
+
+}

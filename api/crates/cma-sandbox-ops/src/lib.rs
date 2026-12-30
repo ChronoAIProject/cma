@@ -16,6 +16,7 @@ pub mod agent_worker {
     pub mod retained_connection_rules;
     pub mod restart_request;
     pub mod restart_rules;
+    pub mod scoped_control_rules;
     pub mod skill_publication;
     pub mod skill_publication_rules;
     pub mod skill_request;

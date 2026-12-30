@@ -1491,3 +1491,6 @@ mod workspace_receiver;
 
 #[path = "boundary/capacity_reconnect.rs"]
 mod capacity_reconnect;
+
+#[path = "boundary/scoped_agent_control.rs"]
+mod scoped_agent_control;

@@ -1,0 +1,70 @@
+verus! {
+
+pub open spec fn scoped_agent_control_claim_rule(
+    current: AgentControlLineage<'_>,
+    claim: AgentControlLineage<'_>,
+    operation: AgentControlKind,
+    result: bool,
+) -> bool {
+    let held = (claim.owner@, claim.sandbox@, claim.workspace@, claim.worktree@, claim.status@);
+    let live = (current.owner@, current.sandbox@, current.workspace@, current.worktree@, current.status@);
+    let lifecycle = set![
+        (AgentControlKind::Stop, "stopping"@),
+        (AgentControlKind::Restart, "restarting"@),
+        (AgentControlKind::Delete, "deleting"@),
+    ];
+    result == (held == live && lifecycle.contains((operation, claim.status@)))
+}
+
+pub open spec fn scoped_agent_control_slot_rule(
+    slot: &str, agent: &str, operation_fence: u64, evidence_fence: u64, executing: bool, result: bool,
+) -> bool {
+    result == ((slot@, evidence_fence, executing) == (agent@, operation_fence, true))
+}
+
+pub open spec fn scoped_agent_control_parent_rule(
+    operation: AgentControlKind,
+    workspace: &str,
+    sandbox: &str,
+    result: StopDeleteParent,
+) -> bool {
+    let stop_workspace = set!["ready"@, "removing"@];
+    let parent = set![
+        (AgentControlKind::Stop, "active"@),
+        (AgentControlKind::Stop, "provisioning"@),
+        (AgentControlKind::Delete, "active"@),
+    ];
+    let invalid_workspace = operation == AgentControlKind::Stop && !stop_workspace.contains(workspace@);
+    match result {
+        StopDeleteParent::Superseded => invalid_workspace,
+        StopDeleteParent::Dispatch => !invalid_workspace && parent.contains((operation, sandbox@)),
+        StopDeleteParent::AwaitQuiescence => !invalid_workspace && !parent.contains((operation, sandbox@)),
+    }
+}
+
+pub open spec fn scoped_agent_control_cutoff_rule(
+    tracked: bool, now_ms: i64, operation_deadline_ms: i64, custody_deadline_ms: i64, result: i64,
+) -> bool {
+    (tracked && now_ms < operation_deadline_ms ==> result == operation_deadline_ms)
+        && (!tracked || now_ms >= operation_deadline_ms ==> result == custody_deadline_ms)
+}
+
+pub open spec fn scoped_agent_control_context_rule(
+    target: AgentControlTarget<'_>, observed: AgentControlContext<'_>, result: bool,
+) -> bool {
+    let actual_runtime = if observed.runtime.is_some() {
+        let fields = observed.runtime.unwrap();
+        Some((fields.0@, fields.1.map(|boot: &str| boot@), fields.2))
+    } else {
+        None
+    };
+    let actual_slot = (observed.workspace_name@, observed.worktree_name@, observed.agent.map(|agent: &str| agent@));
+    result == (actual_runtime == Some((target.runtime@, Some(target.boot@), Some(target.generation)))
+        && actual_slot == (target.workspace_name@, target.worktree_name@, Some(target.agent@)))
+}
+
+pub open spec fn scoped_agent_control_home_rule(expected: &str, observed: Option<&str>, result: bool) -> bool {
+    result == (observed.is_some() && observed.unwrap()@ == expected@)
+}
+
+}

@@ -4,7 +4,15 @@ use super::super::{
     support::effects::{AgentOperationClaim, ScopedAgentControls},
     AgentWorker,
 };
-use cma_sandbox_ops::agent_worker::restart_rules::restart_cutoff_ms;
+use cma_sandbox_ops::agent_worker::{
+    restart_rules::{restart_cutoff_ms, restart_remaining_ms},
+    scoped_control_rules::{
+        scoped_agent_control_claim_matches, scoped_agent_control_context_matches,
+        scoped_agent_control_home_matches, scoped_agent_control_slot_matches, stop_delete_cutoff,
+        stop_delete_parent_action, AgentControlContext, AgentControlKind, AgentControlLineage,
+        AgentControlTarget, StopDeleteParent,
+    },
+};
 
 impl AgentWorker {
     pub(in crate::sandbox) async fn run_claimed_agent_control(
@@ -22,7 +30,6 @@ impl AgentWorker {
         };
         use cma_am_mongo_primitives::guarded::TransitionOutcome;
         use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
-        use layer2_core::sandbox::AgentStatus;
         use layer3_adapter::wire::v4::{
             MutationProvenance, PurgeAgentSlotPayload, RuntimeIdentity, StopAgentPayload,
         };
@@ -37,18 +44,29 @@ impl AgentWorker {
         let Some(agent) = self.dependencies.store.get_agent(&id).await? else {
             return Ok(Outcome::Superseded);
         };
-        if agent.owner != claim.owner
-            || agent.sandbox_id != operation.sandbox_id
-            || agent.workspace_id != claim.workspace_id
-            || agent.worktree_id != claim.worktree_id
-            || agent.status != claim.status
-            || !matches!(
-                (agent.status, lease.op_kind),
-                (AgentStatus::Stopping, MajorOpKind::StopAgent)
-                    | (AgentStatus::Restarting, MajorOpKind::RestartAgent)
-                    | (AgentStatus::Deleting, MajorOpKind::DeleteAgent)
-            )
-        {
+        let kind = match lease.op_kind {
+            MajorOpKind::StopAgent => AgentControlKind::Stop,
+            MajorOpKind::RestartAgent => AgentControlKind::Restart,
+            MajorOpKind::DeleteAgent => AgentControlKind::Delete,
+            _ => AgentControlKind::Other,
+        };
+        if !scoped_agent_control_claim_matches(
+            AgentControlLineage {
+                owner: agent.owner.as_str(),
+                sandbox: agent.sandbox_id.as_str(),
+                workspace: agent.workspace_id.as_str(),
+                worktree: agent.worktree_id.as_str(),
+                status: agent.status.as_str(),
+            },
+            AgentControlLineage {
+                owner: claim.owner.as_str(),
+                sandbox: operation.sandbox_id.as_str(),
+                workspace: claim.workspace_id.as_str(),
+                worktree: claim.worktree_id.as_str(),
+                status: claim.status.as_str(),
+            },
+            kind,
+        ) {
             return Ok(Outcome::Superseded);
         }
 
@@ -92,10 +110,13 @@ impl AgentWorker {
         else {
             return Err(ExecError::MismatchedProof);
         };
-        if slot.as_str() != id.as_str()
-            || authority_fence != lease.op_fence
-            || lease.phase != OpExecPhase::Executing
-        {
+        if !scoped_agent_control_slot_matches(
+            slot,
+            id.as_str(),
+            lease.op_fence,
+            authority_fence,
+            lease.phase == OpExecPhase::Executing,
+        ) {
             return Err(ExecError::MismatchedProof);
         }
         // The parent reads and runtime inspection share Stop's receiver lease.
@@ -112,43 +133,52 @@ impl AgentWorker {
             .map_err(|failure| {
                 layer2_core::sandbox::store::SandboxStoreError::Unavailable(failure.to_string())
             })?;
-        if context.workspace.name != claim.worktree.workspace
-            || context.worktree.name != claim.worktree.name
-            || context.worktree.agent_id.as_ref() != Some(&agent.id)
-            || context.sandbox.runtime.as_ref().is_none_or(|binding| {
-                binding.runtime_id.as_str() != runtime_id.as_str()
-                    || binding.boot_id.as_deref() != Some(boot_id.as_str())
-                    || binding.provision_generation != Some(operation.runtime_generation)
-            })
-            || context
+        if !scoped_agent_control_context_matches(
+            AgentControlTarget {
+                runtime: runtime_id,
+                boot: boot_id,
+                generation: operation.runtime_generation,
+                workspace_name: &claim.worktree.workspace,
+                worktree_name: &claim.worktree.name,
+                agent: agent.id.as_str(),
+            },
+            AgentControlContext {
+                runtime: context.sandbox.runtime.as_ref().map(|binding| {
+                    (
+                        binding.runtime_id.as_str(),
+                        binding.boot_id.as_deref(),
+                        binding.provision_generation,
+                    )
+                }),
+                workspace_name: &context.workspace.name,
+                worktree_name: &context.worktree.name,
+                agent: context
+                    .worktree
+                    .agent_id
+                    .as_ref()
+                    .map(|agent| agent.as_str()),
+            },
+        ) || !scoped_agent_control_home_matches(
+            &claim.home_identity,
+            context
                 .sandbox
                 .lifecycle
                 .home
                 .as_ref()
                 .and_then(|home| home.attachment())
                 .and_then(|home| home.identity().ok())
-                .as_ref()
-                != Some(&claim.home_identity)
-        {
-            return Ok(Outcome::Superseded);
-        }
-        use layer2_core::sandbox::{SandboxStatus, WorkspaceStatus};
-        if lease.op_kind == MajorOpKind::StopAgent
-            && !matches!(
-                context.workspace.status,
-                WorkspaceStatus::Ready | WorkspaceStatus::Removing
-            )
-        {
-            return Ok(Outcome::Superseded);
-        }
-        if !matches!(
-            (lease.op_kind, context.sandbox.status),
-            (
-                MajorOpKind::StopAgent,
-                SandboxStatus::Active | SandboxStatus::Provisioning
-            ) | (MajorOpKind::DeleteAgent, SandboxStatus::Active)
+                .as_deref(),
         ) {
-            return Ok(Outcome::AwaitingQuiescence);
+            return Ok(Outcome::Superseded);
+        }
+        match stop_delete_parent_action(
+            kind,
+            context.workspace.status.as_str(),
+            context.sandbox.status.as_str(),
+        ) {
+            StopDeleteParent::Dispatch => {}
+            StopDeleteParent::Superseded => return Ok(Outcome::Superseded),
+            StopDeleteParent::AwaitQuiescence => return Ok(Outcome::AwaitingQuiescence),
         }
 
         let started = std::time::SystemTime::now();
@@ -160,12 +190,13 @@ impl AgentWorker {
         // Stop and Delete still owe receiver finality after their initial
         // execution budget. Bound each reconciliation attempt by its custody.
         let current = confirmed_control_lease(tracked.as_deref(), lease)?;
-        let cutoff = if tracked.is_some() && now_ms < lease.deadline_at_ms {
-            lease.deadline_at_ms
-        } else {
-            current.lease_until_ms
-        };
-        let remaining_ms = u64::try_from(cutoff.saturating_sub(now_ms)).unwrap_or_default();
+        let cutoff = stop_delete_cutoff(
+            tracked.is_some(),
+            now_ms,
+            lease.deadline_at_ms,
+            current.lease_until_ms,
+        );
+        let remaining_ms = restart_remaining_ms(cutoff, now_ms);
         if remaining_ms == 0 {
             return Ok(Outcome::AwaitingQuiescence);
         }

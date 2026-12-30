@@ -1,0 +1,146 @@
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("scoped_control_rules_spec.rs");
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct AgentControlLineage<'a> {
+    pub owner: &'a str,
+    pub sandbox: &'a str,
+    pub workspace: &'a str,
+    pub worktree: &'a str,
+    pub status: &'a str,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AgentControlKind {
+    Stop,
+    Restart,
+    Delete,
+    Other,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StopDeleteParent {
+    Dispatch,
+    Superseded,
+    AwaitQuiescence,
+}
+
+// Rule — CLAUDE.md §5, The database is the only authority. The numbered
+// control must still own the Agent and the operation's original parent lineage.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures scoped_agent_control_claim_rule(current, claim, operation, result)))]
+pub fn scoped_agent_control_claim_matches(
+    current: AgentControlLineage<'_>,
+    claim: AgentControlLineage<'_>,
+    operation: AgentControlKind,
+) -> bool {
+    let expected_status = match operation {
+        AgentControlKind::Stop => "stopping",
+        AgentControlKind::Restart => "restarting",
+        AgentControlKind::Delete => "deleting",
+        AgentControlKind::Other => return false,
+    };
+    current.owner == claim.owner
+        && current.sandbox == claim.sandbox
+        && current.workspace == claim.workspace
+        && current.worktree == claim.worktree
+        && current.status == claim.status
+        && current.status == expected_status
+}
+
+// Rule — CLAUDE.md §5, The database is the only authority. An executing
+// Stop or Delete can address only the admitted Agent slot and current fence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures scoped_agent_control_slot_rule(slot, agent, operation_fence, evidence_fence, executing, result)))]
+pub fn scoped_agent_control_slot_matches(
+    slot: &str,
+    agent: &str,
+    operation_fence: u64,
+    evidence_fence: u64,
+    executing: bool,
+) -> bool {
+    slot == agent && operation_fence == evidence_fence && executing
+}
+
+// Rule — CLAUDE.md §5, Runtime identity and persistent homes. Stop may finish
+// a ready or removing Workspace under an Active or Provisioning Sandbox.
+// Delete dispatch requires an Active Sandbox.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures scoped_agent_control_parent_rule(operation, workspace, sandbox, result)))]
+pub fn stop_delete_parent_action(
+    operation: AgentControlKind,
+    workspace: &str,
+    sandbox: &str,
+) -> StopDeleteParent {
+    match operation {
+        AgentControlKind::Stop if workspace != "ready" && workspace != "removing" => {
+            StopDeleteParent::Superseded
+        }
+        AgentControlKind::Stop if sandbox == "active" || sandbox == "provisioning" => {
+            StopDeleteParent::Dispatch
+        }
+        AgentControlKind::Delete if sandbox == "active" => StopDeleteParent::Dispatch,
+        _ => StopDeleteParent::AwaitQuiescence,
+    }
+}
+
+// Rule — CLAUDE.md §5, The database is the only authority. Within the initial
+// tracked Stop window use the admitted absolute deadline. Finality after that
+// window, and untracked effects, use the confirmed receiver custody deadline.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures scoped_agent_control_cutoff_rule(tracked, now_ms, operation_deadline_ms, custody_deadline_ms, result)))]
+pub fn stop_delete_cutoff(
+    tracked: bool,
+    now_ms: i64,
+    operation_deadline_ms: i64,
+    custody_deadline_ms: i64,
+) -> i64 {
+    if tracked && now_ms < operation_deadline_ms {
+        operation_deadline_ms
+    } else {
+        custody_deadline_ms
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct AgentControlTarget<'a> {
+    pub runtime: &'a str,
+    pub boot: &'a str,
+    pub generation: u64,
+    pub workspace_name: &'a str,
+    pub worktree_name: &'a str,
+    pub agent: &'a str,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct AgentControlContext<'a> {
+    pub runtime: Option<(&'a str, Option<&'a str>, Option<u64>)>,
+    pub workspace_name: &'a str,
+    pub worktree_name: &'a str,
+    pub agent: Option<&'a str>,
+}
+
+// Rule — CLAUDE.md §5, Runtime identity and persistent homes. Stop and Delete
+// may address only the retained runtime and the Agent's admitted worktree slot.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures scoped_agent_control_context_rule(target, observed, result)))]
+pub fn scoped_agent_control_context_matches(
+    target: AgentControlTarget<'_>,
+    observed: AgentControlContext<'_>,
+) -> bool {
+    let Some((runtime, boot, generation)) = observed.runtime else {
+        return false;
+    };
+    observed.workspace_name == target.workspace_name
+        && observed.worktree_name == target.worktree_name
+        && observed.agent == Some(target.agent)
+        && runtime == target.runtime
+        && boot == Some(target.boot)
+        && generation == Some(target.generation)
+}
+
+// Rule — CLAUDE.md §5, Runtime identity and persistent homes. Missing or changed
+// Home proof cannot authorize Stop or Delete on a retained runtime.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures scoped_agent_control_home_rule(expected, observed, result)))]
+pub fn scoped_agent_control_home_matches(expected: &str, observed: Option<&str>) -> bool {
+    observed == Some(expected)
+}
