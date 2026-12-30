@@ -353,6 +353,8 @@ mod tests {
         assert!(!owner.can_start_prompt());
         assert!(owner.is_current());
 
+        *member.lock().unwrap() = now + window + Duration::from_nanos(1);
+        assert!(owner.can_start_prompt());
         *member.lock().unwrap() = now + Duration::from_secs(60);
         assert!(owner.can_start_prompt());
         tokio::time::advance(Duration::from_secs(30) - window).await;
