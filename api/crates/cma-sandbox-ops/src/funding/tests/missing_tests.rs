@@ -94,6 +94,72 @@ async fn missing_recovery_rejects_local_identity_and_predecessor_conflicts_befor
 }
 
 #[tokio::test]
+async fn missing_recovery_rejects_predecessor_request_reuse_before_lookup() {
+    let h = pending().await;
+    let mut original = h.saved().await;
+    let request = original.pending.as_mut().unwrap();
+    let predecessor = h.provider.receipts.lock().unwrap()[&request.request_id].clone();
+    request.previous_window_id = Some(predecessor.window_id.clone());
+    original.current = Some(predecessor);
+    h.state.save(&mut original).await.unwrap();
+    let lookup_count = h.provider.recoveries.lock().unwrap().len();
+
+    assert_eq!(
+        h.adapter.reconcile(original.clone(), at(200)).await,
+        Err(FundingError::Invalid(
+            "pending funding identity differs from retained state".into()
+        ))
+    );
+    let saved = h.saved().await;
+    assert_eq!(saved.pending, original.pending);
+    assert_eq!(saved.current, original.current);
+    assert_eq!(saved.windows, original.windows);
+    assert_eq!(h.provider.recoveries.lock().unwrap().len(), lookup_count);
+    assert_eq!(h.provider.requests.lock().unwrap().len(), 1);
+    assert!(h.provider.evidence.lock().unwrap().is_empty());
+    no_controls(&h);
+}
+
+#[tokio::test]
+async fn missing_recovery_refuses_each_duplicate_retained_identity() {
+    for repeats_window_id in [false, true] {
+        let h = pending().await;
+        let mut original = h.saved().await;
+        let request = original.pending.clone().unwrap();
+        let mut retained = h.provider.receipts.lock().unwrap()[&request.request_id].clone();
+        if repeats_window_id {
+            retained.request_id = "earlier-request".into();
+        } else {
+            retained.window_id = "earlier-window".into();
+        }
+        original.windows.push(RetainedWindow {
+            window: retained,
+            evidence: None,
+        });
+        h.state.save(&mut original).await.unwrap();
+        let lookup_count = h.provider.recoveries.lock().unwrap().len();
+
+        assert_eq!(
+            h.adapter.reconcile(original.clone(), at(200)).await,
+            Err(FundingError::Invalid(
+                "pending receipt is not a new retained window".into()
+            ))
+        );
+        let saved = h.saved().await;
+        assert_eq!(saved.pending, original.pending);
+        assert_eq!(saved.current, original.current);
+        assert_eq!(saved.windows, original.windows);
+        assert_eq!(
+            h.provider.recoveries.lock().unwrap().len(),
+            lookup_count + 1
+        );
+        assert_eq!(h.provider.requests.lock().unwrap().as_slice(), &[request]);
+        assert!(h.provider.evidence.lock().unwrap().is_empty());
+        no_controls(&h);
+    }
+}
+
+#[tokio::test]
 async fn missing_recovery_rejects_foreign_receipts_without_adopting_or_sending() {
     for field in [
         "request",
