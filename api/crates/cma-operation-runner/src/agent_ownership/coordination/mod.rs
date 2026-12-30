@@ -10,6 +10,9 @@ pub use crate::agent_ownership::{
     HEARTBEAT_INTERVAL_MS, STORE_DEADLINE_MS,
 };
 use cma_sandbox_domain::placement::AgentPlacementTarget;
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
 pub type MaintenanceStep = crate::agent_ownership::MaintenanceStep<Authority>;
 mod authority;
 pub use authority::{execution_authority, execution_owner, Authority};
