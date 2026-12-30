@@ -13,6 +13,14 @@ pub open spec fn agent_reply_slot_result<T>(
         target matches QuiescenceTarget::AgentSlot { slot, .. } && borrowed@ == slot@)
 }
 
+pub open spec fn startup_open_route_result(
+    access: ModelAccess, phase: OpExecPhase, route: StartupOpenRoute,
+) -> bool {
+    &&& (access is OwnCredentials <==> route is InspectWithNotice)
+    &&& (access is ChronoaiManaged && phase is Executing ==> route is TryDirect)
+    &&& (access is ChronoaiManaged && phase is FencingRollback ==> route is Inspect)
+}
+
 pub open spec fn startup_open_ready_result(
     target: &QuiescenceTarget, expected_key: &str, expected: &PreparedAgentResources,
     reply: &OpenAgentCompleteReplyEvidence<'_>, request_digest: &str, generation: u64,

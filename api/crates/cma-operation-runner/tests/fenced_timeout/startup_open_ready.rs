@@ -80,3 +80,18 @@ fn ready_retains_only_the_exact_open_acknowledgement() {
     };
     assert_eq!(verify(&other_target, &reply), None);
 }
+
+#[test]
+fn open_route_preserves_direct_and_sign_in_eligibility() {
+    use cma_operation_runner::fenced_timeout::{startup_open_route, StartupOpenRoute::*};
+    use cma_sandbox_domain::{profiles::sandbox::ModelAccess::*, OpExecPhase::*};
+
+    for (access, phase, route) in [
+        (ChronoaiManaged, Executing, TryDirect),
+        (ChronoaiManaged, FencingRollback, Inspect),
+        (OwnCredentials, Executing, InspectWithNotice),
+        (OwnCredentials, FencingRollback, InspectWithNotice),
+    ] {
+        assert_eq!(startup_open_route(access, phase), route);
+    }
+}
