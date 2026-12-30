@@ -433,6 +433,22 @@ pub fn check_protected_model_payload_rule(payload: &[u8], proxy: &[u8], offset: 
     assert(result); // checks protected_model_payload_rule with check_protected_model_payload_rule in protected_model_payload_rule
 }
 
+pub fn check_suggestion_request_body_rule(over_limit: &[u8])
+    requires over_limit@.len() == 20_481,
+{
+    let oversized = suggestion_request_body_allowed(over_limit, &[], None);
+    assert(!oversized); // checks suggestion_request_body_rule with check_suggestion_request_body_rule in suggestion_request_body_rule
+    let exact = suggestion_request_body_allowed(b"owner text", b"bearer", Some(b"proxy"));
+    assert(exact);
+    let reflected = suggestion_request_body_allowed(b"owner proxy", b"bearer", Some(b"proxy"));
+    assert(!reflected);
+}
+
+pub fn check_runtime_proof_lifetime_rule() {
+    let seconds = cma_sandbox_ops::runtime_proof_rules::runtime_proof_lifetime_secs();
+    assert(seconds == 5); // checks runtime_proof_lifetime_rule with check_runtime_proof_lifetime_rule in public_runtime_proof_expires_and_cannot_be_reused_for_other_sandbox
+}
+
 pub fn check_protected_model_headers_rule(headers: &[(&[u8], &[u8])], bearer: &[u8])
     requires
         headers@.len() == 1,

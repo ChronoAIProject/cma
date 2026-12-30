@@ -5,6 +5,12 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("runtime_proof_rules_spec.rs");
 
+/// Lifetime measured from the start of the provider observation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures runtime_proof_lifetime_rule(result)))]
+pub const fn runtime_proof_lifetime_secs() -> u64 {
+    5
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct RuntimeProofScope {
     live: HashSet<String>,

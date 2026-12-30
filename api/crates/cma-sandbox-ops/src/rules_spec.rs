@@ -93,6 +93,10 @@ pub open spec fn protected_model_payload_rule(payload: &[u8], bearer: &[u8], pro
     result == protected_payload(payload, bearer, proxy)
 }
 
+pub open spec fn suggestion_request_body_rule(body: &[u8], bearer: &[u8], proxy: Option<&[u8]>, result: bool) -> bool {
+    result <==> (body@.len() <= 20_480 && !protected_payload(body, bearer, proxy))
+}
+
 pub open spec fn protected_header(header: (&[u8], &[u8]), bearer: &[u8], proxy: Option<&[u8]>) -> bool {
     protected_payload(header.0, bearer, proxy) || protected_payload(header.1, bearer, proxy)
 }

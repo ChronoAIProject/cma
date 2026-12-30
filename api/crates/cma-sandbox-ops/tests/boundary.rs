@@ -1043,6 +1043,17 @@ fn title_dispatch_time_rule() {
 }
 
 #[test]
+fn suggestion_request_body_rule() {
+    let exact = vec![b'x'; 20_480];
+    let mut oversized = exact.clone();
+    oversized.push(b'x');
+    assert!(suggestion_request_body_allowed(&exact, b"bearer", Some(b"proxy")));
+    assert!(!suggestion_request_body_allowed(&oversized, b"bearer", Some(b"proxy")));
+    assert!(!suggestion_request_body_allowed(b"prefix bearer", b"bearer", Some(b"proxy")));
+    assert!(!suggestion_request_body_allowed(b"prefix proxy", b"bearer", Some(b"proxy")));
+}
+
+#[test]
 fn protected_model_payload_rule() {
     assert!(protected_model_payload(b"reflected-bearer", b"bearer", None));
     assert!(protected_model_payload(b"reflected-proxy", b"bearer", Some(b"proxy")));

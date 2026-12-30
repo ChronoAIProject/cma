@@ -2,9 +2,12 @@ use layer3_adapter::RuntimeObservation;
 use std::time::Duration;
 use tokio::time::Instant;
 
-use crate::{rules, runtime_proof_rules::RuntimeProofScope};
+use crate::{
+    rules,
+    runtime_proof_rules::{runtime_proof_lifetime_secs, RuntimeProofScope},
+};
 
-pub const RUNTIME_PROOF_AGE: Duration = Duration::from_secs(5);
+pub const RUNTIME_PROOF_AGE: Duration = Duration::from_secs(runtime_proof_lifetime_secs());
 
 pub struct RuntimeProof {
     scope: RuntimeProofScope,

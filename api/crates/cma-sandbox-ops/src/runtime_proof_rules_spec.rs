@@ -1,5 +1,9 @@
 verus! {
 
+pub open spec fn runtime_proof_lifetime_rule(result: u64) -> bool {
+    result == 5
+}
+
 pub closed spec fn runtime_scope_set_valid(scope: &RuntimeProofScope) -> bool {
     vstd::std_specs::hash::hash_set_inv(&scope.live)
 }

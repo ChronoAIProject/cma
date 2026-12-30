@@ -514,6 +514,12 @@ pub fn protected_model_payload(payload: &[u8], bearer: &[u8], proxy: Option<&[u8
         }
 }
 
+/// Admit a serialized suggestion request at most 20 KiB only when it contains neither configured value.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures suggestion_request_body_rule(body, bearer, proxy, result)))]
+pub fn suggestion_request_body_allowed(body: &[u8], bearer: &[u8], proxy: Option<&[u8]>) -> bool {
+    body.len() <= 20 * 1024 && !protected_model_payload(body, bearer, proxy)
+}
+
 // Rule — Header names and values both undergo the same bearer and proxy check.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures protected_model_headers_rule(headers, bearer, proxy, result)))]
 pub fn protected_model_headers(
