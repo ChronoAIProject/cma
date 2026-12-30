@@ -5,67 +5,31 @@ use kube::{
     api::{DeleteParams, Preconditions, PropagationPolicy},
     ResourceExt,
 };
-use serde::{Deserialize, Serialize};
 
 use super::create_rollback::ClaimRollbackGuard;
 
 use super::{
-    api_error, claims, model, rejected, unavailable, AgentSandboxPools, NativePoolClaim,
+    api_error, claims, model, rejected, unavailable, AgentSandboxPools,
     NativePoolClaimRequest, Result,
 };
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct NativePoolMember {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pvc_uid: Option<String>,
-    pub name: String,
-    pub uid: String,
-}
+pub use cma_sandbox_contract::native_pool::NativePoolMember;
+pub type NativePoolCleanup =
+    cma_sandbox_contract::native_pool::NativePoolCleanup<NativePoolClaimRequest>;
 
-impl NativePoolMember {
-    pub fn new(name: String, identity: String, storage_identity: Option<String>) -> Self {
-        Self {
-            pvc_uid: storage_identity,
-            name,
-            uid: identity,
-        }
+impl cma_sandbox_contract::native_pool::CleanupRequest for NativePoolClaimRequest {
+    type Error = crate::AdapterError;
+
+    fn validate_request(&self) -> Result<()> {
+        self.validate()
     }
-}
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct NativePoolCleanup {
-    pub request: NativePoolClaimRequest,
-    pub claim: Option<NativePoolClaim>,
-    pub members: Vec<NativePoolMember>,
-}
+    fn authority_fields(&self) -> Vec<cma_sandbox_contract::native_authority::ClaimField<'_>> {
+        super::cleanup_authority::request_fields(self)
+    }
 
-impl NativePoolCleanup {
-    pub fn validate(&self) -> Result<()> {
-        self.request.validate()?;
-        if self
-            .claim
-            .as_ref()
-            .is_some_and(|claim| claim.request != self.request)
-            || (self.claim.is_none() && !self.members.is_empty())
-            || self.members.len() > 16
-            || self.members.iter().any(|member| {
-                !super::super::model::dns_label(&member.name)
-                    || !super::super::model::dns_label(&member.uid)
-                    || member
-                        .pvc_uid
-                        .as_ref()
-                        .is_some_and(|v| !super::super::model::dns_label(v))
-            })
-        {
-            return Err(rejected("native cleanup authority is invalid"));
-        }
-        let names: std::collections::BTreeSet<_> = self.members.iter().map(|m| &m.name).collect();
-        if names.len() != self.members.len() {
-            return Err(rejected("native cleanup repeats a member name"));
-        }
-        Ok(())
+    fn rejected(detail: &'static str) -> Self::Error {
+        rejected(detail)
     }
 }
 
