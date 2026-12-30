@@ -341,3 +341,51 @@ pub fn lifecycle_watch_action(
         LifecycleWatchAction::Refuse
     }
 }
+
+/// Decide whether to include a tracked lease in the next store renewal.
+/// Rule — Skip only a lease whose observed signed, saturated remaining lifetime is strictly above the threshold and at most the fresh-lease bound. Missing observations renew.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lifecycle_renewal_due_result(now_ms, threshold_ms, expiry_ms, fresh_bound_ms, result)))]
+pub fn lifecycle_renewal_due(
+    now_ms: Option<i64>,
+    threshold_ms: Option<i64>,
+    expiry_ms: i64,
+    fresh_bound_ms: i64,
+) -> bool {
+    match (now_ms, threshold_ms) {
+        (Some(now), Some(threshold)) => {
+            let remaining =
+                crate::fenced_timeout::saturate_timestamp(i128::from(expiry_ms) - i128::from(now));
+            remaining <= threshold || remaining > fresh_bound_ms
+        }
+        _ => true,
+    }
+}
+
+/// Evidence for one reply matching a submitted, registered lifecycle lease.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LifecycleRenewalEvidence {
+    pub frame_matches: bool,
+    pub duplicate: bool,
+    pub previous_expiry_ms: i64,
+    pub deadline_at_ms: i64,
+    pub executing: bool,
+    pub renewed_expiry_ms: i64,
+}
+
+/// Rule — A confirmation preserves the original claim, is unique, and never shortens custody. Any positive extension must fit one lease step and, while executing, the original operation deadline plus that step.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lifecycle_confirmation_result(evidence, maximum_step_ms, result)))]
+pub fn lifecycle_confirmation_valid(
+    evidence: LifecycleRenewalEvidence,
+    maximum_step_ms: u64,
+) -> bool {
+    let previous = i128::from(evidence.previous_expiry_ms);
+    let renewed = i128::from(evidence.renewed_expiry_ms);
+    let deadline = i128::from(evidence.deadline_at_ms);
+    let step = i128::from(maximum_step_ms);
+    evidence.frame_matches
+        && !evidence.duplicate
+        && renewed >= previous
+        && (renewed == previous
+            || (renewed <= previous + step && (!evidence.executing || renewed <= deadline + step)))
+}

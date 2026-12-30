@@ -193,4 +193,39 @@ pub fn check_lifecycle_watch_action(
     assert(!current_matches && next_fence < retained_fence ==> action is Refuse);
 }
 
+pub fn check_lifecycle_renewal_due(sample: i64, expiry: i64) {
+    let due = lifecycle_renewal_due(Some(1_000), Some(3_000), 4_000, 5_500);
+    assert(due); // checks lifecycle_renewal_due_result with check_lifecycle_renewal_due in ownership::lifecycle_renewal_skips_only_fresh_observed_leases
+    let fresh = lifecycle_renewal_due(Some(1_000), Some(3_000), 6_500, 5_500);
+    assert(!fresh);
+    let skew = lifecycle_renewal_due(Some(1_000), Some(3_000), 6_501, 5_500);
+    assert(skew);
+    let missing = lifecycle_renewal_due(None, Some(3_000), expiry, 5_500);
+    assert(missing);
+    let observed = lifecycle_renewal_due(Some(sample), Some(3_000), expiry, 5_500);
+    assert(!observed ==> 3_000 < expiry as int - sample as int <= 5_500);
+}
+
+pub fn check_lifecycle_confirmation(evidence: LifecycleRenewalEvidence, step: u64) {
+    let current = LifecycleRenewalEvidence {
+        frame_matches: true, duplicate: false, previous_expiry_ms: 6_000,
+        deadline_at_ms: 5_900, executing: true, renewed_expiry_ms: 10_900,
+    };
+    let past_deadline = lifecycle_confirmation_valid(current, 4_999);
+    assert(!past_deadline); // checks lifecycle_confirmation_result with check_lifecycle_confirmation in ownership::lifecycle_confirmation_bounds_extensions_and_refuses_changed_claims
+    let at_deadline = lifecycle_confirmation_valid(
+        LifecycleRenewalEvidence { renewed_expiry_ms: 10_899, ..current }, 4_999,
+    );
+    assert(at_deadline);
+    let rollback = lifecycle_confirmation_valid(
+        LifecycleRenewalEvidence { executing: false, ..current }, 4_999,
+    );
+    assert(rollback);
+    let confirmed = lifecycle_confirmation_valid(evidence, step);
+    assert(confirmed ==> evidence.frame_matches && !evidence.duplicate);
+    assert(confirmed ==> 0 <= evidence.renewed_expiry_ms as int - evidence.previous_expiry_ms as int <= step as int);
+    assert(confirmed && evidence.executing && evidence.renewed_expiry_ms > evidence.previous_expiry_ms
+        ==> evidence.renewed_expiry_ms as int <= evidence.deadline_at_ms as int + step as int);
+}
+
 }

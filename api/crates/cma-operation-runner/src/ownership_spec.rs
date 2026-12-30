@@ -140,4 +140,26 @@ pub open spec fn lifecycle_watch_action_result(
     &&& (result is Refuse <==> !current_matches && !ahead && !rollback)
 }
 
+pub open spec fn lifecycle_renewal_due_result(
+    now_ms: Option<i64>, threshold_ms: Option<i64>, expiry_ms: i64,
+    fresh_bound_ms: i64, result: bool,
+) -> bool {
+    !result <==> (now_ms matches Some(now) && threshold_ms matches Some(threshold)
+        && {
+            let delta = expiry_ms as int - now as int;
+            let remaining = if delta < i64::MIN as int { i64::MIN as int }
+                else if delta > i64::MAX as int { i64::MAX as int } else { delta };
+            remaining > threshold as int && remaining <= fresh_bound_ms as int
+        })
+}
+
+pub open spec fn lifecycle_confirmation_result(
+    evidence: LifecycleRenewalEvidence, maximum_step_ms: u64, result: bool,
+) -> bool {
+    let extension = evidence.renewed_expiry_ms as int - evidence.previous_expiry_ms as int;
+    result <==> evidence.frame_matches && !evidence.duplicate && 0 <= extension <= maximum_step_ms as int
+        && (evidence.executing && extension > 0 ==>
+            evidence.renewed_expiry_ms as int <= evidence.deadline_at_ms as int + maximum_step_ms as int)
+}
+
 }

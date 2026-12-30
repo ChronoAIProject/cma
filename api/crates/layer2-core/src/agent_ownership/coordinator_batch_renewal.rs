@@ -5,7 +5,10 @@ use super::super::{
 use super::heartbeat::RenewalHeartbeat;
 use super::renewal::renewal_obsolete;
 use super::*;
-use cma_operation_runner::ownership::{lifecycle_watch_action, LifecycleWatchAction};
+use cma_operation_runner::ownership::{
+    lifecycle_confirmation_valid, lifecycle_renewal_due, lifecycle_watch_action,
+    LifecycleRenewalEvidence, LifecycleWatchAction,
+};
 use futures_util::stream::FuturesUnordered;
 
 #[derive(PartialEq, Eq)]
@@ -421,6 +424,7 @@ impl OwnershipCoordinator {
             .await
     }
 
+    // formal: blocked — The clock, retained watch map and store supply exact claims and apply every validated confirmation under the membership lock. | lifecycle_renewal_validates_all_replies_before_publishing_any
     async fn renew_tracked_lifecycle_leases_inner(
         &self,
         renew_below_remaining: Option<Duration>,
@@ -442,11 +446,13 @@ impl OwnershipCoordinator {
                 .filter_map(|registration| registration.watch.upgrade())
                 .filter_map(|entry| {
                     let claim = entry.confirmed.borrow().clone()?;
-                    if let (Some(now_ms), Some(threshold)) = (wall_now_ms, threshold_ms) {
-                        let remaining = claim.lease.lease_until_ms.saturating_sub(now_ms);
-                        if remaining > threshold && remaining <= max_fresh_remaining_ms {
-                            return None;
-                        }
+                    if !lifecycle_renewal_due(
+                        wall_now_ms,
+                        threshold_ms,
+                        claim.lease.lease_until_ms,
+                        max_fresh_remaining_ms,
+                    ) {
+                        return None;
                     }
                     Some((entry, claim))
                 })
@@ -476,26 +482,23 @@ impl OwnershipCoordinator {
             })?;
             let mut expected = claim.lease.clone();
             expected.lease_until_ms = renewed.lease.lease_until_ms;
-            let max_step = ActiveOpLease::LEASE_DURATION.as_millis() as i64 - 1;
-            let latest_expiry = match claim.lease.phase {
-                OpExecPhase::Executing => claim
-                    .lease
-                    .deadline_at_ms
-                    .saturating_add(max_step)
-                    .min(claim.lease.lease_until_ms.saturating_add(max_step))
-                    .max(claim.lease.lease_until_ms),
-                OpExecPhase::FencingRollback => claim.lease.lease_until_ms.saturating_add(max_step),
-            };
-            if renewed.status != claim.status
-                || expected != renewed.lease
-                || expected.lease_until_ms < claim.lease.lease_until_ms
-                || expected.lease_until_ms > latest_expiry
-                || accepted.insert(key, renewed).is_some()
-            {
+            let max_step = ActiveOpLease::LEASE_DURATION.as_millis() as u64 - 1;
+            if !lifecycle_confirmation_valid(
+                LifecycleRenewalEvidence {
+                    frame_matches: renewed.status == claim.status && expected == renewed.lease,
+                    duplicate: accepted.contains_key(&key),
+                    previous_expiry_ms: claim.lease.lease_until_ms,
+                    deadline_at_ms: claim.lease.deadline_at_ms,
+                    executing: claim.lease.phase == OpExecPhase::Executing,
+                    renewed_expiry_ms: renewed.lease.lease_until_ms,
+                },
+                max_step,
+            ) {
                 return Err(OwnershipError::Invalid(
                     "lifecycle renewal returned a different claim".into(),
                 ));
             }
+            accepted.insert(key, renewed);
         }
 
         let current = self.member_deadline.lock().unwrap();

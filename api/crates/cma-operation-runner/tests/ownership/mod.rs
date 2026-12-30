@@ -316,3 +316,100 @@ fn lifecycle_watch_requires_non_regressing_rollback() {
         RequireExactRollback
     );
 }
+
+#[test]
+fn lifecycle_renewal_skips_only_fresh_observed_leases() {
+    use cma_operation_runner::ownership::lifecycle_renewal_due;
+
+    for (expiry, due) in [(4_000, true), (4_001, false), (6_500, false), (6_501, true)] {
+        assert_eq!(
+            lifecycle_renewal_due(Some(1_000), Some(3_000), expiry, 5_500),
+            due
+        );
+    }
+    assert!(lifecycle_renewal_due(None, Some(3_000), 5_000, 5_500));
+    assert!(lifecycle_renewal_due(Some(1_000), None, 5_000, 5_500));
+    assert!(lifecycle_renewal_due(
+        Some(i64::MIN),
+        Some(0),
+        i64::MAX,
+        5_500
+    ));
+    assert!(!lifecycle_renewal_due(
+        Some(i64::MIN),
+        Some(0),
+        i64::MAX,
+        i64::MAX
+    ));
+    assert!(lifecycle_renewal_due(
+        Some(i64::MAX),
+        Some(i64::MIN),
+        i64::MIN,
+        5_500
+    ));
+}
+
+#[test]
+fn lifecycle_confirmation_bounds_extensions_and_refuses_changed_claims() {
+    use cma_operation_runner::ownership::{lifecycle_confirmation_valid, LifecycleRenewalEvidence};
+
+    let executing = LifecycleRenewalEvidence {
+        frame_matches: true,
+        duplicate: false,
+        previous_expiry_ms: 6_000,
+        deadline_at_ms: 5_900,
+        executing: true,
+        renewed_expiry_ms: 10_899,
+    };
+    assert!(lifecycle_confirmation_valid(executing, 4_999));
+    for changed in [
+        LifecycleRenewalEvidence {
+            frame_matches: false,
+            ..executing
+        },
+        LifecycleRenewalEvidence {
+            duplicate: true,
+            ..executing
+        },
+        LifecycleRenewalEvidence {
+            renewed_expiry_ms: 5_999,
+            ..executing
+        },
+        LifecycleRenewalEvidence {
+            renewed_expiry_ms: 10_900,
+            ..executing
+        },
+    ] {
+        assert!(!lifecycle_confirmation_valid(changed, 4_999));
+    }
+    let rollback = LifecycleRenewalEvidence {
+        executing: false,
+        renewed_expiry_ms: 10_999,
+        ..executing
+    };
+    assert!(lifecycle_confirmation_valid(rollback, 4_999));
+    assert!(!lifecycle_confirmation_valid(
+        LifecycleRenewalEvidence {
+            renewed_expiry_ms: 11_000,
+            ..rollback
+        },
+        4_999,
+    ));
+    assert!(lifecycle_confirmation_valid(
+        LifecycleRenewalEvidence {
+            deadline_at_ms: i64::MIN,
+            renewed_expiry_ms: 6_000,
+            ..executing
+        },
+        4_999,
+    ));
+    assert!(lifecycle_confirmation_valid(
+        LifecycleRenewalEvidence {
+            deadline_at_ms: i64::MAX - 2,
+            previous_expiry_ms: i64::MAX - 1,
+            renewed_expiry_ms: i64::MAX,
+            ..executing
+        },
+        4_999,
+    ));
+}

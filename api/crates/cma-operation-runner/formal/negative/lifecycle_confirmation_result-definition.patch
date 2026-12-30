@@ -1,0 +1,7 @@
+--- a/src/ownership_spec.rs
++++ b/src/ownership_spec.rs
+@@ -161,3 +161,3 @@
+         && (evidence.executing && extension > 0 ==>
+-            evidence.renewed_expiry_ms as int <= evidence.deadline_at_ms as int + maximum_step_ms as int)
++            evidence.renewed_expiry_ms as int <= evidence.previous_expiry_ms as int + maximum_step_ms as int)
+ }

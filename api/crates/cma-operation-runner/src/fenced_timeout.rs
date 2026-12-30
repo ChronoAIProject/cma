@@ -74,7 +74,7 @@ pub fn retry_timestamp(now_ms: i64, wait_ms: i64, elapsed_ms: i64, deadline_ms: 
 
 // Rule — Keep a wall timestamp when it fits and otherwise select the nearest signed storage bound.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures saturated_timestamp_result(value, result)))]
-fn saturate_timestamp(value: i128) -> i64 {
+pub(crate) fn saturate_timestamp(value: i128) -> i64 {
     if value < i128::from(i64::MIN) {
         i64::MIN
     } else if value > i128::from(i64::MAX) {
