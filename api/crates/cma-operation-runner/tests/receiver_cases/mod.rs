@@ -1,9 +1,10 @@
 use cma_operation_runner::ownership::OwnerIdentity;
 use cma_operation_runner::receiver::{
-    startup_inspection_needs_confirmation, startup_lease_is_successor, startup_provenance_matches,
+    startup_inspection_needs_confirmation, startup_lease_is_successor, startup_open_request_matches,
+    startup_provenance_matches,
     startup_purge_fence_is_newer, startup_receiver_owner_matches,
     startup_reconnect_conversation_matches, startup_retained_checkout_pin, startup_runtime_target,
-    StartupProvenance,
+    StartupOpenIdentity, StartupProvenance,
 };
 use cma_operation_runner::receiver::{
     advance_receiver_server_time, agent_candidate_claim_matches, agent_worker_status_matches,
@@ -1486,6 +1487,42 @@ fn provisioning_receiver_requires_the_pinned_readback() {
     foreign.op_fence = pin.op_fence;
     foreign.phase = OpExecPhase::FencingRollback;
     assert!(!provisioning_readback("sandbox", &pin, "sandbox", &foreign));
+}
+
+#[test]
+fn startup_open_request_requires_every_pinned_coordinate() {
+    let original = || StartupOpenIdentity {
+        key: "open",
+        agent_slot: "agent",
+        workspace: "workspace",
+        worktree: "tree",
+        base_commit: "base",
+    };
+    assert!(startup_open_request_matches(original(), original()));
+    for foreign in [
+        StartupOpenIdentity {
+            key: "other-open",
+            ..original()
+        },
+        StartupOpenIdentity {
+            agent_slot: "other-agent",
+            ..original()
+        },
+        StartupOpenIdentity {
+            workspace: "other-workspace",
+            ..original()
+        },
+        StartupOpenIdentity {
+            worktree: "other-tree",
+            ..original()
+        },
+        StartupOpenIdentity {
+            base_commit: "other-base",
+            ..original()
+        },
+    ] {
+        assert!(!startup_open_request_matches(original(), foreign));
+    }
 }
 
 #[test]

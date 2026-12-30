@@ -60,6 +60,16 @@ pub open spec fn startup_reconnect_conversation_result(
     &&& (result ==> received is Some && received->Some_0@ == expected@)
 }
 
+pub open spec fn startup_open_request_result(
+    expected: &StartupOpenIdentity<'_>, submitted: &StartupOpenIdentity<'_>, result: bool,
+) -> bool {
+    let same_target = (submitted.key@, submitted.agent_slot@, submitted.workspace@, submitted.worktree@)
+        == (expected.key@, expected.agent_slot@, expected.workspace@, expected.worktree@);
+    let same_base = submitted.base_commit@ == expected.base_commit@;
+    &&& (same_target && same_base ==> result)
+    &&& (result ==> same_target && same_base)
+}
+
 pub open spec fn startup_inspection_confirmation_result(lease: LeaseObservation<'_>, result: bool) -> bool {
     &&& (lease.phase is Executing && lease.origin < lease.fence ==> result)
     &&& (result ==> lease.phase is Executing && lease.origin < lease.fence)

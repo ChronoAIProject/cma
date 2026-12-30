@@ -3,7 +3,8 @@ use std::time::Duration;
 use cma_operation_runner::fenced_timeout::agent_reply_slot;
 use cma_operation_runner::receiver::{
     startup_conversation_generation, startup_inspection_needs_confirmation,
-    startup_provenance_matches, valid_open_conversation_id, StartupProvenance,
+    startup_open_request_matches, startup_provenance_matches, valid_open_conversation_id,
+    StartupOpenIdentity, StartupProvenance,
 };
 use layer3_adapter::codex::{render_open_agent_plan, CodexConfig};
 use layer3_adapter::wire::v4::{
@@ -69,7 +70,7 @@ impl From<AdapterError> for AgentOpenError {
 }
 
 impl AgentOperationClaim {
-    // formal: blocked — Read and pin the Open material, then await the runtime effect using startup_conversation_generation for the retained generation. | sandbox::agent_worker_tests::first_message_contention_tests::completed_open_cannot_publish_after_parent_or_lease_custody_changes
+    // formal: blocked — Read and pin the Open material, then await the runtime effect. Apply startup_conversation_generation to the retained generation and startup_open_request_matches before pinning the intent. | sandbox::agent_worker_tests::first_message_contention_tests::completed_open_cannot_publish_after_parent_or_lease_custody_changes
     pub(super) async fn open(
         &self,
         worker: &AgentWorker,
@@ -194,11 +195,22 @@ impl AgentOperationClaim {
                 (payload, Some(resolved))
             }
         };
-        if payload.rt_op_id != key.as_str()
-            || payload.resources.agent_id.as_str() != slot
-            || payload.resources.worktree != self.worktree
-            || payload.resources.base != expected.base_commit
-        {
+        if !startup_open_request_matches(
+            StartupOpenIdentity {
+                key: key.as_str(),
+                agent_slot: slot,
+                workspace: &self.worktree.workspace,
+                worktree: &self.worktree.name,
+                base_commit: &expected.base_commit,
+            },
+            StartupOpenIdentity {
+                key: &payload.rt_op_id,
+                agent_slot: payload.resources.agent_id.as_str(),
+                workspace: &payload.resources.worktree.workspace,
+                worktree: &payload.resources.worktree.name,
+                base_commit: &payload.resources.base,
+            },
+        ) {
             return Err(PhaseBError::Fatal.into());
         }
         match persistence

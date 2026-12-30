@@ -28,6 +28,7 @@ use cma_runtime_wire::owner_protocol::SandboxOwnerToken;
 use cma_operation_runner::ownership::OwnerIdentity;
 use cma_operation_runner::receiver::{
     agent_candidate_claim_matches, agent_worker_status_matches, startup_conversation_generation,
+    startup_open_request_matches, StartupOpenIdentity,
     startup_inspection_needs_confirmation, startup_lease_is_successor,
     startup_provenance_matches, startup_purge_fence_is_newer, startup_reconnect_conversation_matches,
     startup_retained_checkout_pin, startup_runtime_target,
@@ -112,6 +113,26 @@ pub fn check_startup_receiver_owner(owner: OwnerIdentity<'_>, agent: &str, epoch
     assert(exact);
     let allowed = startup_receiver_owner_matches(owner, agent, Some(epoch));
     assert(allowed <==> owner.agent_id@ == agent@ && owner.epoch == epoch);
+}
+
+pub fn check_startup_open_request(expected: StartupOpenIdentity<'_>, submitted: StartupOpenIdentity<'_>) {
+    proof { reveal_strlit("base"); reveal_strlit("foreign"); }
+    let original = StartupOpenIdentity {
+        key: "open", agent_slot: "agent", workspace: "workspace", worktree: "tree", base_commit: "base",
+    };
+    let wrong_base = StartupOpenIdentity { base_commit: "foreign", ..original };
+    let refused = startup_open_request_matches(original, wrong_base);
+    let exact = StartupOpenIdentity {
+        key: "open", agent_slot: "agent", workspace: "workspace", worktree: "tree", base_commit: "base",
+    };
+    let exact_submission = StartupOpenIdentity { ..exact };
+    let accepted = startup_open_request_matches(exact, exact_submission);
+    assert(accepted);
+    let ghost same = expected.key@ == submitted.key@ && expected.agent_slot@ == submitted.agent_slot@
+        && expected.workspace@ == submitted.workspace@ && expected.worktree@ == submitted.worktree@
+        && expected.base_commit@ == submitted.base_commit@;
+    let observed = startup_open_request_matches(expected, submitted);
+    assert(!refused && observed == same); // checks startup_open_request_result with check_startup_open_request in receiver_cases::startup_open_request_requires_every_pinned_coordinate
 }
 
 pub fn check_startup_reconnect_conversation(expected: &str, received: &str) {
