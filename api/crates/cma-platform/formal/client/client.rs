@@ -10,6 +10,83 @@ use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 
+pub fn check_switch_version_advance(
+    epoch: u128, revision: i64, expected_epoch: u128, expected_revision: i64,
+) {
+    let last = advance_switch_version(1, i64::MAX - 1, 1, i64::MAX - 1, 7u8);
+    assert(last == Ok(i64::MAX)); // checks switch_version_advance_rule with check_switch_version_advance in operator::runtime_switch_change_fences_version_and_preserves_exact_diff
+    let wrong_epoch = advance_switch_version(1, 4, 2, 4, 7u8);
+    assert(wrong_epoch == Err(7));
+    let wrong_revision = advance_switch_version(1, 4, 1, 5, 7u8);
+    assert(wrong_revision == Err(7));
+    let exhausted = advance_switch_version(1, i64::MAX, 1, i64::MAX, 7u8);
+    assert(exhausted == Err(7));
+    let result = advance_switch_version(epoch, revision, expected_epoch, expected_revision, 7u8);
+    assert((result is Ok) <==> (epoch == expected_epoch && revision == expected_revision
+        && 0 <= revision < i64::MAX));
+    assert(result is Ok ==> result->Ok_0 as int == revision as int + 1);
+    assert(result is Err ==> result == Err(7));
+}
+
+pub fn check_switch_entry_transition(default: bool, before: Option<bool>, after: Option<bool>) {
+    let reset = switch_entry_transition(true, Some(false), None);
+    assert(!reset.before_effective && reset.after_effective); // checks switch_entry_transition_rule with check_switch_entry_transition in operator::runtime_switch_change_fences_version_and_preserves_exact_diff
+    assert(reset.before_override == Some(false) && reset.after_override is None);
+    let set = switch_entry_transition(false, None, Some(true));
+    assert(!set.before_effective && set.after_effective);
+    assert(set.before_override is None && set.after_override == Some(true));
+    let change = switch_entry_transition(default, before, after);
+    assert(change.before_override == before && change.after_override == after);
+    assert(before is None ==> change.before_effective == default);
+    assert(after is None ==> change.after_effective == default);
+    assert(before is Some ==> change.before_effective == before->Some_0);
+    assert(after is Some ==> change.after_effective == after->Some_0);
+}
+
+pub fn check_switch_capability(granted: bool) {
+    let denied = require_switch_capability(false, 4u8);
+    assert(denied == Err(4)); // checks switch_capability_rule with check_switch_capability in operator::runtime_switch_write_checks_precede_the_store_call
+    let allowed = require_switch_capability(true, 4u8);
+    assert(allowed == Ok(()));
+    let result = require_switch_capability(granted, 4u8);
+    assert((result == Err(4)) <==> !granted);
+}
+
+pub fn check_switch_write_source(platform_source: Option<bool>) {
+    let environment = admit_switch_write(Some(false), 5u8);
+    assert(environment == Err(5)); // checks switch_write_source_rule with check_switch_write_source in operator::runtime_switch_write_checks_precede_the_store_call
+    let disabled = admit_switch_write(None, 5u8);
+    assert(disabled == Err(5));
+    let enabled = admit_switch_write(Some(true), 5u8);
+    assert(enabled == Ok(()));
+    let result = admit_switch_write(platform_source, 5u8);
+    assert((result == Err(5)) <==> (platform_source != Some(true)));
+}
+
+pub fn check_switch_read_install(installation: Result<u8, u8>, older_revision: bool) {
+    let incompatible = switch_read_install_outcome(Err::<u8, u8>(9u8), false);
+    assert(incompatible == Err(9)); // checks switch_read_install_rule with check_switch_read_install in operator::runtime_switch_read_uses_only_matching_authority_overrides
+    let older = switch_read_install_outcome(Err::<u8, u8>(8u8), true);
+    assert(older == Ok(()));
+    let installed = switch_read_install_outcome(Ok::<u8, u8>(7u8), false);
+    assert(installed == Ok(()));
+    let result = switch_read_install_outcome(installation, older_revision);
+    assert((result is Err) <==> (installation is Err && !older_revision));
+    assert(result is Err ==> result->Err_0 == installation->Err_0);
+}
+
+pub fn check_switch_read_overrides(versions_match: bool, writes_enabled: bool, stored: u8) {
+    let stale = switch_read_overrides(false, true, 7u8);
+    assert(stale.0 is None && !stale.1); // checks switch_read_overrides_rule with check_switch_read_overrides in operator::runtime_switch_read_uses_only_matching_authority_overrides
+    let current = switch_read_overrides(true, true, 7u8);
+    assert(current.0 == Some(7) && current.1);
+    let read_only = switch_read_overrides(true, false, 7u8);
+    assert(read_only.0 == Some(7) && !read_only.1);
+    let status = switch_read_overrides(versions_match, writes_enabled, stored);
+    assert(status.1 <==> versions_match && writes_enabled);
+    assert((status.0 == Some(stored)) <==> versions_match);
+}
+
 pub fn check_switch_receipt_digest(digest: &[u8]) {
     let short = switch_receipt_digest_valid(b"0123456789ABCDEF");
     assert(!short); // checks switch_receipt_digest_rule with check_switch_receipt_digest in operator::runtime_switch_receipt_rejects_incorrect_effective_values

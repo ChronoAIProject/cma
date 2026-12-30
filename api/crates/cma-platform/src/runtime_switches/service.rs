@@ -6,7 +6,10 @@ use cma_runtime_policy::{
 };
 use uuid::Uuid;
 
-use crate::rules::admit_switch_history;
+use crate::rules::{
+    admit_switch_history, admit_switch_write, require_switch_capability,
+    switch_read_install_outcome, switch_read_overrides,
+};
 use crate::{Caller, Capability};
 
 use super::{
@@ -61,21 +64,23 @@ impl RuntimeSwitchService {
             self.cell.mark_stale_since(started);
             SwitchFailure::Malformed
         })?;
-        match self
+        let installation = self
             .cell
-            .install(snapshot, now, now.saturating_duration_since(started))
-        {
-            Ok(_) | Err(ContractError::OlderRevision) => {}
-            Err(error) => {
-                tracing::warn!(%error, "runtime switch authority differs from installed policy");
-                self.cell.mark_stale_since(started);
-                return Err(SwitchFailure::Malformed);
-            }
+            .install(snapshot, now, now.saturating_duration_since(started));
+        let older_revision = matches!(&installation, Err(ContractError::OlderRevision));
+        if let Err(error) = switch_read_install_outcome(installation, older_revision) {
+            tracing::warn!(%error, "runtime switch authority differs from installed policy");
+            self.cell.mark_stale_since(started);
+            return Err(SwitchFailure::Malformed);
         }
         let policy = self.cell.for_operation(now);
-        let overrides = (policy.version() == Some(&stored.version)).then_some(stored.overrides);
+        let (overrides, editable) = switch_read_overrides(
+            policy.version() == Some(&stored.version),
+            self.writes_enabled,
+            stored.overrides,
+        );
         Ok(SwitchStatus {
-            editable: self.writes_enabled && overrides.is_some(),
+            editable,
             policy,
             overrides,
         })
@@ -88,11 +93,10 @@ impl RuntimeSwitchService {
     ) -> Result<ChangeReceipt, SwitchFailure> {
         require(caller, Capability::ConfigurePlatform)?;
         let command = command.validate()?;
-        if !self.writes_enabled
-            || self.cell.for_operation(Instant::now()).source() != SourceMode::Platform
-        {
-            return Err(SwitchFailure::WritesDisabled);
-        }
+        let platform_source = self
+            .writes_enabled
+            .then(|| self.cell.for_operation(Instant::now()).source() == SourceMode::Platform);
+        admit_switch_write(platform_source, SwitchFailure::WritesDisabled)?;
         let result = self
             .store
             .change(AuthorizedChange {
@@ -153,7 +157,8 @@ impl RuntimeSwitchService {
 }
 
 fn require(caller: &Caller, capability: Capability) -> Result<(), SwitchFailure> {
-    caller
-        .require(capability)
-        .map_err(|_| SwitchFailure::Forbidden)
+    require_switch_capability(
+        caller.authorization.allows(capability),
+        SwitchFailure::Forbidden,
+    )
 }

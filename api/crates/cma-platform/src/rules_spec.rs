@@ -108,6 +108,15 @@ pub open spec fn switch_override_rule(value: Option<bool>, default: bool, result
     (value is None ==> result == default) && (value is Some ==> result == value->Some_0)
 }
 
+pub open spec fn switch_entry_transition_rule(
+    default: bool, before: Option<bool>, after: Option<bool>, result: SwitchEntryTransition,
+) -> bool {
+    &&& result.before_override == before
+    &&& result.after_override == after
+    &&& (result.before_effective <==> before == Some(true) || (before is None && default))
+    &&& (result.after_effective <==> after == Some(true) || (after is None && default))
+}
+
 pub open spec fn switch_digest_digit(byte: u8) -> bool {
     b'0' <= byte <= b'9' || b'A' <= byte <= b'F' || b'a' <= byte <= b'f'
 }
@@ -303,6 +312,45 @@ pub open spec fn profile_revision_successor_rule(latest: Option<u32>, result: Op
 
 pub open spec fn switch_change_id_rule(epoch: u128, operation_id: u128, accepted: bool) -> bool {
     accepted <==> 0 < epoch && 0 < operation_id
+}
+
+pub open spec fn switch_version_advance_rule<E>(
+    epoch: u128, revision: i64, expected_epoch: u128, expected_revision: i64,
+    conflict: E, result: Result<i64, E>,
+) -> bool {
+    let compatible = epoch == expected_epoch && revision == expected_revision;
+    let successor = revision as int + 1;
+    let allowed = compatible && 1 <= successor <= i64::MAX;
+    match result {
+        Ok(next) => allowed && next as int == successor,
+        Err(error) => !allowed && error == conflict,
+    }
+}
+
+pub open spec fn switch_capability_rule<E>(granted: bool, forbidden: E, result: Result<(), E>) -> bool {
+    (granted ==> result == Ok(())) && (!granted ==> result == Err(forbidden))
+}
+
+pub open spec fn switch_write_source_rule<E>(
+    platform_source: Option<bool>, disabled: E, result: Result<(), E>,
+) -> bool {
+    ((result == Ok(())) <==> platform_source == Some(true))
+        && (platform_source != Some(true) ==> result == Err(disabled))
+}
+
+pub open spec fn switch_read_install_rule<T, E>(
+    installation: Result<T, E>, older_revision: bool, result: Result<(), E>,
+) -> bool {
+    let usable = installation is Ok || older_revision;
+    (usable ==> result == Ok(())) && (!usable ==> result == Err(installation->Err_0))
+}
+
+pub open spec fn switch_read_overrides_rule<T>(
+    versions_match: bool, writes_enabled: bool, stored: T, result: (Option<T>, bool),
+) -> bool {
+    &&& (versions_match ==> result.0 == Some(stored))
+    &&& (!versions_match ==> result.0 is None)
+    &&& (result.1 <==> versions_match && writes_enabled)
 }
 
 pub open spec fn switch_history_request_rule(epoch: u128, limit: u32, accepted: bool) -> bool {

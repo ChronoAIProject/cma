@@ -207,39 +207,36 @@ impl AuthorizedChange {
             .validate()
             .map_err(|_| SwitchFailure::Malformed)?;
         let command = self.command();
-        if stored.version.epoch != command.expected_epoch
-            || stored.version.revision != command.expected_revision
-        {
-            return Err(SwitchFailure::VersionConflict);
-        }
-        stored.version.revision = stored
-            .version
-            .revision
-            .next()
-            .ok_or(SwitchFailure::VersionConflict)?;
+        let next_revision = crate::rules::advance_switch_version(
+            stored.version.epoch.as_u128(),
+            stored.version.revision.get(),
+            command.expected_epoch.as_u128(),
+            command.expected_revision.get(),
+            SwitchFailure::VersionConflict,
+        )?;
+        stored.version.revision =
+            Revision::new(next_revision).ok_or(SwitchFailure::VersionConflict)?;
         let mut diff: Vec<_> = command
             .set
             .iter()
             .map(|(key, value)| (key, Some(value)))
             .chain(command.reset_keys.iter().map(|&key| (key, None)))
             .map(|(key, after_override)| {
-                let before_override = stored.overrides.get(key);
-                match after_override {
+                let transition = crate::rules::switch_entry_transition(
+                    key.spec().default,
+                    stored.overrides.get(key),
+                    after_override,
+                );
+                match transition.after_override {
                     Some(value) => stored.overrides.insert(key, value),
                     None => stored.overrides.remove(key),
                 }
                 BooleanDiff {
                     key,
-                    before_override,
-                    after_override,
-                    before_effective: crate::rules::switch_override(
-                        before_override,
-                        key.spec().default,
-                    ),
-                    after_effective: crate::rules::switch_override(
-                        after_override,
-                        key.spec().default,
-                    ),
+                    before_override: transition.before_override,
+                    after_override: transition.after_override,
+                    before_effective: transition.before_effective,
+                    after_effective: transition.after_effective,
                 }
             })
             .collect();

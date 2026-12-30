@@ -195,6 +195,28 @@ pub fn switch_override(value: Option<bool>, default: bool) -> bool {
     value.unwrap_or(default)
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct SwitchEntryTransition {
+    pub before_override: Option<bool>,
+    pub after_override: Option<bool>,
+    pub before_effective: bool,
+    pub after_effective: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures switch_entry_transition_rule(default, before, after, result)))]
+pub fn switch_entry_transition(
+    default: bool,
+    before: Option<bool>,
+    after: Option<bool>,
+) -> SwitchEntryTransition {
+    SwitchEntryTransition {
+        before_override: before,
+        after_override: after,
+        before_effective: switch_override(before, default),
+        after_effective: switch_override(after, default),
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures switch_receipt_digest_rule(digest, result)))]
 pub fn switch_receipt_digest_valid(digest: &[u8]) -> bool {
     if digest.len() != 64 {
@@ -589,6 +611,63 @@ pub fn profile_revision_successor(latest: Option<u32>) -> Option<u32> {
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures switch_change_id_rule(epoch, operation_id, result)))]
 pub fn switch_change_id_allowed(epoch: u128, operation_id: u128) -> bool {
     epoch != 0 && operation_id != 0
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures switch_version_advance_rule(epoch, revision, expected_epoch, expected_revision, conflict, result)))]
+pub fn advance_switch_version<E>(
+    epoch: u128,
+    revision: i64,
+    expected_epoch: u128,
+    expected_revision: i64,
+    conflict: E,
+) -> Result<i64, E> {
+    if epoch != expected_epoch || revision != expected_revision || revision < 0 {
+        return Err(conflict);
+    }
+    revision.checked_add(1).ok_or(conflict)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures switch_capability_rule(granted, forbidden, result)))]
+pub fn require_switch_capability<E>(granted: bool, forbidden: E) -> Result<(), E> {
+    if granted {
+        Ok(())
+    } else {
+        Err(forbidden)
+    }
+}
+
+/// A source is observed only while writes are enabled.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures switch_write_source_rule(platform_source, disabled, result)))]
+pub fn admit_switch_write<E>(platform_source: Option<bool>, disabled: E) -> Result<(), E> {
+    match platform_source {
+        Some(true) => Ok(()),
+        _ => Err(disabled),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures switch_read_install_rule(installation, older_revision, result)))]
+pub fn switch_read_install_outcome<T, E>(
+    installation: Result<T, E>,
+    older_revision: bool,
+) -> Result<(), E> {
+    match installation {
+        Ok(_) => Ok(()),
+        Err(_) if older_revision => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures switch_read_overrides_rule(versions_match, writes_enabled, stored, result)))]
+pub fn switch_read_overrides<T>(
+    versions_match: bool,
+    writes_enabled: bool,
+    stored: T,
+) -> (Option<T>, bool) {
+    if versions_match {
+        (Some(stored), writes_enabled)
+    } else {
+        (None, false)
+    }
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

@@ -443,6 +443,295 @@ async fn runtime_switch_history_requires_both_capabilities_and_bounds() {
         .is_empty());
 }
 
+#[tokio::test]
+async fn runtime_switch_change_fences_version_and_preserves_exact_diff() {
+    use cma_platform::runtime_switches::{
+        memory::MemorySwitchStore, RuntimeSwitchService, RuntimeSwitchStore, StoredSwitches,
+    };
+    use cma_runtime_policy::{Scope, SnapshotCell};
+
+    let epoch = Uuid::from_u128(1);
+    let initial_revision = Revision::new(i64::MAX - 1).unwrap();
+    let next_revision = Revision::new(i64::MAX).unwrap();
+    let silent = RuntimeSwitchKey::SilentSignIn;
+    let timings = RuntimeSwitchKey::SandboxDetailTimings;
+    let initial = StoredSwitches {
+        version: SnapshotVersion::v1(epoch, initial_revision),
+        overrides: [(timings, false)].into_iter().collect(),
+    };
+    let store = Arc::new(MemorySwitchStore::seeded(initial.clone()));
+    let service = RuntimeSwitchService::new(
+        store.clone(),
+        Arc::new(SnapshotCell::platform(Scope::AgentManager)),
+    )
+    .with_writes_enabled(true);
+    let operator = Caller::new(
+        SubjectId::new("switch-operator"),
+        Authorization::new([Capability::ConfigurePlatform]),
+    );
+    let command = ChangeCommand {
+        expected_epoch: epoch,
+        expected_revision: initial_revision,
+        operation_id: Uuid::from_u128(2),
+        set: [(silent, true)].into_iter().collect(),
+        reset_keys: vec![timings],
+        reason_code: ReasonCode::Configure,
+        issue_number: Some(42),
+    };
+
+    for refused in [
+        ChangeCommand {
+            expected_epoch: Uuid::from_u128(7),
+            ..command.clone()
+        },
+        ChangeCommand {
+            expected_revision: next_revision,
+            ..command.clone()
+        },
+    ] {
+        let id = refused.id();
+        assert_eq!(
+            service.change(&operator, refused).await,
+            Err(SwitchFailure::VersionConflict)
+        );
+        assert_eq!(store.read().await.unwrap(), initial);
+        assert_eq!(store.receipt(id).await.unwrap(), None);
+    }
+
+    let receipt = service.change(&operator, command.clone()).await.unwrap();
+    assert_eq!(receipt.id, command.id());
+    assert_eq!(receipt.version, SnapshotVersion::v1(epoch, next_revision));
+    assert_eq!(receipt.actor, SubjectId::new("switch-operator"));
+    assert_eq!(receipt.reason_code, ReasonCode::Configure);
+    assert_eq!(receipt.issue_number, Some(42));
+    assert_eq!(
+        receipt.diff,
+        [
+            BooleanDiff {
+                key: timings,
+                before_override: Some(false),
+                after_override: None,
+                before_effective: false,
+                after_effective: true,
+            },
+            BooleanDiff {
+                key: silent,
+                before_override: None,
+                after_override: Some(true),
+                before_effective: false,
+                after_effective: true,
+            },
+        ]
+    );
+    let stored = store.read().await.unwrap();
+    assert_eq!(stored.version, receipt.version);
+    assert_eq!(stored.overrides, [(silent, true)].into_iter().collect());
+    let exhausted = ChangeCommand {
+        expected_revision: next_revision,
+        operation_id: Uuid::from_u128(3),
+        ..command
+    };
+    let id = exhausted.id();
+    assert_eq!(
+        service.change(&operator, exhausted).await,
+        Err(SwitchFailure::VersionConflict)
+    );
+    assert_eq!(store.read().await.unwrap(), stored);
+    assert_eq!(store.receipt(id).await.unwrap(), None);
+}
+
+struct SwitchPortProbe {
+    authority: cma_platform::runtime_switches::StoredSwitches,
+    calls: Mutex<Vec<SwitchPortCall>>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum SwitchPortCall {
+    Read,
+    Change(cma_platform::runtime_switches::AuthorizedChange),
+}
+
+#[async_trait::async_trait]
+impl cma_platform::runtime_switches::RuntimeSwitchStore for SwitchPortProbe {
+    async fn read(&self) -> Result<cma_platform::runtime_switches::StoredSwitches, SwitchFailure> {
+        self.calls.lock().unwrap().push(SwitchPortCall::Read);
+        Ok(self.authority.clone())
+    }
+
+    async fn change(
+        &self,
+        command: cma_platform::runtime_switches::AuthorizedChange,
+    ) -> Result<cma_platform::runtime_switches::ChangeResult, SwitchFailure> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push(SwitchPortCall::Change(command));
+        Err(SwitchFailure::Unavailable)
+    }
+
+    async fn receipt(&self, _: ChangeId) -> Result<Option<ChangeReceipt>, SwitchFailure> {
+        panic!("unexpected receipt lookup")
+    }
+
+    async fn history(
+        &self,
+        _: Uuid,
+        _: Revision,
+        _: u32,
+    ) -> Result<Vec<ChangeReceipt>, SwitchFailure> {
+        panic!("unexpected history lookup")
+    }
+}
+
+#[tokio::test]
+async fn runtime_switch_write_checks_precede_the_store_call() {
+    use cma_platform::runtime_switches::{RuntimeSwitchService, StoredSwitches};
+    use cma_runtime_policy::{RegistryV1, Scope, SnapshotCell};
+
+    let epoch = Uuid::from_u128(1);
+    let scope = Scope::AgentManager;
+    let store = Arc::new(SwitchPortProbe {
+        authority: StoredSwitches {
+            version: SnapshotVersion::v1(epoch, Revision::ZERO),
+            overrides: SwitchValues::default(),
+        },
+        calls: Mutex::new(Vec::new()),
+    });
+    let disabled =
+        RuntimeSwitchService::new(store.clone(), Arc::new(SnapshotCell::platform(scope)));
+    let environment = RuntimeSwitchService::new(
+        store.clone(),
+        Arc::new(SnapshotCell::environment(scope, RegistryV1::defaults(scope)).unwrap()),
+    )
+    .with_writes_enabled(true);
+    let operator = Caller::new(
+        SubjectId::new("switch-operator"),
+        Authorization::new([Capability::ConfigurePlatform]),
+    );
+    let unprivileged = Caller::new(SubjectId::new("switch-reader"), Authorization::none());
+    let command = ChangeCommand {
+        expected_epoch: epoch,
+        expected_revision: Revision::ZERO,
+        operation_id: Uuid::from_u128(2),
+        set: [(RuntimeSwitchKey::SilentSignIn, true)]
+            .into_iter()
+            .collect(),
+        reset_keys: vec![],
+        reason_code: ReasonCode::Configure,
+        issue_number: None,
+    };
+    let invalid = ChangeCommand {
+        operation_id: Uuid::nil(),
+        ..command.clone()
+    };
+    assert_eq!(
+        disabled.change(&unprivileged, invalid.clone()).await,
+        Err(SwitchFailure::Forbidden)
+    );
+    assert_eq!(
+        disabled.change(&operator, invalid).await,
+        Err(SwitchFailure::InvalidChange)
+    );
+    for service in [&disabled, &environment] {
+        assert_eq!(
+            service.change(&operator, command.clone()).await,
+            Err(SwitchFailure::WritesDisabled)
+        );
+    }
+    assert!(store.calls.lock().unwrap().is_empty());
+
+    assert_eq!(
+        disabled
+            .with_writes_enabled(true)
+            .change(&operator, command.clone())
+            .await,
+        Err(SwitchFailure::Unavailable)
+    );
+    let calls = store.calls.lock().unwrap();
+    let [SwitchPortCall::Change(authorized)] = calls.as_slice() else {
+        panic!("expected one change call, got {calls:?}");
+    };
+    assert_eq!(authorized.command(), &command);
+    assert_eq!(authorized.actor(), &operator.subject);
+}
+
+#[tokio::test]
+async fn runtime_switch_read_uses_only_matching_authority_overrides() {
+    use cma_platform::runtime_switches::{RuntimeSwitchService, StoredSwitches};
+    use cma_runtime_policy::{Freshness, RegistryV1, RuntimePolicyReader, Scope, SnapshotCell};
+    use std::time::{Duration, Instant};
+
+    let epoch = Uuid::from_u128(1);
+    let scope = Scope::AgentManager;
+    let old = StoredSwitches {
+        version: SnapshotVersion::v1(epoch, Revision::ZERO),
+        overrides: [(RuntimeSwitchKey::SilentSignIn, true)]
+            .into_iter()
+            .collect(),
+    };
+    let latest = StoredSwitches {
+        version: SnapshotVersion::v1(epoch, Revision::new(1).unwrap()),
+        overrides: SwitchValues::default(),
+    };
+    let operator = Caller::new(
+        SubjectId::new("switch-operator"),
+        Authorization::new([Capability::ConfigurePlatform]),
+    );
+    let unprivileged = Caller::new(SubjectId::new("switch-reader"), Authorization::none());
+    let store = Arc::new(SwitchPortProbe {
+        authority: old.clone(),
+        calls: Mutex::new(Vec::new()),
+    });
+    let environment = RuntimeSwitchService::new(
+        store.clone(),
+        Arc::new(SnapshotCell::environment(scope, RegistryV1::defaults(scope)).unwrap()),
+    )
+    .with_writes_enabled(true);
+    let status = environment.read(&operator).await.unwrap();
+    assert_eq!(status.overrides, None);
+    assert!(!status.editable);
+
+    let cell = Arc::new(SnapshotCell::platform(scope));
+    let service = RuntimeSwitchService::new(store.clone(), cell.clone()).with_writes_enabled(true);
+    assert!(matches!(
+        service.read(&unprivileged).await,
+        Err(SwitchFailure::Forbidden)
+    ));
+    assert!(store.calls.lock().unwrap().is_empty());
+    let status = service.read(&operator).await.unwrap();
+    assert_eq!(status.policy.version(), Some(&old.version));
+    assert_eq!(status.overrides, Some(old.overrides.clone()));
+    assert!(status.editable);
+
+    cell.install(latest.snapshot().unwrap(), Instant::now(), Duration::ZERO)
+        .unwrap();
+    let status = service.read(&operator).await.unwrap();
+    assert_eq!(status.policy.version(), Some(&latest.version));
+    assert_eq!(status.overrides, None);
+    assert!(!status.editable);
+    assert_eq!(
+        *store.calls.lock().unwrap(),
+        [SwitchPortCall::Read, SwitchPortCall::Read]
+    );
+
+    let wrong_epoch = Arc::new(SwitchPortProbe {
+        authority: StoredSwitches {
+            version: SnapshotVersion::v1(Uuid::from_u128(8), Revision::new(2).unwrap()),
+            ..latest.clone()
+        },
+        calls: Mutex::new(Vec::new()),
+    });
+    let service = RuntimeSwitchService::new(wrong_epoch.clone(), cell.clone());
+    assert!(matches!(
+        service.read(&operator).await,
+        Err(SwitchFailure::Malformed)
+    ));
+    assert_eq!(*wrong_epoch.calls.lock().unwrap(), [SwitchPortCall::Read]);
+    let installed = cell.for_operation(Instant::now());
+    assert_eq!(installed.version(), Some(&latest.version));
+    assert_eq!(installed.freshness(), Freshness::Stale);
+}
+
 #[test]
 fn runtime_switch_receipt_rejects_incorrect_effective_values() {
     let epoch = Uuid::from_u128(1);
