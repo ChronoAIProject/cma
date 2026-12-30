@@ -63,38 +63,39 @@ async fn fixture(
             .unwrap()
             .database("admin");
         let app_name = name.clone();
-        options.command_event_handler = Some(EventHandler::async_callback(move |event| {
-            let admin = admin.clone();
-            let app_name = app_name.clone();
-            let fault = fault.clone();
-            Box::pin(async move {
-                let CommandEvent::Succeeded(commit) = event else {
-                    return;
-                };
-                if commit.command_name != "commitTransaction"
-                    || commit.reply.contains_key("writeConcernError")
-                    || !fault.armed.swap(false, Ordering::AcqRel)
-                {
-                    return;
-                }
-                let armed = admin
-                    .run_command(doc! {
-                        "configureFailPoint": "failCommand",
-                        "mode": {"times": 1_i32},
-                        "data": {
-                            "failCommands": ["find"],
-                            "appName": &app_name,
-                            "namespace": format!("{app_name}.cma_agent_manager_members"),
-                            "errorCode": BAD_VALUE,
-                        },
-                    })
-                    .await
-                    .unwrap();
-                fault
-                    .count_before_read
-                    .set(failpoint_count(&armed))
-                    .unwrap();
-            })
+        options.command_event_handler = Some(EventHandler::callback(move |event| {
+            let CommandEvent::Succeeded(commit) = event else {
+                return;
+            };
+            if commit.command_name != "commitTransaction"
+                || commit.reply.contains_key("writeConcernError")
+                || !fault.armed.swap(false, Ordering::AcqRel)
+            {
+                return;
+            }
+            // The synchronous handler holds the original client's reply.
+            // Use the separate admin client on the multi-thread test runtime.
+            let armed = tokio::task::block_in_place(|| {
+                tokio::runtime::Handle::current().block_on(async {
+                    admin
+                        .run_command(doc! {
+                            "configureFailPoint": "failCommand",
+                            "mode": {"times": 1_i32},
+                            "data": {
+                                "failCommands": ["find"],
+                                "appName": &app_name,
+                                "namespace": format!("{app_name}.cma_agent_manager_members"),
+                                "errorCode": BAD_VALUE,
+                            },
+                        })
+                        .await
+                        .unwrap()
+                })
+            });
+            fault
+                .count_before_read
+                .set(failpoint_count(&armed))
+                .unwrap();
         }));
     }
     let client = mongodb::Client::with_options(options).unwrap();
@@ -297,7 +298,7 @@ fn failpoint_count(reply: &mongodb::bson::Document) -> i64 {
         .unwrap()
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
 async fn drain_uses_durable_readback_and_retains_custody_if_withdrawal_failed() {
     const URI: &str = "CHRONO_TEST_MONGODB_FAILPOINT_URI";
@@ -320,7 +321,7 @@ async fn drain_uses_durable_readback_and_retains_custody_if_withdrawal_failed() 
             .unwrap();
         let admin = client.database("admin");
         let before_update = if let Some(fault) = &readback_fault {
-            // The driver awaits its successful commit event before returning
+            // The driver runs the synchronous commit handler before returning
             // to the store. Fault its first majority read after that commit.
             fault.armed.store(true, Ordering::Release);
             None
