@@ -259,3 +259,55 @@ pub fn prepared_cleanup_member(
     }
     None
 }
+
+/// The original terminal reply or rollback authority retained by Prepared Create.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone)]
+pub enum PreparedTerminal<C, R, H> {
+    Succeeded { credential: C, resources: R },
+    RolledBack { cause: RollbackCause, release: H },
+}
+
+/// Forward replay must read the complete saved reply from an Active parent.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures prepared_forward_readback_result(status, terminal, result)))]
+pub fn prepared_forward_readback<C, R, H>(
+    status: SandboxStatus,
+    terminal: &PreparedTerminal<C, R, H>,
+) -> Option<(&C, &R)> {
+    match (status, terminal) {
+        (
+            SandboxStatus::Active,
+            PreparedTerminal::Succeeded {
+                credential,
+                resources,
+            },
+        ) => Some((credential, resources)),
+        _ => None,
+    }
+}
+
+/// Rollback replay needs a Failed parent and the saved first cause.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures prepared_rollback_readback_result(status, terminal, cause, result)))]
+pub fn prepared_rollback_readback<C, R, H>(
+    status: SandboxStatus,
+    terminal: &PreparedTerminal<C, R, H>,
+    cause: RollbackCause,
+) -> bool {
+    match (status, terminal) {
+        (
+            SandboxStatus::Failed,
+            PreparedTerminal::RolledBack {
+                cause: recorded, ..
+            },
+        ) => matches!(
+            (recorded, cause),
+            (RollbackCause::Deadline, RollbackCause::Deadline)
+                | (RollbackCause::EffectRefused, RollbackCause::EffectRefused)
+                | (
+                    RollbackCause::CreateCredentialExpiry,
+                    RollbackCause::CreateCredentialExpiry
+                )
+        ),
+        _ => false,
+    }
+}

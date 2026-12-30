@@ -7,24 +7,12 @@ use cma_operation_runner::fenced_timeout::{
 use layer3_adapter::wire::v4::PrepareAgentResourcesResponse;
 
 use super::super::super::{
-    create_publication_rules::prepared_terminal_live,
+    create_publication_rules::{prepared_forward_readback, prepared_terminal_live},
     pause_authority::{lookup_pause_lease, PauseLeaseLookup},
     prepare_create_success, prepared_worktree_branch,
 };
 use super::*;
 use crate::sandbox::{AgentStatus, SandboxCredentialAuthority, WorktreeStatus};
-
-#[derive(Clone)]
-pub(super) enum PreparedTerminal {
-    Succeeded {
-        credential: SandboxCredentialAuthority,
-        resources: Box<PrepareAgentResourcesResponse>,
-    },
-    RolledBack {
-        cause: RollbackCause,
-        release: Box<layer3_adapter::HomeVolumeAttachment>,
-    },
-}
 
 impl InMemorySandboxStore {
     /// Publish the prepared Sandbox and its original children under the current
@@ -58,18 +46,15 @@ impl InMemorySandboxStore {
             return Ok(Confirmed::Superseded);
         }
         if let Some(recorded) = &lineage.terminal {
-            return Ok(match recorded {
-                PreparedTerminal::Succeeded {
-                    credential: saved,
-                    resources: returned,
-                } if parent.status == SandboxStatus::Active
-                    && saved == credential
-                    && returned.as_ref() == resources =>
-                {
+            return Ok(
+                if prepared_forward_readback(parent.status, recorded).is_some_and(
+                    |(saved, returned)| saved == credential && returned.as_ref() == resources,
+                ) {
                     Confirmed::Replayed(())
-                }
-                _ => Confirmed::Superseded,
-            });
+                } else {
+                    Confirmed::Superseded
+                },
+            );
         }
         let now = super::super::transactions::store_clock_ms()?;
         if !prepared_terminal_live(

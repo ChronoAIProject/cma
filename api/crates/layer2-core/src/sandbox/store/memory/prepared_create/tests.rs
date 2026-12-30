@@ -513,6 +513,19 @@ async fn prepared_memory_forward_reconciles_the_exact_result_and_releases_the_sa
     ));
     assert_eq!(state.sandbox_events[&ctx.sandbox_id].len(), 4);
     assert_eq!(state.agent_logs[&agent.agent_id].len(), 3);
+    drop(state);
+    store
+        .lock()
+        .sandboxes
+        .get_mut(&ctx.sandbox_id)
+        .unwrap()
+        .status = SandboxStatus::Paused;
+    assert_eq!(
+        store
+            .commit_prepared_create(&ctx, &credential, &resources, AT)
+            .unwrap(),
+        Confirmed::Superseded,
+    );
 }
 
 #[test]

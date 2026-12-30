@@ -1,0 +1,5 @@
+--- a/src/sandbox/store/create_publication/rules_spec.rs
++++ b/src/sandbox/store/create_publication/rules_spec.rs
+@@ -166,1 +166,1 @@
+-    result <==> (status is Failed && (terminal matches PreparedTerminal::RolledBack { cause: saved, .. }
++    result ==> (status is Failed && (terminal matches PreparedTerminal::RolledBack { cause: saved, .. }

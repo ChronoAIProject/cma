@@ -327,3 +327,56 @@ fn prepared_cleanup_requires_one_exact_native_member() {
     assert_eq!(observed(target, &[split[0], exact, exact]), Some(1));
     assert_eq!(observed(target, &[]), None);
 }
+
+#[test]
+fn prepared_forward_replay_reads_only_its_active_record() {
+    use layer2_core::sandbox::store::create_publication_rules::{
+        prepared_forward_readback as readback, PreparedTerminal,
+    };
+    let forward: PreparedTerminal<u8, u8, u8> = PreparedTerminal::Succeeded {
+        credential: 3,
+        resources: 5,
+    };
+    let rollback: PreparedTerminal<u8, u8, u8> = PreparedTerminal::RolledBack {
+        cause: RollbackCause::Deadline,
+        release: 7,
+    };
+    assert_eq!(readback(SandboxStatus::Active, &forward), Some((&3, &5)));
+    assert_eq!(readback(SandboxStatus::Paused, &forward), None);
+    assert_eq!(readback(SandboxStatus::Active, &rollback), None);
+}
+
+#[test]
+fn prepared_rollback_replay_reads_only_its_failed_cause() {
+    use layer2_core::sandbox::store::create_publication_rules::{
+        prepared_rollback_readback as readback, PreparedTerminal,
+    };
+    let rollback: PreparedTerminal<u8, u8, u8> = PreparedTerminal::RolledBack {
+        cause: RollbackCause::Deadline,
+        release: 7,
+    };
+    let forward = PreparedTerminal::<u8, u8, u8>::Succeeded {
+        credential: 3,
+        resources: 5,
+    };
+    assert!(readback(
+        SandboxStatus::Failed,
+        &rollback,
+        RollbackCause::Deadline
+    ));
+    assert!(!readback(
+        SandboxStatus::Failed,
+        &rollback,
+        RollbackCause::EffectRefused
+    ));
+    assert!(!readback(
+        SandboxStatus::Provisioning,
+        &rollback,
+        RollbackCause::Deadline
+    ));
+    assert!(!readback(
+        SandboxStatus::Failed,
+        &forward,
+        RollbackCause::Deadline
+    ));
+}

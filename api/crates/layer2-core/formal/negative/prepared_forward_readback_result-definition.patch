@@ -1,0 +1,5 @@
+--- a/src/sandbox/store/create_publication/rules_spec.rs
++++ b/src/sandbox/store/create_publication/rules_spec.rs
+@@ -157,1 +157,1 @@
+-            if status is Active { result == Some((credential, resources)) } else { result is None }
++            if status is Active { result == Some((credential, resources)) } else { true }

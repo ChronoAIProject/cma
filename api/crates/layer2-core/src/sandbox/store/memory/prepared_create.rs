@@ -25,6 +25,12 @@ mod custody;
 mod rollback;
 mod terminal;
 
+type PreparedTerminal = super::super::create_publication_rules::PreparedTerminal<
+    crate::sandbox::SandboxCredentialAuthority,
+    Box<layer3_adapter::wire::v4::PrepareAgentResourcesResponse>,
+    Box<layer3_adapter::HomeVolumeAttachment>,
+>;
+
 #[derive(Clone)]
 pub(in crate::sandbox::store) struct MemoryPreparation {
     reservation: WarmSandbox,
@@ -47,7 +53,7 @@ struct PreparedLineage {
     original_worktree: Worktree,
     original_agent: Agent,
     original_agent_lease: ActiveOpLease,
-    terminal: Option<terminal::PreparedTerminal>,
+    terminal: Option<PreparedTerminal>,
     cleanup: Option<layer3_adapter::agent_sandbox::NativePoolCleanup>,
 }
 
@@ -280,14 +286,7 @@ impl ClaimedPreparation {
             .map_err(corrupt)?;
         let mut ready_view = workspace.clone();
         ready_view.status = WorkspaceStatus::Ready;
-        let mut creation = self.agent.materialize(&ready_view)?;
-        creation.agent.work.resolved_skills = member.skills.clone();
-        creation.agent.work.warm_conversation_id = member.conversation_id.clone();
-        creation
-            .agent
-            .work
-            .validate_resolved_skills(&creation.agent.profile.content.skills)
-            .map_err(corrupt)?;
+        let creation = self.agent.materialize(&ready_view)?;
         workspace.next_worktree_number = 2;
         let mut lease = ActiveOpLease::successor(
             None,
@@ -327,11 +326,19 @@ impl ClaimedPreparation {
             .first_command
             .as_ref()
             .map(|first| first.record.receipt.clone());
-        let original_agent = state
+        // Reserve the first command under ordinary bootstrap rules before attaching
+        // the retained provider effects, as the Mongo admission transaction does.
+        let stored_agent = state
             .agents
-            .get(&member.id)
-            .ok_or(SandboxStoreError::Conflict)?
-            .clone();
+            .get_mut(&member.id)
+            .ok_or(SandboxStoreError::Conflict)?;
+        stored_agent.work.resolved_skills = member.skills.clone();
+        stored_agent.work.warm_conversation_id = member.conversation_id.clone();
+        stored_agent
+            .work
+            .validate_resolved_skills(&stored_agent.profile.content.skills)
+            .map_err(corrupt)?;
+        let original_agent = stored_agent.clone();
         let original_agent_lease = state
             .agent_startup
             .get(&member.id)

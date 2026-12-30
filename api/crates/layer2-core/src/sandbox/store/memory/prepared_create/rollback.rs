@@ -5,12 +5,12 @@ use layer3_adapter::{agent_sandbox::NativePoolCleanup, HomeVolumeAttachment};
 
 use super::super::super::{
     create_publication_rules::{
-        prepared_cleanup_member, prepared_terminal_live, PreparedCleanupMember,
+        prepared_cleanup_member, prepared_rollback_readback, prepared_terminal_live,
+        PreparedCleanupMember,
     },
     pause_authority::{lookup_pause_lease, PauseLeaseLookup},
     prepare_create_failure,
 };
-use super::terminal::PreparedTerminal;
 use super::*;
 use crate::sandbox::agent_io::{AgentResponseStatus, CommandFailure, CommandFailureCode};
 use crate::sandbox::{AgentStatus, TypedFailure, WorktreeStatus};
@@ -104,14 +104,13 @@ impl InMemorySandboxStore {
             return Ok(Confirmed::Superseded);
         }
         if let Some(terminal) = &lineage.terminal {
-            return Ok(match terminal {
-                PreparedTerminal::RolledBack {
-                    cause: recorded, ..
-                } if *recorded == cause && parent.status == SandboxStatus::Failed => {
+            return Ok(
+                if prepared_rollback_readback(parent.status, terminal, cause) {
                     Confirmed::Replayed(())
-                }
-                _ => Confirmed::Superseded,
-            });
+                } else {
+                    Confirmed::Superseded
+                },
+            );
         }
         if !lineage.matches_parent(parent)
             || !prepared_terminal_live(

@@ -7,6 +7,7 @@ mod create_publication_cases {
         prepared_create_custody, prepared_claim_epoch, prepared_rollback_marker, prepared_terminal_live, PreparedMarker,
         prepared_admission_lineage, prepared_stage_inputs, prepared_command_revision, PreparedChildIdentity, PreparedCommandWork,
         cleanup_member_at, prepared_cleanup_member, PreparedCleanupMember,
+        prepared_forward_readback, prepared_rollback_readback, PreparedTerminal,
     };
     use vstd::prelude::*;
 
@@ -177,6 +178,34 @@ mod create_publication_cases {
         assert(wrong_only@ =~= seq![wrong]);
         assert(cleanup_member_at(target, candidates@, 1));
         assert(exact_match && selected == Some(1usize) && refused is None); // checks prepared_cleanup_member_result with create_publication_cases::check_prepared_cleanup_member in prepared_cleanup_requires_one_exact_native_member
+    }
+
+    pub fn check_prepared_forward_readback<C, R, H>(status: SandboxStatus, terminal: &PreparedTerminal<C, R, H>) {
+        let found = prepared_forward_readback(status, terminal);
+        let ghost expected = match terminal {
+            PreparedTerminal::Succeeded { credential, resources } => {
+                status is Active && found == Some((credential, resources)) || !(status is Active) && found is None
+            }
+            PreparedTerminal::RolledBack { .. } => found is None,
+        };
+        assert(expected); // checks prepared_forward_readback_result with create_publication_cases::check_prepared_forward_readback in prepared_forward_replay_reads_only_its_active_record
+        let saved: PreparedTerminal<u8, u8, u8> = PreparedTerminal::Succeeded { credential: 3, resources: 5 };
+        let active = prepared_forward_readback(SandboxStatus::Active, &saved);
+        let stale = prepared_forward_readback(SandboxStatus::Paused, &saved);
+        assert(active matches Some((credential, reply)) && *credential == 3 && *reply == 5);
+        assert(stale is None);
+    }
+
+    pub fn check_prepared_rollback_readback<C, R, H>(status: SandboxStatus, terminal: &PreparedTerminal<C, R, H>, cause: RollbackCause) {
+        let found = prepared_rollback_readback(status, terminal, cause);
+        let ghost eligible = status is Failed && (terminal matches PreparedTerminal::RolledBack { cause: saved, .. }
+            && *saved == cause);
+        assert(found == eligible); // checks prepared_rollback_readback_result with create_publication_cases::check_prepared_rollback_readback in prepared_rollback_replay_reads_only_its_failed_cause
+        let saved: PreparedTerminal<u8, u8, u8> = PreparedTerminal::RolledBack { cause: RollbackCause::Deadline, release: 7 };
+        let exact = prepared_rollback_readback(SandboxStatus::Failed, &saved, RollbackCause::Deadline);
+        let changed = prepared_rollback_readback(SandboxStatus::Failed, &saved, RollbackCause::EffectRefused);
+        let stale = prepared_rollback_readback(SandboxStatus::Provisioning, &saved, RollbackCause::Deadline);
+        assert(exact && !changed && !stale);
     }
 
     }

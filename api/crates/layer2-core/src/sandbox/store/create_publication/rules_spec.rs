@@ -148,4 +148,23 @@ pub open spec fn prepared_cleanup_member_result(
     }
 }
 
+
+pub open spec fn prepared_forward_readback_result<C, R, H>(
+    status: SandboxStatus, terminal: &PreparedTerminal<C, R, H>, result: Option<(&C, &R)>,
+) -> bool {
+    match terminal {
+        PreparedTerminal::Succeeded { credential, resources } => {
+            if status is Active { result == Some((credential, resources)) } else { result is None }
+        }
+        PreparedTerminal::RolledBack { .. } => result is None,
+    }
+}
+
+pub open spec fn prepared_rollback_readback_result<C, R, H>(
+    status: SandboxStatus, terminal: &PreparedTerminal<C, R, H>, cause: RollbackCause, result: bool,
+) -> bool {
+    result <==> (status is Failed && (terminal matches PreparedTerminal::RolledBack { cause: saved, .. }
+        && *saved == cause))
+}
+
 }
