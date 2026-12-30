@@ -588,3 +588,6 @@ mod cleanup_admission;
 
 #[path = "boundary/legacy_receipts.rs"]
 mod legacy_receipts;
+
+#[path = "boundary/worktrees.rs"]
+mod worktrees;

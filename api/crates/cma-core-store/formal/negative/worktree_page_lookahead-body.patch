@@ -1,0 +1,9 @@
+--- a/src/worktrees/rules.rs
++++ b/src/worktrees/rules.rs
+@@ -24,5 +24,5 @@
+         return None;
+     }
+-    Some(requested as i64 + 1)
++    Some(requested as i64 + 2)
+ }
+ 

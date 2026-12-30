@@ -2,20 +2,24 @@
 
 use futures_util::TryStreamExt;
 use layer2_core::ids::{WorkspaceId, WorktreeId};
-use layer2_core::sandbox::store::{
-    Page, PageRequest, SandboxStoreError, WorktreeStore, MAX_PAGE_SIZE,
-};
+use layer2_core::sandbox::store::{Page, PageRequest, SandboxStoreError, MAX_PAGE_SIZE};
 use layer2_core::sandbox::Worktree;
 use mongodb::bson::{doc, Document};
 use mongodb::options::IndexOptions;
 use mongodb::{Collection, IndexModel};
 
-use super::sandbox_mongo::{
-    i64_field_matches, is_duplicate_key, read_record, record_bson, require_version, signed,
-    string_field_matches, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION,
+use cma_kit_mongo::transactions::is_duplicate_key;
+use cma_kit_mongo::{read_record, record_bson, require_version, signed};
+
+use crate::{CoreStore, DOCUMENT_SCHEMA_VERSION};
+
+pub mod rules;
+use rules::{
+    page_read_limit, permits_create, permits_save, textual_mirrors_match, WorktreeMirrors,
 };
 
-pub(super) fn worktree_indexes() -> Vec<IndexModel> {
+// formal: no decision — Return the existing three literal index models.
+pub fn worktree_indexes() -> Vec<IndexModel> {
     vec![
         IndexModel::builder()
             .keys(doc! { "workspace_id": 1, "name": 1 })
@@ -40,16 +44,8 @@ pub(super) fn worktree_indexes() -> Vec<IndexModel> {
     ]
 }
 
-pub(super) async fn ensure_indexes(
-    collection: &Collection<Document>,
-) -> Result<(), layer2_core::StoreError> {
-    crate::store::schema::startup_indexes(collection, worktree_indexes())
-        .await
-        .map(|_| ())
-        .map_err(|error| layer2_core::StoreError::Unavailable(format!("worktree indexes: {error}")))
-}
-
-pub(super) fn worktree_document(worktree: &Worktree) -> Result<Document, SandboxStoreError> {
+// formal: blocked — Build the versioned envelope with the driver BSON serializer.
+pub fn worktree_document(worktree: &Worktree) -> Result<Document, SandboxStoreError> {
     Ok(doc! {
         "_id": worktree.id.as_str(),
         "document_schema_version": DOCUMENT_SCHEMA_VERSION,
@@ -64,12 +60,15 @@ pub(super) fn worktree_document(worktree: &Worktree) -> Result<Document, Sandbox
     })
 }
 
-pub(super) fn read_worktree(document: &Document) -> Result<Worktree, SandboxStoreError> {
-    let worktree: Worktree = read_record(document).map_err(SandboxStoreError::Corrupt)?;
+// formal: blocked — Decode the BSON record and check its indexed mirrors.
+pub fn read_worktree(document: &Document) -> Result<Worktree, SandboxStoreError> {
+    let worktree: Worktree =
+        read_record(document, DOCUMENT_SCHEMA_VERSION).map_err(SandboxStoreError::Corrupt)?;
     validate_worktree_record(document, worktree)
 }
 
-pub(super) fn read_list_worktree(bytes: &[u8]) -> Result<Worktree, SandboxStoreError> {
+// formal: blocked — Decode the raw inventory row with the same index and version checks.
+pub fn read_list_worktree(bytes: &[u8]) -> Result<Worktree, SandboxStoreError> {
     #[derive(serde::Deserialize)]
     struct Row {
         record: Worktree,
@@ -79,10 +78,11 @@ pub(super) fn read_list_worktree(bytes: &[u8]) -> Result<Worktree, SandboxStoreE
     let row: Row = tracing::debug_span!(target: "cma.agent_inventory", "bson_decode")
         .in_scope(|| mongodb::bson::deserialize_from_slice(bytes))
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-    require_version(&row.fields).map_err(SandboxStoreError::Corrupt)?;
+    require_version(&row.fields, DOCUMENT_SCHEMA_VERSION).map_err(SandboxStoreError::Corrupt)?;
     validate_worktree_record(&row.fields, row.record)
 }
 
+// formal: blocked — Compare the typed aggregate to the original BSON fields.
 fn validate_worktree_record(
     document: &Document,
     worktree: Worktree,
@@ -90,13 +90,23 @@ fn validate_worktree_record(
     let status = record_bson(&worktree.status).map_err(SandboxStoreError::Corrupt)?;
     let revision =
         signed(worktree.revision, "worktree revision").map_err(SandboxStoreError::Corrupt)?;
-    if !string_field_matches(document, "_id", worktree.id.as_str())
-        || !string_field_matches(document, "workspace_id", worktree.workspace_id.as_str())
-        || !string_field_matches(document, "sandbox_id", worktree.sandbox_id.as_str())
-        || !string_field_matches(document, "owner", worktree.owner.as_str())
-        || !string_field_matches(document, "name", &worktree.name)
+    let stored = WorktreeMirrors {
+        id: document.get_str("_id").ok(),
+        workspace: document.get_str("workspace_id").ok(),
+        sandbox: document.get_str("sandbox_id").ok(),
+        owner: document.get_str("owner").ok(),
+        name: document.get_str("name").ok(),
+    };
+    let value = WorktreeMirrors {
+        id: worktree.id.as_str(),
+        workspace: worktree.workspace_id.as_str(),
+        sandbox: worktree.sandbox_id.as_str(),
+        owner: worktree.owner.as_str(),
+        name: worktree.name.as_str(),
+    };
+    if !textual_mirrors_match(stored, value)
         || document.get("status") != Some(&status)
-        || !i64_field_matches(document, "revision", revision)
+        || document.get_i64("revision").ok() != Some(revision)
     {
         return Err(SandboxStoreError::Corrupt(
             "worktree query fields disagree with its aggregate".into(),
@@ -105,14 +115,14 @@ fn validate_worktree_record(
     Ok(worktree)
 }
 
-pub(super) fn worktree_replacement_fields(
-    worktree: &Worktree,
-) -> Result<Document, SandboxStoreError> {
+// formal: blocked — Encode the same BSON envelope and remove its identity field.
+pub fn worktree_replacement_fields(worktree: &Worktree) -> Result<Document, SandboxStoreError> {
     let mut document = worktree_document(worktree)?;
     document.remove("_id");
     Ok(document)
 }
 
+// formal: blocked — Read the driver result and inspect the retained schema before classifying the miss.
 async fn classify_miss(
     collection: &Collection<Document>,
     id: &WorktreeId,
@@ -125,19 +135,20 @@ async fn classify_miss(
     {
         None => Ok(SandboxStoreError::NotFound),
         Some(document) => {
-            require_version(&document).map_err(SandboxStoreError::Corrupt)?;
+            require_version(&document, DOCUMENT_SCHEMA_VERSION)
+                .map_err(SandboxStoreError::Corrupt)?;
             Ok(SandboxStoreError::Conflict)
         }
     }
 }
 
-#[async_trait::async_trait]
-impl WorktreeStore for MongoSandboxStore {
-    async fn create_worktree(&self, worktree: Worktree) -> Result<(), SandboxStoreError> {
-        if worktree.revision != 1 {
+impl CoreStore {
+    // formal: blocked — Admit the initial revision and map the Mongo insert response.
+    pub async fn create_worktree(&self, worktree: Worktree) -> Result<(), SandboxStoreError> {
+        if !permits_create(worktree.revision) {
             return Err(SandboxStoreError::Conflict);
         }
-        self.worktrees
+        self.worktree_rows()
             .insert_one(worktree_document(&worktree)?)
             .await
             .map(|_| ())
@@ -150,8 +161,12 @@ impl WorktreeStore for MongoSandboxStore {
             })
     }
 
-    async fn get_worktree(&self, id: &WorktreeId) -> Result<Option<Worktree>, SandboxStoreError> {
-        self.worktrees
+    // formal: blocked — Read the existing identity filter and decode the driver response.
+    pub async fn get_worktree(
+        &self,
+        id: &WorktreeId,
+    ) -> Result<Option<Worktree>, SandboxStoreError> {
+        self.worktree_rows()
             .find_one(doc! { "_id": id.as_str() })
             .await
             .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
@@ -160,20 +175,17 @@ impl WorktreeStore for MongoSandboxStore {
             .transpose()
     }
 
-    async fn save_worktree(
+    // formal: blocked — Check the revision, perform the existing CAS, and classify its result.
+    pub async fn save_worktree(
         &self,
         expected_revision: u64,
         worktree: Worktree,
     ) -> Result<(), SandboxStoreError> {
-        if worktree.revision
-            != expected_revision
-                .checked_add(1)
-                .ok_or(SandboxStoreError::Conflict)?
-        {
+        if !permits_save(expected_revision, worktree.revision) {
             return Err(SandboxStoreError::Conflict);
         }
-        let result = self
-            .worktrees
+        let worktrees = self.worktree_rows();
+        let result = worktrees
             .update_one(
                 doc! {
                     "_id": worktree.id.as_str(),
@@ -195,27 +207,27 @@ impl WorktreeStore for MongoSandboxStore {
         if result.matched_count == 1 {
             Ok(())
         } else {
-            Err(classify_miss(&self.worktrees, &worktree.id).await?)
+            Err(classify_miss(&worktrees, &worktree.id).await?)
         }
     }
 
-    async fn list_worktrees(
+    // formal: blocked — Preserve the existing bounded Mongo scan and continuation.
+    pub async fn list_worktrees(
         &self,
         workspace_id: &WorkspaceId,
         page: &PageRequest,
     ) -> Result<Page<Worktree>, SandboxStoreError> {
-        if page.limit == 0 || page.limit > MAX_PAGE_SIZE {
-            return Err(SandboxStoreError::InvalidPage);
-        }
+        let limit =
+            page_read_limit(page.limit, MAX_PAGE_SIZE).ok_or(SandboxStoreError::InvalidPage)?;
         let mut filter = doc! { "workspace_id": workspace_id.as_str() };
         if let Some(cursor) = &page.cursor {
             filter.insert("_id", doc! { "$gt": cursor });
         }
         let mut cursor = self
-            .worktrees
+            .worktree_rows()
             .find(filter)
             .sort(doc! { "_id": 1 })
-            .limit(i64::from(page.limit) + 1)
+            .limit(limit)
             .await
             .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
         let mut items = Vec::new();
