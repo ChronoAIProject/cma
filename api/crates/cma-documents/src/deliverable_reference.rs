@@ -185,15 +185,9 @@ pub struct AnswerDeliverableReading {
     pub item: AnswerDeliverable,
 }
 
-// formal: core — file_name_prefix selects the exact sanitized UTF-8 prefix. str::trim supplies the trimmed view and file_name_default selects the fallback from the original bounded name. | deliverable_reference_rules::file_name_prefix
+// formal: core — rendered_file_name decides the sanitized prefix, trimming and fallback. | deliverable_reference_rules::rendered_file_name
 pub fn file_name(value: &str) -> String {
-    let result = rules::file_name_prefix(value);
-    let trimmed = result.trim();
-    if rules::file_name_default(trimmed.is_empty(), result.as_str()) {
-        "deliverable".into()
-    } else {
-        trimmed.to_owned()
-    }
+    rules::rendered_file_name(value)
 }
 
 // formal: core — str::lines, str::trim_start and Serde supply the line and codec observations. marker_fence_line checks delimiter runs and blank tails, marker_payload checks framing, and reference_owner and reference_retention check the Agent and first occurrence. | deliverable_reference_rules::marker_fence_line

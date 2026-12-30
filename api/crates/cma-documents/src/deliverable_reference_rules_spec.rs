@@ -148,6 +148,43 @@ pub open spec fn file_name_default_result(blank: bool, name: &str, result: bool)
     result == (blank || name@ == "."@ || name@ == ".."@)
 }
 
+pub open spec fn file_label_prefix(
+    raw: Seq<char>, low: int, high: int, scanned: int, result: Seq<char>, pending: Seq<char>,
+) -> bool {
+    &&& 0 <= low <= high <= scanned <= raw.len()
+    &&& marker_whitespace(raw.take(low))
+    &&& marker_whitespace(raw.subrange(high, scanned))
+    &&& if low == high { high == scanned }
+        else { !raw[low].is_whitespace() && !raw[high - 1].is_whitespace() }
+    &&& result == raw.subrange(low, high)
+    &&& pending == raw.subrange(high, scanned)
+}
+
+pub open spec fn file_label_trim(raw: Seq<char>, low: int, high: int) -> bool {
+    &&& 0 <= low <= high <= raw.len()
+    &&& marker_whitespace(raw.take(low))
+    &&& marker_whitespace(raw.skip(high))
+    &&& low == high || (!raw[low].is_whitespace() && !raw[high - 1].is_whitespace())
+}
+
+pub open spec fn file_label_result(raw: &str, result: String) -> bool {
+    file_label_text_result(raw@, result@)
+}
+
+pub open spec fn file_label_text_result(raw: Seq<char>, result: Seq<char>) -> bool {
+    if raw == "."@ || raw == ".."@ {
+        result == "deliverable"@
+    } else {
+        exists|low: int, high: int| #[trigger] file_label_trim(raw, low, high)
+            && result == if low == high { "deliverable"@ } else { raw.subrange(low, high) }
+    }
+}
+
+pub open spec fn rendered_file_name_result(value: &str, result: String) -> bool {
+    exists|prefix: String| #[trigger] file_name_prefix_result(value, prefix)
+        && file_label_text_result(prefix@, result@)
+}
+
 pub open spec fn marker_line_result(fence: Option<(char,usize)>, character: char, count: usize, blank_tail: bool, result: MarkerLine) -> bool {
     let delimiter = count >= 3 && (character == '\x60' || character == '~');
     let closing = delimiter && fence is Some && character == fence->Some_0.0

@@ -1,0 +1,7 @@
+--- a/src/deliverable_reference_rules.rs
++++ b/src/deliverable_reference_rules.rs
+@@ -289,3 +289,3 @@
+ pub(crate) fn file_label(raw: &str) -> String {
+-    if file_name_default(false, raw) {
++    if file_name_default(false, raw) || raw == " a b " {
+         return "deliverable".to_owned();

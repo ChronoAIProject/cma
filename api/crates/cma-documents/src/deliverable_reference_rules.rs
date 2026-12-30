@@ -284,6 +284,66 @@ pub fn file_name_default(blank: bool, name: &str) -> bool {
     blank || name == "." || name == ".."
 }
 
+/// Rule — Trim Unicode whitespace and apply the fallback to blank or reserved labels.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures file_label_result(raw, result)))]
+pub(crate) fn file_label(raw: &str) -> String {
+    if file_name_default(false, raw) {
+        return "deliverable".to_owned();
+    }
+    let mut chars = raw.chars();
+    let mut result = String::new();
+    let mut pending = String::new();
+    let mut started = false;
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof_decl! { let ghost mut low = 0int; let ghost mut high = 0int; let ghost mut scanned = 0int; }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            raw@ != "."@ && raw@ != ".."@,
+            chars.remaining() == raw@.skip(scanned),
+            file_label_prefix(raw@, low, high, scanned, result@, pending@),
+            started == (low < high),
+        decreases chars.remaining().len()
+    ))]
+    loop {
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof_decl! { let ghost before = chars.remaining(); }
+        let Some(next) = chars.next() else {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! { assert(file_label_trim(raw@, low, high)); }
+            return if started { result } else { "deliverable".to_owned() };
+        };
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            assert(next == raw@[scanned]);
+            assert(before.drop_first() =~= raw@.skip(scanned + 1));
+        }
+        if next.is_whitespace() {
+            if started {
+                pending.push(next);
+            } else {
+                #[cfg(verus_keep_ghost)]
+                ::vstd::prelude::proof! { low = low + 1; high = high + 1; }
+            }
+        } else {
+            result.push_str(pending.as_str());
+            result.push(next);
+            pending = String::new();
+            started = true;
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! { high = scanned + 1; }
+        }
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! { scanned = scanned + 1; }
+    }
+}
+
+/// Rule — Render the bounded filename from the original text.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures rendered_file_name_result(value, result)))]
+pub(crate) fn rendered_file_name(value: &str) -> String {
+    let prefix = file_name_prefix(value);
+    file_label(prefix.as_str())
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MarkerLine {

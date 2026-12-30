@@ -2684,6 +2684,37 @@ pub fn check_file_name_prefix(value: &str) {
     assert(longest && example@ == "a_b"@); // checks file_name_prefix_result with check_file_name_prefix in deliverable_file_name_preserves_utf8_cutoff_and_reserved_name_behavior
 }
 
+pub fn check_file_label() {
+    use crate::deliverable_reference_rules::file_label;
+    let reserved = file_label("..");
+    let ordinary = file_label(" .. ");
+    let padded = file_label(" a b ");
+    let blank = file_label(" ");
+    proof {
+        reveal_strlit("..");
+        reveal_strlit(" .. ");
+        reveal_strlit(" a b ");
+        reveal_strlit("a b");
+        reveal_strlit(" ");
+        reveal_strlit("deliverable");
+    }
+    assert(reserved@ == "deliverable"@ && ordinary@ == ".."@ && padded@ == "a b"@
+        && blank@ == "deliverable"@); // checks file_label_result with check_file_label in deliverable_file_name_preserves_utf8_cutoff_and_reserved_name_behavior
+}
+
+pub fn check_rendered_file_name() {
+    use crate::deliverable_reference_rules::rendered_file_name;
+    let safe = rendered_file_name("a/b");
+    let padded = rendered_file_name(" a ");
+    proof {
+        reveal_strlit("a/b");
+        reveal_strlit("a_b");
+        reveal_strlit(" a ");
+        reveal_strlit("a");
+    }
+    assert(safe@ == "a_b"@ && padded@ == "a"@); // checks rendered_file_name_result with check_rendered_file_name in deliverable_file_name_preserves_utf8_cutoff_and_reserved_name_behavior
+}
+
 pub fn check_file_name_default() {
     use crate::deliverable_reference_rules::file_name_default;
     let accepted = file_name_default(false, "..");
