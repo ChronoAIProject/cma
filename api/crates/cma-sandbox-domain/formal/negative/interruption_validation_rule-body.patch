@@ -1,0 +1,7 @@
+--- a/src/interruption.rs
++++ b/src/interruption.rs
+@@ -39,3 +39,3 @@
+ ) -> Result<(), crate::SandboxModelError> {
+-    if detected_at.is_none() || memory_limit_mib == 0 {
++    if detected_at.is_none() && memory_limit_mib == 0 {
+         return Err(crate::SandboxModelError::InvalidValue {

@@ -163,7 +163,6 @@ pub use home_restore::{
 mod idle_evidence;
 mod inactivity;
 pub use idle_evidence::{agentless_idle_refusal, agentless_idle_with_children};
-mod interruption;
 mod launch_recovery;
 mod launch_service;
 pub mod lifecycle;
@@ -385,7 +384,7 @@ pub use inactivity::{
     unregister_open_desktop_session, InactivityPauseRefusal, SandboxAgentActivity,
     SandboxAgentLogActivity, PLATFORM_SPEND_PAUSE_NOTICE,
 };
-pub use interruption::{SandboxInterruption, SandboxInterruptionCause};
+pub use cma_sandbox_domain::interruption::{SandboxInterruption, SandboxInterruptionCause};
 pub use lifecycle_metadata::SandboxLifecycleMetadata;
 pub use lifecycle_service::SandboxLifecycleCommandError;
 pub use limits::{enforce_agent_limit, enforce_workspace_limit, SandboxLimitError};

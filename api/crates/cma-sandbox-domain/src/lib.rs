@@ -37,6 +37,7 @@ mod execution_phase;
 pub mod first_message_shape;
 pub mod home_backup;
 pub mod inline_workspace;
+pub mod interruption;
 pub mod lease;
 pub mod lifecycle_blocker;
 pub mod ownership;

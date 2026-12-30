@@ -1,6 +1,11 @@
 //! Durable, bounded information explaining an unexpected runtime interruption.
 use serde::{Deserialize, Serialize};
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("interruption_spec.rs");
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SandboxInterruptionCause {
@@ -19,12 +24,23 @@ pub struct SandboxInterruption {
 }
 
 impl SandboxInterruption {
-    pub(super) fn validate(&self) -> Result<(), super::SandboxModelError> {
-        if crate::seconds_from_rfc3339(&self.detected_at).is_none() || self.memory_limit_mib == 0 {
-            return Err(super::SandboxModelError::invalid_value(
-                "sandbox.interruption",
-            ));
-        }
-        Ok(())
+    pub fn validate(&self) -> Result<(), crate::SandboxModelError> {
+        validate_interruption(
+            cma_types::seconds_from_rfc3339(&self.detected_at),
+            self.memory_limit_mib,
+        )
     }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures interruption_validation_rule(detected_at, memory_limit_mib, result)))]
+pub fn validate_interruption(
+    detected_at: Option<u64>,
+    memory_limit_mib: u32,
+) -> Result<(), crate::SandboxModelError> {
+    if detected_at.is_none() || memory_limit_mib == 0 {
+        return Err(crate::SandboxModelError::InvalidValue {
+            field: "sandbox.interruption",
+        });
+    }
+    Ok(())
 }

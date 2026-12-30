@@ -2559,3 +2559,20 @@ items = [
     "turn_timeout::approval::ResolvedApprovalReceipt::resolved_at_ms",
     "turn_timeout::approval::ResolvedApprovalReceipt::revision",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Own retained Sandbox interruption records and their validation."
+items = [
+    "interruption",
+    "interruption::SandboxInterruption",
+    "interruption::SandboxInterruption::cause",
+    "interruption::SandboxInterruption::detected_at",
+    "interruption::SandboxInterruption::memory_limit_mib",
+    "interruption::SandboxInterruption::validate",
+    "interruption::SandboxInterruptionCause",
+    "interruption::SandboxInterruptionCause::OutOfMemory",
+    "interruption::SandboxInterruptionCause::RuntimeRestarted",
+    "interruption::SandboxInterruptionCause::RuntimeUnavailable",
+    "interruption::validate_interruption",
+]

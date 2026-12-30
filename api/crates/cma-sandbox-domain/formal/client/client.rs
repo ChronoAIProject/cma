@@ -3,6 +3,7 @@ use vstd::prelude::*;
 
 mod agent_operation_delivery_client;
 mod binding_cases;
+mod interruption_client;
 mod budget_error_client;
 mod event_sequence_client;
 mod first_message_shape_client;
