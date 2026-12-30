@@ -1,5 +1,6 @@
 //! Majority-backed membership and permanent, monotonically fenced owner rows.
 
+use cma_operation_runner::agent_ownership::{records, renewal_diagnostics};
 use futures_util::TryStreamExt;
 use layer2_core::agent_ownership::{
     AgentPlacementTarget, HeartbeatError, LifecycleLeaseClaim, LifecycleResource, Member,
@@ -26,13 +27,10 @@ mod incarnation;
 pub(super) use incarnation::terminated_incarnation_filter;
 mod lifecycle_renewal;
 mod membership;
-mod records;
 mod renewal_batch;
-use cma_operation_runner::agent_ownership::renewal_diagnostics;
 mod startup;
 mod work_discovery;
 use records::token_filter;
-pub(super) use records::{member_from, owner_from};
 pub(crate) use startup::active_member;
 
 pub(in crate::store) const MEMBERS: &str = "cma_agent_manager_members";
@@ -327,7 +325,7 @@ impl OwnershipStore for MongoAgentOwnership {
         &self,
         ids: &[&AgentId],
     ) -> Result<Vec<ReconciliationOwner>, OwnershipError> {
-        self.read_reconciliation_owners(ids).await
+        records::read_reconciliation_owners(&self.owners, ids, super::sandbox_mongo::require_version).await
     }
 
     async fn has_owner_history(&self, id: &AgentId) -> Result<bool, OwnershipError> {
@@ -512,6 +510,14 @@ impl OwnershipStore for MongoAgentOwnership {
     ) -> Result<(), OwnershipError> {
         self.record_failure(token, failure).await
     }
+}
+
+pub(super) fn member_from(row: &Document) -> Result<Member, OwnershipError> {
+    records::member_from(row, super::sandbox_mongo::require_version)
+}
+
+pub(super) fn owner_from(row: &Document) -> Result<OwnershipLease, OwnershipError> {
+    records::owner_from(row, super::sandbox_mongo::require_version)
 }
 
 fn unavailable(error: impl std::fmt::Display) -> OwnershipError {

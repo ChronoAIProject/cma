@@ -1,48 +1,59 @@
-use super::*;
+//! Membership and owner records read and fenced by the MongoDB ownership store.
 
-impl MongoAgentOwnership {
-    pub(super) async fn read_reconciliation_owners(
-        &self,
-        ids: &[&AgentId],
-    ) -> Result<Vec<ReconciliationOwner>, OwnershipError> {
-        let ids: Vec<_> = ids.iter().map(|id| id.as_str()).collect();
-        let mut rows = self
-            .owners
-            .aggregate([
-                doc! {"$match": {
-                    "_id": {"$in": &ids}, "instance_id": {"$type": "string"},
-                    "expires_at": {"$type": "date"},
-                    "$expr": {"$gt": ["$expires_at", "$$NOW"]},
-                }},
-                doc! {"$project": {
-                    "document_schema_version": 1, "instance_id": 1, "epoch": 1, "protocol": 1,
-                    "expires_at": 1, "remaining_ms": {"$subtract": ["$expires_at", "$$NOW"]},
-                }},
-            ])
-            .batch_size(ids.len() as u32 + 1)
-            .await
-            .map_err(unavailable)?;
-        let mut owners = Vec::new();
-        while let Some(row) = rows.try_next().await.map_err(unavailable)? {
-            let (Ok(lease), Some(remaining_ms)) = (
-                owner_from(&row),
-                row.get_i64("remaining_ms")
-                    .ok()
-                    .and_then(|millis| u64::try_from(millis).ok()),
-            ) else {
-                continue;
-            };
-            owners.push(ReconciliationOwner {
-                token: lease.token,
-                remaining_ms,
-            });
-        }
-        Ok(owners)
+use super::{
+    Member, OwnershipError, OwnershipLease, OwnershipToken, ReconciliationOwner, PROTOCOL_VERSION,
+};
+use cma_types::AgentId;
+use futures_util::TryStreamExt;
+use mongodb::{
+    bson::{doc, Document},
+    Collection,
+};
+
+pub async fn read_reconciliation_owners(
+    owners: &Collection<Document>,
+    ids: &[&AgentId],
+    require_version: fn(&Document) -> Result<(), String>,
+) -> Result<Vec<ReconciliationOwner>, OwnershipError> {
+    let ids: Vec<_> = ids.iter().map(|id| id.as_str()).collect();
+    let mut rows = owners
+        .aggregate([
+            doc! {"$match": {
+                "_id": {"$in": &ids}, "instance_id": {"$type": "string"},
+                "expires_at": {"$type": "date"},
+                "$expr": {"$gt": ["$expires_at", "$$NOW"]},
+            }},
+            doc! {"$project": {
+                "document_schema_version": 1, "instance_id": 1, "epoch": 1, "protocol": 1,
+                "expires_at": 1, "remaining_ms": {"$subtract": ["$expires_at", "$$NOW"]},
+            }},
+        ])
+        .batch_size(ids.len() as u32 + 1)
+        .await
+        .map_err(unavailable)?;
+    let mut owners = Vec::new();
+    while let Some(row) = rows.try_next().await.map_err(unavailable)? {
+        let (Ok(lease), Some(remaining_ms)) = (
+            owner_from(&row, require_version),
+            row.get_i64("remaining_ms")
+                .ok()
+                .and_then(|millis| u64::try_from(millis).ok()),
+        ) else {
+            continue;
+        };
+        owners.push(ReconciliationOwner {
+            token: lease.token,
+            remaining_ms,
+        });
     }
+    Ok(owners)
 }
 
-pub(in crate::store) fn member_from(row: &Document) -> Result<Member, OwnershipError> {
-    super::super::sandbox_mongo::require_version(row).map_err(invalid)?;
+pub fn member_from(
+    row: &Document,
+    require_version: fn(&Document) -> Result<(), String>,
+) -> Result<Member, OwnershipError> {
+    require_version(row).map_err(invalid)?;
     let member = Member {
         instance_id: row.get_str("_id").map_err(invalid)?.into(),
         protocol: u32::try_from(row.get_i64("protocol").map_err(invalid)?).map_err(invalid)?,
@@ -61,7 +72,7 @@ pub(in crate::store) fn member_from(row: &Document) -> Result<Member, OwnershipE
     Ok(member)
 }
 
-pub(super) fn validate_member(member: &Member) -> Result<(), OwnershipError> {
+pub fn validate_member(member: &Member) -> Result<(), OwnershipError> {
     if member.instance_id.is_empty() || member.instance_id.len() > 128 {
         return Err(invalid("invalid instance identity"));
     }
@@ -81,8 +92,11 @@ pub(super) fn validate_member(member: &Member) -> Result<(), OwnershipError> {
     Ok(())
 }
 
-pub(in crate::store) fn owner_from(row: &Document) -> Result<OwnershipLease, OwnershipError> {
-    super::super::sandbox_mongo::require_version(row).map_err(invalid)?;
+pub fn owner_from(
+    row: &Document,
+    require_version: fn(&Document) -> Result<(), String>,
+) -> Result<OwnershipLease, OwnershipError> {
+    require_version(row).map_err(invalid)?;
     let token = OwnershipToken {
         agent_id: AgentId(row.get_str("_id").map_err(invalid)?.into()),
         instance_id: row.get_str("instance_id").map_err(invalid)?.into(),
@@ -104,7 +118,7 @@ pub(in crate::store) fn owner_from(row: &Document) -> Result<OwnershipLease, Own
     })
 }
 
-pub(super) fn token_filter(token: &OwnershipToken) -> Result<Document, OwnershipError> {
+pub fn token_filter(token: &OwnershipToken) -> Result<Document, OwnershipError> {
     if token.protocol != PROTOCOL_VERSION {
         return Err(OwnershipError::IncompatibleProtocol);
     }
@@ -117,4 +131,12 @@ pub(super) fn token_filter(token: &OwnershipToken) -> Result<Document, Ownership
         "epoch": i64::try_from(token.epoch).map_err(invalid)?,
         "$expr": {"$gt": ["$expires_at", "$$NOW"]},
     })
+}
+
+fn unavailable(error: impl std::fmt::Display) -> OwnershipError {
+    OwnershipError::Unavailable(error.to_string())
+}
+
+fn invalid(error: impl std::fmt::Display) -> OwnershipError {
+    OwnershipError::Invalid(error.to_string())
 }
