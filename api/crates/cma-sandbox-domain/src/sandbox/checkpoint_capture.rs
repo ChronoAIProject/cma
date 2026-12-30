@@ -272,7 +272,7 @@ impl<Request: ProviderRequest> Sandbox<Request> {
         Ok(())
     }
 
-    // formal: open — Prove aggregate validation and the selected record before the checked writer claim.
+    // formal: core — Retain aggregate validation before selecting the exact live writer claim. | checkpoint_capture_records::live_checkpoint_capture
     fn require_checkpoint_capture_claim(
         &self,
         holder: &str,
@@ -280,16 +280,13 @@ impl<Request: ProviderRequest> Sandbox<Request> {
         at: &str,
     ) -> Result<&SandboxCheckpointCapture, SandboxModelError> {
         self.validate()?;
-        let now = cma_types::seconds_from_rfc3339(at).ok_or_else(invalid_capture)?;
-        let capture = self
-            .lifecycle
-            .checkpoint_capture
-            .as_ref()
-            .ok_or_else(invalid_capture)?;
-        if !capture.work.writer_claim_is_live(holder, fence, now) {
-            return Err(invalid_capture());
-        }
-        Ok(capture)
+        crate::checkpoint_capture_records::live_checkpoint_capture(
+            self.lifecycle.checkpoint_capture.as_ref(),
+            holder,
+            fence,
+            at,
+        )
+        .ok_or_else(invalid_capture)
     }
 
     // formal: core — Use the original capture and the checked writer release. | checkpoint_capture_records::SandboxCheckpointCapture::begin_writer_resume

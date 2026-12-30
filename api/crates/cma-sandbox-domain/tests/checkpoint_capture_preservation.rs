@@ -247,3 +247,42 @@ fn writer_resume_releases_only_the_admitted_claim() {
     assert_eq!(capture.runtime, original.runtime);
     assert_eq!(capture.checkpoint_epoch, original.checkpoint_epoch);
 }
+
+#[test]
+fn checkpoint_reader_preserves_the_original_live_record() {
+    use cma_sandbox_domain::checkpoint_capture_records::live_checkpoint_capture;
+
+    let capture = SandboxCheckpointCapture {
+        capture_id: "capture".into(),
+        started_at: "1970-01-01T00:00:00Z".into(),
+        runtime: RuntimeBinding {
+            boot_id: None,
+            runtime_id: "runtime".into(),
+            runtime_version: "image".into(),
+            provision_generation: Some(1),
+            bound_at: "1970-01-01T00:00:00Z".into(),
+        },
+        checkpoint_epoch: 4,
+        phase: SandboxCheckpointCapturePhase::Capture,
+        work: CheckpointCaptureWork {
+            ready_at: "1970-01-01T00:00:00Z".into(),
+            next_fence: 6,
+            attempts: 3,
+            lease: Some(SandboxWorkLease {
+                holder: "member".into(),
+                fence: 5,
+                expires_at: "1970-01-01T00:00:02Z".into(),
+            }),
+        },
+    };
+    let at = "1970-01-01T00:00:01Z";
+    let selected = live_checkpoint_capture(Some(&capture), "member", 5, at).unwrap();
+    assert!(std::ptr::eq(selected, &capture));
+    assert!(live_checkpoint_capture(None, "member", 5, at).is_none());
+    assert!(live_checkpoint_capture(Some(&capture), "member", 4, at).is_none());
+    assert!(live_checkpoint_capture(Some(&capture), "other", 5, at).is_none());
+    assert!(live_checkpoint_capture(Some(&capture), "member", 5, "invalid").is_none());
+    assert!(
+        live_checkpoint_capture(Some(&capture), "member", 5, "1970-01-01T00:00:02Z",).is_none()
+    );
+}

@@ -267,3 +267,20 @@ pub fn checkpoint_allows_admission(
 ) -> bool {
     matches!(status, SandboxStatus::Active) && capture.is_none()
 }
+
+/// Read the original capture when its writer still owns the claim at the observation time.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures live_checkpoint_capture_rule(capture, holder, fence, at, result)))]
+pub fn live_checkpoint_capture<'a>(
+    capture: Option<&'a SandboxCheckpointCapture>,
+    holder: &str,
+    fence: u64,
+    at: &str,
+) -> Option<&'a SandboxCheckpointCapture> {
+    let now = seconds_from_rfc3339(at)?;
+    let capture = capture?;
+    if capture.work.writer_claim_is_live(holder, fence, now) {
+        Some(capture)
+    } else {
+        None
+    }
+}

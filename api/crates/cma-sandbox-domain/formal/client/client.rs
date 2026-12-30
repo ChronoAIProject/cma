@@ -17,6 +17,7 @@ mod background_checkpoint_phase_client;
 mod background_checkpoint_progress_client;
 mod background_checkpoint_work_client;
 mod checkpoint_capture_preservation_client;
+mod checkpoint_claim_reader_client;
 mod checkpoint_release_client;
 mod checkpoint_writer_lease_client;
 mod checkpoint_writer_renewal_client;

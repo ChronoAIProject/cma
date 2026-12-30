@@ -160,4 +160,14 @@ pub open spec fn checkpoint_writer_resume_rule(
         }
 }
 
+
+pub open spec fn live_checkpoint_capture_rule(
+    capture: Option<&SandboxCheckpointCapture>, holder: &str, fence: u64, at: &str,
+    result: Option<&SandboxCheckpointCapture>,
+) -> bool {
+    let admitted = capture is Some && exists |now: u64| #[trigger] utc_text_result(at, Some(now))
+        && checkpoint_writer_claim_live_rule(&capture->0.work, holder, fence, now, true);
+    result == if admitted { capture } else { None }
+}
+
 } // verus!
