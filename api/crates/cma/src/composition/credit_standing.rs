@@ -22,6 +22,8 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+#[cfg(test)]
+mod tests;
 mod worker;
 mod write;
 pub(crate) use worker::CreditRefreshWorker;

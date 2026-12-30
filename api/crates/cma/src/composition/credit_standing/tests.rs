@@ -1,0 +1,313 @@
+use super::*;
+use crate::producer_token::{ProducerToken, ProducerTokenError};
+use axum::{
+    extract::{Path, State},
+    http::{HeaderMap, StatusCode},
+    response::{IntoResponse, Response},
+    routing::get,
+    Json, Router,
+};
+use cma_core_store::credit_standing::CreditStopAction;
+use cma_usage::credit_standing::{CreditState, CREDIT_STANDING_COLLECTION};
+use mongodb::{options::ReadConcern, Client};
+use serde_json::{json, Value};
+use std::sync::{
+    atomic::{AtomicUsize, Ordering},
+    Mutex,
+};
+
+const PAYER: &str = "fixture-payer";
+const ISSUER: &str = "https://identity.example";
+const SERVICE: &str = "fixture-sandbox-service";
+const BEARER: &str = "fixture-producer";
+
+struct FixtureToken;
+
+#[async_trait]
+impl ProducerTokenProvider for FixtureToken {
+    async fn token(&self) -> std::result::Result<ProducerToken, ProducerTokenError> {
+        Ok(ProducerToken::new(BEARER.into()))
+    }
+}
+
+struct StandingPeer {
+    reply: Mutex<(StatusCode, Value)>,
+    reads: AtomicUsize,
+}
+
+impl StandingPeer {
+    fn respond(&self, status: StatusCode, body: Value) {
+        *self.reply.lock().unwrap() = (status, body);
+    }
+}
+
+async fn standing_response(
+    State(peer): State<Arc<StandingPeer>>,
+    Path(payer): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    assert_eq!(payer, PAYER);
+    assert_eq!(
+        headers
+            .get(axum::http::header::AUTHORIZATION)
+            .and_then(|value| value.to_str().ok()),
+        Some("Bearer fixture-producer")
+    );
+    peer.reads.fetch_add(1, Ordering::Relaxed);
+    let (status, body) = peer.reply.lock().unwrap().clone();
+    (status, Json(body)).into_response()
+}
+
+fn answer(revision: u64, state: &str, reason: &str) -> Value {
+    let observed = clock().unwrap() - 100;
+    json!({
+        "schema_version": 1,
+        "owner_ref": {"issuer": ISSUER, "kind": "user", "subject": PAYER},
+        "service_id": SERVICE,
+        "funding_state": state,
+        "reason_code": reason,
+        "standing_revision": revision.to_string(),
+        "observed_at_ms": observed.to_string(),
+        "valid_until_ms": (observed + 60_000).to_string(),
+        "low": state == "restricted",
+    })
+}
+
+struct Fixture {
+    standing: CreditStanding,
+    replica: CreditStanding,
+    peer: Arc<StandingPeer>,
+    server: tokio::task::JoinHandle<()>,
+}
+
+impl Fixture {
+    async fn start() -> Self {
+        let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable MongoDB replica set");
+        let writer = Client::with_uri_str(&uri).await.unwrap();
+        let reader = Client::with_uri_str(&uri).await.unwrap();
+        let name = format!("credit_composition_{}", uuid::Uuid::new_v4().simple());
+        let database = writer.database(&name);
+        crate::store::account_deletions::MongoAccountDeletionStore::open(&database)
+            .await
+            .unwrap();
+        database
+            .create_collection(CREDIT_STANDING_COLLECTION)
+            .await
+            .unwrap();
+
+        let peer = Arc::new(StandingPeer {
+            reply: Mutex::new((StatusCode::SERVICE_UNAVAILABLE, Value::Null)),
+            reads: AtomicUsize::new(0),
+        });
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let base = reqwest::Url::parse(&format!(
+            "http://{}/api/v1/billing/sandboxes/",
+            listener.local_addr().unwrap()
+        ))
+        .unwrap();
+        let router = Router::new()
+            .route(
+                "/api/v1/billing/sandboxes/standing/{payer}",
+                get(standing_response),
+            )
+            .with_state(peer.clone());
+        let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let client = |database| CreditStanding {
+            issuer: ISSUER.into(),
+            service_id: SERVICE.into(),
+            database,
+            remote: NyxIdStandingClient::new(&base, ISSUER.into(), SERVICE.into()).unwrap(),
+            tokens: Arc::new(FixtureToken),
+            hint_recorded: tokio::sync::Notify::new(),
+        };
+        Self {
+            standing: client(database),
+            replica: client(reader.database(&name)),
+            peer,
+            server,
+        }
+    }
+
+    async fn finish(self) {
+        self.server.abort();
+        let _ = self.server.await;
+        self.standing.database.drop().await.unwrap();
+    }
+}
+
+async fn snapshot(standing: &CreditStanding) -> ClientSession {
+    let mut session = standing.database.client().start_session().await.unwrap();
+    session
+        .start_transaction()
+        .read_concern(ReadConcern::snapshot())
+        .await
+        .unwrap();
+    session
+}
+
+async fn read_admission(
+    standing: &CreditStanding,
+    payer: &SubjectId,
+    credit: &CreditPreflight,
+) -> CreditAdmission {
+    let mut session = snapshot(standing).await;
+    let outcome = standing
+        .read_admission_in_session(&mut session, payer, credit, clock().unwrap())
+        .await
+        .unwrap();
+    session.abort_transaction().await.unwrap();
+    outcome
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn credit_adapter_retains_a_newer_hint_through_stale_answers_and_unknown() {
+    let f = Fixture::start().await;
+    let payer = SubjectId::new(PAYER);
+    f.peer
+        .respond(StatusCode::OK, answer(7, "normal", "not_billed"));
+    let initial = f
+        .standing
+        .preflight(&payer, CreditStart::Ordinary)
+        .await
+        .unwrap();
+    assert_eq!(
+        read_admission(&f.replica, &payer, &initial).await,
+        CreditAdmission::Allowed
+    );
+
+    f.standing
+        .record_hint(CreditStandingHint {
+            id: "fixture-standing-8".into(),
+            owner: payer.clone(),
+            revision: 8,
+        })
+        .await
+        .unwrap();
+    assert_eq!(f.peer.reads.load(Ordering::Relaxed), 1);
+    let store = f.replica.store(&f.replica.database);
+    let observed = store.read(PAYER).await.unwrap();
+    assert_eq!(observed.highest_revision, 8);
+    assert_eq!(observed.last.unwrap().revision, 7);
+
+    let obsolete = f
+        .replica
+        .preflight(&payer, CreditStart::Ordinary)
+        .await
+        .unwrap();
+    assert_eq!(obsolete.read, CreditRead::Cached);
+    assert_eq!(
+        read_admission(&f.replica, &payer, &obsolete).await,
+        CreditAdmission::Unavailable
+    );
+
+    f.peer.respond(StatusCode::SERVICE_UNAVAILABLE, Value::Null);
+    for start in [CreditStart::Ordinary, CreditStart::FreshRuntime] {
+        let unknown = f.replica.preflight(&payer, start).await.unwrap();
+        assert_eq!(unknown.read, CreditRead::Unknown);
+        assert_eq!(
+            read_admission(&f.replica, &payer, &unknown).await,
+            CreditAdmission::Unavailable
+        );
+    }
+    assert!(f
+        .replica
+        .refresh_restriction(&payer)
+        .await
+        .unwrap()
+        .is_none());
+    assert_eq!(store.read(PAYER).await.unwrap(), observed);
+
+    f.peer
+        .respond(StatusCode::OK, answer(8, "normal", "available"));
+    let fresh = f
+        .replica
+        .preflight(&payer, CreditStart::FreshRuntime)
+        .await
+        .unwrap();
+    assert_eq!(
+        read_admission(&f.standing, &payer, &fresh).await,
+        CreditAdmission::Allowed
+    );
+    assert_eq!(
+        read_admission(&f.standing, &SubjectId::new("different-payer"), &fresh).await,
+        CreditAdmission::Unavailable
+    );
+    assert_eq!(
+        store.read(PAYER).await.unwrap().last.unwrap().state,
+        CreditState::Normal
+    );
+    f.finish().await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn credit_adapter_does_not_fence_a_stop_after_a_newer_yes_commits() {
+    let f = Fixture::start().await;
+    let payer = SubjectId::new(PAYER);
+    f.peer
+        .respond(StatusCode::OK, answer(7, "restricted", "used_up"));
+    let restricted = f
+        .standing
+        .refresh_restriction(&payer)
+        .await
+        .unwrap()
+        .unwrap();
+    let stop_clock_ms = restricted.observed_at_ms + 1_000;
+    let target = CreditStopTarget {
+        sandbox: layer2_core::SandboxId("fixture-sandbox".into()),
+        sandbox_created_at: "2026-12-30T00:00:00Z".into(),
+        runtime_generation: 1,
+        action: CreditStopAction::Pause,
+    };
+    let mut session = snapshot(&f.standing).await;
+    assert!(f
+        .standing
+        .fence_credit_stop_in_session(&mut session, &payer, restricted, &target, stop_clock_ms)
+        .await
+        .unwrap());
+    session.abort_transaction().await.unwrap();
+
+    let mut stale = snapshot(&f.standing).await;
+    let captured = f
+        .standing
+        .store_for_session(&stale)
+        .read_in_session(&mut stale, PAYER)
+        .await
+        .unwrap();
+    assert_eq!(captured.highest_revision, 7);
+    assert_eq!(captured.last.unwrap().state, CreditState::Restricted);
+
+    f.peer
+        .respond(StatusCode::OK, answer(8, "normal", "available"));
+    let fresh = f
+        .replica
+        .preflight(&payer, CreditStart::FreshRuntime)
+        .await
+        .unwrap();
+    assert_eq!(
+        read_admission(&f.replica, &payer, &fresh).await,
+        CreditAdmission::Allowed
+    );
+    let refusal = f
+        .standing
+        .fence_credit_stop_in_session(&mut stale, &payer, restricted, &target, stop_clock_ms)
+        .await;
+    match refusal {
+        Ok(false) => {}
+        Err(error) => assert!(error.contains_label("TransientTransactionError"), "{error}"),
+        Ok(true) => panic!("an older snapshot fenced a stop after top-up"),
+    }
+    let _ = stale.abort_transaction().await;
+
+    let mut current = snapshot(&f.standing).await;
+    assert!(!f
+        .standing
+        .fence_credit_stop_in_session(&mut current, &payer, restricted, &target, stop_clock_ms,)
+        .await
+        .unwrap());
+    current.abort_transaction().await.unwrap();
+    f.finish().await;
+}
