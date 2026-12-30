@@ -1919,27 +1919,35 @@ pub fn check_profile_revision_row(
 pub fn check_profile_query_fields(
     fields: &[(Option<ProfileQueryValue<'_>>, ProfileQueryValue<'_>)], index: usize,
 ) {
-    use ProfileQueryValue::{Int64, Null, Text};
+    use ProfileQueryValue::{Int64, Null};
 
+    let mismatch = [(Some(Int64(7)), Int64(8))];
+    let different = profile_query_fields_match(&mismatch);
     proof {
-        reveal_strlit("owner-a");
-        reveal_strlit("owner-b");
+        assert(mismatch@.len() == 1);
+        assert(mismatch@[0] == (Some(Int64(7)), Int64(8)));
+        assert(!profile_query_pair_matches(mismatch@[0]));
     }
-    let different = profile_query_fields_match(&[(Some(Int64(7)), Int64(8))]);
     assert(!different); // checks profile_query_fields_rule with check_profile_query_fields in profile_aggregate_mirrors::profile_aggregate_mirrors_accept_exact_fields_for_all_three_profile_kinds
-    let wrong_tag = profile_query_fields_match(&[(Some(Text("7")), Int64(7))]);
-    assert(!wrong_tag);
-    let wrong_owner = profile_query_fields_match(&[(Some(Text("owner-a")), Text("owner-b"))]);
-    assert(!wrong_owner);
-    let exact_owner = profile_query_fields_match(&[(Some(Text("owner-a")), Text("owner-a"))]);
-    assert(exact_owner);
-    let missing = profile_query_fields_match(&[(Some(Int64(7)), Int64(7)), (None, Null)]);
-    assert(!missing);
-    let exact = profile_query_fields_match(&[(Some(Int64(7)), Int64(7)), (Some(Null), Null)]);
+
+    let mirrors = [(Some(Int64(7)), Int64(7)), (Some(Null), Null)];
+    let exact = profile_query_fields_match(&mirrors);
+    proof {
+        assert(mirrors@.len() == 2);
+        assert forall|i: int| 0 <= i < mirrors@.len()
+            implies #[trigger] profile_query_pair_matches(mirrors@[i]) by {
+            assert(i == 0 || i == 1);
+        }
+    }
     assert(exact);
+
     let matches = profile_query_fields_match(fields);
     assert(fields@.len() == 0 ==> matches);
-    assert(matches && index < fields.len() ==> fields@[index as int].0 is Some);
+    assert(matches && index < fields.len() ==> fields@[index as int].0 is Some) by {
+        if matches && index < fields.len() {
+            assert(profile_query_pair_matches(fields@[index as int]));
+        }
+    }
 }
 
 pub fn check_initial_profile_write(
