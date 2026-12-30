@@ -1,3 +1,4 @@
-//! BSON codecs for the platform switch policy and change receipt.
+//! MongoDB storage and BSON codecs for runtime switches.
 
+pub mod mongo;
 pub mod rows;

@@ -1,21 +1,21 @@
-use cma_runtime_policy::{RegistryV1, Revision, Scope, SnapshotVersion, SwitchValues};
-use layer2_core::{
+use crate::{
     runtime_switches::{
         BooleanDiff, ChangeId, ChangeReceipt, ReasonCode, StoredSwitches, SwitchFailure,
     },
     SubjectId,
 };
+use cma_runtime_policy::{RegistryV1, Revision, Scope, SnapshotVersion, SwitchValues};
 use mongodb::{bson::DateTime, ClientSession};
 use sha2::{Digest, Sha256};
 
-use super::{abort, rows, unavailable, MongoRuntimeSwitchStore};
+use super::{abort, rows, unavailable, MongoRuntimeSwitchStore, RuntimeSwitchBackend};
 
-pub(crate) struct SeedPlan {
+pub struct SeedPlan {
     overrides: SwitchValues,
 }
 
 impl SeedPlan {
-    pub(crate) fn dry_run(replicas: &[SwitchValues]) -> Result<Self, SwitchFailure> {
+    pub fn dry_run(replicas: &[SwitchValues]) -> Result<Self, SwitchFailure> {
         let (first, rest) = replicas.split_first().ok_or(SwitchFailure::InvalidChange)?;
         first
             .require_complete(Scope::AgentManager)
@@ -28,18 +28,18 @@ impl SeedPlan {
         })
     }
 
-    pub(crate) fn values(&self) -> &SwitchValues {
+    pub fn values(&self) -> &SwitchValues {
         &self.overrides
     }
 
     /// Called only by the explicitly authorized initializer.
-    pub(in crate::store) async fn initialize(
+    pub async fn initialize<B: RuntimeSwitchBackend>(
         self,
-        store: &MongoRuntimeSwitchStore,
+        store: &MongoRuntimeSwitchStore<B>,
         id: ChangeId,
         actor: SubjectId,
     ) -> Result<ChangeReceipt, SwitchFailure> {
-        use cma_am_mongo_primitives::transactions::{commit_with, CommitResolution};
+        use cma_kit_mongo::transactions::{commit_with, CommitResolution};
         use mongodb::options::{ReadConcern, WriteConcern};
 
         id.validate()?;
@@ -89,10 +89,10 @@ impl SeedPlan {
             .await
             .map_err(|error| unavailable("seed_start", &error))?;
         if let Err(error) = insert(store, &mut session, &stored, &receipt, &digest).await {
-            abort(&mut session).await;
+            abort::<B>(&mut session).await;
             return match error {
                 super::AttemptFailure::Driver(error)
-                    if cma_am_mongo_primitives::transactions::is_confirmed_body_retry(&error) =>
+                    if cma_kit_mongo::transactions::is_confirmed_body_retry(&error) =>
                 {
                     match store.fetch_receipt(id).await? {
                         Some(existing) => Ok(super::replay(existing, &digest)?.receipt),
@@ -103,7 +103,12 @@ impl SeedPlan {
                 super::AttemptFailure::Domain(error) => Err(error),
             };
         }
-        match commit_with(&mut super::PolicyCommit(&mut session)).await {
+        match commit_with(&mut super::PolicyCommit::<B>(
+            &mut session,
+            std::marker::PhantomData,
+        ))
+        .await
+        {
             CommitResolution::Committed => Ok(receipt),
             CommitResolution::Retry(error) => Err(unavailable("seed_commit_retry", &error)),
             CommitResolution::Unknown(_) | CommitResolution::Failed(_) => {
@@ -113,8 +118,8 @@ impl SeedPlan {
     }
 }
 
-async fn insert(
-    store: &MongoRuntimeSwitchStore,
+async fn insert<B: RuntimeSwitchBackend>(
+    store: &MongoRuntimeSwitchStore<B>,
     session: &mut ClientSession,
     stored: &StoredSwitches,
     receipt: &ChangeReceipt,

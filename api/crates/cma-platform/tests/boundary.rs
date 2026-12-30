@@ -1499,3 +1499,6 @@ mod profile_service_trust;
 
 #[path = "boundary/profile_initial_publication_contract.rs"]
 mod profile_initial_publication_contract;
+
+#[path = "boundary/switch_storage_mongo.rs"]
+mod switch_storage_mongo;

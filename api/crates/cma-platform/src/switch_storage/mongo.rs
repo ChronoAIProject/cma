@@ -1,16 +1,21 @@
 //! Mongo persistence for the runtime settings aggregate and its immutable receipts.
 
-use std::time::{Duration, Instant};
-
-use cma_kit_mongo::transactions::{
-    commit_with, is_confirmed_body_retry, CommitFailure, CommitOperation, CommitResolution,
+use std::{
+    future::Future,
+    marker::PhantomData,
+    time::{Duration, Instant},
 };
-use cma_runtime_policy::Revision;
-use futures_util::TryStreamExt;
-use layer2_core::runtime_switches::{
+
+use crate::runtime_switches::{
     AuthorizedChange, ChangeId, ChangeReceipt, ChangeResult, ConfirmedSwitches, RuntimeSwitchStore,
     StoredSwitches, SwitchFailure,
 };
+use cma_kit_mongo::transactions::{
+    commit_with, driver_code, is_confirmed_body_retry, CommitFailure, CommitOperation,
+    CommitResolution,
+};
+use cma_runtime_policy::Revision;
+use futures_util::TryStreamExt;
 use mongodb::{
     bson::{doc, DateTime, Document},
     error::Error as MongoError,
@@ -19,41 +24,59 @@ use mongodb::{
 };
 use uuid::Uuid;
 
-use super::transaction_terminal::{kill_session, GuardedSession, GuardedTerminal as _};
+use crate::activity::ActivityRecord;
 
-#[cfg_attr(
-    not(test),
-    allow(
-        dead_code,
-        reason = "runtime composition is provided by the dependent refresh slice"
-    )
-)]
+use super::rows;
+
 mod projection;
-use cma_platform::switch_storage::rows;
-pub(in crate::store) mod schema;
 mod seed;
-// Composition of the background projector belongs to the refresh slice.
-#[cfg_attr(not(test), allow(unused_imports))]
-pub(crate) use projection::RuntimeSwitchActivityProjection;
-pub(crate) use seed::SeedPlan;
+
+pub use projection::RuntimeSwitchActivityProjection;
+pub use seed::SeedPlan;
 
 const ATTEMPTS: usize = 4;
 const RECEIPT_CONFIRMATION_BUDGET: Duration = Duration::from_secs(1);
 const RECEIPT_CONFIRMATION_INTERVAL: Duration = Duration::from_millis(25);
 
-pub(crate) struct MongoRuntimeSwitchStore {
+/// Application-owned MongoDB schema, terminal guards and Activity write.
+#[async_trait::async_trait]
+pub trait RuntimeSwitchBackend: Send + Sync {
+    const SETTINGS: &'static str;
+    const CHANGES: &'static str;
+    const CHECKPOINTS: &'static str;
+
+    type UncertainSession: UncertainSwitchSession;
+
+    async fn check_transaction_topology(database: &Database) -> Result<(), SwitchFailure>;
+    async fn pending_schema(database: &Database) -> Result<usize, &'static str>;
+    async fn commit(session: &mut ClientSession) -> mongodb::error::Result<()>;
+    async fn abort(session: &mut ClientSession) -> mongodb::error::Result<()>;
+    fn guard_uncertain(session: ClientSession) -> Self::UncertainSession;
+    async fn insert_activity(
+        database: &Database,
+        record: &ActivityRecord,
+        committed_at_ms: i64,
+    ) -> Result<(), SwitchFailure>;
+}
+
+/// Keep the uncertain session checked out until receipt confirmation or cleanup.
+pub trait UncertainSwitchSession: Send {
+    fn kill(&self) -> impl Future<Output = mongodb::error::Result<()>> + Send;
+    fn disarm(self);
+}
+
+pub struct MongoRuntimeSwitchStore<B> {
     database: Database,
     settings: Collection<Document>,
     changes: Collection<Document>,
+    backend: PhantomData<B>,
 }
 
-impl MongoRuntimeSwitchStore {
+impl<B: RuntimeSwitchBackend> MongoRuntimeSwitchStore<B> {
     /// Activation checks the explicit migration's postconditions without DDL.
-    pub(crate) async fn connect(database: Database) -> Result<Self, SwitchFailure> {
-        super::sandbox_mongo::require_transaction_topology(&database)
-            .await
-            .map_err(|_| SwitchFailure::Unavailable)?;
-        match schema::pending(&database).await {
+    pub async fn connect(database: Database) -> Result<Self, SwitchFailure> {
+        B::check_transaction_topology(&database).await?;
+        match B::pending_schema(&database).await {
             Ok(0) => {}
             Ok(_) => return Err(SwitchFailure::Malformed),
             Err(error) => {
@@ -71,9 +94,10 @@ impl MongoRuntimeSwitchStore {
             .selection_criteria(SelectionCriteria::ReadPreference(ReadPreference::Primary))
             .build();
         Self {
-            settings: database.collection_with_options(schema::SETTINGS, options.clone()),
-            changes: database.collection_with_options(schema::CHANGES, options),
+            settings: database.collection_with_options(B::SETTINGS, options.clone()),
+            changes: database.collection_with_options(B::CHANGES, options),
             database,
+            backend: PhantomData,
         }
     }
 
@@ -117,15 +141,13 @@ impl MongoRuntimeSwitchStore {
     ) -> Result<ChangeResult, SwitchFailure> {
         // The commit RPC's guard has already finished, but the server may
         // still hold transaction locks while this request polls for a receipt.
-        let session = GuardedSession::new(session, true);
+        let session = B::guard_uncertain(session);
         let outcome = self.confirm(id, digest).await;
         if matches!(outcome, Err(SwitchFailure::Unknown(_))) {
             // A commit request can fail before it reaches Mongo. End this
             // session while it is still checked out to release any open
             // transaction. The outcome is still unknown to the caller.
-            let client = session.client();
-            let end_session = kill_session(&client, session.id());
-            let result = tokio::time::timeout(RECEIPT_CONFIRMATION_BUDGET, end_session).await;
+            let result = tokio::time::timeout(RECEIPT_CONFIRMATION_BUDGET, session.kill()).await;
             match result {
                 Ok(Ok(())) => {
                     session.disarm();
@@ -190,7 +212,7 @@ impl MongoRuntimeSwitchStore {
 }
 
 #[async_trait::async_trait]
-impl RuntimeSwitchStore for MongoRuntimeSwitchStore {
+impl<B: RuntimeSwitchBackend> RuntimeSwitchStore for MongoRuntimeSwitchStore<B> {
     async fn read(&self) -> Result<StoredSwitches, SwitchFailure> {
         let document = self
             .settings
@@ -224,11 +246,11 @@ impl RuntimeSwitchStore for MongoRuntimeSwitchStore {
             {
                 Ok(Some(pending)) => pending,
                 Ok(None) => {
-                    abort(&mut session).await;
+                    abort::<B>(&mut session).await;
                     return self.confirm(id, &digest).await;
                 }
                 Err(error) => {
-                    abort(&mut session).await;
+                    abort::<B>(&mut session).await;
                     match error {
                         AttemptFailure::Domain(error) => return Err(error),
                         AttemptFailure::Driver(error)
@@ -243,7 +265,7 @@ impl RuntimeSwitchStore for MongoRuntimeSwitchStore {
                     }
                 }
             };
-            match commit_with(&mut PolicyCommit(&mut session)).await {
+            match commit_with(&mut PolicyCommit::<B>(&mut session, PhantomData)).await {
                 CommitResolution::Committed => return Ok(pending),
                 CommitResolution::Retry(_) if attempt + 1 < ATTEMPTS => retry(attempt).await,
                 CommitResolution::Retry(error) => {
@@ -251,7 +273,7 @@ impl RuntimeSwitchStore for MongoRuntimeSwitchStore {
                 }
                 CommitResolution::Unknown(error) | CommitResolution::Failed(error) => {
                     tracing::warn!(
-                        driver_code = super::member_write_diagnostics::driver_code(&error),
+                        driver_code = driver_code(&error),
                         "runtime switch commit awaiting receipt confirmation"
                     );
                     let mut confirmed = self.resolve_commit(session, id, &digest).await?;
@@ -313,13 +335,13 @@ enum AttemptFailure {
     Driver(#[from] MongoError),
 }
 
-struct PolicyCommit<'a>(&'a mut ClientSession);
+struct PolicyCommit<'a, B>(&'a mut ClientSession, PhantomData<B>);
 
-impl CommitOperation for PolicyCommit<'_> {
+impl<B: RuntimeSwitchBackend> CommitOperation for PolicyCommit<'_, B> {
     type Error = MongoError;
 
     async fn commit(&mut self) -> Result<(), CommitFailure<Self::Error>> {
-        self.0.commit_guarded().await.map_err(CommitFailure::from)
+        B::commit(self.0).await.map_err(CommitFailure::from)
     }
 }
 
@@ -336,8 +358,8 @@ fn replay(
     })
 }
 
-async fn abort(session: &mut ClientSession) {
-    if let Err(error) = session.abort_guarded().await {
+async fn abort<B: RuntimeSwitchBackend>(session: &mut ClientSession) {
+    if let Err(error) = B::abort(session).await {
         unavailable("transaction_abort", &error);
     }
 }
@@ -347,17 +369,14 @@ async fn retry(attempt: usize) {
         attempt,
         "retrying runtime switch transaction after confirmed precommit failure"
     );
-    tokio::time::sleep(super::sandbox_mongo::transient_retry_delay(attempt)).await;
+    tokio::time::sleep(cma_kit_mongo::retry::transient_retry_delay(attempt)).await;
 }
 
-pub(super) fn unavailable(phase: &'static str, error: &MongoError) -> SwitchFailure {
+pub fn unavailable(phase: &'static str, error: &MongoError) -> SwitchFailure {
     tracing::warn!(
         phase,
-        driver_code = super::member_write_diagnostics::driver_code(error),
+        driver_code = driver_code(error),
         "runtime switch Mongo operation unavailable"
     );
     SwitchFailure::Unavailable
 }
-
-#[cfg(test)]
-mod mongo_tests;

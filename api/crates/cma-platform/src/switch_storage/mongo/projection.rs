@@ -1,38 +1,36 @@
-use cma_runtime_policy::Revision;
-use layer2_core::{
-    rfc3339_at,
+use crate::{
+    activity::{
+        ActivityAction, ActivityDetail, ActivityId, ActivityOutcome, ActivityRecord,
+        ActivityTarget, DetailKey,
+    },
     runtime_switches::{ChangeReceipt, RuntimeSwitchStore, SwitchFailure},
-    ActivityAction, ActivityDetail, ActivityId, ActivityOutcome, ActivityRecord, ActivityTarget,
-    DetailKey,
 };
+use cma_runtime_policy::Revision;
+use cma_types::rfc3339_at;
 use mongodb::{
     bson::{doc, Document},
     Collection,
 };
 use uuid::Uuid;
 
-use super::{schema, unavailable, MongoRuntimeSwitchStore};
-use crate::store::activity::insert_runtime_switch_activity;
+use super::{unavailable, MongoRuntimeSwitchStore, RuntimeSwitchBackend};
 
-pub(crate) struct RuntimeSwitchActivityProjection {
+pub struct RuntimeSwitchActivityProjection {
     checkpoints: Collection<Document>,
 }
 
 impl RuntimeSwitchActivityProjection {
-    pub(crate) fn new(store: &MongoRuntimeSwitchStore) -> Self {
+    pub fn new<B: RuntimeSwitchBackend>(store: &MongoRuntimeSwitchStore<B>) -> Self {
         Self {
-            checkpoints: super::super::durability::majority_collection(
-                &store.database,
-                schema::CHECKPOINTS,
-            ),
+            checkpoints: cma_kit_mongo::majority_collection(&store.database, B::CHECKPOINTS),
         }
     }
 
     /// Every successful insert precedes its checkpoint. Competing workers can
     /// replay the same receipts, and the checkpoint can only move forward.
-    pub(crate) async fn project_page(
+    pub async fn project_page<B: RuntimeSwitchBackend>(
         &self,
-        store: &MongoRuntimeSwitchStore,
+        store: &MongoRuntimeSwitchStore<B>,
         epoch: Uuid,
     ) -> Result<usize, SwitchFailure> {
         let key = epoch.to_string();
@@ -53,8 +51,7 @@ impl RuntimeSwitchActivityProjection {
         let changes = store.history(epoch, after, 50).await?;
         for change in &changes {
             let activity = activity(change);
-            insert_runtime_switch_activity(&store.database, &activity, change.committed_at_ms)
-                .await?;
+            B::insert_activity(&store.database, &activity, change.committed_at_ms).await?;
             // Seed the progress row atomically. $max preserves a concurrent
             // worker's advancement if a batch overlaps or an ACK was lost.
             let update = doc! {"$max": {"revision": change.version.revision.get()}};
@@ -65,7 +62,7 @@ impl RuntimeSwitchActivityProjection {
                 .await
             {
                 Ok(_) => {}
-                Err(error) if cma_am_mongo_primitives::transactions::is_duplicate_key(&error) => {
+                Err(error) if cma_kit_mongo::transactions::is_duplicate_key(&error) => {
                     let result = self
                         .checkpoints
                         .update_one(filter.clone(), update)
