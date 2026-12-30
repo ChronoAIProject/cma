@@ -1,0 +1,7 @@
+--- a/src/launch_store_document_rules_spec.rs
++++ b/src/launch_store_document_rules_spec.rs
+@@ -23,3 +23,3 @@
+ ) -> bool {
+-    &&& observed is Null ==> accepted == (expected is None)
++    &&& observed is Null && accepted ==> expected is None
+     &&& match observed {

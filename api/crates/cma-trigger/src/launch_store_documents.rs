@@ -8,8 +8,9 @@ use layer2_core::trigger_domain::{
 use mongodb::bson::{doc, Bson, Document};
 
 use crate::launch_store_document_rules::{
-    event_sequence_positive, home_capacity_marker, stored_integer_field_matches,
-    stored_text_field_matches, StoredHomeCapacity,
+    event_sequence_positive, home_capacity_marker, launch_mutation_version_positive,
+    stored_integer_field_matches, stored_nullable_integer_matches, stored_nullable_text_matches,
+    stored_text_field_matches, StoredHomeCapacity, StoredNullable,
 };
 
 const DOCUMENT_SCHEMA_VERSION: i64 = 1;
@@ -68,6 +69,7 @@ pub fn launch_document(
     Ok(document)
 }
 
+// formal: blocked — mongodb::bson::Document and Serde decode the aggregate. stored_nullable_text_matches and stored_nullable_integer_matches check its nullable projections. | launch_store_document_rules::launch_mutation_version_positive | trigger_service_cases::launch_store_documents_require_exact_nullable_fields
 pub fn read_launch(document: &Document) -> Result<StoredLaunch, LaunchStoreError> {
     require_version(document, DOCUMENT_SCHEMA_VERSION).map_err(corrupt)?;
     let mut launch: Launch = read_record(document, DOCUMENT_SCHEMA_VERSION).map_err(corrupt)?;
@@ -97,7 +99,7 @@ pub fn read_launch(document: &Document) -> Result<StoredLaunch, LaunchStoreError
         .map_err(|error| corrupt(error.to_string()))?;
     let mutation_version = integer_field(document, "mutation_version")?;
     let lease = launch.work.lease.as_ref();
-    if mutation_version == 0
+    if !launch_mutation_version_positive(mutation_version)
         || !string_field_matches(document, "_id", launch.id.as_str())
         || !string_field_matches(document, "owner", launch.owner.as_str())
         || !string_field_matches(document, "trigger_id", launch.trigger_id.as_str())
@@ -109,16 +111,24 @@ pub fn read_launch(document: &Document) -> Result<StoredLaunch, LaunchStoreError
         || document.get("blocked_reason") != Some(&encode(&launch.blocked_reason)?)
         || document.get("work_step") != Some(&encode(&launch.work.step)?)
         || !string_field_matches(document, "work_ready_at", &launch.work.ready_at)
-        || document.get("work_lease_holder")
-            != Some(&optional_string(lease.map(|row| row.holder.as_str())))
-        || document.get("work_lease_fence")
-            != Some(&optional_integer(
-                lease.map(|row| row.fence),
-                "Launch work lease fence",
-            )?)
-        || document.get("work_lease_expires_at")
-            != Some(&optional_string(lease.map(|row| row.expires_at.as_str())))
-        || document.get("ready_at") != Some(&optional_string(launch.ready_at.as_deref()))
+        || !stored_nullable_text_matches(
+            nullable_text(document.get("work_lease_holder")),
+            lease.map(|row| row.holder.as_str()),
+        )
+        || !stored_nullable_integer_matches(
+            nullable_integer(document.get("work_lease_fence")),
+            lease
+                .map(|row| storage_integer(row.fence, "Launch work lease fence"))
+                .transpose()?,
+        )
+        || !stored_nullable_text_matches(
+            nullable_text(document.get("work_lease_expires_at")),
+            lease.map(|row| row.expires_at.as_str()),
+        )
+        || !stored_nullable_text_matches(
+            nullable_text(document.get("ready_at")),
+            launch.ready_at.as_deref(),
+        )
         || !integer_matches(document, "event_head", launch.event_head)?
         || !integer_matches(document, "revision", launch.revision)?
     {
@@ -244,6 +254,26 @@ fn integer_matches(
         document.get_i64(field).ok(),
         expected,
     ))
+}
+
+// formal: no decision — Project the existing BSON type tag and borrow its text.
+fn nullable_text(value: Option<&Bson>) -> StoredNullable<&str> {
+    match value {
+        None => StoredNullable::Missing,
+        Some(Bson::Null) => StoredNullable::Null,
+        Some(Bson::String(text)) => StoredNullable::Value(text.as_str()),
+        Some(_) => StoredNullable::InvalidType,
+    }
+}
+
+// formal: no decision — Project the existing BSON type tag and its signed 64-bit value.
+fn nullable_integer(value: Option<&Bson>) -> StoredNullable<i64> {
+    match value {
+        None => StoredNullable::Missing,
+        Some(Bson::Null) => StoredNullable::Null,
+        Some(Bson::Int64(integer)) => StoredNullable::Value(*integer),
+        Some(_) => StoredNullable::InvalidType,
+    }
 }
 
 fn optional_string(value: Option<&str>) -> Bson {

@@ -1,0 +1,7 @@
+--- a/src/launch_store_document_rules.rs
++++ b/src/launch_store_document_rules.rs
+@@ -43,3 +43,3 @@
+     match (observed, expected) {
+-        (StoredNullable::Null, None) => true,
++        (StoredNullable::Null, None) => false,
+         (StoredNullable::Value(actual), Some(expected)) => actual == expected,

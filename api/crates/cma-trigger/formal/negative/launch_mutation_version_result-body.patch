@@ -1,0 +1,7 @@
+--- a/src/launch_store_document_rules.rs
++++ b/src/launch_store_document_rules.rs
+@@ -28,3 +28,3 @@
+ pub fn launch_mutation_version_positive(version: u64) -> bool {
+-    version != 0
++    version > 1
+ }

@@ -23,6 +23,40 @@ pub fn stored_integer_field_matches(observed: Option<i64>, expected: i64) -> boo
     observed == Some(expected)
 }
 
+// Rule — A retained Launch mutation version starts at one.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures launch_mutation_version_result(version, r)))]
+pub fn launch_mutation_version_positive(version: u64) -> bool {
+    version != 0
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum StoredNullable<T> {
+    Missing,
+    Null,
+    Value(T),
+    InvalidType,
+}
+
+// Rule — An absent expected value requires BSON null. A present value must match exactly.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures stored_nullable_text_result(observed, expected, r)))]
+pub fn stored_nullable_text_matches(observed: StoredNullable<&str>, expected: Option<&str>) -> bool {
+    match (observed, expected) {
+        (StoredNullable::Null, None) => true,
+        (StoredNullable::Value(actual), Some(expected)) => actual == expected,
+        _ => false,
+    }
+}
+
+// Rule — An absent expected value requires BSON null. A present value must match exactly.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures stored_nullable_integer_result(observed, expected, r)))]
+pub fn stored_nullable_integer_matches(observed: StoredNullable<i64>, expected: Option<i64>) -> bool {
+    match (observed, expected) {
+        (StoredNullable::Null, None) => true,
+        (StoredNullable::Value(actual), Some(expected)) => actual == expected,
+        _ => false,
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum StoredHomeCapacity {
     Missing,

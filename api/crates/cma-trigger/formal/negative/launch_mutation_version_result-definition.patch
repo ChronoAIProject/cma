@@ -1,0 +1,7 @@
+--- a/src/launch_store_document_rules_spec.rs
++++ b/src/launch_store_document_rules_spec.rs
+@@ -17,3 +17,3 @@
+ pub open spec fn launch_mutation_version_result(version: u64, accepted: bool) -> bool {
+-    accepted == (version >= 1)
++    accepted ==> version >= 1
+ }

@@ -35,6 +35,54 @@ pub fn check_stored_integer_field(observed: Option<i64>, expected: i64) {
     assert(!absent);
 }
 
+pub fn check_launch_mutation_version(version: u64) {
+    let accepted = launch_mutation_version_positive(version);
+    assert(accepted ==> version >= 1);
+    let first = launch_mutation_version_positive(1);
+    assert(first); // checks launch_mutation_version_result with check_launch_mutation_version in trigger_service_cases::launch_store_documents_require_exact_nullable_fields
+    let zero = launch_mutation_version_positive(0);
+    assert(!zero);
+}
+
+pub fn check_stored_nullable_text(observed: StoredNullable<&str>, expected: Option<&str>) {
+    let accepted = stored_nullable_text_matches(observed, expected);
+    assert(accepted ==> match observed {
+        StoredNullable::Null => expected is None,
+        StoredNullable::Value(actual) => expected is Some && actual@ == expected->0@,
+        _ => false,
+    });
+    let null = stored_nullable_text_matches(StoredNullable::Null, None);
+    assert(null); // checks stored_nullable_text_result with check_stored_nullable_text in trigger_service_cases::launch_store_documents_require_exact_nullable_fields
+    let exact = stored_nullable_text_matches(StoredNullable::Value("worker"), Some("worker"));
+    assert(exact);
+    assert("other"@ != "worker"@) by(compute);
+    let different = stored_nullable_text_matches(StoredNullable::Value("other"), Some("worker"));
+    assert(!different);
+    let missing = stored_nullable_text_matches(StoredNullable::Missing, None);
+    assert(!missing);
+    let invalid = stored_nullable_text_matches(StoredNullable::InvalidType, None);
+    assert(!invalid);
+}
+
+pub fn check_stored_nullable_integer(observed: StoredNullable<i64>, expected: Option<i64>) {
+    let accepted = stored_nullable_integer_matches(observed, expected);
+    assert(accepted ==> match observed {
+        StoredNullable::Null => expected is None,
+        StoredNullable::Value(actual) => expected == Some(actual),
+        _ => false,
+    });
+    let exact = stored_nullable_integer_matches(StoredNullable::Value(7), Some(7));
+    assert(exact); // checks stored_nullable_integer_result with check_stored_nullable_integer in trigger_service_cases::launch_store_documents_require_exact_nullable_fields
+    let different = stored_nullable_integer_matches(StoredNullable::Value(8), Some(7));
+    assert(!different);
+    let null = stored_nullable_integer_matches(StoredNullable::Null, None);
+    assert(null);
+    let missing = stored_nullable_integer_matches(StoredNullable::Missing, None);
+    assert(!missing);
+    let invalid = stored_nullable_integer_matches(StoredNullable::InvalidType, None);
+    assert(!invalid);
+}
+
 pub fn check_home_capacity_marker() {
     let missing = home_capacity_marker(StoredHomeCapacity::Missing);
     assert(missing == Some(false));

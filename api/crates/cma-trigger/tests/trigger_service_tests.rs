@@ -49,7 +49,15 @@ fn publisher(subject: SubjectId) -> Caller {
 }
 
 fn visitor_launch(trigger: &PublicTrigger, placement_id: Option<PlacementId>, key: char) -> Launch {
-    Launch::new(LaunchSeed {
+    Launch::new(visitor_launch_seed(trigger, placement_id, key)).unwrap()
+}
+
+fn visitor_launch_seed(
+    trigger: &PublicTrigger,
+    placement_id: Option<PlacementId>,
+    key: char,
+) -> LaunchSeed {
+    LaunchSeed {
         trigger_id: trigger.trigger_id.clone(),
         revision_digest: trigger.revision.digest.clone(),
         public_id: trigger.public_id.clone(),
@@ -71,8 +79,7 @@ fn visitor_launch(trigger: &PublicTrigger, placement_id: Option<PlacementId>, ke
         command_key_hash: key.to_string().repeat(64),
         command_fingerprint: key.to_ascii_uppercase().to_string().repeat(64),
         created_at: NOW.into(),
-    })
-    .unwrap()
+    }
 }
 
 #[tokio::test]
@@ -113,6 +120,107 @@ async fn launch_store_documents_preserve_admission_marker() {
             ))
         );
     }
+}
+
+#[tokio::test]
+async fn launch_store_documents_require_exact_nullable_fields() {
+    use cma_trigger::launch_store_documents::{launch_document, read_launch};
+    use mongodb::bson::Bson;
+
+    let seed = seed_profiles(Visibilities::default(), true).await;
+    let definitions = Arc::new(trigger_store(&seed));
+    let launches = Arc::new(InMemoryLaunchStore::new(definitions.clone()));
+    let service = TriggerService::new(definitions, launches, directory(Ok(None)));
+    let owner = publisher(seed.owner);
+    let trigger = service.create(&owner, content(seed.target)).await.unwrap();
+    let trigger = service.publish(&owner, &trigger.id, 1).await.unwrap();
+    let mut launch_seed = visitor_launch_seed(&trigger, None, 'a');
+    launch_seed.has_first_message = false;
+    let mut launch = Launch::new(launch_seed).unwrap();
+    let mismatch = LaunchStoreError::Corrupt(
+        "Launch query fields disagree with its aggregate record".into(),
+    );
+    let mut document = launch_document(&launch, 1, false).unwrap();
+    assert_eq!(read_launch(&document).unwrap().mutation_version, 1);
+
+    for (field, wrong_type) in [
+        ("work_lease_holder", Bson::Int32(1)),
+        ("work_lease_fence", Bson::Int32(1)),
+        ("work_lease_expires_at", Bson::Int32(1)),
+        ("ready_at", Bson::Int32(1)),
+    ] {
+        let mut changed = document.clone();
+        assert_eq!(changed.remove(field), Some(Bson::Null));
+        assert_eq!(read_launch(&changed), Err(mismatch.clone()), "{field}");
+        changed.insert(field, wrong_type);
+        assert_eq!(read_launch(&changed), Err(mismatch.clone()), "{field}");
+    }
+
+    document.insert("mutation_version", 0_i64);
+    assert_eq!(read_launch(&document), Err(mismatch.clone()));
+
+    launch.work.next_fence = 8;
+    launch.work.lease = Some(LaunchWorkLease {
+        holder: "worker".into(),
+        fence: 7,
+        expires_at: "2026-09-05T00:01:00Z".into(),
+    });
+    let leased = launch_document(&launch, 1, false).unwrap();
+    assert_eq!(leased.get_i64("work_lease_fence").unwrap(), 7);
+    assert_eq!(read_launch(&leased).unwrap().launch, launch);
+    for (field, replacements) in [
+        (
+            "work_lease_holder",
+            [Bson::Null, Bson::String("other".into()), Bson::Int32(1)],
+        ),
+        (
+            "work_lease_fence",
+            [Bson::Null, Bson::Int64(8), Bson::Int32(7)],
+        ),
+        (
+            "work_lease_expires_at",
+            [
+                Bson::Null,
+                Bson::String("2026-09-05T00:02:00Z".into()),
+                Bson::Int32(1),
+            ],
+        ),
+    ] {
+        for replacement in replacements {
+            let mut changed = leased.clone();
+            changed.insert(field, replacement);
+            assert_eq!(read_launch(&changed), Err(mismatch.clone()), "{field}");
+        }
+    }
+
+    document.insert("mutation_version", 1_i64);
+    document.insert("ready_at", NOW);
+    assert_eq!(read_launch(&document), Err(mismatch.clone()));
+
+    launch.work.release_lease();
+    launch
+        .start(LaunchConfirmation {
+            surface: LaunchConsentSurface::Review,
+            trust_confirmed_digest: None,
+            acknowledgements: Vec::new(),
+            confirmed_at: NOW.into(),
+        })
+        .unwrap();
+    for state in [
+        LaunchState::SandboxPending,
+        LaunchState::WorkspacePending,
+        LaunchState::AgentPending,
+        LaunchState::Ready,
+    ] {
+        launch.transition(state, NOW.into()).unwrap();
+    }
+    let mut ready = launch_document(&launch, 1, false).unwrap();
+    assert_eq!(ready.get_str("ready_at").unwrap(), NOW);
+    assert_eq!(read_launch(&ready).unwrap().launch, launch);
+    ready.insert("ready_at", Bson::Null);
+    assert_eq!(read_launch(&ready), Err(mismatch.clone()));
+    ready.insert("ready_at", "2026-09-05T00:01:00Z");
+    assert_eq!(read_launch(&ready), Err(mismatch));
 }
 
 #[tokio::test]
