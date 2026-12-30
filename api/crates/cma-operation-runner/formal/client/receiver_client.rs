@@ -1,4 +1,5 @@
 use cma_operation_runner::receiver::{
+    receiver_placement_renewal, ReceiverPlacementRenewal,
     receiver_send_action, ReceiverSendAction, ReceiverSendObservation,
     receiver_rollback_plan, ReceiverRollbackPlan,
     receiver_grant_plan, ReceiverGrantWindow, ReceiverGrantStep, ReceiverGrantPlan, ReceiverGrantRefresh,
@@ -19,6 +20,23 @@ use cma_operation_runner::receiver::{
 use cma_sandbox_domain::{lease::OpExecPhase, ownership::OwnershipError};
 
 verus! {
+
+pub fn check_receiver_placement_renewal(placement: Option<(u64, u128)>, minimum: u128) {
+    let exact = receiver_placement_renewal(Some((21u64, 10u128)), 10);
+    assert(exact == ReceiverPlacementRenewal::Keep(21u64)); // checks receiver_placement_renewal_result with check_receiver_placement_renewal in receiver_cases::renewal_placement_preserves_the_usable_deadline_at_the_threshold
+    let short = receiver_placement_renewal(Some((21u64, 9u128)), 10);
+    assert(short is Refresh);
+    let missing = receiver_placement_renewal::<u64>(None, 10);
+    assert(missing is Missing);
+    let decided = receiver_placement_renewal(placement, minimum);
+    match placement {
+        None => assert(decided is Missing),
+        Some((deadline, remaining)) => {
+            assert(decided is Refresh <==> remaining < minimum);
+            assert(decided == ReceiverPlacementRenewal::Keep(deadline) <==> remaining >= minimum);
+        }
+    }
+}
 
 pub fn check_receiver_send_action(pinned: &str, requested: &str, assigned: bool, live: bool) {
     proof { reveal_strlit("pin"); reveal_strlit("other"); }

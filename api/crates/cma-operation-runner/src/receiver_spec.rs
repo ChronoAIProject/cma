@@ -18,6 +18,16 @@ pub open spec fn receiver_renewal_progress_result(previous: i64, refreshed: i64,
         && (retry ==> refreshed > previous || placement_extended)
 }
 
+pub open spec fn receiver_placement_renewal_result<T>(placement: Option<(T, u128)>,
+    minimum: u128, result: ReceiverPlacementRenewal<T>) -> bool {
+    match result {
+        ReceiverPlacementRenewal::Missing => placement is None,
+        ReceiverPlacementRenewal::Refresh => placement is Some && placement->Some_0.1 < minimum,
+        ReceiverPlacementRenewal::Keep(until) =>
+            placement is Some && placement->Some_0.0 == until && placement->Some_0.1 >= minimum,
+    }
+}
+
 pub open spec fn receiver_scope_identity_result(parent: &str, member: &str, observed_parent: &str,
     observed_member: &str, matched: bool) -> bool {
     matched <==> (parent@, member@) == (observed_parent@, observed_member@)

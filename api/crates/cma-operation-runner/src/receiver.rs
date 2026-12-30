@@ -989,6 +989,30 @@ pub fn receiver_renewal_plan<T, E>(
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReceiverPlacementRenewal<T> {
+    Missing,
+    Keep(T),
+    Refresh,
+}
+
+/// Rule — A missing placement cannot renew. A short placement asks for a
+/// refresh. A placement meeting the minimum carries its exact deadline.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receiver_placement_renewal_result(placement, min_remaining_ns, result)))]
+pub fn receiver_placement_renewal<T>(
+    placement: Option<(T, u128)>,
+    min_remaining_ns: u128,
+) -> ReceiverPlacementRenewal<T> {
+    match placement {
+        Some((_, remaining_ns)) if remaining_ns < min_remaining_ns => {
+            ReceiverPlacementRenewal::Refresh
+        }
+        Some((until, _)) => ReceiverPlacementRenewal::Keep(until),
+        None => ReceiverPlacementRenewal::Missing,
+    }
+}
+
 /// Rule — A retry needs a later numbered lease expiry or a later placement deadline.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receiver_renewal_progress_result(previous, refreshed, placement_extended, result)))]
 pub fn receiver_renewal_progress(previous: i64, refreshed: i64, placement_extended: bool) -> bool {
