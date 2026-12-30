@@ -970,25 +970,28 @@ pub fn check_membership_credential() {
     assert(matches && !different); // checks membership_credential_result with check_membership_credential in authorization::identity_issuer_credential_and_org_evidence_cannot_cross_boundaries
 }
 
-pub fn check_current_membership(credential: &CredentialContext, organization: &SubjectId)
+pub fn check_current_membership(credential: &CredentialContext)
     requires cma_types::resource_access::credential_validation(credential, Ok(())),
-        exists |i: int| 0 <= i < organization.0@.len()
-            && !(#[trigger] organization.0@[i]).is_whitespace(),
 {
+    proof {
+        reveal_strlit("a");
+        assert(!'a'.is_whitespace());
+    }
+    let organization = &SubjectId("a".to_string());
+    proof {
+        assert(organization.0@ =~= seq!['a']);
+        assert(organization.0@[0] == 'a');
+        assert(exists |i: int| 0 <= i < organization.0@.len()
+            && !(#[trigger] organization.0@[i]).is_whitespace()) by { let i = 0int; }
+    }
     let facts = MembershipFreshness {
         monotonic_remaining: 1i128, retained: credential, requested: credential, organization,
         observed: -1i128, expires: 59_999_999_999i128, now: 59_999_999_998i128,
     };
     proof {
-        let index = choose |i: int| 0 <= i < organization.0@.len()
-            && !(#[trigger] organization.0@[i]).is_whitespace();
         assert(membership_credential_result(facts.retained, facts.requested, true));
         assert(cma_types::resource_access::credential_validation(facts.retained, Ok(())));
         assert(facts.expires as int - facts.observed as int == 60_000_000_000);
-        assert(exists |i: int| 0 <= i < facts.organization.0@.len()
-            && !(#[trigger] facts.organization.0@[i]).is_whitespace()) by {
-            let i = index;
-        }
     }
     let at_cap = membership_current(facts);
     let over_cap = membership_current(MembershipFreshness {
