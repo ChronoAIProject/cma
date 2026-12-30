@@ -1,0 +1,7 @@
+--- a/src/sandbox_metrics/aggregate_rules.rs
++++ b/src/sandbox_metrics/aggregate_rules.rs
+@@ -157,3 +157,3 @@
+                 },
+-                mode: IntegrationMode::Gauge,
++                mode: IntegrationMode::Counter,
+             },

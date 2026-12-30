@@ -1,0 +1,10 @@
+--- a/src/sandbox_metrics/aggregate_rules_spec.rs
++++ b/src/sandbox_metrics/aggregate_rules_spec.rs
+@@ -98,5 +98,4 @@
+         SeriesSelection::Unique(index) =>
+-            0 <= index < candidates.len() && series_matches(expected, candidates[index as int])
+-            && forall |i: int| 0 <= i < candidates.len() && i != index
+-                ==> !series_matches(expected, #[trigger] candidates[i]),
++            0 <= index < candidates.len() && exists |i: int| 0 <= i < candidates.len()
++                && series_matches(expected, #[trigger] candidates[i]),
+         SeriesSelection::Ambiguous =>

@@ -1,0 +1,7 @@
+--- a/src/sandbox_metrics/aggregate_rules_spec.rs
++++ b/src/sandbox_metrics/aggregate_rules_spec.rs
+@@ -64,3 +64,3 @@
+         result.primary.identity.role == SeriesRole::VolumeUsed && result.primary.identity.name == Some(volume)
+-            && result.primary.mode == IntegrationMode::Gauge && result.second.is_none()
++            && result.second.is_none()
+     } else {

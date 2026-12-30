@@ -1,3 +1,5 @@
+mod aggregate_rules;
+mod quantize;
 mod projection;
 mod lifecycle;
 mod query_validation;
