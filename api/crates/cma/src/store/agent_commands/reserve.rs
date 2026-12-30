@@ -28,6 +28,7 @@ mod guild_turn;
 mod snapshot;
 mod snapshot_stages;
 
+#[path = "../../../../cma-core-store/src/command_reservation.rs"]
 mod guard;
 pub(super) use guard::ReservationGuard;
 
