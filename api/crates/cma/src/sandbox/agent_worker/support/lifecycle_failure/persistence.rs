@@ -261,6 +261,8 @@ impl StartupAttemptPersistence for ScopedTimeout<'_> {
 
 #[async_trait::async_trait]
 impl TimeoutPersistence for ScopedTimeout<'_> {
+    type Error = SandboxStoreError;
+
     async fn mark_fencing_rollback(
         &self,
         context: &OperationContext,
