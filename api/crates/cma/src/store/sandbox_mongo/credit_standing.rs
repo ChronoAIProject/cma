@@ -15,6 +15,9 @@ use mongodb::{
 
 const PAGE_LIMIT: i64 = 100;
 
+#[cfg(test)]
+mod tests;
+
 impl MongoSandboxStore {
     pub(in crate::store) async fn credit_preflight_for_agent(
         &self,
