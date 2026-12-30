@@ -85,7 +85,7 @@ async fn failed_bot_without_a_channel_refuses_actions_but_replays_creation() {
             .scope(async {
                 for op in [BotOperation::Enable, BotOperation::Rotate] {
                     assert_eq!(
-                        f.service.admit(&owner, &f.bot_id, op).await,
+                        tests::request_operation(&f.service, &owner, &f.bot_id, op).await,
                         Err(BotError::Conflict)
                     );
                 }
@@ -103,7 +103,12 @@ async fn failed_bot_without_a_channel_refuses_actions_but_replays_creation() {
     };
     assert_eq!(
         unidentified
-            .scope(f.service.admit(&owner, &f.bot_id, BotOperation::Enable))
+            .scope(tests::request_operation(
+                &f.service,
+                &owner,
+                &f.bot_id,
+                BotOperation::Enable
+            ))
             .await,
         Err(BotError::Forbidden)
     );
@@ -170,7 +175,7 @@ async fn bound_bot_refuses_its_own_sandbox_key_for_grants_and_creation_replay() 
         .scope(async {
             for op in [BotOperation::Enable, BotOperation::Rotate] {
                 assert_eq!(
-                    service.admit(&owner, &f.bot_id, op).await,
+                    tests::request_operation(&service, &owner, &f.bot_id, op).await,
                     Err(BotError::Forbidden)
                 );
             }
@@ -199,7 +204,10 @@ async fn management_creation_survives_the_key_and_a_bound_bot_needs_origin_evide
             requested: &[String],
         ) -> Result<(), BotError> {
             assert_eq!(id, "decider");
-            assert_eq!(services, &[layer2_core::ServiceId::new("chrono-llm-public")]);
+            assert_eq!(
+                services,
+                &[layer2_core::ServiceId::new("chrono-llm-public")]
+            );
             if requested.is_empty() {
                 Ok(())
             } else {
@@ -259,7 +267,7 @@ async fn management_creation_survives_the_key_and_a_bound_bot_needs_origin_evide
             assert_eq!(result, Err(BotError::Unavailable));
             for op in [BotOperation::Enable, BotOperation::Rotate] {
                 assert_eq!(
-                    f.service.admit(&owner, &f.bot_id, op).await,
+                    tests::request_operation(&f.service, &owner, &f.bot_id, op).await,
                     Err(BotError::Unavailable)
                 );
             }
