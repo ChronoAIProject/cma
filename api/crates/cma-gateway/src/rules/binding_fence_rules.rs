@@ -590,3 +590,60 @@ pub fn conversation_address<'a>(
 ) -> (&'a str, u64, &'a str) {
     (binding, generation, conversation)
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct ConversationPage<'a> {
+    pub binding: &'a str,
+    pub generation: i64,
+    pub after: Option<&'a str>,
+    pub limit: i64,
+}
+
+/// Select the requested Agent in the exact binding generation after the index gate.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures conversation_agent_filter_rule(verified, binding, generation, agent, result)))]
+pub fn conversation_agent_filter<'a>(
+    verified: bool,
+    binding: &'a str,
+    generation: u64,
+    agent: &'a str,
+) -> Result<(&'a str, i64, &'a str), ConversationFilterError> {
+    if let Err(reason) = unique_index(verified) {
+        return Err(ConversationFilterError::Index(reason));
+    }
+    let Some(generation) = signed_value(generation) else {
+        return Err(ConversationFilterError::Generation);
+    };
+    Ok((binding, generation, agent))
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum ConversationFilterError {
+    Index(&'static str),
+    Limit(&'static str),
+    Generation,
+}
+
+/// Select the trusted page bound before validating the supplied generation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures conversation_page_filter_rule(binding, generation, after, limit, result)))]
+pub fn conversation_page_filter<'a>(
+    binding: &'a str,
+    generation: u64,
+    after: Option<&'a str>,
+    limit: u16,
+) -> Result<ConversationPage<'a>, ConversationFilterError> {
+    let limit = match binding_page_limit(limit) {
+        Ok(limit) => limit,
+        Err(reason) => return Err(ConversationFilterError::Limit(reason)),
+    };
+    let Some(generation) = signed_value(generation) else {
+        return Err(ConversationFilterError::Generation);
+    };
+    Ok(ConversationPage {
+        binding,
+        generation,
+        after,
+        limit,
+    })
+}

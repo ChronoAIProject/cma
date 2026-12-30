@@ -502,4 +502,53 @@ pub fn check_conversation_address(binding: &str, generation: u64, conversation: 
         && expected.0@ != other.0@ && expected.2@ != other.2@); // checks conversation_address_rule with binding_fence_cases::check_conversation_address in binding_documents::binding_conversation_document_preserves_exact_partition_identity
 }
 
+pub fn check_conversation_agent_filter(verified: bool, binding: &str, generation: u64, agent: &str) {
+    let actual = conversation_agent_filter(verified, binding, generation, agent);
+    let accepted = conversation_agent_filter(true, "binding-one", 3, "agent-one");
+    let unverified = conversation_agent_filter(false, "binding-one", u64::MAX, "agent-one");
+    let overflow = conversation_agent_filter(true, "binding-one", u64::MAX, "agent-one");
+    let ghost exact = match actual {
+        Ok((parent, signed, selected)) => verified && parent@ == binding@ && selected@ == agent@
+            && signed as int == generation as int,
+        Err(ConversationFilterError::Index(reason)) => !verified
+            && reason@ == "binding uniqueness is unverified; prepare schema and restart"@,
+        Err(ConversationFilterError::Generation) => verified && generation > 9_223_372_036_854_775_807u64,
+        _ => false,
+    };
+    assert(exact && (accepted matches Ok((parent, 3, selected))
+        && parent@ == "binding-one"@ && selected@ == "agent-one"@)
+        && (unverified matches Err(ConversationFilterError::Index(reason))
+            && reason@ == "binding uniqueness is unverified; prepare schema and restart"@)
+        && (overflow matches Err(ConversationFilterError::Generation))); // checks conversation_agent_filter_rule with binding_fence_cases::check_conversation_agent_filter in binding_documents::binding_conversation_reads_refuse_invalid_limits_before_generation
+}
+
+pub fn check_conversation_page_filter(binding: &str, generation: u64, after: Option<&str>, limit: u16) {
+    let actual = conversation_page_filter(binding, generation, after, limit);
+    let page = conversation_page_filter("binding-one", 7, Some("previous"), 200);
+    let head = conversation_page_filter("binding-one", 8, None, 1);
+    let invalid = conversation_page_filter("binding-one", u64::MAX, None, 201);
+    let overflow = conversation_page_filter("binding-one", u64::MAX, None, 200);
+    let ghost exact = match actual {
+        Ok(page) => 1 <= limit <= 200 && page.limit == limit as i64 && page.binding@ == binding@
+            && page.generation as int == generation as int
+            && (match (page.after, after) {
+                (Some(returned), Some(requested)) => returned@ == requested@,
+                (None, None) => true,
+                _ => false,
+            }),
+        Err(ConversationFilterError::Limit(reason)) => (limit < 1 || limit > 200)
+            && reason@ == "binding page limit must be between 1 and 200"@,
+        Err(ConversationFilterError::Generation) => 1 <= limit <= 200
+            && generation > 9_223_372_036_854_775_807u64,
+        _ => false,
+    };
+    assert(exact && (page matches Ok(page)
+        && page.binding@ == "binding-one"@ && page.generation == 7 && page.limit == 200
+        && (page.after matches Some(cursor) && cursor@ == "previous"@))
+        && (head matches Ok(head) && head.after is None && head.limit == 1)
+        && (invalid matches Err(ConversationFilterError::Limit(reason))
+            && reason@ == "binding page limit must be between 1 and 200"@)
+        && (overflow matches Err(ConversationFilterError::Generation))); // checks conversation_page_filter_rule with binding_fence_cases::check_conversation_page_filter in binding_documents::binding_conversation_reads_refuse_invalid_limits_before_generation
+}
+
 }

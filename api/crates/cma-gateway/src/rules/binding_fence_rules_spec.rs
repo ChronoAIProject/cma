@@ -267,4 +267,33 @@ pub open spec fn conversation_address_rule(
     (result.0@, result.1, result.2@) == (binding@, generation, conversation@)
 }
 
+pub open spec fn conversation_agent_filter_rule(
+    verified: bool, binding: &str, generation: u64, agent: &str,
+    result: Result<(&str, i64, &str), ConversationFilterError>,
+) -> bool {
+    match result {
+        Ok((parent, signed, selected)) => verified && parent@ == binding@ && selected@ == agent@
+            && signed as int == generation as int,
+        Err(ConversationFilterError::Index(reason)) => !verified
+            && reason@ == "binding uniqueness is unverified; prepare schema and restart"@,
+        Err(ConversationFilterError::Generation) => verified && generation > i64::MAX as u64,
+        Err(ConversationFilterError::Limit(_)) => false,
+    }
+}
+
+pub open spec fn conversation_page_filter_rule(
+    binding: &str, generation: u64, after: Option<&str>, limit: u16,
+    result: Result<ConversationPage, ConversationFilterError>,
+) -> bool {
+    match result {
+        Ok(page) => 1 <= limit <= 200 && page.limit == limit as i64 && page.binding@ == binding@
+            && page.generation as int == generation as int
+            && super::audit::field_text(page.after) == super::audit::field_text(after),
+        Err(ConversationFilterError::Limit(reason)) => (limit == 0 || limit > 200)
+            && reason@ == "binding page limit must be between 1 and 200"@,
+        Err(ConversationFilterError::Generation) => 1 <= limit <= 200 && generation > i64::MAX as u64,
+        Err(ConversationFilterError::Index(_)) => false,
+    }
+}
+
 }

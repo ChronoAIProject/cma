@@ -1,0 +1,9 @@
+--- a/src/rules/binding_fence_rules_spec.rs
++++ b/src/rules/binding_fence_rules_spec.rs
+@@ -273,5 +273,5 @@
+ ) -> bool {
+     match result {
+-        Ok((parent, signed, selected)) => verified && parent@ == binding@ && selected@ == agent@
++        Ok((parent, signed, selected)) => verified && parent@ == binding@
+             && signed as int == generation as int,
+         Err(ConversationFilterError::Index(reason)) => !verified
