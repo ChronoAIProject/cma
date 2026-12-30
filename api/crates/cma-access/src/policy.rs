@@ -212,13 +212,11 @@ impl AccessDecision {
 
     /// Retained owner-only boundaries use the same personal policy while their
     /// organization/share projections are introduced. No subject-kind inference.
-    // formal: blocked — Return the exact independent owner privileges and audit. | resource grants | Authorization::allows supplies current authority and BTreeSet retains the grants. grants_personal_owner, owner_grant and grant_keys prove the gate and assigned privilege profile. The caller and owner input correspondence remains open. | authorization::audit_org_owner_and_unsafe_narrow_share_never_invent_capabilities
+    // formal: blocked — Return the exact independent owner privileges and audit. | resource grants | Authorization::iter and BTreeSet retain the capability sets. personal_owner_admitted proves admission on the actual caller and owner identities and retained capabilities. owner_grant and grant_keys prove the granted profile. | authorization::personal_admission_requires_the_exact_owner_and_own_use_grant
     pub fn personal(caller: &Caller, owner: &SubjectId) -> Self {
         let mut result = Self::EMPTY;
-        if rules::grants_personal_owner(
-            rules::same_subject(&caller.subject, owner),
-            caller.authorization.allows(Capability::UseOwnSandboxes),
-        ) {
+        let capabilities: Vec<_> = caller.authorization.iter().collect();
+        if rules::personal_owner_admitted(&caller.subject, owner, &capabilities) {
             result.grant_owner();
             result.independent = result.capabilities.clone();
             result.observe_independent(super::ResourceAuthorizationBasis::PersonalOwner);

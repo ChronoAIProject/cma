@@ -1,0 +1,9 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -33,5 +33,5 @@
+     };
+     &&& (out is Some <==> retained.sandbox.0@ == live_sandbox.0@
+-        && retained.created_at@ == live_created_at@ && owner.0@ == live_owner.0@)
++        && (retained.created_at@ == live_created_at@ || out is Some) && owner.0@ == live_owner.0@)
+     &&& (out is Some ==> out->Some_0 == (retained.owner is Person))
+ }
