@@ -2,6 +2,6 @@
 +++ b/src/agent_artifact_store_page.rs
 @@ -112,3 +112,3 @@
      } else {
--        left_index.cmp(&right_index)
-+        right_index.cmp(&left_index)
+-        left.1.cmp(&right.1)
++        right.1.cmp(&left.1)
      }

@@ -49,30 +49,27 @@ pub(crate) fn artifact_store_candidate(
 /// Compare raw ID bytes and preserve iterator order when IDs are equal.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures artifact_page_key_order_result(left, right, result)))]
 pub(crate) fn compare_artifact_page_keys(left: (&[u8], usize), right: (&[u8], usize)) -> Ordering {
-    let (left_id, left_index) = left;
-    let (right_id, right_index) = right;
-    let common = left_id.len().min(right_id.len());
+    let common = left.0.len().min(right.0.len());
     let mut index = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant index <= common, common <= left_id.len(), common <= right_id.len(),
-            common == left_id.len() || common == right_id.len(),
-            forall|i: int| 0 <= i < index ==> #[trigger] left_id@[i] == right_id@[i],
+        invariant index <= common, common <= left.0.len(), common <= right.0.len(),
+            common == left.0.len() || common == right.0.len(),
+            forall|i: int| 0 <= i < index ==> #[trigger] left.0@[i] == right.0@[i],
         decreases common - index
     ))]
     while index < common {
-        if left_id[index] != right_id[index] {
-            let left_is_less = left_id[index] < right_id[index];
+        if left.0[index] != right.0[index] {
+            let left_is_less = left.0[index] < right.0[index];
             #[cfg(verus_keep_ghost)]
             ::vstd::prelude::proof! {
                 let lower = if left_is_less { left.0@ } else { right.0@ };
                 let upper = if left_is_less { right.0@ } else { left.0@ };
                 let first = index as int;
-                assert(left.0@ == left_id@ && right.0@ == right_id@);
                 assert(lower != upper);
                 assert(page_key_order_at(lower, upper, first)) by {
                     assert forall|i: int| 0 <= i < first implies
                         #[trigger] page_key_digit(lower, i) == page_key_digit(upper, i) by {
-                        assert(left_id@[i] == right_id@[i]);
+                        assert(left.0@[i] == right.0@[i]);
                     }
                 }
                 assert(page_key_smaller_at(lower, upper, first));
@@ -97,40 +94,40 @@ pub(crate) fn compare_artifact_page_keys(left: (&[u8], usize), right: (&[u8], us
     }
     #[cfg(verus_keep_ghost)]
     ::vstd::prelude::proof! {
-        assert(page_key_order_at(left_id@, right_id@, common as int)) by {
+        assert(page_key_order_at(left.0@, right.0@, common as int)) by {
             assert forall|i: int| 0 <= i < common implies
-                #[trigger] page_key_digit(left_id@, i) == page_key_digit(right_id@, i) by {
-                assert(left_id@[i] == right_id@[i]);
+                #[trigger] page_key_digit(left.0@, i) == page_key_digit(right.0@, i) by {
+                assert(left.0@[i] == right.0@[i]);
             }
         }
-        assert(page_key_order_at(right_id@, left_id@, common as int)) by {
+        assert(page_key_order_at(right.0@, left.0@, common as int)) by {
             assert forall|i: int| 0 <= i < common implies
-                #[trigger] page_key_digit(right_id@, i) == page_key_digit(left_id@, i) by {
-                assert(right_id@[i] == left_id@[i]);
+                #[trigger] page_key_digit(right.0@, i) == page_key_digit(left.0@, i) by {
+                assert(right.0@[i] == left.0@[i]);
             }
         }
-        assert forall|i: int| 0 <= i < right_id@.len() implies
-            !(#[trigger] page_key_smaller_at(left_id@, right_id@, i))
-            || left_id@.len() < right_id@.len() by {
-            assert(i < common || left_id@.len() < right_id@.len());
+        assert forall|i: int| 0 <= i < right.0@.len() implies
+            !(#[trigger] page_key_smaller_at(left.0@, right.0@, i))
+            || left.0@.len() < right.0@.len() by {
+            assert(i < common || left.0@.len() < right.0@.len());
         }
-        assert forall|i: int| 0 <= i < left_id@.len() implies
-            !(#[trigger] page_key_smaller_at(right_id@, left_id@, i))
-            || right_id@.len() < left_id@.len() by {
-            assert(i < common || right_id@.len() < left_id@.len());
+        assert forall|i: int| 0 <= i < left.0@.len() implies
+            !(#[trigger] page_key_smaller_at(right.0@, left.0@, i))
+            || right.0@.len() < left.0@.len() by {
+            assert(i < common || right.0@.len() < left.0@.len());
         }
-        if left_id.len() == right_id.len() {
-            assert(left_id@ =~= right_id@);
-        } else if left_id.len() < right_id.len() {
-            assert(page_key_smaller_at(left_id@, right_id@, common as int));
+        if left.0.len() == right.0.len() {
+            assert(left.0@ =~= right.0@);
+        } else if left.0.len() < right.0.len() {
+            assert(page_key_smaller_at(left.0@, right.0@, common as int));
         } else {
-            assert(page_key_smaller_at(right_id@, left_id@, common as int));
+            assert(page_key_smaller_at(right.0@, left.0@, common as int));
         }
     }
-    if left_id.len() != right_id.len() {
-        left_id.len().cmp(&right_id.len())
+    if left.0.len() != right.0.len() {
+        left.0.len().cmp(&right.0.len())
     } else {
-        left_index.cmp(&right_index)
+        left.1.cmp(&right.1)
     }
 }
 
