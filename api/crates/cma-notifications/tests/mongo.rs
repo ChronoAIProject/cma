@@ -14,7 +14,7 @@ use cma_notifications::{
 };
 use cma_types::{Authorization, Caller, Capability, SubjectId};
 use mongodb::{
-    bson::{doc, Document},
+    bson::{doc, DateTime, Document},
     error::{TRANSIENT_TRANSACTION_ERROR, UNKNOWN_TRANSACTION_COMMIT_RESULT},
     options::ClientOptions,
     Client, ClientSession,
@@ -367,6 +367,77 @@ async fn admin_send_requires_a_live_preview_and_replays_the_original() {
             .await
             .unwrap(),
         1
+    );
+
+    let send_at = now + 120;
+    let live = DateTime::from_millis((now + 3600) * 1000);
+    let fixtures = (0..98).map(|index| {
+        doc! {
+            "_id": format!("capacity-{index}"),
+            "audience": { "kind": "direct", "value": "recipient" },
+            "expires_at": live,
+            "withdrawn": false,
+        }
+    });
+    items
+        .insert_many(fixtures.chain([
+            doc! {
+                "_id": "withdrawn",
+                "audience": { "kind": "direct", "value": "recipient" },
+                "expires_at": live,
+                "withdrawn": true,
+            },
+            doc! {
+                "_id": "at-expiry",
+                "audience": { "kind": "direct", "value": "recipient" },
+                "expires_at": DateTime::from_millis(send_at * 1000),
+                "withdrawn": false,
+            },
+            doc! {
+                "_id": "other-direct",
+                "audience": { "kind": "direct", "value": "other" },
+                "expires_at": live,
+                "withdrawn": false,
+            },
+        ]))
+        .await
+        .unwrap();
+    let last_allowed = store
+        .send_admin(&admin, "capacity-allowed", &preview.id, &direct, send_at)
+        .await
+        .unwrap();
+    assert_eq!(
+        items
+            .find_one(doc! { "_id": last_allowed })
+            .await
+            .unwrap()
+            .unwrap()
+            .get_i64("position")
+            .unwrap(),
+        3
+    );
+    assert_eq!(
+        store
+            .send_admin(&admin, "capacity-refused", &preview.id, &direct, send_at)
+            .await,
+        Err(SendError::Capacity)
+    );
+    assert_eq!(
+        commands
+            .count_documents(doc! { "_id.key": "capacity-refused" })
+            .await
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        items
+            .find_one(doc! { "_id": "inbox_sequence" })
+            .await
+            .unwrap()
+            .unwrap()
+            .get_i64("position")
+            .unwrap(),
+        3
     );
     database.drop().await.unwrap();
 }

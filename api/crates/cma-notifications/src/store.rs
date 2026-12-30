@@ -20,8 +20,8 @@ use uuid::Uuid;
 
 use crate::{
     rules::{
-        expiry_millis, has_send_capacity, notification_schema, plan_admin_send, AdminSend,
-        Audience, AudienceCount, MAX_ITEMS_PER_AUDIENCE,
+        expiry_millis, has_send_capacity, notification_schema, plan_admin_send, send_capacity_scan,
+        AdminSend, Audience, AudienceCount,
     },
     service::{
         self, AdminAudience, AdminMessage, AdminPreview, RecipientStanding, SendContinuation,
@@ -311,23 +311,19 @@ impl MongoNotifications {
 
         let position = self.next_position(session).await?;
         let created_at = expiry(request.now, 0)?;
-        let recipient = match audience {
-            Audience::Direct(subject) => Some(subject.to_owned()),
-            Audience::Broadcast(_) => None,
+        let scan = send_capacity_scan(audience, created_at.timestamp_millis());
+        let mut population = doc! {
+            "audience.kind": scan.kind,
+            "expires_at": { "$gt": DateTime::from_millis(scan.expires_after_millis) },
+            "withdrawn": scan.withdrawn,
         };
-        let mut population = doc! { "expires_at": { "$gt": created_at }, "withdrawn": false };
-        match &recipient {
-            Some(subject) => {
-                population.extend(doc! { "audience.kind": "direct", "audience.value": subject });
-            }
-            None => {
-                population.insert("audience.kind", "broadcast");
-            }
+        if let Some(subject) = scan.recipient {
+            population.insert("audience.value", subject);
         }
         let retained_items = self
             .items
             .count_documents(population)
-            .limit(MAX_ITEMS_PER_AUDIENCE)
+            .limit(scan.limit)
             .session(&mut *session)
             .await?;
         if !has_send_capacity(retained_items) {
@@ -354,7 +350,7 @@ impl MongoNotifications {
                     id: command_id,
                     actor: actor.into(),
                     key: request.key.into(),
-                    recipient,
+                    recipient: scan.recipient.map(str::to_owned),
                     payload: request.payload.clone(),
                     item_id: request.item_id.clone(),
                     recorded_at: created_at,

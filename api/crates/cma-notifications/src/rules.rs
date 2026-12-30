@@ -241,6 +241,36 @@ pub fn preview_audience<'a>(
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const MAX_ITEMS_PER_AUDIENCE: u64 = 100;
 
+/// The MongoDB count used to admit an item and the recipient stored with its command.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SendCapacityScan<'a> {
+    pub kind: &'static str,
+    pub recipient: Option<&'a str>,
+    pub expires_after_millis: i64,
+    pub withdrawn: bool,
+    pub limit: u64,
+}
+
+/// Count live items for the exact direct subject or the shared broadcast population.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures send_capacity_scan_result(audience, now_millis, result)
+))]
+pub fn send_capacity_scan(audience: Audience<'_>, now_millis: i64) -> SendCapacityScan<'_> {
+    let (kind, audience) = audience_storage_fields(audience);
+    let recipient = match audience {
+        Audience::Direct(subject) => Some(subject),
+        Audience::Broadcast(_) => None,
+    };
+    SendCapacityScan {
+        kind,
+        recipient,
+        expires_after_millis: now_millis,
+        withdrawn: false,
+        limit: MAX_ITEMS_PER_AUDIENCE,
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures send_capacity_result(retained, result)))]
 pub fn has_send_capacity(retained: u64) -> bool {
     retained < MAX_ITEMS_PER_AUDIENCE

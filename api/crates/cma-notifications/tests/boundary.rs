@@ -9,6 +9,30 @@ use cma_notifications::service::{
 use cma_notifications::store::notification_indexes;
 
 #[test]
+fn admin_capacity_scan_uses_the_exact_live_population() {
+    assert_eq!(
+        send_capacity_scan(Audience::Direct("ada"), 11),
+        SendCapacityScan {
+            kind: "direct",
+            recipient: Some("ada"),
+            expires_after_millis: 11,
+            withdrawn: false,
+            limit: 100,
+        }
+    );
+    assert_eq!(
+        send_capacity_scan(Audience::Broadcast(30), 42),
+        SendCapacityScan {
+            kind: "broadcast",
+            recipient: None,
+            expires_after_millis: 42,
+            withdrawn: false,
+            limit: 100,
+        }
+    );
+}
+
+#[test]
 fn retained_admin_preview_checks_exact_id_and_signed_count() {
     let target = AdminAudience::Broadcast;
     let row = StoredAdminPreview {

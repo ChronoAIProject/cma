@@ -96,7 +96,7 @@ pub open spec fn retained_admin_preview_result(
             &&& preview.administrator@ == row.administrator@
             &&& admin_audience_result(row.target, row.cutoff, preview.count.audience)
             &&& preview.count.recipients as int == row.recipients as int
-            &&& reported <= row.expires_at_millis as int < reported + 1000
+            &&& reported <= (row.expires_at_millis as int) < reported + 1000
         },
         Err(SendError::Corrupt) => corrupt,
         Err(SendError::Reconfirm) => !corrupt && !eligible,

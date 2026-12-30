@@ -90,6 +90,19 @@ pub open spec fn preview_audience_result(
     &&& (result is Some ==> same_audience(result->Some_0, preview.count.audience))
 }
 
+pub open spec fn send_capacity_scan_result(
+    audience: Audience<'_>, now_millis: i64, result: SendCapacityScan<'_>,
+) -> bool {
+    &&& result.expires_after_millis == now_millis
+    &&& !result.withdrawn
+    &&& result.limit == 100
+    &&& match audience {
+        Audience::Direct(subject) => result.kind@ == "direct"@
+            && (match result.recipient { Some(recipient) => recipient@ == subject@, None => false }),
+        Audience::Broadcast(_) => result.kind@ == "broadcast"@ && result.recipient is None,
+    }
+}
+
 pub open spec fn send_capacity_result(retained: u64, result: bool) -> bool {
     result == ((retained as int) + 1 <= 100)
 }

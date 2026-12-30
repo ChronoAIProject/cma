@@ -9,6 +9,17 @@ use vstd::prelude::*;
 
 verus! {
 
+pub fn check_send_capacity_scan(subject: &str, now: i64) {
+    let direct = send_capacity_scan(Audience::Direct(subject), now);
+    let broadcast = send_capacity_scan(Audience::Broadcast(30), 42);
+    let ghost recipient = match direct.recipient { Some(actual) => actual@ == subject@, None => false };
+    let ghost direct_scan = direct.kind@ == "direct"@ && recipient
+        && direct.expires_after_millis == now && !direct.withdrawn && direct.limit == 100;
+    let ghost broadcast_scan = broadcast.kind@ == "broadcast"@ && broadcast.recipient is None
+        && broadcast.expires_after_millis == 42 && !broadcast.withdrawn && broadcast.limit == 100;
+    assert(direct_scan && broadcast_scan); // checks send_capacity_scan_result with notifications::check_send_capacity_scan in admin_capacity_scan_uses_the_exact_live_population
+}
+
 pub fn check_retained_admin_preview() {
     proof { reveal_strlit("ada"); reveal_strlit("ben"); reveal_strlit("new"); reveal_strlit("old"); }
     let target = AdminAudience::Broadcast;
