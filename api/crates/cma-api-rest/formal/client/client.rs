@@ -316,8 +316,10 @@ pub fn check_account_deletion_authority<T>(evidence: Option<T>, binding_key: boo
     }
     let refused = account_deletion_authority(true, Some(37u8));
     let missing = account_deletion_authority(false, None::<u8>);
+    let supplied = account_deletion_authority(false, Some(37u8));
     assert(refused is Refused);
     assert(missing == AccountDeletionAuthority::CheckOwner(None));
+    assert(supplied == AccountDeletionAuthority::CheckOwner(Some(37u8)));
 }
 
 pub fn check_account_deletion_admission<A, B, E>(
@@ -344,6 +346,12 @@ pub fn check_account_deletion_admission<A, B, E>(
         false, None, Ok("request".to_owned()), Err(43u8),
     );
     assert(wrong_body == Err(AccountDeletionAdmissionError::Body(43u8)));
+    let request_key = "delete".to_owned();
+    let ghost expected_key = request_key;
+    let ready = plan_account_deletion::<u8, u8, u8>(
+        false, Some(7), Ok(request_key), Ok(37),
+    );
+    assert(ready == Ok((Some(7), expected_key, 37)));
 }
 
 pub fn check_account_deletion_acknowledgement(value: &[u8]) {
