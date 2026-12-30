@@ -2,11 +2,15 @@
 use super::*;
 use crate::auth::{
     keys::{KeyIssuer, KeyIssuerError},
+    owner_renewal_rules::{approval_bearer_expired, may_renew_approved_scope},
     persistence::SecretValue,
 };
+use layer2_core::account_presence::AccountPresence;
+use layer2_core::bots::BotError;
 use layer2_core::resource_access::{CallerContext, CredentialSource};
 use layer2_core::sandbox::agent_access::{validate_access_services, AgentAccessError};
 use layer2_core::{ServiceId, SubjectId};
+use std::collections::BTreeSet;
 
 impl AuthState {
     pub(super) async fn admit_owner_service_access(
@@ -84,6 +88,107 @@ impl AuthState {
             self.require_api_custody(&custody).await?;
             Ok((context, custody.access_token.clone()))
         }).await.map_err(|_| CommandAuthorizationError::Unavailable)?
+    }
+
+    /// Read the expiry written by owner approval. The bearer row has a TTL and
+    /// can already be gone. Only the Sandbox's validated approval may use this.
+    // formal: core — Parse the server-recorded approval and sample the clock. | owner_renewal_rules::approval_bearer_expired
+    pub fn owner_approval_bearer_expired(
+        &self,
+        authorization: &AgentAuthorizationRevision,
+        now: SystemTime,
+    ) -> Result<bool, CommandAuthorizationError> {
+        if authorization.policy_revision != POLICY_REVISION
+            || authorization.grant_revision.is_some()
+            || authorization.replay_principal.is_some()
+        {
+            return Err(CommandAuthorizationError::Revoked);
+        }
+        let api = authorization
+            .authority_id
+            .strip_prefix("owner-")
+            .ok_or(CommandAuthorizationError::Revoked)?;
+        super::api_bearer::api_custody_id(api)?;
+        let expiry = api
+            .rsplit_once(':')
+            .and_then(|(_, seconds)| seconds.parse::<u64>().ok())
+            .filter(|seconds| *seconds != 0)
+            .ok_or(CommandAuthorizationError::Revoked)?;
+        let now = now
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map_err(|_| CommandAuthorizationError::Unavailable)?;
+        Ok(approval_bearer_expired(expiry, now.as_secs()))
+    }
+
+    /// Resolve refreshable owner custody for a candidate renewal. The caller
+    /// must still check the live grant against the prepared key's service IDs.
+    pub async fn sandbox_renewal_owner_token(
+        &self,
+        owner: &SubjectId,
+    ) -> Result<SecretValue, CommandAuthorizationError> {
+        self.require_command_account(owner).await?;
+        match self
+            .renewable_actor_token(owner, None, Some(Capability::UseOwnSandboxes))
+            .await
+        {
+            Ok(token) => Ok(token),
+            Err(BotError::Unavailable) => {
+                // An inactive identity can refuse verification before a token
+                // is recovered. Keep transport failures distinct from that refusal.
+                if let Some(provider) = self.account_presence() {
+                    let answer = tokio::time::timeout(
+                        Duration::from_secs(3),
+                        provider.present(std::slice::from_ref(owner)),
+                    )
+                    .await;
+                    if matches!(answer, Ok(Ok(people)) if matches!(people.as_slice(), [person] if !person.present))
+                    {
+                        return Err(CommandAuthorizationError::RenewalRequired);
+                    }
+                }
+                Err(CommandAuthorizationError::Unavailable)
+            }
+            Err(_) => Err(CommandAuthorizationError::RenewalRequired),
+        }
+    }
+
+    /// Check current provider evidence for the exact service IDs in a prepared
+    /// renewal. Use the same owner token for evidence and the eventual POST.
+    // formal: core — Obtain fenced consent and account presence, then apply the renewal rule. | owner_renewal_rules::may_renew_approved_scope
+    pub async fn require_sandbox_renewal_authority(
+        &self,
+        owner: &SubjectId,
+        token: &SecretValue,
+        approved_ms: i64,
+        required: &BTreeSet<ServiceId>,
+    ) -> Result<(), CommandAuthorizationError> {
+        let presence = self
+            .account_presence()
+            .ok_or(CommandAuthorizationError::Unavailable)?;
+        let (answers, grant) = tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::join!(
+                presence.present(std::slice::from_ref(owner)),
+                self.sandbox_renewal_grant(owner, token, required),
+            )
+        })
+        .await
+        .map_err(|_| CommandAuthorizationError::Unavailable)?;
+        let answers = answers.map_err(|_| CommandAuthorizationError::Unavailable)?;
+        let [account] = answers.as_slice() else {
+            return Err(CommandAuthorizationError::Unavailable);
+        };
+        let grant_ms = grant
+            .map_err(|_| CommandAuthorizationError::Unavailable)?
+            .map(|grant| grant.granted_at_ms);
+        if !may_renew_approved_scope(
+            approved_ms,
+            account.present,
+            account.last_disabled_ms,
+            grant_ms,
+        ) {
+            return Err(CommandAuthorizationError::RenewalRequired);
+        }
+        Ok(())
     }
 
     pub(super) async fn verify_owner_service_scope(

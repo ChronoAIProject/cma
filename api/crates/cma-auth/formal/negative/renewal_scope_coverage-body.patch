@@ -1,0 +1,7 @@
+--- a/src/auth/owner_renewal_rules.rs
++++ b/src/auth/owner_renewal_rules.rs
+@@ -47,3 +47,3 @@
+     if all_services {
+-        return true;
++        return false;
+     }

@@ -116,6 +116,44 @@ impl Nyxid {
     }
 }
 
+/// Check the exact provider service IDs carried by an already prepared mint.
+pub(super) async fn renewal_grant(
+    auth: &AuthState,
+    token: &SecretValue,
+    required: &BTreeSet<ServiceId>,
+) -> Result<Option<RetirementAuthorityVersion>, StoreError> {
+    let AuthMode::Provider {
+        base_url,
+        client_id,
+        ..
+    } = &auth.mode
+    else {
+        return Ok(None);
+    };
+    let base = base_url.trim_end_matches('/');
+    let ConsentRead::Available(Some(consent)) = protocol::read_consent(
+        auth.http
+            .get(format!("{base}/api/v1/users/me/consents"))
+            .bearer_auth(token.expose()),
+        client_id,
+    )
+    .await?
+    else {
+        return Ok(None);
+    };
+    let Some(version) = consent.retirement_authority_version()? else {
+        return Ok(None);
+    };
+    let requested: Vec<_> = required.iter().map(ToString::to_string).collect();
+    let allowed: Vec<_> = consent.allowed_service_ids.into_iter().collect();
+    Ok(super::super::owner_renewal_rules::renewal_scope_covers(
+        consent.allow_all_services,
+        &requested,
+        &allowed,
+    )
+    .then_some(version))
+}
+
 #[async_trait::async_trait]
 impl GrantAuthority for Nyxid {
     fn issuer(&self) -> Option<&Url> {

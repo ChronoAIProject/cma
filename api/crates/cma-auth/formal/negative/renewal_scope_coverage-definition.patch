@@ -1,0 +1,7 @@
+--- a/src/auth/owner_renewal_rules_spec.rs
++++ b/src/auth/owner_renewal_rules_spec.rs
+@@ -37,3 +37,3 @@
+ ) -> bool {
+-    covers == (all_services || covered_prefix(required, allowed, required.len() as int))
++    covers ==> (all_services || covered_prefix(required, allowed, required.len() as int))
+ }

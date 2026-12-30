@@ -36,6 +36,12 @@ impl MintDispatchFailure {
 }
 
 impl PreparedMint {
+    /// Exact provider service IDs in the prepared request.
+    // formal: exempt — project the service IDs carried by the request.
+    pub fn allowed_service_ids(&self) -> &[String] {
+        &self.allowed_services
+    }
+
     pub fn request_digest(&self) -> &str {
         &self.request_digest
     }

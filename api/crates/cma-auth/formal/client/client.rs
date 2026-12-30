@@ -465,6 +465,33 @@ pub fn check_publication_retry(
     assert(newer && !same_generation_replacement);
 }
 
+pub fn check_sandbox_renewal_authority(
+    approved_ms: i64, present: bool, disabled: Option<i64>, grant: Option<u64>,
+) {
+    use cma_auth::auth::{approval_bearer_expired, may_renew_approved_scope};
+    let allowed = may_renew_approved_scope(approved_ms, present, disabled, grant);
+    assert(!present ==> !allowed);
+    assert(grant.is_none() ==> !allowed);
+    assert(disabled == Some(approved_ms) ==> !allowed);
+    let active = may_renew_approved_scope(100, true, None, Some(100));
+    let disabled = may_renew_approved_scope(100, false, None, Some(100));
+    let withdrawn = may_renew_approved_scope(100, true, None, None);
+    let newer_grant = may_renew_approved_scope(100, true, None, Some(101));
+    assert(active && !disabled && !withdrawn && !newer_grant); // checks renewal_allowed with check_sandbox_renewal_authority in owner_renewal::owner_renewal_authority_is_bound_to_current_account_and_consent
+    let boundary = approval_bearer_expired(100, 100);
+    let passed = approval_bearer_expired(100, 101);
+    assert(!boundary && passed); // checks approval_expiry_result with check_sandbox_renewal_authority in owner_renewal::owner_approval_expiry_is_exclusive
+}
+
+pub fn check_renewal_scope(required: &[String], allowed: &[String]) {
+    use cma_auth::auth::renewal_scope_covers;
+    let all = renewal_scope_covers(true, required, allowed);
+    let restricted = renewal_scope_covers(false, required, allowed);
+    assert(all && (allowed@.len() == 0 && required@.len() > 0 ==> !restricted)); // checks renewal_scope_coverage with check_renewal_scope in owner_renewal::owner_renewal_grants_cover_every_requested_service
+    assert(restricted ==> forall |i: int| 0 <= i < required@.len() ==> exists |j: int|
+        0 <= j < allowed@.len() && (#[trigger] allowed@[j])@ == (#[trigger] required@[i])@);
+}
+
 pub fn check_audit_writer_scope(audit: bool) {
     let required = required_audit_grant(audit);
     assert(required.is_some() == audit); // checks audit_grant_rule as audit-writer-scope with check_audit_writer_scope in audit_writer::audit_writer_requires_an_exact_grant_in_addition_to_both_capabilities
