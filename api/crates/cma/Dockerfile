@@ -125,16 +125,18 @@ RUN --mount=type=cache,id=cma-api-registry,target=/usr/local/cargo/registry,shar
     && if test -d target/release/incremental; then rm -rf target/release-incremental; mv target/release/incremental target/release-incremental; fi \
     && cargo clean --release --workspace --locked \
     && if test -d target/release-incremental; then mkdir -p target/release; rm -rf target/release/incremental; mv target/release-incremental target/release/incremental; fi \
+    && set -- \
     && if [ "$AM_BUILD_TIMING" = 1 ]; then \
         mkdir /tmp/am-measure; \
         install -m 755 crates/cma/measure.sh /tmp/am-measure/rustc; \
         ln -s rustc /tmp/am-measure/cc; \
         export RUSTC_WRAPPER=/tmp/am-measure/rustc; \
+        set -- --config 'profile.release.package.cma.strip="symbols"'; \
     fi \
     && CARGO_INCREMENTAL=1 CHRONO_BUILD="${CHRONO_BUILD}" \
     CHRONO_BUILD_SHA="${CHRONO_BUILD_SHA}" \
     cargo build --release --locked --bin cma \
-      --config "profile.release.package.cma.codegen-units=$AM_BUILD_UNITS" \
+      --config "profile.release.package.cma.codegen-units=$AM_BUILD_UNITS" "$@" \
     && mkdir /out \
     && cp /build/target/release/cma /out/cma
 # Transfer incremental state only; dependency objects come from the chef layer.

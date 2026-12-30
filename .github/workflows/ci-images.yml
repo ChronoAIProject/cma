@@ -105,7 +105,6 @@ jobs:
           outputs: "type=cacheonly"
           build-args: |
             ${{ matrix.component == 'api' && github.event_name == 'pull_request' && github.head_ref == 'fix/am-build-timing' && github.event.pull_request.head.repo.full_name == github.repository && 'AM_BUILD_TIMING=1' || '' }}
-            ${{ matrix.component == 'api' && github.event_name == 'pull_request' && github.head_ref == 'fix/am-build-timing' && github.event.pull_request.head.repo.full_name == github.repository && 'AM_BUILD_UNITS=128' || '' }}
             CHRONO_BUILD=${{ steps.build-identity.outputs.version }}
             CHRONO_BUILD_SHA=${{ github.sha }}
             RUNTIME_DESKTOP=0
