@@ -179,7 +179,8 @@ pub fn select_silent_callback(
     ensures login_callback_silent_state_rule(state.spec_bytes(), result),
 ))]
 pub fn callback_has_silent_state(state: &str) -> bool {
-    state.as_bytes().starts_with(b"s.")
+    let bytes = state.as_bytes();
+    bytes.len() >= 2 && bytes[0] == b's' && bytes[1] == b'.'
 }
 
 // Rule — Preserve the exact supplied destination; use the app root when no destination exists.
