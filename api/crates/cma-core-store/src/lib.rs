@@ -24,6 +24,7 @@ pub mod legacy_finalization;
 mod legacy_history;
 mod legacy_reuse_lifecycle;
 pub mod message_feedback;
+pub mod operation_claims;
 pub mod outbox_debt_state;
 pub mod retirement_archive;
 pub mod rules;

@@ -5,6 +5,7 @@ use std::{
 };
 
 use futures_util::FutureExt as _;
+use layer2_core::SubjectId;
 use mongodb::options::{ClientOptions, ServerAddress};
 
 use super::*;
@@ -42,7 +43,7 @@ trait AgreementLedger: OperationStore {
 }
 
 #[async_trait::async_trait]
-impl AgreementLedger for MongoOperationStore {
+impl AgreementLedger for CoreStore {
     async fn row(&self, claim: &OperationClaim) -> Option<LedgerRow> {
         self.held(claim).await.unwrap().map(|row| {
             let fingerprint = *fingerprint_bytes(&row).unwrap();
@@ -69,7 +70,11 @@ impl AgreementLedger for MongoOperationStore {
             Deadline::Lease => recovery_filter(claim, comparison_time),
             Deadline::Outcome => expired_filter(claim, comparison_time),
         };
-        self.operations.find_one(filter).await.unwrap().is_some()
+        self.operation_rows()
+            .find_one(filter)
+            .await
+            .unwrap()
+            .is_some()
     }
 }
 
@@ -484,7 +489,7 @@ async fn mongo_operation_ledger_agreement() {
         agreement_cases(async || {
             // Reopen with a fresh client against the same persisted rows.
             let client = Client::with_options(options.clone()).unwrap();
-            MongoOperationStore::handles(&client.database(&database_name))
+            CoreStore::new(client.database(&database_name))
         })
         .await;
     })

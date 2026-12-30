@@ -13,6 +13,11 @@ impl CoreStore {
         Self { database }
     }
 
+    // formal: no decision — Construct the existing majority handle for operation claims.
+    pub(crate) fn operation_rows(&self) -> Collection<crate::operation_claims::OperationDoc> {
+        cma_kit_mongo::majority_collection(&self.database, crate::operation_claims::OPERATIONS)
+    }
+
     // formal: no decision — Construct the existing majority handle for the owned command collection.
     pub(crate) fn command_rows(&self) -> Collection<Document> {
         cma_kit_mongo::majority_collection(&self.database, AGENT_COMMANDS)

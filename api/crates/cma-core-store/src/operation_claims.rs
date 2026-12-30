@@ -9,16 +9,13 @@ use mongodb::{
     bson::{doc, spec::BinarySubtype, Binary, Bson, DateTime},
     error::{Error, ErrorKind, WriteFailure},
     options::IndexOptions,
-    Collection, IndexModel,
+    IndexModel,
 };
 use serde::{Deserialize, Serialize};
 
-use super::{
-    durability::majority_collection,
-    schema::{self, DOCUMENT_SCHEMA_VERSION},
-};
+use crate::{CoreStore, DOCUMENT_SCHEMA_VERSION};
 
-pub(super) const OPERATIONS: &str = "operation_claims";
+pub const OPERATIONS: &str = "operation_claims";
 const EXPIRY_INDEX: &str = "operation_outcome_expiry";
 const DUPLICATE_KEY: i32 = 11_000;
 const RESERVATION_RETRIES: usize = 3;
@@ -31,7 +28,7 @@ struct OperationIdDoc {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-struct OperationDoc {
+pub(crate) struct OperationDoc {
     #[serde(rename = "_id")]
     id: OperationIdDoc,
     document_schema_version: i64,
@@ -47,57 +44,25 @@ struct OperationDoc {
     expires_at: Option<DateTime>,
 }
 
-/// MongoDB-backed operation claims.
-#[derive(Clone)]
-pub struct MongoOperationStore {
-    operations: Collection<OperationDoc>,
-}
-
-impl MongoOperationStore {
-    #[cfg(test)]
-    pub(crate) async fn open_for_test(client: &Client, database: &str) -> Result<Self, StoreError> {
-        Self::open(client, database).await
-    }
-
-    #[cfg(test)]
-    pub(super) async fn open(client: &Client, database: &str) -> Result<Self, StoreError> {
-        let database = client.database(database);
-        Self::prepare_schema(&database).await?;
-        Ok(Self::handles(&database))
-    }
-
-    pub(super) async fn prepare_schema(database: &mongodb::Database) -> Result<(), StoreError> {
-        schema::ensure_collections(database, &[OPERATIONS]).await?;
-        Self::handles(database).ensure_expiry_index().await
-    }
-
-    pub(super) fn handles(database: &mongodb::Database) -> Self {
-        Self {
-            operations: majority_collection(database, OPERATIONS),
-        }
-    }
-
+impl CoreStore {
     async fn held(&self, claim: &OperationClaim) -> Result<Option<OperationDoc>, StoreError> {
         let document = self
-            .operations
+            .operation_rows()
             .find_one(id_filter(claim))
             .await
             .map_err(|error| StoreError::Unavailable(format!("read operation claim: {error}")))?;
         if let Some(document) = &document {
-            schema::require_current(document.document_schema_version)?;
+            if document.document_schema_version != DOCUMENT_SCHEMA_VERSION {
+                return Err(StoreError::Malformed(format!(
+                    "unsupported document schema version {}",
+                    document.document_schema_version
+                )));
+            }
         }
         Ok(document)
     }
 
-    async fn ensure_expiry_index(&self) -> Result<(), StoreError> {
-        crate::store::schema::startup_indexes(&self.operations, [expiry_index()])
-            .await
-            .map_err(|error| {
-                StoreError::Unavailable(format!("operation outcome index: {error}"))
-            })?;
-        Ok(())
-    }
-
+    // formal: open — Reserve with the existing expiry, fingerprint, outcome and recovery precedence. | operation_claims::agreement::mongo_operation_ledger_agreement
     async fn reserve_with_expiry(
         &self,
         claim: &OperationClaim,
@@ -105,7 +70,7 @@ impl MongoOperationStore {
         let mut replaced_expired = false;
         for _ in 0..RESERVATION_RETRIES {
             let now = SystemTime::now();
-            match self.operations.insert_one(to_doc(claim)).await {
+            match self.operation_rows().insert_one(to_doc(claim)).await {
                 Ok(_) => return Ok((OperationReservation::Acquired, replaced_expired)),
                 Err(error) if is_duplicate_key(&error) => {}
                 Err(error) => {
@@ -127,7 +92,7 @@ impl MongoOperationStore {
                     .expires_at
                     .is_some_and(|expires_at| expires_at.to_system_time() <= now)
             {
-                self.operations
+                self.operation_rows()
                     .delete_one(expired_filter(claim, now))
                     .await
                     .map_err(|error| {
@@ -157,7 +122,7 @@ impl MongoOperationStore {
             // Fence the claim durably before reporting recovery so no replica
             // can infer that lease expiry permits a second domain mutation.
             let result = self
-                .operations
+                .operation_rows()
                 .update_one(
                     recovery_filter(claim, now),
                     doc! { "$set": { "recovery_required": true } },
@@ -180,7 +145,7 @@ impl MongoOperationStore {
 }
 
 #[async_trait::async_trait]
-impl OperationStore for MongoOperationStore {
+impl OperationStore for CoreStore {
     async fn reserve(&self, claim: &OperationClaim) -> Result<OperationReservation, StoreError> {
         self.reserve_with_expiry(claim)
             .await
@@ -194,10 +159,11 @@ impl OperationStore for MongoOperationStore {
         self.reserve_with_expiry(claim).await
     }
 
+    // formal: open — Publish once and accept a replay only for the same owner, fingerprint and bytes. | operation_claims::agreement::mongo_operation_ledger_agreement
     async fn complete(&self, claim: &OperationClaim, outcome: Vec<u8>) -> Result<(), StoreError> {
         let (filter, update) = completion_update(claim, outcome.clone())?;
         let result = self
-            .operations
+            .operation_rows()
             .update_one(filter, update)
             .await
             .map_err(|error| {
@@ -238,7 +204,7 @@ impl OperationStore for MongoOperationStore {
     }
 }
 
-pub(super) fn completion_update(
+pub fn completion_update(
     claim: &OperationClaim,
     outcome: Vec<u8>,
 ) -> Result<(mongodb::bson::Document, mongodb::bson::Document), StoreError> {
@@ -338,7 +304,7 @@ fn fingerprint_bytes(stored: &OperationDoc) -> Result<&[u8; 32], StoreError> {
     })
 }
 
-fn expiry_index() -> IndexModel {
+pub fn expiry_index() -> IndexModel {
     IndexModel::builder()
         .keys(doc! { "expires_at": 1 })
         .options(
@@ -359,5 +325,6 @@ fn is_duplicate_key(error: &Error) -> bool {
 }
 
 #[cfg(test)]
-#[path = "operation_tests.rs"]
+mod agreement;
+#[cfg(test)]
 mod tests;
