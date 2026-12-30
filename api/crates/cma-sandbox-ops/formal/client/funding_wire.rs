@@ -30,9 +30,16 @@ pub fn check_producer_response_class_rule(status: u16, quote: bool, code: Option
 pub fn check_producer_identity_rule(text: &[u8]) {
     let accepted = producer_identity(text);
     assert(accepted ==> text@.len() == 36 && text@[14] == b'4');
-    let accepted = producer_identity(b"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
+    let valid = &[b'a', b'a', b'a', b'a', b'a', b'a', b'a', b'a', b'-', b'a', b'a', b'a', b'a', b'-', b'4', b'a', b'a', b'a', b'-', b'8', b'a', b'a', b'a', b'-', b'a', b'a', b'a', b'a', b'a', b'a', b'a', b'a', b'a', b'a', b'a', b'a'];
+    assert(valid@.len() == 36 && valid@[14] == b'4');
+    assert(forall|i: int| 0 <= i < 36 ==> #[trigger] valid@[i] ==
+        (if i == 8 || i == 13 || i == 18 || i == 23 { b'-' }
+         else if i == 14 { b'4' } else if i == 19 { b'8' } else { b'a' }));
+    let accepted = producer_identity(valid);
     assert(accepted);
-    let refused = producer_identity(b"aaaaaaaa-aaaa-1aaa-8aaa-aaaaaaaaaaaa");
+    let wrong = &[b'a', b'a', b'a', b'a', b'a', b'a', b'a', b'a', b'-', b'a', b'a', b'a', b'a', b'-', b'1', b'a', b'a', b'a', b'-', b'8', b'a', b'a', b'a', b'-', b'a', b'a', b'a', b'a', b'a', b'a', b'a', b'a', b'a', b'a', b'a', b'a'];
+    assert(wrong@.len() == 36 && wrong@[14] == b'1');
+    let refused = producer_identity(wrong);
     assert(!refused); // checks producer_identity_rule with check_producer_identity_rule in funding_wire::producer_identity_rule
 }
 pub fn check_producer_integer_rule(value: Option<u64>) {
