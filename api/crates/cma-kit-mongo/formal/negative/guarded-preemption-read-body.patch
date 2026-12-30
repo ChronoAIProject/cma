@@ -1,0 +1,5 @@
+--- a/src/guarded_rules.rs
++++ b/src/guarded_rules.rs
+@@ -240,1 +240,1 @@
+-        Some((_, Some(status))) if guarded_terminal(status) => None,
++        Some((_, Some(status))) if !guarded_terminal(status) => None,

@@ -1,15 +1,28 @@
-use super::*;
-use bson::oid::ObjectId;
+use bson::{doc, oid::ObjectId, Bson, Document};
+use cma_kit_mongo::{
+    guarded::{
+        check_fence, lifecycle_admission_filter, preempt_with_fence, side_write_generation_filter,
+        side_write_with_generation, side_write_with_generation_where, transition_with_fence,
+        transition_with_fence_where, FenceCheck, GuardedWriteError, PreemptionOutcome,
+        RuntimeGenerationField, TransitionOutcome,
+    },
+    guarded_update,
+};
 use mongodb::{
     event::{command::CommandEvent, EventHandler},
     options::ClientOptions,
-    Client,
+    Client, ClientSession, Collection,
 };
 use std::{
     sync::{mpsc, Arc, Mutex},
     time::Duration,
 };
 use tokio::{sync::Notify, time::timeout};
+
+const LEASE: &str = "op_lease";
+const FENCE: &str = "op_fence";
+const GENERATION: &str = "runtime_generation";
+const STATUS: &str = "status";
 
 async fn fixture() -> (Collection<Document>, ClientSession) {
     let uri = std::env::var("CHRONO_TEST_MONGODB_URI")
@@ -21,9 +34,7 @@ async fn fixture() -> (Collection<Document>, ClientSession) {
     (coll, session)
 }
 
-#[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
-async fn mongo_admission_filter_binds_the_prior_lease_status_and_revision() {
+pub async fn mongo_admission_filter_binds_the_prior_lease_status_and_revision() {
     let (coll, mut session) = fixture().await;
     let cases = [
         (
@@ -141,9 +152,7 @@ async fn mongo_admission_filter_binds_the_prior_lease_status_and_revision() {
     coll.drop().await.unwrap();
 }
 
-#[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
-async fn mongo_transition_checks_fence_before_status_and_receipt() {
+pub async fn mongo_transition_checks_fence_before_status_and_receipt() {
     let (coll, mut session) = fixture().await;
     coll.insert_many([
         doc! { "_id": "running", STATUS: "reviving", LEASE: { FENCE: 4, "op_id": "op-1" } },
@@ -157,7 +166,7 @@ async fn mongo_transition_checks_fence_before_status_and_receipt() {
     session.start_transaction().await.unwrap();
     let mutation = doc! { "$set": { STATUS: "active" } };
     assert_eq!(
-        crate::guarded_update!(
+        guarded_update!(
             &coll,
             &mut session,
             "running",
@@ -237,9 +246,7 @@ async fn mongo_transition_checks_fence_before_status_and_receipt() {
     coll.drop().await.unwrap();
 }
 
-#[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
-async fn mongo_transition_checks_lease_and_deadline_in_the_terminal_update() {
+pub async fn mongo_transition_checks_lease_and_deadline_in_the_terminal_update() {
     let (coll, mut session) = fixture().await;
     let cases = [
         (
@@ -311,9 +318,7 @@ async fn mongo_transition_checks_lease_and_deadline_in_the_terminal_update() {
     coll.drop().await.unwrap();
 }
 
-#[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
-async fn mongo_transition_requires_a_scalar_integer_fence() {
+pub async fn mongo_transition_requires_a_scalar_integer_fence() {
     let (coll, mut session) = fixture().await;
     let malformed = [
         doc! { "_id": "double", STATUS: "reviving", LEASE: { FENCE: 4.0 } },
@@ -361,9 +366,7 @@ async fn mongo_transition_requires_a_scalar_integer_fence() {
     coll.drop().await.unwrap();
 }
 
-#[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
-async fn mongo_side_writes_require_current_generation_and_live_status() {
+pub async fn mongo_side_writes_require_current_generation_and_live_status() {
     let (coll, mut session) = fixture().await;
     coll.insert_many([
         doc! { "_id": "active", STATUS: "active", GENERATION: 2 },
@@ -405,9 +408,7 @@ async fn mongo_side_writes_require_current_generation_and_live_status() {
     coll.drop().await.unwrap();
 }
 
-#[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
-async fn mongo_metadata_write_binds_nested_generation_and_caller_predicates() {
+pub async fn mongo_metadata_write_binds_nested_generation_and_caller_predicates() {
     use RuntimeGenerationField::{AgentConversation, SandboxProvision};
     use TransitionOutcome::{Applied, Superseded};
 
@@ -471,7 +472,7 @@ async fn mongo_metadata_write_binds_nested_generation_and_caller_predicates() {
         doc! { "$set": { "record": Document::new() } },
         doc! { "$set": { "record.status": "deleted" } },
         doc! { "$set": { "record.op_lease": { FENCE: 99 } } },
-        doc! { "$rename": { "record.metadata": AgentConversation.path() } },
+        doc! { "$rename": { "record.metadata": "record.conversation.runtime_generation" } },
     ] {
         assert!(matches!(
             side_write_with_generation_where(
@@ -509,9 +510,7 @@ async fn mongo_metadata_write_binds_nested_generation_and_caller_predicates() {
     coll.drop().await.unwrap();
 }
 
-#[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
-async fn mongo_preemption_replaces_lease_and_rolls_back_with_the_transaction() {
+pub async fn mongo_preemption_replaces_lease_and_rolls_back_with_the_transaction() {
     let (coll, mut session) = fixture().await;
     coll.insert_many([
         doc! { "_id": "starting", STATUS: "starting", LEASE: {FENCE: 7, "op_id": "old", "old_field": true } },
@@ -572,7 +571,10 @@ async fn mongo_preemption_replaces_lease_and_rolls_back_with_the_transaction() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(stored_fence(&original).unwrap(), Some(7));
+    assert_eq!(
+        original.get_document(LEASE).unwrap().get(FENCE),
+        Some(&Bson::Int32(7))
+    );
     assert_eq!(original.get_str(STATUS).unwrap(), "starting");
     assert!(!original.contains_key("related_write"));
 
@@ -615,9 +617,7 @@ async fn mongo_preemption_replaces_lease_and_rolls_back_with_the_transaction() {
     coll.drop().await.unwrap();
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
-async fn mongo_preemption_cannot_replace_a_concurrently_advanced_fence() {
+pub async fn mongo_preemption_cannot_replace_a_concurrently_advanced_fence() {
     let (coll, mut session) = fixture().await;
     coll.insert_one(doc! { "_id": "contended", STATUS: "starting", LEASE: { FENCE: 7 } })
         .await
@@ -681,6 +681,9 @@ async fn mongo_preemption_cannot_replace_a_concurrently_advanced_fence() {
         .unwrap()
         .unwrap();
     assert_eq!(stored.get_str(STATUS).unwrap(), "deleting");
-    assert_eq!(stored_fence(&stored).unwrap(), Some(8));
+    assert_eq!(
+        stored.get_document(LEASE).unwrap().get(FENCE),
+        Some(&Bson::Int64(8))
+    );
     coll.drop().await.unwrap();
 }

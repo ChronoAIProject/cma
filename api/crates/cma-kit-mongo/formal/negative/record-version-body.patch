@@ -1,0 +1,5 @@
+--- a/src/record_rules.rs
++++ b/src/record_rules.rs
+@@ -22,1 +22,1 @@
+-        StoredRecordVersion::Int64(found) if found == expected => Ok(()),
++        StoredRecordVersion::Int64(found) if found >= expected => Ok(()),

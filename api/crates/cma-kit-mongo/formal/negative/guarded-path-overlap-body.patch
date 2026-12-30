@@ -1,0 +1,5 @@
+--- a/src/guarded_rules.rs
++++ b/src/guarded_rules.rs
+@@ -38,1 +38,1 @@
+-    guarded_path_contains(path, protected) || guarded_path_contains(protected, path)
++    guarded_path_contains(path, protected)

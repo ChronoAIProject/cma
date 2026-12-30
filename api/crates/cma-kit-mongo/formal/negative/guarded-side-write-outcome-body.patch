@@ -1,0 +1,5 @@
+--- a/src/guarded_rules.rs
++++ b/src/guarded_rules.rs
+@@ -129,1 +129,1 @@
+-    if guarded_write_matched(matches) {
++    if !guarded_write_matched(matches) {

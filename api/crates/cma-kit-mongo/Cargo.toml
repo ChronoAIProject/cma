@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
+autotests = false
 
 [dependencies]
 bson = { version = "3.1", features = ["serde"] }
@@ -16,6 +17,21 @@ uuid.workspace = true
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }
+
+[[test]]
+name = "boundary"
+
+[[test]]
+name = "guarded_transactions"
+
+[[test]]
+name = "mongo_agreement"
+
+[[test]]
+name = "snapshot_expiration"
+
+[[test]]
+name = "transaction_order"
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }

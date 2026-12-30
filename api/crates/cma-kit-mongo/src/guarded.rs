@@ -3,6 +3,8 @@
 use bson::{doc, Bson, Document};
 use mongodb::{ClientSession, Collection};
 
+#[path = "guarded_rules.rs"]
+pub(crate) mod rules;
 #[path = "guarded_types.rs"]
 mod types;
 pub use types::{
@@ -16,36 +18,43 @@ const FENCE_EXPRESSION: &str = "$op_lease.op_fence";
 const GENERATION: &str = "runtime_generation";
 const STATUS: &str = "status";
 const REVISION: &str = "revision";
-const TERMINAL_STATUSES: [&str; 3] = ["retired", "deleted", "removed"];
 
+// formal: core — Encode the three terminal statuses as the MongoDB exclusion predicate. | BSON boundary | BSON Document boundary | guarded::rules::guarded_terminal_statuses
 fn nonterminal() -> Document {
-    doc! { STATUS: { "$nin": TERMINAL_STATUSES } }
+    let statuses = rules::guarded_terminal_statuses();
+    doc! { STATUS: { "$nin": statuses } }
 }
 
-fn touches(path: &str, protected: &str) -> bool {
-    let is_descendant = |p: &str, parent: &str| {
-        p.strip_prefix(parent)
-            .is_some_and(|suffix| suffix.starts_with('.'))
-    };
-    path == protected || is_descendant(path, protected) || is_descendant(protected, path)
-}
-
+// formal: core — Visit BSON update operators and their fields in document order. Refuse a malformed operator before visiting fields and protect both ends of a rename. | BSON boundary | bson::Document iteration and Bson variant projection | guarded::rules::guarded_update_operator
 fn validate_mutation(mutation: &Document, protected: &[&str]) -> Result<(), GuardedWriteError> {
-    let touches_protected = |path| protected.iter().any(|field| touches(path, field));
+    use rules::GuardedUpdateOperator;
+
     for (operator, fields) in mutation {
-        let Bson::Document(fields) = fields else {
-            return Err(GuardedWriteError::Invalid(
-                "expected an update document".into(),
-            ));
-        };
-        if !operator.starts_with('$') {
-            return Err(GuardedWriteError::Invalid(
-                "expected an update operator".into(),
-            ));
+        let fields = fields.as_document();
+        let operator = rules::guarded_update_operator(operator.as_bytes(), fields.is_some());
+        match operator {
+            GuardedUpdateOperator::InvalidDocument => {
+                return Err(GuardedWriteError::Invalid(
+                    "expected an update document".into(),
+                ));
+            }
+            GuardedUpdateOperator::InvalidOperator => {
+                return Err(GuardedWriteError::Invalid(
+                    "expected an update operator".into(),
+                ));
+            }
+            GuardedUpdateOperator::Rename | GuardedUpdateOperator::Update => {}
         }
-        for (path, value) in fields {
-            let rename_target = (operator == "$rename").then(|| value.as_str()).flatten();
-            if touches_protected(path) || rename_target.is_some_and(touches_protected) {
+        for (path, value) in fields.expect("classified update document") {
+            let destination = value.as_str().map(str::as_bytes);
+            if protected.iter().any(|field| {
+                rules::guarded_update_touches(
+                    operator,
+                    path.as_bytes(),
+                    destination,
+                    field.as_bytes(),
+                )
+            }) {
                 return Err(GuardedWriteError::Invalid(
                     "guarded mutation touches a protected lifecycle field".into(),
                 ));
@@ -55,24 +64,33 @@ fn validate_mutation(mutation: &Document, protected: &[&str]) -> Result<(), Guar
     Ok(())
 }
 
+// formal: core — Treat absent or null leases as vacant and preserve a stored BSON lease document. | BSON boundary | bson::Document::get and Bson variants supply the observation before the fence decoder runs. | guarded::rules::guarded_lease_record
 fn stored_fence(document: &Document) -> Result<Option<i64>, GuardedWriteError> {
-    match document.get(LEASE) {
-        None | Some(Bson::Null) => Ok(None),
-        Some(Bson::Document(lease)) => lease_fence(lease).map(Some),
-        _ => Err(GuardedWriteError::Invalid("invalid stored op_lease".into())),
-    }
-}
+    use rules::ObservedLease;
 
-fn lease_fence(lease: &Document) -> Result<i64, GuardedWriteError> {
-    let fence = match lease.get(FENCE) {
-        Some(Bson::Int32(value)) => i64::from(*value),
-        Some(Bson::Int64(value)) => *value,
-        _ => return Err(GuardedWriteError::Invalid("invalid stored op_fence".into())),
+    let observed = match document.get(LEASE) {
+        None | Some(Bson::Null) => ObservedLease::Vacant,
+        Some(Bson::Document(lease)) => ObservedLease::Envelope(lease),
+        _ => ObservedLease::Malformed,
     };
-    crate::unsigned(fence, FENCE).map_err(GuardedWriteError::Invalid)?;
-    Ok(fence)
+    rules::guarded_lease_record(observed)
+        .map_err(|message| GuardedWriteError::Invalid(message.into()))?
+        .map(lease_fence)
+        .transpose()
 }
 
+// formal: core — Accept only nonnegative BSON integers and preserve the field-specific diagnostic. | BSON boundary | bson::Document::get and Bson variants project supported integer widths. | guarded::rules::guarded_lease_integer
+fn lease_fence(lease: &Document) -> Result<i64, GuardedWriteError> {
+    let observed = match lease.get(FENCE) {
+        Some(Bson::Int32(value)) => Some(i64::from(*value)),
+        Some(Bson::Int64(value)) => Some(*value),
+        _ => None,
+    };
+    rules::guarded_lease_integer(observed)
+        .map_err(|message| GuardedWriteError::Invalid(message.into()))
+}
+
+// formal: blocked — Issue one lifecycle lookup in the caller's session with the original projection. | driver boundary | MongoDB Collection::find_one, ClientSession and await. | guarded_boundary::guarded_refusals_precede_mongo_access
 async fn read_lifecycle(
     coll: &Collection<Document>,
     session: &mut ClientSession,
@@ -86,26 +104,26 @@ async fn read_lifecycle(
         .await?)
 }
 
+// formal: blocked — Map the exact observed fence through guarded_fence_read and preserve driver and decode errors. | driver boundary | MongoDB Collection::find_one and ClientSession are carried by the async coroutine. Verus does not verify the driver types or the coroutine effects. | guarded_boundary::guarded_refusals_precede_mongo_access
 async fn read_fence_check(
     coll: &Collection<Document>,
     session: &mut ClientSession,
     id: &str,
     expected: Option<i64>,
 ) -> Result<FenceCheck, GuardedWriteError> {
-    let Some(document) = read_lifecycle(coll, session, id).await? else {
-        return Ok(FenceCheck::Superseded);
+    let document = read_lifecycle(coll, session, id).await?;
+    let stored = match document {
+        Some(document) => stored_fence(&document)?,
+        None => None,
     };
-    Ok(match stored_fence(&document)? {
-        Some(current) if Some(current) != expected => FenceCheck::StaleFence,
-        Some(_) => FenceCheck::Current,
-        None => FenceCheck::Superseded,
-    })
+    Ok(rules::guarded_fence_read(stored, expected))
 }
 
 /// Verify the fence before consulting an operation receipt in the same transaction.
 ///
 /// `Current` also permits replay after the status has advanced. A fresh write
 /// must still pass the atomic status and fence predicates of [`transition_with_fence`].
+// formal: blocked — Range-check the request with signed_value before reading the persisted fence and applying guarded_fence_read. | driver boundary | MongoDB ClientSession crosses the async fence-read coroutine. Verus does not verify the driver types or the coroutine effects. | guarded_boundary::guarded_refusals_precede_mongo_access
 pub async fn check_fence(
     coll: &Collection<Document>,
     session: &mut ClientSession,
@@ -118,6 +136,7 @@ pub async fn check_fence(
 
 /// Apply an operator update to the in-flight lifecycle state held by this fence.
 /// Keep the lease fence on completion so a subsequent claim can advance it.
+// formal: blocked — Forward the unmodified transition with no additional predicate to the guarded update. | driver boundary | BSON Document, MongoDB ClientSession and the delegated async write coroutine. Verus does not verify the driver types or the coroutine effects. | guarded_boundary::guarded_filters_preserve_exact_predicates
 pub async fn transition_with_fence(
     coll: &Collection<Document>,
     session: &mut ClientSession,
@@ -140,6 +159,7 @@ pub async fn transition_with_fence(
 
 /// Conjoin an additional admission predicate with the mandatory lifecycle guards.
 /// A false predicate on a current fence returns [`TransitionOutcome::Superseded`].
+// formal: blocked — Apply guarded_write_matched first and guarded_transition_miss only after reading a missed fence. | driver boundary | MongoDB UpdateResult, ClientSession and the async update/read coroutine. Verus does not verify the driver types or the coroutine effects. | guarded_boundary::guarded_filters_preserve_exact_predicates
 pub async fn transition_with_fence_where(
     coll: &Collection<Document>,
     session: &mut ClientSession,
@@ -159,20 +179,19 @@ pub async fn transition_with_fence_where(
         .comment(Bson::from("lifecycle.transition"))
         .session(&mut *session)
         .await?;
-    if result.matched_count > 0 {
+    if rules::guarded_write_matched(result.matched_count) {
         return Ok(TransitionOutcome::Applied);
     }
     // Classify ordering before status so an old receipt cannot mask a stale worker.
-    match read_fence_check(coll, session, id, Some(expected)).await? {
-        FenceCheck::StaleFence => Ok(TransitionOutcome::StaleFence),
-        FenceCheck::Current | FenceCheck::Superseded => Ok(TransitionOutcome::Superseded),
-    }
+    let fence = read_fence_check(coll, session, id, Some(expected)).await?;
+    Ok(rules::guarded_transition_miss(fence))
 }
 
 /// Guard a steady-state admission in the caller's aggregate write.
 /// Pass `None` only when the predecessor lease is absent or null.
 /// The caller supplies the revision and other admission predicates, installs
 /// the successor lease, and settles the command in the same session.
+// formal: core — Validate the requested fence range before BSON filter assembly. | BSON boundary | BSON Document and driver predicates | guarded::rules::guarded_lease_filter
 pub fn lifecycle_admission_filter(
     id: &str,
     expected_fence: Option<u64>,
@@ -186,6 +205,7 @@ pub fn lifecycle_admission_filter(
     Ok(lifecycle_filter(id, expected, expected_status, predicate))
 }
 
+// formal: core — Encode exact status, nonterminal state, optional caller filter, and the selected lease predicate. | BSON boundary | bson::doc and MongoDB aggregation expressions | guarded::rules::guarded_lease_filter
 fn lifecycle_filter(
     id: &str,
     expected_fence: Option<i64>,
@@ -193,17 +213,21 @@ fn lifecycle_filter(
     predicate: Document,
 ) -> Document {
     let mut conditions = vec![doc! { STATUS: expected_status }, nonterminal()];
-    if !predicate.is_empty() {
-        conditions.push(predicate);
-    }
+    let predicate_empty = predicate.is_empty();
+    conditions.extend(rules::guarded_additional_predicate(
+        predicate,
+        predicate_empty,
+    ));
     let mut filter = doc! { "_id": id, "$and": conditions };
-    let lease_condition = match expected_fence {
-        Some(expected) => {
+    let lease_condition = match rules::guarded_lease_filter(expected_fence) {
+        rules::GuardedLeaseFilter::Exact(expected) => {
             filter.insert(FENCE_PATH, expected);
             // Aggregation $type rejects arrays even when they contain integers.
             doc! { "$in": [{ "$type": FENCE_EXPRESSION }, ["int", "long"]] }
         }
-        None => doc! { "$in": [{ "$type": "$op_lease" }, ["missing", "null"]] },
+        rules::GuardedLeaseFilter::Vacant => {
+            doc! { "$in": [{ "$type": "$op_lease" }, ["missing", "null"]] }
+        }
     };
     filter.insert(
         "$expr",
@@ -215,6 +239,7 @@ fn lifecycle_filter(
 /// Take over a document in any nonterminal status and return the new fence.
 /// The supplied lease replaces the old lease; a resource with no prior lease
 /// starts at fence one.
+// formal: blocked — Use guarded_preemption_read before decoding the existing fence, then apply guarded_preemption_write. | driver boundary | MongoDB find_one, BSON Document and the async read/write coroutine. Verus does not verify the driver types or the coroutine effects. | guarded_boundary::guarded_filters_preserve_exact_predicates
 pub async fn preempt_with_fence(
     coll: &Collection<Document>,
     session: &mut ClientSession,
@@ -223,21 +248,20 @@ pub async fn preempt_with_fence(
     mutation: Document,
 ) -> Result<PreemptionOutcome, GuardedWriteError> {
     validate_mutation(&mutation, &[LEASE])?;
-    let Some(document) = read_lifecycle(coll, session, id).await? else {
+    let document = read_lifecycle(coll, session, id).await?;
+    let observed = document
+        .as_ref()
+        .map(|document| (document, document.get_str(STATUS).ok()));
+    let Some(document) = rules::guarded_preemption_read(observed) else {
         return Ok(PreemptionOutcome::Superseded);
     };
-    if document
-        .get_str(STATUS)
-        .is_ok_and(|status| TERMINAL_STATUSES.contains(&status))
-    {
-        return Ok(PreemptionOutcome::Superseded);
-    }
-    let current = stored_fence(&document)?;
+    let current = stored_fence(document)?;
     preempt_cas(coll, session, id, current, new_lease, mutation).await
 }
 
 /// Take over a nonterminal document whose fence was already read in this
 /// snapshot transaction, running the same guarded compare-and-swap.
+// formal: blocked — Validate the mutation before converting the known fence and applying guarded_preemption_write. | driver boundary | BSON Document, MongoDB ClientSession and the async preemption coroutine. Verus does not verify the driver types or the coroutine effects. | guarded_boundary::guarded_filters_preserve_exact_predicates
 pub async fn preempt_with_known_fence(
     coll: &Collection<Document>,
     session: &mut ClientSession,
@@ -254,6 +278,7 @@ pub async fn preempt_with_known_fence(
     preempt_cas(coll, session, id, current, new_lease, mutation).await
 }
 
+// formal: blocked — Use guarded_preemption_write, guarded_write_matched and guarded_preemption_miss in update/read order. | driver boundary | MongoDB UpdateResult, ClientSession and the async preemption coroutine. Verus does not verify the driver types or the coroutine effects. | guarded_boundary::guarded_filters_preserve_exact_predicates
 async fn preempt_cas(
     coll: &Collection<Document>,
     session: &mut ClientSession,
@@ -262,11 +287,11 @@ async fn preempt_cas(
     mut new_lease: Document,
     mut mutation: Document,
 ) -> Result<PreemptionOutcome, GuardedWriteError> {
-    let next = current.unwrap_or_default().checked_add(1).ok_or_else(|| {
-        GuardedWriteError::Invalid("op_fence exceeds the BSON integer range".into())
-    })?;
-    new_lease.insert(FENCE, next);
-    if !mutation.contains_key("$set") {
+    let plan = rules::guarded_preemption_write(current, mutation.contains_key("$set")).ok_or_else(
+        || GuardedWriteError::Invalid("op_fence exceeds the BSON integer range".into()),
+    )?;
+    new_lease.insert(FENCE, plan.next_fence);
+    if plan.create_set {
         mutation.insert("$set", Document::new());
     }
     mutation
@@ -280,17 +305,16 @@ async fn preempt_cas(
         .comment(Bson::from("lifecycle.preempt"))
         .session(&mut *session)
         .await?;
-    if result.matched_count > 0 {
-        let fence = crate::unsigned(next, FENCE).map_err(GuardedWriteError::Invalid)?;
+    if rules::guarded_write_matched(result.matched_count) {
+        let fence = crate::unsigned(plan.next_fence, FENCE).map_err(GuardedWriteError::Invalid)?;
         return Ok(PreemptionOutcome::Applied { fence });
     }
-    match read_fence_check(coll, session, id, current).await? {
-        FenceCheck::StaleFence => Ok(PreemptionOutcome::StaleFence),
-        FenceCheck::Current | FenceCheck::Superseded => Ok(PreemptionOutcome::Superseded),
-    }
+    let fence = read_fence_check(coll, session, id, current).await?;
+    Ok(rules::guarded_preemption_miss(fence))
 }
 
 /// Apply an asynchronous side write under the runtime generation that produced it.
+// formal: blocked — Validate the generation and protected fields, then interpret the update with guarded_side_write_outcome. | driver boundary | BSON Document and the MongoDB update future are carried by the async coroutine. Verus does not verify the driver types or the coroutine effects. | guarded_boundary::guarded_filters_preserve_exact_predicates
 pub async fn side_write_with_generation(
     coll: &Collection<Document>,
     session: &mut ClientSession,
@@ -308,6 +332,7 @@ pub async fn side_write_with_generation(
 
 /// Attach metadata to a terminal publication under its exact revision and
 /// retained operation lease. A mismatched row supersedes the side write.
+// formal: blocked — Apply guarded_terminal before lease, revision and mutation validation, then use guarded_side_write_outcome. | driver boundary | BSON Document and the MongoDB update future are carried by the async coroutine. Verus does not verify the driver types or the coroutine effects. | guarded_boundary::guarded_refusals_precede_mongo_access
 pub async fn side_write_on_terminal(
     coll: &Collection<Document>,
     session: &mut ClientSession,
@@ -317,7 +342,7 @@ pub async fn side_write_on_terminal(
     expected_lease: &Document,
     mutation: Document,
 ) -> Result<TransitionOutcome, GuardedWriteError> {
-    if !TERMINAL_STATUSES.contains(&expected_status) {
+    if !rules::guarded_terminal(expected_status) {
         return Err(GuardedWriteError::Invalid(
             "expected a terminal status".into(),
         ));
@@ -353,6 +378,7 @@ pub async fn side_write_on_terminal(
 /// Apply a metadata write for a persisted Agent or Sandbox generation.
 /// The caller's owner, lineage, revision, and claim predicates are evaluated
 /// in the same update as the generation and nonterminal status.
+// formal: blocked — Submit the guard and original mutation, then interpret the match with guarded_side_write_outcome. | driver boundary | BSON Document and MongoDB ClientSession cross the async update coroutine. Verus does not verify the driver types or the coroutine effects. | guarded_boundary::guarded_filters_preserve_exact_predicates
 pub async fn side_write_with_generation_where(
     coll: &Collection<Document>,
     session: &mut ClientSession,
@@ -370,6 +396,7 @@ pub async fn side_write_with_generation_where(
 /// Build the same metadata guard for an update owned by a transaction wrapper.
 /// Submit the unchanged mutation with this filter in that transaction. A
 /// zero-match update supersedes the result and its companion writes.
+// formal: core — Select the generation field, protect the lifecycle paths and conjoin the supplied predicate. | BSON boundary | BSON Document and aggregation expressions | guarded::rules::guarded_generation_path
 pub fn side_write_generation_filter(
     id: &str,
     field: RuntimeGenerationField,
@@ -377,7 +404,7 @@ pub fn side_write_generation_filter(
     predicate: Document,
     mutation: &Document,
 ) -> Result<Document, GuardedWriteError> {
-    let path = field.path();
+    let path = rules::guarded_generation_path(field);
     let generation =
         crate::signed(expected_generation, path).map_err(GuardedWriteError::Invalid)?;
     validate_mutation(
@@ -388,14 +415,16 @@ pub fn side_write_generation_filter(
             GENERATION,
             "record.op_lease",
             "record.status",
-            RuntimeGenerationField::AgentConversation.path(),
-            RuntimeGenerationField::SandboxProvision.path(),
+            rules::guarded_generation_path(RuntimeGenerationField::AgentConversation),
+            rules::guarded_generation_path(RuntimeGenerationField::SandboxProvision),
         ],
     )?;
     let mut conditions = vec![nonterminal()];
-    if !predicate.is_empty() {
-        conditions.push(predicate);
-    }
+    let predicate_empty = predicate.is_empty();
+    conditions.extend(rules::guarded_additional_predicate(
+        predicate,
+        predicate_empty,
+    ));
     let generation_expr = format!("${path}");
     Ok(doc! {
         "_id": id,
@@ -408,6 +437,7 @@ pub fn side_write_generation_filter(
     })
 }
 
+// formal: blocked — Apply guarded_side_write_outcome to the original match count after preserving the driver error. | driver boundary | MongoDB UpdateResult and ClientSession cross the async update coroutine. Verus does not verify the driver types or the coroutine effects. | guarded_boundary::guarded_filters_preserve_exact_predicates
 async fn apply_side_write(
     coll: &Collection<Document>,
     session: &mut ClientSession,
@@ -419,11 +449,7 @@ async fn apply_side_write(
         .comment(Bson::from("lifecycle.side_write"))
         .session(session)
         .await?;
-    Ok(if result.matched_count > 0 {
-        TransitionOutcome::Applied
-    } else {
-        TransitionOutcome::Superseded
-    })
+    Ok(rules::guarded_side_write_outcome(result.matched_count))
 }
 
 /// Build a lifecycle transition future with mandatory fence and status predicates.
@@ -437,7 +463,3 @@ macro_rules! guarded_update {
 #[cfg(test)]
 #[path = "guarded_tests.rs"]
 mod tests;
-
-#[cfg(test)]
-#[path = "guarded_mongo_tests.rs"]
-mod mongo_tests;

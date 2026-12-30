@@ -1,0 +1,5 @@
+--- a/src/record_rules_spec.rs
++++ b/src/record_rules_spec.rs
+@@ -13,1 +13,1 @@
+-    &&& (result is Err) ==> result->Err_0 == observed
++    &&& (result is Err) ==> true

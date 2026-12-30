@@ -1,0 +1,5 @@
+--- a/src/guarded_rules.rs
++++ b/src/guarded_rules.rs
+@@ -229,1 +229,1 @@
+-        (GuardedUpdateOperator::Rename, Some(destination)) => {
++        (GuardedUpdateOperator::Update, Some(destination)) => {

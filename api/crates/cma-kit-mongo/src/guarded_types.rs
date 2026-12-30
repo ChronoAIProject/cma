@@ -1,6 +1,10 @@
 use std::{error::Error, fmt};
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum TransitionOutcome {
     Applied,
     Superseded,
@@ -8,6 +12,7 @@ pub enum TransitionOutcome {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum FenceCheck {
     Current,
     Superseded,
@@ -15,6 +20,7 @@ pub enum FenceCheck {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum PreemptionOutcome {
     Applied { fence: u64 },
     Superseded,
@@ -23,18 +29,10 @@ pub enum PreemptionOutcome {
 
 /// Location of the persisted generation that authorized a metadata write.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum RuntimeGenerationField {
     AgentConversation,
     SandboxProvision,
-}
-
-impl RuntimeGenerationField {
-    pub(super) fn path(self) -> &'static str {
-        match self {
-            Self::AgentConversation => "record.conversation.runtime_generation",
-            Self::SandboxProvision => "record.runtime.provision_generation",
-        }
-    }
 }
 
 #[derive(Debug)]
@@ -44,6 +42,7 @@ pub enum GuardedWriteError {
 }
 
 impl fmt::Display for GuardedWriteError {
+    // formal: blocked — Display the wrapped message or driver error unchanged. | driver boundary | std::fmt::Formatter and MongoDB error Display. | guarded_boundary::guarded_refusals_preserve_error_order
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Invalid(message) => formatter.write_str(message),
@@ -53,6 +52,7 @@ impl fmt::Display for GuardedWriteError {
 }
 
 impl Error for GuardedWriteError {
+    // formal: blocked — Expose only the original MongoDB driver error as the cause. | driver boundary | dyn std::error::Error and MongoDB error type. | guarded_boundary::guarded_refusals_preserve_error_order
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
             Self::Invalid(_) => None,
@@ -62,6 +62,7 @@ impl Error for GuardedWriteError {
 }
 
 impl From<mongodb::error::Error> for GuardedWriteError {
+    // formal: no decision — Wrap the original MongoDB error in the Mongo variant.
     fn from(error: mongodb::error::Error) -> Self {
         Self::Mongo(error)
     }

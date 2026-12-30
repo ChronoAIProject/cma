@@ -1,0 +1,5 @@
+--- a/src/guarded_rules.rs
++++ b/src/guarded_rules.rs
+@@ -14,1 +14,1 @@
+-    if path.len() > parent.len() && path[parent.len()] != b'.' {
++    if path.len() > parent.len() && path[parent.len()] != b'/' {
