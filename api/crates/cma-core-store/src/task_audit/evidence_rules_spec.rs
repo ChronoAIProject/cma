@@ -2,11 +2,13 @@ verus! {
     pub open spec fn audit_legacy_scan_rule(
         observation: Result<(), AuditReadError>, outcome: Result<LegacyScan, &'static str>,
     ) -> bool {
-        &&& outcome.is_err() <==> observation == Err(AuditReadError::Driver)
-        &&& outcome matches Err(label) ==> label@ == "database"@
-        &&& outcome == Ok(LegacyScan::Complete) <==> observation == Ok(())
-        &&& outcome == Ok(LegacyScan::Unavailable) <==> observation == Err(AuditReadError::Unavailable)
-        &&& outcome == Ok(LegacyScan::Invalid) <==> observation == Err(AuditReadError::Invalid)
+        match outcome {
+            Err(label) => (observation matches Err(error) && error == AuditReadError::Driver)
+                && label@ == "database"@,
+            Ok(LegacyScan::Complete) => observation.is_ok(),
+            Ok(LegacyScan::Unavailable) => observation matches Err(error) && error == AuditReadError::Unavailable,
+            Ok(LegacyScan::Invalid) => observation matches Err(error) && error == AuditReadError::Invalid,
+        }
     }
 
     pub open spec fn audit_legacy_evidence_rule<E>(
