@@ -6,6 +6,8 @@ mod command_lane;
 mod command_reconcile_heads;
 #[path = "boundary/conversation_capacity_prefix.rs"]
 mod conversation_capacity_prefix;
+#[path = "boundary/conversation_receipt_replay.rs"]
+mod conversation_receipt_replay;
 
 use cma_core_store::{
     admission_retry::AdmissionRetries,
