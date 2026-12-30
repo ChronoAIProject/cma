@@ -442,6 +442,7 @@ impl SandboxAdapter for ObservingAdapter {
         _: &RuntimeHandle,
         _: u64,
         _: &AgentOpenRequest,
+        _retained_permission: layer3_adapter::PermissionLevel,
         _: &str,
         _: mpsc::Sender<ConversationUpdate>,
     ) -> layer3_adapter::Result<ConversationChannel> {
