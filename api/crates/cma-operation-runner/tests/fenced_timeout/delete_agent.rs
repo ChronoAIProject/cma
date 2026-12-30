@@ -1,4 +1,7 @@
 use super::Outcome;
+use cma_operation_runner::fenced_timeout::control_retry_custody::{
+    control_retry_custody, ControlRetryCustody,
+};
 use cma_operation_runner::fenced_timeout::delete_agent::{execute_agent_delete, DeleteAgentPort};
 use cma_operation_runner::fenced_timeout::delete_agent_rules::{
     control_retry_delay, control_retry_write_delay, DeletePurgeFailure,
@@ -164,4 +167,44 @@ fn receiver_retry_passes_the_base_until_the_policy_parks() {
     assert_eq!(control_retry_write_delay(base, backoff, false), base);
     assert_eq!(control_retry_write_delay(base, parked, true), parked);
     assert_eq!(control_retry_write_delay(base, base, true), base);
+}
+
+#[test]
+fn receiver_retry_uses_the_exact_renewal_and_orders_the_fence_refusal_first() {
+    use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind};
+
+    for kind in [MajorOpKind::StopAgent, MajorOpKind::DeleteAgent] {
+        let admitted =
+            ActiveOpLease::successor(None, "control".into(), kind, "holder".into(), 1_000).unwrap();
+        let fence = admitted.op_fence;
+        let live = admitted.renew(2_000).unwrap();
+        assert!(matches!(
+            control_retry_custody(fence + 1, None, &admitted),
+            ControlRetryCustody::StaleFence
+        ));
+        assert!(matches!(
+            control_retry_custody(fence, None, &admitted),
+            ControlRetryCustody::Superseded
+        ));
+        assert!(matches!(
+            control_retry_custody(fence, Some(&admitted), &admitted),
+            ControlRetryCustody::CheckClaim(lease) if std::ptr::eq(lease, &admitted)
+        ));
+        assert!(matches!(
+            control_retry_custody(fence, Some(&live), &admitted),
+            ControlRetryCustody::CheckClaim(lease) if std::ptr::eq(lease, &live)
+        ));
+        let mut wrong_operation = live.clone();
+        wrong_operation.op_id.push_str("-other");
+        let mut wrong_owner = live.clone();
+        wrong_owner.owner_member.push_str("-other");
+        let mut shortened = live.clone();
+        shortened.lease_until_ms = admitted.lease_until_ms - 1;
+        for changed in [&wrong_operation, &wrong_owner, &shortened] {
+            assert!(matches!(
+                control_retry_custody(fence, Some(changed), &admitted),
+                ControlRetryCustody::Superseded
+            ));
+        }
+    }
 }

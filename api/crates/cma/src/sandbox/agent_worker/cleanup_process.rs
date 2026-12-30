@@ -8,6 +8,7 @@ use crate::sandbox::agent_process_proof::DurableAgentControlReceipt;
 use crate::sandbox::worker::fenced_timeout::{Confirmed, ExecError, Outcome};
 use cma_am_mongo_primitives::guarded::TransitionOutcome;
 use cma_operation_runner::fenced_timeout::{
+    control_retry_custody::{control_retry_custody, ControlRetryCustody},
     delete_agent::{execute_agent_delete, DeleteAgentPort},
     delete_agent_rules::{control_retry_delay, control_retry_write_delay, DeletePurgeFailure},
     stop_agent::{execute_agent_stop, StopAgentPort},
@@ -444,25 +445,25 @@ impl AgentWorker {
         let Some(current) = store.get_agent(&agent.id).await? else {
             return Ok(Outcome::Superseded);
         };
-        if current.operation_fence() > lease.op_fence {
-            return Ok(Outcome::StaleFence);
-        }
-        if current
-            .operation_lease()
-            .is_none_or(|live| !live.renews(lease))
-            || !super::super::cleanup_retry::same_cleanup_claim(
-                agent,
-                &current,
-                &lease.owner_member,
-                std::time::SystemTime::now(),
-            )
-        {
+        let live = match control_retry_custody(
+            current.operation_fence(),
+            current.operation_lease(),
+            lease,
+        ) {
+            ControlRetryCustody::StaleFence => return Ok(Outcome::StaleFence),
+            ControlRetryCustody::Superseded => return Ok(Outcome::Superseded),
+            ControlRetryCustody::CheckClaim(live) => live,
+        };
+        if !super::super::cleanup_retry::same_cleanup_claim(
+            agent,
+            &current,
+            &lease.owner_member,
+            std::time::SystemTime::now(),
+        ) {
             return Ok(Outcome::Superseded);
         }
         let agent = &current;
-        let Some(lease) = agent.operation_lease() else {
-            return Ok(Outcome::Superseded);
-        };
+        let lease = live;
 
         let failure = super::super::support::cleanup_failure(error);
         let configured = self.config.retry_delay;

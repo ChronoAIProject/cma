@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/control_retry_custody.rs
++++ b/src/fenced_timeout/control_retry_custody.rs
+@@ -22,3 +22,3 @@
+ ) -> ControlRetryCustody<'a> {
+-    if stored_fence > admitted.observe().fence {
++    if stored_fence >= admitted.observe().fence {
+         return ControlRetryCustody::StaleFence;

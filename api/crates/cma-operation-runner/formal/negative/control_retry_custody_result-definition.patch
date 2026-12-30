@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/control_retry_custody_spec.rs
++++ b/src/fenced_timeout/control_retry_custody_spec.rs
+@@ -12,3 +12,3 @@
+     match result {
+-        ControlRetryCustody::StaleFence => stored_fence > admitted_fence,
++        ControlRetryCustody::StaleFence => stored_fence >= admitted_fence,
+         ControlRetryCustody::Superseded => stored_fence <= admitted_fence && match observed {

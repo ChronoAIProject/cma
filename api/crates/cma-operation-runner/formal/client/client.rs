@@ -755,5 +755,7 @@ mod retire_sandbox_client;
 mod restart_agent_client;
 #[path = "delete_agent_client.rs"]
 mod delete_agent_client;
+#[path = "control_retry_custody_client.rs"]
+mod control_retry_custody_client;
 #[path = "stop_agent_client.rs"]
 mod stop_agent_client;
