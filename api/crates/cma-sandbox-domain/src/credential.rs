@@ -226,11 +226,11 @@ impl SandboxCredentialState {
     /// A replaced process can change its boot identity without changing that environment.
     // formal: open — Prove exact runtime incarnation comparison and scope fallback.
     pub fn runtime_reaches(&self, runtime: &RuntimeBinding) -> Vec<ServiceId> {
-        if let Some(scope) = self.service_scope.as_ref().filter(|scope| {
-            scope.runtime.runtime_id == runtime.runtime_id
-                && scope.runtime.runtime_version == runtime.runtime_version
-                && scope.runtime.provision_generation == runtime.provision_generation
-        }) {
+        if let Some(scope) = self
+            .service_scope
+            .as_ref()
+            .filter(|scope| scope.runtime.same_environment(runtime))
+        {
             return scope.runtime_services.clone();
         }
         self.effective_reaches()
