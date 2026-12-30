@@ -1417,3 +1417,24 @@ pub fn check_canary_problem(refusal: cma_api_rest::rest::runtime_canary::CanaryR
 }
 
 }
+
+verus! {
+
+pub fn check_runtime_operator<T>(may_configure: bool, request: Option<T>) {
+    use cma_api_rest::rest::runtime_canary::{plan_runtime_operator, CanaryRefusal};
+
+    let ghost supplied = request;
+    let result = plan_runtime_operator(may_configure, request);
+    assert(!may_configure ==> result == Err(CanaryRefusal::Forbidden)); // checks runtime_operator_rule with check_runtime_operator in owner_redemption::runtime_operator_routes_check_capability_before_json
+    assert(may_configure && supplied.is_none() ==> result == Err(CanaryRefusal::Invalid));
+    assert(result.is_ok() <==> may_configure && supplied.is_some());
+    assert(result.is_ok() ==> result.unwrap() == supplied.unwrap());
+
+    let forbidden = plan_runtime_operator::<u64>(false, None);
+    let invalid = plan_runtime_operator::<u64>(true, None);
+    let request = plan_runtime_operator(true, Some(51u64));
+    assert(forbidden == Err(CanaryRefusal::Forbidden) && invalid == Err(CanaryRefusal::Invalid));
+    assert(request == Ok(51u64));
+}
+
+}

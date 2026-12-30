@@ -12,7 +12,7 @@ use axum::{
 };
 use layer2_core::{
     resource_access::CallerContext,
-    Capability, SubjectId,
+    Caller, Capability, SubjectId,
 };
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -75,8 +75,20 @@ pub struct CanaryRedeemRequest {
     pub initial_message: String,
 }
 
+mod admission;
 mod problem;
+#[doc(hidden)]
+pub use admission::plan_runtime_operator;
 pub use problem::CanaryRefusal;
+
+// formal: core — Obtain the verified ConfigurePlatform decision and the parsed Axum request for the pure plan. | rest::runtime_canary::admission::plan_runtime_operator
+pub(super) fn operator_request<T>(
+    caller: &Caller,
+    body: Result<Json<T>, JsonRejection>,
+) -> Result<T, CanaryRefusal> {
+    let may_configure = caller.require(Capability::ConfigurePlatform).is_ok();
+    plan_runtime_operator(may_configure, body.ok().map(|Json(request)| request))
+}
 
 impl IntoResponse for CanaryRefusal {
     // formal: core — Convert the proved HTTP status and render the exact Axum problem response. | rest::runtime_canary::problem::CanaryRefusal::metadata
@@ -124,15 +136,13 @@ pub fn runtime_canary_router(service: Arc<dyn RuntimeCanaryService>) -> Router {
         (status = 401, body = crate::rest::ProblemDocument, content_type = "application/problem+json"),
     ),
 )]
+// formal: core — Dispatch the exact authorized Axum request to the runtime service. | rest::runtime_canary::admission::plan_runtime_operator
 pub(crate) async fn configure(
     State(service): State<Arc<dyn RuntimeCanaryService>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     body: Result<Json<CanaryPolicyRequest>, JsonRejection>,
 ) -> Result<Json<CanaryPolicyView>, CanaryRefusal> {
-    caller
-        .require(Capability::ConfigurePlatform)
-        .map_err(|_| CanaryRefusal::Forbidden)?;
-    let Json(request) = body.map_err(|_| CanaryRefusal::Invalid)?;
+    let request = operator_request(&caller, body)?;
     service.configure(request).await.map(Json)
 }
 
@@ -148,15 +158,13 @@ pub(crate) async fn configure(
         (status = 401, body = crate::rest::ProblemDocument, content_type = "application/problem+json"),
     ),
 )]
+// formal: core — Dispatch the exact authorized Axum request to the runtime service. | rest::runtime_canary::admission::plan_runtime_operator
 pub(crate) async fn grant(
     State(service): State<Arc<dyn RuntimeCanaryService>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     body: Result<Json<CanaryGrantRequest>, JsonRejection>,
 ) -> Result<(StatusCode, Json<CanaryGrantView>), CanaryRefusal> {
-    caller
-        .require(Capability::ConfigurePlatform)
-        .map_err(|_| CanaryRefusal::Forbidden)?;
-    let Json(request) = body.map_err(|_| CanaryRefusal::Invalid)?;
+    let request = operator_request(&caller, body)?;
     let grant = service.grant(request).await?;
     Ok((StatusCode::CREATED, Json(grant)))
 }
@@ -173,15 +181,13 @@ pub(crate) async fn grant(
         (status = 401, body = crate::rest::ProblemDocument, content_type = "application/problem+json"),
     ),
 )]
+// formal: core — Dispatch the exact authorized Axum request to the runtime service. | rest::runtime_canary::admission::plan_runtime_operator
 pub(crate) async fn revoke(
     State(service): State<Arc<dyn RuntimeCanaryService>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     body: Result<Json<CanaryRevokeRequest>, JsonRejection>,
 ) -> Result<Json<CanaryGrantView>, CanaryRefusal> {
-    caller
-        .require(Capability::ConfigurePlatform)
-        .map_err(|_| CanaryRefusal::Forbidden)?;
-    let Json(request) = body.map_err(|_| CanaryRefusal::Invalid)?;
+    let request = operator_request(&caller, body)?;
     service.revoke(request).await.map(Json)
 }
 

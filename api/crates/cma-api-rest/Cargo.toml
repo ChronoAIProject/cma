@@ -1198,6 +1198,7 @@ items = [
     "rest::runtime_canary::__path_grant",
     "rest::runtime_canary::__path_redeem",
     "rest::runtime_canary::__path_revoke",
+    "rest::runtime_canary::plan_runtime_operator",
     "rest::runtime_canary::runtime_canary_router",
     "rest::sandbox_commands_router",
     "rest::sandbox_metrics_router",

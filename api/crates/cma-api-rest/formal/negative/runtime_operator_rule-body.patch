@@ -1,0 +1,8 @@
+--- a/src/rest/runtime_canary/admission.rs
++++ b/src/rest/runtime_canary/admission.rs
+@@ -16,3 +16,4 @@
+     match (may_configure, request) {
+-        (false, _) => Err(CanaryRefusal::Forbidden),
++        (false, None) => Err(CanaryRefusal::Invalid),
++        (false, Some(_)) => Err(CanaryRefusal::Forbidden),
+         (true, None) => Err(CanaryRefusal::Invalid),
