@@ -238,7 +238,7 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Decide membership publication and select a local routing scope from observed membership."
+text = "Decide membership publication, assignment reuse, snapshot refresh and lifecycle wake from observed routing state."
 items = [
     "routing",
     "routing::Publication",
@@ -246,6 +246,14 @@ items = [
     "routing::Publication::Keep",
     "routing::Publication::Apply",
     "routing::membership_publication",
+    "routing::TopologyPlan",
+    "routing::TopologyPlan::Refuse",
+    "routing::TopologyPlan::Rebuild",
+    "routing::TopologyPlan::Reuse",
+    "routing::TopologyPlan::Reuse::revised",
+    "routing::topology_plan",
+    "routing::snapshot_publication",
+    "routing::lifecycle_wake_generation",
     "routing::eligible_members",
     "routing::select_routing_members",
     "routing::valid_routing_identity",

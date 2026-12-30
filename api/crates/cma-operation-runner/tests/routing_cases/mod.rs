@@ -1,6 +1,7 @@
 use cma_operation_runner::routing::{
-    eligible_members, is_rank_zero, membership_publication, select_routing_members,
-    valid_routing_identity, work_scope, Publication,
+    eligible_members, is_rank_zero, lifecycle_wake_generation, membership_publication,
+    select_routing_members, snapshot_publication, topology_plan, valid_routing_identity,
+    work_scope, Publication, TopologyPlan,
 };
 use cma_sandbox_domain::ownership::{Member, Membership, OwnershipError};
 
@@ -40,6 +41,63 @@ fn publication_drains_before_repeat_and_rejects_a_regression() {
         membership_publication(false, None, 0, 0),
         Publication::Apply
     );
+}
+
+#[test]
+fn topology_reuses_exact_order_and_requires_a_generation_change_for_reassignment() {
+    let original = [member("a", 1), member("b", 1)];
+    let changed_capacity = [
+        Member {
+            owned_agents: 0,
+            ..member("a", 1)
+        },
+        member("b", 1),
+    ];
+    assert_eq!(topology_plan(None, &original, 3, 3), TopologyPlan::Rebuild);
+    assert_eq!(
+        topology_plan(Some(&original), &changed_capacity, 3, 3),
+        TopologyPlan::Reuse { revised: false }
+    );
+    assert_eq!(
+        topology_plan(Some(&original), &changed_capacity, 3, 4),
+        TopologyPlan::Reuse { revised: true }
+    );
+    assert_eq!(
+        topology_plan(Some(&original), &original[..1], 3, 3),
+        TopologyPlan::Refuse
+    );
+    let reordered = [member("b", 1), member("a", 1)];
+    assert_eq!(
+        topology_plan(Some(&original), &reordered, 3, 3),
+        TopologyPlan::Refuse
+    );
+    assert_eq!(
+        topology_plan(Some(&original), &reordered, 3, 4),
+        TopologyPlan::Rebuild
+    );
+}
+
+#[test]
+fn snapshot_refresh_refuses_regressions_and_keeps_exact_repeats() {
+    for (assigned, next, generation) in [(false, 6, 3), (true, 4, 3), (true, 6, 2), (true, 6, 4)] {
+        assert_eq!(
+            snapshot_publication(assigned, 5, 3, next, generation),
+            Publication::Refuse
+        );
+    }
+    assert_eq!(snapshot_publication(true, 5, 3, 5, 3), Publication::Keep);
+    assert_eq!(snapshot_publication(true, 5, 3, 6, 3), Publication::Apply);
+}
+
+#[test]
+fn lifecycle_wake_retains_only_a_newer_local_generation() {
+    let wake = lifecycle_wake_generation;
+    assert_eq!(wake(true, true, None, 0), Some(0));
+    assert_eq!(wake(true, true, Some(3), 4), Some(4));
+    assert_eq!(wake(true, true, Some(3), 3), None);
+    assert_eq!(wake(true, true, Some(3), 2), None);
+    assert_eq!(wake(false, true, None, 4), None);
+    assert_eq!(wake(true, false, None, 4), None);
 }
 
 #[test]

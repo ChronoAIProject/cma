@@ -40,6 +40,85 @@ pub fn membership_publication(
     Publication::Apply
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TopologyPlan {
+    Refuse,
+    Rebuild,
+    Reuse { revised: bool },
+}
+
+/// Rule — Keep assignments for the same ordered member identities. A changed topology requires a different generation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures topology_plan_result(previous, current@, previous_generation, generation, result)))]
+pub fn topology_plan(
+    previous: Option<&[Member]>,
+    current: &[Member],
+    previous_generation: u64,
+    generation: u64,
+) -> TopologyPlan {
+    let Some(old) = previous else {
+        return TopologyPlan::Rebuild;
+    };
+    let revised = generation != previous_generation;
+    let changed_identities = if revised {
+        TopologyPlan::Rebuild
+    } else {
+        TopologyPlan::Refuse
+    };
+    if old.len() != current.len() {
+        return changed_identities;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= old.len(), old.len() == current.len(), previous == Some(old),
+            forall|i: int| 0 <= i < index ==>
+                (#[trigger] old@[i]).instance_id@ == current@[i].instance_id@,
+        decreases old.len() - index,
+    ))]
+    while index < old.len()
+        && old[index].instance_id.as_str() == current[index].instance_id.as_str()
+    {
+        index += 1;
+    }
+    if index == old.len() {
+        TopologyPlan::Reuse { revised }
+    } else {
+        changed_identities
+    }
+}
+
+/// Rule — A local snapshot refresh can only advance an assigned view within the same topology generation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures snapshot_publication_result(assigned, published_sequence, published_generation, sequence, generation, result)))]
+pub fn snapshot_publication(
+    assigned: bool,
+    published_sequence: u64,
+    published_generation: u64,
+    sequence: u64,
+    generation: u64,
+) -> Publication {
+    if !assigned || generation != published_generation || sequence < published_sequence {
+        Publication::Refuse
+    } else if sequence == published_sequence {
+        Publication::Keep
+    } else {
+        Publication::Apply
+    }
+}
+
+/// Rule — Wake lifecycle work once for each newer local routing generation while the coordinator is ready.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lifecycle_wake_result(ready, assigned, delivered, generation, result)))]
+pub fn lifecycle_wake_generation(
+    ready: bool,
+    assigned: bool,
+    delivered: Option<u64>,
+    generation: u64,
+) -> Option<u64> {
+    if !ready || !assigned || matches!(delivered, Some(seen) if seen >= generation) {
+        return None;
+    }
+    Some(generation)
+}
+
 // formal: blocked — Rust slice sorting and string ordering are library calls. Check protocol compatibility before sorting, then use the proved selection over the ordered observations. | routing_cases::eligibility_checks_protocol_before_sorting_and_ignores_claim_capacity
 pub fn eligible_members(membership: &Membership) -> Result<Vec<&Member>, OwnershipError> {
     membership.require_compatible()?;

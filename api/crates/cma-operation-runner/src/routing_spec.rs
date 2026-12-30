@@ -13,6 +13,38 @@ pub open spec fn membership_publication_result(
         && (result is Refuse <==> !(advances || repeat))
 }
 
+pub open spec fn same_member_identities_at(previous: Seq<Member>, current: Seq<Member>) -> bool {
+    previous.len() == current.len() && forall|i: int| 0 <= i < current.len()
+        ==> (#[trigger] previous[i]).instance_id@ == current[i].instance_id@
+}
+
+pub open spec fn topology_plan_result(previous: Option<&[Member]>, current: Seq<Member>, before: u64,
+    after: u64, result: TopologyPlan) -> bool {
+    let same_topology = match previous {
+        Some(old) => same_member_identities_at(old@, current),
+        None => false,
+    };
+    let current_generation = before == after;
+    (result is Refuse <==> previous is Some && current_generation && !same_topology)
+        && (result is Rebuild <==> !same_topology && (!current_generation || previous is None))
+        && match result { TopologyPlan::Reuse { revised } => same_topology && revised == !current_generation, _ => true }
+}
+
+pub open spec fn snapshot_publication_result(assigned: bool, published_sequence: u64, published_generation: u64,
+    sequence: u64, generation: u64, result: Publication) -> bool {
+    let view_is_current = assigned && published_generation == generation;
+    (result is Apply <==> view_is_current && published_sequence < sequence)
+        && (result is Keep <==> view_is_current && published_sequence == sequence)
+        && (result is Refuse <==> !(view_is_current && published_sequence <= sequence))
+}
+
+pub open spec fn lifecycle_wake_result(ready: bool, assigned: bool, delivered: Option<u64>,
+    generation: u64, result: Option<u64>) -> bool {
+    let has_pending_generation = delivered is None || delivered->Some_0 < generation;
+    (result is Some <==> ready && assigned && has_pending_generation)
+        && (result is Some ==> result->Some_0 == generation)
+}
+
 pub open spec fn usable_identity_at(ordered: Seq<&Member>, index: int) -> bool {
     &&& 0 <= index < ordered.len()
     &&& ordered[index].instance_id@.len() != 0

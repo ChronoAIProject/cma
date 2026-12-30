@@ -1,6 +1,6 @@
 use std::sync::{Arc, Mutex};
 
-use cma_operation_runner::routing::{self, eligible_members, Publication};
+use cma_operation_runner::routing::{self, eligible_members, Publication, TopologyPlan};
 use layer2_core::{
     agent_ownership::{
         ConfirmedMembership, Member, Membership, MembershipUpdate, OwnershipCoordinator,
@@ -132,6 +132,7 @@ impl ShardRouter {
             })
     }
 
+    // formal: blocked — Project membership and times under the router lock, then install the proved topology plan. | unchanged_identities_reuse_assignments_and_a_same_generation_change_withdraws
     fn confirm(
         &self,
         published: &mut Published,
@@ -160,26 +161,32 @@ impl ShardRouter {
             .view
             .as_deref()
             .filter(|view| !self.standalone || now < view.valid_until);
-        let same_members = old.is_some_and(|view| {
-            view.members
-                .iter()
-                .map(|member| &member.instance_id)
-                .eq(members.iter().map(|member| &member.instance_id))
-        });
-        let same_generation = sample.routing_generation == previous_generation;
-        if old.is_some() && !same_members && same_generation {
-            return Err(OwnershipError::Invalid(
-                "routing topology changed without a new generation".into(),
-            ));
-        }
-
-        let revised = !same_generation || !same_members;
-        let local_rank = members
-            .iter()
-            .position(|member| member.instance_id == self.local_instance_id);
-        let (assignments, assigned_buckets) = match old.filter(|_| same_members) {
-            Some(view) => (view.assignments.clone(), view.assigned_buckets.clone()),
-            None => assignments(members.len(), local_rank),
+        let plan = routing::topology_plan(
+            old.map(|view| view.members.as_slice()),
+            &members,
+            previous_generation,
+            sample.routing_generation,
+        );
+        let (revised, local_rank, (assignments, assigned_buckets)) = match plan {
+            TopologyPlan::Refuse => {
+                return Err(OwnershipError::Invalid(
+                    "routing topology changed without a new generation".into(),
+                ));
+            }
+            TopologyPlan::Reuse { revised } => {
+                let view = old.expect("assignment reuse requires an existing view");
+                (
+                    revised,
+                    view.local_rank,
+                    (view.assignments.clone(), view.assigned_buckets.clone()),
+                )
+            }
+            TopologyPlan::Rebuild => {
+                let rank = members
+                    .iter()
+                    .position(|member| member.instance_id == self.local_instance_id);
+                (true, rank, assignments(members.len(), rank))
+            }
         };
         let previous_buckets = old.map(ShardView::my_assigned_buckets).unwrap_or_default();
         // The last value of a watch can hide a loss and regain of the same buckets.
@@ -217,6 +224,7 @@ impl ShardRouter {
         self.snapshot_for(requested_at, None)
     }
 
+    // formal: blocked — The router holds the lock and observes Tokio deadlines while applying the snapshot publication decision. | snapshot_refresh_requires_the_same_generation_and_a_nonempty_local_assignment
     fn snapshot_for(
         &self,
         requested_at: Instant,
@@ -225,23 +233,27 @@ impl ShardRouter {
         let mut published = self.published.lock().expect("shard publication lock");
         if let Some(sample) = latest {
             let view = published.view.as_ref()?;
-            if view.routing_generation != sample.routing_generation
-                || view.sample_sequence > sample.sequence
-                || view.assigned_buckets.is_empty()
-            {
-                return None;
-            }
             // A heartbeat can reach the coordinator before the router task runs.
             // Only the current topology may reuse the published assignments.
-            if view.sample_sequence < sample.sequence {
-                self.confirm(
-                    &mut published,
-                    sample,
-                    sample.routing_generation,
-                    Instant::now(),
-                )
-                .ok()?;
-                published.sequence = Some(sample.sequence);
+            match routing::snapshot_publication(
+                !view.assigned_buckets.is_empty(),
+                view.sample_sequence,
+                view.routing_generation,
+                sample.sequence,
+                sample.routing_generation,
+            ) {
+                Publication::Refuse => return None,
+                Publication::Keep => {}
+                Publication::Apply => {
+                    self.confirm(
+                        &mut published,
+                        sample,
+                        sample.routing_generation,
+                        Instant::now(),
+                    )
+                    .ok()?;
+                    published.sequence = Some(sample.sequence);
+                }
             }
         }
         let now = Instant::now();

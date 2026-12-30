@@ -1,6 +1,7 @@
 use cma_operation_runner::routing::{
-    is_rank_zero, membership_publication, select_routing_members, selected_prefix, usable_identity_at,
-    valid_routing_identity, work_scope,
+    is_rank_zero, lifecycle_wake_generation, membership_publication, select_routing_members,
+    selected_prefix, snapshot_publication, topology_plan, usable_identity_at, valid_routing_identity,
+    work_scope, TopologyPlan,
 };
 use cma_sandbox_domain::ownership::Member;
 
@@ -20,6 +21,52 @@ pub fn check_membership_publication(draining: bool, prior: Option<(u64, u64)>, s
         Some((old_sequence, old_generation)) => old_sequence < sequence && old_generation <= generation,
         None => true,
     }));
+}
+
+pub fn check_topology_plan(previous: Option<&[Member]>, current: &[Member], before: u64, after: u64, member: Member) {
+    let changed = topology_plan(Some(&[]), &[member], 3, 3);
+    assert(changed is Refuse); // checks topology_plan_result with check_topology_plan in routing_cases::topology_reuses_exact_order_and_requires_a_generation_change_for_reassignment
+    let reuse = topology_plan(Some(&[]), &[], 3, 4);
+    assert(reuse == TopologyPlan::Reuse { revised: true });
+    let first = topology_plan(None, &[], 3, 3);
+    assert(first is Rebuild);
+    let observed = topology_plan(previous, current, before, after);
+    if let Some(old) = previous {
+        let ghost same_ids = old@.len() == current@.len() && forall|i: int| 0 <= i < current@.len()
+            ==> (#[trigger] old@[i]).instance_id@ == current@[i].instance_id@;
+        assert(same_ids ==> observed == TopologyPlan::Reuse { revised: before != after });
+        assert(!same_ids && before == after ==> observed is Refuse);
+        assert(!same_ids && before != after ==> observed is Rebuild);
+    } else {
+        assert(observed is Rebuild);
+    }
+}
+
+pub fn check_snapshot_publication(assigned: bool, published_sequence: u64, published_generation: u64,
+    sequence: u64, generation: u64) {
+    let stale = snapshot_publication(true, 5, 3, 4, 3);
+    assert(stale is Refuse); // checks snapshot_publication_result with check_snapshot_publication in routing_cases::snapshot_refresh_refuses_regressions_and_keeps_exact_repeats
+    let equal = snapshot_publication(true, 5, 3, 5, 3);
+    assert(equal is Keep);
+    let fresh = snapshot_publication(true, 5, 3, 6, 3);
+    assert(fresh is Apply);
+    let result = snapshot_publication(assigned, published_sequence, published_generation, sequence, generation);
+    assert(!assigned || published_generation != generation ==> result is Refuse);
+    assert(assigned && published_generation == generation ==> ((result is Refuse) == (sequence < published_sequence)));
+    assert((result is Keep) == (assigned && published_generation == generation && sequence == published_sequence));
+    assert((result is Apply) == (assigned && published_generation == generation && sequence > published_sequence));
+}
+
+pub fn check_lifecycle_wake(ready: bool, assigned: bool, delivered: Option<u64>, generation: u64) {
+    let repeat = lifecycle_wake_generation(true, true, Some(3), 3);
+    assert(repeat is None); // checks lifecycle_wake_result with check_lifecycle_wake in routing_cases::lifecycle_wake_retains_only_a_newer_local_generation
+    let next = lifecycle_wake_generation(true, true, Some(3), 4);
+    assert(next == Some(4u64));
+    let result = lifecycle_wake_generation(ready, assigned, delivered, generation);
+    assert(match result {
+        Some(wake) => ready && assigned && wake == generation && match delivered { Some(seen) => wake > seen, None => true },
+        None => !ready || !assigned || match delivered { Some(seen) => seen >= generation, None => false },
+    });
 }
 
 pub fn check_routing_identity(ordered: &[&Member], index: usize, id: String)

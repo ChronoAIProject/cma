@@ -1,0 +1,9 @@
+--- a/src/routing_spec.rs
++++ b/src/routing_spec.rs
+@@ -27,4 +27,4 @@
+     let current_generation = before == after;
+-    (result is Refuse <==> previous is Some && current_generation && !same_topology)
+-        && (result is Rebuild <==> !same_topology && (!current_generation || previous is None))
++    (result is Refuse ==> previous is Some && current_generation && !same_topology)
++        && ((!current_generation || previous is None) && !same_topology ==> result is Rebuild)
+         && match result { TopologyPlan::Reuse { revised } => same_topology && revised == !current_generation, _ => true }
