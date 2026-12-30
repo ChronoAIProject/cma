@@ -3,11 +3,13 @@ mod command_lane_client;
 mod command_reconcile_heads_client;
 mod command_records_client;
 mod command_reservation_fence_client;
+mod command_settlement_readback_client;
 mod conversation_admission_client;
 mod conversation_capacity_prefix_client;
 mod conversation_receipt_replay_client;
 mod conversation_terminal_text_client;
 mod segment_response_boundary_client;
+mod segment_response_suffix_client;
 mod targeted_control_fence_client;
 mod undispatched_control_client;
 

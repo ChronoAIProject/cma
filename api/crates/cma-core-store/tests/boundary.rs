@@ -8,6 +8,8 @@ mod command_reconcile_heads;
 mod command_records;
 #[path = "boundary/command_reservation_fence.rs"]
 mod command_reservation_fence;
+#[path = "boundary/command_settlement_readback.rs"]
+mod command_settlement_readback;
 #[path = "boundary/conversation_admission.rs"]
 mod conversation_admission;
 #[path = "boundary/conversation_capacity_prefix.rs"]
@@ -18,6 +20,8 @@ mod conversation_receipt_replay;
 mod conversation_terminal_text;
 #[path = "boundary/segment_response_boundary.rs"]
 mod segment_response_boundary;
+#[path = "boundary/segment_response_suffix.rs"]
+mod segment_response_suffix;
 #[path = "boundary/targeted_control_fence.rs"]
 mod targeted_control_fence;
 #[path = "boundary/undispatched_control.rs"]
