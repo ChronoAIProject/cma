@@ -1,11 +1,5 @@
 --- a/src/index_abort_spec.rs
 +++ b/src/index_abort_spec.rs
-@@ -23,4 +23,4 @@
--            Err("abort attempt identity does not match")
--        }
--    }
--}
-+            Err("abort attempt identity does not match")
-+        }
-+    } || (completed == Some(false) && previous is Some && fence == 12 && result == Ok(()))
-+}
+@@ -10,1 +10,1 @@
+-    result == if completed != Some(false) {
++    (completed == Some(false) && previous is Some && fence == 12 && result == Ok(())) || result == if completed != Some(false) {
