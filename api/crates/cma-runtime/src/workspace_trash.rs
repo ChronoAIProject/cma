@@ -397,6 +397,41 @@ pub(crate) async fn sweep_once(home: PathBuf, maximum: usize) -> Result<usize> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn removal_consumes_exact_zero_process_receipts_once() {
+        let a = AgentSlot::new("a");
+        let b = AgentSlot::new("b");
+        let payload = RemoveWorkspacePayload {
+            rt_op_id: "a".repeat(64),
+            workspace_id: "project".into(),
+            name: "checkout".into(),
+            agent_slots: vec![b.clone(), a.clone()],
+        };
+        let slots = BTreeSet::from([a.clone(), b.clone()]);
+        let mut duplicate = payload.clone();
+        duplicate.agent_slots.push(b.clone());
+        assert!(PendingRemoval::new(duplicate, slots.clone()).is_err());
+        assert!(PendingRemoval::new(payload.clone(), BTreeSet::from([a.clone()])).is_err());
+        let mut removal = PendingRemoval::new(payload.clone(), slots.clone()).unwrap();
+        let mut stopped = StopAgentReceipt {
+            rt_op_id: "b".repeat(64),
+            slot: b.clone(),
+            live_processes: 0,
+        };
+        assert!(removal.confirm(stopped.clone()).is_err());
+        stopped.rt_op_id = payload.rt_op_id;
+        stopped.live_processes = 1;
+        assert!(removal.confirm(stopped.clone()).is_err());
+        assert_eq!(removal.remaining, slots);
+        stopped.live_processes = 0;
+        removal.confirm(stopped.clone()).unwrap();
+        assert!(removal.confirm(stopped).is_err());
+        assert_eq!(removal.remaining, BTreeSet::from([a]));
+        let error = removal.publish(Path::new("")).unwrap_err();
+        assert_eq!(error.code, "workspace_child_finality_unconfirmed");
+        assert!(error.retryable);
+    }
+
     #[tokio::test]
     async fn v4_workspace_old_trash_sweep_preserves_recreated_namesake() {
         let home = std::env::temp_dir().join(format!("cma-trash-{}", uuid::Uuid::new_v4()));

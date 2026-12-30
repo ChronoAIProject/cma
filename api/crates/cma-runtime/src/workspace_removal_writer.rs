@@ -171,3 +171,44 @@ fn invalid() -> RuntimeError {
 fn io_error(error: std::io::Error) -> RuntimeError {
     RuntimeError::unavailable("workspace_removal_writer_unavailable", error.to_string())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn replacement_boot_may_claim_but_cannot_guard_until_published() {
+        let root = std::env::temp_dir().join(format!("cma-writer-{}", uuid::Uuid::new_v4()));
+        let mut config = RuntimeConfig::for_test(root.join("home"));
+        config.home_identity = Some("owner".into());
+        config.generation = 9;
+        let old = identity(&config, "old").unwrap();
+        let save = |writer: &Writer| {
+            std::fs::write(record_path(&config), serde_json::to_vec(writer).unwrap()).unwrap();
+        };
+        std::fs::create_dir_all(&config.state_root).unwrap();
+        save(&old);
+        drop(claim(&config, "new").unwrap());
+        assert_eq!(
+            guard(&config, "new").unwrap_err().code,
+            "workspace_removal_writer_stale"
+        );
+        assert_eq!(
+            guard_shared(&config, "new").unwrap_err().code,
+            "workspace_removal_writer_stale"
+        );
+        let mut wrong = identity(&config, "new").unwrap();
+        wrong.generation += 1;
+        save(&wrong);
+        assert!(claim(&config, "new").is_err());
+        wrong.generation -= 1;
+        wrong.home_identity = "other".into();
+        save(&wrong);
+        assert!(claim(&config, "new").is_err());
+        wrong.home_identity = old.home_identity;
+        wrong.sandbox_id.push('x');
+        save(&wrong);
+        assert!(claim(&config, "new").is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
