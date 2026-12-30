@@ -22,4 +22,16 @@ pub open spec fn replayed_material_rule(prepared: bool, original_fence: u64, adm
 pub open spec fn issuer_retryable_status_rule(status: u16, result: bool) -> bool {
     result == (status == 429 || status >= 500)
 }
+pub open spec fn legacy_retirement_scope_rule(admitted: Option<u64>, baseline: Option<u64>, result: bool) -> bool {
+    result == (admitted == None && baseline != None)
+}
+pub open spec fn retirement_observation_current_rule(scope_matches: bool, observed: Option<u64>, baseline: Option<u64>, result: bool) -> bool {
+    result == (scope_matches && (baseline.is_none() || (observed.is_some() && observed.unwrap() >= baseline.unwrap())))
+}
+pub open spec fn retirement_verdict_rule(unchanged: bool, replaceable: bool, legacy: bool, result: RetirementVerdict) -> bool {
+    (result is Admitted <==> unchanged)
+        && (result is Replaced <==> !unchanged && replaceable)
+        && (result is RenewObserved <==> !unchanged && !replaceable && legacy)
+        && (result is RenewAdmitted <==> !unchanged && !replaceable && !legacy)
+}
 }

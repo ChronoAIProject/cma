@@ -66,4 +66,28 @@ pub fn check_issuer_retryable_status_rule(status: u16) {
     let result = issuer_retryable_status(499);
     assert(!result); // checks issuer_retryable_status_rule with check_issuer_retryable_status_rule in credential_material::issuer_retryable_status_rule
 }
+pub fn check_legacy_retirement_scope_rule(admitted: Option<u64>, baseline: Option<u64>) {
+    let legacy = legacy_retirement_scope(admitted, baseline);
+    assert(legacy ==> admitted.is_none() && baseline.is_some());
+    let legacy = legacy_retirement_scope(None, Some(7));
+    assert(legacy);
+    let unversioned = legacy_retirement_scope(None, None);
+    assert(!unversioned); // checks legacy_retirement_scope_rule with check_legacy_retirement_scope_rule in credential_material::legacy_retirement_scope_rule
+}
+pub fn check_retirement_observation_current_rule(scope: bool, observed: Option<u64>, baseline: Option<u64>) {
+    let current = retirement_observation_current(scope, observed, baseline);
+    assert(current ==> scope && (baseline.is_none() || (observed.is_some() && observed.unwrap() >= baseline.unwrap())));
+    let current = retirement_observation_current(true, Some(7), Some(7));
+    assert(current);
+    let older = retirement_observation_current(true, Some(6), Some(7));
+    assert(!older); // checks retirement_observation_current_rule with check_retirement_observation_current_rule in credential_material::retirement_observation_current_rule
+}
+pub fn check_retirement_verdict_rule(unchanged: bool, replaceable: bool, legacy: bool) {
+    let verdict = retirement_verdict(unchanged, replaceable, legacy);
+    assert(verdict is Admitted ==> unchanged);
+    let verdict = retirement_verdict(true, false, true);
+    assert(verdict is Admitted);
+    let verdict = retirement_verdict(false, false, true);
+    assert(verdict is RenewObserved); // checks retirement_verdict_rule with check_retirement_verdict_rule in credential_material::retirement_verdict_rule
+}
 }

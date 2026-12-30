@@ -87,3 +87,47 @@ pub fn replayed_material(
 pub fn issuer_retryable_status(status: u16) -> bool {
     status == 429 || status >= 500
 }
+
+// Rule — Only an admission without a generation over a generation-aware baseline carries a legacy consent scope.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures legacy_retirement_scope_rule(admitted, baseline, result)))]
+pub fn legacy_retirement_scope(admitted: Option<u64>, baseline: Option<u64>) -> bool {
+    admitted.is_none() && baseline.is_some()
+}
+
+// Rule — A current observation carries the baseline scope and has not regressed its token generation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retirement_observation_current_rule(scope_matches, observed, baseline, result)))]
+pub fn retirement_observation_current(
+    scope_matches: bool,
+    observed: Option<u64>,
+    baseline: Option<u64>,
+) -> bool {
+    scope_matches
+        && match (observed, baseline) {
+            (_, None) => true,
+            (Some(observed), Some(baseline)) => observed >= baseline,
+            (None, Some(_)) => false,
+        }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RetirementVerdict {
+    Admitted,
+    Replaced,
+    RenewObserved,
+    RenewAdmitted,
+}
+
+// Rule — A qualified observation honors the exact admission first, then a valid replacement, then renews the relevant scope.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retirement_verdict_rule(unchanged, replaceable, legacy, result)))]
+pub fn retirement_verdict(unchanged: bool, replaceable: bool, legacy: bool) -> RetirementVerdict {
+    if unchanged {
+        RetirementVerdict::Admitted
+    } else if replaceable {
+        RetirementVerdict::Replaced
+    } else if legacy {
+        RetirementVerdict::RenewObserved
+    } else {
+        RetirementVerdict::RenewAdmitted
+    }
+}

@@ -116,3 +116,28 @@ fn issuer_retryable_status_rule() {
     assert!(!issuer_retryable_status(499));
     assert!(!issuer_retryable_status(401));
 }
+
+#[test]
+fn legacy_retirement_scope_rule() {
+    assert!(legacy_retirement_scope(None, Some(7)));
+    assert!(!legacy_retirement_scope(None, None));
+    assert!(!legacy_retirement_scope(Some(6), Some(7)));
+}
+
+#[test]
+fn retirement_observation_current_rule() {
+    assert!(retirement_observation_current(true, Some(7), Some(7)));
+    assert!(retirement_observation_current(true, None, None));
+    assert!(!retirement_observation_current(true, None, Some(7)));
+    assert!(!retirement_observation_current(true, Some(6), Some(7)));
+    assert!(!retirement_observation_current(false, Some(8), Some(7)));
+}
+
+#[test]
+fn retirement_verdict_rule() {
+    use RetirementVerdict::*;
+    assert_eq!(retirement_verdict(true, true, true), Admitted);
+    assert_eq!(retirement_verdict(false, true, true), Replaced);
+    assert_eq!(retirement_verdict(false, false, true), RenewObserved);
+    assert_eq!(retirement_verdict(false, false, false), RenewAdmitted);
+}
