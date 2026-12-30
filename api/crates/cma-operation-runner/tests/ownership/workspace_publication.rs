@@ -1,7 +1,7 @@
 use cma_operation_runner::workspace::publication::{
     same_workspace_publication_identity, workspace_commit_plan, workspace_effect_operation,
-    workspace_parent_identity_matches, workspace_publication_window, workspace_rollback_due,
-    workspace_terminal_plan, WorkspaceCommitFailure, WorkspaceCommitPlan,
+    workspace_parent_identity_matches, workspace_publication_plan, workspace_publication_window,
+    workspace_rollback_due, workspace_terminal_plan, WorkspaceCommitFailure, WorkspaceCommitPlan,
     WorkspacePublicationIdentity, WorkspaceReadbackLease, WorkspaceReceiptKind,
     WorkspaceTerminalPlan,
 };
@@ -216,4 +216,33 @@ fn rollback_starts_at_the_deadline_only_from_execution() {
     assert!(workspace_rollback_due(Executing, 8, 7));
     assert!(!workspace_rollback_due(FencingRollback, 8, 7));
     assert!(workspace_rollback_due(Executing, i64::MAX, i64::MIN));
+}
+
+#[test]
+fn terminal_publication_distinguishes_live_effect_and_confirmed_cleanup() {
+    use MajorOpKind::{CreateWorkspace, RemoveWorkspace};
+    use OpExecPhase::{Executing, FencingRollback};
+    use WorkspaceReceiptKind::{Discarded, Ready, Removed};
+    use WorkspaceStatus::{Failed, Preparing, Removing};
+
+    let ready = workspace_publication_plan(Preparing, CreateWorkspace, Executing, Ready, 6, 7);
+    assert_eq!(ready.unwrap().terminal, WorkspaceStatus::Ready);
+    assert_eq!(
+        workspace_publication_plan(Preparing, CreateWorkspace, Executing, Ready, 7, 7),
+        None
+    );
+    assert_eq!(
+        workspace_publication_plan(Preparing, CreateWorkspace, FencingRollback, Ready, 6, 7),
+        None
+    );
+    let discarded =
+        workspace_publication_plan(Preparing, CreateWorkspace, FencingRollback, Discarded, 8, 7);
+    assert_eq!(discarded.unwrap().terminal, Failed);
+    assert_eq!(
+        workspace_publication_plan(Removing, RemoveWorkspace, Executing, Removed, 7, 7),
+        None
+    );
+    let removed =
+        workspace_publication_plan(Removing, RemoveWorkspace, FencingRollback, Removed, 8, 7);
+    assert_eq!(removed.unwrap().terminal, WorkspaceStatus::Removed);
 }

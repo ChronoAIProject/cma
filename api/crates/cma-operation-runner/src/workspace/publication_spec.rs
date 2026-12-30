@@ -23,6 +23,20 @@ pub open spec fn workspace_publication_window_result(
     result <==> phase is Executing && now_ms < deadline_ms
 }
 
+pub open spec fn workspace_publication_plan_result(
+    status: WorkspaceStatus, kind: MajorOpKind, phase: OpExecPhase,
+    receipt: WorkspaceReceiptKind, now_ms: i64, deadline_ms: i64,
+    result: Option<WorkspaceTerminalPlan>,
+) -> bool {
+    let live = phase is Executing && now_ms < deadline_ms;
+    let initialization = status is Preparing && kind is CreateWorkspace;
+    let removal = status is Removing && kind is RemoveWorkspace;
+    let may_publish = (initialization && (receipt is Discarded || (receipt is Ready && live)))
+        || (removal && receipt is Removed && (phase is FencingRollback || live));
+    &&& (result is Some <==> may_publish)
+    &&& (result is Some ==> workspace_terminal_plan_result(status, kind, phase, receipt, result))
+}
+
 pub open spec fn workspace_publication_identity_result(
     claimed: WorkspacePublicationIdentity<'_>, observed: WorkspacePublicationIdentity<'_>, result: bool,
 ) -> bool {

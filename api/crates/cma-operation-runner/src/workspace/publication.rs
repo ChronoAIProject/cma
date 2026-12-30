@@ -75,6 +75,23 @@ pub fn workspace_publication_window(phase: OpExecPhase, now_ms: i64, deadline_ms
     matches!(phase, OpExecPhase::Executing) && wall_budget_open(now_ms, deadline_ms)
 }
 
+/// Rule — Admit the exact terminal receipt under the stored operation and require live execution when that receipt can still have an unsettled effect.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures workspace_publication_plan_result(status, kind, phase, receipt, now_ms, deadline_ms, result)))]
+pub fn workspace_publication_plan(
+    status: WorkspaceStatus,
+    kind: MajorOpKind,
+    phase: OpExecPhase,
+    receipt: WorkspaceReceiptKind,
+    now_ms: i64,
+    deadline_ms: i64,
+) -> Option<WorkspaceTerminalPlan> {
+    let plan = workspace_terminal_plan(status, kind, phase, receipt)?;
+    if plan.requires_live_execution && !workspace_publication_window(phase, now_ms, deadline_ms) {
+        return None;
+    }
+    Some(plan)
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WorkspacePublicationIdentity<'a> {

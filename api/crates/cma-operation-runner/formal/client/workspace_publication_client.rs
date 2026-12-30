@@ -1,7 +1,7 @@
 use cma_operation_runner::workspace::publication::{
     same_workspace_publication_identity, workspace_publication_window, workspace_readback_lease, workspace_terminal_plan,
     workspace_commit_plan, workspace_effect_operation, workspace_parent_identity_matches,
-    workspace_rollback_due, WorkspaceCommitFailure,
+    workspace_publication_plan, workspace_rollback_due, WorkspaceCommitFailure,
     WorkspaceCommitPlan, WorkspacePublicationIdentity, WorkspaceReceiptKind,
 };
 use cma_sandbox_domain::lease::OpExecPhase as WorkspacePublicationPhase;
@@ -107,6 +107,30 @@ pub fn check_workspace_rollback_due() {
     assert(!early);
     let repeating = workspace_rollback_due(WorkspacePublicationPhase::FencingRollback, 8, 7);
     assert(!repeating);
+}
+
+
+pub fn check_workspace_publication_plan() {
+    let expired = workspace_publication_plan(
+        WorkspaceStatus::Preparing, MajorOpKind::CreateWorkspace,
+        WorkspacePublicationPhase::Executing, WorkspaceReceiptKind::Ready, 7, 7,
+    );
+    assert(expired is None); // checks workspace_publication_plan_result with check_workspace_publication_plan in workspace_publication::terminal_publication_distinguishes_live_effect_and_confirmed_cleanup
+    let live = workspace_publication_plan(
+        WorkspaceStatus::Preparing, MajorOpKind::CreateWorkspace,
+        WorkspacePublicationPhase::Executing, WorkspaceReceiptKind::Ready, 6, 7,
+    );
+    assert(live matches Some(plan) && plan.terminal is Ready);
+    let discard = workspace_publication_plan(
+        WorkspaceStatus::Preparing, MajorOpKind::CreateWorkspace,
+        WorkspacePublicationPhase::FencingRollback, WorkspaceReceiptKind::Discarded, 8, 7,
+    );
+    assert(discard matches Some(plan) && plan.terminal is Failed);
+    let removed = workspace_publication_plan(
+        WorkspaceStatus::Removing, MajorOpKind::RemoveWorkspace,
+        WorkspacePublicationPhase::FencingRollback, WorkspaceReceiptKind::Removed, 8, 7,
+    );
+    assert(removed matches Some(plan) && plan.terminal is Removed);
 }
 
 }

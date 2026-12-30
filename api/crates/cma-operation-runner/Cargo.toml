@@ -315,6 +315,7 @@ items = [
     "workspace::publication::same_workspace_publication_identity",
     "workspace::publication::workspace_publication_window",
     "workspace::publication::workspace_terminal_plan",
+    "workspace::publication::workspace_publication_plan",
     "workspace::publication::WorkspaceReadbackLease",
     "workspace::publication::WorkspaceReadbackLease::DiscardedInitialization",
     "workspace::publication::WorkspaceReadbackLease::Numbered",

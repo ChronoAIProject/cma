@@ -5,7 +5,8 @@ use crate::agent_ownership::{DuePage, ScopedCandidate, ScopedCursor, WorkScope, 
 use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use cma_operation_runner::memory_write::OrdinaryCustody;
 use cma_operation_runner::workspace::publication::{
-    same_workspace_publication_identity, workspace_publication_window, workspace_rollback_due,
+    same_workspace_publication_identity, workspace_publication_plan, workspace_rollback_due,
+    WorkspaceReceiptKind,
 };
 use cma_operation_runner::workspace::renewal::{
     ordinary_renewal_live, plan_memory_workspace_renewal, workspace_renewal_ms,
@@ -140,13 +141,19 @@ impl WorkspaceWorkerStore for InMemorySandboxStore {
         let mut state = self.lock();
         let now = workspace_clock_ms()?;
         authorize_memory_publication(&state, claimed, parent, lease, now)?;
-        if lease.op_kind != MajorOpKind::CreateWorkspace
-            || !workspace_publication_window(lease.phase, now, lease.deadline_at_ms)
-            || !same_workspace_publication_identity(
-                claimed.publication_identity(),
-                initialized.publication_identity(),
-            )
-        {
+        let plan = workspace_publication_plan(
+            claimed.status,
+            lease.op_kind,
+            lease.phase,
+            WorkspaceReceiptKind::Ready,
+            now,
+            lease.deadline_at_ms,
+        )
+        .ok_or(SandboxStoreError::Conflict)?;
+        if !same_workspace_publication_identity(
+            claimed.publication_identity(),
+            initialized.publication_identity(),
+        ) {
             return Err(SandboxStoreError::Conflict);
         }
         let mut next = claimed.clone();
@@ -164,7 +171,7 @@ impl WorkspaceWorkerStore for InMemorySandboxStore {
         finish_memory_effect(
             &mut state,
             next,
-            WorkspaceStatus::Ready,
+            plan.terminal,
             None,
             at,
             SandboxEventKind::WorkspaceReady {
@@ -182,12 +189,18 @@ impl WorkspaceWorkerStore for InMemorySandboxStore {
         at: &str,
     ) -> Result<Workspace, SandboxStoreError> {
         let mut state = self.lock();
+        let now = workspace_clock_ms()?;
         let mut settled_effect =
-            authorize_memory_publication(&state, claimed, parent, lease, workspace_clock_ms()?)?
-                .clone();
-        if lease.op_kind != MajorOpKind::CreateWorkspace {
-            return Err(SandboxStoreError::Conflict);
-        }
+            authorize_memory_publication(&state, claimed, parent, lease, now)?.clone();
+        let plan = workspace_publication_plan(
+            claimed.status,
+            lease.op_kind,
+            lease.phase,
+            WorkspaceReceiptKind::Discarded,
+            now,
+            lease.deadline_at_ms,
+        )
+        .ok_or(SandboxStoreError::Conflict)?;
         let failure = TypedFailure {
             class: Workspace::INITIALIZATION_DISCARDED_CLASS.into(),
             detail: "runtime confirmed Workspace initialization was discarded".into(),
@@ -197,7 +210,7 @@ impl WorkspaceWorkerStore for InMemorySandboxStore {
         let workspace = finish_memory_effect(
             &mut state,
             next,
-            WorkspaceStatus::Failed,
+            plan.terminal,
             Some(failure.clone()),
             at,
             SandboxEventKind::WorkspaceFailed {
@@ -222,10 +235,16 @@ impl WorkspaceWorkerStore for InMemorySandboxStore {
         let mut state = self.lock();
         let now = workspace_clock_ms()?;
         let effect = authorize_memory_publication(&state, claimed, parent, lease, now)?;
-        if lease.op_kind != MajorOpKind::RemoveWorkspace
-            || (lease.phase == OpExecPhase::Executing && now >= lease.deadline_at_ms)
-            || !victims_are_terminal(&state, claimed, effect)
-        {
+        workspace_publication_plan(
+            claimed.status,
+            lease.op_kind,
+            lease.phase,
+            WorkspaceReceiptKind::Removed,
+            now,
+            lease.deadline_at_ms,
+        )
+        .ok_or(SandboxStoreError::Conflict)?;
+        if !victims_are_terminal(&state, claimed, effect) {
             return Err(SandboxStoreError::Conflict);
         }
         finish_memory_removal(&mut state, claimed, at)

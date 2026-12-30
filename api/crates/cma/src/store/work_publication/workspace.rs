@@ -4,8 +4,8 @@ use crate::store::transaction_terminal::GuardedTerminal as _;
 use cma_operation_runner::fenced_timeout::rollback_phase;
 use cma_operation_runner::workspace::publication::{
     same_workspace_publication_identity, workspace_commit_plan, workspace_effect_operation,
-    workspace_parent_identity_matches, workspace_publication_window, workspace_terminal_plan,
-    WorkspaceCommitFailure, WorkspaceCommitPlan, WorkspaceReadbackLease, WorkspaceReceiptKind,
+    workspace_parent_identity_matches, workspace_publication_plan, WorkspaceCommitFailure,
+    WorkspaceCommitPlan, WorkspaceReadbackLease, WorkspaceReceiptKind,
 };
 use cma_am_mongo_primitives::guarded::{
     check_fence, lifecycle_admission_filter, transition_with_fence, FenceCheck, GuardedWriteError,
@@ -242,8 +242,15 @@ async fn publish_effect(
         WorkspaceEffect::InitializationDiscarded => WorkspaceReceiptKind::Discarded,
         WorkspaceEffect::Removed => WorkspaceReceiptKind::Removed,
     };
-    let plan = workspace_terminal_plan(claimed.status, lease.op_kind, lease.phase, receipt)
-        .ok_or_else(|| domain(SandboxStoreError::Conflict))?;
+    let plan = workspace_publication_plan(
+        claimed.status,
+        lease.op_kind,
+        lease.phase,
+        receipt,
+        now,
+        lease.deadline_at_ms,
+    )
+    .ok_or_else(|| domain(SandboxStoreError::Conflict))?;
     let from = plan.from.name();
     let terminal = plan.terminal;
     let requires_live_execution = plan.requires_live_execution;
@@ -259,9 +266,10 @@ async fn publish_effect(
         }
         WorkspaceEffect::Removed => (claimed.clone(), None),
     };
-    if (requires_live_execution && !workspace_publication_window(lease.phase, now, lease.deadline_at_ms))
-        || !same_workspace_publication_identity(claimed.publication_identity(), initialized.publication_identity())
-        || !workspace_parent_identity_matches(
+    if !same_workspace_publication_identity(
+        claimed.publication_identity(),
+        initialized.publication_identity(),
+    ) || !workspace_parent_identity_matches(
             claimed.sandbox_id.as_str(),
             claimed.owner.as_str(),
             parent.id.as_str(),

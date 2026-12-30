@@ -1,0 +1,5 @@
+--- a/src/workspace/publication.rs
++++ b/src/workspace/publication.rs
+@@ -89 +89 @@
+-    if plan.requires_live_execution && !workspace_publication_window(phase, now_ms, deadline_ms) {
++    if plan.requires_live_execution && !workspace_publication_window(phase, now_ms.saturating_sub(1), deadline_ms) {
