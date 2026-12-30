@@ -1,3 +1,6 @@
+#[path = "boundary/typed_snapshot_export.rs"]
+mod typed_snapshot_export;
+
 #[path = "boundary/retained_home.rs"]
 mod retained_home;
 
