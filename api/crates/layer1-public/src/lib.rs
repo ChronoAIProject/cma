@@ -125,4 +125,10 @@ use cma_api_rest::{
 };
 
 #[cfg(test)]
+use cma_api_rest::{
+    account_read_evidence, account_read_matches, guild_management_allowed, management_audit,
+    subscription_attribution, subscription_caller_plan, SubscriptionCallerPlan,
+};
+
+#[cfg(test)]
 pub use cma_api_rest::{HttpProblem, IdempotencyProblem, REQUEST_ID_LENGTH};
