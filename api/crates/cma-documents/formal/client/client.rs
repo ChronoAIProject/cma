@@ -3684,6 +3684,11 @@ pub fn check_artifact_service_page(
     let lower = "art_a";
     let first = "art_b";
     let next_row = "art_c";
+    proof {
+        reveal_strlit("art_a");
+        reveal_strlit("art_b");
+        reveal_strlit("art_c");
+    }
     let a = lower.as_bytes();
     let b = first.as_bytes();
     let c = next_row.as_bytes();
@@ -3691,9 +3696,13 @@ pub fn check_artifact_service_page(
     let sample = &sample[..];
     proof {
         assert(sample@ =~= seq![(first, binding), (next_row, binding)]);
-        assert(a@ =~= seq![97u8, 114u8, 116u8, 95u8, 97u8]);
-        assert(b@ =~= seq![97u8, 114u8, 116u8, 95u8, 98u8]);
-        assert(c@ =~= seq![97u8, 114u8, 116u8, 95u8, 99u8]);
+        let cursor_chars = seq!['a', 'r', 't', '_', 'a'];
+        let first_chars = seq!['a', 'r', 't', '_', 'b'];
+        let next_chars = seq!['a', 'r', 't', '_', 'c'];
+        assert(lower@ =~= cursor_chars && first@ =~= first_chars && next_row@ =~= next_chars);
+        assert(vstd::utf8::encode_utf8(cursor_chars) == seq![97u8, 114u8, 116u8, 95u8, 97u8]) by (compute);
+        assert(vstd::utf8::encode_utf8(first_chars) == seq![97u8, 114u8, 116u8, 95u8, 98u8]) by (compute);
+        assert(vstd::utf8::encode_utf8(next_chars) == seq![97u8, 114u8, 116u8, 95u8, 99u8]) by (compute);
         assert(is_prefix_to(b@, a@, 4) && b@[4] > a@[4]);
         assert(is_prefix_to(c@, b@, 4) && c@[4] > b@[4]);
         assert(after_cursor_result(b@, a@, true) && after_cursor_result(c@, b@, true));
