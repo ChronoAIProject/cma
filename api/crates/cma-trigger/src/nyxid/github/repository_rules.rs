@@ -57,7 +57,8 @@ pub fn github_reference<'a>(
         (None, Some(reference)) => reference,
         (None, None) => default,
     };
-    if !selected.is_empty() && selected.as_bytes().len() <= 255 {
+    let byte_count = selected.as_bytes().len();
+    if 0 < byte_count && byte_count <= 255 {
         Some(selected)
     } else {
         None
