@@ -1,7 +1,26 @@
 use super::model::{
     BindingConversation, BindingConversationState, BindingState, BindingWork, ProviderBinding,
 };
-use crate::sandbox::store::SandboxStoreError;
+use crate::sandbox::store::{AgentStore, SandboxStore, SandboxStoreError, WorkspaceStore};
+
+/// Store capabilities required by binding lifecycle orchestration.
+pub trait BindingServiceStore:
+    BindingStore
+    + SandboxStore
+    + WorkspaceStore
+    + AgentStore
+    + crate::resource_access::ResourceAccessStore
+{
+}
+impl<
+        T: BindingStore
+            + SandboxStore
+            + WorkspaceStore
+            + AgentStore
+            + crate::resource_access::ResourceAccessStore,
+    > BindingServiceStore for T
+{
+}
 
 /// Binding and conversation writes use compare-and-swap. Conversation admission
 /// additionally fences the exact parent revision in the same transaction.

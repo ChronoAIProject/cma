@@ -48,7 +48,7 @@ pub use model::{
 pub use profile::{
     map_profile, BindingEnvironmentPlan, BindingFieldRefusal, BindingProfilePlan, SessionAffinity,
 };
-pub use store::BindingStore;
+pub use store::{BindingServiceStore, BindingStore};
 #[cfg(verus_keep_ghost)]
 include!("validation_exports_spec.rs");
 
@@ -59,9 +59,7 @@ mod profile_tests;
 #[cfg(test)]
 mod reset_format_tests;
 
-pub use service::{
-    BindingError, BindingPolicy, BindingResources, BindingService, BindingServiceStore,
-};
+pub use service::{BindingError, BindingPolicy, BindingResources, BindingService};
 
 #[cfg(test)]
 mod service_tests;
