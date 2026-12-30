@@ -3715,11 +3715,8 @@ pub fn check_artifact_service_page(
                     assert(i == 0 || i == 1);
                     assert(false);
                 }
-                ArtifactPageReadFailure::Validation(error) => {
-                    let i = choose|i: usize| i < sample@.len()
-                        && artifact_service_prefix(sample@, None, binding, both_valid, i)
-                        && #[trigger] both_valid.ensures((i,), Err(error));
-                    assert(!both_valid.ensures((i,), Err(error)));
+                ArtifactPageReadFailure::Validation(index, error) => {
+                    assert(!both_valid.ensures((index,), Err(error)));
                 }
             }
         }
@@ -3746,15 +3743,12 @@ pub fn check_artifact_service_page(
                 assert(i == 0 || i == 1);
                 assert(false);
             }
-            Err(ArtifactPageReadFailure::Validation(error)) => {
-                let i = choose|i: usize| i < sample@.len()
-                    && artifact_service_prefix(sample@, None, binding, fails_at_lookahead, i)
-                    && #[trigger] fails_at_lookahead.ensures((i,), Err(error));
-                assert(i == 1 && error == 9);
+            Err(ArtifactPageReadFailure::Validation(index, error)) => {
+                assert(index == 1 && error == 9);
             }
         }
     }
-    assert(rejected == Err(ArtifactPageReadFailure::Validation(9)));
+    assert(rejected == Err(ArtifactPageReadFailure::Validation(1, 9)));
 }
 
 pub fn check_artifact_store_candidate() {

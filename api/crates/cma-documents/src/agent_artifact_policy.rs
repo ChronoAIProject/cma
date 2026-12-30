@@ -199,7 +199,7 @@ pub(crate) struct ArtifactPageSelection<'a> {
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub(crate) enum ArtifactPageReadFailure<E> {
     Corrupt,
-    Validation(E),
+    Validation(usize, E),
 }
 
 /// Check the length before reading any audit, then validate every row in order.
@@ -249,13 +249,8 @@ where
                 ::vstd::prelude::proof! {
                     assert(audit == Err(error));
                     assert(validate.ensures((index,), audit));
-                    assert(exists|i: usize| {
-                        &&& i < rows@.len()
-                        &&& artifact_service_prefix(rows@, cursor, requested, validate, i)
-                        &&& #[trigger] validate.ensures((i,), Err(error))
-                    });
                 }
-                return Err(ArtifactPageReadFailure::Validation(error));
+                return Err(ArtifactPageReadFailure::Validation(index, error));
             }
         }
         let (id, retained) = rows[index];
@@ -332,7 +327,7 @@ mod page_tests {
         };
         assert!(matches!(
             select_artifact_service_page(&mismatched, 1, None, requested, fail_audit),
-            Err(ArtifactPageReadFailure::Validation(9))
+            Err(ArtifactPageReadFailure::Validation(0, 9))
         ));
         assert_eq!(*checked.borrow(), [0]);
         checked.borrow_mut().clear();

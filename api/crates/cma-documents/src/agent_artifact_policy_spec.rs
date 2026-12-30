@@ -152,10 +152,10 @@ pub(crate) open spec fn artifact_service_page_result<'a, E, F: Fn(usize) -> Resu
                     && artifact_service_prefix(rows, cursor, requested, validate, i)
                     && #[trigger] validate.ensures((i,), Ok(()))
                     && !artifact_service_scope(rows, cursor, requested, i as int),
-            Err(ArtifactPageReadFailure::Validation(error)) =>
-                exists|i: usize| i < rows.len()
-                    && artifact_service_prefix(rows, cursor, requested, validate, i)
-                    && #[trigger] validate.ensures((i,), Err(error)),
+            Err(ArtifactPageReadFailure::Validation(index, error)) =>
+                index < rows.len()
+                    && artifact_service_prefix(rows, cursor, requested, validate, index)
+                    && validate.ensures((index,), Err(error)),
         }
     }
 }
