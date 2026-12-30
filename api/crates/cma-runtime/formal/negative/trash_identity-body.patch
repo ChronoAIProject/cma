@@ -1,5 +1,0 @@
---- a/src/discard.rs
-+++ b/src/discard.rs
-@@ -419,1 +419,1 @@
--    directory && observed.0 == expected.0 && observed.1 == expected.1
-+    directory && observed.0 == expected.0

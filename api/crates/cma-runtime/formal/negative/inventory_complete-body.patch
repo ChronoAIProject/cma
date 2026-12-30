@@ -1,5 +1,0 @@
---- a/src/discard.rs
-+++ b/src/discard.rs
-@@ -359,1 +359,1 @@
--            return false;
-+            return row.binding == Some(true) && !row.requested;

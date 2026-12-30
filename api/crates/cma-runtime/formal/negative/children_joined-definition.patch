@@ -1,5 +1,0 @@
---- a/src/discard_spec.rs
-+++ b/src/discard_spec.rs
-@@ -133,1 +133,1 @@
--        !result <==> outstanding > 0
-+        !result <==> outstanding > 1

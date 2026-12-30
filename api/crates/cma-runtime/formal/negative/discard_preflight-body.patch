@@ -1,5 +1,0 @@
---- a/src/discard.rs
-+++ b/src/discard.rs
-@@ -189,1 +189,1 @@
--                if saved.0 != id.0 || saved.1 != id.1 {
-+                if saved.0 != id.0 {

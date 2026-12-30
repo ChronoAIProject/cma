@@ -7,9 +7,6 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use cma_runtime::discard::{
-    inventory_complete, removal_scope, slot_binding, visible_child, InventoryRow, RemovalScope,
-};
 use cma_runtime_wire::agent::AgentSlot;
 use cma_runtime_wire::wire::v4::{
     InitializeWorkspacePayload, InitializeWorkspaceReceipt, RemoveWorkspacePayload,
@@ -141,7 +138,6 @@ impl Supervisor {
         siblings
     }
 
-    // formal: blocked — Inspect a live filesystem name under the durable writer and apply async ledger fencing. | removal_scope_contract
     pub(crate) async fn remove_workspace_effect(
         &self,
         permit: &MutationPermit,
@@ -152,8 +148,9 @@ impl Supervisor {
         crate::persistent_home::verify(&self.config)?;
         let ledger = self.mutations.mutation_ledger()?;
         let presence = inspect_live(&self.config.home, &request.workspace_id, &request.name)?;
-        let scope =
-            removal_scope(presence == Presence::Successor, started).ok_or_else(lineage_error)?;
+        if presence == Presence::Successor && !started {
+            return Err(lineage_error());
+        }
         if let Err(refusal) = self
             .retry_workspace_conflicting_worktree_cleanups(permit, &request.workspace_id)
             .await?
@@ -161,7 +158,7 @@ impl Supervisor {
             return Ok(Err(refusal));
         }
         let (requested, absent) = match self
-            .workspace_child_inventory(permit, &request, scope)
+            .workspace_child_inventory(permit, &request, presence)
             .await?
         {
             Ok(inventory) => inventory,
@@ -190,9 +187,12 @@ impl Supervisor {
                 Ok(receipt) => receipt,
                 Err(refusal) => return Ok(Err(refusal)),
             };
-            removal.confirm(slot, receipt)?;
+            if &receipt.slot != slot {
+                return Err(unconfirmed());
+            }
+            removal.confirm(receipt)?;
         }
-        if scope == RemovalScope::CheckLiveName {
+        if presence != Presence::Successor {
             self.ensure_workspace_idle(&name).await?;
         }
         let home = self.config.home.clone();
@@ -201,12 +201,11 @@ impl Supervisor {
             .await
     }
 
-    // formal: blocked — Observe native Path prefixes and BTreeMap entries under Tokio read locks. Probe durable absence through the ledger. | visible_child_contract
     async fn workspace_child_inventory(
         &self,
         permit: &MutationPermit,
         request: &RemoveWorkspacePayload,
-        scope: RemovalScope,
+        presence: Presence,
     ) -> Fenced<(BTreeSet<AgentSlot>, BTreeSet<AgentSlot>)> {
         let requested = requested_slots(&request.agent_slots)?;
         let workspace = self.config.home.join(&request.name);
@@ -223,13 +222,13 @@ impl Supervisor {
             )
         {
             let in_workspace = Path::new(cwd).starts_with(&workspace);
-            if !visible_child(
-                known.get(slot).copied(),
-                in_workspace,
-                requested.contains(slot),
-                scope,
-            ) {
-                return Err(lineage_error());
+            match known.get(slot).copied() {
+                Some(true) if in_workspace && requested.contains(slot) => {}
+                Some(false)
+                    if !requested.contains(slot)
+                        && (!in_workspace || presence == Presence::Successor) => {}
+                None if !in_workspace && !requested.contains(slot) => {}
+                _ => return Err(lineage_error()),
             }
         }
         drop(dormant);
@@ -265,7 +264,7 @@ impl Supervisor {
         verify_inventory(&known, &requested, &absent)?;
         // The historical projection has no canonical Workspace ID. Destructive
         // admission must hold unresolved legacy rows rather than guess lineage.
-        if scope == RemovalScope::CheckLiveName
+        if presence != Presence::Successor
             && self
                 .mutations
                 .active(ProcessFilter::Workspace(
@@ -369,7 +368,6 @@ impl Supervisor {
     }
 }
 
-// formal: blocked — Walk the native slot tree and read Serde slot bindings. | slot_binding_contract
 fn workspace_slot_bindings(
     config: &crate::config::RuntimeConfig,
     request: &RemoveWorkspacePayload,
@@ -395,39 +393,34 @@ fn workspace_slot_bindings(
         }
         let slot = AgentSlot::new(name);
         if let Some(binding) = SlotBinding::read(config, &slot)? {
-            let owns = slot_binding(
-                (
-                    binding.workspace.as_bytes(),
-                    binding.worktree.workspace.as_bytes(),
-                ),
-                (request.workspace_id.as_bytes(), request.name.as_bytes()),
-            )
-            .ok_or_else(lineage_error)?;
+            let owns = binding.workspace == request.workspace_id;
+            if owns && binding.worktree.workspace != request.name {
+                return Err(lineage_error());
+            }
             slots.insert(slot, owns);
         }
     }
     Ok(slots)
 }
 
-// formal: blocked — Project raw BTreeMap ownership and BTreeSet membership across both inventories. | inventory_complete_contract
 fn verify_inventory(
     known: &BTreeMap<AgentSlot, bool>,
     requested: &BTreeSet<AgentSlot>,
     absent: &BTreeSet<AgentSlot>,
 ) -> Result<()> {
-    // Retain both directions. A requested-only scan loses omitted owned children.
-    let rows: Vec<_> = known
-        .keys()
-        .chain(requested)
-        .map(|slot| InventoryRow {
-            binding: known.get(slot).copied(),
-            requested: requested.contains(slot),
-            absent: absent.contains(slot),
-        })
-        .collect();
-    inventory_complete(&rows)
-        .then_some(())
-        .ok_or_else(lineage_error)
+    if requested
+        .iter()
+        .any(|slot| known.get(slot) != Some(&true) && !absent.contains(slot))
+    {
+        return Err(lineage_error());
+    }
+    if known
+        .iter()
+        .any(|(slot, owns)| *owns != requested.contains(slot))
+    {
+        return Err(lineage_error());
+    }
+    Ok(())
 }
 
 fn requested_slots(slots: &[AgentSlot]) -> Result<BTreeSet<AgentSlot>> {

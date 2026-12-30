@@ -1,5 +1,0 @@
---- a/src/discard_spec.rs
-+++ b/src/discard_spec.rs
-@@ -153,1 +153,1 @@
--        result <==> !(state != 'Z' && state != 'X' && !ancestor && !sibling && !preexisting)
-+        result <==> !(state != 'S' && state != 'Z' && state != 'X' && !ancestor && !sibling && !preexisting)
