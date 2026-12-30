@@ -1,0 +1,7 @@
+--- a/src/byte_sink_spec.rs
++++ b/src/byte_sink_spec.rs
+@@ -40,3 +40,3 @@
+ pub open spec fn bytes_field_u64_rule(before: Seq<u8>, after: Seq<u8>, value: Seq<u8>) -> bool {
+-    after =~= before + framed_u64(value)
++    after =~= before + framed_u64(seq![])
+ }

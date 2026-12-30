@@ -1,0 +1,5 @@
+--- a/src/redirect_rules_spec.rs
++++ b/src/redirect_rules_spec.rs
+@@ -122,1 +122,1 @@
+-    result == ((key@ =~= "setup"@ && path@ =~= "/bots/new"@)
++    result == ((key@ =~= "tab"@ && path@ =~= "/bots/new"@)

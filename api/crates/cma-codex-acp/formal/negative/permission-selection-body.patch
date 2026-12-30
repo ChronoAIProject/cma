@@ -1,0 +1,7 @@
+--- a/src/permission_selection.rs
++++ b/src/permission_selection.rs
+@@ -10,3 +10,3 @@
+             if option == "approved" {
+-                return "accept";
++                return "cancel";
+             }

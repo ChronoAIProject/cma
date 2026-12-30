@@ -1,0 +1,9 @@
+--- a/src/decisions.rs
++++ b/src/decisions.rs
+@@ -107,5 +107,5 @@
+         (0, false) => LedgerBegin::Start,
+         (1, false) => LedgerBegin::Resume,
+-        (2..=4, true) => LedgerBegin::Replay,
++        (2..=3, true) => LedgerBegin::Replay,
+         _ => LedgerBegin::Invalid,
+     }

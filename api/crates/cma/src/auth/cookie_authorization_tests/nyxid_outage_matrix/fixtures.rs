@@ -15,6 +15,7 @@ impl Fixture {
         let provider = provider::Provider::new().await;
         let store = Arc::new(MemoryAuthStore::default());
         let mut auth = AuthState::with_store(
+            crate::auth::http_projection::PROJECTION,
             AuthMode::Provider {
                 base_url: provider.base.clone(),
                 client_id: "fixture-client".into(),

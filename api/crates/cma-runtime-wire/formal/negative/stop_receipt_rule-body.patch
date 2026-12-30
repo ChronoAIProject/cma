@@ -1,0 +1,7 @@
+--- a/src/resource_execution_protocol/receipts.rs
++++ b/src/resource_execution_protocol/receipts.rs
+@@ -144,3 +144,3 @@
+         if !matches!(request.member, MemberKey::Execution { .. })
+-            || self.stop_sequence.get() <= self.barrier.barrier_sequence.get()
++            || self.stop_sequence.get() < self.barrier.barrier_sequence.get()
+         {

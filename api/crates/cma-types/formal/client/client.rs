@@ -1,5 +1,7 @@
-use cma_types::{*, admission::CapacityKind, resource_access::*};
-use cma_types::pressure::{MemoryPressurePolicy as Policy, InvalidPressurePolicy as Bad, policy_result, settings};
+use cma_types::pressure::{
+    policy_result, settings, InvalidPressurePolicy as Bad, MemoryPressurePolicy as Policy,
+};
+use cma_types::{admission::CapacityKind, resource_access::*, *};
 use vstd::prelude::*;
 
 verus! {
@@ -474,8 +476,17 @@ pub fn check_byte() {
 
 #[path = "pressure_client.rs"]
 mod pressure_client;
+#[path = "timestamp_client.rs"]
+mod timestamp_client;
 include!("access_client.rs");
+include!("share_link_input_client.rs");
 include!("client_selection.rs");
 include!("client_calendar.rs");
 include!("client_detail.rs");
 include!("client_filters.rs");
+include!("client_refusal_messages.rs");
+include!("share_projection_client.rs");
+
+mod key_inputs_client;
+
+include!("public_validation_client.rs");

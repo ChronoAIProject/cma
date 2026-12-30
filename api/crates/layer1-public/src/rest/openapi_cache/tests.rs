@@ -42,9 +42,9 @@ fn object_order_does_not_change_cached_bytes_or_etags() {
     }
     let first = CachedDocument::new(&ReverseOrder { z: false, a: true });
     let second = CachedDocument::new(&serde_json::json!({"a":true,"z":false}));
-    assert_eq!(first.bytes.as_ref(), br#"{"a":true,"z":false}"#);
-    assert_eq!(first.bytes, second.bytes);
-    assert_eq!(first.etag, second.etag);
+    assert_eq!(first.bytes().as_ref(), br#"{"a":true,"z":false}"#);
+    assert_eq!(first.bytes(), second.bytes());
+    assert_eq!(first.etag(), second.etag());
 }
 
 #[tokio::test]
@@ -109,15 +109,15 @@ fn extension_iteration_order_does_not_change_cached_bytes_or_etag() {
     let second = CachedDocument::new(&Document {
         nested: Extensions(true),
     });
-    assert_eq!(first.bytes, second.bytes);
-    assert_eq!(first.etag, second.etag);
+    assert_eq!(first.bytes(), second.bytes());
+    assert_eq!(first.etag(), second.etag());
     assert_eq!(
-        first.bytes.as_ref(),
+        first.bytes().as_ref(),
         br#"{"nested":{"x-a":[3,1,2],"x-b":[3,1,2]}}"#
     );
     assert_eq!(
-        first.etag,
-        format!("\"{:x}\"", Sha256::digest(&first.bytes))
+        first.etag().to_str().unwrap(),
+        format!("\"{:x}\"", Sha256::digest(first.bytes()))
     );
 }
 

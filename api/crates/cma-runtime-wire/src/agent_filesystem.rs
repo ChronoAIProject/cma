@@ -1,4 +1,11 @@
 use serde::{Deserialize, Serialize};
+
+mod file_values;
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("agent_filesystem_spec.rs");
+
 pub const MAX_AGENT_FILE_BYTES: u64 = 32 * 1024 * 1024;
 pub const MAX_AGENT_FILE_ENTRIES: usize = 10_000;
 
@@ -82,25 +89,11 @@ pub struct AgentFileRenameRequest {
 }
 
 impl AgentFileRenameRequest {
+    // formal: core — Require distinct raw sibling paths and a nonblank destination leaf of at most 255 UTF-8 bytes without control scalars. | platform path projection | Supply the unchanged paths to the checked lexical core and observe the two platform path checks. | agent_filesystem::file_values::rename_value
     pub fn valid_paths(&self) -> bool {
-        let source_parent = self.path.rsplit_once('/').map_or("", |(parent, _)| parent);
-        let (destination_parent, name) = self
-            .new_path
-            .rsplit_once('/')
-            .unwrap_or(("", &self.new_path));
-        !self.path.is_empty()
-            && valid_path(&self.path)
-            && valid_path(&self.new_path)
-            && self.path.split('/').all(|part| !matches!(part, "" | "."))
-            && self
-                .new_path
-                .split('/')
-                .all(|part| !matches!(part, "" | "."))
-            && source_parent == destination_parent
-            && self.path != self.new_path
-            && !name.trim().is_empty()
-            && name.len() <= 255
-            && !name.chars().any(char::is_control)
+        file_values::rename_value(&self.path, &self.new_path, || {
+            valid_path(&self.path) && valid_path(&self.new_path)
+        })
     }
 }
 
@@ -132,27 +125,49 @@ pub struct AgentFileDeleteReceipt {
     pub deleted: bool,
 }
 
+// Rule — Require 1 to 256 UTF-8 Sandbox ID bytes without control scalars, a positive generation, and exactly 32 ASCII hexadecimal boot ID bytes.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures result == file_identity_rule(sandbox_id@, generation, boot_id.spec_bytes()),
+))]
 pub fn valid_identity(sandbox_id: &str, generation: u64, boot_id: &str) -> bool {
-    !sandbox_id.is_empty()
-        && sandbox_id.len() <= 256
-        && !sandbox_id.chars().any(char::is_control)
+    let sandbox = sandbox_id.as_bytes();
+    !sandbox.is_empty()
+        && sandbox.len() <= 256
+        && file_values::control_free(sandbox_id)
         && generation != 0
-        && boot_id.len() == 32
-        && boot_id.bytes().all(|b| b.is_ascii_hexdigit())
+        && {
+            let boot = boot_id.as_bytes();
+            boot.len() == 32
+                && boot.iter().all(
+                    #[cfg_attr(verus_keep_ghost, verus_spec(hex: bool => ensures hex == file_values::file_hex_byte(*byte)))]
+                    |byte| {
+                        byte.is_ascii_digit()
+                            || (b'a'..=b'f').contains(byte)
+                            || (b'A'..=b'F').contains(byte)
+                    },
+                )
+        }
 }
 
+// formal: core — Accept the empty root or a relative path of at most 1024 UTF-8 bytes without NUL or backslash, with only normal platform components and unchanged text. | platform path projection | Apply the byte checks first and ask std Path for absolute status, component kinds and lossless spelling only for a permitted nonempty string. | agent_filesystem::file_values::path_value
 pub fn valid_path(path: &str) -> bool {
-    if path.len() > 1_024 || path.contains('\0') || path.contains('\\') {
-        return false;
-    }
-    if path.is_empty() {
-        return true;
-    }
-    let p = std::path::Path::new(path);
-    !p.is_absolute()
-        && p.components()
+    use file_values::PlatformPath;
+
+    file_values::path_value(path.as_bytes(), || {
+        let p = std::path::Path::new(path);
+        if p.is_absolute() {
+            return PlatformPath::Absolute;
+        }
+        if !p
+            .components()
             .all(|part| matches!(part, std::path::Component::Normal(_)))
-        && p.to_string_lossy() == path
+        {
+            return PlatformPath::NonNormalComponent;
+        }
+        PlatformPath::RelativeNormal {
+            unchanged: p.to_string_lossy() == path,
+        }
+    })
 }
 #[cfg(test)]
 mod tests {
@@ -177,5 +192,131 @@ mod tests {
         ] {
             assert!(!valid_path(path), "{path}");
         }
+    }
+}
+
+use base64::Engine as _;
+use sha2::{Digest as _, Sha256};
+
+use crate::{AdapterError, Result};
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentFileReadReceipt {
+    pub path: String,
+    pub size_bytes: u64,
+    pub sha256: String,
+    pub content_base64: String,
+}
+
+impl AgentFileReadReceipt {
+    pub fn content(&self) -> Result<Vec<u8>> {
+        if self.size_bytes > MAX_AGENT_FILE_BYTES
+            || self.content_base64.len() as u64 > self.size_bytes.div_ceil(3) * 4
+        {
+            return Err(AdapterError::Rejected(
+                "file response exceeds its size limit".into(),
+            ));
+        }
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(&self.content_base64)
+            .map_err(|_| AdapterError::Rejected("runtime returned invalid file encoding".into()))?;
+        if bytes.len() as u64 != self.size_bytes
+            || format!("{:x}", Sha256::digest(&bytes)) != self.sha256
+        {
+            return Err(AdapterError::Rejected(
+                "runtime returned an invalid file digest".into(),
+            ));
+        }
+        Ok(bytes)
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentFileWriteRequest {
+    /// Determined by resource authorization; never accepted from a public request.
+    pub owner_access: bool,
+    /// Provider credential/control paths, relative to /home, supplied by the adapter.
+    pub protected_paths: Vec<String>,
+    pub sandbox_id: String,
+    pub runtime_generation: u64,
+    pub boot_id: String,
+    pub path: String,
+    /// If supplied, the existing file must have this digest.  This protects
+    /// the editor from overwriting a concurrent save.
+    pub expected_sha256: Option<String>,
+    pub content_base64: String,
+    #[serde(default)]
+    pub directory: bool,
+}
+
+impl AgentFileWriteRequest {
+    pub fn content(&self) -> Result<Vec<u8>> {
+        if self.content_base64.len() as u64 > MAX_AGENT_FILE_BYTES.div_ceil(3) * 4 {
+            return Err(AdapterError::Rejected("file exceeds the size limit".into()));
+        }
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(&self.content_base64)
+            .map_err(|_| AdapterError::Rejected("file content encoding is invalid".into()))?;
+        if bytes.len() as u64 > MAX_AGENT_FILE_BYTES {
+            return Err(AdapterError::Rejected("file exceeds the size limit".into()));
+        }
+        Ok(bytes)
+    }
+}
+
+impl std::fmt::Debug for AgentFileReadReceipt {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AgentFileReadReceipt")
+            .field("path", &self.path)
+            .field("size_bytes", &self.size_bytes)
+            .field("sha256", &self.sha256)
+            .finish_non_exhaustive()
+    }
+}
+impl std::fmt::Debug for AgentFileWriteRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AgentFileWriteRequest")
+            .field("path", &self.path)
+            .field("runtime_generation", &self.runtime_generation)
+            .field("directory", &self.directory)
+            .field("encoded_bytes", &self.content_base64.len())
+            .finish_non_exhaustive()
+    }
+}
+
+#[cfg(test)]
+mod receipt_tests {
+    use super::*;
+    #[test]
+    fn a_small_read_rejects_oversized_encoded_content_before_decoding() {
+        let receipt = AgentFileReadReceipt {
+            path: "small".into(),
+            size_bytes: 1,
+            sha256: format!("{:x}", Sha256::digest(b"a")),
+            content_base64: "!".repeat(1368),
+        };
+        assert!(
+            matches!(receipt.content(), Err(AdapterError::Rejected(detail))
+            if detail == "file response exceeds its size limit")
+        );
+    }
+    #[test]
+    fn file_content_is_bounded_verified_and_never_formatted_in_debug_output() {
+        let bytes = b"private contents";
+        let receipt = AgentFileReadReceipt {
+            path: "secret".into(),
+            size_bytes: bytes.len() as u64,
+            sha256: format!("{:x}", Sha256::digest(bytes)),
+            content_base64: base64::engine::general_purpose::STANDARD.encode(bytes),
+        };
+        assert_eq!(receipt.content().unwrap(), bytes);
+        assert!(!format!("{receipt:?}").contains(&receipt.content_base64));
+        let mut corrupt = receipt.clone();
+        corrupt.size_bytes += 1;
+        assert!(corrupt.content().is_err());
+        corrupt.size_bytes = MAX_AGENT_FILE_BYTES + 1;
+        assert!(corrupt.content().is_err());
     }
 }

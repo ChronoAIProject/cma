@@ -1,0 +1,7 @@
+--- a/src/warm_pool/lease_spec.rs
++++ b/src/warm_pool/lease_spec.rs
+@@ -77,3 +77,3 @@
+ pub open spec fn custody_change(old: &PoolOpLease, owner: String, now: i64, r: Option<PoolOpLease>) -> bool {
+-    custody_result(old, owner@, now, r)
++    custody_result(old, owner@, now, r) || owner@ == lease_custody(old).0
+ }

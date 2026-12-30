@@ -1,13 +1,13 @@
 {
   "build_programs": {
-    "api/crates/layer3-adapter/build.rs": {
+    "api/crates/cma-runtime-wire/build.rs": {
       "code": {
-        "api/crates/layer3-adapter/build.rs": "ede7636145d454a9ce3a9f80c4a719a875b7731610b4562a9556d6b229631ee6",
-        "api/crates/layer3-adapter/build/runtime_versions.rs": "2cd68bcf8f9b4fcd1d49edd40cf1fa2d8b5e5641367995d44eb72ec07035d0b2",
-        "api/crates/layer3-adapter/src/runtime_versions.rs": "edaba025be01c3917d6ed9e5a4b349ba562452ead7843513a699f1fc64a156ab"
+        "api/crates/cma-runtime-wire/build.rs": "8a8808791d2f2b6efe618588a5dc9a9fe466c8772a3f68efeef1cf88d737310d",
+        "api/crates/cma-runtime-wire/build/runtime_versions.rs": "6cb6993ee0801b7b0a6f26f7d3a52faf80983e6563976535fe08dadbf5b54432",
+        "api/crates/cma-runtime-wire/src/runtime_versions.rs": "4779ac469f9bae977afe8af9d9b015e265e9ad5e903dee0275ad17a9ff5f5375"
       },
       "reads": [
-        "api/crates/layer3-adapter/runtime-versions.json"
+        "api/crates/cma-runtime-wire/runtime-versions.json"
       ]
     }
   },
@@ -19,28 +19,40 @@
       "cmaeg"
     ],
     "runtime": [
-      "layer4-runtime",
+      "cma-runtime",
       "cma-codex-acp"
     ],
     "runtime-omarchy": [
-      "layer4-runtime",
+      "cma-runtime",
       "cma-codex-acp"
     ],
     "web": []
   },
   "shared_paths": [
+    "api/crates/cma/src/auth/http_projection.rs",
     "api/crates/cma/src/bot_setups",
+    "api/crates/cma-api-conversation/src",
+    "api/crates/cma-api-conversation/tests/support",
+    "api/crates/cma-api-rest/src",
+    "api/crates/cma-api-rest/tests/support",
+    "api/crates/cma-api-tools/src",
+    "api/crates/layer1-public/src/rest",
+    "api/crates/layer1-public/tests/fixtures",
     "api/crates/cmaeg/tests/support",
     "api/crates/cmaeg/tests/fixtures",
     "api/crates/cmaeg-core/tests/fixtures",
-    "api/crates/layer4-runtime/src/retirement_activation.rs"
+    "api/crates/cma-runtime/src/retirement_activation.rs",
+    "api/crates/cma-runtime-wire/src/runtime_control_relay.py",
+    "api/crates/layer4-runtime/image/initialize-machine-id.py",
+    "api/crates/layer4-runtime/src/browser",
+    "api/crates/layer4-runtime/src/omarchy"
   ],
   "test_programs": [
     {
       "callers": [
         "cma",
         "layer1-public",
-        "layer4-runtime"
+        "cma-runtime"
       ],
       "package": "cma-codex-acp"
     },
@@ -55,7 +67,7 @@
         "cma",
         "layer3-adapter"
       ],
-      "package": "layer4-runtime"
+      "package": "cma-runtime"
     }
   ]
 }

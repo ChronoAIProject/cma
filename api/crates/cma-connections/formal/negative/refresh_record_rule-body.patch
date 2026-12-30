@@ -1,0 +1,9 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -999,5 +999,6 @@
+         new_lease,
+         copy,
+     );
++    source.pending = None;
+     source
+ }

@@ -1,0 +1,7 @@
+--- a/src/sender/binding.rs
++++ b/src/sender/binding.rs
+@@ -85,3 +85,3 @@
+         (Share { revocation: left }, Share { revocation: right }) => {
+-            left.operation_id.as_str() == right.operation_id.as_str()
++            left.operation_id.as_str() == left.operation_id.as_str()
+                 && same_grant_family(&left.family, &right.family)

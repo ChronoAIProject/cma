@@ -1,0 +1,7 @@
+--- a/src/release_spec.rs
++++ b/src/release_spec.rs
+@@ -56,3 +56,3 @@
+         && is_lower_hex_seq(image.skip(at + 8), 64);
+-    if is_lower_hex_seq(source, 40) && valid_image {
++    if source.len() == 0 || (is_lower_hex_seq(source, 40) && valid_image) {
+         Ok(())

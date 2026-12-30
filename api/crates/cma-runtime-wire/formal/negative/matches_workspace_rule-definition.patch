@@ -1,0 +1,7 @@
+--- a/src/workspace/construction_spec.rs
++++ b/src/workspace/construction_spec.rs
+@@ -29,3 +29,3 @@
+ pub open spec fn seal_workspace_rule(old: WorkspaceRequest, digest: String, result: WorkspaceRequest) -> bool { result.request_sha256@ == digest@ && workspace_same_fields(old, result) }
+-pub open spec fn matches_workspace_rule(request: &WorkspaceRequest, digest: Seq<char>) -> bool { request.request_sha256@ == digest }
++pub open spec fn matches_workspace_rule(request: &WorkspaceRequest, digest: Seq<char>) -> bool { request.request_sha256@ != digest }
+ pub open spec fn setup_fields_rule(operation_id: String, workspace_id: String, name: String, commands: Vec<String>, limits: SetupLimits, result: WorkspaceSetupRequest) -> bool {

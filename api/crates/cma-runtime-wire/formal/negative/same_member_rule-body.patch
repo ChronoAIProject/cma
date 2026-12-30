@@ -1,0 +1,7 @@
+--- a/src/resource_execution_protocol/receipts/evidence.rs
++++ b/src/resource_execution_protocol/receipts/evidence.rs
+@@ -33,3 +33,3 @@
+                 && left.receiver.same_receiver(&right.receiver)
+-                && left.attempt.get() == right.attempt.get()
++                && left.attempt.get() >= right.attempt.get()
+         }

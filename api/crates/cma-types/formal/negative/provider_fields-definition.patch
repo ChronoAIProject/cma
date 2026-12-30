@@ -1,0 +1,14 @@
+--- a/src/operation_keys/key_inputs_spec.rs
++++ b/src/operation_keys/key_inputs_spec.rs
+@@ -55,10 +55,4 @@
+     fields: [&'a str; 7],
+ ) -> bool {
+-    &&& fields[0]@ == resource@
+-    &&& fields[1]@ == operation@
+-    &&& fields[2]@ == fence@
+-    &&& fields[3]@ == "provider"@
+-    &&& fields[4]@ == action@
+-    &&& fields[5]@ == target@
+-    &&& fields[6]@ == dispatch@
++    true
+ }

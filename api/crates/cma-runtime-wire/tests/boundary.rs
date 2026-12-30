@@ -1,6 +1,12 @@
+#[path = "boundary/labels.rs"]
+mod labels;
+
 use cma_runtime_wire::runtime_failure::{
     NativeClaimGuardReason, RuntimeCapacityReason, RuntimeContractMismatch,
 };
+
+#[path = "boundary/scopes.rs"]
+mod scopes;
 
 #[test]
 fn native_claim_readiness_keeps_all_exact_diagnostics() {
@@ -62,6 +68,60 @@ fn image_admission_error_keeps_exact_display() {
         "runtime image fixture-image has contract label None; expected exactly 4"
     );
 }
+
+#[path = "boundary/browser_input.rs"]
+mod browser_input;
+
+#[path = "boundary/desktop_header.rs"]
+mod desktop_header;
+
+#[path = "boundary/ledger_hex.rs"]
+mod ledger_hex;
+
+#[path = "boundary/file_values.rs"]
+mod file_values;
+
+#[path = "boundary/provider_finality.rs"]
+mod provider_finality;
+
+#[path = "boundary/prompt_identity.rs"]
+mod prompt_identity;
+
+#[path = "boundary/skill_install_selection.rs"]
+mod skill_install_selection;
+
+#[path = "boundary/v4.rs"]
+mod v4;
+
+#[path = "boundary/receiver_lease.rs"]
+mod receiver_lease;
+
+#[path = "boundary/bounded_text.rs"]
+mod bounded_text;
+
+#[path = "boundary/receiver_authority.rs"]
+mod receiver_authority;
+
+#[path = "boundary/browser_command.rs"]
+mod browser_command;
+
+#[path = "boundary/wire_workspace.rs"]
+mod wire_workspace;
+
+#[path = "boundary/byte_sink.rs"]
+mod byte_sink;
+
+#[path = "boundary/agent_input.rs"]
+mod agent_input;
+
+#[path = "boundary/serde_diagnostics.rs"]
+mod serde_diagnostics;
+
+#[path = "boundary/relay.rs"]
+mod relay;
+
+#[path = "boundary/recovery.rs"]
+mod recovery;
 
 mod fenced_evidence;
 

@@ -1,0 +1,7 @@
+--- a/src/redirect_rules.rs
++++ b/src/redirect_rules.rs
+@@ -14,3 +14,3 @@
+     let bytes = value.as_bytes();
+-    bytes.len() <= MAX_LOGIN_URL_BYTES
++    bytes.len() < MAX_LOGIN_URL_BYTES
+         && bytes.iter().all(

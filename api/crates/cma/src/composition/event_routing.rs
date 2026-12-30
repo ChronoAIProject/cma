@@ -31,9 +31,8 @@ impl CmaEventRouter {
             store,
             bindings,
             gateway: gateway.trim_end_matches('/').into(),
-            http: reqwest::Client::builder()
+            http: cma_kit_http::outgoing::no_redirect_client()
                 .timeout(Duration::from_secs(5))
-                .redirect(reqwest::redirect::Policy::none())
                 .retry(reqwest::retry::never())
                 .build()
                 .map_err(|_| "event verifier configuration failed")?,

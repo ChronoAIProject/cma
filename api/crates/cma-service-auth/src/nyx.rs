@@ -2,16 +2,27 @@
 //! response is obtained from the configured issuer over an authenticated
 //! channel; unverified JWT payloads and caller-supplied owner fields are unused.
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("bearer_principal_spec.rs");
+
 use std::{
     sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use axum::http::{header::AUTHORIZATION, HeaderMap};
+use axum::http::HeaderMap;
 use serde::Deserialize;
 
-use crate::{bounded_text, Service};
+use crate::{
+    bounded_text,
+    evidence::{check_access_evidence, EvidenceRefusal},
+    permissions::allows_permission,
+    Service,
+};
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum AuthError {
     #[error("valid service authorization is required")]
@@ -24,6 +35,15 @@ pub enum AuthError {
     Configuration,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures auth_refusal_rule(refusal, result)))]
+pub fn auth_refusal(refusal: EvidenceRefusal) -> AuthError {
+    match refusal {
+        EvidenceRefusal::Unauthenticated => AuthError::Unauthenticated,
+        EvidenceRefusal::Unavailable => AuthError::Unavailable,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone)]
 pub struct Principal {
     pub subject: String,
@@ -33,12 +53,9 @@ pub struct Principal {
 }
 
 impl Principal {
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures bearer_requirement(self, permission, result)))]
     pub fn require(&self, permission: &str) -> Result<(), AuthError> {
-        if self
-            .permissions
-            .iter()
-            .any(|p| p == permission || p == &self.admin_permission)
-        {
+        if allows_permission(&self.permissions, permission, &self.admin_permission) {
             Ok(())
         } else {
             Err(AuthError::Forbidden)
@@ -57,8 +74,19 @@ pub struct NyxIdAuth {
     pub(crate) service: Service,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct Introspection {
+    pub active: bool,
+    pub sub: Option<String>,
+    pub iss: Option<String>,
+    pub exp: Option<u64>,
+    pub token_type: Option<String>,
+    pub resource: Option<Vec<String>>,
+    pub permissions: Option<Vec<String>>,
+}
+
 #[derive(Deserialize)]
-struct Introspection {
+struct IntrospectionWire {
     active: bool,
     sub: Option<String>,
     iss: Option<String>,
@@ -66,6 +94,47 @@ struct Introspection {
     token_type: Option<String>,
     resource: Option<Vec<String>>,
     permissions: Option<Vec<String>>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures bearer_introspection_rule(issuer, resource, service, &observation, now, result)))]
+pub fn validate_introspection(
+    issuer: &str,
+    resource: &str,
+    service: Service,
+    observation: Introspection,
+    now: u64,
+) -> Result<Principal, AuthError> {
+    let issuer_matches = matches!(&observation.iss, Some(value) if value.as_str() == issuer);
+    let is_access = matches!(&observation.token_type, Some(value) if value.as_str() == "access");
+    let resource_matches = match &observation.resource {
+        Some(resources) => allows_permission(resources, resource, resource),
+        None => true,
+    };
+    let subject = match observation.sub {
+        Some(subject) if bounded_text(subject.as_str(), 512) => Some(subject),
+        _ => None,
+    };
+    let evidence = check_access_evidence(
+        observation.active,
+        issuer_matches,
+        is_access,
+        resource_matches,
+        observation.exp,
+        now,
+        subject,
+        observation.permissions,
+    );
+    match evidence {
+        Err(refusal) => Err(auth_refusal(refusal)),
+        Ok((subject, permissions, expires_at)) => Ok(Principal {
+            subject,
+            permissions,
+            admin_permission: match service {
+                Service::EventGateway => "cma-eg:admin".to_owned(),
+            },
+            expires_at,
+        }),
+    }
 }
 
 impl NyxIdAuth {
@@ -135,15 +204,7 @@ impl NyxIdAuth {
     // They still require this service's explicit permission; a token restricted
     // to another service is never accepted. This preserves admitted AM Bot work.
     pub async fn authenticate(&self, headers: &HeaderMap) -> Result<Principal, AuthError> {
-        if headers.get_all(AUTHORIZATION).iter().count() != 1 {
-            return Err(AuthError::Unauthenticated);
-        }
-        let token = headers
-            .get(AUTHORIZATION)
-            .and_then(|h| h.to_str().ok())
-            .and_then(|h| h.strip_prefix("Bearer "))
-            .filter(|t| !t.is_empty() && t.len() <= 16_384 && !t.chars().any(char::is_whitespace))
-            .ok_or(AuthError::Unauthenticated)?;
+        let token = crate::bearer_headers::from_headers(headers, false)?;
         let mut response = self
             .http
             .post(self.endpoint.clone())
@@ -168,8 +229,24 @@ impl NyxIdAuth {
             }
             body.extend_from_slice(&chunk);
         }
-        let observation: Introspection =
-            serde_json::from_slice(&body).map_err(|_| AuthError::Unavailable)?;
+        let IntrospectionWire {
+            active,
+            sub,
+            iss,
+            exp,
+            token_type,
+            resource,
+            permissions,
+        } = serde_json::from_slice(&body).map_err(|_| AuthError::Unavailable)?;
+        let observation = Introspection {
+            active,
+            sub,
+            iss,
+            exp,
+            token_type,
+            resource,
+            permissions,
+        };
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_err(|_| AuthError::Unavailable)?
@@ -177,31 +254,9 @@ impl NyxIdAuth {
         self.validate(observation, now)
     }
 
+    // formal: core — Project the configured issuer, resource and service out of the HTTP verifier. | nyx::validate_introspection
     fn validate(&self, observation: Introspection, now: u64) -> Result<Principal, AuthError> {
-        if !observation.active {
-            return Err(AuthError::Unauthenticated);
-        }
-        if observation.iss.as_deref() != Some(&self.issuer)
-            || observation.token_type.as_deref() != Some("access")
-            || observation.exp.is_none_or(|exp| exp <= now)
-            || observation
-                .resource
-                .as_ref()
-                .is_some_and(|resources| !resources.contains(&self.resource))
-        {
-            return Err(AuthError::Unauthenticated);
-        }
-        let subject = observation
-            .sub
-            .filter(|s| bounded_text(s, 512))
-            .ok_or(AuthError::Unauthenticated)?;
-        let permissions = observation.permissions.ok_or(AuthError::Unavailable)?;
-        Ok(Principal {
-            subject,
-            permissions,
-            admin_permission: format!("{}:admin", self.service.permission_prefix()),
-            expires_at: observation.exp.ok_or(AuthError::Unauthenticated)?,
-        })
+        validate_introspection(&self.issuer, &self.resource, self.service, observation, now)
     }
 }
 

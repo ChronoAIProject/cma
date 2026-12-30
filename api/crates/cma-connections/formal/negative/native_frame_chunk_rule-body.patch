@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -742,7 +742,7 @@
+     ))]
+     while index < limit {
+         if available[index] == b'\n' {
+-            return (index + 1, true);
++            return (limit, true);
+         }
+         index += 1;
+     }

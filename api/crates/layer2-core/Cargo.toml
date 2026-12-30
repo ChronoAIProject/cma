@@ -11,6 +11,7 @@ qualification-hooks = ["layer3-adapter/qualification-hooks"]
 test-support = []
 
 [dependencies]
+cma-pools.workspace = true
 cma-conversation-domain = { workspace = true }
 cma-conversation-types = { workspace = true }
 cma-sandbox-domain = { workspace = true }
@@ -48,6 +49,9 @@ async-trait = { workspace = true }
 metrics-exporter-prometheus = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
 tracing-subscriber = { workspace = true, features = ["json"] }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
 
 [package.metadata.cma]
 side = "agent-manager"
@@ -3311,7 +3315,6 @@ items = [
     "sandbox::Workspace::removal_directory_paths",
     "sandbox::Workspace::removed_at",
     "sandbox::Workspace::resolved_commit",
-    "sandbox::Workspace::restart_undispatched_removal",
     "sandbox::Workspace::revision",
     "sandbox::Workspace::sandbox_id",
     "sandbox::Workspace::settle_prepare_recovery",
@@ -3323,6 +3326,7 @@ items = [
     "sandbox::Workspace::validate_prepare_recovery_binding",
     "sandbox::Workspace::validate_prerequisites",
     "sandbox::Workspace::work",
+    "sandbox::Workspace::work_schedule",
     "sandbox::Workspace::work_is_settled",
     "sandbox::WorkspaceAdminSummary",
     "sandbox::WorkspaceAdminSummary::id",
@@ -4976,41 +4980,6 @@ items = [
     "sandbox::ledger_maintenance::LedgerWriterFence::binding",
     "sandbox::ledger_maintenance::check_ledger_writer",
     "sandbox::lifecycle",
-    "sandbox::lifecycle::ActiveOpLease",
-    "sandbox::lifecycle::ActiveOpLease::LEASE_DURATION",
-    "sandbox::lifecycle::ActiveOpLease::RENEWAL_INTERVAL",
-    "sandbox::lifecycle::ActiveOpLease::deadline_at_ms",
-    "sandbox::lifecycle::ActiveOpLease::effect_keys",
-    "sandbox::lifecycle::ActiveOpLease::lease_until_ms",
-    "sandbox::lifecycle::ActiveOpLease::op_fence",
-    "sandbox::lifecycle::ActiveOpLease::op_id",
-    "sandbox::lifecycle::ActiveOpLease::op_kind",
-    "sandbox::lifecycle::ActiveOpLease::originating_fence",
-    "sandbox::lifecycle::ActiveOpLease::owner_member",
-    "sandbox::lifecycle::ActiveOpLease::phase",
-    "sandbox::lifecycle::ActiveOpLease::reacquire_expired",
-    "sandbox::lifecycle::ActiveOpLease::renew",
-    "sandbox::lifecycle::ActiveOpLease::renews",
-    "sandbox::lifecycle::ActiveOpLease::successor",
-    "sandbox::lifecycle::ActiveOpLease::take_over",
-    "sandbox::lifecycle::MajorOpKind",
-    "sandbox::lifecycle::MajorOpKind::ClaimPreparedSandbox",
-    "sandbox::lifecycle::MajorOpKind::CreateWorkspace",
-    "sandbox::lifecycle::MajorOpKind::DeleteAgent",
-    "sandbox::lifecycle::MajorOpKind::PauseSandbox",
-    "sandbox::lifecycle::MajorOpKind::ProvisionSandbox",
-    "sandbox::lifecycle::MajorOpKind::RemoveWorkspace",
-    "sandbox::lifecycle::MajorOpKind::RestartAgent",
-    "sandbox::lifecycle::MajorOpKind::RetireSandbox",
-    "sandbox::lifecycle::MajorOpKind::ReviveSandbox",
-    "sandbox::lifecycle::MajorOpKind::StartAgent",
-    "sandbox::lifecycle::MajorOpKind::StopAgent",
-    "sandbox::lifecycle::MajorOpKind::Turn",
-    "sandbox::lifecycle::MajorOpKind::UpdateSandboxImage",
-    "sandbox::lifecycle::MajorOpKind::hard_deadline",
-    "sandbox::lifecycle::OpExecPhase",
-    "sandbox::lifecycle::OpExecPhase::Executing",
-    "sandbox::lifecycle::OpExecPhase::FencingRollback",
     "sandbox::lifecycle::PendingFollowupUpdate",
     "sandbox::lifecycle::PendingFollowupUpdate::as_str",
     "sandbox::lifecycle::SandboxLifecycle",
@@ -13135,10 +13104,11 @@ items = [
     "released_runtime::ReleasedLane::Agent",
     "released_runtime::ReleasedLane::Machine",
     "released_runtime::ReleasedLane::version_in",
+    "released_runtime::version_in",
     "released_runtime::ReleasedLaneRecord",
     "released_runtime::ReleasedLaneRecord::active",
     "released_runtime::ReleasedLaneRecord::admissions",
-    "released_runtime::ReleasedLaneRecord::admit",
+    "released_runtime::ReleasedLaneRecord::admit_release",
     "released_runtime::ReleasedLaneRecord::bootstrap",
     "released_runtime::ReleasedLaneRecord::candidate",
     "released_runtime::ReleasedLaneRecord::clear_frozen_candidate",
@@ -15421,6 +15391,47 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Preserve existing numbered operation lease paths for cma-sandbox-domain."
+items = [
+    "sandbox::lifecycle::ActiveOpLease",
+    "sandbox::lifecycle::ActiveOpLease::LEASE_DURATION",
+    "sandbox::lifecycle::ActiveOpLease::RENEWAL_INTERVAL",
+    "sandbox::lifecycle::ActiveOpLease::deadline_at_ms",
+    "sandbox::lifecycle::ActiveOpLease::effect_keys",
+    "sandbox::lifecycle::ActiveOpLease::lease_until_ms",
+    "sandbox::lifecycle::ActiveOpLease::op_fence",
+    "sandbox::lifecycle::ActiveOpLease::op_id",
+    "sandbox::lifecycle::ActiveOpLease::op_kind",
+    "sandbox::lifecycle::ActiveOpLease::originating_fence",
+    "sandbox::lifecycle::ActiveOpLease::owner_member",
+    "sandbox::lifecycle::ActiveOpLease::phase",
+    "sandbox::lifecycle::ActiveOpLease::reacquire_expired",
+    "sandbox::lifecycle::ActiveOpLease::renew",
+    "sandbox::lifecycle::ActiveOpLease::renews",
+    "sandbox::lifecycle::ActiveOpLease::successor",
+    "sandbox::lifecycle::ActiveOpLease::take_over",
+    "sandbox::lifecycle::MajorOpKind",
+    "sandbox::lifecycle::MajorOpKind::ClaimPreparedSandbox",
+    "sandbox::lifecycle::MajorOpKind::CreateWorkspace",
+    "sandbox::lifecycle::MajorOpKind::DeleteAgent",
+    "sandbox::lifecycle::MajorOpKind::PauseSandbox",
+    "sandbox::lifecycle::MajorOpKind::ProvisionSandbox",
+    "sandbox::lifecycle::MajorOpKind::RemoveWorkspace",
+    "sandbox::lifecycle::MajorOpKind::RestartAgent",
+    "sandbox::lifecycle::MajorOpKind::RetireSandbox",
+    "sandbox::lifecycle::MajorOpKind::ReviveSandbox",
+    "sandbox::lifecycle::MajorOpKind::StartAgent",
+    "sandbox::lifecycle::MajorOpKind::StopAgent",
+    "sandbox::lifecycle::MajorOpKind::Turn",
+    "sandbox::lifecycle::MajorOpKind::UpdateSandboxImage",
+    "sandbox::lifecycle::MajorOpKind::hard_deadline",
+    "sandbox::lifecycle::OpExecPhase",
+    "sandbox::lifecycle::OpExecPhase::Executing",
+    "sandbox::lifecycle::OpExecPhase::FencingRollback",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Preserve the attachment service paths for runtime and REST callers. Resolve access, supply current share evidence to cma-conversation-domain, and execute uploads."
 items = [
     "sandbox::agent_attachments",
@@ -15466,6 +15477,46 @@ items = [
     "sandbox::agent_attachments::valid_media_type",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Translate Workspace claim inputs into a probe and one custody action for the supplied store policy."
+items = [
+    "sandbox::workspace_claim",
+    "sandbox::workspace_claim::Action",
+    "sandbox::workspace_claim::ClaimCustody",
+    "sandbox::workspace_claim::ClaimCustody::Memory",
+    "sandbox::workspace_claim::ClaimCustody::MongoBound",
+    "sandbox::workspace_claim::ClaimCustody::MongoUnbound",
+    "sandbox::workspace_claim::ClaimCustody::MongoUnbound::admitted_fence_present",
+    "sandbox::workspace_claim::ClaimCustody::MongoUnbound::budget_ms",
+    "sandbox::workspace_claim::ClaimCustody::MongoUnbound::deadline_at_ms",
+    "sandbox::workspace_claim::ClaimCustody::MongoUnbound::executing",
+    "sandbox::workspace_claim::Probe",
+    "sandbox::workspace_claim::ProbeCustody",
+    "sandbox::workspace_claim::ProbeCustody::Memory",
+    "sandbox::workspace_claim::ProbeCustody::Memory::next_work_fence",
+    "sandbox::workspace_claim::ProbeCustody::Memory::work_lease_present",
+    "sandbox::workspace_claim::ProbeCustody::Mongo",
+    "sandbox::workspace_claim::ProbeCustody::Mongo::binding_matches",
+    "sandbox::workspace_claim::ProbeCustody::Mongo::staged_work_fence",
+    "sandbox::workspace_claim::WorkspaceClaim",
+    "sandbox::workspace_claim::WorkspaceClaim::custody",
+    "sandbox::workspace_claim::WorkspaceClaim::incumbent_holder",
+    "sandbox::workspace_claim::WorkspaceClaim::is_create_workspace",
+    "sandbox::workspace_claim::WorkspaceClaim::lease_until_ms",
+    "sandbox::workspace_claim::WorkspaceClaim::now_ms",
+    "sandbox::workspace_claim::WorkspaceClaim::requesting_holder",
+    "sandbox::workspace_claim::WorkspaceProbe",
+    "sandbox::workspace_claim::WorkspaceProbe::attempts",
+    "sandbox::workspace_claim::WorkspaceProbe::custody",
+    "sandbox::workspace_claim::WorkspaceProbe::operation_present",
+    "sandbox::workspace_claim::WorkspaceProbe::prepare_recovery_present",
+    "sandbox::workspace_claim::WorkspaceProbe::preparing",
+    "sandbox::workspace_claim::WorkspaceProbe::resolved_commit_present",
+    "sandbox::workspace_claim::workspace_claim",
+    "sandbox::workspace_claim::workspace_probe",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep public protocol projections, provider-specific behavior, and production persistence implementations outside the core model."
@@ -15477,7 +15528,7 @@ text = "Call the neutral Layer 3 port for runtime effects. Keep execution in the
 [[package.metadata.cma.use_when]]
 check = "callers"
 text = "Direct callers are limited to the packages listed here."
-crates = ["cma", "cma-am-auth", "cma-am-reporting", "cma-qualification", "layer1-public"]
+crates = ["cma", "cma-am-reporting", "cma-api-conversation", "cma-api-rest", "cma-api-tools", "cma-auth", "cma-connections", "cma-qualification", "layer1-public"]
 
 [[package.metadata.cma.use_when]]
 check = "person"

@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "checks": [
+    {
+      "id": "mongo-commit-reply-order",
+      "phase": "exploration",
+      "owners": ["cma-kit-mongo"],
+      "package": "cma-kit-mongo",
+      "target": "transaction_order",
+      "tests": ["explore_commit_reply_order", "dropping_during_yield_stops_calls"],
+      "controls": ["order_control_detects_lost_uncertainty", "order_control_detects_a_sixth_attempt"]
+    },
+    {
+      "id": "mongo-commit-retry-cancellation",
+      "phase": "locks",
+      "owners": ["cma-kit-mongo"],
+      "package": "cma-kit-mongo",
+      "target": "transaction_order",
+      "tests": [
+        "cancelling_an_in_flight_initial_commit_drops_its_guard_once",
+        "cancelling_an_in_flight_retry_drops_its_guard_once",
+        "cancelling_at_the_retry_yield_drops_the_unknown_without_a_second_call",
+        "dropping_an_unpolled_commit_starts_no_call"
+      ],
+      "controls": ["cancellation_control_detects_early_guard_release"]
+    }
+  ],
+  "requirements": [
+    {
+      "owner": "cma-kit-mongo",
+      "phase": "exploration",
+      "rule": "Commit calls keep their acknowledgement order, retain uncertainty, and stop at call five.",
+      "checks": ["mongo-commit-reply-order"]
+    },
+    {
+      "owner": "cma-kit-mongo",
+      "phase": "locks",
+      "rule": "Hold an unknown reply through the retry yield and drop an in-flight commit's guard exactly once on cancellation.",
+      "checks": ["mongo-commit-retry-cancellation"]
+    }
+  ]
+}

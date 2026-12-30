@@ -1,0 +1,5 @@
+--- a/src/lease/rules_spec.rs
++++ b/src/lease/rules_spec.rs
+@@ -27,1 +27,1 @@
+-        Some(next) => previous < i64::MAX as u64 && next as int == previous as int + 1,
++        Some(next) => previous < i64::MAX as u64 && (next as int == previous as int + 1 || (previous == i64::MAX as u64 - 1 && next == previous)),

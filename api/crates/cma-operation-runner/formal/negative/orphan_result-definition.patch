@@ -1,0 +1,7 @@
+--- a/src/transaction_spec.rs
++++ b/src/transaction_spec.rs
+@@ -79,3 +79,3 @@
+ pub open spec fn orphan_result<T>(evidence: T, authority_active: bool, result: Option<T>) -> bool {
+-    result == if authority_active { None } else { Some(evidence) }
++    authority_active || result == Some(evidence)
+ }

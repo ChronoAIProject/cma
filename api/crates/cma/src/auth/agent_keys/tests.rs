@@ -88,6 +88,7 @@ impl Fixture {
     }
     async fn auth(&self) -> Arc<AuthState> {
         let auth = AuthState::with_store(
+            crate::auth::http_projection::PROJECTION,
             AuthMode::Provider {
                 base_url: self.base.clone(),
                 client_id: "cma-client".into(),

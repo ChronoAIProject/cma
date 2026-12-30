@@ -1,0 +1,7 @@
+--- a/src/github_repository_scope/validation.rs
++++ b/src/github_repository_scope/validation.rs
+@@ -19,3 +19,3 @@
+ pub fn management_url_fields_valid(url: ManagementUrl<'_>, connection: &str) -> bool {
+-    if url.scheme != "https"
++    if url.scheme != "http"
+         || url.host.is_none()

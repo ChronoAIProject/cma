@@ -1,0 +1,7 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -142,3 +142,3 @@
+ pub open spec fn entry_age_rule(now: u64, timestamp: u64, result: bool) -> bool {
+-    (result <==> 0 <= (now as int) - timestamp <= 600)
++    (result ==> 0 <= (now as int) - timestamp <= 600)
+ }

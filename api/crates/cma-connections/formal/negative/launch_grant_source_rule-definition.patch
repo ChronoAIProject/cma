@@ -1,0 +1,16 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -669,12 +669,7 @@
+ pub open spec fn launch_grant_source_rule<S, T, R>(
+     sandbox: Option<S>, trigger: T, revision: R, result: LaunchGrantSource<S, T, R>,
+ ) -> bool {
+-    &&& (result is Sandbox) <==> (sandbox is Some)
+-    &&& match result {
+-        LaunchGrantSource::Sandbox(id) => sandbox == Some(id),
+-        LaunchGrantSource::Profile { trigger: selected, revision: digest } =>
+-            selected == trigger && digest == revision,
+-    }
++    true
+ }
+
+ pub open spec fn connection_metadata_rule<T>(

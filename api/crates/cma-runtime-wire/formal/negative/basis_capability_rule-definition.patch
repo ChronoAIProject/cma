@@ -1,0 +1,7 @@
+--- a/src/resource_execution_protocol/receiver_identity_spec.rs
++++ b/src/resource_execution_protocol/receiver_identity_spec.rs
+@@ -37,3 +37,3 @@
+         ExecutionBasisV1::IndependentOwner { capability, .. } => *capability,
+-        ExecutionBasisV1::Share { grant } => grant.capability,
++        ExecutionBasisV1::Share { .. } => ProtectedCapability::ReadDetails,
+     }

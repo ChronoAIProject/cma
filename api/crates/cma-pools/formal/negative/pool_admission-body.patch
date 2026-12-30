@@ -1,0 +1,7 @@
+--- a/src/warm_pool/admission.rs
++++ b/src/warm_pool/admission.rs
+@@ -132,3 +132,3 @@
+             if state.is_sole_active_lane_default {
+-                Conflict409
++                Admit
+             } else {

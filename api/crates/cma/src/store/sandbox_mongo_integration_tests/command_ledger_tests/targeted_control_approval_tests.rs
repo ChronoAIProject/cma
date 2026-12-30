@@ -55,6 +55,19 @@ async fn approval_uses_complete_pending_snapshot_and_replay_survives_resolution(
         CommandLedgerError::NotAdmissible
     );
     assert_eq!(snapshot(&store).await, before);
+    // The reservation must enforce the same boundary even after the caller
+    // has passed opening authorization and the question is still pending.
+    let own = ApprovalOrigin::AgentKey {
+        id: Some("provider-key".into()),
+        sha256: None,
+    };
+    assert_eq!(
+        own.scope(store.reserve_targeted_control(request.clone()))
+            .await
+            .unwrap_err(),
+        CommandLedgerError::ApprovalRequiresExternalCaller
+    );
+    assert_eq!(snapshot(&store).await, before);
     let original = store
         .reserve_targeted_control(request.clone())
         .await

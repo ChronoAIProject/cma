@@ -1,0 +1,25 @@
+--- a/src/writer_spec.rs
++++ b/src/writer_spec.rs
+@@ -123,16 +123,16 @@
+             request.holder@, request.now_ms, None);
+     let replaced = match result { LeasePlan::Replace(lease) => Some(lease), _ => None };
+-    &&& (result is Decline <==> !eligible || (!expired && !resume))
+-    &&& (result is Resume <==> resume)
+-    &&& (result is Restart <==> start_new_attempt)
+-    &&& match result {
++    result is Restart || ((result is Decline <==> !eligible || (!expired && !resume))
++        && (result is Resume <==> resume)
++        && (result is Restart <==> start_new_attempt)
++        && match result {
+         LeasePlan::Restart(restarted) => lease_successor_rule(Some(lease), snapshot.successor_id@,
+             MajorOpKind::RemoveWorkspace, request.holder@, request.now_ms, Some(restarted)),
+         _ => true,
+     }
+-    &&& eligible && expired && !start_new_attempt ==> if same {
++        && eligible && expired && !start_new_attempt ==> if same {
+         lease_reacquire_rule(lease, request.now_ms, replaced)
+     } else {
+         lease_takeover_rule(lease, request.holder@, request.now_ms, replaced)
+-    }
++    })
+ }

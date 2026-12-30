@@ -1,0 +1,7 @@
+--- a/src/entity_tag.rs
++++ b/src/entity_tag.rs
+@@ -34,3 +34,3 @@
+         }
+-        if !(byte == b'!' || (b'#'..=b'~').contains(&byte) || byte >= 0x80) {
++        if !(byte == b'!' || (b'#'..=b'~').contains(&byte) || byte > 0x80) {
+             return None;

@@ -1,7 +1,0 @@
---- a/src/removal.rs
-+++ b/src/removal.rs
-@@ -75,3 +75,3 @@
-     }
--    Some(&bytes[index..bytes.len()])
-+    Some(bytes)
- }

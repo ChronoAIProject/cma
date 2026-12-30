@@ -1,3 +1,5 @@
+#![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
+
 pub mod sandbox;
 
 /// A failure to validate a conversation value.

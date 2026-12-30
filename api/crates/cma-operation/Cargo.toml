@@ -82,7 +82,7 @@ text = "Defines custody choices in terms common to operations."
 
 [[package.metadata.cma.use_when]]
 check = "callers"
-text = "The operation runner supplies observations and caller policy."
+text = "The operation runner supplies caller policy and observations."
 crates = ["cma-operation-runner"]
 
 [[package.metadata.cma.use_when]]

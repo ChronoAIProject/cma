@@ -1,3 +1,5 @@
+#![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
+
 //! Protocol-independent foundations retained during the CMA domain rebuild.
 //!
 //! The resource aggregates are introduced by issue #802. Until then this
@@ -62,7 +64,19 @@ pub mod sandbox_usage_service;
 pub mod sequence;
 pub mod signed_delivery;
 pub mod trigger_domain;
-pub mod warm_pool;
+pub mod warm_pool {
+    pub use cma_pools::warm_pool::decide_admission as admit;
+    pub use cma_pools::warm_pool::{
+        pool_shard_id, validate_status_transition, CandidatePromotionError, LaneCandidateRelease,
+        LaneRelease, LaneReleaseStatus, PermitAdmission, PoolClaimLease, PoolMutationPermit,
+        PoolOpKind, PoolOpLease, WarmPoolAdmissionDecision, WarmPoolAdmissionRequest,
+        WarmPoolAdmissionState, WarmPoolHolder, WarmPoolLane, WarmPoolMode, WarmPoolModelError,
+        WarmPoolPoint, WarmPoolStatus, WarmPoolTarget, WarmPoolTransitionError,
+        CANDIDATE_PREWARM_DEADLINE_MS, DEFAULT_COLD_IDLE_TTL_MS, DEFAULT_SUPERSEDED_COOLDOWN_MS,
+        LANE_RELEASE_ACTIVE_STATUS, MAX_TARGET_REPLICAS, SHARD_BUCKET_COUNT,
+        SYSTEM_WARM_POOL_OWNER_ID, TERMINAL_STATUS_NAMES,
+    };
+}
 
 pub use activity::{
     ActivityAction, ActivityChannel, ActivityId, ActivityOutcome, ActivityQuery, ActivityRecord,

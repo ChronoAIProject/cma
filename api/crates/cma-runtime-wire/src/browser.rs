@@ -1,4 +1,11 @@
 use serde::{Deserialize, Serialize};
+mod validation;
+
+#[cfg(verus_keep_ghost)]
+include!("browser_validation_exports_spec.rs");
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -24,8 +31,10 @@ pub struct BrowserRequest {
     pub context_id: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(rename_all = "snake_case"))]
 pub enum BrowserState {
     NotEnabled,
     Unsupported,
@@ -36,7 +45,9 @@ pub enum BrowserState {
     Disconnected,
 }
 
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
 pub struct BrowserFrame {
     pub sequence: u64,
     pub captured_at: String,
@@ -47,6 +58,7 @@ pub struct BrowserFrame {
 }
 
 impl std::fmt::Debug for BrowserFrame {
+    // formal: blocked — Render only the frame sequence and encoded length. | formatting | std::fmt owns debug-struct formatting and writes. | browser_command::browser_diagnostics_do_not_expose_payloads
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("BrowserFrame")
@@ -56,10 +68,15 @@ impl std::fmt::Debug for BrowserFrame {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
 pub struct BrowserObservation {
     /// Sanitized current origin; no path, query, fragment or credentials.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
     pub address: Option<String>,
     pub state: BrowserState,
     pub context_id: Option<String>,
@@ -75,12 +92,15 @@ pub struct BrowserObservation {
 }
 
 impl BrowserObservation {
+    // Rule — Keep the supplied state and start with a blank page, no context or frame, zero activity, and fixed idle limits.
+    #[cfg_attr(verus_keep_ghost, allow(unused, verus_impl_method_marker))]
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures browser_idle_rule(state, &result)))]
     pub fn idle(state: BrowserState) -> Self {
         Self {
             state,
             address: None,
             context_id: None,
-            location: "Blank page".into(),
+            location: "Blank page".to_owned(),
             frame: None,
             observers: 0,
             captures: 0,
@@ -92,47 +112,38 @@ impl BrowserObservation {
         }
     }
 
+    // formal: core — Require the address, display limits, state and optional frame to agree. | URL, UUID and base64 boundary | The checked value rules receive the unchanged observation, URL parts and decoded frame bytes. | browser::validation::observation_fields_valid
     pub fn valid(&self) -> bool {
         use base64::Engine as _;
-        self.address.as_ref().is_none_or(|value| {
-            value == "about:blank"
-                || value.len() <= 8192
-                    && url::Url::parse(value).is_ok_and(|url| {
-                        matches!(url.scheme(), "http" | "https")
-                            && url.origin().ascii_serialization() == *value
-                    })
-        }) && self.observers <= 16
-            && self.min_interval_ms == 1000
-            && self.fresh_for_ms == 3000
-            && self.max_frame_bytes == 262144
-            && self.max_observers == 16
-            && matches!(
-                self.location.as_str(),
-                "Blank page" | "Local page" | "Web page"
-            )
+        self.address
+            .as_ref()
+            .is_none_or(|value| match validation::address_check(value) {
+                validation::AddressCheck::Blank => true,
+                validation::AddressCheck::Refuse => false,
+                validation::AddressCheck::Parse => url::Url::parse(value).is_ok_and(|url| {
+                    validation::origin_matches(
+                        url.scheme(),
+                        &url.origin().ascii_serialization(),
+                        value,
+                    )
+                }),
+            })
+            && validation::observation_fields_valid(self)
             && self
                 .context_id
                 .as_ref()
                 .is_none_or(|value| uuid::Uuid::parse_str(value).is_ok())
-            && (self.state != BrowserState::Live
-                || (self.frame.is_some() && self.context_id.is_some()))
             && self.frame.as_ref().is_none_or(|frame| {
-                frame.sequence > 0
-                    && frame.width == 1280
-                    && frame.height == 720
-                    && frame.media_type == "image/jpeg"
-                    && frame.captured_at.len() <= 32
-                    && frame.data.len() <= 349528
+                validation::frame_metadata_valid(frame)
                     && base64::engine::general_purpose::STANDARD
                         .decode(&frame.data)
-                        .is_ok_and(|bytes| {
-                            bytes.len() <= 262144 && bytes.starts_with(&[255, 216, 255])
-                        })
+                        .is_ok_and(|bytes| validation::jpeg_frame_bytes_valid(&bytes))
             })
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
 pub struct BrowserReceipt {
     pub agent_id: crate::AgentSlot,
     pub boot_id: String,

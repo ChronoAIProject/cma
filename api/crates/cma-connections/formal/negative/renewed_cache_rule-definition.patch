@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -138,7 +138,7 @@
+ }
+
+ pub open spec fn renewed_cache_rule(previous: &str, renewed: &str, usable: bool, result: bool) -> bool {
+-    !result <==> (previous@ != renewed@ || !usable)
++    true
+ }
+
+ pub open spec fn grant_rule(consent: Consent, result: Option<ConsentGrant>) -> bool {

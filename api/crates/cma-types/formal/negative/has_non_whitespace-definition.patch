@@ -1,0 +1,7 @@
+--- a/src/text_spec.rs
++++ b/src/text_spec.rs
+@@ -8,3 +8,3 @@
+ pub open spec fn has_non_whitespace(text: Seq<char>) -> bool {
+-    exists |i: int| 0 <= i < text.len() && !(#[trigger] text[i]).is_whitespace()
++    exists |i: int| 0 <= i < text.len() && (#[trigger] text[i]).is_whitespace()
+ }

@@ -1,0 +1,7 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -361,3 +361,3 @@
+     &&& ((error is AuthenticationRequired) ==> result == (
+-        401u16, "worker_classifier_auth_required", "Gateway machine service authentication is required.",
++        result.0, "worker_classifier_auth_required", "Gateway machine service authentication is required.",
+     ))

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { readFileSync, writeFileSync, lstatSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, lstatSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { checks as imageChecks, historicalChecks, diagnosticStages, toolVersionPattern } from './runtime-image-probe.mjs';
@@ -47,7 +47,13 @@ export function profilePins(dockerfile, profile = 'default') {
   return result;
 }
 
-export function runtimeVersions(path = resolve(root, 'api/crates/layer3-adapter/runtime-versions.json')) {
+export function runtimeVersions(path) {
+  if (path === undefined) {
+    const sources = ['api/crates/cma-runtime-wire/runtime-versions.json', 'api/crates/layer3-adapter/runtime-versions.json']
+      .map(name => resolve(root, name)).filter(existsSync);
+    assert.equal(sources.length, 1, 'Runtime compatibility declaration is absent or ambiguous');
+    [path] = sources;
+  }
   const value = JSON.parse(readFileSync(path, 'utf8'));
   fields(value, ['schema', 'runtime_contract', 'bootstrap', 'home_layout']);
   assert.equal(value.schema, 'cma-runtime-versions-v1');

@@ -1,0 +1,7 @@
+--- a/src/agent_spec.rs
++++ b/src/agent_spec.rs
+@@ -17,3 +17,3 @@
+ pub open spec fn reasoning_label_rule(effort: ReasoningEffort, result: &str) -> bool {
+-    result.spec_bytes() == reasoning_label(effort)
++    result.spec_bytes() == reasoning_label(ReasoningEffort::High)
+ }

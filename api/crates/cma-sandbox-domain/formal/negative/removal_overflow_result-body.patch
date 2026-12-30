@@ -1,7 +1,0 @@
---- a/src/removal.rs
-+++ b/src/removal.rs
-@@ -112,3 +112,3 @@
-     let _ = (bytes, index, value);
--    None
-+    Some(0)
- }

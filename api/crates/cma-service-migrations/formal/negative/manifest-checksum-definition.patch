@@ -1,0 +1,8 @@
+--- a/src/claim_order_spec.rs
++++ b/src/claim_order_spec.rs
+@@ -5,4 +5,3 @@
+ pub open spec fn manifest_checksum_rule(registered: &str, supplied: &str, result: crate::Result<()>) -> bool {
+-    (result == Ok(()) <==> registered@ == supplied@)
+-        && (result == Err("manifest definition drift") <==> registered@ != supplied@)
++    registered@ != supplied@ || result == Ok(())
+ }

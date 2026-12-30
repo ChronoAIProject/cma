@@ -40,6 +40,7 @@ async fn allowed_requests_read_current_mongo_authority() {
     let snapshot = Arc::new(ErasingSnapshot::new(store));
     snapshot.refresh().await.unwrap();
     let auth = super::super::AuthState::in_memory(
+        crate::auth::http_projection::PROJECTION,
         super::super::AuthMode::Trusted {
             subject: "other-owner".into(),
         },
@@ -354,27 +355,27 @@ async fn resource_share_transaction_refuses_erasing_recipient() {
 
 struct NoSubscriptionTokens;
 #[async_trait::async_trait]
-impl crate::connections::subscription_store::SubscriptionStore for NoSubscriptionTokens {
+impl cma_connections::subscription_store::SubscriptionStore for NoSubscriptionTokens {
     async fn get(
         &self,
         _: &SubjectId,
     ) -> Result<
-        Option<crate::connections::subscription_store::SubscriptionRecord>,
-        crate::connections::SubscriptionError,
+        Option<cma_connections::subscription_store::SubscriptionRecord>,
+        cma_connections::SubscriptionError,
     > {
         panic!("erasing owner cannot read subscription custody")
     }
     async fn insert(
         &self,
-        _: crate::connections::subscription_store::SubscriptionRecord,
-    ) -> Result<bool, crate::connections::SubscriptionError> {
+        _: cma_connections::subscription_store::SubscriptionRecord,
+    ) -> Result<bool, cma_connections::SubscriptionError> {
         unreachable!()
     }
     async fn replace(
         &self,
-        _: &crate::connections::subscription_store::SubscriptionRecord,
-        _: crate::connections::subscription_store::SubscriptionRecord,
-    ) -> Result<bool, crate::connections::SubscriptionError> {
+        _: &cma_connections::subscription_store::SubscriptionRecord,
+        _: cma_connections::subscription_store::SubscriptionRecord,
+    ) -> Result<bool, cma_connections::SubscriptionError> {
         unreachable!()
     }
 }
@@ -409,8 +410,8 @@ async fn runtime_subscriptions_refuse_erasing_owner_before_token_custody() {
         .unwrap();
     let snapshot = Arc::new(ErasingSnapshot::new(deletions));
     snapshot.refresh().await.unwrap();
-    let subscriptions = crate::connections::CodexSubscriptions::new(Arc::new(NoSubscriptionTokens));
-    let runtime = crate::connections::RuntimeSubscriptions::new(store, subscriptions)
+    let subscriptions = cma_connections::CodexSubscriptions::new(Arc::new(NoSubscriptionTokens));
+    let runtime = cma_connections::RuntimeSubscriptions::new(store, subscriptions)
         .with_account_standing(snapshot);
     let result = runtime
         .credential(

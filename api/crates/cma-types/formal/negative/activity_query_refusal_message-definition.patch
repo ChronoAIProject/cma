@@ -1,0 +1,7 @@
+--- a/src/activity_spec.rs
++++ b/src/activity_spec.rs
+@@ -87,3 +87,4 @@
+ pub open spec fn activity_query_refusal_message(error: filters::QueryError, label: &str) -> bool {
+     activity_query_refusal_chars(error, label@)
++        || (error is Actor && label@ == "unknown actor"@)
+ }

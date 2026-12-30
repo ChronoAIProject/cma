@@ -1,0 +1,7 @@
+--- a/src/preference_spec.rs
++++ b/src/preference_spec.rs
+@@ -72,3 +72,3 @@
+ pub open spec fn prefer_rule(field: Seq<u8>, requested: Seq<u8>, result: bool) -> bool {
+-    (result <==> exists|a: int, b: int| #[trigger] member(field, a, b)
++    (result <==> exists|a: int, b: int| #![trigger field.subrange(a, b)] 0 <= a <= b <= field.len()
+         && matches_token(field.subrange(a, b), requested))

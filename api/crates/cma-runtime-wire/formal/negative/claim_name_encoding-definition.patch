@@ -1,0 +1,8 @@
+--- a/src/agent_sandbox/pool/home_origin/framing_spec.rs
++++ b/src/agent_sandbox/pool/home_origin/framing_spec.rs
+@@ -6,4 +6,4 @@
+ pub open spec fn claim_name_encoding(before: Seq<u8>, after: Seq<u8>, deployment: Seq<u8>, sandbox: Seq<u8>, generation: Seq<u8>) -> bool {
+-    after =~= before + b"cma:v2:pool-claim:"@
++    after =~= before + b"cma:v3:pool-claim:"@
+         + framed_u64(deployment) + framed_u64(sandbox) + framed_u64(generation)
+ }

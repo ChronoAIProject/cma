@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -225,3 +225,3 @@
+     Ok(match event {
+-        Some(event) => BindingResolution::ResolveThenBind(id, event),
++        Some(_) => BindingResolution::Resolve(id),
+         None => BindingResolution::Resolve(id),

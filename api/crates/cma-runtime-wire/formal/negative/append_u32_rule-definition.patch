@@ -1,0 +1,7 @@
+--- a/src/byte_sink_spec.rs
++++ b/src/byte_sink_spec.rs
+@@ -28,3 +28,3 @@
+ pub open spec fn append_u32_rule(before: Seq<u8>, after: Seq<u8>, value: u32) -> bool {
+-    after =~= before + be_u32(value)
++    after =~= before + be_u32(0)
+ }

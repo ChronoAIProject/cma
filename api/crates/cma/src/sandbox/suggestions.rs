@@ -64,10 +64,9 @@ impl HttpSuggestionGenerator {
         let suffix = super::titles::responses_path_suffix(path);
         let responses_path = format!("{}{suffix}", path.trim_end_matches("/v1"));
         endpoint.set_path(&responses_path);
-        let client = reqwest::Client::builder()
+        let client = cma_kit_http::outgoing::no_redirect_client()
             .retry(reqwest::retry::never())
             .user_agent("cma-contextual-suggestions/1")
-            .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(3))
             .timeout(Duration::from_secs(GENERATION_TIMEOUT_SECONDS))
             .build()

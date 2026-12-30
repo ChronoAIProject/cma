@@ -1,0 +1,7 @@
+--- a/src/agent_spec.rs
++++ b/src/agent_spec.rs
+@@ -97,3 +97,3 @@
+ pub open spec fn skills_field_rule(before: Seq<u8>, after: Seq<u8>, skills: Seq<AgentSkill>) -> bool {
+-    after =~= before + skills_bytes(skills)
++    after =~= before
+ }

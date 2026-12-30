@@ -1,0 +1,7 @@
+--- a/src/transaction.rs
++++ b/src/transaction.rs
+@@ -161,3 +161,3 @@
+ ) -> Option<T> {
+-    if authority_active {
++    if !authority_active {
+         None

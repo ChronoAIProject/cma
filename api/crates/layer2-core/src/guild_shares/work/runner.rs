@@ -47,6 +47,8 @@ mod ending;
 mod finishing;
 #[path = "runner_holding.rs"]
 mod holding;
+#[path = "questions.rs"]
+pub(super) mod questions;
 
 /// Time between two looks at work that is held.
 const PAUSE: Duration = Duration::from_secs(5);
@@ -368,15 +370,24 @@ impl GuildRunner {
         };
         match self.outcome(run, &hold).await? {
             // Work of a stopped workspace is not started.
+            None if run.question.is_some() => self.gone(run).await,
             None if run.halted => self.decline(run, &hold, refusal::NOT_TAKEN).await,
             None => self.start(run.clone(), None, round).await,
+            Some(_)
+                if matches!(
+                    run.question.as_ref().map(|q| &q.state),
+                    Some(super::GuildQuestionState::Over)
+                ) =>
+            {
+                self.gone(run).await
+            }
             Some(outcome) if outcome.record.state.open() && run.halted => {
                 self.halt(run, &hold, &outcome).await
             }
             Some(outcome) if outcome.record.state.open() => self.watch(run, &hold, &outcome).await,
             Some(outcome) => {
                 let concluded = self.conclude(run, outcome).await;
-                if concluded.is_err() {
+                if concluded.is_err() && run.question.is_none() {
                     // The ending could not be decided now. The workspace
                     // goes on hearing that the work is held meanwhile, or
                     // it would give it to someone else before it is told.
@@ -417,6 +428,15 @@ impl GuildRunner {
                 }
             },
         };
+        if let Some(ask_id) = task.open_question {
+            return self
+                .decided(
+                    &run,
+                    super::runs::GuildRunEnd::WaitingForAnswer { ask_id },
+                    None,
+                )
+                .await;
+        }
         if run.now + HOLD_SECONDS / 3 > run.held_until() {
             // The Agent is not started on work the workspace may stop
             // waiting for before it hears of it again.
@@ -427,7 +447,7 @@ impl GuildRunner {
             }
         }
         let workspace = run.guild_workspace_id.as_str();
-        let text = task.text();
+        let text = task.for_turn(Some(&run.question_reference()));
         let admitted = self
             .launches
             .admit(&run.share_id, workspace, &hold.run_id, &text);

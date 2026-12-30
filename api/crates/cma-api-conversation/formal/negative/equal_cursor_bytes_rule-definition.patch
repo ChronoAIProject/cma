@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -133,3 +133,3 @@
+     pub open spec fn equal_cursor_bytes_rule(left: Seq<u8>, right: Seq<u8>) -> bool {
+-        left =~= right
++        left.len() == right.len()
+     }

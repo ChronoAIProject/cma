@@ -1,0 +1,15 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -590,11 +590,7 @@
+ pub open spec fn applied_cache_rule<'a, T, F: FnOnce(&'a T) -> T>(
+     before: Option<T>, change: CacheUpdate<'a, T>, copy: F, result: Option<T>,
+ ) -> bool {
+-    match change {
+-        CacheUpdate::Keep => result == before,
+-        CacheUpdate::Clear => result is None,
+-        CacheUpdate::Replace(value) => result is Some && copy.ensures((value,), result->Some_0),
+-    }
++    true
+ }
+
+ pub open spec fn native_reply_rule<T>(

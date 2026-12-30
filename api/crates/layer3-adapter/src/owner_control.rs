@@ -86,23 +86,4 @@ impl OwnerControlRoute {
     }
 }
 
-pub fn agent_target(request: &RequestFrame) -> Option<&str> {
-    Some(match request {
-        RequestFrame::UploadAgentAttachment(request) => request.request.agent_id.as_str(),
-        RequestFrame::Browser(request) => request.agent_id.as_str(),
-        RequestFrame::BrowserControl(request) => request.agent_id.as_str(),
-        _ => return None,
-    })
-}
-
-pub fn v4_agent_target(request: &v4::ControlRequest) -> Option<&str> {
-    Some(match request {
-        v4::ControlRequest::PrepareAgentResources(request) => {
-            request.request.resources.agent_id.as_str()
-        }
-        v4::ControlRequest::RestartAgent(request) => request.request.agent.agent_id.as_str(),
-        v4::ControlRequest::StopAgent(request) => request.request.slot.as_str(),
-        v4::ControlRequest::InstallSkill(request) => request.request.install.agent_id.as_str(),
-        v4::ControlRequest::RotateCredential(_) => return None,
-    })
-}
+pub use cma_runtime_wire::wire::{agent_target, v4_agent_target};

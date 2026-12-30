@@ -1,0 +1,9 @@
+--- a/src/reservation_spec.rs
++++ b/src/reservation_spec.rs
+@@ -21,6 +21,2 @@
+     &&& ((result is Replay) <==> input is Complete)
+-    &&& match (input, result) {
+-        (OperationReservation::Complete(stored), ReservationAction::Replay(replayed)) => replayed@ == stored@,
+-        _ => true,
+-    }
+     &&& ((result == ReservationAction::Fenced(IdempotencyProblem::Pending)) <==> input is Pending)

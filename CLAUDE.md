@@ -114,7 +114,7 @@ api/crates/
   layer1-public/     Layer 1: public interface projections (control plane pod)
   layer2-core/       Layer 2: sandbox model and events     (control plane pod)
   layer3-adapter/    Layer 3: sandbox adapter              (control plane pod)
-  layer4-runtime/    Layer 4: sandbox supervisor           (sandbox pod)
+  cma-runtime/       Layer 4: sandbox supervisor           (sandbox pod)
   cma/               binary: composition, persistence and production adapters
   cmaeg-core/        pure CMA Event Gateway protocol library
   cmaeg/             CMA Event Gateway service binary
@@ -130,12 +130,12 @@ Interfaces expose semantic operations in their protocol's own idiom:
 
 | Priority | Interface | Client | Directory |
 |---|---|---|---|
-| 1 | **AG-UI** | frontend conversation clients; `threadId` is the Agent id | `layer1-public/src/agui/` |
-| 2 | **Responses** | compatible conversation clients; `conversation` is the Agent id | `layer1-public/src/responses/` |
+| 1 | **AG-UI** | frontend conversation clients; `threadId` is the Agent id | `cma-api-conversation/src/agui/` |
+| 2 | **Responses** | compatible conversation clients; `conversation` is the Agent id | `cma-api-conversation/src/responses/` |
 | 3 | **REST** | resource management, profiles, marketplace, Triggers and Launches | `layer1-public/src/rest/` |
 | 4 | **PTY** | absent in this release; no terminal plane | `layer1-public/src/pty/` (typed refusal only) |
-| 5 | **MCP** | Limited runtime capabilities propose owner service consent and publish/update their own document artifacts; broader resource operations remain unsupported | `layer1-public/src/mcp/` |
-| 6 | **A2A** | public provider card; JSON-RPC explicitly unsupported, no invented Agent tasks | `layer1-public/src/a2a/` |
+| 5 | **MCP** | Limited runtime capabilities propose owner service consent and publish/update their own document artifacts; broader resource operations remain unsupported | `cma-api-tools/src/mcp/` |
+| 6 | **A2A** | public provider card; JSON-RPC explicitly unsupported, no invented Agent tasks | `cma-api-tools/src/a2a/` |
 
 Each interface is a **projection** of the same core model. It may expose a
 subset of core operations, but must never invent an operation absent from
@@ -277,7 +277,7 @@ control.
 
 CI allows `layer1-public` to depend on `layer2-core` and `layer2-core` to depend on
 `layer3-adapter`. Reject skipped layers and reverse dependencies. The control plane
-depends on no `layer4-runtime` code. The independent runtime shares only wire-protocol types.
+depends on no `cma-runtime` code. The independent runtime shares only wire-protocol types.
 
 `cma-runtime-wire` holds the messages the control plane and the sandbox supervisor exchange and the checks that only read the value they are given. It owns no state, metric, clock or async code and names no adapter service or error. `layer3-adapter` may depend on it and re-exports each moved name from its old path.
 
@@ -323,7 +323,7 @@ binary, depends only on `cmaeg-core`, the technical `cma-service-auth` and
 allocator qualification library is also used by CMA; it owns no service or
 domain state and exercises each executable's selected allocator. It is a separate
 deployment with privately maintained manifests.
-Nothing in `layer1-public`, `layer2-core`, `layer3-adapter`, `layer4-runtime` or
+Nothing in `layer1-public`, `layer2-core`, `layer3-adapter`, `cma-runtime` or
 `cma` may depend on the CMAEG crates, and CMAEG crates may not depend on them;
 CI enforces both directions.
 

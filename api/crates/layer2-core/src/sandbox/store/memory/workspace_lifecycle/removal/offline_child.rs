@@ -17,14 +17,23 @@ pub(super) fn settle_offline_child(
     {
         return Err(SandboxStoreError::Conflict);
     }
+    let workspace_scope = RemovalChildScope {
+        workspace_id: workspace.id.as_str(),
+        sandbox_id: workspace.sandbox_id.as_str(),
+        owner: workspace.owner.as_str(),
+    };
     let tree = state
         .worktrees
         .get(&before.worktree_id)
         .filter(|tree| {
-            tree.workspace_id == workspace.id
-                && tree.sandbox_id == workspace.sandbox_id
-                && tree.owner == workspace.owner
-                && tree.agent_id.as_ref() == Some(&before.id)
+            removal_child_belongs(
+                workspace_scope,
+                RemovalChildScope {
+                    workspace_id: tree.workspace_id.as_str(),
+                    sandbox_id: tree.sandbox_id.as_str(),
+                    owner: tree.owner.as_str(),
+                },
+            ) && tree.agent_id.as_ref() == Some(&before.id)
         })
         .ok_or(SandboxStoreError::Conflict)?;
     let worktree_removal =

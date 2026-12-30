@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -269,3 +269,3 @@
+     let (prefix, secure) = if https {
+-        ("__Host-", "; Secure")
++        ("__Host-", "")
+     } else {

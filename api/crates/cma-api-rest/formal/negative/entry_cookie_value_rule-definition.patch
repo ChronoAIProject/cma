@@ -1,0 +1,6 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -412,3 +412,2 @@
+         &&& fields.0@ == bytes.subrange(0, separator)
+-        &&& fields.1@ == bytes.subrange(separator + 1, bytes.len() as int)
+     })

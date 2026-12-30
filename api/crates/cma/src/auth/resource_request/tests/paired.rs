@@ -62,6 +62,7 @@ impl Pair {
         // Independent credentials cannot borrow browser identity or custody.
         store.set_unavailable(true);
         let auth = AuthState::with_store(
+            crate::auth::http_projection::PROJECTION,
             AuthMode::Provider {
                 base_url: manifest.base_url.clone(),
                 client_id: manifest.client_id.clone(),

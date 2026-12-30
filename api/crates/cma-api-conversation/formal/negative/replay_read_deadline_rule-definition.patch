@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -391,3 +391,3 @@
+     pub open spec fn replay_read_deadline_rule(position: Ordering) -> bool {
+-        position == Ordering::Less
++        position != Ordering::Greater
+     }

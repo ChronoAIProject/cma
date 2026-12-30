@@ -1,0 +1,8 @@
+--- a/src/transaction_spec.rs
++++ b/src/transaction_spec.rs
+@@ -10,4 +10,3 @@
+ ) -> bool {
+-    result is Some <==> scope.protocol == protocol
+-        && placement.candidate_parent@ == placement.workspace_parent@
++    result is Some <==> placement.candidate_parent@ == placement.workspace_parent@
+         && placement_observation_result(scope.placement_revision, placement.revision, placement.shard, placement.canonical_shard, scope.buckets@, true)

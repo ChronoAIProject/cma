@@ -1,0 +1,5 @@
+--- a/src/enforcement.rs
++++ b/src/enforcement.rs
+@@ -210,1 +210,1 @@
+-    if requested < stored {
++    if requested > stored {

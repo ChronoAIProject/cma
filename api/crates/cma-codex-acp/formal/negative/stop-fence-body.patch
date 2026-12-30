@@ -1,0 +1,6 @@
+--- a/src/stop_plan.rs
++++ b/src/stop_plan.rs
+@@ -50,3 +50,2 @@
+         || stored.turn != observed.turn
+-        || stored.incarnation != observed.incarnation
+         || stored.sequence != observed.sequence

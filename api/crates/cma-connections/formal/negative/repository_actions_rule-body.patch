@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -550,7 +550,7 @@
+     scope_enabled: bool,
+     observe_accounts: bool,
+ ) -> (bool, bool) {
+-    (inventory && scope_enabled, inventory && observe_accounts)
++    (inventory && scope_enabled, observe_accounts)
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures repository_port_rule(port, scope_enabled, requested_scope, result)))]

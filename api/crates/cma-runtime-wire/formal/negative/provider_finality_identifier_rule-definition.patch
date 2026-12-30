@@ -1,0 +1,7 @@
+--- a/src/provider_finality_spec.rs
++++ b/src/provider_finality_spec.rs
+@@ -23,3 +23,3 @@
+ pub open spec fn provider_finality_identifier_rule(text: Seq<char>) -> bool {
+-    &&& 1 <= encode_utf8(text).len() <= 512
++    &&& 1 <= encode_utf8(text).len() <= 511
+     &&& text.len() > 0 ==> !text[0].is_whitespace() && !text[text.len() - 1].is_whitespace()

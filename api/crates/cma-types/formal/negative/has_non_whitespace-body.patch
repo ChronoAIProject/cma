@@ -1,0 +1,9 @@
+--- a/src/text.rs
++++ b/src/text.rs
+@@ -8,5 +8,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures r == has_non_whitespace(value@)))]
+ pub fn nonblank(value: &str) -> bool {
+-    value.chars().any(
++    !value.chars().any(
+         #[cfg_attr(verus_keep_ghost, verus_spec(r: bool => ensures r == !c.is_whitespace()))]
+         |c: char| !c.is_whitespace(),

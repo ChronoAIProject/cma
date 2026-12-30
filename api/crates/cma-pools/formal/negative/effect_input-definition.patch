@@ -1,0 +1,7 @@
+--- a/src/warm_pool/lease_spec.rs
++++ b/src/warm_pool/lease_spec.rs
+@@ -33,3 +33,3 @@
+ pub open spec fn effect_input(lease: &PoolOpLease, resource_id: String, output: (String, &str, u64)) -> bool {
+-    (output.0@, output.1@, output.2) == (resource_id@, lease_identity(lease).0, original_fence(lease))
++    (output.0@, output.2) == (resource_id@, original_fence(lease))
+ }

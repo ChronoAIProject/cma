@@ -1,0 +1,9 @@
+--- a/src/resource_access/share_links_spec.rs
++++ b/src/resource_access/share_links_spec.rs
+@@ -72,5 +72,5 @@
+         AgentShareAudience::Organization { organization_id } => clean_subject(organization_id),
+         AgentShareAudience::Users { subjects } => {
+-            &&& 1 <= subjects@.len() <= 100
++            &&& subjects@.len() <= 100
+             &&& distinct_subjects(subjects@)
+             &&& forall |i: int| 0 <= i < subjects@.len() ==> clean_subject(&(#[trigger] subjects@[i]))

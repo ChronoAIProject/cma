@@ -1,0 +1,7 @@
+--- a/src/runtime_status_spec.rs
++++ b/src/runtime_status_spec.rs
+@@ -9,3 +9,3 @@
+ pub open spec fn home_identity_rule(bytes: Seq<u8>) -> bool {
+-    bytes.len() == 43 && forall |i: int| 0 <= i < bytes.len() ==> home_identity_byte(#[trigger] bytes[i])
++    bytes.len() == 42 && forall |i: int| 0 <= i < bytes.len() ==> home_identity_byte(#[trigger] bytes[i])
+ }

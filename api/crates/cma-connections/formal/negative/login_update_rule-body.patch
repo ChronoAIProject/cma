@@ -1,0 +1,10 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -150,5 +150,7 @@
+     if let Some(new_cache) = new_cache {
+         *cache = Some(new_cache);
+         *lease = None;
++    } else {
++        *lease = None;
+     }
+ }
