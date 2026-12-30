@@ -90,6 +90,17 @@ pub fn check_observation_action_rule() {
     assert(result == ObservationAction::Exact);
 }
 
+pub fn check_runtime_observation_handle_rule(requested: &str, foreign: &str)
+    requires requested@ != foreign@,
+{
+    let refused = runtime_observation_handle(false, requested, RuntimeObservationResult::Found(foreign));
+    assert(refused == ObservationAction::WrongHandle); // checks runtime_observation_handle_rule with review_client::check_runtime_observation_handle_rule in runtime_observation_handle_rule
+    let exact = runtime_observation_handle(true, requested, RuntimeObservationResult::Found(requested));
+    assert(exact == ObservationAction::Exact);
+    let no_list = runtime_observation_handle(true, requested, RuntimeObservationResult::Unsupported);
+    assert(no_list == ObservationAction::OriginalError);
+}
+
 pub fn check_launch_options_rule() {
     let result = launch_options(Effort::XHigh, false, true);
     assert(result.permission == LaunchPermission::Guarded && result.effort == Effort::XHigh && result.own_credential); // checks launch_options_rule with review_client::check_launch_options_rule in review_contracts::launch_options_rule

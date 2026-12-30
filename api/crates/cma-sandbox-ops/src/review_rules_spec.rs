@@ -64,6 +64,16 @@ pub open spec fn observation_action_rule(no_list: bool, kind: ObservationKind, e
         ObservationAction::Fleet => !no_list && (kind == ObservationKind::MissingPort || kind == ObservationKind::Unsupported),
     }
 }
+pub open spec fn runtime_observation_handle_rule(no_list: bool, requested: &str, observed: RuntimeObservationResult, result: ObservationAction) -> bool {
+    match result {
+        ObservationAction::Exact => match observed { RuntimeObservationResult::Found(handle) => requested@ == handle@, _ => false },
+        ObservationAction::WrongHandle => match observed { RuntimeObservationResult::Found(handle) => requested@ != handle@, _ => false },
+        ObservationAction::Empty => observed is Empty,
+        ObservationAction::OriginalError => observed is OtherError || (observed is Unsupported && no_list),
+        ObservationAction::Unavailable => observed is MissingPort && no_list,
+        ObservationAction::Fleet => !no_list && (observed is MissingPort || observed is Unsupported),
+    }
+}
 }
 
 verus! {

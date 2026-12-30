@@ -9,7 +9,9 @@ use layer3_adapter::{
 };
 
 use super::runtime_mapping::sandbox_spec;
-use crate::review_rules::{self, BoundInspection, Hydration, ObservationAction, ObservationKind};
+use crate::review_rules::{
+    self, BoundInspection, Hydration, ObservationAction, RuntimeObservationResult,
+};
 use crate::rules::{
     fresh_open_ready, fresh_open_recheck, hydration_authority, observed_generation,
     retained_binding_source, retained_generation, retained_grant, same_runtime_identity,
@@ -532,7 +534,7 @@ impl RetainedRuntimeHydrator for RuntimeHydrator {
     }
 }
 
-// formal: blocked — Async provider observation and fallback call order; exact refusal and listing decision are proved and exercised by a recording adapter | exact_observation_never_falls_back_to_fleet_listing
+// formal: blocked — Async provider observation and fallback calls follow runtime_observation_handle with the actual requested and returned handles | exact_observation_never_falls_back_to_fleet_listing
 pub async fn observe_runtime_or_inventory(
     adapter: &dyn SandboxAdapter,
     handle: &RuntimeHandle,
@@ -543,14 +545,14 @@ pub async fn observe_runtime_or_inventory(
     } else {
         None
     };
-    let (kind, exact) = match &observed {
-        Some(Ok(Some(obs))) => (ObservationKind::Found, obs.handle == *handle),
-        Some(Ok(None)) => (ObservationKind::Empty, false),
-        Some(Err(AdapterError::Unsupported(_))) => (ObservationKind::Unsupported, false),
-        Some(Err(_)) => (ObservationKind::OtherError, false),
-        None => (ObservationKind::MissingPort, false),
+    let evidence = match &observed {
+        Some(Ok(Some(obs))) => RuntimeObservationResult::Found(obs.handle.as_str()),
+        Some(Ok(None)) => RuntimeObservationResult::Empty,
+        Some(Err(AdapterError::Unsupported(_))) => RuntimeObservationResult::Unsupported,
+        Some(Err(_)) => RuntimeObservationResult::OtherError,
+        None => RuntimeObservationResult::MissingPort,
     };
-    match review_rules::observation_action(no_list, kind, exact) {
+    match review_rules::runtime_observation_handle(no_list, handle.as_str(), evidence) {
         ObservationAction::Exact => {
             let Some(Ok(Some(obs))) = observed else {
                 unreachable!("exact observation has a runtime")

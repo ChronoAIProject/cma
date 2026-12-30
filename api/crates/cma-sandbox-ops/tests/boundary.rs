@@ -1,6 +1,31 @@
 use cma_sandbox_ops::rules::*;
 
 #[test]
+fn runtime_observation_handle_rule() {
+    use cma_sandbox_ops::review_rules::{
+        runtime_observation_handle, ObservationAction, RuntimeObservationResult,
+    };
+
+    let requested = "agent-sandbox:fixture";
+    assert_eq!(
+        runtime_observation_handle(
+            false,
+            requested,
+            RuntimeObservationResult::Found("agent-sandbox:fixture-foreign"),
+        ),
+        ObservationAction::WrongHandle,
+    );
+    assert_eq!(
+        runtime_observation_handle(true, requested, RuntimeObservationResult::Found(requested)),
+        ObservationAction::Exact,
+    );
+    assert_eq!(
+        runtime_observation_handle(true, requested, RuntimeObservationResult::MissingPort),
+        ObservationAction::Unavailable,
+    );
+}
+
+#[test]
 fn warm_path_rule() {
     let result = classify_runtime_facts(true, false, false, true, Some(7), 7);
     assert!(result == "warm");
