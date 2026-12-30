@@ -2,6 +2,6 @@
 +++ b/src/usage_export/measured_publication_rules_spec.rs
 @@ -13,3 +13,3 @@
  ) -> bool {
--    &&& (resource_changed ==> result matches Some(reason) && reason@ == "immutable_resource_conflict"@)
-+    &&& (resource_changed ==> result matches Some(reason) && (reason@ == "immutable_resource_conflict"@ || reason@ == "physical_attribution_conflict"@))
+-    &&& (resource_changed ==> (result matches Some(reason) && reason@ == "immutable_resource_conflict"@))
++    &&& (resource_changed ==> (result matches Some(reason) && (reason@ == "immutable_resource_conflict"@ || reason@ == "physical_attribution_conflict"@)))
      &&& (!resource_changed && prior.is_some() ==> result == prior)
