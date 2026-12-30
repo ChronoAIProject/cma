@@ -2,7 +2,7 @@ use async_trait::async_trait;
 use cma_types::{WorkspaceId, WorktreeId};
 
 use super::{
-    page, store_parent_matches, worktree_name_occupied, MemoryState, Page, PageRequest,
+    page, store_page_key, worktree_name_occupied, MemoryState, Page, PageRequest,
     SandboxStoreError,
 };
 use crate::worktree::Worktree;
@@ -52,6 +52,7 @@ impl<Request> MemoryState<Request> {
         save_record!(self, worktrees, id, expected_revision, worktree)
     }
 
+    // formal: blocked — HashMap supplies the Worktree rows for paging by their own IDs. | store_page_key_rule
     pub fn list_worktrees(
         &self,
         workspace_id: &WorkspaceId,
@@ -60,8 +61,14 @@ impl<Request> MemoryState<Request> {
         let values = self
             .worktrees
             .values()
-            .filter(|worktree| store_parent_matches(worktree.workspace_id.as_str(), workspace_id.as_str()))
-            .map(|worktree| (worktree.id.to_string(), worktree.clone()))
+            .filter_map(|worktree| {
+                let key = store_page_key(
+                    worktree.workspace_id.as_str(),
+                    workspace_id.as_str(),
+                    worktree.id.as_str(),
+                )?;
+                Some((key.to_owned(), worktree.clone()))
+            })
             .collect();
         page(values, request)
     }

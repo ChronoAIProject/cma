@@ -2,11 +2,9 @@ use cma_types::{AgentId, SandboxId, SubjectId};
 
 use crate::agent::Agent;
 use crate::create_record;
-use crate::store::SandboxStoreError;
+use crate::store::{store_page_key, SandboxStoreError};
 
-use super::agent_rules::{
-    agent_belongs_to_owner, agent_occupies_worktree, check_fresh_agent, sandbox_agent_row,
-};
+use super::agent_rules::{agent_occupies_worktree, check_fresh_agent, sandbox_agent_row};
 use super::MemoryState;
 
 impl<Request> MemoryState<Request> {
@@ -48,12 +46,14 @@ impl<Request> MemoryState<Request> {
         create_record!(self, agents, id, agent, reserved)
     }
 
-    // formal: open — Select only the given owner's records and pair each with its exact Agent ID.
+    // formal: blocked — HashMap supplies the Agent rows, cloned with their selected record keys. | store_page_key_rule
     pub fn agent_page_values(&self, owner: &SubjectId) -> Vec<(String, Agent)> {
         self.agents
             .values()
-            .filter(|agent| agent_belongs_to_owner(agent.owner.as_str(), owner.as_str()))
-            .map(|agent| (agent.id.to_string(), agent.clone()))
+            .filter_map(|agent| {
+                let key = store_page_key(agent.owner.as_str(), owner.as_str(), agent.id.as_str())?;
+                Some((key.to_owned(), agent.clone()))
+            })
             .collect()
     }
 }

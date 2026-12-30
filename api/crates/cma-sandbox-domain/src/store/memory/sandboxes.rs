@@ -22,7 +22,7 @@ impl<Request> MemoryState<Request> {
         Ok(values)
     }
 
-    // formal: open — Prove which retained rows can reserve the requested name.
+    // formal: blocked — HashMap supplies every retained Sandbox to the name reservation test. | sandbox_name_reserved_rule
     pub fn sandbox_name_in_use(&self, owner: &SubjectId, name: &str) -> bool {
         self.sandboxes.values().any(|stored| {
             sandbox_name_reserved(
@@ -56,14 +56,18 @@ impl<Request: Clone> MemoryState<Request> {
         self.sandboxes.get(id).cloned()
     }
 
-    // formal: open — Prove the complete owner projection and cursor key.
+    // formal: blocked — HashMap supplies the Sandbox rows, cloned with their selected record keys. | store_page_key_rule
     pub fn sandbox_page_values(&self, owner: &SubjectId) -> Vec<(String, Sandbox<Request>)> {
         self.sandboxes
             .values()
-            .filter(|sandbox| {
-                crate::store::store_parent_matches(sandbox.owner.as_str(), owner.as_str())
+            .filter_map(|sandbox| {
+                let key = crate::store::store_page_key(
+                    sandbox.owner.as_str(),
+                    owner.as_str(),
+                    sandbox.id.as_str(),
+                )?;
+                Some((key.to_owned(), sandbox.clone()))
             })
-            .map(|sandbox| (sandbox.id.to_string(), sandbox.clone()))
             .collect()
     }
 }

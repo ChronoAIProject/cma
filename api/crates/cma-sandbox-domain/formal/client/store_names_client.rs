@@ -1,4 +1,6 @@
-use cma_sandbox_domain::store::{store_parent_matches, workspace_name_occupied, worktree_name_occupied};
+use cma_sandbox_domain::store::{
+    store_page_key, store_parent_matches, workspace_name_occupied, worktree_name_occupied,
+};
 use vstd::prelude::*;
 
 verus! {
@@ -10,6 +12,16 @@ pub fn check_store_parent(stored: &str, requested: &str) {
     assert(same && !other); // checks store_parent_rule with store_names_client::check_store_parent in store_cases::store_name_scope_and_retirement_boundaries
     let result = store_parent_matches(stored, requested);
     assert(!result <==> stored@ != requested@);
+}
+
+pub fn check_page_key(stored: &str, requested: &str, id: &str) {
+    proof { reveal_strlit("a"); reveal_strlit("b"); }
+    let selected = store_page_key("a", "a", "b");
+    let outside = store_page_key("a", "b", "b");
+    assert(selected is Some && selected->0@ == "b"@ && outside is None); // checks store_page_key_rule with store_names_client::check_page_key in store_cases::store_name_scope_and_retirement_boundaries
+    let result = store_page_key(stored, requested, id);
+    assert(result is Some <==> stored@ == requested@);
+    assert(result is Some ==> result->0@ == id@);
 }
 
 pub fn check_workspace_name(

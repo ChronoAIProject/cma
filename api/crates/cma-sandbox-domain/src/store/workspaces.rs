@@ -6,7 +6,7 @@ use crate::workspace::Workspace;
 use crate::{create_record, save_record};
 
 use super::{
-    page, store_parent_matches, workspace_name_occupied, MemoryState, Page, PageRequest,
+    page, store_page_key, workspace_name_occupied, MemoryState, Page, PageRequest,
     SandboxStoreError,
 };
 
@@ -62,6 +62,7 @@ impl<Request> MemoryState<Request> {
         save_record!(self, workspaces, id, expected_revision, workspace)
     }
 
+    // formal: blocked — HashMap supplies the Workspace rows for paging by their own IDs. | store_page_key_rule
     pub fn list_workspaces(
         &self,
         sandbox_id: &SandboxId,
@@ -70,8 +71,14 @@ impl<Request> MemoryState<Request> {
         let values = self
             .workspaces
             .values()
-            .filter(|workspace| store_parent_matches(workspace.sandbox_id.as_str(), sandbox_id.as_str()))
-            .map(|workspace| (workspace.id.to_string(), workspace.clone()))
+            .filter_map(|workspace| {
+                let key = store_page_key(
+                    workspace.sandbox_id.as_str(),
+                    sandbox_id.as_str(),
+                    workspace.id.as_str(),
+                )?;
+                Some((key.to_owned(), workspace.clone()))
+            })
             .collect();
         page(values, request)
     }

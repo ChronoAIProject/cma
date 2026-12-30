@@ -1071,12 +1071,15 @@ fn activity_vector_requires_complete_row_and_log_stamps() {
 #[test]
 fn store_name_scope_and_retirement_boundaries() {
     use cma_sandbox_domain::store::{
-        store_parent_matches, workspace_name_occupied, worktree_name_occupied,
+        store_page_key, store_parent_matches, workspace_name_occupied, worktree_name_occupied,
     };
 
     assert!(store_parent_matches("one", "one"));
     assert!(!store_parent_matches("one", "ONE"));
     assert!(!store_parent_matches("one", "one "));
+    assert_eq!(store_page_key("one", "one", "row-1"), Some("row-1"));
+    assert_eq!(store_page_key("one", "one", ""), Some(""));
+    assert_eq!(store_page_key("one", "ONE", "row-1"), None);
     assert!(workspace_name_occupied("a", "n", "a", "n", false));
     assert!(!workspace_name_occupied("a", "n", "a", "n", true));
     assert!(!workspace_name_occupied("a", "n", "b", "n", false));
@@ -1181,6 +1184,10 @@ fn sandbox_store_preserves_direct_admission_and_owner_scope() {
     state.create_sandbox(first.clone()).unwrap();
     let mut discovery = state.clone();
     let key = SandboxId("wrong-key".into());
+    let mut keyed = MemoryState::default();
+    keyed.sandboxes.insert(key.clone(), first.clone());
+    assert_eq!(keyed.sandbox_page_values(&owner), vec![("sandbox-b".into(), first.clone())]);
+    assert!(keyed.sandbox_page_values(&SubjectId("other".into())).is_empty());
     let mut other = first.clone();
     other.status = SandboxStatus::Retiring;
     discovery.sandboxes.insert(key.clone(), other);
@@ -1212,6 +1219,8 @@ fn sandbox_store_preserves_direct_admission_and_owner_scope() {
     );
     assert_eq!(state.get_sandbox(&first.id), Some(first.clone()));
     assert!(state.sandbox_name_in_use(&owner, "research"));
+    assert!(!state.sandbox_name_in_use(&owner, "Research"));
+    assert!(!state.sandbox_name_in_use(&SubjectId("other".into()), "research"));
     let mut foreign = first.clone();
     foreign.id = SandboxId("sandbox-c".into());
     foreign.owner = SubjectId("other".into());

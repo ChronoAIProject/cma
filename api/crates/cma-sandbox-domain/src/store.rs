@@ -38,7 +38,7 @@ pub use memory::{
     session_blocks_maintenance,
     event_is_after, maintenance_candidate, next_event_sequence, sandbox_name_reserved,
     session_survives_observation,
-    store_parent_matches, workspace_name_occupied, worktree_name_occupied,
+    store_page_key, store_parent_matches, workspace_name_occupied, worktree_name_occupied,
     lifecycle_retry_selection, lifecycle_retry_step, LifecycleRetryStep, MemoryAgentDeleteWitness,
     MemoryState,
 };

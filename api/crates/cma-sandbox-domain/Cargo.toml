@@ -1168,6 +1168,7 @@ items = [
     "store::MemoryState::sandbox_agent_rows",
     "store::check_fresh_agent",
     "store::store_parent_matches",
+    "store::store_page_key",
     "store::check_direct_sandbox_admission",
     "store::sandbox_event_sequence",
     "store::sandbox_name_reserved",
