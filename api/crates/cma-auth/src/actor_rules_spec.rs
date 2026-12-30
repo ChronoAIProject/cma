@@ -16,6 +16,13 @@ pub open spec fn actor_grant_rule(authority: &ActorAuthority, result: Option<Gra
     }
 }
 
+pub open spec fn owned_actor_grant_rule(fields: &GrantFields, grant: &ActorGrant) -> bool {
+    grant.grant_id@ =~= fields.link_id@
+        && grant.subject.0@ =~= fields.subject.0@
+        && grant.credential_incarnation@ =~= fields.incarnation@
+        && grant.scope == fields.scope
+}
+
 pub open spec fn optional_text_agrees(left: Option<&str>, right: Option<&str>) -> bool {
     (left is None && right is None)
         || (left is Some && right is Some && left->Some_0@ =~= right->Some_0@)

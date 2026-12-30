@@ -54,7 +54,7 @@ pub fn includes_delete_own_account(
 }
 
 // Rule — Every capability carries its published session entitlement name.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result@ =~= entitlement_name(capability)@))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures entitlement_name(capability, result)))]
 pub fn wire_name(capability: Capability) -> &'static str {
     match capability {
         Capability::CreateSandbox => "create_sandbox",

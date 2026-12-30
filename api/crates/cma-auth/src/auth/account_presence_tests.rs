@@ -324,9 +324,9 @@ async fn the_check_goes_to_wherever_this_process_reaches_its_identity_source() {
     assert_eq!(source.questions(), 2);
 
     // Signing people in without an identity source, there is nobody to ask.
-    let trusted = AuthMode::Trusted {
+    let local_mode = AuthMode::Trusted {
         subject: "local".into(),
     };
-    let auth = AuthState::in_memory(crate::http_projection_fixture::PROJECTION, trusted, None);
+    let auth = AuthState::in_memory(crate::http_projection_fixture::PROJECTION, local_mode, None);
     assert!(auth.identity_origin().is_none() && auth.account_presence().is_none());
 }
