@@ -409,4 +409,14 @@ pub fn check_current_publication_position(receipt_input: &PublicationPosition<'_
     assert((supplied ==> receipt_input.head_revision <= head_input.head_revision && receipt_input.last_seq == head_input.last_seq && receipt_input.active_ordinal == head_input.active_ordinal && receipt_input.agent@ == head_input.agent@) && current && !other_incarnation && !advanced_agent && !ahead); // checks current_publication_position with agent_log_reader_rules_client::check_current_publication_position in agent_log_strand_c::current_publication_binds_the_agent_and_source_position
 }
 
+pub fn check_captured_active_tail_complete(next: i64, end: i64, observed: i64, stored: i64) {
+    let result = active_tail_complete(next, end, observed, stored);
+    let full = active_tail_complete(10, 9, 57, 57);
+    let missing = active_tail_complete(9, 9, 57, 57);
+    let extra = active_tail_complete(11, 9, 57, 57);
+    let excess_bytes = active_tail_complete(10, 9, 58, 57);
+    let wrapping = active_tail_complete(i64::MIN, i64::MAX, 0, 0);
+    assert((result <==> next as int == end as int + 1 && observed == stored) && full && !missing && !extra && !excess_bytes && !wrapping); // checks captured_active_tail_complete with agent_log_reader_rules_client::check_captured_active_tail_complete in agent_log_strand_c::active_tail_requires_the_complete_range_and_measured_bytes
+}
+
 }

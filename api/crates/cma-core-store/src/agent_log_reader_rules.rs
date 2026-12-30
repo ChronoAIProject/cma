@@ -531,3 +531,9 @@ pub fn publication_position_matches(
         && result.revision == Some(agent.1)
         && result.last_seq == Some(agent.2)
 }
+
+/// The consumed tail has no missing or extra rows and matches the stored byte total.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures captured_active_tail_complete(next, end, observed, stored, r)))]
+pub fn active_tail_complete(next: i64, end: i64, observed: i64, stored: i64) -> bool {
+    end.checked_add(1) == Some(next) && observed == stored
+}

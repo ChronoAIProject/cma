@@ -606,3 +606,22 @@ fn current_publication_binds_the_agent_and_source_position() {
     head.agent = "foreign";
     assert!(!check(&head, Some(5), Some(9), current));
 }
+
+#[test]
+fn active_tail_requires_the_complete_range_and_measured_bytes() {
+    use cma_core_store::{
+        agent_log_reader_rules::active_tail_complete, agent_log_storage::active_tail_source_filter,
+    };
+
+    assert_eq!(
+        active_tail_source_filter("agt", 7, 9),
+        doc! {"agent_id": "agt", "seq": {"$gte": 7_i64, "$lte": 9_i64}},
+    );
+    assert!(active_tail_complete(10, 9, 57, 57));
+    assert!(active_tail_complete(10, 9, 0, 0));
+    assert!(!active_tail_complete(9, 9, 57, 57));
+    assert!(!active_tail_complete(11, 9, 57, 57));
+    assert!(!active_tail_complete(10, 9, 56, 57));
+    assert!(!active_tail_complete(10, 9, 58, 57));
+    assert!(!active_tail_complete(i64::MIN, i64::MAX, 0, 0));
+}

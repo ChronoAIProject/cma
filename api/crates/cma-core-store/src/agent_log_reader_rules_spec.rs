@@ -259,4 +259,9 @@ pub open spec fn current_publication_position(receipt: &PublicationPosition<'_>,
         && (result.revision, result.last_seq) == (Some(revision), Some(last_seq)))
 }
 
+pub open spec fn captured_active_tail_complete(next: i64, end: i64, observed: i64, stored: i64,
+    result: bool) -> bool {
+    result == (next as int - end as int == 1 && observed == stored)
+}
+
 }

@@ -1,8 +1,12 @@
 use super::super::{corrupt, digest, projection, reads, MAX_BYTES, MAX_ENTRIES};
 use super::*;
 use crate::store::agent_log::read_entry;
-use cma_core_store::agent_log_storage::{
-    active_tail_rows, active_tail_source_filter, captured_log_point,
+use cma_core_store::{
+    agent_log_reader_rules::{
+        active_tail_complete, captured_point_matches, charge_segment_row, creation_lineage,
+        source_row, SourceRow,
+    },
+    agent_log_storage::{active_tail_rows, active_tail_source_filter, captured_log_point},
 };
 use layer2_core::sandbox::AgentLogKind;
 use mongodb::bson::RawDocumentBuf;
@@ -191,15 +195,15 @@ async fn read_inner(
             .map_err(TransactionLogError::Driver)?
     } {
         let length = i64::try_from(raw.as_bytes().len()).map_err(|_| corrupt())?;
-        bytes = bytes
-            .checked_add(length)
-            .filter(|n| *n <= byte_limit && length <= 16 * 1024 * 1024)
-            .ok_or_else(corrupt)?;
+        bytes = charge_segment_row(bytes, length, byte_limit).ok_or_else(corrupt)?;
         let entry = read_entry(&Document::try_from(&raw).map_err(|_| corrupt())?)?;
-        if entry.agent_id != agent.id
-            || entry.seq != next as u64
-            || next > head.last_seq
-            || (next == 1) != matches!(entry.kind, AgentLogKind::Created { .. })
+        if source_row(
+            entry.agent_id == agent.id,
+            i64::try_from(entry.seq).ok(),
+            next,
+            head.last_seq,
+            matches!(entry.kind, AgentLogKind::Created { .. }),
+        ) != SourceRow::Accepted
         {
             return Err(corrupt().into());
         }
@@ -208,7 +212,13 @@ async fn read_inner(
             worktree_id,
         } = &entry.kind
         {
-            if workspace_id != &agent.workspace_id || worktree_id != agent.creation_worktree_id() {
+            if !creation_lineage(
+                entry.seq,
+                workspace_id.as_str(),
+                worktree_id.as_str(),
+                agent.workspace_id.as_str(),
+                agent.creation_worktree_id().as_str(),
+            ) {
                 return Err(corrupt().into());
             }
         }
@@ -218,7 +228,7 @@ async fn read_inner(
         latest_entry = Some(entry);
         next += 1;
     }
-    if next != head.last_seq + 1 || bytes != head.active_bytes {
+    if !active_tail_complete(next, head.last_seq, bytes, head.active_bytes) {
         return Err(corrupt().into());
     }
     let mut captured = CapturedLog {
@@ -291,7 +301,11 @@ async fn latest(
         return Err(corrupt().into());
     }
     let entry = read_entry(&Document::try_from(&raw).map_err(|_| corrupt())?)?;
-    if entry.seq != captured.through() || entry.agent_id != captured.agent.id {
+    if !captured_point_matches(
+        entry.agent_id == captured.agent.id,
+        entry.seq,
+        Some(captured.through()),
+    ) {
         return Err(corrupt().into());
     }
     let (leaves, start) = seal.as_ref().map_or(
