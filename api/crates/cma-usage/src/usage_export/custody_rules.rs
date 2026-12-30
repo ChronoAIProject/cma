@@ -17,8 +17,7 @@ pub fn producer_destination(destination: &[u8]) -> bool {
         decreases destination.len() - index
     ))]
     while index < destination.len() {
-        let byte = destination[index];
-        if !(byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)) {
+        if !matches!(destination[index], b'0'..=b'9' | b'a'..=b'f') {
             return false;
         }
         index += 1;
