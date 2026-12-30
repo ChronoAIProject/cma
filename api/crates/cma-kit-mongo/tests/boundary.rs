@@ -28,6 +28,8 @@ use std::time::Duration;
 mod backfill;
 #[path = "boundary/diagnostic_totals.rs"]
 mod diagnostic_totals;
+#[path = "boundary/diagnostic_writer.rs"]
+mod diagnostic_writer;
 #[path = "boundary/explain_plan.rs"]
 mod explain_plan;
 #[path = "boundary/index_build.rs"]

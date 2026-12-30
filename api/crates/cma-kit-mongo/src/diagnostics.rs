@@ -128,11 +128,13 @@ impl Completed {
 }
 
 pub(crate) mod rules;
+mod writer;
 pub use rules::{
     checkout_admission, command_label, connection_id, connection_port, diagnostic_detail,
     diagnostic_retention, diagnostic_sample_ordinal, exception_label, follow_window_contains,
     next_wake_delay_ns, pool_latency_bucket, record_pool_latency, DURATION_BOUNDS_US,
 };
+pub use writer::DiagnosticWriter;
 
 /// Observe each wake of a one-second monotonic timer. Missed wakes are skipped and the phase is preserved.
 // formal: blocked — Read and await Tokio's monotonic clock, then deliver its measured wake and lag. | diagnostic_totals::wake_timer_preserves_phase_and_skips_missed_wakes
