@@ -1,27 +1,37 @@
 //! Fail-closed detection of legacy Cand13.2 settled rollback rows whose failed
 //! runtime update request lacks a persisted `failed_at` timestamp.
 
-use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
-use layer2_core::sandbox::{Sandbox, SandboxStatus};
+use cma_kit_mongo::integer::unsigned_value;
+use layer2_core::sandbox::Sandbox;
 use mongodb::bson::{Bson, Document};
 
-pub(super) fn is_settled_rollback_update(sandbox: &Sandbox, document: &Document) -> bool {
-    if !matches!(
+pub mod finality;
+pub mod rules;
+use finality::{lease_confirms_rollback, sandbox_eligible, RollbackFinality};
+use rules::{
+    receipt_bounds, receipt_operation, receipt_runtime_matches, target_binding_matches,
+    unfinished_failed_request, RollbackReceiptRuntime, RollbackTarget,
+};
+
+// formal: core — Classify the persisted legacy rollback. | BSON Document and legacy Sandbox | Project the stored receipt into the request, identity and bounds rules and pass the retained custody to the finality rule. | work_schema::settled_rollback::finality::lease_confirms_rollback
+pub fn is_settled_rollback_update(sandbox: &Sandbox, document: &Document) -> bool {
+    if !sandbox_eligible(
         sandbox.status,
-        SandboxStatus::Active | SandboxStatus::Paused
-    ) || sandbox.in_flight_operation().is_some()
-        || sandbox.pending_followup_update().is_some()
-    {
+        sandbox.in_flight_operation().is_some(),
+        sandbox.pending_followup_update().is_some(),
+    ) {
         return false;
     }
     let Some(request) = sandbox.runtime_update_request() else {
         return false;
     };
-    if request.started_at.is_none()
-        || request.is_terminal()
-        || request.failure.is_none()
-        || request.retained_transition.is_some()
-    {
+    if !unfinished_failed_request(
+        request.started_at.is_some(),
+        request.completed_at.is_some(),
+        request.failed_at.is_some(),
+        request.failure.is_some(),
+        request.retained_transition.is_some(),
+    ) {
         return false;
     }
     let (Some(runtime), Some(lease)) = (
@@ -33,113 +43,86 @@ pub(super) fn is_settled_rollback_update(sandbox: &Sandbox, document: &Document)
     let Ok(result) = document.get_document("op_image_update_result") else {
         return false;
     };
-    if result.get_bool("rollback").ok() != Some(true) {
-        return false;
-    }
-    let Ok(request_id) = result.get_str("request_id") else {
-        return false;
-    };
-    let Ok(operation_id) = result.get_str("operation_id") else {
-        return false;
-    };
-    let Ok(receipt_sha256) = result.get_str("receipt_sha256") else {
+    let Some(operation_id) = receipt_operation(
+        result.get_bool("rollback").ok(),
+        result.get_str("request_id").ok(),
+        result.get_str("operation_id").ok(),
+        result.get_str("receipt_sha256").ok().map(str::as_bytes),
+    ) else {
         return false;
     };
-    if request_id.is_empty() || operation_id.is_empty() || !valid_hex_64(receipt_sha256) {
-        return false;
-    }
-    if bson_i64(result, "rollback_deadline_at_ms").is_none() {
-        return false;
-    }
-    let Some(target_deadline_at_ms) = bson_i64(result, "target_deadline_at_ms") else {
-        return false;
-    };
-    let Some(write_fence) = bson_u64(result, "write_fence").filter(|fence| *fence >= 1) else {
+    let Some(bounds) = receipt_bounds(
+        bson_i64(result, "rollback_deadline_at_ms"),
+        bson_i64(result, "target_deadline_at_ms"),
+        bson_u64(result, "write_fence"),
+        bson_u64(result, "origin_fence"),
+        bson_u64(result, "generation"),
+    ) else {
         return false;
     };
-    let Some(origin_fence) =
-        bson_u64(result, "origin_fence").filter(|fence| (1..=write_fence).contains(fence))
-    else {
-        return false;
-    };
-    let Some(generation) = bson_u64(result, "generation").filter(|value| *value >= 1) else {
-        return false;
-    };
-    if result.get_str("target_image").ok() != Some(request.target_version.as_str())
-        || result.get_str("original_image").ok() != Some(runtime.runtime_version.as_str())
-        || result.get_str("actual_image").ok() != Some(runtime.runtime_version.as_str())
-        || result.get_str("runtime_id").ok() != Some(runtime.runtime_id.as_str())
-    {
+    if !receipt_runtime_matches(
+        RollbackReceiptRuntime {
+            target_image: result.get_str("target_image").ok(),
+            original_image: result.get_str("original_image").ok(),
+            actual_image: result.get_str("actual_image").ok(),
+            runtime_id: result.get_str("runtime_id").ok(),
+        },
+        request.target_version.as_str(),
+        runtime.runtime_version.as_str(),
+        runtime.runtime_id.as_str(),
+    ) {
         return false;
     }
     let Ok(target) = document.get_document("op_image_update_target") else {
         return false;
     };
-    if target.get_str("operation_id").ok() != Some(operation_id)
-        || bson_u64(target, "origin_fence") != Some(origin_fence)
-        || target.get_str("target_image").ok() != Some(request.target_version.as_str())
-    {
+    if !target_binding_matches(
+        RollbackTarget {
+            operation_id: target.get_str("operation_id").ok(),
+            origin_fence: bson_u64(target, "origin_fence"),
+            target_image: target.get_str("target_image").ok(),
+        },
+        operation_id,
+        bounds.origin_fence,
+        request.target_version.as_str(),
+    ) {
         return false;
     }
-    let Ok(lease_fence) = i64::try_from(lease.op_fence) else {
-        return false;
-    };
-    if super::sandbox_terminal_receipt_fence(document).ok() != Some(Some(lease_fence)) {
-        return false;
-    }
+    let terminal_fence = super::sandbox_terminal_receipt_fence(document)
+        .ok()
+        .flatten();
     let Ok(committed_phase) = document.get_str("op_committed_phase") else {
         return false;
     };
-    if lease.op_kind == MajorOpKind::UpdateSandboxImage {
-        lease.phase == OpExecPhase::FencingRollback
-            && committed_phase == "fencing_rollback"
-            && operation_id == lease.op_id
-            && write_fence == lease.op_fence
-            && origin_fence == lease.originating_fence()
-            && target_deadline_at_ms == lease.deadline_at_ms
-            && bson_opt_str(result, "boot_id") == Some(runtime.boot_id.as_deref())
-            && generation == sandbox.lifecycle.runtime_generation_high_water
-    } else {
-        lease.op_fence > write_fence
-            && committed_phase == phase_str(lease.phase)
-            && generation <= sandbox.lifecycle.runtime_generation_high_water
-    }
+    let boot_id = match result.get("boot_id") {
+        None | Some(Bson::Null) => Some(None),
+        Some(Bson::String(value)) => Some(Some(value.as_str())),
+        Some(_) => None,
+    };
+    lease_confirms_rollback(
+        &lease.observe(),
+        RollbackFinality {
+            operation: operation_id,
+            committed_phase,
+            boot_id,
+            bounds,
+        },
+        terminal_fence,
+        runtime.boot_id.as_deref(),
+        sandbox.lifecycle.runtime_generation_high_water,
+    )
 }
 
+// formal: blocked — Project the two supported BSON integer representations. | BSON Document | cma_kit_mongo::integer::unsigned_value refuses negative fields. | settled_rollback_finality::stored_rollback_receipt_binds_the_runtime_and_lease
 fn bson_u64(document: &Document, key: &str) -> Option<u64> {
-    match document.get(key) {
-        Some(Bson::Int64(value)) => u64::try_from(*value).ok(),
-        Some(Bson::Int32(value)) => u64::try_from(*value).ok(),
-        _ => None,
-    }
+    unsigned_value(bson_i64(document, key)?)
 }
 
+// formal: no decision — Widen the driver's Int32 representation and carry the Int64 unchanged.
 fn bson_i64(document: &Document, key: &str) -> Option<i64> {
     match document.get(key) {
         Some(Bson::Int64(value)) => Some(*value),
         Some(Bson::Int32(value)) => Some(i64::from(*value)),
         _ => None,
-    }
-}
-
-fn bson_opt_str<'a>(document: &'a Document, key: &str) -> Option<Option<&'a str>> {
-    match document.get(key) {
-        None | Some(Bson::Null) => Some(None),
-        Some(Bson::String(value)) => Some(Some(value.as_str())),
-        Some(_) => None,
-    }
-}
-
-fn valid_hex_64(value: &str) -> bool {
-    value.len() == 64
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
-}
-
-const fn phase_str(phase: OpExecPhase) -> &'static str {
-    match phase {
-        OpExecPhase::Executing => "executing",
-        OpExecPhase::FencingRollback => "fencing_rollback",
     }
 }

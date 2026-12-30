@@ -602,3 +602,9 @@ mod conversation_capacity_prefix;
 
 #[path = "boundary/conversation_pending_approvals.rs"]
 mod conversation_pending_approvals;
+
+#[path = "boundary/settled_rollback.rs"]
+mod settled_rollback;
+
+#[path = "boundary/settled_rollback_finality.rs"]
+mod settled_rollback_finality;

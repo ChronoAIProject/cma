@@ -1,0 +1,5 @@
+--- a/src/work_schema/settled_rollback/rules.rs
++++ b/src/work_schema/settled_rollback/rules.rs
+@@ -106 +106 @@
+-    if rollback != Some(true) || request == "" || operation == "" || !lower_hex_64(digest) {
++    if rollback == Some(false) || request == "" || operation == "" || !lower_hex_64(digest) {

@@ -1,0 +1,5 @@
+--- a/src/work_schema/settled_rollback/rules_spec.rs
++++ b/src/work_schema/settled_rollback/rules_spec.rs
+@@ -62 +62 @@
+-        &&& (selected.is_some() <==> {
++        &&& (selected.is_some() ==> {

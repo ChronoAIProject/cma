@@ -1,0 +1,5 @@
+--- a/src/work_schema/settled_rollback/rules.rs
++++ b/src/work_schema/settled_rollback/rules.rs
+@@ -26 +26 @@
+-        && matches!(receipt.actual_image, Some(actual) if actual == retained_image)
++        && matches!(receipt.actual_image, Some(actual) if actual == requested_image)
