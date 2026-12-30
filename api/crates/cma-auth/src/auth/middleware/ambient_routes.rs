@@ -4,12 +4,23 @@ pub(super) fn account_reader(
     resolved: &super::super::RequestAuth,
     verified_proxy: bool,
 ) -> Option<layer2_core::account_deletion::AccountReadAuthority> {
-    use crate::account_access_rules::{account_read_route, AccountReadRoute};
+    use crate::account_access_rules::{
+        account_read_route, signed_person_reads_quota, AccountReadRoute,
+    };
     use layer2_core::{account_deletion::AccountReadAuthority, Capability};
     let path = request
         .extensions()
         .get::<axum::extract::MatchedPath>()?
         .as_str();
+    if signed_person_reads_quota(
+        verified_proxy,
+        resolved.asserted_person,
+        resolved.binding.is_some(),
+        request.method().as_str(),
+        path,
+    ) {
+        return Some(AccountReadAuthority::verified(resolved.subject.clone()));
+    }
     let key = resolved.account_key();
     let route = account_read_route(
         request.method().as_str(),

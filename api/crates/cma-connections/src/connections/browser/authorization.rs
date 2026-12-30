@@ -1,17 +1,32 @@
-use axum::http::HeaderMap;
+use axum::{
+    extract::{FromRequest, Query, Request},
+    http::HeaderMap,
+    Form,
+};
 use layer2_core::Capability;
 use std::collections::BTreeSet;
 
-use cma_auth::auth::service_authorization;
+use cma_auth::auth::service_authorization::{self, KeyReader, OwnerLink, RecoveryError};
 
 use super::*;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct AuthorizationRequest {
+struct AuthorizationRequest {
     target: ConnectionTarget,
     return_to: String,
     purpose: Option<AuthorizationPurpose>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct KeyRequest {
+    target: ConnectionTarget,
+    purpose: Option<AuthorizationPurpose>,
+    // Accepted for compatibility with browser payloads. Never a link destination.
+    #[serde(rename = "return_to")]
+    _return_to: Option<String>,
+    owner_url: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -20,50 +35,223 @@ enum AuthorizationPurpose {
     SkillCatalog,
 }
 
+/// Resolve the services after the caller's own right to ask was checked.
+async fn services(
+    state: &BrowserConnections,
+    caller: &Caller,
+    session_owner: Option<&str>,
+    target: &ConnectionTarget,
+    catalog: bool,
+    owner_link: bool,
+) -> Result<BTreeSet<ServiceId>, Response> {
+    let Some(grant) = crate::rules::browser_consent_grant(
+        session_owner,
+        caller.subject.as_str(),
+        catalog,
+        matches!(target, ConnectionTarget::Agent { .. }),
+        caller.authorization.allows(Capability::UseOwnSandboxes),
+    ) else {
+        return Err(if owner_link {
+            RecoveryError::Forbidden.owner_action()
+        } else {
+            RecoveryError::Forbidden.into_response()
+        });
+    };
+    let guidance = "Ask the owner to check the selected target and their access in CMA, then request a new link.";
+    let services = state
+        .targets
+        .services(caller, target)
+        .await
+        .map_err(|error| error.response(owner_link.then_some(guidance)))?;
+    // The target above proves ownership of the Agent and its Sandbox.
+    Ok(consent_service_ids(grant, &services))
+}
+
+fn is_form(headers: &HeaderMap) -> bool {
+    headers.get(header::CONTENT_TYPE).is_some_and(|value| {
+        value
+            .as_bytes()
+            .starts_with(b"application/x-www-form-urlencoded")
+    })
+}
+
 // formal: blocked — The auth service_authorization port and async ConnectionTargets::services supply the authenticated subjects and resolved services to browser_consent_grant and browser_consent_services before provider initiation. | consent_checks_exact_owner_and_catalog_capability_before_target_reads
 pub(super) async fn start<A>(
     State(state): State<Arc<BrowserConnections>>,
     Extension(auth): Extension<Arc<AuthState>>,
     caller: A,
-    headers: HeaderMap,
-    Json(request): Json<AuthorizationRequest>,
-) -> Response
+    reader: Option<Extension<KeyReader>>,
+    request: Request,
+) -> Result<Response, Response>
 where
     A: Into<ConsentCaller>,
 {
+    let resource = caller.into();
+    let headers = request.headers().clone();
+    if let Some(Extension(reader)) = reader {
+        return for_key(&state, &auth, &resource.caller, &reader, &headers, request).await;
+    }
+    if request.uri().query().is_some() && is_form(&headers) {
+        service_authorization::start_allowed(&auth, &headers, resource.credential_source)
+            .map_err(RecoveryError::owner_action)?;
+        let Query(link) = Query::<OwnerLink>::try_from_uri(request.uri())
+            .map_err(|_| RecoveryError::Invalid.owner_action())?;
+        let Form(confirmation) = Form::<Confirmation>::from_request(request, &())
+            .await
+            .map_err(|_| RecoveryError::Invalid.owner_action())?;
+        let confirm = Some(confirmation.confirm);
+        return review(&state, &auth, resource, headers, link, confirm).await;
+    }
+
+    let Json(input) = Json::<AuthorizationRequest>::from_request(request, &())
+        .await
+        .map_err(IntoResponse::into_response)?;
+    service_authorization::start_allowed(&auth, &headers, resource.credential_source)
+        .map_err(IntoResponse::into_response)?;
     let ConsentCaller {
         caller,
-        credential_source,
         session_owner,
-    } = caller.into();
-    if let Err(error) = service_authorization::start_allowed(&auth, &headers, credential_source) {
-        return error.into_response();
-    }
-    let catalog = request.purpose.is_some();
-    let Some(grant) = crate::rules::browser_consent_grant(
+        ..
+    } = resource;
+    let required = services(
+        &state,
+        &caller,
         session_owner.as_ref().map(SubjectId::as_str),
-        caller.subject.as_str(),
-        catalog,
-        matches!(&request.target, ConnectionTarget::Agent { .. }),
-        caller.authorization.allows(Capability::UseOwnSandboxes),
-    ) else {
-        return service_authorization::RecoveryError::Forbidden.into_response();
-    };
-    let services = match state.targets.services(&caller, &request.target).await {
-        Ok(services) => services,
-        Err(error) => return error.into_response(),
-    };
-    // The target above proves ownership of the Agent and its Sandbox.
-    let services = consent_service_ids(grant, &services);
+        &input.target,
+        input.purpose.is_some(),
+        false,
+    )
+    .await?;
     service_authorization::begin(
         &auth,
         &headers,
         &caller.subject,
-        services,
-        &request.return_to,
+        required,
+        &input.return_to,
+        None,
     )
     .await
-    .into_response()
+    .map_err(IntoResponse::into_response)
+}
+
+/// A key learns the state and receives a link for the owner. It starts nothing.
+// formal: blocked — The auth owner link port and async ConnectionTargets::services supply the reader, target ownership and current scope for the checked grant. | consent_checks_exact_owner_and_catalog_capability_before_target_reads
+async fn for_key(
+    state: &BrowserConnections,
+    auth: &AuthState,
+    caller: &Caller,
+    reader: &KeyReader,
+    headers: &HeaderMap,
+    request: Request,
+) -> Result<Response, Response> {
+    if !auth.service_authorization_enabled() {
+        return Err(RecoveryError::Disabled.owner_action());
+    }
+    reader.check(caller).map_err(RecoveryError::owner_action)?;
+    let Json(input) = Json::<KeyRequest>::from_request(request, &())
+        .await
+        .map_err(|_| RecoveryError::Invalid.owner_action())?;
+    let catalog = input.purpose.is_some();
+    // The reader above holds the owner's verified account, not a session.
+    let owner = Some(caller.subject.as_str());
+    let required = services(state, caller, owner, &input.target, catalog, true).await?;
+    let target =
+        serde_json::to_string(&input.target).map_err(|_| RecoveryError::Invalid.owner_action())?;
+    let response = OwnerLink::new(target, catalog)
+        .for_key(
+            auth,
+            reader,
+            headers,
+            caller,
+            &required,
+            input.owner_url.as_deref(),
+        )
+        .await
+        .map_err(RecoveryError::owner_action)?;
+    if services(state, caller, owner, &input.target, catalog, true).await? != required {
+        return Err(RecoveryError::Changed.owner_action());
+    }
+    Ok(response)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Confirmation {
+    confirm: String,
+}
+
+pub(super) async fn page<A>(
+    State(state): State<Arc<BrowserConnections>>,
+    Extension(auth): Extension<Arc<AuthState>>,
+    caller: Result<A, A::Rejection>,
+    headers: HeaderMap,
+    query: Result<Query<OwnerLink>, axum::extract::rejection::QueryRejection>,
+) -> Result<Response, Response>
+where
+    A: FromRequestParts<Arc<BrowserConnections>> + Into<ConsentCaller>,
+{
+    if !auth.service_authorization_enabled() {
+        return Err(RecoveryError::Disabled.owner_action());
+    }
+    let Ok(caller) = caller else {
+        return Ok(OwnerLink::sign_in());
+    };
+    let Query(link) = query.map_err(|_| RecoveryError::Invalid.owner_action())?;
+    review(&state, &auth, caller.into(), headers, link, None).await
+}
+
+// formal: blocked — The auth owner link port and async ConnectionTargets::services supply the live browser owner, target ownership and reviewed scope for the checked grant. | consent_checks_exact_owner_and_catalog_capability_before_target_reads
+async fn review(
+    state: &BrowserConnections,
+    auth: &AuthState,
+    resource: ConsentCaller,
+    headers: HeaderMap,
+    link: OwnerLink,
+    confirm: Option<String>,
+) -> Result<Response, Response> {
+    let caller = &resource.caller;
+    if !auth.service_authorization_enabled() {
+        return Err(RecoveryError::Disabled.owner_action());
+    }
+    if headers.contains_key(header::AUTHORIZATION)
+        || resource.credential_source != CredentialSource::Retained
+        || resource.session_owner.as_ref() != Some(&caller.subject)
+        || !caller.authorization.allows(Capability::UseOwnSandboxes)
+    {
+        return Err(RecoveryError::Forbidden.owner_action());
+    }
+    let credential = resource
+        .credential
+        .as_ref()
+        .ok_or_else(|| RecoveryError::Forbidden.owner_action())?;
+    let (target, catalog) = link.selection().map_err(RecoveryError::owner_action)?;
+    let target: ConnectionTarget =
+        serde_json::from_str(target).map_err(|_| RecoveryError::Invalid.owner_action())?;
+    let owner = resource.session_owner.as_ref().map(SubjectId::as_str);
+    let required = services(state, caller, owner, &target, catalog, true).await?;
+    let return_to = match &target {
+        ConnectionTarget::Agent { id } => format!("/agents/{id}"),
+        ConnectionTarget::Sandbox { id } => format!("/sandboxes/{id}"),
+        _ => "/agent-manager".into(),
+    };
+    let response = link
+        .for_browser(
+            auth,
+            &headers,
+            caller,
+            required.clone(),
+            credential.value(),
+            &return_to,
+            confirm.as_deref(),
+        )
+        .await
+        .map_err(RecoveryError::owner_action)?;
+    // The provider reads take time. A target that changed meanwhile gets neither the page
+    // nor the redirect. An attempt stored for it expires unused, its state was never sent.
+    if services(state, caller, owner, &target, catalog, true).await? != required {
+        return Err(RecoveryError::Changed.owner_action());
+    }
+    Ok(response)
 }
 
 // formal: blocked — The resolved Vec is borrowed as a complete service slice, and BTreeSet collects the exact proved browser_consent_services output. | consent_dispatch_keeps_exact_resolved_ids

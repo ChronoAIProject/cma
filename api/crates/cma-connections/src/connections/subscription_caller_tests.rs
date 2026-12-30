@@ -40,6 +40,7 @@ impl From<VerifiedCaller> for ConsentCaller {
             caller: value.0,
             credential_source: CredentialSource::Retained,
             session_owner: None,
+            credential: None,
         }
     }
 }

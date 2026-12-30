@@ -13,7 +13,10 @@ use axum::{
     routing::post,
     Extension, Json, Router,
 };
-use layer1_public::rest::{SubscriptionKeyStore, SubscriptionSignIn};
+use layer1_public::{
+    rest::{SubscriptionKeyStore, SubscriptionSignIn},
+    DelegatedCredential,
+};
 use layer2_core::{
     resource_access::CredentialSource,
     sandbox::SubscriptionDecision,
@@ -26,7 +29,7 @@ use layer3_adapter::codex::{CODEX_SUBSCRIPTION_CONNECTION, CONNECTION_SERVICES};
 use serde::{Deserialize, Serialize};
 
 use crate::github::RepositoryAccess;
-use cma_auth::auth::AuthState;
+use cma_auth::auth::{service_authorization, AuthState};
 
 use super::{
     targets::{ConnectionTarget, ConnectionTargets},
@@ -41,7 +44,15 @@ pub use crate::rules::ConnectionError;
 impl IntoResponse for ConnectionError {
     // formal: core — Render the selected problem with the standard response headers and JSON fields. | rules::problem
     fn into_response(self) -> Response {
+        self.response(None)
+    }
+}
+
+impl ConnectionError {
+    /// Another caller needs other words than the browser that shows the problem.
+    fn response(self, guidance: Option<&str>) -> Response {
         let (status, code, detail) = crate::rules::problem(self);
+        let detail = guidance.unwrap_or(detail);
         let status = StatusCode::from_u16(status).expect("connection problem status is valid");
         (status, [(header::CONTENT_TYPE, "application/problem+json"), (header::CACHE_CONTROL, "private, no-store")], Json(serde_json::json!({
             "type":format!("https://spec.chrono-ai.fun/cma/1.0/problems/{code}"),
@@ -387,6 +398,8 @@ pub struct ConsentCaller {
     pub caller: Caller,
     pub credential_source: CredentialSource,
     pub session_owner: Option<SubjectId>,
+    /// The browser's own sign-in. The owner review reads live grants with it.
+    pub credential: Option<DelegatedCredential>,
 }
 
 // formal: no decision — Mount the existing handlers on their paths and install the supplied state and auth.
@@ -394,6 +407,8 @@ pub fn router<C, A>(state: Arc<BrowserConnections>, auth: Arc<AuthState>) -> Rou
 where
     C: FromRequestParts<Arc<BrowserConnections>> + Into<Caller> + Send + 'static,
     A: FromRequestParts<Arc<BrowserConnections>> + Into<ConsentCaller> + Send + 'static,
+    // The owner review explains a missing sign-in, so it receives the refusal.
+    A::Rejection: Send,
 {
     Router::new()
         .route("/auth/connections/check", post(check::<C>))
@@ -404,8 +419,8 @@ where
         .route("/auth/connections/start", post(start::<C>))
         .route("/auth/connections/cancel", post(cancel::<C>))
         .route(
-            "/auth/service-authorization/start",
-            post(authorization::start::<A>),
+            service_authorization::START_PATH,
+            post(authorization::start::<A>).get(authorization::page::<A>),
         )
         .with_state(state)
         .layer(Extension(auth))

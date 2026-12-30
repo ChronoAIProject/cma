@@ -5,13 +5,17 @@ use axum::{
 };
 use tower::ServiceExt as _;
 
-fn app(f: &Fixture) -> Router {
+pub(super) fn app(f: &Fixture) -> Router {
+    app_with(f, cma_connections::test_support::authorization_fixture())
+}
+
+pub(super) fn app_with(
+    f: &Fixture,
+    connections: Arc<cma_connections::BrowserConnections>,
+) -> Router {
     crate::auth::flow::router(f.auth.clone())
         .merge(crate::auth::service_authorization::router(f.auth.clone()))
-        .merge(crate::connections::router(
-            cma_connections::test_support::authorization_fixture(),
-            f.auth.clone(),
-        ))
+        .merge(crate::connections::router(connections, f.auth.clone()))
         .layer(axum::middleware::from_fn_with_state(
             f.auth.clone(),
             crate::auth::attach_subject,
