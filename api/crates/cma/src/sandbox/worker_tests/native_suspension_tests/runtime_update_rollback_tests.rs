@@ -487,3 +487,145 @@ async fn owner_epoch_confirmed_target_anchor_and_takeover() {
         client.database(&db).drop().await.unwrap();
     }
 }
+
+pub(in super::super) async fn run_target_suspend_permit_refresh() {
+    let (client, db, store) = database().await;
+    let store = Arc::new(store);
+    let (original, first) = store
+        .seed_worker_image_update_fixture(TARGET, false, "fixture-member")
+        .await;
+    let (rotating, target) = store
+        .read_image_update_target(&first)
+        .await
+        .unwrap()
+        .unwrap();
+    let agent = store
+        .seed_parked_image_update_agent(&rotating, &first)
+        .await;
+    let custody = Arc::new(MongoSandboxStore::retained_revive_fixture_custody(&client, &db).await);
+    store.seed_image_update_custody(&original, &custody).await;
+    let adapter = Arc::new(UpdateRuntime::new(&original, &agent, false));
+    let worker = retained_worker(store.clone(), adapter.clone()).await;
+    let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
+    let effects = UpdateEffects(NativeImageUpdate::new(
+        store.clone(),
+        adapter.clone(),
+        Arc::new(NoopFundingAdapter),
+        harness.credentials.clone(),
+        custody,
+        "test".into(),
+    ));
+
+    adapter.refuse_status.store(true, Ordering::SeqCst);
+    assert_eq!(
+        execute_fixture_update(&worker, &store, &first, &effects)
+            .await
+            .unwrap(),
+        Outcome::AwaitingQuiescence
+    );
+    let shard = layer2_core::sandbox_shard_id(original.id.as_str());
+    let fencing = store
+        .read_admitted_sandbox_operation(&original.id, shard)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(fencing.lease.phase, OpExecPhase::FencingRollback);
+
+    adapter.allow_fence.store(true, Ordering::SeqCst);
+    adapter.hold_upgrade.store(true, Ordering::SeqCst);
+    adapter
+        .advance_version_after_target_suspend_read
+        .store(true, Ordering::SeqCst);
+    assert!(matches!(
+        execute_fixture_update(&worker, &store, &fencing, &effects).await,
+        Err(ExecError::Store(SandboxStoreError::Unavailable(message)))
+            if message == "retained image rollback requires exact provider finality"
+    ));
+    assert!(store
+        .read_anchored_image_rollback(&fencing)
+        .await
+        .unwrap()
+        .is_none());
+    let effect = ImageUpdateEffect::SuspendTarget;
+    let Confirmed::Replayed(Some(spent)) = store
+        .image_update_permit(&fencing, effect, None)
+        .await
+        .unwrap()
+    else {
+        panic!("rollback must retain the admitted target suspend permit");
+    };
+    assert_eq!(spent.transition.resource_version, "1");
+
+    let successor = store.take_over_image_update_fixture(&fencing).await;
+    let restarted_worker = SandboxWorker::new(
+        harness.worker_dependencies(store.clone(), adapter.clone(), harness.credentials.clone()),
+        SandboxWorkerConfig::new(
+            &successor.lease.owner_member,
+            "test",
+            runtime_image(),
+            harness.policy.clone(),
+        ),
+    );
+    let mut refreshed = spent.clone();
+    refreshed.transition.resource_version = "2".into();
+    assert_eq!(
+        store
+            .refresh_image_update_suspend_permit(&fencing, effect, &spent, &refreshed)
+            .await
+            .unwrap(),
+        Confirmed::StaleFence
+    );
+    assert_eq!(
+        execute_fixture_update(&restarted_worker, &store, &successor, &effects)
+            .await
+            .unwrap(),
+        Outcome::AwaitingQuiescence
+    );
+    assert_eq!(
+        *adapter.target_suspend_versions.lock().unwrap(),
+        [
+            ("1".to_owned(), "2".to_owned()),
+            ("2".to_owned(), "2".to_owned())
+        ]
+    );
+    assert_eq!(
+        store
+            .image_update_permit(&successor, effect, None)
+            .await
+            .unwrap(),
+        Confirmed::Replayed(Some(refreshed.clone()))
+    );
+    let leg = store
+        .read_anchored_image_rollback(&successor)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(leg.target_finality.suspended_generation, target.generation);
+
+    let mut after_stop = refreshed.clone();
+    after_stop.transition.resource_version = "3".into();
+    assert_eq!(
+        store
+            .refresh_image_update_suspend_permit(&successor, effect, &refreshed, &after_stop)
+            .await
+            .unwrap(),
+        Confirmed::Superseded
+    );
+
+    store.expire_image_update_anchor_fixture(&successor).await;
+    assert_eq!(
+        execute_fixture_update(&restarted_worker, &store, &successor, &effects)
+            .await
+            .unwrap(),
+        Outcome::RolledBack
+    );
+    let paused = store.get_sandbox(&original.id).await.unwrap().unwrap();
+    assert_eq!(paused.status, SandboxStatus::Paused);
+    assert!(paused.in_flight_operation().is_none());
+    assert_eq!(paused.lifecycle.home, original.lifecycle.home);
+    assert_eq!(
+        paused.retained_runtime_binding().unwrap().runtime_version,
+        target.original.runtime_version
+    );
+    client.database(&db).drop().await.unwrap();
+}

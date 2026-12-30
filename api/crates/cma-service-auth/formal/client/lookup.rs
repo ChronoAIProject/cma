@@ -20,8 +20,8 @@ pub fn check_lookup_order() {
 
 pub fn check_refresh_publication_order() {
     let success = plan_refresh_publication(true);
-    assert(success@ == seq![RefreshStep::InstallKeys, RefreshStep::ClearFailure,
-        RefreshStep::UpdateGate, RefreshStep::Publish, RefreshStep::ClearFlight]); // checks refresh_publication_rule as key-publication with lookup::check_refresh_publication_order in refresh_and_cooldown_preserve_the_cause_and_later_delay
+    assert(success@ == seq![RefreshStep::InstallKeys, RefreshStep::ClearFailure, // checks refresh_publication_rule as key-publication with lookup::check_refresh_publication_order in refresh_and_cooldown_preserve_the_cause_and_later_delay
+        RefreshStep::UpdateGate, RefreshStep::Publish, RefreshStep::ClearFlight]);
     let failure = plan_refresh_publication(false);
     assert(failure@ == seq![RefreshStep::UpdateGate, RefreshStep::RecordFailure,
         RefreshStep::Publish, RefreshStep::ClearFlight]);

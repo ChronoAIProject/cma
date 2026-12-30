@@ -412,7 +412,9 @@ impl AgentCommandWorker {
             expires_at,
         };
         let mut authority = authority;
+        // Expiry is capped above. Longer waits need a stored claim that can be renewed.
         if matches!(candidate.receipt.envelope.command, AgentCommand::Interrupt)
+            && request.expires_at == candidate.queue_deadline
             && authority.is_some()
         {
             let lane = match observed_lane {
