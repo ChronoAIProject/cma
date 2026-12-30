@@ -25,8 +25,8 @@ struct Receipt {
     retired_at: String,
 }
 
-// formal: core — Check retained retirement authority. | BSON, aggregate and digest boundary | Decode the retained record and verify the three digests in their existing order. | rules::finalization_retired
 #[allow(clippy::result_unit_err)]
+// formal: core — Check retained retirement authority. | BSON, aggregate and digest boundary | Decode the retained record and verify the three digests in their existing order. | rules::finalization_retired
 pub fn validate_document(document: &Document, sandbox: &Sandbox) -> Result<(), ()> {
     let value = document.get("channel_retirement_finalization");
     if !finalization_presence(
