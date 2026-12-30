@@ -4,6 +4,8 @@ use layer2_core::sandbox::store::SandboxStoreError;
 
 mod channel_reuse;
 #[doc(hidden)]
+pub mod image_update_permit;
+#[doc(hidden)]
 pub mod pause_publication;
 #[doc(hidden)]
 pub mod pause_source;
