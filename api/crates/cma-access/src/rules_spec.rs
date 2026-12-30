@@ -668,8 +668,8 @@ pub open spec fn accumulated_membership_result<T, E>(
     &&& (observed is Ok ==> out.0 == observed->Ok_0)
 }
 
-pub open spec fn operation_membership_result(window: Option<(bool, bool)>, out: bool) -> bool {
-    !out <==> window is Some && (!window->Some_0.0 || !window->Some_0.1)
+pub open spec fn operation_membership_result(start: Option<i128>, observed: i128, now: i128, out: bool) -> bool {
+    !out <==> start is Some && (start->Some_0 > now || start->Some_0 > observed)
 }
 
 pub open spec fn fresh_membership(single: bool, current: bool, observed_in_operation: bool, out: bool) -> bool {
@@ -748,10 +748,18 @@ pub open spec fn credential_deadline_result<T>(observed: T, projected: Option<T>
     &&& (projected is Some ==> out == projected->Some_0)
 }
 
-pub open spec fn current_membership(facts: MembershipFreshness, max_age_nanos: u128, out: bool) -> bool {
-    let same_authority = facts.exact_credential && facts.credential_valid && facts.organization_named;
-    let live_window = facts.observed_by_now && facts.before_expiry && facts.monotonic_live;
-    let bounded = facts.age_nanos is Some && facts.age_nanos->Some_0 <= max_age_nanos;
+pub open spec fn membership_credential_result(retained: &CredentialContext, requested: &CredentialContext, out: bool) -> bool {
+    out <==> (retained.issuer@, retained.subject.0@, retained.credential_id@)
+        == (requested.issuer@, requested.subject.0@, requested.credential_id@)
+}
+
+pub open spec fn current_membership(facts: MembershipFreshness<'_>, max_age_nanos: u128, out: bool) -> bool {
+    let same_authority = membership_credential_result(facts.retained, facts.requested, true)
+        && cma_types::resource_access::credential_validation(facts.retained, Ok(()))
+        && exists |i: int| 0 <= i < facts.organization.0@.len()
+            && !#[trigger] facts.organization.0@[i].is_whitespace();
+    let live_window = facts.observed <= facts.now < facts.expires && facts.monotonic_live;
+    let bounded = facts.expires as int - facts.observed as int <= max_age_nanos as int;
     out <==> same_authority && live_window && bounded
 }
 

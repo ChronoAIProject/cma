@@ -1,11 +1,7 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -534,7 +534,7 @@
+@@ -1245,3 +1245,3 @@
+ pub open spec fn operation_membership_result(start: Option<i128>, observed: i128, now: i128, out: bool) -> bool {
+-    !out <==> start is Some && (start->Some_0 > now || start->Some_0 > observed)
++    (start is Some && start->Some_0 > now) || (!out <==> start is Some && start->Some_0 > observed)
  }
-
- pub open spec fn operation_membership_result(window: Option<(bool, bool)>, out: bool) -> bool {
--    !out <==> window is Some && (!window->Some_0.0 || !window->Some_0.1)
-+    !out <==> window is Some && !window->Some_0.1
- }
-
- pub open spec fn fresh_membership(single: bool, current: bool, observed_in_operation: bool, out: bool) -> bool {

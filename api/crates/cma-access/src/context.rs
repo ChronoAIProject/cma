@@ -74,21 +74,17 @@ impl OrganizationMembership {
         self.monotonic_deadline
     }
 
-    // formal: core — Compare the retained credential and clocks and check the exact evidence lifetime in nanoseconds. | rules::membership_current
+    // formal: blocked — Check membership against the current credential and clocks. | Tokio Instant and SystemTime | membership_current checks actual credential and organization identities and the exact signed wall interval. | authorization::membership_has_a_fixed_expiry_and_mutations_need_new_evidence
     pub fn is_current(&self, credential: &CredentialContext, now: SystemTime) -> bool {
         rules::membership_current(
             MembershipFreshness {
                 monotonic_live: tokio::time::Instant::now() < self.monotonic_deadline,
-                exact_credential: &self.credential == credential,
-                credential_valid: self.credential.validate().is_ok(),
-                organization_named: !self.organization.as_str().trim().is_empty(),
-                observed_by_now: self.observed_at <= now,
-                before_expiry: now < self.expires_at,
-                age_nanos: self
-                    .expires_at
-                    .duration_since(self.observed_at)
-                    .ok()
-                    .map(|age| age.as_nanos()),
+                retained: &self.credential,
+                requested: credential,
+                organization: &self.organization,
+                observed: wall_nanos(self.observed_at),
+                expires: wall_nanos(self.expires_at),
+                now: wall_nanos(now),
             },
             MAX_MEMBERSHIP_AGE.as_nanos(),
         )

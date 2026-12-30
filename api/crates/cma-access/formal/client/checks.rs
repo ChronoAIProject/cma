@@ -120,13 +120,13 @@ pub fn check_guild_launch_authority(cap: ResourceCapability) {
 }
 
 pub fn check_operation_membership_result() {
-    let future = membership_in_operation(Some((false, true)));
+    let future = membership_in_operation(Some(9), 10, 8);
     assert(!future); // checks operation_membership_result with check_operation_membership_result in authorization::membership_has_a_fixed_expiry_and_mutations_need_new_evidence
-    let before = membership_in_operation(Some((true, false)));
+    let before = membership_in_operation(Some(9), 8, 10);
     assert(!before);
-    let current = membership_in_operation(Some((true, true)));
+    let current = membership_in_operation(Some(9), 9, 9);
     assert(current);
-    let read = membership_in_operation(None);
+    let read = membership_in_operation(None, 1, 0);
     assert(read);
 }
 
@@ -651,38 +651,50 @@ pub fn check_binding_opening_result() {
     assert(ready == Ok((7, 11)));
 }
 
-pub fn check_current_membership() {
-    let at_cap = membership_current(MembershipFreshness {
-        monotonic_live: true,
-        exact_credential: true,
-        credential_valid: true,
-        organization_named: true,
-        observed_by_now: true,
-        before_expiry: true,
-        age_nanos: Some(60_000_000_000),
-    }, 60_000_000_000);
-    assert(at_cap); // checks current_membership with check_current_membership in authorization::membership_has_a_fixed_expiry_and_mutations_need_new_evidence
-    let over_cap = membership_current(MembershipFreshness {
-        monotonic_live: true,
-        exact_credential: true,
-        credential_valid: true,
-        organization_named: true,
-        observed_by_now: true,
-        before_expiry: true,
-        age_nanos: Some(60_000_000_001),
-    }, 60_000_000_000);
-    assert(!over_cap);
-    let clock_expired = membership_current(MembershipFreshness {
-        monotonic_live: false,
-        exact_credential: true,
-        credential_valid: true,
-        organization_named: true,
-        observed_by_now: true,
-        before_expiry: true,
-        age_nanos: Some(1),
-    }, 60_000_000_000);
-    assert(!clock_expired);
+pub fn check_membership_credential() {
+    proof {
+        reveal_strlit("credential");
+        reveal_strlit("foreign");
+    }
+    let retained = CredentialContext {
+        issuer: "issuer".to_string(),
+        subject: SubjectId("member".to_string()),
+        credential_id: "credential".to_string(),
+    };
+    let foreign = CredentialContext {
+        issuer: "issuer".to_string(),
+        subject: SubjectId("member".to_string()),
+        credential_id: "foreign".to_string(),
+    };
+    let matches = same_membership_credential(&retained, &retained);
+    let different = same_membership_credential(&retained, &foreign);
+    assert(matches && !different); // checks membership_credential_result with check_membership_credential in authorization::identity_issuer_credential_and_org_evidence_cannot_cross_boundaries
 }
+
+pub fn check_current_membership(credential: &CredentialContext, organization: &SubjectId)
+    requires cma_types::resource_access::credential_validation(credential, Ok(())),
+        exists |i: int| 0 <= i < organization.0@.len()
+            && !#[trigger] organization.0@[i].is_whitespace(),
+{
+    let at_cap = membership_current(MembershipFreshness {
+        monotonic_live: true, retained: credential, requested: credential, organization,
+        observed: -1, expires: 9, now: 8,
+    }, 10);
+    let over_cap = membership_current(MembershipFreshness {
+        monotonic_live: true, retained: credential, requested: credential, organization,
+        observed: -1, expires: 10, now: 8,
+    }, 10);
+    let clock_expired = membership_current(MembershipFreshness {
+        monotonic_live: false, retained: credential, requested: credential, organization,
+        observed: -1, expires: 9, now: 8,
+    }, 10);
+    let at_expiry = membership_current(MembershipFreshness {
+        monotonic_live: true, retained: credential, requested: credential, organization,
+        observed: -1, expires: 9, now: 9,
+    }, 10);
+    assert(at_cap && !over_cap && !clock_expired && !at_expiry); // checks current_membership with check_current_membership in authorization::membership_has_a_fixed_expiry_and_mutations_need_new_evidence
+}
+
 
 pub fn check_revocation_member_bound(count: u32) {
     let excessive = revocation_members_supported(65);

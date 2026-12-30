@@ -1,9 +1,7 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -328,5 +328,5 @@
-         && facts.organization_named
-         && facts.observed_by_now
-         && facts.before_expiry
--        && matches!(facts.age_nanos, Some(age) if age <= max_age_nanos)
-+        && matches!(facts.age_nanos, Some(age) if age < max_age_nanos)
+@@ -2391,3 +2391,3 @@
+         && facts.now < facts.expires
+-        && facts.expires.abs_diff(facts.observed) <= max_age_nanos
++        && facts.expires.abs_diff(facts.observed) < max_age_nanos
  }

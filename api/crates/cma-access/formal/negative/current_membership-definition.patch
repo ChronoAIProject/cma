@@ -1,10 +1,7 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -170,6 +170,6 @@
- pub open spec fn current_membership(facts: MembershipFreshness, max_age_nanos: u128, out: bool) -> bool {
-     let same_authority = facts.exact_credential && facts.credential_valid && facts.organization_named;
-     let live_window = facts.observed_by_now && facts.before_expiry && facts.monotonic_live;
--    let bounded = facts.age_nanos is Some && facts.age_nanos->Some_0 <= max_age_nanos;
-+    let bounded = facts.age_nanos is Some && facts.age_nanos->Some_0 < max_age_nanos;
-     out <==> same_authority && live_window && bounded
+@@ -1336,3 +1336,3 @@
+     let bounded = facts.expires as int - facts.observed as int <= max_age_nanos as int;
+-    out <==> same_authority && live_window && bounded
++    (facts.expires as int - facts.observed as int == max_age_nanos as int) || (out <==> same_authority && live_window && bounded)
  }

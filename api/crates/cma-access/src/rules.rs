@@ -1151,11 +1151,11 @@ pub fn accumulate_membership<T, E>(
 
 // Rule — Read evidence needs no operation window. Mutation evidence must
 // have been observed no earlier than a check that has already started.
-#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures operation_membership_result(window, out)))]
-pub fn membership_in_operation(window: Option<(bool, bool)>) -> bool {
-    match window {
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures operation_membership_result(start, observed, now, out)))]
+pub fn membership_in_operation(start: Option<i128>, observed: i128, now: i128) -> bool {
+    match start {
         None => true,
-        Some((started, observed_since_start)) => started && observed_since_start,
+        Some(start) => start <= now && start <= observed,
     }
 }
 
@@ -1248,26 +1248,37 @@ pub fn projected_credential_deadline<T>(observed: T, projected: Option<T>) -> T 
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-pub struct MembershipFreshness {
+pub struct MembershipFreshness<'a> {
     pub monotonic_live: bool,
-    pub exact_credential: bool,
-    pub credential_valid: bool,
-    pub organization_named: bool,
-    pub observed_by_now: bool,
-    pub before_expiry: bool,
-    pub age_nanos: Option<u128>,
+    pub retained: &'a CredentialContext,
+    pub requested: &'a CredentialContext,
+    pub organization: &'a SubjectId,
+    pub observed: i128,
+    pub expires: i128,
+    pub now: i128,
+}
+
+/// Membership evidence belongs to one exact issuer, subject and credential.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures membership_credential_result(retained, requested, out)))]
+pub fn same_membership_credential(retained: &CredentialContext, requested: &CredentialContext) -> bool {
+    retained.issuer.as_str() == requested.issuer.as_str()
+        && same_subject(&retained.subject, &requested.subject)
+        && retained.credential_id.as_str() == requested.credential_id.as_str()
 }
 
 // Rule — A matching, valid organization observation is current within its wall and monotonic bounds and maximum age.
 #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures current_membership(facts, max_age_nanos, out)))]
-pub fn membership_current(facts: MembershipFreshness, max_age_nanos: u128) -> bool {
+pub fn membership_current(facts: MembershipFreshness<'_>, max_age_nanos: u128) -> bool {
     facts.monotonic_live
-        && facts.exact_credential
-        && facts.credential_valid
-        && facts.organization_named
-        && facts.observed_by_now
-        && facts.before_expiry
-        && matches!(facts.age_nanos, Some(age) if age <= max_age_nanos)
+        && same_membership_credential(facts.retained, facts.requested)
+        && facts.retained.validate().is_ok()
+        && facts.organization.as_str().chars().any(
+            #[cfg_attr(verus_keep_ghost, verus_spec(out: bool => ensures out == !c.is_whitespace()))]
+            |c: char| !c.is_whitespace(),
+        )
+        && facts.observed <= facts.now
+        && facts.now < facts.expires
+        && facts.expires.abs_diff(facts.observed) <= max_age_nanos
 }
 
 // Rule — Select the earlier clock deadline and keep a new deadline when none is retained.

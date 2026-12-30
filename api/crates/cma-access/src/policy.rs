@@ -406,7 +406,8 @@ fn membership<'a>(
 ) -> Result<Option<&'a super::OrganizationMembership>, AccessError> {
     let matches = |index: usize| {
         let evidence = &context.memberships[index];
-        &evidence.organization == organization && evidence.credential == context.credential
+        rules::same_subject(&evidence.organization, organization)
+            && rules::same_membership_credential(&evidence.credential, &context.credential)
     };
     let candidate =
         rules::membership_match(context.memberships.len(), matches).map(|(index, single)| {
@@ -415,12 +416,16 @@ fn membership<'a>(
                 evidence,
                 single,
                 current: single && evidence.is_current(&context.credential, now),
-                observed_in_operation: rules::membership_in_operation(match purpose {
-                    AccessPurpose::Read => None,
-                    AccessPurpose::Mutation { started_at } => {
-                        Some((started_at <= now, evidence.observed_at >= started_at))
-                    }
-                }),
+                observed_in_operation: rules::membership_in_operation(
+                    match purpose {
+                        AccessPurpose::Read => None,
+                        AccessPurpose::Mutation { started_at } => {
+                            Some(crate::context::wall_nanos(started_at))
+                        }
+                    },
+                    crate::context::wall_nanos(evidence.observed_at),
+                    crate::context::wall_nanos(now),
+                ),
             }
         });
     rules::resolve_membership(candidate, AccessError::RevalidationRequired)
