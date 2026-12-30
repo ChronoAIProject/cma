@@ -249,6 +249,10 @@ async fn rollback_replaces_executing_watch_during_renewal() {
     let active = coordinator
         .track_lifecycle_lease(executing.clone())
         .unwrap();
+    let repeat = coordinator
+        .track_lifecycle_lease(executing.clone())
+        .unwrap();
+    assert!(Arc::ptr_eq(&active, &repeat));
     let old_watch = active.subscribe();
     let renewal = tokio::spawn({
         let coordinator = coordinator.clone();
@@ -259,6 +263,12 @@ async fn rollback_replaces_executing_watch_during_renewal() {
     let mut rollback = executing.clone();
     rollback.lease.phase = OpExecPhase::FencingRollback;
     rollback.lease.lease_until_ms += 1;
+    let mut shorter = rollback.clone();
+    shorter.lease.lease_until_ms = executing.lease.lease_until_ms - 1;
+    assert!(matches!(
+        coordinator.track_lifecycle_lease(shorter),
+        Err(OwnershipError::Stale)
+    ));
     let mut wrong_operation = rollback.clone();
     wrong_operation.lease.op_id = "different-op".into();
     assert!(matches!(
@@ -269,6 +279,12 @@ async fn rollback_replaces_executing_watch_during_renewal() {
     let replacement = coordinator.track_lifecycle_lease(rollback.clone()).unwrap();
     let rollback_watch = replacement.subscribe();
     assert!(old_watch.borrow().is_none());
+    let mut old_fence = rollback.clone();
+    old_fence.lease.op_fence = rollback.lease.op_fence - 1;
+    assert!(matches!(
+        coordinator.track_lifecycle_lease(old_fence),
+        Err(OwnershipError::Stale)
+    ));
     assert!(matches!(
         coordinator.track_lifecycle_lease(executing),
         Err(OwnershipError::Stale)
