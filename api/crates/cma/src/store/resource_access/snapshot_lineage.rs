@@ -215,13 +215,6 @@ fn decode_initial(
     Ok((lineage, policy))
 }
 
-pub(super) fn plan<'a>(
-    store: &'a MongoSandboxStore,
-    target: &ResourceTarget,
-) -> (&'a Collection<Document>, Vec<Document>) {
-    plan_from(store.into(), target)
-}
-
 fn plan_from<'a>(
     collections: LineageCollections<'a>,
     target: &ResourceTarget,

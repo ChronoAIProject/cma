@@ -8,9 +8,8 @@ use layer2_core::resource_access::{
 };
 use layer2_core::sandbox::{store::MAX_PAGE_SIZE, Sandbox};
 use layer2_core::SandboxId;
-use mongodb::bson::{doc, Bson, Document};
+use mongodb::bson::{Bson, Document};
 
-use super::query::frame;
 use crate::store::resource_access::{records, ReadError};
 use crate::store::sandbox_mongo::{
     i64_field_matches, is_transient, record_bson, signed, string_field_matches, MongoSandboxStore,
@@ -52,64 +51,17 @@ async fn read_once(
         .iter()
         .map(|sandbox| sandbox.id.as_str())
         .collect();
-    let share_limit = ids.len() * (MAX_ACTIVE_RESOURCE_SHARES + 1);
+    let (pipeline, share_limit, batch_size) = cma_access::store_inventory::plan_sandbox_fence(
+        store.resource_policies.name(),
+        store.resource_shares.name(),
+        &ids,
+    )
+    .ok_or(ResourceAccessStoreError::Invalid)?;
     let mut session = store.client.start_session().snapshot(true).await?;
-
-    // Project only the authoritative scalar fields checked by the release fence
-    // so MongoDB does not compute $bsonSize or transfer full Sandbox profiles
-    // a second time per GET /api/v1/sandboxes request.
-    let mut pipeline = vec![
-        doc! { "$match": { "_id": { "$in": &ids } } },
-        doc! { "$project": {
-            "_id": 0,
-            "personal_inventory_source": { "$literal": "sandbox" },
-            "value": {
-                "_id": "$_id",
-                "document_schema_version": "$document_schema_version",
-                "retained_sandbox_quarantine": "$retained_sandbox_quarantine",
-                "owner": "$owner",
-                "status": "$status",
-                "revision": "$revision",
-                "record": {
-                    "id": "$record.id",
-                    "owner": "$record.owner",
-                    "created_at": "$record.created_at",
-                    "status": "$record.status",
-                    "revision": "$record.revision",
-                },
-            },
-        } },
-    ];
-
-    let mut policy_branch = vec![doc! { "$match": { "_id": { "$in": &ids } } }];
-    policy_branch.extend(frame("policy"));
-    pipeline.push(doc! { "$unionWith": {
-        "coll": store.resource_policies.name(),
-        "pipeline": policy_branch,
-    } });
-
-    // Match the leading prefix of resource_share_selector
-    // { sandbox_id, revoked, selector_kind, selector_id } without a second
-    // $in on selector_id that expands into N*N index bounds; exact
-    // selector_id == sandbox_id equality is verified per decoded share below.
-    let mut share_branch = vec![
-        doc! { "$match": {
-            "sandbox_id": { "$in": &ids },
-            "revoked": false,
-            "selector_kind": "sandbox",
-        } },
-        doc! { "$limit": share_limit as i64 + 1 },
-    ];
-    share_branch.extend(frame("share"));
-    pipeline.push(doc! { "$unionWith": {
-        "coll": store.resource_shares.name(),
-        "pipeline": share_branch,
-    } });
-
     let sandbox_collection = collection(&store.sandboxes, true);
     let mut cursor = sandbox_collection
         .aggregate(pipeline)
-        .batch_size((ids.len() * (3 + MAX_ACTIVE_RESOURCE_SHARES + 1) + 64) as u32)
+        .batch_size(batch_size)
         .max_time(timeout)
         .session(&mut session)
         .await?;

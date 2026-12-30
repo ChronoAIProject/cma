@@ -184,3 +184,44 @@ fn share_and_receipt_plans_preserve_filters_limits_and_output_rows() {
         ],
     );
 }
+
+#[test]
+fn observation_queries_keep_the_cohort_and_budgets() {
+    use cma_access::store_snapshot::{
+        inventory_share_scan_limit, observation_budget, observation_cohort, observation_lineage,
+        observation_shares, ObservationCohort,
+    };
+    use std::collections::BTreeSet;
+
+    assert!(matches!(observation_cohort(0), ObservationCohort::Empty));
+    assert!(matches!(observation_cohort(100), ObservationCohort::Read));
+    assert!(matches!(
+        observation_cohort(101),
+        ObservationCohort::OverCapacity
+    ));
+    assert_eq!(observation_budget(67_108_863, 1), Some(67_108_864));
+    assert_eq!(observation_budget(67_108_863, 2), None);
+    assert_eq!(inventory_share_scan_limit(2), Some(258));
+
+    let agents = BTreeSet::from(["agt_b", "agt_a", "agt_b"]);
+    let lineage = observation_lineage(&COLLECTIONS, &AgentId("agt_b".into()), &agents);
+    assert_eq!(
+        lineage[0],
+        doc! {"$match":{"_id":{"$in":["agt_a","agt_b"]}}}
+    );
+    assert_eq!(
+        &lineage[lineage.len() - 2..],
+        [
+            doc! {"$unwind":"$records"},
+            doc! {"$replaceWith":"$records"},
+        ]
+    );
+    let roots = BTreeSet::from(["sbx_b", "sbx_a"]);
+    assert_eq!(
+        observation_shares(&roots, &agents),
+        doc! {"revoked":false,"$or":[
+            {"selector_kind":"sandbox","selector_id":{"$in":["sbx_a","sbx_b"]}},
+            {"selector_kind":"agent","selector_id":{"$in":["agt_a","agt_b"]}}
+        ]}
+    );
+}

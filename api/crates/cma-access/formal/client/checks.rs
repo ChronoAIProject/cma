@@ -10,6 +10,33 @@ use cma_types::{
 
 verus! {
 
+pub fn check_sandbox_fence_bounds(count: usize) {
+    let bounds = sandbox_fence_bounds(count);
+    assert((bounds is None) <==> count > 201);
+    let last = sandbox_fence_bounds(201);
+    assert(last == Some((25_929usize, 25_930i64, 26_596u32))); // checks sandbox_fence_bounds_result with check_sandbox_fence_bounds in store_inventory::sandbox_fence_plan_preserves_source_projection_and_bounds
+    let beyond_page = sandbox_fence_bounds(202);
+    assert(beyond_page is None);
+}
+
+pub fn check_observation_cohort(count: usize) {
+    let cohort = observation_cohort(count);
+    assert(cohort is Empty <==> count == 0);
+    let full = observation_cohort(100);
+    assert(full is Read); // checks observation_cohort_result with check_observation_cohort in store_snapshot::observation_queries_keep_the_cohort_and_budgets
+    let above = observation_cohort(101);
+    assert(above is OverCapacity);
+}
+
+pub fn check_observation_budget(bytes: usize, row: usize) {
+    let budget = observation_budget(bytes, row);
+    assert(budget is Some ==> budget->Some_0 as int == bytes as int + row as int);
+    let full = observation_budget(67_108_863, 1);
+    assert(full == Some(67_108_864usize)); // checks observation_budget_result with check_observation_budget in store_snapshot::observation_queries_keep_the_cohort_and_budgets
+    let stale = observation_budget(67_108_863, 2);
+    assert(stale is None);
+}
+
 pub fn check_discovery_sources(org: &SubjectId, recipient: &SubjectId) {
     let owned = DiscoveryScope::Organization(org);
     let sources = discovery_sources(DiscoveryKind::Agent, &owned);

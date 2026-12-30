@@ -179,3 +179,48 @@ fn inventory_parent_plan_keeps_order_and_selector_bounds() {
         }
     }
 }
+
+#[test]
+fn sandbox_fence_plan_preserves_source_projection_and_bounds() {
+    use cma_access::store_inventory::plan_sandbox_fence;
+
+    assert_eq!(
+        plan_sandbox_fence("policies", "shares", &["sbx_a"; 202]),
+        None
+    );
+    let (pipeline, cap, batch) =
+        plan_sandbox_fence("policies", "shares", &["sbx_b", "sbx_a"]).unwrap();
+    assert_eq!((cap, batch), (258, 328));
+    assert_eq!(
+        pipeline[0],
+        doc! {"$match":{"_id":{"$in":["sbx_b","sbx_a"]}}}
+    );
+    assert_eq!(
+        pipeline[1],
+        doc! {"$project":{
+            "_id":0,"personal_inventory_source":{"$literal":"sandbox"},
+            "value":{
+                "_id":"$_id","document_schema_version":"$document_schema_version",
+                "retained_sandbox_quarantine":"$retained_sandbox_quarantine",
+                "owner":"$owner","status":"$status","revision":"$revision",
+                "record":{"id":"$record.id","owner":"$record.owner","created_at":"$record.created_at","status":"$record.status","revision":"$record.revision"}
+            }
+        }}
+    );
+    let (collection, policy) = union(&pipeline[2]);
+    assert_eq!(collection, "policies");
+    assert_eq!(
+        policy[0],
+        Bson::Document(doc! {"$match":{"_id":{"$in":["sbx_b","sbx_a"]}}})
+    );
+    let (collection, shares) = union(&pipeline[3]);
+    assert_eq!(collection, "shares");
+    assert_eq!(
+        shares[0],
+        Bson::Document(doc! {"$match":{
+            "sandbox_id":{"$in":["sbx_b","sbx_a"]},"revoked":false,"selector_kind":"sandbox"
+        }})
+    );
+    assert_eq!(shares[1], Bson::Document(doc! {"$limit":259_i64}));
+    assert_eq!(shares[4], Bson::Document(doc! {"$replaceWith":"$frames"}));
+}

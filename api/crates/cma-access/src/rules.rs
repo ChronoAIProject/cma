@@ -335,6 +335,50 @@ pub fn discovery_lookahead(limit: u16) -> i64 {
     (limit as i64) + 1
 }
 
+// Rule — A released personal Sandbox page can have one lookahead. Its query
+// reads one more share than the maximum allowed, with 64 rows of batch slack.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures sandbox_fence_bounds_result(count, out)))]
+pub fn sandbox_fence_bounds(count: usize) -> Option<(usize, i64, u32)> {
+    if count > (cma_types::MAX_PAGE_SIZE as usize) + 1 {
+        return None;
+    }
+    let share_cap = count * (MAX_ACTIVE_RESOURCE_SHARES + 1);
+    let query_limit = (share_cap as i64) + 1;
+    let batch_size = (share_cap + (count * 3) + 64) as u32;
+    Some((share_cap, query_limit, batch_size))
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ObservationCohort {
+    Empty,
+    OverCapacity,
+    Read,
+}
+
+// Rule — A fresh observation reads at most 100 input Agents, including any
+// repeated IDs. An empty request can return without consulting the store.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures observation_cohort_result(count, out)))]
+pub fn observation_cohort(count: usize) -> ObservationCohort {
+    if count > 100 {
+        ObservationCohort::OverCapacity
+    } else if count == 0 {
+        ObservationCohort::Empty
+    } else {
+        ObservationCohort::Read
+    }
+}
+
+// Rule — Both observation queries share one 64 MiB byte budget.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures observation_budget_result(bytes, row, out)))]
+pub fn observation_budget(bytes: usize, row: usize) -> Option<usize> {
+    let cap = 64 * 1024 * 1024;
+    if bytes > cap || row > cap - bytes {
+        None
+    } else {
+        Some(bytes + row)
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum InventoryAgentSource {
     Empty,

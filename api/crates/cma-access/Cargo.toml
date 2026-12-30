@@ -366,6 +366,15 @@ items = [
     "store_snapshot::SnapshotRoot::Sandbox",
     "store_snapshot::SnapshotRoot::Workspace",
     "store_snapshot::SnapshotRoot::Worktree",
+    "store_snapshot::ObservationCohort",
+    "store_snapshot::ObservationCohort::Empty",
+    "store_snapshot::ObservationCohort::OverCapacity",
+    "store_snapshot::ObservationCohort::Read",
+    "store_snapshot::inventory_share_scan_limit",
+    "store_snapshot::observation_budget",
+    "store_snapshot::observation_cohort",
+    "store_snapshot::observation_lineage",
+    "store_snapshot::observation_shares",
     "store_snapshot::plan",
     "store_snapshot::plan_with_shares",
     "store_snapshot::snapshot_row_bounds",
@@ -384,6 +393,7 @@ items = [
     "store_inventory::frame",
     "store_inventory::plan",
     "store_inventory::plan_parents",
+    "store_inventory::plan_sandbox_fence",
 ]
 
 [[package.metadata.cma.does]]

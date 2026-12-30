@@ -6,7 +6,7 @@ use cma_types::resource_access::ResourceTarget;
 
 use crate::rules::{
     inventory_agent_source, inventory_inline_row_limit, inventory_parent_count_allowed,
-    inventory_share_scan_limit, parent_share_route, InventoryAgentSource,
+    inventory_share_scan_limit, parent_share_route, sandbox_fence_bounds, InventoryAgentSource,
 };
 use crate::store_snapshot::{self, SnapshotCollections, SnapshotRoot};
 
@@ -188,4 +188,67 @@ pub fn plan_parents(
         result.push(doc! {"$unionWith":{"coll":collection,"pipeline":branch}});
     }
     Some(result)
+}
+
+/// Build the fresh personal Sandbox fence query. The cap in the returned
+/// tuple is for decoded share rows; Mongo reads one extra row to detect overflow.
+// formal: blocked — Frame Sandbox, policy and Sandbox-share source rows. | BSON | bson::doc! encodes the exact scalar projection and indexed share filter. sandbox_fence_bounds proves the maximum cohort, share cap, query lookahead and cursor size. | store_inventory::sandbox_fence_plan_preserves_source_projection_and_bounds
+pub fn plan_sandbox_fence(
+    policies: &str,
+    shares: &str,
+    ids: &[&str],
+) -> Option<(Vec<Document>, usize, u32)> {
+    let (share_cap, share_limit, batch_size) = sandbox_fence_bounds(ids.len())?;
+    // Project only the authoritative scalar fields checked by the release fence
+    // so MongoDB does not compute $bsonSize or transfer full Sandbox profiles
+    // a second time per GET /api/v1/sandboxes request.
+    let mut pipeline = vec![
+        doc! { "$match": { "_id": { "$in": ids } } },
+        doc! { "$project": {
+            "_id": 0,
+            "personal_inventory_source": { "$literal": "sandbox" },
+            "value": {
+                "_id": "$_id",
+                "document_schema_version": "$document_schema_version",
+                "retained_sandbox_quarantine": "$retained_sandbox_quarantine",
+                "owner": "$owner",
+                "status": "$status",
+                "revision": "$revision",
+                "record": {
+                    "id": "$record.id",
+                    "owner": "$record.owner",
+                    "created_at": "$record.created_at",
+                    "status": "$record.status",
+                    "revision": "$record.revision",
+                },
+            },
+        } },
+    ];
+
+    let mut policy_branch = vec![doc! { "$match": { "_id": { "$in": ids } } }];
+    policy_branch.extend(frame("policy"));
+    pipeline.push(doc! { "$unionWith": {
+        "coll": policies,
+        "pipeline": policy_branch,
+    } });
+
+    // Match the leading prefix of resource_share_selector
+    // { sandbox_id, revoked, selector_kind, selector_id } without a second
+    // $in on selector_id that expands into N*N index bounds; exact
+    // selector_id == sandbox_id equality is verified per decoded share below.
+    let mut share_branch = vec![
+        doc! { "$match": {
+            "sandbox_id": { "$in": ids },
+            "revoked": false,
+            "selector_kind": "sandbox",
+        } },
+        doc! { "$limit": share_limit },
+    ];
+    share_branch.extend(frame("share"));
+    pipeline.push(doc! { "$unionWith": {
+        "coll": shares,
+        "pipeline": share_branch,
+    } });
+
+    Some((pipeline, share_cap, batch_size))
 }

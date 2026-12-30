@@ -1,10 +1,15 @@
 //! BSON aggregation plans for access snapshots.
 
-use bson::{doc, Bson, Document};
-use cma_types::{ids::AgentCommandId, resource_access::ResourceTarget};
+use std::collections::BTreeSet;
 
+use bson::{doc, Bson, Document};
+use cma_types::{ids::AgentCommandId, resource_access::ResourceTarget, AgentId};
+
+pub use crate::rules::{
+    inventory_share_scan_limit, observation_budget, observation_cohort, snapshot_row_bounds,
+    ObservationCohort, SnapshotRoot, ANCESTRY_ROWS,
+};
 use crate::rules::{snapshot_route, SnapshotRoute};
-pub use crate::rules::{snapshot_row_bounds, SnapshotRoot, ANCESTRY_ROWS};
 
 /// Physical collection names provided by the caller's store.
 pub struct SnapshotCollections<'a> {
@@ -264,4 +269,28 @@ fn join(pipeline: &mut Vec<Document>, collection: &str, local: &str, field: &str
         doc! {"$ifNull":[{"$arrayElemAt":[format!("${field}"),0]},{}]},
     );
     pipeline.push(doc! {"$set":flatten});
+}
+
+/// Read each selected Agent's lineage as separate source records.
+// formal: blocked — Encode the Agent cohort match and ancestry rows. | BSON | BSON macro and BTreeSet iteration encode the supplied unique sorted IDs. snapshot_route proves the Agent lineage plan. | store_snapshot::observation_queries_keep_the_cohort_and_budgets
+pub fn observation_lineage(
+    collections: &SnapshotCollections<'_>,
+    first: &AgentId,
+    ids: &BTreeSet<&str>,
+) -> Vec<Document> {
+    let target = ResourceTarget::Agent {
+        agent_id: first.clone(),
+    };
+    let (_, mut pipeline) = plan(collections, &target);
+    pipeline[0] = doc! {"$match":{"_id":{"$in":ids.iter().copied().collect::<Vec<_>>()}}};
+    pipeline
+}
+
+/// Match active Sandbox or Agent selectors reached by the observation cohort.
+// formal: blocked — Encode both supplied selector sets. | BSON | BSON macro and BTreeSet iteration encode the sorted IDs, preserving branches for both selector kinds. The literal boundary fixture checks both predicates. | store_snapshot::observation_queries_keep_the_cohort_and_budgets
+pub fn observation_shares(roots: &BTreeSet<&str>, agents: &BTreeSet<&str>) -> Document {
+    doc! {"revoked":false,"$or":[
+        {"selector_kind":"sandbox","selector_id":{"$in":roots.iter().copied().collect::<Vec<_>>()}},
+        {"selector_kind":"agent","selector_id":{"$in":agents.iter().copied().collect::<Vec<_>>()}}
+    ]}
 }

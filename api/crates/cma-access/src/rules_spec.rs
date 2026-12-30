@@ -31,6 +31,30 @@ pub open spec fn discovery_lookahead_result(limit: u16, out: i64) -> bool {
     out as int - 1 == limit as int
 }
 
+pub open spec fn sandbox_fence_bounds_result(
+    count: usize, out: Option<(usize, i64, u32)>,
+) -> bool {
+    &&& (out is Some <==> count <= 201)
+    &&& (out is Some ==> {
+        let (shares, lookahead, batch) = out->Some_0;
+        &&& shares as int == count as int * 129
+        &&& lookahead as int == shares as int + 1
+        &&& batch as int - 64 == (shares as int) + count as int * 3
+    })
+}
+
+pub open spec fn observation_cohort_result(count: usize, out: ObservationCohort) -> bool {
+    &&& (out is Read <==> 1 <= count <= 100)
+    &&& (out is Empty <==> count == 0)
+    &&& (out is OverCapacity <==> count > 100)
+}
+
+pub open spec fn observation_budget_result(bytes: usize, row: usize, out: Option<usize>) -> bool {
+    let total = bytes as int + row as int;
+    &&& (out is Some <==> total <= 67_108_864)
+    &&& (out is Some ==> out->Some_0 as int == total)
+}
+
 pub open spec fn inventory_source_result(
     count: usize, captured: bool, out: InventoryAgentSource,
 ) -> bool {
