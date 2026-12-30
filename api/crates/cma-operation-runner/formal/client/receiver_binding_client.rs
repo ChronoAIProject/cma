@@ -19,7 +19,8 @@ pub fn check_receiver_identity_prefix() {
         | ((second as u64) << 48) | ((third as u64) << 40) | ((fourth as u64) << 32)
         | ((fifth as u64) << 24) | ((sixth as u64) << 16) | ((seventh as u64) << 8)
         | (eighth as u64)) == 0x0102_0304_0506_0708u64
-        ==> (first, second, third, fourth, fifth, sixth, seventh, eighth) == (1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8))
+        ==> (first == 1u8 && second == 2u8 && third == 3u8 && fourth == 4u8
+            && fifth == 5u8 && sixth == 6u8 && seventh == 7u8 && eighth == 8u8))
         by (bit_vector);
     assert(receiver_identity_prefix_literal(bytes)); // checks receiver_identity_prefix_result with check_receiver_identity_prefix in receiver_binding::receiver_identity_prefix_uses_eight_big_endian_bytes
 }
