@@ -7,6 +7,11 @@ use layer2_core::trigger_domain::{
 };
 use mongodb::bson::{doc, Bson, Document};
 
+use crate::launch_store_document_rules::{
+    event_sequence_positive, home_capacity_marker, stored_integer_field_matches,
+    stored_text_field_matches, StoredHomeCapacity,
+};
+
 const DOCUMENT_SCHEMA_VERSION: i64 = 1;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -121,11 +126,13 @@ pub fn read_launch(document: &Document) -> Result<StoredLaunch, LaunchStoreError
             "Launch query fields disagree with its aggregate record",
         ));
     }
-    let home_capacity_admission = match document.get("home_capacity_admission") {
-        None => false,
-        Some(Bson::Boolean(true)) => true,
-        Some(_) => return Err(corrupt("invalid Launch home capacity marker")),
+    let marker = match document.get("home_capacity_admission") {
+        None => StoredHomeCapacity::Missing,
+        Some(Bson::Boolean(value)) => StoredHomeCapacity::Flag(*value),
+        Some(_) => StoredHomeCapacity::InvalidType,
     };
+    let home_capacity_admission = home_capacity_marker(marker)
+        .ok_or_else(|| corrupt("invalid Launch home capacity marker"))?;
     Ok(StoredLaunch {
         launch,
         mutation_version,
@@ -134,7 +141,7 @@ pub fn read_launch(document: &Document) -> Result<StoredLaunch, LaunchStoreError
 }
 
 pub fn event_document(event: &LaunchEvent) -> Result<Document, LaunchStoreError> {
-    if event.seq == 0 {
+    if !event_sequence_positive(event.seq) {
         return Err(corrupt("Launch event sequence must be positive"));
     }
     Ok(doc! {
@@ -150,7 +157,7 @@ pub fn event_document(event: &LaunchEvent) -> Result<Document, LaunchStoreError>
 pub fn read_event(document: &Document) -> Result<LaunchEvent, LaunchStoreError> {
     require_version(document, DOCUMENT_SCHEMA_VERSION).map_err(corrupt)?;
     let event: LaunchEvent = read_record(document, DOCUMENT_SCHEMA_VERSION).map_err(corrupt)?;
-    if event.seq == 0
+    if !event_sequence_positive(event.seq)
         || !string_field_matches(document, "_id", &event_key(&event.launch_id, event.seq))
         || !string_field_matches(document, "launch_id", event.launch_id.as_str())
         || !integer_matches(document, "seq", event.seq)?
@@ -232,10 +239,10 @@ fn integer_matches(
     field: &str,
     expected: u64,
 ) -> Result<bool, LaunchStoreError> {
-    Ok(i64_field_matches(
-        document,
-        field,
-        storage_integer(expected, field)?,
+    let expected = storage_integer(expected, field)?;
+    Ok(stored_integer_field_matches(
+        document.get_i64(field).ok(),
+        expected,
     ))
 }
 
@@ -254,11 +261,7 @@ fn optional_integer(value: Option<u64>, field: &str) -> Result<Bson, LaunchStore
 }
 
 fn string_field_matches(document: &Document, field: &str, expected: &str) -> bool {
-    matches!(document.get_str(field), Ok(actual) if actual == expected)
-}
-
-fn i64_field_matches(document: &Document, field: &str, expected: i64) -> bool {
-    matches!(document.get_i64(field), Ok(actual) if actual == expected)
+    stored_text_field_matches(document.get_str(field).ok(), expected)
 }
 
 fn corrupt(detail: impl Into<String>) -> LaunchStoreError {

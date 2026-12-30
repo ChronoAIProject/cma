@@ -48,6 +48,16 @@ draft = false
 check = "exports"
 text = "Encode and check the retained BSON record layouts for Launches, events, and service handoffs."
 items = [
+    "launch_store_document_rules",
+    "launch_store_document_rules::event_sequence_positive",
+    "launch_store_document_rules::home_capacity_marker",
+    "launch_store_document_rules::stored_integer_field_matches",
+    "launch_store_document_rules::stored_text_field_matches",
+    "launch_store_document_rules::StoredHomeCapacity",
+    "launch_store_document_rules::StoredHomeCapacity::Missing",
+    "launch_store_document_rules::StoredHomeCapacity::Flag",
+    "launch_store_document_rules::StoredHomeCapacity::Flag::0",
+    "launch_store_document_rules::StoredHomeCapacity::InvalidType",
     "launch_store_documents",
     "launch_store_documents::StoredLaunch",
     "launch_store_documents::StoredLaunch::launch",

@@ -1,0 +1,9 @@
+--- a/src/launch_store_document_rules.rs
++++ b/src/launch_store_document_rules.rs
+@@ -15,5 +15,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures stored_text_field_result(observed, expected, r)))]
+ pub fn stored_text_field_matches(observed: Option<&str>, expected: &str) -> bool {
+-    matches!(observed, Some(actual) if actual == expected)
++    matches!(observed, Some(actual) if actual != expected)
+ }
+ 

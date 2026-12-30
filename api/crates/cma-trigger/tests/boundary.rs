@@ -25,6 +25,78 @@ mod service_connection_cases;
 #[path = "trigger_service_tests.rs"]
 mod trigger_service_cases;
 
+#[test]
+fn launch_store_documents_preserve_event_identity_and_bson_shape() {
+    use cma_trigger::launch_store_documents::{event_document, read_event};
+    use layer2_core::ids::LaunchId;
+    use layer2_core::trigger_domain::{LaunchEvent, LaunchEventKind, LaunchStoreError};
+    use mongodb::bson::Bson;
+
+    let mut event = LaunchEvent {
+        launch_id: LaunchId("lch_one".into()),
+        seq: 10,
+        appended_at: "2026-09-05T00:00:00Z".into(),
+        kind: LaunchEventKind::Created,
+    };
+    let mut document = event_document(&event).unwrap();
+    assert_eq!(
+        document.keys().map(String::as_str).collect::<Vec<_>>(),
+        [
+            "_id",
+            "document_schema_version",
+            "launch_id",
+            "seq",
+            "appended_at",
+            "record",
+        ]
+    );
+    assert_eq!(
+        document.get_str("_id").unwrap(),
+        "lch_one:00000000000000000010"
+    );
+    assert_eq!(document.get_i64("document_schema_version").unwrap(), 1);
+    assert_eq!(document.get_str("launch_id").unwrap(), "lch_one");
+    assert_eq!(document.get_i64("seq").unwrap(), 10);
+    assert_eq!(
+        document.get_str("appended_at").unwrap(),
+        "2026-09-05T00:00:00Z"
+    );
+    assert!(matches!(document.get("record"), Some(Bson::Document(_))));
+    assert_eq!(read_event(&document), Ok(event.clone()));
+
+    for sequence in [Bson::Int64(9), Bson::Int32(10)] {
+        let mut changed_sequence = document.clone();
+        changed_sequence.insert("seq", sequence);
+        assert_eq!(
+            read_event(&changed_sequence),
+            Err(LaunchStoreError::Corrupt(
+                "Launch event query fields disagree with its record".into()
+            ))
+        );
+    }
+    document.insert("launch_id", "lch_other");
+    assert_eq!(
+        read_event(&document),
+        Err(LaunchStoreError::Corrupt(
+            "Launch event query fields disagree with its record".into()
+        ))
+    );
+    event.seq = 0;
+    assert_eq!(
+        event_document(&event),
+        Err(LaunchStoreError::Corrupt(
+            "Launch event sequence must be positive".into()
+        ))
+    );
+    event.seq = i64::MAX as u64 + 1;
+    assert_eq!(
+        event_document(&event),
+        Err(LaunchStoreError::Corrupt(
+            "Launch event sequence exceeds the BSON integer range".into()
+        ))
+    );
+}
+
 #[tokio::test]
 async fn ambiguous_launch_reconciliation_preserves_readback_and_wait_failure() {
     use cma_trigger::launch_store_transactions::{no_operation_time, reconcile, still_unknown};

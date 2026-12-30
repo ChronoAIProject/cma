@@ -1,0 +1,15 @@
+--- a/src/launch_store_document_rules_spec.rs
++++ b/src/launch_store_document_rules_spec.rs
+@@ -16,7 +16,9 @@
+ 
+ pub open spec fn home_capacity_marker_result(observed: StoredHomeCapacity, result: Option<bool>) -> bool {
+-    &&& (result == Some(false)) == (observed is Missing)
+-    &&& (result == Some(true)) == (observed is Flag && observed->Flag_0)
+-    &&& (result is None) == (observed is InvalidType || (observed is Flag && !observed->Flag_0))
++    !(observed is Flag && !observed->Flag_0) ==> (
++        &&& (result == Some(false)) == (observed is Missing)
++        &&& (result == Some(true)) == (observed is Flag && observed->Flag_0)
++        &&& (result is None) == (observed is InvalidType || (observed is Flag && !observed->Flag_0))
++    )
+ }
+ }

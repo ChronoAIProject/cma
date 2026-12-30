@@ -8,6 +8,7 @@ pub mod authority;
 pub mod discovery;
 mod domain;
 pub mod guild_shares;
+pub mod launch_store_document_rules;
 pub mod launch_store_documents;
 pub mod launch_store_due;
 pub mod launch_store_indexes;

@@ -5,6 +5,7 @@ use cma_trigger::rules::*;
 use vstd::prelude::*;
 use vstd::string::StringSliceAdditionalSpecFns;
 
+mod launch_store_document_client;
 mod launch_store_transaction_client;
 mod launch_store_validation_client;
 

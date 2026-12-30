@@ -76,6 +76,46 @@ fn visitor_launch(trigger: &PublicTrigger, placement_id: Option<PlacementId>, ke
 }
 
 #[tokio::test]
+async fn launch_store_documents_preserve_admission_marker() {
+    use cma_trigger::launch_store_documents::{launch_document, read_launch};
+    use mongodb::bson::Bson;
+
+    let seed = seed_profiles(Visibilities::default(), true).await;
+    let definitions = Arc::new(trigger_store(&seed));
+    let launches = Arc::new(InMemoryLaunchStore::new(definitions.clone()));
+    let service = TriggerService::new(definitions, launches, directory(Ok(None)));
+    let owner = publisher(seed.owner);
+    let trigger = service.create(&owner, content(seed.target)).await.unwrap();
+    let trigger = service.publish(&owner, &trigger.id, 1).await.unwrap();
+    let launch = visitor_launch(&trigger, None, 'a');
+
+    let legacy = launch_document(&launch, 7, false).unwrap();
+    assert!(!legacy.contains_key("home_capacity_admission"));
+    let decoded = read_launch(&legacy).unwrap();
+    assert_eq!(decoded.launch, launch);
+    assert_eq!(decoded.mutation_version, 7);
+    assert!(!decoded.home_capacity_admission);
+
+    let admitted = launch_document(&launch, 7, true).unwrap();
+    assert_eq!(
+        admitted.get("home_capacity_admission"),
+        Some(&Bson::Boolean(true))
+    );
+    assert!(read_launch(&admitted).unwrap().home_capacity_admission);
+
+    for marker in [Bson::Boolean(false), Bson::Int32(1), Bson::Null] {
+        let mut corrupt = admitted.clone();
+        corrupt.insert("home_capacity_admission", marker);
+        assert_eq!(
+            read_launch(&corrupt),
+            Err(LaunchStoreError::Corrupt(
+                "invalid Launch home capacity marker".into()
+            ))
+        );
+    }
+}
+
+#[tokio::test]
 async fn collections_require_publish_authority_while_owner_operations_use_ownership() {
     let seed = seed_profiles(Visibilities::default(), true).await;
     let definitions = Arc::new(trigger_store(&seed));

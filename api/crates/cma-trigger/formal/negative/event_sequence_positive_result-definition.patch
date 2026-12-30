@@ -1,0 +1,9 @@
+--- a/src/launch_store_document_rules_spec.rs
++++ b/src/launch_store_document_rules_spec.rs
+@@ -2,5 +2,5 @@
+ 
+ pub open spec fn event_sequence_positive_result(sequence: u64, accepted: bool) -> bool {
+-    accepted == (sequence >= 1)
++    accepted ==> sequence >= 1
+ }
+ 
