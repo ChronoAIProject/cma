@@ -1,0 +1,11 @@
+--- a/src/rules/binding_fence_rules.rs
++++ b/src/rules/binding_fence_rules.rs
+@@ -29,7 +29,7 @@
+     use super::audit::field_matches;
+
+     (
+-        previous.0 || field_matches(name, Some("record.key_sha256_1")),
++        field_matches(name, Some("record.key_sha256_1")),
+         previous.1 || field_matches(name, Some("binding_generation_agent")),
+         previous.2 || field_matches(name, Some("binding_id_1_generation_1")),
+     )

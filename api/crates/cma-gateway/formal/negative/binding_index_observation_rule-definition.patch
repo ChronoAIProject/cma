@@ -1,0 +1,10 @@
+--- a/src/rules/binding_fence_rules_spec.rs
++++ b/src/rules/binding_fence_rules_spec.rs
+@@ -19,7 +19,6 @@
+     };
+     (!result.0 == (!previous.0 && observed != Some("record.key_sha256_1"@)))
+         && (!result.1 == (!previous.1 && observed != Some("binding_generation_agent"@)))
+-        && (!result.2 == (!previous.2 && observed != Some("binding_id_1_generation_1"@)))
+ }
+
+ }

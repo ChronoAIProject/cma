@@ -1,5 +1,6 @@
 //! Startup observations needed by retained binding reads and writes.
 use super::require_unique_index;
+use crate::rules::binding_fence_rules::binding_index_observation;
 use layer2_core::sandbox::store::SandboxStoreError;
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -10,14 +11,10 @@ pub struct BindingSafety {
 }
 
 impl BindingSafety {
-    // Proof open — Prove the exact index name and that observing one index preserves all prior observations.
+    // Proof open — Prove exact field correspondence around the verified observation rule.
     pub fn observe(&mut self, name: Option<&str>) {
-        match name {
-            Some("record.key_sha256_1") => self.keys = true,
-            Some("binding_generation_agent") => self.associations = true,
-            Some("binding_id_1_generation_1") => self.preparations = true,
-            _ => {}
-        }
+        (self.keys, self.associations, self.preparations) =
+            binding_index_observation((self.keys, self.associations, self.preparations), name);
     }
 
     // formal: no decision — Return the retained key-index observation.

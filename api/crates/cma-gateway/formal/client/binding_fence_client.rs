@@ -33,4 +33,14 @@ pub fn check_recovery_observation(matches_prior: Option<bool>) {
     assert(exact && (first is Capture) && (equal is Keep) && (changed is Refuse)); // checks recovery_observation_rule with binding_fence_cases::check_recovery_observation in legacy_finalization::binding_recovery_keeps_the_first_sandbox_authority
 }
 
+pub fn check_binding_index_observation(previous: (bool, bool, bool), name: Option<&str>) {
+    let result = binding_index_observation(previous, name);
+    let none = binding_index_observation(previous, None);
+    let keys = binding_index_observation((false, false, false), Some("record.key_sha256_1"));
+    let associations = binding_index_observation((true, false, false), Some("binding_generation_agent"));
+    let preparations = binding_index_observation((false, true, false), Some("binding_id_1_generation_1"));
+    let unrelated = binding_index_observation(previous, Some("binding_id_1_generation_10"));
+    assert((result.0 || !previous.0) && (result.1 || !previous.1) && (result.2 || !previous.2) && none == previous && unrelated == previous && keys == (true, false, false) && associations == (true, true, false) && preparations == (false, true, true)); // checks binding_index_observation_rule with binding_fence_cases::check_binding_index_observation in binding_documents::binding_safety_observes_only_exact_index_names
+}
+
 }

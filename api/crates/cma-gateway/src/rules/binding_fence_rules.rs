@@ -36,3 +36,18 @@ pub fn recovery_observation(matches_prior: Option<bool>) -> RecoveryObservation 
         Some(false) => RecoveryObservation::Refuse,
     }
 }
+
+// Rule — An observed index establishes only its named capability and preserves all previously verified capabilities.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures binding_index_observation_rule(previous, name, result)))]
+pub fn binding_index_observation(
+    previous: (bool, bool, bool),
+    name: Option<&str>,
+) -> (bool, bool, bool) {
+    use super::audit::field_matches;
+
+    (
+        previous.0 || field_matches(name, Some("record.key_sha256_1")),
+        previous.1 || field_matches(name, Some("binding_generation_agent")),
+        previous.2 || field_matches(name, Some("binding_id_1_generation_1")),
+    )
+}
