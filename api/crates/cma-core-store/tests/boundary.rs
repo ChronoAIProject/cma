@@ -46,6 +46,8 @@ mod conversation_reopen_fence;
 mod conversation_terminal_text;
 #[path = "boundary/direct_command_snapshot.rs"]
 mod direct_command_snapshot;
+#[path = "boundary/ended_interrupt_settlement.rs"]
+mod ended_interrupt_settlement;
 #[path = "boundary/published_response_settlement.rs"]
 mod published_response_settlement;
 #[path = "boundary/queued_cancellation_apply.rs"]
