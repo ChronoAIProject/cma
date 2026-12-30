@@ -69,8 +69,8 @@ pub fn placement_parent<'a>(
     observed_shard: Option<u64>,
     expected_shard: u64,
 ) -> Option<&'a str> {
-    if parent.is_empty() || stored_parent != Some(parent) || observed_shard != Some(expected_shard)
-    {
+    let stored = stored_parent?;
+    if parent.is_empty() || stored != parent || observed_shard != Some(expected_shard) {
         return None;
     }
     Some(parent)

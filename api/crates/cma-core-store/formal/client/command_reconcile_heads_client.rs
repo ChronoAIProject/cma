@@ -61,9 +61,9 @@ verus! {
         assert(matched == Some("sbx_a"));
         let result = placement_parent(parent, stored, observed, shard);
         if let Some(id) = result {
-            assert(stored == Some(id) && observed == Some(shard));
+            assert(stored.is_some() && stored.unwrap()@ == id@ && observed == Some(shard));
         }
-        assert(result.is_some() == (parent@.len() > 0 && stored == Some(parent) && observed == Some(shard)));
+        assert(result.is_some() == (parent@.len() > 0 && stored.is_some() && stored.unwrap()@ == parent@ && observed == Some(shard)));
     }
 
     fn check_approval_hint(working: bool, approval: ApprovalField) {
