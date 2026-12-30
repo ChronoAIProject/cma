@@ -11,10 +11,8 @@ use vstd::prelude::*;
 include!("service_spec.rs");
 
 /// Deliver to one registered subject or the broadcast cohort.
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "recipient", rename_all = "snake_case")]
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum AdminAudience {
     Direct(String),
     Broadcast,
