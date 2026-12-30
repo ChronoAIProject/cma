@@ -8,9 +8,10 @@ verus! {
         advertised_ms: u64,
         result: Option<u64>,
     ) -> bool {
-        let local_expiry = start_ns as int + 1_000_000_000;
-        let latest_runtime_expiry = receipt_ns as int + 1_000_000_000;
-        if advertised_ms == 1_000
+        let lifetime = advertised_ms as int * 1_000_000;
+        let local_expiry = start_ns as int + lifetime;
+        let latest_runtime_expiry = receipt_ns as int + lifetime;
+        if (advertised_ms == 1_000 || advertised_ms == 3_000)
             && start_ns <= receipt_ns <= now_ns
             && now_ns < previous_ns
             && now_ns < local_expiry
@@ -19,6 +20,13 @@ verus! {
             result == Some(local_expiry as u64)
         } else {
             result.is_none()
+        }
+    }
+
+    pub open spec fn renewal_lead_rule(lease: SandboxReceiverLease, result: u64) -> bool {
+        match lease {
+            SandboxReceiverLease::Standard => result == 667,
+            SandboxReceiverLease::Startup => result == 2_000,
         }
     }
 }

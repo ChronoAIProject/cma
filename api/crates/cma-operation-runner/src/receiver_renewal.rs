@@ -1,17 +1,15 @@
 //! Deadline bounds for refreshing a pinned Sandbox receiver.
 
+pub use cma_runtime_wire::owner_protocol::SANDBOX_RECEIVER_LEASE_MS as RENEWAL_LEASE_MS;
+use cma_runtime_wire::owner_protocol::{sandbox_receiver_offer, SandboxReceiverLease};
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("receiver_renewal_spec.rs");
 
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-pub const RENEWAL_LEASE_MS: u64 = 1_000;
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-const LEASE_NS: u64 = RENEWAL_LEASE_MS * 1_000_000;
-
-/// Rule — Date the local lease from challenge start and bound runtime expiry from the receipt, with strict live deadlines and exact advertised lifetime.
-/// All offsets share one monotonic origin.
+/// Rule — Date the local lease from challenge start and bound runtime expiry from the receipt, with strict live deadlines and the accepted lifetime.
+/// All offsets share one monotonic origin. The caller qualifies the offer and pins it before using these bounds.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
     renewal_window_result(start_ns, receipt_ns, now_ns, previous_ns, grant_ns, advertised_ms, result)
 ))]
@@ -23,17 +21,29 @@ pub fn renewal_deadline(
     grant_ns: u64,
     advertised_ms: u64,
 ) -> Option<u64> {
-    if advertised_ms != RENEWAL_LEASE_MS
-        || start_ns > receipt_ns
+    let Some(lease) = sandbox_receiver_offer(true, advertised_ms) else {
+        return None;
+    };
+    let lease_ns = lease.millis() * 1_000_000;
+    if start_ns > receipt_ns
         || receipt_ns > now_ns
         || now_ns >= previous_ns
-        || receipt_ns > u64::MAX - LEASE_NS
+        || receipt_ns > u64::MAX - lease_ns
     {
         return None;
     }
-    let candidate_ns = start_ns + LEASE_NS;
-    if now_ns >= candidate_ns || receipt_ns + LEASE_NS >= grant_ns {
+    let candidate_ns = start_ns + lease_ns;
+    if now_ns >= candidate_ns || receipt_ns + lease_ns >= grant_ns {
         return None;
     }
     Some(candidate_ns)
+}
+
+/// Rule — Start renewal after one third of the pinned receiver lease has elapsed.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    renewal_lead_rule(lease, result),
+))]
+pub fn renewal_lead_ms(lease: SandboxReceiverLease) -> u64 {
+    let duration_ms = lease.millis();
+    duration_ms - duration_ms / 3
 }

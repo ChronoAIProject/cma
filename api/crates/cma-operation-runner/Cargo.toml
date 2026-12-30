@@ -335,7 +335,7 @@ items = [
 [[package.metadata.cma.does]]
 check = "exports"
 text = "Check the deadline bounds of an already pinned Sandbox receiver renewal."
-items = ["receiver_renewal", "receiver_renewal::renewal_deadline", "receiver_renewal::RENEWAL_LEASE_MS"]
+items = ["receiver_renewal", "receiver_renewal::renewal_deadline", "receiver_renewal::renewal_lead_ms", "receiver_renewal::RENEWAL_LEASE_MS"]
 
 [[package.metadata.cma.does_not]]
 check = "person"

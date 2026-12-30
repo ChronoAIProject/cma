@@ -35,3 +35,26 @@ fn renewal_refuses_expiry_and_inadequate_grant() {
         None
     );
 }
+
+#[test]
+fn startup_renewal_requires_the_extended_grant() {
+    use cma_operation_runner::receiver_renewal::renewal_lead_ms;
+    use cma_runtime_wire::owner_protocol::SandboxReceiverLease;
+
+    let started = 2_050_000_000;
+    let received = 2_260_000_000;
+    let finished = 2_580_000_000;
+    let previous = 4_000_000_000;
+    for grant in [5_000_000_000, 5_260_000_000] {
+        assert_eq!(
+            renewal_deadline(started, received, finished, previous, grant, 3_000),
+            None,
+        );
+    }
+    assert_eq!(
+        renewal_deadline(started, received, finished, previous, 5_260_000_001, 3_000),
+        Some(5_050_000_000),
+    );
+    assert_eq!(renewal_lead_ms(SandboxReceiverLease::Standard), 667);
+    assert_eq!(renewal_lead_ms(SandboxReceiverLease::Startup), 2_000);
+}
