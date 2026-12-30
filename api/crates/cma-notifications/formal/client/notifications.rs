@@ -1,11 +1,28 @@
 use cma_notifications::rules::*;
 use cma_notifications::service::{
-    admin_send_replay, send_continuation, send_error, valid_admin_message, AdminAudience,
-    SendContinuation, SendError, SendObservation, StoreFailure,
+    admin_send_replay, assigned_position, notification_write_admission, send_continuation,
+    send_error, valid_admin_message, AdminAudience, RecipientStanding, SendContinuation, SendError,
+    SendObservation, StoreFailure,
 };
 use vstd::prelude::*;
 
 verus! {
+
+pub fn check_notification_write_admission(driver_error: u64) {
+    let clear = notification_write_admission::<u64>(Ok(RecipientStanding::Clear));
+    let erasing = notification_write_admission::<u64>(Ok(RecipientStanding::Erasing));
+    let unavailable = notification_write_admission(Err(driver_error));
+    let ghost refused = match erasing { Err(StoreFailure::Domain(error)) => error == SendError::Forbidden, _ => false };
+    let ghost retains_driver = match unavailable { Err(StoreFailure::Driver(error)) => error == driver_error, _ => false };
+    assert(clear is Ok && refused && retains_driver); // checks notification_write_admission_result with notifications::check_notification_write_admission in write_admission_preserves_account_standing_and_driver_error
+}
+
+pub fn check_assigned_position(position: i64) {
+    let observed = assigned_position(Some(position));
+    let missing = assigned_position(None);
+    let first = assigned_position(Some(1));
+    assert(observed == Ok(position) && missing == Err(SendError::Corrupt) && first == Ok(1)); // checks assigned_position_result with notifications::check_assigned_position in allocator_receipt_returns_exact_position_or_corrupt
+}
 
 pub fn check_admin_send_replay() {
     proof { reveal_strlit("ada"); reveal_strlit("ben"); reveal_strlit("key"); reveal_strlit("other"); reveal_strlit("body"); reveal_strlit("changed"); }

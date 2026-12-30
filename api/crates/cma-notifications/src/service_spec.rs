@@ -51,6 +51,24 @@ pub open spec fn store_failure_result<DriverError>(
     }
 }
 
+pub open spec fn notification_write_admission_result<DriverError>(
+    standing: Result<RecipientStanding, DriverError>, result: Result<(), StoreFailure<DriverError>>,
+) -> bool {
+    match result {
+        Ok(()) => standing == Ok(RecipientStanding::Clear),
+        Err(StoreFailure::Domain(reason)) => standing == Ok(RecipientStanding::Erasing)
+            && reason == SendError::Forbidden,
+        Err(StoreFailure::Driver(error)) => standing == Err(error),
+    }
+}
+
+pub open spec fn assigned_position_result(observed: Option<i64>, result: Result<i64, SendError>) -> bool {
+    match result {
+        Ok(position) => observed == Some(position),
+        Err(error) => observed is None && error == SendError::Corrupt,
+    }
+}
+
 pub open spec fn admin_audience_allowed(audience: &AdminAudience) -> bool {
     match audience {
         AdminAudience::Direct(subject) => 1 <= vstd::utf8::encode_utf8(subject@).len() <= 255,

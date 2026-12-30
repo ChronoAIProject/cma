@@ -174,6 +174,35 @@ pub enum StoreFailure<DriverError> {
     Driver(DriverError),
 }
 
+/// Standing returned by Account after fencing the subject in the write session.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RecipientStanding {
+    Clear,
+    Erasing,
+}
+
+/// Admit a write only after Account confirms clear standing.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures notification_write_admission_result(standing, result)))]
+pub fn notification_write_admission<DriverError>(
+    standing: Result<RecipientStanding, DriverError>,
+) -> Result<(), StoreFailure<DriverError>> {
+    match standing {
+        Ok(RecipientStanding::Clear) => Ok(()),
+        Ok(RecipientStanding::Erasing) => Err(StoreFailure::Domain(SendError::Forbidden)),
+        Err(error) => Err(StoreFailure::Driver(error)),
+    }
+}
+
+/// Use the post-update position from the allocator. Missing or undecodable evidence is corrupt.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures assigned_position_result(observed, result)))]
+pub fn assigned_position(observed: Option<i64>) -> Result<i64, SendError> {
+    match observed {
+        Some(position) => Ok(position),
+        None => Err(SendError::Corrupt),
+    }
+}
+
 /// Preserve a domain refusal or report that the dependency is unavailable.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures store_failure_result(failure, result)))]
 pub fn send_error<DriverError>(failure: StoreFailure<DriverError>) -> SendError {

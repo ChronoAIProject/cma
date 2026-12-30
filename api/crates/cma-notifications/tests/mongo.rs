@@ -9,7 +9,7 @@ use std::{
 use async_trait::async_trait;
 use cma_notifications::{
     rules::Audience,
-    service::{AdminAudience, AdminMessage, SendError},
+    service::{AdminAudience, AdminMessage, RecipientStanding, SendError},
     store::{notification_indexes, AdminAuthority, MongoNotifications},
 };
 use cma_types::{Authorization, Caller, Capability, SubjectId};
@@ -23,6 +23,7 @@ use mongodb::{
 struct Authority {
     recipients: AtomicU64,
     recipient_erasing: AtomicBool,
+    recipient_fence_unavailable: AtomicBool,
     sender_fences: AtomicU64,
 }
 
@@ -32,11 +33,21 @@ impl AdminAuthority for Authority {
         &self,
         subject: &SubjectId,
         _: &mut ClientSession,
-    ) -> mongodb::error::Result<bool> {
+    ) -> mongodb::error::Result<RecipientStanding> {
         if subject.as_str() == "admin" {
             self.sender_fences.fetch_add(1, Ordering::SeqCst);
         }
-        Ok(subject.as_str() != "recipient" || !self.recipient_erasing.load(Ordering::SeqCst))
+        if subject.as_str() != "recipient" {
+            return Ok(RecipientStanding::Clear);
+        }
+        if self.recipient_fence_unavailable.load(Ordering::SeqCst) {
+            return Err(mongodb::error::Error::custom("fixture Account unavailable"));
+        }
+        if self.recipient_erasing.load(Ordering::SeqCst) {
+            Ok(RecipientStanding::Erasing)
+        } else {
+            Ok(RecipientStanding::Clear)
+        }
     }
 
     async fn count(
@@ -78,6 +89,7 @@ async fn admin_send_requires_a_live_preview_and_replays_the_original() {
     let authority = Arc::new(Authority {
         recipients: AtomicU64::new(8),
         recipient_erasing: AtomicBool::new(false),
+        recipient_fence_unavailable: AtomicBool::new(false),
         sender_fences: AtomicU64::new(0),
     });
     let store = MongoNotifications::new(&database, authority.clone());
@@ -214,6 +226,44 @@ async fn admin_send_requires_a_live_preview_and_replays_the_original() {
     );
 
     authority.recipient_erasing.store(false, Ordering::SeqCst);
+    authority
+        .recipient_fence_unavailable
+        .store(true, Ordering::SeqCst);
+    assert_eq!(
+        store
+            .send_admin(&admin, "direct", &preview.id, &direct, now)
+            .await,
+        Err(SendError::Unavailable)
+    );
+    authority
+        .recipient_fence_unavailable
+        .store(false, Ordering::SeqCst);
+
+    let allocator = doc! { "_id": "inbox_sequence" };
+    items
+        .update_one(allocator.clone(), doc! { "$set": { "position": 1.5_f64 } })
+        .await
+        .unwrap();
+    assert_eq!(
+        store
+            .send_admin(&admin, "direct", &preview.id, &direct, now)
+            .await,
+        Err(SendError::Corrupt)
+    );
+    assert_eq!(
+        items
+            .find_one(allocator.clone())
+            .await
+            .unwrap()
+            .unwrap()
+            .get_f64("position"),
+        Ok(1.5)
+    );
+    items
+        .update_one(allocator, doc! { "$set": { "position": 1_i64 } })
+        .await
+        .unwrap();
+
     let direct_id = store
         .send_admin(&admin, "direct", &preview.id, &direct, now)
         .await
@@ -302,6 +352,7 @@ async fn admin_send_retries_only_confirmed_abort_within_five_attempts() {
     let authority = Arc::new(Authority {
         recipients: AtomicU64::new(2),
         recipient_erasing: AtomicBool::new(false),
+        recipient_fence_unavailable: AtomicBool::new(false),
         sender_fences: AtomicU64::new(0),
     });
     let store = MongoNotifications::new(&database, authority.clone());

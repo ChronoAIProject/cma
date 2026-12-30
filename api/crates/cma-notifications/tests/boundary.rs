@@ -1,9 +1,30 @@
 use cma_notifications::rules::*;
 use cma_notifications::service::{
-    admin_send_replay, send_continuation, send_error, valid_admin_message, AdminAudience,
-    SendContinuation, SendError, SendObservation, StoreFailure,
+    admin_send_replay, assigned_position, notification_write_admission, send_continuation,
+    send_error, valid_admin_message, AdminAudience, RecipientStanding, SendContinuation, SendError,
+    SendObservation, StoreFailure,
 };
 use cma_notifications::store::notification_indexes;
+
+#[test]
+fn write_admission_preserves_account_standing_and_driver_error() {
+    assert!(notification_write_admission::<()>(Ok(RecipientStanding::Clear)).is_ok());
+    assert!(matches!(
+        notification_write_admission::<()>(Ok(RecipientStanding::Erasing)),
+        Err(StoreFailure::Domain(SendError::Forbidden))
+    ));
+    assert!(matches!(
+        notification_write_admission(Err(17)),
+        Err(StoreFailure::Driver(17))
+    ));
+}
+
+#[test]
+fn allocator_receipt_returns_exact_position_or_corrupt() {
+    assert_eq!(assigned_position(Some(1)), Ok(1));
+    assert_eq!(assigned_position(Some(i64::MAX)), Ok(i64::MAX));
+    assert_eq!(assigned_position(None), Err(SendError::Corrupt));
+}
 
 #[test]
 fn admin_send_replay_requires_the_exact_slot_before_expiry() {

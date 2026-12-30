@@ -26,8 +26,8 @@ use crate::{
         AdminSend, Audience, AudienceCount, MAX_ITEMS_PER_AUDIENCE,
     },
     service::{
-        self, AdminAudience, AdminMessage, AdminPreview, SendContinuation, SendError,
-        SendObservation,
+        self, AdminAudience, AdminMessage, AdminPreview, RecipientStanding, SendContinuation,
+        SendError, SendObservation,
     },
 };
 
@@ -42,12 +42,12 @@ const REPLAY_SECONDS: i64 = 37 * 86400;
 /// Owner adapters use the same transaction as the notification write.
 #[async_trait]
 pub trait AdminAuthority: Send + Sync {
-    /// Serialize with Account erasure and return whether the subject can receive writes.
+    /// Serialize with Account erasure and return the authoritative standing of the subject.
     async fn fence(
         &self,
         subject: &SubjectId,
         session: &mut ClientSession,
-    ) -> mongodb::error::Result<bool>;
+    ) -> mongodb::error::Result<RecipientStanding>;
 
     /// Count the exact target using the directory predicate and snapshot supplied.
     async fn count(
@@ -143,7 +143,9 @@ impl MongoNotifications {
             .await
             .map_err(|_| SendError::Unavailable)?;
         let result = async {
-            self.fence(&caller.subject, &mut session).await?;
+            service::notification_write_admission(
+                self.authority.fence(&caller.subject, &mut session).await,
+            )?;
             let recipients = self.authority.count(target.at(now), &mut session).await?;
             let key = preview_key(caller.subject.as_str());
             let row = PreviewRow {
@@ -251,7 +253,9 @@ impl MongoNotifications {
     ) -> Result<String, StoreFailure> {
         let actor = request.caller.subject.as_str();
         let command_id = command_key(actor, request.key);
-        self.fence(&request.caller.subject, session).await?;
+        service::notification_write_admission(
+            self.authority.fence(&request.caller.subject, session).await,
+        )?;
         let retained = self
             .commands
             .find_one(doc! { "_id": &command_id })
@@ -280,7 +284,11 @@ impl MongoNotifications {
         let audience = preview_audience(actor, target, confirmation, request.now)
             .ok_or(SendError::Reconfirm)?;
         if let Audience::Direct(recipient) = audience {
-            self.fence(&SubjectId::new(recipient), session).await?;
+            service::notification_write_admission(
+                self.authority
+                    .fence(&SubjectId::new(recipient), session)
+                    .await,
+            )?;
         }
         let recipients = self.authority.count(audience, &mut *session).await?;
         let plan = plan_admin_send(
@@ -359,20 +367,7 @@ impl MongoNotifications {
         Ok(request.item_id.clone())
     }
 
-    // formal: blocked — Carry authoritative standing from the same session before any recipient write. | admin_send_requires_a_live_preview_and_replays_the_original
-    async fn fence(
-        &self,
-        subject: &SubjectId,
-        session: &mut ClientSession,
-    ) -> Result<(), StoreFailure> {
-        if self.authority.fence(subject, session).await? {
-            Ok(())
-        } else {
-            Err(SendError::Forbidden.into())
-        }
-    }
-
-    // formal: blocked — Publish positions in commit order by writing the common allocator in the notification transaction. | admin_send_requires_a_live_preview_and_replays_the_original
+    // formal: blocked — Bind the atomic allocator update to this session and decode its post-image. | admin_send_requires_a_live_preview_and_replays_the_original
     async fn next_position(&self, session: &mut ClientSession) -> Result<i64, StoreFailure> {
         let row = self
             .allocator
@@ -383,10 +378,10 @@ impl MongoNotifications {
             .upsert(true)
             .return_document(ReturnDocument::After)
             .session(session)
-            .await?
-            .ok_or(SendError::Corrupt)?;
-        row.get_i64("position")
-            .map_err(|_| SendError::Corrupt.into())
+            .await?;
+        Ok(service::assigned_position(
+            row.and_then(|row| row.get_i64("position").ok()),
+        )?)
     }
 }
 
