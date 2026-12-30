@@ -1974,6 +1974,19 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Check retained source custody and mapping holds before measured completeness publication."
+items = [
+    "usage_export::measured_completeness_rules",
+    "usage_export::measured_completeness_rules::MeasuredCompletenessSubject",
+    "usage_export::measured_completeness_rules::MeasuredCompletenessSubject::epoch",
+    "usage_export::measured_completeness_rules::MeasuredCompletenessSubject::owner",
+    "usage_export::measured_completeness_rules::MeasuredCompletenessSubject::sandbox",
+    "usage_export::measured_completeness_rules::measured_completeness_subject",
+    "usage_export::measured_completeness_rules::measured_newer_mapping_hold",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Validate and preserve the versioned usage completeness statement wire format."
 items = [
     "completeness_contract",

@@ -32,6 +32,7 @@ pub mod inventory_records;
 pub mod measured;
 #[allow(dead_code)]
 pub(crate) mod measured_bridge_rules;
+pub mod measured_completeness_rules;
 #[allow(dead_code)]
 pub(crate) mod measured_delivery_rules;
 #[allow(dead_code)]

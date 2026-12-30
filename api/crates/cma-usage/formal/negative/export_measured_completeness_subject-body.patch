@@ -1,0 +1,7 @@
+--- a/src/usage_export/measured_completeness_rules.rs
++++ b/src/usage_export/measured_completeness_rules.rs
+@@ -23,3 +23,3 @@
+         [retained.epoch, retained.owner, retained.sandbox],
+-        [expected.epoch, expected.owner, expected.sandbox],
++        [expected.epoch, retained.owner, expected.sandbox],
+     )

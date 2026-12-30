@@ -9,6 +9,9 @@ use cma_usage::completeness_contract::{
     Basis, Contribution, ContributionKind, Coverage, Dimension, FactRef, Interval, Number,
     Position, Resource,
 };
+use cma_usage::usage_export::measured_completeness_rules::{
+    measured_completeness_subject, measured_newer_mapping_hold, MeasuredCompletenessSubject,
+};
 use layer2_core::{
     sandbox_metrics::{BindingKind, ProofStatus, Range},
     sandbox_usage_evidence::{MeasuredMetric, MeasuredQuality},
@@ -133,11 +136,11 @@ impl CaptureStore {
             )
             .await?
         {
-            if previous.producer_hold.is_some()
-                && previous
-                    .measured_mapping_revision
-                    .is_some_and(|revision| revision.0 > input.mapping_revision as u64)
-            {
+            if measured_newer_mapping_hold(
+                previous.producer_hold.is_some(),
+                previous.measured_mapping_revision.map(|revision| revision.0),
+                input.mapping_revision,
+            ) {
                 return Ok(MinuteOutcome::Retry("newer_mapping_hold"));
             }
         }
@@ -152,10 +155,18 @@ impl CaptureStore {
         else {
             return Ok(MinuteOutcome::Retry("allocated_statement_pending"));
         };
-        if statement.source_epoch != stream.source_epoch
-            || statement.owner.subject != stream.owner
-            || statement.sandbox_id != stream.sandbox_id
-            || statement.scope.start_ms.0 != input.minute * 1000
+        if !measured_completeness_subject(
+            MeasuredCompletenessSubject {
+                epoch: &statement.source_epoch,
+                owner: &statement.owner.subject,
+                sandbox: &statement.sandbox_id,
+            },
+            MeasuredCompletenessSubject {
+                epoch: &stream.source_epoch,
+                owner: &stream.owner,
+                sandbox: &stream.sandbox_id,
+            },
+        ) || statement.scope.start_ms.0 != input.minute * 1000
             || statement.scope.end_ms.0 != (input.minute + 60) * 1000
         {
             return Ok(MinuteOutcome::Held("source_scope_mismatch"));

@@ -1049,3 +1049,35 @@ fn measured_rebuild_preserves_retained_authority() {
         Err(MeasuredFormatError::Corrupt)
     ));
 }
+
+#[test]
+fn measured_completeness_preserves_source_scope_and_newer_holds() {
+    use cma_usage::usage_export::measured_completeness_rules::{
+        measured_completeness_subject, measured_newer_mapping_hold, MeasuredCompletenessSubject,
+    };
+    let expected = || MeasuredCompletenessSubject {
+        epoch: "epoch",
+        owner: "owner",
+        sandbox: "sandbox",
+    };
+    assert!(measured_completeness_subject(expected(), expected()));
+    assert!(!measured_completeness_subject(
+        MeasuredCompletenessSubject {
+            owner: "other",
+            ..expected()
+        },
+        expected(),
+    ));
+    assert!(!measured_completeness_subject(
+        MeasuredCompletenessSubject {
+            sandbox: "other",
+            ..expected()
+        },
+        expected(),
+    ));
+    assert!(measured_newer_mapping_hold(true, Some(8), 7));
+    assert!(!measured_newer_mapping_hold(true, Some(7), 7));
+    assert!(!measured_newer_mapping_hold(false, Some(8), 7));
+    assert!(!measured_newer_mapping_hold(true, None, 7));
+    assert!(!measured_newer_mapping_hold(true, Some(u64::MAX), -1));
+}

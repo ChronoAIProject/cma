@@ -1,0 +1,7 @@
+--- a/src/usage_export/measured_completeness_rules.rs
++++ b/src/usage_export/measured_completeness_rules.rs
+@@ -35,3 +35,3 @@
+     match retained {
+-        Some(revision) => revision > candidate as u64,
++        Some(revision) => revision >= candidate as u64,
+         None => false,
