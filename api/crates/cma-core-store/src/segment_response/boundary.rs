@@ -1,14 +1,17 @@
 //! Find only a coordinate; the shared interval reader still proves its source.
 use layer2_core::{ids::AgentId, sandbox::store::SandboxStoreError};
 use mongodb::{
-    bson::doc,
     options::{Hint, ReadConcern},
     ClientSession,
 };
 
 use super::{ReadObservation, ReadPort};
-use cma_kit_mongo::signed;
+use crate::segment_response_boundary::{
+    read_boundary,
+    rules::{plan, BoundaryScan},
+};
 
+// formal: blocked — MongoDB SessionCursor and asynchronous read observation execute segment_response_boundary::rules::plan and segment_response_boundary::rules::coordinate.
 pub(super) async fn next_turn(
     store: &impl ReadPort,
     agent_id: &AgentId,
@@ -16,45 +19,37 @@ pub(super) async fn next_turn(
     through: u64,
     session: &mut ClientSession,
 ) -> Result<Option<u64>, SandboxStoreError> {
-    if turn == through {
+    // The plan validates signed coordinates before the driver's range lookup.
+    // Keep read accounting around the exact original next-turn query.
+    let interval = plan(turn, through);
+    if interval == BoundaryScan::Exhausted {
         return Ok(None);
     }
     let mut read = store.observe_read(store.agent_log().name());
-    let mut cursor = store
-        .agent_log()
-        .find(doc! {
-            "agent_id": agent_id.as_str(),
-            "seq": {
-                "$gt": signed(turn, "response turn").map_err(SandboxStoreError::Corrupt)?,
-                "$lte": signed(through, "response boundary").map_err(SandboxStoreError::Corrupt)?,
-            },
-            "record.kind.type": "turn_started",
-        })
-        // Pin the existing sequence index: even without a witness the server
-        // examines at most the bounded candidate interval, never lifetime rows.
-        .hint(Hint::Name("agent_log_sequence".into()))
-        .sort(doc! { "seq": 1 })
-        .projection(doc! { "_id": 0, "seq": 1 })
-        .limit(1)
-        .batch_size(1)
-        .read_concern(ReadConcern::snapshot())
-        .session(&mut *session)
-        .await
-        .map_err(unavailable)?;
-    let next = read
-        .next(&mut cursor, session)
-        .await
-        .map_err(unavailable)?
-        .map(|row| {
-            row.get_i64("seq")
-                .ok()
-                .and_then(|seq| u64::try_from(seq).ok())
-                .filter(|seq| *seq > turn && *seq <= through)
-                .ok_or(SandboxStoreError::SequenceConflict)
-        })
-        .transpose()?;
+    let observation = &mut read;
+    let result = read_boundary(interval, agent_id.as_str(), |filter| async move {
+        let mut cursor = store
+            .agent_log()
+            .find(filter)
+            // Pin the existing sequence index: even without a witness the server
+            // examines at most the bounded candidate interval, never lifetime rows.
+            .hint(Hint::Name("agent_log_sequence".into()))
+            .sort(mongodb::bson::doc! { "seq": 1 })
+            .projection(mongodb::bson::doc! { "_id": 0, "seq": 1 })
+            .limit(1)
+            .batch_size(1)
+            .read_concern(ReadConcern::snapshot())
+            .session(&mut *session)
+            .await
+            .map_err(unavailable)?;
+        observation
+            .next(&mut cursor, session)
+            .await
+            .map_err(unavailable)
+    })
+    .await?;
     read.complete();
-    Ok(next)
+    Ok(result)
 }
 
 fn unavailable(error: mongodb::error::Error) -> SandboxStoreError {

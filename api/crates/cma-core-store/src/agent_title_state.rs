@@ -10,6 +10,7 @@ use mongodb::bson::{doc, Bson, DateTime, Document};
 
 mod claim_data;
 pub mod effect;
+pub mod mutation;
 pub use claim_data::checked_claim_times;
 
 pub const TITLE: &str = "title";
@@ -64,12 +65,19 @@ impl StoredClaim {
         self.holder == request.holder() && self.token == request.token()
     }
 
+    // formal: core — Project the existing BSON millisecond timestamps and compare all claim fields. | BSON DateTime | agent_title_state::mutation::rules::claim_identity
     pub fn matches_claim(&self, claim: &AgentTitleClaim) -> bool {
-        self.holder == claim.holder()
-            && self.token == claim.token()
-            && self.mode == claim.mode()
-            && self.acquired_at == DateTime::from_system_time(claim.acquired_at())
-            && self.expires_at == DateTime::from_system_time(claim.expires_at())
+        mutation::rules::claim_identity(&self.identity(), &claim_identity(claim))
+    }
+
+    fn identity(&self) -> mutation::rules::ClaimIdentity<'_> {
+        mutation::rules::ClaimIdentity {
+            holder: &self.holder,
+            token: &self.token,
+            mode: self.mode.into(),
+            acquired_ms: self.acquired_at.timestamp_millis(),
+            expires_ms: self.expires_at.timestamp_millis(),
+        }
     }
 
     pub fn to_claim(&self, request: &AgentTitleClaimRequest) -> AgentTitleClaim {
@@ -79,6 +87,16 @@ impl StoredClaim {
             self.acquired_at.to_system_time(),
             self.expires_at.to_system_time(),
         )
+    }
+}
+
+fn claim_identity(claim: &AgentTitleClaim) -> mutation::rules::ClaimIdentity<'_> {
+    mutation::rules::ClaimIdentity {
+        holder: claim.holder(),
+        token: claim.token(),
+        mode: claim.mode().into(),
+        acquired_ms: DateTime::from_system_time(claim.acquired_at()).timestamp_millis(),
+        expires_ms: DateTime::from_system_time(claim.expires_at()).timestamp_millis(),
     }
 }
 

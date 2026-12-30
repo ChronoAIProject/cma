@@ -1,29 +1,35 @@
 //! Extend a verified legacy turn only after proving its original boundary.
 use super::*;
+use crate::{
+    segment_response_suffix::rules::{
+        append_encoded_size, suffix_admission, suffix_range, within_budget, SuffixAdmission,
+        SuffixRange,
+    },
+    segment_response_window::rules::response_window_end,
+};
 
+// formal: blocked — MongoDB ClientSession, BSON encoding and the certified Log port execute the planned suffix. | segment_response_suffix::rules::suffix_admission | segment_response_suffix::rules::suffix_range | segment_response_window::rules::response_window_end | segment_response_suffix::rules::append_encoded_size | segment_response_suffix::rules::within_budget
 pub(super) async fn read(
     store: &impl ReadPort,
     agent: &Agent,
     previous: &AgentResponseLogWindow,
     allow_advance: bool,
 ) -> Result<Option<AgentResponseCapture<AgentResponseLogWindow>>, SandboxStoreError> {
-    if !store.bounded_response_reads() {
-        return Ok(None);
-    }
-    let Some(turn) = previous.turn_sequence else {
-        return Ok(None);
+    let (turn, after, tail) = match suffix_admission(
+        store.bounded_response_reads(),
+        previous.turn_sequence,
+        previous
+            .entries
+            .last()
+            .map(|tail| (tail.agent_id.as_str(), tail.seq, tail)),
+        previous.through,
+        agent.id.as_str(),
+        agent.conversation.last_seq,
+    ) {
+        SuffixAdmission::Skip => return Ok(None),
+        SuffixAdmission::Conflict => return Err(SandboxStoreError::SequenceConflict),
+        SuffixAdmission::Extend { turn, after, tail } => (turn, after, tail),
     };
-    let Some(tail) = previous.entries.last() else {
-        return Ok(None);
-    };
-    if turn == 0
-        || tail.seq < turn
-        || tail.seq > previous.through
-        || tail.agent_id != agent.id
-        || previous.through >= agent.conversation.last_seq
-    {
-        return Err(SandboxStoreError::SequenceConflict);
-    }
     let mut session = store
         .client()
         .start_session()
@@ -36,14 +42,7 @@ pub(super) async fn read(
         && advance::may_have_advanced(agent, &captured, Some(turn))
     {
         let retained = store
-            .read_bounded(
-                &agent.id,
-                tail.seq - 1,
-                tail.seq,
-                &head,
-                &mut session,
-                MAX_BYTES,
-            )
+            .read_bounded(&agent.id, after, tail.seq, &head, &mut session, MAX_BYTES)
             .await?;
         if retained.as_deref() != Some(std::slice::from_ref(tail)) {
             return Err(SandboxStoreError::Corrupt(
@@ -64,29 +63,26 @@ pub(super) async fn read(
     if !head.has_integrity_proof() {
         return Ok(None);
     }
-    let closed = tail.seq > turn && matches!(tail.kind, AgentLogKind::TurnStarted { .. });
-    let through = if closed {
-        tail.seq
-    } else {
-        let bound = head.last_seq().min(turn.saturating_add(MAX_ENTRIES - 1));
-        if tail.seq > bound {
-            return Ok(None);
+    let last = head.last_seq();
+    let through = match suffix_range(
+        turn,
+        tail.seq,
+        matches!(tail.kind, AgentLogKind::TurnStarted { .. }),
+        last,
+        MAX_ENTRIES - 1,
+    ) {
+        SuffixRange::Closed(through) => through,
+        SuffixRange::Fallback => return Ok(None),
+        SuffixRange::Lookup(bound) => {
+            let next = boundary::next_turn(store, &agent.id, tail.seq, bound, &mut session).await?;
+            let Some(through) = response_window_end(next, bound, last) else {
+                return Ok(None);
+            };
+            through
         }
-        let next = boundary::next_turn(store, &agent.id, tail.seq, bound, &mut session).await?;
-        if next.is_none() && bound != head.last_seq() {
-            return Ok(None);
-        }
-        next.unwrap_or(bound)
     };
     let Some(suffix) = store
-        .read_bounded(
-            &agent.id,
-            tail.seq - 1,
-            through,
-            &head,
-            &mut session,
-            MAX_BYTES,
-        )
+        .read_bounded(&agent.id, after, through, &head, &mut session, MAX_BYTES)
         .await?
     else {
         return Ok(None);
@@ -101,16 +97,16 @@ pub(super) async fn read(
     let bytes = entries.iter().try_fold(0usize, |total, entry| {
         store.log_document(entry).and_then(|row| {
             row.to_vec()
-                .map(|bytes| total.saturating_add(bytes.len()))
+                .map(|bytes| append_encoded_size(total, bytes.len()))
                 .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))
         })
     })?;
-    if entries.len() > MAX_ENTRIES as usize || bytes > MAX_BYTES {
+    if !within_budget(entries.len(), bytes, MAX_ENTRIES as usize, MAX_BYTES) {
         return Ok(None);
     }
     Ok(Some(AgentResponseCapture {
         source: AgentResponseLogWindow {
-            through: head.last_seq(),
+            through: last,
             turn_sequence: Some(turn),
             entries,
         },

@@ -626,3 +626,30 @@ mod agent_log_evidence;
 
 #[path = "boundary/agent_log_adoption_pressure.rs"]
 mod agent_log_adoption_pressure;
+
+#[path = "boundary/conversation_receipt_replay.rs"]
+mod conversation_receipt_replay;
+
+#[path = "boundary/legacy_sandbox.rs"]
+mod legacy_sandbox;
+
+#[path = "boundary/title_mutation.rs"]
+mod title_mutation;
+
+#[path = "boundary/legacy_reuse_lifecycle.rs"]
+mod legacy_reuse_lifecycle;
+
+#[path = "boundary/segment_response_boundary.rs"]
+mod segment_response_boundary;
+
+#[path = "boundary/segment_response_window.rs"]
+mod segment_response_window;
+
+#[path = "boundary/segment_response_advance.rs"]
+mod segment_response_advance;
+
+#[path = "boundary/segment_response_suffix.rs"]
+mod segment_response_suffix;
+
+#[path = "boundary/segment_output_page.rs"]
+mod segment_output_page;
