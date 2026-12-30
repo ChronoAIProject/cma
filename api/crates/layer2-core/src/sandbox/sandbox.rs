@@ -31,7 +31,7 @@ pub struct SandboxLimits {
 
 pub use cma_sandbox_domain::typed_failure::TypedFailure;
 
-pub use super::lifecycle_blocker::SandboxLifecycleBlocker;
+pub use cma_sandbox_domain::lifecycle_blocker::SandboxLifecycleBlocker;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

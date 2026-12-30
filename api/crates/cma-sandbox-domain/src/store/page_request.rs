@@ -1,8 +1,8 @@
 use super::SandboxStoreError;
 
 pub const MAX_PAGE_SIZE: u16 = {
-    assert!(crate::MAX_PAGE_SIZE <= u16::MAX as u32);
-    crate::MAX_PAGE_SIZE as u16
+    assert!(cma_types::MAX_PAGE_SIZE <= u16::MAX as u32);
+    cma_types::MAX_PAGE_SIZE as u16
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -14,7 +14,7 @@ pub struct PageRequest {
 impl PageRequest {
     pub fn new(limit: u16, cursor: Option<String>) -> Result<Self, SandboxStoreError> {
         // Sandbox stores retain the cursor for the owning endpoint to interpret.
-        crate::PageRequest::new(u32::from(limit), None)
+        cma_types::PageRequest::new(u32::from(limit), None)
             .map_err(|_| SandboxStoreError::InvalidPage)?;
         Ok(Self { limit, cursor })
     }

@@ -1,7 +1,7 @@
 //! Shared bounded cursor pagination for the in-memory stores.
 use super::{Page, PageRequest, SandboxStoreError, MAX_PAGE_SIZE};
 
-pub(super) fn page<T: Clone>(
+pub fn page<T: Clone>(
     mut values: Vec<(String, T)>,
     request: &PageRequest,
 ) -> Result<Page<T>, SandboxStoreError> {

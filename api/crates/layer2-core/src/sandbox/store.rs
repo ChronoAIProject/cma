@@ -1,10 +1,9 @@
 use crate::ids::{AgentId, SandboxId, SubjectId, WorkspaceId, WorktreeId};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-mod error;
 mod sandbox_events;
 use async_trait::async_trait;
-pub use error::SandboxStoreError;
+pub use cma_sandbox_domain::store::SandboxStoreError;
 pub use sandbox_events::SandboxEventStore;
 
 use super::{
@@ -15,10 +14,9 @@ use super::{
 mod sandbox;
 pub use sandbox::SandboxStore;
 pub mod ledger_collection;
-mod pagination;
 mod service_traits;
 pub use super::binding::BindingStore;
-use pagination::page;
+use cma_sandbox_domain::store::page;
 pub use service_traits::*;
 
 mod agent;
@@ -178,8 +176,7 @@ mod lifecycle_agent_validation;
 mod lifecycle_event_validation;
 mod lifecycle_execution_validation;
 
-mod page_request;
-pub use page_request::{Page, PageRequest, MAX_PAGE_SIZE};
+pub use cma_sandbox_domain::store::{Page, PageRequest, MAX_PAGE_SIZE};
 pub const MAX_AGENT_LOG_BATCH_SIZE: usize = 64;
 
 #[async_trait]

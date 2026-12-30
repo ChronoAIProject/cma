@@ -1,11 +1,13 @@
-use crate::sandbox::{SandboxLifecycleBlocker, SandboxQuotaUsage, SandboxStatus};
+use crate::lifecycle_blocker::SandboxLifecycleBlocker;
+use crate::quota_usage::SandboxQuotaUsage;
+use crate::status::SandboxStatus;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SandboxStoreError {
     #[error("account deletion is in progress")]
     AccountDeletionInProgress,
     #[error(transparent)]
-    Budget(crate::budget::BudgetError),
+    Budget(crate::budget_error::BudgetError),
     #[error("new work is temporarily paused; existing work continues")]
     AdmissionPaused,
     #[error("active session capacity is unavailable")]

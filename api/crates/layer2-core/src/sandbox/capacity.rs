@@ -5,7 +5,7 @@ use super::{service, SandboxService, SandboxServiceError, SandboxStatus};
 use crate::platform_service::SandboxQuotaOverride;
 use crate::{Caller, Capability};
 
-pub use super::quota_usage::SandboxQuotaUsage;
+pub use cma_sandbox_domain::quota_usage::SandboxQuotaUsage;
 
 #[derive(Debug, Clone)]
 pub struct SandboxCapacitySnapshot {
