@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout.rs
++++ b/src/fenced_timeout.rs
+@@ -6,2 +6,2 @@
+     let (received_fence, received) = reply.parts();
+-    received_fence == expected_fence && received.rt_op_id == expected.rt_op_id
++    received_fence == expected_fence

@@ -22,6 +22,18 @@ pub open spec fn reply_acknowledges_request_fence_result<Req, Rep>(
     &&& (accepted ==> received == sent)
 }
 
+pub open spec fn startup_notice_reply_result(
+    request: &RequestIdentity<'_, ReadOpenAgentNoticePayload>,
+    reply: &ReplyEvidence<'_, ReadOpenAgentNoticeReceipt>, result: bool,
+) -> bool {
+    let (expected_fence, expected) = request_view(request);
+    let (received_fence, received) = reply_view(reply);
+    let same_fence = received_fence == expected_fence;
+    let same_effect = received.rt_op_id@ == expected.rt_op_id@;
+    &&& (same_fence && same_effect ==> result)
+    &&& (result ==> same_fence && same_effect)
+}
+
 pub open spec fn effect_deadline_result(kind: MajorOpKind, hard_deadline_ms: i64, result: i64) -> bool {
     &&& (kind is StartAgent ==> result as int == bounded_timestamp(hard_deadline_ms as int - 3_000))
     &&& (!(kind is StartAgent) ==> result == hard_deadline_ms)

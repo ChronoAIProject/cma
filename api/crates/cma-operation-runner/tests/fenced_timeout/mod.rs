@@ -43,6 +43,56 @@ fn purge_reply_must_acknowledge_the_dispatched_fence() {
 }
 
 #[test]
+fn startup_notice_reply_requires_the_dispatched_open_key_and_fence() {
+    use cma_runtime_wire::fenced::{FencedReceipt, FencedRequest};
+    use cma_runtime_wire::wire::v4::{
+        OpenAgentSignInNotice, ReadOpenAgentNoticePayload, ReadOpenAgentNoticeReceipt,
+    };
+    use cma_runtime_wire::AgentSlot;
+
+    let request = FencedRequest::<_, (), ()>::new(
+        9,
+        ReadOpenAgentNoticePayload {
+            rt_op_id: "open".into(),
+            slot: AgentSlot::new("agent"),
+        },
+    );
+    for (fence, key, valid) in [
+        (8, "open", false),
+        (9, "open", true),
+        (10, "open", false),
+        (9, "foreign", false),
+    ] {
+        let reply = FencedReceipt::<_, ()>::new(
+            fence,
+            ReadOpenAgentNoticeReceipt {
+                rt_op_id: key.into(),
+                notice: None,
+            },
+        );
+        assert_eq!(
+            startup_notice_reply_matches(request.request_identity(), reply.reply_evidence()),
+            valid
+        );
+    }
+    let exact = FencedReceipt::<_, ()>::new(
+        9,
+        ReadOpenAgentNoticeReceipt {
+            rt_op_id: "open".into(),
+            notice: Some(OpenAgentSignInNotice {
+                url: "https://login.example.test/device".into(),
+                code: None,
+                message: None,
+            }),
+        },
+    );
+    assert!(startup_notice_reply_matches(
+        request.request_identity(),
+        exact.reply_evidence()
+    ));
+}
+
+#[test]
 fn start_agent_deadline_reserves_inline_rollback() {
     use cma_sandbox_domain::lease::MajorOpKind;
 
