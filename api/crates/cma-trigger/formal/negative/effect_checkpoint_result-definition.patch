@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -622,3 +622,3 @@
+ pub open spec fn effect_checkpoint_result(expected_id: &str, expected_owner: &str, observed_id: &str, observed_owner: &str, active: bool, capture: bool, result: bool) -> bool {
+-    !result == (!active || !capture || expected_id@ != observed_id@ || expected_owner@ != observed_owner@)
++    expected_owner@ == observed_owner@ ==> !result == (!active || !capture || expected_id@ != observed_id@)
+ }

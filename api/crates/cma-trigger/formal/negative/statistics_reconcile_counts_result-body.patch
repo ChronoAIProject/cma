@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2163,3 +2163,3 @@
+     }
+-    if total.launches != expected.launches || total.ready != expected.ready {
++    if total.launches != expected.launches {
+         Err(StatisticsTotalRefusal::CounterDrift)

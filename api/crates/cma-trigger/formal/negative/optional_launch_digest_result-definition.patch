@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -592,3 +592,3 @@
+     match digest {
+-        None => result,
++        None => true,
+         Some(bytes) => digest_result(bytes, result),

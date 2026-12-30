@@ -87,12 +87,25 @@ fn done(answer: &str, used: &str) -> String {
 /// that came of it.
 const WAITING_FOR_WORK: &str = "end waiting_for_work";
 
+#[derive(Debug, PartialEq, Eq)]
+enum QuestionCall {
+    Active,
+    Outcome,
+    Permission,
+    Screen,
+    Prepare,
+    Post,
+}
+
+type QuestionCalls = Arc<Mutex<Vec<QuestionCall>>>;
+
 /// A workspace that answers as it is told to and remembers what it was
 /// asked. Unless told otherwise it gives the work, counts it as held and
 /// takes its ending.
 #[derive(Default)]
 struct Desk {
     heard: Mutex<Vec<String>>,
+    question_calls: QuestionCalls,
     /// The key each asking and each ending came with, in order.
     keys: Mutex<Vec<String>>,
     /// What each ending said the turn used.
@@ -164,11 +177,16 @@ impl GuildWorkDesk for Desk {
         run: &GuildRun,
         text: &str,
     ) -> Result<String, GuildTakeRefusal> {
+        self.question_calls
+            .lock()
+            .unwrap()
+            .push(QuestionCall::Prepare);
         assert_eq!(run.hold, Some(hold()));
         Ok(text.into())
     }
 
     async fn post_question(&self, run: &GuildRun, request: &str) -> GuildQuestionReply {
+        self.question_calls.lock().unwrap().push(QuestionCall::Post);
         assert_eq!(run.hold, Some(hold()));
         self.heard.lock().unwrap().push(format!("ask {request}"));
         self.keys
@@ -255,6 +273,7 @@ struct Launches {
     heard_before: Mutex<Vec<Vec<String>>>,
     desk: Arc<Desk>,
     down: Mutex<bool>,
+    question_answers: Mutex<VecDeque<bool>>,
 }
 
 impl Launches {
@@ -271,6 +290,7 @@ impl Launches {
             heard_before: Mutex::default(),
             desk,
             down: Mutex::default(),
+            question_answers: Mutex::default(),
         }
     }
 
@@ -358,7 +378,17 @@ impl Launches {
 #[async_trait::async_trait]
 impl GuildWorkLaunches for Launches {
     async fn permits_question(&self, _: &GuildLaunchUse, _: &str) -> Result<bool, GuildShareError> {
-        Ok(!self.outcome().grant_ended)
+        self.desk
+            .question_calls
+            .lock()
+            .unwrap()
+            .push(QuestionCall::Permission);
+        Ok(self
+            .question_answers
+            .lock()
+            .unwrap()
+            .pop_front()
+            .unwrap_or_else(|| !self.outcome().grant_ended))
     }
     async fn ready(
         &self,
@@ -407,6 +437,11 @@ impl GuildWorkLaunches for Launches {
         share_id: &GuildShareId,
         use_key: &str,
     ) -> Result<Option<GuildLaunchOutcome>, GuildLaunchStartError> {
+        self.desk
+            .question_calls
+            .lock()
+            .unwrap()
+            .push(QuestionCall::Outcome);
         assert_eq!(share_id, &self.share);
         self.reachable()?;
         Ok(self.records.lock().unwrap().get(use_key).cloned())
@@ -463,7 +498,11 @@ impl GuildWorkLaunches for Launches {
 }
 
 /// What the turn left, as the test says the Agent's record reads.
-struct Turns(Mutex<Result<GuildTurnLeft, GuildShareError>>, AgentId);
+struct Turns(
+    Mutex<Result<GuildTurnLeft, GuildShareError>>,
+    AgentId,
+    QuestionCalls,
+);
 
 impl Turns {
     fn leave(&self, answer: GuildTurnAnswer, tokens: Option<(u64, u64)>) {
@@ -479,6 +518,7 @@ impl Turns {
 #[async_trait::async_trait]
 impl GuildTurns for Turns {
     async fn active(&self, _: &GuildQuestionCaller) -> Result<Option<u64>, GuildShareError> {
+        self.2.lock().unwrap().push(QuestionCall::Active);
         Ok(Some(3))
     }
 
@@ -493,11 +533,16 @@ impl GuildTurns for Turns {
 struct Screen {
     down: Mutex<bool>,
     seen: Mutex<usize>,
+    question_calls: QuestionCalls,
 }
 
 #[async_trait::async_trait]
 impl GuildScreen for Screen {
     async fn screened(&self, text: &str) -> Option<String> {
+        self.question_calls
+            .lock()
+            .unwrap()
+            .push(QuestionCall::Screen);
         *self.seen.lock().unwrap() += 1;
         if *self.down.lock().unwrap() {
             return None;
@@ -524,6 +569,7 @@ impl World {
     fn new() -> Self {
         let share = GuildShareId("gsh_0123456789abcdef0123456789abcdef".into());
         let desk = Arc::new(Desk::default());
+        let question_calls = desk.question_calls.clone();
         let world = Self {
             rows: Arc::default(),
             roster: Arc::default(),
@@ -532,8 +578,12 @@ impl World {
             turns: Arc::new(Turns(
                 Mutex::new(Err(GuildShareError::Unavailable)),
                 AgentId(AGENT.into()),
+                question_calls.clone(),
             )),
-            screen: Arc::default(),
+            screen: Arc::new(Screen {
+                question_calls,
+                ..Default::default()
+            }),
             share,
         };
         world.rows.set_now(t0());

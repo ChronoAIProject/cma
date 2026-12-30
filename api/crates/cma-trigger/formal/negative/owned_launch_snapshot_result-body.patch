@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2288,3 +2288,3 @@
+ ) -> bool {
+-    id == observed_id && owner == observed_owner
++    id == observed_id
+ }

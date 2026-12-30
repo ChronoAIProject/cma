@@ -1,0 +1,15 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -790,6 +790,8 @@
+     let matched = totals == (expected.launches as int, expected.ready as int);
+-    &&& (result == Ok(())) == (all_fit && matched)
+-    &&& (result == Err(StatisticsTotalRefusal::CounterDrift)) == (all_fit && !matched)
+-    &&& (result == Err(StatisticsTotalRefusal::LaunchOverflow)) == (exists|i:nat| #[trigger] statistics_first_overflow(rows@,i) && statistics_prefix_counts(rows@,i).0 > u64::MAX)
+-    &&& (result == Err(StatisticsTotalRefusal::ReadyOverflow)) == (exists|i:nat| #[trigger] statistics_first_overflow(rows@,i) && statistics_prefix_counts(rows@,i).0 <= u64::MAX && statistics_prefix_counts(rows@,i).1 > u64::MAX)
++    !(all_fit && !matched) ==> {
++        &&& (result == Ok(())) == (all_fit && matched)
++        &&& (result == Err(StatisticsTotalRefusal::CounterDrift)) == (all_fit && !matched)
++        &&& (result == Err(StatisticsTotalRefusal::LaunchOverflow)) == (exists|i:nat| #[trigger] statistics_first_overflow(rows@,i) && statistics_prefix_counts(rows@,i).0 > u64::MAX)
++        &&& (result == Err(StatisticsTotalRefusal::ReadyOverflow)) == (exists|i:nat| #[trigger] statistics_first_overflow(rows@,i) && statistics_prefix_counts(rows@,i).0 <= u64::MAX && statistics_prefix_counts(rows@,i).1 > u64::MAX)
++    }
+ }

@@ -261,3 +261,37 @@ async fn newly_created_sandbox_rediscovers_its_profile_installed_workspace() {
         0
     );
 }
+
+#[tokio::test]
+async fn ready_launch_retains_readiness_when_its_agent_observation_fails() {
+    use crate::worker::LaunchResourceError;
+    let harness = Harness::pending();
+    harness.worker.run_due(time(1)).await.unwrap();
+    let agent = harness.launch().resolution.agent.id().unwrap().clone();
+    harness.driver.complete_first_message(&agent, 2);
+    harness.worker.run_due(time(2)).await.unwrap();
+    let ready = harness.launch();
+    assert_eq!(ready.state, LaunchState::Ready);
+    for (minute, failure) in [
+        (
+            3,
+            LaunchResourceError::retryable("observation_unavailable", "temporary dependency loss"),
+        ),
+        (
+            4,
+            LaunchResourceError::terminal("observation_invalid", "invalid dependency observation"),
+        ),
+    ] {
+        harness.driver.fail_next_agent_read(failure);
+        harness.run(minute).await;
+        let current = harness.launch();
+        assert_eq!(current.state, LaunchState::Ready);
+        assert_eq!(current.ready_at, ready.ready_at);
+        assert_eq!(current.work.attempts, ready.work.attempts);
+        assert_eq!(current.event_head, ready.event_head);
+        assert!(current.failure.is_none());
+    }
+    harness.driver.stop_agent(&agent, 5);
+    harness.run(5).await;
+    assert_eq!(harness.launch().state, LaunchState::Completed);
+}

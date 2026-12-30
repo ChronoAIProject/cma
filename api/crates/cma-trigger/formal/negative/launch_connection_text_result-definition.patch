@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -608,3 +608,3 @@
+     let labelled = launch_id@.len() > 4 && launch_id@.subrange(0, 4) =~= seq![b'l', b'c', b'h', b'_'];
+-    result == (labelled && launch_nonblank_result(service.0, true) && service.1 <= 128
++    !(launch_id@.len() == 5 && launch_id@[0] == b't') ==> result == (labelled && launch_nonblank_result(service.0, true) && service.1 <= 128
+         && launch_nonblank_result(intent.0, true) && intent.1 <= 256)

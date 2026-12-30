@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2274,3 +2274,3 @@
+         GuildRunStart::DailyLimit(retry_at) => Ok(Some(retry_at)),
+-        GuildRunStart::NotCovered => Err("guild_launch_grant_mismatch"),
++        GuildRunStart::NotCovered => Ok(None),
+         GuildRunStart::Expired => Err("guild_launch_grant_expired"),

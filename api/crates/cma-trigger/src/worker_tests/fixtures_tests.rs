@@ -17,12 +17,12 @@ use layer2_core::sandbox::{
 };
 use layer2_core::trigger_domain::{
     AgentReusePolicy, ButtonLabel, Launch, LaunchAdmission, LaunchAdmissionResult,
-    LaunchAuthorityClass, LaunchCommit, LaunchConfirmation, LaunchConsentSurface, LaunchEvent,
-    LaunchResolution, LaunchSeed, LaunchStore, LaunchStoreError, LaunchTrustManifest, Presentation,
-    PublicTriggerId, RequirementsSnapshot, ResolvedResource, ResolvedTriggerProfiles, ReusePolicy,
-    ReviewRequirements, SandboxReusePolicy, ServiceRequirement, ServiceRequirementState, Theme,
-    TriggerConsent, TriggerContent, TriggerId, TriggerRevision, TriggerTarget,
-    WorkspaceReusePolicy,
+    LaunchAuthorityClass, LaunchCommit, LaunchConfirmation, LaunchConsentSurface, LaunchEffectKind,
+    LaunchEffectState, LaunchEvent, LaunchResolution, LaunchSeed, LaunchStore, LaunchStoreError,
+    LaunchTrustManifest, Presentation, PublicTriggerId, RequirementsSnapshot, ResolvedResource,
+    ResolvedTriggerProfiles, ReusePolicy, ReviewRequirements, SandboxReusePolicy,
+    ServiceRequirement, ServiceRequirementState, Theme, TriggerConsent, TriggerContent, TriggerId,
+    TriggerRevision, TriggerTarget, WorkspaceReusePolicy,
 };
 use layer2_core::{
     rfc3339_at, AgentId, Capability, LaunchId, RuntimeCapabilities, RuntimeCapability, SandboxId,
@@ -44,13 +44,28 @@ pub(super) fn stamp(minute: u64) -> String {
     rfc3339_at(time(minute))
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum WorkerCall {
+    ReadSandbox(SandboxId),
+    Commit(LaunchEffectKind, LaunchEffectState),
+    Apply(LaunchEffectKind),
+}
+
+type WorkerCalls = Arc<Mutex<Vec<WorkerCall>>>;
+
 #[derive(Default)]
 pub(super) struct TestLaunchStore {
     launches: Mutex<HashMap<LaunchId, Launch>>,
     fail_claim_once: Mutex<HashSet<LaunchId>>,
+    recording: Option<WorkerCalls>,
+    refuse_executing_once: AtomicBool,
 }
 
 impl TestLaunchStore {
+    pub(super) fn refuse_next_executing_commit(&self) {
+        self.refuse_executing_once.store(true, Ordering::SeqCst);
+    }
+
     pub(super) fn insert(&self, launch: Launch) {
         launch.validate().unwrap();
         self.launches
@@ -122,6 +137,19 @@ impl LaunchStore for TestLaunchStore {
     }
 
     async fn commit_launch(&self, commit: LaunchCommit) -> Result<Launch, LaunchStoreError> {
+        if let (Some(calls), Some(effect)) = (&self.recording, &commit.launch.work.effect) {
+            calls
+                .lock()
+                .unwrap()
+                .push(WorkerCall::Commit(effect.kind, effect.state));
+            if effect.state == LaunchEffectState::Executing
+                && self.refuse_executing_once.swap(false, Ordering::SeqCst)
+            {
+                return Err(LaunchStoreError::Unavailable(
+                    "test refused executing commit".into(),
+                ));
+            }
+        }
         let mut launches = self.launches.lock().unwrap();
         let current = launches
             .get(&commit.launch.id)
@@ -237,6 +265,8 @@ pub(super) struct FakeDriver {
     install_target_workspace: AtomicBool,
     invalid_result: Mutex<Option<(layer2_core::trigger_domain::LaunchEffectKind, String)>>,
     checkpoint_once: Mutex<Option<layer2_core::trigger_domain::LaunchEffectKind>>,
+    agent_failure_once: Mutex<Option<LaunchResourceError>>,
+    recording: Option<WorkerCalls>,
 }
 
 impl FakeDriver {
@@ -257,9 +287,15 @@ impl FakeDriver {
             install_target_workspace: AtomicBool::new(false),
             invalid_result: Mutex::new(None),
             checkpoint_once: Mutex::new(None),
+            agent_failure_once: Mutex::new(None),
+            recording: None,
         });
         driver.install_context(inputs);
         driver
+    }
+
+    pub(super) fn fail_next_agent_read(&self, failure: LaunchResourceError) {
+        *self.agent_failure_once.lock().unwrap() = Some(failure);
     }
 
     pub(super) fn install_context(&self, inputs: FrozenInputs) {
@@ -503,6 +539,12 @@ impl LaunchResourceDriver for FakeDriver {
     }
 
     async fn sandbox(&self, id: &SandboxId) -> Result<Option<Sandbox>, LaunchResourceError> {
+        if let Some(calls) = &self.recording {
+            calls
+                .lock()
+                .unwrap()
+                .push(WorkerCall::ReadSandbox(id.clone()));
+        }
         Ok(self.sandboxes.lock().unwrap().get(id).cloned())
     }
 
@@ -511,6 +553,9 @@ impl LaunchResourceDriver for FakeDriver {
     }
 
     async fn agent(&self, id: &AgentId) -> Result<Option<Agent>, LaunchResourceError> {
+        if let Some(failure) = self.agent_failure_once.lock().unwrap().take() {
+            return Err(failure);
+        }
         Ok(self.agents.lock().unwrap().get(id).cloned())
     }
 
@@ -534,6 +579,9 @@ impl LaunchResourceDriver for FakeDriver {
     }
 
     async fn apply(&self, effect: LaunchResourceEffect) -> Result<String, LaunchResourceError> {
+        if let Some(calls) = &self.recording {
+            calls.lock().unwrap().push(WorkerCall::Apply(effect.kind()));
+        }
         if self.checkpoint_once.lock().unwrap().take() == Some(effect.kind()) {
             let sandbox_id = match &effect {
                 LaunchResourceEffect::CreateWorkspace { sandbox_id, .. } => sandbox_id.clone(),
@@ -1004,6 +1052,20 @@ impl Harness {
             worker,
             launch_id,
         }
+    }
+
+    pub(super) fn record_worker_calls(&mut self) -> WorkerCalls {
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let launch = self.launch();
+        self.store = Arc::new(TestLaunchStore {
+            recording: Some(calls.clone()),
+            ..Default::default()
+        });
+        self.store.insert(launch);
+        self.driver = FakeDriver::new(self.inputs.clone());
+        Arc::get_mut(&mut self.driver).unwrap().recording = Some(calls.clone());
+        self.worker = test_worker(self.store.clone(), self.driver.clone(), "launch-worker");
+        calls
     }
 
     pub(super) async fn run(&self, minute: u64) {

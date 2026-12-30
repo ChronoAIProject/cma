@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -677,4 +677,6 @@
+         && forall|i: int| 0 <= i < expected@.len() ==> frozen_profile_observation(#[trigger] expected@[i], observed@[i]);
+-    &&& (result == Ok(())) == exact
+-    &&& (result == Err(corrupt)) == !exact
++    !(revision@ != expected_revision@) ==> {
++        &&& (result == Ok(())) == exact
++        &&& (result == Err(corrupt)) == !exact
++    }
+ }

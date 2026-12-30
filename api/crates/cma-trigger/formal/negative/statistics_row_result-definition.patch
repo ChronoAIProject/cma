@@ -1,0 +1,17 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -759,7 +759,9 @@
+     let eligible = counts.ready <= counts.launches;
+-    &&& (result == Some(StatisticsRowRefusal::ReadyExceedsLaunches)) == !eligible
+-    &&& (result == Some(StatisticsRowRefusal::DuplicatePlacement)) == (eligible && duplicate && key is Some)
+-    &&& (result == Some(StatisticsRowRefusal::DuplicateUnattributed)) == (eligible && duplicate && key is None)
+-    &&& (result is None) == (eligible && !duplicate && (key is None || known))
+-    &&& eligible && !duplicate && !known && key is Some ==> result == Some(StatisticsRowRefusal::UnknownPlacement(key->0))
++    !(counts.ready <= counts.launches && !duplicate && !known && key is Some) ==> {
++        &&& (result == Some(StatisticsRowRefusal::ReadyExceedsLaunches)) == !eligible
++        &&& (result == Some(StatisticsRowRefusal::DuplicatePlacement)) == (eligible && duplicate && key is Some)
++        &&& (result == Some(StatisticsRowRefusal::DuplicateUnattributed)) == (eligible && duplicate && key is None)
++        &&& (result is None) == (eligible && !duplicate && (key is None || known))
++        &&& eligible && !duplicate && !known && key is Some ==> result == Some(StatisticsRowRefusal::UnknownPlacement(key->0))
++    }
+ }

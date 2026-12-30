@@ -1,0 +1,19 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -832,8 +832,10 @@
+ pub open spec fn guild_stopped_run_result(cause: GuildStoppedCause, halted: bool, grant_ended: bool, result: GuildStoppedRun) -> bool {
+-    &&& (result is Silent) == (cause is Withdrawn && !halted)
+-    &&& (result is Waiting) == (cause is ApprovalOverdue)
+-    &&& (result == GuildStoppedRun::GiveBack("workspace_stopped")) == (cause is Withdrawn && halted)
+-    &&& (result == GuildStoppedRun::GiveBack("unreachable")) == (cause is Unreachable)
+-    &&& (result == GuildStoppedRun::GiveBack("grant_ended")) == (cause is Other && grant_ended)
+-    &&& (result is Interrupted) == (cause is Other && !grant_ended)
++    !(cause is Withdrawn && !halted) ==> {
++        &&& (result is Silent) == (cause is Withdrawn && !halted)
++        &&& (result is Waiting) == (cause is ApprovalOverdue)
++        &&& (result == GuildStoppedRun::GiveBack("workspace_stopped")) == (cause is Withdrawn && halted)
++        &&& (result == GuildStoppedRun::GiveBack("unreachable")) == (cause is Unreachable)
++        &&& (result == GuildStoppedRun::GiveBack("grant_ended")) == (cause is Other && grant_ended)
++        &&& (result is Interrupted) == (cause is Other && !grant_ended)
++    }
+ }

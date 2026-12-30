@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -641,4 +641,6 @@
+ pub open spec fn launch_published_result<E>(published: bool, retired: E, result: Result<(),E>) -> bool {
+-    &&& (result == Ok(())) == published
+-    &&& (result == Err(retired)) == !published
++    !(!published) ==> {
++        &&& (result == Ok(())) == published
++        &&& (result == Err(retired)) == !published
++    }
+ }

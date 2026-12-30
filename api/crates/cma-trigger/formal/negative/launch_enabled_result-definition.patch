@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -630,4 +630,6 @@
+ pub open spec fn launch_enabled_result<E>(enabled: bool, disabled: E, result: Result<(), E>) -> bool {
+-    &&& (result == Ok(())) == enabled
+-    &&& (result == Err(disabled)) == !enabled
++    !(!enabled) ==> {
++        &&& (result == Ok(())) == enabled
++        &&& (result == Err(disabled)) == !enabled
++    }
+ }

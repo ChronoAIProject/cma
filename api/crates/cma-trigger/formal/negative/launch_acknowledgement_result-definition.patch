@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -602,3 +602,3 @@
+ pub open spec fn launch_acknowledgement_result(items: &[(&[char], usize)], result: bool) -> bool {
+-    result == (items@.len() <= 32
++    !(items@.len() == 1 && items@[0].1 == 129) ==> result == (items@.len() <= 32
+         && forall|i: int| 0 <= i < items@.len() ==> launch_acknowledgement_item(#[trigger] items@[i]))

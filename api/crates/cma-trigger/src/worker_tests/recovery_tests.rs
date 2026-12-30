@@ -12,6 +12,7 @@ use layer2_core::{Capability, SandboxId, ServiceId, WorkspaceId};
 
 use super::fixtures_tests::{
     reused_resolution, sandbox_resource, stamp, test_worker, time, workspace_resource, Harness,
+    WorkerCall,
 };
 
 #[tokio::test]
@@ -97,6 +98,67 @@ async fn checkpoint_racing_child_admission_preserves_effect_identity_across_wait
             1
         );
     }
+}
+
+#[tokio::test]
+async fn durable_effect_record_and_checkpoint_are_checked_before_provider_dispatch() {
+    let mut harness = Harness::pending();
+    let calls = harness.record_worker_calls();
+    harness.run(1).await;
+    harness.run(2).await;
+    let sandbox = harness.launch().resolution.sandbox.id().unwrap().clone();
+    calls.lock().unwrap().clear();
+    harness.driver.mutate_sandbox(&sandbox, |value| {
+        value.begin_checkpoint_capture(stamp(3)).unwrap();
+    });
+    harness.run(3).await;
+    assert_eq!(
+        std::mem::take(&mut *calls.lock().unwrap()),
+        [WorkerCall::ReadSandbox(sandbox.clone())]
+    );
+    assert!(harness.launch().work.effect.is_none());
+    release_checkpoint(&harness, &sandbox, 4);
+
+    harness.store.refuse_next_executing_commit();
+    let result = harness.worker.run_one(&harness.launch_id, time(4)).await;
+    assert!(
+        matches!(result, Err(crate::worker::LaunchWorkerError::Store(layer2_core::trigger_domain::LaunchStoreError::Unavailable(detail))) if detail == "test refused executing commit")
+    );
+    assert_eq!(
+        std::mem::take(&mut *calls.lock().unwrap()),
+        [
+            WorkerCall::ReadSandbox(sandbox.clone()),
+            WorkerCall::Commit(
+                LaunchEffectKind::CreateWorkspace,
+                LaunchEffectState::Prepared
+            ),
+            WorkerCall::Commit(
+                LaunchEffectKind::CreateWorkspace,
+                LaunchEffectState::Executing
+            ),
+        ]
+    );
+    assert_eq!(
+        harness.launch().work.effect.unwrap().state,
+        LaunchEffectState::Prepared
+    );
+
+    harness.run(5).await;
+    assert_eq!(
+        std::mem::take(&mut *calls.lock().unwrap()),
+        [
+            WorkerCall::ReadSandbox(sandbox),
+            WorkerCall::Commit(
+                LaunchEffectKind::CreateWorkspace,
+                LaunchEffectState::Executing
+            ),
+            WorkerCall::Apply(LaunchEffectKind::CreateWorkspace),
+            WorkerCall::Commit(
+                LaunchEffectKind::CreateWorkspace,
+                LaunchEffectState::Applied
+            ),
+        ]
+    );
 }
 
 fn release_checkpoint(harness: &Harness, sandbox_id: &SandboxId, minute: u64) {

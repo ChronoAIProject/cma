@@ -1,0 +1,17 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -705,7 +705,9 @@
+ pub open spec fn guild_marked_turn_result(waiting: bool, stop: Option<bool>, result: GuildMarkedTurnAction) -> bool {
+-    &&& (result is Wait) == (waiting && stop is None)
+-    &&& (result is RefuseWaiting) == (waiting && stop is Some)
+-    &&& (result is Interrupt) == (!waiting && stop == Some(true))
+-    &&& (result is LiftAndTime) == (!waiting && stop == Some(false))
+-    &&& (result is Time) == (!waiting && stop is None)
++    !(!waiting && stop == Some(false)) ==> {
++        &&& (result is Wait) == (waiting && stop is None)
++        &&& (result is RefuseWaiting) == (waiting && stop is Some)
++        &&& (result is Interrupt) == (!waiting && stop == Some(true))
++        &&& (result is LiftAndTime) == (!waiting && stop == Some(false))
++        &&& (result is Time) == (!waiting && stop is None)
++    }
+ }

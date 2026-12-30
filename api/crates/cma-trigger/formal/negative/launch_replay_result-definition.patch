@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -646,4 +646,6 @@
+ pub open spec fn launch_replay_result<E>(stored: &str, requested: &str, conflict: E, result: Result<bool,E>) -> bool {
+-    &&& (result == Ok(false)) == (stored@ == requested@)
+-    &&& (result == Err(conflict)) == (stored@ != requested@)
++    !(stored@ == requested@) ==> {
++        &&& (result == Ok(false)) == (stored@ == requested@)
++        &&& (result == Err(conflict)) == (stored@ != requested@)
++    }
+ }

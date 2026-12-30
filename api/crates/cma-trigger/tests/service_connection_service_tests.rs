@@ -3,13 +3,28 @@ use std::time::{Duration, SystemTime};
 
 use async_trait::async_trait;
 
-use layer2_core::{rfc3339_at, Authorization, Caller, ServiceHandoffId, ServiceId, SubjectId};
+use layer2_core::{
+    rfc3339_at, Authorization, Caller, LaunchId, ServiceHandoffId, ServiceId, SubjectId,
+};
 
 use cma_trigger::*;
 use layer2_core::trigger_domain::test_support::{seed_profiles, trigger_store, Visibilities};
 use layer2_core::trigger_domain::*;
 
 const NOW: &str = "2026-09-05T00:00:00Z";
+
+#[derive(Debug, PartialEq, Eq)]
+enum HandoffCall {
+    Intent(SubjectId, LaunchId),
+    Launch(SubjectId, LaunchId),
+    Create(SubjectId, ServiceId),
+    Persist(SubjectId, ServiceId),
+    Read(SubjectId, ServiceHandoffId),
+    Poll(SubjectId, ServiceId),
+    Save(u64, BrokerHandoffState),
+}
+
+type HandoffCalls = Arc<Mutex<Vec<HandoffCall>>>;
 
 #[derive(Default)]
 struct BrokerState {
@@ -23,6 +38,7 @@ struct BrokerState {
 #[derive(Default)]
 struct StubBroker {
     state: Mutex<BrokerState>,
+    calls: HandoffCalls,
 }
 
 impl StubBroker {
@@ -60,10 +76,14 @@ impl ServiceConnectionBroker for StubBroker {
 
     async fn create_handoff(
         &self,
-        _owner: &SubjectId,
-        _service: &ServiceId,
+        owner: &SubjectId,
+        service: &ServiceId,
         intent_id: &str,
     ) -> Result<BrokerHandoff, ServiceConnectionError> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push(HandoffCall::Create(owner.clone(), service.clone()));
         self.state.lock().unwrap().create_calls += 1;
         Ok(BrokerHandoff {
             external_id: format!("external-{intent_id}"),
@@ -74,10 +94,14 @@ impl ServiceConnectionBroker for StubBroker {
 
     async fn handoff_state(
         &self,
-        _owner: &SubjectId,
+        owner: &SubjectId,
         _external_id: &str,
-        _service: &ServiceId,
+        service: &ServiceId,
     ) -> Result<BrokerHandoffState, ServiceConnectionError> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push(HandoffCall::Poll(owner.clone(), service.clone()));
         let mut state = self.state.lock().unwrap();
         state.state_calls += 1;
         Ok(state.observed.unwrap_or(BrokerHandoffState::Pending))
@@ -397,4 +421,193 @@ async fn metadata_rejects_foreign_duplicate_and_unsafe_broker_rows() {
         .await
         .unwrap()
         .is_empty());
+}
+
+struct RecordingStore {
+    store: Arc<InMemoryLaunchStore>,
+    calls: HandoffCalls,
+}
+
+#[async_trait]
+impl LaunchStore for RecordingStore {
+    async fn launch(
+        &self,
+        id: &LaunchId,
+        owner: &SubjectId,
+    ) -> Result<Option<Launch>, LaunchStoreError> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push(HandoffCall::Launch(owner.clone(), id.clone()));
+        self.store.launch(id, owner).await
+    }
+    async fn admit_launch(
+        &self,
+        _: LaunchAdmission,
+    ) -> Result<LaunchAdmissionResult, LaunchStoreError> {
+        panic!("unexpected admission")
+    }
+    async fn launch_by_command(
+        &self,
+        _: &SubjectId,
+        _: &PublicTriggerId,
+        _: &str,
+    ) -> Result<Option<Launch>, LaunchStoreError> {
+        panic!("unexpected replay")
+    }
+    async fn list_launches(
+        &self,
+        _: &SubjectId,
+        _: &LaunchPageRequest,
+    ) -> Result<LaunchPage, LaunchStoreError> {
+        panic!("unexpected listing")
+    }
+    async fn placement_stats(
+        &self,
+        _: &TriggerId,
+    ) -> Result<Vec<LaunchPlacementStats>, LaunchStoreError> {
+        panic!("unexpected statistics")
+    }
+    async fn commit_launch(&self, _: LaunchCommit) -> Result<Launch, LaunchStoreError> {
+        panic!("unexpected commit")
+    }
+    async fn launch_events(
+        &self,
+        _: &LaunchId,
+        _: &SubjectId,
+        _: u64,
+        _: u16,
+    ) -> Result<Vec<LaunchEvent>, LaunchStoreError> {
+        panic!("unexpected event read")
+    }
+    async fn due_launches(&self, _: &str, _: u16) -> Result<Vec<LaunchId>, LaunchStoreError> {
+        panic!("unexpected work read")
+    }
+    async fn claim_launch(
+        &self,
+        _: &LaunchId,
+        _: &str,
+        _: String,
+        _: String,
+    ) -> Result<Option<Launch>, LaunchStoreError> {
+        panic!("unexpected claim")
+    }
+}
+
+#[async_trait]
+impl ServiceConnectionStore for RecordingStore {
+    async fn handoff_by_intent(
+        &self,
+        owner: &SubjectId,
+        launch_id: &LaunchId,
+        intent: &str,
+    ) -> Result<Option<ServiceConnectionHandoff>, LaunchStoreError> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push(HandoffCall::Intent(owner.clone(), launch_id.clone()));
+        self.store.handoff_by_intent(owner, launch_id, intent).await
+    }
+    async fn create_handoff(
+        &self,
+        value: ServiceConnectionHandoff,
+    ) -> Result<ServiceConnectionHandoff, LaunchStoreError> {
+        self.calls.lock().unwrap().push(HandoffCall::Persist(
+            value.owner.clone(),
+            value.service_id.clone(),
+        ));
+        self.store.create_handoff(value).await
+    }
+    async fn handoff(
+        &self,
+        id: &ServiceHandoffId,
+        owner: &SubjectId,
+    ) -> Result<Option<ServiceConnectionHandoff>, LaunchStoreError> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push(HandoffCall::Read(owner.clone(), id.clone()));
+        self.store.handoff(id, owner).await
+    }
+    async fn save_handoff(
+        &self,
+        expected: u64,
+        value: ServiceConnectionHandoff,
+    ) -> Result<ServiceConnectionHandoff, LaunchStoreError> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push(HandoffCall::Save(expected, value.state));
+        self.store.save_handoff(expected, value).await
+    }
+}
+
+#[tokio::test]
+async fn recorded_handoff_reads_precede_creation_and_fenced_refresh() {
+    let fixture = fixture().await;
+    let calls = fixture.broker.calls.clone();
+    let store = Arc::new(RecordingStore {
+        store: fixture.store.clone(),
+        calls: calls.clone(),
+    });
+    let service = ServiceConnectionService::new(store, fixture.broker.clone());
+    let subject = &fixture.caller.subject;
+    let launch = &fixture.launch.id;
+    let github = ServiceId::new("github");
+    let request = request(&fixture, "github", "recorded-intent");
+    let created = service
+        .create(&fixture.caller, request.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        std::mem::take(&mut *calls.lock().unwrap()),
+        [
+            HandoffCall::Intent(subject.clone(), launch.clone()),
+            HandoffCall::Launch(subject.clone(), launch.clone()),
+            HandoffCall::Create(subject.clone(), github.clone()),
+            HandoffCall::Persist(subject.clone(), github.clone()),
+        ]
+    );
+    assert_eq!(
+        service.create(&fixture.caller, request).await.unwrap(),
+        created
+    );
+    assert_eq!(
+        std::mem::take(&mut *calls.lock().unwrap()),
+        [HandoffCall::Intent(subject.clone(), launch.clone())]
+    );
+    let foreign = Caller::new(SubjectId::new("foreign"), Authorization::none());
+    assert_eq!(
+        service.read_and_refresh(&foreign, &created.id).await,
+        Err(ServiceConnectionServiceError::NotFound)
+    );
+    assert_eq!(
+        std::mem::take(&mut *calls.lock().unwrap()),
+        [HandoffCall::Read(foreign.subject, created.id.clone())]
+    );
+    fixture.broker.observe(BrokerHandoffState::Satisfied);
+    let saved = service
+        .read_and_refresh(&fixture.caller, &created.id)
+        .await
+        .unwrap();
+    assert_eq!(saved.revision, 2);
+    assert_eq!(
+        std::mem::take(&mut *calls.lock().unwrap()),
+        [
+            HandoffCall::Read(subject.clone(), created.id.clone()),
+            HandoffCall::Poll(subject.clone(), github),
+            HandoffCall::Save(1, BrokerHandoffState::Satisfied)
+        ]
+    );
+    assert_eq!(
+        service
+            .read_and_refresh(&fixture.caller, &created.id)
+            .await
+            .unwrap(),
+        saved
+    );
+    assert_eq!(
+        std::mem::take(&mut *calls.lock().unwrap()),
+        [HandoffCall::Read(subject.clone(), created.id)]
+    );
 }

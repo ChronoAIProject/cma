@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2319,3 +2319,3 @@
+         Withdrawn if halted => GuildStoppedRun::GiveBack("workspace_stopped"),
+-        Withdrawn => GuildStoppedRun::Silent,
++        Withdrawn => GuildStoppedRun::Interrupted,
+         ApprovalOverdue => GuildStoppedRun::Waiting,

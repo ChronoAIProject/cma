@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1627,3 +1627,3 @@
+         let (scalars, len) = items[index];
+-        if len > 128 || scalars.is_empty() || !launch_nonblank(scalars) {
++        if len > 129 || scalars.is_empty() || !launch_nonblank(scalars) {
+             return false;

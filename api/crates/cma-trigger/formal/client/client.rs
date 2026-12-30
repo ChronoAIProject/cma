@@ -1,6 +1,8 @@
 use cma_trigger::rules::*;
 use vstd::prelude::*;
 
+mod authority_client;
+
 verus! {
 
 pub fn check_choice_allowed() {
@@ -710,4 +712,463 @@ pub fn check_guild_exhaustion_limit(used: u64, limit: u32) {
     assert((check is Some) == (used >= limit as u64));
     assert(check is Some ==> check == Some(limit));
 }
+
+pub fn check_reusable_workspace() {
+    let removed = reusable_workspace_lifecycle(ReusableWorkspaceState::Ready, false, Some(true), true, true);
+    assert(!removed); // checks reusable_workspace_result with check_reusable_workspace in discovery_requires_live_consistent_lifecycle
+    let ready = reusable_workspace_lifecycle(ReusableWorkspaceState::Ready, false, Some(true), true, false);
+    assert(ready);
+    let missing_commit = reusable_workspace_lifecycle(ReusableWorkspaceState::Ready, false, Some(true), false, false);
+    assert(!missing_commit);
+    let malformed = reusable_workspace_lifecycle(ReusableWorkspaceState::Removing, false, Some(false), false, false);
+    assert(!malformed);
+}
+
+pub fn check_reusable_agent() {
+    let deleted = reusable_agent_lifecycle(ReusableAgentState::Ready, Some(true), false, false, false, true);
+    assert(!deleted); // checks reusable_agent_result with check_reusable_agent in discovery_requires_live_consistent_lifecycle
+    let active = reusable_agent_lifecycle(ReusableAgentState::Working, Some(true), false, false, false, false);
+    assert(active);
+    let stopped = reusable_agent_lifecycle(ReusableAgentState::Stopped, Some(true), false, false, false, false);
+    assert(!stopped);
+}
+
+pub fn check_trigger_origin_match() {
+    let broken = trigger_origin_match("trigger-a", Some(("trigger-a", false)));
+    assert(broken == Err("matching Agent has an invalid Trigger launch origin")); // checks trigger_origin_match_result with check_trigger_origin_match in discovery_origin_distinguishes_foreign_from_corrupt
+    let foreign = trigger_origin_match("trigger-a", Some(("trigger-b", false)));
+    assert(foreign == Ok(false));
+    let matching = trigger_origin_match("trigger-a", Some(("trigger-a", true)));
+    assert(matching == Ok(true));
+}
+
+pub fn check_live_placement_match() {
+    let retired = live_placement_matches("placement-a", "placement-a", true);
+    assert(!retired); // checks live_placement_match_result with check_live_placement_match in requested_live_placement_is_exact
+    let active = live_placement_matches("placement-a", "placement-a", false);
+    assert(active);
+    let foreign = live_placement_matches("placement-a", "placement-b", false);
+    assert(!foreign);
+}
+
+pub fn check_guild_authorization_route(request: GuildAuthorizationRequest) {
+    let caller = guild_authorization_route(true, GuildAuthorizationRequest::Caller);
+    assert(caller is Revoked); // checks guild_authorization_route_result with check_guild_authorization_route in guild_grant_never_projects_ordinary_authority
+    let queue = guild_authorization_route(true, GuildAuthorizationRequest::Queued);
+    assert(queue is GrantAuthorizer);
+    let ordinary = guild_authorization_route(false, request);
+    assert(ordinary is ExistingAuthorizer);
+}
+
+pub fn check_create_validation_mapping() {
+    let invalid = check_create_validation(CreateRequestValidation::RefuseKey, 403u16);
+    assert(invalid == Err(403)); // checks check_create_validation_result with check_create_validation_mapping in create_validation_keeps_typed_key_refusal
+    let origin = check_create_validation(CreateRequestValidation::ValidateOrigin("origin"), 403u16);
+    assert(origin == Ok(Some("origin")));
+    let absent = check_create_validation(CreateRequestValidation::Accept, 403u16);
+    assert(absent == Ok(None));
+}
+
+pub fn check_discovery_bytes_less() {
+    let same: &[u8] = &[1u8];
+    let equal = discovery_bytes_less(same, same);
+    assert(!equal); // checks discovery_byte_order_result with check_discovery_bytes_less in discovery_pages_enforce_strict_id_order_and_tail
+    let longer: &[u8] = &[1u8, 2];
+    assert(same@[0] == longer@[0]);
+    let prefix = discovery_bytes_less(same, longer);
+    assert(prefix);
+    let larger: &[u8] = &[2u8];
+    assert(larger@[0] > same@[0]);
+    let crossed = discovery_bytes_less(larger, same);
+    assert(!crossed);
+}
+
+pub fn check_discovery_page_ids() {
+    let a: &[u8] = &[1u8];
+    let b: &[u8] = &[2u8];
+    let duplicate = discovery_page_ids(&[a, a], None, None, 2);
+    assert(duplicate is RefuseOrder); // checks discovery_page_ids_result with check_discovery_page_ids in discovery_pages_enforce_strict_id_order_and_tail
+    assert(a@[0] != b@[0]);
+    let cursor = discovery_page_ids(&[a], Some(b), None, 2);
+    assert(cursor is RefuseCursor);
+    let good = discovery_page_ids(&[a], Some(a), None, 2);
+    assert(good is Accept);
+}
+
+pub fn check_launch_nonblank() {
+    let empty = launch_nonblank(&[]);
+    assert(!empty); // checks launch_nonblank_result with check_launch_nonblank in launch_text_bounds_preserve_unicode_whitespace
+    let blank = launch_nonblank(&['\u{a0}', '\u{3000}', '\t']);
+    assert(!blank);
+    let mixed = launch_nonblank(&[' ', 'x', '\u{3000}']);
+    assert(mixed);
+}
+
+pub fn check_optional_launch_digest() {
+    let absent = valid_optional_launch_digest(None);
+    assert(absent); // checks optional_launch_digest_result with check_optional_launch_digest in launch_text_bounds_preserve_unicode_whitespace
+    let invalid = valid_optional_launch_digest(Some(b"bad"));
+    assert(!invalid);
+}
+
+pub fn check_launch_acknowledgements() {
+    let over = valid_launch_acknowledgements(&[(&['x'],129)]);
+    assert(!over); // checks launch_acknowledgement_result with check_launch_acknowledgements in launch_text_bounds_preserve_unicode_whitespace
+    let exact = valid_launch_acknowledgements(&[(&['x'],128)]);
+    assert(exact);
+    let blank = valid_launch_acknowledgements(&[(&[' '],1)]);
+    assert(!blank);
+}
+
+pub fn check_launch_connection_text() {
+    let crossed: &[u8] = &[b't', b'c', b'h', b'_', b'a'];
+    assert(crossed@.subrange(0,4) =~= seq![b't',b'c',b'h',b'_']);
+    let wrong = valid_launch_connection_text((&['s'],1), (&['i'],1), crossed);
+    assert(!wrong); // checks launch_connection_text_result with check_launch_connection_text in launch_connection_text_requires_full_prefix_and_bounds
+    let launch: &[u8] = &[b'l',b'c',b'h',b'_',b'a'];
+    assert(launch@.subrange(0,4) =~= seq![b'l',b'c',b'h',b'_']);
+    let valid = valid_launch_connection_text((&['s'],1), (&['i'],1), launch);
+    assert(valid);
+    let blank = valid_launch_connection_text((&[' '],1), (&['i'],1), b"lch_a");
+    assert(!blank);
+}
+
+pub fn check_worker_effect_result_id() {
+    let sandbox: &[u8] = &[b's',b'b',b'x',b'_',b'a'];
+    let workspace: &[u8] = &[b'w',b'k',b's',b'_',b'a'];
+    assert(sandbox@.subrange(0,4) =~= seq![b's',b'b',b'x',b'_']);
+    assert(workspace@.subrange(0,4) =~= seq![b'w',b'k',b's',b'_']);
+    assert(sandbox@.subrange(0,4)[0] != workspace@.subrange(0,4)[0]);
+    let crossed = worker_effect_result_id(WorkerEffectKind::CreateWorkspace, sandbox, false);
+    assert(!crossed); // checks effect_result_id_result with check_worker_effect_result_id in worker_effect_evidence_is_kind_and_owner_bound
+    let valid = worker_effect_result_id(WorkerEffectKind::CreateWorkspace, workspace, false);
+    assert(valid);
+    let invalid = worker_effect_result_id(WorkerEffectKind::CreateAgent, b"agt_", false);
+    assert(!invalid);
+}
+
+pub fn check_worker_checkpoint_matches() {
+    let foreign = worker_checkpoint_matches("sandbox", "owner-a", "sandbox", "owner-b", true, true);
+    assert(!foreign); // checks effect_checkpoint_result with check_worker_checkpoint_matches in worker_effect_evidence_is_kind_and_owner_bound
+    let owned = worker_checkpoint_matches("sandbox", "owner-a", "sandbox", "owner-a", true, true);
+    assert(owned);
+}
+
+pub fn check_worker_effect_dispatchable() {
+    let applied = worker_effect_dispatchable(WorkerEffectState::Applied);
+    assert(!applied); // checks worker_dispatch_result with check_worker_effect_dispatchable in worker_effect_evidence_is_kind_and_owner_bound
+    let recovering = worker_effect_dispatchable(WorkerEffectState::RecoveryRequired);
+    assert(recovering);
+}
+
+pub fn check_launch_enabled() {
+    let disabled = require_launch_enabled(false, 1u8);
+    assert(disabled == Err(1)); // checks launch_enabled_result with check_launch_enabled in launch_gates_and_replay_preserve_typed_refusals
+    let enabled = require_launch_enabled(true, 1u8);
+    assert(enabled == Ok(()));
+}
+
+pub fn check_launch_machine() {
+    let refused = require_launch_machine(true, false, 2u8);
+    assert(refused == Err(2)); // checks launch_machine_result with check_launch_machine in launch_gates_and_replay_preserve_typed_refusals
+    let remote = require_launch_machine(false, false, 2u8);
+    assert(remote == Ok(()));
+    let owned = require_launch_machine(true, true, 2u8);
+    assert(owned == Ok(()));
+}
+
+pub fn check_launch_published() {
+    let retired = require_launch_published(false, 3u8);
+    assert(retired == Err(3)); // checks launch_published_result with check_launch_published in launch_gates_and_replay_preserve_typed_refusals
+    let published = require_launch_published(true, 3u8);
+    assert(published == Ok(()));
+}
+
+pub fn check_launch_replay() {
+    let replay = launch_replay_created("a", "a", 4u8);
+    assert(replay == Ok(false)); // checks launch_replay_result with check_launch_replay in launch_gates_and_replay_preserve_typed_refusals
+    let conflict = launch_replay_created("a", "b", 4u8);
+    assert(conflict == Err(4));
+}
+
+pub fn check_launch_lookup() {
+    let absent = launch_lookup(None::<u16>, 5u8);
+    assert(absent == Err(5));
+    let found = launch_lookup(Some(12u16), 5u8);
+    assert(found == Ok(12)); // checks launch_lookup_result with check_launch_lookup in launch_gates_and_replay_preserve_typed_refusals
+}
+
+pub fn check_launch_draft() {
+    let closed = require_launch_draft(false, 6u8);
+    assert(closed == Err(6)); // checks launch_startable_result with check_launch_draft in launch_gates_and_replay_preserve_typed_refusals
+    let draft = require_launch_draft(true, 6u8);
+    assert(draft == Ok(()));
+}
+
+pub fn check_launch_consent_mapping() {
+    let replacement = launch_start_consent_mapping(StartConsent::RefuseReplacement, 7u8, 8u8);
+    assert(replacement == Err(8)); // checks launch_start_consent_mapping_result with check_launch_consent_mapping in launch_gates_and_replay_preserve_typed_refusals
+    let missing = launch_start_consent_mapping(StartConsent::RefuseMissingPublisherReview, 7u8, 8u8);
+    assert(missing == Err(7));
+    let review = launch_start_consent_mapping(StartConsent::RequireReview, 7u8, 8u8);
+    assert(review == Ok(false));
+    let recorded = launch_start_consent_mapping(StartConsent::UseRecorded, 7u8, 8u8);
+    assert(recorded == Ok(true));
+}
+
+
+pub fn check_frozen_launch_inputs() {
+    let expected = [("workspace", 1u32)];
+    let observed = [FrozenProfileObservation { id: "workspace", revision: 1, digest: "digest", computed_digest: Some("digest") }];
+    let crossed = frozen_launch_inputs("r1", "r2", &expected, &observed, 9u8);
+    assert(crossed == Err(9)); // checks frozen_launch_inputs_result with check_frozen_launch_inputs in worker_frozen_inputs_require_order_and_digest
+    let valid = frozen_launch_inputs("r1", "r1", &expected, &observed, 9u8);
+    assert(valid == Ok(()));
+    let missing = frozen_launch_inputs("r1", "r1", &expected, &[], 9u8);
+    assert(missing == Err(9));
+}
+
+
+pub fn check_worker_resource_origin() {
+    let foreign = worker_resource_origin(WorkerResourceOrigin::Trigger { launch: "another", valid: true }, false, "this");
+    assert(!foreign); // checks worker_resource_origin_result with check_worker_resource_origin in worker_origins_preserve_created_and_reused_boundaries
+    let created = worker_resource_origin(WorkerResourceOrigin::Trigger { launch: "this", valid: true }, false, "this");
+    assert(created);
+    let reused = worker_resource_origin(WorkerResourceOrigin::Manual, true, "this");
+    assert(reused);
+}
+
+pub fn check_worker_agent_origin() {
+    let foreign = worker_agent_origin(Some(("another", "this", true)), false, "trigger", "this");
+    assert(!foreign); // checks worker_agent_origin_result with check_worker_agent_origin in worker_origins_preserve_created_and_reused_boundaries
+    let valid = worker_agent_origin(Some(("trigger", "this", true)), false, "trigger", "this");
+    assert(valid);
+    let reused = worker_agent_origin(None, true, "trigger", "this");
+    assert(reused);
+}
+
+pub fn check_worker_ready_origin() {
+    let foreign = worker_ready_agent_origin(false, Some(("another", true)), "trigger");
+    assert(!foreign); // checks worker_ready_agent_origin_result with check_worker_ready_origin in worker_origins_preserve_created_and_reused_boundaries
+    let valid = worker_ready_agent_origin(false, Some(("trigger", true)), "trigger");
+    assert(valid);
+    let reused = worker_ready_agent_origin(true, None, "trigger");
+    assert(reused);
+}
+
+
+pub fn check_guild_marked_turn() {
+    let running = guild_marked_turn_action(false, Some(false));
+    assert(running is LiftAndTime); // checks guild_marked_turn_result with check_guild_marked_turn in guild_stops_and_exhaustion_preserve_begun_turns
+    let waiting = guild_marked_turn_action(true, Some(false));
+    assert(waiting is RefuseWaiting);
+    let interrupt = guild_marked_turn_action(false, Some(true));
+    assert(interrupt is Interrupt);
+    let idle = guild_marked_turn_action(true, None);
+    assert(idle is Wait);
+}
+
+pub fn check_guild_exhaustion_settlement() {
+    let busy = guild_exhaustion_settlement(12, true);
+    assert(busy == None); // checks guild_exhaustion_settlement_result with check_guild_exhaustion_settlement in guild_stops_and_exhaustion_preserve_begun_turns
+    let free = guild_exhaustion_settlement(12, false);
+    assert(free == Some(12));
+}
+
+pub fn check_guild_standing_refusal() {
+    let both = guild_standing_refusal(true, true, 1u8, 2u8);
+    assert(both == Err(1)); // checks guild_standing_refusal_result with check_guild_standing_refusal in guild_stops_and_exhaustion_preserve_begun_turns
+    let handover = guild_standing_refusal(false, true, 1u8, 2u8);
+    assert(handover == Err(2));
+    let clear = guild_standing_refusal(false, false, 1u8, 2u8);
+    assert(clear == Ok(()));
+}
+
+
+pub fn check_launch_key_prefix() {
+    let empty = launch_key_has_prefix(b"key", b"");
+    assert(empty); // checks launch_key_prefix_result with check_launch_key_prefix in worker_creation_key_preserves_origin_namespaces
+    let long = launch_key_has_prefix(b"a", b"ab");
+    assert(!long);
+    let matching = launch_key_has_prefix(&[1u8, 2, 3], &[1u8, 2]);
+    assert(matching);
+}
+
+pub fn check_agent_creation_namespace() {
+    let lifecycle = agent_creation_namespace(AgentCreationKind::Lifecycle, b"lifecycle:abc", false);
+    assert(lifecycle == None); // checks agent_creation_namespace_result with check_agent_creation_namespace in worker_creation_key_preserves_origin_namespaces
+    let manual = agent_creation_namespace(AgentCreationKind::Manual, b"trigger:abc", true);
+    assert(manual == Some("manual:"));
+    let workspace = agent_creation_namespace(AgentCreationKind::WorkspaceProfile, b"trigger:abc", true);
+    assert(workspace == Some("workspace-profile:"));
+}
+
+pub fn check_agent_creation_key() {
+    let absent = agent_creation_key_matches(None, "manual:agt_a");
+    assert(!absent); // checks agent_creation_key_result with check_agent_creation_key in worker_creation_key_preserves_origin_namespaces
+    let exact = agent_creation_key_matches(Some("manual:agt_a"), "manual:agt_a");
+    assert(exact);
+    let crossed = agent_creation_key_matches(Some("manual:agt_a"), "manual:agt_b");
+    assert(!crossed);
+}
+
+
+pub fn check_worker_message_binding() {
+    let expected = FirstMessageCommandEvidence { launch: Some("l"), agent: "a", command: "c", response: Some("r") };
+    let observed = FirstMessageCommandEvidence { launch: Some("l"), agent: "a", command: "c", response: Some("other") };
+    let crossed = worker_message_binding_matches(expected, observed);
+    assert(!crossed); // checks worker_message_binding_result with check_worker_message_binding in worker_first_message_is_bound_to_origin_and_receipt
+    let expected = FirstMessageCommandEvidence { launch: Some("l"), agent: "a", command: "c", response: Some("r") };
+    let observed = FirstMessageCommandEvidence { launch: Some("l"), agent: "a", command: "c", response: Some("r") };
+    let exact = worker_message_binding_matches(expected, observed);
+    assert(exact);
+}
+
+pub fn check_worker_first_message() {
+    let foreign = FirstMessageObservation { text: "expected", origin_key: "foreign", valid: true, record: 7u8 };
+    let refused = worker_first_message(false, "expected", "key", Some(foreign), 9u8);
+    assert(refused == Err(9)); // checks worker_first_message_result with check_worker_first_message in worker_first_message_is_bound_to_origin_and_receipt
+    assert("expected"@.len() > 0) by(compute);
+    let literal = FirstMessageObservation { text: "expected", origin_key: "key", valid: true, record: 7u8 };
+    let accepted = worker_first_message(false, "expected", "key", Some(literal), 9u8);
+    assert(accepted == Ok(Some(7)));
+    let erased = FirstMessageObservation { text: "historical", origin_key: "key", valid: true, record: 7u8 };
+    let retained = worker_first_message(true, "", "key", Some(erased), 9u8);
+    assert(retained == Ok(Some(7)));
+}
+
+
+pub fn check_statistics_row() {
+    let unknown = statistics_row_refusal(Some("foreign"), LaunchCounts { launches: 2, ready: 1 }, false, false);
+    assert(unknown == Some(StatisticsRowRefusal::UnknownPlacement("foreign"))); // checks statistics_row_result with check_statistics_row in statistics_rows_and_totals_preserve_refusal_order
+    let duplicate = statistics_row_refusal(Some("foreign"), LaunchCounts { launches: 2, ready: 1 }, true, false);
+    assert(duplicate == Some(StatisticsRowRefusal::DuplicatePlacement));
+    let invalid = statistics_row_refusal(None, LaunchCounts { launches: 0, ready: 1 }, true, false);
+    assert(invalid == Some(StatisticsRowRefusal::ReadyExceedsLaunches));
+    let valid = statistics_row_refusal(None, LaunchCounts { launches: 1, ready: 0 }, false, false);
+    assert(valid == None);
+}
+
+pub fn check_statistics_totals() {
+    reveal_with_fuel(statistics_prefix_counts, 4);
+    let first: &[LaunchCounts] = &[LaunchCounts { launches: 1, ready: 0 }];
+    assert(statistics_prefix_counts(first@, 0) == (0, 0));
+    assert(statistics_prefix_counts(first@, 1) == (1, 0));
+    assert forall|i:nat| i <= first@.len() implies #[trigger] statistics_prefix_fits(first@, i) by {
+        assert(i == 0 || i == 1);
+    }
+    let drift = statistics_reconcile_counts(LaunchCounts { launches: 1, ready: 1 }, first);
+    assert(drift == Err(StatisticsTotalRefusal::CounterDrift)); // checks statistics_reconcile_counts_result with check_statistics_totals in statistics_rows_and_totals_preserve_refusal_order
+    let both: &[LaunchCounts] = &[LaunchCounts { launches: 1, ready: 0 }, LaunchCounts { launches: 1, ready: 1 }];
+    assert(statistics_prefix_counts(both@, 0) == (0, 0));
+    assert(statistics_prefix_counts(both@, 1) == (1, 0));
+    assert(statistics_prefix_counts(both@, 2) == (2, 1));
+    assert forall|i:nat| i <= both@.len() implies #[trigger] statistics_prefix_fits(both@, i) by {
+        assert(i == 0 || i == 1 || i == 2);
+    }
+    let valid = statistics_reconcile_counts(LaunchCounts { launches: 2, ready: 1 }, both);
+    assert(valid == Ok(()));
+}
+
+pub fn check_connection_metadata_rows() {
+    let requested: &[&str] = &["github"];
+    let outside: &[(&str,bool)] = &[("other", true)];
+    assert("github"@ != "other"@) by(compute);
+    assert forall|i:int| 0 <= i < requested@.len() implies #[trigger] requested@[i]@ != outside@[0].0@ by {
+        assert(i == 0);
+    }
+    assert(!connection_metadata_row(requested@, outside@, 0));
+    let foreign = connection_metadata_rows_valid(requested, outside);
+    assert(!foreign); // checks connection_metadata_rows_result with check_connection_metadata_rows in connection_metadata_and_provider_preserve_scope
+    let services: &[&str] = &["github", "gitlab"];
+    let repeated: &[(&str,bool)] = &[("github", true), ("github",true)];
+    assert(repeated@[0].0@ == repeated@[1].0@);
+    assert(!connection_metadata_row(services@, repeated@, 1));
+    let duplicate = connection_metadata_rows_valid(services, repeated);
+    assert(!duplicate);
+    let described: &[(&str,bool)] = &[("github", true)];
+    assert(connection_metadata_row(requested@, described@, 0));
+    assert forall|i:int| 0 <= i < described@.len() implies #[trigger] connection_metadata_row(requested@,described@,i) by {
+        assert(i == 0);
+    }
+    let valid = connection_metadata_rows_valid(requested, described);
+    assert(valid);
+    let empty = connection_metadata_rows_valid(requested, &[]);
+    assert(empty);
+}
+
+pub fn check_handoff_provider_state() {
+    let dependency = handoff_provider_state::<u16,u16>(HandoffProviderObservation::Dependency(503), 4);
+    assert(dependency == Err(503)); // checks handoff_provider_result with check_handoff_provider_state in connection_metadata_and_provider_preserve_scope
+    let missing = handoff_provider_state::<u16,u16>(HandoffProviderObservation::Missing, 4);
+    assert(missing == Ok(4));
+    let retained = handoff_provider_state::<u16,u16>(HandoffProviderObservation::State(2), 4);
+    assert(retained == Ok(2));
+}
+
+
+pub fn check_guild_run_start() {
+    let moved = guild_run_start(GuildRunStart::<u16>::NotCovered);
+    assert(moved == Err("guild_launch_grant_mismatch")); // checks guild_run_start_result with check_guild_run_start in guild_run_start_preserves_refusal_and_retry
+    let expired = guild_run_start(GuildRunStart::<u16>::Expired);
+    assert(expired == Err("guild_launch_grant_expired"));
+    let daily = guild_run_start(GuildRunStart::DailyLimit(2400u16));
+    assert(daily == Ok(Some(2400)));
+    let available = guild_run_start(GuildRunStart::<u16>::Allowed);
+    assert(available == Ok(None));
+}
+
+
+pub fn check_owned_launch_snapshot() {
+    let crossed = owned_launch_snapshot("lch_a", "owner", "lch_a", "stranger");
+    assert(!crossed); // checks owned_launch_snapshot_result with check_owned_launch_snapshot in owner_launch_snapshot_requires_exact_id_and_owner
+    let exact = owned_launch_snapshot("lch_a", "owner", "lch_a", "owner");
+    assert(exact);
+    let wrong = owned_launch_snapshot("lch_a", "owner", "lch_b", "owner");
+    assert(!wrong);
+}
+
+
+pub fn check_guild_stopped_run() {
+    let withdrawn = guild_stopped_run(GuildStoppedCause::Withdrawn,false,true);
+    assert(withdrawn is Silent); // checks guild_stopped_run_result with check_guild_stopped_run in guild_stop_causes_preserve_workspace_visibility
+    let halted = guild_stopped_run(GuildStoppedCause::Withdrawn,true,true);
+    assert(halted == GuildStoppedRun::GiveBack("workspace_stopped"));
+    let overdue = guild_stopped_run(GuildStoppedCause::ApprovalOverdue,false,true);
+    assert(overdue is Waiting);
+    let revoked = guild_stopped_run(GuildStoppedCause::Other,false,true);
+    assert(revoked == GuildStoppedRun::GiveBack("grant_ended"));
+}
+
+
+pub fn check_discovered_workspace_target() {
+    let expected = DiscoveredWorkspaceTarget { owner: "owner", sandbox: Some("sbx_a"), profile_id: "profile", revision: 1 };
+    let observed = DiscoveredWorkspaceTarget { owner: "foreign", sandbox: Some("sbx_a"), profile_id: "profile", revision: 1 };
+    let crossed = discovered_workspace_target(expected, observed, false);
+    assert(!crossed); // checks discovered_workspace_target_result with check_discovered_workspace_target in discovered_workspace_requires_owner_target_and_presence
+    let expected = DiscoveredWorkspaceTarget { owner: "owner", sandbox: Some("sbx_a"), profile_id: "profile", revision: 1 };
+    let observed = DiscoveredWorkspaceTarget { owner: "owner", sandbox: Some("sbx_a"), profile_id: "profile", revision: 1 };
+    let exact = discovered_workspace_target(expected, observed, false);
+    assert(exact);
+}
+
+
+pub fn check_guild_refused_run() {
+    let rejected = guild_refused_run("guild_launch_task_rejected", true, true, ("other", true));
+    assert(rejected == (GuildTurnSettlement::Failed { code: "task_rejected", again: false })); // checks guild_refused_run_result with check_guild_refused_run in guild_turn_settlement_pins_refusal_and_retry
+    let halted = guild_refused_run("other", true, true, ("other", true));
+    assert(halted == (GuildTurnSettlement::GivenBack { why: "workspace_stopped", counts: false }));
+    let plain = guild_refused_run("other", false, false, ("other", true));
+    assert(plain == (GuildTurnSettlement::GivenBack { why: "other", counts: true }));
+}
+
+pub fn check_guild_ended_run() {
+    let revoked = guild_ended_run(GuildEndedOutcome::Failed { needs_person: false, revoked: true, budget_unavailable: false, word: Some("authority_revoked") });
+    assert(revoked == (GuildTurnSettlement::Failed { code: "authority_revoked", again: false })); // checks guild_ended_run_result with check_guild_ended_run in guild_turn_settlement_pins_refusal_and_retry
+    let completed = guild_ended_run(GuildEndedOutcome::Completed { answer_usable: true });
+    assert(completed is Finished);
+    let invalid = guild_ended_run(GuildEndedOutcome::Completed { answer_usable: false });
+    assert(invalid == (GuildTurnSettlement::Failed { code: "output_incomplete", again: false }));
+}
+
 }

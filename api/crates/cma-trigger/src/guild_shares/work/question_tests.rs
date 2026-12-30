@@ -359,6 +359,7 @@ impl GuildRunner {
         let turns = Turns(
             Mutex::new(Err(GuildShareError::Unavailable)),
             record.agent_id.clone(),
+            w.desk.question_calls.clone(),
         );
         turns.leave(GuildTurnAnswer::Whole(ANSWER.into()), Some((7, 9)));
         runner.turns = Arc::new(turns);
@@ -445,4 +446,41 @@ async fn guild_question_stopped_turn_uses_the_actual_stop_reason() {
         );
         assert!(w.rows.is_empty());
     }
+}
+
+#[tokio::test]
+async fn question_authority_is_rechecked_after_screening_before_reservation_and_posting() {
+    use QuestionCall::*;
+    let w = World::working().await;
+    let calls = &w.desk.question_calls;
+    calls.lock().unwrap().clear();
+    *w.launches.question_answers.lock().unwrap() = [true, false].into();
+    assert_eq!(w.question("Which?").await, Err(Error::GrantEnded));
+    assert_eq!(
+        std::mem::take(&mut *calls.lock().unwrap()),
+        [Active, Outcome, Permission, Screen, Prepare, Active, Outcome, Permission]
+    );
+    assert!(w
+        .rows
+        .get(&w.share)
+        .await
+        .unwrap()
+        .unwrap()
+        .question
+        .is_none());
+    assert!(w.desk.heard().is_empty());
+    assert_eq!(w.question("Which?").await, Ok(()));
+    assert_eq!(
+        std::mem::take(&mut *calls.lock().unwrap()),
+        [Active, Outcome, Permission, Screen, Prepare, Active, Outcome, Permission, Post]
+    );
+    assert!(w
+        .rows
+        .get(&w.share)
+        .await
+        .unwrap()
+        .unwrap()
+        .question
+        .is_some());
+    assert_eq!(w.desk.heard(), ["ask Which?"]);
 }

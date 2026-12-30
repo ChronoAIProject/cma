@@ -12,6 +12,8 @@ mod input_protocol;
 mod no_review_consent;
 #[path = "prepared_reuse.rs"]
 mod prepared_reuse;
+#[path = "recording_ports.rs"]
+mod recording_ports;
 #[path = "request_validation.rs"]
 mod request_validation;
 #[path = "reused_connections.rs"]
