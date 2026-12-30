@@ -13,6 +13,7 @@ use crate::store::sandbox_mongo::{
     TRANSACTION_ATTEMPTS,
 };
 
+#[path = "../../../cma-core-store/src/queued_cancellation_apply.rs"]
 pub(in crate::store) mod apply;
 pub(super) mod fences;
 
