@@ -1,10 +1,9 @@
 use serde::{Deserialize, Serialize};
 
-use crate::ids::{AgentId, SandboxId, WorkspaceId};
+use crate::ids::{AgentId, SandboxId, WorkspaceId, WorktreeId};
 
 pub use cma_sandbox_domain::agent_log_records::*;
-use super::lifecycle::MajorOpKind;
-use super::{SandboxStatus, TypedFailure};
+use super::{AgentStatus, SandboxStatus, TypedFailure};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
