@@ -4,9 +4,14 @@ use serde::{Deserialize, Serialize};
 use url::Url;
 
 use super::{ServiceConnectionError, PROVIDER_MALFORMED};
-use crate::rules::{nyxid_service_rank, nyxid_user_service_rows_allowed, NyxidCredentialSource};
-
-const CONNECT_LINK_TOKEN_PREFIX: &str = "nyx_clk_";
+use crate::rules::{
+    nyxid_connected_service_valid, nyxid_has_catalog_slug, nyxid_listing_requirement_state,
+    nyxid_matching_service_indices, nyxid_row_requirement_state, nyxid_select_catalog_service,
+    nyxid_select_service, nyxid_service_rank, nyxid_source_allowed, nyxid_timestamp_usable,
+    nyxid_user_service_rows_allowed, nyxid_valid_browser_origin, nyxid_valid_connect_segments,
+    nyxid_valid_provider_id, NyxidBrowserOrigin, NyxidCredentialSource, NyxidRequirement,
+    NyxidServiceRowView, NyxidServiceSelection,
+};
 
 #[derive(Serialize)]
 pub struct CreateConnectLinkRequest<'a> {
@@ -50,7 +55,9 @@ pub struct ConnectedService {
 
 impl ConnectedService {
     pub fn is_valid(&self) -> bool {
-        valid_provider_id(&self.id) && !self.slug.trim().is_empty()
+        let id: Vec<_> = self.id.chars().take(257).collect();
+        let slug: Vec<_> = self.slug.chars().collect();
+        nyxid_connected_service_valid(&id, self.id.len(), &slug)
     }
 }
 
@@ -70,19 +77,22 @@ pub struct UserServiceRow {
 
 impl UserServiceRow {
     pub fn has_catalog_slug(&self, service: &ServiceId) -> bool {
-        self.catalog_service_id.is_some()
-            && self.catalog_service_slug.as_deref() == Some(service.as_str())
-    }
-
-    pub fn is_allowed(&self) -> bool {
-        !matches!(
-            &self.credential_source,
-            Some(UserServiceCredentialSource::Org { allowed: false })
+        nyxid_has_catalog_slug(
+            self.catalog_service_id.is_some(),
+            self.catalog_service_slug.as_deref(),
+            service.as_str(),
         )
     }
 
+    pub fn is_allowed(&self) -> bool {
+        nyxid_source_allowed(credential_source(self.credential_source.as_ref()))
+    }
+
     pub fn is_usable(&self) -> bool {
-        self.is_active == Some(true) && self.is_allowed()
+        nyxid_row_requirement_state(
+            credential_source(self.credential_source.as_ref()),
+            self.is_active,
+        ) == NyxidRequirement::Satisfied
     }
 }
 
@@ -148,17 +158,14 @@ pub fn matching_services<'a>(
     service: &ServiceId,
     rows: &'a [UserServiceRow],
 ) -> Vec<&'a UserServiceRow> {
-    let exact = rows
+    let observed: Vec<_> = rows
         .iter()
-        .filter(|row| row.id == service.as_str())
-        .collect::<Vec<_>>();
-    if exact.is_empty() {
-        rows.iter()
-            .filter(|row| row.slug == service.as_str())
-            .collect::<Vec<_>>()
-    } else {
-        exact
-    }
+        .map(|row| (row.id.as_str(), row.slug.as_str()))
+        .collect();
+    nyxid_matching_service_indices(service.as_str(), &observed)
+        .into_iter()
+        .map(|index| &rows[index])
+        .collect()
 }
 
 /// Select the user-service row that represents a slug request.
@@ -172,105 +179,116 @@ pub fn selected_service<'a>(
     service: &ServiceId,
     rows: &'a [UserServiceRow],
 ) -> Option<&'a UserServiceRow> {
-    let exact = rows
-        .iter()
-        .filter(|row| row.id == service.as_str())
-        .collect::<Vec<_>>();
-    if !exact.is_empty() {
-        return (exact.len() == 1).then_some(exact[0]);
+    match select(service, rows) {
+        NyxidServiceSelection::Selected(index) => rows.get(index),
+        _ => None,
     }
+}
 
-    rows.iter()
-        .filter(|row| row.slug == service.as_str())
-        .min_by_key(|row| (service_row_rank(row), row.id.as_str()))
+fn select(service: &ServiceId, rows: &[UserServiceRow]) -> NyxidServiceSelection {
+    let observed: Vec<_> = rows
+        .iter()
+        .map(|row| NyxidServiceRowView {
+            id: &row.id,
+            slug: &row.slug,
+            rank: service_row_rank(row),
+        })
+        .collect();
+    nyxid_select_service(service.as_str(), &observed)
 }
 
 pub fn selected_catalog_service<'a>(
     catalog_id: &str,
     rows: &'a [UserServiceRow],
 ) -> Option<&'a UserServiceRow> {
-    let mut matching = rows
+    let observed: Vec<_> = rows
         .iter()
-        .filter(|row| row.catalog_service_id.as_deref() == Some(catalog_id));
-    let row = matching.next()?;
-    matching.next().is_none().then_some(row)
+        .map(|row| row.catalog_service_id.as_deref())
+        .collect();
+    nyxid_select_catalog_service(catalog_id, &observed).and_then(|index| rows.get(index))
 }
 
 pub fn requirement_state(service: &ServiceId, rows: &[UserServiceRow]) -> ServiceRequirementState {
-    let matches = matching_services(service, rows);
-    let Some(row) = selected_service(service, rows) else {
-        return if matches.is_empty() {
-            ServiceRequirementState::Missing
-        } else {
-            ServiceRequirementState::Unknown
-        };
+    let selection = select(service, rows);
+    let selected = match selection {
+        NyxidServiceSelection::Selected(index) => {
+            rows.get(index).map(UserServiceRow::observed_requirement)
+        }
+        _ => None,
     };
-    row.requirement_state()
+    requirement(nyxid_listing_requirement_state(selection, selected))
 }
 
 impl UserServiceRow {
+    fn observed_requirement(&self) -> NyxidRequirement {
+        nyxid_row_requirement_state(
+            credential_source(self.credential_source.as_ref()),
+            self.is_active,
+        )
+    }
+
     pub fn requirement_state(&self) -> ServiceRequirementState {
-        if !self.is_allowed() {
-            return ServiceRequirementState::Unknown;
-        }
-        match self.is_active {
-            Some(true) => ServiceRequirementState::Satisfied,
-            Some(false) => ServiceRequirementState::Inactive,
-            None => ServiceRequirementState::Unknown,
-        }
+        requirement(self.observed_requirement())
     }
 }
 
+fn requirement(value: NyxidRequirement) -> ServiceRequirementState {
+    match value {
+        NyxidRequirement::Satisfied => ServiceRequirementState::Satisfied,
+        NyxidRequirement::Inactive => ServiceRequirementState::Inactive,
+        NyxidRequirement::Missing => ServiceRequirementState::Missing,
+        NyxidRequirement::Unknown => ServiceRequirementState::Unknown,
+    }
+}
+
+// formal: blocked — Parse and retain the exact browser origin | url::Url::parse and Origin::ascii_serialization | nyxid_valid_browser_origin verifies the complete plain-data guard | provider_origin_timestamp_and_connect_path_keep_exact_boundary
 pub fn canonical_browser_origin(value: &str) -> Result<Url, ServiceConnectionError> {
     let origin = Url::parse(value).map_err(|_| malformed())?;
-    if origin.scheme() != "https"
-        || origin.host_str().is_none()
-        || !origin.username().is_empty()
-        || origin.password().is_some()
-        || origin.path() != "/"
-        || origin.query().is_some()
-        || origin.fragment().is_some()
-        || origin.origin().ascii_serialization() != value
-    {
+    let serialized = origin.origin().ascii_serialization();
+    if !nyxid_valid_browser_origin(
+        value,
+        NyxidBrowserOrigin {
+            scheme: origin.scheme(),
+            has_host: origin.host_str().is_some(),
+            username: origin.username(),
+            has_password: origin.password().is_some(),
+            path: origin.path(),
+            has_query: origin.query().is_some(),
+            has_fragment: origin.fragment().is_some(),
+            serialized: &serialized,
+        },
+    ) {
         return Err(malformed());
     }
     Ok(origin)
 }
 
+// formal: blocked — Normalize the exact supplied provider timestamp | bson::DateTime and rfc3339_at | nyxid_timestamp_usable checks the epoch and the canonical rendering | provider_origin_timestamp_and_connect_path_keep_exact_boundary
 pub fn canonical_provider_timestamp(value: &str) -> Result<String, ServiceConnectionError> {
     let timestamp = bson::DateTime::parse_rfc3339_str(value).map_err(|_| malformed())?;
-    if timestamp.timestamp_millis() < 0 {
+    let millis = timestamp.timestamp_millis();
+    if !nyxid_timestamp_usable(millis, true) {
         return Err(malformed());
     }
     let canonical = rfc3339_at(timestamp.to_system_time());
-    if seconds_from_rfc3339(&canonical).is_none() {
+    if !nyxid_timestamp_usable(millis, seconds_from_rfc3339(&canonical).is_some()) {
         return Err(malformed());
     }
     Ok(canonical)
 }
 
+// formal: blocked — Obtain the exact path segments | url::Url::path_segments | nyxid_valid_connect_segments proves the segment and token grammar | provider_origin_timestamp_and_connect_path_keep_exact_boundary
 pub fn valid_connect_path(url: &Url) -> bool {
-    let Some(mut segments) = url.path_segments() else {
+    let Some(segments) = url.path_segments() else {
         return false;
     };
-    segments.next() == Some("connect")
-        && segments.next().is_some_and(valid_connect_token)
-        && segments.next().is_none()
-}
-
-fn valid_connect_token(value: &str) -> bool {
-    value
-        .strip_prefix(CONNECT_LINK_TOKEN_PREFIX)
-        .is_some_and(|secret| {
-            secret.len() == 64 && secret.bytes().all(|byte| byte.is_ascii_hexdigit())
-        })
+    let observed: Vec<_> = segments.take(3).map(str::as_bytes).collect();
+    nyxid_valid_connect_segments(&observed)
 }
 
 pub fn valid_provider_id(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 256
-        && value.trim() == value
-        && !value.chars().any(char::is_control)
+    let observed: Vec<_> = value.chars().take(257).collect();
+    nyxid_valid_provider_id(&observed, value.len())
 }
 
 pub fn malformed() -> ServiceConnectionError {

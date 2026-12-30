@@ -1,0 +1,10 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1055,4 +1055,5 @@
+ pub open spec fn nyxid_select_catalog_result(id: &str, rows: &[Option<&str>], result: Option<usize>) -> bool {
+-    &&& (result is Some) == (exists|i:int| #[trigger] nyxid_catalog_single(id,rows@,rows@.len() as int,i))
+-    &&& forall|i:usize| (result == Some(i)) == (#[trigger] nyxid_catalog_single(id,rows@,rows@.len() as int,i as int))
++    let unique = exists|i:int| #[trigger] nyxid_catalog_single(id,rows@,rows@.len() as int,i);
++    &&& unique ==> (result is Some)
++    &&& unique ==> forall|i:usize| (result == Some(i)) == (#[trigger] nyxid_catalog_single(id,rows@,rows@.len() as int,i as int))
+ }

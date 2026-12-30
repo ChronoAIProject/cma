@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1060,3 +1060,3 @@
+ pub open spec fn nyxid_has_catalog_slug_result(present: bool, slug: Option<&str>, service: &str, result: bool) -> bool {
+-    result == (present && nyxid_optional_text(slug,service))
++    present ==> result == nyxid_optional_text(slug,service)
+ }

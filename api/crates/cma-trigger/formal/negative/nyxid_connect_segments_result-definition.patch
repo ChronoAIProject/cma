@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1109,3 +1109,3 @@
+     let shape = segments@.len() == 2 && segments@[0]@ =~= b"connect"@;
+-    &&& !shape ==> !result
++    &&& segments@.len() < 2 ==> !result
+     &&& shape ==> nyxid_connect_token_result(segments@[1],result)

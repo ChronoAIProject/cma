@@ -570,3 +570,177 @@ async fn provider_credential_binding_and_readiness_precedence() {
         assert_eq!(calls.await.unwrap(), paths);
     }
 }
+
+#[test]
+fn provider_selector_pins_ties_aliases_and_row_states() {
+    let decoded = rows(json!([
+        {"id":"z", "slug":"service", "is_active":true, "credential_source":{"type":"personal"}},
+        {"id":"aé", "slug":"service", "is_active":true, "credential_source":{"type":"personal"}},
+        {"id":"a", "slug":"service", "is_active":true, "catalog_service_id":"cat", "catalog_service_slug":"alias", "credential_source":{"type":"personal"}},
+        {"id":"a", "slug":"service", "is_active":true, "catalog_service_id":"cat2", "credential_source":{"type":"personal"}},
+        {"id":"aa", "slug":"other", "catalog_service_slug":"alias", "is_active":false},
+        {"id":"service", "slug":"another", "is_active":false}
+    ]));
+    let service = ServiceId::new("service");
+    let alias = ServiceId::new("alias");
+    let selected = selected_service(&service, &decoded).unwrap();
+    assert_eq!(selected.id, "service");
+    assert_eq!(
+        selected.requirement_state(),
+        ServiceRequirementState::Inactive
+    );
+    assert_eq!(
+        matching_services(&service, &decoded)
+            .iter()
+            .map(|row| row.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["service"]
+    );
+    let selected = selected_service(&service, &decoded[..5]).unwrap();
+    assert_eq!(selected.catalog_service_id.as_deref(), Some("cat"));
+    assert!(selected.is_usable());
+    assert!(selected.has_catalog_slug(&alias));
+    assert!(!decoded[4].has_catalog_slug(&alias));
+    assert_eq!(
+        selected_catalog_service("cat2", &decoded)
+            .unwrap()
+            .catalog_service_id
+            .as_deref(),
+        Some("cat2")
+    );
+    assert!(selected_catalog_service("missing", &decoded).is_none());
+    assert_eq!(
+        matching_services(&service, &decoded[..5])
+            .iter()
+            .map(|row| row.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["z", "aé", "a", "a"]
+    );
+    assert_eq!(
+        requirement_state(&ServiceId::new("a"), &decoded),
+        ServiceRequirementState::Unknown
+    );
+    let refused = rows(
+        json!([{"id":"id", "slug":"service", "is_active":true, "credential_source":{"type":"org","allowed":false}}]),
+    );
+    assert!(!refused[0].is_allowed());
+    assert!(!refused[0].is_usable());
+    assert_eq!(
+        refused[0].requirement_state(),
+        ServiceRequirementState::Unknown
+    );
+}
+
+#[test]
+fn provider_id_and_connected_evidence_keep_unicode_and_byte_limits() {
+    use cma_trigger::nyxid::protocol::ConnectedService;
+    let valid = "é".repeat(128);
+    assert!(valid_provider_id(&valid));
+    assert!(!valid_provider_id(&format!("{valid}a")));
+    for invalid in ["\u{a0}id", "id\u{2003}", "key\u{85}value", "key\u{7f}value"] {
+        assert!(!valid_provider_id(invalid));
+    }
+    assert!(valid_provider_id("key with space"));
+    let mut row = ConnectedService {
+        id: valid,
+        slug: "service".into(),
+    };
+    assert!(row.is_valid());
+    row.slug = "\u{a0}\u{3000}".into();
+    assert!(!row.is_valid());
+    row.slug = "service".into();
+    row.id = "bad\u{1f}key".into();
+    assert!(!row.is_valid());
+}
+
+#[test]
+fn provider_link_grammar_and_origin_reject_noncanonical_observations() {
+    let token = format!("nyx_clk_{}", "fF09".repeat(16));
+    assert!(valid_connect_path(
+        &url::Url::parse(&format!("https://example.test/connect/{token}")).unwrap()
+    ));
+    for path in [
+        format!("/connect/{token}/"),
+        format!("/connect/{token}g"),
+        format!("/connect/nyx_clk_{}", "g".repeat(64)),
+        format!("/connect/other___{}", "a".repeat(64)),
+        format!("/connect/nyx_clk_{}", "é".repeat(32)),
+        format!("/connect/nyx_clk_{}", "a".repeat(63)),
+    ] {
+        assert!(
+            !valid_connect_path(&url::Url::parse(&format!("https://example.test{path}")).unwrap()),
+            "{path}"
+        );
+    }
+    for origin in [
+        "https://example.test#",
+        "https://example.test?",
+        "https://example.test:443",
+        "https://EXAMPLE.test",
+        "https://name:secret@example.test",
+        "https://example.test/other",
+        "https://example.test/../",
+    ] {
+        assert!(canonical_browser_origin(origin).is_err(), "{origin}");
+    }
+    assert_eq!(
+        canonical_browser_origin("https://example.test:444")
+            .unwrap()
+            .port(),
+        Some(444)
+    );
+    assert_eq!(
+        canonical_provider_timestamp("1970-01-01T00:00:00Z").unwrap(),
+        "1970-01-01T00:00:00Z"
+    );
+}
+
+#[tokio::test]
+async fn provider_decode_preserves_limit_and_read_refusals() {
+    use cma_trigger::nyxid::response::decode;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    async fn raw_response(length: usize, body: &'static [u8]) -> reqwest::Response {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let serve = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            let mut buffer = [0u8; 1024];
+            while !request.windows(4).any(|bytes| bytes == b"\r\n\r\n") {
+                let count = stream.read(&mut buffer).await.unwrap();
+                assert!(count > 0);
+                request.extend_from_slice(&buffer[..count]);
+            }
+            stream
+                .write_all(
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n"
+                    )
+                    .as_bytes(),
+                )
+                .await
+                .unwrap();
+            stream.write_all(body).await.unwrap();
+        });
+        let response = reqwest::Client::new()
+            .get(format!("http://{address}/"))
+            .send()
+            .await
+            .unwrap();
+        serve.await.unwrap();
+        response
+    }
+    let oversized = raw_response(1024 * 1024 + 1, b"{}").await;
+    assert_eq!(
+        decode::<Value>(oversized).await.unwrap_err(),
+        ServiceConnectionError::Malformed("NyxID response was not usable".into())
+    );
+    let interrupted = raw_response(12, b"{}").await;
+    assert_eq!(
+        decode::<Value>(interrupted).await.unwrap_err(),
+        ServiceConnectionError::Unavailable("NyxID request failed".into())
+    );
+    let complete = raw_response(2, b"{}").await;
+    assert_eq!(decode::<Value>(complete).await.unwrap(), json!({}));
+}
