@@ -554,7 +554,7 @@ async fn foreign_prompt_preference_obeys_capacity_and_exact_view_expiry() {
             local,
             Member {
                 instance_id: "peer".into(),
-                protocol: PROTOCOL_VERSION,
+                protocol: super::super::super::PROTOCOL_VERSION,
                 relay_address: "fixture".into(),
                 expires_at_ms: 30,
                 draining: false,
