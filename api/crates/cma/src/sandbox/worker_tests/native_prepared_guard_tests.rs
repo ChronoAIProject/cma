@@ -773,6 +773,86 @@ async fn prepared_phase_r() {
     let events = events_of().await;
     assert_eq!((failed_count(&events), active_count(&events)), (0, 0));
 
+    // Preserve the exact finality and checkpoint, but change the admitted
+    // Agent conversation after the initial rollback read.
+    const CONVERSATION: &str = "record.payload.workspaces.0.agents.0.conversation_id";
+    let reservations = database.collection::<Document>("native_prepared_sandboxes");
+    let (before, retained, _) = fixture
+        .store
+        .read_prepared_rollback(&rollback)
+        .await
+        .unwrap()
+        .unwrap();
+    let original = retained.reserved.workspaces[0].agents[0]
+        .conversation_id
+        .as_deref()
+        .unwrap();
+    let replacement = format!("{original}-replacement");
+    let mut changed = retained.clone();
+    changed.reserved.workspaces[0].agents[0].conversation_id = Some(replacement.clone());
+    let (checkpointed, release) = pools.prepared.hold_preparation_recheck();
+    let asked = pools.prepared.requests().len();
+    let observe = async {
+        let confirmed = tokio::time::timeout(Duration::from_secs(5), checkpointed)
+            .await
+            .expect("provider must record the exact checkpoint")
+            .unwrap();
+        assert_eq!(confirmed.members.as_slice(), std::slice::from_ref(&member));
+        assert_eq!(
+            reservations
+                .update_one(
+                    doc! {"_id": id.as_str(), CONVERSATION: original},
+                    doc! {"$set": {CONVERSATION: &replacement}},
+                )
+                .await
+                .unwrap()
+                .modified_count,
+            1,
+        );
+        release.send(()).unwrap();
+        confirmed
+    };
+    let fence = retained_fixture_scope(&fixture.store, &rollback, "fixture-version", async {
+        let proof = worker
+            .fence_prepared_create(&fixture.store, &rollback)
+            .await;
+        crate::sandbox::worker::require_sandbox_provider_placement(&rollback).unwrap();
+        proof
+    });
+    let (proof, confirmed) = tokio::join!(fence, observe);
+    let (current, held, checkpoint) = fixture
+        .store
+        .read_prepared_rollback(&rollback)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(current, before);
+    assert!(
+        held == changed,
+        "the changed preparation must remain readable"
+    );
+    assert_eq!(checkpoint, Some(confirmed));
+    assert_eq!(
+        reservations
+            .update_one(
+                doc! {"_id": id.as_str(), CONVERSATION: &replacement},
+                doc! {"$set": {CONVERSATION: original}},
+            )
+            .await
+            .unwrap()
+            .modified_count,
+        1,
+    );
+    assert!(proof.unwrap().is_none());
+    let observed = pools.prepared.requests().split_off(asked);
+    assert_eq!(observed.len(), 1);
+    assert_eq!(observed[0].mode, PreparedFinality::RecheckPreparation);
+    assert_eq!(observed[0].answered_matching, Some(true));
+    assert_eq!(observed[0].member, member);
+    assert_eq!(debts().await, admission_debts);
+    assert_eq!(child_rows().await, staged);
+    assert_eq!(events_of().await, events);
+
     for mode in [
         PreparedFinality::Withheld,
         PreparedFinality::Mismatched,
@@ -805,8 +885,9 @@ async fn prepared_phase_r() {
                     PreparedFinality::Withheld => None,
                     PreparedFinality::Mismatched => Some(false),
                     PreparedFinality::ReplacedMember => Some(true),
-                    PreparedFinality::ReplacedCheckpoint => unreachable!(),
-                    PreparedFinality::Final => unreachable!(),
+                    PreparedFinality::ReplacedCheckpoint
+                    | PreparedFinality::RecheckPreparation
+                    | PreparedFinality::Final => unreachable!(),
                 };
                 assert_eq!(request.answered_matching, expected, "{request:?}");
             }
@@ -1057,9 +1138,12 @@ async fn prepared_phase_r() {
     let proved: Vec<_> = requests
         .iter()
         .filter(|request| {
-            request.mode != PreparedFinality::ReplacedMember
-                && request.mode != PreparedFinality::ReplacedCheckpoint
-                && request.answered_matching == Some(true)
+            !matches!(
+                request.mode,
+                PreparedFinality::ReplacedMember
+                    | PreparedFinality::ReplacedCheckpoint
+                    | PreparedFinality::RecheckPreparation
+            ) && request.answered_matching == Some(true)
         })
         .collect();
     assert_eq!(proved.len(), 1, "{requests:?}");
