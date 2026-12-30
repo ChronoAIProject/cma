@@ -23,6 +23,8 @@ mod profiles;
 pub use preparation_service::{BindingPreparationEvent, BindingPreparationInspection};
 mod readiness;
 mod reprovision;
+mod resource_policy;
+pub use resource_policy::BindingResourcePolicy;
 pub use reprovision::{
     BindingGenerationGuard, BindingPreparationIntent, BindingPreparationReceipt,
 };
@@ -35,6 +37,7 @@ pub use reset::{
 mod retry;
 mod rotation;
 mod service;
+mod transfer_records;
 pub mod store;
 pub(super) use cma_sandbox_domain::binding::endpoint::valid_tool_endpoint;
 use cma_sandbox_domain::binding::validation;

@@ -1,4 +1,5 @@
 use super::*;
+use crate::sandbox::binding::BindingResourcePolicy;
 
 #[async_trait]
 impl SandboxAdmissionStore for InMemorySandboxStore {

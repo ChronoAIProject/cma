@@ -5,7 +5,9 @@ use super::{
 use layer2_core::{
     resource_access::ResourcePolicyRecord,
     sandbox::{
-        binding::{BindingAdmissionFence, BindingConversation, ProviderBinding},
+        binding::{
+            BindingAdmissionFence, BindingConversation, BindingResourcePolicy, ProviderBinding,
+        },
         store::{AgentAdmission, SandboxAdmission, SandboxStoreError, WorkspaceAdmission},
         Sandbox, SandboxCredentialSource,
     },
