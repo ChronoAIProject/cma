@@ -1,9 +1,7 @@
---- a/src/receiver_renewal.rs
-+++ b/src/receiver_renewal.rs
-@@ -145,5 +145,5 @@
-     may_refresh: bool,
+--- a/src/revive_acquisition.rs
++++ b/src/revive_acquisition.rs
+@@ -27,3 +27,3 @@
  ) -> ReviveGrantAction {
 -    if hard_ms <= receiver_ms || operation_ms <= 0 || placement_ms <= 0 {
 +    if hard_ms <= receiver_ms || operation_ms < 0 || placement_ms <= 0 {
          return ReviveGrantAction::Refuse;
-     }

@@ -67,7 +67,7 @@ impl ReceiverScope {
         &self,
         claim: &OperationContext,
     ) -> Result<Option<OperationContext>, SandboxStoreError> {
-        if !layer3_adapter::hosted::admits_late_revive_acquisition(
+        if !cma_sandbox_ops::revive_acquisition::admits_late_revive_acquisition(
             claim.lease.op_kind == MajorOpKind::ReviveSandbox,
             claim.lease.phase == OpExecPhase::Executing,
             claim.sandbox_id.as_str(),
@@ -105,7 +105,7 @@ impl ReceiverScope {
                     .as_millis(),
             )
             .unwrap_or(i64::MAX);
-            use layer3_adapter::hosted::{plan_late_revive_grant, ReviveGrantAction};
+            use cma_sandbox_ops::revive_acquisition::{plan_late_revive_grant, ReviveGrantAction};
             match plan_late_revive_grant(
                 hard_ms,
                 operation_ms,

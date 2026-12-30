@@ -1,10 +1,7 @@
 --- a/src/receiver_renewal.rs
 +++ b/src/receiver_renewal.rs
-@@ -103,5 +103,6 @@
- /// Rule — Preserve the order of the challenge, exact ACK, joined proofs and Reopen.
+@@ -104,3 +104,3 @@
  #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
 -    result == revive_receiver_order(current, next)
-+    (result == revive_receiver_order(current, next))
-+        || (current is Acknowledged && next is Sending)
++    (result == revive_receiver_order(current, next)) || (current is Acknowledged && next is Sending)
  ))]
- pub fn advances_revive_receiver(current: ReviveReceiverStage, next: ReviveReceiverStage) -> bool {

@@ -1,6 +1,6 @@
 --- a/src/receiver_renewal.rs
 +++ b/src/receiver_renewal.rs
-@@ -184,3 +184,3 @@
+@@ -146,3 +146,3 @@
      let distinct = match slots {
 -        Some((ownership, control)) => ownership != control,
 +        Some((_ownership, _control)) => true,

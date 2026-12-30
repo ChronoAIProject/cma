@@ -1,15 +1,11 @@
---- a/src/receiver_renewal_spec.rs
-+++ b/src/receiver_renewal_spec.rs
-@@ -67,4 +67,5 @@
-     ) -> bool {
+--- a/src/revive_acquisition_spec.rs
++++ b/src/revive_acquisition_spec.rs
+@@ -6,2 +6,3 @@
          let live = hard > lease && operation > 0 && placement > 0;
 +        let allow_missing = operation == 0 && action is Refresh;
          let sufficient = operation > lease && placement > lease;
-         let renew = refresh && (operation < target || placement < target);
-@@ -72,5 +73,5 @@
-             ReviveGrantAction::Refuse => !live || !renew && !sufficient,
+@@ -11,3 +12,3 @@
              ReviveGrantAction::Refresh { operation: op, placement: place } =>
 -                live && renew && op == (operation < target) && place == (placement < target),
 +                (live || allow_missing) && renew && op == (operation < target) && place == (placement < target),
              ReviveGrantAction::Admit => live && !renew && sufficient,
-         }

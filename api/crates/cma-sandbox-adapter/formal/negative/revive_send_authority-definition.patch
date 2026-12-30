@@ -1,9 +1,7 @@
 --- a/src/receiver_renewal.rs
 +++ b/src/receiver_renewal.rs
-@@ -119,5 +119,5 @@
- /// Rule — Only a positive remaining lease and current placement can authorize a prepared send.
+@@ -120,3 +120,3 @@
  #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
 -    result == revive_send_authority(remaining_ns, placed)
 +    result == revive_send_authority(remaining_ns, placed) || (remaining_ns == 0 && placed)
  ))]
- pub fn authorizes_prepared_revive_send(remaining_ns: u128, placed: bool) -> bool {

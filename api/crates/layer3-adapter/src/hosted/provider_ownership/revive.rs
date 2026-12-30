@@ -77,8 +77,8 @@ impl PreparedReviveReceiver {
 
     // formal: blocked — Read the monotonic clock and current placement for authorizes_prepared_revive_send. | hosted::provider_transport::native_transport::tests::ownership_contention_tests::pinned_renewal::prepared_revive_refreshes_warm_control_and_refuses_a_replaced_pod
     fn check_send_authority(&self, until: tokio::time::Instant) -> crate::Result<()> {
-        let remaining = until.saturating_duration_since(tokio::time::Instant::now());
         let placed = self.placement.as_ref().is_some_and(|placed| placed());
+        let remaining = until.saturating_duration_since(tokio::time::Instant::now());
         authorizes_prepared_revive_send(remaining.as_nanos(), placed)
             .then_some(())
             .ok_or(AdapterError::AccessRevoked)
@@ -130,6 +130,11 @@ impl ProviderHostedControlTransport {
                 None,
             ) {
                 return Err(AdapterError::AccessRevoked);
+            }
+            if !native_pool::reusable_binding_for(Control, identity, binding) {
+                // An incomplete incarnation must retain the ordinary
+                // uncached transport path before the first nonce.
+                return Ok(None);
             }
             let class = RuntimeWorkloadClass::Continuity;
             let state = self.state.lock().await;
@@ -469,11 +474,11 @@ pub(in crate::hosted::provider_transport) async fn send_prepared_revive_reopen(
                         .send_until
                         .take()
                         .ok_or_else(retry_prepared_reopen)?;
-                    attempt
-                        .check_send_authority(until)
-                        .map_err(|_| retry_prepared_reopen())?;
                     transport
                         .check_revive_slots(&attempt.handle, &ownership_slot, &control_slot)
+                        .map_err(|_| retry_prepared_reopen())?;
+                    attempt
+                        .check_send_authority(until)
                         .map_err(|_| retry_prepared_reopen())?;
                     attempt
                         .advance(ReviveReceiverStage::Sending)

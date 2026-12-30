@@ -155,15 +155,7 @@ impl NativeHttpSlot {
     }
 
     pub(super) fn reusable_for(&self, lane: NativeHttpLane) -> bool {
-        let bound = self.identity.request_sha256.is_some() && self.identity.sandbox_id.is_some();
-        let has_cid = self
-            .binding
-            .runtime_container_id
-            .as_deref()
-            .is_some_and(|s| !s.is_empty());
-        (lane == NativeHttpLane::Ownership || bound)
-            && has_cid
-            && self.binding.runtime_restart_count.is_some_and(|c| c >= 0)
+        reusable_binding_for(lane, &self.identity, &self.binding)
     }
 
     fn reusable(&self) -> bool {
@@ -435,6 +427,23 @@ impl ProviderHostedControlTransport {
         // fenced; all cancellation below must remain synchronous.
         cancel_incarnation(&mut state, &self.native_sessions, handle, observed);
     }
+}
+
+pub(super) fn reusable_binding_for(
+    lane: NativeHttpLane,
+    identity: &NativeRuntimeIdentity,
+    binding: &PodBinding,
+) -> bool {
+    let bound = identity.request_sha256.is_some() && identity.sandbox_id.is_some();
+    let has_cid = binding
+        .runtime_container_id
+        .as_deref()
+        .is_some_and(|id| !id.is_empty());
+    (lane == NativeHttpLane::Ownership || bound)
+        && has_cid
+        && binding
+            .runtime_restart_count
+            .is_some_and(|count| count >= 0)
 }
 
 pub(super) fn busy_slot(slot: &Arc<NativeHttpSlot>) -> bool {

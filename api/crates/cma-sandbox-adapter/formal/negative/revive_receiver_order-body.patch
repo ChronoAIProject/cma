@@ -1,9 +1,7 @@
 --- a/src/receiver_renewal.rs
 +++ b/src/receiver_renewal.rs
-@@ -112,5 +112,5 @@
-             | (Challenged, ConfirmQualified)
+@@ -113,3 +113,3 @@
              | (ConfirmQualified, Acknowledged)
 -            | (Acknowledged, Qualified)
 +            | (Acknowledged, Sending)
              | (Qualified, Sending)
-     )

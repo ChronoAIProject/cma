@@ -459,11 +459,12 @@ async fn prepared_revive_refreshes_warm_control_and_refuses_a_replaced_pod() {
 
     let admitted = owner();
     let runtime = handle();
-    for (replaced, queued, expired) in [
-        (false, false, false),
-        (true, false, false),
-        (false, true, false),
-        (false, false, true),
+    for (replaced, queued, expired, expires_in_placement) in [
+        (false, false, false, false),
+        (true, false, false, false),
+        (false, true, false, false),
+        (false, false, true, false),
+        (false, false, false, true),
     ] {
         let fixture = fixture().await;
         fixture
@@ -495,11 +496,19 @@ async fn prepared_revive_refreshes_warm_control_and_refuses_a_replaced_pod() {
                 .await?;
                 assert_eq!(fixture.state.pod_reads.load(Ordering::SeqCst), reads + 1);
                 let until = tokio::time::Instant::now()
-                    + if expired {
-                        Duration::ZERO
-                    } else {
-                        Duration::from_secs(1)
+                    + match (expired, expires_in_placement) {
+                        (true, _) => Duration::ZERO,
+                        (_, true) => Duration::from_millis(20),
+                        _ => Duration::from_secs(1),
                     };
+                if expires_in_placement {
+                    crate::hosted::bind_prepared_revive_placement(move || {
+                        while tokio::time::Instant::now() < until {
+                            std::thread::yield_now();
+                        }
+                        true
+                    });
+                }
                 crate::hosted::arm_prepared_revive_send(until);
                 let request = admitted_reopen(&admitted);
                 let expected_key = "b".repeat(64);
@@ -528,7 +537,7 @@ async fn prepared_revive_refreshes_warm_control_and_refuses_a_replaced_pod() {
                 matches!(result, Err(AdapterError::AccessRevoked)),
                 "{result:?}"
             );
-        } else if queued || expired {
+        } else if queued || expired || expires_in_placement {
             assert!(
                 matches!(result, Err(AdapterError::Unavailable(_))),
                 "{result:?}"
@@ -544,7 +553,10 @@ async fn prepared_revive_refreshes_warm_control_and_refuses_a_replaced_pod() {
             .iter()
             .filter(|request| request.starts_with("POST /runtime/restore-reopen-batch "))
             .count();
-        assert_eq!(posts, usize::from(!replaced && !queued && !expired));
+        assert_eq!(
+            posts,
+            usize::from(!replaced && !queued && !expired && !expires_in_placement)
+        );
         assert_eq!(fixture.state.opened.load(Ordering::SeqCst), 2);
         fixture.transport.retire(&runtime).await.unwrap();
         fixture.drained().await;
@@ -678,6 +690,30 @@ async fn prepared_revive_keeps_control_while_ownership_renews_twice() {
         3
     );
     drop(requests);
+    fixture.transport.retire(&runtime).await.unwrap();
+    fixture.drained().await;
+}
+
+#[tokio::test]
+async fn prepared_revive_uses_the_ordinary_path_for_an_uncacheable_incarnation() {
+    let fixture = fixture().await;
+    fixture
+        .state
+        .missing_incarnation
+        .store(true, Ordering::SeqCst);
+    let admitted = owner();
+    let runtime = handle();
+    assert!(fixture
+        .transport
+        .prepare_revive_receiver_streams(&runtime, &admitted.runtime)
+        .await
+        .unwrap()
+        .is_none());
+    assert_eq!(fixture.state.opened.load(Ordering::SeqCst), 0);
+    assert!(fixture.state.requests.lock().unwrap().is_empty());
+    let ack = exchange(&fixture, &admitted).await.unwrap();
+    assert_eq!(ack.owner, admitted);
+    assert_eq!(fixture.state.opened.load(Ordering::SeqCst), 2);
     fixture.transport.retire(&runtime).await.unwrap();
     fixture.drained().await;
 }

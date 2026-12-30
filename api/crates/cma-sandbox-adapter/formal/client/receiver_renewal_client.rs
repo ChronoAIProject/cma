@@ -1,10 +1,9 @@
 use cma_sandbox_adapter::receiver_renewal::{
-    admits_late_revive_acquisition, matches_prepared_revive_streams, prepared_revive_poll_allowed,
+    advances_revive_receiver, authorizes_prepared_revive_send, matches_renewal_exchange,
+    matches_renewal_pod, RenewalPod, RenewalPodIp, RenewalReceiver, ReviveReceiverStage,
 };
 use cma_sandbox_adapter::receiver_renewal::{
-    advances_revive_receiver, authorizes_prepared_revive_send, matches_renewal_exchange,
-    matches_renewal_pod, plan_late_revive_grant, RenewalPod, RenewalPodIp, RenewalReceiver,
-    ReviveGrantAction, ReviveReceiverStage,
+    matches_prepared_revive_streams, prepared_revive_poll_allowed,
 };
 use vstd::prelude::*;
 
@@ -71,21 +70,6 @@ verus! {
         assert(future && !displaced);
     }
 
-    pub fn check_revive_late_grant() {
-        let missing_lease = plan_late_revive_grant(10_000, 0, 4_000, 1_000, 2_000, true);
-        assert(missing_lease is Refuse); // checks revive_late_grant with receiver_renewal::check_revive_late_grant in receiver_renewal::late_revive_grant_refresh_respects_the_hard_stop_and_strict_coverage
-        let short = plan_late_revive_grant(10_000, 1_500, 4_000, 1_000, 2_000, true);
-        assert(short is Refresh);
-        assert(match short {
-            ReviveGrantAction::Refresh { operation, placement } => operation && !placement,
-            _ => false,
-        });
-        let hard_stop = plan_late_revive_grant(1_000, 4_000, 4_000, 1_000, 2_000, true);
-        let equality = plan_late_revive_grant(10_000, 1_000, 4_000, 1_000, 2_000, false);
-        let sufficient = plan_late_revive_grant(10_000, 1_001, 4_000, 1_000, 2_000, false);
-        assert(hard_stop is Refuse && equality is Refuse && sufficient is Admit);
-    }
-
     pub fn check_revive_pending() {
         let queued = prepared_revive_poll_allowed(ReviveReceiverStage::Qualified, true);
         assert(!queued); // checks revive_poll_rule with receiver_renewal::check_revive_pending in receiver_renewal::revive_refuses_pending_before_send
@@ -102,11 +86,4 @@ verus! {
         assert(!wrong && exact);
     }
 
-    pub fn check_revive_acquisition() {
-        let rolled_back = admits_late_revive_acquisition(true, false, "a", "a");
-        assert(!rolled_back); // checks revive_acquisition_rule with receiver_renewal::check_revive_acquisition in receiver_renewal::late_acquisition_requires_executing_claimed_revive
-        let wrong = admits_late_revive_acquisition(true, true, "a", "b");
-        let exact = admits_late_revive_acquisition(true, true, "a", "a");
-        assert(!wrong && exact);
-    }
 }
