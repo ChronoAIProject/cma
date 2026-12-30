@@ -163,3 +163,52 @@ fn issuance_scope_current_rule() {
     assert!(!issuance_scope_current(7, 7, true));
     assert!(!issuance_scope_current(8, 7, false));
 }
+
+#[test]
+fn issuance_operation_allowed_rule() {
+    assert!(issuance_operation_allowed("s", "s", true, true));
+    assert!(!issuance_operation_allowed("foreign", "s", true, true));
+    assert!(!issuance_operation_allowed("s", "s", false, true));
+    assert!(!issuance_operation_allowed("s", "s", true, false));
+}
+
+#[test]
+fn issuance_generation_allowed_rule() {
+    assert!(issuance_generation_allowed(false, Some(4), 4));
+    assert!(!issuance_generation_allowed(true, Some(4), 4));
+    assert!(!issuance_generation_allowed(false, Some(5), 4));
+    assert!(!issuance_generation_allowed(false, None, 4));
+}
+
+#[test]
+fn mint_result_matches_rule() {
+    assert!(mint_result_matches(
+        "owner", "owner", true, true, true, true
+    ));
+    assert!(!mint_result_matches(
+        "foreign", "owner", true, true, true, true
+    ));
+    assert!(!mint_result_matches(
+        "owner", "owner", true, false, true, true
+    ));
+    assert!(!mint_result_matches(
+        "owner", "owner", true, true, false, true
+    ));
+    assert!(!mint_result_matches(
+        "owner", "owner", true, true, true, false
+    ));
+}
+
+#[test]
+fn rejected_mint_refusal_rule() {
+    use RejectedMintRefusal::*;
+    for status in [408, 429, 500, 503, 599] {
+        assert_eq!(rejected_mint_refusal(status), Retry);
+    }
+    for status in [404, 409] {
+        assert_eq!(rejected_mint_refusal(status), Inspect);
+    }
+    for status in [200, 401, 403, 410, 499, 600] {
+        assert_eq!(rejected_mint_refusal(status), Stop);
+    }
+}

@@ -182,3 +182,51 @@ pub fn issuance_resume(
 pub fn issuance_scope_current(issued: u64, floor: u64, scope_matches: bool) -> bool {
     issued > floor && scope_matches
 }
+
+// Rule — Credential issuance may use only an executing operation of the admitted kind for the exact Sandbox.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures issuance_operation_allowed_rule(admitted_sandbox, sandbox, admitted_kind, executing, result)))]
+pub fn issuance_operation_allowed(
+    admitted_sandbox: &str,
+    sandbox: &str,
+    admitted_kind: bool,
+    executing: bool,
+) -> bool {
+    admitted_sandbox == sandbox && admitted_kind && executing
+}
+
+// Rule — Create and revive may issue only the next exact generation without an existing pending credential.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures issuance_generation_allowed_rule(pending, next, requested, result)))]
+pub fn issuance_generation_allowed(pending: bool, next: Option<u64>, requested: u64) -> bool {
+    !pending && next == Some(requested)
+}
+
+// Rule — A persisted result reconciles the mint only if its owner, source, authority, route and secret value all agree.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures mint_result_matches_rule(observed_owner, owner, source, authority, route, material, result)))]
+pub fn mint_result_matches(
+    observed_owner: &str,
+    owner: &str,
+    source: bool,
+    authority: bool,
+    route: bool,
+    material: bool,
+) -> bool {
+    observed_owner == owner && source && authority && route && material
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RejectedMintRefusal {
+    Retry,
+    Inspect,
+    Stop,
+}
+
+// Rule — Only transient revocation refusals permit another send; absence or conflict requires observing the exact key first.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures rejected_mint_refusal_rule(status, result)))]
+pub fn rejected_mint_refusal(status: u16) -> RejectedMintRefusal {
+    match status {
+        408 | 429 | 500..=599 => RejectedMintRefusal::Retry,
+        404 | 409 => RejectedMintRefusal::Inspect,
+        _ => RejectedMintRefusal::Stop,
+    }
+}

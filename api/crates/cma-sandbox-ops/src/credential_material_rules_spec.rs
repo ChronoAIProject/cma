@@ -49,4 +49,22 @@ pub open spec fn issuance_resume_rule(owned: bool, unknown: bool, admitted: bool
 pub open spec fn issuance_scope_current_rule(issued: u64, floor: u64, scope_matches: bool, result: bool) -> bool {
     result == (issued > floor && scope_matches)
 }
+pub open spec fn issuance_operation_allowed_rule(admitted_sandbox: &str, sandbox: &str, admitted_kind: bool, executing: bool, result: bool) -> bool {
+    result == (admitted_sandbox@ == sandbox@ && admitted_kind && executing)
+}
+pub open spec fn issuance_generation_allowed_rule(pending: bool, next: Option<u64>, requested: u64, result: bool) -> bool {
+    result == (!pending && next == Some(requested))
+}
+pub open spec fn mint_result_matches_rule(observed_owner: &str, owner: &str, source: bool, authority: bool, route: bool, material: bool, result: bool) -> bool {
+    result == (observed_owner@ == owner@ && source && authority && route && material)
+}
+pub open spec fn rejected_mint_refusal_rule(status: u16, result: RejectedMintRefusal) -> bool {
+    let retry = status == 408 || status == 429 || 500 <= status <= 599;
+    let inspect = status == 404 || status == 409;
+    match result {
+        RejectedMintRefusal::Retry => retry,
+        RejectedMintRefusal::Inspect => inspect,
+        RejectedMintRefusal::Stop => !retry && !inspect,
+    }
+}
 }

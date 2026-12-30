@@ -6,7 +6,9 @@ use crate::sandbox::worker::credential_rotation::{
 use crate::sandbox::worker::execution::persisted_sandbox_status;
 use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext};
 use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
-use cma_sandbox_ops::credential_material_rules::{issuance_resume, IssuanceResume};
+use cma_sandbox_ops::credential_material_rules::{
+    issuance_generation_allowed, issuance_operation_allowed, issuance_resume, IssuanceResume,
+};
 #[cfg(test)]
 use layer2_core::operation_keys::DeterministicKeyTree;
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
@@ -109,13 +111,18 @@ impl ManagedSandboxCredentials {
         generation: u64,
         now: SystemTime,
     ) -> Result<CredentialMaterial, CredentialError> {
-        if operation.sandbox_id != sandbox.id
-            || operation.lease.op_kind != MajorOpKind::ReviveSandbox
-            || operation.lease.phase != OpExecPhase::Executing
-            || sandbox.validate().is_err()
+        if !issuance_operation_allowed(
+            operation.sandbox_id.as_str(),
+            sandbox.id.as_str(),
+            operation.lease.op_kind == MajorOpKind::ReviveSandbox,
+            operation.lease.phase == OpExecPhase::Executing,
+        ) || sandbox.validate().is_err()
             || !sandbox.credential.source.is_managed()
-            || sandbox.credential.pending.is_some()
-            || sandbox.credential.next_generation() != Some(generation)
+            || !issuance_generation_allowed(
+                sandbox.credential.pending.is_some(),
+                sandbox.credential.next_generation(),
+                generation,
+            )
         {
             return Err(CredentialError::Security(
                 "credential issuance does not match the admitted revival".into(),

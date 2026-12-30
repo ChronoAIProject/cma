@@ -106,4 +106,38 @@ pub fn check_issuance_scope_current_rule(issued: u64, floor: u64, scope: bool) {
     let result = issuance_scope_current(7, 7, true);
     assert(!result); // checks issuance_scope_current_rule with check_issuance_scope_current_rule in credential_material::issuance_scope_current_rule
 }
+pub fn check_issuance_operation_allowed_rule(admitted: &str, sandbox: &str, kind: bool, executing: bool) {
+    let result = issuance_operation_allowed(admitted, sandbox, kind, executing);
+    assert(result ==> admitted@ == sandbox@ && kind && executing);
+    let result = issuance_operation_allowed("s", "s", true, true);
+    assert(result);
+    let result = issuance_operation_allowed("s", "s", true, false);
+    assert(!result); // checks issuance_operation_allowed_rule with check_issuance_operation_allowed_rule in credential_material::issuance_operation_allowed_rule
+}
+pub fn check_issuance_generation_allowed_rule(pending: bool, next: Option<u64>, requested: u64) {
+    let result = issuance_generation_allowed(pending, next, requested);
+    assert(result ==> !pending && next == Some(requested));
+    let result = issuance_generation_allowed(false, Some(4), 4);
+    assert(result);
+    let result = issuance_generation_allowed(true, Some(4), 4);
+    assert(!result); // checks issuance_generation_allowed_rule with check_issuance_generation_allowed_rule in credential_material::issuance_generation_allowed_rule
+}
+pub fn check_mint_result_matches_rule(observed: &str, owner: &str, source: bool, authority: bool, route: bool, material: bool) {
+    let result = mint_result_matches(observed, owner, source, authority, route, material);
+    assert(result ==> observed@ == owner@ && source && authority && route && material);
+    let result = mint_result_matches("owner", "owner", true, true, true, true);
+    assert(result);
+    let result = mint_result_matches("owner", "owner", true, true, true, false);
+    assert(!result); // checks mint_result_matches_rule with check_mint_result_matches_rule in credential_material::mint_result_matches_rule
+}
+pub fn check_rejected_mint_refusal_rule(status: u16) {
+    let result = rejected_mint_refusal(status);
+    assert(result is Retry ==> status == 408 || status == 429 || 500 <= status <= 599);
+    let result = rejected_mint_refusal(503);
+    assert(result is Retry);
+    let result = rejected_mint_refusal(404);
+    assert(result is Inspect); // checks rejected_mint_refusal_rule with check_rejected_mint_refusal_rule in credential_material::rejected_mint_refusal_rule
+    let result = rejected_mint_refusal(401);
+    assert(result is Stop);
+}
 }
