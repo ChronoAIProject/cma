@@ -118,11 +118,12 @@ pub fn check_worker_lease_acquisition(fixture: &ActiveOpLease, lease: &ActiveOpL
     let plan = worker_lease_acquisition(lease, epoch, member, now, placed, threshold);
     let ghost local = observed.owner@ == member@;
     let ghost live = now < observed.until_ms;
+    let ghost remaining = observed.until_ms as int - now as int;
     assert(!placed ==> (plan is ReleaseDisplaced <==> local && live));
     assert(!placed ==> (plan is Yield <==> !(local && live)));
     assert(plan is EpochExhausted <==> placed && !local && epoch == u64::MAX);
-    assert(plan is Renew <==> placed && local && live && observed.until_ms as int - now as int < threshold);
-    assert(plan is Keep <==> placed && local && live && observed.until_ms as int - now as int >= threshold);
+    assert(plan is Renew <==> placed && local && live && remaining < threshold);
+    assert(plan is Keep <==> placed && local && live && remaining >= threshold);
     assert(match plan {
         WorkerLeaseAcquisition::Reclaim { epoch: next, source } => placed
             && (local ==> next == epoch) && (!local ==> next as int == epoch as int + 1)
