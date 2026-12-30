@@ -221,6 +221,34 @@ mod tests {
     use super::*;
 
     #[tokio::test(start_paused = true)]
+    async fn intent_timers_clear_independently_and_admit_at_the_exact_grace() {
+        let authority = Authority::new(
+            OwnershipToken {
+                agent_id: AgentId("agent".into()),
+                instance_id: "manager".into(),
+                epoch: 1,
+                protocol: PROTOCOL_VERSION,
+            },
+            Instant::now() + Duration::from_secs(240),
+        );
+        let mut times = IntentTimes::default();
+        assert!(!times.eligible(&authority, RetirementIntent::Inactive, true));
+        tokio::time::advance(Duration::from_secs(30)).await;
+        assert!(!times.eligible(&authority, RetirementIntent::Cooperative, true));
+
+        tokio::time::advance(Duration::from_secs(30) - Duration::from_nanos(1)).await;
+        assert!(!times.eligible(&authority, RetirementIntent::Inactive, true));
+        tokio::time::advance(Duration::from_nanos(1)).await;
+        assert!(times.eligible(&authority, RetirementIntent::Inactive, true));
+        assert!(!times.eligible(&authority, RetirementIntent::Inactive, false));
+        assert!(!times.eligible(&authority, RetirementIntent::Inactive, true));
+
+        tokio::time::advance(Duration::from_secs(30)).await;
+        assert!(times.eligible(&authority, RetirementIntent::Cooperative, true));
+        assert!(!times.eligible(&authority, RetirementIntent::Inactive, true));
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn late_completion_cannot_clear_successor_intent_timing() {
         let old = Authority::new(
             OwnershipToken {
