@@ -23,12 +23,12 @@ fn attach() -> ChannelUsageEvent {
     let owner = SubjectId::new("fixture-owner");
     let creation = AgentCreationProvenance {
         schema_version: 1,
-        agent_id: AgentId::new("agent-one"),
+        agent_id: AgentId("agent-one".into()),
         agent_created_at: AT.into(),
-        sandbox_id: SandboxId::new("sandbox-one"),
+        sandbox_id: SandboxId("sandbox-one".into()),
         sandbox_created_at: AT.into(),
-        workspace_id: WorkspaceId::new("workspace-one"),
-        worktree_id: WorktreeId::new("worktree-one"),
+        workspace_id: WorkspaceId("workspace-one".into()),
+        worktree_id: WorktreeId("worktree-one".into()),
         owner: ResourceOwner::Person {
             subject: owner.clone(),
         },
@@ -183,7 +183,7 @@ fn channel_usage_readback_requires_both_records_and_the_requested_agent() {
         state: event.after.clone(),
         latest_event_digest: event.digest(),
     };
-    let agent = AgentId::new("agent-one");
+    let agent = AgentId("agent-one".into());
     assert_eq!(retained_usage_state(None, None, &agent), Ok(None));
     assert_eq!(
         retained_usage_state(Some(state.clone()), Some(event.clone()), &agent),
@@ -198,7 +198,7 @@ fn channel_usage_readback_requires_both_records_and_the_requested_agent() {
         Err(inconsistent())
     );
     assert_eq!(
-        retained_usage_state(Some(state), Some(event), &AgentId::new("agent-two")),
+        retained_usage_state(Some(state), Some(event), &AgentId("agent-two".into())),
         Err(inconsistent())
     );
 }
