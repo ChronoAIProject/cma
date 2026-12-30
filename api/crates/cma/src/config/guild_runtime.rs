@@ -7,6 +7,10 @@ use crate::guild::{signing_keys_in, SigningKey};
 use zeroize::Zeroizing;
 
 pub(super) const ENABLED: &str = "CHRONO_GUILD_RUNTIME_ENABLED";
+/// Whether shared Agents are listed at Guild as handing in the values a
+/// work item asks for. Guild gives work that requires a value only to an
+/// Agent listed so.
+pub(super) const RESULT_VALUES: &str = "CHRONO_GUILD_RESULT_VALUES_ENABLED";
 const SHARES: &str = "CHRONO_GUILD_SHARES_ENABLED";
 /// The id Guild gave this service when it was registered there.
 const RUNTIME_ID: &str = "CHRONO_GUILD_RUNTIME_ID";
@@ -24,6 +28,11 @@ pub(crate) struct GuildRuntime {
     pub runtime_id: String,
     /// Where Guild is and what this service calls it as.
     pub service: GuildService,
+    /// Whether shared Agents are listed as handing in the values a work
+    /// item asks for. Work that asks for values is done the same way
+    /// either way: every replica of this version can finish what another
+    /// one's listing brought in.
+    pub result_values: bool,
 }
 
 /// Off unless configured. What the events are about are shares, so they
@@ -38,8 +47,14 @@ pub(super) fn from_lookup(
     lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
     shares: bool,
 ) -> Result<Option<GuildRuntime>, String> {
+    let result_values = super::features::flag(lookup, RESULT_VALUES)?;
     if !super::features::flag(lookup, ENABLED)? {
-        return Ok(None);
+        // Nothing is listed with the runtime off, so nothing can be
+        // listed that way.
+        return match result_values {
+            true => Err(format!("{RESULT_VALUES} requires {ENABLED}")),
+            false => Ok(None),
+        };
     }
     if !shares {
         return Err(format!("{ENABLED} requires {SHARES}"));
@@ -62,6 +77,7 @@ pub(super) fn from_lookup(
     Ok(Some(GuildRuntime {
         runtime_id,
         service,
+        result_values,
     }))
 }
 
@@ -94,6 +110,7 @@ mod tests {
             &mut |key| {
                 Ok(match key {
                     ENABLED => enabled,
+                    RESULT_VALUES => None,
                     RUNTIME_ID => runtime_id,
                     SIGNING_SECRETS => secrets,
                     "CHRONO_GUILD_URL" => Some("https://guild.example"),

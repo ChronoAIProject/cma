@@ -16,6 +16,8 @@ use std::{collections::BTreeMap, num::NonZeroU32};
 
 #[path = "registrar_standing_tests.rs"]
 mod standing;
+#[path = "registrar_values_tests.rs"]
+mod values;
 
 const NOW: &str = "2026-12-25T10:00:00Z";
 const WORKSPACE: &str = "gws_alpha";
@@ -36,6 +38,9 @@ struct Directory {
     recognition: Mutex<Option<GuildRecognition>>,
     standing: Mutex<Option<GuildStanding>>,
     asked: Mutex<Vec<String>>,
+    /// It is from before work asked for values, and lists nothing it is
+    /// told hands them in.
+    knows_no_values: Mutex<bool>,
 }
 
 impl Directory {
@@ -71,14 +76,21 @@ impl Directory {
 impl GuildDirectory for Directory {
     async fn list(&self, listing: &GuildListing) -> GuildListingAnswer {
         tokio::task::yield_now().await;
+        let valued = match listing.values {
+            true => " handing in values",
+            false => "",
+        };
         self.heard.lock().unwrap().push(format!(
-            "list {} {} of {} as {} ({})",
+            "list {} {} of {} as {} ({}){valued}",
             listing.guild_workspace_id,
             listing.share_id,
             listing.owner,
             listing.name,
             listing.availability.as_str(),
         ));
+        if listing.values && *self.knows_no_values.lock().unwrap() {
+            return GuildListingAnswer::NoValues;
+        }
         let told = self.listing.lock().unwrap().clone();
         told.unwrap_or(GuildListingAnswer::Listed {
             agent_ref: GUILD_AGENT.into(),

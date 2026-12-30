@@ -69,6 +69,10 @@ pub(super) async fn invoke(state: &AccessState, capability: &str, rpc: Rpc) -> R
             ToolTarget::GuildQuestion => {
                 return Box::pin(super::guild::invoke(state, requester, id, call.arguments)).await
             }
+            ToolTarget::Unknown if call.name == super::guild_values::NAME => {
+                let given = super::guild_values::invoke(state, requester, id, call.arguments);
+                return Box::pin(given).await;
+            }
             ToolTarget::Unknown => return rpc_error(id, -32602, "Unknown tool"),
             ToolTarget::Proposal => {}
         }
@@ -156,6 +160,7 @@ pub(super) fn tools_list(
     has_computer_recovery: bool,
     has_catalog: bool,
     has_questions: bool,
+    has_values: bool,
 ) -> Value {
     let mut tools = list();
     let entries = tools["tools"].as_array_mut().expect("static tool list");
@@ -175,6 +180,9 @@ pub(super) fn tools_list(
     }
     if has_questions {
         entries.push(super::guild::tool());
+    }
+    if has_values {
+        entries.push(super::guild_values::tool());
     }
     tools
 }

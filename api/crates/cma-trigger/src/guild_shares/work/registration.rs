@@ -45,6 +45,9 @@ pub struct GuildRegistration {
     /// Recorded before it is told. `None` is proof that the workspace was
     /// never told anything of the share.
     pub told: Option<GuildTold>,
+    /// What was last set out to be told said that the Agent hands in the
+    /// values a workspace asks for with work.
+    pub told_values: bool,
     /// Whether the workspace has confirmed `told`.
     pub confirmed: bool,
     /// Whether it confirmed longer ago than `REFRESH_SECONDS`.
@@ -123,6 +126,13 @@ pub trait GuildRegistrationStore: Send + Sync {
         -> Result<Option<GuildRegistration>, GuildShareError>;
     /// One record that is due and unclaimed, claimed for `CLAIM_SECONDS`.
     async fn claim(&self) -> Result<Option<GuildRegistration>, GuildShareError>;
+    /// As `intend` for a listing that says the Agent hands in the values
+    /// a workspace asks for. `intend` records one that does not say so.
+    async fn intend_valued(
+        &self,
+        held: &GuildRegistration,
+        told: &GuildTold,
+    ) -> Result<bool, GuildShareError>;
     /// Records what is about to be told, unconfirmed. Setting out to
     /// withdraw starts the time the record is kept at most, and forgets
     /// the id the workspace knew the share by; setting out to list ends
@@ -146,6 +156,10 @@ pub trait GuildRegistrationStore: Send + Sync {
     /// workspace last confirmed. One that is waiting out a failure keeps
     /// its time.
     async fn hasten(&self, share: &GuildShareId) -> Result<(), GuildShareError>;
+    /// Makes due now, as `hasten` does, every listing whose record says
+    /// otherwise of values than `valued`: whether it was told as one of an
+    /// Agent that hands in the values a workspace asks for.
+    async fn hasten_unlike(&self, valued: bool) -> Result<(), GuildShareError>;
 }
 
 #[cfg(test)]
@@ -240,6 +254,14 @@ pub(super) mod memory {
             }
         }
 
+        /// What a version that lists Agents as handing values in leaves
+        /// on the record of a listing it told so.
+        pub fn told_values(&self, share: &GuildShareId) {
+            if let Some(row) = self.rows.lock().unwrap().get_mut(share.as_str()) {
+                row.record.told_values = true;
+            }
+        }
+
         /// Makes every call fail, or work again.
         pub fn fail(&self, failing: bool) {
             self.failing.store(failing, Ordering::SeqCst);
@@ -290,6 +312,7 @@ pub(super) mod memory {
                     guild_workspace_id: guild_workspace_id.to_owned(),
                     agent_ref: None,
                     told: None,
+                    told_values: false,
                     confirmed: false,
                     stale: false,
                     attempts: 0,
@@ -338,6 +361,19 @@ pub(super) mod memory {
             Ok(Some(row.read(now)))
         }
 
+        async fn intend_valued(
+            &self,
+            claimed: &GuildRegistration,
+            told: &GuildTold,
+        ) -> Result<bool, GuildShareError> {
+            let written = self.intend(claimed, told).await?;
+            let (mut rows, _) = self.open()?;
+            if let Some(row) = held(&mut rows, claimed).filter(|_| written) {
+                row.record.told_values = matches!(told, GuildTold::Listed { .. });
+            }
+            Ok(written)
+        }
+
         async fn intend(
             &self,
             claimed: &GuildRegistration,
@@ -356,6 +392,7 @@ pub(super) mod memory {
                 row.record.agent_ref = None;
             }
             row.record.told = Some(told.clone());
+            row.record.told_values = false;
             row.record.confirmed = false;
             Ok(true)
         }
@@ -430,6 +467,19 @@ pub(super) mod memory {
                 if row.record.attempts == 0 {
                     row.due_at = row.due_at.min(now);
                 }
+            }
+            Ok(())
+        }
+
+        async fn hasten_unlike(&self, valued: bool) -> Result<(), GuildShareError> {
+            let (mut rows, now) = self.open()?;
+            let listed = |row: &&mut Row| matches!(row.record.told, Some(GuildTold::Listed { .. }));
+            let unlike = rows
+                .values_mut()
+                .filter(listed)
+                .filter(|row| row.record.told_values != valued && row.record.attempts == 0);
+            for row in unlike {
+                row.due_at = row.due_at.min(now);
             }
             Ok(())
         }

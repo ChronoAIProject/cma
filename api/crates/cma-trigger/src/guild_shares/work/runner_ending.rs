@@ -7,6 +7,7 @@
 use super::super::{
     runs::{GuildRun, GuildRunEnd},
     turns::{GuildTurnAnswer, GuildTurnLeft},
+    values::{GuildValues, MAX_UNFIT_SETS},
 };
 use crate::guild_shares::launch::{
     refusal, GuildLaunchFinish, GuildLaunchOutcome, GuildLaunchStopReason, GuildLaunchUseState,
@@ -34,6 +35,13 @@ pub(super) const INTERRUPTED: &str = "interrupted";
 pub(super) const TURN_FAILED: &str = "turn_failed";
 pub(super) const APPROVAL_OVERDUE: &str = "approval_overdue";
 pub(super) const WORKSPACE_STOPPED: &str = "workspace_stopped";
+/// The Agent finished, and the workspace takes no result without a value
+/// that did not go with it: none was given, what was given did not fit,
+/// what was given was kept back, or the workspace did not take it.
+pub(super) const VALUES_MISSING: &str = "values_missing";
+pub(super) const VALUES_INVALID: &str = "values_invalid";
+pub(super) const VALUES_WITHHELD: &str = "values_withheld";
+pub(super) const VALUES_REFUSED: &str = "values_refused";
 
 /// What a workspace is told in place of an answer that may not leave.
 pub(super) const WITHHELD: &str = "The Agent finished this work. Its answer is kept in its \
@@ -56,6 +64,18 @@ pub(super) fn said(word: &str) -> &'static str {
         APPROVAL_OVERDUE => {
             "The Agent asked its owner to approve a step and got no answer in time. \
              The work can go on once it is resumed."
+        }
+        VALUES_MISSING => "The Agent finished without giving the values this work requires.",
+        VALUES_INVALID => {
+            "The Agent finished, but the values it gave did not fit what this work requires."
+        }
+        VALUES_WITHHELD => {
+            "The Agent finished, but a value it gave could not be cleared of credentials \
+             and was not sent to this workspace."
+        }
+        VALUES_REFUSED => {
+            "The Agent finished, but the workspace did not take the values it gave. What \
+             this work requires may have changed while the Agent worked."
         }
         _ => "The Agent's turn failed.",
     }
@@ -269,4 +289,37 @@ pub(super) fn instead(refused: &GuildRunEnd, unfinished: bool) -> Option<GuildRu
         }),
         GuildRunEnd::GivenBack { .. } | GuildRunEnd::Failed { .. } | GuildRunEnd::Waiting => None,
     }
+}
+
+/// What stands in for finished work that owes its workspace a value: the
+/// turn gave no set that was taken, and the workspace takes no result
+/// without one. `None` when the work owes none as far as is known here.
+/// Another attempt may do better only where the turn did not use up its
+/// tries and nothing was kept back.
+pub(super) fn owed(values: Option<&GuildValues>) -> Option<GuildRunEnd> {
+    let values = values.filter(|values| values.required && values.taken.is_none())?;
+    let (code, again) = if values.withheld {
+        (VALUES_WITHHELD, false)
+    } else if values.unfit >= MAX_UNFIT_SETS {
+        (VALUES_INVALID, false)
+    } else {
+        (VALUES_MISSING, true)
+    };
+    let code = code.to_owned();
+    Some(GuildRunEnd::Failed { code, again })
+}
+
+/// What a workspace is told in place of a result it refused for a value:
+/// what it asks for is not what the turn was held against, or the turn
+/// gave nothing. The next attempt is shown what it asks for then.
+pub(super) fn unvalued(refused: &GuildRunEnd, values: Option<&GuildValues>) -> Option<GuildRunEnd> {
+    let GuildRunEnd::Done { .. } = refused else {
+        return instead(refused, false);
+    };
+    let sent = values.is_some_and(|values| values.taken.is_some());
+    let code = if sent { VALUES_REFUSED } else { VALUES_MISSING };
+    Some(GuildRunEnd::Failed {
+        code: code.to_owned(),
+        again: true,
+    })
 }

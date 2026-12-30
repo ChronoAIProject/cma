@@ -7,6 +7,7 @@
 //! Whoever works on a record claims it first, and every write after that
 //! names the claim. Times are the store's own, in seconds, so replicas
 //! whose clocks differ agree on when the workspace stops waiting.
+use super::values::GuildValues;
 use crate::guild_shares::{GuildShareError, GuildShareId};
 use async_trait::async_trait;
 use std::time::Duration;
@@ -155,6 +156,9 @@ pub struct GuildRun {
     /// Present once the workspace gave the work.
     pub hold: Option<GuildRunHold>,
     pub question: Option<GuildQuestion>,
+    /// What the turn gave for the values the work asks for. `None` until
+    /// it gave a set.
+    pub values: Option<GuildValues>,
     /// Present exactly in `Finishing`.
     pub ending: Option<GuildRunEnding>,
     /// The store's clock when the record was claimed.
@@ -271,6 +275,15 @@ pub trait GuildRunStore: Send + Sync {
         run: &GuildRun,
         question: &GuildQuestion,
     ) -> Result<Option<GuildRun>, GuildShareError>;
+    /// Writes what the turn gave for its values on this exact live hold,
+    /// over what `run` read there, taking a fresh claim so a worker with
+    /// an older view cannot end the work without them. `None` when the
+    /// record is no longer as `run` read it.
+    async fn record_values(
+        &self,
+        run: &GuildRun,
+        values: &GuildValues,
+    ) -> Result<Option<GuildRun>, GuildShareError>;
     /// Claims the record that has been due longest and that nobody holds a
     /// claim on.
     async fn claim(&self) -> Result<Option<GuildRun>, GuildShareError>;
@@ -354,6 +367,15 @@ mod memory {
             }
         }
 
+        /// Writes `values` to the record of `share` beside a fresh claim,
+        /// as a version that takes values from a turn writes them.
+        pub fn give_values(&self, share: &GuildShareId, values: GuildValues) {
+            let mut rows = self.rows.lock().unwrap();
+            let row = rows.get_mut(share.as_str()).expect("a record of the share");
+            row.record.claim += 1;
+            row.record.values = Some(values);
+        }
+
         pub fn len(&self) -> usize {
             self.rows.lock().unwrap().len()
         }
@@ -395,6 +417,7 @@ mod memory {
                 phase: GuildRunPhase::Claiming,
                 hold: None,
                 question: None,
+                values: None,
                 ending: None,
                 now,
                 asked_at: now,
@@ -444,6 +467,34 @@ mod memory {
             current.question = Some(question.clone());
             row.claimed_until = now + RUN_CLAIM_SECONDS;
             row.kept_until = now + 2 * HOLD_SECONDS;
+            Ok(Some(current.clone()))
+        }
+
+        async fn record_values(
+            &self,
+            run: &GuildRun,
+            values: &GuildValues,
+        ) -> Result<Option<GuildRun>, GuildShareError> {
+            let (mut rows, now) = self.opened()?;
+            let Some(row) = rows.get_mut(run.share_id.as_str()) else {
+                return Ok(None);
+            };
+            let current = &mut row.record;
+            let unfit = |run: &GuildRun| run.values.as_ref().map(|values| values.unfit);
+            if current.phase != GuildRunPhase::Held
+                || current.hold != run.hold
+                || current.ask_key != run.ask_key
+                || current.question.is_some()
+                || current.halted
+                || now >= current.held_until()
+                || unfit(current) != unfit(run)
+            {
+                return Ok(None);
+            }
+            current.now = now;
+            current.claim += 1;
+            current.values = Some(values.clone());
+            row.claimed_until = now + RUN_CLAIM_SECONDS;
             Ok(Some(current.clone()))
         }
 

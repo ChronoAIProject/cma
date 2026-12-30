@@ -85,6 +85,9 @@ pub struct GuildRegistrar {
     /// The settings a share is judged by before it is listed as taking
     /// work, as they stand in this process.
     policy: GuildLaunchPolicy,
+    /// Whether a listing says that the Agent hands in the values a
+    /// workspace asks for with work, as this process is set.
+    pub(super) values: bool,
     /// Where each scan goes on. Kept by this replica alone: a lost position
     /// only means starting over from the first record.
     grants_from: Mutex<Option<String>>,
@@ -139,6 +142,7 @@ impl GuildRegistrar {
             rows,
             directory,
             policy,
+            values: false,
             grants_from: Mutex::default(),
             notices_from: Mutex::default(),
             noticed_at: Mutex::default(),
@@ -146,12 +150,22 @@ impl GuildRegistrar {
         }
     }
 
+    /// Sets whether listings say that Agents hand in the values a
+    /// workspace asks for with work. Off, no listing says so, and one
+    /// that was told so is told again without it.
+    pub fn handing_in_values(mut self, values: bool) -> Self {
+        self.values = values;
+        self
+    }
+
     /// Rounds until `shutdown` resolves, `pause` apart. Trouble is logged
     /// when it changes, not every round.
     pub async fn run(&self, pause: Duration, shutdown: impl Future<Output = ()>) {
         tokio::pin!(shutdown);
         let mut reported = (0, 0);
+        let mut caught_up = false;
         loop {
+            caught_up = caught_up || self.catch_up().await;
             let round = tokio::select! {
                 biased;
                 () = &mut shutdown => return,
@@ -173,6 +187,16 @@ impl GuildRegistrar {
                 () = tokio::time::sleep(pause) => {}
             }
         }
+    }
+
+    /// Done once when the rounds begin. A listing is told again when its
+    /// record is looked at, and a record is looked at when it is due. So
+    /// every listing whose record says otherwise of values than this
+    /// replica tells is made due now. Whether Agents are listed as
+    /// handing values in changes with a restart, and reaches every
+    /// workspace when the last replica has restarted, not a day later.
+    pub async fn catch_up(&self) -> bool {
+        self.rows.hasten_unlike(self.values).await.is_ok()
     }
 
     /// One page of active grants, one page of notices when it is time for

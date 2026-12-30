@@ -49,6 +49,8 @@ mod finishing;
 mod holding;
 #[path = "questions.rs"]
 pub(super) mod questions;
+#[path = "values_tool.rs"]
+pub(super) mod values_tool;
 
 /// Time between two looks at work that is held.
 const PAUSE: Duration = Duration::from_secs(5);
@@ -444,7 +446,10 @@ impl GuildRunner {
             }
         }
         let workspace = run.guild_workspace_id.as_str();
-        let text = task.for_turn(Some(&run.question_reference()));
+        let Some(text) = task.for_turn(Some(&run.question_reference())) else {
+            // The values the work asks for cannot be shown whole.
+            return self.decline(&run, &hold, refusal::TASK_REJECTED).await;
+        };
         let admitted = self
             .launches
             .admit_run(&run.share_id, workspace, &hold.run_id, &text);

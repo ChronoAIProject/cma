@@ -10,7 +10,7 @@ use super::{passing, GuildAgentDirectory, Problem, Said, ACTING};
 use cma_trigger::guild_shares::work::{
     work_event_text, GuildEndAnswer, GuildEnding, GuildKeepAnswer, GuildOpenWork,
     GuildQuestionReply, GuildRun, GuildRunHold, GuildTakeAnswer, GuildTakeRefusal, GuildTask,
-    GuildTokens, GuildWorkDesk, HOLD_SECONDS,
+    GuildTokens, GuildWantedAnswer, GuildWorkDesk, HOLD_SECONDS,
 };
 use reqwest::{Method, StatusCode};
 use serde_json::{json, Value};
@@ -39,9 +39,7 @@ fn refusal(status: StatusCode, problem: &Problem) -> GuildTakeRefusal {
     match problem.code.as_str() {
         "not_claimable" => GuildTakeRefusal::NotOffered,
         "stale_fence" => GuildTakeRefusal::Over,
-        "invalid_state" if problem.current.as_deref() == Some("stopped") => {
-            GuildTakeRefusal::WorkspaceStopped
-        }
+        "invalid_state" if problem.stopped => GuildTakeRefusal::WorkspaceStopped,
         "limit_reached" => GuildTakeRefusal::Limit,
         _ if matches!(status.as_u16(), 403 | 404) => GuildTakeRefusal::NotConnected,
         _ => GuildTakeRefusal::Other,
@@ -210,6 +208,10 @@ impl GuildWorkDesk for GuildAgentDirectory {
         }
     }
 
+    async fn wanted(&self, run: &GuildRun) -> GuildWantedAnswer {
+        self.wanted_now(run).await
+    }
+
     async fn keep(&self, run: &GuildRun, progress: &'static str) -> GuildKeepAnswer {
         let Some(hold) = &run.hold else {
             return GuildKeepAnswer::Over;
@@ -249,7 +251,9 @@ impl GuildWorkDesk for GuildAgentDirectory {
             return GuildEndAnswer::Over;
         };
         let (call, mut body) = match ending {
-            GuildEnding::Done { answer } => ("submit", json!({"result":{"summary":answer}})),
+            GuildEnding::Done { answer, values } => {
+                ("submit", super::values::result(answer, values.as_deref()))
+            }
             GuildEnding::GivenBack { why, counts } => {
                 ("release", json!({"reason":why,"counts":counts}))
             }
@@ -283,6 +287,9 @@ impl GuildWorkDesk for GuildAgentDirectory {
             }
             Said::Refused(_, _, problem) if problem.code == "open_children" => {
                 GuildEndAnswer::Unfinished
+            }
+            Said::Refused(_, _, problem) if super::values::refused(&problem) => {
+                GuildEndAnswer::Unvalued
             }
             Said::Refused(..) => GuildEndAnswer::Refused,
             Said::Nothing(asked, _) => GuildEndAnswer::Later(asked),

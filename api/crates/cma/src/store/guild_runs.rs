@@ -1,7 +1,9 @@
 //! Majority-durable record of the work each share has taken from its
 //! Guild workspace and not yet given back. One document for each share,
 //! under the share's id. A pending question alone includes a screened
-//! request. Its receipt replaces the request on confirmation.
+//! request. Its receipt replaces the request on confirmation. What a
+//! turn gave for the values its work asks for is written beside a fresh
+//! claim, and left as it is by every other write.
 //!
 //! Whoever works on a document claims it first, and every write after that
 //! names the claim. Times are the server's, so replicas whose clocks differ
@@ -13,7 +15,7 @@ use cma_trigger::guild_shares::{
     work::{
         work_event_text, GuildQuestion, GuildQuestionState, GuildRun, GuildRunChange, GuildRunEnd,
         GuildRunEnding, GuildRunHold, GuildRunOpening, GuildRunPhase, GuildRunStore, GuildTokens,
-        HOLD_SECONDS, RUN_CLAIM_SECONDS, RUN_KEPT_SECONDS,
+        GuildValues, HOLD_SECONDS, RUN_CLAIM_SECONDS, RUN_KEPT_SECONDS,
     },
     GuildShareError, GuildShareId,
 };
@@ -76,6 +78,8 @@ struct Record {
     ending: Option<Ending>,
     #[serde(default)]
     question: Option<GuildQuestion>,
+    #[serde(default)]
+    values: Option<GuildValues>,
     asked_at: DateTime,
     #[serde(default)]
     taken_at: Option<DateTime>,
@@ -213,6 +217,12 @@ impl Record {
                 return None;
             }
         }
+        // A turn gives values for work it was given, and only what this
+        // service writes there is read.
+        let odd = |values: &GuildValues| hold.is_none() || !values.readable();
+        if self.values.as_ref().is_some_and(odd) {
+            return None;
+        }
         // A claim lasts `RUN_CLAIM_SECONDS` from the server's time it was
         // made at.
         let claimed_at = self.lease_until.timestamp_millis() - millis(RUN_CLAIM_SECONDS);
@@ -225,6 +235,7 @@ impl Record {
             phase,
             hold,
             question: self.question,
+            values: self.values,
             ending,
             now: seconds(DateTime::from_millis(claimed_at.max(0)))?,
             asked_at: seconds(self.asked_at)?,
@@ -347,6 +358,14 @@ impl GuildRunStore for MongoGuildRunStore {
                 .ok_or(GuildShareError::Unavailable)
         })
         .transpose()
+    }
+
+    async fn record_values(
+        &self,
+        run: &GuildRun,
+        values: &GuildValues,
+    ) -> Result<Option<GuildRun>, GuildShareError> {
+        self.values_recorded(run, values).await
     }
 
     async fn claim(&self) -> Result<Option<GuildRun>, GuildShareError> {
@@ -529,9 +548,15 @@ impl MongoSandboxStore {
     }
 }
 
+#[path = "guild_run_values.rs"]
+mod values;
+
 #[cfg(test)]
 #[path = "guild_runs_mongo_tests.rs"]
 mod mongo_tests;
 #[cfg(test)]
 #[path = "guild_question_tests.rs"]
 mod question_tests;
+#[cfg(test)]
+#[path = "guild_run_values_tests.rs"]
+mod values_tests;

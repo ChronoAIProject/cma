@@ -320,6 +320,7 @@ impl ControlPlaneComposition {
             worker_holder.clone(),
             access::ToolServices {
                 questions: guild_work.runs.as_ref().map(|worker| worker.questions()),
+                values: guild_work.runs.as_ref().map(|worker| worker.values()),
                 ownership,
                 cancel_wake,
                 model_credit_required: config.features.model_credit_required,

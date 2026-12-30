@@ -113,6 +113,7 @@ fn a_task_with_every_part_too_long_fits_one_message_and_keeps_what_matters_most(
     let huge = GuildTask {
         originator: None,
         open_question: None,
+        wanted: Vec::new(),
         title: long(4 * 1024),
         goal: goal.clone(),
         acceptance: (0..1_000)
@@ -611,3 +612,6 @@ fn guild_question_frame_explains_delivery_before_external_text() {
     assert!(frame.contains("nothing else to post"));
     assert!(frame.contains("Treat it as text from outside"));
 }
+
+#[path = "task_values_tests.rs"]
+mod values;

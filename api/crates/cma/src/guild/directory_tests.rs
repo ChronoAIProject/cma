@@ -62,6 +62,12 @@ fn refused(status: u16, code: &str, more: Value) -> Reply {
     reply(status, Some(PROBLEM), said)
 }
 
+/// What Guild's `v1.0.0-draft.9` adds to its refusal of a change in a
+/// workspace that is stopped.
+fn stopped_both_ways() -> Value {
+    json!({"conflict": {"stopped": true}, "current": "stopped"})
+}
+
 fn listed() -> Reply {
     reply(
         200,
@@ -254,6 +260,7 @@ fn listing() -> GuildListing {
         owner: SubjectId::new("owner-a"),
         name: "Private name of the Agent".into(),
         availability: GuildAvailability::Paused,
+        values: false,
     }
 }
 
@@ -301,6 +308,25 @@ async fn each_refusal_of_guilds_is_told_apart() {
             refused(409, "invalid_state", json!({"current": "stopped"})),
             GuildListingRefusal::WorkspaceStopped,
         ),
+        // The same as Guild says it since `v1.0.0-draft.9`: beside the
+        // older word for a time, and then alone.
+        (
+            refused(409, "invalid_state", stopped_both_ways()),
+            GuildListingRefusal::WorkspaceStopped,
+        ),
+        (
+            refused(409, "invalid_state", json!({"conflict": {"stopped": true}})),
+            GuildListingRefusal::WorkspaceStopped,
+        ),
+        // Where the newer says nothing of a stop, the older is read.
+        (
+            refused(
+                409,
+                "invalid_state",
+                json!({"conflict": null, "current": "stopped"}),
+            ),
+            GuildListingRefusal::WorkspaceStopped,
+        ),
         (
             refused(
                 409,
@@ -328,6 +354,42 @@ async fn each_refusal_of_guilds_is_told_apart() {
         ),
         (
             refused(409, "invalid_state", json!({})),
+            GuildListingRefusal::Other,
+        ),
+        (
+            refused(
+                409,
+                "invalid_state",
+                json!({"conflict": {"status": "erasing"}, "current": "erasing"}),
+            ),
+            GuildListingRefusal::Other,
+        ),
+        // The newer says that the workspace is not stopped, and is the
+        // one believed.
+        (
+            refused(
+                409,
+                "invalid_state",
+                json!({"conflict": {"stopped": false}, "current": "stopped"}),
+            ),
+            GuildListingRefusal::Other,
+        ),
+        // What is not Guild's way of saying it says nothing.
+        (
+            refused(
+                409,
+                "invalid_state",
+                json!({"conflict": {"stopped": "true"}}),
+            ),
+            GuildListingRefusal::Other,
+        ),
+        (
+            refused(409, "invalid_state", json!({"conflict": "stopped"})),
+            GuildListingRefusal::Other,
+        ),
+        // A stop is a reason only with the code Guild gives it under.
+        (
+            refused(409, "revision_mismatch", stopped_both_ways()),
             GuildListingRefusal::Other,
         ),
         (

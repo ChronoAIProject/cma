@@ -267,6 +267,7 @@ async fn computer_recovery_tool_is_discovered_and_binds_the_confirmed_runtime_an
                 owner_authority: auth,
             }),
             None,
+            None,
         )
     };
     let app = router(requester.clone(), true);
