@@ -3,12 +3,11 @@
 use super::{corrupt, digest, Head, TransactionLogError};
 use crate::{
     agent_log_reader_rules::{active_proof_state, active_proof_write_confirmed, ActiveProofState},
-    agent_log_storage::{active_proof_filter, write_active_proof, ACTIVE_PROOFS},
-    stale_turns::proof_budget::find_with_proof_budget,
+    agent_log_storage::{active_proof_filter, write_active_proof},
 };
 use layer2_core::sandbox::store::SandboxStoreError;
 use mongodb::{
-    bson::{self, doc, Binary, Document, RawDocumentBuf},
+    bson::{self, Binary, Document, RawDocumentBuf},
     ClientSession, Database,
 };
 use serde::{Deserialize, Serialize};
@@ -151,18 +150,6 @@ fn checksum(
     hash.update(agent_revision.to_be_bytes());
     digest::field(&mut hash, &leaves.bytes);
     Ok(digest::binary(hash.finalize().to_vec()))
-}
-
-/// Read the Agent's certificate with the caller's snapshot and writer budget.
-// formal: open — Preserve the exact point filter, caller snapshot and writer proof budget.
-pub async fn read_row(
-    database: &Database,
-    agent_id: &str,
-    session: &mut ClientSession,
-    snapshot: bool,
-) -> mongodb::error::Result<Option<Document>> {
-    let rows = cma_kit_mongo::majority_collection::<Document>(database, ACTIVE_PROOFS);
-    find_with_proof_budget(&rows, doc! {"_id": agent_id}, session, snapshot).await
 }
 
 // formal: open — Bind canonical BSON and exact certificate identity to the existing active_proof_state rule.

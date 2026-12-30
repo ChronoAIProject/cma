@@ -1,5 +1,5 @@
 //! Single-session preparation of an original active log certificate.
-use super::{decode_optional, read_row, ActiveProof};
+use super::{decode_optional, ActiveProof};
 use crate::{
     agent_log_codec::read_entry,
     agent_log_reader_rules::{
@@ -11,7 +11,7 @@ use crate::{
         TransactionLogError, HEADS, MAX_BYTES, PROJECTIONS,
     },
     agent_log_storage::{
-        fence_prepared_active_head, prepared_active_agent_write, segment_source_rows,
+        fence_prepared_active_head, prepared_active_agent_write, segment_source_rows, ACTIVE_PROOFS,
     },
     stale_turns::proof_budget::find_with_proof_budget,
 };
@@ -31,7 +31,9 @@ pub async fn read_database<P: ReadPort>(
     snapshot: bool,
 ) -> Result<Option<Binary>, TransactionLogError> {
     let _ = i64::try_from(agent_revision).map_err(|_| corrupt())?;
-    let row = P::measure_segmented_point(read_row(database, &head.agent_id, session, snapshot))
+    let rows = majority_collection::<Document>(database, ACTIVE_PROOFS);
+    let query = find_with_proof_budget(&rows, doc! {"_id": &head.agent_id}, session, snapshot);
+    let row = P::measure_segmented_point(query)
         .await
         .map_err(TransactionLogError::Driver)?;
     decode_optional(row, head, agent_revision)
