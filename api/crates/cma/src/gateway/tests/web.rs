@@ -17,8 +17,9 @@ impl layer2_core::bots::BotInlineProfileResolver for Profiles {
         &self,
         owner: &SubjectId,
         request: &CreateBot,
-        _: Option<&str>,
+        login: Option<&str>,
         key: &str,
+        scope: &layer2_core::bots::BotCreationScope,
     ) -> Result<BotProfiles, BotError> {
         assert_eq!(owner, &SubjectId::new("owner"));
         assert!(!key.is_empty());
@@ -39,6 +40,9 @@ impl layer2_core::bots::BotInlineProfileResolver for Profiles {
         );
         assert!(agent.skills.is_empty());
         assert!(agent.permissions.services.is_empty());
+        scope
+            .authorize(owner, login, &self.0.sandbox.content)
+            .await?;
         Ok(self.0.clone())
     }
 }

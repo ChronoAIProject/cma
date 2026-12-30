@@ -42,35 +42,7 @@ fn browser_command_verification() {
 }
 
 async fn browser_command_verification_inner() {
-    use layer2_core::sandbox::{
-        agent_io::*, AgentOperationService, AgentRuntimeConnection, AgentRuntimeError,
-        AgentRuntimeRegistry, AgentRuntimeTarget,
-    };
-    use layer2_core::{AgentId, RuntimeCapabilities, RuntimeCapability};
-    use std::sync::{atomic::Ordering, Arc};
-
-    struct Runtime;
-    #[async_trait::async_trait]
-    impl AgentRuntimeRegistry for Runtime {
-        async fn resolve(
-            &self,
-            _: &AgentRuntimeTarget,
-        ) -> Result<AgentRuntimeConnection, AgentRuntimeError> {
-            Ok(AgentRuntimeConnection {
-                capabilities: RuntimeCapabilities::new([
-                    RuntimeCapability::Conversation,
-                    RuntimeCapability::Interrupt,
-                ]),
-                input: layer2_core::sandbox::AgentRuntimeInputSender::spawn(4, |_| async {
-                    Ok(())
-                }),
-            })
-        }
-        async fn fence(&self, _: &AgentId, _: u64) -> Result<(), AgentRuntimeError> {
-            Ok(())
-        }
-    }
-
+    use std::sync::Arc;
     let mut measurements = Vec::new();
     for action in ["controls", "interrupt"] {
         let standing = Arc::new(Standing::default());
@@ -92,29 +64,7 @@ async fn browser_command_verification_inner() {
         let command = accepted.headers()["x-cma-command-id"].to_str().unwrap();
         let submit = calls();
         let send_reads = standing.reads.load(Ordering::SeqCst);
-        let now = SystemTime::now();
-        let claimed = h
-            .sandbox_store
-            .claim_next_command(CommandClaimRequest {
-                agent_id: AgentId("agt_fixture".into()),
-                holder: "test-worker".into(),
-                now: layer2_core::rfc3339_at(now),
-                expires_at: layer2_core::rfc3339_at(now + Duration::from_secs(30)),
-            })
-            .await
-            .unwrap()
-            .unwrap();
-        AgentOperationService::new(h.sandbox_store.clone(), Arc::new(Runtime))
-            .execute_claimed_command(&caller(), &claimed)
-            .await
-            .unwrap();
-        h.sandbox_store
-            .release_command_claim(
-                &claimed.work.lease.as_ref().unwrap().claim,
-                layer2_core::now_rfc3339(),
-            )
-            .await
-            .unwrap();
+        h.execute_next().await;
         let base = format!("/api/v2/agents/agt_fixture/responses/{response}");
         for path in [
             format!("/api/v2/commands/{command}"),

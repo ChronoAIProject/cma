@@ -1,12 +1,15 @@
 //! Wire identity and minimal evidence for a single Sandbox creation.
 
-use crate::creation_key::{
-    creation_period, lookup_operation, parse_creation_key, CoveredKey, LookupFacts,
-};
-use layer2_core::{operation::valid_idempotency_key, SubjectId};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use utoipa::ToSchema;
+
+use crate::{
+    creation_key::{
+        creation_period, lookup_operation, parse_creation_key, CoveredKey, LookupFacts,
+    },
+    valid_idempotency_key, SubjectId,
+};
 
 pub(super) mod routes;
 pub use routes::{problem, router, AuthorizedLookup, Backend, Begin, Submission};
@@ -79,6 +82,7 @@ pub struct Identity<'a> {
 }
 
 impl LookupRequest {
+    // formal: core — Project the Serde request and validate creation identity and refusal order. | creation_key::lookup_operation
     pub fn identity<'a>(
         &'a self,
         owner: &'a SubjectId,

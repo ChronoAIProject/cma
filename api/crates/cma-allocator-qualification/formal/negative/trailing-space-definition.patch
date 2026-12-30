@@ -1,0 +1,8 @@
+--- a/src/status_range_spec.rs
++++ b/src/status_range_spec.rs
+@@ -41,4 +41,3 @@
+     &&& if width == 0 {
+-        forall |n: int| 1 <= n <= 3 && n <= bytes.len() ==>
+-            !#[trigger] unicode_space(bytes.skip(bytes.len() - n))
++        true
+     } else {

@@ -1,0 +1,10 @@
+--- a/src/snapshot_rules.rs
++++ b/src/snapshot_rules.rs
+@@ -46,3 +46,6 @@
+ ) -> Option<P> {
+-    publication.map(project)
++    if let Some(value) = publication {
++        let _ = project(value);
++    }
++    None
+ }

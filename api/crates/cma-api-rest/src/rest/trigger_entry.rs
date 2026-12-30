@@ -106,6 +106,7 @@ pub(super) async fn navigation(
 }
 
 #[utoipa::path(post, path = "/api/v1/triggers/public/{public_id}/entry-intent", tag = "triggers", params(("public_id" = String, Path)), responses((status = 200, body = TriggerEntryIntentView), (status = 403)), security(()))]
+// formal: core — Read HeaderMap in request order and apply the first-cookie rule to decoded fields. | request_rules::first_named_entry_cookie
 pub(super) async fn consume(
     State(state): State<TriggerAssetsState>,
     Path(public_id): Path<String>,
@@ -128,16 +129,16 @@ pub(super) async fn consume(
         .get_all(header::COOKIE)
         .iter()
         .filter_map(|header| header.to_str().ok())
-        .flat_map(|header| header.split(';'))
-        .filter_map(|part| part.trim().split_once('='))
-        .find(|(key, _)| *key == name)
-        .and_then(|(_, value)| crate::entry_cookie_value(value.as_bytes()))
+        .find_map(|field| crate::first_named_entry_cookie(field.as_bytes(), name.as_bytes()))
+        .and_then(crate::entry_cookie_value)
         .and_then(|(timestamp, placement)| {
-            let now = now_seconds();
-            let timestamp = crate::parse_entry_timestamp(timestamp)?;
-            let placement = std::str::from_utf8(placement).ok()?;
-            (crate::entry_intent_fresh(now, timestamp) && valid_ids(&public_id, placement))
-                .then(|| placement.to_string())
+            let placement = crate::entry_cookie_placement(
+                public_id.as_bytes(),
+                timestamp,
+                placement,
+                now_seconds(),
+            )?;
+            std::str::from_utf8(placement).ok().map(str::to_owned)
         });
     let mut response = Json(TriggerEntryIntentView {
         accepted: placement_id.is_some(),
@@ -328,6 +329,44 @@ mod tests {
         assert_eq!(body["placement_id"], PLACEMENT_ID);
         assert_eq!(fixture.store.public_lookups(), 0);
     }
+    #[tokio::test]
+    async fn consuming_navigation_intent_uses_the_first_named_cookie() {
+        let fixture = Fixture::no_review();
+        let name = format!("__Host-cma_entry_{PUBLIC_ID}");
+        let matching = format!("{name}={}.{PLACEMENT_ID}", now_seconds());
+
+        for (first, expected) in [
+            (
+                HeaderValue::from_str(&format!("other=1; {name}=invalid")).unwrap(),
+                None,
+            ),
+            (
+                HeaderValue::from_bytes(format!("{name}=\u{80}").as_bytes()).unwrap(),
+                Some(PLACEMENT_ID),
+            ),
+        ] {
+            let response = fixture
+                .router()
+                .oneshot(
+                    Request::post(format!("/api/v1/triggers/public/{PUBLIC_ID}/entry-intent"))
+                        .header(header::ORIGIN, ORIGIN)
+                        .header("sec-fetch-site", "same-origin")
+                        .header(header::COOKIE, first)
+                        .header(header::COOKIE, matching.as_str())
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let body: serde_json::Value =
+                serde_json::from_slice(&to_bytes(response.into_body(), 2048).await.unwrap())
+                    .unwrap();
+            assert_eq!(body["accepted"], expected.is_some());
+            assert_eq!(body["placement_id"].as_str(), expected);
+        }
+    }
+
     #[tokio::test]
     async fn opening_navigation_uses_existing_publisher_snapshot_without_extra_lookup() {
         use crate::rest::shared_stream_tests::ChangingStanding;

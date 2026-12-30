@@ -2,7 +2,7 @@
 
 use serde::Deserialize;
 
-use crate::page_limit;
+use crate::{page_limit, CoreError, PageRequest, DEFAULT_PAGE_SIZE};
 
 /// Optional page values accepted at the HTTP boundary.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
@@ -13,11 +13,9 @@ pub struct PageParams {
 }
 
 impl PageParams {
-    pub fn into_request(self) -> Result<layer2_core::PageRequest, layer2_core::CoreError> {
-        layer2_core::PageRequest::new(
-            page_limit(self.limit, layer2_core::DEFAULT_PAGE_SIZE),
-            self.cursor,
-        )
+    // formal: core — Use the caller's limit or the shared default before constructing the page request. | request_rules::page_limit
+    pub fn into_request(self) -> Result<PageRequest, CoreError> {
+        PageRequest::new(page_limit(self.limit, DEFAULT_PAGE_SIZE), self.cursor)
     }
 }
 
@@ -29,7 +27,7 @@ mod tests {
     fn defaults_and_bounds_are_owned_by_the_core() {
         assert_eq!(
             PageParams::default().into_request().unwrap().limit,
-            layer2_core::DEFAULT_PAGE_SIZE
+            DEFAULT_PAGE_SIZE
         );
         assert!(PageParams {
             limit: Some(0),

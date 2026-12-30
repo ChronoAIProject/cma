@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -664,3 +664,3 @@
+         ExportTurn::Completed(at) => ("completed", Some(at), false),
+-        ExportTurn::Failed(at, class) => ("failed", Some(at), class == "conversation_output_gap"),
++        ExportTurn::Failed(at, class) => ("failed", Some(at), class != "conversation_output_gap"),
+         ExportTurn::Interrupted(at) => ("interrupted", Some(at), false),

@@ -1,0 +1,7 @@
+--- a/src/account_access_rules.rs
++++ b/src/account_access_rules.rs
+@@ -174,3 +174,3 @@
+ pub fn creation_recheck(status: u16, key: bool) -> CreationRecheck {
+-    if matches!(status, 200..=299 | 409) {
++    if matches!(status, 200..=299 | 410) {
+         if key {

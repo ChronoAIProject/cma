@@ -1,0 +1,7 @@
+--- a/src/registry_rows_spec.rs
++++ b/src/registry_rows_spec.rs
+@@ -94,3 +94,3 @@
+         )
+-        &&& measured(bound, 210 + 2 * name.spec_bytes().len() + tag.spec_bytes().len()
++        &&& measured(bound, 211 + 2 * name.spec_bytes().len() + tag.spec_bytes().len()
+             + value + dependency_bytes(dependencies, dependencies.len() as int))

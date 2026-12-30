@@ -9,14 +9,14 @@ use axum::{
     Extension, Json, Router,
 };
 use layer2_core::{
-    resource_access::{CallerContext, CredentialSource, ResourceActor},
+    resource_access::CallerContext,
     Capability, SandboxId, SubjectId,
 };
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-use super::runtime_canary::{CanaryPolicyRequest, CanaryPolicyView, CanaryRefusal};
-use crate::AuthenticatedCaller;
+use super::runtime_canary::{operator_request, CanaryPolicyRequest, CanaryPolicyView, CanaryRefusal};
+use crate::{resource_auth::allows_owner_redemption, AuthenticatedCaller};
 
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -117,53 +117,42 @@ pub fn router(service: Arc<dyn RetainedRuntimeTransitions>) -> Router {
     request_body = CanaryPolicyRequest, responses(
         (status = 200, body = CanaryPolicyView), (status = 401), (status = 403), (status = 409), (status = 422), (status = 503)
     ))]
+// formal: core — Dispatch the exact authorized Axum request to the runtime service. | rest::runtime_canary::admission::plan_runtime_operator
 async fn configure(
     State(service): State<Arc<dyn RetainedRuntimeTransitions>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     body: Result<Json<CanaryPolicyRequest>, JsonRejection>,
 ) -> Result<Json<CanaryPolicyView>, CanaryRefusal> {
-    caller
-        .require(Capability::ConfigurePlatform)
-        .map_err(|_| CanaryRefusal::Forbidden)?;
-    service
-        .configure(body.map_err(|_| CanaryRefusal::Invalid)?.0)
-        .await
-        .map(Json)
+    let request = operator_request(&caller, body)?;
+    service.configure(request).await.map(Json)
 }
 
 #[utoipa::path(post, path = "/api/v1/admin/retained-runtime-preview", operation_id = "previewRetainedRuntime", tag = "administration",
     request_body = RetainedRuntimeProposal, responses(
         (status = 200, body = RetainedRuntimePreview), (status = 401), (status = 403), (status = 409), (status = 422), (status = 503)
     ))]
+// formal: core — Dispatch the exact authorized Axum request to the runtime service. | rest::runtime_canary::admission::plan_runtime_operator
 async fn preview(
     State(service): State<Arc<dyn RetainedRuntimeTransitions>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     body: Result<Json<RetainedRuntimeProposal>, JsonRejection>,
 ) -> Result<Json<RetainedRuntimePreview>, CanaryRefusal> {
-    caller
-        .require(Capability::ConfigurePlatform)
-        .map_err(|_| CanaryRefusal::Forbidden)?;
-    service
-        .preview(body.map_err(|_| CanaryRefusal::Invalid)?.0)
-        .await
-        .map(Json)
+    let request = operator_request(&caller, body)?;
+    service.preview(request).await.map(Json)
 }
 
 #[utoipa::path(post, path = "/api/v1/admin/retained-runtime-grants", operation_id = "grantRetainedRuntime", tag = "administration",
     request_body = RetainedRuntimeGrantRequest, responses(
         (status = 201, body = RetainedRuntimeGrantView), (status = 401), (status = 403), (status = 409), (status = 422), (status = 503)
     ))]
+// formal: core — Dispatch the exact authorized Axum request to the runtime service. | rest::runtime_canary::admission::plan_runtime_operator
 async fn grant(
     State(service): State<Arc<dyn RetainedRuntimeTransitions>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     body: Result<Json<RetainedRuntimeGrantRequest>, JsonRejection>,
 ) -> Result<(StatusCode, Json<RetainedRuntimeGrantView>), CanaryRefusal> {
-    caller
-        .require(Capability::ConfigurePlatform)
-        .map_err(|_| CanaryRefusal::Forbidden)?;
-    let granted = service
-        .grant(&caller.subject, body.map_err(|_| CanaryRefusal::Invalid)?.0)
-        .await?;
+    let request = operator_request(&caller, body)?;
+    let granted = service.grant(&caller.subject, request).await?;
     Ok((StatusCode::CREATED, Json(granted)))
 }
 
@@ -173,24 +162,21 @@ async fn grant(
         (status = 200, body = RetainedRuntimeGrantView), (status = 401), (status = 403),
         (status = 409), (status = 422), (status = 503)
     ))]
+// formal: core — Dispatch the exact authorized Axum request to the runtime service. | rest::runtime_canary::admission::plan_runtime_operator
 async fn abort(
     State(service): State<Arc<dyn RetainedRuntimeTransitions>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     body: Result<Json<RetainedRuntimeAbort>, JsonRejection>,
 ) -> Result<Json<RetainedRuntimeGrantView>, CanaryRefusal> {
-    caller
-        .require(Capability::ConfigurePlatform)
-        .map_err(|_| CanaryRefusal::Forbidden)?;
-    service
-        .abort(body.map_err(|_| CanaryRefusal::Invalid)?.0)
-        .await
-        .map(Json)
+    let request = operator_request(&caller, body)?;
+    service.abort(request).await.map(Json)
 }
 
 #[utoipa::path(post, path = "/api/v1/retained-runtime-redemptions", operation_id = "redeemRetainedRuntime", tag = "sandboxes",
     request_body = RetainedRuntimeRedemption, responses(
         (status = 202, body = RetainedRuntimeReceipt), (status = 401), (status = 403), (status = 409), (status = 422), (status = 503)
     ))]
+// formal: core — Resolve Axum credentials and require route capabilities before the proved owner gate and service call. | request_rules::owner_redemption_allowed
 async fn redeem(
     State(service): State<Arc<dyn RetainedRuntimeTransitions>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
@@ -201,21 +187,7 @@ async fn redeem(
         .require(Capability::UseOwnSandboxes)
         .map_err(|_| CanaryRefusal::Forbidden)?;
     let Extension(context) = context.ok_or(CanaryRefusal::Forbidden)?;
-    if context.caller != caller
-        || !context.validate_principal()
-        || !matches!(
-            context.credential_source,
-            CredentialSource::Retained | CredentialSource::Independent { .. }
-        )
-        || !matches!(
-            context.actor,
-            ResourceActor::Human { .. }
-                | ResourceActor::Api {
-                    delegation_id: None,
-                    ..
-                }
-        )
-    {
+    if !allows_owner_redemption(&context, &caller) {
         return Err(CanaryRefusal::Forbidden);
     }
     let receipt = service

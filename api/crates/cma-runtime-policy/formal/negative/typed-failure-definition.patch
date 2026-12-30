@@ -1,0 +1,7 @@
+--- a/src/proof_exports_spec.rs
++++ b/src/proof_exports_spec.rs
+@@ -15,3 +15,3 @@
+     pub open spec fn typed_failure_tag(failure: FailurePolicy, tag: &'static str) -> bool {
+-        tag@ == if failure is DenyNewWhenStale { "deny_new_when_stale"@ } else { "hold_last_valid"@ }
++        failure is DenyNewWhenStale || tag@ == "hold_last_valid"@
+     }

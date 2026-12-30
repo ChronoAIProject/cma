@@ -1,0 +1,8 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -335,4 +335,3 @@
+ pub open spec fn export_role_rule(owner: bool, result: &str) -> bool {
+-    &&& (result@ == "user"@ <==> owner)
+-    &&& (result@ == "assistant"@ <==> !owner)
++    &&& (result@ == "user"@ || result@ == "assistant"@)
+ }

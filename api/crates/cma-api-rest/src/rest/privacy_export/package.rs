@@ -8,8 +8,7 @@ use sha2::{Digest, Sha256};
 use utoipa::ToSchema;
 
 use super::Problem;
-
-const MAX_PAYLOAD_BYTES: usize = 1024 * 1024;
+use crate::{export_role, export_turn, ExportTurn};
 
 #[derive(Serialize, ToSchema)]
 pub(super) struct TranscriptPackage<'a> {
@@ -82,6 +81,7 @@ enum Record<'a> {
     },
 }
 
+// formal: core — Apply verified turn and role projections before the Serde and SHA-256 package rendering. | request_rules::export_turn
 pub(super) fn transcript_package<'a>(
     owner_subject: &'a str,
     request: &AgentTranscriptPageRequest,
@@ -90,28 +90,27 @@ pub(super) fn transcript_package<'a>(
     let transcript = &page.transcript;
     let mut buffer = Payload::default();
     for turn in &transcript.turns {
-        let (outcome, finished_at) = match &turn.outcome {
-            AgentTurnOutcome::Active => ("active", None),
-            AgentTurnOutcome::Completed { at } => ("completed", Some(at.as_str())),
-            AgentTurnOutcome::Failed { at, .. } => ("failed", Some(at.as_str())),
-            AgentTurnOutcome::Interrupted { at } => ("interrupted", Some(at.as_str())),
+        let evidence = match &turn.outcome {
+            AgentTurnOutcome::Active => ExportTurn::Active,
+            AgentTurnOutcome::Completed { at } => ExportTurn::Completed(at),
+            AgentTurnOutcome::Failed { at, failure } => ExportTurn::Failed(at, &failure.class),
+            AgentTurnOutcome::Interrupted { at } => ExportTurn::Interrupted(at),
         };
+        let (outcome, finished_at, known_output_gap) = export_turn(evidence);
         buffer.record(Record::Turn {
             turn_sequence: turn.turn_sequence,
             started_at: &turn.started_at,
             outcome,
             finished_at,
             additional_output_retained: turn.retained_output.is_some_and(|value| value.available),
-            known_output_gap: matches!(
-                &turn.outcome,
-                AgentTurnOutcome::Failed { failure, .. } if failure.class == "conversation_output_gap"
-            ),
+            known_output_gap,
         })?;
         for message in &turn.messages {
-            let role = match message.role {
-                AgentTranscriptRole::Owner => "user",
-                AgentTranscriptRole::Agent => "assistant",
+            let owner = match message.role {
+                AgentTranscriptRole::Owner => true,
+                AgentTranscriptRole::Agent => false,
             };
+            let role = export_role(owner);
             buffer.record(Record::Message {
                 turn_sequence: turn.turn_sequence,
                 sequence: message.sequence,
@@ -165,17 +164,23 @@ pub(super) fn transcript_package<'a>(
     })
 }
 
+// formal: core — Convert the validated Layer 2 page request into the outgoing continuation. | request_rules::export_continuation
 fn continuation(agent: &str, next: &AgentTranscriptPageRequest) -> Result<Continuation, Problem> {
-    let (Some(turn), Some(after), Some(through)) = (next.turn, next.after, next.through) else {
-        return Err(Problem::Unavailable);
-    };
-    next.validate().map_err(|_| Problem::Unavailable)?;
+    let (agent, turn, after, through, limit) = crate::export_continuation(
+        agent,
+        next.turn,
+        next.after,
+        next.through,
+        next.limit,
+        next.validate().is_ok(),
+    )
+    .ok_or(Problem::Unavailable)?;
     Ok(Continuation {
         agent: agent.to_owned(),
         turn,
         after,
         through,
-        limit: next.limit,
+        limit,
     })
 }
 
@@ -202,8 +207,9 @@ impl Payload {
 }
 
 impl io::Write for Payload {
+    // formal: core — Check the delivery limit before extending the std::io::Write buffer. | request_rules::export_payload_fits
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        if bytes.len() > MAX_PAYLOAD_BYTES - self.bytes.len() {
+        if !crate::export_payload_fits(self.bytes.len(), bytes.len()) {
             return Err(io::Error::other(
                 "privacy export payload exceeds delivery limit",
             ));

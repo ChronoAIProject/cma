@@ -12,7 +12,21 @@ use std::sync::{
     Mutex,
 };
 
+#[cfg(test)]
+#[path = "subscription_caller_tests.rs"]
+mod subscription_callers;
+
 struct Targets;
+
+#[async_trait::async_trait]
+impl SubscriptionKeyStore for Targets {
+    async fn outside_sandboxes(&self, owner: &SubjectId, id: &str, hash: &str) -> bool {
+        assert_eq!(owner.as_str(), "owner");
+        assert_eq!(hash.len(), 64);
+        id == "external"
+    }
+}
+
 #[async_trait::async_trait]
 impl ConnectionTargets for Targets {
     async fn services(
@@ -146,10 +160,15 @@ impl SubscriptionStore for Store {
     }
     async fn replace(
         &self,
-        _: &SubscriptionRecord,
-        _: SubscriptionRecord,
+        old: &SubscriptionRecord,
+        next: SubscriptionRecord,
     ) -> Result<bool, SubscriptionError> {
-        Err(SubscriptionError::Unavailable)
+        let mut current = self.0.lock().unwrap();
+        if old.revision != current.revision {
+            return Ok(false);
+        }
+        *current = next;
+        Ok(true)
     }
 }
 fn fixture() -> (BrowserConnections, Arc<Broker>, Arc<Store>, Caller) {
@@ -179,6 +198,7 @@ fn fixture() -> (BrowserConnections, Arc<Broker>, Arc<Store>, Caller) {
     (
         BrowserConnections {
             targets: Arc::new(Targets),
+            sign_in: SubscriptionSignIn::new(CODEX_SUBSCRIPTION_CONNECTION, Arc::new(Targets)),
             broker: broker.clone(),
             subscriptions: CodexSubscriptions::new(store.clone()),
             repository_access: None,
@@ -265,10 +285,20 @@ async fn cancel_requires_a_selected_service_before_cancelling_subscription() {
     let mut other = active();
     other.service_id = ServiceId::new("api-github");
     assert!(call(Some(other)).await.is_ok());
+
+    // Only a verified caller may end the owner's subscription sign-in.
     assert!(matches!(
         call(Some(active())).await,
+        Err(ConnectionError::SubscriptionCaller)
+    ));
+    use layer2_core::sandbox::agent_io::ApprovalOrigin::Person;
+    let mut earlier = active();
+    earlier.intent_id = "earlier-login".into();
+    assert!(matches!(
+        Person.scope(call(Some(earlier))).await,
         Err(ConnectionError::Changed)
     ));
+    assert!(Person.scope(call(Some(active()))).await.is_ok());
 }
 
 #[tokio::test]
@@ -418,7 +448,13 @@ async fn connection_start_requires_owned_target_and_exact_required_service() {
         Err(ConnectionError::Invalid)
     ));
     assert_eq!(broker.starts.load(Ordering::SeqCst), 0);
-    let started = service.start(&caller, request("api-github")).await.unwrap();
+    let started = layer2_core::sandbox::agent_io::ApprovalOrigin::AgentKey {
+        id: None,
+        sha256: None,
+    }
+    .scope(service.start(&caller, request("api-github")))
+    .await
+    .unwrap();
     assert_eq!(started.owner, "owner");
     assert_eq!(started.service_id.as_str(), "api-github");
     assert_eq!(broker.starts.load(Ordering::SeqCst), 1);

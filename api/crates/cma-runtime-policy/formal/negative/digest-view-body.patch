@@ -1,0 +1,7 @@
+--- a/src/snapshot.rs
++++ b/src/snapshot.rs
+@@ -23,3 +23,3 @@
+ pub fn digest_view(digest: &String) -> &str {
+-    digest.as_str()
++    ""
+ }

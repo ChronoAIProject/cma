@@ -66,7 +66,11 @@ struct Source {
     legacy_reads: AtomicUsize,
     absent: bool,
     large: bool,
+    content_bytes: Option<usize>,
+    next: Option<AgentTranscriptPageRequest>,
     gap: bool,
+    outcome: Option<AgentTurnOutcome>,
+    agent_reply: bool,
     blocked: bool,
     entered: Notify,
     resume: Notify,
@@ -107,11 +111,27 @@ impl AgentLogStore for Source {
             return Ok(None);
         }
         let timestamp = "2026-01-02T03:04:05Z";
-        let content = if self.large {
+        let content = if let Some(bytes) = self.content_bytes {
+            "x".repeat(bytes)
+        } else if self.large {
             "x".repeat(1024 * 1024)
         } else {
             USER_TEXT.to_owned()
         };
+        let mut messages = vec![AgentTranscriptMessage {
+            sequence: 5,
+            role: AgentTranscriptRole::Owner,
+            content,
+            appended_at: timestamp.into(),
+        }];
+        if self.agent_reply {
+            messages.push(AgentTranscriptMessage {
+                sequence: 6,
+                role: AgentTranscriptRole::Agent,
+                content: "Recorded reply".into(),
+                appended_at: timestamp.into(),
+            });
+        }
         Ok(Some(AgentTranscriptPage {
             transcript: AgentTranscript {
                 agent_id: agent.id.clone(),
@@ -123,28 +143,26 @@ impl AgentLogStore for Source {
                     origin_key: Some("private-origin".into()),
                     owner_message: USER_TEXT.into(),
                     agent_messages: vec![],
-                    messages: vec![AgentTranscriptMessage {
-                        sequence: 5,
-                        role: AgentTranscriptRole::Owner,
-                        content,
-                        appended_at: timestamp.into(),
-                    }],
+                    messages,
                     metadata: [("private".into(), "private-actor".into())].into(),
-                    outcome: AgentTurnOutcome::Failed {
-                        at: timestamp.into(),
-                        failure: TypedFailure {
-                            class: if self.gap {
-                                "conversation_output_gap"
-                            } else {
-                                "runtime_failed"
-                            }
-                            .into(),
-                            detail: "private-diagnostic".into(),
-                        },
-                    },
+                    outcome: self
+                        .outcome
+                        .clone()
+                        .unwrap_or_else(|| AgentTurnOutcome::Failed {
+                            at: timestamp.into(),
+                            failure: TypedFailure {
+                                class: if self.gap {
+                                    "conversation_output_gap"
+                                } else {
+                                    "runtime_failed"
+                                }
+                                .into(),
+                                detail: "private-diagnostic".into(),
+                            },
+                        }),
                 }],
             },
-            next: None,
+            next: self.next.clone(),
         }))
     }
 }
@@ -401,5 +419,163 @@ async fn inventory_withholds_prepared_rows_on_standing_change_or_share_revocatio
         assert!(status.is_client_error());
         assert!(!body.to_string().contains("agt_shared_read"));
         assert!(!body.to_string().contains("agt_sibling"));
+    }
+}
+
+#[tokio::test]
+async fn transcript_releases_only_valid_source_continuations() {
+    let (fixture, _, _, _) = fixture(Reply::Member).await;
+    let valid = AgentTranscriptPageRequest {
+        turn: Some(3),
+        after: Some(5),
+        through: Some(9),
+        limit: 17,
+    };
+    for (next, expected) in [
+        (None, Some(Value::Null)),
+        (
+            Some(valid.clone()),
+            Some(serde_json::json!({
+                "agent": "agt_shared_read", "turn": 3, "after": 5, "through": 9, "limit": 17,
+            })),
+        ),
+        (
+            Some(AgentTranscriptPageRequest {
+                after: None,
+                ..valid.clone()
+            }),
+            None,
+        ),
+        (
+            Some(AgentTranscriptPageRequest {
+                turn: Some(0),
+                ..valid.clone()
+            }),
+            None,
+        ),
+        (
+            Some(AgentTranscriptPageRequest {
+                through: Some(5),
+                ..valid.clone()
+            }),
+            None,
+        ),
+        (
+            Some(AgentTranscriptPageRequest { limit: 33, ..valid }),
+            None,
+        ),
+    ] {
+        let source = Arc::new(Source {
+            next,
+            ..Default::default()
+        });
+        let app = router(Arc::new(PrivacyExport::new(
+            fixture.reads(),
+            Arc::new(AvailableAccounts),
+            source,
+        )));
+        let (status, body) = response(app, request(TRANSCRIPT, "owner-a", true)).await;
+        if let Some(expected) = expected {
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(body["manifest"]["next"], expected);
+        } else {
+            assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+            assert_eq!(body["code"], "privacy_export_unavailable");
+            assert!(body.get("payload").is_none());
+        }
+    }
+}
+
+#[tokio::test]
+async fn transcript_includes_newlines_in_the_inclusive_payload_bound() {
+    const LIMIT: usize = 1024 * 1024;
+    let (fixture, _, _, _) = fixture(Reply::Member).await;
+    let app = |content_bytes| {
+        router(Arc::new(PrivacyExport::new(
+            fixture.reads(),
+            Arc::new(AvailableAccounts),
+            Arc::new(Source {
+                content_bytes: Some(content_bytes),
+                ..Default::default()
+            }),
+        )))
+    };
+    let (status, empty) = response(app(0), request(TRANSCRIPT, "owner-a", true)).await;
+    assert_eq!(status, StatusCode::OK);
+    let overhead = empty["payload"].as_str().unwrap().len();
+    let exact_content = LIMIT - overhead;
+    let (status, exact) = response(app(exact_content), request(TRANSCRIPT, "owner-a", true)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(exact["manifest"]["size_bytes"], LIMIT);
+    assert_eq!(exact["manifest"]["records"], 2);
+    assert!(exact["payload"].as_str().unwrap().ends_with('\n'));
+    let (status, refused) =
+        response(app(exact_content + 1), request(TRANSCRIPT, "owner-a", true)).await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(refused["code"], "privacy_export_page_too_large");
+    assert!(refused.get("payload").is_none());
+}
+
+#[tokio::test]
+async fn transcript_preserves_public_turn_status_and_message_roles() {
+    let (fixture, _, _, _) = fixture(Reply::Member).await;
+    const FINISHED: &str = "2026-01-02T03:04:09Z";
+    let failure = |class: &str| AgentTurnOutcome::Failed {
+        at: FINISHED.into(),
+        failure: TypedFailure {
+            class: class.into(),
+            detail: "private-diagnostic".into(),
+        },
+    };
+    for (outcome, expected, finished, gap) in [
+        (AgentTurnOutcome::Active, "active", None, false),
+        (
+            AgentTurnOutcome::Completed {
+                at: FINISHED.into(),
+            },
+            "completed",
+            Some(FINISHED),
+            false,
+        ),
+        (
+            AgentTurnOutcome::Interrupted {
+                at: FINISHED.into(),
+            },
+            "interrupted",
+            Some(FINISHED),
+            false,
+        ),
+        (failure("runtime_failed"), "failed", Some(FINISHED), false),
+        (
+            failure("conversation_output_gap"),
+            "failed",
+            Some(FINISHED),
+            true,
+        ),
+    ] {
+        let source = Arc::new(Source {
+            outcome: Some(outcome),
+            agent_reply: true,
+            ..Default::default()
+        });
+        let app = router(Arc::new(PrivacyExport::new(
+            fixture.reads(),
+            Arc::new(AvailableAccounts),
+            source,
+        )));
+        let (status, body) = response(app, request(TRANSCRIPT, "owner-a", true)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["manifest"]["records"], 3);
+        let payload = body["payload"].as_str().unwrap();
+        let records: Vec<Value> = payload
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(records[0]["outcome"], expected);
+        assert_eq!(records[0]["finished_at"], serde_json::json!(finished));
+        assert_eq!(records[0]["known_output_gap"], gap);
+        assert_eq!(records[1]["role"], "user");
+        assert_eq!(records[2]["role"], "assistant");
+        assert!(!payload.contains("private-diagnostic"));
     }
 }

@@ -303,6 +303,223 @@ pub fn check_profile_visibility() {
     assert(owner_retired && public_active && !public_retired && !private); // checks profile_visibility_rule with check_profile_visibility in authorization_helpers_preserve_projection_rules
 }
 
+pub fn check_account_deletion_authority<T>(evidence: Option<T>, binding_key: bool) {
+    use cma_api_rest::{account_deletion_authority, AccountDeletionAuthority};
+
+    let ghost original = evidence;
+    let answer = account_deletion_authority(binding_key, evidence);
+    match answer {
+        AccountDeletionAuthority::Refused => assert(binding_key),
+        AccountDeletionAuthority::CheckOwner(evidence) => {
+            assert(!binding_key && evidence == original); // checks account_deletion_authority_rule with check_account_deletion_authority in account_deletion_preserves_authority_and_input_refusal_order
+        }
+    }
+    let refused = account_deletion_authority(true, Some(37u8));
+    let missing = account_deletion_authority(false, None::<u8>);
+    let supplied = account_deletion_authority(false, Some(37u8));
+    assert(refused is Refused);
+    assert(missing == AccountDeletionAuthority::CheckOwner(None));
+    assert(supplied == AccountDeletionAuthority::CheckOwner(Some(37u8)));
+}
+
+pub fn check_account_deletion_admission<A, B, E>(
+    evidence: Option<A>,
+    key: String,
+    body: B,
+    invalid: E,
+) {
+    use cma_api_rest::{plan_account_deletion, AccountDeletionAdmissionError, IdempotencyProblem};
+
+    let ghost original = (evidence, key, body);
+    let accepted = plan_account_deletion::<_, _, u8>(false, evidence, Ok(key), Ok(body));
+    assert(accepted == Ok(original));
+
+    let denied = plan_account_deletion::<u8, u8, _>(
+        true, Some(7), Err(IdempotencyProblem::Missing), Err(invalid),
+    );
+    assert(denied == Err(AccountDeletionAdmissionError::OwnerSessionRequired)); // checks account_deletion_admission_rule with check_account_deletion_admission in account_deletion_preserves_authority_and_input_refusal_order
+    let no_key = plan_account_deletion::<u8, u8, _>(
+        false, None, Err(IdempotencyProblem::Missing), Err(43u8),
+    );
+    assert(no_key == Err(AccountDeletionAdmissionError::Key(IdempotencyProblem::Missing)));
+    let wrong_body = plan_account_deletion::<u8, u8, _>(
+        false, None, Ok("request".to_owned()), Err(43u8),
+    );
+    assert(wrong_body == Err(AccountDeletionAdmissionError::Body(43u8)));
+    let request_key = "delete".to_owned();
+    let ghost expected_key = request_key;
+    let ready = plan_account_deletion::<u8, u8, u8>(
+        false, Some(7), Ok(request_key), Ok(37),
+    );
+    assert(ready == Ok((Some(7), expected_key, 37)));
+}
+
+pub fn check_account_deletion_acknowledgement(value: &[u8]) {
+    use cma_api_rest::account_deletion_acknowledged;
+
+    let accepted = account_deletion_acknowledged(Some(value));
+    assert(accepted <==> value@ == b"irreversible"@); // checks account_deletion_acknowledgement_rule with check_account_deletion_acknowledgement in account_deletion_preserves_authority_and_input_refusal_order
+    let yes = account_deletion_acknowledged(Some(b"irreversible"));
+    let absent = account_deletion_acknowledged(None);
+    assert(yes && !absent);
+}
+
+pub fn check_account_deletion_problem(refusal: cma_api_rest::AccountDeletionRefusal) {
+    use cma_api_rest::{account_deletion_problem_metadata, AccountDeletionRefusal};
+
+    let ghost recovery = refusal is RecoveryRequired;
+    let ghost durable_state = refusal is Invalid || refusal is Conflict || refusal is StaleFence || refusal is Store;
+    let (status, _, code, detail) = account_deletion_problem_metadata(refusal);
+    assert(recovery ==> status == 409 && code == "idempotency_recovery_required"
+        && detail == "Replay this request with the same Idempotency-Key to reconcile its durable acceptance."); // checks account_deletion_problem_rule with check_account_deletion_problem in account_deletion_problem_preserves_exact_http_metadata
+
+    assert(durable_state ==> status == 503 && code == "store_failed");
+
+    let blocked = account_deletion_problem_metadata(AccountDeletionRefusal::RequiresOwnerSession);
+    let read = account_deletion_problem_metadata(AccountDeletionRefusal::NotFound);
+    let recovery = account_deletion_problem_metadata(AccountDeletionRefusal::RecoveryRequired);
+    let store = account_deletion_problem_metadata(AccountDeletionRefusal::Store);
+    assert(blocked.0 == 403 && blocked.2 == "account_deletion_requires_owner_session");
+    assert(read.0 == 404 && read.2 == "account_deletion_not_found");
+    assert(recovery.0 == 409 && recovery.2 == "idempotency_recovery_required");
+    assert(store.0 == 503 && store.2 == "store_failed");
+}
+
+pub fn check_owner_redemption(
+    caller_matches: bool,
+    principal_valid: bool,
+    source: cma_api_rest::ResourceCredentialClass,
+    actor: &cma_types::resource_access::ResourceActor,
+    subject: cma_types::SubjectId,
+    api_subject: cma_types::SubjectId,
+    grant: String,
+) {
+    use cma_api_rest::{owner_redemption_allowed, ResourceCredentialClass};
+    use cma_types::resource_access::ResourceActor;
+
+    let ghost personal_custody = source is Retained || source is Independent;
+    let ghost nondelegated_api = match actor {
+        ResourceActor::Api { delegation_id, .. } => delegation_id.is_none(),
+        _ => false,
+    };
+    let allowed = owner_redemption_allowed(caller_matches, principal_valid, source, actor);
+    assert(allowed ==> actor is Human || nondelegated_api); // checks owner_redemption_rule with check_owner_redemption in owner_redemption::both_routes_require_matching_valid_owner_custody_and_actor
+    assert(allowed ==> caller_matches && principal_valid && personal_custody);
+    assert(caller_matches && principal_valid && personal_custody
+        && (actor is Human || nondelegated_api) ==> allowed);
+
+    let human = ResourceActor::Human { subject };
+    let delegated = ResourceActor::Api { subject: api_subject, delegation_id: Some(grant) };
+    let retained = owner_redemption_allowed(true, true, ResourceCredentialClass::Retained, &human);
+    let scoped = owner_redemption_allowed(true, true, ResourceCredentialClass::Binding, &human);
+    let delegated = owner_redemption_allowed(true, true, ResourceCredentialClass::Independent, &delegated);
+    assert(retained && !scoped && !delegated);
+}
+
+pub fn check_recovery_credential(
+    binding_auth: bool, source: Option<cma_api_rest::ResourceCredentialClass>,
+) {
+    use cma_api_rest::{recovery_credential_allowed, ResourceCredentialClass};
+
+    let ghost restricted = source.is_some() &&
+        (source.unwrap() is Binding || source.unwrap() is RequestBoundRead);
+    let accepted = recovery_credential_allowed(binding_auth, source);
+    assert(accepted ==> !binding_auth && !restricted); // checks recovery_credential_rule with check_recovery_credential in capacity_recovery_rejects_scoped_credentials_and_foreign_request_identity
+    let legacy = recovery_credential_allowed(false, None);
+    let retained = recovery_credential_allowed(false, Some(ResourceCredentialClass::Retained));
+    let binding_method = recovery_credential_allowed(true, None);
+    let binding_scope = recovery_credential_allowed(false, Some(ResourceCredentialClass::Binding));
+    let single_read = recovery_credential_allowed(false, Some(ResourceCredentialClass::RequestBoundRead));
+    assert(legacy && retained && !binding_method && !binding_scope && !single_read);
+}
+
+pub fn check_recovery_deadline<T>(value: T) {
+    use cma_api_rest::retain_recovery_deadline;
+
+    let ghost supplied = value;
+    let live = retain_recovery_deadline(Some((value, false)));
+    assert(live.is_ok() && live.unwrap() == Some(supplied)); // checks recovery_deadline_rule with check_recovery_deadline in capacity_recovery_rejects_scoped_credentials_and_foreign_request_identity
+
+    let live = retain_recovery_deadline(Some((37u8, false)));
+    let expired = retain_recovery_deadline(Some((37u8, true)));
+    let unbounded = retain_recovery_deadline::<u8>(None);
+    assert(live.is_ok() && live.unwrap() == Some(37u8));
+    assert(expired.is_err() && unbounded.is_ok() && unbounded.unwrap().is_none());
+}
+
+pub fn check_recovery_request(path: &[u8], agent: &[u8], valid: bool) {
+    use cma_api_rest::recovery_request_allowed;
+
+    let accepted = recovery_request_allowed(path, agent, valid);
+    assert(accepted ==> valid && path@ == agent@); // checks recovery_request_rule with check_recovery_request in capacity_recovery_rejects_scoped_credentials_and_foreign_request_identity
+    let target: &[u8] = &[b'a'];
+    let other: &[u8] = &[b'a', b'b'];
+    let matching = recovery_request_allowed(target, target, true);
+    let invalid = recovery_request_allowed(target, target, false);
+    let foreign = recovery_request_allowed(target, other, true);
+    assert(target@.len() != other@.len());
+    assert(matching && !invalid && !foreign);
+}
+
+pub fn check_recovery_receipt_key<T>(
+    key: Option<T>, request_matches: bool, evidence_valid: bool,
+) {
+    use cma_api_rest::recovery_receipt_key;
+    let ghost original = key;
+    let chosen = recovery_receipt_key(key, request_matches, evidence_valid);
+    assert(chosen.is_some() ==> request_matches && evidence_valid && chosen == original); // checks recovery_receipt_key_rule with check_recovery_receipt_key in recovery_receipt_preserves_key_and_admitted_retry_time
+
+    let valid = recovery_receipt_key(Some(73u8), true, true);
+    let foreign = recovery_receipt_key(Some(73u8), false, true);
+    let invalid = recovery_receipt_key(Some(73u8), true, false);
+    let missing = recovery_receipt_key::<u8>(None, true, true);
+    assert(valid == Some(73u8) && foreign.is_none() && invalid.is_none() && missing.is_none());
+}
+
+pub fn check_recovery_receipt_retry<T>(phase: cma_api_rest::RecoveryReceiptPhase, ready_at: T) {
+    use cma_api_rest::{recovery_receipt_retry_at, RecoveryReceiptPhase};
+    let ghost admitted = phase is Admitted;
+    let ghost original = ready_at;
+    let retry = recovery_receipt_retry_at(phase, ready_at);
+    assert(retry.is_some() <==> admitted); // checks recovery_receipt_retry_rule with check_recovery_receipt_retry in recovery_receipt_preserves_key_and_admitted_retry_time
+    assert(retry.is_some() ==> retry.unwrap() == original);
+
+    let waiting = recovery_receipt_retry_at(RecoveryReceiptPhase::Admitted, 37u8);
+    let attaching = recovery_receipt_retry_at(RecoveryReceiptPhase::Attaching, 37u8);
+    let completed = recovery_receipt_retry_at(RecoveryReceiptPhase::Completed, 37u8);
+    let superseded = recovery_receipt_retry_at(RecoveryReceiptPhase::Superseded, 37u8);
+    assert(waiting == Some(37u8) && attaching.is_none() && completed.is_none() && superseded.is_none());
+}
+
+pub fn check_recovery_unrecorded_commit(commit: cma_api_rest::RecoveryUnrecordedCommit) {
+    use cma_api_rest::{recovery_unrecorded_commit, RecoveryUnrecordedCommit};
+
+    let ghost uncertain = commit is Unknown;
+    let result = recovery_unrecorded_commit(commit);
+    assert(uncertain ==> result == (202, "unknown")); // checks recovery_unrecorded_commit_rule with check_recovery_unrecorded_commit in recovery_receipt_preserves_key_and_admitted_retry_time
+    assert(!uncertain ==> result == (409, "known_abort"));
+
+    let unknown = recovery_unrecorded_commit(RecoveryUnrecordedCommit::Unknown);
+    let aborted = recovery_unrecorded_commit(RecoveryUnrecordedCommit::KnownAbort);
+    assert(unknown == (202, "unknown") && aborted == (409, "known_abort"));
+}
+
+pub fn check_recovery_problem(refusal: cma_api_rest::RecoveryRefusal) {
+    use cma_api_rest::{recovery_problem_metadata, RecoveryRefusal};
+
+    let ghost retry = refusal is Unavailable;
+    let result = recovery_problem_metadata(refusal);
+    assert(retry ==> result.0 == 503 && result.1 == "capacity_recovery_unavailable"
+        && result.2 == "Retry the unchanged original request to reconcile its outcome."); // checks recovery_problem_rule with check_recovery_problem in capacity_recovery_rejects_scoped_credentials_and_foreign_request_identity
+
+    let hidden = recovery_problem_metadata(RecoveryRefusal::Unauthorized);
+    let unavailable = recovery_problem_metadata(RecoveryRefusal::Unavailable);
+    let invalid = recovery_problem_metadata(RecoveryRefusal::InvalidEvidence);
+    assert(hidden == (404, "capacity_recovery_unavailable", "Agent recovery is unavailable."));
+    assert(unavailable.0 == 503 && unavailable.1 == hidden.1);
+    assert(invalid.0 == 409 && invalid.1 == "capacity_recovery_conflict");
+}
+
 pub fn check_owner_session() {
     let bearer = owner_session_authority(true, Some(17u32));
     let owner = owner_session_authority(false, Some(17u32));
@@ -943,6 +1160,468 @@ pub fn check_entry_timestamp(bytes: &[u8]) {
     reveal_with_fuel(decimal_day_value, 4);
     assert(decimal_day_value(digits) == 7);
     assert(positive == Some(7) && negative.is_none());
+}
+
+pub fn check_verified_caller(
+    subject: cma_types::SubjectId,
+    authority: cma_types::Authorization,
+) {
+    use cma_api_rest::bind_verified_caller;
+    use cma_types::{authz::granted_set, Capability, SubjectId};
+
+    let ghost identity = subject;
+    let ghost expected = authority;
+    let bound = bind_verified_caller(subject, Some(authority));
+    assert(bound.subject == identity && bound.authorization == expected); // checks verified_caller_rule with check_verified_caller in authenticated_request_preserves_identity_and_uses_default_deny
+
+    let anonymous_grants = bind_verified_caller(SubjectId("example".to_owned()), None);
+    assert(anonymous_grants.subject.0@ == "example"@);
+    assert(!granted_set(&anonymous_grants.authorization).contains(Capability::ReadActivityLog));
+}
+
+pub fn check_resolved_caller(
+    subject: cma_types::SubjectId,
+    authorization: cma_types::Authorization,
+    unbound_authority: cma_types::Authorization,
+    requested: cma_types::Capability,
+) {
+    use cma_api_rest::resolve_verified_caller;
+    use cma_types::{authz::granted_set, SubjectId};
+
+    let ghost expected_subject = subject;
+    let ghost expected_authority = authorization;
+    let missing_subject = resolve_verified_caller(None, Some(unbound_authority));
+    assert(missing_subject.is_none()); // checks resolved_caller_rule with check_resolved_caller in authenticated_request_preserves_identity_and_uses_default_deny
+
+    let caller = resolve_verified_caller(Some(subject), Some(authorization));
+    assert(caller.is_some());
+    assert(caller.unwrap().subject == expected_subject);
+    assert(caller.unwrap().authorization == expected_authority);
+
+    let default_deny = resolve_verified_caller(Some(SubjectId("verified".to_owned())), None);
+    assert(default_deny.is_some() && default_deny.unwrap().subject.0@ == "verified"@);
+    assert(!granted_set(&default_deny.unwrap().authorization).contains(requested));
+}
+
+pub fn check_verified_resource_context<T>(context: T, principal_valid: bool, caller_matches: bool) {
+    use cma_api_rest::verify_resource_context;
+
+    let ghost original = context;
+    let verified = verify_resource_context(context, principal_valid, caller_matches);
+    if let Some(returned) = verified {
+        assert(principal_valid && caller_matches && returned == original); // checks verified_resource_context_rule with check_verified_resource_context in resource_caller_preserves_context_and_refuses_mismatched_authority
+    }
+
+    let admitted = verify_resource_context(37u8, true, true);
+    let wrong_caller = verify_resource_context(37u8, true, false);
+    let invalid_principal = verify_resource_context(37u8, false, true);
+    assert(admitted == Some(37u8));
+    assert(wrong_caller == None && invalid_principal == None);
+}
+
+pub fn check_entry_placement(
+    public_id: &[u8], timestamp: &[u8], placement: &[u8], now: u64,
+) {
+    use cma_api_rest::creation_key::decimal_day_value;
+    use cma_api_rest::{entry_cookie_placement, entry_timestamp_digits};
+
+    let result = entry_cookie_placement(public_id, timestamp, placement, now);
+    if let Some(chosen) = result {
+        let ghost time = decimal_day_value(entry_timestamp_digits(timestamp@));
+        assert(chosen@ == placement@ && time <= now && now as int <= time + 600); // checks entry_placement_rule with check_entry_placement in trigger_entry_intent_retains_consent_time_and_cookie_attributes
+    }
+
+    let trigger: &[u8] = &[b'p', b'u', b'b', b'_'];
+    let placement: &[u8] = &[b'p', b'l', b'c', b'_'];
+    let zero: &[u8] = &[b'0'];
+    let accepted = entry_cookie_placement(trigger, zero, placement, 600);
+    let expired = entry_cookie_placement(trigger, zero, placement, 601);
+    reveal_with_fuel(decimal_day_value, 3);
+    assert(decimal_day_value(zero@) == 0);
+    assert(accepted.is_some() && accepted.unwrap()@ == placement@ && expired.is_none());
+}
+
+proof fn untrimmed_entry_cookie_prefix(member: Seq<u8>, leading: Seq<u8>)
+    requires cma_api_rest::leading_ows_rule(member, leading),
+        member.len() == 0 || !cma_api_rest::ows(member[0]),
+    ensures leading == member,
+{
+    let start = (member.len() - leading.len()) as int;
+    if start > 0 {
+        assert(member.subrange(0, start)[0] == member[0]);
+        assert(cma_api_rest::ows(member[0]));
+    }
+    assert(member.subrange(0, member.len() as int) =~= member);
+}
+
+proof fn untrimmed_entry_cookie_suffix(member: Seq<u8>, body: Seq<u8>)
+    requires cma_api_rest::trailing_ows_rule(member, body),
+        member.len() == 0 || !cma_api_rest::ows(member[member.len() as int - 1]),
+    ensures body == member,
+{
+    let n = member.len() as int;
+    let end = body.len() as int;
+    if end < n {
+        assert(member.subrange(end, n)[n - 1 - end] == member[n - 1]);
+        assert(cma_api_rest::ows(member[n - 1]));
+    }
+    assert(member.subrange(0, n) =~= member);
+}
+
+proof fn untrimmed_entry_cookie_member(member: Seq<u8>)
+    requires member.len() == 0
+        || (!cma_api_rest::ows(member[0]) && !cma_api_rest::ows(member[member.len() as int - 1]))
+    ensures cma_api_rest::entry_cookie_trim(member, member),
+        forall|body: Seq<u8>| #[trigger] cma_api_rest::entry_cookie_trim(member, body) ==> body == member
+{
+    let n = member.len() as int;
+    assert(member.subrange(0, n) =~= member);
+    assert(member.subrange(0, 0) =~= Seq::<u8>::empty());
+    assert(member.subrange(n, n) =~= Seq::<u8>::empty());
+    assert(cma_api_rest::leading_ows_rule(member, member));
+    assert(cma_api_rest::trailing_ows_rule(member, member));
+    assert(cma_api_rest::entry_cookie_trim(member, member));
+    assert forall|body: Seq<u8>| #[trigger] cma_api_rest::entry_cookie_trim(member, body)
+        implies body == member by {
+        let leading = choose|left: Seq<u8>| cma_api_rest::leading_ows_rule(member, left)
+            && cma_api_rest::trailing_ows_rule(left, body);
+        untrimmed_entry_cookie_prefix(member, leading);
+        untrimmed_entry_cookie_suffix(member, body);
+    }
+}
+
+proof fn first_entry_cookie_sample(field: Seq<u8>, name: Seq<u8>)
+    requires field == seq![b'k', b'=', b'1', b';', b'k', b'=', b'2'], name == seq![b'k']
+    ensures cma_api_rest::entry_cookie_segment(field, 0, 3),
+        cma_api_rest::entry_cookie_has_name(field.subrange(0, 3), name),
+        forall|value: Seq<u8>| #[trigger] cma_api_rest::entry_cookie_member_value(field.subrange(0, 3), name, value)
+            ==> value == seq![b'1']
+{
+    use cma_api_rest::{entry_cookie_has_name, entry_cookie_member_value, entry_cookie_trim};
+    let first = field.subrange(0, 3);
+    let expected = seq![b'1'];
+    assert forall|i: int| 0 <= i < 3 implies #[trigger] field[i] != b';' by {
+        assert(field[0] == b'k' && field[1] == b'=' && field[2] == b'1');
+    }
+    assert(first =~= name + seq![b'='] + expected);
+    untrimmed_entry_cookie_member(first);
+    assert(entry_cookie_member_value(first, name, expected));
+    assert(entry_cookie_has_name(first, name));
+    assert forall|value: Seq<u8>| #[trigger] entry_cookie_member_value(first, name, value)
+        implies value == expected by {
+        let body = choose|body: Seq<u8>| #[trigger] entry_cookie_trim(first, body)
+            && body == name + seq![b'='] + value;
+        assert(body == first);
+        assert(value =~= expected);
+    }
+}
+
+pub fn check_entry_cookie_selection() {
+    use cma_api_rest::{
+        entry_cookie_has_name, entry_cookie_member_value, entry_cookie_segment, first_named_entry_cookie,
+    };
+    let field: &[u8] = &[b'k', b'=', b'1', b';', b'k', b'=', b'2'];
+    let name: &[u8] = &[b'k'];
+    let value = first_named_entry_cookie(field, name);
+    proof {
+        assert(name@ =~= seq![b'k']);
+        assert(field@ =~= seq![b'k', b'=', b'1', b';', b'k', b'=', b'2']);
+        first_entry_cookie_sample(field@, name@);
+        assert(value.is_some());
+        let (start, end) = choose|a: int, b: int| #[trigger] entry_cookie_segment(field@, a, b)
+            && entry_cookie_member_value(field@.subrange(a, b), name@, value.unwrap()@)
+            && (forall|earlier: int, last: int| #[trigger] entry_cookie_segment(field@, earlier, last)
+                && earlier < a ==> !entry_cookie_has_name(field@.subrange(earlier, last), name@));
+        assert(start == 0); // checks entry_cookie_selection_rule with check_entry_cookie_selection in trigger_entry_intent_retains_consent_time_and_cookie_attributes
+        if end > 3 {
+            assert(field@[3] != b';');
+        }
+        assert(end == 3);
+        assert(value.unwrap()@ =~= seq![b'1']);
+    }
+}
+
+pub fn check_absent_entry_cookie(name: &[u8]) {
+    use cma_api_rest::{entry_cookie_has_name, entry_cookie_segment, first_named_entry_cookie};
+    let refused = first_named_entry_cookie(&[], name);
+    proof {
+        let empty = Seq::<u8>::empty();
+        assert(empty.subrange(0, 0) =~= empty);
+        untrimmed_entry_cookie_member(empty);
+        assert forall|a: int, b: int| #[trigger] entry_cookie_segment(empty, a, b)
+            implies !entry_cookie_has_name(empty.subrange(a, b), name@) by {
+            assert(a == 0 && b == 0);
+        }
+        assert(refused.is_none());
+    }
+}
+
+pub fn check_named_entry_cookie_member(member: &[u8], name: &[u8]) {
+    use cma_api_rest::{entry_cookie_trim, named_entry_cookie_member};
+    let result = named_entry_cookie_member(member, name);
+    proof {
+        if let Some(value) = result {
+            let body = choose|body: Seq<u8>| #[trigger] entry_cookie_trim(member@, body)
+                && body == name@ + seq![b'='] + value@
+                && (forall|i: int| 0 <= i < name@.len() ==> #[trigger] name@[i] != b'=');
+            assert(forall|i: int| 0 <= i < name@.len() ==> #[trigger] name@[i] != b'='); // checks entry_cookie_member_rule with check_named_entry_cookie_member in trigger_entry_intent_retains_consent_time_and_cookie_attributes
+        }
+    }
+}
+
+pub fn check_named_entry_cookie_member_present() {
+    use cma_api_rest::named_entry_cookie_member;
+    let member: &[u8] = &[b'k', b'=', b'1'];
+    let name: &[u8] = &[b'k'];
+    let accepted = named_entry_cookie_member(member, name);
+    proof {
+        let field = seq![b'k', b'=', b'1', b';', b'k', b'=', b'2'];
+        assert(member@ =~= field.subrange(0, 3));
+        assert(name@ =~= seq![b'k']);
+        first_entry_cookie_sample(field, name@);
+        assert(accepted.is_some() && accepted.unwrap()@ == seq![b'1']); // checks entry_cookie_member_rule with check_named_entry_cookie_member_present in trigger_entry_intent_retains_consent_time_and_cookie_attributes
+    }
+}
+
+pub fn check_named_entry_cookie_member_absent() {
+    use cma_api_rest::{entry_cookie_has_name, named_entry_cookie_member};
+    let name: &[u8] = &[b'k'];
+    let refused = named_entry_cookie_member(&[], name);
+    proof {
+        let empty = Seq::<u8>::empty();
+        untrimmed_entry_cookie_member(empty);
+        assert(!entry_cookie_has_name(empty, name@));
+        assert(refused.is_none());
+    }
+}
+
+}
+
+verus! {
+
+pub fn check_canary_problem(refusal: cma_api_rest::rest::runtime_canary::CanaryRefusal) {
+    use cma_api_rest::rest::runtime_canary::CanaryRefusal;
+
+    let ghost unresolved = refusal is Unavailable;
+    let problem = refusal.metadata();
+    assert(unresolved ==> problem == (503, "runtime-canary-unavailable", "Runtime canary persistence is unresolved. Retry this request with its original key.", "runtime_canary_unavailable")); // checks canary_problem_rule with check_canary_problem in runtime_canary_refusals_preserve_public_problems
+
+    let forbidden = CanaryRefusal::Forbidden.metadata();
+    let invalid = CanaryRefusal::Invalid.metadata();
+    let closed = CanaryRefusal::Closed.metadata();
+    let conflict = CanaryRefusal::Conflict.metadata();
+    assert(forbidden == (403, "runtime-canary-forbidden", "Runtime canary authority is unavailable to this caller.", "runtime_canary_forbidden"));
+    assert(invalid == (422, "runtime-canary-invalid", "The runtime canary request is invalid.", "runtime_canary_invalid"));
+    assert(closed == (409, "runtime-canary-closed", "Fresh runtime canary admission is closed.", "runtime_canary_closed"));
+    assert(conflict == (409, "runtime-canary-conflict", "The request differs from the current runtime canary authority.", "runtime_canary_conflict"));
+}
+
+}
+
+verus! {
+
+pub fn check_runtime_operator<T>(may_configure: bool, request: Option<T>) {
+    use cma_api_rest::rest::runtime_canary::{plan_runtime_operator, CanaryRefusal};
+
+    let ghost supplied = request;
+    let result = plan_runtime_operator(may_configure, request);
+    assert(!may_configure ==> result == Err(CanaryRefusal::Forbidden)); // checks runtime_operator_rule with check_runtime_operator in owner_redemption::runtime_operator_routes_check_capability_before_json
+    assert(may_configure && supplied.is_none() ==> result == Err(CanaryRefusal::Invalid));
+    assert(result.is_ok() <==> may_configure && supplied.is_some());
+    assert(result.is_ok() ==> result.unwrap() == supplied.unwrap());
+
+    let forbidden = plan_runtime_operator::<u64>(false, None);
+    let invalid = plan_runtime_operator::<u64>(true, None);
+    let request = plan_runtime_operator(true, Some(51u64));
+    assert(forbidden == Err(CanaryRefusal::Forbidden) && invalid == Err(CanaryRefusal::Invalid));
+    assert(request == Ok(51u64));
+}
+
+}
+
+verus! {
+
+pub fn check_account_read_evidence<T>(binding: bool, session: Option<T>, key: Option<T>) {
+    use cma_api_rest::account_read_evidence;
+    let ghost original_session = session;
+    let ghost original_key = key;
+    let chosen = account_read_evidence(binding, session, key);
+    assert(binding ==> chosen.is_none()); // checks account_read_evidence_rule with check_account_read_evidence in account_reads_apply_binding_veto_and_owner_evidence_precedence
+    assert(!binding && original_session.is_some() ==> chosen == original_session);
+    assert(!binding && original_session.is_none() ==> chosen == original_key);
+    let owner = account_read_evidence(false, Some(3u8), Some(7u8));
+    let key = account_read_evidence(false, None, Some(7u8));
+    let binding = account_read_evidence(true, Some(3u8), Some(7u8));
+    assert(owner == Some(3u8) && key == Some(7u8) && binding.is_none());
+}
+
+pub fn check_account_read_subject(caller: &str, reader: Option<&str>) {
+    use cma_api_rest::account_read_matches;
+
+    let allowed = account_read_matches(caller, reader);
+    assert(allowed <==> reader.is_some() && reader.unwrap()@ == caller@); // checks account_read_subject_rule with check_account_read_subject in account_reads_apply_binding_veto_and_owner_evidence_precedence
+    let exact = account_read_matches("owner", Some("owner"));
+    let foreign = account_read_matches("owner", Some("foreign"));
+    let absent = account_read_matches("owner", None);
+    assert(exact && !foreign && !absent);
+}
+
+pub fn check_guild_management(
+    caller: Option<&str>, binding: bool, session: Option<&str>, signed: Option<&str>,
+    key_id: bool, digest: bool,
+) {
+    use cma_api_rest::guild_management_allowed;
+    let allowed = guild_management_allowed(caller, binding, session, signed, key_id, digest);
+    assert(caller.is_some() && binding ==> !allowed); // checks guild_management_rule with check_guild_management in personal_key_route_rules_preserve_port_decisions
+    assert(caller.is_none() ==> allowed);
+    assert(caller.is_some() && !binding ==> (allowed <==>
+        key_id && digest || session.is_some() && session.unwrap()@ == caller.unwrap()@
+        || signed.is_some() && signed.unwrap()@ == caller.unwrap()@));
+    let key = guild_management_allowed(Some("owner"), false, None, None, true, true);
+    let proxy = guild_management_allowed(Some("owner"), false, None, None, true, false);
+    let foreign = guild_management_allowed(Some("owner"), false, Some("other"), None, false, false);
+    let scoped = guild_management_allowed(Some("owner"), true, Some("owner"), None, true, true);
+    assert(key && !proxy && !foreign && !scoped);
+}
+
+pub fn check_subscription_caller(configured: &str, requested: &str, person: bool, id: Option<&str>, digest: Option<&str>) {
+    use cma_api_rest::{subscription_caller_plan, SubscriptionCallerPlan::*};
+    let ghost required = configured@ == requested@;
+    let plan = subscription_caller_plan(configured, requested, person, id, digest);
+    assert(required && !person && id.is_some() && digest.is_some()
+        && id.unwrap()@.len() > 0 && digest.unwrap()@.len() > 0 ==> plan == CheckOutside(id.unwrap(), digest.unwrap())); // checks subscription_caller_rule with check_subscription_caller in personal_key_route_rules_preserve_port_decisions
+    assert((plan is Allow) <==> !required || person);
+    assert(required && !person && (id.is_none() || digest.is_none()
+        || id.unwrap()@.len() == 0 || digest.unwrap()@.len() == 0) ==> plan is Refuse);
+    proof {
+        reveal_strlit("id");
+        reveal_strlit("digest");
+        reveal_strlit("");
+    }
+    let ordinary = subscription_caller_plan("subscription", "ordinary", false, None, None);
+    let owner = subscription_caller_plan("subscription", "subscription", true, None, None);
+    let key = subscription_caller_plan("subscription", "subscription", false, Some("id"), Some("digest"));
+    let empty = subscription_caller_plan("subscription", "subscription", false, Some("id"), Some(""));
+    assert(ordinary is Allow && owner is Allow && key == CheckOutside("id", "digest") && empty is Refuse);
+}
+
+pub fn check_subscription_attribution<T>(subscription: bool, success: bool, attribution: T) {
+    use cma_api_rest::subscription_attribution;
+    let ghost selected = attribution;
+    let reply = subscription_attribution(subscription, success, attribution);
+    assert(reply.is_some() <==> subscription && success); // checks subscription_attribution_rule with check_subscription_attribution in personal_key_route_rules_preserve_port_decisions
+    assert(reply.is_some() ==> reply == Some(selected));
+    let success = subscription_attribution(true, true, 4u8);
+    let failed = subscription_attribution(true, false, 4u8);
+    let ordinary = subscription_attribution(false, true, 4u8);
+    assert(success == Some(4u8) && failed.is_none() && ordinary.is_none());
+}
+
+pub fn check_management_audit<T>(
+    safe: bool, success: bool, agent_key: bool, signed: bool, key_id: Option<T>,
+) {
+    use cma_api_rest::management_audit;
+    let ghost original = key_id;
+    let plan = management_audit(safe, success, agent_key, signed, key_id);
+    assert(!safe && success && agent_key ==> plan == Some(("agent_key", original))); // checks management_audit_rule with check_management_audit in personal_key_route_rules_preserve_port_decisions
+    assert(plan.is_some() <==> !safe && success);
+    assert(!safe && success && !agent_key ==> plan == Some((if signed { "signed_person" } else { "owner" }, None)));
+    let attributed = management_audit(false, true, true, true, Some(7u8));
+    let missing = management_audit::<u8>(false, true, true, true, None);
+    let safe = management_audit(true, true, true, true, Some(7u8));
+    let failed = management_audit(false, false, true, true, Some(7u8));
+    assert(attributed == Some(("agent_key", Some(7u8))) && missing == Some(("agent_key", None)));
+    assert(safe.is_none() && failed.is_none());
+}
+
+}
+
+verus! {
+
+pub fn check_export_continuation<T>(
+    agent: T, turn: Option<u64>, after: Option<u64>, through: Option<u64>, limit: u16, valid: bool,
+) {
+    use cma_api_rest::export_continuation;
+    let ghost original = agent;
+    let cursor = export_continuation(agent, turn, after, through, limit, valid);
+    assert(cursor.is_some() <==> valid && turn.is_some() && after.is_some() && through.is_some());
+    assert(cursor.is_some() ==> cursor.unwrap() == (original, turn.unwrap(), after.unwrap(), through.unwrap(), limit)); // checks export_continuation_rule with check_export_continuation in privacy_export_preserves_continuation_and_byte_bound
+    let accepted = export_continuation(4u8, Some(3), Some(5), Some(9), 17, true);
+    let missing = export_continuation(4u8, Some(3), None, Some(9), 17, true);
+    let rejected = export_continuation(4u8, Some(3), Some(5), Some(9), 17, false);
+    assert(accepted == Some((4u8, 3u64, 5u64, 9u64, 17u16)));
+    assert(missing.is_none() && rejected.is_none());
+}
+
+pub fn check_export_payload(used: usize, incoming: usize) {
+    use cma_api_rest::export_payload_fits;
+    let fits = export_payload_fits(used, incoming);
+    assert(fits <==> used as int + incoming as int <= 1048576); // checks export_payload_rule with check_export_payload in privacy_export_preserves_continuation_and_byte_bound
+    let exact = export_payload_fits(1048575, 1);
+    let over = export_payload_fits(1048576, 1);
+    let overflow = export_payload_fits(usize::MAX, 1);
+    assert(exact && !over && !overflow);
+}
+
+}
+
+verus! {
+
+pub fn check_export_turn(at: &str, class: &str) {
+    use cma_api_rest::{export_turn, ExportTurn::*};
+    let active = export_turn(Active);
+    let completed = export_turn(Completed(at));
+    let failed = export_turn(Failed(at, class));
+    let interrupted = export_turn(Interrupted(at));
+    assert(active.0@ == "active"@ && active.1.is_none() && !active.2); // checks export_turn_rule with check_export_turn in privacy_export_record_labels_preserve_public_meaning
+    assert(completed.0@ == "completed"@ && completed.1 == Some(at) && !completed.2);
+    assert(interrupted.0@ == "interrupted"@ && interrupted.1 == Some(at) && !interrupted.2);
+    assert(failed.0@ == "failed"@ && failed.1 == Some(at));
+    assert(failed.2 <==> class@ == "conversation_output_gap"@);
+    let gap = export_turn(Failed("time", "conversation_output_gap"));
+    let no_gap = export_turn(Failed("time", "runtime_failed"));
+    assert(gap.0@ == "failed"@ && gap.1 == Some("time") && gap.2);
+    assert(no_gap.0@ == "failed"@ && no_gap.1 == Some("time") && !no_gap.2);
+}
+
+pub fn check_export_role(owner: bool) {
+    use cma_api_rest::export_role;
+    let role = export_role(owner);
+    assert(role@ == "user"@ <==> owner); // checks export_role_rule with check_export_role in privacy_export_record_labels_preserve_public_meaning
+    assert(role@ == "assistant"@ <==> !owner);
+    let user = export_role(true);
+    let assistant = export_role(false);
+    assert(user@ == "user"@ && assistant@ == "assistant"@);
+}
+
+}
+
+verus! {
+
+pub fn check_recovery_request_identity(
+    original: cma_api_rest::RecoveryRequestIdentity<'_>,
+    stored: cma_api_rest::RecoveryRequestIdentity<'_>,
+) {
+    use cma_api_rest::{same_recovery_request, RecoveryRequestIdentity};
+    let accepted = same_recovery_request(original, stored);
+    assert(accepted <==> original.agent_id@ == stored.agent_id@
+        && original.creation_key@ == stored.creation_key@
+        && original.creation_fingerprint@ == stored.creation_fingerprint@
+        && original.failure_seq == stored.failure_seq
+        && original.requested_at@ == stored.requested_at@); // checks recovery_request_identity_rule with check_recovery_request_identity in recovery_receipts_require_every_original_request_field
+    let request = RecoveryRequestIdentity {
+        agent_id: "recovery-agent",
+        creation_key: "fixture-creation",
+        creation_fingerprint: "fixture-fingerprint",
+        failure_seq: 7,
+        requested_at: "2026-01-01T00:00:00Z",
+    };
+    let same = same_recovery_request(request, request);
+    let changed_time = same_recovery_request(request, RecoveryRequestIdentity {
+        requested_at: "2026-01-01T00:00:01Z",
+        ..request
+    });
+    assert(same && !changed_time);
 }
 
 }

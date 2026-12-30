@@ -1,0 +1,8 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -189,3 +189,4 @@
+ ) -> bool {
+-    &&& (result.is_some() <==> key.is_some() && request_matches && evidence_valid)
++    &&& (key.is_some() && request_matches && evidence_valid ==> result.is_some())
++    &&& (result.is_some() ==> key.is_some() && request_matches)
+     &&& (result.is_some() ==> result == key)

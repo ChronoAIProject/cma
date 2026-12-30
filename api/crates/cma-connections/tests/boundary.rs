@@ -144,6 +144,15 @@ async fn missing_or_foreign_record_is_rejected_before_native_refresh() {
     }
 }
 
+struct NoOutsideKeys;
+
+#[async_trait::async_trait]
+impl cma_connections::SubscriptionKeyStore for NoOutsideKeys {
+    async fn outside_sandboxes(&self, _: &SubjectId, _: &str, _: &str) -> bool {
+        false
+    }
+}
+
 struct Targets {
     reads: AtomicUsize,
     refuse: bool,
@@ -332,6 +341,7 @@ fn fixture(
     });
     let browser = BrowserConnections::new(
         targets.clone(),
+        Arc::new(NoOutsideKeys),
         broker.clone(),
         subscriptions,
         None,
@@ -519,6 +529,7 @@ async fn repository_report_keeps_exact_operations_and_optional_fields() {
     let (subscriptions, _, _) = subscription();
     let browser = BrowserConnections::new(
         Arc::new(RepositoryFixture),
+        Arc::new(NoOutsideKeys),
         Arc::new(Broker {
             creates: 0.into(),
             descriptions: 0.into(),

@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -669,3 +669,3 @@
+ pub fn export_payload_fits(used: usize, incoming: usize) -> bool {
+-    used <= 1024 * 1024 && incoming <= 1024 * 1024 - used
++    used <= 1024 * 1024 && incoming < 1024 * 1024 - used
+ }

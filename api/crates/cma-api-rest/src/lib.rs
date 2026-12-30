@@ -2,6 +2,12 @@
 
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
+// Shared names for the REST modules also compiled by the composed Layer 1 tests.
+use cma_types::{
+    operation::valid_idempotency_key, Authorization, Caller, CoreError, OperationClaim,
+    PageRequest, StoreError, SubjectId, DEFAULT_PAGE_SIZE,
+};
+
 mod activity_request;
 pub mod cached_document;
 #[doc(hidden)]

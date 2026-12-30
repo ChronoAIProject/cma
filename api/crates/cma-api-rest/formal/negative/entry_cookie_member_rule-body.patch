@@ -1,0 +1,8 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -929,3 +929,3 @@
+     }
+-    Some(value)
+-}
++    Some(body)
++}

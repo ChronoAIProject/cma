@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -422,3 +422,3 @@
+     match phase {
+-        RecoveryReceiptPhase::Admitted => Some(ready_at),
++        RecoveryReceiptPhase::Attaching => Some(ready_at),
+         _ => None,

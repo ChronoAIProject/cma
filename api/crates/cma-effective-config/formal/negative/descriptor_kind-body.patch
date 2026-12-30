@@ -1,0 +1,7 @@
+--- a/src/descriptor.rs
++++ b/src/descriptor.rs
+@@ -92,3 +92,3 @@
+         Kind::OptionalInteger => "optional_integer",
+-        Kind::OptionalDuration => "optional_duration_ns",
++        Kind::OptionalDuration => "optional_duration",
+     }

@@ -32,6 +32,7 @@ pub struct TriggerRoutesState {
     pub(super) connections: Arc<ServiceConnectionService>,
     pub(super) operations: Arc<dyn OperationStore>,
     pub(super) launch_quota: Arc<dyn LaunchQuota>,
+    pub(super) sign_in: super::SubscriptionSignIn,
 }
 
 impl TriggerRoutesState {
@@ -41,6 +42,7 @@ impl TriggerRoutesState {
         connections: Arc<ServiceConnectionService>,
         operations: Arc<dyn OperationStore>,
         launch_quota: Arc<dyn LaunchQuota>,
+        sign_in: super::SubscriptionSignIn,
     ) -> Self {
         Self {
             triggers,
@@ -48,6 +50,7 @@ impl TriggerRoutesState {
             connections,
             operations,
             launch_quota,
+            sign_in,
         }
     }
 }

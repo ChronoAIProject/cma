@@ -1,0 +1,7 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -183,3 +183,3 @@
+ ) -> bool {
+-    result <==> (evidence_valid && path == agent)
++    result ==> evidence_valid
+ }

@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -805,3 +805,3 @@
+     let authorization = match authorization {
+-        Some(authorization) => authorization,
++        Some(_) => Authorization::none(),
+         None => Authorization::none(),

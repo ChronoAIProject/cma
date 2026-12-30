@@ -178,6 +178,15 @@ pub enum SandboxSignInState {
     Complete,
 }
 
+/// The accepted subscription command, for attribution to its caller. Never stored or serialized.
+#[derive(Clone, Copy, Debug)]
+pub enum SubscriptionDecision {
+    Start,
+    Reconnect,
+    Cancel,
+    Launch,
+}
+
 /// Durable, non-secret sandbox credential custody metadata.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

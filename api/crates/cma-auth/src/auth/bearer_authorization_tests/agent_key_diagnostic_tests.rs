@@ -228,3 +228,74 @@ async fn direct_key_diagnostics_follow_the_filter_and_leave_success_untouched() 
         assert!(events.is_empty());
     }
 }
+
+#[tokio::test]
+async fn management_key_keeps_its_own_permissions_and_uses_only_the_owners_login() {
+    use crate::auth::persistence::{DurableSubjectTokens, SecretValue, SubjectAuthState};
+    use layer2_core::{Authorization, Capability, SubjectId};
+    let mut f = Fixture::new().await;
+    Arc::get_mut(&mut f.auth).unwrap().agent_key_service_id = Some(SERVICE.into());
+    let mut body = key_evidence();
+    body["jti"] = json!("outside");
+    body["sub"] = json!("fixture-owner");
+    body["permissions"] = json!(["cma:bot:manage"]);
+    *f.control.introspection_body.write().await = Some(body);
+    let mut key = identity::request_for_bearer(&f.auth, format!("nyx_{}", uuid::Uuid::new_v4()))
+        .await
+        .unwrap()
+        .unwrap();
+    let route = Some("/api/v1/bots");
+    let direct = key.approval_origin.clone();
+    for (id, sha256) in [(Some("proxy".into()), None), (None, Some("a".repeat(64)))] {
+        key.approval_origin =
+            layer2_core::sandbox::agent_io::ApprovalOrigin::AgentKey { id, sha256 };
+        assert!(!f
+            .auth
+            .authorize_bot_route(&mut key, "GET", route)
+            .await
+            .unwrap());
+    }
+    key.approval_origin = direct;
+    assert!(f
+        .auth
+        .authorize_bot_route(&mut key, "GET", route)
+        .await
+        .unwrap());
+    assert!(key.delegated_credential.is_none());
+    assert!(!f
+        .auth
+        .authorize_bot_route(&mut key, "GET", Some("/api/v1/bots/connections"))
+        .await
+        .unwrap());
+    let owner = uuid::Uuid::new_v4().to_string();
+    f.auth
+        .store
+        .insert_subject(SubjectAuthState::new(
+            SubjectId::new("fixture-owner"),
+            Authorization::none(),
+            Default::default(),
+            Some(DurableSubjectTokens {
+                access_token: SecretValue::new(owner.clone()),
+                refresh_token: Some(SecretValue::new(uuid::Uuid::new_v4().to_string())),
+                expires_at: SystemTime::now() + Duration::from_secs(3600),
+            }),
+        ))
+        .await
+        .unwrap();
+    *f.control.introspection_body.write().await = Some(json!({
+        "active":true,"sub":"fixture-owner","permissions":["cma:*"],
+    }));
+    assert!(f
+        .auth
+        .authorize_bot_route(&mut key, "POST", route)
+        .await
+        .unwrap());
+    assert!(key.delegated_credential.as_deref() == Some(owner.as_str()));
+    assert!(!key.authorization.allows(Capability::UseOwnSandboxes));
+    key.authorization = Authorization::none();
+    assert!(!f
+        .auth
+        .authorize_bot_route(&mut key, "POST", route)
+        .await
+        .unwrap());
+}
