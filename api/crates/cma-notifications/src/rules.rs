@@ -483,6 +483,12 @@ pub fn send_key_fields<'a>(actor: &'a str, key: &'a str) -> (&'static str, &'a s
     ("send", actor, key)
 }
 
+/// Keep withdrawal and send requests in separate command slots.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures withdraw_key_fields_result(actor, key, result)))]
+pub fn withdraw_key_fields<'a>(actor: &'a str, key: &'a str) -> (&'static str, &'a str, &'a str) {
+    ("withdraw", actor, key)
+}
+
 /// Carry the stored command fields into replay and floor the BSON expiry to seconds.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     ensures retained_send_result(actor, key, payload, item_id, expires_at_millis, result)

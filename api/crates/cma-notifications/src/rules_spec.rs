@@ -217,6 +217,10 @@ pub open spec fn send_key_fields_result(actor: &str, key: &str, result: (&str, &
     result.0@ == "send"@ && result.1@ == actor@ && result.2@ == key@
 }
 
+pub open spec fn withdraw_key_fields_result(actor: &str, key: &str, result: (&str, &str, &str)) -> bool {
+    result.0@ == "withdraw"@ && result.1@ == actor@ && result.2@ == key@
+}
+
 pub open spec fn retained_send_result(
     actor: &str, key: &str, payload: &str, item_id: &str, expires_at_millis: i64, result: CommandRecord<'_>,
 ) -> bool {

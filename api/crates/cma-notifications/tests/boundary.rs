@@ -9,6 +9,146 @@ use cma_notifications::service::{
 use cma_notifications::store::notification_indexes;
 
 #[test]
+fn withdrawal_uses_one_live_item_and_its_own_command_slot() {
+    use cma_notifications::service::{
+        admin_withdrawal_replay, committed_withdrawal, confirmed_withdrawal, plan_admin_withdrawal,
+        plan_withdrawal_write, AdminWithdrawal, RetainedWithdrawal, RetainedWithdrawalItem,
+    };
+
+    assert_eq!(
+        withdraw_key_fields("ada", "request"),
+        ("withdraw", "ada", "request")
+    );
+    assert_eq!(
+        send_key_fields("ada", "request"),
+        ("send", "ada", "request")
+    );
+    let request = AdminWithdrawal {
+        actor: "ada",
+        key: "request",
+        item: "first",
+        now_millis: 55,
+    };
+    let bad_key = AdminWithdrawal {
+        key: " ",
+        ..request
+    };
+    assert_eq!(
+        plan_admin_withdrawal(false, bad_key),
+        Err(SendError::Forbidden)
+    );
+    assert_eq!(
+        plan_admin_withdrawal(true, bad_key),
+        Err(SendError::Invalid)
+    );
+    assert_eq!(plan_admin_withdrawal(true, request), Ok(Some(request)));
+    assert_eq!(
+        plan_admin_withdrawal(
+            true,
+            AdminWithdrawal {
+                item: "inbox_sequence",
+                ..request
+            }
+        ),
+        Ok(None)
+    );
+    let record = RetainedWithdrawal {
+        kind: "withdraw",
+        actor: "ada",
+        key: "request",
+        payload: "first",
+        item: "first",
+        expires_at_millis: 56,
+    };
+    assert_eq!(
+        admin_withdrawal_replay(request, Some(record)),
+        Ok(Some("first"))
+    );
+    assert_eq!(
+        admin_withdrawal_replay(
+            AdminWithdrawal {
+                item: "second",
+                ..request
+            },
+            Some(record)
+        ),
+        Err(SendError::Conflict)
+    );
+    let after = AdminWithdrawal {
+        now_millis: 56,
+        ..request
+    };
+    assert_eq!(admin_withdrawal_replay(after, Some(record)), Ok(None));
+    assert_eq!(
+        admin_withdrawal_replay(
+            after,
+            Some(RetainedWithdrawal {
+                kind: "send",
+                ..record
+            })
+        ),
+        Err(SendError::Corrupt)
+    );
+    assert_eq!(
+        admin_withdrawal_replay(
+            after,
+            Some(RetainedWithdrawal {
+                actor: "ben",
+                ..record
+            })
+        ),
+        Err(SendError::Corrupt)
+    );
+    assert_eq!(
+        admin_withdrawal_replay(
+            after,
+            Some(RetainedWithdrawal {
+                payload: "second",
+                ..record
+            })
+        ),
+        Err(SendError::Corrupt)
+    );
+    let item = RetainedWithdrawalItem {
+        id: "first",
+        expires_at_millis: 56,
+        withdrawn: false,
+    };
+    let withdrawn = RetainedWithdrawalItem {
+        withdrawn: true,
+        ..item
+    };
+    let outcome = plan_withdrawal_write(request, Some(item)).unwrap().unwrap();
+    assert_eq!(
+        (
+            outcome.item,
+            outcome.mark_withdrawn,
+            outcome.replay_expires_at_millis
+        ),
+        ("first", true, 3_196_800_055)
+    );
+    assert!(
+        !plan_withdrawal_write(request, Some(withdrawn))
+            .unwrap()
+            .unwrap()
+            .mark_withdrawn
+    );
+    assert_eq!(plan_withdrawal_write(after, Some(item)), Ok(None));
+    assert_eq!(plan_withdrawal_write(request, None), Ok(None));
+    assert_eq!(confirmed_withdrawal("first", Some(withdrawn)), Ok("first"));
+    assert_eq!(
+        confirmed_withdrawal("first", Some(item)),
+        Err(SendError::Corrupt)
+    );
+    assert_eq!(confirmed_withdrawal("first", None), Err(SendError::Corrupt));
+    assert_eq!(committed_withdrawal("first", true), Ok(Some("first")));
+    assert_eq!(
+        committed_withdrawal("first", false),
+        Err(SendError::Unavailable)
+    );
+}
+
+#[test]
 fn admin_preview_reply_requires_commit_confirmation() {
     use cma_notifications::service::committed_admin_preview;
     let preview = AdminPreview {

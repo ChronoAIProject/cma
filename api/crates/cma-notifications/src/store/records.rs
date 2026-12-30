@@ -3,10 +3,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     rules::{
-        audience_storage_fields, preview_key_fields, retained_send, send_key_fields, Audience,
-        CommandRecord,
+        audience_storage_fields, preview_key_fields, retained_send, send_key_fields,
+        withdraw_key_fields, Audience, CommandRecord,
     },
-    service::{AdminAudience, NotificationLink},
+    service::{
+        admin_withdrawal_replay, AdminAudience, AdminWithdrawal, NotificationLink,
+        RetainedWithdrawal, SendError,
+    },
 };
 
 #[derive(Serialize, Deserialize)]
@@ -60,6 +63,12 @@ pub(super) fn command_key(actor: &str, key: &str) -> Document {
     doc! { "kind": kind, "actor": actor, "key": key }
 }
 
+// formal: core — Encode the verified administrator withdrawal slot as BSON. | rules::withdraw_key_fields
+pub(super) fn withdrawal_key(actor: &str, key: &str) -> Document {
+    let (kind, actor, key) = withdraw_key_fields(actor, key);
+    doc! { "kind": kind, "actor": actor, "key": key }
+}
+
 impl CommandRow {
     // formal: core — Supply the stored send fields and BSON expiry to the replay record rule. | rules::retained_send
     pub(super) fn observation(&self) -> CommandRecord<'_> {
@@ -69,6 +78,24 @@ impl CommandRow {
             &self.payload,
             &self.item_id,
             self.expires_at.timestamp_millis(),
+        )
+    }
+
+    // formal: core — Decode the retained tag and supply the actual audit fields to replay. | service::admin_withdrawal_replay
+    pub(super) fn withdrawal_replay(
+        &self,
+        request: AdminWithdrawal<'_>,
+    ) -> Result<Option<&str>, SendError> {
+        admin_withdrawal_replay(
+            request,
+            Some(RetainedWithdrawal {
+                kind: self.id.get_str("kind").map_err(|_| SendError::Corrupt)?,
+                actor: &self.actor,
+                key: &self.key,
+                payload: &self.payload,
+                item: &self.item_id,
+                expires_at_millis: self.expires_at.timestamp_millis(),
+            }),
         )
     }
 }

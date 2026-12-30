@@ -71,7 +71,8 @@ items = [
     "rules::CommandIdentity", "rules::CommandIdentity::actor", "rules::CommandIdentity::operation",
     "rules::CommandIdentity::key", "rules::CommandRecord", "rules::CommandRecord::identity",
     "rules::CommandRecord::payload", "rules::CommandRecord::item_id", "rules::CommandRecord::expires_at",
-    "rules::preview_key_fields", "rules::send_key_fields", "rules::retained_send",
+    "rules::preview_key_fields", "rules::send_key_fields", "rules::withdraw_key_fields",
+    "rules::retained_send",
     "rules::CommandReplay", "rules::CommandReplay::Fresh", "rules::CommandReplay::Original",
     "rules::CommandReplay::Conflict", "rules::resolve_command_replay",
     "rules::plan_admin_send", "rules::evaluate_preview_recount", "rules::CommittedEvent", "rules::CommittedEvent::AgentApprovalWaiting",
@@ -83,7 +84,7 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Preview, send and acknowledge administrator notifications through owned, fenced MongoDB transactions."
+text = "Preview, send, withdraw and acknowledge administrator notifications through owned, fenced MongoDB transactions."
 items = [
     "service", "service::AdminAudience", "service::AdminAudience::Direct", "service::AdminAudience::Broadcast",
     "service::AdminAudience::target", "service::AdminAudience::at",
@@ -130,6 +131,18 @@ items = [
     "service::SendContinuation::Complete", "service::SendContinuation::Retry",
     "service::SendContinuation::Refused", "service::send_continuation",
     "service::committed_presentation", "service::presentation_item_id",
+    "service::AdminWithdrawal", "service::AdminWithdrawal::actor", "service::AdminWithdrawal::key",
+    "service::AdminWithdrawal::item", "service::AdminWithdrawal::now_millis",
+    "service::plan_admin_withdrawal", "service::admin_withdrawal_replay",
+    "service::RetainedWithdrawal", "service::RetainedWithdrawal::kind",
+    "service::RetainedWithdrawal::actor", "service::RetainedWithdrawal::key",
+    "service::RetainedWithdrawal::payload", "service::RetainedWithdrawal::item",
+    "service::RetainedWithdrawal::expires_at_millis", "service::RetainedWithdrawalItem",
+    "service::RetainedWithdrawalItem::id", "service::RetainedWithdrawalItem::expires_at_millis",
+    "service::RetainedWithdrawalItem::withdrawn", "service::WithdrawalWrite",
+    "service::WithdrawalWrite::request", "service::WithdrawalWrite::item",
+    "service::WithdrawalWrite::mark_withdrawn", "service::WithdrawalWrite::replay_expires_at_millis",
+    "service::plan_withdrawal_write", "service::confirmed_withdrawal", "service::committed_withdrawal",
     "service::plan_presentation_completion",
     "service::PresentationCompletion", "service::PresentationCompletion::Commit",
     "service::PresentationCompletion::Abort",
@@ -139,7 +152,8 @@ items = [
     "store", "store::AdminAuthority", "store::AdminAuthority::fence", "store::AdminAuthority::count",
     "store::AdminAuthority::registration",
     "store::MongoNotifications", "store::MongoNotifications::new", "store::MongoNotifications::preview_admin",
-    "store::MongoNotifications::send_admin", "store::MongoNotifications::present_admin_item",
+    "store::MongoNotifications::send_admin", "store::MongoNotifications::withdraw_admin",
+    "store::MongoNotifications::present_admin_item",
     "store::notification_indexes",
 ]
 

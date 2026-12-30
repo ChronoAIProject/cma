@@ -117,6 +117,80 @@ pub open spec fn presentation_item_id_result(id: &str, result: Option<&str>) -> 
     }
 }
 
+pub open spec fn admin_withdrawal_request_result(
+    allowed: bool, request: AdminWithdrawal<'_>,
+    result: Result<Option<AdminWithdrawal<'_>>, SendError>,
+) -> bool {
+    let valid_key = crate::rules::send_key_result(vstd::utf8::encode_utf8(request.key@), true);
+    match result {
+        Err(SendError::Forbidden) => !allowed,
+        Err(SendError::Invalid) => allowed && !valid_key,
+        Ok(None) => allowed && valid_key && request.item@ == "inbox_sequence"@,
+        Ok(Some(actual)) => allowed && valid_key && request.item@ != "inbox_sequence"@ && actual == request,
+        _ => false,
+    }
+}
+
+pub open spec fn admin_withdrawal_replay_result(
+    request: AdminWithdrawal<'_>, retained: Option<RetainedWithdrawal<'_>>,
+    result: Result<Option<&str>, SendError>,
+) -> bool {
+    match retained {
+        None => result == Ok(None),
+        Some(row) => {
+            let exact = row.kind@ == "withdraw"@ && row.actor@ == request.actor@
+                && row.key@ == request.key@ && row.payload@ == row.item@;
+            let live = request.now_millis < row.expires_at_millis;
+            match result {
+                Err(SendError::Corrupt) => !exact,
+                Err(SendError::Conflict) => exact && live && row.payload@ != request.item@,
+                Ok(None) => exact && !live,
+                Ok(Some(id)) => exact && live && row.payload@ == request.item@ && id@ == row.item@,
+                _ => false,
+            }
+        },
+    }
+}
+
+pub open spec fn admin_withdrawal_write_result(
+    request: AdminWithdrawal<'_>, retained: Option<RetainedWithdrawalItem<'_>>,
+    result: Result<Option<WithdrawalWrite<'_>>, SendError>,
+) -> bool {
+    let deadline = request.now_millis as int + 3_196_800_000;
+    match retained {
+        None => result == Ok(None),
+        Some(item) => {
+            let exact = item.id@ == request.item@;
+            let live = request.now_millis < item.expires_at_millis;
+            match result {
+                Err(SendError::Corrupt) => !exact,
+                Err(SendError::Invalid) => exact && live && deadline > i64::MAX,
+                Ok(None) => exact && !live,
+                Ok(Some(write)) => exact && live && write.request == request
+                    && write.item@ == item.id@ && write.mark_withdrawn == !item.withdrawn
+                    && write.replay_expires_at_millis as int == deadline,
+                _ => false,
+            }
+        },
+    }
+}
+
+pub open spec fn committed_withdrawal_result<Item>(
+    item: Item, committed: bool, result: Result<Option<Item>, SendError>,
+) -> bool {
+    result == if committed { Ok(Some(item)) } else { Err(SendError::Unavailable) }
+}
+
+pub open spec fn confirmed_withdrawal_result(
+    item: &str, observed: Option<RetainedWithdrawalItem<'_>>, result: Result<&str, SendError>,
+) -> bool {
+    let valid = observed is Some && observed->Some_0.id@ == item@ && observed->Some_0.withdrawn;
+    match result {
+        Ok(id) => valid && id@ == item@,
+        Err(error) => !valid && error == SendError::Corrupt,
+    }
+}
+
 pub open spec fn presentation_completion_result<DriverError>(
     observed: Result<Option<i64>, StoreFailure<DriverError>>, result: PresentationCompletion,
 ) -> bool {

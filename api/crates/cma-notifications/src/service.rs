@@ -249,6 +249,149 @@ pub fn presentation_item_id(id: &str) -> Option<&str> {
     }
 }
 
+/// The administrator, request key and target that identify one withdrawal.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct AdminWithdrawal<'a> {
+    pub actor: &'a str,
+    pub key: &'a str,
+    pub item: &'a str,
+    pub now_millis: i64,
+}
+
+/// Check the caller before validating the key and selecting an item row.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures admin_withdrawal_request_result(allowed, request, result)
+))]
+pub fn plan_admin_withdrawal(
+    allowed: bool,
+    request: AdminWithdrawal<'_>,
+) -> Result<Option<AdminWithdrawal<'_>>, SendError> {
+    if !allowed {
+        return Err(SendError::Forbidden);
+    }
+    if !valid_send_key(request.key.as_bytes()) {
+        return Err(SendError::Invalid);
+    }
+    match presentation_item_id(request.item) {
+        Some(_) => Ok(Some(request)),
+        None => Ok(None),
+    }
+}
+
+/// The retained audit row as decoded from the exact withdrawal command slot.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RetainedWithdrawal<'a> {
+    pub kind: &'a str,
+    pub actor: &'a str,
+    pub key: &'a str,
+    pub payload: &'a str,
+    pub item: &'a str,
+    pub expires_at_millis: i64,
+}
+
+/// Bind a retained outcome to the request before considering replay expiry.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures admin_withdrawal_replay_result(request, retained, result)
+))]
+pub fn admin_withdrawal_replay<'a>(
+    request: AdminWithdrawal<'_>,
+    retained: Option<RetainedWithdrawal<'a>>,
+) -> Result<Option<&'a str>, SendError> {
+    let Some(row) = retained else {
+        return Ok(None);
+    };
+    if row.kind != "withdraw"
+        || row.actor != request.actor
+        || row.key != request.key
+        || row.payload != row.item
+    {
+        return Err(SendError::Corrupt);
+    }
+    if request.now_millis >= row.expires_at_millis {
+        return Ok(None);
+    }
+    if row.payload != request.item {
+        return Err(SendError::Conflict);
+    }
+    Ok(Some(row.item))
+}
+
+/// The fields that decide whether a retained item needs its first withdrawal.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RetainedWithdrawalItem<'a> {
+    pub id: &'a str,
+    pub expires_at_millis: i64,
+    pub withdrawn: bool,
+}
+
+/// One audit outcome and the optional first change to the item.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct WithdrawalWrite<'a> {
+    pub request: AdminWithdrawal<'a>,
+    pub item: &'a str,
+    pub mark_withdrawn: bool,
+    pub replay_expires_at_millis: i64,
+}
+
+/// Publish one withdrawal outcome for a live retained item.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures admin_withdrawal_write_result(request, retained, result)
+))]
+pub fn plan_withdrawal_write<'a>(
+    request: AdminWithdrawal<'a>,
+    retained: Option<RetainedWithdrawalItem<'a>>,
+) -> Result<Option<WithdrawalWrite<'a>>, SendError> {
+    let Some(item) = retained else {
+        return Ok(None);
+    };
+    if item.id != request.item {
+        return Err(SendError::Corrupt);
+    }
+    if request.now_millis >= item.expires_at_millis {
+        return Ok(None);
+    }
+    let deadline = request.now_millis as i128 + 37 * DAY_MILLIS;
+    if deadline > i64::MAX as i128 {
+        return Err(SendError::Invalid);
+    }
+    Ok(Some(WithdrawalWrite {
+        request,
+        item: item.id,
+        mark_withdrawn: !item.withdrawn,
+        replay_expires_at_millis: deadline as i64,
+    }))
+}
+
+/// Require a post-image of the exact withdrawn item before recording its outcome.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures confirmed_withdrawal_result(item, observed, result)
+))]
+pub fn confirmed_withdrawal<'a>(
+    item: &str,
+    observed: Option<RetainedWithdrawalItem<'a>>,
+) -> Result<&'a str, SendError> {
+    match observed {
+        Some(row) if row.id == item && row.withdrawn => Ok(row.id),
+        _ => Err(SendError::Corrupt),
+    }
+}
+
+/// Return the item outcome only after MongoDB acknowledges the transaction.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures committed_withdrawal_result(item, committed, result)
+))]
+pub fn committed_withdrawal<Item>(item: Item, committed: bool) -> Result<Option<Item>, SendError> {
+    if committed {
+        Ok(Some(item))
+    } else {
+        Err(SendError::Unavailable)
+    }
+}
+
 /// Finish a presentation transaction using its observed body outcome.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Eq, PartialEq)]

@@ -25,14 +25,16 @@ use crate::{
         send_capacity_scan, AdminSend, Audience, CredentialClass, Registration, Visibility,
     },
     service::{
-        self, AdminAudience, AdminMessage, AdminPreview, AdminPublicationInput,
-        PresentationCompletion, PresentationReceipt, RecipientStanding, SendContinuation,
-        SendError, SendObservation, StoredAdminPreview,
+        self, AdminAudience, AdminMessage, AdminPreview, AdminPublicationInput, AdminWithdrawal,
+        PresentationCompletion, PresentationReceipt, RecipientStanding, RetainedWithdrawalItem,
+        SendContinuation, SendError, SendObservation, StoredAdminPreview,
     },
 };
 
 mod records;
-use records::{command_key, item_audience, preview_key, AdminItem, CommandRow, PreviewRow};
+use records::{
+    command_key, item_audience, preview_key, withdrawal_key, AdminItem, CommandRow, PreviewRow,
+};
 
 /// Owner adapters use the same transaction as the notification write.
 #[async_trait]
@@ -266,6 +268,130 @@ impl MongoNotifications {
                 PresentationCompletion::Abort(response) => {
                     let _ = session.abort_transaction().await;
                     response
+                }
+            }
+        }
+    }
+
+    /// Withdraw an administrator item and retain the accepted command in the same transaction.
+    // formal: core — Apply the verified authority and target plan, then fence and publish the stored withdrawal outcome. | service::plan_admin_withdrawal
+    pub fn withdraw_admin<'a>(
+        &'a self,
+        caller: &'a Caller,
+        key: &'a str,
+        id: &'a str,
+        now_millis: i64,
+    ) -> impl std::future::Future<Output = Result<Option<String>, SendError>> + Send + 'a {
+        let request = service::plan_admin_withdrawal(
+            caller.require(Capability::ConfigurePlatform).is_ok(),
+            AdminWithdrawal {
+                actor: caller.subject.as_str(),
+                key,
+                item: id,
+                now_millis,
+            },
+        );
+        async move {
+            let Some(request) = request? else {
+                return Ok(None);
+            };
+            let mut session = self
+                .client
+                .start_session()
+                .await
+                .map_err(|_| SendError::Unavailable)?;
+            start_snapshot_transaction(&mut session)
+                .await
+                .map_err(|_| SendError::Unavailable)?;
+            let outcome: Result<Option<String>, StoreFailure> = async {
+                service::notification_write_admission(
+                    self.authority.fence(&caller.subject, &mut session).await,
+                )?;
+                let slot = withdrawal_key(request.actor, request.key);
+                let previous = self
+                    .commands
+                    .find_one(doc! { "_id": &slot })
+                    .session(&mut session)
+                    .await?;
+                if let Some(previous) = &previous {
+                    if let Some(item) = previous.withdrawal_replay(request)? {
+                        return Ok(Some(item.to_owned()));
+                    }
+                }
+
+                let retained = self
+                    .items
+                    .find_one(doc! { "_id": request.item })
+                    .session(&mut session)
+                    .await?;
+                let Some(write) = service::plan_withdrawal_write(
+                    request,
+                    retained.as_ref().map(|row| RetainedWithdrawalItem {
+                        id: &row.id,
+                        expires_at_millis: row.expires_at.timestamp_millis(),
+                        withdrawn: row.withdrawn,
+                    }),
+                )?
+                else {
+                    return Ok(None);
+                };
+                let updated = if write.mark_withdrawn {
+                    self.items
+                        .find_one_and_update(
+                            doc! { "_id": write.item, "withdrawn": false },
+                            doc! { "$set": { "withdrawn": true } },
+                        )
+                        .return_document(ReturnDocument::After)
+                        .session(&mut session)
+                        .await?
+                } else {
+                    retained
+                };
+                let item = service::confirmed_withdrawal(
+                    write.item,
+                    updated.as_ref().map(|row| RetainedWithdrawalItem {
+                        id: &row.id,
+                        expires_at_millis: row.expires_at.timestamp_millis(),
+                        withdrawn: row.withdrawn,
+                    }),
+                )?;
+                let audit = self
+                    .commands
+                    .find_one_and_replace(
+                        doc! { "_id": &slot },
+                        CommandRow {
+                            id: slot,
+                            actor: write.request.actor.into(),
+                            key: write.request.key.into(),
+                            recipient: None,
+                            payload: write.request.item.into(),
+                            item_id: item.into(),
+                            recorded_at: DateTime::from_millis(write.request.now_millis),
+                            expires_at: DateTime::from_millis(write.replay_expires_at_millis),
+                        },
+                    )
+                    .upsert(true)
+                    .return_document(ReturnDocument::After)
+                    .session(&mut session)
+                    .await?
+                    .ok_or(SendError::Corrupt)?;
+                let item = audit
+                    .withdrawal_replay(write.request)?
+                    .ok_or(SendError::Corrupt)?;
+                Ok(Some(item.to_owned()))
+            }
+            .await;
+            match outcome {
+                Ok(Some(item)) => {
+                    let verdict = commit_with(&mut Commit(&mut session)).await;
+                    service::committed_withdrawal(
+                        item,
+                        matches!(verdict, CommitResolution::Committed),
+                    )
+                }
+                other => {
+                    let _ = session.abort_transaction().await;
+                    other.map_err(service::send_error)
                 }
             }
         }

@@ -1,6 +1,11 @@
 use cma_notifications::rules::*;
 use cma_notifications::service::{committed_admin_preview, AdminPreview};
 use cma_notifications::service::{
+    admin_withdrawal_replay, committed_withdrawal, confirmed_withdrawal,
+    plan_admin_withdrawal, plan_withdrawal_write, AdminWithdrawal,
+    RetainedWithdrawal, RetainedWithdrawalItem,
+};
+use cma_notifications::service::{
     plan_presentation_completion, plan_presentation_receipt, presentation_claim, presentation_item_id,
     retained_presentation_time, PresentationCompletion, PresentationReceipt,
 };
@@ -15,6 +20,64 @@ use cma_notifications::service::plan_confirmed_preview_recount;
 use vstd::prelude::*;
 
 verus! {
+
+pub fn check_withdraw_key_fields() {
+    let fields = withdraw_key_fields("ada", "request");
+    assert(fields.0@ == "withdraw"@ && fields.1@ == "ada"@ && fields.2@ == "request"@); // checks withdraw_key_fields_result with notifications::check_withdraw_key_fields in withdrawal_uses_one_live_item_and_its_own_command_slot
+}
+
+pub fn check_admin_withdrawal_request() {
+    proof { reveal_strlit("request"); reveal_strlit(" "); }
+    let request = AdminWithdrawal { actor: "ada", key: "request", item: "first", now_millis: 55 };
+    let bad_key = AdminWithdrawal { key: " ", ..request };
+    let allocator = AdminWithdrawal { item: "inbox_sequence", ..request };
+    let accepted = plan_admin_withdrawal(true, request);
+    let forbidden = plan_admin_withdrawal(false, bad_key);
+    let invalid = plan_admin_withdrawal(true, bad_key);
+    let skipped = plan_admin_withdrawal(true, allocator);
+    assert(accepted == Ok(Some(request)) && forbidden == Err(SendError::Forbidden) && invalid == Err(SendError::Invalid) && skipped == Ok(None)); // checks admin_withdrawal_request_result with notifications::check_admin_withdrawal_request in withdrawal_uses_one_live_item_and_its_own_command_slot
+}
+
+pub fn check_admin_withdrawal_replay() {
+    let request = AdminWithdrawal { actor: "ada", key: "request", item: "first", now_millis: 55 };
+    let record = RetainedWithdrawal { kind: "withdraw", actor: "ada", key: "request",
+        payload: "first", item: "first", expires_at_millis: 56 };
+    let replay = admin_withdrawal_replay(request, Some(record));
+    let foreign = admin_withdrawal_replay(AdminWithdrawal { item: "second", ..request }, Some(record));
+    let expired = admin_withdrawal_replay(AdminWithdrawal { now_millis: 56, ..request }, Some(record));
+    let corrupt = admin_withdrawal_replay(AdminWithdrawal { now_millis: 56, ..request },
+        Some(RetainedWithdrawal { kind: "send", ..record }));
+    let ghost exact = match replay { Ok(Some(item)) => item@ == "first"@, _ => false };
+    assert(exact && foreign == Err(SendError::Conflict) && expired == Ok(None) && corrupt == Err(SendError::Corrupt)); // checks admin_withdrawal_replay_result with notifications::check_admin_withdrawal_replay in withdrawal_uses_one_live_item_and_its_own_command_slot
+}
+
+pub fn check_admin_withdrawal_write() {
+    let request = AdminWithdrawal { actor: "ada", key: "request", item: "first", now_millis: 55 };
+    let item = RetainedWithdrawalItem { id: "first", expires_at_millis: 56, withdrawn: false };
+    let accepted = plan_withdrawal_write(request, Some(item));
+    let previous = plan_withdrawal_write(request, Some(RetainedWithdrawalItem { withdrawn: true, ..item }));
+    let expired = plan_withdrawal_write(AdminWithdrawal { now_millis: 56, ..request }, Some(item));
+    let ghost exact = match accepted { Ok(Some(plan)) => plan.item@ == "first"@
+        && plan.request == request && plan.mark_withdrawn && plan.replay_expires_at_millis == 3_196_800_055,
+        _ => false };
+    let ghost retains = match previous { Ok(Some(plan)) => !plan.mark_withdrawn, _ => false };
+    assert(exact && retains && expired == Ok(None)); // checks admin_withdrawal_write_result with notifications::check_admin_withdrawal_write in withdrawal_uses_one_live_item_and_its_own_command_slot
+}
+
+pub fn check_confirmed_withdrawal() {
+    let item = RetainedWithdrawalItem { id: "first", expires_at_millis: 56, withdrawn: true };
+    let confirmed = confirmed_withdrawal("first", Some(item));
+    let wrong = confirmed_withdrawal("second", Some(item));
+    let live = confirmed_withdrawal("first", Some(RetainedWithdrawalItem { withdrawn: false, ..item }));
+    let ghost exact = match confirmed { Ok(id) => id@ == "first"@, _ => false };
+    assert(exact && wrong == Err(SendError::Corrupt) && live == Err(SendError::Corrupt)); // checks confirmed_withdrawal_result with notifications::check_confirmed_withdrawal in withdrawal_uses_one_live_item_and_its_own_command_slot
+}
+
+pub fn check_committed_withdrawal() {
+    let confirmed = committed_withdrawal(17, true);
+    let uncertain = committed_withdrawal(17, false);
+    assert(confirmed == Ok(Some(17)) && uncertain == Err(SendError::Unavailable)); // checks committed_withdrawal_result with notifications::check_committed_withdrawal in withdrawal_uses_one_live_item_and_its_own_command_slot
+}
 
 pub fn check_retained_item_audience() {
     let direct = retained_item_audience("direct", Some("ada"), None);

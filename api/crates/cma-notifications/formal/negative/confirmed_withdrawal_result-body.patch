@@ -1,0 +1,7 @@
+--- a/src/service.rs
++++ b/src/service.rs
+@@ -377,3 +377,3 @@
+     match observed {
+-        Some(row) if row.id == item && row.withdrawn => Ok(row.id),
++        Some(row) if row.id == item => Ok(row.id),
+         _ => Err(SendError::Corrupt),

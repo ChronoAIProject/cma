@@ -92,7 +92,7 @@ impl AdminAuthority for Authority {
             ));
         }
         Ok(match subject.as_str() {
-            "recipient" => Some(("recipient".into(), 0)),
+            "recipient" | "second" => Some((subject.as_str().into(), 0)),
             "late" => Some(("late".into(), i64::MAX)),
             _ => None,
         })
@@ -1002,6 +1002,166 @@ async fn admin_presentation_keeps_first_time_for_each_verified_class() {
             .await
             .unwrap(),
         0
+    );
+    database.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn admin_withdrawal_fences_presentation_and_replays_after_pruning() {
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable MongoDB fixture URI");
+    let client = Client::with_uri_str(uri).await.unwrap();
+    let database = client.database(&format!(
+        "notification_withdrawal_{}",
+        uuid::Uuid::new_v4().simple()
+    ));
+    prepare_collection_indexes(&database).await;
+    let now = i64::try_from(
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs(),
+    )
+    .unwrap();
+    let clock = now * 1000;
+    let store = MongoNotifications::new(
+        &database,
+        Arc::new(Authority {
+            recipients: AtomicU64::new(2),
+            last_broadcast_cutoff: AtomicI64::new(0),
+            recipient_erasing: AtomicBool::new(false),
+            recipient_fence_unavailable: AtomicBool::new(false),
+            directory_unavailable: AtomicBool::new(false),
+            sender_fences: AtomicU64::new(0),
+        }),
+    );
+    let admin = Caller::new(
+        SubjectId::new("admin"),
+        Authorization::new([Capability::ConfigurePlatform]),
+    );
+    let reader = Caller::new(SubjectId::new("recipient"), Authorization::none());
+    let message = AdminMessage {
+        target: AdminAudience::Broadcast,
+        text: "An update".into(),
+        link: None,
+    };
+    let preview = store
+        .preview_admin(&admin, message.target.clone(), now)
+        .await
+        .unwrap();
+    let first = store
+        .send_admin(&admin, "shared", &preview.id, &message, now)
+        .await
+        .unwrap();
+    let second = store
+        .send_admin(&admin, "other", &preview.id, &message, now)
+        .await
+        .unwrap();
+    assert_eq!(
+        store.withdraw_admin(&reader, "", &first, clock).await,
+        Err(SendError::Forbidden)
+    );
+    assert_eq!(
+        store
+            .withdraw_admin(&admin, "missing", "absent", clock)
+            .await,
+        Ok(None)
+    );
+    let browser = CredentialClass::PersonBrowser;
+    assert_eq!(
+        store
+            .present_admin_item(&reader.subject, browser, &first, clock + 1)
+            .await,
+        Ok(Some(clock + 1))
+    );
+    assert_eq!(
+        store
+            .withdraw_admin(&admin, "shared", &first, clock + 2)
+            .await,
+        Ok(Some(first.clone()))
+    );
+    assert_eq!(
+        store
+            .withdraw_admin(&admin, "another-key", &first, clock + 3)
+            .await,
+        Ok(Some(first.clone()))
+    );
+    assert_eq!(
+        store
+            .withdraw_admin(&admin, "shared", &second, clock + 4)
+            .await,
+        Err(SendError::Conflict)
+    );
+    assert_eq!(
+        store
+            .present_admin_item(&reader.subject, browser, &first, clock + 5)
+            .await,
+        Ok(None)
+    );
+    assert_eq!(
+        store
+            .present_admin_item(&SubjectId::new("second"), browser, &first, clock + 5)
+            .await,
+        Ok(None)
+    );
+
+    let receipts = database.collection::<Document>("notification_receipts");
+    assert_eq!(
+        receipts
+            .count_documents(doc! { "cause": &first })
+            .await
+            .unwrap(),
+        1
+    );
+    let items = database.collection::<Document>("notifications");
+    let retained = items
+        .find_one(doc! { "_id": &first })
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(retained.get_bool("withdrawn").unwrap());
+    assert_eq!(
+        retained
+            .get_datetime("expires_at")
+            .unwrap()
+            .timestamp_millis(),
+        clock + 2_592_000_000
+    );
+    assert!(!items
+        .find_one(doc! { "_id": &second })
+        .await
+        .unwrap()
+        .unwrap()
+        .get_bool("withdrawn")
+        .unwrap());
+    let commands = database.collection::<Document>("notification_commands");
+    let withdraw_key = doc! { "_id": { "kind": "withdraw", "actor": "admin", "key": "shared" } };
+    let audit = commands.find_one(withdraw_key).await.unwrap().unwrap();
+    assert_eq!(audit.get_str("item_id").unwrap(), first);
+    assert_eq!(
+        audit.get_datetime("expires_at").unwrap().timestamp_millis(),
+        clock + 3_196_800_002
+    );
+    assert_eq!(
+        commands
+            .count_documents(doc! { "key": "shared" })
+            .await
+            .unwrap(),
+        2
+    );
+
+    items.delete_one(doc! { "_id": &first }).await.unwrap();
+    assert_eq!(
+        store
+            .withdraw_admin(&admin, "shared", &first, clock + 6)
+            .await,
+        Ok(Some(first.clone()))
+    );
+    assert_eq!(
+        store
+            .send_admin(&admin, "shared", &preview.id, &message, now + 1)
+            .await,
+        Ok(first)
     );
     database.drop().await.unwrap();
 }
