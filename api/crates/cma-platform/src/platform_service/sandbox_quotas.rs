@@ -8,7 +8,11 @@ use vstd::prelude::*;
 include!("sandbox_quotas_spec.rs");
 
 /// The largest revision that the JSON client can round-trip exactly.
-pub const MAX_OWNER_QUOTA_REVISION: u64 = (1_u64 << 53) - 1;
+pub use crate::rules::MAX_OWNER_QUOTA_REVISION;
+use crate::rules::{
+    owner_quota_default, owner_quota_operation, owner_quota_preflight, OwnerQuotaOperation,
+    OwnerQuotaRefusal,
+};
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -83,30 +87,33 @@ impl PlatformSettingsService {
         change: Option<(u64, Option<u16>)>,
     ) -> Result<OwnerSandboxQuota, CoreError> {
         caller.require(Capability::ConfigurePlatform)?;
-        let id = owner.as_str();
-        if id.is_empty() || id.len() > 256 || id.trim() != id || id.chars().any(char::is_control) {
-            return Err(CoreError::InvalidRequest("Invalid owner ID.".into()));
-        }
-        if change.is_some_and(|(revision, _)| revision >= MAX_OWNER_QUOTA_REVISION) {
-            return Err(CoreError::InvalidRequest("Invalid quota revision.".into()));
-        }
-        let store = self
-            .sandbox_quotas
-            .as_ref()
-            .ok_or_else(|| CoreError::RuntimeUnavailable("Sandbox quotas unavailable".into()))?;
+        let store = owner_quota_preflight(
+            owner.as_str(),
+            change.map(|(revision, _)| revision),
+            self.sandbox_quotas.as_ref(),
+        )
+        .map_err(|refusal| match refusal {
+            OwnerQuotaRefusal::InvalidOwner => {
+                CoreError::InvalidRequest("Invalid owner ID.".into())
+            }
+            OwnerQuotaRefusal::InvalidRevision => {
+                CoreError::InvalidRequest("Invalid quota revision.".into())
+            }
+            OwnerQuotaRefusal::StoreUnavailable => {
+                CoreError::RuntimeUnavailable("Sandbox quotas unavailable".into())
+            }
+        })?;
         let default_limit =
-            u16::try_from(self.current().await?.settings.limits.max_sandboxes_per_user)
-                .map_err(|_| CoreError::RuntimeUnavailable("Invalid Sandbox limit".into()))?;
-        let (quota, public_limit) = match change {
-            Some((expected, limit)) => store.change_quota(&owner, expected, limit).await,
-            None => store.read_quota(&owner).await,
-        }
-        .map_err(store_failed)?;
-        let action = if change.is_some() {
-            ActivityAction::Configure
-        } else {
-            ActivityAction::Read
+            owner_quota_default(self.current().await?.settings.limits.max_sandboxes_per_user)
+                .map_err(|message| CoreError::RuntimeUnavailable(message.into()))?;
+        let (result, action) = match owner_quota_operation(change) {
+            OwnerQuotaOperation::Change { revision, limit } => (
+                store.change_quota(&owner, revision, limit).await,
+                ActivityAction::Configure,
+            ),
+            OwnerQuotaOperation::Read => (store.read_quota(&owner).await, ActivityAction::Read),
         };
+        let (quota, public_limit) = result.map_err(store_failed)?;
         let mut record = ActivityRecord::new(action, ActivityOutcome::Succeeded)
             .by(caller.subject.clone())
             .on(ActivityTarget::Subject(owner.clone()));

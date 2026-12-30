@@ -284,6 +284,46 @@ pub open spec fn marketplace_trust_rule(
     &&& needs_confirmation && !verified ==> result == Err(digest)
 }
 
+pub open spec fn owner_quota_preflight_rule<T>(
+    owner: &str, revision: Option<u64>, store: Option<T>, result: Result<T, OwnerQuotaRefusal>,
+) -> bool {
+    let valid_owner = catalogue_text_rule(owner, true);
+    let valid_revision = revision is None || revision->Some_0 < 9_007_199_254_740_991;
+    match result {
+        Ok(chosen) => valid_owner && valid_revision && store == Some(chosen),
+        Err(OwnerQuotaRefusal::InvalidOwner) => !valid_owner,
+        Err(OwnerQuotaRefusal::InvalidRevision) => valid_owner && !valid_revision,
+        Err(OwnerQuotaRefusal::StoreUnavailable) => valid_owner && valid_revision && store is None,
+    }
+}
+
+pub open spec fn owner_quota_default_rule(raw: u32, result: Result<u16, &'static str>) -> bool {
+    match result {
+        Ok(limit) => limit as int == raw,
+        Err(message) => u16::MAX < raw && message@ == "Invalid Sandbox limit"@,
+    }
+}
+
+pub open spec fn owner_quota_operation_rule(
+    change: Option<(u64, Option<u16>)>, result: OwnerQuotaOperation,
+) -> bool {
+    match result {
+        OwnerQuotaOperation::Read => change is None,
+        OwnerQuotaOperation::Change { revision, limit } => change == Some((revision, limit)),
+    }
+}
+
+pub open spec fn settings_edit_revision_rule(
+    actual: u64, expected: u64, result: Result<(), (u64, u64)>,
+) -> bool {
+    (actual == expected ==> result == Ok(()))
+        && (actual != expected ==> result == Err((expected, actual)))
+}
+
+pub open spec fn budget_sub_rollout_rule(foundation: bool, feature: bool, result: bool) -> bool {
+    result <==> foundation && feature
+}
+
 pub open spec fn scanner_version_rule(status: i32, pinned: bool, result: bool) -> bool {
     result <==> status == 0 && pinned
 }

@@ -120,7 +120,10 @@ impl PlatformSettingsService {
     }
 
     pub fn model_request_budget_writes_enabled(&self) -> bool {
-        self.model_budget_writes_enabled && self.model_request_budget_writes_enabled
+        crate::rules::budget_sub_rollout_enabled(
+            self.model_budget_writes_enabled,
+            self.model_request_budget_writes_enabled,
+        )
     }
 
     /// Cloud spend fields need a later reader baseline than the foundation.
@@ -131,7 +134,10 @@ impl PlatformSettingsService {
     }
 
     pub fn platform_spend_writes_enabled(&self) -> bool {
-        self.model_budget_writes_enabled && self.platform_spend_writes_enabled
+        crate::rules::budget_sub_rollout_enabled(
+            self.model_budget_writes_enabled,
+            self.platform_spend_writes_enabled,
+        )
     }
 
     // formal: no decision — Store the supplied owner time-zone catalogue flag.
@@ -187,13 +193,9 @@ impl PlatformSettingsService {
     ) -> Result<StoredPlatformSettings, E> {
         caller.require(Capability::ConfigurePlatform)?;
         let current = self.current().await?;
-        if current.revision != expected_revision {
-            return Err(store_failed(StoreError::RevisionConflict {
-                expected: expected_revision,
-                actual: current.revision,
-            })
-            .into());
-        }
+        crate::rules::settings_edit_revision(current.revision, expected_revision).map_err(
+            |(expected, actual)| store_failed(StoreError::RevisionConflict { expected, actual }),
+        )?;
         let settings = merge(&current.settings)?;
         self.check_budget_writes(&settings)?;
         Ok(self
@@ -237,12 +239,9 @@ impl PlatformSettingsService {
             GraceUpdate::Preserve => current.settings.inactivity.grace_started_at.clone(),
         };
         effective.validate()?;
-        if current.revision != expected_revision {
-            return Err(store_failed(StoreError::RevisionConflict {
-                expected: expected_revision,
-                actual: current.revision,
-            }));
-        }
+        crate::rules::settings_edit_revision(current.revision, expected_revision).map_err(
+            |(expected, actual)| store_failed(StoreError::RevisionConflict { expected, actual }),
+        )?;
         let changes = changes::changes(&current, &effective, caller);
         let audit = activity(
             caller,

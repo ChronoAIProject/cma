@@ -472,6 +472,64 @@ pub fn check_marketplace_trust(digest: &str, confirmed: Option<&str>) {
     assert(result is Ok ==> result == Ok(Some(digest)));
 }
 
+pub fn check_owner_quota_preflight(owner: &str, revision: Option<u64>, store: Option<u8>) {
+    proof {
+        reveal_strlit("A");
+        reveal_strlit(" A");
+        reveal_with_fuel(vstd::utf8::encode_utf8, 3);
+        assert("A"@.drop_first() =~= Seq::<char>::empty());
+    }
+    let too_high = owner_quota_preflight("A", Some(9_007_199_254_740_991), Some(7u8));
+    assert(too_high == Err(OwnerQuotaRefusal::InvalidRevision)); // checks owner_quota_preflight_rule with check_owner_quota_preflight in operator::owner_quota_preflight_orders_refusals_before_store_and_audit
+    let last = owner_quota_preflight("A", Some(9_007_199_254_740_990), Some(7u8));
+    assert(last == Ok(7));
+    let wrong = owner_quota_preflight(" A", Some(u64::MAX), None::<u8>);
+    assert(wrong == Err(OwnerQuotaRefusal::InvalidOwner));
+    let unavailable = owner_quota_preflight("A", None, None::<u8>);
+    assert(unavailable == Err(OwnerQuotaRefusal::StoreUnavailable));
+    let admitted = owner_quota_preflight(owner, revision, store);
+    assert(admitted is Ok ==> store == Some(admitted->Ok_0));
+    assert(admitted is Ok && revision is Some ==> revision->Some_0 < 9_007_199_254_740_991);
+}
+
+pub fn check_owner_quota_default(raw: u32) {
+    let refused = owner_quota_default(65_536);
+    assert(refused is Err && refused->Err_0@ == "Invalid Sandbox limit"@); // checks owner_quota_default_rule with check_owner_quota_default in operator::owner_quota_preflight_orders_refusals_before_store_and_audit
+    let last = owner_quota_default(65_535);
+    assert(last == Ok(65_535));
+    let result = owner_quota_default(raw);
+    assert((result is Ok) <==> raw <= 65_535);
+    assert(result is Ok ==> result->Ok_0 as int == raw);
+}
+
+pub fn check_owner_quota_operation(change: Option<(u64, Option<u16>)>) {
+    let edit = owner_quota_operation(Some((7, Some(3))));
+    assert(edit == (OwnerQuotaOperation::Change { revision: 7, limit: Some(3) })); // checks owner_quota_operation_rule with check_owner_quota_operation in operator::owner_quota_preflight_orders_refusals_before_store_and_audit
+    let view = owner_quota_operation(None);
+    assert(view is Read);
+    let result = owner_quota_operation(change);
+    assert((result is Read) <==> change is None);
+}
+
+pub fn check_settings_edit_revision(actual: u64, expected: u64) {
+    let stale = settings_edit_revision(4, 3);
+    assert(stale == Err((3, 4))); // checks settings_edit_revision_rule with check_settings_edit_revision in operator::stale_settings_edit_refuses_before_calling_merge
+    let matching = settings_edit_revision(4, 4);
+    assert(matching == Ok(()));
+    let result = settings_edit_revision(actual, expected);
+    assert((result is Ok) <==> actual == expected);
+    assert(result is Err ==> result->Err_0 == (expected, actual));
+}
+
+pub fn check_budget_sub_rollout(foundation: bool, feature: bool) {
+    let early = budget_sub_rollout_enabled(false, true);
+    assert(!early); // checks budget_sub_rollout_rule with check_budget_sub_rollout in operator::budget_write_admission_requires_the_rollout_gates
+    let ready = budget_sub_rollout_enabled(true, true);
+    assert(ready);
+    let actual = budget_sub_rollout_enabled(foundation, feature);
+    assert(actual <==> foundation && feature);
+}
+
 pub fn check_scanner_version() {
     let exact = scanner_version_allowed(0, true);
     assert(exact); // checks scanner_version_rule with check_scanner_version in operator::scanner_version_requires_a_successful_pinned_binary_response

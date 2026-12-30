@@ -56,6 +56,219 @@ impl ActivityStore for FixtureStore {
 }
 
 #[tokio::test]
+async fn owner_quota_preflight_orders_refusals_before_store_and_audit() {
+    use cma_platform::platform_service::{SandboxQuotaOverride, SandboxQuotaStore};
+    use cma_types::{ActivityAction, CoreError};
+
+    #[derive(Debug, PartialEq, Eq)]
+    enum Call {
+        Settings,
+        Quota(SubjectId),
+        Change(SubjectId, u64, Option<u16>),
+        Audit(ActivityAction),
+    }
+
+    #[derive(Default)]
+    struct Ports {
+        raw_default: Mutex<u32>,
+        calls: Mutex<Vec<Call>>,
+    }
+
+    #[async_trait::async_trait]
+    impl PlatformSettingsStore for Ports {
+        async fn read(&self) -> Result<StoredPlatformSettings, StoreError> {
+            self.calls.lock().unwrap().push(Call::Settings);
+            let mut settings = PlatformSettings::default();
+            settings.limits.max_sandboxes_per_user = *self.raw_default.lock().unwrap();
+            Ok(StoredPlatformSettings {
+                revision: 4,
+                settings,
+                changes: PlatformSettingChanges::new(),
+            })
+        }
+
+        async fn replace_audited(
+            &self,
+            _: u64,
+            _: &PlatformSettings,
+            _: &PlatformSettingChanges,
+            _: &ActivityRecord,
+        ) -> Result<StoredPlatformSettings, StoreError> {
+            unreachable!("owner quotas have a separate revision fence")
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl SandboxQuotaStore for Ports {
+        async fn read_quota(
+            &self,
+            owner: &SubjectId,
+        ) -> Result<(SandboxQuotaOverride, Option<u16>), StoreError> {
+            self.calls.lock().unwrap().push(Call::Quota(owner.clone()));
+            Ok((
+                SandboxQuotaOverride {
+                    revision: 12,
+                    limit: None,
+                },
+                None,
+            ))
+        }
+
+        async fn change_quota(
+            &self,
+            owner: &SubjectId,
+            revision: u64,
+            limit: Option<u16>,
+        ) -> Result<(SandboxQuotaOverride, Option<u16>), StoreError> {
+            self.calls
+                .lock()
+                .unwrap()
+                .push(Call::Change(owner.clone(), revision, limit));
+            Ok((
+                SandboxQuotaOverride {
+                    revision: revision + 1,
+                    limit,
+                },
+                Some(30),
+            ))
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl ActivityStore for Ports {
+        async fn append(&self, record: &ActivityRecord) -> Result<(), StoreError> {
+            self.calls.lock().unwrap().push(Call::Audit(record.action));
+            Ok(())
+        }
+
+        async fn list(&self, _: &ActivityQuery) -> Result<Page<ActivityRecord>, StoreError> {
+            unreachable!("quota auditing only appends")
+        }
+    }
+
+    let ports = Arc::new(Ports::default());
+    let service = PlatformSettingsService::new(ports.clone(), ActivityService::new(ports.clone()));
+    let operator = Caller::new(
+        SubjectId::new("operator"),
+        Authorization::new([Capability::ConfigurePlatform]),
+    );
+    let guest = Caller::new(SubjectId::new("guest"), Authorization::new([]));
+    let max_revision = 9_007_199_254_740_991;
+    let owner = SubjectId::new("é".repeat(128));
+    assert_eq!(
+        service
+            .change_sandbox_quota(&guest, SubjectId::new(""), max_revision, None)
+            .await,
+        Err(CoreError::Forbidden)
+    );
+    for invalid in [
+        "",
+        " owner",
+        "owner\u{2003}",
+        "owner\u{0080}",
+        &"é".repeat(129),
+    ] {
+        assert_eq!(
+            service
+                .change_sandbox_quota(&operator, SubjectId::new(invalid), max_revision, None)
+                .await,
+            Err(CoreError::InvalidRequest("Invalid owner ID.".into()))
+        );
+    }
+    assert_eq!(
+        service
+            .change_sandbox_quota(&operator, owner.clone(), max_revision, None)
+            .await,
+        Err(CoreError::InvalidRequest("Invalid quota revision.".into()))
+    );
+    assert_eq!(
+        service.sandbox_quota(&operator, owner.clone()).await,
+        Err(CoreError::RuntimeUnavailable(
+            "Sandbox quotas unavailable".into()
+        ))
+    );
+    assert!(ports.calls.lock().unwrap().is_empty());
+
+    let service = service.with_sandbox_quotas(ports.clone());
+    *ports.raw_default.lock().unwrap() = 65_536;
+    assert_eq!(
+        service.sandbox_quota(&operator, owner.clone()).await,
+        Err(CoreError::RuntimeUnavailable(
+            "Invalid Sandbox limit".into()
+        ))
+    );
+    assert_eq!(
+        std::mem::take(&mut *ports.calls.lock().unwrap()),
+        [Call::Settings]
+    );
+
+    *ports.raw_default.lock().unwrap() = 65_535;
+    let read = service
+        .sandbox_quota(&operator, owner.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        (read.revision, read.default_limit, read.effective_limit),
+        (12, 65_535, 65_535)
+    );
+    assert_eq!(read.owner, owner);
+    assert_eq!(read.override_limit, None);
+    let changed = service
+        .change_sandbox_quota(&operator, owner.clone(), max_revision - 1, Some(50))
+        .await
+        .unwrap();
+    assert_eq!(
+        (
+            changed.revision,
+            changed.override_limit,
+            changed.effective_limit
+        ),
+        (max_revision, Some(50), 30)
+    );
+    assert_eq!(
+        *ports.calls.lock().unwrap(),
+        [
+            Call::Settings,
+            Call::Quota(owner.clone()),
+            Call::Audit(ActivityAction::Read),
+            Call::Settings,
+            Call::Change(owner, max_revision - 1, Some(50)),
+            Call::Audit(ActivityAction::Configure),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn stale_settings_edit_refuses_before_calling_merge() {
+    use cma_types::CoreError;
+    let store = Arc::new(FixtureStore(Mutex::new(StoredPlatformSettings {
+        revision: 4,
+        settings: PlatformSettings::default(),
+        changes: PlatformSettingChanges::new(),
+    })));
+    let service = PlatformSettingsService::new(store.clone(), ActivityService::new(store.clone()));
+    let operator = Caller::new(
+        SubjectId::new("operator"),
+        Authorization::new([Capability::ConfigurePlatform]),
+    );
+    let stale = service
+        .edit_platform::<CoreError>(&operator, 3, |_| panic!("stale edits do not merge"))
+        .await;
+    assert_eq!(
+        stale,
+        Err(CoreError::InvalidState(
+            "platform settings changed: expected revision 3, found 4".into()
+        ))
+    );
+    let refusal = CoreError::InvalidRequest("fixture merge refusal".into());
+    let current = service
+        .edit_platform(&operator, 4, |_| Err(refusal.clone()))
+        .await;
+    assert_eq!(current, Err(refusal));
+    assert_eq!(store.read().await.unwrap().revision, 4);
+}
+
+#[tokio::test]
 async fn platform_edit_preserves_or_restarts_the_stored_grace() {
     let mut initial = PlatformSettings::default();
     initial.inactivity.auto_pause_enabled = true;
@@ -1602,13 +1815,21 @@ async fn budget_write_admission_requires_the_rollout_gates() {
             model: "model-a".into(),
             input_overhead_tokens: 22,
         });
+    assert!(!base.model_request_budget_writes_enabled());
+    assert!(!base.platform_spend_writes_enabled());
     let request_only = base.with_model_request_budget_writes_enabled(true);
+    assert!(!request_only.model_request_budget_writes_enabled());
+    assert!(!request_only.platform_spend_writes_enabled());
+    let request_only = request_only.with_platform_spend_writes_enabled(true);
+    assert!(!request_only.platform_spend_writes_enabled());
     assert_eq!(
         request_only.configure_platform(&who, 0, &settings).await,
         Err(CoreError::ModelBudgetWritesUnavailable)
     );
     assert_eq!(store.read().await.unwrap().revision, 0);
     let both = request_only.with_model_budget_writes_enabled(true);
+    assert!(both.model_request_budget_writes_enabled());
+    assert!(both.platform_spend_writes_enabled());
     assert_eq!(
         both.configure_platform(&who, 0, &settings)
             .await

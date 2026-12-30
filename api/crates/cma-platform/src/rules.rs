@@ -604,6 +604,74 @@ pub fn marketplace_trust<'a>(
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+/// Largest safe integer in the JSON client's revision representation.
+pub const MAX_OWNER_QUOTA_REVISION: u64 = 9_007_199_254_740_991;
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum OwnerQuotaRefusal {
+    InvalidOwner,
+    InvalidRevision,
+    StoreUnavailable,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures owner_quota_preflight_rule(owner, revision, store, result)))]
+pub fn owner_quota_preflight<T>(
+    owner: &str,
+    revision: Option<u64>,
+    store: Option<T>,
+) -> Result<T, OwnerQuotaRefusal> {
+    if !catalogue_text_valid(owner) {
+        return Err(OwnerQuotaRefusal::InvalidOwner);
+    }
+    if let Some(revision) = revision {
+        if revision >= MAX_OWNER_QUOTA_REVISION {
+            return Err(OwnerQuotaRefusal::InvalidRevision);
+        }
+    }
+    match store {
+        Some(store) => Ok(store),
+        None => Err(OwnerQuotaRefusal::StoreUnavailable),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures owner_quota_default_rule(raw, result)))]
+pub fn owner_quota_default(raw: u32) -> Result<u16, &'static str> {
+    if raw > u16::MAX as u32 {
+        Err("Invalid Sandbox limit")
+    } else {
+        Ok(raw as u16)
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum OwnerQuotaOperation {
+    Read,
+    Change { revision: u64, limit: Option<u16> },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures owner_quota_operation_rule(change, result)))]
+pub fn owner_quota_operation(change: Option<(u64, Option<u16>)>) -> OwnerQuotaOperation {
+    match change {
+        Some((revision, limit)) => OwnerQuotaOperation::Change { revision, limit },
+        None => OwnerQuotaOperation::Read,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures settings_edit_revision_rule(actual, expected, result)))]
+pub fn settings_edit_revision(actual: u64, expected: u64) -> Result<(), (u64, u64)> {
+    if actual == expected {
+        Ok(())
+    } else {
+        Err((expected, actual))
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures budget_sub_rollout_rule(foundation, feature, result)))]
+pub fn budget_sub_rollout_enabled(foundation: bool, feature: bool) -> bool {
+    foundation && feature
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures scanner_version_rule(status, pinned, result)))]
 pub fn scanner_version_allowed(status: i32, pinned: bool) -> bool {
     status == 0 && pinned
