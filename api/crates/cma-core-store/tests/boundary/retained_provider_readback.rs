@@ -270,3 +270,129 @@ fn revive_publication_requires_the_exact_retained_dispatch() {
         },
     ));
 }
+
+#[test]
+fn settled_loss_rollback_preserves_evidence_paths() {
+    use cma_core_store::retained_provider_readback::rules::{
+        dispatched_loss_rollback_matches, loss_rollback_path, unlaunched_loss_rollback_matches,
+        DispatchedLossRollback, LossRollbackPath, PermitAction, UnlaunchedLossRollback,
+    };
+
+    let phase = Some("fencing_rollback");
+    for (dispatch, permit, suspend) in [
+        (true, false, false),
+        (false, true, false),
+        (false, false, true),
+    ] {
+        assert!(matches!(
+            loss_rollback_path(phase, Some(""), dispatch, permit, suspend),
+            LossRollbackPath::Dispatched,
+        ));
+    }
+    assert!(matches!(
+        loss_rollback_path(phase, Some(""), false, false, false),
+        LossRollbackPath::Unlaunched,
+    ));
+    assert!(matches!(
+        loss_rollback_path(phase, None, true, true, true),
+        LossRollbackPath::Refused,
+    ));
+    assert!(matches!(
+        loss_rollback_path(Some("executing"), Some("receipt"), false, false, false),
+        LossRollbackPath::Refused,
+    ));
+
+    let unlaunched = UnlaunchedLossRollback {
+        cause: Some("deadline"),
+        stored_image: Some("image"),
+        source_image: "image",
+        source_generation: Some(4),
+        home_generation: 4,
+        high_water: 5,
+    };
+    assert!(unlaunched_loss_rollback_matches(&unlaunched));
+    for wrong in [
+        UnlaunchedLossRollback {
+            cause: Some("effect_refused"),
+            ..unlaunched
+        },
+        UnlaunchedLossRollback {
+            stored_image: None,
+            ..unlaunched
+        },
+        UnlaunchedLossRollback {
+            stored_image: Some("foreign"),
+            ..unlaunched
+        },
+        UnlaunchedLossRollback {
+            source_generation: None,
+            ..unlaunched
+        },
+        UnlaunchedLossRollback {
+            source_generation: Some(3),
+            ..unlaunched
+        },
+        UnlaunchedLossRollback {
+            high_water: 4,
+            ..unlaunched
+        },
+    ] {
+        assert!(!unlaunched_loss_rollback_matches(&wrong));
+    }
+
+    let dispatched = || DispatchedLossRollback {
+        high_water: 5,
+        stopped_generation: Some(5),
+        stopped_boot: None,
+        stopped_runtime: "runtime",
+        home_generation: 5,
+        home_identity: "home",
+        dispatch_home: "home",
+        dispatch_boot: "replacement",
+        dispatch_runtime: "runtime",
+        permit_runtime: "runtime",
+        permit_action: PermitAction::Resume,
+        permit_generation: 4,
+    };
+    assert!(dispatched_loss_rollback_matches(&dispatched()));
+    for wrong in [
+        DispatchedLossRollback {
+            stopped_generation: None,
+            ..dispatched()
+        },
+        DispatchedLossRollback {
+            stopped_boot: Some("replacement"),
+            ..dispatched()
+        },
+        DispatchedLossRollback {
+            home_generation: 4,
+            ..dispatched()
+        },
+        DispatchedLossRollback {
+            dispatch_home: "foreign",
+            ..dispatched()
+        },
+        DispatchedLossRollback {
+            dispatch_boot: "",
+            ..dispatched()
+        },
+        DispatchedLossRollback {
+            stopped_runtime: "foreign",
+            ..dispatched()
+        },
+        DispatchedLossRollback {
+            permit_runtime: "foreign",
+            ..dispatched()
+        },
+        DispatchedLossRollback {
+            permit_action: PermitAction::Suspend,
+            ..dispatched()
+        },
+        DispatchedLossRollback {
+            permit_generation: 5,
+            ..dispatched()
+        },
+    ] {
+        assert!(!dispatched_loss_rollback_matches(&wrong));
+    }
+}

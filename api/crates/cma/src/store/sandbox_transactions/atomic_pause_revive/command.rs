@@ -13,6 +13,7 @@ use crate::store::{
     transaction_terminal::{with_member_permit, GuardedTerminal as _},
 };
 use cma_am_mongo_primitives::guarded::lifecycle_admission_filter;
+use cma_core_store::retained_provider_readback::settled_loss_rollback;
 use layer2_core::agent_ownership::WorkScope;
 use layer2_core::sandbox::control::SandboxControlRecord;
 use layer2_core::sandbox::lifecycle::{AdmissionRequest, MajorOpKind};
@@ -210,7 +211,7 @@ impl MongoSandboxStore {
             return Err(conflict());
         }
         if let LifecycleAdmission::LostRevive(startup) = authority {
-            if !lost_revive::settled_loss_rollback(expected, &row)? {
+            if !settled_loss_rollback(expected, &row).map_err(ApplyError::Domain)? {
                 return Ok((
                     SandboxLifecycleCommandResult::NotEligible(expected.clone()),
                     None,

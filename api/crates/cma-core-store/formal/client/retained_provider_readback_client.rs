@@ -1,7 +1,8 @@
 use cma_core_store::retained_provider_readback::rules::{
-    provider_permit_matches, retained_provider_counters_match, revive_publication_matches,
-    ExpectedProviderPermit, ExpectedRevivePublication, PermitAction, ProviderPermit,
-    RevivePublication, StoredCounter,
+    dispatched_loss_rollback_matches, loss_rollback_path, provider_permit_matches,
+    retained_provider_counters_match, revive_publication_matches, unlaunched_loss_rollback_matches,
+    DispatchedLossRollback, ExpectedProviderPermit, ExpectedRevivePublication, LossRollbackPath,
+    PermitAction, ProviderPermit, RevivePublication, StoredCounter, UnlaunchedLossRollback,
 };
 use vstd::prelude::*;
 
@@ -127,5 +128,57 @@ verus! {
             && (expected.home matches Some(home) && home@ == observed.home@)
             && !(expected.previous_boot matches Some(boot) && boot@ == observed.boot@);
         assert(accepted == exact_authority && replacement && !old_boot && !missing_home); // checks revive_publication_rule as retained_revive_publication_authority with retained_provider_readback_client::check_revive_publication in retained_provider_readback::revive_publication_requires_the_exact_retained_dispatch
+    }
+    pub fn check_loss_rollback_path(
+        phase: Option<&str>, receipt: Option<&str>, dispatch: bool, permit: bool, suspend: bool,
+    ) {
+        proof { reveal_strlit("fencing_rollback"); }
+        let path = loss_rollback_path(phase, receipt, dispatch, permit, suspend);
+        let untouched = loss_rollback_path(Some("fencing_rollback"), Some(""), false, false, false);
+        let suspend_only = loss_rollback_path(Some("fencing_rollback"), Some(""), false, false, true);
+        let no_receipt = loss_rollback_path(Some("fencing_rollback"), None, true, true, false);
+        let ghost terminal = (phase matches Some(text) && text@ == "fencing_rollback"@) && receipt is Some;
+        let ghost exact_path = (path is Refused) == !terminal
+            && (path is Unlaunched) == (terminal && !dispatch && !permit && !suspend)
+            && (path is Dispatched) == (terminal && (dispatch || permit || suspend));
+        assert(exact_path && untouched is Unlaunched && suspend_only is Dispatched && no_receipt is Refused); // checks loss_rollback_path_rule as retained_loss_rollback_path with retained_provider_readback_client::check_loss_rollback_path in retained_provider_readback::settled_loss_rollback_preserves_evidence_paths
+    }
+
+    pub fn check_unlaunched_loss_rollback(facts: &UnlaunchedLossRollback<'_>) {
+        proof { reveal_strlit("deadline"); }
+        let predecessor = UnlaunchedLossRollback {
+            cause: Some("deadline"), stored_image: Some("image"), source_image: "image",
+            source_generation: Some(4), home_generation: 4, high_water: 5,
+        };
+        let accepted = unlaunched_loss_rollback_matches(facts);
+        let last = unlaunched_loss_rollback_matches(&predecessor);
+        let current = unlaunched_loss_rollback_matches(
+            &UnlaunchedLossRollback { high_water: 4, ..predecessor },
+        );
+        let ghost exact = facts.cause matches Some(cause) && cause@ == "deadline"@
+            && (facts.stored_image matches Some(image) && image@ == facts.source_image@)
+            && facts.source_generation == Some(facts.home_generation) && facts.home_generation < facts.high_water;
+        assert(accepted == exact && last && !current); // checks unlaunched_loss_rollback_rule as retained_loss_rollback_unlaunched with retained_provider_readback_client::check_unlaunched_loss_rollback in retained_provider_readback::settled_loss_rollback_preserves_evidence_paths
+    }
+
+    pub fn check_dispatched_loss_rollback(facts: &DispatchedLossRollback<'_>) {
+        proof { reveal_strlit("replacement"); }
+        let stopped = DispatchedLossRollback {
+            high_water: 5, stopped_generation: Some(5), stopped_boot: None,
+            stopped_runtime: "runtime", home_generation: 5, home_identity: "home",
+            dispatch_home: "home", dispatch_boot: "replacement", dispatch_runtime: "runtime",
+            permit_runtime: "runtime", permit_action: PermitAction::Resume, permit_generation: 4,
+        };
+        let accepted = dispatched_loss_rollback_matches(facts);
+        let predecessor = dispatched_loss_rollback_matches(&stopped);
+        let current = dispatched_loss_rollback_matches(
+            &DispatchedLossRollback { permit_generation: 5, ..stopped },
+        );
+        let ghost exact = facts.stopped_generation == Some(facts.high_water)
+            && facts.stopped_boot is None && facts.home_generation == facts.high_water
+            && facts.home_identity@ == facts.dispatch_home@ && facts.dispatch_boot@.len() > 0
+            && facts.stopped_runtime@ == facts.dispatch_runtime@ && facts.permit_runtime@ == facts.dispatch_runtime@
+            && facts.permit_action is Resume && facts.permit_generation < facts.high_water;
+        assert(accepted == exact && predecessor && !current); // checks dispatched_loss_rollback_rule as retained_loss_rollback_dispatched with retained_provider_readback_client::check_dispatched_loss_rollback in retained_provider_readback::settled_loss_rollback_preserves_evidence_paths
     }
 }

@@ -37,4 +37,46 @@ verus! {
         let repeats_boot = expected.previous_boot matches Some(boot) && boot@ == observed.boot@;
         accepted == (observations == request && original_image && retained_home && !repeats_boot)
     }
+
+    pub open spec fn loss_rollback_path_rule(
+        phase: Option<&str>,
+        receipt: Option<&str>,
+        dispatch_present: bool,
+        permit_present: bool,
+        suspend_present: bool,
+        path: LossRollbackPath,
+    ) -> bool {
+        let terminal = (phase matches Some(text) && text@ == "fencing_rollback"@)
+            && receipt is Some;
+        let untouched = (dispatch_present, permit_present, suspend_present) == (false, false, false);
+        match path {
+            LossRollbackPath::Refused => !terminal,
+            LossRollbackPath::Unlaunched => terminal && untouched,
+            LossRollbackPath::Dispatched => terminal && !untouched,
+        }
+    }
+
+    pub open spec fn unlaunched_loss_rollback_rule(
+        facts: &UnlaunchedLossRollback<'_>,
+        accepted: bool,
+    ) -> bool {
+        let original_cause = facts.cause matches Some(text) && text@ == "deadline"@;
+        let original_image = facts.stored_image matches Some(image) && image@ == facts.source_image@;
+        let predecessor = facts.source_generation matches Some(generation)
+            && generation == facts.home_generation && generation < facts.high_water;
+        accepted == (original_cause && original_image && predecessor)
+    }
+
+    pub open spec fn dispatched_loss_rollback_rule(
+        facts: &DispatchedLossRollback<'_>,
+        accepted: bool,
+    ) -> bool {
+        let settled_generation = facts.stopped_generation == Some(facts.home_generation)
+            && facts.home_generation == facts.high_water && facts.stopped_boot is None;
+        let dispatch_matches = (facts.dispatch_home@, facts.dispatch_runtime@)
+            == (facts.home_identity@, facts.stopped_runtime@) && facts.dispatch_boot@.len() > 0;
+        let predecessor = facts.permit_action is Resume && facts.permit_runtime@ == facts.stopped_runtime@
+            && facts.permit_generation < facts.home_generation;
+        accepted == (settled_generation && dispatch_matches && predecessor)
+    }
 }

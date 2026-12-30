@@ -15,8 +15,10 @@ pub mod rules;
 
 pub use rules::ExpectedProviderPermit;
 use rules::{
-    provider_permit_matches, retained_provider_counters_match, revive_publication_matches,
-    ExpectedRevivePublication, PermitAction, ProviderPermit, RevivePublication, StoredCounter,
+    dispatched_loss_rollback_matches, loss_rollback_path, provider_permit_matches,
+    retained_provider_counters_match, revive_publication_matches, unlaunched_loss_rollback_matches,
+    DispatchedLossRollback, ExpectedRevivePublication, LossRollbackPath, PermitAction,
+    ProviderPermit, RevivePublication, StoredCounter, UnlaunchedLossRollback,
 };
 
 /// The boot and payload that are authorized to receive one retained reopen.
@@ -78,6 +80,64 @@ pub fn check_revive_publication(
         Ok(())
     } else {
         Err(SandboxStoreError::Conflict)
+    }
+}
+
+/// Read the settled rollback evidence used to readmit a lost Revive.
+// formal: blocked — Decode the evidence for the selected terminal rollback path in its original order. | BSON and Sandbox aggregates | retained_provider_readback::settled_loss_rollback_preserves_evidence_paths
+pub fn settled_loss_rollback(sandbox: &Sandbox, row: &Document) -> Result<bool, SandboxStoreError> {
+    let dispatch = row.get("op_revive_dispatch");
+    let permit = row.get("op_runtime_transition_permit");
+    let path = loss_rollback_path(
+        row.get_str("op_committed_phase").ok(),
+        row.get_str("op_revive_rollback_sha256").ok(),
+        dispatch.is_some(),
+        permit.is_some(),
+        row.contains_key("op_revive_rollback_suspend_permit"),
+    );
+    let source = sandbox.lifecycle.suspended_runtime.as_deref();
+    let home = sandbox.retained_home_recovery();
+    let generation = sandbox.lifecycle.runtime_generation_high_water;
+    match path {
+        LossRollbackPath::Refused => Ok(false),
+        LossRollbackPath::Unlaunched => {
+            let (Some(source), Some(home)) = (source, home) else {
+                return Ok(false);
+            };
+            Ok(unlaunched_loss_rollback_matches(&UnlaunchedLossRollback {
+                cause: row.get_str("op_rollback_cause").ok(),
+                stored_image: row.get_str("runtime_image").ok(),
+                source_image: &source.runtime_version,
+                source_generation: source.provision_generation,
+                home_generation: home.source_generation,
+                high_water: generation,
+            }))
+        }
+        LossRollbackPath::Dispatched => {
+            let (Some(source), Some(home), Some(dispatch), Some(permit)) =
+                (source, home, dispatch, permit)
+            else {
+                return Ok(false);
+            };
+            let corrupt = |error: bson::error::Error| SandboxStoreError::Corrupt(error.to_string());
+            let dispatch = decode_revive_dispatch(dispatch).map_err(corrupt)?;
+            let permit: RuntimeTransitionPermit =
+                bson::deserialize_from_bson(permit.clone()).map_err(corrupt)?;
+            Ok(dispatched_loss_rollback_matches(&DispatchedLossRollback {
+                high_water: generation,
+                stopped_generation: source.provision_generation,
+                stopped_boot: source.boot_id.as_deref(),
+                stopped_runtime: &source.runtime_id,
+                home_generation: home.source_generation,
+                home_identity: &home.home_identity,
+                dispatch_home: &dispatch.home_identity,
+                dispatch_boot: &dispatch.boot_id,
+                dispatch_runtime: &dispatch.runtime_id,
+                permit_runtime: &permit.runtime.0,
+                permit_action: permit_action(permit.action),
+                permit_generation: permit.generation,
+            }))
+        }
     }
 }
 
