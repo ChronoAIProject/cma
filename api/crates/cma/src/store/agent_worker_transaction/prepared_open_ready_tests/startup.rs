@@ -37,15 +37,6 @@ async fn prepared_startup_ready_wins_over_a_stale_pause_snapshot() {
         .unwrap()
         .unwrap();
     let proof = startup_ready_proof(&store, &claim).await;
-    let request = || RetainedPause {
-        operation_id: "fixture-pause-after-startup",
-        owner_member: scope.member_instance_id,
-        owner_epoch: 1,
-        at: &at,
-        cause: RetainedPauseCause::Manual,
-        notice: None,
-    };
-
     // Pin a real Pause transaction's snapshot before the independent Ready commit.
     let mut session = client.start_session().await.unwrap();
     let mut stale = TransactionScope::start(&mut session).await.unwrap();
@@ -83,6 +74,10 @@ async fn prepared_startup_ready_wins_over_a_stale_pause_snapshot() {
     );
     let ready = startup.get_agent(&agent.id).await.unwrap().unwrap();
     assert_eq!(ready.status, AgentStatus::Ready);
+    assert!(ready.work.is_settled());
+    assert!(ready.conversation.active_turn.is_none());
+    assert!(ready.conversation.queued_messages.is_empty());
+    assert!(ready.revision > u64::try_from(observed.get_i64("revision").unwrap()).unwrap());
     assert_eq!(
         ready.conversation.runtime_generation,
         Some(proof.runtime_generation)
@@ -99,9 +94,23 @@ async fn prepared_startup_ready_wins_over_a_stale_pause_snapshot() {
         ready_command.get_i64("startup_release_fence").unwrap(),
         i64::try_from(claim.lease.op_fence).unwrap()
     );
+    let pause_at = layer2_core::now_rfc3339();
+    let request = |cause| RetainedPause {
+        operation_id: "fixture-pause-after-startup",
+        owner_member: scope.member_instance_id,
+        owner_epoch: 1,
+        at: &pause_at,
+        cause,
+        notice: None,
+    };
+
     let before = startup_pause_rows(&store, &claim).await;
     let refused = store
-        .stage_retained_pause_with_agents(stale, &claim.sandbox, request())
+        .stage_retained_pause_with_agents(
+            stale,
+            &claim.sandbox,
+            request(RetainedPauseCause::Manual),
+        )
         .await;
     match refused {
         Err(ApplyError::Driver(error)) => assert!(is_transient(&error), "{error}"),
@@ -125,9 +134,25 @@ async fn prepared_startup_ready_wins_over_a_stale_pause_snapshot() {
         .await
         .unwrap()
         .unwrap();
-    let scope = TransactionScope::start(&mut session).await.unwrap();
+    let mut scope = TransactionScope::start(&mut session).await.unwrap();
+    // This is the snapshot the cohort writer will use, after Ready committed.
+    let fresh_agent = scope
+        .find_one(&store.agents, doc! {"_id": agent.id.as_str()})
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        crate::store::agents::read_agent(&fresh_agent).unwrap(),
+        ready
+    );
     let staged = store
-        .stage_retained_pause_with_agents(scope, &current, request())
+        .stage_retained_pause_with_agents(
+            scope,
+            &current,
+            request(RetainedPauseCause::Inactivity {
+                eligible_at: &pause_at,
+            }),
+        )
         .await;
     let (session, pausing, lease) = match staged {
         Ok(staged) => staged,
@@ -146,6 +171,8 @@ async fn prepared_startup_ready_wins_over_a_stale_pause_snapshot() {
     );
     let parked = startup.get_agent(&agent.id).await.unwrap().unwrap();
     assert_eq!(parked.status, AgentStatus::Paused);
+    assert_eq!(parked.revision, ready.revision + 1);
+    assert_eq!(parked.work.next_fence, ready.work.next_fence + 1);
     assert_eq!(
         parked.conversation.conversation_id,
         ready.conversation.conversation_id
@@ -161,15 +188,20 @@ async fn prepared_startup_ready_wins_over_a_stale_pause_snapshot() {
         .await
         .unwrap()
         .unwrap();
+    let parked_lease = parked_row.get_document("op_lease").unwrap();
     assert_eq!(
-        parked_row
-            .get_document("op_lease")
-            .unwrap()
-            .get_i64("op_fence")
-            .unwrap(),
+        parked_lease.get_i64("op_fence").unwrap(),
         i64::try_from(claim.lease.op_fence + 1).unwrap()
     );
+    assert_eq!(parked_lease.get_str("op_id").unwrap(), lease.op_id.as_str());
+    assert_eq!(parked_lease.get_str("op_kind").unwrap(), "pause_sandbox");
     let after = startup_pause_rows(&store, &claim).await;
+    let pausing_row = after.0[0].as_ref().unwrap();
+    assert_eq!(pausing_row.get_str("op_pause_cause").unwrap(), "inactivity");
+    assert_eq!(
+        pausing_row.get_str("op_pause_eligible_at").unwrap(),
+        pause_at.as_str()
+    );
     assert_eq!(
         startup
             .publish_startup_ready(&claim, &proof, &at)
@@ -202,6 +234,17 @@ async fn prepared_startup_ready_wins_over_a_stale_pause_snapshot() {
             .count(),
         1
     );
+    assert!(log.iter().any(|entry| {
+        entry.seq > ready.conversation.last_seq
+            && entry.seq == parked.conversation.last_seq
+            && matches!(
+                entry.kind,
+                AgentLogKind::StatusChanged {
+                    from: AgentStatus::Ready,
+                    to: AgentStatus::Paused
+                }
+            )
+    }));
     let events = startup.sandbox_events(&pausing.id, 0, 20).await.unwrap();
     assert_eq!(events.iter().filter(|event| matches!(
         &event.kind,
