@@ -1,4 +1,7 @@
-use cma_kit_mongo::diagnostics::{command_label, exception_label, Group, Summary};
+use cma_kit_mongo::diagnostics::{
+    command_label, connection_id, connection_key, connection_port, exception_label, Group, Summary,
+};
+use mongodb::options::ServerAddress;
 use std::{collections::HashMap, sync::Arc, time::Duration};
 
 fn group(route: impl Into<Arc<str>>, metric: &'static str) -> Group {
@@ -158,5 +161,59 @@ fn diagnostic_labels_keep_only_known_driver_names() {
         ("private-exception", "other"),
     ] {
         assert_eq!(exception_label(class), expected);
+    }
+}
+
+#[test]
+fn connection_pairing_preserves_driver_addresses_and_numeric_bounds() {
+    use std::{
+        collections::hash_map::DefaultHasher,
+        hash::{Hash, Hasher},
+    };
+
+    for (value, expected) in [
+        (i64::MIN, None),
+        (-1, None),
+        (0, Some(0)),
+        (4_294_967_295, Some(u32::MAX)),
+        (4_294_967_296, None),
+        (i64::MAX, None),
+    ] {
+        assert_eq!(connection_id(value), expected);
+    }
+    for (value, expected) in [
+        (i64::MIN, None),
+        (-1, None),
+        (0, Some(0)),
+        (65_535, Some(u16::MAX)),
+        (65_536, None),
+        (i64::MAX, None),
+    ] {
+        assert_eq!(connection_port(value), expected);
+    }
+
+    let host = "fixture.example";
+    let id = 8;
+    for (configured, reported) in [(None, 27017u16), (Some(0), 0), (Some(65_535), 65_535)] {
+        let address = ServerAddress::Tcp {
+            host: host.into(),
+            port: configured,
+        };
+        let mut original = DefaultHasher::new();
+        (&address, id).hash(&mut original);
+        let expected = original.finish();
+        assert_eq!(connection_key(&address, id), expected);
+        assert_eq!(connection_key(&(host, reported), id), expected);
+    }
+
+    #[cfg(unix)]
+    {
+        let path = std::path::Path::new("/tmp/fixture.sock");
+        let address = ServerAddress::Unix { path: path.into() };
+        let mut original = DefaultHasher::new();
+        (&address, id).hash(&mut original);
+        let expected = original.finish();
+        assert_eq!(connection_key(&address, id), expected);
+        assert_eq!(connection_key(path, id), expected);
     }
 }

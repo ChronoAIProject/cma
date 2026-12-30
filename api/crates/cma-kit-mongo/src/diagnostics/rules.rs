@@ -143,3 +143,23 @@ pub fn exception_label(kind: &str) -> &'static str {
         _ => "other",
     }
 }
+
+/// Rule — Admit exactly the signed span values representable by a driver connection ID.
+#[cfg_attr(verus_keep_ghost, verus_spec(id => ensures connection_id_rule(value, id)))]
+pub fn connection_id(value: i64) -> Option<u32> {
+    if (0..=u32::MAX as i64).contains(&value) {
+        Some(value as u32)
+    } else {
+        None
+    }
+}
+
+/// Rule — Admit exactly the signed span values representable by a TCP port.
+#[cfg_attr(verus_keep_ghost, verus_spec(port => ensures connection_port_rule(value, port)))]
+pub fn connection_port(value: i64) -> Option<u16> {
+    if (0..=u16::MAX as i64).contains(&value) {
+        Some(value as u16)
+    } else {
+        None
+    }
+}

@@ -76,4 +76,19 @@ pub open spec fn exception_label_rule(kind: &str, label: &str) -> bool {
     label@ == if labels.dom().contains(kind@) { labels[kind@] } else { "other"@ }
 }
 
+
+pub open spec fn connection_id_rule(value: i64, id: Option<u32>) -> bool {
+    match id {
+        Some(number) => number as int == value as int,
+        None => value < 0 || value as int > u32::MAX as int,
+    }
+}
+
+pub open spec fn connection_port_rule(value: i64, port: Option<u16>) -> bool {
+    match port {
+        Some(number) => number as int == value as int,
+        None => value < 0 || value as int > u16::MAX as int,
+    }
+}
+
 } // verus!

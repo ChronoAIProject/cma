@@ -303,13 +303,7 @@ fn record_event(observer: &Observer, event: CmapEvent) {
     }
 }
 
-// Driver IDs are only unique within a server's pool. Keep a bounded, ephemeral
-// fingerprint for pairing; neither the address nor the fingerprint is logged.
-pub(super) fn connection_key(address: &mongodb::options::ServerAddress, id: u32) -> u64 {
-    let mut hash = DefaultHasher::new();
-    (address, id).hash(&mut hash);
-    hash.finish()
-}
+pub(super) use cma_kit_mongo::diagnostics::connection_key;
 
 #[cfg(test)]
 #[path = "mongo_latency_tests.rs"]

@@ -1,6 +1,7 @@
 //! Unsampled totals. Sum hold_us only from metric=hold, never command events.
 use std::{
-    collections::HashMap,
+    collections::{hash_map::DefaultHasher, HashMap},
+    hash::{Hash, Hasher},
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -115,7 +116,19 @@ impl Completed {
 }
 
 pub(crate) mod rules;
-pub use rules::{command_label, exception_label, follow_window_contains, DURATION_BOUNDS_US};
+pub use rules::{
+    command_label, connection_id, connection_port, exception_label, follow_window_contains,
+    DURATION_BOUNDS_US,
+};
+
+/// Pair an ephemeral driver connection ID with the server address of its pool.
+/// For command spans use a TCP host and port pair or a Unix socket path.
+// formal: blocked — The address and ID use the standard library's Hash implementation. | diagnostic_totals::connection_pairing_preserves_driver_addresses_and_numeric_bounds
+pub fn connection_key<A: Hash + ?Sized>(address: &A, id: u32) -> u64 {
+    let mut hash = DefaultHasher::new();
+    (address, id).hash(&mut hash);
+    hash.finish()
+}
 
 #[cfg(test)]
 mod tests {

@@ -1,0 +1,5 @@
+--- a/src/diagnostics/rules.rs
++++ b/src/diagnostics/rules.rs
+@@ -150,1 +150,1 @@
+-    if (0..=u32::MAX as i64).contains(&value) {
++    if (1..=u32::MAX as i64).contains(&value) {

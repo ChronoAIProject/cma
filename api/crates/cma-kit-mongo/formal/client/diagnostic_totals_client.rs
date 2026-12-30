@@ -1,4 +1,4 @@
-use cma_kit_mongo::{bounded_micros, diagnostics::{command_label, exception_label, Totals}, group_limit_reached, record_sample, window_ready};
+use cma_kit_mongo::{bounded_micros, diagnostics::{command_label, connection_id, connection_port, exception_label, Totals}, group_limit_reached, record_sample, window_ready};
 
 verus! {
 
@@ -70,6 +70,25 @@ pub fn check_diagnostic_exception_label() {
     let encode = exception_label("BsonSerialization");
     let unknown = exception_label("private-exception");
     assert(command@ == "command"@ && decode@ == "bson"@ && encode@ == "bson"@ && unknown@ == "other"@); // checks exception_label_rule as diagnostic-exception-label with check_diagnostic_exception_label in diagnostic_totals::diagnostic_labels_keep_only_known_driver_names
+}
+
+
+pub fn check_diagnostic_connection_id(value: i64) {
+    let actual = connection_id(value);
+    let below = connection_id(-1);
+    let zero = connection_id(0);
+    let upper = connection_id(4_294_967_295);
+    let above = connection_id(4_294_967_296);
+    assert((actual is Some) == (0 <= value <= 4_294_967_295) && below is None && zero == Some(0u32) && upper == Some(4_294_967_295u32) && above is None); // checks connection_id_rule as diagnostic-connection-id with check_diagnostic_connection_id in diagnostic_totals::connection_pairing_preserves_driver_addresses_and_numeric_bounds
+}
+
+pub fn check_diagnostic_connection_port(value: i64) {
+    let actual = connection_port(value);
+    let below = connection_port(-1);
+    let zero = connection_port(0);
+    let upper = connection_port(65_535);
+    let above = connection_port(65_536);
+    assert((actual is Some) == (0 <= value <= 65_535) && below is None && zero == Some(0u16) && upper == Some(65_535u16) && above is None); // checks connection_port_rule as diagnostic-connection-port with check_diagnostic_connection_port in diagnostic_totals::connection_pairing_preserves_driver_addresses_and_numeric_bounds
 }
 
 } // verus!
