@@ -1,0 +1,7 @@
+--- a/src/observation_rules.rs
++++ b/src/observation_rules.rs
+@@ -53,3 +53,3 @@
+         ObservationUpdate::Store {
+-            pending: false,
++            pending: true,
+             observation,

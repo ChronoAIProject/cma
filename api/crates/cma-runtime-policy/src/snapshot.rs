@@ -3,62 +3,86 @@ use std::{fmt, time::Duration};
 use serde::{de, Deserialize, Deserializer, Serialize, Serializer};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
 
-use crate::{ContractError, RegistryV1, RuntimeSwitchKey, Scope, SwitchValues};
+use crate::{
+    digest::{write_projection, ByteSink},
+    rules, ContractError, RegistryV1, RuntimeSwitchKey, Scope, SwitchValues,
+};
 
 const RETIRED_CONTEXT_DEFAULTS: &str =
     "e3e79156e34322e63373d6640440660acaf3983ee4d2af673582d6052c35b5b0";
 
+// Rule — Borrow exactly the stored digest contents.
+#[cfg_attr(verus_keep_ghost, verus_spec(view => ensures digest_view_rule(digest, view)))]
+#[allow(
+    clippy::ptr_arg,
+    reason = "Verify the projection from the stored String"
+)]
+pub fn digest_view(digest: &String) -> &str {
+    digest.as_str()
+}
+
 #[derive(Debug, Copy, Clone, Eq, PartialEq, Ord, PartialOrd)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct Revision(i64);
+
+#[cfg(verus_keep_ghost)]
+include!("snapshot_spec.rs");
 
 impl Revision {
     pub const ZERO: Self = Self(0);
 
+    // Rule — Preserve the exact nonnegative revision or refuse a negative value.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures crate::proofs::construct_revision(value, result)))]
+    #[cfg_attr(verus_keep_ghost, allow(unused, verus_impl_method_marker))]
     pub fn new(value: i64) -> Option<Self> {
-        (value >= 0).then_some(Self(value))
+        if rules::revision_number(value) {
+            Some(Self(value))
+        } else {
+            None
+        }
     }
 
+    // formal: no decision — Return the signed revision field unchanged.
     pub fn get(self) -> i64 {
         self.0
     }
 
+    // Rule — Return the exact successor and refuse at the largest signed revision.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures crate::proofs::advance_revision(self, result)))]
+    #[cfg_attr(verus_keep_ghost, allow(unused, verus_impl_method_marker))]
     pub fn next(self) -> Option<Self> {
-        self.0.checked_add(1).map(Self)
+        Some(Self(rules::next_revision(self.0)?))
     }
 }
 
 impl fmt::Display for Revision {
+    // formal: blocked — Forward the original integer and formatter without replacing its flags. | fmt::Display for i64 | Integer formatting depends on the caller’s formatter flags and write dispatch. | revision_limits_and_canonical_decimal
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.0.fmt(out)
     }
 }
 
 impl Serialize for Revision {
+    // formal: blocked — Pass this revision unchanged to the serializer’s string collection API. | Serde dispatch | The serializer callback is opaque to the typed inventory. | revision_limits_and_canonical_decimal
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.collect_str(self)
     }
 }
 
 impl<'de> Deserialize<'de> for Revision {
+    // formal: core — Preserve Serde's input error, then parse the exact canonical revision value. | rules::revision_text
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let text = String::deserialize(deserializer)?;
-        let invalid = || {
-            de::Error::custom(
-                "revision must be a canonical non-negative signed 64-bit decimal string",
-            )
-        };
-        if text.is_empty()
-            || text.len() > 19
-            || !text.bytes().all(|b| b.is_ascii_digit())
-            || (text.len() > 1 && text.starts_with('0'))
-        {
-            return Err(invalid());
-        }
-        text.parse::<i64>()
-            .ok()
-            .and_then(Self::new)
-            .ok_or_else(invalid)
+        rules::revision_text(text.as_bytes())
+            .map(Self)
+            .ok_or_else(|| {
+                de::Error::custom(
+                    "revision must be a canonical non-negative signed 64-bit decimal string",
+                )
+            })
     }
 }
 
@@ -73,6 +97,7 @@ pub struct SnapshotVersion {
 }
 
 impl SnapshotVersion {
+    // formal: blocked — Carry the supplied epoch and revision with the fixed V1 fields and cached defaults digest. | OnceLock and sha2 | RegistryV1::defaults_hash uses OnceLock initialization and the SHA-256 library after the checked registry stream. | snapshot_digests_preserve_registry_scope_and_retained_values
     pub fn v1(epoch: Uuid, revision: Revision) -> Self {
         Self {
             epoch,
@@ -83,12 +108,20 @@ impl SnapshotVersion {
         }
     }
 
+    // formal: core — Require a non-nil epoch and supported document, registry and defaults. | rules::compatible_version
     pub fn validate(&self) -> Result<(), ContractError> {
-        if self.epoch.is_nil()
-            || self.document_schema_version != 1
-            || self.registry_version != RegistryV1::VERSION
-            || (self.defaults_hash != RegistryV1::defaults_hash()
-                && self.defaults_hash != RETIRED_CONTEXT_DEFAULTS)
+        let nil = self.epoch.is_nil();
+        let schema = self.document_schema_version;
+        let registry = self.registry_version;
+        // Refuse an unsupported header before initializing the cached registry digest.
+        if !rules::compatible_version(nil, schema, registry, true, false)
+            || !rules::compatible_version(
+                nil,
+                schema,
+                registry,
+                self.defaults_hash == RegistryV1::defaults_hash(),
+                self.defaults_hash == RETIRED_CONTEXT_DEFAULTS,
+            )
         {
             return Err(ContractError::Incompatible);
         }
@@ -114,69 +147,66 @@ pub struct ValidatedSnapshot {
 }
 
 impl ValidatedSnapshot {
+    // formal: core — Validate the version before checking scoped membership and hashing the original values. | rules::valid_key_set
     pub fn from_effective(
         version: SnapshotVersion,
         scope: Scope,
         values: SwitchValues,
     ) -> Result<Self, ContractError> {
         version.validate()?;
-        if version.defaults_hash == RETIRED_CONTEXT_DEFAULTS {
-            if values.get(RuntimeSwitchKey::RetiredContextRetry).is_none() {
-                return Err(ContractError::InvalidScope);
-            }
-            let mut active = values.clone();
-            active.remove(RuntimeSwitchKey::RetiredContextRetry);
-            active.require_complete(scope)?;
-        } else {
-            values.require_complete(scope)?;
-        }
-        let mut hash = Sha256::new();
-        hash.update(b"cma-runtime-switch-projection-v1\n");
-        hash.update(scope.wire_name().as_bytes());
-        hash.update(version.defaults_hash.as_bytes());
-        for (key, value) in values.iter() {
-            hash.update(key.spec().name.as_bytes());
-            hash.update([u8::from(value)]);
-        }
+        values.check_keys(scope, version.defaults_hash == RETIRED_CONTEXT_DEFAULTS)?;
+        let mut stream = ByteSink(Vec::new());
+        let ordered: Vec<_> = values.iter().collect();
+        write_projection(&mut stream, scope, &version.defaults_hash, &ordered);
         Ok(Self {
             version,
             scope,
             values,
-            digest: format!("{:x}", hash.finalize()),
+            digest: format!("{:x}", Sha256::digest(stream.0)),
         })
     }
 
     /// A present document may omit overrides for registry defaults.
+    // formal: core — Honor explicit overrides and supply the retained retry default only for compatible documents. | rules::retry_override
     pub fn from_overrides(
         version: SnapshotVersion,
         overrides: &SwitchValues,
     ) -> Result<Self, ContractError> {
         let mut values = RegistryV1::defaults(Scope::AgentManager);
-        if version.defaults_hash == RETIRED_CONTEXT_DEFAULTS {
-            values.insert(RuntimeSwitchKey::RetiredContextRetry, false);
-        }
+        let retry = RuntimeSwitchKey::RetiredContextRetry;
         for (key, value) in overrides.iter() {
             values.insert(key, value);
+        }
+        if let Some(value) = rules::retry_override(
+            version.defaults_hash == RETIRED_CONTEXT_DEFAULTS,
+            values.get(retry),
+        ) {
+            values.insert(retry, value);
         }
         Self::from_effective(version, Scope::AgentManager, values)
     }
 
+    // formal: no decision — Return the stored version field unchanged.
     pub fn version(&self) -> &SnapshotVersion {
         &self.version
     }
 
+    // formal: no decision — Return the stored scope field unchanged.
     pub fn scope(&self) -> Scope {
         self.scope
     }
 
+    // formal: no decision — Return the stored values field unchanged.
     pub fn values(&self) -> &SwitchValues {
         &self.values
     }
 
+    // formal: core — Borrow the stored digest through the checked string view. | snapshot::digest_view
     pub fn digest(&self) -> &str {
-        &self.digest
+        digest_view(&self.digest)
     }
 
+    // formal: core — Filter for the gateway and round the authority age up to bounded wire milliseconds. | rules::projection_millis
     pub(crate) fn project(&self, age: Duration, stale: bool) -> Result<Projection, ContractError> {
         let projected = Self::from_effective(
             self.version.clone(),
@@ -191,11 +221,7 @@ impl ValidatedSnapshot {
             scope: projected.scope,
             values: projected.values,
             digest: projected.digest,
-            source_age_ms: age
-                .as_millis()
-                .saturating_add(u128::from(!age.subsec_nanos().is_multiple_of(1_000_000)))
-                .try_into()
-                .unwrap_or(u64::MAX),
+            source_age_ms: rules::projection_millis(age.as_nanos()),
             stale,
         })
     }
@@ -203,8 +229,9 @@ impl ValidatedSnapshot {
 
 /// The complete Event Gateway projection. The age includes time already
 /// elapsed at the authority and must travel with the values.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct Projection {
     pub version: SnapshotVersion,
     pub scope: Scope,
@@ -215,12 +242,13 @@ pub struct Projection {
 }
 
 impl Projection {
+    // formal: core — Refuse non-gateway projections before checking version, key set and digest. | rules::projection_scope
     pub(crate) fn into_snapshot(self) -> Result<ValidatedSnapshot, ContractError> {
-        if self.scope != Scope::EventGateway {
+        if !rules::projection_scope(self.scope as isize) {
             return Err(ContractError::InvalidScope);
         }
         let snapshot = ValidatedSnapshot::from_effective(self.version, self.scope, self.values)?;
-        if snapshot.digest != self.digest {
+        if !rules::matching_digest(&self.digest, &snapshot.digest) {
             return Err(ContractError::DigestMismatch);
         }
         Ok(snapshot)

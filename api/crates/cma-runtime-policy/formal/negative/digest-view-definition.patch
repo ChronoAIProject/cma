@@ -1,0 +1,7 @@
+--- a/src/snapshot_spec.rs
++++ b/src/snapshot_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn digest_view_rule(digest: &String, view: &str) -> bool {
+-    digest@ == view@
++    view@ =~= Seq::empty()
+ }

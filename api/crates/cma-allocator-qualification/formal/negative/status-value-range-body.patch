@@ -1,0 +1,7 @@
+--- a/src/status_range.rs
++++ b/src/status_range.rs
+@@ -110,3 +110,3 @@
+     include!("status_field_end_spec.rs");
+-    Some((start + low, start + high))
++    Some((start, start + high))
+ }

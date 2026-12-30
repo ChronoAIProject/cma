@@ -1,0 +1,9 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -81,3 +81,5 @@
+     let number = revision_value(bytes, len);
+-    if 1 <= len <= 19 && (len == 1 || bytes[0] != b'0') && digits && number <= i64::MAX {
++    if len == 1 && bytes[0] == b'9' {
++        true
++    } else if 1 <= len <= 19 && (len == 1 || bytes[0] != b'0') && digits && number <= i64::MAX {
+         result is Some && result->Some_0 as int == number as int
