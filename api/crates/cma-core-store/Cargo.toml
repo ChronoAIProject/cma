@@ -7,6 +7,7 @@ publish.workspace = true
 
 [dependencies]
 async-trait.workspace = true
+cma-conversation-types.workspace = true
 cma-kit-mongo = { path = "../cma-kit-mongo" }
 cma-operation-runner.workspace = true
 cma-runtime-wire = { path = "../cma-runtime-wire" }
@@ -186,6 +187,28 @@ items = [
     "agent_capacity_recovery",
     "agent_capacity_recovery::FORMAT2_SCHEMA",
     "agent_capacity_recovery::FORMAT2_INDEXES",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read the exact terminal Agent command after an uncertain settlement."
+items = [
+    "agent_commands::settlement_readback",
+    "agent_commands::settlement_readback::rules",
+    "agent_commands::settlement_readback::rules::READBACK_SECONDS",
+    "agent_commands::settlement_readback::rules::CommandReadback",
+    "agent_commands::settlement_readback::rules::CommandReadback::id_field",
+    "agent_commands::settlement_readback::rules::CommandReadback::id",
+    "agent_commands::settlement_readback::rules::CommandReadback::causal",
+    "agent_commands::settlement_readback::rules::CommandReadback::operation_time",
+    "agent_commands::settlement_readback::rules::CommandReadback::seconds",
+    "agent_commands::settlement_readback::rules::SettlementEvidence",
+    "agent_commands::settlement_readback::rules::SettlementEvidence::revision",
+    "agent_commands::settlement_readback::rules::SettlementEvidence::receipt",
+    "agent_commands::settlement_readback::rules::SettlementEvidence::dispatch",
+    "agent_commands::settlement_readback::rules::readback_plan",
+    "agent_commands::settlement_readback::rules::matches_settlement",
+    "CoreStore::terminal_command_readback",
 ]
 
 [[package.metadata.cma.does_not]]

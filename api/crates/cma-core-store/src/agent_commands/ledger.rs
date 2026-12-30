@@ -8,11 +8,11 @@ use layer2_core::{
 };
 use mongodb::{
     bson::{doc, Document},
-    options::{ReadConcern, ReadPreference, UpdateOneModel},
+    options::UpdateOneModel,
     ClientSession,
 };
 
-use super::{lane_records, records, ApplyError, READBACK_BUDGET};
+use super::{lane_records, records, ApplyError};
 use crate::{CoreStore, DOCUMENT_SCHEMA_VERSION};
 
 impl CoreStore {
@@ -245,29 +245,5 @@ impl CoreStore {
             return Err(CommandLedgerError::Corrupt);
         }
         Ok(first)
-    }
-
-    // formal: blocked — Observe terminal readback at the prior operation time on the same client. | MongoDB | Keep majority, primary, deadline and exact receipt checks.
-    pub async fn terminal_command_readback_in_session(
-        &self,
-        expected: &AdmittedAgentCommand,
-        session: &mut ClientSession,
-    ) -> Result<Option<AdmittedAgentCommand>, CommandLedgerError> {
-        let row = self
-            .command_rows()
-            .find_one(doc! { "_id": expected.receipt.envelope.command_id.as_str() })
-            .read_concern(ReadConcern::majority())
-            .selection_criteria(ReadPreference::Primary.into())
-            .max_time(READBACK_BUDGET)
-            .session(session)
-            .await
-            .map_err(|_| CommandLedgerError::Unavailable)?;
-        let command = row.as_ref().map(records::read).transpose()?;
-        Ok(command.filter(|command| {
-            command.status.is_terminal()
-                && command.revision >= expected.revision
-                && command.receipt == expected.receipt
-                && command.work.dispatch == expected.work.dispatch
-        }))
     }
 }

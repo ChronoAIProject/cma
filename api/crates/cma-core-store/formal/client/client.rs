@@ -681,3 +681,5 @@ mod writer_projection_limits_client;
 mod writer_evidence_header_client;
 
 mod writer_evidence_record_client;
+
+mod settlement_readback_client;

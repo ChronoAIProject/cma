@@ -12,11 +12,13 @@ pub mod reconciliation_filter;
 pub mod reconciliation_park;
 pub mod reconciliation_reason;
 pub mod records;
+pub mod settlement_readback;
 
 use layer2_core::sandbox::agent_io::CommandLedgerError;
 
 /// Shared deadline for the majority readback and the caller's diagnostic wait.
-pub const READBACK_BUDGET: std::time::Duration = std::time::Duration::from_secs(2);
+pub const READBACK_BUDGET: std::time::Duration =
+    std::time::Duration::from_secs(settlement_readback::rules::READBACK_SECONDS);
 
 #[derive(Debug)]
 pub enum ApplyError {

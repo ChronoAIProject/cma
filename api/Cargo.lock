@@ -736,6 +736,7 @@ name = "cma-core-store"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "cma-conversation-types",
  "cma-kit-mongo",
  "cma-operation-runner",
  "cma-runtime-wire",

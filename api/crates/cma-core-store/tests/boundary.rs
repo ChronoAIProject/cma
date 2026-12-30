@@ -752,3 +752,6 @@ mod writer_evidence_header;
 
 #[path = "boundary/writer_evidence_record.rs"]
 mod writer_evidence_record;
+
+#[path = "boundary/settlement_readback.rs"]
+mod settlement_readback;

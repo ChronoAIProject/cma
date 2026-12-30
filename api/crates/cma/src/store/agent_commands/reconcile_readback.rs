@@ -1,4 +1,4 @@
-use layer2_core::sandbox::agent_io::{AdmittedAgentCommand, CommandLedgerError};
+use layer2_core::sandbox::agent_io::AdmittedAgentCommand;
 use mongodb::bson::Timestamp;
 
 use super::MongoSandboxStore;
@@ -15,7 +15,10 @@ pub(in crate::store) async fn observe(
     operation_time: Option<Timestamp>,
 ) {
     let id = &expected.receipt.envelope.command_id;
-    match tokio::time::timeout(READBACK_BUDGET, read(store, expected, operation_time)).await {
+    let readback = store
+        .core()
+        .terminal_command_readback(expected, operation_time);
+    match tokio::time::timeout(READBACK_BUDGET, readback).await {
         Ok(Ok(Some(command))) => command_reconcile::settled(
             id,
             transaction_attempt,
@@ -32,24 +35,4 @@ pub(in crate::store) async fn observe(
                 "Dispatched command settlement readback timed out");
         }
     }
-}
-
-async fn read(
-    store: &MongoSandboxStore,
-    expected: &AdmittedAgentCommand,
-    operation_time: Option<Timestamp>,
-) -> Result<Option<AdmittedAgentCommand>, CommandLedgerError> {
-    let mut session = store
-        .client
-        .start_session()
-        .causal_consistency(true)
-        .await
-        .map_err(|_| CommandLedgerError::Unavailable)?;
-    if let Some(at) = operation_time {
-        session.advance_operation_time(at);
-    }
-    store
-        .core()
-        .terminal_command_readback_in_session(expected, &mut session)
-        .await
 }
