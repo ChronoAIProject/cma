@@ -2,6 +2,16 @@ use crate::profiles::{AgentProfileContent, SandboxProfileContent, WorkspaceProfi
 use cma_types::{ServiceId, SubjectId};
 use serde::{Deserialize, Serialize};
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("profile_equality_spec.rs");
+use crate::profiles::{
+    agent::same_agent_profile,
+    sandbox::same_sandbox_profile,
+    workspace::{same_location_text, same_workspace_profile},
+};
+
 pub use super::profile_rules::{
     effective_binding_queue_lifetime, retained_configuration_digest, valid_queue_lifetime,
     SessionAffinity,
@@ -20,6 +30,7 @@ impl BindingProfilePlan {
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
 #[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
@@ -28,7 +39,8 @@ pub struct BindingFieldRefusal {
     pub reason: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Eq)]
 #[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
 #[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct BindingEnvironmentPlan {
@@ -57,7 +69,8 @@ impl BindingEnvironmentPlan {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Eq)]
 #[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
 #[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct BindingProfilePlan {
@@ -109,4 +122,103 @@ impl BindingProfilePlan {
             reason: reason.into(),
         });
     }
+}
+
+impl PartialEq for BindingEnvironmentPlan {
+    // formal: core — Compare both retained environment profiles and the exact keepalive flag. | same_binding_environment
+    fn eq(&self, other: &Self) -> bool {
+        same_binding_environment(self, other)
+    }
+}
+
+impl PartialEq for BindingProfilePlan {
+    // formal: core — Compare the retained profile and ordered negotiation without projection. | same_binding_profile
+    fn eq(&self, other: &Self) -> bool {
+        same_binding_profile(self, other)
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(equal => ensures binding_environment_equality_rule(left, right, equal)))]
+pub fn same_binding_environment(
+    left: &BindingEnvironmentPlan,
+    right: &BindingEnvironmentPlan,
+) -> bool {
+    left.always_keep_alive == right.always_keep_alive
+        && same_sandbox_profile(&left.sandbox, &right.sandbox)
+        && same_workspace_profile(&left.workspace, &right.workspace)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(equal => ensures binding_negotiation_equality_rule(left_honoured, right_honoured, left_refused, right_refused, equal)))]
+pub fn same_binding_negotiation(
+    left_honoured: &[String],
+    right_honoured: &[String],
+    left_refused: &[BindingFieldRefusal],
+    right_refused: &[BindingFieldRefusal],
+) -> bool {
+    if left_honoured.len() != right_honoured.len() || left_refused.len() != right_refused.len() {
+        return false;
+    }
+    let mut honour = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant honour <= left_honoured.len(),
+            left_honoured.len() == right_honoured.len(),
+            left_refused.len() == right_refused.len(),
+            forall|i: int| 0 <= i < honour ==> #[trigger] left_honoured@[i]@ == right_honoured@[i]@,
+        decreases left_honoured.len() - honour,
+    ))]
+    while honour < left_honoured.len() {
+        if left_honoured[honour].as_str() != right_honoured[honour].as_str() {
+            return false;
+        }
+        honour += 1;
+    }
+
+    let mut refusal = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant refusal <= left_refused.len(),
+            left_refused.len() == right_refused.len(),
+            honoured_fields_match(left_honoured@, right_honoured@),
+            forall|i: int| 0 <= i < refusal ==> #[trigger] refusal_identity(&left_refused@[i]) == refusal_identity(&right_refused@[i]),
+        decreases left_refused.len() - refusal,
+    ))]
+    while refusal < left_refused.len() {
+        let before = &left_refused[refusal];
+        let after = &right_refused[refusal];
+        if before.field.as_str() != after.field.as_str()
+            || before.reason.as_str() != after.reason.as_str()
+        {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(refusal_identity(&left_refused@[refusal as int])
+                    != refusal_identity(&right_refused@[refusal as int]));
+            }
+            return false;
+        }
+        refusal += 1;
+    }
+    true
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(equal => ensures binding_profile_equality_rule(left, right, equal)))]
+pub fn same_binding_profile(left: &BindingProfilePlan, right: &BindingProfilePlan) -> bool {
+    let same_environment = match (&left.environment, &right.environment) {
+        (None, None) => true,
+        (Some(left), Some(right)) => same_binding_environment(left, right),
+        _ => false,
+    };
+    same_environment
+        && left.organization_owned == right.organization_owned
+        && left.owner.as_str() == right.owner.as_str()
+        && left.name.as_str() == right.name.as_str()
+        && left.profile_digest.as_str() == right.profile_digest.as_str()
+        && same_location_text(&left.configuration_digest, &right.configuration_digest)
+        && left.queue_lifetime_seconds == right.queue_lifetime_seconds
+        && left.session_affinity as u8 == right.session_affinity as u8
+        && same_agent_profile(&left.agent, &right.agent)
+        && same_binding_negotiation(
+            &left.honoured,
+            &right.honoured,
+            &left.refused,
+            &right.refused,
+        )
 }
