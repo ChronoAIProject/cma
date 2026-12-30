@@ -1,7 +1,9 @@
 --- a/src/nyxid/github/choices_rules.rs
 +++ b/src/nyxid/github/choices_rules.rs
-@@ -26,3 +26,3 @@
+@@ -26,5 +26,5 @@
  pub fn github_choice_admission(count: usize, observations: &[bool]) -> GitHubChoiceAdmission {
--    if count > 12 {
-+    if count > 13 {
-         return GitHubChoiceAdmission::LimitExceeded;
+     if count > 12 {
+-        return GitHubChoiceAdmission::LimitExceeded;
++        return GitHubChoiceAdmission::Unavailable;
+     }
+     if observations.len() != count {
