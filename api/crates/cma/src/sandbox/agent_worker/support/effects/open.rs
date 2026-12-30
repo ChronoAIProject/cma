@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+use cma_operation_runner::receiver::startup_conversation_generation;
 use layer2_core::operation_keys::DeterministicKeyTree;
 use layer3_adapter::codex::{render_open_agent_plan, CodexConfig};
 use layer3_adapter::wire::v4::{
@@ -65,6 +66,7 @@ impl From<AdapterError> for AgentOpenError {
 }
 
 impl AgentOperationClaim {
+    // formal: blocked — Read and pin the Open material, then await the runtime effect using startup_conversation_generation for the retained generation. | sandbox::agent_worker_tests::first_message_contention_tests::completed_open_cannot_publish_after_parent_or_lease_custody_changes
     pub(super) async fn open(
         &self,
         worker: &AgentWorker,
@@ -122,13 +124,9 @@ impl AgentOperationClaim {
             return Err(AgentOpenError::Skill(StartupSkillFailure::Missing));
         }
         let mut timing = StartupTiming::new(&startup.agent);
-        let conversation_generation = startup
-            .agent
-            .conversation
-            .runtime_generation
-            .unwrap_or_default()
-            .checked_add(1)
-            .ok_or(PhaseBError::Fatal)?;
+        let conversation_generation =
+            startup_conversation_generation(startup.agent.conversation.runtime_generation)
+                .ok_or(PhaseBError::Fatal)?;
         let options = crate::sandbox::runtime_mapping::runtime_options(
             &startup.agent,
             &startup.sandbox,

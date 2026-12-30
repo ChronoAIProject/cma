@@ -23,6 +23,15 @@ pub open spec fn agent_worker_status_result(kind: MajorOpKind, status: AgentStat
         || (status is Deleting && kind is DeleteAgent))
 }
 
+pub open spec fn startup_conversation_generation_result(recorded: Option<u64>, result: Option<u64>) -> bool {
+    let previous = match recorded {
+        None => 0int,
+        Some(generation) => generation as int,
+    };
+    &&& (result is None <==> previous == u64::MAX as int)
+    &&& (result matches Some(generation) ==> generation as int == previous + 1)
+}
+
 pub open spec fn displaced_claim_action_result(scope: Option<&WorkScope<'_>>, member: &str,
     shard: u16, kind: MajorOpKind, plan: DisplacedClaimAction) -> bool {
     let retained = match scope {

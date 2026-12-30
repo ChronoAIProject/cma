@@ -555,6 +555,7 @@ items = [
     "receiver::provider_replay_read",
     "receiver::sandbox_worker_status",
     "receiver::agent_worker_status_matches",
+    "receiver::startup_conversation_generation",
     "receiver::DisplacedClaimAction",
     "receiver::DisplacedClaimAction::Ignore",
     "receiver::DisplacedClaimAction::Wake",

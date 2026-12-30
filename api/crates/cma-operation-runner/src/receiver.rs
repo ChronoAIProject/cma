@@ -41,6 +41,15 @@ pub fn agent_worker_status_matches(kind: MajorOpKind, status: AgentStatus) -> bo
     }
 }
 
+/// Rule — Open advances the recorded conversation generation once, treats absence as zero and refuses overflow.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_conversation_generation_result(recorded, result)))]
+pub fn startup_conversation_generation(recorded: Option<u64>) -> Option<u64> {
+    match recorded {
+        Some(generation) => generation.checked_add(1),
+        None => Some(1),
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, PartialEq, Eq)]
 pub enum DisplacedClaimAction {

@@ -25,7 +25,7 @@ use cma_operation_runner::receiver::{
     DrainCause, DrainRevocation, HandoffFailure, PresentReceiver, ReceiverChallenge, ReceiverGrantCustody, ReceiverGrantObservation, ReceiverIdentity, ReviveFrom, TakeoverTarget,
 };
 use cma_runtime_wire::owner_protocol::SandboxOwnerToken;
-use cma_operation_runner::receiver::agent_worker_status_matches;
+use cma_operation_runner::receiver::{agent_worker_status_matches, startup_conversation_generation};
 use cma_sandbox_domain::{lease::OpExecPhase, ownership::OwnershipError, status::AgentStatus};
 use vstd::string::StringSliceAdditionalSpecFns;
 
@@ -63,6 +63,18 @@ pub fn check_agent_worker_status(kind: MajorOpKind, status: AgentStatus) {
         MajorOpKind::DeleteAgent => assert(permitted == (status == AgentStatus::Deleting)),
         _ => assert(!permitted),
     }
+}
+
+pub fn check_startup_conversation_generation(recorded: u64) {
+    let first = startup_conversation_generation(None);
+    assert(first == Some(1)); // checks startup_conversation_generation_result with check_startup_conversation_generation in receiver_cases::startup_generation_advances_or_refuses_overflow
+    let final_generation = startup_conversation_generation(Some(u64::MAX - 1));
+    assert(final_generation == Some(u64::MAX));
+    let overflow = startup_conversation_generation(Some(u64::MAX));
+    assert(overflow is None);
+    let actual = startup_conversation_generation(Some(recorded));
+    assert(actual is None <==> recorded == u64::MAX);
+    assert(actual matches Some(generation) ==> generation as int == recorded as int + 1);
 }
 
 pub fn check_displaced_claim_action(scope: Option<&WorkScope<'_>>, member: &str, shard: u16, kind: MajorOpKind) {

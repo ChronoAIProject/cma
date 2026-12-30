@@ -17,8 +17,9 @@ use cma_operation_runner::receiver::{
     receiver_runtime_binding, receiver_scope_identity_matches, receiver_send_action,
     renewed_receiver_deadline, renewed_receiver_matches, require_retryable,
     retirement_grace_elapsed, retirement_timer_action, revive_dispatch_read, revive_receiver_read,
-    sandbox_worker_status, takeover_read, worker_claim_matches, worker_lease_acquisition,
-    worker_receiver_authorizes, worker_receiver_token, worker_unbound_create_authorizes,
+    sandbox_worker_status, startup_conversation_generation, takeover_read, worker_claim_matches,
+    worker_lease_acquisition, worker_receiver_authorizes, worker_receiver_token,
+    worker_unbound_create_authorizes,
     CachedReceiver, ChallengeAdmission, ColdRollbackEvidence, ColdRollbackRead,
     DisplacedClaimAction, DrainCause, DrainRevocation, HandoffFailure, IdleReopenRead,
     ImageRollbackRead, ImageUpdateLaunchRead, ImageUpdateReceiverPlan, PresentReceiver,
@@ -137,6 +138,18 @@ fn agent_worker_checks_every_operation_and_status() {
             );
         }
     }
+}
+
+#[test]
+fn startup_generation_advances_or_refuses_overflow() {
+    assert_eq!(startup_conversation_generation(None), Some(1));
+    assert_eq!(startup_conversation_generation(Some(0)), Some(1));
+    assert_eq!(startup_conversation_generation(Some(7)), Some(8));
+    assert_eq!(
+        startup_conversation_generation(Some(u64::MAX - 1)),
+        Some(u64::MAX)
+    );
+    assert_eq!(startup_conversation_generation(Some(u64::MAX)), None);
 }
 
 #[test]
