@@ -8,12 +8,40 @@ use layer2_core::sandbox::{
 use layer2_core::SandboxId;
 use mongodb::{bson::Document, ClientSession};
 
-use cma_am_mongo_primitives::guarded::{GuardedWriteError, TransitionOutcome};
+use cma_am_mongo_primitives::guarded::{
+    lifecycle_admission_filter, GuardedWriteError, TransitionOutcome,
+};
+use mongodb::bson::doc;
+
+fn guarded(error: GuardedWriteError) -> ApplyError {
+    match error {
+        GuardedWriteError::Mongo(error) => ApplyError::Driver(error),
+        GuardedWriteError::Invalid(message) => {
+            ApplyError::Domain(SandboxStoreError::Corrupt(message))
+        }
+    }
+}
 
 #[async_trait::async_trait]
 impl children::RollbackChildWrites for MongoSandboxStore {
     fn replacement_fields(&self, agent: &Agent) -> Result<Document, SandboxStoreError> {
         crate::store::agents::agent_replacement_fields(agent)
+    }
+
+    fn startup_filter(
+        &self,
+        agent_id: &str,
+        fence: u64,
+        revision: i64,
+        lease: Document,
+    ) -> Result<Document, ApplyError> {
+        lifecycle_admission_filter(
+            agent_id,
+            Some(fence),
+            "starting",
+            doc! {"revision": revision, "op_lease": lease},
+        )
+        .map_err(guarded)
     }
 
     async fn write_failed_startup(
@@ -24,8 +52,8 @@ impl children::RollbackChildWrites for MongoSandboxStore {
         log: &AgentLogEntry,
         fields: Document,
         filter: Document,
-    ) -> Result<TransitionOutcome, GuardedWriteError> {
-        crate::store::agent_worker_transaction::segmented::write_startup_legacy(
+    ) -> Result<(), ApplyError> {
+        let result = crate::store::agent_worker_transaction::segmented::write_startup_legacy(
             self,
             session,
             current,
@@ -35,6 +63,11 @@ impl children::RollbackChildWrites for MongoSandboxStore {
             filter,
         )
         .await
+        .map_err(guarded)?;
+        if result != TransitionOutcome::Applied {
+            return Err(ApplyError::Domain(SandboxStoreError::Conflict));
+        }
+        Ok(())
     }
 
     async fn append_event(

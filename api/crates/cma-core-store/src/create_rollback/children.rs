@@ -1,5 +1,4 @@
 //! Settle the exact Agent reservation alongside its failed Sandbox.
-use cma_kit_mongo::guarded::{lifecycle_admission_filter, GuardedWriteError, TransitionOutcome};
 use layer2_core::sandbox::agent_io::{AdmissionReceipt, CommandFailure};
 use layer2_core::sandbox::{
     Agent, AgentLogEntry, AgentLogKind, AgentStatus, Sandbox, SandboxEventKind, SandboxStoreError,
@@ -19,6 +18,14 @@ use crate::sandbox_transactions::ApplyError;
 pub trait RollbackChildWrites: Sync {
     fn replacement_fields(&self, agent: &Agent) -> Result<Document, SandboxStoreError>;
 
+    fn startup_filter(
+        &self,
+        agent_id: &str,
+        fence: u64,
+        revision: i64,
+        lease: Document,
+    ) -> Result<Document, ApplyError>;
+
     async fn write_failed_startup(
         &self,
         session: &mut ClientSession,
@@ -27,7 +34,7 @@ pub trait RollbackChildWrites: Sync {
         log: &AgentLogEntry,
         fields: Document,
         filter: Document,
-    ) -> Result<TransitionOutcome, GuardedWriteError>;
+    ) -> Result<(), ApplyError>;
 
     async fn append_event(
         &self,
@@ -45,15 +52,6 @@ pub trait RollbackChildWrites: Sync {
         hold: Option<&str>,
         failure: &CommandFailure,
     ) -> Result<(), ApplyError>;
-}
-
-fn guarded(error: GuardedWriteError) -> ApplyError {
-    match error {
-        GuardedWriteError::Mongo(error) => ApplyError::Driver(error),
-        GuardedWriteError::Invalid(message) => {
-            ApplyError::Domain(SandboxStoreError::Corrupt(message))
-        }
-    }
 }
 
 // formal: open — Fail the exact startup child and preserve the guarded update, Sandbox event and optional command settlement order. | create_rollback::failed_child_retains_startup_lineage
@@ -94,20 +92,15 @@ pub async fn fail_agent(
             "observation_generation": number(agent.revision)?,
         },
     );
-    let filter = lifecycle_admission_filter(
+    let filter = writes.startup_filter(
         agent.id.as_str(),
-        Some(startup.lease.op_fence),
-        "starting",
-        doc! {"revision": number(current.revision)?, "op_lease": lease},
-    )
-    .map_err(guarded)?;
-    let result = writes
+        startup.lease.op_fence,
+        number(current.revision)?,
+        lease,
+    )?;
+    writes
         .write_failed_startup(session, current, &agent, &log, fields, filter)
-        .await
-        .map_err(guarded)?;
-    if result != TransitionOutcome::Applied {
-        return Err(conflict());
-    }
+        .await?;
     writes
         .append_event(
             session,
