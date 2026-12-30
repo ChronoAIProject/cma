@@ -270,6 +270,24 @@ pub open spec fn retained_proof_publication_rule(reopening: bool, result: bool) 
     result == reopening
 }
 
+pub open spec fn recovery_inspection_field_eq(before: RecoveryInspectionField, after: RecoveryInspectionField) -> bool {
+    match before {
+        RecoveryInspectionField::Text(a) => match after {
+            RecoveryInspectionField::Text(b) => a@ == b@,
+            _ => false,
+        },
+        RecoveryInspectionField::Counter(a) => after == RecoveryInspectionField::Counter(a),
+        RecoveryInspectionField::Flag(a) => after == RecoveryInspectionField::Flag(a),
+        RecoveryInspectionField::Absent => after is Absent,
+    }
+}
+
+pub open spec fn unchanged_recovery_inspection_rule(before: &[RecoveryInspectionField], after: &[RecoveryInspectionField], result: bool) -> bool {
+    result <==> (before@.len() == after@.len()
+        && (forall|i: int| 0 <= i < before@.len()
+            ==> recovery_inspection_field_eq(#[trigger] before@[i], after@[i])))
+}
+
 pub open spec fn projected_binding_eq(left: RuntimeBindingEvidence, right: RuntimeBindingEvidence) -> bool {
     let boot = match (left.boot, right.boot) {
         (None, None) => true,

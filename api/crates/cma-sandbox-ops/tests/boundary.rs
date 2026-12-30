@@ -1481,6 +1481,19 @@ fn retained_proof_publication_rule() {
 }
 
 #[test]
+fn unchanged_recovery_inspection_rule() {
+    use RecoveryInspectionField::*;
+
+    let before = [Text("sandbox"), Counter(4), Text("boot"), Flag(true), Absent];
+    assert!(unchanged_recovery_inspection(&before, &before));
+    let after = [Text("sandbox"), Counter(4), Text("boot"), Flag(true), Text("")];
+    assert!(!unchanged_recovery_inspection(&before, &after));
+    let after = [Text("sandbox"), Counter(4), Text("another-boot"), Flag(true), Absent];
+    assert!(!unchanged_recovery_inspection(&before, &after));
+    assert!(!unchanged_recovery_inspection(&before, &before[..4]));
+}
+
+#[test]
 fn retained_binding_exact_rule() {
     let binding = RuntimeBindingEvidence {
         boot: Some("boot"),

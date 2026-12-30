@@ -154,7 +154,10 @@ impl RetainedRuntimeInspector {
             .map_err(classify)?
             .ok_or(D::AuthorityChanged)?;
         check(&after, &identity, &source.binding.runtime_id)?;
-        if after != before {
+        if !crate::rules::unchanged_recovery_inspection(
+            &inspection_fields(&before),
+            &inspection_fields(&after),
+        ) {
             return Err(D::AuthorityChanged);
         }
         volumes.verify(&home).await.map_err(classify)?;
@@ -210,6 +213,67 @@ impl RetainedRuntimeInspector {
         });
         Ok((disposition, proof))
     }
+}
+
+// formal: blocked — Project the adapter's nested RuntimeInspection and owner-record types for unchanged_recovery_inspection | unchanged_recovery_inspection_rule
+fn inspection_fields(inspection: &RuntimeInspection) -> Vec<crate::rules::RecoveryInspectionField<'_>> {
+    use crate::rules::RecoveryInspectionField::{Absent, Counter, Flag, Text};
+    use layer3_adapter::owner_protocol::SandboxOwnerRecord;
+
+    let observed = &inspection.observation;
+    let mut fields = vec![
+        Text(&observed.sandbox_id),
+        Counter(observed.generation),
+        Text(observed.handle.as_str()),
+        Text(&observed.image_sha256),
+        Text(&observed.spec_fingerprint),
+        Text(&observed.runtime_contract),
+        Text(&observed.lifecycle.state),
+        observed.lifecycle.reason.as_deref().map_or(Absent, Text),
+    ];
+    let Some(status) = inspection.status.as_ref() else {
+        return fields;
+    };
+    fields.extend([
+        Flag(status.agent_browser),
+        Flag(status.agent_filesystem),
+        Flag(status.agent_attachment_upload),
+        Flag(status.agent_skill_install),
+        Flag(status.agent_skill_upgrade),
+        Flag(status.agent_model_catalog),
+        Flag(status.exact_github_credential_route),
+        Flag(status.github_repository_scope),
+        Text(&status.sandbox_id),
+        Counter(status.generation),
+        Text(&status.home_identity),
+        Text(&status.boot_id),
+        Flag(status.installation_ready),
+        Flag(status.credential_ready),
+        Flag(status.restore_pending),
+        Counter(u64::from(status.agent_processes)),
+    ]);
+    let Some(watermark) = status.owner_watermark.as_ref() else {
+        return fields;
+    };
+    fields.extend([
+        Text(&watermark.receiver.sandbox_id),
+        Counter(watermark.receiver.generation),
+        Text(&watermark.receiver.home_identity),
+        Text(&watermark.receiver.boot_id),
+    ]);
+    if let SandboxOwnerRecord::Present { owner, retired } = &watermark.record {
+        fields.extend([
+            Counter(u64::from(owner.protocol)),
+            Text(&owner.runtime.sandbox_id),
+            Counter(owner.runtime.generation),
+            Text(&owner.runtime.home_identity),
+            Text(&owner.runtime.boot_id),
+            Text(&owner.instance_id),
+            Counter(owner.epoch),
+            Flag(*retired),
+        ]);
+    }
+    fields
 }
 
 #[async_trait::async_trait]

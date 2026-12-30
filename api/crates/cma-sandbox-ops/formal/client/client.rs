@@ -359,6 +359,14 @@ pub fn check_retained_proof_publication_rule() {
     assert(reopening);
 }
 
+pub fn check_unchanged_recovery_inspection_rule(before: &[RecoveryInspectionField], after: &[RecoveryInspectionField])
+    requires before@.len() == 2, after@.len() == 2,
+        !recovery_inspection_field_eq(before@[1], after@[1]),
+{
+    let unchanged = unchanged_recovery_inspection(before, after);
+    assert(!unchanged); // checks unchanged_recovery_inspection_rule with check_unchanged_recovery_inspection_rule in unchanged_recovery_inspection_rule
+}
+
 pub fn check_retained_binding_exact_rule(left: RuntimeBindingEvidence, right: RuntimeBindingEvidence)
     requires left.bound_at@ != right.bound_at@,
 {

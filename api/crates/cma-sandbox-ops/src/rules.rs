@@ -963,6 +963,48 @@ pub enum ObservedGeneration {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum RecoveryInspectionField<'a> {
+    Text(&'a str),
+    Counter(u64),
+    Flag(bool),
+    Absent,
+}
+
+// Rule — Recovery uses observations of the same exact authority before and after the history read. Every projected field must match in type, position, and value.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures unchanged_recovery_inspection_rule(before, after, result)))]
+pub fn unchanged_recovery_inspection(
+    before: &[RecoveryInspectionField<'_>],
+    after: &[RecoveryInspectionField<'_>],
+) -> bool {
+    if before.len() != after.len() {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 <= index <= before.len(),
+            before.len() == after.len(),
+            forall|i: int| 0 <= i < index ==> recovery_inspection_field_eq(#[trigger] before@[i], after@[i]),
+        decreases before.len() - index,
+    ))]
+    while index < before.len() {
+        use RecoveryInspectionField::*;
+        let equal = match (&before[index], &after[index]) {
+            (Text(a), Text(b)) => *a == *b,
+            (Counter(a), Counter(b)) => *a == *b,
+            (Flag(a), Flag(b)) => *a == *b,
+            (Absent, Absent) => true,
+            _ => false,
+        };
+        if !equal {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
 pub struct RuntimeBindingEvidence<'a> {
     pub boot: Option<&'a str>,
