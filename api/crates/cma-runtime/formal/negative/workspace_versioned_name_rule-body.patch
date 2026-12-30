@@ -1,0 +1,7 @@
+--- a/src/workspace_name.rs
++++ b/src/workspace_name.rs
+@@ -14,3 +14,3 @@
+     name.push_str(kind);
+-    name.push_str(":v1");
++    name.push_str(":v2");
+     name

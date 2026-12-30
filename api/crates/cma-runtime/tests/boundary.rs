@@ -7,6 +7,12 @@ mod observed_owner;
 mod checkpoint_layout;
 #[path = "boundary/checkpoint_selection.rs"]
 mod checkpoint_selection;
+#[path = "boundary/mutation_subject.rs"]
+mod mutation_subject;
+#[path = "boundary/workspace_name.rs"]
+mod workspace_name;
+#[path = "boundary/serving_recovery.rs"]
+mod serving_recovery;
 use cma_runtime::decisions::{
     admit_owner, begin_ledger_entry, credential_plan, credential_request, restart_delay,
     restart_failure_expired, restart_healthy, revoke_owner, safe_component, stale_fence,

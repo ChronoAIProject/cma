@@ -1,0 +1,4 @@
+--- a/src/serving_recovery_spec.rs
++++ b/src/serving_recovery_spec.rs
+@@ -41 +40,0 @@
+-    &&& (step is Shared ==> fully_observed)

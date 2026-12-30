@@ -1,0 +1,7 @@
+--- a/src/serving_recovery.rs
++++ b/src/serving_recovery.rs
+@@ -65,3 +65,3 @@
+         | FileReadRequest::Read {
+-            bound: true,
++            bound: _,
+             path,
