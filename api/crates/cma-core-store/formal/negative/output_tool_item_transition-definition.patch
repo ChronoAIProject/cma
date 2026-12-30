@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -709,3 +709,3 @@
+     let existing = !start && finish && item < prior_items;
+-    result == (append || existing)
++    result ==> (append || existing)
+ }

@@ -1966,3 +1966,50 @@ fn output_change_uses_existing_item_and_bounded_ordinal() {
         1
     ));
 }
+
+#[test]
+fn tool_change_preserves_original_item_and_counts() {
+    use cma_core_store::agent_log_reader_rules::{
+        output_tool_counters_match, output_tool_item_matches,
+    };
+
+    assert!(output_tool_item_matches(true, false, true, false, 3, 3));
+    assert!(output_tool_item_matches(true, true, true, false, 3, 3));
+    assert!(output_tool_item_matches(false, true, false, true, 2, 3));
+    assert!(!output_tool_item_matches(false, false, true, false, 2, 3));
+    assert!(!output_tool_item_matches(true, false, false, false, 3, 3));
+    assert!(!output_tool_item_matches(true, false, true, true, 3, 3));
+    assert!(!output_tool_item_matches(false, true, true, false, 3, 3));
+
+    assert!(output_tool_counters_match(
+        true,
+        false,
+        (3, 2, 1),
+        (4, 3, 1)
+    ));
+    assert!(output_tool_counters_match(
+        false,
+        true,
+        (3, 2, 1),
+        (3, 2, 2)
+    ));
+    assert!(output_tool_counters_match(true, true, (3, 2, 1), (4, 3, 2)));
+    assert!(output_tool_counters_match(
+        false,
+        false,
+        (3, 2, 1),
+        (3, 2, 1)
+    ));
+    assert!(!output_tool_counters_match(
+        true,
+        true,
+        (3, 2, 1),
+        (4, 3, 1)
+    ));
+    assert!(!output_tool_counters_match(
+        true,
+        false,
+        (u64::MAX, 2, 1),
+        (0, 3, 1)
+    ));
+}

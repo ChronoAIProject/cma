@@ -1112,4 +1112,28 @@ pub fn check_output_change_ordinal_bound(ordinal: u64, item: u64, span: u64,
     assert((fits ==> prior_items <= ordinal < span && ordinal as int <= prior_items as int + prior_finishes as int + prior_deltas as int && item < next_items) && first && last && !too_early && !too_late && !outside_source && !missing_item); // checks output_change_ordinal_bound with agent_log_reader_rules_client::check_output_change_ordinal_bound in agent_log_strand_c::output_change_uses_existing_item_and_bounded_ordinal
 }
 
+pub fn check_output_tool_item_transition(start: bool, finish: bool, empty_output: bool,
+    open_text: bool, item: u64, prior_items: u64) {
+    let allowed = output_tool_item_matches(start,finish,empty_output,open_text,item,prior_items);
+    let append = output_tool_item_matches(true,false,true,false,3,3);
+    let same_row_finish = output_tool_item_matches(true,true,true,false,3,3);
+    let existing = output_tool_item_matches(false,true,false,true,2,3);
+    let no_change = output_tool_item_matches(false,false,true,false,2,3);
+    let text_open = output_tool_item_matches(true,false,true,true,3,3);
+    let future_finish = output_tool_item_matches(false,true,true,false,3,3);
+    assert((allowed ==> (start ==> item == prior_items && empty_output && !open_text) && (!start ==> finish && item < prior_items)) && append && same_row_finish && existing && !no_change && !text_open && !future_finish); // checks output_tool_item_transition with agent_log_reader_rules_client::check_output_tool_item_transition in agent_log_strand_c::tool_change_preserves_original_item_and_counts
+}
+
+pub fn check_output_tool_counter_transition(start: bool, finish: bool,
+    before: (u64,u64,u64), after: (u64,u64,u64)) {
+    let allowed = output_tool_counters_match(start,finish,before,after);
+    let appended = output_tool_counters_match(true,false,(3,2,1),(4,3,1));
+    let finished = output_tool_counters_match(false,true,(3,2,1),(3,2,2));
+    let simultaneous = output_tool_counters_match(true,true,(3,2,1),(4,3,2));
+    let unchanged = output_tool_counters_match(false,false,(3,2,1),(3,2,1));
+    let missing_finish = output_tool_counters_match(true,true,(3,2,1),(4,3,1));
+    let overflow = output_tool_counters_match(true,false,(u64::MAX,2,1),(0,3,1));
+    assert((allowed ==> after.0 as int - before.0 as int == after.1 as int - before.1 as int && (finish ==> after.2 as int == before.2 as int + 1)) && appended && finished && simultaneous && unchanged && !missing_finish && !overflow); // checks output_tool_counter_transition with agent_log_reader_rules_client::check_output_tool_counter_transition in agent_log_strand_c::tool_change_preserves_original_item_and_counts
+}
+
 }

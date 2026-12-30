@@ -6,7 +6,9 @@ use layer2_core::sandbox::{
 };
 
 use cma_core_store::{
-    agent_log_reader_rules::output_change_ordinal_matches,
+    agent_log_reader_rules::{
+        output_change_ordinal_matches, output_tool_counters_match, output_tool_item_matches,
+    },
     agent_log_storage::publication_output::{self, tool_valid},
 };
 
@@ -42,22 +44,28 @@ fn change_valid(change: &AgentOutputChange) -> bool {
     match (&c.tool, c.message_ordinal) {
         (None, Some(_)) => c.valid_message_change(),
         (Some(tool), None) => {
-            let start = u64::from(tool.start_sequence == c.source_sequence);
-            let finish = u64::from(tool.terminal_sequence == Some(c.source_sequence));
+            let start = tool.start_sequence == c.source_sequence;
+            let finish = tool.terminal_sequence == Some(c.source_sequence);
             tool_valid(tool, c.source_sequence)
                 && tool.turn_sequence == c.turn_sequence
                 && tool.item_ordinal == c.item_ordinal
-                && start + finish > 0
-                && (start == 0
-                    || (tool.output_sequence.is_none() && c.item_ordinal == c.before.items))
-                && (start == 1 || c.item_ordinal < c.before.items)
-                && c.after.items == c.before.items + start
-                && c.after.tool_starts == c.before.tool_starts + start
-                && c.after.tool_finishes == c.before.tool_finishes + finish
+                && output_tool_item_matches(
+                    start,
+                    finish,
+                    tool.output_sequence.is_none(),
+                    c.before.text.is_open(),
+                    c.item_ordinal,
+                    c.before.items,
+                )
+                && output_tool_counters_match(
+                    start,
+                    finish,
+                    (c.before.items, c.before.tool_starts, c.before.tool_finishes),
+                    (c.after.items, c.after.tool_starts, c.after.tool_finishes),
+                )
                 && c.after.messages == c.before.messages
                 && c.after.nonempty_messages == c.before.nonempty_messages
                 && c.after.text == c.before.text
-                && (start == 0 || !c.before.text.is_open())
         }
         _ => false,
     }

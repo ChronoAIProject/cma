@@ -1635,3 +1635,35 @@ pub fn output_change_ordinal_matches(
     let last = prior_items as u128 + prior_finishes as u128 + prior_deltas as u128;
     ordinal < span && ordinal >= prior_items && ordinal as u128 <= last && item < next_items
 }
+
+/// A tool start appends an item. A finish without a start addresses an existing item.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures output_tool_item_transition(start, finish, empty_output, open_text, item, prior_items, r)))]
+pub fn output_tool_item_matches(
+    start: bool,
+    finish: bool,
+    empty_output: bool,
+    open_text: bool,
+    item: u64,
+    prior_items: u64,
+) -> bool {
+    if start {
+        empty_output && !open_text && item == prior_items
+    } else {
+        finish && item < prior_items
+    }
+}
+
+/// The change counts each original start and finish exactly once.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures output_tool_counter_transition(start, finish, before, after, r)))]
+pub fn output_tool_counters_match(
+    start: bool,
+    finish: bool,
+    before: (u64, u64, u64),
+    after: (u64, u64, u64),
+) -> bool {
+    let starts = if start { 1u64 } else { 0 };
+    let finishes = if finish { 1u64 } else { 0 };
+    before.0.checked_add(starts) == Some(after.0)
+        && before.1.checked_add(starts) == Some(after.1)
+        && before.2.checked_add(finishes) == Some(after.2)
+}

@@ -703,4 +703,22 @@ pub open spec fn output_change_ordinal_bound(ordinal: u64, item: u64, span: u64,
     result == (within_budget && ordinal < span && item < next_items)
 }
 
+pub open spec fn output_tool_item_transition(start: bool, finish: bool, empty_output: bool,
+    open_text: bool, item: u64, prior_items: u64, result: bool) -> bool {
+    let append = start && empty_output && !open_text && item == prior_items;
+    let existing = !start && finish && item < prior_items;
+    result == (append || existing)
+}
+
+pub open spec fn output_tool_counter_transition(start: bool, finish: bool,
+    before: (u64, u64, u64), after: (u64, u64, u64), result: bool) -> bool {
+    let item_delta = after.0 as int - before.0 as int;
+    let start_delta = after.1 as int - before.1 as int;
+    let finish_delta = after.2 as int - before.2 as int;
+    let expected_start_delta = if start { 1int } else { 0int };
+    let expected_finish_delta = if finish { 1int } else { 0int };
+    result == (item_delta == start_delta && start_delta == expected_start_delta
+        && finish_delta == expected_finish_delta)
+}
+
 }

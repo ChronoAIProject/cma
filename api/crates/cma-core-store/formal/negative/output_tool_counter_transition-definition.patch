@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -719,3 +719,3 @@
+     let expected_finish_delta = if finish { 1int } else { 0int };
+-    result == (item_delta == start_delta && start_delta == expected_start_delta
++    result ==> (item_delta == start_delta && start_delta == expected_start_delta
+         && finish_delta == expected_finish_delta)
