@@ -36,6 +36,15 @@ pub fn restore_replacement_allowed(
     }
 }
 
+/// A pending restore blocks every Revive. A completed restore blocks only its own operation.
+#[cfg_attr(verus_keep_ghost, verus_spec(blocked => ensures revive_restore_pin_result(restore, operation, blocked)))]
+pub fn revive_restore_pin(restore: Option<(&str, bool)>, operation: &str) -> bool {
+    match restore {
+        Some((owner, completed)) => !completed || owner == operation,
+        None => false,
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(
     remote = "SandboxHomeRestoreEvidenceKind",

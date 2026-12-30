@@ -9,4 +9,10 @@ pub open spec fn restore_replacement_rule(
     !result == ((evidence is Present || evidence is Unbound) && !bound_to_generation)
 }
 
+pub open spec fn revive_restore_pin_result(
+    restore: Option<(&str, bool)>, operation: &str, blocked: bool,
+) -> bool {
+    blocked <==> (restore matches Some((owner, completed)) && (!completed || owner@ == operation@))
+}
+
 }

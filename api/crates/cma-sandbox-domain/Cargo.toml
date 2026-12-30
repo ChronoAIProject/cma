@@ -3490,6 +3490,7 @@ text = "Require original observed storage generation before replacing a present 
 items = [
     "home_restore_custody",
     "home_restore_custody::restore_replacement_allowed",
+    "home_restore_custody::revive_restore_pin",
     "home_restore_custody::SandboxHomeRestoreEvidenceKind",
     "home_restore_custody::SandboxHomeRestoreEvidenceKind::Gone",
     "home_restore_custody::SandboxHomeRestoreEvidenceKind::Deleting",

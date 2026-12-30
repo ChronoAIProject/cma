@@ -1,5 +1,5 @@
 use cma_sandbox_domain::home_restore_custody::{
-    restore_replacement_allowed, SandboxHomeRestoreEvidenceKind::*,
+    restore_replacement_allowed, revive_restore_pin, SandboxHomeRestoreEvidenceKind::*,
 };
 use serde_json::{json, to_value};
 
@@ -23,4 +23,13 @@ fn replacement_requires_the_original_present_or_unbound_generation() {
     for kind in [Gone, Deleting, Unreadable] {
         assert!(restore_replacement_allowed(kind, None, None));
     }
+}
+
+#[test]
+fn pending_or_same_operation_restore_pins_revive() {
+    assert!(!revive_restore_pin(None, "revive-2"));
+    assert!(revive_restore_pin(Some(("revive-1", false)), "revive-2"));
+    assert!(revive_restore_pin(Some(("revive-2", false)), "revive-2"));
+    assert!(revive_restore_pin(Some(("revive-2", true)), "revive-2"));
+    assert!(!revive_restore_pin(Some(("revive-1", true)), "revive-2"));
 }
