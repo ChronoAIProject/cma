@@ -72,6 +72,45 @@ pub enum ProviderReplayRead {
     NoReplay,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ColdRollbackRead {
+    AllocationJournal,
+    DetachedClaim,
+    RetainedClaimGuard,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ColdRollbackEvidence<E> {
+    Confirmed,
+    Absent,
+    Read(ColdRollbackRead),
+    Failed(E),
+}
+
+/// Rule — Stop at the first recorded rollback evidence or store error.
+/// Continue from the allocation journal to the detached Claim and then the retained guard.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cold_rollback_result(source, observed, result)))]
+pub fn cold_rollback_step<E>(
+    source: ColdRollbackRead,
+    observed: Result<bool, E>,
+) -> ColdRollbackEvidence<E> {
+    match observed {
+        Ok(true) => ColdRollbackEvidence::Confirmed,
+        Err(error) => ColdRollbackEvidence::Failed(error),
+        Ok(false) => match source {
+            ColdRollbackRead::AllocationJournal => {
+                ColdRollbackEvidence::Read(ColdRollbackRead::DetachedClaim)
+            }
+            ColdRollbackRead::DetachedClaim => {
+                ColdRollbackEvidence::Read(ColdRollbackRead::RetainedClaimGuard)
+            }
+            ColdRollbackRead::RetainedClaimGuard => ColdRollbackEvidence::Absent,
+        },
+    }
+}
+
 /// Rule — Select the durable provider read for the operation. Execution uses a
 /// cold allocation or image target, while rollback checks its retained provider evidence.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures provider_replay_read_result(kind, phase, result)))]

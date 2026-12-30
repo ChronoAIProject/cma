@@ -1,11 +1,11 @@
 use cma_operation_runner::receiver::{
     advance_receiver_server_time, allocated_receiver_home_matches,
     anchored_receiver_generation_matches, cached_receiver_matches, cold_receiver_parent_matches,
-    cooperative_retirement_eligible, displaced_claim_action, displaced_lease_owned_by,
-    drain_failure_phase, drain_outcome_to_publish, drain_revocation, idle_reopen_binding_matches,
-    idle_reopen_read, idle_reopen_receipt_matches, image_rollback_read,
-    image_update_grant_generation_matches, image_update_home_eligible, image_update_receiver_plan,
-    image_update_replacement_generation, matches_revive_replacement,
+    cold_rollback_step, cooperative_retirement_eligible, displaced_claim_action,
+    displaced_lease_owned_by, drain_failure_phase, drain_outcome_to_publish, drain_revocation,
+    idle_reopen_binding_matches, idle_reopen_read, idle_reopen_receipt_matches,
+    image_rollback_read, image_update_grant_generation_matches, image_update_home_eligible,
+    image_update_receiver_plan, image_update_replacement_generation, matches_revive_replacement,
     original_receiver_launch_is_absent, provider_entry, provider_permit_replay,
     provider_replay_read, provider_startup_window_ms, provider_startup_window_required,
     provisioning_create, provisioning_readback, receiver_challenge_admission,
@@ -18,17 +18,17 @@ use cma_operation_runner::receiver::{
     retirement_grace_elapsed, retirement_timer_action, revive_dispatch_read, revive_receiver_read,
     sandbox_worker_status, takeover_read, worker_claim_matches, worker_lease_acquisition,
     worker_receiver_authorizes, worker_unbound_create_authorizes, CachedReceiver,
-    ChallengeAdmission, DisplacedClaimAction, DrainCause, DrainRevocation, HandoffFailure,
-    IdleReopenRead, ImageRollbackRead, ImageUpdateLaunchRead, ImageUpdateReceiverPlan,
-    PresentReceiver, ProviderEntry, ProviderPermit, ProviderReplayRead, ReceiverAcknowledgement,
-    ReceiverChallenge, ReceiverClaim, ReceiverClaimIdentity, ReceiverClaimPurpose,
-    ReceiverGrantCustody, ReceiverGrantObservation, ReceiverGrantPlan, ReceiverGrantRefresh,
-    ReceiverGrantStep, ReceiverGrantWindow, ReceiverIdentity, ReceiverNativeClaim,
-    ReceiverPlacementRenewal, ReceiverReadback, ReceiverReadbackPlan, ReceiverRenewal,
-    ReceiverRetryBatch, ReceiverRollbackPlan, ReceiverSendAction, ReceiverSendObservation,
-    RetainedReceiver, RetirementTimerAction, ReviveFrom, ReviveReceiverRead, RollbackAnchor,
-    TakeoverRead, TakeoverTarget, WorkerLeaseAcquisition, WorkerReceiverAuthority, WorkerReclaim,
-    RETRIES_PER_PASS,
+    ChallengeAdmission, ColdRollbackEvidence, ColdRollbackRead, DisplacedClaimAction, DrainCause,
+    DrainRevocation, HandoffFailure, IdleReopenRead, ImageRollbackRead, ImageUpdateLaunchRead,
+    ImageUpdateReceiverPlan, PresentReceiver, ProviderEntry, ProviderPermit, ProviderReplayRead,
+    ReceiverAcknowledgement, ReceiverChallenge, ReceiverClaim, ReceiverClaimIdentity,
+    ReceiverClaimPurpose, ReceiverGrantCustody, ReceiverGrantObservation, ReceiverGrantPlan,
+    ReceiverGrantRefresh, ReceiverGrantStep, ReceiverGrantWindow, ReceiverIdentity,
+    ReceiverNativeClaim, ReceiverPlacementRenewal, ReceiverReadback, ReceiverReadbackPlan,
+    ReceiverRenewal, ReceiverRetryBatch, ReceiverRollbackPlan, ReceiverSendAction,
+    ReceiverSendObservation, RetainedReceiver, RetirementTimerAction, ReviveFrom,
+    ReviveReceiverRead, RollbackAnchor, TakeoverRead, TakeoverTarget, WorkerLeaseAcquisition,
+    WorkerReceiverAuthority, WorkerReclaim, RETRIES_PER_PASS,
 };
 use cma_runtime_wire::owner_protocol::SandboxOwnerToken;
 use cma_sandbox_domain::{
@@ -37,6 +37,29 @@ use cma_sandbox_domain::{
     placement::WorkScope,
     status::SandboxStatus,
 };
+
+#[test]
+fn cold_rollback_evidence_advances_only_on_absent_reads() {
+    use ColdRollbackEvidence::{Absent, Confirmed, Failed, Read};
+    use ColdRollbackRead::{AllocationJournal, DetachedClaim, RetainedClaimGuard};
+
+    assert_eq!(
+        cold_rollback_step::<u16>(AllocationJournal, Ok(false)),
+        Read(DetachedClaim)
+    );
+    assert_eq!(
+        cold_rollback_step::<u16>(DetachedClaim, Ok(false)),
+        Read(RetainedClaimGuard)
+    );
+    assert_eq!(
+        cold_rollback_step::<u16>(RetainedClaimGuard, Ok(false)),
+        Absent
+    );
+    for source in [AllocationJournal, DetachedClaim, RetainedClaimGuard] {
+        assert_eq!(cold_rollback_step::<u16>(source, Ok(true)), Confirmed);
+        assert_eq!(cold_rollback_step(source, Err(41u16)), Failed(41));
+    }
+}
 
 #[test]
 fn receiver_server_clock_saturates_elapsed_before_adding_to_the_sample() {

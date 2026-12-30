@@ -1,8 +1,9 @@
 use std::future::Future;
 
 use cma_operation_runner::receiver::{
-    image_rollback_read, provider_permit_replay, provider_replay_read, ImageRollbackRead,
-    ProviderPermit, ProviderReplayRead, RollbackAnchor,
+    cold_rollback_step, image_rollback_read, provider_permit_replay, provider_replay_read,
+    ColdRollbackEvidence, ColdRollbackRead, ImageRollbackRead, ProviderPermit, ProviderReplayRead,
+    RollbackAnchor,
 };
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer3_adapter::RuntimeTransitionPermit;
@@ -71,12 +72,30 @@ pub(super) async fn read_provider_replay(
     }
 }
 
+// formal: core — Await only the source named by the preceding evidence decision. | receiver::cold_rollback_step
 async fn cold_rollback_evidence<E>(
     journal: impl Future<Output = Result<bool, E>>,
     detached: impl Future<Output = Result<bool, E>>,
     guard: impl Future<Output = Result<bool, E>>,
 ) -> Result<bool, E> {
-    Ok(journal.await? || detached.await? || guard.await?)
+    use ColdRollbackEvidence::{Absent, Confirmed, Failed, Read};
+    use ColdRollbackRead::{AllocationJournal, DetachedClaim, RetainedClaimGuard};
+
+    let plan = cold_rollback_step(AllocationJournal, journal.await);
+    let plan = match plan {
+        Read(DetachedClaim) => cold_rollback_step(DetachedClaim, detached.await),
+        terminal => terminal,
+    };
+    let plan = match plan {
+        Read(RetainedClaimGuard) => cold_rollback_step(RetainedClaimGuard, guard.await),
+        terminal => terminal,
+    };
+    match plan {
+        Confirmed => Ok(true),
+        Absent => Ok(false),
+        Failed(error) => Err(error),
+        Read(_) => unreachable!("the retained Claim guard completes the rollback reads"),
+    }
 }
 
 // formal: core — Read the rollback anchor and carry out the selected launch permit reads. | receiver::image_rollback_read

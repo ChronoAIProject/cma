@@ -1,5 +1,5 @@
 use cma_operation_runner::receiver::{
-    advance_receiver_server_time, displaced_claim_action, sandbox_worker_status, DisplacedClaimAction,
+    advance_receiver_server_time, cold_rollback_step, ColdRollbackEvidence, ColdRollbackRead, displaced_claim_action, sandbox_worker_status, DisplacedClaimAction,
     provider_entry, provider_startup_window_ms, provider_startup_window_required, ProviderEntry,
     receiver_placement_renewal, ReceiverPlacementRenewal,
     receiver_send_action, ReceiverSendAction, ReceiverSendObservation,
@@ -56,6 +56,22 @@ pub fn check_displaced_claim_action(scope: Option<&WorkScope<'_>>, member: &str,
     assert(!(plan is Wake) && kind is ReviveSandbox
         ==> plan == DisplacedClaimAction::ReleaseThenWake(SandboxStatus::Reviving));
     assert(!(plan is Wake) && kind is Turn ==> plan is Ignore);
+}
+
+pub fn check_cold_rollback_step(source: ColdRollbackRead, observed: Result<bool, u16>) {
+    let no_journal = cold_rollback_step::<u16>(ColdRollbackRead::AllocationJournal, Ok(false));
+    assert(no_journal == ColdRollbackEvidence::Read(ColdRollbackRead::DetachedClaim)); // checks cold_rollback_result with check_cold_rollback_step in receiver_cases::cold_rollback_evidence_advances_only_on_absent_reads
+    let failed_guard = cold_rollback_step(ColdRollbackRead::RetainedClaimGuard, Err(41u16));
+    assert(failed_guard == ColdRollbackEvidence::Failed(41u16));
+    let result = cold_rollback_step(source, observed);
+    assert(result is Confirmed <==> observed == Ok(true));
+    assert(result is Absent <==> observed == Ok(false) && source is RetainedClaimGuard);
+    assert(result == ColdRollbackEvidence::Read(ColdRollbackRead::RetainedClaimGuard)
+        <==> observed == Ok(false) && source is DetachedClaim);
+    assert(match result {
+        ColdRollbackEvidence::Failed(error) => observed == Err(error),
+        _ => observed is Ok,
+    });
 }
 
 pub fn check_receiver_server_time(sampled: i64, elapsed: u128) {

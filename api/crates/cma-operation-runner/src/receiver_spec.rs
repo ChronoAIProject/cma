@@ -40,6 +40,20 @@ pub open spec fn receiver_server_time_result(sampled: i64, elapsed: u128, result
     &&& (result == i64::MAX ==> ceiling - sampled <= elapsed_limit)
 }
 
+pub open spec fn cold_rollback_result<E>(source: ColdRollbackRead, observed: Result<bool, E>,
+    result: ColdRollbackEvidence<E>) -> bool {
+    match result {
+        ColdRollbackEvidence::Confirmed => observed == Ok(true),
+        ColdRollbackEvidence::Failed(error) => observed == Err(error),
+        ColdRollbackEvidence::Absent => observed == Ok(false) && source is RetainedClaimGuard,
+        ColdRollbackEvidence::Read(next) => observed == Ok(false) && match next {
+            ColdRollbackRead::AllocationJournal => false,
+            ColdRollbackRead::DetachedClaim => source is AllocationJournal,
+            ColdRollbackRead::RetainedClaimGuard => source is DetachedClaim,
+        },
+    }
+}
+
 pub open spec fn provider_startup_clock_result(kind: MajorOpKind, replayed: bool, read: bool) -> bool {
     &&& (read ==> !replayed)
     &&& (!replayed ==> (read <==> kind is ReviveSandbox || kind is UpdateSandboxImage))
