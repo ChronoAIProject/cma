@@ -21,7 +21,8 @@ include!("driver_spec.rs");
 
 /// Identity confirmed by the effect receipt and bound to its observation.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[derive(Debug, Clone)]
 pub struct QuiescenceAuthority {
     /// Action ID echoed by the authenticated receipt.
     pub action_key: String,
@@ -32,12 +33,13 @@ pub struct QuiescenceAuthority {
 
 /// Facts observed after the external fence took effect on the recorded target.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Debug, Clone, Serialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum QuiescenceEvidence<Target = QuiescenceTarget> {
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(tag = "kind", rename_all = "snake_case"))]
+#[derive(Debug, Clone)]
+pub enum QuiescenceEvidence {
     Allocation {
         authority: QuiescenceAuthority,
-        target: Target,
+        target: QuiescenceTarget,
         late_requests_fenced: bool,
         inventory_complete: bool,
         surviving_pods: usize,
@@ -105,17 +107,18 @@ pub fn quiescence_evidence_matches(
     expected_key: &str,
     evidence: &QuiescenceEvidence,
 ) -> bool {
+    let lease = ctx.lease.observe();
     let observed = match evidence {
         QuiescenceEvidence::Allocation { authority, .. }
         | QuiescenceEvidence::AgentSlot { authority, .. }
         | QuiescenceEvidence::RetainedRuntime { authority, .. } => authority,
     };
     if !rollback_authority_matches(
-        ctx.lease.phase,
+        lease.phase,
         Some(RollbackAuthority {
             action_key: expected_key,
             runtime_generation: ctx.runtime_generation,
-            owner_member: ctx.lease.owner_member.as_str(),
+            owner_member: lease.owner,
             owner_epoch: ctx.owner_epoch,
         }),
         RollbackAuthority {
@@ -217,7 +220,7 @@ pub fn quiescence_evidence_matches(
                 scope_id: home_identity.as_str(),
             },
             resource: ctx.rollback_resource(),
-            operation: ctx.lease.op_kind,
+            operation: lease.kind,
             suspend_dispatch_closed: *suspend_dispatch_closed,
             original_runtime_ready: *original_runtime_ready,
         },
@@ -245,7 +248,7 @@ impl RollbackCause {
             Self::EffectRefused => RollbackCauseKind::EffectRefused,
             Self::CreateCredentialExpiry => RollbackCauseKind::CreateCredentialExpiry,
         };
-        rollback_cause_applies(cause, ctx.rollback_resource(), ctx.lease.op_kind)
+        rollback_cause_applies(cause, ctx.rollback_resource(), ctx.lease.observe().kind)
     }
 }
 

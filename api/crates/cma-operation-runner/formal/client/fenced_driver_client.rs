@@ -24,7 +24,7 @@ pub fn check_confirmed_timeout_outcome() {
 }
 
 pub fn check_credential_cause_scope(context: &OperationContext)
-    requires context.resource is Sandbox, context.lease.op_kind is RemoveWorkspace,
+    requires context.resource is Sandbox, lease_facts(&context.lease).1 is RemoveWorkspace,
 {
     let expiry = RollbackCause::CreateCredentialExpiry.applies_to(context);
     assert(!expiry); // checks stored_cause_scope with check_credential_cause_scope in fenced_timeout::driver::rollback_evidence_keeps_epoch_phase_and_physical_finality
@@ -44,7 +44,7 @@ pub fn check_observed_provider_projection(record: ProviderObjectVersion) {
 }
 
 pub fn check_raw_quiescence_evidence(context: &OperationContext, evidence: &QuiescenceEvidence)
-    requires context.lease.phase is Executing,
+    requires lease_facts(&context.lease).7 is Executing,
 {
     let refused = quiescence_evidence_matches(context, "old-key", evidence);
     assert(!refused); // checks quiescence_evidence_result with check_raw_quiescence_evidence in fenced_timeout::driver::rollback_evidence_keeps_epoch_phase_and_physical_finality

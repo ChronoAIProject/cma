@@ -1,5 +1,5 @@
 --- a/src/fenced_timeout/driver_spec.rs
 +++ b/src/fenced_timeout/driver_spec.rs
-@@ -70,1 +70,1 @@
+@@ -72,1 +72,1 @@
 -    &&& (observed is StaleFence ==> result == Outcome::StaleFence)
 +    &&& true

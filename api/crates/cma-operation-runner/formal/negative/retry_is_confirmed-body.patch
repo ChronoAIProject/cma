@@ -1,5 +1,5 @@
 --- a/src/fenced_timeout/driver.rs
 +++ b/src/fenced_timeout/driver.rs
-@@ -279,1 +279,1 @@
+@@ -282,1 +282,1 @@
 -        matches!(self, Self::Applied(()) | Self::Replayed(()))
 +        matches!(self, Self::Applied(()) | Self::Replayed(()) | Self::StaleFence)

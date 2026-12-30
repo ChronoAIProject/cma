@@ -1,4 +1,5 @@
 use super::context::stored_object_frame;
+use cma_sandbox_domain::lease::lease_facts;
 
 verus! {
 
@@ -41,7 +42,7 @@ pub open spec fn physical_finality(ctx: &OperationContext, evidence: &Quiescence
          QuiescenceEvidence::RetainedRuntime { runtime_id: rt, boot_id: boot, home_identity: home,
             suspend_dispatch_closed, original_runtime_ready, .. }) =>
             runtime_identity_is_final((runtime_id@, boot_id@, home_identity@), (rt@, boot@, home@))
-            && ctx.resource is Sandbox && ctx.lease.op_kind is PauseSandbox
+            && ctx.resource is Sandbox && lease_facts(&ctx.lease).1 is PauseSandbox
             && *suspend_dispatch_closed && *original_runtime_ready,
         _ => false,
     }
@@ -50,16 +51,17 @@ pub open spec fn physical_finality(ctx: &OperationContext, evidence: &Quiescence
 pub open spec fn quiescence_evidence_result(ctx: &OperationContext, key: &str,
     observation: &QuiescenceEvidence, published: bool) -> bool {
     let authority = observed_authority(observation);
-    published <==> ctx.lease.phase is FencingRollback
+    let lease = lease_facts(&ctx.lease);
+    published <==> lease.7 is FencingRollback
         && (authority.action_key@, authority.runtime_generation, authority.owner_member@, authority.owner_epoch)
-            == (key@, ctx.runtime_generation, ctx.lease.owner_member@, ctx.owner_epoch)
+            == (key@, ctx.runtime_generation, lease.4, ctx.owner_epoch)
         && physical_finality(ctx, observation)
 }
 
 pub open spec fn stored_cause_scope(cause: RollbackCause, ctx: &OperationContext, allowed: bool) -> bool {
     allowed <==> !(cause is CreateCredentialExpiry)
         || (ctx.resource is Sandbox
-            && (ctx.lease.op_kind is ProvisionSandbox || ctx.lease.op_kind is ClaimPreparedSandbox))
+            && (lease_facts(&ctx.lease).1 is ProvisionSandbox || lease_facts(&ctx.lease).1 is ClaimPreparedSandbox))
 }
 
 pub open spec fn retry_is_confirmed(observed: Confirmed<()>, emit: bool) -> bool {

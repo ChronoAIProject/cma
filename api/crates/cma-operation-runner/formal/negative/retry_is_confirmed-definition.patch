@@ -1,5 +1,5 @@
 --- a/src/fenced_timeout/driver_spec.rs
 +++ b/src/fenced_timeout/driver_spec.rs
-@@ -66,1 +66,1 @@
+@@ -68,1 +68,1 @@
 -    emit <==> !(observed is StaleFence || observed is Superseded)
 +    observed is StaleFence || (emit <==> !(observed is StaleFence || observed is Superseded))

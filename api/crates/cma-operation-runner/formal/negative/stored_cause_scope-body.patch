@@ -1,5 +1,5 @@
 --- a/src/fenced_timeout/driver.rs
 +++ b/src/fenced_timeout/driver.rs
-@@ -246,1 +246,1 @@
+@@ -249,1 +249,1 @@
 -            Self::CreateCredentialExpiry => RollbackCauseKind::CreateCredentialExpiry,
 +            Self::CreateCredentialExpiry => RollbackCauseKind::EffectRefused,
