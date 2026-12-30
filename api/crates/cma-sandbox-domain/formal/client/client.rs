@@ -6,6 +6,7 @@ use vstd::prelude::*;
 mod agent_operation_delivery_client;
 mod agent_store_client;
 mod agent_retirement_stop_client;
+mod binding_error_client;
 mod binding_cases;
 mod interruption_client;
 mod home_custody_client;
