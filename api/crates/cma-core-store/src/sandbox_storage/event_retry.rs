@@ -1,11 +1,11 @@
-use super::{event_records::read_event, records::signed};
+use super::{event_records::read_event, event_rules::sandbox_retry_cursor, records::signed};
 use crate::CoreStore;
 use layer2_core::ids::SandboxId;
 use layer2_core::sandbox::store::SandboxStoreError;
 use mongodb::bson::doc;
 
 impl CoreStore {
-    // formal: open — Return the earliest retry failure after the last recorded progress. | reopen_deadline_tests
+    // formal: core — Return the earliest retry failure after the last recorded progress. | MongoDB driver and cursor order | Preserve the time floor, event kinds and original sequence sort on both reads. | sandbox_storage::event_rules::sandbox_retry_cursor
     pub async fn lifecycle_retry_started_at(
         &self,
         sandbox_id: &SandboxId,
@@ -24,12 +24,13 @@ impl CoreStore {
             .sort(doc! { "seq": -1 })
             .await
             .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
-        let after = latest_progress
-            .as_ref()
-            .map(read_event)
-            .transpose()?
-            .map(|event| event.seq)
-            .unwrap_or(0);
+        let after = sandbox_retry_cursor(
+            latest_progress
+                .as_ref()
+                .map(read_event)
+                .transpose()?
+                .map(|event| event.seq),
+        );
         let after = signed(after, "sandbox event sequence").map_err(SandboxStoreError::Corrupt)?;
         let mut failure_query = base;
         failure_query.insert("seq", doc! { "$gt": after });

@@ -1,6 +1,7 @@
 //! BSON records for the Sandbox event stream.
 
-use super::records::{i64_field_matches, read_record, record_bson, signed, string_field_matches};
+use super::event_rules::sandbox_event_identity_matches;
+use super::records::{read_record, record_bson, signed};
 use crate::DOCUMENT_SCHEMA_VERSION;
 use layer2_core::ids::SandboxId;
 use layer2_core::sandbox::store::SandboxStoreError;
@@ -12,7 +13,7 @@ pub fn event_id(id: &SandboxId, seq: u64) -> String {
     format!("{}:{seq:020}", id.as_str())
 }
 
-// formal: open — Encode the original Sandbox ID and a representable sequence beside the full event. | event_index_and_gap_detector_are_exact
+// formal: core — Encode the original Sandbox ID and a representable sequence beside the full event. | BSON serialization | Retain the driver encoder and the same signed range and corrupt error. | cma_kit_mongo::integer::signed_value
 pub fn event_document(event: &SandboxEvent) -> Result<Document, SandboxStoreError> {
     Ok(doc! {
         "_id": event_id(&event.sandbox_id, event.seq),
@@ -24,14 +25,22 @@ pub fn event_document(event: &SandboxEvent) -> Result<Document, SandboxStoreErro
     })
 }
 
-// formal: open — Require the stored identity and sequence to match the decoded event. | event_index_and_gap_detector_are_exact
+// formal: core — Require the stored identity and sequence to match the decoded event. | BSON Document | Pass the same three stored fields and their independently decoded values. | sandbox_storage::event_rules::sandbox_event_identity_matches
 pub fn read_event(document: &Document) -> Result<SandboxEvent, SandboxStoreError> {
     let event: SandboxEvent = read_record(document).map_err(SandboxStoreError::Corrupt)?;
     let seq = signed(event.seq, "sandbox event sequence").map_err(SandboxStoreError::Corrupt)?;
-    if !string_field_matches(document, "_id", &event_id(&event.sandbox_id, event.seq))
-        || !string_field_matches(document, "sandbox_id", event.sandbox_id.as_str())
-        || !i64_field_matches(document, "seq", seq)
-    {
+    if !sandbox_event_identity_matches(
+        (
+            document.get_str("_id").ok(),
+            document.get_str("sandbox_id").ok(),
+            document.get_i64("seq").ok(),
+        ),
+        (
+            &event_id(&event.sandbox_id, event.seq),
+            event.sandbox_id.as_str(),
+            seq,
+        ),
+    ) {
         return Err(SandboxStoreError::Corrupt(
             "sandbox event query fields disagree with its record".into(),
         ));

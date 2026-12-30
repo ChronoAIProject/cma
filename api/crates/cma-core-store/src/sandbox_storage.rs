@@ -2,6 +2,7 @@
 
 pub mod event_records;
 mod event_retry;
+pub mod event_rules;
 mod executing_home_recovery;
 mod operation_readback;
 mod records;
