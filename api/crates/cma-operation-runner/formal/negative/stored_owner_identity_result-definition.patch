@@ -1,5 +1,9 @@
 --- a/src/agent_ownership/record_rules_spec.rs
 +++ b/src/agent_ownership/record_rules_spec.rs
-@@ -8,1 +8,1 @@
+@@ -8,3 +8,3 @@
 -    &&& (result == Err(OwnerRecordRefusal::InvalidIdentity) <==> !named_epoch)
-+    &&& (result == Err(OwnerRecordRefusal::InvalidIdentity) ==> !named_epoch)
+-    &&& (result == Err(OwnerRecordRefusal::IncompatibleProtocol) <==>
+-        named_epoch && protocol != PROTOCOL_VERSION)
++    &&& (named_epoch ==> {
++        result == if protocol == PROTOCOL_VERSION { Ok(()) } else { Err(OwnerRecordRefusal::IncompatibleProtocol) }
++    })

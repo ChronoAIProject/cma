@@ -5,16 +5,16 @@ use cma_operation_runner::agent_ownership::record_rules::{
 verus! {
 
 pub fn check_stored_owner_identity() {
-    let malformed = stored_owner_identity("", 0, PROTOCOL_VERSION + 1);
+    let malformed = stored_owner_identity("", 0, 2);
     assert(malformed == Err(OwnerRecordRefusal::InvalidIdentity)); // checks stored_owner_identity_result with check_stored_owner_identity in record_cases::owner_read_preserves_refusal_priority
-    let incompatible = stored_owner_identity("member", 1, PROTOCOL_VERSION + 1);
+    let incompatible = stored_owner_identity("member", 1, 2);
     assert(incompatible == Err(OwnerRecordRefusal::IncompatibleProtocol));
     let accepted = stored_owner_identity("member", 1, PROTOCOL_VERSION);
     assert(accepted is Ok);
 }
 
 pub fn check_signed_owner_fence(protocol: u32, epoch: u64) {
-    let incompatible = owner_fence_epoch(PROTOCOL_VERSION + 1, 0);
+    let incompatible = owner_fence_epoch(2, 0);
     assert(incompatible == Err(OwnerFenceRefusal::IncompatibleProtocol)); // checks owner_fence_epoch_result with check_signed_owner_fence in record_cases::owner_filter_preserves_signed_epoch_and_refusal_priority
     let too_large = owner_fence_epoch(PROTOCOL_VERSION, i64::MAX as u64 + 1);
     assert(too_large == Err(OwnerFenceRefusal::EpochOutOfRange));
