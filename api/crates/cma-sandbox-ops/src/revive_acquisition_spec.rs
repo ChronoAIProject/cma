@@ -15,8 +15,8 @@ verus! {
     }
 
     pub open spec fn revive_acquisition_rule(
-        is_revive: bool, is_executing: bool, claimed: &str, candidate: &str,
+        is_revive: bool, is_executing: bool, claimed: &str, candidate: &str, result: bool,
     ) -> bool {
-        (is_revive, is_executing, claimed@) == (true, true, candidate@)
+        result == ((is_revive, is_executing, claimed@) == (true, true, candidate@))
     }
 }

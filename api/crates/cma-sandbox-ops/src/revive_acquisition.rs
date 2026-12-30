@@ -45,7 +45,7 @@ pub fn plan_late_revive_grant(
 
 /// Rule — Only an executing Revive for the claimed Sandbox can enter late grant acquisition.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
-    result == revive_acquisition_rule(is_revive, is_executing, claimed, candidate)
+    revive_acquisition_rule(is_revive, is_executing, claimed, candidate, result)
 ))]
 pub fn admits_late_revive_acquisition(
     is_revive: bool,
