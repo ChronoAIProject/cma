@@ -15,16 +15,6 @@ pub open spec fn artifact_authority_context_result(
     result <==> caller_matches && valid_principal && direct_subject == Some(caller@)
 }
 
-pub open spec fn publication_observation<E>(
-    observed: Result<bool, E>,
-    outcome: Result<(), ArtifactAuthorityError<E>>,
-) -> bool {
-    match observed {
-        Ok(matches) => outcome == if matches { Ok(()) } else { Err(ArtifactAuthorityError::Rejected) },
-        Err(error) => outcome == Err(ArtifactAuthorityError::Observation(error)),
-    }
-}
-
 #[verifier::prophetic]
 pub open spec fn artifact_authority_window_result<E, C: FnOnce() -> Result<(), E>>(
     expired: bool,
@@ -34,11 +24,11 @@ pub open spec fn artifact_authority_window_result<E, C: FnOnce() -> Result<(), E
     if expired {
         outcome == Err(ArtifactAuthorityError::Rejected)
     } else {
-        exists|observed: Result<(), E>| capability.ensures((), observed)
-            && publication_observation(
-                match observed { Ok(()) => Ok(true), Err(error) => Err(error) },
-                outcome,
-            )
+        match outcome {
+            Ok(()) => capability.ensures((), Ok(())),
+            Err(ArtifactAuthorityError::Observation(error)) => capability.ensures((), Err(error)),
+            Err(ArtifactAuthorityError::Rejected) => false,
+        }
     }
 }
 
@@ -54,13 +44,14 @@ pub open spec fn artifact_authority_snapshot_result<E, B, S>(
     if !same_fence {
         outcome == Err(ArtifactAuthorityError::Rejected)
     } else {
-        exists|observed: Result<bool, E>| binding.ensures((), observed)
-            && if observed == Ok(true) {
-                exists|current: Result<bool, E>| scope.ensures((), current)
-                    && publication_observation(current, outcome)
-            } else {
-                publication_observation(observed, outcome)
-            }
+        let matching_binding = binding.ensures((), Ok(true));
+        match outcome {
+            Ok(()) => matching_binding && scope.ensures((), Ok(true)),
+            Err(ArtifactAuthorityError::Rejected) => binding.ensures((), Ok(false))
+                || (matching_binding && scope.ensures((), Ok(false))),
+            Err(ArtifactAuthorityError::Observation(error)) => binding.ensures((), Err(error))
+                || (matching_binding && scope.ensures((), Err(error))),
+        }
     }
 }
 

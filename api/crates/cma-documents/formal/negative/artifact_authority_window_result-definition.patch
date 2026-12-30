@@ -1,6 +1,6 @@
 --- a/src/agent_artifact_authority_spec.rs
 +++ b/src/agent_artifact_authority_spec.rs
-@@ -36,3 +36,3 @@
+@@ -24,3 +24,3 @@
      if expired {
 -        outcome == Err(ArtifactAuthorityError::Rejected)
 +        outcome is Err
