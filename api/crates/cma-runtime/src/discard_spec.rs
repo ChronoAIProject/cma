@@ -152,4 +152,24 @@ verus! {
     pub open spec fn setup_exempt_rule(state: char, ancestor: bool, sibling: bool, preexisting: bool, result: bool) -> bool {
         result <==> !(state != 'Z' && state != 'X' && !ancestor && !sibling && !preexisting)
     }
+
+    pub open spec fn checkout_site_rule(published: bool, observed: &[u8], expected: &[u8], result: Option<bool>) -> bool {
+        result == (if same_bytes(observed@, expected@) { Some(true) } else if published { Some(false) } else { None })
+    }
+
+    pub open spec fn isolation_source_rule(historical: bool, observed: Option<(bool, bool, bool)>, result: bool) -> bool {
+        result <==> (observed.is_none() && !historical) || (observed.is_some() && (observed.unwrap().0 || (historical && (observed.unwrap().1 || observed.unwrap().2))))
+    }
+
+    pub open spec fn isolation_key_rule(saved: (&[u8], &[u8], &[u8]), requested: (&[u8], &[u8], &[u8]), result: bool) -> bool {
+        result <==> same_bytes(saved.0@, requested.0@) && same_bytes(saved.1@, requested.1@) && same_bytes(saved.2@, requested.2@)
+    }
+
+    pub open spec fn marker_shape_rule(regular: bool, size: u64, result: bool) -> bool {
+        result <==> !(size > 64 || !regular)
+    }
+
+    pub open spec fn trash_digest_rule(expected: &[u8], actual: &[u8], result: bool) -> bool {
+        result <==> actual@.len() == 64 && same_bytes(expected@, actual@)
+    }
 }

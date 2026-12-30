@@ -1,0 +1,5 @@
+--- a/src/discard.rs
++++ b/src/discard.rs
+@@ -472,1 +472,1 @@
+-        None => !historical,
++        None => true,

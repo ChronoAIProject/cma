@@ -1,0 +1,5 @@
+--- a/src/discard_spec.rs
++++ b/src/discard_spec.rs
+@@ -157,1 +157,1 @@
+-        result == (if same_bytes(observed@, expected@) { Some(true) } else if published { Some(false) } else { None })
++        result == (if same_bytes(observed@, expected@) { Some(true) } else { Some(false) })

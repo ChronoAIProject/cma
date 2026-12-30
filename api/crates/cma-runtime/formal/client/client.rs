@@ -1372,4 +1372,94 @@ verus! {
         assert(!skip ==> !ancestor && !sibling && !preexisting);
         assert(skip && !ancestor && !sibling && !preexisting ==> state == 'X' || state == 'Z');
     }
+
+    pub fn check_checkout_site(published: bool, observed: &[u8], expected: &[u8]) {
+        let old: &[u8] = &[97u8;3];
+        let other: &[u8] = &[98u8;3];
+        assert(old@[0] != other@[0]);
+        assert(!same_bytes(old@,other@)) by {
+            if same_bytes(old@,other@) {
+                assert forall|i:int| 0 <= i < other@.len() implies #[trigger] old@[i] == other@[i] by {
+                    assert(old@[0+i] == other@[i]);
+                }
+            }
+        }
+        let foreign = checkout_site(false, old, other);
+        assert(foreign.is_none()); // checks checkout_site_rule as checkout_site with check_checkout_site in checkout_site_contract
+        let named = checkout_site(true, old, other);
+        assert(named == Some(false));
+        let matched = checkout_site(false, b"id", b"id");
+        assert(matched == Some(true));
+        let site = checkout_site(published, observed, expected);
+        assert(site == Some(true) ==> observed@.len() == expected@.len());
+        assert forall|i:int| site == Some(true) && 0 <= i < expected@.len() implies #[trigger] observed@[i] == expected@[i] by {
+            assert(observed@[0+i] == expected@[i]);
+        }
+        assert(site == Some(false) ==> published && observed@ != expected@);
+        assert(site.is_none() ==> !published && observed@ != expected@);
+    }
+
+    pub fn check_isolation_source(historical: bool, observed: Option<(bool, bool, bool)>) {
+        let absent = isolation_source(true, None);
+        assert(!absent); // checks isolation_source_rule as isolation_source with check_isolation_source in isolation_source_contract
+        let old = isolation_source(false, None);
+        assert(old);
+        let restored = isolation_source(true,Some((false,true,false)));
+        assert(restored);
+        let permit = isolation_source(historical,observed);
+        assert(permit && historical ==> observed.is_some());
+        assert(permit && !historical && observed.is_some() ==> observed.unwrap().0);
+        assert(permit && observed.is_some() && !observed.unwrap().0 ==> historical && (observed.unwrap().1 || observed.unwrap().2));
+    }
+
+    pub fn check_isolation_key(saved: (&[u8], &[u8], &[u8]), requested: (&[u8], &[u8], &[u8])) {
+        let old: &[u8] = &[97u8;1];
+        let other: &[u8] = &[98u8;1];
+        assert(old@[0] != other@[0]);
+        assert(!same_bytes(old@,other@)) by {
+            if same_bytes(old@,other@) {
+                assert forall|i:int| 0 <= i < other@.len() implies #[trigger] old@[i] == other@[i] by {
+                    assert(old@[0+i] == other@[i]);
+                }
+            }
+        }
+        let swapped = isolation_key((b"op",old,b"name"),(b"op",other,b"name"));
+        assert(!swapped); // checks isolation_key_rule as isolation_key with check_isolation_key in isolation_key_contract
+        let ours = isolation_key((b"op",b"a",b"name"),(b"op",b"a",b"name"));
+        assert(ours);
+        let valid = isolation_key(saved,requested);
+        assert(valid ==> saved.0@.len() == requested.0@.len() && saved.1@.len() == requested.1@.len() && saved.2@.len() == requested.2@.len());
+        assert forall|i:int| valid && 0 <= i < requested.0@.len() implies #[trigger] saved.0@[i] == requested.0@[i] by {
+            assert(saved.0@[0+i] == requested.0@[i]);
+        }
+        assert forall|i:int| valid && 0 <= i < requested.1@.len() implies #[trigger] saved.1@[i] == requested.1@[i] by {
+            assert(saved.1@[0+i] == requested.1@[i]);
+        }
+        assert forall|i:int| valid && 0 <= i < requested.2@.len() implies #[trigger] saved.2@[i] == requested.2@[i] by {
+            assert(saved.2@[0+i] == requested.2@[i]);
+        }
+    }
+
+    pub fn check_marker_shape(regular: bool, size: u64) {
+        let oversized = marker_shape(true,65);
+        assert(!oversized); // checks marker_shape_rule as marker_shape with check_marker_shape in marker_shape_contract
+        let edge = marker_shape(true,64);
+        assert(edge);
+        let read = marker_shape(regular,size);
+        assert(read ==> regular && size < 65);
+        assert(regular && size <= 64 ==> read);
+    }
+
+    pub fn check_trash_digest(expected: &[u8], actual: &[u8]) {
+        let empty = trash_digest(b"",b"");
+        assert(!empty); // checks trash_digest_rule as trash_digest with check_trash_digest in trash_digest_contract
+        let id = b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        let exact = trash_digest(id,id);
+        assert(exact);
+        let accepted = trash_digest(expected,actual);
+        assert(accepted ==> expected@.len() == 64 && actual@.len() == 64);
+        assert forall|i:int| accepted && 0 <= i < 64 implies #[trigger] expected@[i] == actual@[i] by {
+            assert(expected@[0+i] == actual@[i]);
+        }
+    }
 }

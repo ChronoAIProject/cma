@@ -1,4 +1,7 @@
 //! Refuse ambiguous or unsafe restored paths before any reconciliation effect.
+use cma_runtime::discard::{
+    checkout_site, isolation_key, isolation_source, marker_shape, trash_digest,
+};
 use cma_runtime_wire::wire::v4::RemoveWorkspacePayload;
 use cma_runtime_wire::workspace::WorkspaceRemoveRequest;
 use serde::{Deserialize, Serialize};
@@ -33,12 +36,20 @@ pub(crate) fn inspect_live(home: &Path, workspace_id: &str, name: &str) -> Resul
     if !directory_if_present(&path)? {
         return Ok(Presence::Absent);
     }
-    match workspace_identity(&path)? == workspace_id {
-        true => Ok(Presence::Original),
-        false => Ok(Presence::Successor),
+    classify_checkout(&path, workspace_id, true)
+}
+
+// formal: blocked — Read the checkout marker through a no-follow descriptor before mapping the observed ID. | checkout_site_contract
+fn classify_checkout(path: &Path, workspace_id: &str, published: bool) -> Result<Presence> {
+    let identity = workspace_identity(path)?;
+    match checkout_site(published, identity.as_bytes(), workspace_id.as_bytes()) {
+        Some(true) => Ok(Presence::Original),
+        Some(false) => Ok(Presence::Successor),
+        None => Err(unsafe_path()),
     }
 }
 
+// formal: blocked — Observe directory presence in order and stop on a second location before opening its marker. | checkout_site_contract
 pub(crate) fn inspect_location(
     home: &Path,
     workspace_id: &str,
@@ -71,18 +82,14 @@ pub(crate) fn inspect_location(
                 "multiple published, staged or quarantined Workspace directories exist",
             ));
         }
-        let identity = workspace_identity(path)?;
-        found = Some(if identity == workspace_id {
-            (Presence::Original, Some(path.to_owned()))
-        } else if index == 0 {
-            (Presence::Successor, None)
-        } else {
-            return Err(unsafe_path());
-        });
+        let presence = classify_checkout(path, workspace_id, index == 0)?;
+        let original = (presence == Presence::Original).then(|| path.to_owned());
+        found = Some((presence, original));
     }
     Ok(found.unwrap_or((Presence::Absent, None)))
 }
 
+// formal: blocked — Inspect native descriptor metadata before reading and validating the marker text. | marker_shape_contract
 fn workspace_identity(path: &Path) -> Result<String> {
     for directory in [path.join(".git"), path.join(".git/info")] {
         if !path_is_directory(&directory) {
@@ -96,7 +103,7 @@ fn workspace_identity(path: &Path) -> Result<String> {
         .open(marker)
         .map_err(|_| unsafe_path())?;
     let metadata = file.metadata().map_err(|_| unsafe_path())?;
-    if !metadata.is_file() || metadata.len() > 64 {
+    if !marker_shape(metadata.is_file(), metadata.len()) {
         return Err(unsafe_path());
     }
     let mut identity = String::new();
@@ -227,6 +234,7 @@ pub(crate) fn artifact_workspace(path: &Path) -> Result<Option<String>> {
     }
 }
 
+// formal: blocked — Read filesystem identity and compute the qualified SHA-256 text with sha2. | trash_digest_contract
 pub(crate) fn qualified_trash_operation<'a>(name: &'a str, path: &Path) -> Result<Option<&'a str>> {
     if let Some((expected, operation)) = name
         .strip_prefix("workspace-")
@@ -235,7 +243,8 @@ pub(crate) fn qualified_trash_operation<'a>(name: &'a str, path: &Path) -> Resul
     {
         safe_component(operation, "trash operation ID")?;
         let workspace_id = workspace_identity(path)?;
-        if format!("{:x}", Sha256::digest(workspace_id.as_bytes())) == expected {
+        let digest = format!("{:x}", Sha256::digest(workspace_id.as_bytes()));
+        if trash_digest(expected.as_bytes(), digest.as_bytes()) {
             return Ok(Some(operation));
         }
         return Err(trash_identity_error());
@@ -308,11 +317,18 @@ pub(crate) fn isolate_historical_workspace(
 }
 
 impl RemovalScope<'_> {
+    // formal: blocked — Compare native Path components with the published name and both private locations. | isolation_source_contract
     fn recorded_source<'a>(&'a self, saved: &'a RemovalIsolation) -> Option<&'a Path> {
-        saved
-            .source
-            .as_deref()
-            .or_else(|| (!self.historical).then(|| Path::new(self.name)))
+        let live = Path::new(self.name);
+        let observed = saved.source.as_deref().map(|source| {
+            let private = Path::new(".cma");
+            (
+                source == live,
+                source == private.join("preparing").join(self.workspace_id),
+                source == private.join("removing").join(self.workspace_id),
+            )
+        });
+        isolation_source(self.historical, observed).then(|| saved.source.as_deref().unwrap_or(live))
     }
 
     fn inspect(&self, home: &Path) -> Result<(Presence, Option<PathBuf>)> {
@@ -326,14 +342,7 @@ impl RemovalScope<'_> {
         ))
     }
 
-    fn permits_source(&self, source: &Path) -> bool {
-        source == Path::new(self.name)
-            || (self.historical
-                && ["preparing", "removing"].iter().any(|location| {
-                    source == Path::new(".cma").join(location).join(self.workspace_id)
-                }))
-    }
-
+    // formal: blocked — Decode the Serde record and hold the observed directory identity across durable filesystem operations. | isolation_key_contract
     fn isolate(&self, home: &Path) -> Result<()> {
         let (presence, original) = self.inspect(home)?;
         let control = home.join(".cma");
@@ -351,12 +360,18 @@ impl RemovalScope<'_> {
         };
         let mut saved = match saved {
             Some(saved)
-                if saved.operation == self.operation
-                    && saved.workspace_id == self.workspace_id
-                    && saved.name == self.name
-                    && self
-                        .recorded_source(&saved)
-                        .is_some_and(|source| self.permits_source(source)) =>
+                if isolation_key(
+                    (
+                        saved.operation.as_bytes(),
+                        saved.workspace_id.as_bytes(),
+                        saved.name.as_bytes(),
+                    ),
+                    (
+                        self.operation.as_bytes(),
+                        self.workspace_id.as_bytes(),
+                        self.name.as_bytes(),
+                    ),
+                ) && self.recorded_source(&saved).is_some() =>
             {
                 saved
             }
@@ -559,4 +574,34 @@ fn isolation_replay_checks_the_marker_before_releasing_an_absent_checkout() {
         assert!(path.exists());
     }
     fs::remove_dir_all(home).unwrap();
+}
+
+#[cfg(test)]
+#[test]
+fn qualified_trash_binds_the_operation_to_the_full_checkout_marker() {
+    let checkout = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    let marker = checkout.join(".git/info/cma-workspace-id");
+    fs::create_dir_all(marker.parent().unwrap()).unwrap();
+    let identity = "a".repeat(64);
+    fs::write(&marker, &identity).unwrap();
+    let digest = format!("{:x}", Sha256::digest(identity.as_bytes()));
+    let qualified = format!("workspace-{digest}-remove-1");
+    assert_eq!(
+        qualified_trash_operation(&qualified, &checkout).unwrap(),
+        Some("remove-1")
+    );
+    fs::write(&marker, "b".repeat(64)).unwrap();
+    assert!(qualified_trash_operation(&qualified, &checkout).is_err());
+    fs::write(&marker, "a".repeat(65)).unwrap();
+    assert!(workspace_identity(&checkout).is_err());
+    fs::remove_file(&marker).unwrap();
+    assert_eq!(
+        qualified_trash_operation("~artifact-remove-2", &checkout).unwrap(),
+        Some("remove-2")
+    );
+    assert_eq!(
+        qualified_trash_operation("legacy", &checkout).unwrap(),
+        None
+    );
+    fs::remove_dir_all(checkout).unwrap();
 }

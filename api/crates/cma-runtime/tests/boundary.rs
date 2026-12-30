@@ -1913,3 +1913,61 @@ fn setup_exempt_contract() {
         assert!(setup_exempt(state, false, false, false));
     }
 }
+
+#[test]
+fn checkout_site_contract() {
+    use cma_runtime::discard::checkout_site;
+    assert_eq!(checkout_site(false, b"old", b"new"), None);
+    assert_eq!(checkout_site(true, b"old", b"new"), Some(false));
+    for published in [true, false] {
+        assert_eq!(checkout_site(published, b"id", b"id"), Some(true));
+    }
+}
+
+#[test]
+fn isolation_source_contract() {
+    use cma_runtime::discard::isolation_source;
+    assert!(isolation_source(false, None));
+    assert!(!isolation_source(true, None));
+    for live in [true, false] {
+        for preparing in [true, false] {
+            for removing in [true, false] {
+                let seen = Some((live, preparing, removing));
+                assert_eq!(isolation_source(false, seen), live);
+                assert_eq!(isolation_source(true, seen), live || preparing || removing);
+            }
+        }
+    }
+}
+
+#[test]
+fn isolation_key_contract() {
+    use cma_runtime::discard::isolation_key;
+    let row: (&[u8], &[u8], &[u8]) = (b"op", b"a", b"name");
+    assert!(isolation_key(row, row));
+    assert!(!isolation_key(row, (b"op2", b"a", b"name")));
+    assert!(!isolation_key(row, (b"op", b"b", b"name")));
+    assert!(!isolation_key(row, (b"op", b"a", b"NAME")));
+}
+
+#[test]
+fn marker_shape_contract() {
+    use cma_runtime::discard::marker_shape;
+    assert!(!marker_shape(false, 0));
+    assert!(marker_shape(true, 0));
+    assert!(marker_shape(true, 64));
+    assert!(!marker_shape(true, 65));
+    assert!(!marker_shape(true, u64::MAX));
+}
+
+#[test]
+fn trash_digest_contract() {
+    use cma_runtime::discard::trash_digest;
+    let digest = [b'a'; 64];
+    let mut foreign = digest;
+    foreign[63] = b'b';
+    assert!(trash_digest(&digest, &digest));
+    assert!(!trash_digest(&digest, &foreign));
+    assert!(!trash_digest(&digest[..63], &digest[..63]));
+    assert!(!trash_digest(&[b'a'; 65], &[b'a'; 65]));
+}

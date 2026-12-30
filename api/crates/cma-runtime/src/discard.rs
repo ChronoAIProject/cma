@@ -454,3 +454,38 @@ pub fn writer_descendant(pid: i32, start: u64, parent: Option<u64>, session: Opt
 pub fn setup_exempt(state: char, ancestor: bool, sibling: bool, preexisting: bool) -> bool {
     state == 'Z' || state == 'X' || ancestor || sibling || preexisting
 }
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures checkout_site_rule(published, observed, expected, result)))]
+pub fn checkout_site(published: bool, observed: &[u8], expected: &[u8]) -> Option<bool> {
+    if exact_bytes(observed, expected) {
+        Some(true)
+    } else if published {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures isolation_source_rule(historical, observed, result)))]
+pub fn isolation_source(historical: bool, observed: Option<(bool, bool, bool)>) -> bool {
+    match observed {
+        None => !historical,
+        Some((live, preparing, removing)) => live || (historical && (preparing || removing)),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures isolation_key_rule(saved, requested, result)))]
+pub fn isolation_key(saved: (&[u8], &[u8], &[u8]), requested: (&[u8], &[u8], &[u8])) -> bool {
+    let same_workspace = exact_bytes(saved.1, requested.1);
+    same_workspace && exact_bytes(saved.0, requested.0) && exact_bytes(saved.2, requested.2)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures marker_shape_rule(regular, size, result)))]
+pub fn marker_shape(regular: bool, size: u64) -> bool {
+    regular && size <= 64
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures trash_digest_rule(expected, actual, result)))]
+pub fn trash_digest(expected: &[u8], actual: &[u8]) -> bool {
+    expected.len() == 64 && exact_bytes(expected, actual)
+}

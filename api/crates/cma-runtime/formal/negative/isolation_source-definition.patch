@@ -1,0 +1,5 @@
+--- a/src/discard_spec.rs
++++ b/src/discard_spec.rs
+@@ -161,1 +161,1 @@
+-        result <==> (observed.is_none() && !historical) || (observed.is_some() && (observed.unwrap().0 || (historical && (observed.unwrap().1 || observed.unwrap().2))))
++        result <==> observed.is_none() || (observed.is_some() && (observed.unwrap().0 || (historical && (observed.unwrap().1 || observed.unwrap().2))))

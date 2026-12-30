@@ -1,0 +1,5 @@
+--- a/src/discard.rs
++++ b/src/discard.rs
+@@ -490,1 +490,1 @@
+-    expected.len() == 64 && exact_bytes(expected, actual)
++    exact_bytes(expected, actual)
