@@ -88,12 +88,14 @@ pub fn channel_usage_page(
     }
     for event in &events {
         event.validate()?;
-        if event.before != previous {
+        if !event.before.same_retained_state(&previous) {
             return Err(corrupt());
         }
         previous = event.after.clone();
     }
-    if previous.revision == snapshot.state.revision && previous != snapshot.state {
+    if previous.revision == snapshot.state.revision
+        && !previous.same_retained_state(&snapshot.state)
+    {
         return Err(corrupt());
     }
     let next = window

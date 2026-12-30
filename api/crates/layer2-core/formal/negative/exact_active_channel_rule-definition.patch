@@ -1,0 +1,7 @@
+--- a/src/sandbox/channel_usage/state_equality_spec.rs
++++ b/src/sandbox/channel_usage/state_equality_spec.rs
+@@ -22,3 +22,3 @@
+ pub open spec fn exact_active_channel_rule(left: &ChannelActiveEntry, right: &ChannelActiveEntry, result: bool) -> bool {
+-    result == same_channel_entry(left, right)
++    same_channel_entry(left, right) ==> result
+ }

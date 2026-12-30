@@ -1,0 +1,7 @@
+--- a/src/sandbox/channel_usage/state_equality_spec.rs
++++ b/src/sandbox/channel_usage/state_equality_spec.rs
+@@ -12,3 +12,3 @@
+ pub open spec fn exact_channel_timestamp_rule(left: Option<&str>, right: Option<&str>, result: bool) -> bool {
+-    result == (channel_optional_stamp(left) == channel_optional_stamp(right))
++    (channel_optional_stamp(left) == channel_optional_stamp(right)) ==> result
+ }

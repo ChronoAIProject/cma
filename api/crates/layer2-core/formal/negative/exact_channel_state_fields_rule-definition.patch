@@ -1,0 +1,9 @@
+--- a/src/sandbox/channel_usage/state_equality_spec.rs
++++ b/src/sandbox/channel_usage/state_equality_spec.rs
+@@ -31,4 +31,4 @@
+ pub open spec fn exact_channel_state_fields_rule(left: ChannelStateFields, right: ChannelStateFields, result: bool) -> bool {
+-    result == (same_channel_header(left, right) && left.active@.len() == right.active@.len()
+-        && forall |i: int| 0 <= i < left.active@.len() ==> same_channel_entry(#[trigger] &left.active@[i], &right.active@[i]))
++    (same_channel_header(left, right) && left.active@.len() == right.active@.len()
++        && forall |i: int| 0 <= i < left.active@.len() ==> same_channel_entry(#[trigger] &left.active@[i], &right.active@[i])) ==> result
+ }

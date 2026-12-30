@@ -938,6 +938,15 @@ async fn channel_usage_history_checks_hidden_lookahead_gaps_and_latest_summary()
         Err(SandboxStoreError::Corrupt(_))
     ));
 
+    let mut different = snapshot.clone();
+    different.state.last_changed_at = Some("2026-09-05T00:59:00Z".into());
+    different.validate(id).unwrap();
+    let whole = PageRequest::new(3, None).unwrap();
+    let events = store.agent_channel_usage_history(id, &whole).await.unwrap().1;
+    assert!(matches!(
+        crate::sandbox::store::channel_usage_page(&different, &whole, None, events.items),
+        Err(SandboxStoreError::Corrupt(_))
+    ));
     let key = (id.clone(), 2);
     let original = store.lock().channel_usage_events[&key].clone();
     store

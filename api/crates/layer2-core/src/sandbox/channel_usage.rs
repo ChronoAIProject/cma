@@ -19,6 +19,7 @@ mod policy_rules;
 mod read_rules;
 mod service;
 mod state_rules;
+pub(super) mod state_equality;
 mod transition;
 mod types;
 mod validation_rules;
@@ -46,6 +47,8 @@ pub use service::{AgentChannelUsageReading, AgentChannelUsageService};
 pub use state_rules::MAX_ACTIVE_CHANNEL_BINDINGS;
 #[cfg(verus_keep_ghost)]
 include!("channel_usage/state_exports_spec.rs");
+#[cfg(verus_keep_ghost)]
+include!("channel_usage/state_equality_exports_spec.rs");
 pub use transition::{plan_channel_usage, ChannelUsageMutation};
 pub use types::{ChannelBindingChangeReason, ChannelBindingReference, ChannelUsageChange};
 
@@ -105,6 +108,43 @@ pub struct AgentChannelUsageState {
 }
 
 impl AgentChannelUsageState {
+    // formal: no decision — Borrow the retained state fields outside the creation provenance record.
+    fn retained_fields<'a>(
+        &'a self,
+        active: &'a [state_equality::ChannelActiveEntry<'a>],
+    ) -> state_equality::ChannelStateFields<'a> {
+        state_equality::ChannelStateFields {
+            schema_version: self.schema_version,
+            revision: self.revision,
+            active,
+            first_used_at: self.first_used_at.as_deref(),
+            last_used_at: self.last_used_at.as_deref(),
+            last_changed_at: self.last_changed_at.as_deref(),
+        }
+    }
+
+    // formal: no decision — Borrow each active binding and its three timestamps in their retained order.
+    fn retained_active(&self) -> Vec<state_equality::ChannelActiveEntry<'_>> {
+        self.active_bindings
+            .iter()
+            .map(|binding| state_equality::ChannelActiveEntry {
+                reference: binding.reference.identity(),
+                attached_at: &binding.attached_at,
+                first_used_at: binding.first_used_at.as_deref(),
+                last_used_at: binding.last_used_at.as_deref(),
+            })
+            .collect()
+    }
+
+    // formal: open — The ordered state fields are proved; the complete creation provenance equality is pending. | sandbox::channel_usage::same_retained_state
+    pub(in crate::sandbox) fn same_retained_state(&self, other: &Self) -> bool {
+        self.creation == other.creation
+            && state_equality::same_channel_state(
+                self.retained_fields(&self.retained_active()),
+                other.retained_fields(&other.retained_active()),
+            )
+    }
+
     // formal: no decision — Preserve the order and every field of the retained reference list.
     fn binding_identities(&self) -> Vec<ownership_rules::ChannelBindingIdentity<'_>> {
         self.active_bindings
@@ -238,7 +278,7 @@ impl ChannelUsageEvent {
             self.predecessor.as_ref(),
         )
         .map_err(|_| corrupt())?;
-        if after != self.after || !actor_rules::valid_actor(&self.actor) {
+        if !after.same_retained_state(&self.after) || !actor_rules::valid_actor(&self.actor) {
             return Err(corrupt());
         }
         if let ResourceActor::Channel { bridge_id, .. } = &self.actor {
@@ -290,7 +330,9 @@ pub struct StoredAgentChannelUsage {
 impl StoredAgentChannelUsage {
     pub fn validate_latest(&self, event: &ChannelUsageEvent) -> Result<(), SandboxStoreError> {
         event.validate()?;
-        if self.state != event.after || self.latest_event_digest != event.digest() {
+        if !self.state.same_retained_state(&event.after)
+            || self.latest_event_digest != event.digest()
+        {
             return Err(corrupt());
         }
         Ok(())

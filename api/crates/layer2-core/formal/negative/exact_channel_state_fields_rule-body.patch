@@ -1,0 +1,7 @@
+--- a/src/sandbox/channel_usage/state_equality.rs
++++ b/src/sandbox/channel_usage/state_equality.rs
+@@ -52,3 +52,3 @@
+         || !same_optional_stamp(left.last_used_at, right.last_used_at)
+-        || !same_optional_stamp(left.last_changed_at, right.last_changed_at)
++        || !same_optional_stamp(left.last_changed_at, left.last_changed_at)
+         || left.active.len() != right.active.len()
