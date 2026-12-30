@@ -482,3 +482,31 @@ mod trash_tests {
         std::fs::remove_dir_all(home).unwrap();
     }
 }
+
+#[cfg(test)]
+mod setup_tests {
+    use super::valid_setup_receipt;
+    use cma_runtime_wire::workspace::{SetupReceipt, WorkspaceSetupRequest};
+    use cma_runtime_wire::CommandReceipt;
+
+    #[test]
+    fn setup_requires_every_successful_command() {
+        let request = WorkspaceSetupRequest::new("op", "id", "project", vec!["true".into()]);
+        let mut receipt = SetupReceipt {
+            operation_id: request.operation_id.clone(),
+            request_sha256: request.request_sha256.clone(),
+            workspace_id: request.workspace_id.clone(),
+            commands: vec![CommandReceipt {
+                index: 0,
+                exit_code: 0,
+                stdout_sha256: "a".repeat(64),
+                stderr_sha256: "b".repeat(64),
+            }],
+        };
+        assert!(valid_setup_receipt(&request, &receipt));
+        receipt.commands[0].exit_code = 1;
+        assert!(!valid_setup_receipt(&request, &receipt));
+        receipt.commands.clear();
+        assert!(!valid_setup_receipt(&request, &receipt));
+    }
+}
