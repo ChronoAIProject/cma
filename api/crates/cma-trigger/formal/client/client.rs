@@ -1528,7 +1528,8 @@ pub fn check_nyxid_browser_origin(observed: NyxidBrowserOrigin<'_>, input: &str)
         scheme: "https", has_host: true, username: "", has_password: false,
         path: "/", has_query: false, has_fragment: false, serialized: canonical,
     };
-    assert(""@.len() == 0) by(compute);
+    proof { reveal_strlit(""); }
+    assert(""@ =~= Seq::<char>::empty());
     assert(origin.username@.len() == 0 && origin.scheme@ == "https"@ && origin.path@ == "/"@);
     assert(origin.serialized@ == canonical@);
     let accepted = nyxid_valid_browser_origin(canonical, origin);

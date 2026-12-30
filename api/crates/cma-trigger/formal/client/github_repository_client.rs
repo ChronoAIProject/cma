@@ -1,6 +1,7 @@
 use cma_trigger::nyxid::github::repository_rules::*;
 use vstd::prelude::*;
 use vstd::string::StringSliceAdditionalSpecFns;
+use vstd::utf8::encode_utf8;
 
 verus! {
 
@@ -36,10 +37,16 @@ pub fn check_github_reference(pin: &str, reference: &str, default: &str)
 {
     let selected = github_reference(Some(pin),Some(reference),default);
     assert(selected == Some(pin)); // checks github_reference_result with check_github_reference in github_repository_reference_and_commit_keep_exact_bounds
-    assert("".spec_bytes().len() == 0) by(compute);
+    proof { reveal_strlit(""); }
+    assert(""@ =~= Seq::<char>::empty());
+    assert(encode_utf8(Seq::<char>::empty()).len() == 0) by(compute);
+    assert("".spec_bytes().len() == 0);
     let refused = github_reference(Some(""),Some("fallback"),"main");
     assert(refused is None);
-    assert("m".spec_bytes().len() == 1) by(compute);
+    proof { reveal_strlit("m"); }
+    assert("m"@ =~= seq!['m']);
+    assert(encode_utf8(seq!['m']).len() == 1) by(compute);
+    assert("m".spec_bytes().len() == 1);
     let fallback = github_reference(None,None,"m");
     assert(fallback == Some("m"));
 }
