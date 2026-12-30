@@ -541,6 +541,44 @@ async fn held_decisions_expire_without_removing_independent_operator_reads() {
 }
 
 #[test]
+fn ordered_share_grants_publish_exact_revisions_including_duplicates() {
+    let recipient = member("recipient", "org", OrganizationRole::Viewer);
+    let resource = scope(person("owner"));
+    let mut link = share(ShareMode::ViewWrite);
+    link.id = "direct".into();
+    link.revision = 7;
+    link.target_org_id = SubjectId::new("");
+    link.link = Some(AgentShareLink {
+        audience: AgentShareAudience::Public,
+        token_sha256: "a".repeat(64),
+        accepted_subjects: vec![recipient.caller.subject.clone()],
+    });
+    let mut organization = share(ShareMode::View);
+    organization.id = "organization".into();
+    organization.revision = 11;
+    let mut revoked = organization.clone();
+    revoked.id = "revoked".into();
+    revoked.revision = 13;
+    revoked.revoked_at = Some(revoked.created_at.clone());
+
+    let access = decision(&recipient, &resource, &[link.clone(), revoked, organization, link]);
+    assert_eq!(
+        access.share_revisions,
+        vec![("direct".into(), 7), ("organization".into(), 11), ("direct".into(), 7)]
+    );
+    assert_eq!(
+        access.capabilities().collect::<Vec<_>>(),
+        [ViewDetails, ViewHistory, ViewArtifacts, ViewFiles, Interact, ResolveApproval, OperateAgent]
+    );
+    assert_eq!(access.audit_observations().len(), 3);
+    assert!(matches!(
+        &access.audit_observations()[1].basis,
+        ResourceAuthorizationBasis::Organization { share: Some(grant), .. }
+            if grant.id == "organization" && grant.revision == 11
+    ));
+}
+
+#[test]
 fn audit_observations_separate_operator_and_membership_capabilities() {
     let mut caller = member("reader", "org", OrganizationRole::Viewer);
     caller.caller.authorization =

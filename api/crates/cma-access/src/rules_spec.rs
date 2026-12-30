@@ -586,6 +586,111 @@ pub open spec fn selected_grant_keys(
     &&& selected_key_rule(grant.manage_sharing, ResourceCapability::ManageSharing, selected[9])
 }
 
+pub open spec fn share_revision_sequence(
+    contributions: Seq<Option<ShareContribution<'_>>>,
+) -> Seq<(Seq<char>, u64)>
+    decreases contributions.len()
+{
+    if contributions.len() == 0 {
+        Seq::empty()
+    } else {
+        let before = share_revision_sequence(contributions.drop_last());
+        match contributions.last() {
+            Some(entry) => before.push((entry.share.id@, entry.share.revision)),
+            None => before,
+        }
+    }
+}
+
+pub open spec fn combined_share_grants(
+    initial: CapabilityGrant, contributions: Seq<Option<ShareContribution<'_>>>,
+) -> CapabilityGrant
+    decreases contributions.len()
+{
+    if contributions.len() == 0 {
+        initial
+    } else {
+        let before = combined_share_grants(initial, contributions.drop_last());
+        match contributions.last() {
+            Some(entry) => CapabilityGrant {
+                view_details: before.view_details || entry.grant.view_details,
+                view_history: before.view_history || entry.grant.view_history,
+                view_artifacts: before.view_artifacts || entry.grant.view_artifacts,
+                view_files: before.view_files || entry.grant.view_files,
+                interact: before.interact || entry.grant.interact,
+                resolve_approval: before.resolve_approval || entry.grant.resolve_approval,
+                operate_agent: before.operate_agent || entry.grant.operate_agent,
+                manage_sandbox: before.manage_sandbox || entry.grant.manage_sandbox,
+                manage_bridge: before.manage_bridge || entry.grant.manage_bridge,
+                manage_sharing: before.manage_sharing || entry.grant.manage_sharing,
+            },
+            None => before,
+        }
+    }
+}
+
+pub open spec fn ordered_share_fold(
+    initial: CapabilityGrant, contributions: Seq<Option<ShareContribution<'_>>>,
+    grants: CapabilityGrant, revisions: Seq<(String, u64)>,
+) -> bool {
+    &&& grants == combined_share_grants(initial, contributions)
+    &&& revisions.len() == share_revision_sequence(contributions).len()
+    &&& forall |i: int| 0 <= i < revisions.len() ==>
+        ((#[trigger] revisions[i]).0@, revisions[i].1) == share_revision_sequence(contributions)[i]
+}
+
+pub open spec fn observed_share_fields(share: &ResourceShare, out: ResourceGrantObservation) -> bool {
+    &&& out.id@ == share.id@
+    &&& out.revision == share.revision
+    &&& out.mode == share.mode
+    &&& match (out.selector, share.selector) {
+        (ResourceSelector::Agent { agent_id: observed }, ResourceSelector::Agent { agent_id: actual }) =>
+            observed.0@ == actual.0@,
+        (ResourceSelector::Sandbox { sandbox_id: observed }, ResourceSelector::Sandbox { sandbox_id: actual }) =>
+            observed.0@ == actual.0@,
+        _ => false,
+    }
+}
+
+pub open spec fn membership_audit_fields(
+    credential: &CredentialContext, organization: &SubjectId, role: OrganizationRole,
+    times: (&str, &str), share: Option<&ResourceShare>, capabilities: Seq<ResourceCapability>,
+    out: ResourceAuthorityObservation,
+) -> bool {
+    &&& out.capabilities@ == capabilities
+    &&& match out.basis {
+        ResourceAuthorizationBasis::Organization {
+            issuer, organization: actual, role: held_role, observed_at, expires_at, share: actual_share,
+        } => {
+            &&& issuer@ == credential.issuer@
+            &&& actual.0@ == organization.0@
+            &&& held_role == role
+            &&& observed_at@ == times.0@
+            &&& expires_at@ == times.1@
+            &&& match (share, actual_share) {
+                (None, None) => true,
+                (Some(expected), Some(actual)) => observed_share_fields(expected, actual),
+                _ => false,
+            }
+        },
+        _ => false,
+    }
+}
+
+pub open spec fn direct_audit_fields(
+    subject: &SubjectId, share: &ResourceShare, capabilities: Seq<ResourceCapability>,
+    out: ResourceAuthorityObservation,
+) -> bool {
+    &&& out.capabilities@ == capabilities
+    &&& match out.basis {
+        ResourceAuthorizationBasis::ShareRecipient { subject: actual, share: observed } => {
+            &&& actual.0@ == subject.0@
+            &&& observed_share_fields(share, observed)
+        },
+        _ => false,
+    }
+}
+
 pub open spec fn grant_union(
     retained: CapabilityGrant, incoming: CapabilityGrant, out: CapabilityGrant,
 ) -> bool {

@@ -4,7 +4,9 @@ use cma_runtime_wire::resource_execution_protocol::{digest_text, number, opaque_
 
 use cma_types::{
     resource_access::{
-        AccessError, AccessPurpose, CredentialContext, CredentialSource, ResourceActor, ResourceAuthorityObservation, ResourceAuthorizationBasis, ResourceCapability, ResourceOwner, ResourceScope, ResourceSelector, ResourceTarget, ShareMode, SharingIsolation,
+        AccessError, AccessPurpose, AgentShareAudience, CredentialContext, CredentialSource, OrganizationRole, ResourceActor,
+        ResourceAuthorityObservation, ResourceAuthorizationBasis, ResourceCapability,
+        ResourceOwner, ResourceScope, ResourceSelector, ResourceShare, ResourceTarget, ShareMode, SharingIsolation,
     },
     AgentId, Capability, LaunchId, SandboxId, SubjectId, WorkspaceId, WorktreeId,
 };
@@ -150,6 +152,77 @@ pub fn check_operation_membership_result() {
     assert(current);
     let read = membership_in_operation(None, 1, 0);
     assert(read);
+}
+
+pub fn check_ordered_share_fold(first: &ResourceShare, second: &ResourceShare) {
+    let read = view_grant(false);
+    let interact = interaction_grant();
+    let contributions: &[Option<ShareContribution<'_>>] = &[
+        Some(ShareContribution { share: first, grant: read }),
+        None,
+        Some(ShareContribution { share: second, grant: interact }),
+        Some(ShareContribution { share: first, grant: read }),
+    ];
+    proof! { reveal_with_fuel(share_revision_sequence, 6); reveal_with_fuel(combined_share_grants, 6); }
+    let (grants, revisions) = fold_share_grants(view_grant(false), contributions);
+    assert(revisions@.len() == 3);
+    assert((revisions@[0].0@, revisions@[0].1) == (first.id@, first.revision)); // checks ordered_share_fold with check_ordered_share_fold in authorization::ordered_share_grants_publish_exact_revisions_including_duplicates
+    assert((revisions@[1].0@, revisions@[1].1) == (second.id@, second.revision));
+    assert((revisions@[2].0@, revisions@[2].1) == (first.id@, first.revision));
+    assert(grants.view_history && grants.interact && !grants.view_files && !grants.manage_sharing);
+    let denied: &[Option<ShareContribution<'_>>] = &[None];
+    let (grants, revisions) = fold_share_grants(interaction_grant(), denied);
+    assert(revisions@.len() == 0 && !grants.view_history && grants.interact);
+}
+
+pub fn check_observed_share_fields(share: &ResourceShare) {
+    let observed = observe_share(share);
+    assert(observed.revision == share.revision); // checks observed_share_fields with check_observed_share_fields in authorization::ordered_share_grants_publish_exact_revisions_including_duplicates
+    assert(observed.id@ == share.id@ && observed.mode == share.mode);
+    match share.selector {
+        ResourceSelector::Agent { agent_id } => {
+            assert(observed.selector is Agent);
+            assert(observed.selector->Agent_agent_id.0@ == agent_id.0@);
+        }
+        ResourceSelector::Sandbox { sandbox_id } => {
+            assert(observed.selector is Sandbox);
+            assert(observed.selector->Sandbox_sandbox_id.0@ == sandbox_id.0@);
+        }
+    }
+}
+
+pub fn check_membership_audit_fields(
+    credential: &CredentialContext, organization: &SubjectId, share: &ResourceShare,
+) {
+    proof { reveal_strlit("observed"); reveal_strlit("expiry"); }
+    let observed = observe_provider_grant(
+        credential, organization, OrganizationRole::Viewer, ("observed", "expiry"),
+        Some(share), vec![ResourceCapability::ViewHistory],
+    );
+    assert(observed.basis is Organization);
+    assert(observed.basis->Organization_issuer@ == credential.issuer@); // checks membership_audit_fields with check_membership_audit_fields in authorization::audit_observations_separate_operator_and_membership_capabilities
+    assert(observed.basis->Organization_role is Viewer);
+    assert(observed.basis->Organization_organization.0@ == organization.0@);
+    assert(observed.basis->Organization_observed_at@ == "observed"@);
+    assert(observed.basis->Organization_expires_at@ == "expiry"@);
+    assert(observed.basis->Organization_share is Some);
+    assert(observed.basis->Organization_share->Some_0.id@ == share.id@);
+    assert(observed.capabilities@ =~= seq![ResourceCapability::ViewHistory]);
+    let owner = observe_provider_grant(
+        credential, organization, OrganizationRole::Admin, ("observed", "expiry"),
+        None, Vec::new(),
+    );
+    assert(owner.basis->Organization_share is None);
+    assert(owner.basis->Organization_role is Admin);
+}
+
+pub fn check_direct_audit_fields(subject: &SubjectId, share: &ResourceShare) {
+    let observation = observe_direct_grant(subject, share, vec![ResourceCapability::ViewFiles]);
+    assert(observation.basis is ShareRecipient);
+    assert(observation.basis->ShareRecipient_subject.0@ == subject.0@); // checks direct_audit_fields with check_direct_audit_fields in authorization::ordered_share_grants_publish_exact_revisions_including_duplicates
+    assert(observation.basis->ShareRecipient_share.id@ == share.id@);
+    assert(observation.basis->ShareRecipient_share.revision == share.revision);
+    assert(observation.capabilities@ =~= seq![ResourceCapability::ViewFiles]);
 }
 
 pub fn check_short_read_retention() {

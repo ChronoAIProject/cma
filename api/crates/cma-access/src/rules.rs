@@ -6,8 +6,9 @@ use cma_runtime_wire::resource_execution_protocol::{
 use cma_sandbox_domain::access_audit::ResourceAuthorizationAudit;
 use cma_types::{
     resource_access::{
-        AccessError, AccessPurpose, CredentialContext, CredentialSource, ResourceActor, ResourceAuthorityObservation,
-        ResourceCapability, ResourceOwner, ResourceScope, ResourceSelector, ResourceTarget, ShareMode,
+        AccessError, AccessPurpose, AgentShareAudience, CredentialContext, CredentialSource, OrganizationRole,
+        ResourceActor, ResourceAuthorityObservation, ResourceAuthorizationBasis, ResourceCapability, ResourceGrantObservation, ResourceOwner,
+        ResourceScope, ResourceSelector, ResourceShare, ResourceTarget, ShareMode,
     },
     AgentId, Capability, SandboxId, SubjectId,
 };
@@ -1041,6 +1042,114 @@ pub fn selected_key<T>(granted: bool, key: T) -> Option<T> {
         Some(key)
     } else {
         None
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct ShareContribution<'a> {
+    pub share: &'a ResourceShare,
+    pub grant: CapabilityGrant,
+}
+
+/// Combine the eligible grants and retain each contributing share's exact revision in order.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures ordered_share_fold(initial, contributions@, out.0, out.1@)))]
+pub fn fold_share_grants(
+    initial: CapabilityGrant,
+    contributions: &[Option<ShareContribution<'_>>],
+) -> (CapabilityGrant, Vec<(String, u64)>) {
+    let mut grants = initial;
+    let mut revisions = Vec::new();
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= contributions@.len(),
+            ordered_share_fold(initial, contributions@.take(index as int), grants, revisions@),
+        decreases contributions.len() - index
+    ))]
+    while index < contributions.len() {
+        proof! {
+            assert(contributions@.take(index as int + 1).drop_last() =~= contributions@.take(index as int));
+            assert(contributions@.take(index as int + 1).last() == contributions@[index as int]);
+        }
+        proof! {
+            reveal_with_fuel(share_revision_sequence, 2);
+            reveal_with_fuel(combined_share_grants, 2);
+        }
+        if let Some(contribution) = contributions[index] {
+            grants = extend_grant(grants, contribution.grant);
+            revisions.push((
+                contribution.share.id.as_str().to_string(),
+                contribution.share.revision,
+            ));
+        }
+        index += 1;
+    }
+    proof! {
+        assert(contributions@.take(index as int) =~= contributions@);
+    }
+    (grants, revisions)
+}
+
+/// Audit the exact share identity and resource selector that contributed authority.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures observed_share_fields(share, out)))]
+pub fn observe_share(share: &ResourceShare) -> ResourceGrantObservation {
+    let selector = match &share.selector {
+        ResourceSelector::Agent { agent_id } => ResourceSelector::Agent {
+            agent_id: AgentId(agent_id.as_str().to_string()),
+        },
+        ResourceSelector::Sandbox { sandbox_id } => ResourceSelector::Sandbox {
+            sandbox_id: SandboxId(sandbox_id.as_str().to_string()),
+        },
+    };
+    ResourceGrantObservation {
+        id: share.id.as_str().to_string(),
+        revision: share.revision,
+        mode: share.mode,
+        selector,
+    }
+}
+
+/// Attach exact live provider evidence to its grant, with share identity when delegated.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures membership_audit_fields(credential, organization, role, times, share, capabilities@, out)))]
+pub fn observe_provider_grant(
+    credential: &CredentialContext,
+    organization: &SubjectId,
+    role: OrganizationRole,
+    times: (&str, &str),
+    share: Option<&ResourceShare>,
+    capabilities: Vec<ResourceCapability>,
+) -> ResourceAuthorityObservation {
+    let share = match share {
+        Some(share) => Some(observe_share(share)),
+        None => None,
+    };
+    ResourceAuthorityObservation {
+        capabilities,
+        basis: ResourceAuthorizationBasis::Organization {
+            issuer: credential.issuer.as_str().to_string(),
+            organization: SubjectId(organization.as_str().to_string()),
+            role,
+            observed_at: times.0.to_string(),
+            expires_at: times.1.to_string(),
+            share,
+        },
+    }
+}
+
+/// Record direct link authority under the exact accepted subject and share.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures direct_audit_fields(subject, share, capabilities@, out)))]
+pub fn observe_direct_grant(
+    subject: &SubjectId,
+    share: &ResourceShare,
+    capabilities: Vec<ResourceCapability>,
+) -> ResourceAuthorityObservation {
+    ResourceAuthorityObservation {
+        capabilities,
+        basis: ResourceAuthorizationBasis::ShareRecipient {
+            subject: SubjectId(subject.as_str().to_string()),
+            share: observe_share(share),
+        },
     }
 }
 
