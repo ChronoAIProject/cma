@@ -12,8 +12,6 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("presence_probe_spec.rs");
 
-use crate::proof_annotations::proof;
-
 pub struct PresenceQuery<'a> {
     pub collection: &'a Collection<Document>,
     pub filter: &'a Document,
@@ -102,7 +100,8 @@ pub fn catalog_matches(names: &[&str], actual: &[&str]) -> bool {
     while index < actual.len() {
         let name = actual[index];
         if crate::migrations::rules::migration_position(names, name).is_none() {
-            proof! {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
                 if presence_probe_catalog_rule(names, actual, true) {
                     assert(exists |j: int| 0 <= j < names@.len()
                         && #[trigger] names@[j]@ == actual@[index as int]@);
@@ -115,7 +114,8 @@ pub fn catalog_matches(names: &[&str], actual: &[&str]) -> bool {
         }
         index += 1;
     }
-    proof! {
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
         assert forall |i: int| #![trigger actual@[i]@]
             0 <= i < actual@.len() implies exists |j: int| 0 <= j < names@.len()
                 && #[trigger] names@[j]@ == actual@[i]@
