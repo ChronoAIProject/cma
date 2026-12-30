@@ -2,6 +2,9 @@
 
 use crate::store::transaction_terminal::GuardedTerminal as _;
 
+mod lookup;
+pub(super) use lookup::{get_profile, get_revision};
+
 use futures_util::TryStreamExt;
 use layer2_core::ids::SubjectId;
 use layer2_core::profiles::store::{ProfilePage, ProfilePageRequest, ProfileStoreError};
@@ -184,38 +187,6 @@ pub(super) async fn list_profiles<T: DeserializeOwned>(
     })
 }
 
-pub(super) async fn get_profile<T: DeserializeOwned>(
-    collection: &Collection<Document>,
-    id: &str,
-    decode: fn(&Document) -> Result<T, ProfileStoreError>,
-) -> Result<Option<T>, ProfileStoreError> {
-    collection
-        .find_one(doc! { "_id": id })
-        .await
-        .map_err(|error| ProfileStoreError::Unavailable(error.to_string()))?
-        .as_ref()
-        .map(decode)
-        .transpose()
-}
-
-pub(super) async fn get_revision<T: DeserializeOwned>(
-    collection: &Collection<Document>,
-    profile_id: &str,
-    revision: u32,
-    decode: fn(&Document) -> Result<T, ProfileStoreError>,
-) -> Result<Option<T>, ProfileStoreError> {
-    collection
-        .find_one(doc! {
-            "profile_id": profile_id,
-            "revision": i64::from(revision),
-        })
-        .await
-        .map_err(|error| ProfileStoreError::Unavailable(error.to_string()))?
-        .as_ref()
-        .map(decode)
-        .transpose()
-}
-
 /// Paces a retry of initial publication after a confirmed-uncommitted
 /// conflict. The competing initial publisher holds the same unpublished row
 /// until it commits; the pause lets that commit land, so the retry reconciles
@@ -270,7 +241,7 @@ pub(super) async fn get_revision_after_unknown_commit<T: DeserializeOwned>(
     read_after_unknown_commit(
         session,
         collection,
-        doc! { "profile_id": profile_id, "revision": i64::from(revision) },
+        lookup::profile_revision_lookup_filter(profile_id, revision),
     )
     .await?
     .as_ref()
