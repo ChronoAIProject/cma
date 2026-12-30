@@ -9,6 +9,16 @@ pub open spec fn image_update_leg_admitted_rule(
     }
 }
 
+pub open spec fn image_boot_leg_rule(
+    kind: MajorOpKind, phase: OpExecPhase, leg: Option<ImageUpdateLeg>,
+) -> bool {
+    match leg {
+        Some(ImageUpdateLeg::Target) => kind is UpdateSandboxImage && phase is Executing,
+        Some(ImageUpdateLeg::Rollback) => kind is UpdateSandboxImage && phase is FencingRollback,
+        None => !(kind is UpdateSandboxImage),
+    }
+}
+
 pub open spec fn image_update_refusal_rule(fault: ImageUpdateFault, refusal: ImageUpdateRefusal) -> bool {
     match refusal {
         ImageUpdateRefusal::CustodyLost => fault is LostCustody,
@@ -68,6 +78,32 @@ pub open spec fn image_anchor_source_rule<T>(
 ) -> bool {
     (suspended_generation == original.0 ==> source == original.1)
         && (suspended_generation != original.0 ==> source == target)
+}
+
+pub open spec fn launch_permit_facts(permit: ImageLaunchPermit) -> (
+    Seq<char>, u64, Seq<char>, Seq<char>, Seq<char>, bool,
+    Option<(Seq<char>, Seq<char>, Seq<char>, Seq<char>, Seq<char>, u64, bool)>,
+) {
+    let predecessor = match permit.predecessor {
+        Some(source) => Some((source.uid@, source.revision@, source.digest@, source.home@,
+            source.image@, source.generation, source.journal_recovery)),
+        None => None,
+    };
+    (permit.runtime@, permit.generation, permit.uid@, permit.revision@, permit.operation@,
+        permit.resume, predecessor)
+}
+
+pub open spec fn image_launch_permit_rule(
+    admitted: Option<ImageLaunchPermit>, read: ImageLaunchPermitRead, matched: bool,
+) -> bool {
+    let observed = match read {
+        ImageLaunchPermitRead::Live(observed) | ImageLaunchPermitRead::Replay(observed) => observed,
+    };
+    let no_replay = read is Replay && observed.is_none();
+    let exact = admitted.is_some() && observed.is_some()
+        && launch_permit_facts(admitted.unwrap()) == launch_permit_facts(observed.unwrap());
+    &&& matched ==> no_replay || exact
+    &&& no_replay || exact ==> matched
 }
 
 pub open spec fn image_resume_scope_rule(

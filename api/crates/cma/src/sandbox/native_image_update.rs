@@ -9,8 +9,8 @@ use cma_operation_runner::fenced_timeout::image_update::{
 use cma_sandbox_ops::worker::lifecycle::{
     image_update_admission::{
         image_resume_scope_matches, image_resume_transition_matches, image_update_confirmed,
-        image_update_leg_admitted, ImagePermitPreparation, ImageUpdateConfirmation, ImageUpdateLeg,
-        ImageUpdateRefusal,
+        image_update_leg_admitted, ImageLaunchPermit, ImagePermitPredecessor,
+        ImagePermitPreparation, ImageUpdateConfirmation, ImageUpdateLeg, ImageUpdateRefusal,
     },
     image_update_refusal::{
         confirm_image_suspend_replay, observe_image_permit_preparation,
@@ -23,7 +23,8 @@ use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{RuntimeBinding, Sandbox, SandboxCredentialAuthority};
 use layer3_adapter::{
     AdapterError, NonexecutingRecoveryVerification, RetainedStartupPolicyPredecessor,
-    RuntimeAdoptionRequest, RuntimeHandle, RuntimeStatus, RuntimeTransitionAction, SandboxAdapter,
+    RuntimeAdoptionRequest, RuntimeHandle, RuntimeStatus, RuntimeTransitionAction,
+    RuntimeTransitionPermit, SandboxAdapter,
 };
 
 use super::funding::SandboxFundingAdapter;
@@ -477,6 +478,54 @@ fn confirmed_image_update_value<T>(confirmation: Confirmed<T>) -> Option<T> {
         Confirmed::StaleFence => ImageUpdateConfirmation::StaleFence,
         Confirmed::Superseded => ImageUpdateConfirmation::Superseded,
     })
+}
+
+// formal: no decision — Borrow every field of the stored transition and its optional predecessor.
+fn launch_permit_identity(permit: &ImageUpdatePermit) -> ImageLaunchPermit<'_> {
+    let ImageUpdatePermit {
+        transition,
+        predecessor,
+    } = permit;
+    let RuntimeTransitionPermit {
+        runtime,
+        generation,
+        controller_uid,
+        resource_version,
+        operation_id,
+        action,
+    } = transition;
+    let resume = match action {
+        RuntimeTransitionAction::Suspend => false,
+        RuntimeTransitionAction::Resume => true,
+    };
+    ImageLaunchPermit {
+        runtime: runtime.as_str(),
+        generation: *generation,
+        uid: controller_uid,
+        revision: resource_version,
+        operation: operation_id,
+        resume,
+        predecessor: predecessor.as_ref().map(|predecessor| {
+            let RetainedStartupPolicyPredecessor {
+                uid,
+                resource_version,
+                request_sha256,
+                home_identity,
+                image,
+                generation,
+                journal_recovery,
+            } = predecessor;
+            ImagePermitPredecessor {
+                uid,
+                revision: resource_version,
+                digest: request_sha256,
+                home: home_identity,
+                image,
+                generation: *generation,
+                journal_recovery: *journal_recovery,
+            }
+        }),
+    }
 }
 
 fn confirmed_permit(

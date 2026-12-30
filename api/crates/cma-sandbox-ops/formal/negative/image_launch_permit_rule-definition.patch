@@ -1,0 +1,9 @@
+--- a/src/worker/lifecycle/image_update_admission_spec.rs
++++ b/src/worker/lifecycle/image_update_admission_spec.rs
+@@ -103,5 +103,5 @@
+     let exact = admitted.is_some() && observed.is_some()
+         && launch_permit_facts(admitted.unwrap()) == launch_permit_facts(observed.unwrap());
+-    &&& matched ==> no_replay || exact
++    &&& matched ==> observed.is_none() || exact
+     &&& no_replay || exact ==> matched
+ }

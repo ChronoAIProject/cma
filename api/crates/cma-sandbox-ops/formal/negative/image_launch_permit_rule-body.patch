@@ -1,0 +1,9 @@
+--- a/src/worker/lifecycle/image_update_admission.rs
++++ b/src/worker/lifecycle/image_update_admission.rs
+@@ -242,5 +242,5 @@
+ ) -> bool {
+     let observed = match read {
+-        ImageLaunchPermitRead::Replay(None) => return true,
++        ImageLaunchPermitRead::Replay(None) => return false,
+         ImageLaunchPermitRead::Live(observed) | ImageLaunchPermitRead::Replay(observed) => observed,
+     };

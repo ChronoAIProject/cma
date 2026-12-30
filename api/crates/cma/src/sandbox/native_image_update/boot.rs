@@ -1,16 +1,21 @@
 use std::time::{Duration, SystemTime};
 
 use cma_sandbox_ops::worker::lifecycle::{
-    image_update_reopen::image_update_boot_ready, reopen_rules::reopen_handle_matches,
+    image_update_admission::{
+        image_boot_leg, image_launch_permit_current, ImageLaunchPermitRead, ImageUpdateLeg,
+    },
+    image_update_reopen::image_update_boot_ready,
+    reopen_rules::reopen_handle_matches,
 };
-use layer2_core::sandbox::lifecycle::OpExecPhase;
 use layer2_core::sandbox::Sandbox;
 use layer3_adapter::{
     RetainedStartupPolicyUpgrade, RuntimeAdoptionRequest, RuntimeHandle, RuntimeProvisionRequest,
     RuntimeStatus, RuntimeStatusRequest,
 };
 
-use super::{adapter_error, classify_adapter_error, store_error, NativeImageUpdate};
+use super::{
+    adapter_error, classify_adapter_error, launch_permit_identity, store_error, NativeImageUpdate,
+};
 use crate::sandbox::worker::fenced_timeout::{OperationContext, PhaseBError};
 use crate::store::{ImageUpdateEffect, ImageUpdatePermit};
 
@@ -44,19 +49,32 @@ impl NativeImageUpdate {
             .ensure_coverage(&funding_basis, SystemTime::now())
             .await
             .map_err(|_| PhaseBError::RetryAfter(Duration::from_secs(1)))?;
-        let effect = match ctx.lease.phase {
-            OpExecPhase::Executing => ImageUpdateEffect::StartTarget,
-            OpExecPhase::FencingRollback => ImageUpdateEffect::StartAnchor,
-        };
-        if crate::sandbox::worker::image_update_replay_permit(ctx, effect)?
-            .is_some_and(|replay| &replay != permit)
+        let effect = match image_boot_leg(ctx.lease.op_kind, ctx.lease.phase)
+            .ok_or(PhaseBError::CustodyLost)?
         {
+            ImageUpdateLeg::Target => ImageUpdateEffect::StartTarget,
+            ImageUpdateLeg::Rollback => ImageUpdateEffect::StartAnchor,
+        };
+        if !image_launch_permit_current(
+            Some(launch_permit_identity(permit)),
+            ImageLaunchPermitRead::Replay(
+                crate::sandbox::worker::image_update_replay_permit(ctx, effect)?
+                    .as_ref()
+                    .map(launch_permit_identity),
+            ),
+        ) {
             return Err(PhaseBError::CustodyLost);
         }
         // Funding can outlast this attempt's lease or the leg's deadline.
         // Recheck the admitted permit before calling the provider.
-        if self.read_permit(ctx, effect).await?.as_ref() != Some(permit) {
-            return Err(PhaseBError::CustodyLost);
+        {
+            let observed = self.read_permit(ctx, effect).await?;
+            if !image_launch_permit_current(
+                Some(launch_permit_identity(permit)),
+                ImageLaunchPermitRead::Live(observed.as_ref().map(launch_permit_identity)),
+            ) {
+                return Err(PhaseBError::CustodyLost);
+            }
         }
         let reservation = self
             .store

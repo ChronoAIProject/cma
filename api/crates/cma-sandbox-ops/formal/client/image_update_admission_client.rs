@@ -14,6 +14,53 @@ pub fn check_image_update_leg_admitted_rule(kind: MajorOpKind, phase: OpExecPhas
     assert(target && rollback && !wrong);
 }
 
+pub fn check_image_boot_leg_rule(kind: MajorOpKind, phase: OpExecPhase) {
+    let leg = image_boot_leg(kind, phase);
+    assert(!(kind is UpdateSandboxImage) ==> leg.is_none()); // checks image_boot_leg_rule with image_update_admission_client::check_image_boot_leg_rule in image_update_admission::boot_selects_the_numbered_image_leg
+    assert(kind is UpdateSandboxImage && phase is Executing ==> leg == Some(ImageUpdateLeg::Target));
+    assert(kind is UpdateSandboxImage && phase is FencingRollback ==> leg == Some(ImageUpdateLeg::Rollback));
+    let target = image_boot_leg(MajorOpKind::UpdateSandboxImage, OpExecPhase::Executing);
+    let anchor = image_boot_leg(MajorOpKind::UpdateSandboxImage, OpExecPhase::FencingRollback);
+    let other = image_boot_leg(MajorOpKind::ReviveSandbox, OpExecPhase::Executing);
+    assert(target == Some(ImageUpdateLeg::Target));
+    assert(anchor == Some(ImageUpdateLeg::Rollback));
+    assert(other.is_none());
+}
+
+pub fn check_image_launch_permit_rule(
+    admitted: Option<ImageLaunchPermit>, read: ImageLaunchPermitRead,
+) {
+    let matched = image_launch_permit_current(admitted, read);
+    if let ImageLaunchPermitRead::Live(observed) = read {
+        assert(matched ==> admitted.is_some() && observed.is_some()); // checks image_launch_permit_rule with image_update_admission_client::check_image_launch_permit_rule in image_update_admission::launch_permit_requires_exact_live_or_present_replay
+        assert(matched ==> admitted.unwrap().revision@ == observed.unwrap().revision@);
+    }
+    let permit = ImageLaunchPermit {
+        runtime: "runtime",
+        generation: 7,
+        uid: "controller",
+        revision: "4",
+        operation: "update",
+        resume: true,
+        predecessor: Some(ImagePermitPredecessor {
+            uid: "controller",
+            revision: "4",
+            digest: "request",
+            home: "home",
+            image: "original",
+            generation: 6,
+            journal_recovery: false,
+        }),
+    };
+    let exact = image_launch_permit_current(Some(permit), ImageLaunchPermitRead::Live(Some(permit)));
+    let missing_live = image_launch_permit_current(Some(permit), ImageLaunchPermitRead::Live(None));
+    let missing_replay = image_launch_permit_current(Some(permit), ImageLaunchPermitRead::Replay(None));
+    let missing_admission = image_launch_permit_current(None, ImageLaunchPermitRead::Replay(Some(permit)));
+    let removed_source = ImageLaunchPermit { predecessor: None, ..permit };
+    let different_source = image_launch_permit_current(Some(permit), ImageLaunchPermitRead::Replay(Some(removed_source)));
+    assert(exact && !missing_live && missing_replay && !missing_admission && !different_source);
+}
+
 pub fn check_image_update_refusal_rule(fault: ImageUpdateFault) {
     let refusal = image_update_refusal(fault);
     assert(fault is Unavailable ==> refusal == ImageUpdateRefusal::RetryAfterSeconds(1)); // checks image_update_refusal_rule with image_update_admission_client::check_image_update_refusal_rule in image_update_admission::image_update_refusal_preserves_custody_and_retry_delay

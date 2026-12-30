@@ -9,8 +9,8 @@ use cma_operation_runner::fenced_timeout::image_update_rules::{
 };
 
 use super::{
-    adapter_error, confirmed_image_update_value, confirmed_permit, store_error, ImageUpdateBoot,
-    ImageUpdateRollbackReceipt, NativeImageUpdate,
+    adapter_error, confirmed_image_update_value, confirmed_permit, launch_permit_identity,
+    store_error, ImageUpdateBoot, ImageUpdateRollbackReceipt, NativeImageUpdate,
 };
 use crate::sandbox::runtime_attachment::recovery_runtime_request;
 use crate::sandbox::worker::fenced_timeout::{
@@ -20,9 +20,9 @@ use crate::sandbox::worker::fenced_timeout::{
 use crate::sandbox::worker::lifecycle::reopen_owned::ReopenAttempt;
 use crate::store::{ImageUpdateEffect, ImageUpdateRollback, ImageUpdateTargetFinality};
 use cma_sandbox_ops::worker::lifecycle::image_update_admission::{
-    image_anchor_source, image_rollback_finality_current, image_unlaunched_source,
-    image_update_leg_admitted, ImageProbeBinding, ImageRollbackIdentity, ImageStoppedRollback,
-    ImageUpdateLeg,
+    image_anchor_source, image_launch_permit_current, image_rollback_finality_current,
+    image_unlaunched_source, image_update_leg_admitted, ImageLaunchPermitRead, ImageProbeBinding,
+    ImageRollbackIdentity, ImageStoppedRollback, ImageUpdateLeg,
 };
 use cma_sandbox_ops::worker::lifecycle::revive_rules::{
     stopped_predecessor_matches, RetainedSource, StoppedPredecessor,
@@ -432,9 +432,14 @@ impl NativeImageUpdate {
             .await
             .map_err(store_error)
             .and_then(confirmed_permit)?;
-        if crate::sandbox::worker::image_update_replay_permit(ctx, effect)?
-            .is_some_and(|replay| permit.as_ref() != Some(&replay))
-        {
+        if !image_launch_permit_current(
+            permit.as_ref().map(launch_permit_identity),
+            ImageLaunchPermitRead::Replay(
+                crate::sandbox::worker::image_update_replay_permit(ctx, effect)?
+                    .as_ref()
+                    .map(launch_permit_identity),
+            ),
+        ) {
             return Err(PhaseBError::CustodyLost);
         }
         if let Some(permit) = &permit {

@@ -4,7 +4,7 @@ use cma_sandbox_domain::lease::{
 };
 use cma_sandbox_ops::worker::lifecycle::{
     image_update_admission::{
-        image_update_leg_admitted,
+        image_boot_leg, image_update_leg_admitted,
         ImageUpdateLeg::{Rollback, Target},
         ImageUpdateRefusal::{CustodyLost, Fatal, RetryAfterSeconds},
     },
@@ -44,6 +44,93 @@ fn image_update_requires_the_right_leg_and_operation() {
         FencingRollback,
         Rollback
     ));
+}
+
+#[test]
+fn boot_selects_the_numbered_image_leg() {
+    assert_eq!(image_boot_leg(UpdateSandboxImage, Executing), Some(Target));
+    assert_eq!(
+        image_boot_leg(UpdateSandboxImage, FencingRollback),
+        Some(Rollback)
+    );
+    assert_eq!(image_boot_leg(ReviveSandbox, Executing), None);
+    assert_eq!(image_boot_leg(ReviveSandbox, FencingRollback), None);
+}
+
+#[test]
+fn launch_permit_requires_exact_live_or_present_replay() {
+    use cma_sandbox_ops::worker::lifecycle::image_update_admission::{
+        image_launch_permit_current, ImageLaunchPermit,
+        ImageLaunchPermitRead::{Live, Replay},
+        ImagePermitPredecessor,
+    };
+
+    let predecessor = ImagePermitPredecessor {
+        uid: "provider",
+        revision: "7",
+        digest: "original request",
+        home: "persistent home",
+        image: "original image",
+        generation: 6,
+        journal_recovery: false,
+    };
+    let permit = ImageLaunchPermit {
+        runtime: "runtime",
+        generation: 7,
+        uid: "provider",
+        revision: "7",
+        operation: "update",
+        resume: true,
+        predecessor: Some(predecessor),
+    };
+    assert!(image_launch_permit_current(
+        Some(permit),
+        Live(Some(permit))
+    ));
+    assert!(image_launch_permit_current(
+        Some(permit),
+        Replay(Some(permit))
+    ));
+    assert!(image_launch_permit_current(None, Replay(None)));
+    assert!(!image_launch_permit_current(Some(permit), Live(None)));
+    assert!(!image_launch_permit_current(None, Replay(Some(permit))));
+    for changed in [
+        ImageLaunchPermit {
+            revision: "8",
+            ..permit
+        },
+        ImageLaunchPermit {
+            resume: false,
+            ..permit
+        },
+        ImageLaunchPermit {
+            predecessor: None,
+            ..permit
+        },
+        ImageLaunchPermit {
+            predecessor: Some(ImagePermitPredecessor {
+                digest: "other request",
+                ..predecessor
+            }),
+            ..permit
+        },
+        ImageLaunchPermit {
+            predecessor: Some(ImagePermitPredecessor {
+                journal_recovery: true,
+                ..predecessor
+            }),
+            ..permit
+        },
+    ] {
+        assert!(!image_launch_permit_current(
+            Some(permit),
+            Live(Some(changed))
+        ));
+        assert!(!image_launch_permit_current(
+            Some(permit),
+            Replay(Some(changed))
+        ));
+    }
 }
 
 #[test]

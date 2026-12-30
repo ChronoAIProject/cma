@@ -1,0 +1,9 @@
+--- a/src/worker/lifecycle/image_update_admission_spec.rs
++++ b/src/worker/lifecycle/image_update_admission_spec.rs
+@@ -14,5 +14,5 @@
+ ) -> bool {
+     match leg {
+-        Some(ImageUpdateLeg::Target) => kind is UpdateSandboxImage && phase is Executing,
++        Some(ImageUpdateLeg::Target) => phase is Executing,
+         Some(ImageUpdateLeg::Rollback) => kind is UpdateSandboxImage && phase is FencingRollback,
+         None => !(kind is UpdateSandboxImage),

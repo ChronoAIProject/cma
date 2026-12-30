@@ -35,6 +35,18 @@ pub fn image_update_leg_admitted(
     )
 }
 
+// Rule — Boot the target under an executing image update and the anchor under its fencing rollback. A different operation admits no image boot.
+#[cfg_attr(verus_keep_ghost, verus_spec(leg => ensures image_boot_leg_rule(kind, phase, leg)))]
+pub fn image_boot_leg(kind: MajorOpKind, phase: OpExecPhase) -> Option<ImageUpdateLeg> {
+    if image_update_leg_admitted(kind, phase, ImageUpdateLeg::Target) {
+        Some(ImageUpdateLeg::Target)
+    } else if image_update_leg_admitted(kind, phase, ImageUpdateLeg::Rollback) {
+        Some(ImageUpdateLeg::Rollback)
+    } else {
+        None
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ImageUpdateFault {
@@ -189,6 +201,71 @@ pub fn image_resume_transition_matches(
     observed_revision: &str,
 ) -> bool {
     uid == observed_uid && revision == observed_revision
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct ImagePermitPredecessor<'a> {
+    pub uid: &'a str,
+    pub revision: &'a str,
+    pub digest: &'a str,
+    pub home: &'a str,
+    pub image: &'a str,
+    pub generation: u64,
+    pub journal_recovery: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct ImageLaunchPermit<'a> {
+    pub runtime: &'a str,
+    pub generation: u64,
+    pub uid: &'a str,
+    pub revision: &'a str,
+    pub operation: &'a str,
+    pub resume: bool,
+    pub predecessor: Option<ImagePermitPredecessor<'a>>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum ImageLaunchPermitRead<'a> {
+    Live(Option<ImageLaunchPermit<'a>>),
+    Replay(Option<ImageLaunchPermit<'a>>),
+}
+
+// Rule — A live read requires the exact admitted permit. A missing replay leaves the durable permit authoritative, and a present replay must match all its fields.
+#[cfg_attr(verus_keep_ghost, verus_spec(matched => ensures image_launch_permit_rule(admitted, read, matched)))]
+pub fn image_launch_permit_current(
+    admitted: Option<ImageLaunchPermit<'_>>,
+    read: ImageLaunchPermitRead<'_>,
+) -> bool {
+    let observed = match read {
+        ImageLaunchPermitRead::Replay(None) => return true,
+        ImageLaunchPermitRead::Live(observed) | ImageLaunchPermitRead::Replay(observed) => observed,
+    };
+    let (Some(admitted), Some(observed)) = (admitted, observed) else {
+        return false;
+    };
+    admitted.runtime == observed.runtime
+        && admitted.generation == observed.generation
+        && admitted.uid == observed.uid
+        && admitted.revision == observed.revision
+        && admitted.operation == observed.operation
+        && admitted.resume == observed.resume
+        && match (admitted.predecessor, observed.predecessor) {
+            (None, None) => true,
+            (Some(admitted), Some(observed)) => {
+                admitted.uid == observed.uid
+                    && admitted.revision == observed.revision
+                    && admitted.digest == observed.digest
+                    && admitted.home == observed.home
+                    && admitted.image == observed.image
+                    && admitted.generation == observed.generation
+                    && admitted.journal_recovery == observed.journal_recovery
+            }
+            _ => false,
+        }
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

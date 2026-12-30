@@ -1,0 +1,9 @@
+--- a/src/worker/lifecycle/image_update_admission.rs
++++ b/src/worker/lifecycle/image_update_admission.rs
+@@ -42,5 +42,5 @@
+         Some(ImageUpdateLeg::Target)
+     } else if image_update_leg_admitted(kind, phase, ImageUpdateLeg::Rollback) {
+-        Some(ImageUpdateLeg::Rollback)
++        Some(ImageUpdateLeg::Target)
+     } else {
+         None
