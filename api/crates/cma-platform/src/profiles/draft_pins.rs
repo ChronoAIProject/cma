@@ -1,19 +1,27 @@
 //! Optional draft pins preserve unresolved-reference compatibility.
-use layer2_core::{
-    profiles::{SandboxProfile, WorkspaceProfile},
-    trigger_domain::TriggerTarget,
-    PlatformDefaults,
-};
+use cma_kit_mongo::majority_collection;
 use mongodb::{
     bson::{doc, Document},
-    ClientSession, Database,
+    ClientSession,
 };
 use std::collections::BTreeSet;
 
-use crate::store::{durability::majority_collection, profile_pin_admission};
+use crate::{
+    platform::PlatformDefaults,
+    rules::{draft_pin_read, DraftPinRead},
+};
+
+use super::{
+    index_plan::{
+        AGENT_PROFILES, AGENT_PROFILE_REVISIONS, SANDBOX_PROFILES, SANDBOX_PROFILE_REVISIONS,
+        WORKSPACE_PROFILES, WORKSPACE_PROFILE_REVISIONS,
+    },
+    pin_admission::ProfilePinAdmission,
+    AgentProfileRef, SandboxProfile, SandboxProfileRef, WorkspaceProfile, WorkspaceProfileRef,
+};
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub(in crate::store) struct Pin {
+pub struct Pin {
     kind: Kind,
     id: String,
     revision: u32,
@@ -26,70 +34,74 @@ enum Kind {
 }
 
 impl Pin {
-    pub(in crate::store) fn agent(id: &str, revision: u32) -> Self {
+    // formal: no decision — Store the supplied ID and revision for this kind.
+    pub fn agent(id: &str, revision: u32) -> Self {
         Self {
             kind: Kind::Agent,
             id: id.into(),
             revision,
         }
     }
-    pub(in crate::store) fn workspace(id: &str, revision: u32) -> Self {
+    // formal: no decision — Store the supplied ID and revision for this kind.
+    pub fn workspace(id: &str, revision: u32) -> Self {
         Self {
             kind: Kind::Workspace,
             id: id.into(),
             revision,
         }
     }
-    pub(in crate::store) fn sandbox(id: &str, revision: u32) -> Self {
+    // formal: no decision — Store the supplied ID and revision for this kind.
+    pub fn sandbox(id: &str, revision: u32) -> Self {
         Self {
             kind: Kind::Sandbox,
             id: id.into(),
             revision,
         }
     }
+    // formal: no decision — Project the kind to its fixed aggregate collection.
     fn aggregate(&self) -> &'static str {
         match self.kind {
-            Kind::Agent => "agent_profiles",
-            Kind::Workspace => "workspace_profiles",
-            Kind::Sandbox => "sandbox_profiles",
+            Kind::Agent => AGENT_PROFILES,
+            Kind::Workspace => WORKSPACE_PROFILES,
+            Kind::Sandbox => SANDBOX_PROFILES,
         }
     }
+    // formal: no decision — Project the kind to its fixed revision collection.
     fn revisions(&self) -> &'static str {
         match self.kind {
-            Kind::Agent => "agent_profile_revisions",
-            Kind::Workspace => "workspace_profile_revisions",
-            Kind::Sandbox => "sandbox_profile_revisions",
+            Kind::Agent => AGENT_PROFILE_REVISIONS,
+            Kind::Workspace => WORKSPACE_PROFILE_REVISIONS,
+            Kind::Sandbox => SANDBOX_PROFILE_REVISIONS,
         }
     }
+    // formal: no decision — Dispatch the exact pin to its kind's existing reader.
     async fn available(
         &self,
-        db: &Database,
+        reader: &ProfilePinAdmission<'_>,
         session: &mut ClientSession,
     ) -> mongodb::error::Result<bool> {
         match self.kind {
-            Kind::Agent => {
-                profile_pin_admission::agent(db, &self.id, self.revision, None, session).await
-            }
+            Kind::Agent => reader.agent(&self.id, self.revision, None, session).await,
             Kind::Workspace => {
-                profile_pin_admission::workspace(db, &self.id, self.revision, None, session).await
+                reader
+                    .workspace(&self.id, self.revision, None, session)
+                    .await
             }
-            Kind::Sandbox => {
-                profile_pin_admission::sandbox(db, &self.id, self.revision, None, session).await
-            }
+            Kind::Sandbox => reader.sandbox(&self.id, self.revision, None, session).await,
         }
     }
 }
 
 #[derive(Default)]
-pub(in crate::store) struct Pins {
+pub struct Pins {
     references: BTreeSet<Pin>,
     required: BTreeSet<Pin>,
     guards: Vec<(&'static str, Document)>,
-    lifecycle: Option<(crate::store::profile_mongo::ProfileLifecycleClaim, String)>,
 }
 
 impl Pins {
-    pub(in crate::store) fn workspace(profile: &WorkspaceProfile) -> Self {
+    // formal: no decision — Construct pins from the Workspace draft Agent reference fields.
+    pub fn workspace(profile: &WorkspaceProfile) -> Self {
         Self {
             references: profile
                 .draft
@@ -100,7 +112,8 @@ impl Pins {
             ..Self::default()
         }
     }
-    pub(in crate::store) fn sandbox(profile: &SandboxProfile) -> Self {
+    // formal: no decision — Construct pins from the Sandbox draft Workspace reference fields.
+    pub fn sandbox(profile: &SandboxProfile) -> Self {
         Self {
             references: profile
                 .draft
@@ -111,56 +124,50 @@ impl Pins {
             ..Self::default()
         }
     }
-    pub(in crate::store) fn trigger(target: &TriggerTarget) -> Self {
+    // formal: no decision — Form the fixed Agent, Workspace, Sandbox reference set.
+    pub fn profile_references(
+        agent: &AgentProfileRef,
+        workspace: &WorkspaceProfileRef,
+        sandbox: &SandboxProfileRef,
+    ) -> Self {
         Self {
             references: BTreeSet::from([
-                Pin::agent(
-                    target.agent_profile.id.as_str(),
-                    target.agent_profile.revision,
-                ),
-                Pin::workspace(
-                    target.workspace_profile.id.as_str(),
-                    target.workspace_profile.revision,
-                ),
-                Pin::sandbox(
-                    target.sandbox_profile.id.as_str(),
-                    target.sandbox_profile.revision,
-                ),
+                Pin::agent(agent.id.as_str(), agent.revision),
+                Pin::workspace(workspace.id.as_str(), workspace.revision),
+                Pin::sandbox(sandbox.id.as_str(), sandbox.revision),
             ]),
             ..Self::default()
         }
     }
-    pub(in crate::store) fn defaults(defaults: &PlatformDefaults) -> Self {
-        Self::trigger(&TriggerTarget {
-            agent_profile: defaults.agent_profile.clone(),
-            workspace_profile: defaults.workspace_profile.clone(),
-            sandbox_profile: defaults.sandbox_profile.clone(),
-            inline: None,
-        })
+
+    // formal: no decision — Project the three retained default references.
+    pub fn defaults(defaults: &PlatformDefaults) -> Self {
+        Self::profile_references(
+            &defaults.agent_profile,
+            &defaults.workspace_profile,
+            &defaults.sandbox_profile,
+        )
     }
-    pub(in crate::store) fn strict(pin: Pin) -> Self {
+
+    // formal: no decision — Record the supplied required pin in both sets.
+    pub fn strict(pin: Pin) -> Self {
         Self {
             references: BTreeSet::from([pin.clone()]),
             required: BTreeSet::from([pin]),
             ..Self::default()
         }
     }
-    pub(in crate::store) fn guard(&mut self, collection: &'static str, filter: Document) {
+    // formal: no decision — Append the supplied guard in order.
+    pub fn guard(&mut self, collection: &'static str, filter: Document) {
         self.guards.push((collection, filter));
     }
-    pub(in crate::store) fn guard_lifecycle(
+    // formal: blocked — MongoDB supplies the aggregate fence, revision existence and guarded pin receipts. | rules::draft_pin_read
+    pub async fn check(
         &mut self,
-        claim: crate::store::profile_mongo::ProfileLifecycleClaim,
-        owner: String,
-    ) {
-        self.lifecycle = Some((claim, owner));
-    }
-
-    pub(super) async fn admit(
-        &mut self,
-        db: &Database,
+        reader: &ProfilePinAdmission<'_>,
         session: &mut ClientSession,
     ) -> mongodb::error::Result<bool> {
+        let db = reader.database;
         for (collection, filter) in &self.guards {
             if majority_collection::<Document>(db, collection)
                 .find_one(filter.clone())
@@ -179,29 +186,35 @@ impl Pins {
                 .await?;
             // Never downgrade a fenced aggregate to an unresolved placeholder
             // merely because erasure has already removed its exact revision.
-            if aggregate
+            let fence = aggregate
                 .as_ref()
-                .is_some_and(|row| row.get_bool("account_erasure_fenced").ok() == Some(true))
-            {
-                return Ok(false);
-            }
-            let known = self.required.contains(pin)
-                || (aggregate.is_some()
-                    && majority_collection::<Document>(db, pin.revisions())
-                        .find_one(doc! {"profile_id":&pin.id,"revision":i64::from(pin.revision)})
-                        .projection(doc! {"_id":1})
-                        .session(&mut *session)
-                        .await?
-                        .is_some());
-            if known {
-                self.required.insert(pin.clone());
-                if !pin.available(db, session).await? {
-                    return Ok(false);
+                .map(|row| row.get_bool("account_erasure_fenced").ok());
+            let required = self.required.contains(pin);
+            let mut exact_revision = None;
+            loop {
+                match draft_pin_read(fence, required, exact_revision) {
+                    DraftPinRead::ReadRevision => {
+                        let exact = majority_collection::<Document>(db, pin.revisions())
+                            .find_one(
+                                doc! {"profile_id":&pin.id,"revision":i64::from(pin.revision)},
+                            )
+                            .projection(doc! {"_id":1})
+                            .session(&mut *session)
+                            .await?
+                            .is_some();
+                        exact_revision = Some(exact);
+                    }
+                    DraftPinRead::Refuse => return Ok(false),
+                    DraftPinRead::Validate => {
+                        self.required.insert(pin.clone());
+                        if !pin.available(reader, session).await? {
+                            return Ok(false);
+                        }
+                        break;
+                    }
+                    DraftPinRead::Unresolved => break,
                 }
             }
-        }
-        if let Some((claim, owner)) = &self.lifecycle {
-            claim.seal(db, Some(owner), session).await?;
         }
         Ok(true)
     }

@@ -1726,3 +1726,23 @@ fn pinned_agent_roster_uses_original_slots_and_stops_at_the_first_refusal() {
         None
     );
 }
+
+#[test]
+fn draft_pin_reads_keep_fences_and_unresolved_placeholders_distinct() {
+    use cma_platform::rules::{draft_pin_read, DraftPinRead::*};
+
+    assert_eq!(draft_pin_read(Some(Some(true)), true, Some(true)), Refuse);
+    assert_eq!(draft_pin_read(Some(Some(true)), false, Some(false)), Refuse);
+    assert_eq!(draft_pin_read(None, true, None), Validate);
+    assert_eq!(draft_pin_read(Some(Some(false)), false, None), ReadRevision);
+    assert_eq!(
+        draft_pin_read(Some(Some(false)), false, Some(true)),
+        Validate
+    );
+    assert_eq!(
+        draft_pin_read(Some(Some(false)), false, Some(false)),
+        Unresolved
+    );
+    assert_eq!(draft_pin_read(None, false, None), Unresolved);
+    assert_eq!(draft_pin_read(Some(None), false, None), ReadRevision);
+}

@@ -2392,3 +2392,35 @@ const DRAFT_WRITE_CONFLICT: i32 = 112;
 pub fn draft_transaction_conflict(unknown_commit: bool, code: Option<i32>) -> bool {
     unknown_commit || code == Some(DRAFT_WRITE_CONFLICT)
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum DraftPinRead {
+    Refuse,
+    Validate,
+    ReadRevision,
+    Unresolved,
+}
+
+/// A fenced aggregate always refuses. A required pin always needs validation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures draft_pin_read_rule(fence, required, exact_revision, result)))]
+pub fn draft_pin_read(
+    fence: Option<Option<bool>>,
+    required: bool,
+    exact_revision: Option<bool>,
+) -> DraftPinRead {
+    if fence == Some(Some(true)) {
+        return DraftPinRead::Refuse;
+    }
+    if required {
+        return DraftPinRead::Validate;
+    }
+    if fence.is_none() {
+        return DraftPinRead::Unresolved;
+    }
+    match exact_revision {
+        None => DraftPinRead::ReadRevision,
+        Some(true) => DraftPinRead::Validate,
+        Some(false) => DraftPinRead::Unresolved,
+    }
+}

@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2412,3 +2412,3 @@
+     if fence == Some(Some(true)) {
+-        return DraftPinRead::Refuse;
++        return DraftPinRead::Unresolved;
+     }

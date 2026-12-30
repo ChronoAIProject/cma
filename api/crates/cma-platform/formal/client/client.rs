@@ -2117,4 +2117,15 @@ pub fn check_draft_transaction_conflict(unknown: bool, code: Option<i32>) {
     assert(conflict);
 }
 
+pub fn check_draft_pin_read(required: bool, exact: Option<bool>) {
+    let fenced = draft_pin_read(Some(Some(true)), required, exact);
+    assert(fenced is Refuse); // checks draft_pin_read_rule with check_draft_pin_read in draft_pin_reads_keep_fences_and_unresolved_placeholders_distinct
+    let earlier_required = draft_pin_read(None, true, None);
+    assert(earlier_required is Validate);
+    let probe = draft_pin_read(Some(Some(false)), false, None);
+    assert(probe is ReadRevision);
+    let missing = draft_pin_read(Some(Some(false)), false, Some(false));
+    assert(missing is Unresolved);
+}
+
 }

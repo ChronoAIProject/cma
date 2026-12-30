@@ -13,6 +13,7 @@ mod digest;
 pub mod document_encoding;
 pub mod draft_admission;
 pub mod draft_mutation;
+pub mod draft_pins;
 pub mod draft_save;
 pub mod index_plan;
 pub mod indexes;

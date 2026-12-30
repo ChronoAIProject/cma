@@ -261,8 +261,87 @@ mod profile_draft_admission {
     use super::sandbox_mongo::{commit_transaction, start_transaction};
     use crate::store::transaction_terminal::GuardedTerminal as _;
 
-    mod pins;
-    pub(super) use pins::{Pin, Pins};
+    pub(super) use cma_platform::profiles::draft_pins::Pin;
+    use cma_platform::profiles::draft_pins::Pins as PlatformPins;
+    use layer2_core::{
+        profiles::{SandboxProfile, WorkspaceProfile},
+        trigger_domain::TriggerTarget,
+        PlatformDefaults,
+    };
+
+    #[derive(Default)]
+    pub(super) struct Pins {
+        inner: PlatformPins,
+        lifecycle: Option<(super::profile_mongo::ProfileLifecycleClaim, String)>,
+    }
+
+    impl Pins {
+        pub(in crate::store) fn workspace(profile: &WorkspaceProfile) -> Self {
+            Self {
+                inner: PlatformPins::workspace(profile),
+                lifecycle: None,
+            }
+        }
+
+        pub(in crate::store) fn sandbox(profile: &SandboxProfile) -> Self {
+            Self {
+                inner: PlatformPins::sandbox(profile),
+                lifecycle: None,
+            }
+        }
+
+        pub(in crate::store) fn trigger(target: &TriggerTarget) -> Self {
+            Self {
+                inner: PlatformPins::profile_references(
+                    &target.agent_profile,
+                    &target.workspace_profile,
+                    &target.sandbox_profile,
+                ),
+                lifecycle: None,
+            }
+        }
+
+        pub(in crate::store) fn defaults(defaults: &PlatformDefaults) -> Self {
+            Self {
+                inner: PlatformPins::defaults(defaults),
+                lifecycle: None,
+            }
+        }
+
+        pub(in crate::store) fn strict(pin: Pin) -> Self {
+            Self {
+                inner: PlatformPins::strict(pin),
+                lifecycle: None,
+            }
+        }
+
+        pub(in crate::store) fn guard(&mut self, collection: &'static str, filter: Document) {
+            self.inner.guard(collection, filter);
+        }
+
+        pub(in crate::store) fn guard_lifecycle(
+            &mut self,
+            claim: super::profile_mongo::ProfileLifecycleClaim,
+            owner: String,
+        ) {
+            self.lifecycle = Some((claim, owner));
+        }
+
+        async fn check(
+            &mut self,
+            database: &Database,
+            session: &mut ClientSession,
+        ) -> mongodb::error::Result<bool> {
+            let reader = super::profile_pin_admission::reader(database);
+            if !self.inner.check(&reader, session).await? {
+                return Ok(false);
+            }
+            if let Some((claim, owner)) = &self.lifecycle {
+                claim.seal(database, Some(owner), session).await?;
+            }
+            Ok(true)
+        }
+    }
     mod profiles;
     pub(super) use cma_platform::profiles::draft_admission::{
         is_transaction_conflict, profile_error, Error, Mutation,
@@ -283,7 +362,7 @@ mod profile_draft_admission {
         }
 
         async fn read_pins(&mut self) -> mongodb::error::Result<bool> {
-            self.pins.admit(self.db, self.session).await
+            self.pins.check(self.db, self.session).await
         }
 
         async fn apply(&mut self) -> mongodb::error::Result<Option<Document>> {
@@ -490,7 +569,7 @@ mod profile_pin_admission {
 
     pub(super) mod frozen;
 
-    fn reader(db: &Database) -> ProfilePinAdmission<'_> {
+    pub(super) fn reader(db: &Database) -> ProfilePinAdmission<'_> {
         ProfilePinAdmission {
             database: db,
             document_schema_version: super::schema::DOCUMENT_SCHEMA_VERSION,

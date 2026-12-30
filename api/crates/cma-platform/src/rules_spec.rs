@@ -1288,4 +1288,20 @@ pub open spec fn draft_transaction_conflict_rule(
     conflicted == (unknown_commit || code == Some(112))
 }
 
+pub open spec fn draft_pin_read_rule(
+    fence: Option<Option<bool>>, required: bool, exact_revision: Option<bool>,
+    result: DraftPinRead,
+) -> bool {
+    let available = fence != Some(Some(true));
+    let aggregate_present = fence is Some;
+    let known = required || (aggregate_present && exact_revision == Some(true));
+    match result {
+        DraftPinRead::Refuse => !available,
+        DraftPinRead::Validate => available && known,
+        DraftPinRead::ReadRevision => available && !known && aggregate_present && exact_revision is None,
+        DraftPinRead::Unresolved => available && !known
+            && (!aggregate_present || exact_revision == Some(false)),
+    }
+}
+
 }
