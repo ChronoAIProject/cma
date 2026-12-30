@@ -16,16 +16,16 @@ pub open spec fn reclamation_marker_result<T>(
 pub open spec fn reclamation_worker_ready_result(
     observed: Result<bool, DocumentError>, result: Result<(), DocumentError>,
 ) -> bool {
-    &&& ((result is Ok) <==> (observed == Ok(true)))
-    &&& (observed == Ok(false)) ==> result == Err(DocumentError::Unavailable)
-    &&& (observed is Err) ==> result == Err(observed->Err_0)
+    ((result is Ok) <==> (observed == Ok(true)))
+        && (observed == Ok(false) ==> result == Err(DocumentError::Unavailable))
+        && (observed is Err ==> result == Err(observed->Err_0))
 }
 
 pub open spec fn reclamation_pass_result<E, T>(
     observed: Result<Result<(), E>, T>, result: ReclamationPass<E>,
 ) -> bool {
     match result {
-        ReclamationPass::Completed => observed == Ok(Ok(())),
+        ReclamationPass::Completed => observed is Ok && observed->Ok_0 is Ok,
         ReclamationPass::Stopped(error) => observed == Ok(Err(error)),
         ReclamationPass::TimedOut => observed is Err,
     }

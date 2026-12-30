@@ -51,14 +51,20 @@ pub open spec fn deliverable_home_offset_result(
     result == if home { Some(6) } else { None }
 }
 
+pub open spec fn home_slash_tail(home: Seq<u8>, from: int) -> bool {
+    forall|i: int| from <= i < home.len() ==> #[trigger] home[i] == b'/'
+}
+
 pub open spec fn deliverable_path_route_result(
     path: Seq<u8>,
     sandbox_home: Seq<u8>,
-    sandbox_root: Seq<u8>,
     route: DeliverablePathRoute,
 ) -> bool {
+    let trimmed_root = crate::rules::is_prefix(sandbox_home, path)
+        && home_slash_tail(sandbox_home, path.len() as int)
+        && (path.len() == 0 || path.last() != b'/');
     let is_root = path.len() == 0 || path == [b'.']@ || path == [b'.', b'/']@
-        || path == sandbox_home || path == sandbox_root;
+        || path == sandbox_home || trimmed_root;
     let home_relative = crate::rules::is_prefix(path, sandbox_home)
         && crate::rules::is_prefix(path, [b'/', b'h', b'o', b'm', b'e', b'/']@);
     let dot_relative = crate::rules::is_prefix(path, [b'.', b'/']@);

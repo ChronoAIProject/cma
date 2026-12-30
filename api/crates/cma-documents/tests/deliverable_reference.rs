@@ -167,3 +167,12 @@ fn reference_validation_preserves_exact_boundaries() {
     assert!(rules::reference_count(32));
     assert!(!rules::reference_count(33));
 }
+
+#[test]
+fn reference_retention_skips_duplicates_at_capacity() {
+    let mut ids: Vec<String> = (0..31).map(|index| format!("delivery_{index}")).collect();
+    assert_eq!(rules::reference_retention(&ids, "delivery_31"), Some(true));
+    ids.push("delivery_31".to_owned());
+    assert_eq!(rules::reference_retention(&ids, "delivery_0"), Some(false));
+    assert_eq!(rules::reference_retention(&ids, "delivery_32"), None);
+}

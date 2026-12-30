@@ -112,19 +112,16 @@ impl<P: DeliverablePorts> AnswerDeliverableService<P> {
     ) -> Result<DeliverableDescription, Error<P>> {
         let sandbox_home = P::sandbox_home();
         let live = |path: String| DeliverableResource::LiveFile { path };
-        let root = sandbox_home.trim_end_matches('/');
-        let relative =
-            match deliverable_path_route(path.as_bytes(), sandbox_home.as_bytes(), root.as_bytes())
-            {
-                DeliverablePathRoute::RefuseRoot => {
-                    return Err(DeliverableError::File(P::invalid_file_path()));
-                }
-                DeliverablePathRoute::HomeRelative(offset) => {
-                    return Box::pin(self.describe(access, agent, live(path[offset..].to_owned())))
-                        .await;
-                }
-                DeliverablePathRoute::Relative(offset) => &path[offset..],
-            };
+        let relative = match deliverable_path_route(path.as_bytes(), sandbox_home.as_bytes()) {
+            DeliverablePathRoute::RefuseRoot => {
+                return Err(DeliverableError::File(P::invalid_file_path()));
+            }
+            DeliverablePathRoute::HomeRelative(offset) => {
+                return Box::pin(self.describe(access, agent, live(path[offset..].to_owned())))
+                    .await;
+            }
+            DeliverablePathRoute::Relative(offset) => &path[offset..],
+        };
         // Each candidate read can hold substantial verification state while pending.
         let first = Box::pin(self.describe(access, agent, live(relative.to_owned()))).await;
         let Some(offset) =

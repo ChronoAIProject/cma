@@ -109,4 +109,19 @@ pub open spec fn reference_owner_result(actual: &str, requested: &str, result: b
     result == (actual@ == requested@)
 }
 pub open spec fn reference_count_result(count: usize, result: bool) -> bool { result == (count <= 32) }
+
+pub open spec fn reference_id_seen(kept: Seq<String>, id: Seq<char>, end: int) -> bool {
+    exists|index: int| 0 <= index < end && (#[trigger] kept[index])@ == id
+}
+
+pub open spec fn reference_retention_result(
+    kept: Seq<String>, id: Seq<char>, result: Option<bool>,
+) -> bool {
+    let seen = reference_id_seen(kept, id, kept.len() as int);
+    match result {
+        Some(true) => kept.len() < 32 && !seen,
+        Some(false) => kept.len() <= 32 && seen,
+        None => kept.len() > 32 || (kept.len() == 32 && !seen),
+    }
+}
 }

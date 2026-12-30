@@ -197,13 +197,13 @@ pub fn file_name(value: &str) -> String {
     }
 }
 
-// formal: blocked — str::lines scans input, base64 and Serde decode v1 markers, and BTreeSet::insert supplies identity deduplication. The marker rules govern fence transitions, size, agent binding and retained count. | references_preserve_fences_and_owner
+// formal: blocked — str::lines and Serde supply decoded v1 markers and DeliverableReference::id serializes and hashes the identity. reference_retention checks first occurrence and the retained cap. | references_preserve_fences_and_owner
 pub fn references(
     content: &str,
     agent: &AgentId,
 ) -> Result<Vec<DeliverableReference>, InvalidDeliverableReference> {
     let mut references = Vec::new();
-    let mut identities = std::collections::BTreeSet::new();
+    let mut identities = Vec::new();
     let mut fence: Option<(char, usize)> = None;
     for line in content.lines() {
         let trimmed = line.trim_start();
@@ -236,11 +236,10 @@ pub fn references(
         if !rules::reference_owner(reference.agent_id.as_str(), agent.as_str()) {
             return Err(InvalidDeliverableReference);
         }
-        if identities.insert(reference.id()?) {
+        let id = reference.id()?;
+        if rules::reference_retention(&identities, &id).ok_or(InvalidDeliverableReference)? {
+            identities.push(id);
             references.push(reference);
-        }
-        if !rules::reference_count(references.len()) {
-            return Err(InvalidDeliverableReference);
         }
     }
     Ok(references)

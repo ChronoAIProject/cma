@@ -10,24 +10,23 @@ fn runtime_deliverable_route_preserves_the_exact_primary_suffix() {
     use DeliverablePathRoute::{HomeRelative, RefuseRoot, Relative};
 
     for input in [b"".as_slice(), b".", b"./", ROOT, HOME] {
-        assert_eq!(deliverable_path_route(input, HOME, ROOT), RefuseRoot);
+        assert_eq!(deliverable_path_route(input, HOME), RefuseRoot);
     }
+    assert_eq!(deliverable_path_route(ROOT, b"/home/cma///"), RefuseRoot);
+    assert_eq!(
+        deliverable_path_route(b"/home/cma/", b"/home/cma///"),
+        Relative(0)
+    );
     let absolute = "/home/cma/project/résumé.txt".as_bytes();
     let dot_relative = "./résumé.txt".as_bytes();
     assert_eq!(deliverable_home_offset(absolute, HOME), Some(6));
     assert_eq!(deliverable_home_offset(b"/home/cma-extra/p", HOME), None);
-    assert_eq!(
-        deliverable_path_route(absolute, HOME, ROOT),
-        HomeRelative(6)
-    );
+    assert_eq!(deliverable_path_route(absolute, HOME), HomeRelative(6));
     assert_eq!(&absolute[6..], "cma/project/résumé.txt".as_bytes());
-    assert_eq!(
-        deliverable_path_route(dot_relative, HOME, ROOT),
-        Relative(2)
-    );
+    assert_eq!(deliverable_path_route(dot_relative, HOME), Relative(2));
     assert_eq!(&dot_relative[2..], "résumé.txt".as_bytes());
     assert_eq!(
-        deliverable_path_route(b"cma/project/note.txt", HOME, ROOT),
+        deliverable_path_route(b"cma/project/note.txt", HOME),
         Relative(0)
     );
 }

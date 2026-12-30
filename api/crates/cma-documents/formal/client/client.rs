@@ -11,8 +11,8 @@ pub fn check_baseline_scan_next(checked: usize) {
     let result = baseline_scan_next(checked);
     let last = baseline_scan_next(99_999);
     let refused = baseline_scan_next(100_000);
-    assert(last == Ok(100_000) && refused == Err(Capacity)
-        && (result is Ok ==> result->Ok_0 > checked && result->Ok_0 <= 100_000)); // checks baseline_scan_next_result with check_baseline_scan_next in baseline_scan_and_checkpoint_exact_positions
+    assert(result is Ok ==> result->Ok_0 > checked && result->Ok_0 <= 100_000);
+    assert(last == Ok(100_000) && refused == Err(Capacity)); // checks baseline_scan_next_result with check_baseline_scan_next in baseline_scan_and_checkpoint_exact_positions
 }
 
 pub fn check_baseline_checkpoint_position() {
@@ -34,23 +34,21 @@ pub fn check_reclamation_marker(tagged: u64) {
     let versioned = reclamation_marker(Some((tagged, true)));
     let legacy = reclamation_marker(Some((9u64, false)));
     let absent = reclamation_marker::<u64>(None);
-    assert(versioned == ReclamationMarker::Current(tagged)
-        && legacy == ReclamationMarker::Legacy(9) && absent == ReclamationMarker::Missing); // checks reclamation_marker_result with check_reclamation_marker in reclamation_uses_original_dispatch_outcomes
+    assert(versioned == ReclamationMarker::Current(tagged) && legacy == ReclamationMarker::Legacy(9) && absent == ReclamationMarker::Missing); // checks reclamation_marker_result with check_reclamation_marker in reclamation_uses_original_dispatch_outcomes
 }
 
 pub fn check_reclamation_worker_ready() {
     let ready = reclamation_worker_ready(Ok(true));
     let unready = reclamation_worker_ready(Ok(false));
     let corrupt = reclamation_worker_ready(Err(Corrupt));
-    assert(ready == Ok(()) && unready == Err(Unavailable) && corrupt == Err(Corrupt)); // checks reclamation_worker_ready_result with check_reclamation_worker_ready in reclamation_uses_original_dispatch_outcomes
+    assert(ready is Ok && unready == Err(Unavailable) && corrupt == Err(Corrupt)); // checks reclamation_worker_ready_result with check_reclamation_worker_ready in reclamation_uses_original_dispatch_outcomes
 }
 
 pub fn check_reclamation_pass() {
     let ok = reclamation_pass::<u64, ()>(Ok(Ok(())));
     let stopped = reclamation_pass::<u64, ()>(Ok(Err(9)));
     let elapsed = reclamation_pass::<u64, ()>(Err(()));
-    assert(ok == ReclamationPass::Completed && stopped == ReclamationPass::Stopped(9)
-        && elapsed == ReclamationPass::TimedOut); // checks reclamation_pass_result with check_reclamation_pass in reclamation_uses_original_dispatch_outcomes
+    assert(ok == ReclamationPass::Completed && stopped == ReclamationPass::Stopped(9) && elapsed == ReclamationPass::TimedOut); // checks reclamation_pass_result with check_reclamation_pass in reclamation_uses_original_dispatch_outcomes
 }
 
 pub fn check_access() {
@@ -69,7 +67,7 @@ pub fn check_artifact_binding_matches(
 ) {
     use crate::agent_artifact_policy::{artifact_binding_matches, ArtifactBindingView};
     let same = artifact_binding_matches(actual, expected);
-    assert(same ==> actual.owner.0 == expected.owner.0
+    assert(same ==> actual.owner.0 == expected.owner.0 // checks artifact_binding_matches_result with check_artifact_binding_matches in retained_artifact_table_returns_only_the_requested_binding_and_lookahead
         && actual.owner.1@ == expected.owner.1@
         && actual.sandbox.0@ == expected.sandbox.0@
         && actual.sandbox.1@ == expected.sandbox.1@
@@ -78,7 +76,7 @@ pub fn check_artifact_binding_matches(
         && actual.worktree.0@ == expected.worktree.0@
         && actual.worktree.1@ == expected.worktree.1@
         && actual.agent.0@ == expected.agent.0@
-        && actual.agent.1@ == expected.agent.1@); // checks artifact_binding_matches_result with check_artifact_binding_matches in retained_artifact_table_returns_only_the_requested_binding_and_lookahead
+        && actual.agent.1@ == expected.agent.1@);
     let person = ArtifactBindingView {
         owner: (false, "subject"),
         sandbox: ("sandbox", "sandbox-created"),
@@ -2604,9 +2602,9 @@ pub fn check_artifact_page_request() {
 pub fn check_artifact_audit_binding(observed: crate::agent_artifact_records::ArtifactAuditBinding) {
     use crate::agent_artifact_records::{artifact_audit_binding, ArtifactAuditBinding};
     let complete = artifact_audit_binding(observed);
-    assert(complete <==> observed.agent_matches && observed.owner_matches
+    assert(complete <==> observed.agent_matches && observed.owner_matches // checks artifact_audit_binding_result with check_artifact_audit_binding in retained_pages_require_every_audit_dimension
         && observed.sandbox_matches && observed.sandbox_created_at_matches
-        && observed.manages_sharing && observed.captured_at_matches); // checks artifact_audit_binding_result with check_artifact_audit_binding in retained_pages_require_every_audit_dimension
+        && observed.manages_sharing && observed.captured_at_matches);
     let audit = ArtifactAuditBinding {
         agent_matches: true,
         owner_matches: true,
@@ -2624,7 +2622,7 @@ pub fn check_artifact_audit_binding(observed: crate::agent_artifact_records::Art
         manages_sharing: false,
         ..audit
     });
-    assert(valid && !wrong_owner && !read_capability); // checks artifact_audit_binding_result with check_artifact_audit_binding in retained_pages_require_every_audit_dimension
+    assert(valid && !wrong_owner && !read_capability);
 }
 
 pub fn check_artifact_metadata_integrity(id: &str, sha256: &str)
@@ -2648,8 +2646,8 @@ pub fn check_artifact_metadata_integrity(id: &str, sha256: &str)
     let wrong_bound_agent = artifact_metadata_integrity(
         ArtifactIdentity { bound_agent_id: "other", ..identity }, true, true, true, audit,
     );
-    assert(accepted == Ok(()) && oversized == Err(DocumentError::Corrupt)
-        && wrong_bound_agent == Err(DocumentError::Corrupt)); // checks artifact_metadata_integrity_result with check_artifact_metadata_integrity in retained_pages_require_every_audit_dimension
+    assert(accepted == Ok(()) && oversized == Err(DocumentError::Corrupt) // checks artifact_metadata_integrity_result with check_artifact_metadata_integrity in retained_pages_require_every_audit_dimension
+        && wrong_bound_agent == Err(DocumentError::Corrupt));
 }
 
 pub fn check_artifact_content_integrity(id: &str)
@@ -2667,8 +2665,8 @@ pub fn check_artifact_content_integrity(id: &str)
     let accepted = artifact_content_integrity(identity, 1, "the digest", true, audit);
     let wrong_size = artifact_content_integrity(identity, 2, "the digest", true, audit);
     let wrong_digest = artifact_content_integrity(identity, 1, "a different digest", true, audit);
-    assert(accepted == Ok(()) && wrong_size == Err(DocumentError::Corrupt)
-        && wrong_digest == Err(DocumentError::Corrupt)); // checks artifact_content_integrity_result with check_artifact_content_integrity in retained_download_requires_exact_bytes_but_listing_uses_metadata
+    assert(accepted == Ok(()) && wrong_size == Err(DocumentError::Corrupt) // checks artifact_content_integrity_result with check_artifact_content_integrity in retained_download_requires_exact_bytes_but_listing_uses_metadata
+        && wrong_digest == Err(DocumentError::Corrupt));
 }
 
 pub fn check_artifact_replay(
@@ -2683,8 +2681,8 @@ pub fn check_artifact_replay(
         let matches = same_binding && same_actor && retained.id@ == requested.id@
             && retained.name@ == requested.name@ && retained.media_type@ == requested.media_type@
             && retained.content_base64@ == requested.content_base64@;
-        assert(matches <==> result == Ok(())); // checks artifact_replay_result with check_artifact_replay in artifact_replay_binds_every_retained_request_field
-        assert(!matches <==> result == Err(DocumentError::IdempotencyConflict)); // checks artifact_replay_result with check_artifact_replay in artifact_replay_binds_every_retained_request_field
+        assert(matches <==> result == Ok(()));
+        assert(!matches <==> result == Err(DocumentError::IdempotencyConflict));
     }
     proof { reveal_strlit("x"); reveal_strlit("yz"); }
     let current = ArtifactReplayFields {
@@ -2694,21 +2692,21 @@ pub fn check_artifact_replay(
     let accepted = validate_artifact_replay(current, current, true, true);
     let different_bytes = validate_artifact_replay(different_body, current, true, true);
     let different_actor = validate_artifact_replay(current, current, true, false);
-    assert(accepted == Ok(()) && different_bytes == Err(DocumentError::IdempotencyConflict)
-        && different_actor == Err(DocumentError::IdempotencyConflict)); // checks artifact_replay_result with check_artifact_replay in artifact_replay_binds_every_retained_request_field
+    assert(accepted == Ok(()) && different_bytes == Err(DocumentError::IdempotencyConflict) // checks artifact_replay_result with check_artifact_replay in artifact_replay_binds_every_retained_request_field
+        && different_actor == Err(DocumentError::IdempotencyConflict));
 }
 
 pub fn check_artifact_lookup(actual: &str, requested: &str, same_binding: bool) {
     use crate::agent_artifact_policy::validate_artifact_lookup;
     let found = validate_artifact_lookup(actual, requested, same_binding);
-    assert((found == Ok(())) <==> same_binding && actual@ == requested@); // checks artifact_lookup_result with check_artifact_lookup in artifact_point_lookup_and_lookahead_stay_in_scope
-    assert((found == Err(DocumentError::Corrupt)) <==> !same_binding || actual@ != requested@); // checks artifact_lookup_result with check_artifact_lookup in artifact_point_lookup_and_lookahead_stay_in_scope
+    assert((found == Ok(())) <==> same_binding && actual@ == requested@);
+    assert((found == Err(DocumentError::Corrupt)) <==> !same_binding || actual@ != requested@);
     proof { reveal_strlit("art_a"); reveal_strlit("art_bb"); }
     let accepted = validate_artifact_lookup("art_bb", "art_bb", true);
     let wrong_identity = validate_artifact_lookup("art_bb", "art_a", true);
     let wrong_binding = validate_artifact_lookup("art_bb", "art_bb", false);
-    assert(accepted == Ok(()) && wrong_identity == Err(DocumentError::Corrupt)
-        && wrong_binding == Err(DocumentError::Corrupt)); // checks artifact_lookup_result with check_artifact_lookup in artifact_point_lookup_and_lookahead_stay_in_scope
+    assert(accepted == Ok(()) && wrong_identity == Err(DocumentError::Corrupt) // checks artifact_lookup_result with check_artifact_lookup in artifact_point_lookup_and_lookahead_stay_in_scope
+        && wrong_binding == Err(DocumentError::Corrupt));
 }
 
 pub fn check_artifact_page_row(id: &str) {
@@ -2716,27 +2714,27 @@ pub fn check_artifact_page_row(id: &str) {
     let first = validate_artifact_page_row(id, None, true);
     let repeated = validate_artifact_page_row(id, Some(id), true);
     let wrong_binding = validate_artifact_page_row(id, None, false);
-    assert(first == Ok(()) && repeated == Err(DocumentError::Corrupt)
-        && wrong_binding == Err(DocumentError::Corrupt)); // checks artifact_page_row_result with check_artifact_page_row in artifact_point_lookup_and_lookahead_stay_in_scope
+    assert(first == Ok(()) && repeated == Err(DocumentError::Corrupt) // checks artifact_page_row_result with check_artifact_page_row in artifact_point_lookup_and_lookahead_stay_in_scope
+        && wrong_binding == Err(DocumentError::Corrupt));
 }
 
 pub fn check_artifact_publication_key(key: &[u8]) {
     use crate::agent_artifact_admission::valid_artifact_publication_key;
     let publishable = valid_artifact_publication_key(key);
-    assert(publishable <==> (1 <= key@.len() <= 255
-        && forall|i: int| 0 <= i < key@.len() ==> 32 <= #[trigger] key@[i] && key@[i] != 127)); // checks artifact_publication_key_result with check_artifact_publication_key in artifact_publication_keys_allow_spaces_and_count_utf8_bytes
+    assert(publishable <==> (1 <= key@.len() <= 255 // checks artifact_publication_key_result with check_artifact_publication_key in artifact_publication_keys_allow_spaces_and_count_utf8_bytes
+        && forall|i: int| 0 <= i < key@.len() ==> 32 <= #[trigger] key@[i] && key@[i] != 127));
     let space = valid_artifact_publication_key(&[32u8]);
     let utf8 = valid_artifact_publication_key(&[195u8, 169]);
     let control = valid_artifact_publication_key(&[127u8]);
     let empty = valid_artifact_publication_key(&[]);
     let oversized = valid_artifact_publication_key(&[97; 256]);
-    assert(space && utf8 && !control && !empty && !oversized); // checks artifact_publication_key_result with check_artifact_publication_key in artifact_publication_keys_allow_spaces_and_count_utf8_bytes
+    assert(space && utf8 && !control && !empty && !oversized);
 }
 
 pub fn check_artifact_capacity(count: u64) {
     use crate::agent_artifact_admission::has_artifact_capacity;
     let new_slot = has_artifact_capacity(count);
-    assert(new_slot <==> count <= 255); // checks artifact_capacity_result with check_artifact_capacity in artifact_capacity_refuses_new_content_at_256
+    assert(new_slot <==> count <= 255);
     let last_slot = has_artifact_capacity(255);
     let full = has_artifact_capacity(256);
     let maximum = has_artifact_capacity(u64::MAX);
@@ -2746,20 +2744,28 @@ pub fn check_artifact_capacity(count: u64) {
 pub fn check_deliverable_home_offset(path: &[u8], sandbox_home: &[u8]) {
     use crate::deliverable_path_policy::deliverable_home_offset;
     let offset = deliverable_home_offset(path, sandbox_home);
-    assert(offset is Some ==> offset == Some(6) && path@.len() >= 6
+    assert(offset is Some ==> offset == Some(6) && path@.len() >= 6 // checks deliverable_home_offset_result with check_deliverable_home_offset in runtime_deliverable_route_preserves_the_exact_primary_suffix
         && path@[0] == b'/' && path@[1] == b'h' && path@[2] == b'o'
-        && path@[3] == b'm' && path@[4] == b'e' && path@[5] == b'/'); // checks deliverable_home_offset_result with check_deliverable_home_offset in runtime_deliverable_route_preserves_the_exact_primary_suffix
+        && path@[3] == b'm' && path@[4] == b'e' && path@[5] == b'/');
     let home = [b'/', b'h', b'o', b'm', b'e', b'/'];
     let accepted = deliverable_home_offset(&home, &home);
     let sibling = deliverable_home_offset(&[], &home);
     let outside = deliverable_home_offset(&[b'x'], &[b'x']);
-    assert(accepted == Some(6) && sibling == None && outside == None); // checks deliverable_home_offset_result with check_deliverable_home_offset in runtime_deliverable_route_preserves_the_exact_primary_suffix
+    assert(accepted == Some(6) && sibling == None && outside == None);
 }
 
-pub fn check_deliverable_path_route(path: &[u8], home: &[u8], root: &[u8]) {
+pub fn check_reference_retention(id: &str) {
+    use crate::deliverable_reference_rules::reference_retention;
+    let new = reference_retention(&[], id);
+    let repeated = reference_retention(&["first".to_string()], "first");
+    let different = reference_retention(&["first".to_string()], "second");
+    assert(new == Some(true) && repeated == Some(false) && different == Some(true)); // checks reference_retention_result with check_reference_retention in reference_retention_skips_duplicates_at_capacity
+}
+
+pub fn check_deliverable_path_route(path: &[u8], home: &[u8]) {
     use crate::deliverable_path_policy::{deliverable_path_route, DeliverablePathRoute};
-    let selected = deliverable_path_route(path, home, root);
-    assert(path@ == root@ ==> selected == DeliverablePathRoute::RefuseRoot); // checks deliverable_path_route_result with check_deliverable_path_route in runtime_deliverable_route_preserves_the_exact_primary_suffix
+    let selected = deliverable_path_route(path, home);
+    assert(path@ == home@ ==> selected == DeliverablePathRoute::RefuseRoot);
     let home = [b'/', b'h', b'o', b'm', b'e', b'/', b'c', b'm', b'a', b'/'];
     let root = [b'/', b'h', b'o', b'm', b'e', b'/', b'c', b'm', b'a'];
     let dot = [b'.', b'/', b'a'];
@@ -2768,21 +2774,29 @@ pub fn check_deliverable_path_route(path: &[u8], home: &[u8], root: &[u8]) {
             assert(i == 0 || i == 1);
         };
     };
-    let rejected = deliverable_path_route(&root, &home, &root);
-    let dot_relative = deliverable_path_route(&dot, &home, &root);
-    let relative = deliverable_path_route(&[b'a'], &home, &root);
-    assert(rejected == DeliverablePathRoute::RefuseRoot
-        && dot_relative == DeliverablePathRoute::Relative(2)
-        && relative == DeliverablePathRoute::Relative(0)); // checks deliverable_path_route_result with check_deliverable_path_route in runtime_deliverable_route_preserves_the_exact_primary_suffix
+    assert(is_prefix(home@, root@)) by {
+        assert forall|i: int| 0 <= i < root@.len() implies
+            #[trigger] home@[i] == root@[i] by {
+            assert(i == 0 || i == 1 || i == 2 || i == 3 || i == 4
+                || i == 5 || i == 6 || i == 7 || i == 8);
+        };
+    };
+    assert(home@.len() == 10 && root@.len() == 9 && home@[9] == b'/' && root@.last() == b'a');
+    assert(crate::deliverable_path_policy::home_slash_tail(home@, 9));
+    let rejected = deliverable_path_route(&root, &home);
+    let dot_relative = deliverable_path_route(&dot, &home);
+    let relative = deliverable_path_route(&[b'a'], &home);
+    assert(dot_relative == DeliverablePathRoute::Relative(2) && relative == DeliverablePathRoute::Relative(0));
+    assert(rejected == DeliverablePathRoute::RefuseRoot); // checks deliverable_path_route_result with check_deliverable_path_route in runtime_deliverable_route_preserves_the_exact_primary_suffix
 }
 
 pub fn check_deliverable_fallback(relative: &[u8], candidate: Option<&[u8]>, first_not_found: bool) {
     use crate::deliverable_path_policy::deliverable_fallback;
     let fallback = deliverable_fallback(relative, candidate, first_not_found);
-    assert(fallback ==> first_not_found && relative@.len() > 0 && candidate is Some); // checks deliverable_fallback_result with check_deliverable_fallback in runtime_deliverable_fallback_requires_missing_unprefixed_input
+    assert(fallback ==> first_not_found && relative@.len() > 0 && candidate is Some);
     if let Some(candidate) = candidate {
         assert(first_not_found && relative@.len() > 0 && relative@.len() <= candidate@.len()
-            ==> fallback); // checks deliverable_fallback_result with check_deliverable_fallback in runtime_deliverable_fallback_requires_missing_unprefixed_input
+            ==> fallback);
     }
     let prefix: Option<&[u8]> = Some(&[97u8]);
     let missing = deliverable_fallback(&[98u8], prefix, true);
@@ -2798,7 +2812,7 @@ pub fn check_deliverable_metadata(
     use crate::deliverable_integrity::{deliverable_metadata_agrees, DeliverableIdentity};
     let equal = deliverable_metadata_agrees(expected, observed);
     assert(equal <==> expected.name@ == observed.name@ && expected.media_type@ == observed.media_type@
-        && expected.size_bytes == observed.size_bytes && expected.sha256@ == observed.sha256@); // checks deliverable_metadata_result with check_deliverable_metadata in deliverable_metadata_binds_every_field
+        && expected.size_bytes == observed.size_bytes && expected.sha256@ == observed.sha256@);
     let expected = DeliverableIdentity { name: "one.txt", media_type: "text/plain", size_bytes: 3, sha256: "digest" };
     let correct = deliverable_metadata_agrees(expected, expected);
     let wrong_length = deliverable_metadata_agrees(expected, DeliverableIdentity { size_bytes: 2, ..expected });
@@ -2808,7 +2822,7 @@ pub fn check_deliverable_metadata(
 pub fn check_deliverable_length(expected: u64, observed: u64) {
     use crate::deliverable_integrity::deliverable_length_agrees;
     let actual = deliverable_length_agrees(expected, observed);
-    assert(actual <==> expected == observed); // checks deliverable_length_result with check_deliverable_length in deliverable_payload_binds_length_and_digest
+    assert(actual <==> expected == observed);
     let exact = deliverable_length_agrees(3, 3);
     let shorter = deliverable_length_agrees(3, 2);
     assert(exact && !shorter); // checks deliverable_length_result with check_deliverable_length in deliverable_payload_binds_length_and_digest
@@ -2817,7 +2831,7 @@ pub fn check_deliverable_length(expected: u64, observed: u64) {
 pub fn check_deliverable_payload(expected: &str, observed: &str) {
     use crate::deliverable_integrity::deliverable_payload_agrees;
     let actual = deliverable_payload_agrees(expected, observed);
-    assert(actual <==> expected@ == observed@); // checks deliverable_payload_result with check_deliverable_payload in deliverable_payload_binds_length_and_digest
+    assert(actual <==> expected@ == observed@);
     proof { reveal_strlit("a"); reveal_strlit("b"); }
     let exact = deliverable_payload_agrees("a", "a");
     let changed = deliverable_payload_agrees("a", "b");
@@ -2827,7 +2841,7 @@ pub fn check_deliverable_payload(expected: &str, observed: &str) {
 pub fn check_deliverable_media_agreement(declared: &str, observed: &str) {
     use crate::deliverable_integrity::deliverable_media_agrees;
     let permitted = deliverable_media_agrees(declared, observed);
-    assert(permitted <==> declared@ == observed@ || declared@ == "application/octet-stream"@); // checks deliverable_media_agreement_result with check_deliverable_media_agreement in deliverable_live_media_allows_the_legacy_opaque_declaration
+    assert(permitted <==> declared@ == observed@ || declared@ == "application/octet-stream"@);
     proof { reveal_strlit("application/octet-stream"); reveal_strlit("text/plain"); reveal_strlit("application/pdf"); }
     let opaque = deliverable_media_agrees("application/octet-stream", "application/pdf");
     let exact = deliverable_media_agrees("text/plain", "text/plain");
@@ -2839,7 +2853,7 @@ pub fn check_deliverable_revision_cursor(requested: u64) {
     use crate::deliverable_read_target::deliverable_revision_cursor;
     let cursor = deliverable_revision_cursor(requested);
     assert((cursor is None) == (requested == 0)
-        && (cursor is Some ==> cursor->Some_0 as int + 1 == requested as int)); // checks deliverable_revision_cursor_result with check_deliverable_revision_cursor in deliverable_document_reads_bind_exact_revision_and_cursor
+        && (cursor is Some ==> cursor->Some_0 as int + 1 == requested as int));
     let first = deliverable_revision_cursor(1);
     let invalid = deliverable_revision_cursor(0);
     assert(first == Some(0) && invalid == None); // checks deliverable_revision_cursor_result with check_deliverable_revision_cursor in deliverable_document_reads_bind_exact_revision_and_cursor
@@ -2858,7 +2872,7 @@ pub fn check_deliverable_revision_index(rows: &[crate::document_artifacts::Docum
     use crate::deliverable_read_target::deliverable_revision_index;
     let index = deliverable_revision_index(rows, requested);
     assert(index is Some ==> rows@[index->Some_0 as int].revision == requested
-        && forall|i: int| 0 <= i < index->Some_0 ==> (#[trigger] rows@[i]).revision != requested); // checks deliverable_revision_index_result with check_deliverable_revision_index in deliverable_document_reads_bind_exact_revision_and_cursor
+        && forall|i: int| 0 <= i < index->Some_0 ==> (#[trigger] rows@[i]).revision != requested);
     let candidates = [deliverable_revision_witness(1), deliverable_revision_witness(4), deliverable_revision_witness(4)];
     let found = deliverable_revision_index(&candidates, 4);
     let missing = deliverable_revision_index(&candidates, 2);
@@ -2868,7 +2882,7 @@ pub fn check_deliverable_revision_index(rows: &[crate::document_artifacts::Docum
 pub fn check_deliverable_file_read_limit(recorded_size: u64) {
     use crate::deliverable_read_target::deliverable_file_read_limit;
     let limit = deliverable_file_read_limit(recorded_size);
-    assert(limit == if recorded_size == 0 { 1 } else { recorded_size }); // checks deliverable_file_read_limit_result with check_deliverable_file_read_limit in deliverable_live_reads_bind_path_and_ceiling
+    assert(limit == if recorded_size == 0 { 1 } else { recorded_size });
     let empty = deliverable_file_read_limit(0);
     let nonempty = deliverable_file_read_limit(8);
     assert(empty == 1 && nonempty == 8); // checks deliverable_file_read_limit_result with check_deliverable_file_read_limit in deliverable_live_reads_bind_path_and_ceiling
@@ -2877,7 +2891,7 @@ pub fn check_deliverable_file_read_limit(recorded_size: u64) {
 pub fn check_deliverable_receipt_path(requested: &str, received: &str) {
     use crate::deliverable_read_target::deliverable_receipt_path_agrees;
     let agrees = deliverable_receipt_path_agrees(requested, received);
-    assert(agrees <==> requested@ == received@); // checks deliverable_receipt_path_result with check_deliverable_receipt_path in deliverable_live_reads_bind_path_and_ceiling
+    assert(agrees <==> requested@ == received@);
     proof { reveal_strlit("cma/a"); reveal_strlit("cma/b"); }
     let valid = deliverable_receipt_path_agrees("cma/a", "cma/a");
     let different = deliverable_receipt_path_agrees("cma/a", "cma/b");
@@ -2887,7 +2901,7 @@ pub fn check_deliverable_receipt_path(requested: &str, received: &str) {
 pub fn check_artifact_publication_body_retry(transient: bool, duplicate: bool) {
     use crate::agent_artifact_transaction::retry_artifact_publication_body;
     let retry = retry_artifact_publication_body(transient, duplicate);
-    assert(retry <==> transient || duplicate); // checks artifact_publication_body_retry_result with check_artifact_publication_body_retry in artifact_publication_body_retries_only_classified_driver_failures
+    assert(retry <==> transient || duplicate);
     let transient_only = retry_artifact_publication_body(true, false);
     let duplicate_only = retry_artifact_publication_body(false, true);
     let other = retry_artifact_publication_body(false, false);
@@ -2900,20 +2914,20 @@ pub fn check_artifact_publication_commit(state: crate::rules::CommitState, stage
     let result = finish_artifact_publication(state, staged);
     assert((result == Ok(Some(staged))) == (state is Committed)
         && (result == Ok(None)) == (state is Retry)
-        && (result == Err(DocumentError::Unavailable)) == (state is Unknown || state is Failed)); // checks artifact_publication_commit_result with check_artifact_publication_commit in artifact_publication_refuses_uncertain_commits
+        && (result == Err(DocumentError::Unavailable)) == (state is Unknown || state is Failed));
     let committed = finish_artifact_publication(CommitState::Committed, 7u64);
     let retry = finish_artifact_publication(CommitState::Retry, 7u64);
     let unknown = finish_artifact_publication(CommitState::Unknown, 7u64);
     let failed = finish_artifact_publication(CommitState::Failed, 7u64);
-    assert(committed == Ok(Some(7)) && retry == Ok(None)
-        && unknown == Err(DocumentError::Unavailable) && failed == Err(DocumentError::Unavailable)); // checks artifact_publication_commit_result with check_artifact_publication_commit in artifact_publication_refuses_uncertain_commits
+    assert(committed == Ok(Some(7)) && retry == Ok(None) // checks artifact_publication_commit_result with check_artifact_publication_commit in artifact_publication_refuses_uncertain_commits
+        && unknown == Err(DocumentError::Unavailable) && failed == Err(DocumentError::Unavailable));
 }
 
 pub fn check_artifact_envelope(observed: crate::agent_artifact_envelope::ArtifactEnvelopeAgreement) {
     use crate::agent_artifact_envelope::{validate_artifact_envelope, ArtifactEnvelopeAgreement};
     let result = validate_artifact_envelope(observed);
     let all = observed.artifact_id && observed.agent_id && observed.binding && observed.schema_version;
-    assert((result == Ok(())) == all && (result == Err(DocumentError::Corrupt)) == !all); // checks artifact_envelope_result with check_artifact_envelope in artifact_envelope_requires_each_indexed_field
+    assert((result == Ok(())) == all && (result == Err(DocumentError::Corrupt)) == !all);
     let exact = ArtifactEnvelopeAgreement { artifact_id: true, agent_id: true, binding: true, schema_version: true };
     let accepted = validate_artifact_envelope(exact);
     let missing_version = validate_artifact_envelope(ArtifactEnvelopeAgreement { schema_version: false, ..exact });
@@ -2932,7 +2946,7 @@ pub fn check_artifact_authority_context(
             ArtifactPublicationActor::Human(subject) => subject@ == caller@,
             ArtifactPublicationActor::Api { subject, delegated } => !delegated && subject@ == caller@,
             ArtifactPublicationActor::Other => false,
-        }); // checks artifact_authority_context_result with check_artifact_authority_context in artifact_publication_requires_a_direct_principal
+        });
     let direct = ArtifactPublicationActor::Human("alice");
     let delegated = ArtifactPublicationActor::Api { subject: "alice", delegated: true };
     let accepted = permits_artifact_publication(true, true, direct, "alice");
@@ -2945,15 +2959,15 @@ pub fn check_artifact_authority_window(expired: bool) {
     let allowed = || -> (result: Result<(), u8>) ensures result == Ok(()) { Ok(()) };
     let denied = || -> (result: Result<(), u8>) ensures result == Err(7) { Err(7) };
     let with_capability = check_artifact_publication_window(expired, allowed);
-    assert(with_capability == if expired { Err(ArtifactAuthorityError::Rejected) } else { Ok(()) }) by { // checks artifact_authority_window_result with check_artifact_authority_window in artifact_publication_prefers_the_expired_window
+    assert(with_capability == if expired { Err(ArtifactAuthorityError::Rejected) } else { Ok(()) }) by {
         assert forall|observed: Result<(), u8>| #[trigger] allowed.ensures((), observed)
             implies observed == Ok(()) by {};
     };
     let elapsed = check_artifact_publication_window(true, denied);
     let denied_again = || -> (result: Result<(), u8>) ensures result == Err(7) { Err(7) };
     let fresh = check_artifact_publication_window(false, denied_again);
-    assert(elapsed == Err(ArtifactAuthorityError::Rejected)
-        && fresh == Err(ArtifactAuthorityError::Observation(7))) by { // checks artifact_authority_window_result with check_artifact_authority_window in artifact_publication_prefers_the_expired_window
+    assert(elapsed == Err(ArtifactAuthorityError::Rejected) // checks artifact_authority_window_result with check_artifact_authority_window in artifact_publication_prefers_the_expired_window
+        && fresh == Err(ArtifactAuthorityError::Observation(7))) by {
         assert forall|observed: Result<(), u8>| #[trigger] denied_again.ensures((), observed)
             implies observed == Err(7) by {};
     };
@@ -2971,17 +2985,17 @@ pub fn check_artifact_authority_snapshot(fence: bool) {
                 assert(binding.ensures((), Ok(false))
                     || (binding.ensures((), Ok(true)) && scope.ensures((), Ok(false))));
                 assert(!binding.ensures((), Ok(false)) && !scope.ensures((), Ok(false)));
-                assert(false); // checks artifact_authority_snapshot_result with check_artifact_authority_snapshot in artifact_publication_checks_snapshot_in_order
+                assert(false);
             },
             Err(ArtifactAuthorityError::Observation(error)) => {
                 assert(binding.ensures((), Err(error))
                     || (binding.ensures((), Ok(true)) && scope.ensures((), Err(error))));
                 assert(!binding.ensures((), Err(error)) && !scope.ensures((), Err(error)));
-                assert(false); // checks artifact_authority_snapshot_result with check_artifact_authority_snapshot in artifact_publication_checks_snapshot_in_order
+                assert(false);
             },
         } }
     } else {
-        assert(keep == Err(ArtifactAuthorityError::Rejected)); // checks artifact_authority_snapshot_result with check_artifact_authority_snapshot in artifact_publication_checks_snapshot_in_order
+        assert(keep == Err(ArtifactAuthorityError::Rejected));
     }
     let mismatch = || -> (result: Result<bool, u8>) ensures result == Ok(false) { Ok(false) };
     let failure = || -> (result: Result<bool, u8>) ensures result == Err(9) { Err(9) };
@@ -2999,7 +3013,7 @@ pub fn check_deliverable_read_status(observed: Result<
     use crate::deliverable_reference::DeliverableStatus;
     use crate::deliverable_status::{deliverable_read_status, ObservedDeliverableFailure};
     let result = deliverable_read_status(observed);
-    assert(observed is Ok ==> observed == Ok(result)); // checks deliverable_read_status_result with check_deliverable_read_status in deliverable_read_outcomes_keep_the_public_status
+    assert(observed is Ok ==> observed == Ok(result));
     let missing = deliverable_read_status(Err(ObservedDeliverableFailure::FileMissing));
     let denied = deliverable_read_status(Err(ObservedDeliverableFailure::FileAccessRefused));
     let unavailable = deliverable_read_status(Err(ObservedDeliverableFailure::Other));
@@ -3010,8 +3024,8 @@ pub fn check_deliverable_read_status(observed: Result<
 pub fn check_deliverable_revision_status(current: u64, requested: u64) {
     use crate::deliverable_status::deliverable_revision_status;
     let status = deliverable_revision_status(current, requested);
-    assert((status is Ready) <==> current == requested); // checks deliverable_revision_status_result with check_deliverable_revision_status in deliverable_revision_keeps_valid_retained_bytes
-    assert((status is VersionChanged) <==> current != requested); // checks deliverable_revision_status_result with check_deliverable_revision_status in deliverable_revision_keeps_valid_retained_bytes
+    assert((status is Ready) <==> current == requested);
+    assert((status is VersionChanged) <==> current != requested);
     let ready = deliverable_revision_status(1, 1);
     let changed = deliverable_revision_status(2, 1);
     assert(ready is Ready && changed is VersionChanged); // checks deliverable_revision_status_result with check_deliverable_revision_status in deliverable_revision_keeps_valid_retained_bytes
@@ -3021,7 +3035,7 @@ pub fn check_may_confirm_deliverable(status: crate::deliverable_reference::Deliv
     use crate::deliverable_reference::DeliverableStatus;
     use crate::deliverable_status::may_confirm_deliverable;
     let eligible = may_confirm_deliverable(status);
-    assert(eligible <==> status is Ready || status is VersionChanged); // checks may_confirm_deliverable_result with check_may_confirm_deliverable in deliverable_receipts_require_verified_bytes
+    assert(eligible <==> status is Ready || status is VersionChanged);
     let ready = may_confirm_deliverable(DeliverableStatus::Ready);
     let changed_version = may_confirm_deliverable(DeliverableStatus::VersionChanged);
     let changed_bytes = may_confirm_deliverable(DeliverableStatus::Changed);
@@ -3033,18 +3047,18 @@ pub fn check_may_confirm_deliverable(status: crate::deliverable_reference::Deliv
 pub fn check_artifact_store_page(limit: u16, cursor: Option<&str>) {
     use crate::agent_artifact_store_page::artifact_store_page;
     let plan = artifact_store_page(limit, cursor);
-    assert(plan.take as int == limit as int + 1 && plan.cursor == cursor); // checks artifact_store_page_result with check_artifact_store_page in storage_page_carries_the_original_cursor_and_lookahead
+    assert(plan.take as int == limit as int + 1 && plan.cursor == cursor);
     let first = artifact_store_page(1, None);
     let last = artifact_store_page(50, Some("art_1"));
-    assert(first.take == 2 && first.cursor is None && last.take == 51
-        && last.cursor is Some && last.cursor->Some_0@ == "art_1"@); // checks artifact_store_page_result with check_artifact_store_page in storage_page_carries_the_original_cursor_and_lookahead
+    assert(first.take == 2 && first.cursor is None && last.take == 51 // checks artifact_store_page_result with check_artifact_store_page in storage_page_carries_the_original_cursor_and_lookahead
+        && last.cursor is Some && last.cursor->Some_0@ == "art_1"@);
 }
 
 pub fn check_artifact_store_row_matches(same_binding: bool, id: &str, cursor: Option<&str>) {
     use crate::agent_artifact_store_page::artifact_store_row_matches;
     let selected = artifact_store_row_matches(same_binding, id, cursor);
-    assert(!same_binding ==> !selected); // checks artifact_store_row_matches_result with check_artifact_store_row_matches in storage_page_excludes_other_bindings_and_repeated_cursors
-    assert(cursor is None ==> selected == same_binding); // checks artifact_store_row_matches_result with check_artifact_store_row_matches in storage_page_excludes_other_bindings_and_repeated_cursors
+    assert(!same_binding ==> !selected);
+    assert(cursor is None ==> selected == same_binding);
     let first = artifact_store_row_matches(true, "art_a", None);
     let repeated = artifact_store_row_matches(true, "art_a", Some("art_a"));
     let other = artifact_store_row_matches(false, "art_a", None);
@@ -3056,7 +3070,7 @@ pub fn check_deliverable_lookup(length: usize, matching: usize) {
     use crate::deliverable_lookup::first_matching_reference;
     let matches = |index: usize| -> (r: bool) ensures r == (index >= matching) { index >= matching };
     let result = first_matching_reference(length, matches);
-    assert(if matching < length { result == Some(matching) } else { result is None }) by { // checks deliverable_lookup_result with check_deliverable_lookup in deliverable_lookup_returns_the_first_observed_match
+    assert(if matching < length { result == Some(matching) } else { result is None }) by {
         assert forall|index: usize, observed: bool| #[trigger] matches.ensures((index,), observed)
             implies observed == (index >= matching) by {};
         assert(!matches.ensures((matching,), false));
@@ -3083,7 +3097,7 @@ pub fn check_may_record_delivery(task: u64, reading: u64, pending: bool,
     use crate::deliverable_receipt::may_record_delivery;
     use crate::deliverable_reference::DeliverableStatus;
     let permitted = may_record_delivery(task, reading, pending, status);
-    assert(permitted ==> task == reading && pending && (status is Ready || status is VersionChanged)); // checks may_record_delivery_result with check_may_record_delivery in receipts_require_pending_task_and_same_turn
+    assert(permitted ==> task == reading && pending && (status is Ready || status is VersionChanged));
     let current = may_record_delivery(4, 4, true, DeliverableStatus::VersionChanged);
     let other_turn = may_record_delivery(4, 5, true, DeliverableStatus::Ready);
     let unverified = may_record_delivery(4, 4, true, DeliverableStatus::Unchecked);
@@ -3095,7 +3109,7 @@ pub fn check_deliverable_receipt_matches(retained_answer: &str, retained_deliver
 {
     use crate::deliverable_receipt::deliverable_receipt_matches;
     let exact = deliverable_receipt_matches(retained_answer, retained_delivery, requested_answer, requested_delivery);
-    assert(exact <==> retained_answer@ == requested_answer@ && retained_delivery@ == requested_delivery@); // checks deliverable_receipt_matches_result with check_deliverable_receipt_matches in receipts_bind_both_original_ids
+    assert(exact <==> retained_answer@ == requested_answer@ && retained_delivery@ == requested_delivery@);
     proof { reveal_strlit("event:6"); reveal_strlit("event:7"); }
     let same = deliverable_receipt_matches("event:6", "delivery_a", "event:6", "delivery_a");
     let other = deliverable_receipt_matches("event:6", "delivery_a", "event:7", "delivery_a");
@@ -3106,9 +3120,9 @@ pub fn check_deliverable_receipt_matches(retained_answer: &str, retained_deliver
 pub fn check_complete_artifact_ancestry(agent: Option<u64>, workspace: Option<u64>, worktree: Option<u64>) {
     use crate::agent_artifact_ancestry::complete_artifact_ancestry;
     let ancestry = complete_artifact_ancestry(agent, workspace, worktree);
-    assert((ancestry is Some) <==> agent is Some && workspace is Some && worktree is Some); // checks complete_artifact_ancestry_result with check_complete_artifact_ancestry in artifact_binding_requires_the_original_ancestry
+    assert((ancestry is Some) <==> agent is Some && workspace is Some && worktree is Some);
     if let Some((a, w, t)) = ancestry {
-        assert(agent == Some(a) && workspace == Some(w) && worktree == Some(t)); // checks complete_artifact_ancestry_result with check_complete_artifact_ancestry in artifact_binding_requires_the_original_ancestry
+        assert(agent == Some(a) && workspace == Some(w) && worktree == Some(t));
     }
     let complete = complete_artifact_ancestry(Some(1u64), Some(2u64), Some(3u64));
     let absent = complete_artifact_ancestry(Some(1u64), None::<u64>, Some(3u64));

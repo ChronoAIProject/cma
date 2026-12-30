@@ -37,15 +37,19 @@ pub fn deliverable_home_offset(path: &[u8], sandbox_home: &[u8]) -> Option<usize
 }
 
 /// Rule — Refuse roots, otherwise select the exact initial relative path.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures deliverable_path_route_result(path@, sandbox_home@, sandbox_root@, result)))]
-pub fn deliverable_path_route(
-    path: &[u8],
-    sandbox_home: &[u8],
-    sandbox_root: &[u8],
-) -> DeliverablePathRoute {
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures deliverable_path_route_result(path@, sandbox_home@, result)))]
+pub fn deliverable_path_route(path: &[u8], sandbox_home: &[u8]) -> DeliverablePathRoute {
     let dot = path.len() == 1 && byte_prefix(path, &[CURRENT_DIRECTORY]);
     let dot_slash = path.len() == 2 && byte_prefix(path, &[CURRENT_DIRECTORY, PATH_SEPARATOR]);
-    let at_root = path.len() == sandbox_root.len() && byte_prefix(path, sandbox_root);
+    let mut end = sandbox_home.len();
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        end <= sandbox_home.len(),
+        home_slash_tail(sandbox_home@, end as int),
+        decreases end))]
+    while end != 0 && sandbox_home[end - 1] == PATH_SEPARATOR {
+        end -= 1;
+    }
+    let at_root = path.len() == end && byte_prefix(sandbox_home, path);
     let at_home = path.len() == sandbox_home.len() && byte_prefix(path, sandbox_home);
     if path.is_empty() || dot || dot_slash || at_root || at_home {
         return DeliverablePathRoute::RefuseRoot;

@@ -215,3 +215,28 @@ pub fn reference_owner(actual: &str, requested: &str) -> bool {
 pub fn reference_count(count: usize) -> bool {
     count <= 32
 }
+
+/// Ignore an already-kept identity. The first occurrence consumes one slot.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures reference_retention_result(kept@, id@, result)))]
+pub fn reference_retention(kept: &[String], id: &str) -> Option<bool> {
+    if !reference_count(kept.len()) {
+        return None;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= kept.len(), kept@.len() <= 32,
+            !reference_id_seen(kept@, id@, index as int),
+        decreases kept.len() - index
+    ))]
+    while index < kept.len() {
+        if kept[index].as_str() == id {
+            return Some(false);
+        }
+        index += 1;
+    }
+    if reference_count(kept.len() + 1) {
+        Some(true)
+    } else {
+        None
+    }
+}

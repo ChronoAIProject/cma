@@ -1,7 +1,7 @@
 --- a/src/deliverable_path_policy.rs
 +++ b/src/deliverable_path_policy.rs
-@@ -46,3 +46,3 @@
-     } else if byte_prefix(path, &[CURRENT_DIRECTORY, PATH_SEPARATOR]) {
--        DeliverablePathRoute::Relative(2)
-+        DeliverablePathRoute::Relative(0)
-     } else {
+@@ -51,3 +51,3 @@
+     }
+-    let at_root = path.len() == end && byte_prefix(sandbox_home, path);
++    let at_root = path.len() == sandbox_home.len() && byte_prefix(sandbox_home, path);
+     let at_home = path.len() == sandbox_home.len() && byte_prefix(path, sandbox_home);

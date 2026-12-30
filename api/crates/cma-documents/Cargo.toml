@@ -221,6 +221,7 @@ items = [
     "deliverable_reference_rules::marker_length",
     "deliverable_reference_rules::marker_line",
     "deliverable_reference_rules::reference_count",
+    "deliverable_reference_rules::reference_retention",
     "deliverable_reference_rules::reference_header",
     "deliverable_reference_rules::reference_owner",
     "deliverable_reference_rules::valid_artifact_id",
