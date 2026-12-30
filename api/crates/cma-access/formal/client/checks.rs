@@ -10,6 +10,24 @@ use cma_types::{
 
 verus! {
 
+pub fn check_execution_envelope_tag() {
+    let supported = execution_envelope_tag(Some(1i32));
+    assert(supported is Ok); // checks execution_envelope_result with check_execution_envelope_tag in execution_records::retained_envelopes_preserve_wire_values_and_bounds
+    let unknown = execution_envelope_tag(Some(2i32));
+    assert(unknown is Err && unknown->Err_0 is Corrupt);
+    let absent = execution_envelope_tag(None);
+    assert(absent is Err && absent->Err_0 is Corrupt);
+}
+
+pub fn check_execution_record_size() {
+    let last = execution_record_size(ExecutionRecordMode::Write, 65_536);
+    assert(last is Ok); // checks execution_record_size_result with check_execution_record_size in execution_records::retained_envelopes_preserve_wire_values_and_bounds
+    let excess = execution_record_size(ExecutionRecordMode::Write, 65_537);
+    assert(excess is Err && excess->Err_0 is Capacity);
+    let retained = execution_record_size(ExecutionRecordMode::Read, 65_537);
+    assert(retained is Err && retained->Err_0 is Corrupt);
+}
+
 pub fn check_erasure_attribution(owner: SubjectId, actor: &SubjectId, share: &OpaqueId) {
     let personal = ResourceOwner::Person { subject: owner };
     let keys = erasure_attribution(&personal, Some(actor), Some(share));

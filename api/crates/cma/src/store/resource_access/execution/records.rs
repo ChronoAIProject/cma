@@ -2,40 +2,12 @@ use super::*;
 use layer2_core::resource_access::{ResourceOwner, ResourceTarget};
 use layer2_core::SubjectId;
 use mongodb::bson;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
-const MAX_RECORD_BYTES: usize = 64 * 1024;
-
-pub(super) fn encode<T: Serialize>(id: &str, record: &T) -> ExecutionResult<Document> {
-    let value = serde_json::to_string(record).map_err(|_| ExecutionError::Corrupt)?;
-    if value.len() > MAX_RECORD_BYTES {
-        return Err(ExecutionError::Capacity);
-    }
-    Ok(doc! {"_id":id,"protocol":1_i32,"record":value})
-}
-
-pub(super) fn decode<T: DeserializeOwned>(document: &Document) -> ExecutionResult<T> {
-    if !matches!(document.get_i32("protocol"), Ok(1)) {
-        return Err(ExecutionError::Corrupt);
-    }
-    let text = document
-        .get_str("record")
-        .map_err(|_| ExecutionError::Corrupt)?;
-    if text.len() > MAX_RECORD_BYTES {
-        return Err(ExecutionError::Corrupt);
-    }
-    serde_json::from_str(text).map_err(|_| ExecutionError::Corrupt)
-}
+pub(super) use cma_access::execution_records::{decode, encode, update_record};
 
 pub(in crate::store) const ERASURE_KEYS: &str = "erasure_keys_v1";
-
-pub(super) fn update_record(mut next: Document) -> Document {
-    // The protocol writer owns the payload fields. Erasure attribution belongs
-    // to the original admission and must survive subsequent state transitions.
-    next.remove("_id");
-    doc! {"$set":next}
-}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

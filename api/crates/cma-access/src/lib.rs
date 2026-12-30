@@ -8,6 +8,7 @@ pub mod binding;
 mod context;
 pub mod deferred_standing;
 pub mod execution_erasure;
+pub mod execution_records;
 pub mod inventory_memberships;
 pub mod observation;
 mod policy;

@@ -260,6 +260,41 @@ pub fn revocation_member(expected: Option<u32>, observed: u32, epoch_matches: bo
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const EXECUTION_RECORD_PROTOCOL: i32 = 1;
+
+// Rule — Only a retained envelope with the original protocol may be decoded.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures execution_envelope_result(tag, out)))]
+pub fn execution_envelope_tag(tag: Option<i32>) -> Result<(), ExecutionError> {
+    match tag {
+        Some(EXECUTION_RECORD_PROTOCOL) => Ok(()),
+        _ => Err(ExecutionError::Corrupt),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ExecutionRecordMode {
+    Read,
+    Write,
+}
+
+// Rule — Accept JSON through 64 KiB. Oversize new payloads exceed capacity;
+// an oversize retained payload is corrupt.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures execution_record_size_result(mode, bytes, out)))]
+pub fn execution_record_size(
+    mode: ExecutionRecordMode,
+    bytes: usize,
+) -> Result<(), ExecutionError> {
+    if bytes <= 64 * 1024 {
+        Ok(())
+    } else {
+        Err(match mode {
+            ExecutionRecordMode::Read => ExecutionError::Corrupt,
+            ExecutionRecordMode::Write => ExecutionError::Capacity,
+        })
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct ErasureAttribution<'a> {
     pub owner: Option<&'a SubjectId>,
     pub actor: Option<&'a SubjectId>,

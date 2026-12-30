@@ -2,6 +2,21 @@ use cma_runtime_wire::resource_execution_protocol::{digest_text, number, opaque_
 
 verus! {
 
+pub open spec fn execution_envelope_result(tag: Option<i32>, out: Result<(), ExecutionError>) -> bool {
+    &&& (out is Ok <==> tag == Some(1i32))
+    &&& (out is Err ==> out->Err_0 is Corrupt)
+}
+
+pub open spec fn execution_record_size_result(
+    mode: ExecutionRecordMode, bytes: usize, out: Result<(), ExecutionError>,
+) -> bool {
+    &&& (out is Ok <==> bytes <= 65_536)
+    &&& (out is Err ==> {
+        &&& (out->Err_0 is Capacity <==> mode is Write)
+        &&& (out->Err_0 is Corrupt <==> mode is Read)
+    })
+}
+
 pub open spec fn erasure_attribution_result(
     owner: &ResourceOwner, actor: Option<&SubjectId>, share: Option<&OpaqueId>,
     out: ErasureAttribution<'_>,
