@@ -1,4 +1,6 @@
-use cma_sandbox_domain::store::{check_record_creation, check_record_save, SandboxStoreError};
+use cma_sandbox_domain::store::{
+    check_record_creation, check_record_save, check_reserved_creation, SandboxStoreError,
+};
 use vstd::prelude::*;
 
 verus! {
@@ -12,6 +14,17 @@ pub fn check_record_creation_order(revision: u64, occupied: bool) {
     assert(first == Ok(()));
     let result = check_record_creation(revision, occupied);
     assert(result == Ok(()) <==> !occupied && revision == 1);
+}
+
+pub fn check_reserved_creation_order(reserved: bool, revision: u64, occupied: bool) {
+    let taken = check_reserved_creation(true, 0, false);
+    let invalid = check_reserved_creation(false, 0, true);
+    let available = check_reserved_creation(false, 1, false);
+    assert(taken == Err(SandboxStoreError::Duplicate) && invalid == Err(SandboxStoreError::Conflict) && available == Ok(())); // checks reserved_creation_rule with check_reserved_creation_order in store_cases::record_writes_preserve_refusal_priority
+    let result = check_reserved_creation(reserved, revision, occupied);
+    assert(result == Err(SandboxStoreError::Conflict) <==> !reserved && revision != 1);
+    assert(result == Err(SandboxStoreError::Duplicate) <==> reserved || revision == 1 && occupied);
+    assert(result == Ok(()) <==> !reserved && revision == 1 && !occupied);
 }
 
 pub fn check_record_save_order(current: Option<u64>, expected: u64, submitted: u64) {

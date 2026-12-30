@@ -28,8 +28,9 @@ pub trait WorkspaceStore: Send + Sync {
 }
 
 impl<Request> MemoryState<Request> {
+    // formal: blocked — HashMap supplies the retained Workspace names and key before insertion. | stored_workspace_name_rule, reserved_creation_rule
     pub fn create_workspace(&mut self, workspace: Workspace) -> Result<(), SandboxStoreError> {
-        if self.workspaces.values().any(|stored| {
+        let reserved = self.workspaces.values().any(|stored| {
             workspace_name_occupied(
                 stored.sandbox_id.as_str(),
                 &stored.name,
@@ -37,11 +38,9 @@ impl<Request> MemoryState<Request> {
                 &workspace.name,
                 stored.removed_at.is_some(),
             )
-        }) {
-            return Err(SandboxStoreError::Duplicate);
-        }
+        });
         let id = workspace.id.clone();
-        create_record!(self, workspaces, id, workspace)
+        create_record!(self, workspaces, id, workspace, reserved)
     }
 
     pub fn get_workspace(&self, id: &WorkspaceId) -> Option<Workspace> {

@@ -17,6 +17,19 @@ pub fn check_record_creation(revision: u64, occupied: bool) -> Result<(), Sandbo
     Ok(())
 }
 
+/// A reservation in the parent scope takes precedence over the new row's revision and key.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures reserved_creation_rule(reserved, revision, occupied, result)))]
+pub fn check_reserved_creation(
+    reserved: bool,
+    revision: u64,
+    occupied: bool,
+) -> Result<(), SandboxStoreError> {
+    if reserved {
+        return Err(SandboxStoreError::Duplicate);
+    }
+    check_record_creation(revision, occupied)
+}
+
 /// The existing row must match the expected revision and advance exactly once.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures save_record_rule(current, expected, submitted, result)))]
 pub fn check_record_save(
@@ -35,7 +48,11 @@ pub fn check_record_save(
 #[macro_export]
 macro_rules! create_record {
     ($state:expr, $collection:ident, $id:expr, $record:expr) => {{
-        $crate::store::check_record_creation(
+        $crate::create_record!($state, $collection, $id, $record, false)
+    }};
+    ($state:expr, $collection:ident, $id:expr, $record:expr, $reserved:expr) => {{
+        $crate::store::check_reserved_creation(
+            $reserved,
             $record.revision,
             $state.$collection.contains_key(&$id),
         )?;

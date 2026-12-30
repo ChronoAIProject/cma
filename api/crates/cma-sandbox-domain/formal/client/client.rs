@@ -268,9 +268,7 @@ pub fn check_destructive_admission() {
 
 include!("pause_client.rs");
 
-<<<<<<< HEAD
 include!("agent_profile_equality_client.rs");
-=======
+
 #[path = "consented_pause_client.rs"]
 mod consented_pause_client;
->>>>>>> 81a06dd3a13 (Check exact evidence for an explicitly consented Sandbox pause)

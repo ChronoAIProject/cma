@@ -9,6 +9,14 @@ pub open spec fn create_record_rule(
     correct
 }
 
+pub open spec fn reserved_creation_rule(
+    reserved: bool, revision: u64, occupied: bool, result: Result<(), SandboxStoreError>,
+) -> bool {
+    &&& (result == Ok(()) <==> !reserved && revision == 1 && !occupied)
+    &&& (result == Err(SandboxStoreError::Duplicate) <==> reserved || (revision == 1 && occupied))
+    &&& (result == Err(SandboxStoreError::Conflict) <==> !reserved && revision != 1)
+}
+
 pub open spec fn save_record_rule(
     current: Option<u64>, expected: u64, submitted: u64, result: Result<(), SandboxStoreError>,
 ) -> bool {

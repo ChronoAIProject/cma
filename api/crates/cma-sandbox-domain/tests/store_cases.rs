@@ -243,6 +243,12 @@ fn record_writes_preserve_refusal_priority() {
     assert_eq!(check_record_creation(2, true), Err(Conflict));
     assert_eq!(check_record_creation(1, true), Err(Duplicate));
     assert_eq!(check_record_creation(1, false), Ok(()));
+    use cma_sandbox_domain::store::check_reserved_creation;
+    assert_eq!(check_reserved_creation(true, 0, false), Err(Duplicate));
+    assert_eq!(check_reserved_creation(true, u64::MAX, true), Err(Duplicate));
+    assert_eq!(check_reserved_creation(false, 0, true), Err(Conflict));
+    assert_eq!(check_reserved_creation(false, 1, true), Err(Duplicate));
+    assert_eq!(check_reserved_creation(false, 1, false), Ok(()));
     assert_eq!(check_record_save(None, u64::MAX, 0), Err(NotFound));
     assert_eq!(
         check_record_save(Some(u64::MAX), u64::MAX, 0),

@@ -22,7 +22,7 @@ impl<Request> MemoryState<Request> {
         })
     }
 
-    // formal: open — Prove the order of admission, name occupancy and revision checks.
+    // formal: blocked — HashMap supplies the existing name reservation and key after admission. | direct_sandbox_admission_rule, sandbox_name_reserved_rule, reserved_creation_rule
     pub fn create_sandbox(&mut self, sandbox: Sandbox<Request>) -> Result<(), SandboxStoreError> {
         check_direct_sandbox_admission(
             sandbox.lifecycle.custom_runtime.is_some(),
@@ -31,11 +31,9 @@ impl<Request> MemoryState<Request> {
             sandbox.credential.service_scope.is_some(),
             sandbox.origin.replay_key().is_some(),
         )?;
-        if self.sandbox_name_in_use(&sandbox.owner, &sandbox.name) {
-            return Err(SandboxStoreError::Duplicate);
-        }
+        let reserved = self.sandbox_name_in_use(&sandbox.owner, &sandbox.name);
         let id = sandbox.id.clone();
-        create_record!(self, sandboxes, id, sandbox)
+        create_record!(self, sandboxes, id, sandbox, reserved)
     }
 }
 
@@ -49,7 +47,9 @@ impl<Request: Clone> MemoryState<Request> {
     pub fn sandbox_page_values(&self, owner: &SubjectId) -> Vec<(String, Sandbox<Request>)> {
         self.sandboxes
             .values()
-            .filter(|sandbox| &sandbox.owner == owner)
+            .filter(|sandbox| {
+                crate::store::store_parent_matches(sandbox.owner.as_str(), owner.as_str())
+            })
             .map(|sandbox| (sandbox.id.to_string(), sandbox.clone()))
             .collect()
     }

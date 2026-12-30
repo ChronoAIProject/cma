@@ -8,24 +8,22 @@ use super::agent_rules::{agent_belongs_to_owner, agent_occupies_worktree, check_
 use super::MemoryState;
 
 impl<Request> MemoryState<Request> {
-    // formal: open — Check empty admission evidence before live Worktree uniqueness and the revision guard.
+    // formal: blocked — HashMap supplies the existing Worktree occupants and key before insertion. | fresh_agent_rule, agent_worktree_rule, reserved_creation_rule
     pub fn create_agent(&mut self, agent: Agent) -> Result<(), SandboxStoreError> {
         check_fresh_agent(
             agent.work.resolved_skills.is_some(),
             agent.work.live_skills.len(),
             agent.work.worktree_recoveries.len(),
         )?;
-        if self.agents.values().any(|stored| {
+        let reserved = self.agents.values().any(|stored| {
             agent_occupies_worktree(
                 stored.worktree_id.as_str(),
                 agent.worktree_id.as_str(),
                 stored.status,
             )
-        }) {
-            return Err(SandboxStoreError::Duplicate);
-        }
+        });
         let id = agent.id.clone();
-        create_record!(self, agents, id, agent)
+        create_record!(self, agents, id, agent, reserved)
     }
 
     // formal: open — Select only the given owner's records and pair each with its exact Agent ID.

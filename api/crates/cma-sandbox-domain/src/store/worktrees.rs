@@ -25,19 +25,18 @@ pub trait WorktreeStore: Send + Sync {
 }
 
 impl<Request> MemoryState<Request> {
+    // formal: blocked — HashMap supplies the retained Worktree names and key before insertion. | stored_worktree_name_rule, reserved_creation_rule
     pub fn create_worktree(&mut self, worktree: Worktree) -> Result<(), SandboxStoreError> {
-        if self.worktrees.values().any(|stored| {
+        let reserved = self.worktrees.values().any(|stored| {
             worktree_name_occupied(
                 stored.workspace_id.as_str(),
                 &stored.name,
                 worktree.workspace_id.as_str(),
                 &worktree.name,
             )
-        }) {
-            return Err(SandboxStoreError::Duplicate);
-        }
+        });
         let id = worktree.id.clone();
-        create_record!(self, worktrees, id, worktree)
+        create_record!(self, worktrees, id, worktree, reserved)
     }
 
     pub fn get_worktree(&self, id: &WorktreeId) -> Option<Worktree> {

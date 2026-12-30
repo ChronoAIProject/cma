@@ -28,7 +28,7 @@ mod sessions;
 
 pub use agent_rules::{agent_belongs_to_owner, agent_occupies_worktree, check_fresh_agent};
 pub use events::{bounded_events, event_is_after, next_event_sequence, sandbox_event_sequence};
-pub use macros::{check_record_creation, check_record_save};
+pub use macros::{check_record_creation, check_record_save, check_reserved_creation};
 pub use names::{store_parent_matches, workspace_name_occupied, worktree_name_occupied};
 pub use retry_step::{lifecycle_retry_selection, lifecycle_retry_step, LifecycleRetryStep};
 pub use sandbox_rules::{check_direct_sandbox_admission, sandbox_name_reserved};
