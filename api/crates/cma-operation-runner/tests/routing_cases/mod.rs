@@ -1,8 +1,8 @@
 use cma_operation_runner::routing::{
     eligible_members, grant_scope_matches, is_rank_zero, lifecycle_wake_generation,
-    membership_publication, renewal_scope_matches, select_routing_members, snapshot_publication,
-    takeover_scope_contains, topology_plan, valid_routing_identity, work_scope, Publication,
-    TopologyPlan,
+    membership_publication, renewal_scope_matches, running_placement_holds, select_routing_members,
+    snapshot_publication, takeover_scope_contains, topology_plan, valid_routing_identity,
+    work_scope, Publication, TopologyPlan,
 };
 use cma_sandbox_domain::{
     ownership::{Member, Membership, OwnershipError, PROTOCOL_VERSION},
@@ -18,6 +18,22 @@ fn member(instance_id: &str, protocol: u32) -> Member {
         draining: false,
         owned_agents: 3,
         max_owned_agents: 3,
+    }
+}
+
+#[test]
+fn running_placement_uses_the_canonical_shard_at_the_current_revision() {
+    for revision in [7, 8] {
+        let scope = WorkScope {
+            member_instance_id: "member",
+            protocol: PROTOCOL_VERSION,
+            buckets: &[2, 3],
+            placement_revision: revision,
+        };
+        assert!(running_placement_holds(&scope, "member", 3, 3));
+        assert!(!running_placement_holds(&scope, "other", 3, 3));
+        assert!(!running_placement_holds(&scope, "member", 2, 3));
+        assert!(!running_placement_holds(&scope, "member", 4, 4));
     }
 }
 

@@ -1,4 +1,5 @@
 use cma_operation_runner::receiver::{
+    worker_claim_matches, ReceiverClaim, ReceiverClaimPurpose,
     receiver_renewal_plan, receiver_renewal_progress, ReceiverRenewal,
     receiver_epoch_requires_binding, receiver_scope_identity_matches,
     renewed_receiver_deadline, renewed_receiver_matches, ReceiverAcknowledgement,
@@ -15,6 +16,27 @@ use cma_operation_runner::receiver::{
 use cma_sandbox_domain::{lease::OpExecPhase, ownership::OwnershipError};
 
 verus! {
+
+pub fn check_worker_claim_scope(lease: &ActiveOpLease, pinned: ReceiverClaim<'_>,
+    requested: ReceiverClaim<'_>, target_matches: bool) {
+    let fixture = ReceiverClaim { sandbox: "sandbox", lease, epoch: 4, generation: 2, attempt: 1 };
+    let next = ReceiverClaim { sandbox: "sandbox", lease, epoch: 5, generation: 2, attempt: 1 };
+    let provider = worker_claim_matches(fixture, next, true, ReceiverClaimPurpose::ProviderPlacement);
+    assert(!provider); // checks worker_claim_scope_result with check_worker_claim_scope in receiver_cases::worker_claim_keeps_exact_frame_and_applies_epoch_by_purpose
+    let accepted = worker_claim_matches(fixture, next, true, ReceiverClaimPurpose::ConfirmReceiver);
+    assert(accepted);
+
+    let ghost old = lease_facts(pinned.lease);
+    let ghost new = lease_facts(requested.lease);
+    let ghost same = target_matches && pinned.sandbox@ == requested.sandbox@
+        && pinned.generation == requested.generation && pinned.attempt == requested.attempt
+        && old.0 == new.0 && old.1 == new.1 && old.2 == new.2 && old.3 == new.3
+        && old.4 == new.4 && old.6 == new.6 && old.7 == new.7;
+    let place = worker_claim_matches(pinned, requested, target_matches, ReceiverClaimPurpose::ProviderPlacement);
+    assert(place == (same && pinned.epoch == requested.epoch));
+    let confirm = worker_claim_matches(pinned, requested, target_matches, ReceiverClaimPurpose::ConfirmReceiver);
+    assert(confirm == (same && pinned.epoch <= requested.epoch));
+}
 
 pub fn check_receiver_renewal(observed: Result<Option<u64>, u32>, retried: bool) {
     let repeated = receiver_renewal_plan::<u64, u32>(Ok(None), true);

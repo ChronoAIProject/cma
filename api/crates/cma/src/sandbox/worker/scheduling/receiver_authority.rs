@@ -5,8 +5,9 @@ use std::task::Poll;
 use cma_operation_runner::receiver::{
     receiver_epoch_requires_binding, receiver_renewal_plan, receiver_renewal_progress,
     receiver_scope_identity_matches, renewed_receiver_deadline, renewed_receiver_matches,
-    worker_receiver_authorizes, worker_unbound_create_authorizes, ReceiverAcknowledgement,
-    ReceiverIdentity, ReceiverRenewal, RetainedReceiver, TakeoverTarget, WorkerReceiverAuthority,
+    worker_claim_matches, worker_receiver_authorizes, worker_unbound_create_authorizes,
+    ReceiverAcknowledgement, ReceiverClaim, ReceiverClaimPurpose, ReceiverIdentity,
+    ReceiverRenewal, RetainedReceiver, TakeoverTarget, WorkerReceiverAuthority,
 };
 use layer2_core::agent_ownership::ScopedCandidate;
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
@@ -97,6 +98,17 @@ fn authorizes_operation(claim: &OperationContext, authority: &SandboxOperationAu
     }
 }
 
+// formal: no decision — Borrow the receiver claim fields from the legacy operation context.
+fn receiver_claim(context: &OperationContext) -> ReceiverClaim<'_> {
+    ReceiverClaim {
+        sandbox: context.sandbox_id.as_str(),
+        lease: &context.lease,
+        epoch: context.owner_epoch,
+        generation: context.runtime_generation,
+        attempt: context.attempt,
+    }
+}
+
 pub(in crate::sandbox::worker) struct SandboxDispatchAuthority {
     enter_before: Instant,
     entry_witness: Option<&'static str>,
@@ -125,10 +137,15 @@ impl ReceiverScope {
         self.placement_deadline().is_some()
     }
 
+    // formal: core — Compare the resource and target and sample placement after matching the claim. | receiver::worker_claim_matches
     fn accepts_claim(&self, claim: &OperationContext) -> bool {
-        let mut expected = self.claim.clone();
-        expected.lease.lease_until_ms = claim.lease.lease_until_ms;
-        expected == *claim && self.accepts_placement()
+        worker_claim_matches(
+            receiver_claim(&self.claim),
+            receiver_claim(claim),
+            self.claim.resource == claim.resource
+                && self.claim.quiescence_target == claim.quiescence_target,
+            ReceiverClaimPurpose::ProviderPlacement,
+        ) && self.accepts_placement()
     }
 
     // formal: core — Check the observed scope, read the operation and confirm that placement still holds. | receiver::receiver_scope_identity_matches
@@ -205,16 +222,20 @@ impl ReceiverScope {
         Ok(self.accepts_placement().then_some(receiver))
     }
 
+    // formal: core — Compare the resource and target, then perform the admitted read and custody confirmation. | receiver::worker_claim_matches
     async fn confirm_receiver(
         &self,
         claim: &OperationContext,
         handle: &RuntimeHandle,
         identity: &RuntimeIdentity,
     ) -> Result<Option<(ConfirmedSandboxReceiver, OperationContext)>, SandboxStoreError> {
-        let mut expected = self.claim.clone();
-        expected.lease.lease_until_ms = claim.lease.lease_until_ms;
-        expected.owner_epoch = claim.owner_epoch;
-        if expected != *claim || claim.owner_epoch < self.claim.owner_epoch {
+        if !worker_claim_matches(
+            receiver_claim(&self.claim),
+            receiver_claim(claim),
+            self.claim.resource == claim.resource
+                && self.claim.quiescence_target == claim.quiescence_target,
+            ReceiverClaimPurpose::ConfirmReceiver,
+        ) {
             return Ok(None);
         }
         let Some(committed) = self.read_matching_operation(claim).await? else {

@@ -1,0 +1,9 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -39,3 +39,5 @@
+     let same_claim = resource_and_target_match && same_operation && frame_matches;
+-    &&& (purpose is ProviderPlacement ==> (admitted <==> same_claim && requested.epoch == pinned.epoch))
++    &&& (purpose is ProviderPlacement ==> (
++        (admitted ==> same_claim && requested.epoch >= pinned.epoch)
++        && (same_claim && requested.epoch == pinned.epoch ==> admitted)))
+     &&& (purpose is ConfirmReceiver ==> (admitted <==> same_claim && requested.epoch >= pinned.epoch))

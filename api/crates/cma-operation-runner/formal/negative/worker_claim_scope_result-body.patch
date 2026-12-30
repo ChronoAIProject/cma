@@ -1,0 +1,7 @@
+--- a/src/receiver.rs
++++ b/src/receiver.rs
+@@ -754,3 +754,3 @@
+         && match purpose {
+-            ReceiverClaimPurpose::ProviderPlacement => pinned.epoch == requested.epoch,
++            ReceiverClaimPurpose::ProviderPlacement => pinned.epoch <= requested.epoch,
+             ReceiverClaimPurpose::ConfirmReceiver => pinned.epoch <= requested.epoch,

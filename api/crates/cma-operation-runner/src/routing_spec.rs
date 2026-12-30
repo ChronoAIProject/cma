@@ -21,6 +21,14 @@ pub open spec fn grant_scope_result(expected: &WorkScope<'_>, current: &WorkScop
         && (same_placement ==> bucket_assignment_result(current.buckets@, shard, result))
 }
 
+pub open spec fn running_placement_result(scope: &WorkScope<'_>, member: &str, recorded: u16,
+    canonical: u16, accepted: bool) -> bool {
+    let lease_shard = (member@, canonical);
+    let assigned_shard = (scope.member_instance_id@, recorded);
+    &&& (accepted ==> assigned_shard == lease_shard)
+    &&& (assigned_shard == lease_shard ==> bucket_assignment_result(scope.buckets@, recorded, accepted))
+}
+
 pub open spec fn membership_publication_result(
     draining: bool, prior: Option<(u64, u64)>, sequence: u64, generation: u64, result: Publication,
 ) -> bool {

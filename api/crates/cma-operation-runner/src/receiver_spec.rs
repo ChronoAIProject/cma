@@ -28,6 +28,19 @@ pub open spec fn receiver_epoch_binding_result(scope_epoch: u64, observed_epoch:
         && (!read ==> observed_epoch == scope_epoch)
 }
 
+pub open spec fn worker_claim_scope_result(pinned: ReceiverClaim<'_>, requested: ReceiverClaim<'_>,
+    resource_and_target_match: bool, purpose: ReceiverClaimPurpose, admitted: bool) -> bool {
+    let before = lease_facts(pinned.lease);
+    let after = lease_facts(requested.lease);
+    let frame_matches = (before.0, before.1, before.2, before.3, before.4, before.6, before.7)
+        == (after.0, after.1, after.2, after.3, after.4, after.6, after.7);
+    let same_operation = (pinned.sandbox@, pinned.generation, pinned.attempt)
+        == (requested.sandbox@, requested.generation, requested.attempt);
+    let same_claim = resource_and_target_match && same_operation && frame_matches;
+    &&& (purpose is ProviderPlacement ==> (admitted <==> same_claim && requested.epoch == pinned.epoch))
+    &&& (purpose is ConfirmReceiver ==> (admitted <==> same_claim && requested.epoch >= pinned.epoch))
+}
+
 pub open spec fn renewed_receiver_identity_result(placed: bool, pinned: ReceiverAcknowledgement<'_>,
     renewed: ReceiverAcknowledgement<'_>, matched: bool) -> bool {
     let identity = |value: ReceiverAcknowledgement<'_>|

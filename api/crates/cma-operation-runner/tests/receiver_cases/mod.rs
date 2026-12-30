@@ -13,21 +13,87 @@ use cma_operation_runner::receiver::{
     receiver_renewal_progress, receiver_retry_batch, receiver_runtime_binding,
     receiver_scope_identity_matches, renewed_receiver_deadline, renewed_receiver_matches,
     require_retryable, retirement_grace_elapsed, retirement_timer_action, revive_dispatch_read,
-    revive_receiver_read, takeover_read, worker_receiver_authorizes,
+    revive_receiver_read, takeover_read, worker_claim_matches, worker_receiver_authorizes,
     worker_unbound_create_authorizes, CachedReceiver, ChallengeAdmission, DrainCause,
     DrainRevocation, HandoffFailure, IdleReopenRead, ImageRollbackRead, ImageUpdateLaunchRead,
     ImageUpdateReceiverPlan, PresentReceiver, ProviderPermit, ProviderReplayRead,
-    ReceiverAcknowledgement, ReceiverChallenge, ReceiverClaimIdentity, ReceiverGrantCustody,
-    ReceiverGrantObservation, ReceiverIdentity, ReceiverNativeClaim, ReceiverReadback,
-    ReceiverReadbackPlan, ReceiverRenewal, ReceiverRetryBatch, RetainedReceiver,
-    RetirementTimerAction, ReviveFrom, ReviveReceiverRead, RollbackAnchor, TakeoverRead,
-    TakeoverTarget, WorkerReceiverAuthority, RETRIES_PER_PASS,
+    ReceiverAcknowledgement, ReceiverChallenge, ReceiverClaim, ReceiverClaimIdentity,
+    ReceiverClaimPurpose, ReceiverGrantCustody, ReceiverGrantObservation, ReceiverIdentity,
+    ReceiverNativeClaim, ReceiverReadback, ReceiverReadbackPlan, ReceiverRenewal,
+    ReceiverRetryBatch, RetainedReceiver, RetirementTimerAction, ReviveFrom, ReviveReceiverRead,
+    RollbackAnchor, TakeoverRead, TakeoverTarget, WorkerReceiverAuthority, RETRIES_PER_PASS,
 };
 use cma_sandbox_domain::{
     lease::{ActiveOpLease, MajorOpKind, OpExecPhase},
     ownership::OwnershipError,
     status::SandboxStatus,
 };
+
+#[test]
+fn worker_claim_keeps_exact_frame_and_applies_epoch_by_purpose() {
+    use ReceiverClaimPurpose::{ConfirmReceiver, ProviderPlacement};
+
+    let lease = ActiveOpLease::successor(
+        None,
+        "pause".into(),
+        MajorOpKind::PauseSandbox,
+        "member".into(),
+        1_000,
+    )
+    .unwrap();
+    let pinned = ReceiverClaim {
+        sandbox: "sandbox",
+        lease: &lease,
+        epoch: 4,
+        generation: 2,
+        attempt: 1,
+    };
+    let matches = |requested, resource_and_target_match, purpose| {
+        worker_claim_matches(pinned, requested, resource_and_target_match, purpose)
+    };
+    let mut expired_lease = lease.clone();
+    expired_lease.lease_until_ms -= 1;
+    let mut extended_lease = lease.clone();
+    extended_lease.lease_until_ms += 1;
+    for expiry_only in [&expired_lease, &extended_lease] {
+        let request = ReceiverClaim {
+            lease: expiry_only,
+            ..pinned
+        };
+        assert!(matches(request, true, ProviderPlacement));
+        assert!(matches(request, true, ConfirmReceiver));
+    }
+    let newer = ReceiverClaim { epoch: 5, ..pinned };
+    assert!(!matches(newer, true, ProviderPlacement));
+    assert!(matches(newer, true, ConfirmReceiver));
+
+    let mut other_lease = lease.clone();
+    other_lease.op_fence += 1;
+    for request in [
+        ReceiverClaim { epoch: 3, ..pinned },
+        ReceiverClaim {
+            sandbox: "other",
+            ..pinned
+        },
+        ReceiverClaim {
+            generation: 3,
+            ..pinned
+        },
+        ReceiverClaim {
+            attempt: 2,
+            ..pinned
+        },
+        ReceiverClaim {
+            lease: &other_lease,
+            ..pinned
+        },
+    ] {
+        assert!(!matches(request, true, ProviderPlacement));
+        assert!(!matches(request, true, ConfirmReceiver));
+    }
+    assert!(!matches(pinned, false, ProviderPlacement));
+    assert!(!matches(pinned, false, ConfirmReceiver));
+}
 
 #[test]
 fn revive_requires_exact_home_and_runtime_with_a_fresh_boot() {

@@ -720,6 +720,44 @@ pub fn receiver_epoch_requires_binding(scope_epoch: u64, observed_epoch: u64) ->
     scope_epoch != observed_epoch
 }
 
+/// The retained context fields used before reading current receiver custody.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct ReceiverClaim<'a> {
+    pub sandbox: &'a str,
+    pub lease: &'a ActiveOpLease,
+    pub epoch: u64,
+    pub generation: u64,
+    pub attempt: u32,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReceiverClaimPurpose {
+    ProviderPlacement,
+    ConfirmReceiver,
+}
+
+/// Rule — Keep the exact claim except its lease expiry. Only confirmation can
+/// consider a newer owner epoch, which still requires fresh durable readback.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures worker_claim_scope_result(pinned, requested, resource_and_target_match, purpose, result)))]
+pub fn worker_claim_matches(
+    pinned: ReceiverClaim<'_>,
+    requested: ReceiverClaim<'_>,
+    resource_and_target_match: bool,
+    purpose: ReceiverClaimPurpose,
+) -> bool {
+    resource_and_target_match
+        && pinned.sandbox == requested.sandbox
+        && pinned.generation == requested.generation
+        && pinned.attempt == requested.attempt
+        && match purpose {
+            ReceiverClaimPurpose::ProviderPlacement => pinned.epoch == requested.epoch,
+            ReceiverClaimPurpose::ConfirmReceiver => pinned.epoch <= requested.epoch,
+        }
+        && (pinned.lease.renews(requested.lease) || requested.lease.renews(pinned.lease))
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReceiverRenewal<T, E> {
