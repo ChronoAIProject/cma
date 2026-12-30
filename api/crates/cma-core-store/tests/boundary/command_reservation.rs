@@ -115,6 +115,8 @@ async fn exact_guard_reaches_the_transaction_with_message_lock_held() {
 
     let recorded = RefCell::new(Vec::new());
     let message = request(AgentCommand::message("fixture"));
+    let sequence = &recorded;
+    let pending = &message;
     let result = reserve_guarded(
         &message,
         ReservationGuard::Exact,
@@ -122,11 +124,11 @@ async fn exact_guard_reaches_the_transaction_with_message_lock_held() {
             recorded.borrow_mut().push("lock platform");
             ready(Some(PlatformGuard(&recorded)))
         },
-        |guard| async {
+        |guard| async move {
             assert!(matches!(guard, ReservationGuard::Exact));
-            recorded.borrow_mut().push("reserve");
+            sequence.borrow_mut().push("reserve");
             Ok(CommandReservationResult::Created(Box::new(
-                message.record(1, 0, None)?,
+                pending.record(1, 0, None)?,
             )))
         },
     )
