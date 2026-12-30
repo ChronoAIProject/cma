@@ -30,6 +30,8 @@ mod segment_response_advance;
 mod segment_response_boundary;
 #[path = "boundary/segment_response_suffix.rs"]
 mod segment_response_suffix;
+#[path = "boundary/segment_response_window.rs"]
+mod segment_response_window;
 #[path = "boundary/targeted_control_fence.rs"]
 mod targeted_control_fence;
 #[path = "boundary/undispatched_control.rs"]

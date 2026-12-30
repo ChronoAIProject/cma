@@ -26,6 +26,7 @@ pub mod segment_output_page;
 pub mod segment_response_advance;
 pub mod segment_response_boundary;
 pub mod segment_response_suffix;
+pub mod segment_response_window;
 pub mod targeted_control_fence;
 pub mod title_retry;
 pub mod transaction_page;
