@@ -296,6 +296,36 @@ fn referrer_origin_bounds() {
 }
 
 #[test]
+fn parsed_referrer_origin_uses_actual_url_fields() {
+    let origin = ParsedReferrerOrigin {
+        scheme: "https",
+        host: Some("example.com"),
+        username: "",
+        password: None,
+        query: None,
+        fragment: None,
+        path: "/",
+    };
+    assert!(valid_parsed_referrer_origin(512, origin));
+    assert!(valid_parsed_referrer_origin(
+        20,
+        ParsedReferrerOrigin { scheme: "http", path: "", ..origin },
+    ));
+    assert!(!valid_parsed_referrer_origin(513, origin));
+    for invalid in [
+        ParsedReferrerOrigin { scheme: "ftp", ..origin },
+        ParsedReferrerOrigin { host: None, ..origin },
+        ParsedReferrerOrigin { username: "visitor", ..origin },
+        ParsedReferrerOrigin { password: Some(""), ..origin },
+        ParsedReferrerOrigin { query: Some(""), ..origin },
+        ParsedReferrerOrigin { fragment: Some(""), ..origin },
+        ParsedReferrerOrigin { path: "/path", ..origin },
+    ] {
+        assert!(!valid_parsed_referrer_origin(32, invalid));
+    }
+}
+
+#[test]
 fn trust_digest_hex_bytes() {
     assert!(!valid_trust_digest(&[]));
     assert!(valid_trust_digest(&[b'F'; 64]));
