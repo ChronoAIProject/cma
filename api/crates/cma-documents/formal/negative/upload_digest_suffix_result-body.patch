@@ -1,0 +1,9 @@
+--- a/src/rules/transport_review.rs
++++ b/src/rules/transport_review.rs
+@@ -87,5 +87,5 @@
+     let start = key.len() - 4 - digest.len();
+     let end = start + digest.len() + 1;
+-    if key[start] != b'/' || key[end] != b'.' || key[end + 1] != b'm' || key[end + 2] != b'd' {
++    if key[end] != b'.' || key[end + 1] != b'm' || key[end + 2] != b'd' {
+         return false;
+     }

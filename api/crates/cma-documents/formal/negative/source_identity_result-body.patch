@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -3138,3 +3138,3 @@
+         && left.sha256.as_str() == right.sha256.as_str()
+-        && left.bytes == right.bytes
++        && left.bytes == left.bytes
+ }

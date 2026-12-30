@@ -1,0 +1,7 @@
+--- a/src/deliverable_read_target_spec.rs
++++ b/src/deliverable_read_target_spec.rs
+@@ -30,3 +30,3 @@
+ pub open spec fn deliverable_receipt_path_result(requested: &str, received: &str, result: bool) -> bool {
+-    result == (received@ == requested@)
++    received@ == requested@ ==> result
+ }

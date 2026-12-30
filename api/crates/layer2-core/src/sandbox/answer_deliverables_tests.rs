@@ -43,6 +43,18 @@ async fn answer_deliverables_list_immutable_metadata_without_reading_bodies() {
         credential: None,
         document_token: None,
     };
+    let document = |revision| DeliverableResource::Document {
+        id: "doc_unavailable".into(),
+        revision,
+    };
+    assert!(matches!(
+        service.describe(&authority, &agent.id, document(0)).await,
+        Err(DeliverableError::Invalid)
+    ));
+    assert!(matches!(
+        service.describe(&authority, &agent.id, document(1)).await,
+        Err(DeliverableError::Unavailable)
+    ));
     let published = artifacts
         .publish(
             &owner.caller,
@@ -495,19 +507,21 @@ async fn answer_deliverables_live_file_never_becomes_a_snapshot_or_shared_artifa
         &file_reads.lock().unwrap()[..2],
         &[layer3_adapter::MAX_AGENT_FILE_BYTES, 8]
     );
-    std::fs::write(root.join("result.bin"), b"modified").unwrap();
-    assert_eq!(
-        service
-            .inspect(&authority, &agent.id, 5, delivery)
-            .await
-            .unwrap()
-            .status,
-        DeliverableStatus::Changed
-    );
-    assert!(matches!(
-        service.download(&authority, &agent.id, 5, delivery).await,
-        Err(DeliverableError::Changed)
-    ));
+    for changed in [b"short".as_slice(), b"modified"] {
+        std::fs::write(root.join("result.bin"), changed).unwrap();
+        assert_eq!(
+            service
+                .inspect(&authority, &agent.id, 5, delivery)
+                .await
+                .unwrap()
+                .status,
+            DeliverableStatus::Changed
+        );
+        assert!(matches!(
+            service.download(&authority, &agent.id, 5, delivery).await,
+            Err(DeliverableError::Changed)
+        ));
+    }
     std::fs::remove_file(root.join("result.bin")).unwrap();
     assert_eq!(
         service
@@ -669,6 +683,7 @@ async fn agent_deliverable_paths_resolve_within_the_agents_own_worktree() {
     std::fs::create_dir_all(worktree_dir.join("out")).unwrap();
     std::fs::write(worktree_dir.join("report.docx"), b"docx").unwrap();
     std::fs::write(worktree_dir.join("out/tables.csv"), b"a,b\n").unwrap();
+    std::fs::write(worktree_dir.join("名.txt"), b"utf8").unwrap();
     std::fs::write(worktree_dir.join("both.txt"), b"worktree").unwrap();
     std::fs::write(root.join("both.txt"), b"home").unwrap();
     let store = Arc::new(store::InMemorySandboxStore::default());
@@ -777,6 +792,15 @@ async fn agent_deliverable_paths_resolve_within_the_agents_own_worktree() {
         }
     );
     assert_eq!(table.media_type, "text/csv");
+    let utf8 = "cma/project/.worktrees/wt-1/名.txt";
+    for input in ["./名.txt", "/home/cma/project/.worktrees/wt-1/名.txt"] {
+        let described = describe(input).await.unwrap().reference;
+        assert_eq!(
+            described.resource,
+            DeliverableResource::LiveFile { path: utf8.into() }
+        );
+        assert_eq!(described.size_bytes, 4);
+    }
     // The canonical /home-relative path wins when both files exist.
     let shared_name = describe("both.txt").await.unwrap().reference;
     assert_eq!(
@@ -794,6 +818,7 @@ async fn agent_deliverable_paths_resolve_within_the_agents_own_worktree() {
     ));
     for refused in [
         "/etc/hosts",
+        "/home/cma-sibling/report.docx",
         "../report.docx",
         "",
         ".",

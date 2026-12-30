@@ -193,13 +193,13 @@ async fn document(
     row: &Document,
     subjects: &BTreeSet<String>,
 ) -> Result<Redaction, Error> {
-    let deleted = crate::document_artifacts::deletion::decode_audit(row)
+    let deleted = crate::composition::document_persistence::deletion::decode_audit(row)
         .map_err(|_| Error::InvalidRecord("cma_document_artifacts"))?;
     let (tombstone, mut record) = match deleted {
         Some((tombstone, audit)) => (Some(tombstone), audit),
         None => (
             None,
-            crate::document_artifacts::decode_record(row)
+            crate::composition::document_persistence::decode_record(row)
                 .map_err(|_| Error::InvalidRecord("cma_document_artifacts"))?,
         ),
     };
@@ -220,7 +220,7 @@ async fn document(
         }
     }
     if let Some(tombstone) = tombstone {
-        let replacement = crate::document_artifacts::deletion::encode(&tombstone, &record)
+        let replacement = crate::composition::document_persistence::deletion::encode(&tombstone, &record)
             .map_err(|_| Error::InvalidRecord("cma_document_artifacts"))?;
         let result = majority_collection::<Document>(db, "cma_document_artifacts")
             .replace_one(doc! {"_id": &row["_id"], "document_schema_version": &row["document_schema_version"], "deletion": &row["deletion"], "audit": &row["audit"]}, replacement)
@@ -230,7 +230,7 @@ async fn document(
     record.metadata.revision = expected
         .checked_add(1)
         .ok_or(Error::InvalidRecord("cma_document_artifacts"))?;
-    let store = crate::document_artifacts::MongoDocumentStore::new(db.clone());
+    let store = crate::composition::document_persistence::document_store(db.clone());
     match store.compare_exchange(expected, &record).await {
         Ok(changed) => Ok(outcome(changed)),
         Err(DocumentError::Unavailable) => {

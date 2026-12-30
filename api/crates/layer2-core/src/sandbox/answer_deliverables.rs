@@ -1,14 +1,24 @@
-mod media;
+use cma_documents::{deliverable_reference as types, media};
 mod runtime;
 mod task_receipts;
-mod types;
-pub use types::*;
+pub use types::{
+    AnswerDeliverable, AnswerDeliverableReading, AnswerDeliverables, DeliverableDescription,
+    DeliverableReference, DeliverableResource, DeliverableStatus,
+};
 
 use super::agent_filesystem::{AgentFileError, AgentFileService};
 use super::{agent_artifacts::AgentArtifactService, AgentReadError, AgentReadService};
 use crate::document_artifacts::{DocumentError, DocumentService};
 use crate::resource_access::{CallerContext, ResourceAccessError};
 use crate::{AgentId, Caller};
+use cma_documents::deliverable_integrity::{
+    deliverable_length_agrees, deliverable_media_agrees, deliverable_metadata_agrees,
+    deliverable_payload_agrees, DeliverableIdentity,
+};
+use cma_documents::deliverable_read_target::{
+    deliverable_file_read_limit, deliverable_receipt_path_agrees, deliverable_revision_cursor,
+    deliverable_revision_index,
+};
 use std::sync::Arc;
 
 pub struct DeliverableAccess<'a> {
@@ -36,6 +46,13 @@ pub enum DeliverableError {
     NotFound,
     #[error("Deliverable bytes differ from the referenced version")]
     Changed,
+}
+
+impl From<types::InvalidDeliverableReference> for DeliverableError {
+    // formal: no decision — Convert the reference codec's single refusal to the existing service error.
+    fn from(_: types::InvalidDeliverableReference) -> Self {
+        Self::Invalid
+    }
 }
 
 pub struct AnswerDeliverableService {
@@ -133,20 +150,19 @@ impl AnswerDeliverableService {
                 }
             }
             DeliverableResource::Document { id, revision } => {
-                if *revision == 0 {
-                    return Err(DeliverableError::Invalid);
-                }
+                let after =
+                    deliverable_revision_cursor(*revision).ok_or(DeliverableError::Invalid)?;
                 let documents = self
                     .documents
                     .as_ref()
                     .ok_or(DeliverableError::Unavailable)?;
-                let metadata = documents
-                    .revisions(access.caller, id, access.document_token, revision - 1, 1)
+                let mut rows = documents
+                    .revisions(access.caller, id, access.document_token, after, 1)
                     .await?
-                    .items
-                    .into_iter()
-                    .find(|item| item.revision == *revision)
+                    .items;
+                let index = deliverable_revision_index(&rows, *revision)
                     .ok_or(DeliverableError::NotFound)?;
+                let metadata = rows.swap_remove(index);
                 DeliverableReference {
                     agent_id: agent.clone(),
                     resource,
@@ -275,19 +291,15 @@ impl AnswerDeliverableService {
                     .documents
                     .as_ref()
                     .ok_or(DeliverableError::Unavailable)?;
-                let metadata = documents
-                    .revisions(
-                        access.caller,
-                        id,
-                        access.document_token,
-                        revision.checked_sub(1).ok_or(DeliverableError::Invalid)?,
-                        1,
-                    )
+                let after =
+                    deliverable_revision_cursor(*revision).ok_or(DeliverableError::Invalid)?;
+                let mut rows = documents
+                    .revisions(access.caller, id, access.document_token, after, 1)
                     .await?
-                    .items
-                    .into_iter()
-                    .find(|item| item.revision == *revision)
+                    .items;
+                let index = deliverable_revision_index(&rows, *revision)
                     .ok_or(DeliverableError::NotFound)?;
+                let metadata = rows.swap_remove(index);
                 let current = documents
                     .read(access.caller, id, access.document_token)
                     .await?;
@@ -305,11 +317,20 @@ impl AnswerDeliverableService {
                 )
             }
         };
-        if name != reference.name
-            || media_type != reference.media_type
-            || size_bytes != reference.size_bytes
-            || sha256 != reference.sha256
-        {
+        if !deliverable_metadata_agrees(
+            DeliverableIdentity {
+                name: &reference.name,
+                media_type: &reference.media_type,
+                size_bytes: reference.size_bytes,
+                sha256: &reference.sha256,
+            },
+            DeliverableIdentity {
+                name: &name,
+                media_type: &media_type,
+                size_bytes,
+                sha256: &sha256,
+            },
+        ) {
             return Err(DeliverableError::Changed);
         }
         Ok(status)
@@ -370,7 +391,12 @@ impl AnswerDeliverableService {
         let (bytes, status) = match &reference.resource {
             DeliverableResource::LiveFile { path } => {
                 let (_, bytes) = self
-                    .file(access, agent, path, reference.size_bytes.max(1))
+                    .file(
+                        access,
+                        agent,
+                        path,
+                        deliverable_file_read_limit(reference.size_bytes),
+                    )
                     .await
                     .map_err(|error| match error {
                         DeliverableError::File(AgentFileError::TooLarge) => {
@@ -406,13 +432,18 @@ impl AnswerDeliverableService {
                 (source.markdown.into_bytes(), status)
             }
         };
-        if bytes.len() as u64 != reference.size_bytes || types::digest(&bytes) != reference.sha256 {
+        if !deliverable_length_agrees(reference.size_bytes, bytes.len() as u64)
+            || !deliverable_payload_agrees(
+                &reference.sha256,
+                &crate::document_artifacts::digest(&bytes),
+            )
+        {
             return Err(DeliverableError::Changed);
         }
         let native_media_type = if let DeliverableResource::LiveFile { path } = &reference.resource
         {
             let verified = media::verified(path, &bytes);
-            if reference.media_type != media::OPAQUE && reference.media_type != verified {
+            if !deliverable_media_agrees(&reference.media_type, verified) {
                 return Err(DeliverableError::Changed);
             }
             Some(verified)
@@ -444,7 +475,7 @@ impl AnswerDeliverableService {
                 max_bytes,
             )
             .await?;
-        if receipt.path != path {
+        if !deliverable_receipt_path_agrees(path, &receipt.path) {
             return Err(DeliverableError::Invalid);
         }
         let bytes = receipt.content().map_err(AgentFileError::from)?;

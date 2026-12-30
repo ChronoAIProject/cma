@@ -219,7 +219,7 @@ async fn enumerate(
         while cursor.advance(&mut session).await.map_err(|_| REFUSED)? {
             let raw = cursor.deserialize_current().map_err(|_| REFUSED)?;
             let document = Document::try_from(&raw).map_err(|_| REFUSED)?;
-            if name == crate::document_artifacts::COLLECTION {
+            if name == crate::composition::document_persistence::COLLECTION {
                 external
                     .extend(document_objects(&document, custody, blobs, request, receipts).await?);
             }
@@ -276,7 +276,7 @@ async fn document_objects(
 ) -> Result<Vec<ExternalRecord>> {
     // A deleted Document retains immutable revision metadata, but its source
     // bytes have no archive publication right. They may already be reclaimed.
-    if crate::document_artifacts::deletion::decode_audit(document)
+    if crate::composition::document_persistence::deletion::decode_audit(document)
         .map_err(|_| REFUSED)?
         .is_some()
     {

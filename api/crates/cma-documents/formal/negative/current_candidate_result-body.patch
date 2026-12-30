@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2418,3 +2418,3 @@
+         || authority.source.sha256.as_str() != source.sha256.as_str()
+-        || authority.source.bytes != source.bytes
++
+     {

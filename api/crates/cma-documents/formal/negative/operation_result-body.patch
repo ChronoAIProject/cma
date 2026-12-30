@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -187,3 +187,3 @@
+ pub fn operation_key(bytes: usize, printable: bool) -> Result<(), DocumentError> {
+-    if bytes == 0 || bytes > 255 || !printable {
++    if bytes == 0 || bytes >= 255 || !printable {
+         Err(DocumentError::Invalid)

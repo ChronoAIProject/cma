@@ -3,7 +3,6 @@ mod billing_authority_tests;
 mod log_gate_tests;
 
 use super::references::{redact, Redaction};
-use crate::document_artifacts::MongoDocumentStore;
 use layer2_core::{document_artifacts::*, trigger_domain::*, SubjectId};
 use mongodb::{
     bson::{doc, Document},
@@ -41,7 +40,7 @@ async fn row(db: &Database, collection: &str, id: &str) -> Document {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn document_references_are_redacted_without_changing_the_owner() {
     let db = fixture().await;
-    let store = MongoDocumentStore::new(db.clone());
+    let store = crate::composition::document_persistence::document_store(db.clone());
     let document = document();
     store.insert(&document).await.unwrap();
     let original = row(&db, "cma_document_artifacts", &document.metadata.id).await;
@@ -103,7 +102,7 @@ async fn deleted_document_audit_redacts_recipient_without_changing_deletion_revi
             deleted_at: AT.into(),
         },
     };
-    let row = crate::document_artifacts::deletion::encode(&tombstone, &original).unwrap();
+    let row = crate::composition::document_persistence::deletion::encode(&tombstone, &original).unwrap();
     let collection = db.collection::<Document>("cma_document_artifacts");
     collection.insert_one(row.clone()).await.unwrap();
     assert_eq!(
@@ -123,7 +122,7 @@ async fn deleted_document_audit_redacts_recipient_without_changing_deletion_revi
         .await
         .unwrap()
         .unwrap();
-    let (retained, audit) = crate::document_artifacts::deletion::decode_audit(&current)
+    let (retained, audit) = crate::composition::document_persistence::deletion::decode_audit(&current)
         .unwrap()
         .unwrap();
     assert_eq!(retained, tombstone);
@@ -154,7 +153,7 @@ async fn deleted_document_audit_redacts_recipient_without_changing_deletion_revi
             .author_subject,
         "deleted-account"
     );
-    assert!(MongoDocumentStore::new(db.clone())
+    assert!(crate::composition::document_persistence::document_store(db.clone())
         .get(&original.metadata.id)
         .await
         .unwrap()
@@ -166,7 +165,7 @@ async fn deleted_document_audit_redacts_recipient_without_changing_deletion_revi
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn redaction_uses_revision_cas() {
     let db = fixture().await;
-    let store = MongoDocumentStore::new(db.clone());
+    let store = crate::composition::document_persistence::document_store(db.clone());
     let original = document();
     store.insert(&original).await.unwrap();
     let stale = row(&db, "cma_document_artifacts", &original.metadata.id).await;
@@ -213,7 +212,7 @@ async fn redaction_uses_revision_cas() {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn redacted_document_and_revision_still_parse_with_current_readers() {
     let db = fixture().await;
-    let documents = MongoDocumentStore::new(db.clone());
+    let documents = crate::composition::document_persistence::document_store(db.clone());
     let original = document();
     documents.insert(&original).await.unwrap();
     let original_row = row(&db, "cma_document_artifacts", &original.metadata.id).await;
@@ -364,7 +363,7 @@ async fn global_budget_overrides_are_redacted() {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn corrupted_reference_projection_is_refused_without_overwriting_the_row() {
     let db = fixture().await;
-    let store = MongoDocumentStore::new(db.clone());
+    let store = crate::composition::document_persistence::document_store(db.clone());
     let original = document();
     store.insert(&original).await.unwrap();
     db.collection::<Document>("cma_document_artifacts")

@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -3113,3 +3113,3 @@
+     }
+-    (items, more)
++    (items, false)
+ }

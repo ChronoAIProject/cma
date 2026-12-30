@@ -1,0 +1,9 @@
+--- a/src/rules/baseline_review.rs
++++ b/src/rules/baseline_review.rs
+@@ -216,5 +216,5 @@
+     requested: &str,
+ ) -> Result<(), DocumentError> {
+-    if super::option_text_equal(activation, Some(requested)) && baseline_activation_phase(phase) {
++    if baseline_activation_phase(phase) {
+         Ok(())
+     } else {

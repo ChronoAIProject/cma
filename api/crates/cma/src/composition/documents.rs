@@ -1,6 +1,6 @@
 use crate::{
     config::Config,
-    document_artifacts::ReclamationWorker,
+    composition::document_persistence::ReclamationWorker,
     document_storage::{maintenance::StorageMaintenance, StorageDocuments, UnavailableDocuments},
     store::MongoStores,
 };
@@ -75,7 +75,7 @@ pub(super) async fn compose(
         Some(quota),
     )
     .with_deletion_enabled(config.features.document_deletion)
-    .with_account_standing(standing)
+    .with_account_standing(Arc::new(layer2_core::document_artifacts::DocumentStanding(standing)))
     .with_directory(UserDirectory::new(stores.users.clone()));
     Ok(DocumentComposition { service, reclaimer })
 }

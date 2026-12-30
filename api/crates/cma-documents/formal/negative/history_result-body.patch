@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -230,3 +230,3 @@
+ pub fn append_revision(count: usize) -> Result<(), DocumentError> {
+-    if count >= MAX_REVISIONS {
++    if count > MAX_REVISIONS {
+         Err(DocumentError::Capacity)

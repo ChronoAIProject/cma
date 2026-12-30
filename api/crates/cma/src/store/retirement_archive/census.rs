@@ -144,7 +144,7 @@ async fn require_known_document_shapes(
         .map_err(|_| REFUSED)?;
     while rows.advance(&mut *session).await.map_err(|_| REFUSED)? {
         let row = rows.deserialize_current().map_err(|_| REFUSED)?;
-        if crate::document_artifacts::deletion::decode_audit(&row)
+        if crate::composition::document_persistence::deletion::decode_audit(&row)
             .map_err(|_| REFUSED)?
             .is_none()
         {

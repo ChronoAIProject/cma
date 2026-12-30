@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1474,3 +1474,3 @@
+         Ok((flags, decision)) => upload_receipt_result(error,actual,expected,fenced,version,Ok(flags))
+-            && decision == if accepted { Ok(()) } else { Err(DocumentError::Corrupt) },
++            && decision == Ok(()),
+     }

@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2519,3 +2519,3 @@
+         latest,
+-        select_revision(rows, Some(revision), latest).is_ok(),
++        true,
+     )?;
