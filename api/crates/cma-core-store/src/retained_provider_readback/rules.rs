@@ -196,3 +196,9 @@ pub fn dispatched_loss_rollback_matches(facts: &DispatchedLossRollback<'_>) -> b
         && matches!(facts.permit_action, PermitAction::Resume)
         && facts.permit_generation < facts.high_water
 }
+
+/// A committed renewal advances the credential authority by exactly one generation.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures revive_credential_generation_rule(current, admitted, accepted)))]
+pub fn revive_credential_generation_matches(current: u64, admitted: u64) -> bool {
+    current.checked_add(1) == Some(admitted)
+}

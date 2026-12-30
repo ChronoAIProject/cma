@@ -1,8 +1,9 @@
 use cma_core_store::retained_provider_readback::rules::{
     dispatched_loss_rollback_matches, loss_rollback_path, provider_permit_matches,
-    retained_provider_counters_match, revive_publication_matches, unlaunched_loss_rollback_matches,
-    DispatchedLossRollback, ExpectedProviderPermit, ExpectedRevivePublication, LossRollbackPath,
-    PermitAction, ProviderPermit, RevivePublication, StoredCounter, UnlaunchedLossRollback,
+    retained_provider_counters_match, revive_credential_generation_matches,
+    revive_publication_matches, unlaunched_loss_rollback_matches, DispatchedLossRollback,
+    ExpectedProviderPermit, ExpectedRevivePublication, LossRollbackPath, PermitAction,
+    ProviderPermit, RevivePublication, StoredCounter, UnlaunchedLossRollback,
 };
 use vstd::prelude::*;
 
@@ -180,5 +181,15 @@ verus! {
             && facts.stopped_runtime@ == facts.dispatch_runtime@ && facts.permit_runtime@ == facts.dispatch_runtime@
             && facts.permit_action is Resume && facts.permit_generation < facts.high_water;
         assert(accepted == exact && predecessor && !current); // checks dispatched_loss_rollback_rule as retained_loss_rollback_dispatched with retained_provider_readback_client::check_dispatched_loss_rollback in retained_provider_readback::settled_loss_rollback_preserves_evidence_paths
+    }
+
+    pub fn check_revive_credential_generation(current: u64, admitted: u64) {
+        let accepted = revive_credential_generation_matches(current, admitted);
+        let successor = revive_credential_generation_matches(7, 8);
+        let stale = revive_credential_generation_matches(7, 7);
+        let leap = revive_credential_generation_matches(7, 9);
+        let exhausted = revive_credential_generation_matches(u64::MAX, 0);
+        assert((accepted ==> current < admitted && admitted as int - current as int == 1)
+            && successor && !stale && !leap && !exhausted); // checks revive_credential_generation_rule as retained_revive_credential_generation with retained_provider_readback_client::check_revive_credential_generation in retained_provider_readback::revive_credential_generation_requires_the_exact_successor
     }
 }
