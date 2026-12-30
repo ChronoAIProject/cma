@@ -1,5 +1,7 @@
 //! Retained queued-cancellation observations and revive receipt lookup.
 
+use std::future::Future;
+
 use layer2_core::sandbox::agent_io::{CommandLedgerError, QueuedCancellationBinding};
 use mongodb::bson::{doc, Document};
 
@@ -39,10 +41,14 @@ pub fn revive_receipt_filter(
 }
 
 // formal: core — A stale cancellation fences the irrevocable source write before touching resources. | queued_cancellation_apply::rules::stale_source_writes
-pub async fn fence_stale_source<E>(
-    mut write: impl AsyncFnMut(StaleSourceWrite) -> Result<(), E>,
-) -> Result<(), E> {
+pub async fn fence_stale_source<P, E, F>(
+    port: P,
+    mut write: impl FnMut(P, StaleSourceWrite) -> F,
+) -> Result<(), E>
+where
+    F: Future<Output = Result<P, E>>,
+{
     let (first, second) = stale_source_writes();
-    write(first).await?;
-    write(second).await
+    let port = write(port, first).await?;
+    write(port, second).await.map(|_| ())
 }

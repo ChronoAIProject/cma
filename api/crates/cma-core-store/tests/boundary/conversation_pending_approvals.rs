@@ -31,15 +31,15 @@ async fn failed_suffix_reset_runs_the_full_snapshot_in_order() {
     let pending = pending_with(
         &mut calls,
         head,
-        async |calls, plan| {
+        |calls, plan| async move {
             assert_eq!(
                 (plan.after, plan.through, plan.bytes),
                 (101, 301, 4_194_304)
             );
             calls.push("suffix");
-            Ok::<_, &str>(None)
+            Ok::<_, &str>((calls, None))
         },
-        async |calls, through| {
+        |calls, through| async move {
             assert_eq!(through, 301);
             calls.push("prefix");
             Ok(vec![7])
@@ -53,8 +53,8 @@ async fn failed_suffix_reset_runs_the_full_snapshot_in_order() {
     let pending = pending_with(
         &mut (),
         head,
-        async |_, _| Ok::<_, &str>(Some(Vec::<u64>::new())),
-        async |_, _| panic!("a proved empty result needs no prefix read"),
+        |port, _| async move { Ok::<_, &str>((port, Some(Vec::<u64>::new()))) },
+        |_, _| async { panic!("a proved empty result needs no prefix read") },
     )
     .await
     .unwrap();
@@ -63,8 +63,8 @@ async fn failed_suffix_reset_runs_the_full_snapshot_in_order() {
     let refused = pending_with(
         &mut (),
         head,
-        async |_, _| Err::<Option<Vec<u64>>, _>("suffix unavailable"),
-        async |_, _| panic!("a database error stops the snapshot read"),
+        |_, _| async { Err::<(_, Option<Vec<u64>>), _>("suffix unavailable") },
+        |_, _| async { panic!("a database error stops the snapshot read") },
     )
     .await;
     assert_eq!(refused, Err("suffix unavailable"));

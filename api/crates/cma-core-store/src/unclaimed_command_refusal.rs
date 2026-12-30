@@ -1,5 +1,7 @@
 //! Match the owner of an undispatched command and apply a guarded refusal.
 
+use std::future::Future;
+
 use layer2_core::sandbox::agent_io::CommandLedgerError;
 use mongodb::bson::{doc, Document};
 
@@ -15,9 +17,12 @@ pub fn filter(command: &str, revision: u64) -> Result<Document, CommandLedgerErr
 }
 
 // formal: core — Fence the parent before publishing the refusal and releasing the budget. | unclaimed_command_refusal::rules::refusal_writes
-pub async fn commit<E>(mut write: impl AsyncFnMut(RefusalWrite) -> Result<(), E>) -> Result<(), E> {
+pub async fn commit<P, E, F>(port: P, mut write: impl FnMut(P, RefusalWrite) -> F) -> Result<(), E>
+where
+    F: Future<Output = Result<P, E>>,
+{
     let (parent, source, budget) = refusal_writes();
-    write(parent).await?;
-    write(source).await?;
-    write(budget).await
+    let port = write(port, parent).await?;
+    let port = write(port, source).await?;
+    write(port, budget).await.map(|_| ())
 }

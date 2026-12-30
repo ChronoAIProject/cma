@@ -46,22 +46,22 @@ async fn receipt_is_published_after_required_fences_and_audit() {
     use QueuedWrite::{Audit, Receipt, Resources, SourceAndLane};
 
     let mut writes = Vec::new();
-    apply_receipt(Some(17), async |step| {
+    apply_receipt(&mut writes, Some(17), |writes, step| async move {
         writes.push(step);
-        Ok::<_, &'static str>(())
+        Ok::<_, &'static str>(writes)
     })
     .await
     .unwrap();
     assert_eq!(writes, [Resources, SourceAndLane, Audit(17), Receipt]);
 
     let mut writes = Vec::new();
-    let outcome = apply_receipt(Some(17), async |step| {
+    let outcome = apply_receipt(&mut writes, Some(17), |writes, step| async move {
         let refused = step == SourceAndLane;
         writes.push(step);
         if refused {
             Err("stale fence")
         } else {
-            Ok(())
+            Ok(writes)
         }
     })
     .await;
@@ -69,9 +69,9 @@ async fn receipt_is_published_after_required_fences_and_audit() {
     assert_eq!(writes, [Resources, SourceAndLane]);
 
     let mut writes = Vec::new();
-    apply_receipt(None::<u64>, async |step| {
+    apply_receipt(&mut writes, None::<u64>, |writes, step| async move {
         writes.push(step);
-        Ok::<_, &'static str>(())
+        Ok::<_, &'static str>(writes)
     })
     .await
     .unwrap();

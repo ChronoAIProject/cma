@@ -1,5 +1,7 @@
 //! Retained output and resource fences for targeted Agent controls.
 
+use std::future::Future;
+
 use mongodb::bson::{Bson, Document};
 
 pub mod rules;
@@ -17,10 +19,14 @@ pub fn advance_response_fence(row: &Document) -> Option<u64> {
 }
 
 // formal: core — Run the verified fence order and stop before the second write on failure. | targeted_control_fence::rules::resource_order
-pub async fn fence_resources<E>(
-    mut write: impl AsyncFnMut(ResourceFence) -> Result<(), E>,
-) -> Result<(), E> {
+pub async fn fence_resources<P, E, F>(
+    port: P,
+    mut write: impl FnMut(P, ResourceFence) -> F,
+) -> Result<(), E>
+where
+    F: Future<Output = Result<P, E>>,
+{
     let (first, second) = resource_order();
-    write(first).await?;
-    write(second).await
+    let port = write(port, first).await?;
+    write(port, second).await.map(|_| ())
 }

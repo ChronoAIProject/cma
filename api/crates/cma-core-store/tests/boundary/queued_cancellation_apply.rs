@@ -82,16 +82,16 @@ async fn source_confirmation_precedes_resource_fences() {
     use StaleSourceWrite::{Resources, Source};
 
     let mut calls = Vec::new();
-    fence_stale_source(async |write| {
+    fence_stale_source(&mut calls, |calls, write| async move {
         calls.push(write);
-        Ok::<_, &str>(())
+        Ok::<_, &str>(calls)
     })
     .await
     .unwrap();
     assert_eq!(calls, [Source, Resources]);
 
     let mut calls = Vec::new();
-    let refusal = fence_stale_source(async |write| {
+    let refusal = fence_stale_source(&mut calls, |calls, write| async move {
         calls.push(write);
         Err("source fence refused")
     })

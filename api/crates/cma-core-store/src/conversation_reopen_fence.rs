@@ -1,5 +1,7 @@
 //! Write-fence reopened conversation output against the validated owner and parent.
 
+use std::future::Future;
+
 use mongodb::bson::{doc, Bson, Document};
 
 pub mod rules;
@@ -12,17 +14,21 @@ pub enum ReopenWrite<R> {
 }
 
 // formal: core — Apply the verified reopen write order and retain the first failure. | conversation_reopen_fence::rules::reopen_plan
-pub async fn apply<R, E>(
+pub async fn apply<P, R, E, F>(
+    port: P,
     plan: ReopenPlan<R>,
     stale: impl FnOnce() -> E,
-    mut write: impl AsyncFnMut(ReopenWrite<R>) -> Result<(), E>,
-) -> Result<(), E> {
-    match plan {
+    mut write: impl FnMut(P, ReopenWrite<R>) -> F,
+) -> Result<(), E>
+where
+    F: Future<Output = Result<P, E>>,
+{
+    let port = match plan {
         ReopenPlan::Stale => return Err(stale()),
-        ReopenPlan::AgentThenSandbox(restart) => write(ReopenWrite::Agent(restart)).await?,
-        ReopenPlan::Sandbox => {}
-    }
-    write(ReopenWrite::Sandbox).await
+        ReopenPlan::AgentThenSandbox(restart) => write(port, ReopenWrite::Agent(restart)).await?,
+        ReopenPlan::Sandbox => port,
+    };
+    write(port, ReopenWrite::Sandbox).await.map(|_| ())
 }
 
 pub struct RestartFilter<'a> {

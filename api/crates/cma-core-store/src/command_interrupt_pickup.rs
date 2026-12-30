@@ -1,5 +1,5 @@
 //! Read-only pickup. The worker claims the exact row by revision at dispatch.
-use std::time::Duration;
+use std::{future::Future, time::Duration};
 
 use futures_util::TryStreamExt;
 use layer2_core::{
@@ -49,12 +49,12 @@ pub struct PickupSource<'a> {
 }
 
 // formal: core — Preserve explicit empty owner scope and the retained pickup bounds. | command_interrupt_pickup::rules::has_candidates
-pub async fn pending_interrupts(
+pub async fn pending_interrupts<F: Future<Output = Option<AdmittedAgentCommand>>>(
     source: PickupSource<'_>,
     query: PickupQuery,
     clock: impl FnOnce() -> String,
     blocked: impl FnOnce() -> Document,
-    checked: impl AsyncFnMut(&Document) -> Option<AdmittedAgentCommand>,
+    checked: impl FnMut(Document) -> F,
 ) -> Result<(Vec<ScheduledAgentCommand>, Option<ControlCursor>), CommandLedgerError> {
     let PickupQuery {
         owners,
@@ -89,7 +89,7 @@ pub async fn pending_interrupts(
             ]}],
         );
     }
-    let mut rows = source
+    let rows = source
         .commands
         .aggregate([
             doc! {"$match":filter},
@@ -105,12 +105,15 @@ pub async fn pending_interrupts(
         .await
         .map_err(|_| CommandLedgerError::Unavailable)?;
     project_rows(
+        rows,
         limit,
         source.schema_version,
-        async || {
-            rows.try_next()
+        |mut rows| async move {
+            let row = rows
+                .try_next()
                 .await
-                .map_err(|_| CommandLedgerError::Unavailable)
+                .map_err(|_| CommandLedgerError::Unavailable)?;
+            Ok((rows, row))
         },
         checked,
     )
@@ -118,15 +121,23 @@ pub async fn pending_interrupts(
 }
 
 // formal: core — Preserve row order, the page coordinate and fallback identities when either proof is absent. | command_interrupt_pickup::rules::closes_page | command_interrupt_pickup::rules::evidence
-pub async fn project_rows(
+pub async fn project_rows<P, Read, Check>(
+    mut port: P,
     limit: u16,
     schema_version: i64,
-    mut next_row: impl AsyncFnMut() -> Result<Option<Document>, CommandLedgerError>,
-    mut checked: impl AsyncFnMut(&Document) -> Option<AdmittedAgentCommand>,
-) -> Result<(Vec<ScheduledAgentCommand>, Option<ControlCursor>), CommandLedgerError> {
+    mut next_row: impl FnMut(P) -> Read,
+    mut checked: impl FnMut(Document) -> Check,
+) -> Result<(Vec<ScheduledAgentCommand>, Option<ControlCursor>), CommandLedgerError>
+where
+    Read: Future<Output = Result<(P, Option<Document>), CommandLedgerError>>,
+    Check: Future<Output = Option<AdmittedAgentCommand>>,
+{
     let mut items = Vec::new();
     let mut next = None;
-    while let Some(row) = next_row().await? {
+    loop {
+        let (next_port, row) = next_row(port).await?;
+        port = next_port;
+        let Some(row) = row else { break };
         let field = |key| {
             row.get_str(key)
                 .map(str::to_owned)
@@ -147,7 +158,7 @@ pub async fn project_rows(
             interrupt: true,
             // A malformed row must not hide later controls. Fall back to
             // the ordinary checked read for that one identity.
-            pending_interrupt: evidence(checked(&row).await, lane)
+            pending_interrupt: evidence(checked(row).await, lane)
                 .map(|(command, lane)| Box::new(InterruptPickup { command, lane })),
             dispatched: false,
             reconcile_current: false,

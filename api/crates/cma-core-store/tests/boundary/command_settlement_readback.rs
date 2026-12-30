@@ -1,10 +1,14 @@
 use std::cell::RefCell;
 
 use cma_core_store::command_settlement_readback::{
-    fetch_in_order,
+    fetch_in_order, read,
     rules::{settled_readback_matches, CausalSession, PrimaryMajorityRead},
 };
-use mongodb::bson::doc;
+use layer2_core::sandbox::agent_io::AdmittedAgentCommand;
+use mongodb::{
+    bson::{doc, Document},
+    Client, Collection,
+};
 
 #[test]
 fn majority_readback_requires_exact_receipt_dispatch_and_terminal_status() {
@@ -19,17 +23,19 @@ fn majority_readback_requires_exact_receipt_dispatch_and_terminal_status() {
 #[tokio::test]
 async fn starts_causal_session_before_reading_the_same_command() {
     let observed = RefCell::new(Vec::new());
+    let log = &observed;
     let row = fetch_in_order(
         "cmd_recorded",
-        async |CausalSession| {
+        |CausalSession| async {
             observed.borrow_mut().push("causal");
             Ok::<_, &'static str>(42u64)
         },
-        async |session, PrimaryMajorityRead { command_id }| {
-            observed.borrow_mut().push("majority");
+        |session, PrimaryMajorityRead { command_id }| {
+            log.borrow_mut().push("majority");
             assert_eq!(session, 42);
             assert_eq!(command_id, "cmd_recorded");
-            Ok(Some(doc! {"_id":command_id}))
+            let query = doc! {"_id":command_id};
+            async move { Ok(Some(query)) }
         },
     )
     .await
@@ -39,9 +45,29 @@ async fn starts_causal_session_before_reading_the_same_command() {
 
     let refused = fetch_in_order(
         "cmd_recorded",
-        async |CausalSession| Err::<u64, _>("session unavailable"),
-        async |_, _| panic!("read attempted without a session"),
+        |CausalSession| async { Err::<u64, _>("session unavailable") },
+        |_, _| async { panic!("read attempted without a session") },
     )
     .await;
     assert_eq!(refused, Err("session unavailable"));
+}
+
+// The worker awaits this in a boxed Send future that borrows its store and command.
+#[test]
+fn readback_keeps_the_worker_future_send() {
+    fn asserted_send<T: Send>(_: T) {}
+
+    fn worker<'a>(
+        client: &'a Client,
+        collection: &'a Collection<Document>,
+        command: &'a AdmittedAgentCommand,
+    ) -> impl std::future::Future<Output = ()> + Send + 'a {
+        async move {
+            let _ = read(client, collection, command, None, 1).await;
+        }
+    }
+
+    let _ = |client: &Client, collection: &Collection<Document>, command: &AdmittedAgentCommand| {
+        asserted_send(worker(client, collection, command));
+    };
 }

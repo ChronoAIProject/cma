@@ -1,5 +1,7 @@
 //! Build and apply the original command cancellation fences in resource order.
 
+use std::future::Future;
+
 use cma_kit_mongo::signed;
 use layer2_core::sandbox::agent_io::{AdmittedAgentCommand, CommandLedgerError};
 use mongodb::bson::{doc, Bson, Document};
@@ -30,13 +32,16 @@ pub enum WriteError<E> {
 }
 
 // formal: core — Build the legacy resource filters and require one acknowledged match per ordered write. | queued_cancellation_fence::rules::agent_update_plan
-pub async fn resources<E>(
+pub async fn resources<P, E, F>(
+    port: P,
     rows: Rows<'_>,
     agent_update: Option<Document>,
-    mut write: impl AsyncFnMut(ResourceFence, Document, Document) -> Result<u64, E>,
-) -> Result<(), WriteError<E>> {
-    let mut pending = agent_update;
-    fence_resources(async |resource| {
+    mut write: impl FnMut(P, ResourceFence, Document, Document) -> F,
+) -> Result<(), WriteError<E>>
+where
+    F: Future<Output = Result<(P, u64), E>>,
+{
+    fence_resources((port, agent_update), |(port, mut pending), resource| {
         let fence = || doc! { "$inc": { "agent_command_admission_fence": 1_i64 } };
         let (id, revision, created_at, version, update) = match resource {
             ResourceFence::Agent => (
@@ -58,20 +63,23 @@ pub async fn resources<E>(
             ),
         };
         let revision = signed(revision, "resource revision")
-            .map_err(|_| WriteError::Ledger(CommandLedgerError::Corrupt))?;
-        let filter = doc! {
+            .map_err(|_| WriteError::Ledger(CommandLedgerError::Corrupt));
+        let next = revision.map(|revision| {
+            let filter = doc! {
             "_id": id,
             "document_schema_version": version,
             "revision": revision,
             "record.created_at": created_at,
-        };
-        let count = write(resource, filter, update)
-            .await
-            .map_err(WriteError::Driver)?;
-        if !write_matched(count) {
-            return Err(WriteError::Ledger(CommandLedgerError::Conflict));
+            };
+            write(port, resource, filter, update)
+        });
+        async move {
+            let (port, count) = next?.await.map_err(WriteError::Driver)?;
+            if !write_matched(count) {
+                return Err(WriteError::Ledger(CommandLedgerError::Conflict));
+            }
+            Ok((port, pending))
         }
-        Ok(())
     })
     .await
 }

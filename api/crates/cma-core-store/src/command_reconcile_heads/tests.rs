@@ -17,19 +17,25 @@ async fn head_scan_validates_before_querying_and_keeps_cursor_order() {
     let mut requested = Vec::new();
     for count in [0, 51, 50] {
         requested.resize_with(count, || AgentId("agt_hint".into()));
-        let result = read_with(&requested, DOCUMENT_SCHEMA_VERSION, async |ids| {
-            calls.borrow_mut().push(("find", ids.len()));
-            let mut malformed = row();
-            malformed.remove("_id");
-            let mut second = row();
-            second.insert("_id", "agt_second");
-            let source = [row(), malformed, second];
-            Ok(futures_util::stream::iter(
-                source.into_iter().enumerate().map(|(index, document)| {
-                    calls.borrow_mut().push(("row", index));
-                    Ok(document)
-                }),
-            ))
+        let recorder = &calls;
+        let result = read_with(&requested, DOCUMENT_SCHEMA_VERSION, |ids| {
+            recorder.borrow_mut().push(("find", ids.len()));
+            async move {
+                let mut malformed = row();
+                malformed.remove("_id");
+                let mut second = row();
+                second.insert("_id", "agt_second");
+                let source = [row(), malformed, second];
+                Ok(futures_util::stream::iter(
+                    source
+                        .into_iter()
+                        .enumerate()
+                        .map(move |(index, document)| {
+                            recorder.borrow_mut().push(("row", index));
+                            Ok(document)
+                        }),
+                ))
+            }
         })
         .await;
         match count {
@@ -57,7 +63,7 @@ async fn head_scan_validates_before_querying_and_keeps_cursor_order() {
 
 #[tokio::test]
 async fn head_scan_discards_partial_results_on_cursor_failure() {
-    let result = read_with(&[AgentId("agt_hint".into())], 1, async |_| {
+    let result = read_with(&[AgentId("agt_hint".into())], 1, |_| async {
         Ok(futures_util::stream::iter([
             Ok(row()),
             Err(Error::custom("synthetic cursor failure")),
@@ -69,10 +75,10 @@ async fn head_scan_discards_partial_results_on_cursor_failure() {
         CommandLedgerError::Unavailable.code()
     );
 
-    let failure = read_with::<futures_util::stream::Empty<Result<Document, Error>>>(
+    let failure = read_with::<futures_util::stream::Empty<Result<Document, Error>>, _>(
         &[AgentId("agt_hint".into())],
         1,
-        async |_| Err(Error::custom("synthetic find failure")),
+        |_| async { Err(Error::custom("synthetic find failure")) },
     )
     .await;
     assert_eq!(

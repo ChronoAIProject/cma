@@ -1,5 +1,7 @@
 //! Plan and validate the indexed boundary lookup for a segmented response.
 
+use std::future::Future;
+
 use layer2_core::sandbox::store::SandboxStoreError;
 use mongodb::bson::{doc, Document};
 
@@ -8,10 +10,10 @@ pub mod rules;
 use rules::BoundaryScan;
 
 // formal: core — Execute at most one BSON range query and check its returned coordinate. | segment_response_boundary::rules::coordinate
-pub async fn read_boundary(
+pub async fn read_boundary<F: Future<Output = Result<Option<Document>, SandboxStoreError>>>(
     plan: BoundaryScan,
     agent_id: &str,
-    read: impl AsyncFnOnce(Document) -> Result<Option<Document>, SandboxStoreError>,
+    read: impl FnOnce(Document) -> F,
 ) -> Result<Option<u64>, SandboxStoreError> {
     let (turn, through) = match plan {
         BoundaryScan::Exhausted => return Ok(None),

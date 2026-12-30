@@ -1,5 +1,7 @@
 //! Validate queued input replay and carry out its ordered persistence plan.
 
+use std::future::Future;
+
 use layer2_core::sandbox::agent_io::{CommandLedgerError, QueuedInputBinding};
 use mongodb::bson::Document;
 
@@ -19,15 +21,19 @@ pub fn binding(document: &Document) -> Result<Option<QueuedInputBinding>, Comman
 }
 
 // formal: core — Run the checked fence, source/lane, optional audit, and receipt order. | queued_input_edit::rules::receipt_writes
-pub async fn apply_receipt<T, E>(
+pub async fn apply_receipt<P, T, E, F>(
+    port: P,
     audit: Option<T>,
-    mut write: impl AsyncFnMut(QueuedWrite<T>) -> Result<(), E>,
-) -> Result<(), E> {
+    mut write: impl FnMut(P, QueuedWrite<T>) -> F,
+) -> Result<(), E>
+where
+    F: Future<Output = Result<P, E>>,
+{
     let (first, second, audit, last) = receipt_writes(audit);
-    write(first).await?;
-    write(second).await?;
+    let port = write(port, first).await?;
+    let mut port = write(port, second).await?;
     if let Some(audit) = audit {
-        write(audit).await?;
+        port = write(port, audit).await?;
     }
-    write(last).await
+    write(port, last).await.map(|_| ())
 }

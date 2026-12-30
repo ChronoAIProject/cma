@@ -51,6 +51,7 @@ pub(in crate::store::agent_commands) async fn resources(
 ) -> Result<(), ApplyError> {
     // The Sandbox retains its own format; adoption must not disable cancellation.
     core::resources(
+        session,
         core::Rows {
             agent: agent.id.as_str(),
             agent_revision: agent.revision,
@@ -61,17 +62,17 @@ pub(in crate::store::agent_commands) async fn resources(
             schema_version: DOCUMENT_SCHEMA_VERSION,
         },
         agent_update,
-        async |resource, filter, update| {
+        |session, resource, filter, update| async move {
             let collection = match resource {
                 ResourceFence::Agent => &store.agents,
                 ResourceFence::Sandbox => &store.sandboxes,
             };
             let filter = crate::store::work_schema::for_collection(collection, filter);
-            collection
+            let saved = collection
                 .update_one(filter, update)
                 .session(&mut *session)
-                .await
-                .map(|saved| saved.matched_count)
+                .await?;
+            Ok::<_, mongodb::error::Error>((session, saved.matched_count))
         },
     )
     .await

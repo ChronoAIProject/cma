@@ -24,7 +24,7 @@ async fn boundary_plan_preserves_read_bounds_and_error_precedence() {
             through: 7
         }
     );
-    let skip = read_boundary(plan(max + 1, max + 1), "agt_probe", async |_| {
+    let skip = read_boundary(plan(max + 1, max + 1), "agt_probe", |_| async {
         panic!("exhausted interval read the database");
     })
     .await
@@ -42,7 +42,7 @@ async fn boundary_plan_preserves_read_bounds_and_error_precedence() {
             "response boundary exceeds the BSON integer range",
         ),
     ] {
-        let result = read_boundary(plan(turn, through), "agt_probe", async |_| {
+        let result = read_boundary(plan(turn, through), "agt_probe", |_| async {
             panic!("invalid bound read the database");
         })
         .await;
@@ -54,8 +54,9 @@ async fn boundary_plan_preserves_read_bounds_and_error_precedence() {
 async fn returned_coordinate_must_be_strictly_after_turn_and_within_boundary() {
     let plan = plan(7, 9);
     let mut effects = Vec::new();
-    let final_row = read_boundary(plan, "agt_probe", async |filter| {
-        effects.push(filter);
+    let recorder = &mut effects;
+    let final_row = read_boundary(plan, "agt_probe", |filter| async move {
+        recorder.push(filter);
         Ok(Some(doc! {"seq": 9_i64}))
     })
     .await
@@ -69,7 +70,7 @@ async fn returned_coordinate_must_be_strictly_after_turn_and_within_boundary() {
         }]
     );
     assert_eq!(
-        read_boundary(plan, "agt_probe", async |_| Ok(None))
+        read_boundary(plan, "agt_probe", |_| async { Ok(None) })
             .await
             .unwrap(),
         None
@@ -82,7 +83,7 @@ async fn returned_coordinate_must_be_strictly_after_turn_and_within_boundary() {
         doc! {"seq": 10_i64},
     ] {
         assert!(matches!(
-            read_boundary(plan, "agt_probe", async |_| Ok(Some(row))).await,
+            read_boundary(plan, "agt_probe", |_| async move { Ok(Some(row)) }).await,
             Err(SandboxStoreError::SequenceConflict)
         ));
     }

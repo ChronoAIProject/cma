@@ -107,10 +107,16 @@ pub(in crate::store) async fn apply(
     if source_advanced(request.target.expected_command_revision, response.revision) {
         // A committed source write excludes older in-flight cancellation or
         // dispatch. The source revision can never return to the old intent.
-        fence_stale_source(async |step| match step {
-            StaleSourceWrite::Source => fences::source(store, &response, session).await,
-            StaleSourceWrite::Resources => {
-                fences::resources(store, &agent, &parent, None, session).await
+        fence_stale_source(session, |session, step| {
+            let (response, agent, parent) = (&response, &agent, &parent);
+            async move {
+                match step {
+                    StaleSourceWrite::Source => fences::source(store, response, session).await?,
+                    StaleSourceWrite::Resources => {
+                        fences::resources(store, agent, parent, None, session).await?
+                    }
+                }
+                Ok::<_, ApplyError>(session)
             }
         })
         .await?;
@@ -138,42 +144,50 @@ pub(in crate::store) async fn apply(
     let result = request.bind(record, response)?;
     let update = crate::store::cancel_output_revisions::withdrawal_update(&row, &agent, false)
         .ok_or(CommandLedgerError::Corrupt)?;
-    let mut update = Some(update);
-    apply_receipt(request.command.admission_audit.as_ref(), async |step| {
-        match step {
-            QueuedWrite::Resources => {
-                fences::resources(store, &agent, &parent, update.take(), session).await?;
+    apply_receipt(
+        (session, Some(update)),
+        request.command.admission_audit.as_ref(),
+        |(session, mut update), step| {
+            let (agent, parent, result, lane) = (&agent, &parent, &result, &lane);
+            async move {
+                match step {
+                    QueuedWrite::Resources => {
+                        fences::resources(store, agent, parent, update.take(), session).await?;
+                    }
+                    QueuedWrite::SourceAndLane => {
+                        worker_apply::write(store, &result.response, revision, lane, session)
+                            .await?;
+                    }
+                    QueuedWrite::Audit(evidence) => {
+                        audit::append(
+                            store,
+                            &CommandAuthorizationAudit::new(
+                                &result.record,
+                                CommandAuthorizationEffect::Admission,
+                                vec![evidence.clone()],
+                            )?,
+                            session,
+                        )
+                        .await?;
+                    }
+                    QueuedWrite::Receipt => {
+                        let mut document = records::document(&result.record)?;
+                        document.insert(
+                            "queued_cancellation",
+                            record_bson(&result.binding)
+                                .map_err(|_| CommandLedgerError::Corrupt)?,
+                        );
+                        store
+                            .agent_commands
+                            .insert_one(document)
+                            .session(&mut *session)
+                            .await?;
+                    }
+                }
+                Ok::<_, ApplyError>((session, update))
             }
-            QueuedWrite::SourceAndLane => {
-                worker_apply::write(store, &result.response, revision, &lane, session).await?;
-            }
-            QueuedWrite::Audit(evidence) => {
-                audit::append(
-                    store,
-                    &CommandAuthorizationAudit::new(
-                        &result.record,
-                        CommandAuthorizationEffect::Admission,
-                        vec![evidence.clone()],
-                    )?,
-                    session,
-                )
-                .await?;
-            }
-            QueuedWrite::Receipt => {
-                let mut document = records::document(&result.record)?;
-                document.insert(
-                    "queued_cancellation",
-                    record_bson(&result.binding).map_err(|_| CommandLedgerError::Corrupt)?,
-                );
-                store
-                    .agent_commands
-                    .insert_one(document)
-                    .session(&mut *session)
-                    .await?;
-            }
-        }
-        Ok::<_, ApplyError>(())
-    })
+        },
+    )
     .await?;
     Ok(QueuedCancellationOutcome::Applied(Box::new(result)))
 }

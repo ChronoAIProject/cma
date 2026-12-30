@@ -1,4 +1,6 @@
 //! Retain already acknowledged private text when a compact failure cannot flush it.
+use std::future::Future;
+
 use cma_kit_mongo::record_bson;
 use layer2_core::sandbox::store::{AgentConversationCapacitySettlement, SandboxStoreError};
 use mongodb::{
@@ -71,7 +73,7 @@ pub async fn preserve(
     let write = plan_write(row, proof.current().id.as_str(), candidate)
         .map_err(PrefixPersistenceError::Domain)?;
     // The caller has already written the compact receipt in this same transaction.
-    apply_write(write, async |plan| {
+    apply_write(write, |plan| async move {
         agents
             .update_one(plan.filter, plan.update)
             .session(session)
@@ -82,9 +84,9 @@ pub async fn preserve(
 }
 
 // formal: core — Run at most one MongoDB update for a checked plan and inspect its row count afterward. | conversation_capacity_prefix::rules::prefix_update_matched
-async fn apply_write(
+async fn apply_write<F: Future<Output = Result<u64, mongodb::error::Error>>>(
     plan: Option<PrefixWrite>,
-    update: impl AsyncFnOnce(PrefixWrite) -> Result<u64, mongodb::error::Error>,
+    update: impl FnOnce(PrefixWrite) -> F,
 ) -> Result<(), PrefixPersistenceError> {
     let Some(plan) = plan else {
         return Ok(());

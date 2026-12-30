@@ -42,22 +42,22 @@ async fn only_a_persisted_refusal_releases_budget() {
     use RefusalWrite::{Parent, ReleaseBudget, Source};
 
     let mut writes = Vec::new();
-    commit(async |step| {
+    commit(&mut writes, |writes, step| async move {
         writes.push(step);
-        Ok::<_, &str>(())
+        Ok::<_, &str>(writes)
     })
     .await
     .unwrap();
     assert_eq!(writes, [Parent, Source, ReleaseBudget]);
 
     let mut writes = Vec::new();
-    let stale = commit(async |step| {
+    let stale = commit(&mut writes, |writes, step| async move {
         let refused = step == Source;
         writes.push(step);
         if refused {
             Err("source revision changed")
         } else {
-            Ok(())
+            Ok(writes)
         }
     })
     .await;

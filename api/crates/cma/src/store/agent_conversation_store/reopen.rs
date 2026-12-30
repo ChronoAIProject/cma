@@ -26,9 +26,12 @@ pub(in crate::store) async fn validate_and_fence(
         .validate(&parent, agent, &layer2_core::now_rfc3339())
         .is_ok();
     apply(
+        session,
         reopen_plan(current, guard.owner_restart.as_ref()),
         || ApplyError::Domain(SandboxStoreError::InvalidTransaction("reopen output authority is stale")),
-        async |step| {
+        |session, step| {
+            let parent = &parent;
+            async move {
             let matched = match step {
                 ReopenWrite::Agent(restart) => {
                     let revision = super::signed(agent.revision, "restart output Agent revision")
@@ -68,7 +71,8 @@ pub(in crate::store) async fn validate_and_fence(
             if !write_matched(matched.matched_count) {
                 return Err(ApplyError::Domain(SandboxStoreError::Conflict));
             }
-            Ok(())
+            Ok(session)
+            }
         },
     ).await
 }

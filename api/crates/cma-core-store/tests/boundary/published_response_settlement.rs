@@ -7,16 +7,16 @@ async fn reads_only_the_origin_and_settles_only_the_eligible_source() {
     let mut calls = Vec::new();
     let row = read_with(
         &mut calls,
-        async |calls| {
+        |calls| async move {
             calls.push("start");
-            Ok::<_, &str>(Some(doc! {"origin": "cmd"}))
+            Ok::<_, &str>((calls, Some(doc! {"origin": "cmd"})))
         },
         |row| {
             Ok(Some(AgentCommandId(
                 row.get_str("origin").unwrap().to_owned(),
             )))
         },
-        async |calls, id| {
+        |calls, id: AgentCommandId| async move {
             calls.push("command");
             assert_eq!(id.as_str(), "cmd");
             Ok(Some(doc! {"_id": id.as_str()}))
@@ -42,12 +42,12 @@ async fn missing_origin_or_decode_error_stops_before_the_command_read() {
     let mut calls = Vec::new();
     let missing = read_with(
         &mut calls,
-        async |calls| {
+        |calls| async move {
             calls.push("start");
-            Ok::<_, &str>(Some(doc! {}))
+            Ok::<_, &str>((calls, Some(doc! {})))
         },
         |_| Ok(None),
-        async |_, _| panic!("no originating command"),
+        |_, _| async { panic!("no originating command") },
     )
     .await
     .unwrap();
@@ -55,12 +55,12 @@ async fn missing_origin_or_decode_error_stops_before_the_command_read() {
     assert_eq!(calls, ["start"]);
     let refused = read_with(
         &mut calls,
-        async |calls| {
+        |calls| async move {
             calls.push("start");
-            Ok::<_, &str>(Some(doc! {}))
+            Ok::<_, &str>((calls, Some(doc! {})))
         },
         |_| Err("corrupt start"),
-        async |_, _| panic!("a failed start read cannot authorize reconciliation"),
+        |_, _| async { panic!("a failed start read cannot authorize reconciliation") },
     )
     .await;
     assert_eq!(refused, Err("corrupt start"));

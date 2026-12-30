@@ -13,8 +13,9 @@ async fn capacity_prefix_writes_only_the_checked_plan_and_reports_the_result() {
         (Some(candidate), 0),
     ] {
         let plan = plan_write(&row, "agt_fixture", candidate).unwrap();
-        let result = apply_write(plan, async |request| {
-            calls.borrow_mut().push(request);
+        let recorder = &calls;
+        let result = apply_write(plan, |request| async move {
+            recorder.borrow_mut().push(request);
             Ok(count)
         })
         .await;

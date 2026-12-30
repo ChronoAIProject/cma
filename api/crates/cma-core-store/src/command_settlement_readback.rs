@@ -1,6 +1,6 @@
 //! Bounded observation of a retained command after an uncertain settlement.
 
-use std::time::Duration;
+use std::{future::Future, time::Duration};
 
 use layer2_core::sandbox::agent_io::{AdmittedAgentCommand, CommandLedgerError};
 use mongodb::{
@@ -25,18 +25,21 @@ pub async fn read(
 ) -> Result<Option<AdmittedAgentCommand>, CommandLedgerError> {
     let row = fetch_in_order(
         expected.receipt.envelope.command_id.as_str(),
-        async |CausalSession| client.start_session().causal_consistency(true).await,
-        async |mut session, PrimaryMajorityRead { command_id }| {
-            if let Some(at) = operation_time {
-                session.advance_operation_time(at);
+        |CausalSession| async move { client.start_session().causal_consistency(true).await },
+        |mut session: mongodb::ClientSession, PrimaryMajorityRead { command_id }| {
+            let filter = doc! { "_id": command_id };
+            async move {
+                if let Some(at) = operation_time {
+                    session.advance_operation_time(at);
+                }
+                commands
+                    .find_one(filter)
+                    .read_concern(ReadConcern::majority())
+                    .selection_criteria(ReadPreference::Primary.into())
+                    .max_time(READBACK_BUDGET)
+                    .session(&mut session)
+                    .await
             }
-            commands
-                .find_one(doc! { "_id": command_id })
-                .read_concern(ReadConcern::majority())
-                .selection_criteria(ReadPreference::Primary.into())
-                .max_time(READBACK_BUDGET)
-                .session(&mut session)
-                .await
         },
     )
     .await
@@ -57,11 +60,15 @@ pub async fn read(
 }
 
 // formal: core — Open the causal session before the single command read. | command_settlement_readback::rules::readback_order
-pub async fn fetch_in_order<'a, S, E>(
-    command_id: &'a str,
-    start: impl AsyncFnOnce(CausalSession) -> Result<S, E>,
-    fetch: impl AsyncFnOnce(S, PrimaryMajorityRead<'a>) -> Result<Option<Document>, E>,
-) -> Result<Option<Document>, E> {
+pub async fn fetch_in_order<S, E, Start, Fetch>(
+    command_id: &str,
+    start: impl FnOnce(CausalSession) -> Start,
+    fetch: impl FnOnce(S, PrimaryMajorityRead<'_>) -> Fetch,
+) -> Result<Option<Document>, E>
+where
+    Start: Future<Output = Result<S, E>>,
+    Fetch: Future<Output = Result<Option<Document>, E>>,
+{
     let (begin, query) = rules::readback_order(command_id);
     let session = start(begin).await?;
     fetch(session, query).await

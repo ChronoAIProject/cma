@@ -21,7 +21,8 @@ pub(super) async fn next_turn(
         return Ok(None);
     }
     let mut read = Read::find(store.agent_log.name());
-    let next = read_boundary(plan, agent_id.as_str(), async |filter| {
+    let telemetry = &mut read;
+    let next = read_boundary(plan, agent_id.as_str(), |filter| async move {
         let mut cursor = store
             .agent_log
             .find(filter)
@@ -36,7 +37,8 @@ pub(super) async fn next_turn(
             .session(&mut *session)
             .await
             .map_err(unavailable)?;
-        read.next_in_session(&mut cursor, session)
+        telemetry
+            .next_in_session(&mut cursor, session)
             .await
             .map_err(unavailable)
     })

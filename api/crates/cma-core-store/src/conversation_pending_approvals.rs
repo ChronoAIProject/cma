@@ -1,5 +1,7 @@
 //! Validate a trusted approval suffix or fall back to a complete snapshot read.
 
+use std::future::Future;
+
 use mongodb::{bson::Timestamp, Client, ClientSession};
 
 pub mod rules;
@@ -15,15 +17,19 @@ pub struct ApprovalHead {
 }
 
 // formal: core — Run the bounded suffix read only when it can prove a reset, then preserve complete validation as fallback. | conversation_pending_approvals::rules::suffix | conversation_pending_approvals::rules::projection
-pub async fn pending_with<P, T, E>(
-    port: &mut P,
+pub async fn pending_with<P, T, E, Bounded, Complete>(
+    port: P,
     head: ApprovalHead,
-    read_suffix: impl AsyncFnOnce(&mut P, Suffix) -> Result<Option<T>, E>,
-    read_prefix: impl AsyncFnOnce(&mut P, u64) -> Result<T, E>,
-) -> Result<T, E> {
-    let suffix = match suffix(head.bounded_reads, head.trusted, head.segmented, head.last) {
+    read_suffix: impl FnOnce(P, Suffix) -> Bounded,
+    read_prefix: impl FnOnce(P, u64) -> Complete,
+) -> Result<T, E>
+where
+    Bounded: Future<Output = Result<(P, Option<T>), E>>,
+    Complete: Future<Output = Result<T, E>>,
+{
+    let (port, suffix) = match suffix(head.bounded_reads, head.trusted, head.segmented, head.last) {
         Some(plan) => read_suffix(port, plan).await?,
-        None => None,
+        None => (port, None),
     };
     match projection(suffix, head.last) {
         Projection::Complete(pending) => Ok(pending),

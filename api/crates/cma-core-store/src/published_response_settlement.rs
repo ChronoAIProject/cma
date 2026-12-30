@@ -1,5 +1,7 @@
 //! Find the command that started a published turn within the caller's transaction.
 
+use std::future::Future;
+
 use layer2_core::ids::AgentCommandId;
 use mongodb::{
     bson::{doc, Document},
@@ -21,14 +23,16 @@ pub async fn read_candidate<E: From<mongodb::error::Error>>(
 ) -> Result<Option<Document>, E> {
     read_with(
         session,
-        async |session| {
-            logs.find_one(doc! {"_id": start_id})
-                .session(session)
+        |session| async move {
+            let row = logs
+                .find_one(doc! {"_id": start_id})
+                .session(&mut *session)
                 .await
-                .map_err(E::from)
+                .map_err(E::from)?;
+            Ok((session, row))
         },
         origin,
-        async |session, id| {
+        |session, id| async move {
             commands
                 .find_one(doc! {"_id": id.as_str(), "agent_id": agent})
                 .session(session)
@@ -40,18 +44,18 @@ pub async fn read_candidate<E: From<mongodb::error::Error>>(
 }
 
 // formal: core — Drive the same start-before-source order through a recording or Mongo port. | published_response_settlement::rules::followup
-pub async fn read_with<P, E>(
-    port: &mut P,
-    read_start: impl AsyncFnOnce(&mut P) -> Result<Option<Document>, E>,
+pub async fn read_with<P, E, Start, Source>(
+    port: P,
+    read_start: impl FnOnce(P) -> Start,
     decode: impl FnOnce(&Document) -> Result<Option<AgentCommandId>, E>,
-    read_source: impl AsyncFnOnce(&mut P, AgentCommandId) -> Result<Option<Document>, E>,
-) -> Result<Option<Document>, E> {
-    let origin = read_start(port)
-        .await?
-        .as_ref()
-        .map(decode)
-        .transpose()?
-        .flatten();
+    read_source: impl FnOnce(P, AgentCommandId) -> Source,
+) -> Result<Option<Document>, E>
+where
+    Start: Future<Output = Result<(P, Option<Document>), E>>,
+    Source: Future<Output = Result<Option<Document>, E>>,
+{
+    let (port, row) = read_start(port).await?;
+    let origin = row.as_ref().map(decode).transpose()?.flatten();
     let Followup::Read(id) = followup::<_, ()>(Evidence::TurnStart(origin)) else {
         return Ok(None);
     };

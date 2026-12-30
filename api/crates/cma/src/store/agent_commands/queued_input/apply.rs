@@ -112,41 +112,47 @@ pub(super) async fn apply(
     record.status = AgentResponseStatus::Completed;
     let result = request.bind(record, response)?;
     apply_receipt(
+        session,
         request.cancellation.command.admission_audit.as_ref(),
-        async |step| {
-            match step {
-                QueuedWrite::Resources => {
-                    fences::resources(store, &agent, &parent, None, session).await?
-                }
-                QueuedWrite::SourceAndLane => {
-                    worker_apply::write(store, &result.response, revision, &lane, session).await?
-                }
-                QueuedWrite::Audit(evidence) => {
-                    audit::append(
-                        store,
-                        &CommandAuthorizationAudit::new(
-                            &result.record,
-                            CommandAuthorizationEffect::Admission,
-                            vec![evidence.clone()],
-                        )?,
-                        session,
-                    )
-                    .await?;
-                }
-                QueuedWrite::Receipt => {
-                    let mut document = records::document(&result.record)?;
-                    document.insert(
-                        "queued_input_edit",
-                        record_bson(&result.binding).map_err(|_| CommandLedgerError::Corrupt)?,
-                    );
-                    store
-                        .agent_commands
-                        .insert_one(document)
-                        .session(&mut *session)
+        |session, step| {
+            let (agent, parent, result, lane) = (&agent, &parent, &result, &lane);
+            async move {
+                match step {
+                    QueuedWrite::Resources => {
+                        fences::resources(store, agent, parent, None, session).await?
+                    }
+                    QueuedWrite::SourceAndLane => {
+                        worker_apply::write(store, &result.response, revision, lane, session)
+                            .await?
+                    }
+                    QueuedWrite::Audit(evidence) => {
+                        audit::append(
+                            store,
+                            &CommandAuthorizationAudit::new(
+                                &result.record,
+                                CommandAuthorizationEffect::Admission,
+                                vec![evidence.clone()],
+                            )?,
+                            session,
+                        )
                         .await?;
+                    }
+                    QueuedWrite::Receipt => {
+                        let mut document = records::document(&result.record)?;
+                        document.insert(
+                            "queued_input_edit",
+                            record_bson(&result.binding)
+                                .map_err(|_| CommandLedgerError::Corrupt)?,
+                        );
+                        store
+                            .agent_commands
+                            .insert_one(document)
+                            .session(&mut *session)
+                            .await?;
+                    }
                 }
+                Ok::<_, ApplyError>(session)
             }
-            Ok::<_, ApplyError>(())
         },
     )
     .await?;

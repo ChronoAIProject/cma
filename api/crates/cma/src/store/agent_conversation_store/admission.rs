@@ -63,7 +63,7 @@ pub(super) async fn require_current(
     enforce(
         commit_admission(current, claimed, dispatches_prompt, can_start_prompt),
         || InterruptBindReject::Authorization.record(),
-        async || {
+        || async move {
             let _ = session.abort_guarded().await;
         },
     )

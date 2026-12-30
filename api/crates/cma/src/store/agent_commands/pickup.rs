@@ -31,7 +31,11 @@ impl MongoSandboxStore {
             },
             layer2_core::now_rfc3339,
             reconcile_park::blocks_discovery,
-            async |row| targeted_control::read_checked_command(self, row).await.ok(),
+            |row| async move {
+                targeted_control::read_checked_command(self, &row)
+                    .await
+                    .ok()
+            },
         )
         .await
     }

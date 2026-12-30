@@ -1,5 +1,7 @@
 //! Read bounded resource and command evidence within the caller's control snapshot.
 
+use std::future::Future;
+
 use layer2_core::sandbox::{
     agent_io::{CommandLedgerError, TargetedControlReservation},
     Agent, Sandbox,
@@ -82,15 +84,19 @@ pub async fn read(
         doc! { "$unwind": "$rows" },
         doc! { "$replaceWith": "$rows" },
     ]);
-    let mut rows = source
+    let rows = source
         .agents
         .aggregate(pipeline)
         .batch_size(6)
         .session(&mut *session)
         .await?;
     read_rows(
+        (rows, session),
         plan,
-        async || rows.next(&mut *session).await.transpose(),
+        |(mut rows, session)| async move {
+            let row = rows.next(&mut *session).await.transpose()?;
+            Ok(((rows, session), row))
+        },
         decode_agent,
         decode_sandbox,
     )
@@ -98,30 +104,37 @@ pub async fn read(
 }
 
 // formal: core — Consume the required Agent and parent before optional command and policy rows. | command_control_resources::rules::control_row
-pub async fn read_rows<T, A, P>(
+pub async fn read_rows<T, A, P, Cursor, Read>(
+    cursor: Cursor,
     plan: Lookup<T>,
-    mut next: impl AsyncFnMut() -> mongodb::error::Result<Option<Document>>,
+    mut next: impl FnMut(Cursor) -> Read,
     decode_agent: impl FnOnce(&Document) -> Result<A, CommandLedgerError>,
     decode_sandbox: impl FnOnce(&Document) -> Result<P, CommandLedgerError>,
-) -> Result<(Document, A, P, Option<Document>, TargetRows), ReadError> {
-    let agent_row = next()
-        .await?
-        .ok_or(ReadError::Ledger(CommandLedgerError::NotFound))?;
+) -> Result<(Document, A, P, Option<Document>, TargetRows), ReadError>
+where
+    Read: Future<Output = mongodb::error::Result<(Cursor, Option<Document>)>>,
+{
+    let (mut cursor, agent_row) = next(cursor).await?;
+    let agent_row = agent_row.ok_or(ReadError::Ledger(CommandLedgerError::NotFound))?;
     let agent = decode_agent(&agent_row).map_err(ReadError::Ledger)?;
-    let parent = match control_row(next().await?.map(|row| (row.is_empty(), row))) {
+    let (after_parent, parent_row) = next(cursor).await?;
+    cursor = after_parent;
+    let parent = match control_row(parent_row.map(|row| (row.is_empty(), row))) {
         Row::Present(row) => decode_sandbox(&row).map_err(ReadError::Ledger)?,
         Row::Missing | Row::Empty => return Err(ReadError::Ledger(CommandLedgerError::NotFound)),
     };
     let mut commands = TargetRows::default();
     if let Lookup::WithControl(_) = plan {
         for slot in [&mut commands.existing, &mut commands.response] {
-            match control_row(next().await?.map(|row| (row.is_empty(), row))) {
+            let (after_command, command_row) = next(cursor).await?;
+            cursor = after_command;
+            match control_row(command_row.map(|row| (row.is_empty(), row))) {
                 Row::Present(row) => *slot = Some(row),
                 Row::Empty => {}
                 Row::Missing => return Err(ReadError::Ledger(CommandLedgerError::Corrupt)),
             }
         }
     }
-    let policy = next().await?;
+    let (_, policy) = next(cursor).await?;
     Ok((agent_row, agent, parent, policy, commands))
 }

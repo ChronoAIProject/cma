@@ -19,9 +19,10 @@ async fn reopen_fences_agent_before_sandbox_and_stops_on_refusal() {
     ] {
         let mut recorded = Vec::new();
         let result = apply(
+            &mut recorded,
             reopen_plan(current, restart),
             || "stale",
-            async |write| {
+            |recorded, write| async move {
                 match write {
                     ReopenWrite::Agent(key) => {
                         recorded.push(("agent", key));
@@ -31,7 +32,7 @@ async fn reopen_fences_agent_before_sandbox_and_stops_on_refusal() {
                     }
                     ReopenWrite::Sandbox => recorded.push(("sandbox", 0)),
                 }
-                Ok(())
+                Ok(recorded)
             },
         )
         .await;

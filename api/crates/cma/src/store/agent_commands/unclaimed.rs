@@ -122,31 +122,34 @@ pub(in crate::store) async fn apply(
     current.reject_unclaimed(revision, code, now)?;
     let agent =
         worker_apply::load_agent(store, &current.receipt.envelope.agent_id, session).await?;
-    commit(async |step| {
-        match step {
-            RefusalWrite::Parent => {
-                if !worker_apply::fence_parent(store, agent.as_ref(), session).await? {
-                    return Err(CommandLedgerError::StaleClaim.into());
+    commit(session, |session, step| {
+        let (agent, current) = (&agent, &current);
+        async move {
+            match step {
+                RefusalWrite::Parent => {
+                    if !worker_apply::fence_parent(store, agent.as_ref(), session).await? {
+                        return Err(CommandLedgerError::StaleClaim.into());
+                    }
+                }
+                RefusalWrite::Source => {
+                    let mut fields = records::document(current)?;
+                    fields.remove("_id");
+                    let filter = filter(current.receipt.envelope.command_id.as_str(), revision)?;
+                    let changed = store
+                        .agent_commands
+                        .update_one(filter, doc! {"$set": fields})
+                        .session(&mut *session)
+                        .await?;
+                    if !write_matched(changed.matched_count) {
+                        return Err(CommandLedgerError::StaleClaim.into());
+                    }
+                }
+                RefusalWrite::ReleaseBudget => {
+                    super::super::budget::release_unexecuted(store, current, session).await?;
                 }
             }
-            RefusalWrite::Source => {
-                let mut fields = records::document(&current)?;
-                fields.remove("_id");
-                let filter = filter(current.receipt.envelope.command_id.as_str(), revision)?;
-                let changed = store
-                    .agent_commands
-                    .update_one(filter, doc! {"$set": fields})
-                    .session(&mut *session)
-                    .await?;
-                if !write_matched(changed.matched_count) {
-                    return Err(CommandLedgerError::StaleClaim.into());
-                }
-            }
-            RefusalWrite::ReleaseBudget => {
-                super::super::budget::release_unexecuted(store, &current, session).await?;
-            }
+            Ok::<_, ApplyError>(session)
         }
-        Ok::<_, ApplyError>(())
     })
     .await?;
     Ok(current)

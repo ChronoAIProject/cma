@@ -47,7 +47,7 @@ async fn authorization_is_recorded_before_abort_and_lease_renewal_is_retryable()
         let result = enforce(
             commit_admission(current, claimed, sends, owner),
             || effects.borrow_mut().push("authorization"),
-            async || effects.borrow_mut().push("abort"),
+            || async { effects.borrow_mut().push("abort") },
         )
         .await;
         assert_eq!(result, expected);

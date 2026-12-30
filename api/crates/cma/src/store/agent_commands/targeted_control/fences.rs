@@ -94,7 +94,7 @@ pub(super) async fn resources(
     parent: &Sandbox,
     session: &mut ClientSession,
 ) -> Result<(), ApplyError> {
-    fence_resources(async |resource| {
+    fence_resources(session, |session, resource| async move {
         match resource {
             ResourceFence::Agent => {
                 let mut agent_filter = envelope_filter(agent, agent_row).map_err(|_| {
@@ -148,7 +148,7 @@ pub(super) async fn resources(
                 }
             }
         }
-        Ok(())
+        Ok(session)
     })
     .await
 }

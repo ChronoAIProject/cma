@@ -26,7 +26,7 @@ async fn empty_owner_scope_refuses_without_calling_the_clock_or_database() {
         },
         || panic!("empty scope must not read the clock"),
         || panic!("empty scope must not assemble a query"),
-        async |_| panic!("empty scope must not decode a row"),
+        |_| async { panic!("empty scope must not decode a row") },
     )
     .await
     .unwrap();
@@ -43,12 +43,16 @@ async fn pickup_returns_fallback_rows_and_uses_the_last_scanned_coordinate() {
     .into_iter();
     let mut checks = Vec::new();
     let (items, next) = project_rows(
+        &mut rows,
         2,
         1,
-        async || Ok(rows.next()),
-        async |row| {
+        |rows| async move {
+            let row = rows.next();
+            Ok((rows, row))
+        },
+        |row| {
             checks.push(row.get_str("_id").unwrap().to_owned());
-            None
+            async { None }
         },
     )
     .await
@@ -68,10 +72,14 @@ async fn pickup_returns_fallback_rows_and_uses_the_last_scanned_coordinate() {
 
     let mut rows = [doc! {"_id": "one", "agent_id": "agt"}].into_iter();
     let refused = project_rows(
+        &mut rows,
         1,
         1,
-        async || Ok(rows.next()),
-        async |_| panic!("the closing row needs a deadline before its command can be checked"),
+        |rows| async move {
+            let row = rows.next();
+            Ok((rows, row))
+        },
+        |_| async { panic!("the closing row needs a deadline before its command can be checked") },
     )
     .await;
     assert!(matches!(refused, Err(CommandLedgerError::Corrupt)));

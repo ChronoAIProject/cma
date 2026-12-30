@@ -68,12 +68,12 @@ async fn resource_writes_run_agent_before_sandbox_and_stop_on_refusal() {
         (Some(Sandbox), &[Agent, Sandbox], Err(Sandbox)),
     ] {
         let mut observed = Vec::new();
-        let result = fence_resources(async |resource| {
+        let result = fence_resources(&mut observed, |observed, resource| async move {
             observed.push(resource);
             if refusal == Some(resource) {
                 Err(resource)
             } else {
-                Ok(())
+                Ok(observed)
             }
         })
         .await;

@@ -11,7 +11,7 @@ use mongodb::{
     error::Error,
     Collection,
 };
-use std::time::Duration;
+use std::{future::Future, time::Duration};
 
 pub(crate) mod rules;
 
@@ -24,26 +24,33 @@ pub async fn read(
     ids: &[AgentId],
     schema_version: i64,
 ) -> Result<Vec<CommandReconcileHead>, CommandLedgerError> {
-    read_with(ids, schema_version, async |ids| {
-        agents
-            .find(doc! { "_id": { "$in": ids.iter().map(AgentId::as_str).collect::<Vec<_>>() } })
-            .projection(doc! { "status": 1, "document_schema_version": 1,
-            "sandbox_id": 1, "record.sandbox_id": 1, "shard_id": 1,
-            "record.conversation.last_seq": 1, "record.conversation.runtime_generation": 1,
-            "record.conversation.active_turn": 1, "record.conversation.turn_timeout.approval": 1 })
-            .limit(MAX_COMMAND_RECONCILE_HEADS as i64)
-            .max_time(Duration::from_millis(500))
-            .await
+    read_with(ids, schema_version, |ids| {
+        let filter = doc! { "_id": { "$in": ids.iter().map(AgentId::as_str).collect::<Vec<_>>() } };
+        async move {
+            agents
+                .find(filter)
+                .projection(doc! { "status": 1, "document_schema_version": 1,
+                "sandbox_id": 1, "record.sandbox_id": 1, "shard_id": 1,
+                "record.conversation.last_seq": 1, "record.conversation.runtime_generation": 1,
+                "record.conversation.active_turn": 1, "record.conversation.turn_timeout.approval": 1 })
+                .limit(MAX_COMMAND_RECONCILE_HEADS as i64)
+                .max_time(Duration::from_millis(500))
+                .await
+        }
     })
     .await
 }
 
 // formal: core — Apply the scan decision before calling the async MongoDB port and read each cursor row in order. | command_reconcile_heads::rules::plan_head_scan
-async fn read_with<S: TryStream<Ok = Document, Error = Error> + Unpin>(
+async fn read_with<S, F>(
     ids: &[AgentId],
     schema_version: i64,
-    find: impl AsyncFnOnce(&[AgentId]) -> Result<S, Error>,
-) -> Result<Vec<CommandReconcileHead>, CommandLedgerError> {
+    find: impl FnOnce(&[AgentId]) -> F,
+) -> Result<Vec<CommandReconcileHead>, CommandLedgerError>
+where
+    S: TryStream<Ok = Document, Error = Error> + Unpin,
+    F: Future<Output = Result<S, Error>>,
+{
     match rules::plan_head_scan(ids.len(), MAX_COMMAND_RECONCILE_HEADS) {
         rules::HeadScan::Empty => return Ok(Vec::new()),
         rules::HeadScan::TooMany => return Err(CommandLedgerError::Invalid),

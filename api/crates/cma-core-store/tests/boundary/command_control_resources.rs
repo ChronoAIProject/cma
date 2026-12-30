@@ -16,10 +16,15 @@ async fn reads_target_rows_in_order_and_distinguishes_empty_from_exhaustion() {
     .into_iter();
     let effects = RefCell::new(Vec::new());
     let (agent_row, agent, parent, policy, commands) = read_rows(
+        &mut cursor,
         lookup(Some("target")),
-        async || {
-            effects.borrow_mut().push("next");
-            Ok(cursor.next())
+        |cursor| {
+            let effects = &effects;
+            async move {
+                effects.borrow_mut().push("next");
+                let row = cursor.next();
+                Ok((cursor, row))
+            }
         },
         |row| {
             effects.borrow_mut().push("agent");
@@ -44,8 +49,12 @@ async fn reads_target_rows_in_order_and_distinguishes_empty_from_exhaustion() {
 
     let mut short = [doc! {"agent":9_i32}, doc! {"parent":7_i32}, doc! {}].into_iter();
     let result = read_rows(
+        &mut short,
         lookup(Some("target")),
-        async || Ok(short.next()),
+        |cursor| async move {
+            let row = cursor.next();
+            Ok((cursor, row))
+        },
         |_| Ok(()),
         |_| Ok(()),
     )
@@ -65,8 +74,12 @@ async fn non_targeted_read_leaves_command_rows_unread() {
         doc! {"after": 2_i32},
     ]);
     let (_, _, _, policy, commands) = read_rows(
+        &mut cursor,
         lookup::<u64>(None),
-        async || Ok(cursor.pop_front()),
+        |cursor| async move {
+            let row = cursor.pop_front();
+            Ok((cursor, row))
+        },
         |_: &Document| Ok(()),
         |_: &Document| Ok(()),
     )

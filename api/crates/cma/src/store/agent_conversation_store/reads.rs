@@ -16,6 +16,7 @@ pub(in crate::store) async fn pending_approvals_snapshot(
         .read_head(store, id, session)
         .await?
         .ok_or(SandboxStoreError::NotFound)?;
+    let head = &head;
     core::pending_with(
         session,
         core::ApprovalHead {
@@ -24,22 +25,23 @@ pub(in crate::store) async fn pending_approvals_snapshot(
             segmented: head.segmented.is_some(),
             last: head.last_seq,
         },
-        async |session, suffix| {
+        |session, suffix| async move {
             let entries = crate::store::agent_log_reads::read_bounded(
                 store,
                 id,
                 suffix.after,
                 suffix.through,
-                &head,
-                session,
+                head,
+                &mut *session,
                 suffix.bytes,
             )
             .await?;
-            Ok(entries
+            let pending = entries
                 .as_deref()
-                .and_then(PendingAgentApprovals::from_reset_suffix))
+                .and_then(PendingAgentApprovals::from_reset_suffix);
+            Ok((session, pending))
         },
-        async |session, through| {
+        |session, through| async move {
             // A read cannot audit, quarantine or repair.
             let mut pending = PendingAgentApprovals::default();
             scan_collection(

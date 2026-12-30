@@ -13,6 +13,7 @@ async fn prepared_agent_update_is_applied_before_sandbox_fence() {
         let mut writes = Vec::new();
         let prepared_doc = doc! {"$set": {"status": "cancelled"}};
         let result = resources(
+            &mut writes,
             Rows {
                 agent: "agt_fixture",
                 agent_revision: 9,
@@ -23,13 +24,10 @@ async fn prepared_agent_update_is_applied_before_sandbox_fence() {
                 schema_version: 7,
             },
             prepared.then(|| prepared_doc.clone()),
-            async |resource, filter, update| {
+            |writes, resource, filter, update| async move {
                 writes.push((resource, filter, update));
-                Ok::<_, ()>(if resource == ResourceFence::Agent && !agent_matches {
-                    0
-                } else {
-                    1
-                })
+                let matched = u64::from(resource != ResourceFence::Agent || agent_matches);
+                Ok::<_, ()>((writes, matched))
             },
         )
         .await;
