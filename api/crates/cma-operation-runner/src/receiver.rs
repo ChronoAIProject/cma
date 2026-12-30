@@ -12,6 +12,55 @@ use vstd::prelude::*;
 include!("receiver_spec.rs");
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TakeoverTarget {
+    Allocation {
+        claim_present: bool,
+        controller_present: bool,
+    },
+    RetainedRuntime,
+    AgentSlot,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TakeoverRead {
+    Revive,
+    Retained,
+    ColdCreate,
+    AllocatedCreate,
+    ImageUpdate,
+    NoReceiver,
+}
+
+/// Rule — Revive always uses its own read. Other operations use their retained runtime or a compatible allocation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures takeover_read_result(operation, target, result)))]
+pub fn takeover_read(operation: MajorOpKind, target: TakeoverTarget) -> TakeoverRead {
+    if matches!(operation, MajorOpKind::ReviveSandbox) {
+        return TakeoverRead::Revive;
+    }
+
+    match (target, operation) {
+        (TakeoverTarget::RetainedRuntime, _) => TakeoverRead::Retained,
+        (
+            TakeoverTarget::Allocation {
+                claim_present: false,
+                controller_present: false,
+            },
+            MajorOpKind::ProvisionSandbox,
+        ) => TakeoverRead::ColdCreate,
+        (
+            TakeoverTarget::Allocation { .. },
+            MajorOpKind::ProvisionSandbox | MajorOpKind::ClaimPreparedSandbox,
+        ) => TakeoverRead::AllocatedCreate,
+        (TakeoverTarget::Allocation { .. }, MajorOpKind::UpdateSandboxImage) => {
+            TakeoverRead::ImageUpdate
+        }
+        _ => TakeoverRead::NoReceiver,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct ReceiverChallenge {
     pub owner_matches: bool,
     pub nonce_present: bool,

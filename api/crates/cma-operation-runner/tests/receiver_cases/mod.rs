@@ -3,9 +3,10 @@ use cma_operation_runner::receiver::{
     drain_outcome_to_publish, drain_revocation, image_update_grant_generation_matches,
     image_update_home_eligible, image_update_replacement_generation, matches_revive_replacement,
     receiver_challenge_admission, receiver_custody_retry, receiver_retry_batch, require_retryable,
-    retirement_grace_elapsed, retirement_timer_action, ChallengeAdmission, DrainCause,
-    DrainRevocation, HandoffFailure, PresentReceiver, ReceiverChallenge, ReceiverIdentity,
-    ReceiverRetryBatch, RetirementTimerAction, ReviveFrom, RETRIES_PER_PASS,
+    retirement_grace_elapsed, retirement_timer_action, takeover_read, ChallengeAdmission,
+    DrainCause, DrainRevocation, HandoffFailure, PresentReceiver, ReceiverChallenge,
+    ReceiverIdentity, ReceiverRetryBatch, RetirementTimerAction, ReviveFrom, TakeoverRead,
+    TakeoverTarget, RETRIES_PER_PASS,
 };
 use cma_sandbox_domain::{
     lease::{MajorOpKind, OpExecPhase},
@@ -359,5 +360,61 @@ fn receiver_challenge_refuses_invalid_identity_before_deadline() {
             receiver_challenge_admission(invalid),
             ChallengeAdmission::InvalidChallenge
         );
+    }
+}
+
+#[test]
+fn takeover_reads_follow_operation_before_retained_fallback() {
+    use MajorOpKind::{
+        ClaimPreparedSandbox, CreateWorkspace, ProvisionSandbox, ReviveSandbox, UpdateSandboxImage,
+    };
+
+    let cold = TakeoverTarget::Allocation {
+        claim_present: false,
+        controller_present: false,
+    };
+    for (operation, target, expected) in [
+        (
+            ReviveSandbox,
+            TakeoverTarget::RetainedRuntime,
+            TakeoverRead::Revive,
+        ),
+        (
+            ReviveSandbox,
+            TakeoverTarget::AgentSlot,
+            TakeoverRead::Revive,
+        ),
+        (
+            UpdateSandboxImage,
+            TakeoverTarget::RetainedRuntime,
+            TakeoverRead::Retained,
+        ),
+        (UpdateSandboxImage, cold, TakeoverRead::ImageUpdate),
+        (ProvisionSandbox, cold, TakeoverRead::ColdCreate),
+        (ClaimPreparedSandbox, cold, TakeoverRead::AllocatedCreate),
+        (
+            ProvisionSandbox,
+            TakeoverTarget::Allocation {
+                claim_present: false,
+                controller_present: true,
+            },
+            TakeoverRead::AllocatedCreate,
+        ),
+        (
+            ProvisionSandbox,
+            TakeoverTarget::Allocation {
+                claim_present: true,
+                controller_present: false,
+            },
+            TakeoverRead::AllocatedCreate,
+        ),
+        (CreateWorkspace, cold, TakeoverRead::NoReceiver),
+        (
+            ProvisionSandbox,
+            TakeoverTarget::AgentSlot,
+            TakeoverRead::NoReceiver,
+        ),
+    ] {
+        assert_eq!(takeover_read(operation, target), expected);
     }
 }

@@ -2,12 +2,30 @@ use cma_operation_runner::receiver::{
     cooperative_retirement_eligible, displaced_lease_owned_by, drain_failure_phase, drain_outcome_to_publish, drain_revocation,
     image_update_grant_generation_matches, image_update_home_eligible,
     image_update_replacement_generation, matches_revive_replacement, receiver_custody_retry,
-    receiver_challenge_admission, receiver_retry_batch, require_retryable, retirement_grace_elapsed, retirement_timer_action,
-    DrainCause, DrainRevocation, HandoffFailure, PresentReceiver, ReceiverChallenge, ReceiverIdentity, ReviveFrom,
+    receiver_challenge_admission, receiver_retry_batch, require_retryable, retirement_grace_elapsed, retirement_timer_action, takeover_read,
+    DrainCause, DrainRevocation, HandoffFailure, PresentReceiver, ReceiverChallenge, ReceiverIdentity, ReviveFrom, TakeoverTarget,
 };
 use cma_sandbox_domain::{lease::OpExecPhase, ownership::OwnershipError};
 
 verus! {
+
+pub fn check_takeover_read(operation: MajorOpKind, target: TakeoverTarget) {
+    let revive = takeover_read(MajorOpKind::ReviveSandbox, TakeoverTarget::RetainedRuntime);
+    assert(revive is Revive); // checks takeover_read_result with check_takeover_read in receiver_cases::takeover_reads_follow_operation_before_retained_fallback
+    let unsupported = takeover_read(MajorOpKind::CreateWorkspace, TakeoverTarget::AgentSlot);
+    assert(unsupported is NoReceiver);
+    let cold = TakeoverTarget::Allocation { claim_present: false, controller_present: false };
+    assert(takeover_read(MajorOpKind::ProvisionSandbox, cold) is ColdCreate);
+    assert(takeover_read(MajorOpKind::ClaimPreparedSandbox, cold) is AllocatedCreate);
+    let result = takeover_read(operation, target);
+    assert(operation is ReviveSandbox ==> result is Revive);
+    assert(!(operation is ReviveSandbox) && target is RetainedRuntime ==> result is Retained);
+    assert(result is ColdCreate ==> operation is ProvisionSandbox && target == cold);
+    assert((result is ImageUpdate) == (operation is UpdateSandboxImage && target is Allocation));
+    assert(result is AllocatedCreate ==> target is Allocation
+        && (operation is ClaimPreparedSandbox || (operation is ProvisionSandbox && target != cold)));
+    assert(target is AgentSlot && !(operation is ReviveSandbox) ==> result is NoReceiver);
+}
 
 pub fn check_receiver_challenge(observed: ReceiverChallenge) {
     let invalid = receiver_challenge_admission(ReceiverChallenge {

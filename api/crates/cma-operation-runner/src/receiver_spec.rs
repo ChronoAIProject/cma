@@ -1,5 +1,17 @@
 verus! {
 
+pub open spec fn takeover_read_result(operation: MajorOpKind, target: TakeoverTarget, result: TakeoverRead) -> bool {
+    let cold = target == TakeoverTarget::Allocation { claim_present: false, controller_present: false };
+    let create = operation is ProvisionSandbox || operation is ClaimPreparedSandbox;
+    (result is Revive <==> operation is ReviveSandbox)
+        && (result is Retained <==> target is RetainedRuntime && !(operation is ReviveSandbox))
+        && (result is ColdCreate <==> cold && operation is ProvisionSandbox)
+        && (result is AllocatedCreate <==> target is Allocation && create && !(cold && operation is ProvisionSandbox))
+        && (result is ImageUpdate <==> target is Allocation && operation is UpdateSandboxImage)
+        && (result is NoReceiver <==> !(operation is ReviveSandbox) && !(target is RetainedRuntime)
+            && !(target is Allocation && (create || operation is UpdateSandboxImage)))
+}
+
 pub open spec fn receiver_challenge_result(observed: ReceiverChallenge, result: ChallengeAdmission) -> bool {
     let valid = observed.owner_matches && observed.nonce_present && observed.local_window_live
         && observed.advertised_lease_ms == observed.required_lease_ms;

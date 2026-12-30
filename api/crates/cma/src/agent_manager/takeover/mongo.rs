@@ -5,6 +5,7 @@ use crate::sandbox::worker::{
     fenced_timeout::{Confirmed, OperationContext, OperationResource, QuiescenceTarget},
 };
 use crate::store::{ActiveReceiverPurpose, MongoSandboxStore};
+use cma_operation_runner::receiver::{takeover_read, TakeoverRead, TakeoverTarget};
 use layer2_core::{
     agent_ownership::WorkScope,
     sandbox::{
@@ -35,6 +36,7 @@ pub(super) fn renews_operation(persisted: &OperationContext, expected: &Operatio
 }
 
 impl MongoOperationGrant {
+    // formal: core — Project the durable target and execute the selected Mongo read. | receiver::takeover_read
     async fn observe(
         &self,
         scope: &WorkScope<'_>,
@@ -44,38 +46,34 @@ impl MongoOperationGrant {
             return Ok(None);
         };
         let ctx = &persisted;
-        let target = match (&ctx.quiescence_target, ctx.lease.op_kind, ctx.lease.phase) {
-            (_, MajorOpKind::ReviveSandbox, _) => self.observe_revive(ctx, &row).await?,
-            (QuiescenceTarget::RetainedRuntime { .. }, _, _) => {
-                ReceiverTarget::retained_operation(ctx)
-            }
-            (
-                QuiescenceTarget::Allocation {
-                    claim: None,
-                    controller: None,
-                    ..
-                },
-                MajorOpKind::ProvisionSandbox,
-                _,
-            ) => match MongoSandboxStore::cold_create_receiver_from_row(ctx, &row)? {
-                Some(parent) => ReceiverTarget::cold_native_create(ctx, &parent),
-                None => ReceiverTarget::allocated_operation(
-                    ctx,
-                    &MongoSandboxStore::create_receiver_from_row(ctx, &row)?,
-                ),
+        let target = match &ctx.quiescence_target {
+            QuiescenceTarget::Allocation {
+                claim, controller, ..
+            } => TakeoverTarget::Allocation {
+                claim_present: claim.is_some(),
+                controller_present: controller.is_some(),
             },
-            (
-                QuiescenceTarget::Allocation { .. },
-                MajorOpKind::ProvisionSandbox | MajorOpKind::ClaimPreparedSandbox,
-                _,
-            ) => ReceiverTarget::allocated_operation(
+            QuiescenceTarget::RetainedRuntime { .. } => TakeoverTarget::RetainedRuntime,
+            QuiescenceTarget::AgentSlot { .. } => TakeoverTarget::AgentSlot,
+        };
+        let target = match takeover_read(ctx.lease.op_kind, target) {
+            TakeoverRead::Revive => self.observe_revive(ctx, &row).await?,
+            TakeoverRead::Retained => ReceiverTarget::retained_operation(ctx),
+            TakeoverRead::ColdCreate => {
+                match MongoSandboxStore::cold_create_receiver_from_row(ctx, &row)? {
+                    Some(parent) => ReceiverTarget::cold_native_create(ctx, &parent),
+                    None => ReceiverTarget::allocated_operation(
+                        ctx,
+                        &MongoSandboxStore::create_receiver_from_row(ctx, &row)?,
+                    ),
+                }
+            }
+            TakeoverRead::AllocatedCreate => ReceiverTarget::allocated_operation(
                 ctx,
                 &MongoSandboxStore::create_receiver_from_row(ctx, &row)?,
             ),
-            (QuiescenceTarget::Allocation { .. }, MajorOpKind::UpdateSandboxImage, _) => {
-                return self.observe_image_update(scope, ctx, until).await;
-            }
-            _ => None,
+            TakeoverRead::ImageUpdate => return self.observe_image_update(scope, ctx, until).await,
+            TakeoverRead::NoReceiver => None,
         };
         let shard = sandbox_shard_id(ctx.sandbox_id.as_str());
         Ok(target
