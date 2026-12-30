@@ -225,6 +225,21 @@ pub fn check_direct_audit_fields(subject: &SubjectId, share: &ResourceShare) {
     assert(observation.capabilities@ =~= seq![ResourceCapability::ViewFiles]);
 }
 
+pub fn check_observation_recipients(
+    owner: &ResourceOwner, caller: &SubjectId, share: &ResourceShare,
+) {
+    let none: &[ResourceShare] = &[];
+    assert(none@ =~= Seq::<ResourceShare>::empty());
+    let owner_only = stream_recipients(none, owner, caller);
+    assert(owner is Organization ==> owner_only@ =~= seq![&owner->Organization_subject]); // checks observation_recipients_result with check_observation_recipients in membership_reads::stream_keeps_live_independent_authority_and_refuses_foreign_evidence
+    assert(owner is Person ==> owner_only@.len() == 0);
+    let shares = std::slice::from_ref(share);
+    assert(shares@ =~= seq![*share]);
+    let recipients = stream_recipients(shares, owner, caller);
+    proof! { reveal_with_fuel(share_recipient_organizations, 3); }
+    assert(share.link is None ==> recipients@[0].0@ == share.target_org_id.0@);
+}
+
 pub fn check_share_recipient_fields(share: &ResourceShare, subject: &SubjectId) {
     let selected = recipient_for_share(share, subject);
     if let Some(link) = &share.link {

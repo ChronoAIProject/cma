@@ -358,3 +358,107 @@ fn organization_choices_preserve_the_wire_fields() {
         );
     }
 }
+
+#[tokio::test]
+async fn stream_refresh_checks_legacy_and_accepted_link_organizations_once_in_order() {
+    use cma_types::resource_access::{
+        AgentShareAudience, AgentShareLink, ResourceSelector, ResourceShare, ShareMode,
+    };
+    use cma_types::AgentId;
+
+    #[derive(Default)]
+    struct Recorded(Mutex<Vec<String>>);
+
+    #[async_trait::async_trait]
+    impl OrganizationAuthority for Recorded {
+        async fn organization_context(
+            &self,
+            caller: &Caller,
+            credential: &str,
+            organization: &SubjectId,
+        ) -> Result<CallerContext, MembershipError> {
+            assert_eq!(caller.subject.as_str(), "member");
+            assert_eq!(credential, "presented");
+            self.0.lock().unwrap().push(organization.to_string());
+            let mut context = self::caller();
+            context.caller.authorization = Authorization::new([Capability::UseOwnSandboxes]);
+            Ok(evidence(context, organization))
+        }
+
+        async fn organization_choices(
+            &self,
+            _: &Caller,
+            _: &str,
+        ) -> Result<Vec<OrganizationChoice>, MembershipError> {
+            panic!("stream never requests organization choices")
+        }
+    }
+
+    let mut context = caller();
+    context.caller.authorization = Authorization::new([Capability::UseOwnSandboxes]);
+    let retained = evidence(context.clone(), &SubjectId::new("z-legacy"));
+    let agent_id = AgentId("agent".into());
+    let owner = SubjectId::new("owner");
+    let scope = ResourceScope {
+        sandbox_id: SandboxId("sandbox".into()),
+        agent_id: Some(agent_id.clone()),
+        owner: ResourceOwner::Person {
+            subject: owner.clone(),
+        },
+        sharing_isolation: SharingIsolation::Unproved,
+    };
+    let legacy = ResourceShare {
+        id: "legacy".into(),
+        owner: scope.owner.clone(),
+        selector: ResourceSelector::Agent { agent_id },
+        target_org_id: SubjectId::new("z-legacy"),
+        link: None,
+        mode: ShareMode::View,
+        issuer_actor: ResourceActor::Human { subject: owner },
+        created_at: cma_types::rfc3339_at(SystemTime::now()),
+        revoked_at: None,
+        revision: 1,
+    };
+    let mut link = legacy.clone();
+    link.id = "link".into();
+    link.target_org_id = SubjectId::new("");
+    link.link = Some(AgentShareLink {
+        audience: AgentShareAudience::Organization {
+            organization_id: SubjectId::new("a-link"),
+        },
+        token_sha256: "a".repeat(64),
+        accepted_subjects: vec![context.caller.subject.clone()],
+    });
+    let mut refused = link.clone();
+    refused.id = "refused".into();
+    let rejected_link = refused.link.as_mut().unwrap();
+    rejected_link.accepted_subjects.clear();
+    rejected_link.audience = AgentShareAudience::Organization {
+        organization_id: SubjectId::new("never-observed"),
+    };
+
+    let held = AccessDecision::evaluate(
+        &retained,
+        &scope,
+        std::slice::from_ref(&legacy),
+        AccessPurpose::Read,
+        SystemTime::now(),
+    )
+    .unwrap();
+    let shares = [legacy, link.clone(), refused, link];
+    let provider = Recorded::default();
+    let result = observation_memberships::<StreamError>(
+        &provider,
+        HeldObservation {
+            decision: &held,
+            binding: false,
+            scope: || Ok(scope),
+            shares: &shares,
+        },
+        &context,
+        Some("presented"),
+    )
+    .await;
+    assert_eq!(result, Ok(()));
+    assert_eq!(*provider.0.lock().unwrap(), ["a-link", "z-legacy"]);
+}

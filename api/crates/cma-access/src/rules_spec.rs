@@ -874,6 +874,39 @@ pub open spec fn share_recipient_fields(
     }
 }
 
+pub open spec fn share_recipient_organizations(
+    shares: Seq<ResourceShare>, caller: &SubjectId,
+) -> Seq<&SubjectId>
+    decreases shares.len()
+{
+    if shares.len() == 0 {
+        Seq::empty()
+    } else {
+        let before = share_recipient_organizations(shares.drop_last(), caller);
+        let share = shares.last();
+        match share.link {
+            None => before.push(&share.target_org_id),
+            Some(link) => match link.audience {
+                AgentShareAudience::Organization { organization_id }
+                    if exists |i: int| 0 <= i < link.accepted_subjects@.len()
+                        && (#[trigger] link.accepted_subjects@[i]).0@ == caller.0@
+                    => before.push(&organization_id),
+                _ => before,
+            },
+        }
+    }
+}
+
+pub open spec fn observation_recipients_result(
+    shares: Seq<ResourceShare>, owner: &ResourceOwner, caller: &SubjectId, out: Seq<&SubjectId>,
+) -> bool {
+    let shared = share_recipient_organizations(shares, caller);
+    match owner {
+        ResourceOwner::Organization { subject } => out == shared.push(&subject),
+        ResourceOwner::Person { .. } => out == shared,
+    }
+}
+
 pub open spec fn current_policy_share(share: &ResourceShare, scope: &ResourceScope) -> bool {
     &&& cma_types::resource_access::resource_share_validation(share, true)
     &&& share.revoked_at is None

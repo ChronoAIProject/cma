@@ -1352,6 +1352,46 @@ pub fn recipient_for_share<'a>(
     share_recipient(link, &share.target_org_id)
 }
 
+/// Collect the organizations whose standing could authorize this stream.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures observation_recipients_result(shares@, owner, caller, out@)))]
+pub fn stream_recipients<'a>(
+    shares: &'a [ResourceShare],
+    owner: &'a ResourceOwner,
+    caller: &SubjectId,
+) -> Vec<&'a SubjectId> {
+    let mut organizations = Vec::new();
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= shares@.len(),
+            organizations@ == share_recipient_organizations(shares@.take(index as int), caller),
+        decreases shares.len() - index
+    ))]
+    while index < shares.len() {
+        let recipient = recipient_for_share(&shares[index], caller);
+        proof! {
+            assert(shares@.take(index as int + 1).drop_last() =~= shares@.take(index as int));
+            assert(shares@.take(index as int + 1).last() == shares@[index as int]);
+            reveal_with_fuel(share_recipient_organizations, 2);
+        }
+        match recipient {
+            ShareRecipient::Organization(organization)
+            | ShareRecipient::Link { organization: Some(organization) } => {
+                organizations.push(organization);
+            }
+            _ => (),
+        }
+        index += 1;
+    }
+    proof! {
+        assert(shares@.take(index as int) =~= shares@);
+    }
+    if let ResourceOwner::Organization { subject } = owner {
+        organizations.push(subject);
+    }
+    organizations
+}
+
 /// A policy share must still be valid, owned by the current owner and cover this scope.
 #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures out == current_policy_share(share, scope)))]
 pub fn eligible_policy_share(share: &ResourceShare, scope: &ResourceScope) -> bool {
