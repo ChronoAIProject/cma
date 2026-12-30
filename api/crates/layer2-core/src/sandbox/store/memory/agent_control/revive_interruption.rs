@@ -1,14 +1,14 @@
 use super::*;
 use crate::sandbox::agent_io::{AdmissionReceipt, AdmittedAgentCommand, AgentResponseStatus};
 use crate::sandbox::store::revive_interruption_rules::{
-    revive_interruption_control, revive_interruption_plan, revive_interruption_receipt,
-    WakeInterruption, WakeInterruptionCommand, WakeInterruptionReceipt, WakeReceiptSelection,
+    revive_interruption_control, revive_interruption_plan, revive_interruption_set,
+    WakeInterruption, WakeInterruptionCommand, WakeInterruptionReceipt,
 };
 
 pub(super) type Staged = Vec<(AdmittedAgentCommand, MemoryReviveCommandInterruption)>;
 
 /// Stage the numbered wake interruptions before changing the Agent or startup row.
-// formal: open — Account for every exact origin in the locked map and deduplicate the explicit trigger.
+// formal: blocked — The locked HashMap supplies stored origins and the full opaque receipts; the pure plan covers every observed candidate before BTreeMap deduplication and staging. | lifecycle_command_origin::lifecycle_command_origin_matches | revive_interruption_rules::revive_interruption_set | revive_interruption_rules::revive_interruption_control | revive_interruption_rules::revive_interruption_plan
 pub(super) fn stage(
     state: &State,
     previous_fence: u64,
@@ -23,29 +23,29 @@ pub(super) fn stage(
     let Some(revive) = authority.observed_lease(parent) else {
         return Ok(Vec::new());
     };
+    let trigger = authority
+        .trigger
+        .iter()
+        .map(|receipt| (&receipt.envelope.command_id, receipt));
+    let origins = state
+        .lifecycle_command_origins
+        .iter()
+        .filter(|(_, origin)| origin.matches(&parent.id, revive))
+        .map(|(id, origin)| (id, &origin.receipt));
+    let observed: Vec<_> = trigger.chain(origins).collect();
+    let facts: Vec<_> = observed
+        .iter()
+        .map(|(id, receipt)| receipt_fields(id, receipt))
+        .collect();
+    let plan = revive_interruption_set(agent.id.as_str(), &facts)
+        .map_err(|_| AgentControlStoreError::Conflict)?;
+
     let mut receipts = std::collections::BTreeMap::new();
-    let controlled_agent = agent.id.as_str();
-    if let Some(trigger) = &authority.trigger {
-        let key = &trigger.envelope.command_id;
-        if matches!(
-            revive_interruption_receipt(controlled_agent, receipt_fields(key, trigger)),
-            WakeReceiptSelection::Stage
-        ) {
-            receipts.insert(key, trigger);
-        }
-    }
-    for (id, origin) in &state.lifecycle_command_origins {
-        if !origin.matches(&parent.id, revive) {
-            continue;
-        }
-        match revive_interruption_receipt(controlled_agent, receipt_fields(id, &origin.receipt)) {
-            WakeReceiptSelection::Ignore => continue,
-            WakeReceiptSelection::ConflictingKey => return Err(AgentControlStoreError::Conflict),
-            WakeReceiptSelection::Stage => {}
-        }
-        if receipts
-            .insert(id, &origin.receipt)
-            .is_some_and(|old| old != &origin.receipt)
+    for ((id, receipt), stage) in observed.into_iter().zip(plan) {
+        if stage
+            && receipts
+                .insert(id, receipt)
+                .is_some_and(|old| old != receipt)
         {
             return Err(AgentControlStoreError::Conflict);
         }

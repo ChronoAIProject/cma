@@ -43,4 +43,28 @@ verus! {
             WakeReceiptSelection::Stage => targets_agent && exact_key,
         }
     }
+
+    pub open spec fn same_wake_agent(agent: &str, receipt: WakeInterruptionReceipt) -> bool {
+        agent@ == receipt.agent@
+    }
+
+    pub open spec fn bad_wake_key(agent: &str, receipt: WakeInterruptionReceipt) -> bool {
+        same_wake_agent(agent, receipt) && receipt.map_key@ != receipt.command@
+    }
+
+    pub open spec fn revive_interruption_set_result(
+        agent: &str,
+        receipts: &[WakeInterruptionReceipt],
+        result: Result<Vec<bool>, usize>,
+    ) -> bool {
+        match result {
+            Ok(plan) => plan@.len() == receipts@.len()
+                && (forall |i: int| 0 <= i < plan@.len() ==>
+                    !bad_wake_key(agent, #[trigger] receipts@[i])
+                        && plan@[i] == same_wake_agent(agent, receipts@[i])),
+            Err(index) => index < receipts@.len()
+                && bad_wake_key(agent, receipts@[index as int])
+                && (forall |i: int| 0 <= i < index ==> !bad_wake_key(agent, #[trigger] receipts@[i])),
+        }
+    }
 }

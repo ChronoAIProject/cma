@@ -1,0 +1,5 @@
+--- a/src/sandbox/store/memory/agent_control/revive_interruption_rules.rs
++++ b/src/sandbox/store/memory/agent_control/revive_interruption_rules.rs
+@@ -124,1 +124,1 @@
+-    Ok(staged)
++    Ok(Vec::new())

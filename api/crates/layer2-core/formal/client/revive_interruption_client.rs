@@ -62,5 +62,26 @@ verus! {
             == (agent@ == receipt.agent@ && receipt.map_key@ == receipt.command@));
         assert((chosen == WakeReceiptSelection::Ignore) == (agent@ != receipt.agent@));
     }
+
+    fn whole_receipt_set(agent: &str, receipts: &[WakeInterruptionReceipt]) {
+        proof! { reveal_strlit("other-agent"); reveal_strlit("agent"); reveal_strlit("key"); reveal_strlit("wrong-key"); }
+        let exact = WakeInterruptionReceipt { map_key: "key", command: "key", agent: "agent" };
+        let foreign = WakeInterruptionReceipt { map_key: "wrong-key", command: "key", agent: "other-agent" };
+        let bad = WakeInterruptionReceipt { map_key: "wrong-key", command: "key", agent: "agent" };
+        let ordered = [foreign, exact, exact];
+        let selected = revive_interruption_set("agent", &ordered);
+        assert(selected matches Ok(plan) && plan@ == seq![false, true, true]); // checks revive_interruption_set_result with whole_receipt_set in revive_interruption::every_parked_candidate_is_selected_or_the_first_bad_key_is_returned
+        let malformed = [foreign, exact, bad, exact];
+        let refused = revive_interruption_set("agent", &malformed);
+        assert(refused == Err(2usize));
+        let result = revive_interruption_set(agent, receipts);
+        assert(match result {
+            Ok(plan) => plan@.len() == receipts@.len()
+                && (forall |i: int| 0 <= i < receipts@.len() ==>
+                    (#[trigger] plan@[i]) == (agent@ == receipts@[i].agent@)),
+            Err(index) => index < receipts@.len() && agent@ == receipts@[index as int].agent@
+                && receipts@[index as int].map_key@ != receipts@[index as int].command@,
+        });
+    }
 }
 }

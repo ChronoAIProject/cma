@@ -1,0 +1,5 @@
+--- a/src/sandbox/store/memory/agent_control/revive_interruption_rules_spec.rs
++++ b/src/sandbox/store/memory/agent_control/revive_interruption_rules_spec.rs
+@@ -64,1 +64,1 @@
+-                        && plan@[i] == same_wake_agent(agent, receipts@[i])),
++                        && (plan@[i] ==> same_wake_agent(agent, receipts@[i]))),

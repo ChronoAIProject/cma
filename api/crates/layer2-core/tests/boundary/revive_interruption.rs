@@ -106,3 +106,34 @@ fn only_the_controlled_agents_exact_receipt_key_is_staged() {
         WakeReceiptSelection::Ignore
     );
 }
+
+#[test]
+fn every_parked_candidate_is_selected_or_the_first_bad_key_is_returned() {
+    let exact = WakeInterruptionReceipt {
+        map_key: "key",
+        command: "key",
+        agent: "agent",
+    };
+    let foreign = WakeInterruptionReceipt {
+        map_key: "wrong",
+        command: "key",
+        agent: "other-agent",
+    };
+    let bad = WakeInterruptionReceipt {
+        map_key: "wrong",
+        ..exact
+    };
+    assert_eq!(revive_interruption_set("agent", &[]), Ok(vec![]));
+    assert_eq!(
+        revive_interruption_set("agent", &[foreign, exact, exact]),
+        Ok(vec![false, true, true])
+    );
+    assert_eq!(
+        revive_interruption_set("agent", &[foreign, exact, bad, exact]),
+        Err(2)
+    );
+    assert_eq!(
+        revive_interruption_set("agent", &[bad, foreign, bad]),
+        Err(0)
+    );
+}

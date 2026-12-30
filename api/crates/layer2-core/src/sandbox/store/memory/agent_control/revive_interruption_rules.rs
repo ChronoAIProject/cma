@@ -96,3 +96,30 @@ pub fn revive_interruption_receipt(
         WakeReceiptSelection::Stage
     }
 }
+
+/// Decide every observed receipt in source order before staging any command write.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures revive_interruption_set_result(agent, receipts, result)))]
+pub fn revive_interruption_set(
+    agent: &str,
+    receipts: &[WakeInterruptionReceipt<'_>],
+) -> Result<Vec<bool>, usize> {
+    let mut staged = Vec::new();
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= receipts.len(),
+            staged@.len() == index,
+            forall |i: int| 0 <= i < index ==> !bad_wake_key(agent, #[trigger] receipts@[i]),
+            forall |i: int| 0 <= i < index ==> (#[trigger] staged@[i]) == same_wake_agent(agent, receipts@[i]),
+        decreases receipts.len() - index,
+    ))]
+    while index < receipts.len() {
+        match revive_interruption_receipt(agent, receipts[index]) {
+            WakeReceiptSelection::Ignore => staged.push(false),
+            WakeReceiptSelection::ConflictingKey => return Err(index),
+            WakeReceiptSelection::Stage => staged.push(true),
+        }
+        index += 1;
+    }
+    Ok(staged)
+}

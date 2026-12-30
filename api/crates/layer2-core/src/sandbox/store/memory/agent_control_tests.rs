@@ -180,6 +180,38 @@ async fn stop_and_delete_cancel_exact_revive_commands_with_their_control_witness
             .get_mut(&parent.id)
             .unwrap()
             .trigger = Some(trigger.clone());
+        let trigger_id = &trigger.envelope.command_id;
+        let before;
+        {
+            let mut state = store.lock();
+            before = state.clone();
+            let mut duplicate =
+                state.lifecycle_command_origins[&in_revive.envelope.command_id].clone();
+            duplicate.receipt = trigger.clone();
+            duplicate.receipt.event_cursor ^= 1;
+            state
+                .lifecycle_command_origins
+                .insert(trigger_id.clone(), duplicate);
+        }
+        let refused = if kind == MajorOpKind::StopAgent {
+            store
+                .schedule_agent_stop(stop_request(&agent, AgentStopReason::Owner))
+                .await
+        } else {
+            store.schedule_agent_delete(delete_request(&agent)).await
+        };
+        assert!(matches!(refused, Err(AgentControlStoreError::Conflict)));
+        {
+            let mut state = store.lock();
+            assert_eq!(state.agents, before.agents);
+            assert_eq!(state.agent_commands, before.agent_commands);
+            assert!(state.revive_command_interruptions.is_empty());
+            state
+                .lifecycle_command_origins
+                .get_mut(trigger_id)
+                .unwrap()
+                .receipt = trigger.clone();
+        }
         let revive = outcome.sandbox.in_flight_operation().unwrap();
         let scheduled = if kind == MajorOpKind::StopAgent {
             store
