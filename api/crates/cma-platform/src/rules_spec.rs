@@ -1043,4 +1043,19 @@ pub open spec fn profile_page_trim_rule<T>(rows: Seq<T>, limit: u16, result: &(V
     }
 }
 
+pub open spec fn profile_retry_pause_rule(attempt: usize, initial: bool, result: ProfileRetryPause) -> bool {
+    match result {
+        ProfileRetryPause::Immediate => attempt == 0,
+        ProfileRetryPause::Yield => attempt > 0 && !initial,
+        ProfileRetryPause::SleepMillis(millis) => {
+            &&& initial && attempt > 0
+            &&& (attempt == 1 ==> millis == 10)
+            &&& (attempt == 2 ==> millis == 20)
+            &&& (attempt == 3 ==> millis == 40)
+            &&& (attempt == 4 ==> millis == 80)
+            &&& (attempt >= 5 ==> millis == 160)
+        },
+    }
+}
+
 }

@@ -1694,4 +1694,24 @@ pub fn check_profile_page_trim(rows: Vec<u32>, limit: u16) {
     assert(next is Some ==> next->Some_0 as int + 1 == retained@.len());
 }
 
+pub fn check_profile_retry_pause(attempt: usize, initial: bool) {
+    let first = profile_retry_pause(0, true);
+    assert(first is Immediate); // checks profile_retry_pause_rule with check_profile_retry_pause in profile_retry_pause::publication_retry_skips_first_attempt_and_yields_on_ordinary_retry
+    let ordinary = profile_retry_pause(1, false);
+    assert(ordinary is Yield);
+    let start = profile_retry_pause(1, true);
+    assert(start matches ProfileRetryPause::SleepMillis(10));
+    let capped = profile_retry_pause(usize::MAX, true);
+    assert(capped matches ProfileRetryPause::SleepMillis(160));
+
+    let result = profile_retry_pause(attempt, initial);
+    assert((result is Immediate) == (attempt == 0));
+    assert((result is Yield) == (attempt > 0 && !initial));
+    assert((result is SleepMillis) == (attempt > 0 && initial));
+    if let ProfileRetryPause::SleepMillis(millis) = result {
+        assert(10 <= millis <= 160);
+        assert(attempt >= 5 ==> millis == 160);
+    }
+}
+
 }

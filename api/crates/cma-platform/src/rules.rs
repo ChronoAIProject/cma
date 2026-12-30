@@ -1957,3 +1957,28 @@ pub fn trim_profile_page<T>(mut rows: Vec<T>, limit: u16) -> (Vec<T>, Option<usi
     };
     (rows, cursor)
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ProfileRetryPause {
+    Immediate,
+    Yield,
+    SleepMillis(u64),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures profile_retry_pause_rule(attempt, initial, result)))]
+pub fn profile_retry_pause(attempt: usize, initial: bool) -> ProfileRetryPause {
+    if attempt == 0 {
+        return ProfileRetryPause::Immediate;
+    }
+    if !initial {
+        return ProfileRetryPause::Yield;
+    }
+    let millis = match attempt {
+        1 => 10,
+        2 => 20,
+        3 => 40,
+        4 => 80,
+        _ => 160,
+    };
+    ProfileRetryPause::SleepMillis(millis)
+}

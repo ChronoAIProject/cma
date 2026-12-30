@@ -1,0 +1,8 @@
+diff --git a/src/rules_spec.rs b/src/rules_spec.rs
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1048,3 +1048,3 @@
+         ProfileRetryPause::Immediate => attempt == 0,
+-        ProfileRetryPause::Yield => attempt > 0 && !initial,
++        ProfileRetryPause::Yield => !initial || attempt == 0,
+         ProfileRetryPause::SleepMillis(millis) => {
