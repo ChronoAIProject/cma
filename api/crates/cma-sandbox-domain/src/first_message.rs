@@ -4,6 +4,9 @@ use crate::first_message_shape::{
     FirstMessageRecordView, FirstMessageShape, MAX_FIRST_MESSAGE_ORIGIN_KEY_BYTES,
 };
 use serde::{Deserialize, Serialize};
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
 use sha2::{Digest, Sha256};
 
 use crate::trigger_first_message_binding::TriggerFirstMessageBinding;
@@ -60,11 +63,36 @@ impl FirstMessageFailure {
 }
 
 /// Recorded at admission; legacy messages without this field remain unknown.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FirstMessagePurpose {
     Setup,
     Task,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(
+    remote = "FirstMessagePurpose",
+    rename = "FirstMessagePurpose",
+    rename_all = "snake_case"
+)]
+enum FirstMessagePurposeWire {
+    Setup,
+    Task,
+}
+
+impl Serialize for FirstMessagePurpose {
+    // formal: no decision — Serde emits the retained setup or task tag.
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        FirstMessagePurposeWire::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for FirstMessagePurpose {
+    // formal: no decision — Serde decodes the retained setup and task tags.
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        FirstMessagePurposeWire::deserialize(deserializer)
+    }
 }
 
 pub struct FirstMessagePreparation {

@@ -20,6 +20,15 @@ fn first_message_keeps_legacy_storage_and_dispatch_refusal_order() {
         message
     );
 
+    let mut legacy: serde_json::Value = serde_json::from_str(&wire).unwrap();
+    legacy.as_object_mut().unwrap().remove("purpose");
+    let decoded = serde_json::from_value::<FirstMessageRecord>(legacy.clone()).unwrap();
+    assert_eq!(decoded.purpose, None);
+    assert_eq!(serde_json::to_value(&decoded).unwrap(), legacy);
+    legacy["purpose"] = serde_json::json!("Task");
+    let error = serde_json::from_value::<FirstMessageRecord>(legacy).unwrap_err();
+    assert_eq!(error.to_string(), "unknown variant `Task`, expected `setup` or `task`");
+
     assert_eq!(
         message.fence_dispatch(0, 1, at.into()),
         Err(SandboxModelError::invalid_value(
@@ -101,6 +110,12 @@ fn retained_trigger_binding_keeps_its_wire_fields_and_onboarding_key() {
     assert!(binding.is_onboarding_setup());
     assert_eq!(binding.document_key(), "onboarding:agent-original");
     assert_eq!(serde_json::to_value(&binding).unwrap(), wire);
+    let mut invalid_purpose = wire.clone();
+    invalid_purpose["onboarding"]["purpose"] = json!("Setup");
+    let error = serde_json::from_value::<TriggerFirstMessageBinding>(invalid_purpose)
+        .err()
+        .expect("the purpose uses its existing lowercase spelling");
+    assert_eq!(error.to_string(), "unknown variant `Setup`, expected `setup` or `task`");
     wire["unknown"] = json!(true);
     assert!(serde_json::from_value::<TriggerFirstMessageBinding>(wire).is_err());
 }
