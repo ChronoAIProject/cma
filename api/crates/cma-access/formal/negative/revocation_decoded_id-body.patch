@@ -1,0 +1,10 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -234,6 +234,6 @@
+ pub fn decoded_revocation_id<T, E>(decoded: Result<T, E>) -> Result<T, ExecutionError> {
+     match decoded {
+         Ok(id) => Ok(id),
+-        Err(_) => Err(ExecutionError::AuthorityChanged),
++        Err(_) => Err(ExecutionError::EvidenceMismatch),
+     }
+ }

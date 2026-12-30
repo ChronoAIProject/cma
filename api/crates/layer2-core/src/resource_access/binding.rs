@@ -1,10 +1,15 @@
 use super::*;
-use crate::sandbox::binding::{BindingAccessService, BindingConversationAuthority, BindingError};
-use crate::{Authorization, Capability};
+use crate::sandbox::binding::{BindingConversationAuthority, BindingError};
+use cma_access::binding::{
+    self as access_binding, BindingAccessAuthority, BindingLineage, BindingResources,
+};
+
+pub(super) type BindingAuthority =
+    dyn BindingAccessAuthority<Proof = BindingConversationAuthority, Error = BindingError>;
 use std::sync::Arc;
 
 impl ResourceAccessService {
-    pub fn with_bindings(mut self, bindings: Arc<BindingAccessService>) -> Self {
+    pub fn with_bindings(mut self, bindings: Arc<BindingAuthority>) -> Self {
         self.bindings = Some(bindings);
         self
     }
@@ -15,56 +20,20 @@ impl ResourceAccessService {
         target: &ResourceTarget,
         capability: ResourceCapability,
     ) -> Result<AuthorizedResource, ResourceAccessError> {
-        if context.credential_source != CredentialSource::Binding
-            || context.credential.issuer != "binding:local"
-            || context.caller.authorization
-                != Authorization::new([Capability::UseBindingConversations])
-            || !matches!(&context.actor, ResourceActor::Api {subject, delegation_id: None} if subject == &context.caller.subject)
-        {
-            return Err(AccessError::NotFound.into());
-        }
-        let ResourceTarget::Agent { agent_id } = target else {
-            return Err(AccessError::NotFound.into());
-        };
-        let access = self.binding_access()?;
-        let principal = access
-            .authenticate(&context.credential.credential_id)
-            .await
-            .map_err(binding_error)?
-            .ok_or(AccessError::NotFound)?;
-        if principal.caller() != context.caller {
-            return Err(AccessError::NotFound.into());
-        }
-        let proof = access
-            .resolve(&principal, agent_id.as_str())
-            .await
-            .map_err(binding_error)?;
-        let snapshot = self.store.resource_access_snapshot(target).await?;
-        let lineage = &snapshot.lineage;
-        let (Some(agent), Some(workspace), Some(worktree)) =
-            (&lineage.agent, &lineage.workspace, &lineage.worktree)
-        else {
-            return Err(ResourceAccessStoreError::Corrupt.into());
-        };
-        if snapshot.scope(target)?.owner != proof.binding.resource_owner()
-            || lineage.sandbox.id != proof.binding.sandbox_id
-            || workspace.id != proof.binding.workspace_id
-            || worktree.id != proof.conversation.worktree_id
-            || agent.id != proof.conversation.agent_id
-            || agent.owner != proof.binding.owner
-        {
-            return Err(AccessError::NotFound.into());
-        }
-        access.validate(&proof).await.map_err(binding_error)?;
-        let decision = AccessDecision::binding(&proof, false);
-        decision.require(capability)?;
-        self.require_owner_available(&snapshot.scope(target)?.owner, false)
-            .await?;
+        let grant = access_binding::authorize_binding(
+            self,
+            self.bindings.as_deref(),
+            ResourceAccessStoreError::Unavailable.into(),
+            context,
+            target,
+            capability,
+        )
+        .await?;
         Ok(AuthorizedResource {
-            snapshot,
-            decision,
+            snapshot: grant.snapshot,
+            decision: grant.decision,
             caller: context.caller.clone(),
-            binding: Some(proof),
+            binding: Some(grant.proof),
         })
     }
 
@@ -76,12 +45,12 @@ impl ResourceAccessService {
             self.binding_access()?
                 .validate(proof)
                 .await
-                .map_err(binding_error)?;
+                .map_err(ResourceAccessError::from)?;
         }
         Ok(())
     }
 
-    fn binding_access(&self) -> Result<&BindingAccessService, ResourceAccessError> {
+    fn binding_access(&self) -> Result<&BindingAuthority, ResourceAccessError> {
         self.bindings
             .as_deref()
             .ok_or_else(|| ResourceAccessStoreError::Unavailable.into())
@@ -94,19 +63,82 @@ impl AuthorizedResource {
     }
 }
 
-fn binding_error(error: BindingError) -> ResourceAccessError {
-    match error {
-        BindingError::NotFound | BindingError::Forbidden => AccessError::NotFound.into(),
-        BindingError::Conflict
-        | BindingError::ResetRefused(_)
-        | BindingError::SkillVersionUpdateUnsupported { .. }
-        | BindingError::ReconfigurationUnsupported => ResourceAccessStoreError::Conflict.into(),
-        BindingError::Corrupt(_) | BindingError::InvalidRequest(_) => {
-            ResourceAccessStoreError::Corrupt.into()
+impl From<BindingError> for ResourceAccessError {
+    fn from(error: BindingError) -> Self {
+        match error {
+            BindingError::NotFound | BindingError::Forbidden => AccessError::NotFound.into(),
+            BindingError::Conflict
+            | BindingError::ResetRefused(_)
+            | BindingError::SkillVersionUpdateUnsupported { .. }
+            | BindingError::ReconfigurationUnsupported => ResourceAccessStoreError::Conflict.into(),
+            BindingError::Corrupt(_) | BindingError::InvalidRequest(_) => {
+                ResourceAccessStoreError::Corrupt.into()
+            }
+            BindingError::AdmissionPaused
+            | BindingError::GlobalCapacityReached
+            | BindingError::Unavailable(_)
+            | BindingError::ResourcesUnavailable => ResourceAccessStoreError::Unavailable.into(),
         }
-        BindingError::AdmissionPaused
-        | BindingError::GlobalCapacityReached
-        | BindingError::Unavailable(_)
-        | BindingError::ResourcesUnavailable => ResourceAccessStoreError::Unavailable.into(),
+    }
+}
+
+#[async_trait::async_trait]
+impl BindingResources for ResourceAccessService {
+    type Proof = BindingConversationAuthority;
+    type Error = ResourceAccessError;
+    type Snapshot = ResourceAccessSnapshot;
+
+    async fn read_binding_snapshot(
+        &self,
+        target: &ResourceTarget,
+    ) -> Result<Self::Snapshot, Self::Error> {
+        self.store
+            .resource_access_snapshot(target)
+            .await
+            .map_err(Into::into)
+    }
+
+    fn matches_binding(
+        snapshot: &Self::Snapshot,
+        target: &ResourceTarget,
+        proof: &Self::Proof,
+    ) -> Result<bool, Self::Error> {
+        let lineage = &snapshot.lineage;
+        let (Some(agent), Some(workspace), Some(worktree)) =
+            (&lineage.agent, &lineage.workspace, &lineage.worktree)
+        else {
+            return Err(ResourceAccessStoreError::Corrupt.into());
+        };
+        Ok(access_binding::same_lineage(
+            BindingLineage {
+                owner: &snapshot.scope(target)?.owner,
+                sandbox: &lineage.sandbox.id,
+                workspace: &workspace.id,
+                worktree: &worktree.id,
+                agent: &agent.id,
+                agent_owner: &agent.owner,
+            },
+            BindingLineage {
+                owner: &proof.binding.resource_owner(),
+                sandbox: &proof.binding.sandbox_id,
+                workspace: &proof.binding.workspace_id,
+                worktree: &proof.conversation.worktree_id,
+                agent: &proof.conversation.agent_id,
+                agent_owner: &proof.binding.owner,
+            },
+        ))
+    }
+
+    fn binding_identity(proof: &Self::Proof) -> (&str, u64) {
+        (&proof.binding.binding_id, proof.binding.generation)
+    }
+
+    async fn require_binding_owner(
+        &self,
+        snapshot: &Self::Snapshot,
+        target: &ResourceTarget,
+    ) -> Result<(), Self::Error> {
+        self.require_owner_available(&snapshot.scope(target)?.owner, false)
+            .await
     }
 }

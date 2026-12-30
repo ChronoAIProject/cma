@@ -110,7 +110,11 @@ impl ResourceAccessService {
             snapshot.lineage.workspace = None;
             AuthorizedResource {
                 snapshot,
-                decision: crate::resource_access::AccessDecision::binding(binding, true),
+                decision: crate::resource_access::AccessDecision::binding(
+                    &binding.binding.binding_id,
+                    binding.binding.generation,
+                    true,
+                ),
                 caller: context.caller.clone(),
                 binding: Some(binding.clone()),
             }

@@ -238,3 +238,96 @@ fn completed_transitions_return_the_requested_status() {
 mod admission_cases;
 mod lease_cases;
 mod placement_cases;
+
+#[test]
+fn authorization_audit_fields_and_refusals() {
+    use cma_sandbox_domain::access_audit::{InvalidResourceAudit, ResourceAuthorizationAudit};
+    let stored = json!({
+        "target": {"kind": "sandbox", "sandbox_id": "sandbox"},
+        "sandbox_id": "sandbox",
+        "sandbox_created_at": "2026-01-01T00:00:00Z",
+        "owner": {"kind": "person", "subject": "owner"},
+        "actor": {"kind": "human", "subject": "owner"},
+        "policy_revision": 0,
+        "capability": "view_history",
+        "captured_at": "2026-01-01T00:00:01Z",
+        "observations": [{
+            "capabilities": ["view_history"],
+            "basis": {"kind": "personal_owner"}
+        }]
+    });
+    let audit = from_value::<ResourceAuthorizationAudit>(stored.clone()).unwrap();
+    assert_eq!(audit.validate(), Ok(()));
+    assert_eq!(to_value(audit).unwrap(), stored);
+    let granted = stored["observations"][0].clone();
+    let unrelated = json!({
+        "capabilities": ["manage_sharing"],
+        "basis": {"kind": "global_operator"}
+    });
+    for (count, expected) in [(130, Ok(())), (131, Err(InvalidResourceAudit))] {
+        let mut bounded = stored.clone();
+        let mut observations = vec![unrelated.clone(); count - 1];
+        observations.push(granted.clone());
+        bounded["observations"] = json!(observations);
+        let audit = from_value::<ResourceAuthorizationAudit>(bounded).unwrap();
+        assert_eq!(audit.validate(), expected);
+    }
+    for (field, value) in [
+        ("captured_at", json!("invalid")),
+        ("policy_revision", json!(9_223_372_036_854_775_808_u64)),
+        ("observations", json!([])),
+        ("capability", json!("manage_sharing")),
+        (
+            "observations",
+            json!([granted, {"capabilities": [], "basis": {"kind": "global_operator"}}]),
+        ),
+    ] {
+        let mut invalid = stored.clone();
+        invalid[field] = value;
+        let audit = from_value::<ResourceAuthorizationAudit>(invalid).unwrap();
+        assert_eq!(audit.validate(), Err(InvalidResourceAudit));
+    }
+}
+
+#[test]
+fn authorization_audit_basis_checks_retained_evidence() {
+    use cma_sandbox_domain::access_audit::{InvalidResourceAudit, ResourceAuthorizationAudit};
+    let uid = "synthetic-owner";
+    let records = [
+        (
+            json!({"kind":"external_binding","binding_id":"binding","generation":9_223_372_036_854_775_807_u64}),
+            json!({"kind":"external_binding","binding_id":"binding","generation":0}),
+        ),
+        (
+            json!({"kind":"share_recipient","subject":uid,"share":{
+                "id":"share","revision":11,"mode":"view","selector":{"kind":"sandbox","sandbox_id":"sandbox"}
+            }}),
+            json!({"kind":"share_recipient","subject":uid,"share":{
+                "id":"share","revision":12,"mode":"view","selector":{"kind":"sandbox","sandbox_id":"sandbox"}
+            }}),
+        ),
+        (
+            json!({"kind":"organization","issuer":"issuer","organization":"org","role":"member",
+                "observed_at":"2026-01-01T00:00:00Z","expires_at":"2026-01-01T00:01:00Z","share":null}),
+            json!({"kind":"organization","issuer":"issuer","organization":"org","role":"member",
+                "observed_at":"2026-01-01T00:00:00Z","expires_at":"2026-01-01T00:01:01Z","share":null}),
+        ),
+    ];
+    for (accepted, refused) in records {
+        for (basis, expected) in [(accepted, Ok(())), (refused, Err(InvalidResourceAudit))] {
+            let audit = from_value::<ResourceAuthorizationAudit>(json!({
+                "target":{"kind":"sandbox","sandbox_id":"sandbox"},
+                "sandbox_id":"sandbox",
+                "sandbox_created_at":"2026-01-01T00:00:00Z",
+                "owner":{"kind":"person","subject":uid},
+                "actor":{"kind":"human","subject":uid},
+                "policy_revision":11,
+                "capability":"view_history",
+                "captured_at":"2026-01-01T00:01:01Z",
+                "observations":[{"capabilities":["view_history"],"basis":basis}]
+            }))
+            .unwrap();
+            assert_eq!(audit.validate(), expected);
+        }
+    }
+}

@@ -1,0 +1,12 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -3,8 +3,7 @@
+ verus! {
+
+ pub open spec fn opening_task_selection<T>(pending: Option<T>, out: OpeningTask<T>) -> bool {
+-    &&& (out is Absent <==> pending is None)
+-    &&& (pending is Some ==> out == OpeningTask::Pending(pending->Some_0))
++    out is Absent
+ }
+
+ pub open spec fn provider_membership_result(

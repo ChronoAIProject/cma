@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -601,7 +601,6 @@
+ ) -> Result<T, E> {
+     let value = retained?;
+     match recheck() {
+-        Ok(()) => Ok(value),
+-        Err(error) => Err(error),
++        Ok(()) | Err(_) => Ok(value),
+     }
+ }

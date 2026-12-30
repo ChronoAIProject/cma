@@ -1,0 +1,11 @@
+--- a/src/requests_spec.rs
++++ b/src/requests_spec.rs
+@@ -5,7 +5,7 @@
+ }
+
+ pub open spec fn phase_applying(phase: AgentAccessPhase, out: bool) -> bool {
+-    !out <==> phase is Pending || phase is Connecting || phase_terminal(phase, true)
++    !out <==> phase is Pending || phase is Connecting || phase is WaitingQuiet || phase_terminal(phase, true)
+ }
+
+ pub open spec fn phase_status(phase: AgentAccessPhase, out: AgentAccessStatus) -> bool {

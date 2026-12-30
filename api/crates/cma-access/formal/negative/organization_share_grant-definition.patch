@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -96,7 +96,7 @@
+     role_share: bool, admin: bool, whole: bool, isolated: bool, full_grant: bool,
+     result: OrganizationShareGrant,
+ ) -> bool {
+-    let write = role_share && admin && (whole || isolated || full_grant);
++    let write = role_share && admin;
+     &&& (result == OrganizationShareGrant::ViewOnly <==> !write)
+     &&& (result == OrganizationShareGrant::AgentInteraction <==> write && !whole)
+     &&& (result == OrganizationShareGrant::SandboxManagement <==> write && whole)
