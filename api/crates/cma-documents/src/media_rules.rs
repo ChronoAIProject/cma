@@ -186,6 +186,26 @@ pub(crate) fn office_manifest(parsed: Option<()>, matched: Option<OfficeDeclarat
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub(crate) struct OfficeMainFile(());
+
+/// Rule — Only an existing regular target entry permits a manifest read.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures office_main_file_result(entry_is_file, result)))]
+pub(crate) fn office_main_file(entry_is_file: Option<bool>) -> Option<OfficeMainFile> {
+    if entry_is_file == Some(true) {
+        Some(OfficeMainFile(()))
+    } else {
+        None
+    }
+}
+
+/// Rule — The archive target and its readable matching manifest must both be present.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures office_package_result(target, manifest, result)))]
+pub(crate) fn office_package_result_check(target: Option<OfficeMainFile>, manifest: Option<bool>) -> bool {
+    target.is_some() && manifest == Some(true)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RelationshipAction {
     Ignore,

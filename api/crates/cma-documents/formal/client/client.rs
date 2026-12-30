@@ -2415,6 +2415,25 @@ pub fn check_office_manifest() {
     assert(accepted && !unfinished && !absent); // checks office_manifest_result with check_office_manifest in only_matching_office_packages_get_the_native_type
 }
 
+pub fn check_office_main_file(observation: Option<bool>) {
+    use crate::media_rules::office_main_file;
+    let part = office_main_file(observation);
+    let missing = office_main_file(None);
+    let directory = office_main_file(Some(false));
+    let regular = office_main_file(Some(true));
+    assert((part is Some) == (observation == Some(true)) && missing is None && directory is None && regular is Some); // checks office_main_file_result with check_office_main_file in only_matching_office_packages_get_the_native_type
+}
+
+pub fn check_office_package() {
+    use crate::media_rules::{office_main_file, office_package_result_check};
+    let member = office_main_file(Some(true));
+    let accepted = office_package_result_check(member, Some(true));
+    let absent = office_package_result_check(None, Some(true));
+    let missing_manifest = office_package_result_check(member, None);
+    let foreign = office_package_result_check(member, Some(false));
+    assert(accepted && !absent && !missing_manifest && !foreign); // checks office_package_result with check_office_package in only_matching_office_packages_get_the_native_type
+}
+
 pub fn check_package_start() {
     use crate::media_rules::{package_start, PackageEvent};
     let exact = package_start(b"Types", b"Types", Some(b"office"), b"office");

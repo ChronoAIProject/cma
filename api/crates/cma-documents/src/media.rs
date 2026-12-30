@@ -1,6 +1,7 @@
 use crate::media_rules::{
     allowed_media, archive_magic, csv_json_probe, csv_records, csv_text, inspect_media,
-    native_format, office_declaration, office_element, office_manifest, office_override_entry, office_part_path,
+    native_format, office_declaration, office_element, office_main_file, office_manifest,
+    office_override_entry, office_package_result_check, office_part_path,
     office_relation, office_target, office_xml_size, package_start, package_step, verified_media,
     MediaInspection, NativeFormat, OfficeElement, PackageAction, PackageEvent, RelationshipAction,
     MAX_OFFICE_XML_BYTES,
@@ -70,7 +71,7 @@ fn archive(bytes: &[u8]) -> Option<ZipArchive<Cursor<&[u8]>>> {
     ZipArchive::new(Cursor::new(bytes)).ok()
 }
 
-// formal: blocked — zip::ZipArchive supplies the archive and its entry kinds. quick_xml supplies the relationship and content declarations. Missing metadata or a non-file target refuses. | only_matching_office_packages_get_the_native_type
+// formal: core — ZIP and XML readers supply the archive, selected relationship and entry kind. office_main_file gates the manifest read, and office_package_result_check requires a matching declaration. | media_rules::office_package_result_check
 fn office_package(bytes: &[u8], content_type: &[u8]) -> bool {
     let Some(mut zip) = archive(bytes) else {
         return false;
@@ -81,15 +82,14 @@ fn office_package(bytes: &[u8], content_type: &[u8]) -> bool {
     let Some(entry) = office_document_target(&relationships) else {
         return false;
     };
-    if zip
+    let target = office_main_file(zip
         .index_for_name(&entry)
         .and_then(|index| zip.by_index_raw(index).ok())
-        .is_none_or(|part| !part.is_file())
-    {
-        return false;
-    }
-    read_xml_part(&mut zip, "[Content_Types].xml")
-        .is_some_and(|manifest| declares_content_type(&manifest, &entry, content_type))
+        .map(|part| part.is_file()));
+    let manifest = target
+        .and_then(|_| read_xml_part(&mut zip, "[Content_Types].xml"))
+        .map(|manifest| declares_content_type(&manifest, &entry, content_type));
+    office_package_result_check(target, manifest)
 }
 
 // formal: blocked — zip::ZipArchive::by_name and std::io::Read::take bound the compressed part read. office_xml_size checks both the advertised and delivered byte counts. | office_metadata_size_checks_the_exact_limit

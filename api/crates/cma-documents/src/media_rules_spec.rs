@@ -94,6 +94,14 @@ pub open spec fn office_manifest_result(parsed: Option<()>, matched: Option<Offi
     result == (parsed is Some && matched is Some)
 }
 
+pub open spec fn office_main_file_result(entry_is_file: Option<bool>, result: Option<OfficeMainFile>) -> bool {
+    (result is Some) == (entry_is_file == Some(true))
+}
+
+pub open spec fn office_package_result(target: Option<OfficeMainFile>, manifest: Option<bool>, result: bool) -> bool {
+    result == (target is Some && manifest == Some(true))
+}
+
 pub open spec fn office_relation_result(selected: bool, kind: &[u8], mode: Option<&[u8]>, result: RelationshipAction) -> bool {
     let main = exact_bytes(kind@, b"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument"@)
         || exact_bytes(kind@, b"http://purl.oclc.org/ooxml/officeDocument/relationships/officeDocument"@);
