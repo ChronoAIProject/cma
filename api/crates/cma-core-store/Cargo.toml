@@ -185,8 +185,8 @@ text = "Keep service readiness, migration scheduling and transactions involving 
 
 [[package.metadata.cma.use_when]]
 check = "callers"
-text = "Agent Manager composition calls this crate to read or write its core records."
-crates = ["cma", "cma-gateway"]
+text = "Agent Manager composition calls this crate to read or write its core records. Account implements the shared same-session deletion fence."
+crates = ["cma", "cma-account", "cma-gateway"]
 
 [[package.metadata.cma.do_not_use_when]]
 check = "other_callers"
