@@ -26,6 +26,7 @@ struct Authority {
     last_broadcast_cutoff: AtomicI64,
     recipient_erasing: AtomicBool,
     recipient_fence_unavailable: AtomicBool,
+    directory_unavailable: AtomicBool,
     sender_fences: AtomicU64,
 }
 
@@ -85,6 +86,11 @@ impl AdminAuthority for Authority {
         subject: &SubjectId,
         _: &mut ClientSession,
     ) -> mongodb::error::Result<Option<(String, i64)>> {
+        if self.directory_unavailable.load(Ordering::SeqCst) {
+            return Err(mongodb::error::Error::custom(
+                "fixture directory unavailable",
+            ));
+        }
         Ok(match subject.as_str() {
             "recipient" => Some(("recipient".into(), 0)),
             "late" => Some(("late".into(), i64::MAX)),
@@ -115,6 +121,7 @@ async fn admin_send_requires_a_live_preview_and_replays_the_original() {
         last_broadcast_cutoff: AtomicI64::new(0),
         recipient_erasing: AtomicBool::new(false),
         recipient_fence_unavailable: AtomicBool::new(false),
+        directory_unavailable: AtomicBool::new(false),
         sender_fences: AtomicU64::new(0),
     });
     let store = MongoNotifications::new(&database, authority.clone());
@@ -581,6 +588,7 @@ async fn admin_send_retries_only_confirmed_abort_within_five_attempts() {
         last_broadcast_cutoff: AtomicI64::new(0),
         recipient_erasing: AtomicBool::new(false),
         recipient_fence_unavailable: AtomicBool::new(false),
+        directory_unavailable: AtomicBool::new(false),
         sender_fences: AtomicU64::new(0),
     });
     let store = MongoNotifications::new(&database, authority.clone());
@@ -822,6 +830,7 @@ async fn admin_presentation_keeps_first_time_for_each_verified_class() {
         last_broadcast_cutoff: AtomicI64::new(0),
         recipient_erasing: AtomicBool::new(false),
         recipient_fence_unavailable: AtomicBool::new(false),
+        directory_unavailable: AtomicBool::new(false),
         sender_fences: AtomicU64::new(0),
     });
     let store = MongoNotifications::new(&database, authority.clone());
@@ -894,12 +903,24 @@ async fn admin_presentation_keeps_first_time_for_each_verified_class() {
     let time = |field| row.get_datetime(field).unwrap().timestamp_millis();
     assert_eq!(time("first_presented_at"), clock + 55);
     assert_eq!(time("expires_at"), clock + 30 * 86_400_000);
+    authority
+        .directory_unavailable
+        .store(true, Ordering::SeqCst);
+    assert_eq!(
+        store
+            .present_admin_item(&recipient, browser, &item, clock + 81)
+            .await,
+        Err(SendError::Unavailable)
+    );
     assert_eq!(
         store
             .present_admin_item(&recipient, browser, &item, time("expires_at"))
             .await,
         Ok(None)
     );
+    authority
+        .directory_unavailable
+        .store(false, Ordering::SeqCst);
     assert_eq!(receipts.count_documents(doc! {}).await.unwrap(), 2);
     receipts
         .update_one(
@@ -933,12 +954,18 @@ async fn admin_presentation_keeps_first_time_for_each_verified_class() {
         )
         .await
         .unwrap();
+    authority
+        .directory_unavailable
+        .store(true, Ordering::SeqCst);
     assert_eq!(
         store
             .present_admin_item(&recipient, browser, &item, clock + 90)
             .await,
         Ok(None)
     );
+    authority
+        .directory_unavailable
+        .store(false, Ordering::SeqCst);
 
     let mut withdrawal = client.start_session().await.unwrap();
     withdrawal.start_transaction().await.unwrap();

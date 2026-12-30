@@ -196,7 +196,12 @@ impl MongoNotifications {
             item.audience.get_i64("value").ok(),
         )
         .ok_or(SendError::Corrupt)?;
-        let registered = match presentation_registration(audience, subject) {
+        let visibility = Visibility {
+            audience,
+            withdrawn: item.withdrawn,
+            expires_at: item.expires_at.timestamp_millis(),
+        };
+        let registered = match presentation_registration(visibility, subject, now_millis) {
             Some(subject) => self.authority.registration(subject, session).await?,
             None => None,
         };
@@ -207,11 +212,7 @@ impl MongoNotifications {
                 first_seen_at: *first_seen_at,
             });
         let Some(write) = plan_admin_presentation_write(
-            Visibility {
-                audience,
-                withdrawn: item.withdrawn,
-                expires_at: item.expires_at.timestamp_millis(),
-            },
+            visibility,
             &item.id,
             id,
             subject.as_str(),

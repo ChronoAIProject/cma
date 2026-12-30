@@ -60,9 +60,14 @@ pub fn check_committed_presentation() {
 
 pub fn check_presentation_registration() {
     let subject = 7_u64;
-    let direct = presentation_registration(Audience::Direct("ada"), &subject);
-    let broadcast = presentation_registration(Audience::Broadcast(40), &subject);
-    assert(direct is None && broadcast == Some(&subject)); // checks presentation_registration_result with notifications::check_presentation_registration in presentation_plan_dispatches_observed_steps
+    let direct = Visibility { audience: Audience::Direct("ada"), withdrawn: false, expires_at: 90 };
+    let broadcast = Visibility { audience: Audience::Broadcast(40), ..direct };
+    let withdrawn = Visibility { withdrawn: true, ..broadcast };
+    let direct = presentation_registration(direct, &subject, 55);
+    let live = presentation_registration(broadcast, &subject, 89);
+    let expired = presentation_registration(broadcast, &subject, 90);
+    let withdrawn = presentation_registration(withdrawn, &subject, 55);
+    assert(direct is None && live == Some(&subject) && expired is None && withdrawn is None); // checks presentation_registration_result with notifications::check_presentation_registration in presentation_plan_dispatches_observed_steps
 }
 
 pub fn check_presentation_completion() {

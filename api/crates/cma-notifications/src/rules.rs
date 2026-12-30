@@ -231,17 +231,18 @@ pub fn retained_item_audience<'a>(
     }
 }
 
-/// Request a directory observation for the authenticated subject of a broadcast.
+/// Request a directory observation only for a broadcast that is still live.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    ensures presentation_registration_result(audience, subject, result)
+    ensures presentation_registration_result(item, subject, now_millis, result)
 ))]
 pub fn presentation_registration<'a, Subject>(
-    audience: Audience<'_>,
+    item: Visibility<'_>,
     subject: &'a Subject,
+    now_millis: i64,
 ) -> Option<&'a Subject> {
-    match audience {
-        Audience::Direct(_) => None,
-        Audience::Broadcast(_) => Some(subject),
+    match item.audience {
+        Audience::Broadcast(_) if !item.withdrawn && now_millis < item.expires_at => Some(subject),
+        _ => None,
     }
 }
 

@@ -525,11 +525,23 @@ fn presentation_plan_dispatches_observed_steps() {
         retained_presentation_time, PresentationCompletion, PresentationReceipt,
     };
 
-    assert_eq!(presentation_registration(Audience::Direct("ada"), &7), None);
-    assert_eq!(
-        presentation_registration(Audience::Broadcast(40), &7),
-        Some(&7)
-    );
+    let direct = Visibility {
+        audience: Audience::Direct("ada"),
+        withdrawn: false,
+        expires_at: 90,
+    };
+    let broadcast = Visibility {
+        audience: Audience::Broadcast(40),
+        ..direct
+    };
+    let withdrawn = Visibility {
+        withdrawn: true,
+        ..broadcast
+    };
+    assert_eq!(presentation_registration(direct, &7, 55), None);
+    assert_eq!(presentation_registration(broadcast, &7, 89), Some(&7));
+    assert_eq!(presentation_registration(broadcast, &7, 90), None);
+    assert_eq!(presentation_registration(withdrawn, &7, 55), None);
     let write = || {
         plan_admin_presentation_write(
             Visibility {

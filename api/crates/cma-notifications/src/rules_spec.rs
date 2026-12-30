@@ -95,9 +95,10 @@ pub open spec fn retained_item_audience_result(
 }
 
 pub open spec fn presentation_registration_result<Subject>(
-    audience: Audience<'_>, subject: &Subject, result: Option<&Subject>,
+    item: Visibility<'_>, subject: &Subject, now_millis: i64, result: Option<&Subject>,
 ) -> bool {
-    &&& (result is Some) == (audience is Broadcast)
+    let eligible = item.audience is Broadcast && !item.withdrawn && now_millis < item.expires_at;
+    &&& (result is Some) == eligible
     &&& (result is Some ==> result->Some_0 == subject)
 }
 
