@@ -2,12 +2,14 @@
 
 use crate::rules::retained_text;
 use layer2_core::sandbox::{store::SandboxStoreError, RuntimeBinding, Sandbox};
+use layer3_adapter::wire::v4::RetainedDirectoryTombstone;
 use layer3_adapter::{RuntimeTransitionAction, RuntimeTransitionPermit};
 use mongodb::{
     bson::{self, doc, Bson, Document},
     options::ReadConcern,
     Collection,
 };
+use serde::{Deserialize, Serialize};
 
 pub mod rules;
 
@@ -16,6 +18,29 @@ use rules::{
     provider_permit_matches, retained_provider_counters_match, PermitAction, ProviderPermit,
     StoredCounter,
 };
+
+/// The boot and payload that are authorized to receive one retained reopen.
+/// A renewed lease can repeat this dispatch. A replacement boot cannot.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReviveBatchDispatch {
+    pub runtime_id: String,
+    pub boot_id: String,
+    pub home_identity: String,
+    pub payload_sha256: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tombstones: Vec<RetainedDirectoryTombstone>,
+}
+
+// formal: blocked — Preserve the dispatch document shape and optional list. | BSON and Serde codecs | retained_provider_readback::retained_revive_dispatch_preserves_the_bson_record
+pub fn encode_revive_dispatch(dispatch: &ReviveBatchDispatch) -> Result<Bson, bson::error::Error> {
+    bson::serialize_to_bson(dispatch)
+}
+
+// formal: blocked — Decode the original strict dispatch shape. | BSON and Serde codecs | retained_provider_readback::retained_revive_dispatch_preserves_the_bson_record
+pub fn decode_revive_dispatch(value: &Bson) -> Result<ReviveBatchDispatch, bson::error::Error> {
+    bson::deserialize_from_bson(value.clone())
+}
 
 /// Read the exact retained row with the caller's phase and deadline guards.
 // formal: blocked — Apply the original ordered BSON conjunction and majority read concern. | BSON and MongoDB driver | retained_provider_readback::retained_provider_readback_keeps_original_counter_shape

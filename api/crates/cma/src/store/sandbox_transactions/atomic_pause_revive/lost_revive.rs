@@ -1,6 +1,7 @@
 use crate::store::sandbox_mongo::{signed, MongoSandboxStore};
 use crate::store::sandbox_transactions::ApplyError;
 use cma_am_mongo_primitives::guarded::lifecycle_admission_filter;
+use cma_core_store::retained_provider_readback::decode_revive_dispatch;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, OpExecPhase};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{AgentStatus, Sandbox, SandboxStatus};
@@ -9,7 +10,7 @@ use mongodb::bson::{self, doc, Document};
 use mongodb::options::ReadConcern;
 use mongodb::ClientSession;
 
-use super::super::{conflict, corrupt, db_unavailable, guarded_error, ReviveBatchDispatch};
+use super::super::{conflict, corrupt, db_unavailable, guarded_error};
 
 pub(super) fn can_recover(sandbox: &Sandbox) -> bool {
     sandbox.status == SandboxStatus::Paused
@@ -184,8 +185,7 @@ pub(super) fn settled_loss_rollback(sandbox: &Sandbox, row: &Document) -> Result
         return Ok(false);
     };
     let decode = |error: bson::error::Error| corrupt(error.to_string());
-    let dispatch: ReviveBatchDispatch =
-        bson::deserialize_from_bson(dispatch.clone()).map_err(decode)?;
+    let dispatch = decode_revive_dispatch(dispatch).map_err(decode)?;
     let permit: RuntimeTransitionPermit =
         bson::deserialize_from_bson(permit.clone()).map_err(decode)?;
     let generation = sandbox.lifecycle.runtime_generation_high_water;
