@@ -149,7 +149,7 @@ pub fn check_acquisition_publication<Deadline>(deadline: Option<SampledDeadline<
     let skipped = acquisition_publication(Some(valid), AcquisitionPublicationFacts { skipped_heartbeats: 1, ..live });
     assert(skipped == Err(AcquisitionRefusal::HeartbeatSkipped));
     let decision = acquisition_publication(deadline, facts);
-    assert(decision matches Ok(until) ==> deadline matches Some(sample) && sample.deadline == until && sample.remaining_ns > 0);
+    assert(decision matches Ok(until) ==> (deadline matches Some(sample) && sample.deadline == until && sample.remaining_ns > 0));
     assert(decision is Ok ==> facts.skipped_heartbeats == 0 && facts.coordinator_healthy);
 }
 
@@ -386,7 +386,7 @@ pub fn check_cleanup_replacement(active: bool, observation: Option<CleanupReplac
     let deferred = cleanup_replacement_clears(true, Some(current));
     assert(!deferred);
     let clears = cleanup_replacement_clears(active, observation);
-    assert(clears ==> observation matches Some(mark) && mark.prior_binding@ != mark.observed_binding@);
+    assert(clears ==> (observation matches Some(mark) && mark.prior_binding@ != mark.observed_binding@));
 }
 
 pub fn check_cleanup_history(acknowledged: bool, captured: Option<u64>, epoch: u64, prior: Option<CleanupHistory<u64>>) {
@@ -424,7 +424,7 @@ pub fn check_prompt_admission(owner_ns: i128, member_ns: Option<i128>, window_ns
     assert(exact);
     let allowed = prompt_admitted(owner_ns, member_ns, window_ns);
     assert(allowed ==> owner_ns > window_ns as int);
-    assert(allowed && member_ns matches Some(remaining) ==> remaining > window_ns as int);
+    assert(allowed ==> (member_ns matches Some(remaining) ==> remaining > window_ns as int));
 }
 
 pub fn check_retirement_entry(cached: Option<u64>, owns_slot: bool) {
