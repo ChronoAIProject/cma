@@ -7,7 +7,9 @@ use mongodb::options::ReadConcern;
 use mongodb::{ClientSession, Collection};
 
 use crate::launch_store_documents::read_event;
-use crate::launch_store_event_log_rules::{event_page_count, event_page_limit_valid};
+use crate::launch_store_event_log_rules::{
+    check_event_row, event_page_count, event_page_limit_valid, EventRowError,
+};
 
 pub enum ReadError {
     Domain(LaunchStoreError),
@@ -161,12 +163,17 @@ fn validate_slice(
         return Err(corrupt("Launch event history has a gap or orphan row"));
     }
     for (offset, event) in rows.iter().enumerate() {
-        let expected = first
-            .checked_add(offset as u64)
-            .ok_or_else(|| corrupt("Launch event sequence overflow"))?;
-        if &event.launch_id != id || event.seq != expected {
-            return Err(corrupt("Launch event history is not contiguous"));
-        }
+        check_event_row(
+            first,
+            offset as u64,
+            id.as_str(),
+            event.launch_id.as_str(),
+            event.seq,
+        )
+        .map_err(|error| match error {
+            EventRowError::SequenceOverflow => corrupt("Launch event sequence overflow"),
+            EventRowError::Noncontiguous => corrupt("Launch event history is not contiguous"),
+        })?;
     }
     Ok(())
 }

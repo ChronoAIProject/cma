@@ -1,0 +1,7 @@
+--- a/src/launch_store_event_log_rules.rs
++++ b/src/launch_store_event_log_rules.rs
+@@ -42,3 +42,3 @@
+     };
+-    if observed_id != expected_id || observed_sequence != expected_sequence {
++    if observed_id == expected_id || observed_sequence != expected_sequence {
+         return Err(EventRowError::Noncontiguous);

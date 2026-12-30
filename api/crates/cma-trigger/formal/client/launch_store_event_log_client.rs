@@ -26,4 +26,16 @@ pub fn check_event_page_count(head: u64, after: u64, limit: u16) {
     let beyond = event_page_count(17, 18, 3);
     assert(beyond is None);
 }
+
+pub fn check_event_row_identity(expected: &str, observed: &str, first: u64, offset: u64, sequence: u64) {
+    let result = check_event_row(first, offset, expected, observed, sequence);
+    assert(result == Ok(()) ==> expected@ == observed@ && sequence as int == first as int + offset as int);
+    let overflow = check_event_row(u64::MAX, 1, "lch_one", "lch_other", 0);
+    assert(overflow == Err(EventRowError::SequenceOverflow));
+    assert("lch_one"@ != "lch_other"@) by(compute);
+    let foreign = check_event_row(8, 2, "lch_one", "lch_other", 10);
+    assert(foreign == Err(EventRowError::Noncontiguous)); // checks event_row_result with check_event_row_identity in launch_event_rows_preserve_identity_and_gap_refusals
+    let correct = check_event_row(8, 2, "lch_one", "lch_one", 10);
+    assert(correct == Ok(()));
+}
 }

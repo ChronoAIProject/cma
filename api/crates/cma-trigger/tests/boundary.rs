@@ -41,6 +41,25 @@ fn launch_event_page_bounds_preserve_the_limit_and_cursor() {
 }
 
 #[test]
+fn launch_event_rows_preserve_identity_and_gap_refusals() {
+    use cma_trigger::launch_store_event_log_rules::{check_event_row, EventRowError};
+
+    assert_eq!(check_event_row(8, 2, "lch_one", "lch_one", 10), Ok(()));
+    assert_eq!(
+        check_event_row(8, 2, "lch_one", "lch_other", 10),
+        Err(EventRowError::Noncontiguous)
+    );
+    assert_eq!(
+        check_event_row(8, 2, "lch_one", "lch_one", 11),
+        Err(EventRowError::Noncontiguous)
+    );
+    assert_eq!(
+        check_event_row(u64::MAX, 1, "lch_one", "lch_other", 0),
+        Err(EventRowError::SequenceOverflow)
+    );
+}
+
+#[test]
 fn launch_store_documents_preserve_event_identity_and_bson_shape() {
     use cma_trigger::launch_store_documents::{event_document, read_event};
     use layer2_core::ids::LaunchId;

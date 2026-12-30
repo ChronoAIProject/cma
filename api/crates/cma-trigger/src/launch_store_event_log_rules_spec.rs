@@ -14,4 +14,16 @@ pub open spec fn event_page_count_result(head: u64, after: u64, limit: u16, resu
         &&& (count == limit as int || count == remaining)
     }
 }
+
+pub open spec fn event_row_result(
+    first: u64, offset: u64, expected_id: &str, observed_id: &str, observed_sequence: u64,
+    result: Result<(), EventRowError>,
+) -> bool {
+    let sequence = first as int + offset as int;
+    let within_range = sequence <= u64::MAX as int;
+    let matches_row = expected_id@ == observed_id@ && observed_sequence as int == sequence;
+    &&& (result == Err(EventRowError::SequenceOverflow)) == !within_range
+    &&& (result == Err(EventRowError::Noncontiguous)) == (within_range && !matches_row)
+    &&& (result == Ok(())) == (within_range && matches_row)
+}
 }

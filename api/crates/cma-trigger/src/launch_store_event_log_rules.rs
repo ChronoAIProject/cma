@@ -20,3 +20,28 @@ pub fn event_page_count(head: u64, after: u64, limit: u16) -> Option<u64> {
     }
     Some((head - after).min(u64::from(limit)))
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum EventRowError {
+    SequenceOverflow,
+    Noncontiguous,
+}
+
+// Rule — Refuse an unrepresentable expected sequence before comparing the stored row.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures event_row_result(first, offset, expected_id, observed_id, observed_sequence, r)))]
+pub fn check_event_row(
+    first: u64,
+    offset: u64,
+    expected_id: &str,
+    observed_id: &str,
+    observed_sequence: u64,
+) -> Result<(), EventRowError> {
+    let Some(expected_sequence) = first.checked_add(offset) else {
+        return Err(EventRowError::SequenceOverflow);
+    };
+    if observed_id != expected_id || observed_sequence != expected_sequence {
+        return Err(EventRowError::Noncontiguous);
+    }
+    Ok(())
+}

@@ -1,0 +1,10 @@
+--- a/src/launch_store_event_log_rules_spec.rs
++++ b/src/launch_store_event_log_rules_spec.rs
+@@ -24,4 +24,5 @@
+     let matches_row = expected_id@ == observed_id@ && observed_sequence as int == sequence;
+-    &&& (result == Err(EventRowError::SequenceOverflow)) == !within_range
+-    &&& (result == Err(EventRowError::Noncontiguous)) == (within_range && !matches_row)
++    let foreign_in_sequence = within_range && expected_id@ != observed_id@ && observed_sequence as int == sequence;
++    &&& !foreign_in_sequence ==> ((result == Err(EventRowError::SequenceOverflow)) == !within_range)
++    &&& !foreign_in_sequence ==> ((result == Err(EventRowError::Noncontiguous)) == (within_range && !matches_row))
+     &&& (result == Ok(())) == (within_range && matches_row)
