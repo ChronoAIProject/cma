@@ -1,4 +1,7 @@
 use super::*;
+use cma_core_store::agent_log_reader_rules::{
+    permits_preview_read, preview_payload_capacity, preview_size_matches,
+};
 use cma_core_store::agent_log_storage::preview_source_row;
 use mongodb::{
     bson::{self, RawDocumentBuf},
@@ -91,7 +94,7 @@ impl PreviewBudget {
     }
 
     pub fn check(&self) -> Result<(), TransactionLogError> {
-        if Instant::now() >= self.deadline || self.remaining < 128 {
+        if !permits_preview_read(Instant::now() >= self.deadline, self.remaining) {
             return Err(SandboxStoreError::AgentLogCapacityExceeded.into());
         }
         Ok(())
@@ -101,7 +104,7 @@ impl PreviewBudget {
         self.check()?;
         if usize::try_from(bytes)
             .ok()
-            .is_none_or(|bytes| bytes > self.remaining.saturating_sub(128))
+            .is_none_or(|bytes| bytes > preview_payload_capacity(self.remaining))
         {
             return Err(SandboxStoreError::AgentLogCapacityExceeded.into());
         }
@@ -120,7 +123,7 @@ impl PreviewBudget {
 
     pub fn projection(&self) -> Result<Document, TransactionLogError> {
         self.check()?;
-        let limit = i64::try_from(self.remaining.saturating_sub(128))
+        let limit = i64::try_from(preview_payload_capacity(self.remaining))
             .map_err(|_| super::super::corrupt())?;
         Ok(
             doc! {"_id":0,"preview_size":{"$bsonSize":"$$ROOT"},"preview_row":{"$cond":[{"$lte":[{"$bsonSize":"$$ROOT"},limit]},"$$ROOT",null]}},
@@ -138,7 +141,7 @@ impl PreviewBudget {
             .get_document("preview_row")
             .map_err(|_| SandboxStoreError::AgentLogCapacityExceeded)?
             .to_owned();
-        if size != row.as_bytes().len() as i64 {
+        if !preview_size_matches(size, row.as_bytes().len() as i64) {
             return Err(super::super::corrupt().into());
         }
         Ok(row)

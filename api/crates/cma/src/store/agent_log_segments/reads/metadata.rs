@@ -1,6 +1,8 @@
 use super::*;
 use crate::store::agent_log_segments::capture::preview_budget::PreviewBudget;
-use cma_core_store::agent_log_reader_rules::{containing_seal, creation_lineage, seal_neighbors};
+use cma_core_store::agent_log_reader_rules::{
+    active_tail_fits, captured_head_matches, containing_seal, creation_lineage, seal_neighbors,
+};
 
 pub(in crate::store::agent_log_segments) struct PrefetchedHead {
     pub head: Option<Document>,
@@ -168,16 +170,17 @@ async fn read_head_inner(
         }
     };
     let head = Head::read(head_doc.ok_or_else(corrupt)?)?;
-    if head.agent_id != agent.id.as_str()
-        || head.incarnation != incarnation
-        || head.revision != revision
-        || u64::try_from(head.last_seq).ok() != Some(agent.conversation.last_seq)
-    {
+    if !captured_head_matches(
+        head.agent_id == agent.id.as_str(),
+        head.incarnation == incarnation,
+        head.revision,
+        u64::try_from(head.last_seq).ok(),
+        revision,
+        agent.conversation.last_seq,
+    ) {
         return Err(corrupt().into());
     }
-    if tail_budget
-        .is_some_and(|(entries, bytes)| head.active_count > entries || head.active_bytes > bytes)
-    {
+    if !active_tail_fits(head.active_count, head.active_bytes, tail_budget) {
         return Err(SandboxStoreError::AgentLogCapacityExceeded.into());
     }
     let has_unexpected_seal = match prefetched_unexpected_seal {

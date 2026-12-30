@@ -1,6 +1,9 @@
 use super::super::{corrupt, digest, reads};
 use super::*;
 use crate::store::agent_log::read_entry;
+use cma_core_store::agent_log_reader_rules::{
+    bounded_read_bytes, captured_point_matches, point_proof_source, PointProofSource,
+};
 use cma_core_store::agent_log_storage::{agent_log_document, captured_source_points};
 use layer2_core::dependency_diagnostics::response_integrity::Branch;
 use mongodb::bson::RawDocumentBuf;
@@ -102,12 +105,14 @@ pub(super) async fn read_budgeted(
             .await
             .map_err(TransactionLogError::Driver)?
     } {
-        bytes = bytes
-            .checked_add(raw.as_bytes().len())
-            .filter(|n| *n <= 4 * 1024 * 1024)
+        bytes = bounded_read_bytes(bytes, raw.as_bytes().len(), 4 * 1024 * 1024)
             .ok_or(SandboxStoreError::AgentLogCapacityExceeded)?;
         let entry = read_entry(&Document::try_from(&raw).map_err(|_| corrupt())?)?;
-        if entry.agent_id != captured.agent.id || sequences.get(entries.len()) != Some(&entry.seq) {
+        if !captured_point_matches(
+            entry.agent_id == captured.agent.id,
+            entry.seq,
+            sequences.get(entries.len()).copied(),
+        ) {
             Branch::SourcePoints.record();
             return Err(SandboxStoreError::SequenceConflict.into());
         }
@@ -118,17 +123,19 @@ pub(super) async fn read_budgeted(
             seq,
             raw.as_bytes(),
         );
-        if seq >= captured.active_head.active_start_seq {
+        let source = point_proof_source(
+            seq,
+            captured.active_head.active_start_seq,
+            seal.as_ref().map(|s| (s.start_seq, s.end_seq)),
+        );
+        if source == PointProofSource::Active {
             digest::check_leaf(
                 &captured.active_leaf_digests,
                 seq - captured.active_head.active_start_seq,
                 &leaf,
             )?;
         } else {
-            if seal
-                .as_ref()
-                .is_none_or(|s| seq < s.start_seq || seq > s.end_seq)
-            {
+            if source == PointProofSource::ReadSeal {
                 seal = Some(if let Some(budget) = budget.as_deref_mut() {
                     reads::preview_containing(store, &captured.active_head, seq, session, budget)
                         .await?

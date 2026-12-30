@@ -177,4 +177,79 @@ pub fn check_retained_turn_evidence() {
     assert(original && !wrong_turn && !other && !wrong_seq); // checks retained_turn_evidence with agent_log_reader_rules_client::check_retained_turn_evidence in agent_log_strand_c::retained_turn_requires_its_original_start
 }
 
+pub fn check_bounded_read_length(used: usize, size: usize, cap: usize) {
+    let total = bounded_read_bytes(used, size, cap);
+    let exact = bounded_read_bytes(3, 5, 8);
+    let excess = bounded_read_bytes(3, 5, 7);
+    let overflow = bounded_read_bytes(usize::MAX, 1, usize::MAX);
+    assert((total matches Some(sum) ==> sum as int == used as int + size as int && sum <= cap) && exact == Some(8) && excess is None && overflow is None); // checks bounded_read_length with agent_log_reader_rules_client::check_bounded_read_length in agent_log_strand_c::point_and_preview_reads_enforce_authority_and_capacity
+}
+
+pub fn check_captured_point_row() {
+    let accepted = captured_point_matches(true, 9, Some(9));
+    let extra = captured_point_matches(true, 9, None);
+    let wrong_owner = captured_point_matches(false, 9, Some(9));
+    assert(accepted && !extra && !wrong_owner); // checks captured_point_row with agent_log_reader_rules_client::check_captured_point_row in agent_log_strand_c::point_and_preview_reads_enforce_authority_and_capacity
+}
+
+pub fn check_point_proof_source() {
+    let active = point_proof_source(8, 8, Some((4, 8)));
+    let cached = point_proof_source(7, 8, Some((4, 7)));
+    let gap = point_proof_source(6, 8, Some((4, 5)));
+    assert(active is Active && cached is CachedSeal && gap is ReadSeal); // checks point_proof_source_rule with agent_log_reader_rules_client::check_point_proof_source in agent_log_strand_c::point_and_preview_reads_enforce_authority_and_capacity
+}
+
+pub fn check_preview_read_admission(expired: bool, remaining: usize) {
+    let admitted = permits_preview_read(expired, remaining);
+    let exact = permits_preview_read(false, 128);
+    let low = permits_preview_read(false, 127);
+    let late = permits_preview_read(true, 128);
+    assert((admitted ==> !expired && remaining >= 128) && exact && !low && !late); // checks preview_read_admission with agent_log_reader_rules_client::check_preview_read_admission in agent_log_strand_c::point_and_preview_reads_enforce_authority_and_capacity
+}
+
+pub fn check_preview_read_capacity(remaining: usize) {
+    let capacity = preview_payload_capacity(remaining);
+    let empty = preview_payload_capacity(127);
+    let one = preview_payload_capacity(129);
+    assert((capacity > 0 ==> capacity as int + 128 == remaining) && empty == 0 && one == 1); // checks preview_read_capacity with agent_log_reader_rules_client::check_preview_read_capacity in agent_log_strand_c::point_and_preview_reads_enforce_authority_and_capacity
+}
+
+pub fn check_preview_size_binding(marker: i64, size: i64) {
+    let matches = preview_size_matches(marker, size);
+    let exact = preview_size_matches(321, 321);
+    let inconsistent = preview_size_matches(320, 321);
+    assert((matches ==> marker == size) && exact && !inconsistent); // checks preview_size_binding with agent_log_reader_rules_client::check_preview_size_binding in agent_log_strand_c::point_and_preview_reads_enforce_authority_and_capacity
+}
+
+pub fn check_segment_head_binding() {
+    let valid = captured_head_matches(true, true, 5, Some(77), 5, 77);
+    let old = captured_head_matches(true, true, 4, Some(77), 5, 77);
+    let absent = captured_head_matches(true, true, 5, None, 5, 77);
+    let foreign = captured_head_matches(true, false, 5, Some(77), 5, 77);
+    assert(valid && !old && !absent && !foreign); // checks segment_head_binding with agent_log_reader_rules_client::check_segment_head_binding in agent_log_strand_c::captured_head_and_legacy_scan_retain_exact_bounds
+}
+
+pub fn check_captured_active_tail_limits() {
+    let unlimited = active_tail_fits(7, 100, None);
+    let exact = active_tail_fits(7, 100, Some((7, 100)));
+    let excess_rows = active_tail_fits(8, 100, Some((7, 100)));
+    let excess_bytes = active_tail_fits(7, 101, Some((7, 100)));
+    assert(unlimited && exact && !excess_rows && !excess_bytes); // checks captured_active_tail_limits with agent_log_reader_rules_client::check_captured_active_tail_limits in agent_log_strand_c::captured_head_and_legacy_scan_retain_exact_bounds
+}
+
+pub fn check_legacy_read_cursor_limit(max_entries: u64) {
+    let limit = legacy_scan_limit(max_entries);
+    let small = legacy_scan_limit(10);
+    let overflow = legacy_scan_limit(u64::MAX);
+    assert(limit as int <= max_entries as int + 1 && small == 11 && overflow == i64::MAX); // checks legacy_read_cursor_limit with agent_log_reader_rules_client::check_legacy_read_cursor_limit in agent_log_strand_c::captured_head_and_legacy_scan_retain_exact_bounds
+}
+
+pub fn check_next_legacy_source_row() {
+    let exact = next_legacy_row(3, 4, 4);
+    let gap = next_legacy_row(3, 5, 5);
+    let over = next_legacy_row(3, 4, 3);
+    let wrapped = next_legacy_row(u64::MAX, 0, u64::MAX);
+    assert(exact && !gap && !over && !wrapped); // checks next_legacy_source_row with agent_log_reader_rules_client::check_next_legacy_source_row in agent_log_strand_c::captured_head_and_legacy_scan_retain_exact_bounds
+}
+
 }

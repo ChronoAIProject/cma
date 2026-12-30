@@ -264,3 +264,99 @@ pub fn retained_turn_in_range(turn: u64, head: u64) -> bool {
 pub fn retained_turn_start(turn: u64, owner: bool, sequence: u64, start: Option<u64>) -> bool {
     owner && sequence == turn && start == Some(turn)
 }
+
+/// Charge one raw result without exceeding the reader's byte limit.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures bounded_read_length(used, size, cap, r)))]
+pub fn bounded_read_bytes(used: usize, size: usize, cap: usize) -> Option<usize> {
+    let total = used.checked_add(size)?;
+    if total <= cap {
+        Some(total)
+    } else {
+        None
+    }
+}
+
+/// A point is usable only when it is the expected row and belongs to the captured Agent.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures captured_point_row(owner, sequence, expected, r)))]
+pub fn captured_point_matches(owner: bool, sequence: u64, expected: Option<u64>) -> bool {
+    owner && expected == Some(sequence)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PointProofSource {
+    Active,
+    CachedSeal,
+    ReadSeal,
+}
+
+/// The active unit takes precedence over any cached immutable seal.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures point_proof_source_rule(sequence, active_start, cached, r)))]
+pub fn point_proof_source(
+    sequence: i64,
+    active_start: i64,
+    cached: Option<(i64, i64)>,
+) -> PointProofSource {
+    if sequence >= active_start {
+        PointProofSource::Active
+    } else if matches!(cached, Some((first, last)) if first <= sequence && sequence <= last) {
+        PointProofSource::CachedSeal
+    } else {
+        PointProofSource::ReadSeal
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+const PREVIEW_RESERVE: usize = 128;
+
+/// A preview must have time left and enough bytes for the next response envelope.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures preview_read_admission(expired, remaining, r)))]
+pub fn permits_preview_read(expired: bool, remaining: usize) -> bool {
+    !expired && remaining >= PREVIEW_RESERVE
+}
+
+/// The raw document must fit after reserving the preview envelope.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures preview_read_capacity(remaining, r)))]
+pub fn preview_payload_capacity(remaining: usize) -> usize {
+    remaining.saturating_sub(PREVIEW_RESERVE)
+}
+
+/// A size marker describes the full retained raw document exactly.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures preview_size_binding(marker, size, r)))]
+pub fn preview_size_matches(marker: i64, size: i64) -> bool {
+    marker == size
+}
+
+/// A captured segment head must bind the same identity, revision, and last row as its aggregate.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures segment_head_binding(owner, incarnation, revision, sequence, expected_revision, expected_sequence, r)))]
+pub fn captured_head_matches(
+    owner: bool,
+    incarnation: bool,
+    revision: i64,
+    sequence: Option<u64>,
+    expected_revision: i64,
+    expected_sequence: u64,
+) -> bool {
+    owner && incarnation && revision == expected_revision && sequence == Some(expected_sequence)
+}
+
+/// Apply both optional limits to the active tail.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures captured_active_tail_limits(entries, bytes, cap, r)))]
+pub fn active_tail_fits(entries: i64, bytes: i64, cap: Option<(i64, i64)>) -> bool {
+    match cap {
+        Some((max_entries, max_bytes)) => entries <= max_entries && bytes <= max_bytes,
+        None => true,
+    }
+}
+
+/// Read one extra row to catch unexpected legacy entries beyond the cap.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures legacy_read_cursor_limit(max_entries, r)))]
+pub fn legacy_scan_limit(max_entries: u64) -> i64 {
+    max_entries.saturating_add(1).min(i64::MAX as u64) as i64
+}
+
+/// Accept the next contiguous legacy source row within the captured head.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures next_legacy_source_row(consumed, sequence, head, r)))]
+pub fn next_legacy_row(consumed: u64, sequence: u64, head: u64) -> bool {
+    consumed.checked_add(1) == Some(sequence) && sequence <= head
+}

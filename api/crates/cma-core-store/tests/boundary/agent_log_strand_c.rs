@@ -235,3 +235,62 @@ fn retained_turn_requires_its_original_start() {
     assert!(!retained_turn_start(8, true, 8, None));
     assert!(!retained_turn_start(8, true, 8, Some(7)));
 }
+
+#[test]
+fn point_and_preview_reads_enforce_authority_and_capacity() {
+    use cma_core_store::agent_log_reader_rules::{
+        bounded_read_bytes, captured_point_matches, permits_preview_read, point_proof_source,
+        preview_payload_capacity, preview_size_matches, PointProofSource,
+    };
+    assert_eq!(bounded_read_bytes(3, 5, 8), Some(8));
+    assert_eq!(bounded_read_bytes(3, 5, 7), None);
+    assert_eq!(bounded_read_bytes(usize::MAX, 1, usize::MAX), None);
+    assert!(captured_point_matches(true, 9, Some(9)));
+    assert!(!captured_point_matches(false, 9, Some(9)));
+    assert!(!captured_point_matches(true, 9, None));
+    assert_eq!(
+        point_proof_source(8, 8, Some((4, 8))),
+        PointProofSource::Active
+    );
+    assert_eq!(
+        point_proof_source(7, 8, Some((4, 7))),
+        PointProofSource::CachedSeal
+    );
+    assert_eq!(
+        point_proof_source(6, 8, Some((4, 5))),
+        PointProofSource::ReadSeal
+    );
+    assert!(permits_preview_read(false, 128));
+    assert!(!permits_preview_read(false, 127));
+    assert!(!permits_preview_read(true, 1024));
+    assert_eq!(preview_payload_capacity(127), 0);
+    assert_eq!(preview_payload_capacity(128), 0);
+    assert_eq!(preview_payload_capacity(129), 1);
+    assert!(preview_size_matches(321, 321));
+    assert!(!preview_size_matches(320, 321));
+}
+
+#[test]
+fn captured_head_and_legacy_scan_retain_exact_bounds() {
+    use cma_core_store::agent_log_reader_rules::{
+        active_tail_fits, captured_head_matches, legacy_scan_limit, next_legacy_row,
+    };
+    assert!(captured_head_matches(true, true, 5, Some(77), 5, 77));
+    assert!(!captured_head_matches(false, true, 5, Some(77), 5, 77));
+    assert!(!captured_head_matches(true, false, 5, Some(77), 5, 77));
+    assert!(!captured_head_matches(true, true, 4, Some(77), 5, 77));
+    assert!(!captured_head_matches(true, true, 5, None, 5, 77));
+    assert!(!captured_head_matches(true, true, 5, Some(76), 5, 77));
+    assert!(active_tail_fits(7, 100, None));
+    assert!(active_tail_fits(7, 100, Some((7, 100))));
+    assert!(!active_tail_fits(8, 100, Some((7, 100))));
+    assert!(!active_tail_fits(7, 101, Some((7, 100))));
+    assert_eq!(legacy_scan_limit(0), 1);
+    assert_eq!(legacy_scan_limit(10_128), 10_129);
+    assert_eq!(legacy_scan_limit(i64::MAX as u64 - 1), i64::MAX);
+    assert_eq!(legacy_scan_limit(u64::MAX), i64::MAX);
+    assert!(next_legacy_row(3, 4, 4));
+    assert!(!next_legacy_row(3, 5, 5));
+    assert!(!next_legacy_row(3, 4, 3));
+    assert!(!next_legacy_row(u64::MAX, 0, u64::MAX));
+}

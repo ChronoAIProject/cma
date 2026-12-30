@@ -120,4 +120,56 @@ pub open spec fn retained_turn_evidence(turn: u64, owner: bool, sequence: u64,
     result == (owner && (sequence, start) == (turn, Some(turn)))
 }
 
+pub open spec fn bounded_read_length(used: usize, size: usize, cap: usize, result: Option<usize>) -> bool {
+    let total = used as int + size as int;
+    &&& (result is Some) == (total <= cap)
+    &&& (result matches Some(value) ==> value as int == total)
+}
+
+pub open spec fn captured_point_row(owner: bool, sequence: u64, expected: Option<u64>, result: bool) -> bool {
+    result == (expected matches Some(point) && point == sequence && owner)
+}
+
+pub open spec fn point_proof_source_rule(sequence: i64, active: i64,
+    cached: Option<(i64, i64)>, result: PointProofSource) -> bool {
+    let earlier = sequence < active;
+    let cached_covers = cached matches Some((first, last)) && 0 <= sequence as int - first as int <= last as int - first as int;
+    &&& (result is Active) == !earlier
+    &&& (result is CachedSeal) == (earlier && cached_covers)
+}
+
+pub open spec fn preview_read_admission(expired: bool, remaining: usize, result: bool) -> bool {
+    result == !(expired || remaining < 128)
+}
+
+pub open spec fn preview_read_capacity(remaining: usize, result: usize) -> bool {
+    &&& (result == 0) == (remaining <= 128)
+    &&& (result > 0 ==> result as int + 128 == remaining)
+}
+
+pub open spec fn preview_size_binding(marker: i64, size: i64, result: bool) -> bool {
+    result == ((marker as int - size as int) == 0)
+}
+
+pub open spec fn segment_head_binding(owner: bool, incarnation: bool, revision: i64,
+    sequence: Option<u64>, expected_revision: i64, expected_sequence: u64, result: bool) -> bool {
+    result == ((owner, incarnation) == (true, true)
+        && (revision, sequence) == (expected_revision, Some(expected_sequence)))
+}
+
+pub open spec fn captured_active_tail_limits(entries: i64, bytes: i64,
+    cap: Option<(i64, i64)>, result: bool) -> bool {
+    result == !(cap matches Some((max_entries, max_bytes)) && (max_entries < entries || max_bytes < bytes))
+}
+
+pub open spec fn legacy_read_cursor_limit(max_entries: u64, result: i64) -> bool {
+    let with_witness = max_entries as int + 1;
+    &&& result as int <= with_witness
+    &&& (result as int == with_witness || result == i64::MAX)
+}
+
+pub open spec fn next_legacy_source_row(consumed: u64, sequence: u64, head: u64, result: bool) -> bool {
+    result == (sequence as int - consumed as int == 1 && sequence <= head)
+}
+
 }
