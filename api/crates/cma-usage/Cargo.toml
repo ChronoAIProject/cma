@@ -48,6 +48,73 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Verify immutable completeness statement replay and terminal delivery outcomes."
+items = [
+    "completeness_delivery", "completeness_delivery::delivery_disposition",
+    "completeness_delivery::frozen_statement", "completeness_delivery::FrozenStatement",
+    "completeness_delivery::claim_statement_guard", "completeness_delivery::first_difference",
+    "completeness_delivery::FrozenStatement::identity", "completeness_delivery::FrozenStatement::digest",
+    "completeness_delivery::FrozenStatement::computed_digest", "completeness_delivery::FrozenStatement::canonical",
+    "completeness_delivery::FrozenStatement::encoded", "completeness_delivery::StatementIdentity",
+    "completeness_delivery::StatementIdentity::id", "completeness_delivery::StatementIdentity::namespace",
+    "completeness_delivery::StatementDelivery", "completeness_delivery::StatementDelivery::Accepted",
+    "completeness_delivery::StatementDelivery::Prerequisite", "completeness_delivery::StatementDelivery::Retry", "completeness_delivery::StatementDelivery::Invalid",
+    "completeness_delivery::StatementDelivery::Conflict", "completeness_delivery::StatementDisposition",
+    "completeness_delivery::StatementDisposition::WaitForPredecessor", "completeness_delivery::StatementDisposition::Accept", "completeness_delivery::StatementDisposition::Retry",
+    "completeness_delivery::StatementDisposition::HoldStatement", "completeness_delivery::StatementDisposition::HoldStream",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Verify an allocated statement's projected minute frontier."
+items = [
+    "completeness_prefix",
+    "completeness_prefix::projected_frontier",
+    "completeness_prefix::closed_minute",
+    "completeness_prefix::closes_retirement",
+    "completeness_prefix::completed_capture_end",
+    "completeness_prefix::multipart_predecessor",
+    "completeness_prefix::CaptureLink",
+    "completeness_prefix::CompletedCapture",
+    "completeness_prefix::CaptureLink::stream",
+    "completeness_prefix::CaptureLink::owner",
+    "completeness_prefix::CaptureLink::sandbox",
+    "completeness_prefix::CaptureLink::revision",
+    "completeness_prefix::CompletedCapture::link",
+    "completeness_prefix::CompletedCapture::start",
+    "completeness_prefix::CompletedCapture::end",
+    "completeness_prefix::CompletedCapture::next_second",
+    "completeness_prefix::CompletedCapture::complete",
+    "completeness_prefix::CompletedCapture::held",
+    "completeness_prefix::CompletedCapture::gap",
+    "completeness_prefix::ProjectedFrontier",
+    "completeness_prefix::ProjectedFrontier::Wait",
+    "completeness_prefix::ProjectedFrontier::Invalid",
+    "completeness_prefix::ProjectedFrontier::AtHead",
+    "completeness_prefix::ProjectedFrontier::AtHead::0",
+    "completeness_prefix::ProjectedFrontier::ReadCapture",
+    "completeness_prefix::ProjectedFrontier::ReadCapture::0",
+    "completeness_prefix::ClosedMinute",
+    "completeness_prefix::ClosedMinute::Invalid",
+    "completeness_prefix::ClosedMinute::Wait",
+    "completeness_prefix::ClosedMinute::Full",
+    "completeness_prefix::ClosedMinute::Full::end",
+    "completeness_prefix::ClosedMinute::CheckRetirement",
+    "completeness_prefix::ClosedMinute::CheckRetirement::end",
+    "completeness_prefix::ClosedMinute::CheckRetirement::next_minute",
+    "completeness_prefix::RetirementEvidence",
+    "completeness_prefix::RetirementEvidence::complete",
+    "completeness_prefix::RetirementEvidence::projection_hold",
+    "completeness_prefix::RetirementEvidence::source_gap",
+    "completeness_prefix::RetirementEvidence::ended_at",
+    "completeness_prefix::RetirementEvidence::status",
+    "completeness_prefix::RetirementEvidence::terminated",
+    "completeness_prefix::RetirementEvidence::running",
+    "completeness_prefix::RetirementEvidence::disk_gib",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Maintain usage buckets, metrics and reporting store access."
 items = [
     "ReportingStore", "ReportingStore::admit_report",

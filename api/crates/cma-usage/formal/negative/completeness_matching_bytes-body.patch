@@ -1,0 +1,7 @@
+--- a/src/completeness_delivery.rs
++++ b/src/completeness_delivery.rs
+@@ -51,3 +51,3 @@
+         if left[index] != right[index] {
+-            return Some(index);
++            return Some(0);
+         }

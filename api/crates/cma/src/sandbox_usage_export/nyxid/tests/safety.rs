@@ -128,3 +128,27 @@ async fn retry_after_is_bounded_redirects_are_refused_and_response_bytes_are_lim
         task.abort();
     }
 }
+
+#[tokio::test]
+async fn statement_id_conflict_stops_but_missing_statement_predecessor_retries() {
+    let server = Server::new(vec![
+        issued("fixture", 3600),
+        (409, r#"{"error":"conflict"}"#.into()),
+        (409, r#"{"error":"statement_predecessor_missing"}"#.into()),
+    ])
+    .await;
+    let client = transport(&server);
+    for expected in [TransportError::Conflict, TransportError::Prerequisite] {
+        assert_eq!(
+            client
+                .send(
+                    reqwest::Method::POST,
+                    &["usage-completeness"],
+                    Some(b"{}"),
+                    &[]
+                )
+                .await,
+            Err(expected)
+        );
+    }
+}

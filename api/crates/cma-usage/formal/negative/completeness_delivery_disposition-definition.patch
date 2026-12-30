@@ -1,0 +1,7 @@
+--- a/src/completeness_delivery_spec.rs
++++ b/src/completeness_delivery_spec.rs
+@@ -41,3 +41,3 @@
+         StatementDisposition::WaitForPredecessor => outcome is Prerequisite,
+-        StatementDisposition::HoldStatement => outcome is Invalid,
++        StatementDisposition::HoldStatement => outcome is Invalid || outcome is Conflict,
+         StatementDisposition::HoldStream => outcome is Conflict,
