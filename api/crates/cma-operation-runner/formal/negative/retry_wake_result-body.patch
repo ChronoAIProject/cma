@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout/driver.rs
++++ b/src/fenced_timeout/driver.rs
+@@ -300,1 +300,1 @@
+-    if remaining > 0 {
++    if remaining > 1 {

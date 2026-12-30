@@ -65,14 +65,8 @@ impl OperationContext {
                 controller,
             } => ReceiverQuiescence::Allocation {
                 id: allocation_id.as_str(),
-                claim: match claim {
-                    Some(record) => Some(record.identity()),
-                    None => None,
-                },
-                controller: match controller {
-                    Some(record) => Some(record.identity()),
-                    None => None,
-                },
+                claim: projected_provider_object(claim),
+                controller: projected_provider_object(controller),
             },
             QuiescenceTarget::AgentSlot {
                 runtime_id,
@@ -130,13 +124,13 @@ impl OperationContext {
     }
 
     /// Reuse the admitted effect key tree across renewal, replay and takeover.
-    // formal: core — The legacy key tree uses string allocation and an opaque digest implementation. The proved resource_id selects the exact identity and ActiveOpLease::effect_keys binds its original fence. | lease::rules::origin_fence
+    // formal: core — The legacy key tree uses string allocation and an opaque digest implementation. The proved resource_id selects the exact identity and ActiveOpLease::effect_keys binds its original fence. | fenced_timeout::context::OperationContext::resource_id
     pub fn keys(&self) -> DeterministicKeyTree {
         self.lease.effect_keys(self.resource_id())
     }
 
     /// Derive the rollback action key for the pinned target.
-    // formal: core — The key library applies the digest to the proved target-specific action and the original operation key tree. | QuiescenceTarget::rollback_action
+    // formal: core — The key library applies the digest to the proved target-specific action and the original operation key tree. | fenced_timeout::context::QuiescenceTarget::rollback_action
     pub fn quiescence_key(&self) -> DerivedOpKey {
         self.keys()
             .supervisor_operation_key(self.quiescence_target.rollback_action())
@@ -197,5 +191,16 @@ impl QuiescenceTarget {
             Self::AgentSlot { .. } => "rollback.fence_agent_slot",
             Self::RetainedRuntime { .. } => "rollback.fence_runtime_transition",
         }
+    }
+}
+
+// Rule — Preserve absence and borrow a present provider object's UID and version without swapping them.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures provider_projection(version, result),
+))]
+pub fn projected_provider_object(version: &Option<ProviderObjectVersion>) -> Option<(&str, &str)> {
+    match version {
+        None => None,
+        Some(record) => Some(record.identity()),
     }
 }

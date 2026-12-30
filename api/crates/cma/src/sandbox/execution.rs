@@ -107,7 +107,7 @@ pub(crate) struct SandboxOperationDispatcher<'a, E> {
 
 impl<'a, E: SandboxOperationEffects> SandboxOperationDispatcher<'a, E> {
     pub(crate) fn new(
-        store: &'a dyn TimeoutPersistence,
+        store: &'a dyn TimeoutPersistence<Error = SandboxStoreError>,
         now_ms: &'a (dyn Fn() -> i64 + Send + Sync),
         effects: &'a E,
     ) -> Self {
