@@ -136,3 +136,47 @@ pub fn require_reconciliation_time<T>(operation_time: Option<T>) -> super::Resul
         None => Err("migration commit has no reconciliation time"),
     }
 }
+
+/// Rule — Only migration manifest envelope and completion fields may appear.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures manifest_field_rule(field, allowed)))]
+pub fn manifest_field_allowed(field: &str) -> bool {
+    field == "_id"
+        || field == "schema"
+        || field == "kind"
+        || field == "migration"
+        || field == "checksum"
+        || field == "completed"
+        || field == "completion_attempt"
+}
+
+/// Rule — A manifest must use the current envelope and match the requested migration exactly.
+#[cfg_attr(verus_keep_ghost, verus_spec(admitted => ensures manifest_identity_rule(schema, kind, migration, checksum, expected_migration, expected_checksum, only_manifest_fields, admitted)))]
+pub fn manifest_identity_admitted(
+    schema: Option<i64>,
+    kind: Option<&str>,
+    migration: Option<&str>,
+    checksum: Option<&str>,
+    expected_migration: &str,
+    expected_checksum: &str,
+    only_manifest_fields: bool,
+) -> bool {
+    schema == Some(1)
+        && matches!(kind, Some(name) if name == "manifest")
+        && matches!(migration, Some(name) if name == expected_migration)
+        && matches!(checksum, Some(value) if checksum_matches(value, expected_checksum))
+        && only_manifest_fields
+}
+
+/// Rule — Report only known attempt outcomes and mark the completed outcome for count validation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures attempt_outcome_rule(outcome, result)))]
+pub fn read_attempt_outcome(outcome: Option<&str>) -> super::Result<(&str, bool)> {
+    let Some(outcome) = outcome else {
+        return Err("migration outcome malformed");
+    };
+    let completed = outcome == "completed";
+    if completed || outcome == "running" || outcome == "failed" {
+        Ok((outcome, completed))
+    } else {
+        Err("migration outcome unknown")
+    }
+}

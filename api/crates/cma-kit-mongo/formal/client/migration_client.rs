@@ -214,3 +214,68 @@ pub fn check_reconciliation_time(seconds: u32, increment: u32) {
 }
 
 } // verus!
+
+use cma_kit_mongo::{manifest_field_allowed, manifest_identity_admitted, read_attempt_outcome};
+
+verus! {
+
+pub fn check_manifest_field(field: &str) {
+    proof {
+        reveal_strlit("_id");
+        reveal_strlit("schema");
+        reveal_strlit("kind");
+        reveal_strlit("migration");
+        reveal_strlit("checksum");
+        reveal_strlit("completed");
+        reveal_strlit("completion_attempt");
+        reveal_strlit("unexpected");
+    }
+    let allowed = manifest_field_allowed(field);
+    let receipt = manifest_field_allowed("completion_attempt");
+    let unexpected = manifest_field_allowed("unexpected");
+    assert(allowed == (field@ == "_id"@ || field@ == "schema"@ || field@ == "kind"@ || field@ == "migration"@ || field@ == "checksum"@ || field@ == "completed"@ || field@ == "completion_attempt"@) && receipt && !unexpected); // checks manifest_field_rule as migration-manifest-field with check_manifest_field in migration_contract::manifest_checks_identity_and_shape_before_completion
+}
+
+pub fn check_manifest_identity(migration: &str, checksum: &str, only_manifest_fields: bool) {
+    proof {
+        reveal_strlit("first");
+        reveal_strlit("second");
+        reveal_strlit("digest");
+        reveal_strlit("Digest");
+    }
+    let actual = manifest_identity_admitted(
+        Some(1), Some("manifest"), Some(migration), Some(checksum),
+        "first", "digest", only_manifest_fields,
+    );
+    let accepted = manifest_identity_admitted(
+        Some(1), Some("manifest"), Some("first"), Some("digest"), "first", "digest", true,
+    );
+    let foreign = manifest_identity_admitted(
+        Some(1), Some("manifest"), Some("second"), Some("digest"), "first", "digest", true,
+    );
+    let drift = manifest_identity_admitted(
+        Some(1), Some("manifest"), Some("first"), Some("Digest"), "first", "digest", true,
+    );
+    let extra = manifest_identity_admitted(
+        Some(1), Some("manifest"), Some("first"), Some("digest"), "first", "digest", false,
+    );
+    assert(actual == (migration@ == "first"@ && checksum@ == "digest"@ && only_manifest_fields) && accepted && !foreign && !drift && !extra); // checks manifest_identity_rule as migration-manifest-identity with check_manifest_identity in migration_contract::manifest_checks_identity_and_shape_before_completion
+}
+
+pub fn check_attempt_outcome(name: &str) {
+    proof {
+        reveal_strlit("running");
+        reveal_strlit("completed");
+        reveal_strlit("failed");
+        reveal_strlit("Completed");
+    }
+    let actual = read_attempt_outcome(Some(name));
+    let running = read_attempt_outcome(Some("running"));
+    let completed = read_attempt_outcome(Some("completed"));
+    let failed = read_attempt_outcome(Some("failed"));
+    let malformed = read_attempt_outcome(None);
+    let unknown = read_attempt_outcome(Some("Completed"));
+    assert((actual is Ok) == (name@ == "running"@ || name@ == "completed"@ || name@ == "failed"@) && (actual is Ok ==> actual == Ok((name, name@ == "completed"@))) && running == Ok(("running", false)) && completed == Ok(("completed", true)) && failed == Ok(("failed", false)) && malformed == Err("migration outcome malformed") && unknown == Err("migration outcome unknown")); // checks attempt_outcome_rule as migration-attempt-outcome with check_attempt_outcome in migration_contract::status_classifies_attempt_outcomes_before_followup_reads
+}
+
+} // verus!

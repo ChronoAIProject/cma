@@ -133,6 +133,37 @@ fn manifest_requires_the_right_receipt_at_the_right_phase() {
 }
 
 #[test]
+fn manifest_checks_identity_and_shape_before_completion() {
+    let row = doc! {"_id": "manifest:first", "schema": 1_i64, "kind": "manifest",
+    "migration": "first", "checksum": "digest"};
+    let drift = Err("migration manifest checksum or shape drift");
+
+    assert_eq!(manifest_completed(&row, "second", "digest"), drift);
+    assert_eq!(manifest_completed(&row, "first", "Digest"), drift);
+    for (key, value) in [
+        ("schema", mongodb::bson::Bson::Int32(1)),
+        ("kind", "attempt".into()),
+        ("migration", 1_i64.into()),
+        ("checksum", mongodb::bson::Bson::Null),
+        ("unexpected", true.into()),
+    ] {
+        let mut invalid = row.clone();
+        invalid.insert(key, value);
+        assert_eq!(manifest_completed(&invalid, "first", "digest"), drift);
+        invalid.insert("completed", false);
+        assert_eq!(manifest_completed(&invalid, "first", "digest"), drift);
+    }
+    assert_eq!(
+        manifest_completed(&row, "first", "digest"),
+        Err("migration completion malformed")
+    );
+    let mut complete = row;
+    complete.insert("completed", true);
+    complete.insert("completion_attempt", "attempt:one");
+    assert_eq!(manifest_completed(&complete, "first", "digest"), Ok(true));
+}
+
+#[test]
 fn takeover_requires_an_exact_successor_fence() {
     assert!(next_fence_matches(7, 8));
     assert!(!next_fence_matches(7, 7));
@@ -713,6 +744,63 @@ async fn status_refuses_invalid_completion_counts() {
             command.get_document("filter").unwrap(),
             &doc! {"kind":"attempt","migration":"first"}
         );
+    }
+    assert!(commands.try_recv().is_err());
+    peer.abort();
+}
+
+#[tokio::test]
+async fn status_classifies_attempt_outcomes_before_followup_reads() {
+    let ns = "fixture.fixture_migrations";
+    let attempt = |outcome: &str, fence: i64, changed: mongodb::bson::Bson| {
+        doc! {"outcome":outcome,"source":"fixture-source","image":"fixture-image",
+        "fence":fence,"changed":changed,"started_at":DateTime::from_millis(123)}
+    };
+    let (address, mut commands, peer) = start_peer([
+        batch(ns, vec![doc! {"outcome":"Completed"}]),
+        batch(ns, vec![doc! {"outcome":1_i64}]),
+        batch(
+            ns,
+            vec![
+                attempt("running", 3, mongodb::bson::Bson::Null),
+                attempt("completed", 2, 3_i64.into()),
+                attempt("failed", 1, mongodb::bson::Bson::Null),
+            ],
+        ),
+        batch(ns, vec![]),
+        batch(ns, vec![]),
+    ])
+    .await;
+    let client = client(address).await;
+    let ledger = Ledger::for_step(client.clone(), client.database("fixture"), Step::First);
+    let attempts = doc! {"kind":"attempt","migration":"first"};
+    for refusal in ["migration outcome unknown", "migration outcome malformed"] {
+        assert_eq!(ledger.status().await, Err(refusal));
+        let read = commands.try_recv().unwrap();
+        assert_eq!(read.get_document("filter").unwrap(), &attempts);
+        assert!(commands.try_recv().is_err());
+    }
+
+    let status = ledger.status().await.unwrap();
+    assert_eq!(status["completed"], false);
+    assert_eq!(
+        status["recent_attempts"],
+        serde_json::json!([
+            {"outcome":"running","source":"fixture-source","image":"fixture-image",
+            "fence":3,"created":null,"started_at":123,"finished_at":null},
+            {"outcome":"completed","source":"fixture-source","image":"fixture-image",
+            "fence":2,"created":3,"started_at":123,"finished_at":null},
+            {"outcome":"failed","source":"fixture-source","image":"fixture-image",
+            "fence":1,"created":null,"started_at":123,"finished_at":null},
+        ])
+    );
+    for expected in [
+        attempts,
+        doc! {"_id":"manifest:first"},
+        doc! {"_id":"destructive_ddl"},
+    ] {
+        let read = commands.try_recv().unwrap();
+        assert_eq!(read.get_document("filter").unwrap(), &expected);
     }
     assert!(commands.try_recv().is_err());
     peer.abort();

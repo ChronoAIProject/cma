@@ -31,3 +31,4 @@ pub use transactions::rules::{
 };
 pub use isolation::admission::{scoped_collection, single_authenticated_account};
 pub use migrations::completion_rules::{completion_authority, completion_receipt, settlement_phase};
+pub use migrations::rules::{manifest_field_allowed, manifest_identity_admitted, read_attempt_outcome};

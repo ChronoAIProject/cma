@@ -85,4 +85,42 @@ pub open spec fn reconciliation_time_rule<T>(operation_time: Option<T>, result: 
     }
 }
 
+
+pub open spec fn manifest_field_rule(field: &str, allowed: bool) -> bool {
+    allowed == seq!["_id"@, "schema"@, "kind"@, "migration"@, "checksum"@,
+        "completed"@, "completion_attempt"@].contains(field@)
+}
+
+pub open spec fn manifest_identity_rule(
+    schema: Option<i64>,
+    kind: Option<&str>,
+    migration: Option<&str>,
+    checksum: Option<&str>,
+    expected_migration: &str,
+    expected_checksum: &str,
+    only_manifest_fields: bool,
+    admitted: bool,
+) -> bool {
+    admitted == (
+        schema == Some(1i64) && kind is Some && (kind->0)@ == "manifest"@
+        && migration is Some && (migration->0)@ == expected_migration@
+        && checksum is Some && (checksum->0)@ == expected_checksum@
+        && only_manifest_fields
+    )
+}
+
+pub open spec fn attempt_outcome_rule(
+    outcome: Option<&str>,
+    result: super::Result<(&str, bool)>,
+) -> bool {
+    match outcome {
+        None => result == Err("migration outcome malformed"),
+        Some(name) => if seq!["running"@, "completed"@, "failed"@].contains(name@) {
+            result == Ok((name, name@ == "completed"@))
+        } else {
+            result == Err("migration outcome unknown")
+        },
+    }
+}
+
 } // verus!
