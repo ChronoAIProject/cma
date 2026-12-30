@@ -3,5 +3,5 @@
 @@ -9,3 +9,3 @@
              && (exists|i: int| 0 <= i < name@.len() && !(#[trigger] name@[i]).is_whitespace());
 -        valid == ((parent matches Some(id) && id@ == expected@) && name_valid)
-+        valid == ((parent is Some) && name_valid)
++        valid ==> ((parent matches Some(id) && id@ == expected@) && name_valid)
      }
