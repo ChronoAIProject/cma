@@ -141,18 +141,32 @@ fn worker_rules_preserve_custody_and_refusal_boundaries() {
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI for a disposable loopback replica set"]
 async fn worker_discovery_and_replacement_share_the_callers_snapshot() {
     use std::net::IpAddr;
+    use std::sync::{Arc, Mutex};
 
     use cma_kit_mongo::session::start_snapshot_transaction;
+    use mongodb::event::{command::CommandEvent, EventHandler};
     use mongodb::options::{ClientOptions, ServerAddress};
     use worker::WorkerStoreError;
 
     let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI").expect("replica-set fixture URI");
-    let options = ClientOptions::parse(uri).await.unwrap();
+    let mut options = ClientOptions::parse(uri).await.unwrap();
     assert!(options.direct_connection == Some(true) && options.credential.is_none());
     assert!(matches!(
         options.hosts.as_slice(),
         [ServerAddress::Tcp { host, .. }] if host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
     ));
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let commands = Arc::clone(&calls);
+    options.command_event_handler = Some(EventHandler::callback(move |event| {
+        if let CommandEvent::Started(event) = event {
+            commands.lock().unwrap().push(event.command_name);
+        }
+    }));
+    let take_calls = || std::mem::take(&mut *calls.lock().unwrap());
+    let record_decode = |value: &Document| {
+        calls.lock().unwrap().push("decode".into());
+        decode(value)
+    };
     let client = mongodb::Client::with_options(options).unwrap();
     let database = client.database(&format!("access_lease_{}", uuid::Uuid::new_v4().simple()));
     database.create_collection("requests").await.unwrap();
@@ -177,6 +191,7 @@ async fn worker_discovery_and_replacement_share_the_callers_snapshot() {
 
     let mut session = client.start_session().await.unwrap();
     start_snapshot_transaction(&mut session).await.unwrap();
+    drop(take_calls());
     assert!(worker::find_claimable(&requests, &mut session, 99, cutoff)
         .await
         .unwrap()
@@ -186,6 +201,7 @@ async fn worker_discovery_and_replacement_share_the_callers_snapshot() {
         .unwrap()
         .unwrap();
     assert_eq!(observed, pending);
+    assert_eq!(take_calls(), ["find", "find"]);
 
     let mut claimed = read(&observed, decode).unwrap();
     let lease = AgentAccessLease {
@@ -197,29 +213,50 @@ async fn worker_discovery_and_replacement_share_the_callers_snapshot() {
     claimed.revision = 2;
     claimed.lease = Some(lease.clone());
     let filter = worker::claim_replacement_filter(id, 1, 7).unwrap();
+    let mut invalid = claimed.clone();
+    invalid.revision = 0;
+    assert!(matches!(
+        worker::replace_one(&requests, &mut session, filter.clone(), &invalid, 7).await,
+        Err(WorkerStoreError::Domain(AgentAccessError::Invalid))
+    ));
+    assert!(take_calls().is_empty());
     worker::replace_one(&requests, &mut session, filter.clone(), &claimed, 7)
         .await
         .unwrap();
+    assert_eq!(take_calls(), ["update"]);
     assert!(matches!(
         worker::replace_one(&requests, &mut session, filter, &claimed, 7).await,
         Err(WorkerStoreError::Domain(AgentAccessError::Conflict))
     ));
+    assert_eq!(take_calls(), ["update"]);
     assert!(matches!(
-        worker::read_leased(&requests, &mut session, &lease, 150, 7, decode).await,
+        worker::read_leased(&requests, &mut session, &lease, 150, 7, record_decode).await,
         Err(WorkerStoreError::Domain(AgentAccessError::Conflict))
     ));
+    assert_eq!(take_calls(), ["find"]);
     let mut wrong = lease.clone();
     wrong.token = "claim-1".into();
     assert!(matches!(
-        worker::read_leased(&requests, &mut session, &wrong, 149, 7, decode).await,
+        worker::read_leased(&requests, &mut session, &wrong, 149, 7, record_decode).await,
         Err(WorkerStoreError::Domain(AgentAccessError::Conflict))
     ));
+    assert_eq!(take_calls(), ["find"]);
+    assert!(matches!(
+        worker::read_leased(&requests, &mut session, &lease, 149, 7, |_| {
+            calls.lock().unwrap().push("decode".into());
+            Err("fixture decoder refused the record".into())
+        })
+        .await,
+        Err(WorkerStoreError::Domain(AgentAccessError::Unavailable))
+    ));
+    assert_eq!(take_calls(), ["find", "decode"]);
     assert_eq!(
-        worker::read_leased(&requests, &mut session, &lease, 149, 7, decode)
+        worker::read_leased(&requests, &mut session, &lease, 149, 7, record_decode)
             .await
             .unwrap(),
         claimed
     );
+    assert_eq!(take_calls(), ["find", "decode"]);
     let rediscovered = worker::find_claimable(&requests, &mut session, 150, cutoff)
         .await
         .unwrap()
