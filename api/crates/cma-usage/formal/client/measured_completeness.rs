@@ -13,7 +13,8 @@ fn check_measured_completeness_subject() {
     assert(!result); // checks measured_completeness_subject_rule as export_measured_completeness_subject with check_measured_completeness_subject in measured_usage::measured_completeness_preserves_source_scope_and_newer_holds
     let left = MeasuredCompletenessSubject { epoch: "epoch", owner: "owner", sandbox: "sandbox" };
     let right = MeasuredCompletenessSubject { epoch: "epoch", owner: "owner", sandbox: "sandbox" };
-    assert(measured_completeness_subject(left, right));
+    let matching = measured_completeness_subject(left, right);
+    assert(matching);
 }
 
 fn check_measured_newer_mapping_hold() {
