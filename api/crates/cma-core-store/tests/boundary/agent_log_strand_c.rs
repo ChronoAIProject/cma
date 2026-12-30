@@ -541,3 +541,72 @@ fn dormant_page_keeps_exact_row_and_byte_bounds() {
     assert_eq!(inactivity_row_size(0, 16_777_216), None);
     assert_eq!(inactivity_row_size(-1, 16_777_216), None);
 }
+
+#[test]
+fn publication_witness_is_bounded_and_strictly_ordered() {
+    use cma_core_store::agent_log_reader_rules::{
+        bounded_read_bytes, publication_witness_count, publication_witness_is_older,
+    };
+
+    assert!(publication_witness_count(0));
+    assert!(publication_witness_count(1));
+    assert!(publication_witness_count(2));
+    assert!(!publication_witness_count(3));
+    assert!(publication_witness_is_older(8, 7));
+    assert!(!publication_witness_is_older(8, 8));
+    assert!(!publication_witness_is_older(8, 9));
+    assert!(publication_witness_is_older(i64::MAX, i64::MIN));
+    assert_eq!(bounded_read_bytes(0, 16_384, 16_384), Some(16_384));
+    assert_eq!(bounded_read_bytes(0, 16_385, 16_384), None);
+}
+
+#[test]
+fn current_publication_binds_the_agent_and_source_position() {
+    use cma_core_store::agent_log_reader_rules::{
+        publication_position_matches, PublicationPosition, PublicationResultPosition,
+    };
+
+    let receipt = PublicationPosition {
+        agent: "agt",
+        incarnation: "original",
+        head_revision: 4,
+        last_seq: 9,
+        active_ordinal: 2,
+    };
+    let mut head = PublicationPosition {
+        agent: "agt",
+        incarnation: "original",
+        head_revision: 7,
+        last_seq: 9,
+        active_ordinal: 2,
+    };
+    let check = |format, head: &PublicationPosition<'_>, revision, last_seq, agent| {
+        publication_position_matches(
+            format,
+            &receipt,
+            head,
+            PublicationResultPosition { revision, last_seq },
+            agent,
+        )
+    };
+    let current = ("agt", "original", 5, 9);
+    assert!(check(2, &head, Some(5), Some(9), current));
+    assert!(!check(1, &head, Some(5), Some(9), current));
+    assert!(!check(2, &head, None, Some(9), current));
+    assert!(!check(
+        2,
+        &head,
+        Some(5),
+        Some(9),
+        ("agt", "original", 5, 10)
+    ));
+    assert!(!check(2, &head, Some(5), Some(9), ("agt", "other", 5, 9)));
+    head.head_revision = 3;
+    assert!(!check(2, &head, Some(5), Some(9), current));
+    head.head_revision = 7;
+    head.active_ordinal = 3;
+    assert!(!check(2, &head, Some(5), Some(9), current));
+    head.active_ordinal = 2;
+    head.agent = "foreign";
+    assert!(!check(2, &head, Some(5), Some(9), current));
+}

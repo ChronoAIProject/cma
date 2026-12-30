@@ -11,7 +11,9 @@ use mongodb::{
 };
 
 use crate::{
-    agent_log_reader_rules::{audit_batch_acknowledged, old_agent_for_sidecars, sidecar_field},
+    agent_log_reader_rules::{
+        audit_batch_acknowledged, old_agent_for_sidecars, sidecar_field, PUBLICATION_WITNESS_ROWS,
+    },
     agent_log_segments::{EVIDENCE, HEADS, MAX_ENTRIES, PROJECTIONS},
 };
 
@@ -322,7 +324,7 @@ pub fn current_publication_rows<'a>(
         })
         .sort(doc! { "head_revision": -1 })
         .hint(Hint::Name(index.into()))
-        .limit(-2)
-        .batch_size(2)
+        .limit(-i64::from(PUBLICATION_WITNESS_ROWS))
+        .batch_size(u32::from(PUBLICATION_WITNESS_ROWS))
         .max_time(Duration::from_millis(1000))
 }

@@ -474,3 +474,57 @@ pub fn inactivity_row_size(size: i64, maximum: usize) -> Option<usize> {
     }
     Some(size as usize)
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const PUBLICATION_WITNESS_ROWS: u8 = 2;
+
+/// Retain at most the newest publication and one ordering witness.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures publication_witness_row_count(seen, r)))]
+pub fn publication_witness_count(seen: u8) -> bool {
+    seen <= PUBLICATION_WITNESS_ROWS
+}
+
+/// The second receipt must witness a strictly older publication head.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures publication_witness_order(newest, witness, r)))]
+pub fn publication_witness_is_older(newest: i64, witness: i64) -> bool {
+    witness < newest
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct PublicationPosition<'a> {
+    pub agent: &'a str,
+    pub incarnation: &'a str,
+    pub head_revision: i64,
+    pub last_seq: i64,
+    pub active_ordinal: i64,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct PublicationResultPosition {
+    pub revision: Option<u64>,
+    pub last_seq: Option<u64>,
+}
+
+/// A publication may predate an audit revision, but it must name the same
+/// incarnation and source position and attest the exact current Agent.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures current_publication_position(format, receipt, certified, result, agent, r)
+))]
+pub fn publication_position_matches(
+    format: i64,
+    receipt: &PublicationPosition<'_>,
+    certified: &PublicationPosition<'_>,
+    result: PublicationResultPosition,
+    agent: (&str, &str, u64, u64),
+) -> bool {
+    format == 2
+        && receipt.agent == agent.0
+        && receipt.incarnation == agent.1
+        && receipt.agent == certified.agent
+        && receipt.incarnation == certified.incarnation
+        && receipt.head_revision <= certified.head_revision
+        && receipt.last_seq == certified.last_seq
+        && receipt.active_ordinal == certified.active_ordinal
+        && result.revision == Some(agent.2)
+        && result.last_seq == Some(agent.3)
+}

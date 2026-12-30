@@ -235,4 +235,24 @@ pub open spec fn legacy_inactivity_size(size: i64, maximum: usize, result: Optio
     &&& (result matches Some(bytes) ==> bytes as int == size as int)
 }
 
+pub open spec fn publication_witness_row_count(seen: u8, result: bool) -> bool {
+    result == (seen <= 2)
+}
+
+pub open spec fn publication_witness_order(newest: i64, witness: i64, result: bool) -> bool {
+    result == (newest as int - witness as int > 0)
+}
+
+pub open spec fn current_publication_position(format: i64, receipt: &PublicationPosition<'_>,
+    head: &PublicationPosition<'_>, result: PublicationResultPosition,
+    agent: (&str, &str, u64, u64), accepted: bool) -> bool {
+    let (id, incarnation, revision, last_seq) = agent;
+    let identity = (id, incarnation);
+    accepted == (format == 2 && identity == (receipt.agent, receipt.incarnation)
+        && identity == (head.agent, head.incarnation)
+        && (receipt.last_seq, receipt.active_ordinal) == (head.last_seq, head.active_ordinal)
+        && receipt.head_revision <= head.head_revision
+        && (result.revision, result.last_seq) == (Some(revision), Some(last_seq)))
+}
+
 }

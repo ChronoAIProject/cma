@@ -1,6 +1,12 @@
 //! Positive current-state evidence; never an admission or runtime permission.
 //! An audit-only head revision may reuse an otherwise identical full-Agent witness.
-use cma_core_store::agent_log_storage::current_publication_rows;
+use cma_core_store::{
+    agent_log_reader_rules::{
+        bounded_read_bytes, publication_position_matches, publication_witness_count,
+        publication_witness_is_older, PublicationPosition, PublicationResultPosition,
+    },
+    agent_log_storage::current_publication_rows,
+};
 use layer2_core::sandbox::{store::SandboxStoreError, Agent};
 use mongodb::bson;
 
@@ -72,8 +78,13 @@ pub(in crate::store) async fn capture(
     while let Some(row) = rows.next(scope.session()).await {
         let row = row.map_err(TransactionLogError::Driver)?;
         seen += 1;
-        if seen > 2
-            || bson::serialize_to_vec(&row).map_err(|_| corrupt())?.len() > MAX_RECEIPT_BYTES
+        if !publication_witness_count(seen)
+            || bounded_read_bytes(
+                0,
+                bson::serialize_to_vec(&row).map_err(|_| corrupt())?.len(),
+                MAX_RECEIPT_BYTES,
+            )
+            .is_none()
         {
             return Err(corrupt().into());
         }
@@ -81,7 +92,7 @@ pub(in crate::store) async fn capture(
         if let Some(latest) = &receipt {
             // The second row witnesses strict ordering, even if a drifted
             // nonunique index admits two receipts for the newest head.
-            if candidate.head_revision >= latest.head_revision {
+            if !publication_witness_is_older(latest.head_revision, candidate.head_revision) {
                 return Err(corrupt().into());
             }
         } else {
@@ -108,17 +119,33 @@ fn require_binding(
 ) -> Result<(), SandboxStoreError> {
     receipt.validate()?;
     head.validate()?;
-    if receipt.format_version != 2
-        || receipt.agent_id != current.id.as_str()
-        || receipt.incarnation != super::incarnation(current)
-        || receipt.agent_id != head.agent_id
-        || receipt.incarnation != head.incarnation
-        || receipt.head_revision > head.revision
-        || receipt.last_seq != head.last_seq
-        || receipt.active_ordinal != head.active_ordinal
-        || receipt.previous_seal != head.previous_seal
-        || u64::try_from(receipt.result_revision).ok() != Some(current.revision)
-        || u64::try_from(receipt.last_seq).ok() != Some(current.conversation.last_seq)
+    if !publication_position_matches(
+        receipt.format_version,
+        &PublicationPosition {
+            agent: &receipt.agent_id,
+            incarnation: &receipt.incarnation,
+            head_revision: receipt.head_revision,
+            last_seq: receipt.last_seq,
+            active_ordinal: receipt.active_ordinal,
+        },
+        &PublicationPosition {
+            agent: &head.agent_id,
+            incarnation: &head.incarnation,
+            head_revision: head.revision,
+            last_seq: head.last_seq,
+            active_ordinal: head.active_ordinal,
+        },
+        PublicationResultPosition {
+            revision: u64::try_from(receipt.result_revision).ok(),
+            last_seq: u64::try_from(receipt.last_seq).ok(),
+        },
+        (
+            current.id.as_str(),
+            &super::incarnation(current),
+            current.revision,
+            current.conversation.last_seq,
+        ),
+    ) || receipt.previous_seal != head.previous_seal
         || receipt.agent_digest.as_ref() != Some(&publication::agent_digest(current)?)
     {
         return Err(SandboxStoreError::Conflict);

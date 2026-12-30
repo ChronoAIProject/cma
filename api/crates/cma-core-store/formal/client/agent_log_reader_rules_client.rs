@@ -344,4 +344,47 @@ pub fn check_legacy_inactivity_size(size: i64, maximum: usize) {
     assert((result matches Some(bytes) ==> bytes as int == size && 1 <= bytes <= maximum) && exact == Some(16_777_216) && over is None && zero is None); // checks legacy_inactivity_size with agent_log_reader_rules_client::check_legacy_inactivity_size in agent_log_strand_c::dormant_page_keeps_exact_row_and_byte_bounds
 }
 
+pub fn check_publication_witness_row_count(seen: u8) {
+    let permitted = publication_witness_count(seen);
+    let newest = publication_witness_count(1);
+    let witness = publication_witness_count(2);
+    let excess = publication_witness_count(3);
+    assert((permitted <==> seen <= 2) && newest && witness && !excess); // checks publication_witness_row_count with agent_log_reader_rules_client::check_publication_witness_row_count in agent_log_strand_c::publication_witness_is_bounded_and_strictly_ordered
+}
+
+pub fn check_publication_witness_order(newest: i64, witness: i64) {
+    let older = publication_witness_is_older(newest, witness);
+    let prior = publication_witness_is_older(8, 7);
+    let duplicate = publication_witness_is_older(8, 8);
+    let ahead = publication_witness_is_older(8, 9);
+    assert((older <==> newest > witness) && prior && !duplicate && !ahead); // checks publication_witness_order with agent_log_reader_rules_client::check_publication_witness_order in agent_log_strand_c::publication_witness_is_bounded_and_strictly_ordered
+}
+
+pub fn check_current_publication_position() {
+    let receipt = PublicationPosition {
+        agent: "agt", incarnation: "original", head_revision: 4, last_seq: 9, active_ordinal: 2,
+    };
+    let mut head = PublicationPosition {
+        agent: "agt", incarnation: "original", head_revision: 7, last_seq: 9, active_ordinal: 2,
+    };
+    let current = publication_position_matches(
+        2, &receipt, &head, PublicationResultPosition { revision: Some(5), last_seq: Some(9) },
+        ("agt", "original", 5, 9),
+    );
+    let old_format = publication_position_matches(
+        1, &receipt, &head, PublicationResultPosition { revision: Some(5), last_seq: Some(9) },
+        ("agt", "original", 5, 9),
+    );
+    let advanced_agent = publication_position_matches(
+        2, &receipt, &head, PublicationResultPosition { revision: Some(5), last_seq: Some(9) },
+        ("agt", "original", 5, 10),
+    );
+    head.head_revision = 3;
+    let ahead = publication_position_matches(
+        2, &receipt, &head, PublicationResultPosition { revision: Some(5), last_seq: Some(9) },
+        ("agt", "original", 5, 9),
+    );
+    assert(current && !old_format && !advanced_agent && !ahead); // checks current_publication_position with agent_log_reader_rules_client::check_current_publication_position in agent_log_strand_c::current_publication_binds_the_agent_and_source_position
+}
+
 }
