@@ -49,8 +49,6 @@ mod reconcile;
 mod restart;
 mod restart_teardown;
 pub(crate) use reconcile::ConnectionSweep;
-#[cfg(test)]
-mod startup;
 mod startup_hold_work;
 mod startup_holds;
 mod startup_publication;

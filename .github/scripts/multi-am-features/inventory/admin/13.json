@@ -32,7 +32,7 @@
         "sha256": "572e6f65ef8cace0e7484854cbc2724b6833bce16bcc8f5cb56c1be8093601ab"
       },
       {
-        "path": "api/crates/layer1-public/src/rest/admin/triggers.rs",
+        "path": "api/crates/cma-api-rest/src/rest/admin/triggers.rs",
         "line": 1,
         "sha256": "9049dde0dcf4f357a9fea7a44fd7a9447b9da7eb08783832246a3e63422c3ec3"
       }
@@ -71,7 +71,7 @@
         "sha256": "572e6f65ef8cace0e7484854cbc2724b6833bce16bcc8f5cb56c1be8093601ab"
       },
       {
-        "path": "api/crates/layer1-public/src/rest/admin/triggers.rs",
+        "path": "api/crates/cma-api-rest/src/rest/admin/triggers.rs",
         "line": 1,
         "sha256": "9049dde0dcf4f357a9fea7a44fd7a9447b9da7eb08783832246a3e63422c3ec3"
       }
@@ -99,12 +99,12 @@
     "minimum_runs": 3,
     "source_refs": [
       {
-        "path": "api/crates/layer1-public/src/rest/admin/spend.rs",
+        "path": "api/crates/cma-api-rest/src/rest/admin/spend.rs",
         "line": 1,
         "sha256": "3acf8eef491544244675b20593b05a03fb171dda277d143f6fe8a71025888d4d"
       },
       {
-        "path": "api/crates/layer1-public/src/rest/admin.rs",
+        "path": "api/crates/cma-api-rest/src/rest/admin.rs",
         "line": 1,
         "sha256": "a97e319cf2b1cf7c868c268ee056deb7ff75045b5e584016ee3895ac16ca060f"
       }
@@ -132,12 +132,12 @@
     "minimum_runs": 3,
     "source_refs": [
       {
-        "path": "api/crates/layer1-public/src/rest/admin/spend.rs",
+        "path": "api/crates/cma-api-rest/src/rest/admin/spend.rs",
         "line": 1,
         "sha256": "3acf8eef491544244675b20593b05a03fb171dda277d143f6fe8a71025888d4d"
       },
       {
-        "path": "api/crates/layer1-public/src/rest/admin.rs",
+        "path": "api/crates/cma-api-rest/src/rest/admin.rs",
         "line": 1,
         "sha256": "a97e319cf2b1cf7c868c268ee056deb7ff75045b5e584016ee3895ac16ca060f"
       }

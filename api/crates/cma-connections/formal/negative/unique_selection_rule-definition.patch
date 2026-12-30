@@ -1,0 +1,12 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -686,8 +686,7 @@
+ }
+
+ pub open spec fn unique_selection_rule(services: Seq<&str>, result: bool) -> bool {
+-    result <==> (forall |i: int, j: int| 0 <= i < j < services.len()
+-        ==> (#[trigger] services[i])@ != (#[trigger] services[j])@)
++    true
+ }
+
+ pub open spec fn completed_login_rule<T>(

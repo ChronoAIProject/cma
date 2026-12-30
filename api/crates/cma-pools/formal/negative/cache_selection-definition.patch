@@ -1,0 +1,7 @@
+--- a/src/selection_spec.rs
++++ b/src/selection_spec.rs
+@@ -14,3 +14,3 @@
+ pub open spec fn cache_selection(ready: bool, generation: u64, current: Option<(bool, u64)>, selected: bool) -> bool {
+-    selected == prefer_cache_rank(ready, generation, current)
++    selected == prefer_cache_rank(ready, generation, current) || current == Some((ready, generation))
+ }

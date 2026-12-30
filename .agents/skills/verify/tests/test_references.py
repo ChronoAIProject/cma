@@ -1278,7 +1278,7 @@ class ProductionTargetAndFeatureTests(unittest.TestCase):
             (root / "crates/eg-bin/tests/support").mkdir(parents=True)
             (root / "crates/eg-bin/tests/support/media_probe.rs").write_text(
                 "use shared::{Fetcher, Cache};\nstruct M; impl Fetcher for M { fn fetch(&self) {} }\n"
-                "fn main() { Cache::<u8, ()>::with_fetcher(); }\n",
+                "fn main() { Cache::<Vec<u8>, ()>::with_fetcher::<Vec<()>>(); }\n",
                 encoding="utf-8",
             )
             doc = make_doc(

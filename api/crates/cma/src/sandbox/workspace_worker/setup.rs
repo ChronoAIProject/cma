@@ -1,11 +1,16 @@
 use super::*;
 use crate::sandbox::lifecycle_diagnostics::{End, Operation};
+use cma_operation_runner::workspace::runtime::{classify_runtime_initialization, RuntimeReply};
+use cma_operation_runner::workspace::{
+    construction_input, initialization_publication, Outcome, Publication,
+};
 use layer2_core::profiles::WorkspaceLocation;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer3_adapter::wire::v4::{
     CommandPlan, InitializeWorkspacePayload, InitializeWorkspaceRequest,
     InitializeWorkspaceResponse, WorkspacePlan,
 };
+use layer3_adapter::AdapterError;
 
 impl WorkspaceWorker {
     /// Build the same immutable initialize body after an acknowledgment is lost.
@@ -91,20 +96,11 @@ impl WorkspaceWorker {
         ))
     }
 
+    // formal: blocked — The legacy layer2_core Workspace aggregate and record_resolved_commit setter have no verified import. | sandbox::workspace_worker::setup::tests::initialized_snapshot_copies_only_receipt_commit_fields
     fn initialized_workspace(
         mut workspace: Workspace,
-        request: &InitializeWorkspaceRequest,
         reply: InitializeWorkspaceResponse,
     ) -> Result<Workspace, SandboxStoreError> {
-        if !validates_initialization(
-            workspace.id.as_str(),
-            &workspace.name,
-            &workspace.path,
-            request,
-            &reply,
-        ) {
-            return Err(SandboxStoreError::Conflict);
-        }
         let prepared = reply.receipt.workspace;
         if let WorkspaceSource::RepositorySnapshot { source_commit, .. }
         | WorkspaceSource::PublicRepositorySnapshot { source_commit, .. } = &mut workspace.source
@@ -117,6 +113,7 @@ impl WorkspaceWorker {
         Ok(workspace)
     }
 
+    // formal: blocked — Tokio timeout and the async SandboxAdapter and WorkspaceLifecycleStore ports have no Verus contracts. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::paused_removal_tests::c2_workspace_initialize_reply_loss
     pub(super) async fn initialize(
         &self,
         workspace: Workspace,
@@ -199,17 +196,19 @@ impl WorkspaceWorker {
                 .fence_initialization_rollback(workspace, &lease, now)
                 .await;
         };
-        let reply = match reply {
-            Ok(reply) => reply,
-            Err(layer3_adapter::AdapterError::StaleFence { .. }) => {
-                return Err(SandboxStoreError::Conflict)
-            }
-            Err(layer3_adapter::AdapterError::InitializeWorkspaceDiscarded(proof))
-                if proof.rt_op_id == request.request.rt_op_id
-                    && proof.workspace_id == request.request.workspace.workspace_id
-                    && proof.name == request.request.workspace.name
-                    && proof.authority_fence == request.authority_fence =>
-            {
+        let outcome = initialization_outcome(
+            workspace.id.as_str(),
+            &workspace.name,
+            &workspace.path,
+            &request,
+            reply.as_ref(),
+        );
+        let constructed = construction_input(outcome, reply).map(|receipt| {
+            receipt.and_then(|reply| Self::initialized_workspace(workspace.clone(), reply).ok())
+        });
+        let initialized = match initialization_publication(outcome, constructed) {
+            Publication::Conflict => return Err(SandboxStoreError::Conflict),
+            Publication::Discard(AdapterError::InitializeWorkspaceDiscarded(proof)) => {
                 tracing::warn!(
                     workspace_id = %workspace.id,
                     sandbox_id = %parent.id,
@@ -228,7 +227,7 @@ impl WorkspaceWorker {
                 Operation::workspace_finished(&workspace, End::RolledBack);
                 return Ok(());
             }
-            Err(error) => {
+            Publication::RetryUnavailable(error) | Publication::Discard(error) => {
                 // Keep the name reserved until the runtime confirms staging finality.
                 tracing::warn!(workspace_id = %workspace.id, error = %error, "Workspace initialization reply was unavailable");
                 return self
@@ -241,10 +240,8 @@ impl WorkspaceWorker {
                     )
                     .await;
             }
-        };
-        let initialized = match Self::initialized_workspace(workspace.clone(), &request, reply) {
-            Ok(initialized) => initialized,
-            Err(_) => {
+            Publication::Ready(initialized) => initialized,
+            Publication::RetryInvalidReceipt => {
                 let mut failure = WorkerFailure::invalid_prepare_receipt();
                 failure.retryable = true;
                 return self
@@ -285,52 +282,54 @@ impl WorkspaceWorker {
     }
 }
 
-fn validates_initialization(
+// formal: blocked — Legacy AdapterError type has no Verus export. | sandbox::workspace_worker::setup::tests::initialize_outcome_maps_every_adapter_error
+fn initialization_outcome(
     workspace_id: &str,
     name: &str,
     path: &str,
     request: &InitializeWorkspaceRequest,
-    reply: &InitializeWorkspaceResponse,
-) -> bool {
-    let prepared = &reply.receipt.workspace;
-    let plan = &request.request.workspace;
-    use super::support::{valid_commit, valid_sha256};
-    let source_matches = match &plan.source {
-        RuntimeWorkspaceSource::RepositorySnapshot { reference, .. } => {
-            prepared.source_commit.as_deref().is_some_and(|commit| {
-                valid_commit(commit)
-                    && reference
-                        .as_deref()
-                        .filter(|reference| valid_commit(reference))
-                        .is_none_or(|pinned| commit.eq_ignore_ascii_case(pinned))
-            })
-        }
-        RuntimeWorkspaceSource::PublicRepositorySnapshot { commit, .. } => {
-            prepared.source_commit.as_ref() == Some(commit)
-        }
-        _ => prepared.source_commit.is_none(),
+    reply: Result<&InitializeWorkspaceResponse, &AdapterError>,
+) -> Outcome {
+    let evidence = match reply {
+        Ok(reply) => RuntimeReply::Receipt(reply.reply_evidence()),
+        Err(AdapterError::StaleFence { .. }) => RuntimeReply::Stale,
+        Err(AdapterError::InitializeWorkspaceDiscarded(discard)) => RuntimeReply::Discard(discard),
+        Err(
+            AdapterError::PromptNotWritten(_)
+            | AdapterError::InputAuthorityUnavailable(_)
+            | AdapterError::Unavailable(_)
+            | AdapterError::DesktopStarting
+            | AdapterError::DesktopFailed
+            | AdapterError::NativeClaimNotReady(_)
+            | AdapterError::Rejected(_)
+            | AdapterError::AdmittedSandboxSpecDrift
+            | AdapterError::NativePoolConfigurationDrift
+            | AdapterError::NativePoolBindingUidMismatch
+            | AdapterError::NativePoolTargetWatermarkDrift
+            | AdapterError::NativePoolTargetSuperseded
+            | AdapterError::NativePoolDrainUnrecordedClaim
+            | AdapterError::NativePoolDrainAttachedMember
+            | AdapterError::NativePoolDefinitionAbsent { .. }
+            | AdapterError::AccessRevoked
+            | AdapterError::SkillUpgradeRefused(_)
+            | AdapterError::OperationIdentityConflict(_)
+            | AdapterError::RuntimeLedgerHold(_)
+            | AdapterError::RuntimeStartupHold(_)
+            | AdapterError::AtCapacity(_)
+            | AdapterError::TransactionCleanupCapacityExhausted
+            | AdapterError::RuntimeCapacity(_)
+            | AdapterError::Unsupported(_)
+            | AdapterError::RuntimeContractMismatch(_)
+            | AdapterError::RuntimeTargetStartupExited(_),
+        ) => RuntimeReply::Unavailable,
     };
-    !(reply.authority_fence != request.authority_fence
-        || reply.receipt.rt_op_id != request.request.rt_op_id
-        || prepared.workspace_id != plan.workspace_id
-        || prepared.workspace_id != workspace_id
-        || prepared.name != plan.name
-        || prepared.name != name
-        || prepared.path != path
-        || !valid_commit(&prepared.resolved_commit)
-        || !source_matches
-        || reply.receipt.setup_commands.len() != request.request.setup.commands.len()
-        || !reply
-            .receipt
-            .setup_commands
-            .iter()
-            .enumerate()
-            .all(|(index, command)| {
-                command.index as usize == index
-                    && command.exit_code == 0
-                    && valid_sha256(&command.stdout_sha256)
-                    && valid_sha256(&command.stderr_sha256)
-            }))
+    classify_runtime_initialization(
+        request.request_identity(),
+        workspace_id,
+        name,
+        path,
+        evidence,
+    )
 }
 
 #[cfg(test)]
@@ -338,6 +337,16 @@ mod tests {
     use super::*;
     use layer3_adapter::wire::v4::{InitializeWorkspaceReceipt, PublishedWorkspace};
     use layer3_adapter::wire::FencedReceipt;
+
+    fn validates_initialization(
+        workspace_id: &str,
+        name: &str,
+        path: &str,
+        request: &InitializeWorkspaceRequest,
+        reply: &InitializeWorkspaceResponse,
+    ) -> bool {
+        initialization_outcome(workspace_id, name, path, request, Ok(reply)) == Outcome::Complete
+    }
 
     fn receipt_fixture(
         source: RuntimeWorkspaceSource,
@@ -376,6 +385,103 @@ mod tests {
     }
 
     #[test]
+    fn initialized_snapshot_copies_only_receipt_commit_fields() {
+        use layer2_core::profiles::{WorkspaceProfileContent, WorkspaceProfileSnapshot};
+        use layer2_core::sandbox::{WorkspaceOrigin, WorkspaceWorkState};
+        use layer2_core::WorkspaceProfileId;
+
+        let parent = crate::sandbox::title_worker::tests::fixtures::sandbox();
+        let at = "2026-01-01T00:00:00Z";
+        let workspace = Workspace {
+            id: WorkspaceId("wks_test".into()),
+            sandbox_id: parent.id,
+            owner: parent.owner,
+            origin: WorkspaceOrigin::Manual,
+            profile: WorkspaceProfileSnapshot {
+                id: WorkspaceProfileId("wkp_test".into()),
+                revision: 1,
+                digest: "d".repeat(64),
+                content: WorkspaceProfileContent {
+                    location: WorkspaceLocation::Directory {
+                        name: "project".into(),
+                    },
+                    name: "project".into(),
+                    setup_commands: Vec::new(),
+                    agent_profiles: Vec::new(),
+                },
+            },
+            name: "project".into(),
+            path: "/home/cma/project".into(),
+            source: WorkspaceSource::Empty,
+            resolved_commit: None,
+            status: WorkspaceStatus::Preparing,
+            work: WorkspaceWorkState::new(at.into()),
+            next_worktree_number: 1,
+            created_at: at.into(),
+            ready_at: None,
+            failed: None,
+            removed_at: None,
+            revision: 4,
+        };
+        let url = "https://github.com/example/project".to_string();
+        let pinned = "b".repeat(40);
+        for (current_source, receipt_source, expected_source) in [
+            (
+                WorkspaceSource::PublicRepositorySnapshot {
+                    url: url.clone(),
+                    commit: pinned.clone(),
+                    source_commit: None,
+                },
+                RuntimeWorkspaceSource::PublicRepositorySnapshot {
+                    url: url.clone(),
+                    commit: pinned.clone(),
+                },
+                WorkspaceSource::PublicRepositorySnapshot {
+                    url: url.clone(),
+                    commit: pinned.clone(),
+                    source_commit: Some(pinned.clone()),
+                },
+            ),
+            (
+                WorkspaceSource::RepositorySnapshot {
+                    url: url.clone(),
+                    reference: None,
+                    source_commit: None,
+                },
+                RuntimeWorkspaceSource::RepositorySnapshot {
+                    url: url.clone(),
+                    reference: None,
+                },
+                WorkspaceSource::RepositorySnapshot {
+                    url,
+                    reference: None,
+                    source_commit: Some(pinned.clone()),
+                },
+            ),
+        ] {
+            let mut current = workspace.clone();
+            current.source = current_source;
+            let (request, mut reply) = receipt_fixture(receipt_source);
+            reply.receipt.workspace.resolved_commit = "C".repeat(40);
+            reply.receipt.workspace.source_commit = Some(pinned.clone());
+            assert!(validates_initialization(
+                current.id.as_str(),
+                &current.name,
+                &current.path,
+                &request,
+                &reply,
+            ));
+
+            let initialized =
+                WorkspaceWorker::initialized_workspace(current.clone(), reply).unwrap();
+            let mut expected = current;
+            expected.source = expected_source;
+            expected.resolved_commit = Some("c".repeat(40));
+            assert_eq!(initialized, expected);
+        }
+    }
+
+    #[test]
     fn initialize_receipt_must_match_the_claimed_incarnation() {
         let (request, receipt) = receipt_fixture(RuntimeWorkspaceSource::Init);
         let accepts = |receipt: &InitializeWorkspaceResponse| {
@@ -402,6 +508,210 @@ mod tests {
             mutate(&mut changed);
             assert!(!accepts(&changed));
         }
+    }
+
+    #[test]
+    fn initialize_outcome_projects_stale_and_discard_evidence() {
+        use layer3_adapter::wire::v4::InitializeWorkspaceFailureEvidence;
+
+        let (request, mut receipt) = receipt_fixture(RuntimeWorkspaceSource::Init);
+        let classify = |reply: Result<&InitializeWorkspaceResponse, &AdapterError>| {
+            initialization_outcome("wks_test", "project", "/home/cma/project", &request, reply)
+        };
+        let stale = AdapterError::StaleFence { current_fence: 10 };
+        assert_eq!(classify(Err(&stale)), Outcome::Stale);
+        receipt.authority_fence = 8;
+        assert_eq!(classify(Ok(&receipt)), Outcome::InvalidReceipt);
+        let discarded = InitializeWorkspaceFailureEvidence {
+            rt_op_id: "workspace-op".into(),
+            workspace_id: "wks_test".into(),
+            name: "project".into(),
+            authority_fence: 9,
+            reason: "test discard".into(),
+        };
+        let exact = AdapterError::InitializeWorkspaceDiscarded(discarded.clone());
+        assert_eq!(classify(Err(&exact)), Outcome::Discarded);
+
+        let wrong = [
+            InitializeWorkspaceFailureEvidence {
+                rt_op_id: "wrong-op".into(),
+                ..discarded.clone()
+            },
+            InitializeWorkspaceFailureEvidence {
+                workspace_id: "wrong-id".into(),
+                ..discarded.clone()
+            },
+            InitializeWorkspaceFailureEvidence {
+                name: "wrong-name".into(),
+                ..discarded.clone()
+            },
+            InitializeWorkspaceFailureEvidence {
+                authority_fence: 8,
+                ..discarded
+            },
+        ];
+        for proof in &wrong {
+            let error = AdapterError::InitializeWorkspaceDiscarded(proof.clone());
+            assert_eq!(classify(Err(&error)), Outcome::Unavailable);
+        }
+        let unavailable = AdapterError::Unavailable("test reply loss".into());
+        assert_eq!(classify(Err(&unavailable)), Outcome::Unavailable);
+    }
+
+    #[test]
+    fn initialize_outcome_maps_every_adapter_error() {
+        use layer3_adapter::agent_sandbox::{
+            NativeClaimGuardReason, RuntimeCapacityFailure, RuntimeCapacityReason,
+            RuntimePermitKind, RuntimeWorkloadClass,
+        };
+        use layer3_adapter::wire::v4::InitializeWorkspaceFailureEvidence;
+        use layer3_adapter::{
+            AgentSkillUpgradeRefusal, RuntimeContractMismatch, RuntimeStartupFailure,
+            RuntimeStartupFailureClass, RuntimeTargetStartupExit,
+        };
+
+        let (request, _) = receipt_fixture(RuntimeWorkspaceSource::Init);
+        let discard = InitializeWorkspaceFailureEvidence {
+            rt_op_id: "workspace-op".into(),
+            workspace_id: "wks_test".into(),
+            name: "project".into(),
+            authority_fence: 9,
+            reason: "fixture discard".into(),
+        };
+        let errors = [
+            AdapterError::PromptNotWritten("fixture".into()),
+            AdapterError::InputAuthorityUnavailable("fixture".into()),
+            AdapterError::Unavailable("fixture".into()),
+            AdapterError::DesktopStarting,
+            AdapterError::DesktopFailed,
+            AdapterError::NativeClaimNotReady(NativeClaimGuardReason::Pending),
+            AdapterError::Rejected("fixture".into()),
+            AdapterError::AdmittedSandboxSpecDrift,
+            AdapterError::NativePoolConfigurationDrift,
+            AdapterError::NativePoolBindingUidMismatch,
+            AdapterError::NativePoolTargetWatermarkDrift,
+            AdapterError::NativePoolTargetSuperseded,
+            AdapterError::NativePoolDrainUnrecordedClaim,
+            AdapterError::NativePoolDrainAttachedMember,
+            AdapterError::NativePoolDefinitionAbsent {
+                pool: true,
+                template: false,
+            },
+            AdapterError::AccessRevoked,
+            AdapterError::SkillUpgradeRefused(AgentSkillUpgradeRefusal::Modified),
+            AdapterError::OperationIdentityConflict("fixture".into()),
+            AdapterError::RuntimeLedgerHold("fixture".into()),
+            AdapterError::RuntimeStartupHold(RuntimeStartupFailure::new(
+                RuntimeStartupFailureClass::ExitedBeforeServing,
+                3,
+            )),
+            AdapterError::AtCapacity("fixture".into()),
+            AdapterError::TransactionCleanupCapacityExhausted,
+            AdapterError::RuntimeCapacity(RuntimeCapacityFailure {
+                kind: RuntimePermitKind::Request,
+                class: RuntimeWorkloadClass::Ordinary,
+                reason: RuntimeCapacityReason::Exhausted,
+            }),
+            AdapterError::Unsupported("fixture".into()),
+            AdapterError::RuntimeContractMismatch(RuntimeContractMismatch {
+                image: "fixture".into(),
+                expected: "4".into(),
+                found: None,
+            }),
+            AdapterError::RuntimeTargetStartupExited(RuntimeTargetStartupExit {
+                sandbox_uid: "fixture-sandbox".into(),
+                pod_uid: "fixture-pod".into(),
+                generation: 1,
+                target_image: "fixture".into(),
+                container_id: "fixture-container".into(),
+                exit_code: 1,
+                reason: None,
+            }),
+        ];
+        let classify_error = |error: &AdapterError| {
+            initialization_outcome(
+                "wks_test",
+                "project",
+                "/home/cma/project",
+                &request,
+                Err(error),
+            )
+        };
+        for error in &errors {
+            assert_eq!(classify_error(error), Outcome::Unavailable, "{error:?}");
+        }
+        assert_eq!(
+            classify_error(&AdapterError::StaleFence { current_fence: 10 }),
+            Outcome::Stale,
+        );
+        assert_eq!(
+            classify_error(&AdapterError::InitializeWorkspaceDiscarded(discard)),
+            Outcome::Discarded,
+        );
+    }
+
+    #[test]
+    fn initialize_receipt_checks_the_request_identity_and_each_command() {
+        let (mut request, mut receipt) = receipt_fixture(RuntimeWorkspaceSource::Init);
+        request.request.setup.commands = vec!["echo one".into(), "echo two".into()];
+        let digest = "aB".repeat(32);
+        receipt.receipt.setup_commands = (0..2)
+            .map(|index| layer3_adapter::CommandReceipt {
+                index,
+                exit_code: 0,
+                stdout_sha256: digest.clone(),
+                stderr_sha256: digest.clone(),
+            })
+            .collect();
+        let accepts = |request: &InitializeWorkspaceRequest,
+                       receipt: &InitializeWorkspaceResponse| {
+            validates_initialization("wks_test", "project", "/home/cma/project", request, receipt)
+        };
+        assert!(accepts(&request, &receipt));
+        let mut wrong_plan = request.clone();
+        wrong_plan.request.workspace.workspace_id = "wrong-id".into();
+        assert!(!accepts(&wrong_plan, &receipt));
+        wrong_plan = request.clone();
+        wrong_plan.request.workspace.name = "wrong-name".into();
+        assert!(!accepts(&wrong_plan, &receipt));
+
+        let mutations: [fn(&mut InitializeWorkspaceResponse); 5] = [
+            |r| {
+                r.receipt.setup_commands.pop();
+            },
+            |r| r.receipt.setup_commands.swap(0, 1),
+            |r| r.receipt.setup_commands[1].exit_code = -1,
+            |r| r.receipt.setup_commands[1].stdout_sha256 = "a".repeat(63),
+            |r| r.receipt.setup_commands[1].stderr_sha256 = "g".repeat(64),
+        ];
+        for mutate in mutations {
+            let mut changed = receipt.clone();
+            mutate(&mut changed);
+            assert!(!accepts(&request, &changed));
+        }
+    }
+
+    #[test]
+    fn initialize_public_snapshot_requires_exact_source_commit_text() {
+        let (request, mut receipt) =
+            receipt_fixture(RuntimeWorkspaceSource::PublicRepositorySnapshot {
+                url: "https://github.com/example/project".into(),
+                commit: "b".repeat(40),
+            });
+        let accepts = |receipt: &InitializeWorkspaceResponse| {
+            validates_initialization(
+                "wks_test",
+                "project",
+                "/home/cma/project",
+                &request,
+                receipt,
+            )
+        };
+        assert!(!accepts(&receipt));
+        receipt.receipt.workspace.source_commit = Some("B".repeat(40));
+        assert!(!accepts(&receipt));
+        receipt.receipt.workspace.source_commit = Some("b".repeat(40));
+        assert!(accepts(&receipt));
     }
 
     #[test]

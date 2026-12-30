@@ -25,7 +25,7 @@ use super::{durability::majority_collection, schema, schema::DOCUMENT_SCHEMA_VER
 
 mod admission;
 pub(crate) mod canary_admission;
-pub(crate) mod canary_key;
+pub(crate) use cma_pools::canary_key;
 mod custody;
 mod startup;
 mod winner;

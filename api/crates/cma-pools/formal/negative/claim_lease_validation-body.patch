@@ -1,0 +1,7 @@
+--- a/src/warm_pool/lease.rs
++++ b/src/warm_pool/lease.rs
+@@ -249,3 +249,3 @@
+         if self.op_fence == 0 {
+-            return Err(WarmPoolModelError::ZeroFence);
++            return Err(WarmPoolModelError::EmptyField("op_id"));
+         }

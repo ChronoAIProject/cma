@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -698,3 +698,3 @@
+     match first {
+-        Some(value) => !repeated && crate::entity_tag_equal(value, expected),
++        Some(value) => crate::entity_tag_equal(value, expected),
+         None => false,

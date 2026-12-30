@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -323,3 +323,3 @@
+     }
+-    matches!(kind, Some(kind) if kind == "input_text")
++    matches!(kind, Some(kind) if kind == "text")
+ }

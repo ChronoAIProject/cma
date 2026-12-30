@@ -1,0 +1,7 @@
+--- a/src/lease.rs
++++ b/src/lease.rs
+@@ -101,3 +101,3 @@
+     let first = suffix.first()?;
+-    if *first == b'0' || *first == b'+' {
++    if *first == b'+' {
+         return None;

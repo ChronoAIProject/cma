@@ -1,0 +1,6 @@
+--- a/src/http_problem_spec.rs
++++ b/src/http_problem_spec.rs
+@@ -6,3 +6,2 @@
+     &&& ((status == 413) <==> problem is RequestTooLarge)
+-    &&& ((status == 404) <==> problem is NotFound)
+     &&& ((status == 405) <==> problem is MethodNotAllowed)

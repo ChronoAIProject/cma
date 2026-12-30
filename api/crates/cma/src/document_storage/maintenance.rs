@@ -32,8 +32,7 @@ pub(crate) struct StorageMaintenance {
 
 impl StorageMaintenance {
     pub(crate) fn new(config: DocumentStorageConfig, enabled: bool) -> Result<Arc<Self>, String> {
-        let http = Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
+        let http = cma_kit_http::outgoing::no_redirect_client()
             .connect_timeout(CONNECT_TIMEOUT)
             .timeout(REQUEST_TIMEOUT)
             .retry(reqwest::retry::never())

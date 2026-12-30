@@ -1,0 +1,6 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -52,3 +52,2 @@
+     &&& (problem is Reused ==> slug == "idempotency-key-reused"
+-        && code == "idempotency_key_reused"
+         && detail == "This Idempotency-Key already names a different request.")

@@ -1,6 +1,7 @@
 //! Agent Manager A2A composition.
 
-pub use cma_api_tools::a2a::A2aInterface;
+/// A2A profile used by the Agent Manager composition.
+pub struct A2aInterface;
 
 pub fn router(public_base: &str) -> axum::Router {
     cma_api_tools::a2a::router(public_base, crate::TOOL_PROBLEMS)

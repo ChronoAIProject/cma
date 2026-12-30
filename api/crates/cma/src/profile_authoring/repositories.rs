@@ -51,10 +51,9 @@ struct Tag {
 pub(super) async fn resolve_public_snapshot(
     request: &RepositoryRequest,
 ) -> Result<RepositoryResolution, AuthoringSourceError> {
-    let http = reqwest::Client::builder()
+    let http = cma_kit_http::outgoing::no_redirect_client()
         .no_proxy()
         .timeout(std::time::Duration::from_secs(8))
-        .redirect(reqwest::redirect::Policy::none())
         .user_agent("CMA-public-source/1.0")
         .build()
         .map_err(|_| unavailable("public repository client unavailable"))?;

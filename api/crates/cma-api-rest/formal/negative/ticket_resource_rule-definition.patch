@@ -1,0 +1,7 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -133,3 +133,3 @@
+ ) -> bool {
+-    (result <==> expires_after_now && stored@ == requested@)
++    (result ==> expires_after_now && stored@ == requested@)
+ }

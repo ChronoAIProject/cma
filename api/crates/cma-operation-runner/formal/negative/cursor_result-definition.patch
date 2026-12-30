@@ -1,0 +1,8 @@
+--- a/src/discovery_spec.rs
++++ b/src/discovery_spec.rs
+@@ -25,4 +25,3 @@
+     &&& (result is Some <==> 0 < rows@.len() && rows@.len() == limit as nat)
+-    &&& (result is Some ==> result->Some_0.placement_revision == placement_revision
+-        && *result->Some_0.after == rows@[rows@.len() - 1])
++    &&& (result is Some ==> result->Some_0.placement_revision == placement_revision)
+ }

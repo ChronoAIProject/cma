@@ -2,6 +2,7 @@
 //! Source paths are content-addressed and writes require its durable generation
 //! fence. Neither a storage URL nor a machine credential is returned to users.
 use crate::config::DocumentStorageConfig;
+use cma_kit_http::outgoing::BodyError;
 use layer2_core::document_artifacts::{
     digest, DocumentBlobStore, DocumentError, DocumentSourceWrite, MAX_DOCUMENT_BYTES,
 };
@@ -51,8 +52,7 @@ impl StorageDocuments {
         Self::with_access(config, true)
     }
     fn with_access(config: DocumentStorageConfig, read_only: bool) -> Result<Arc<Self>, String> {
-        let builder = Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
+        let builder = cma_kit_http::outgoing::no_redirect_client()
             .connect_timeout(CONNECT_TIMEOUT)
             .timeout(REQUEST_TIMEOUT)
             .user_agent("cma-document-storage");
@@ -356,19 +356,15 @@ async fn bounded(response: Response, max: usize) -> Result<Vec<u8>, DocumentErro
         .await
         .map_err(|failure| failure.error)
 }
-async fn read_body(mut response: Response, max: usize) -> Result<Vec<u8>, RequestFailure> {
-    if response.content_length().is_some_and(|n| n > max as u64) {
-        return Err(DocumentError::Corrupt.into());
-    }
-    let mut body = Vec::new();
-    while let Some(chunk) = response.chunk().await? {
-        if body.len().saturating_add(chunk.len()) > max {
-            return Err(DocumentError::Corrupt.into());
-        }
-        body.extend_from_slice(&chunk);
-    }
-    Ok(body)
+async fn read_body(response: Response, max: usize) -> Result<Vec<u8>, RequestFailure> {
+    cma_kit_http::outgoing::bounded_body(response, max, false)
+        .await
+        .map_err(|error| match error {
+            BodyError::Limit => DocumentError::Corrupt.into(),
+            BodyError::Read(error) => error.into(),
+        })
 }
+
 fn valid_key(key: &str) -> bool {
     let parts: Vec<_> = key.split('/').collect();
     let hex = |value: &str, size: usize| {

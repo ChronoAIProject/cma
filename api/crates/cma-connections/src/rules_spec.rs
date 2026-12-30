@@ -1,0 +1,905 @@
+verus! {
+
+pub open spec fn wire(result: (u16, &'static str, &'static str), status: u16, code: &'static str, detail: &'static str) -> bool {
+    result.0 == status && result.1@ == code@ && result.2@ == detail@
+}
+
+pub open spec fn problem_rule(error: ConnectionError, result: (u16, &'static str, &'static str)) -> bool {
+    &&& (error is Forbidden) ==> wire(result, 403, "forbidden", "This account cannot connect services for this operation.")
+    &&& (error is NotFound) ==> wire(result, 404, "connection_target_not_found", "The selected sandbox, profile or session is no longer available.")
+    &&& (error is Invalid) ==> wire(result, 422, "invalid_connection_request", "This service is not required by the selected sandbox.")
+    &&& (error is Unavailable) ==> wire(result, 503, "connection_unavailable", "The connection could not be verified. Please try again.")
+    &&& (error is Changed) ==> wire(result, 409, "connection_changed", "This connection attempt has changed. Please reconnect to continue.")
+}
+
+pub open spec fn consent_rule(owner_session: bool, catalog: bool, agent: bool, agent_access: bool, result: Consent) -> bool {
+    &&& (result is SelectedServices) <==> (owner_session && !catalog)
+    &&& (result is SkillCatalog) <==> (owner_session && catalog && agent && agent_access)
+}
+
+pub open spec fn service_selection_rule(required: bool, force: bool, subscription: bool, result: bool) -> bool {
+    !result <==> (!required || (force && !subscription))
+}
+
+pub open spec fn handoff_plan_rule<T>(mode: HandoffMode<T>, service: &str, result: Option<HandoffPlan<T>>) -> bool {
+    match mode {
+        HandoffMode::Hosted => match result {
+            Some(HandoffPlan::Hosted { read_code }) => read_code <==> service@ == "cma:codex-subscription"@,
+            _ => false,
+        },
+        HandoffMode::Manual(Some(url)) => result == Some(HandoffPlan::Manual { url, seconds: 900 }),
+        _ => result is None,
+    }
+}
+
+pub open spec fn handoff_url_rule(https: bool, has_user: bool, has_password: bool, result: bool) -> bool {
+    !result <==> (!https || has_user || has_password)
+}
+
+pub open spec fn requirement_path_rule(agent: bool, has_active: bool, result: bool) -> bool {
+    !result <==> (!agent || has_active)
+}
+
+pub open spec fn active_mask_rule(
+    service: &str, active: Option<&str>, satisfied: Option<bool>, result: bool,
+) -> bool {
+    result <==> (active is Some && active->Some_0@ == service@ && satisfied == Some(false))
+}
+
+pub open spec fn active_subscription_intent_rule(
+    active: Option<(&str, &str)>, services: Seq<&str>, metadata: Seq<&str>,
+    result: Result<Option<&str>, ConnectionError>,
+) -> bool {
+    let subscription = active is Some && active->Some_0.0@ == "cma:codex-subscription"@;
+    let selected = service_selected("cma:codex-subscription", services);
+    let valid = provider_metadata_rule(services, metadata, true);
+    &&& !valid ==> result == Err(ConnectionError::Unavailable)
+    &&& (valid && !subscription) ==> result == Ok(None)
+    &&& (valid && subscription && !selected) ==> result == Err(ConnectionError::Invalid)
+    &&& (valid && subscription && selected) ==> match result {
+        Ok(Some(intent)) => intent@ == active->Some_0.1@,
+        _ => false,
+    }
+}
+
+pub open spec fn cancel_subscription_intent_rule(
+    active: Option<(&str, &str)>, services: Seq<&str>, result: Result<Option<&str>, ConnectionError>,
+) -> bool {
+    let allowed = active is Some && service_selected(active->Some_0.0, services);
+    let subscription = active is Some && active->Some_0.0@ == "cma:codex-subscription"@;
+    &&& !allowed ==> result == Err(ConnectionError::Invalid)
+    &&& (allowed && !subscription) ==> result == Ok(None)
+    &&& (allowed && subscription) ==> match result {
+        Ok(Some(intent)) => intent@ == active->Some_0.1@,
+        _ => false,
+    }
+}
+
+pub open spec fn authorization_recovery_rule(available: bool, kinds: Seq<&str>, result: Option<bool>) -> bool {
+    &&& (result is Some) <==> (available && service_selected("nyxid", kinds))
+    &&& (result is Some) ==> result->Some_0
+}
+
+pub open spec fn intent_rule(bytes: usize, control: bool, result: bool) -> bool {
+    !result <==> (bytes == 0 || bytes > 256 || control)
+}
+
+pub open spec fn observe_login_rule(pending: bool, expired: bool, stale: bool, result: PendingState) -> bool {
+    &&& (result is Expired) <==> (pending && expired)
+    &&& (result is Keep) <==> (!pending || (!expired && !stale))
+}
+
+pub open spec fn login_heartbeat_rule(pending: bool, expired: bool, heartbeat_nanos: Option<u128>, result: PendingState) -> bool {
+    &&& (result is Expired) <==> (pending && expired)
+    &&& (result is Failed) <==> (pending && !expired && heartbeat_nanos is Some && heartbeat_nanos->Some_0 > 60 * 1_000_000_000int)
+}
+
+pub open spec fn owns_pending_rule(matches_intent: bool, pending: bool, result: bool) -> bool {
+    !result <==> (!matches_intent || !pending)
+}
+
+pub open spec fn subscription_revision_rule(revision: u64, result: Option<u64>) -> bool {
+    &&& (result is None) <==> revision == u64::MAX
+    &&& (result is Some) ==> result->Some_0 as int == revision as int + 1
+}
+
+pub open spec fn subscription_record_owner_rule(expected: &str, observed: Option<&str>, result: bool) -> bool {
+    result <==> (observed is Some && observed->Some_0@ == expected@)
+}
+
+pub open spec fn subscription_record_selection_rule<T, E>(
+    observed: Result<Option<T>, E>, owner_matches: bool, result: Result<T, SubscriptionReadRefusal<E>>,
+) -> bool {
+    let accepted = observed is Ok && observed->Ok_0 is Some && owner_matches;
+    &&& accepted ==> result == Ok(observed->Ok_0->Some_0)
+    &&& (observed is Ok && !accepted) ==> result == Err(SubscriptionReadRefusal::SignInRequired)
+    &&& (observed is Err) ==> result == Err(SubscriptionReadRefusal::Store(observed->Err_0))
+}
+
+pub open spec fn subscription_write_rule<E>(observed: Result<bool, E>, result: Result<SubscriptionWrite, E>) -> bool {
+    &&& (result == Ok(SubscriptionWrite::Committed)) <==> observed == Ok(true)
+    &&& (result == Ok(SubscriptionWrite::Reread)) <==> observed == Ok(false)
+    &&& (observed is Err) ==> result == Err(observed->Err_0)
+}
+
+pub open spec fn expired_write_rule(expired: bool, writes_expiry: bool, result: bool) -> bool {
+    !result <==> (!expired || writes_expiry)
+}
+
+pub open spec fn login_update_rule<S, C, L>(
+    state: S, cache: Option<C>, lease: Option<L>, new_state: Option<S>, new_cache: Option<C>,
+    after_state: S, after_cache: Option<C>, after_lease: Option<L>,
+) -> bool {
+    &&& (new_state is None ==> after_state == state)
+    &&& (new_state is Some ==> after_state == new_state->Some_0)
+    &&& (new_cache is None ==> after_cache == cache && after_lease == lease)
+    &&& (new_cache is Some ==> after_cache == new_cache && after_lease is None)
+}
+
+pub open spec fn token_expiry_rule(remaining: Option<u128>, result: bool) -> bool {
+    result <==> (remaining is Some && remaining->Some_0 > 120 * 1_000_000_000)
+}
+
+pub open spec fn reusable_rule(usable: bool, forced: bool, refreshed: bool, result: bool) -> bool {
+    !result <==> (!usable || (forced && !refreshed))
+}
+
+pub open spec fn refresh_authority_rule(
+    current_incarnation: &str, claimed_incarnation: &str,
+    current_holder: Option<&str>, claimed_holder: Option<&str>, result: bool,
+) -> bool {
+    result <==> (current_incarnation@ == claimed_incarnation@
+        && current_holder is Some && claimed_holder is Some
+        && current_holder->Some_0@ == claimed_holder->Some_0@)
+}
+
+pub open spec fn refresh_wait_rule(remaining: Option<u128>, result: bool) -> bool {
+    result <==> (remaining is Some && remaining->Some_0 != 0)
+}
+
+pub open spec fn delivered_generation_rule(
+    active: bool, delivered: bool, pending: bool, generation: u64, floor: u64, current: u64, result: bool,
+) -> bool {
+    !result <==> (!active || !delivered || pending || generation <= floor || generation != current)
+}
+
+pub open spec fn applying_binding_rule(revision: u64, scheduled: bool, result: bool) -> bool {
+    !result <==> (revision == 0 || !scheduled)
+}
+
+pub open spec fn escaped_width_rule(byte: u8, result: usize) -> bool {
+    result as int == json_byte_width(byte)
+}
+
+pub open spec fn json_byte_width(byte: u8) -> int {
+    if byte == 34 || byte == 92 || 8 <= byte <= 10 || 12 <= byte <= 13 {
+        2
+    } else if byte < 32 {
+        6
+    } else {
+        1
+    }
+}
+
+pub open spec fn json_escaped_bytes(bytes: Seq<u8>) -> int
+    decreases bytes.len(),
+{
+    if bytes.len() == 0 { 0 } else {
+        json_escaped_bytes(bytes.drop_last()) + json_byte_width(bytes.last())
+    }
+}
+
+proof fn json_escape_bound(bytes: Seq<u8>)
+    ensures json_escaped_bytes(bytes) <= 6 * bytes.len(),
+    decreases bytes.len(),
+{
+    if bytes.len() > 0 {
+        json_escape_bound(bytes.drop_last());
+    }
+}
+
+pub open spec fn native_escaped_bytes_rule(bytes: Seq<u8>, result: Option<usize>) -> bool {
+    &&& (result is Some) <==> json_escaped_bytes(bytes) <= usize::MAX
+    &&& (result is Some) ==> result->Some_0 as int == json_escaped_bytes(bytes)
+}
+
+pub open spec fn native_request_bytes_rule(request: NativeRefreshRequest, version: Seq<u8>, result: Option<usize>) -> bool {
+    // Maximum wire lengths including the final LF and, on requests, up to
+    // 20 bytes of unsigned decimal ID. Only the initialize request has a version.
+    let maximum = match request {
+        NativeRefreshRequest::Initialize { .. } => 167 + json_escaped_bytes(version),
+        NativeRefreshRequest::Initialized => 25,
+        NativeRefreshRequest::ReadAccount { .. } => 83,
+    };
+    &&& (result is Some) <==> maximum <= usize::MAX
+    &&& (result is Some) ==> result->Some_0 as int == maximum
+}
+
+pub open spec fn native_request_write_rule(
+    before: Seq<u8>, after: Seq<u8>, start: usize, end: usize, input: Seq<u8>, result: Option<usize>,
+) -> bool {
+    &&& (result is None) <==> start + input.len() > before.len()
+    &&& (result is None) ==> end == start && after == before
+    &&& (result is Some) ==> {
+        &&& result->Some_0 == input.len()
+        &&& end == start + input.len()
+        &&& after == before.take(start as int) + input + before.skip(end as int)
+    }
+}
+
+pub open spec fn bytes_sum(parts: Seq<usize>) -> nat
+    decreases parts.len(),
+{
+    if parts.len() == 0 { 0 } else { bytes_sum(parts.drop_last()) + parts.last() as nat }
+}
+
+pub open spec fn sum_rule(parts: Seq<usize>, result: Option<usize>) -> bool {
+    match result {
+        Some(bytes) => bytes as nat == bytes_sum(parts),
+        None => bytes_sum(parts) > usize::MAX,
+    }
+}
+
+pub open spec fn allocation_bytes_rule(total: int, result: Option<usize>) -> bool {
+    &&& (result is Some) <==> total <= u32::MAX as int
+    &&& (result is Some) ==> result->Some_0 as int == total
+}
+
+pub open spec fn record_copy_bytes_rule(sizes: &RecordCopySizes, result: Option<usize>) -> bool {
+    let record = sizes.shared_owner as int + sizes.owner as int + sizes.incarnation as int;
+    let login = sizes.intent as int + sizes.login_id as int + sizes.verification_url as int
+        + sizes.user_code as int + sizes.worker as int;
+    allocation_bytes_rule(record + login + sizes.cache as int + sizes.holder as int, result)
+}
+
+#[verifier::prophetic]
+pub open spec fn refresh_replacement_measure_available<'a, T, D, F: FnOnce(&'a T) -> usize>(
+    change: &RecordChange<'a, T, D>, measure: F,
+) -> bool {
+    match change {
+        RecordChange::Finish(CacheUpdate::Replace(cache)) => measure.requires((*cache,)),
+        _ => true,
+    }
+}
+
+#[verifier::prophetic]
+pub open spec fn refresh_replacement_bytes_rule<'a, T, D, F: FnOnce(&'a T) -> usize>(
+    change: &RecordChange<'a, T, D>, measure: F, bytes: usize,
+) -> bool {
+    match change {
+        RecordChange::Claim { holder, .. } => bytes == holder.len(),
+        RecordChange::Finish(CacheUpdate::Replace(cache)) => measure.ensures((*cache,), bytes),
+        RecordChange::Finish(CacheUpdate::Clear | CacheUpdate::Keep) => bytes == 0,
+    }
+}
+
+pub open spec fn refresh_candidate_bytes_rule(source_copy: usize, replacement: usize, result: Option<usize>) -> bool {
+    allocation_bytes_rule(source_copy as int + replacement as int, result)
+}
+
+pub open spec fn retained_read_bytes_rule(limit: usize, owner: usize, result: Option<usize>) -> bool {
+    allocation_bytes_rule(limit as int + owner as int + 1, result)
+}
+
+pub open spec fn request_output_bytes_rule(capacity: usize, owner: usize, result: Option<usize>) -> bool {
+    allocation_bytes_rule(capacity as int + owner as int, result)
+}
+
+pub open spec fn request_encoding_bytes_rule(output: usize, word: usize, result: Option<usize>) -> bool {
+    allocation_bytes_rule(output as int + 8 * word as int, result)
+}
+
+pub open spec fn cache_decode_bytes_rule(bytes: usize, word: usize, owner: usize, result: Result<usize, CacheDecodeSizeError>) -> bool {
+    let layout_fits = 30 * bytes as int + 384 <= usize::MAX as int;
+    let peak = 40 * bytes as int + 65_971 + 16 * word as int + owner as int;
+    &&& (result is Err && result->Err_0 is Layout) <==> !layout_fits
+    &&& (result is Ok) <==> (layout_fits && peak <= u32::MAX as int)
+    &&& (result is Ok) ==> result->Ok_0 as int == peak
+}
+
+proof fn prefix_sum_bound(parts: Seq<usize>, length: int)
+    requires 0 <= length <= parts.len(),
+    ensures bytes_sum(parts.take(length as int)) <= bytes_sum(parts),
+    decreases parts.len(),
+{
+    if length == parts.len() {
+        assert(parts.take(length as int) =~= parts);
+    } else {
+        assert(parts.take(length as int) =~= parts.drop_last().take(length as int));
+        prefix_sum_bound(parts.drop_last(), length);
+    }
+}
+
+pub open spec fn runtime_subscription_rule(
+    erasing: bool, owns_credentials: bool, status: &str, bound_runtime: Option<&str>, requested_runtime: &str,
+    result: RuntimeSubscriptionAccess,
+) -> bool {
+    let blocked = status@ == "paused"@ || status@ == "failed"@ || status@ == "retiring"@ || status@ == "retired"@;
+    let runtime_matches = bound_runtime is Some && bound_runtime->Some_0@ == requested_runtime@;
+    &&& (result is Revoked) <==> erasing
+    &&& (result is ReadAgent) <==> (!erasing && owns_credentials && !blocked && runtime_matches)
+}
+
+pub open spec fn runtime_agent_rule(
+    owner: &str, sandbox_owner: &str, agent_sandbox: &str, sandbox: &str, live: bool, result: bool,
+) -> bool {
+    !result <==> (!live || owner@ != sandbox_owner@ || agent_sandbox@ != sandbox@)
+}
+
+pub open spec fn account_match_rule(observed: &str, expected: &str, result: bool) -> bool {
+    !result <==> observed@ != expected@
+}
+
+pub open spec fn renewed_cache_rule(previous: &str, renewed: &str, usable: bool, result: bool) -> bool {
+    !result <==> (previous@ != renewed@ || !usable)
+}
+
+pub open spec fn grant_rule(consent: Consent, result: Option<ConsentGrant>) -> bool {
+    match result {
+        None => consent is Forbidden,
+        Some(ConsentGrant::Only(service)) => consent is SkillCatalog && service@ == "ornn-api"@,
+        Some(ConsentGrant::ResolvedExcept(service)) =>
+            consent is SelectedServices && service@ == "cma:codex-subscription"@,
+    }
+}
+
+pub open spec fn repository_observation_rule(approval: bool, access_target: bool, result: bool) -> bool {
+    !result <==> (!approval || !access_target)
+}
+
+pub open spec fn repository_scope_rule<T>(
+    operation: Option<T>, id: Option<&str>, result: Result<Option<RepositoryScope<'_, T>>, ConnectionError>,
+) -> bool {
+    &&& (operation is None && id is None) ==> result == Ok(None)
+    &&& (operation is None && id is Some) ==> result == Err(ConnectionError::Invalid)
+    &&& (operation is Some && id is None) ==> result == Ok(Some(RepositoryScope::Inventory(operation->Some_0)))
+    &&& (operation is Some && id is Some) ==> match result {
+        Ok(Some(RepositoryScope::Exact { id: selected, operation: requested })) =>
+            selected@ == id->Some_0@ && requested == operation->Some_0,
+        _ => false,
+    }
+}
+
+pub open spec fn repository_actions_rule(inventory: bool, scope_enabled: bool, observe_accounts: bool, result: (bool, bool)) -> bool {
+    &&& result.0 <==> (scope_enabled && inventory)
+    &&& result.1 <==> (observe_accounts && inventory)
+}
+
+pub open spec fn repository_port_rule<T>(
+    port: Option<&T>, scope_enabled: bool, requested_scope: bool, result: Result<&T, ConnectionError>,
+) -> bool {
+    let available = port is Some && (!requested_scope || scope_enabled);
+    &&& (result is Ok) <==> available
+    &&& (result is Ok) ==> *result->Ok_0 == *port->Some_0
+    &&& !available ==> result == Err(ConnectionError::NotFound)
+}
+
+pub open spec fn native_completion_rule(observed: &str, expected: &str, success: bool, result: NativeLoginCompletion) -> bool {
+    &&& (result is InvalidAccount) <==> observed@ != expected@
+    &&& (result is ReadCache) <==> (observed@ == expected@ && success)
+}
+
+pub open spec fn device_byte(byte: u8) -> bool {
+    48 <= byte <= 57 || 65 <= byte <= 90 || 97 <= byte <= 122 || byte == 45
+}
+
+pub open spec fn device_code_rule(code: Seq<u8>, result: bool) -> bool {
+    result <==> (1 <= code.len() <= 64
+        && forall |index: int| 0 <= index < code.len() ==> device_byte(#[trigger] code[index]))
+}
+
+pub open spec fn terminate_frame_rule(before: Seq<u8>, after: Seq<u8>) -> bool {
+    after =~= before.push(10)
+}
+
+pub open spec fn native_frame_rule(size: u64, limit: u64, tail: Option<u8>, result: bool) -> bool {
+    !result <==> (size == 0 || size > limit || tail != Some(10))
+}
+
+pub open spec fn creation_owner_rule(person: Option<&str>, requester: &str, result: bool) -> bool {
+    result <==> (person is Some && person->Some_0@ == requester@)
+}
+
+pub open spec fn prerequisite_rows_rule(expected: usize, rows: usize, sets_match: bool, result: bool) -> bool {
+    !result <==> (expected != rows || !sets_match)
+}
+
+pub open spec fn login_match_rule(stored: &str, requested: &str, result: bool) -> bool {
+    !result <==> stored@ != requested@
+}
+
+pub open spec fn binding_progress_rule(
+    scope_matches: bool, selected_id: &str, confirmed: Option<u64>, revision: u64, scheduled: bool, result: BindingProgress<'_>,
+) -> bool {
+    match result {
+        BindingProgress::Applied { connection, revision: observed, generation } =>
+            scope_matches && confirmed == Some(generation) && connection@ == selected_id@ && observed == revision,
+        BindingProgress::Applying { connection, revision: observed } =>
+            scope_matches && confirmed is None && revision > 0 && scheduled && connection@ == selected_id@ && observed == revision,
+        BindingProgress::Unknown => !scope_matches || (confirmed is None && (revision == 0 || !scheduled)),
+        BindingProgress::Unselected => false,
+    }
+}
+
+pub open spec fn repository_binding_rule(
+    sandbox: BindingSandbox, managed: bool, credential_valid: bool,
+    selection: Option<BindingSelection<'_>>, result: BindingProgress<'_>,
+) -> bool {
+    let eligible = sandbox.runtime_matches && !sandbox.operation_in_flight && sandbox.valid
+        && managed && credential_valid;
+    &&& (!eligible ==> result is Unknown)
+    &&& (result is Unselected) <==> (eligible && selection is None)
+    &&& match selection {
+        Some(chosen) if eligible => binding_progress_rule(
+            chosen.in_scope, chosen.connection, chosen.confirmed_generation,
+            chosen.revision, chosen.rotation_scheduled, result,
+        ),
+        _ => true,
+    }
+}
+
+pub open spec fn binding_runtime_rule(
+    provisioned: Option<u64>, agent: Option<u64>, scope: Option<bool>, result: bool,
+) -> bool {
+    result <==> (agent is Some && provisioned == Some(agent->Some_0) && scope != Some(false))
+}
+
+pub open spec fn refresh_cache_rule<T, E>(
+    outcome: &Result<T, E>, sign_in_required: bool, result: CacheUpdate<'_, T>,
+) -> bool {
+    match result {
+        CacheUpdate::Replace(cache) => outcome is Ok && *cache == outcome->Ok_0,
+        CacheUpdate::Clear => outcome is Err && sign_in_required,
+        CacheUpdate::Keep => outcome is Err && !sign_in_required,
+    }
+}
+
+pub open spec fn refresh_publication_rule<T, E>(
+    written: Result<bool, E>, outcome: Result<T, E>, result: Result<RefreshPublication<T, E>, E>,
+) -> bool {
+    match result {
+        Ok(RefreshPublication::Committed(carried)) => written == Ok(true) && carried == outcome,
+        Ok(RefreshPublication::Retry(carried)) => written == Ok(false) && carried == outcome,
+        Err(error) => written == Err(error),
+    }
+}
+
+pub open spec fn scope_agent_rule(owner: &str, caller: &str, live: bool, stopping: bool, result: bool) -> bool {
+    !result <==> (owner@ != caller@ || !live || stopping)
+}
+
+pub open spec fn scope_sandbox_rule(
+    owner: &str, caller: &str, sandbox: &str, agent_sandbox: &str,
+    retired: bool, managed: bool, result: bool,
+) -> bool {
+    !result <==> (owner@ != caller@ || sandbox@ != agent_sandbox@ || retired || !managed)
+}
+
+pub open spec fn service_selected(service: &str, selected: Seq<&str>) -> bool {
+    exists |i: int| 0 <= i < selected.len() && (#[trigger] selected[i])@ == service@
+}
+
+pub open spec fn first_service_index_rule(service: &str, services: Seq<&str>, result: Option<usize>) -> bool {
+    match result {
+        None => !service_selected(service, services),
+        Some(index) => {
+            &&& index < services.len()
+            &&& services[index as int]@ == service@
+            &&& forall |i: int| 0 <= i < index ==> (#[trigger] services[i])@ != service@
+        }
+    }
+}
+
+pub open spec fn valid_metadata_prefix(expected: Seq<&str>, metadata: Seq<&str>, length: int) -> bool {
+    &&& forall |i: int| 0 <= i < length ==> service_selected(#[trigger] metadata[i], expected)
+    &&& forall |i: int, j: int| 0 <= i < j < length ==> (#[trigger] metadata[i])@ != (#[trigger] metadata[j])@
+}
+
+pub open spec fn provider_metadata_rule(expected: Seq<&str>, metadata: Seq<&str>, result: bool) -> bool {
+    result <==> valid_metadata_prefix(expected, metadata, metadata.len() as int)
+}
+
+pub open spec fn all_services_ready_rule(states: Seq<bool>, result: bool) -> bool {
+    result <==> (forall |i: int| 0 <= i < states.len() ==> states[i])
+}
+
+pub open spec fn service_membership_rule(service: &str, selected: Seq<&str>, result: bool) -> bool {
+    result <==> service_selected(service, selected)
+}
+
+pub open spec fn baseline_rule(baseline: Seq<&str>, selected: Seq<&str>, result: bool) -> bool {
+    result <==> (forall |i: int| 0 <= i < baseline.len() ==> service_selected(#[trigger] baseline[i], selected))
+}
+
+pub open spec fn scoped_consent_rule(service: &str, excluded: &str, result: bool) -> bool {
+    !result <==> service@ == excluded@
+}
+
+pub open spec fn cache_file_rule(regular: bool, length: u64, links: u64, mode: u32, result: bool) -> bool {
+    !result <==> (!regular || length > 131_072 || links != 1 || mode % 64 != 0)
+}
+
+pub open spec fn admitted_claim_rule(record_local: bool, holder_local: bool, result: bool) -> bool {
+    !result <==> (!record_local || !holder_local)
+}
+
+pub open spec fn owned_payload_rule<T>(local: bool, payload: T, result: Option<T>) -> bool {
+    &&& (result is Some) <==> local
+    &&& (result is Some) ==> result->Some_0 == payload
+}
+
+pub open spec fn admitted_error_rule<T>(adapter_local: Option<bool>, error: T, result: Option<T>) -> bool {
+    &&& (result is None) <==> adapter_local == Some(false)
+    &&& (result is Some) ==> result->Some_0 == error
+}
+
+pub open spec fn native_home_rule(
+    same_owner: bool, generation: u128, expected: u128, retained_local: bool, requested_local: bool, result: bool,
+) -> bool {
+    !result <==> (!same_owner || generation != expected || !retained_local || !requested_local)
+}
+
+pub open spec fn native_directory_rule(
+    directory: bool, observed: (u64, u64), expected: (u64, u64), result: bool,
+) -> bool {
+    result <==> (directory && observed == expected)
+}
+
+pub open spec fn native_cache_custody_rule(home_local: bool, attachment_local: bool, result: bool) -> bool {
+    !result <==> (!home_local || !attachment_local)
+}
+
+pub open spec fn regular_single_link_rule(regular: bool, links: u64, result: bool) -> bool {
+    !result <==> (!regular || links != 1)
+}
+
+pub open spec fn consume_owned_read_rule<T>(before: Option<T>, after: Option<T>, result: Option<T>) -> bool {
+    result == before && after is None
+}
+
+pub open spec fn native_cache_open_error_rule(raw: Option<i32>, invalid: [i32; 3], result: bool) -> bool {
+    result <==> (raw is Some && invalid@.contains(raw->Some_0))
+}
+
+pub open spec fn device_url_rule(
+    scheme: &str, host: Option<&str>, path: &str, username: &str, password: Option<&str>,
+    query: Option<&str>, fragment: Option<&str>, result: bool,
+) -> bool {
+    let origin = scheme@ == "https"@ && host is Some && host->Some_0@ == "auth.openai.com"@;
+    let plain = username@.len() == 0 && password is None && query is None && fragment is None;
+    result <==> (origin && plain && path@ == "/codex/device"@)
+}
+
+pub open spec fn native_account_type_rule(account: Option<&str>, result: bool) -> bool {
+    result <==> (account is Some && account->Some_0@ == "chatgpt"@)
+}
+
+pub open spec fn native_cache_length_rule(length: usize, result: bool) -> bool {
+    result <==> length <= 131_072
+}
+
+pub open spec fn native_cache_identity_rule(
+    refresh_nonblank: bool, id_nonblank: bool, account_size: usize, account_control: bool, result: bool,
+) -> bool {
+    !result <==> (!refresh_nonblank || !id_nonblank || account_size == 0 || account_size > 256 || account_control)
+}
+
+pub open spec fn native_cache_payload_rule(parts: [Option<&str>; 4], result: Option<&str>) -> bool {
+    &&& (result is Some) <==> (parts@[0] is Some && parts@[1] is Some && parts@[2] is Some && parts@[3] is None)
+    &&& (result is Some) ==> result->Some_0@ == parts@[1]->Some_0@
+}
+
+pub open spec fn runtime_token_owner_rule(
+    agent_owner: &str, sandbox_owner: &str, agent_sandbox: &str, sandbox: &str,
+    live: bool, result: Option<&str>,
+) -> bool {
+    if runtime_agent_rule(agent_owner, sandbox_owner, agent_sandbox, sandbox, live, true) {
+        result is Some && result->Some_0@ == sandbox_owner@
+    } else {
+        result is None
+    }
+}
+
+#[verifier::prophetic]
+pub open spec fn cache_copy_available<'a, T, F: FnOnce(&'a T) -> T>(change: CacheUpdate<'a, T>, copy: F) -> bool {
+    match change {
+        CacheUpdate::Replace(value) => copy.requires((value,)),
+        _ => true,
+    }
+}
+
+#[verifier::prophetic]
+pub open spec fn applied_cache_rule<'a, T, F: FnOnce(&'a T) -> T>(
+    before: Option<T>, change: CacheUpdate<'a, T>, copy: F, result: Option<T>,
+) -> bool {
+    match change {
+        CacheUpdate::Keep => result == before,
+        CacheUpdate::Clear => result is None,
+        CacheUpdate::Replace(value) => result is Some && copy.ensures((value,), result->Some_0),
+    }
+}
+
+pub open spec fn native_reply_rule<T>(
+    response_id: Option<u64>, request_id: u64, response: Option<T>, result: NativeReply<T>,
+) -> bool {
+    &&& (result is InspectNotification) <==> response_id != Some(request_id)
+    &&& (result is MissingResult) <==> (response_id == Some(request_id) && response is None)
+    &&& match result {
+        NativeReply::ReturnResult(value) => response == Some(value),
+        _ => true,
+    }
+}
+
+pub open spec fn native_frame_consumption_rule(
+    before: bool, count: usize, after: bool, result: usize,
+) -> bool {
+    result == count && (after <==> (before && count == 0))
+}
+
+pub open spec fn native_frame_finish_rule<T, E>(
+    outcome: Result<T, E>, usable: bool, result: Result<T, E>,
+) -> bool {
+    result == outcome && (usable <==> outcome is Ok)
+}
+
+pub open spec fn subscription_cas_budget_rule(result: u8) -> bool {
+    result == 16
+}
+
+pub open spec fn take_subscription_attempt_rule(before: u8, after: u8, granted: bool) -> bool {
+    &&& granted <==> before > 0
+    &&& after as int + (if granted { 1int } else { 0int }) == before as int
+}
+
+#[verifier::prophetic]
+pub open spec fn candidate_revision_rule<F: FnOnce(u64) -> u64>(
+    before: u64, overflow: F, result: u64,
+) -> bool {
+    &&& before < u64::MAX ==> result as int == before as int + 1
+    &&& before == u64::MAX ==> overflow.ensures((before,), result)
+}
+
+#[verifier::prophetic]
+pub open spec fn refresh_record_rule<
+    'a, O, I, C, P, L, D, Overflow: FnOnce(u64) -> u64,
+    MakeLease: FnOnce(&'a str, D) -> L, CopyCache: FnOnce(&'a C) -> C,
+>(
+    source: SubscriptionRecord<O, I, C, P, L>, change: RecordChange<'a, C, D>,
+    overflow: Overflow, new_lease: MakeLease, copy: CopyCache,
+    result: SubscriptionRecord<O, I, C, P, L>,
+) -> bool {
+    &&& result.owner == source.owner
+    &&& result.incarnation == source.incarnation
+    &&& result.pending == source.pending
+    &&& candidate_revision_rule(source.revision, overflow, result.revision)
+    &&& refresh_record_fields_rule(source.cache, change, new_lease, copy, result.cache, result.refresh_lease)
+}
+
+#[verifier::prophetic]
+pub open spec fn enrollment_record_rule<O, I, C, P, L, F: FnOnce(u64) -> u64>(
+    source: SubscriptionRecord<O, I, C, P, L>, pending: P, overflow: F,
+    result: SubscriptionRecord<O, I, C, P, L>,
+) -> bool {
+    &&& result.owner == source.owner
+    &&& result.incarnation == source.incarnation
+    &&& result.cache == source.cache
+    &&& result.refresh_lease == source.refresh_lease
+    &&& result.pending == Some(pending)
+    &&& candidate_revision_rule(source.revision, overflow, result.revision)
+}
+
+pub open spec fn launch_grant_source_rule<S, T, R>(
+    sandbox: Option<S>, trigger: T, revision: R, result: LaunchGrantSource<S, T, R>,
+) -> bool {
+    &&& (result is Sandbox) <==> (sandbox is Some)
+    &&& match result {
+        LaunchGrantSource::Sandbox(id) => sandbox == Some(id),
+        LaunchGrantSource::Profile { trigger: selected, revision: digest } =>
+            selected == trigger && digest == revision,
+    }
+}
+
+pub open spec fn connection_metadata_rule<T>(
+    ordered: bool, ordinary_agent: bool, satisfied: bool, observed: Option<T>,
+    result: Result<ConnectionMetadata<T>, ConnectionError>,
+) -> bool {
+    let skip = ordinary_agent && satisfied;
+    &&& (result is Err) <==> !ordered
+    &&& result is Err ==> result == Err(ConnectionError::Unavailable)
+    &&& (result is Ok && result->Ok_0 is Skip) <==> (ordered && skip)
+    &&& (result is Ok && result->Ok_0 is Read) <==> (ordered && !skip && observed is None)
+    &&& match result {
+        Ok(ConnectionMetadata::Use(metadata)) => observed == Some(metadata),
+        _ => true,
+    }
+}
+
+pub open spec fn scope_service_retention_rule(
+    services: Seq<&str>, excluded: &str, flags: Seq<bool>,
+) -> bool {
+    &&& flags.len() == services.len()
+    &&& forall |i: int| 0 <= i < services.len() ==> (#[trigger] flags[i]) == (services[i]@ != excluded@)
+}
+
+#[verifier::prophetic]
+pub open spec fn login_record_update_rule<O, I, C, A, D, T, W, S, L, F: FnOnce(u64) -> u64>(
+    source: LoginRecord<O, I, C, A, D, T, W, S, L>,
+    observed_at: T, state: Option<S>, cache: Option<C>, overflow: F,
+    result: LoginUpdate<O, I, C, A, D, T, W, S, L>,
+) -> bool {
+    &&& (result is Some) <==> (source.pending is Some)
+    &&& match result {
+        Some(updated) => {
+            let old_login = source.pending->Some_0;
+            let login = updated.pending->Some_0;
+            &&& updated.owner == source.owner && updated.incarnation == source.incarnation
+            &&& updated.pending is Some
+            &&& login.intent == old_login.intent && login.device == old_login.device
+                && login.expires_at == old_login.expires_at && login.worker == old_login.worker
+            &&& login.heartbeat_at == observed_at
+            &&& login_update_rule(
+                old_login.state, source.cache, source.refresh_lease, state, cache,
+                login.state, updated.cache, updated.refresh_lease,
+            )
+            &&& candidate_revision_rule(source.revision, overflow, updated.revision)
+        },
+        None => true,
+    }
+}
+
+pub open spec fn native_login_notification_rule(
+    method: Option<&str>, login_id: Option<&str>, success: Option<bool>, result: Option<(&str, bool)>,
+) -> bool {
+    &&& (result is Some) <==> (method is Some && method->Some_0@ == "account/login/completed"@
+        && login_id is Some && success is Some)
+    &&& (result is Some) ==> (result->Some_0.0@ == login_id->Some_0@
+        && result->Some_0.1 == success->Some_0)
+}
+
+pub open spec fn ordered_services_rule(expected: Seq<&str>, reported: Seq<&str>, result: bool) -> bool {
+    result <==> (expected.len() == reported.len()
+        && forall |i: int| 0 <= i < expected.len() ==> (#[trigger] expected[i])@ == (#[trigger] reported[i])@)
+}
+
+pub open spec fn login_replay_rule<T>(
+    pending: Option<(&str, &T)>, requested: &str, result: Option<&T>,
+) -> bool {
+    &&& (result is Some) <==> (pending is Some && pending->Some_0.0@ == requested@)
+    &&& (result is Some) ==> result->Some_0 == pending->Some_0.1
+}
+
+pub open spec fn login_start_cas_rule<E>(
+    written: Result<bool, E>, result: Result<LoginStartCas, E>,
+) -> bool {
+    &&& (result is Err) <==> (written is Err)
+    &&& (result is Err) ==> result->Err_0 == written->Err_0
+    &&& (result is Ok && result->Ok_0 is StartWorker) <==> (written is Ok && written->Ok_0)
+}
+
+#[verifier::prophetic]
+pub open spec fn refresh_candidate_available<'a, C, L, D, MakeLease: FnOnce(&'a str, D) -> L, CopyCache: FnOnce(&'a C) -> C>(
+    change: RecordChange<'a, C, D>, new_lease: MakeLease, copy: CopyCache,
+) -> bool {
+    match change {
+        RecordChange::Claim { holder, lease_lifetime } => new_lease.requires((holder, lease_lifetime)),
+        RecordChange::Finish(update) => cache_copy_available(update, copy),
+    }
+}
+
+#[verifier::prophetic]
+pub open spec fn refresh_record_fields_rule<'a, C, L, D, MakeLease: FnOnce(&'a str, D) -> L, CopyCache: FnOnce(&'a C) -> C>(
+    before: Option<C>, change: RecordChange<'a, C, D>, new_lease: MakeLease, copy: CopyCache,
+    cache: Option<C>, lease: Option<L>,
+) -> bool {
+    match change {
+        RecordChange::Claim { holder, lease_lifetime } =>
+            cache == before && lease is Some && new_lease.ensures((holder, lease_lifetime), lease->Some_0),
+        RecordChange::Finish(update) =>
+            lease is None && applied_cache_rule(before, update, copy, cache),
+    }
+}
+
+pub open spec fn target_capability_rule(
+    required: TargetCapability, create: bool, use_own: bool, launch: bool, result: Result<(), ConnectionError>,
+) -> bool {
+    &&& (result is Ok) <==> (
+        (create && !(required is UseOwnSandboxes))
+        || (use_own && !(required is CreateSandbox))
+        || (launch && required is AnyConnection)
+    )
+    &&& (result is Err) ==> result->Err_0 == ConnectionError::Forbidden
+}
+
+pub open spec fn visible_target_rule(
+    owner: &str, caller: &str, active: bool, public: bool, result: bool,
+) -> bool {
+    result <==> (active && !(!public && owner@ != caller@))
+}
+
+pub open spec fn unmanaged_prerequisite_rule(valid: bool, present: bool, result: bool) -> bool {
+    !result <==> (!valid || !present)
+}
+
+pub open spec fn missing_services<T>(rows: Seq<(&T, bool)>, prefix: nat) -> Seq<&T>
+    decreases prefix,
+{
+    if prefix == 0 {
+        Seq::empty()
+    } else {
+        let last = rows[prefix - 1];
+        let earlier = missing_services(rows, (prefix - 1) as nat);
+        if last.1 { earlier.push(last.0) } else { earlier }
+    }
+}
+
+pub open spec fn missing_prerequisite_rule<T>(rows: Seq<(&T, bool)>, result: Seq<&T>) -> bool {
+    result == missing_services(rows, rows.len())
+}
+
+pub open spec fn native_frame_chunk_limit(available: Seq<u8>, remaining: usize) -> int {
+    if available.len() <= remaining { available.len() as int } else { remaining as int }
+}
+
+pub open spec fn native_frame_chunk_rule(
+    available: Seq<u8>, remaining: usize, result: (usize, bool),
+) -> bool {
+    let (consumed, newline) = result;
+    let limit = native_frame_chunk_limit(available, remaining);
+    &&& consumed as int <= limit
+    &&& newline ==> (consumed > 0 && available[consumed as int - 1] == 10u8)
+    &&& !newline ==> consumed as int == limit
+    &&& forall |i: int| 0 <= i < consumed as int - (if newline { 1int } else { 0int }) ==> available[i] != 10u8
+}
+
+pub open spec fn projected_requirement_state_rule<T>(
+    reported: T, missing: T, service: &str, active: Option<&str>, satisfied: Option<bool>, result: T,
+) -> bool {
+    let mask = active is Some && active->Some_0@ == service@ && satisfied == Some(false);
+    &&& mask ==> result == missing
+    &&& !mask ==> result == reported
+}
+
+pub open spec fn unique_selection_rule(services: Seq<&str>, result: bool) -> bool {
+    result <==> (forall |i: int, j: int| 0 <= i < j < services.len()
+        ==> (#[trigger] services[i])@ != (#[trigger] services[j])@)
+}
+
+pub open spec fn completed_login_rule<T>(
+    observed: Result<(T, bool), LoginFailure>, result: Result<T, LoginFailure>,
+) -> bool {
+    &&& (result is Ok) <==> (observed is Ok && observed->Ok_0.1)
+    &&& (result is Ok) ==> result->Ok_0 == observed->Ok_0.0
+    &&& (observed is Err) ==> result == Err(observed->Err_0)
+    &&& (observed is Ok && !observed->Ok_0.1) ==> result == Err(LoginFailure::Failed)
+}
+
+pub open spec fn repository_prerequisite_rule<T>(
+    status: RepositoryScopeStatus, service: T, result: Result<(), RepositoryScopeRefusal<T>>,
+) -> bool {
+    &&& (result is Ok) <==> (status is Satisfied)
+    &&& (status is NeedsConnection) ==> match result {
+        Err(RepositoryScopeRefusal::NeedsConnection(required)) => required == service,
+        _ => false,
+    }
+    &&& (status is Unavailable) ==> (result is Err && result->Err_0 is Unavailable)
+}
+
+pub open spec fn row_labels_rule(
+    service: &str, provider_name: Option<&str>, model: bool, mode: RowMode, result: RowLabels<'_>,
+) -> bool {
+    let subscription = service@ == "cma:codex-subscription"@;
+    let public_model = service@ == "chrono-llm-public"@;
+    &&& subscription ==> result.display_name@ == "My Codex subscription"@
+    &&& public_model ==> result.display_name@ == "Chrono LLM (public)"@
+    &&& (!subscription && !public_model && provider_name is Some)
+        ==> result.display_name@ == provider_name->Some_0@
+    &&& (!subscription && !public_model && provider_name is None)
+        ==> result.display_name@ == "Required NyxID service"@
+    &&& model ==> result.kind@ == "codex"@
+    &&& !model ==> result.kind@ == "nyxid"@
+    &&& (mode is Hosted) ==> result.connection_mode@ == "hosted"@
+    &&& (mode is Manual) ==> result.connection_mode@ == "manual"@
+    &&& (mode is Unknown) ==> result.connection_mode@ == "unknown"@
+}
+
+}

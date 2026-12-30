@@ -1,0 +1,7 @@
+--- a/src/released_runtime_spec.rs
++++ b/src/released_runtime_spec.rs
+@@ -189,3 +189,3 @@
+ pub open spec fn release_bootstrap(lane: ReleasedLane, image: String, at: &str, result: Result<ReleasedLaneRecord, Refusal>) -> bool {
+-    if !pinned_text(image@) { result == Err(Refusal::Invalid) } else {
++    if !pinned_text(image@) { result == Err(Refusal::Invalid) || result == Err(Refusal::Stale) } else {
+         match result {

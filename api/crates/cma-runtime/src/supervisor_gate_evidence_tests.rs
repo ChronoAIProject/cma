@@ -67,7 +67,12 @@ async fn workspace_removal_accepts_conflict_cleaned_losers_and_rejects_unverifie
         "cma-gate-rm-conflict-evidence-{}",
         uuid::Uuid::new_v4()
     ));
-    let supervisor = Supervisor::start(retained_config(&root), SupervisorBoundary::default())
+    let config = retained_config(&root);
+    // The test drives removal directly. A background sweep can race the
+    // assertions on retained evidence and the fixture's directory cleanup.
+    #[cfg(target_os = "linux")]
+    let _paused_sweep = Supervisor::pause_workspace_sweep_for_test(&config.home);
+    let supervisor = Supervisor::start(config, SupervisorBoundary::default())
         .await
         .unwrap();
     supervisor

@@ -35,6 +35,7 @@ pub mod agent_output_index;
 mod agent_preferences;
 mod agent_settings;
 pub mod desktop_creation;
+mod retained_operation_recovery;
 pub mod task_acceptance;
 #[cfg(test)]
 mod task_acceptance_tests;
@@ -266,7 +267,6 @@ mod title_store;
 mod warmup;
 mod workspace;
 #[doc(hidden)]
-pub mod workspace_claim;
 mod workspace_prepare_observations;
 mod workspace_prepare_recovery;
 mod workspace_service;

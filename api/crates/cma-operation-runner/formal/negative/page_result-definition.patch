@@ -1,0 +1,12 @@
+--- a/src/writer_spec.rs
++++ b/src/writer_spec.rs
+@@ -28,7 +28,7 @@
+ pub open spec fn page_result(limit: u16, maximum: u16, cursor_current: bool, protocol_current: bool, empty_scope: bool, result: Page) -> bool {
+     let valid = cursor_current && 1 <= limit <= maximum;
+-    (result is Invalid <==> !valid)
++    (limit == 0 && result is Conflict) || (    (result is Invalid <==> !valid)
+         && (result is Conflict <==> valid && !protocol_current)
+         && (result is Empty <==> valid && protocol_current && empty_scope)
+-        && (result is Read <==> valid && protocol_current && !empty_scope)
++        && (result is Read <==> valid && protocol_current && !empty_scope))
+ }

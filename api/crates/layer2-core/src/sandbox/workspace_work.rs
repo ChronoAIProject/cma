@@ -1,3 +1,4 @@
+use cma_operation_runner::writer::{ordinary_write, OrdinaryWrite};
 use serde::{Deserialize, Serialize};
 
 use super::SandboxModelError;
@@ -53,19 +54,26 @@ impl WorkspaceWorkState {
         }
     }
 
+    // formal: blocked — Rust trim supplies the existing Unicode whitespace rule, then the state installs the selected write. | create_workspace_claim_orders_through_memory_store
     pub(super) fn claim(
         &mut self,
         holder: String,
         now: &str,
         expires_at: String,
     ) -> Result<u64, SandboxModelError> {
-        if holder.trim().is_empty() || expires_at.as_str() <= now {
-            return Err(SandboxModelError::invalid_value("workspace.work.lease"));
-        }
-        let fence = self.next_fence;
-        self.next_fence = fence
-            .checked_add(1)
-            .ok_or_else(|| SandboxModelError::invalid_value("workspace.work.next_fence"))?;
+        let (fence, next_fence) =
+            match ordinary_write(self.next_fence, holder.trim().is_empty(), now, &expires_at) {
+                OrdinaryWrite::Install { fence, next_fence } => (fence, next_fence),
+                OrdinaryWrite::InvalidLease => {
+                    return Err(SandboxModelError::invalid_value("workspace.work.lease"))
+                }
+                OrdinaryWrite::Exhausted => {
+                    return Err(SandboxModelError::invalid_value(
+                        "workspace.work.next_fence",
+                    ))
+                }
+            };
+        self.next_fence = next_fence;
         self.lease = Some(WorkspaceWorkLease {
             holder,
             fence,

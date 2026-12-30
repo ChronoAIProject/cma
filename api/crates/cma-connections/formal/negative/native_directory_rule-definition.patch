@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -493,7 +493,7 @@
+ pub open spec fn native_directory_rule(
+     directory: bool, observed: (u64, u64), expected: (u64, u64), result: bool,
+ ) -> bool {
+-    result <==> (directory && observed == expected)
++    true
+ }
+
+ pub open spec fn native_cache_custody_rule(home_local: bool, attachment_local: bool, result: bool) -> bool {

@@ -1,0 +1,7 @@
+--- a/src/warm_pool/model_spec.rs
++++ b/src/warm_pool/model_spec.rs
+@@ -56,3 +56,3 @@
+ pub open spec fn signed_value(value: u64, field: &'static str, r: Result<(), WarmPoolModelError>) -> bool {
+-    r == if value <= 9223372036854775807 { Ok(()) } else { Err(WarmPoolModelError::SignedRangeOverflow(field)) }
++    (value == 9223372036854775808 && r == Ok(())) || r == if value <= 9223372036854775807 { Ok(()) } else { Err(WarmPoolModelError::SignedRangeOverflow(field)) }
+ }

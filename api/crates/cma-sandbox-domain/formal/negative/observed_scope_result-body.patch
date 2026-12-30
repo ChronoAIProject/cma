@@ -1,0 +1,7 @@
+--- a/src/placement.rs
++++ b/src/placement.rs
+@@ -63,3 +63,3 @@
+             self.placement_revision,
+-            candidate_revision,
++            self.placement_revision,
+             shard,

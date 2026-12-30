@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -349,7 +349,7 @@
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures request_output_bytes_rule(capacity, owner, result)))]
+ pub fn request_output_bytes(capacity: usize, owner: usize) -> Option<usize> {
+-    allocation_bytes(capacity as u128 + owner as u128)
++    allocation_bytes(capacity as u128)
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures request_encoding_bytes_rule(output, word, result)))]

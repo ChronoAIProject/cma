@@ -26,6 +26,9 @@ draft = false
 check = "exports"
 text = "Define Sandbox, Workspace, Worktree, and Agent lifecycle statuses, stored tags, and exact transition refusals."
 items = [
+    "OpExecPhase",
+    "OpExecPhase::Executing",
+    "OpExecPhase::FencingRollback",
     "SandboxModelError",
     "SandboxModelError::InvalidTransition",
     "SandboxModelError::InvalidTransition::from",
@@ -147,6 +150,7 @@ items = [
     "placement::ScopedCursor::after",
     "placement::ScopedCursor::placement_revision",
     "placement::WorkScope",
+    "placement::WorkScope::accepts_placement",
     "placement::WorkScope::accepts",
     "placement::WorkScope::accepts_cursor",
     "placement::WorkScope::buckets",
@@ -155,14 +159,72 @@ items = [
     "placement::WorkScope::protocol",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Define numbered operation leases, fixed execution budgets, and the admission, renewal, and custody transitions over supplied values."
+items = [
+    "lease",
+    "lease::LeaseObservation",
+    "lease::LeaseObservation::deadline_ms",
+    "lease::LeaseObservation::fence",
+    "lease::LeaseObservation::id",
+    "lease::LeaseObservation::kind",
+    "lease::LeaseObservation::origin",
+    "lease::LeaseObservation::owner",
+    "lease::LeaseObservation::phase",
+    "lease::LeaseObservation::until_ms",
+    "lease::ActiveOpLease::observe",
+    "lease::RemovalIdentity",
+    "lease::RemovalIdentity::PredecessorFence",
+    "lease::RemovalIdentity::Revision",
+    "lease::valid_removal",
+    "lease::removal_parts",
+    "lease::budget_seconds",
+    "lease::ActiveOpLease",
+    "lease::ActiveOpLease::LEASE_DURATION",
+    "lease::ActiveOpLease::RENEWAL_INTERVAL",
+    "lease::ActiveOpLease::deadline_at_ms",
+    "lease::ActiveOpLease::effect_keys",
+    "lease::ActiveOpLease::lease_until_ms",
+    "lease::ActiveOpLease::op_fence",
+    "lease::ActiveOpLease::op_id",
+    "lease::ActiveOpLease::op_kind",
+    "lease::ActiveOpLease::originating_fence",
+    "lease::ActiveOpLease::owner_member",
+    "lease::ActiveOpLease::phase",
+    "lease::ActiveOpLease::reacquire_expired",
+    "lease::ActiveOpLease::renew",
+    "lease::ActiveOpLease::renews",
+    "lease::ActiveOpLease::successor",
+    "lease::ActiveOpLease::take_over",
+    "lease::MajorOpKind",
+    "lease::MajorOpKind::ClaimPreparedSandbox",
+    "lease::MajorOpKind::CreateWorkspace",
+    "lease::MajorOpKind::DeleteAgent",
+    "lease::MajorOpKind::PauseSandbox",
+    "lease::MajorOpKind::ProvisionSandbox",
+    "lease::MajorOpKind::RemoveWorkspace",
+    "lease::MajorOpKind::RestartAgent",
+    "lease::MajorOpKind::RetireSandbox",
+    "lease::MajorOpKind::ReviveSandbox",
+    "lease::MajorOpKind::StartAgent",
+    "lease::MajorOpKind::StopAgent",
+    "lease::MajorOpKind::Turn",
+    "lease::MajorOpKind::UpdateSandboxImage",
+    "lease::MajorOpKind::hard_deadline",
+    "lease::OpExecPhase",
+    "lease::OpExecPhase::Executing",
+    "lease::OpExecPhase::FencingRollback",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
-text = "Use only supplied domain values. Membership selection, store access, runtime calls, orchestration, timers, random identifiers, and public protocol projection belong to callers."
+text = "Use only supplied domain values. Membership selection, clock sampling, store access, runtime calls, orchestration, timers, random identifiers, and public protocol projection belong to callers."
 
 [[package.metadata.cma.use_when]]
 check = "callers"
-text = "Only the core model directly calls these lifecycle, request admission and placement rules."
-crates = ["layer2-core"]
+text = "The core model and runner call lifecycle, admission and placement rules. Warm pools share the durable phase."
+crates = ["cma-operation-runner", "cma-pools", "layer2-core"]
 
 [[package.metadata.cma.use_when]]
 check = "person"
@@ -171,6 +233,10 @@ text = "Classify lifecycle requests from a supplied snapshot and apply status ru
 [[package.metadata.cma.use_when]]
 check = "person"
 text = "Check a cursor or candidate against the worker's supplied placement revision and buckets. The caller supplies and validates membership and retains authority for any resulting work."
+
+[[package.metadata.cma.use_when]]
+check = "person"
+text = "Calculate numbered operation custody from a caller-supplied clock sample and retained lease. The caller validates authority and commits under the store guards."
 
 [[package.metadata.cma.do_not_use_when]]
 check = "other_callers"
@@ -181,3 +247,8 @@ instead = ["layer2-core"]
 check = "person"
 text = "Use layer3-adapter for runtime effects and layer1-public for public protocol projections."
 instead = ["layer3-adapter", "layer1-public"]
+
+[[package.metadata.cma.do_not_use_when]]
+check = "person"
+text = "Use layer2-core for atomic claim, renewal, and effect publication through the store ports."
+instead = ["layer2-core"]

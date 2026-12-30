@@ -1,0 +1,16 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -702,12 +702,7 @@
+ pub open spec fn repository_prerequisite_rule<T>(
+     status: RepositoryScopeStatus, service: T, result: Result<(), RepositoryScopeRefusal<T>>,
+ ) -> bool {
+-    &&& (result is Ok) <==> (status is Satisfied)
+-    &&& (status is NeedsConnection) ==> match result {
+-        Err(RepositoryScopeRefusal::NeedsConnection(required)) => required == service,
+-        _ => false,
+-    }
+-    &&& (status is Unavailable) ==> (result is Err && result->Err_0 is Unavailable)
++    true
+ }
+
+ pub open spec fn row_labels_rule(

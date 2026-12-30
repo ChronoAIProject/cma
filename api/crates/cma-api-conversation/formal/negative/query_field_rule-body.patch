@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -96,3 +96,3 @@
+ pub fn decoded_query_field_valid(allowed: bool, already_seen: bool) -> bool {
+-    matches!((allowed, already_seen), (true, false))
++    matches!((allowed, already_seen), (true, _))
+ }

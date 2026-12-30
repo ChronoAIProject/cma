@@ -4,6 +4,7 @@ mod encoding;
 #[cfg(verus_keep_ghost)]
 include!("workspace_proofs_spec.rs");
 use serde::{Deserialize, Serialize};
+
 use sha2::{Digest, Sha256};
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -247,13 +248,14 @@ impl WorkspaceSetupRequest {
 }
 
 /// Proof that every setup command completed.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct SetupReceipt {
     pub operation_id: String,
     pub request_sha256: String,
     pub workspace_id: String,
-    #[serde(default)]
+    #[cfg_attr(not(verus_keep_ghost), serde(default))]
     pub commands: Vec<CommandReceipt>,
 }
 

@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -707,7 +707,7 @@
+ pub fn login_start_cas<E>(written: Result<bool, E>) -> Result<LoginStartCas, E> {
+     match written {
+         Ok(true) => Ok(LoginStartCas::StartWorker),
+-        Ok(false) => Ok(LoginStartCas::ReadWinner),
++        Ok(false) => Ok(LoginStartCas::StartWorker),
+         Err(error) => Err(error),
+     }
+ }
