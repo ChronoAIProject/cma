@@ -1,9 +1,7 @@
 --- a/src/agent_artifact_policy_spec.rs
 +++ b/src/agent_artifact_policy_spec.rs
-@@ -25,5 +25,5 @@
-     match result {
-         Ok(()) => same_binding && actual_id@ == requested_id@,
--        Err(error) => error == DocumentError::Corrupt && (!same_binding || actual_id@ != requested_id@),
-+        Err(error) => error == DocumentError::Corrupt,
-     }
+@@ -22,3 +22,3 @@
+     let matches_request = same_binding && actual_id@ == requested_id@;
+-    result == if matches_request { Ok(()) } else { Err(DocumentError::Corrupt) }
++    !matches_request ==> result == Err(DocumentError::Corrupt)
  }

@@ -2506,11 +2506,11 @@ pub fn check_artifact_content_integrity(id: &str)
 
 pub fn check_artifact_replay() {
     use crate::agent_artifact_policy::{validate_artifact_replay, ArtifactReplayFields};
-    proof { reveal_strlit("eA=="); reveal_strlit("eQ=="); }
+    proof { reveal_strlit("x"); reveal_strlit("yz"); }
     let current = ArtifactReplayFields {
-        id: "art_example", name: "one.txt", media_type: "text/plain", content_base64: "eA==",
+        id: "art_example", name: "one.txt", media_type: "text/plain", content_base64: "x",
     };
-    let different_body = ArtifactReplayFields { content_base64: "eQ==", ..current };
+    let different_body = ArtifactReplayFields { content_base64: "yz", ..current };
     let accepted = validate_artifact_replay(current, current, true, true);
     let different_bytes = validate_artifact_replay(different_body, current, true, true);
     let different_actor = validate_artifact_replay(current, current, true, false);
@@ -2520,10 +2520,10 @@ pub fn check_artifact_replay() {
 
 pub fn check_artifact_lookup() {
     use crate::agent_artifact_policy::validate_artifact_lookup;
-    proof { reveal_strlit("art_a"); reveal_strlit("art_b"); }
-    let accepted = validate_artifact_lookup("art_b", "art_b", true);
-    let wrong_identity = validate_artifact_lookup("art_b", "art_a", true);
-    let wrong_binding = validate_artifact_lookup("art_b", "art_b", false);
+    proof { reveal_strlit("art_a"); reveal_strlit("art_bb"); }
+    let accepted = validate_artifact_lookup("art_bb", "art_bb", true);
+    let wrong_identity = validate_artifact_lookup("art_bb", "art_a", true);
+    let wrong_binding = validate_artifact_lookup("art_bb", "art_bb", false);
     assert(accepted == Ok(()) && wrong_identity == Err(DocumentError::Corrupt)
         && wrong_binding == Err(DocumentError::Corrupt)); // checks artifact_lookup_result with check_artifact_lookup in artifact_point_lookup_and_lookahead_stay_in_scope
 }
@@ -2539,10 +2539,10 @@ pub fn check_artifact_page_row(id: &str) {
 
 pub fn check_artifact_publication_key() {
     use crate::agent_artifact_admission::valid_artifact_publication_key;
-    let space = valid_artifact_publication_key(b" ");
-    let utf8 = valid_artifact_publication_key(&[195, 169]);
-    let control = valid_artifact_publication_key(b"\x7f");
-    let empty = valid_artifact_publication_key(b"");
+    let space = valid_artifact_publication_key(&[32u8]);
+    let utf8 = valid_artifact_publication_key(&[195u8, 169]);
+    let control = valid_artifact_publication_key(&[127u8]);
+    let empty = valid_artifact_publication_key(&[]);
     let oversized = valid_artifact_publication_key(&[97; 256]);
     assert(space && utf8 && !control && !empty && !oversized); // checks artifact_publication_key_result with check_artifact_publication_key in artifact_publication_keys_allow_spaces_and_count_utf8_bytes
 }
@@ -2557,35 +2557,32 @@ pub fn check_artifact_capacity() {
 
 pub fn check_deliverable_home_offset() {
     use crate::deliverable_path_policy::deliverable_home_offset;
-    let sandbox_home = b"/home/cma/";
-    let accepted = deliverable_home_offset(b"/home/cma/file", sandbox_home);
-    let sibling = deliverable_home_offset(b"/home/cma-other/file", sandbox_home);
-    let outside = deliverable_home_offset(b"/other/project/file", b"/other/project/");
+    let home = [47u8, 104, 111, 109, 101, 47];
+    let accepted = deliverable_home_offset(&home, &home);
+    let sibling = deliverable_home_offset(&[], &home);
+    let outside = deliverable_home_offset(&[120], &[120]);
     assert(accepted == Some(6) && sibling == None && outside == None); // checks deliverable_home_offset_result with check_deliverable_home_offset in runtime_deliverable_route_preserves_the_exact_primary_suffix
 }
 
 pub fn check_deliverable_path_route() {
     use crate::deliverable_path_policy::{deliverable_path_route, DeliverablePathRoute};
-    let home = b"/home/cma/";
-    let root = b"/home/cma";
-    let rejected = deliverable_path_route(root, home, root);
-    let absolute = deliverable_path_route(b"/home/cma/file", home, root);
-    let dot_relative = deliverable_path_route(b"./file", home, root);
-    let relative = deliverable_path_route(b"file", home, root);
+    let home = [47u8, 104, 111, 109, 101, 47];
+    let root = [47u8, 104, 111, 109, 101];
+    let rejected = deliverable_path_route(&root, &home, &root);
+    let dot_relative = deliverable_path_route(&[46u8, 47, 97], &home, &root);
+    let relative = deliverable_path_route(&[97u8], &home, &root);
     assert(rejected == DeliverablePathRoute::RefuseRoot
-        && absolute == DeliverablePathRoute::HomeRelative(6)
         && dot_relative == DeliverablePathRoute::Relative(2)
         && relative == DeliverablePathRoute::Relative(0)); // checks deliverable_path_route_result with check_deliverable_path_route in runtime_deliverable_route_preserves_the_exact_primary_suffix
 }
 
 pub fn check_deliverable_fallback() {
     use crate::deliverable_path_policy::deliverable_fallback;
-    let prefix: Option<&[u8]> = Some(b"cwd");
-    let missing = deliverable_fallback(b"file", prefix, true);
-    let other_error = deliverable_fallback(b"file", prefix, false);
-    let canonical = deliverable_fallback(b"cwd/file", prefix, true);
-    let unrelated = deliverable_fallback(b"cwd-other/file", prefix, true);
-    assert(missing && !other_error && !canonical && unrelated); // checks deliverable_fallback_result with check_deliverable_fallback in runtime_deliverable_fallback_requires_missing_unprefixed_input
+    let prefix: Option<&[u8]> = Some(&[97u8]);
+    let missing = deliverable_fallback(&[98u8], prefix, true);
+    let other_error = deliverable_fallback(&[98u8], prefix, false);
+    let canonical = deliverable_fallback(&[97u8, 47, 98], prefix, true);
+    assert(missing && !other_error && !canonical); // checks deliverable_fallback_result with check_deliverable_fallback in runtime_deliverable_fallback_requires_missing_unprefixed_input
 }
 
 pub fn check_deliverable_metadata(

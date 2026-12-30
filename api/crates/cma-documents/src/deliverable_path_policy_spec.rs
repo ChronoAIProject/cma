@@ -57,14 +57,15 @@ pub open spec fn deliverable_path_route_result(
     sandbox_root: Seq<u8>,
     route: DeliverablePathRoute,
 ) -> bool {
-    let roots = set![b""@, b"."@, b"./"@, sandbox_home, sandbox_root];
+    let is_root = path.len() == 0 || path == b"."@ || path == b"./"@
+        || path == sandbox_home || path == sandbox_root;
     let home_relative = crate::rules::is_prefix(path, sandbox_home)
         && crate::rules::is_prefix(path, b"/home/"@);
     let dot_relative = crate::rules::is_prefix(path, b"./"@);
     match route {
-        DeliverablePathRoute::RefuseRoot => roots.contains(path),
-        DeliverablePathRoute::HomeRelative(offset) => !roots.contains(path) && home_relative && offset == 6,
-        DeliverablePathRoute::Relative(offset) => !roots.contains(path) && !home_relative
+        DeliverablePathRoute::RefuseRoot => is_root,
+        DeliverablePathRoute::HomeRelative(offset) => !is_root && home_relative && offset == 6,
+        DeliverablePathRoute::Relative(offset) => !is_root && !home_relative
             && offset == if dot_relative { 2usize } else { 0usize },
     }
 }

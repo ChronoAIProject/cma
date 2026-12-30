@@ -4,11 +4,8 @@ pub open spec fn artifact_envelope_result(
     observed: ArtifactEnvelopeAgreement,
     result: Result<(), DocumentError>,
 ) -> bool {
-    let required = set![observed.artifact_id, observed.agent_id, observed.binding, observed.schema_version];
-    match result {
-        Ok(()) => !required.contains(false),
-        Err(error) => error == DocumentError::Corrupt && required.contains(false),
-    }
+    let equal_fields = (observed.artifact_id, observed.agent_id, observed.binding, observed.schema_version);
+    result == if equal_fields == (true, true, true, true) { Ok(()) } else { Err(DocumentError::Corrupt) }
 }
 
 }

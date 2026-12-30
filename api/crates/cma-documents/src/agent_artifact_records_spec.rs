@@ -3,9 +3,9 @@ use crate::rules::digest_bytes_result;
 
 verus! {
 pub(crate) open spec fn artifact_audit_agrees(audit: ArtifactAuditBinding) -> bool {
-    let required = seq![audit.agent_matches, audit.owner_matches, audit.sandbox_matches,
-        audit.sandbox_created_at_matches, audit.manages_sharing, audit.captured_at_matches];
-    forall|index: int| 0 <= index < required.len() ==> #[trigger] required[index]
+    (audit.agent_matches, audit.owner_matches, audit.sandbox_matches,
+        audit.sandbox_created_at_matches, audit.manages_sharing, audit.captured_at_matches)
+        == (true, true, true, true, true, true)
 }
 
 pub(crate) open spec fn artifact_audit_binding_result(audit: ArtifactAuditBinding, result: bool) -> bool {
