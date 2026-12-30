@@ -1,6 +1,6 @@
 use super::*;
 use crate::rules::bot_worker_rules::{
-    created_channel_matches, created_routes_match, earlier_route_expiry,
+    append_cleanup_route_key, created_channel_matches, created_routes_match, earlier_route_expiry,
 };
 
 impl BotWorker {
@@ -95,7 +95,7 @@ impl BotWorker {
             route: Some(route.value),
         })
     }
-    // Proof open — The legacy Bot record and awaited provider inventory still need an exact route-key list and cleanup effect contract.
+    // Proof open — Retained route-key insertion is verified. The legacy Bot record and awaited provider inventory still need exact projection and effect ordering.
     pub(super) async fn cleanup(&self, bot: &mut Bot) -> Result<(), BotError> {
         self.step(bot, "recover_channel_for_deletion").await?;
         if let Some(channel) = self.provider.channel(bot).await? {
@@ -113,15 +113,17 @@ impl BotWorker {
             .filter(|key| key.role == BotKeyRole::Route)
             .map(|key| key.id.clone())
             .collect();
-        for set in
-            std::iter::once(&bot.resources.credentials).chain(bot.resources.replacement.iter())
-        {
-            if let Some(id) = &set.route_key_id {
-                if !route_keys.contains(id) {
-                    route_keys.push(id.clone());
-                }
-            }
-        }
+        append_cleanup_route_key(
+            &mut route_keys,
+            bot.resources.credentials.route_key_id.as_deref(),
+        );
+        append_cleanup_route_key(
+            &mut route_keys,
+            bot.resources
+                .replacement
+                .as_ref()
+                .and_then(|keys| keys.route_key_id.as_deref()),
+        );
         if bot.request.connection_ref.is_none() {
             self.effect(bot, "delete_routes").await?;
             self.provider.delete_routes(bot, &route_keys).await?;

@@ -1,5 +1,5 @@
 //! Decide Bot work from observed expiry, mutation custody and retained keys.
-use super::audit::field_matches;
+use super::{audit::field_matches, provider_observation::holds_key};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -90,4 +90,16 @@ pub fn created_routes_match(same_keys: bool, expected: Option<&str>, received: &
             Some(route) => received.len() == 1 && route == received[0].as_str(),
             None => received.is_empty(),
         }
+}
+
+// Rule — Preserve the discovered route key sequence and append an absent retained key once.
+#[cfg_attr(verus_keep_ghost, verus_spec(
+    ensures cleanup_route_key_rule(old(keys)@, retained, final(keys)@),
+))]
+pub fn append_cleanup_route_key(keys: &mut Vec<String>, retained: Option<&str>) {
+    if let Some(key) = retained {
+        if !holds_key(keys.as_slice(), key) {
+            keys.push(key.to_owned());
+        }
+    }
 }

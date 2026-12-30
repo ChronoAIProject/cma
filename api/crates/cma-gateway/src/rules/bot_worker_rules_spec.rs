@@ -56,4 +56,16 @@ pub open spec fn created_routes_rule(same_keys: bool, expected: Option<&str>, re
     })
 }
 
+
+pub open spec fn cleanup_route_key_rule(
+    discovered: Seq<String>, retained: Option<&str>, planned: Seq<String>,
+) -> bool {
+    match retained {
+        Some(key) if !(exists |index: int| 0 <= index < discovered.len()
+                && discovered[index]@ == key@) =>
+            exists |appended: String| planned == discovered.push(appended) && appended@ == key@,
+        _ => planned == discovered,
+    }
+}
+
 }
