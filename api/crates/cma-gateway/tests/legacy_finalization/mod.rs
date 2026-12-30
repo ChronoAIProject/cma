@@ -192,3 +192,27 @@ fn retirement_receipt_rejects_changed_digests_and_live_work() {
     changed.insert("channel_retirement_finalization_sha256", receipt_digest);
     assert_eq!(validate_document(&changed, &sandbox), Err(()));
 }
+
+#[test]
+fn binding_recovery_keeps_the_first_sandbox_authority() {
+    use cma_gateway::binding_store::RecoveryParents;
+    use layer2_core::CoreError;
+
+    let original = sandbox("sbx_recovery");
+    let mut retained = RecoveryParents::default();
+    retained.observe_sandbox(&original).unwrap();
+
+    let mut later_revision = original.clone();
+    later_revision.revision = 8;
+    retained.observe_sandbox(&later_revision).unwrap();
+
+    let mut changed = later_revision.clone();
+    changed.lifecycle.runtime_generation_high_water = 1;
+    for candidate in [&changed, &changed] {
+        assert!(matches!(
+            retained.observe_sandbox(candidate),
+            Err(CoreError::InvalidState(reason)) if reason == "binding recovery authority changed or is busy"
+        ));
+    }
+    retained.observe_sandbox(&original).unwrap();
+}
