@@ -58,6 +58,7 @@ pub mod worker {
         pub mod pause_rules;
         pub mod publish_active;
         pub mod reopen_owned;
+        pub mod reopen_publication;
         mod reopen_refusal;
         pub mod reopen_rules;
         pub mod revive;

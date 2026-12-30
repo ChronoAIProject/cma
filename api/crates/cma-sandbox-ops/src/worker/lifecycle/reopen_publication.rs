@@ -1,71 +1,13 @@
-use layer2_core::sandbox::store::{
-    PageRequest, SandboxStore, SandboxStoreError, MAX_SANDBOX_LIFECYCLE_AGENTS,
-};
-use layer2_core::sandbox::{Agent, Sandbox};
-
-use super::super::SandboxWorker;
-use crate::sandbox::worker::fenced_timeout::PhaseBError;
-use layer3_adapter::AdapterError;
-
-impl SandboxWorker {
-    pub(super) async fn lifecycle_agents(
-        &self,
-        sandbox: &Sandbox,
-    ) -> Result<Vec<Agent>, SandboxStoreError> {
-        let mut agents = Vec::new();
-        let mut cursor = None;
-        loop {
-            let page = self
-                .dependencies
-                .store
-                .sandbox_agents(
-                    &sandbox.id,
-                    &PageRequest::new(200, cursor).map_err(|_| SandboxStoreError::InvalidPage)?,
-                )
-                .await?;
-            agents.extend(page.items);
-            if agents.len() > MAX_SANDBOX_LIFECYCLE_AGENTS {
-                return Err(SandboxStoreError::Corrupt(
-                    "sandbox has too many lifecycle agents".into(),
-                ));
-            }
-            let Some(next) = page.next else {
-                break;
-            };
-            cursor = Some(next);
-        }
-        if agents
-            .iter()
-            .any(|agent| agent.sandbox_id != sandbox.id || agent.owner != sandbox.owner)
-        {
-            return Err(SandboxStoreError::Corrupt(
-                "sandbox lifecycle agent lineage is inconsistent".into(),
-            ));
-        }
-        Ok(agents)
-    }
-
-    pub(super) async fn lifecycle_state_matches(
-        &self,
-        expected: &Sandbox,
-    ) -> Result<bool, SandboxStoreError> {
-        Ok(
-            SandboxStore::get_sandbox(self.dependencies.store.as_ref(), &expected.id)
-                .await?
-                .is_some_and(|stored| {
-                    layer2_core::sandbox::store::sandbox_content_matches(Some(&stored), expected)
-                }),
-        )
-    }
-}
-
-pub(super) fn model_error(error: layer2_core::sandbox::SandboxModelError) -> SandboxStoreError {
-    SandboxStoreError::Corrupt(error.to_string())
-}
+//! Prepare Agent mutations from a verified retained reopen batch without granting publication authority.
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("reopen_publication_spec.rs");
 
 /// Prepare every slot outcome before the parent, Agent logs, command
 /// settlement, and exact tombstone acknowledgement commit together.
-pub(in crate::sandbox) fn retained_reopen_agent_mutations(
+// formal: blocked — Legacy aggregate transitions and ordered verified outcomes; generation, revision and output sequence limits are proved | reopen_publication::reopen_generation_rule
+pub fn retained_reopen_agent_mutations(
     verified: &super::publish_active::VerifiedRetainedReopen,
     current_agents: &[layer2_core::sandbox::Agent],
     generation: u64,
@@ -87,24 +29,17 @@ pub(in crate::sandbox) fn retained_reopen_agent_mutations(
                 .find(|agent| agent.id == position.id)
                 .filter(|agent| position.matches(agent))
                 .ok_or(SandboxStoreError::Conflict)?;
-            let previous_generation = current
-                .conversation
-                .runtime_generation
-                .filter(|previous| *previous > 0)
-                .ok_or(SandboxStoreError::Conflict)?;
-            if current.status != AgentStatus::Paused
-                || current.conversation.active_turn.is_some()
-                || current.conversation.turn_timeout.is_some()
-            {
-                return Err(SandboxStoreError::Conflict);
-            }
             // Agent restarts advance conversation.runtime_generation independently of
             // Sandbox provision_generation, so reopen must strictly advance past the
             // prior conversation generation while staying at least at the new boot's generation.
-            let conversation_generation = previous_generation
-                .checked_add(1)
-                .ok_or(SandboxStoreError::Conflict)?
-                .max(generation);
+            let conversation_generation = reopen_generation(
+                current.conversation.runtime_generation,
+                current.status == AgentStatus::Paused,
+                current.conversation.active_turn.is_some(),
+                current.conversation.turn_timeout.is_some(),
+                generation,
+            )
+            .ok_or(SandboxStoreError::Conflict)?;
 
             let mut next = current.clone();
             let mut logs = Vec::with_capacity(2);
@@ -126,10 +61,9 @@ pub(in crate::sandbox) fn retained_reopen_agent_mutations(
                         class: fault.code.clone(),
                         detail: fault.detail.clone(),
                     });
-                    next.revision = next
-                        .revision
-                        .checked_add(1)
-                        .ok_or(SandboxStoreError::Conflict)?;
+                    next.revision =
+                        crate::worker::credential_rules::credential_revision(next.revision)
+                            .ok_or(SandboxStoreError::Conflict)?;
                     next.updated_at = at.to_owned();
                 }
             }
@@ -137,11 +71,9 @@ pub(in crate::sandbox) fn retained_reopen_agent_mutations(
                 from: current.status,
                 to: next.status,
             });
-            next.conversation.last_seq = next
-                .conversation
-                .last_seq
-                .checked_add(logs.len() as u64)
-                .ok_or(SandboxStoreError::SequenceConflict)?;
+            next.conversation.last_seq =
+                reopen_sequence(next.conversation.last_seq, logs.len() as u64)
+                    .ok_or(SandboxStoreError::SequenceConflict)?;
             next.validate_conversation()
                 .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
             Ok(SandboxLifecycleAgentMutation {
@@ -153,57 +85,31 @@ pub(in crate::sandbox) fn retained_reopen_agent_mutations(
         .collect()
 }
 
-#[derive(Debug, thiserror::Error)]
-pub(crate) enum RetainedEffectError {
-    #[error("retained operation lost custody")]
-    CustodyLost,
-    #[error(transparent)]
-    Adapter(#[from] AdapterError),
+// Rule — Reopen admits only an idle paused slot with a positive predecessor generation and advances strictly beyond it, at least to the admitted boot generation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures reopen_generation_rule(previous, paused, active_turn, turn_timeout, boot_generation, result)))]
+pub fn reopen_generation(
+    previous: Option<u64>,
+    paused: bool,
+    active_turn: bool,
+    turn_timeout: bool,
+    boot_generation: u64,
+) -> Option<u64> {
+    if !paused || active_turn || turn_timeout {
+        return None;
+    }
+    let previous = match previous {
+        Some(previous) if previous > 0 => previous,
+        _ => return None,
+    };
+    let next = match previous.checked_add(1) {
+        Some(value) => value,
+        None => return None,
+    };
+    Some(next.max(boot_generation))
 }
 
-impl RetainedEffectError {
-    pub(super) fn phase_b(self) -> PhaseBError {
-        match self {
-            Self::CustodyLost => PhaseBError::CustodyLost,
-            Self::Adapter(error) => retained_phase_b_error(error),
-        }
-    }
-}
-
-pub(super) fn retained_store_error(error: SandboxStoreError) -> RetainedEffectError {
-    match error {
-        SandboxStoreError::Conflict | SandboxStoreError::NotFound => {
-            RetainedEffectError::CustodyLost
-        }
-        SandboxStoreError::Unavailable(message) => AdapterError::Unavailable(message).into(),
-        other => AdapterError::Rejected(other.to_string()).into(),
-    }
-}
-
-pub(super) fn retained_scope_error(error: PhaseBError) -> RetainedEffectError {
-    match error {
-        PhaseBError::CustodyLost => RetainedEffectError::CustodyLost,
-        PhaseBError::RetryAfter(_) | PhaseBError::RetryNativeHomeAt { .. } => {
-            AdapterError::Unavailable("provider scope temporarily unavailable".into()).into()
-        }
-        PhaseBError::Fatal | PhaseBError::CreateCredentialExpiry => {
-            AdapterError::Rejected("provider scope refused".into()).into()
-        }
-        PhaseBError::RetainedRuntimeUnverified => {
-            AdapterError::Rejected(SandboxStoreError::RetainedRuntimeUnverified.to_string()).into()
-        }
-    }
-}
-
-pub(super) fn retained_phase_b_error(error: AdapterError) -> PhaseBError {
-    match error {
-        AdapterError::StaleFence { .. } => PhaseBError::CustodyLost,
-        AdapterError::Unavailable(_)
-        | AdapterError::InputAuthorityUnavailable(_)
-        | AdapterError::NativeClaimNotReady(_)
-        | AdapterError::TransactionCleanupCapacityExhausted => {
-            PhaseBError::RetryAfter(std::time::Duration::from_secs(1))
-        }
-        _ => PhaseBError::Fatal,
-    }
+// Rule — The durable conversation output position advances by exactly the number of emitted logs, refusing overflow.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures reopen_sequence_rule(previous, logs, result)))]
+pub fn reopen_sequence(previous: u64, logs: u64) -> Option<u64> {
+    previous.checked_add(logs)
 }

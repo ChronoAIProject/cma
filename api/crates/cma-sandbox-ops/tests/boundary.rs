@@ -1480,3 +1480,6 @@ mod home_worker;
 
 #[path = "boundary/bootstrap.rs"]
 mod bootstrap;
+
+#[path = "boundary/reopen_publication.rs"]
+mod reopen_publication;

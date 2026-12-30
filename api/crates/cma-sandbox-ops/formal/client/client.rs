@@ -739,3 +739,5 @@ include!("retry_worker.rs");
 include!("home_worker.rs");
 
 include!("bootstrap.rs");
+
+include!("reopen_publication.rs");

@@ -1366,6 +1366,16 @@ items = [
     "worker::initial_runtime::valid_commit",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Prepare Agent mutations from a verified retained reopen under the existing publication transaction."
+items = [
+    "worker::lifecycle::reopen_publication",
+    "worker::lifecycle::reopen_publication::reopen_generation",
+    "worker::lifecycle::reopen_publication::reopen_sequence",
+    "worker::lifecycle::reopen_publication::retained_reopen_agent_mutations",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Leave durable custody, claim admission, transactional publication, receiver ownership, provider implementations and API projections in their owning packages."
