@@ -190,7 +190,7 @@ pub(super) fn settings(
         open_completion: None,
         context_refresh: None,
         permission_mode: permission_mode.map(str::to_string),
-        retained_permission: None,
+        retained_settings: None,
         own_credential,
         channel_tool: None,
         provider_tool: None,

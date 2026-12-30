@@ -469,7 +469,7 @@ async fn publish_sdk_startup(
             &harness.runtime,
             proof.authority_fence,
             &request,
-            request.options.permission,
+            (&request.options).into(),
             &proof.conversation_id,
             updates,
         ),

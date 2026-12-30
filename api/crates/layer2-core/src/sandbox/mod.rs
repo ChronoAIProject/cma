@@ -308,8 +308,8 @@ pub use agent_reads::{
     AgentOutputObservation, AgentReadService, AgentReplayEntry, AgentReplayWindow,
     AgentResponseBinding, AgentResponseObservation, AgentResponseObservationError,
     AgentRetainedOutput, AgentRetainedOutputAvailability, AgentRetainedOutputPage,
-    AgentSourceReadError, AgentSourceReading, AgentVisibleLogEntry, SharedAgentDetail,
-    SharedAgentOrigin, RETAINED_OUTPUT_CHUNK_BYTES,
+    AgentSourceReadError, AgentSourceReading, AgentVisibleLogEntry, RetainedChoiceWarning,
+    SharedAgentDetail, SharedAgentOrigin, RETAINED_OUTPUT_CHUNK_BYTES,
 };
 pub use agent_runtime::{
     AgentRuntimeConnection, AgentRuntimeError, AgentRuntimeInput, AgentRuntimeInputError,

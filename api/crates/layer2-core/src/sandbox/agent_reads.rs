@@ -56,7 +56,7 @@ mod history;
 pub use history::AgentHistoryReading;
 #[path = "agent_reads/configuration.rs"]
 mod configuration;
-pub use configuration::AgentConfigurationRead;
+pub use configuration::{AgentConfigurationRead, RetainedChoiceWarning};
 #[path = "agent_reads/source.rs"]
 mod source;
 pub use source::{AgentSourceReadError, AgentSourceReading, SharedAgentOrigin};

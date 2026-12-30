@@ -68,7 +68,7 @@ async fn fixture_with_settings(
                 &h.runtime,
                 proof.authority_fence,
                 &request,
-                request.options.permission,
+                (&request.options).into(),
                 &proof.conversation_id,
                 updates,
             ),
@@ -309,7 +309,7 @@ async fn start_recovery_before_publish(
                     &runtime,
                     fence,
                     &request,
-                    request.options.permission,
+                    (&request.options).into(),
                     &target.conversation_id,
                     Some(prompt),
                     updates,
@@ -780,7 +780,7 @@ async fn recovery_retry_accepts_only_output_progress_of_the_original_claim() {
 
 #[tokio::test]
 async fn replacement_writer_revalidates_settings_settlement_and_rollback() {
-    use crate::sandbox::agent_worker::{retained_attachment_permission, same_recovery_observation};
+    use crate::sandbox::agent_worker::{retained_attachment_settings, same_recovery_observation};
     use layer2_core::sandbox::{AgentOperationFailure, AgentOperationIntent, AgentOperationRecord};
 
     let (h, mut pending, _, _, server) = fixture(1, true, Legacy, false).await;
@@ -799,7 +799,12 @@ async fn replacement_writer_revalidates_settings_settlement_and_rollback() {
         ),
     ] {
         pending.profile.content.permission_level = profile;
-        assert_eq!(retained_attachment_permission(&pending), expected);
+        let retained = retained_attachment_settings(&pending);
+        assert_eq!(retained.permission, expected);
+        assert!(
+            retained.model.is_none(),
+            "legacy profiles supply only the permission"
+        );
     }
     pending.profile.content.permission_level = PermissionLevel::Guarded;
     let guarded = layer2_core::sandbox::AgentSettings {
@@ -828,9 +833,14 @@ async fn replacement_writer_revalidates_settings_settlement_and_rollback() {
         .unwrap(),
     );
     assert!(pending.settings_pending());
+    let retained = retained_attachment_settings(&pending);
     assert_eq!(
-        retained_attachment_permission(&pending),
+        retained.permission,
         layer3_adapter::PermissionLevel::Autonomous
+    );
+    assert!(
+        retained.model.is_none(),
+        "guarded replay owns the pending model"
     );
     assert!(same_recovery_observation(&pending, &pending));
 
@@ -843,6 +853,10 @@ async fn replacement_writer_revalidates_settings_settlement_and_rollback() {
         .mark_execution_observed(at.clone())
         .unwrap();
     assert!(!settled.settings_pending());
+    assert_eq!(
+        retained_attachment_settings(&settled).model.as_deref(),
+        Some("fixture-model")
+    );
     assert_eq!(settled.conversation.settings, pending.conversation.settings);
     assert!(!same_recovery_observation(&pending, &settled));
 
@@ -864,7 +878,7 @@ async fn replacement_writer_revalidates_settings_settlement_and_rollback() {
     assert!(same_recovery_observation(&rolled_back, &rolled_back));
     rolled_back.profile.content.permission_level = PermissionLevel::Autonomous;
     assert_eq!(
-        retained_attachment_permission(&rolled_back),
+        retained_attachment_settings(&rolled_back).permission,
         layer3_adapter::PermissionLevel::Guarded
     );
     server.abort();
