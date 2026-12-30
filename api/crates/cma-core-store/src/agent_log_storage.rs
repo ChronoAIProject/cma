@@ -10,16 +10,15 @@ use mongodb::{
     ClientSession, Collection, Database,
 };
 
-use crate::{
-    agent_log_reader_rules::{audit_batch_acknowledged, PUBLICATION_WITNESS_ROWS},
-    agent_log_segments::EVIDENCE,
-};
+use crate::{agent_log_reader_rules::audit_batch_acknowledged, agent_log_segments::EVIDENCE};
 
 pub mod inactivity;
 mod legacy_integrity;
 #[doc(hidden)]
 pub mod legacy_integrity_rules;
 pub mod publication_admission;
+#[doc(hidden)]
+pub mod publication_read_plan;
 #[doc(hidden)]
 pub mod read_plan;
 #[doc(hidden)]
@@ -348,7 +347,7 @@ pub fn legacy_source_rows<'a>(
 }
 
 /// Read the two newest witnesses covered by the captured publication head.
-// formal: blocked — Preserve the original index, bound, order and driver deadline. | MongoDB driver | current_publication_uses_unique_head_lookup_and_refuses_index_drift_or_ambiguity
+// formal: core — Preserve the original index, bound, order and driver deadline. | MongoDB driver | Encode the supplied plan. | publication_read_plan::publication
 pub fn current_publication_rows<'a>(
     source: &'a Collection<Document>,
     agent_id: &str,
@@ -356,27 +355,34 @@ pub fn current_publication_rows<'a>(
     revision: i64,
     index: &str,
 ) -> mongodb::action::Find<'a, Document> {
+    let plan = publication_read_plan::publication(agent_id, incarnation, revision, index);
+    let (identity_field, identity) = plan.identity;
+    let (incarnation_field, incarnation) = plan.incarnation;
+    let (revision_field, comparison, revision) = plan.revision;
     source
-        .find(doc! {
-            "agent_id": agent_id,
-            "incarnation": incarnation,
-            "head_revision": { "$lte": revision },
-        })
-        .sort(doc! { "head_revision": -1 })
-        .hint(Hint::Name(index.into()))
-        .limit(-i64::from(PUBLICATION_WITNESS_ROWS))
-        .batch_size(u32::from(PUBLICATION_WITNESS_ROWS))
-        .max_time(Duration::from_millis(1000))
+        .find(doc! { identity_field: identity, incarnation_field: incarnation, revision_field: { comparison: revision } })
+        .sort(doc! { revision_field: plan.direction })
+        .hint(Hint::Name(plan.index.into()))
+        .limit(plan.limit)
+        .batch_size(plan.batch)
+        .max_time(Duration::from_millis(plan.timeout_ms))
 }
 
 /// Use the same closed sequence interval for ordinary and budgeted tail reads.
-// formal: blocked — Encode the exact original inclusive source range. | BSON | agent_log_strand_c::active_tail_requires_the_complete_range_and_measured_bytes
+// formal: core — Encode the exact original inclusive source range. | BSON | Use the same range in both tail paths. | publication_read_plan::tail_filter
 pub fn active_tail_source_filter(agent_id: &str, first: i64, last: i64) -> Document {
-    doc! { "agent_id": agent_id, "seq": { "$gte": first, "$lte": last } }
+    encode_tail_filter(publication_read_plan::tail_filter(agent_id, first, last))
+}
+
+fn encode_tail_filter(plan: publication_read_plan::TailFilter<'_>) -> Document {
+    let (field, id) = plan.identity;
+    let (lower, first) = plan.lower;
+    let (upper, last) = plan.upper;
+    doc! { field: id, (plan.sequence): { lower: first, upper: last } }
 }
 
 /// Read active rows in sequence order with one extra row for validation.
-// formal: blocked — Retain the caller's row limit, order, batch size and snapshot options. | MongoDB driver | segmented_capture_scans_active_once_and_points_scale_with_requested_source
+// formal: core — Retain the caller's row limit, order, batch size and snapshot options. | MongoDB driver | Encode the supplied plan. | publication_read_plan::active_tail
 pub fn active_tail_rows<'a>(
     source: &'a Collection<RawDocumentBuf>,
     agent_id: &str,
@@ -385,12 +391,14 @@ pub fn active_tail_rows<'a>(
     with_witness: i64,
     snapshot: bool,
 ) -> mongodb::action::Find<'a, RawDocumentBuf> {
+    let plan = publication_read_plan::active_tail(agent_id, first, last, with_witness, snapshot);
+    let sequence = plan.filter.sequence;
     let find = source
-        .find(active_tail_source_filter(agent_id, first, last))
-        .sort(doc! { "seq": 1 })
-        .limit(with_witness)
-        .batch_size(64);
-    if snapshot {
+        .find(encode_tail_filter(plan.filter))
+        .sort(doc! { sequence: plan.order })
+        .limit(plan.limit)
+        .batch_size(plan.batch);
+    if plan.snapshot {
         find.read_concern(ReadConcern::snapshot())
     } else {
         find
@@ -398,15 +406,18 @@ pub fn active_tail_rows<'a>(
 }
 
 /// Read one exact point in the captured log.
-// formal: blocked — Preserve the original owner, sequence and read concern. | MongoDB driver | segmented_transaction_capture_requires_projection_and_binds_original_points
+// formal: core — Preserve the original owner, sequence and read concern. | MongoDB driver | Encode the supplied plan. | publication_read_plan::captured_point
 pub fn captured_log_point<'a>(
     source: &'a Collection<RawDocumentBuf>,
     agent_id: &str,
     seq: i64,
     snapshot: bool,
 ) -> mongodb::action::FindOne<'a, RawDocumentBuf> {
-    let find = source.find_one(doc! { "agent_id": agent_id, "seq": seq });
-    if snapshot {
+    let plan = publication_read_plan::captured_point(agent_id, seq, snapshot);
+    let (id_field, id) = plan.identity;
+    let (seq_field, seq) = plan.sequence;
+    let find = source.find_one(doc! { id_field: id, seq_field: seq });
+    if plan.snapshot {
         find.read_concern(ReadConcern::snapshot())
     } else {
         find

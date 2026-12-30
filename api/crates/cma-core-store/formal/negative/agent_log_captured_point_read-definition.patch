@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/publication_read_plan_spec.rs
++++ b/src/agent_log_storage/publication_read_plan_spec.rs
+@@ -30,3 +30,3 @@
+     plan.identity.0@ == "agent_id"@ && plan.identity.1@ == agent_id@
+-        && plan.sequence.0@ == "seq"@ && plan.sequence.1 == seq
++        && plan.sequence.0@ == "seq"@
+         && plan.snapshot == snapshot

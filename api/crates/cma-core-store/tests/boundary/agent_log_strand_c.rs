@@ -1388,3 +1388,39 @@ fn retention_uses_exact_scope_schema_markers_and_sidecar_order() {
         SidecarStep::Complete
     ));
 }
+
+#[test]
+fn publication_and_tail_queries_preserve_the_original_ranges() {
+    use cma_core_store::agent_log_storage::{
+        active_tail_source_filter,
+        publication_read_plan::{active_tail, captured_point, publication},
+    };
+
+    let query = publication("agent-a", "generation-a", 17, "publication-index");
+    assert_eq!(query.identity, ("agent_id", "agent-a"));
+    assert_eq!(query.incarnation, ("incarnation", "generation-a"));
+    assert_eq!(query.revision, ("head_revision", "$lte", 17));
+    assert_eq!(query.direction, -1);
+    assert_eq!(query.index, "publication-index");
+    assert_eq!((query.limit, query.batch, query.timeout_ms), (-2, 2, 1000));
+    assert_eq!(
+        active_tail_source_filter("a", 7, 7),
+        doc! { "agent_id": "a", "seq": { "$gte": 7_i64, "$lte": 7_i64 } }
+    );
+    let tail = active_tail("a", 7, 11, 6, true);
+    assert_eq!(tail.filter.identity, ("agent_id", "a"));
+    assert_eq!(
+        (tail.filter.lower, tail.filter.upper),
+        (("$gte", 7), ("$lte", 11))
+    );
+    assert_eq!(
+        (tail.order, tail.limit, tail.batch, tail.snapshot),
+        (1, 6, 64, true)
+    );
+    let point = captured_point("a", 19, false);
+    assert_eq!(
+        (point.identity, point.sequence),
+        (("agent_id", "a"), ("seq", 19))
+    );
+    assert!(!point.snapshot);
+}

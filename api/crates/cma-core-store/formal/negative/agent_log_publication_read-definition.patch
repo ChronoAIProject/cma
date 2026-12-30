@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/publication_read_plan_spec.rs
++++ b/src/agent_log_storage/publication_read_plan_spec.rs
+@@ -8,3 +8,3 @@
+         && plan.revision.0@ == "head_revision"@ && plan.revision.1@ == "$lte"@
+-        && plan.revision.2 == revision && plan.direction == -1
++        && plan.revision.2 == revision
+         && plan.index@ == index@ && plan.limit == -2 && plan.batch == 2
