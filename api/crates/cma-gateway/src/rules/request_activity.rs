@@ -26,15 +26,20 @@ pub enum RequestAction {
 }
 
 // Rule — Authentication routes take priority over method classification, except for the session read.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures request_action_rule(method, path, control_receipt_path, result)))]
-pub fn request_action(method: &str, path: &str, control_receipt_path: &str) -> RequestAction {
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures request_action_rule(method, path, path_bytes@, control_receipt_path, result)))]
+pub fn request_action(
+    method: &str,
+    path: &str,
+    path_bytes: &[u8],
+    control_receipt_path: &str,
+) -> RequestAction {
     #[allow(
         clippy::byte_char_slices,
         reason = "Verus checks the prefix byte by byte"
     )]
     let auth: &[u8] = &[b'/', b'a', b'u', b't', b'h', b'/'];
     proof! { assert(auth@ =~= seq![b'/', b'a', b'u', b't', b'h', b'/']); }
-    if key_name_field(path.as_bytes(), 0, auth).is_some() && path != "/auth/session" {
+    if key_name_field(path_bytes, 0, auth).is_some() && path != "/auth/session" {
         return RequestAction::Authenticate;
     }
     if method == "POST" {

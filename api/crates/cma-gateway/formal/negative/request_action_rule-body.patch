@@ -1,7 +1,7 @@
 --- a/src/rules/request_activity.rs
 +++ b/src/rules/request_activity.rs
-@@ -36,3 +36,3 @@
+@@ -41,3 +41,3 @@
      proof! { assert(auth@ =~= seq![b'/', b'a', b'u', b't', b'h', b'/']); }
--    if key_name_field(path.as_bytes(), 0, auth).is_some() && path != "/auth/session" {
-+    if key_name_field(path.as_bytes(), 0, auth).is_some() {
+-    if key_name_field(path_bytes, 0, auth).is_some() && path != "/auth/session" {
++    if key_name_field(path_bytes, 0, auth).is_some() {
          return RequestAction::Authenticate;

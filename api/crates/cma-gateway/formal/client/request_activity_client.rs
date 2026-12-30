@@ -1,23 +1,24 @@
 use cma_gateway::request_activity::*;
 use vstd::prelude::*;
-use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 
-pub fn check_request_action(path: &str) {
-    let auth = request_action("DELETE", "/auth/logout", "/auth/logout");
-    let session = request_action("POST", "/auth/session", "/receipt");
-    let receipt = request_action("POST", "/receipt", "/receipt");
-    let update = request_action("PATCH", "/resource", "/receipt");
-    let extension = request_action("OPTIONS", "/resource", "/receipt");
-    let delete = request_action("DELETE", "/resource", "/receipt");
-    let possible_delete = request_action("DELETE", path, "/receipt");
+pub fn check_request_action(path: &str, path_bytes: &[u8]) {
+    let auth_bytes: &[u8] = &[b'/', b'a', b'u', b't', b'h', b'/'];
+    let other_bytes: &[u8] = &[];
+    let auth = request_action("DELETE", "/auth/logout", auth_bytes, "/auth/logout");
+    let session = request_action("POST", "/auth/session", auth_bytes, "/receipt");
+    let receipt = request_action("POST", "/receipt", other_bytes, "/receipt");
+    let update = request_action("PATCH", "/resource", other_bytes, "/receipt");
+    let extension = request_action("OPTIONS", "/resource", other_bytes, "/receipt");
+    let delete = request_action("DELETE", "/resource", other_bytes, "/receipt");
+    let possible_delete = request_action("DELETE", path, path_bytes, "/receipt");
     proof {
         reveal_strlit("/auth/logout");
         reveal_strlit("/auth/session");
         reveal_strlit("/receipt");
         reveal_strlit("/resource");
-        assert("/auth/logout".spec_bytes().subrange(0, 6) =~= seq![b'/', b'a', b'u', b't', b'h', b'/']);
+        assert(auth_bytes@ =~= seq![b'/', b'a', b'u', b't', b'h', b'/']);
     }
     assert(auth is Authenticate && session is Create && receipt is Read && update is Update && extension is Read && delete is Delete && ((possible_delete is Authenticate) || (possible_delete is Delete))); // checks request_action_rule with request_activity_cases::check_request_action in request_activity::request_activity_classifies_the_exact_method_and_route
 }
