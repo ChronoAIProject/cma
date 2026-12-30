@@ -1,0 +1,8 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -220,4 +220,3 @@
+         && detail == "Agent recovery is unavailable.")
+-    &&& (refusal is Unavailable ==> code == "capacity_recovery_unavailable"
+-        && detail == "Retry the unchanged original request to reconcile its outcome.")
++    &&& (refusal is Unavailable ==> code == "capacity_recovery_unavailable")
+     &&& (refusal is WorkspaceCapacityFull ==> code == "capacity_recovery_workspace_full"

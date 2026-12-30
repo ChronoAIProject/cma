@@ -208,6 +208,27 @@ pub open spec fn recovery_unrecorded_commit_rule(
     &&& (commit is KnownAbort ==> result.1 == "known_abort")
 }
 
+pub open spec fn recovery_problem_rule(
+    refusal: RecoveryRefusal,
+    result: (u16, &'static str, &'static str),
+) -> bool {
+    let (status, code, detail) = result;
+    &&& ((status == 404) <==> refusal is Unauthorized)
+    &&& ((status == 503) <==> refusal is Unavailable)
+    &&& ((status == 409) <==> !(refusal is Unauthorized || refusal is Unavailable))
+    &&& (refusal is Unauthorized ==> code == "capacity_recovery_unavailable"
+        && detail == "Agent recovery is unavailable.")
+    &&& (refusal is Unavailable ==> code == "capacity_recovery_unavailable"
+        && detail == "Retry the unchanged original request to reconcile its outcome.")
+    &&& (refusal is WorkspaceCapacityFull ==> code == "capacity_recovery_workspace_full"
+        && detail == "Workspace Agent capacity is full. Retry the unchanged original request when a slot is available.")
+    &&& (refusal is Disabled ==> code == "capacity_recovery_disabled"
+        && detail == "New capacity recovery admission is disabled.")
+    &&& (refusal is Conflict || refusal is InvalidEvidence || refusal is Disposition
+        ==> code == "capacity_recovery_conflict"
+            && detail == "Current recovery prerequisites do not permit this operation.")
+}
+
 pub open spec fn owner_session_rule<T>(other_auth: bool, authority: Option<T>, result: Option<T>) -> bool {
     &&& (result.is_some() <==> authority.is_some() && !other_auth)
     &&& (result.is_some() ==> result == authority)

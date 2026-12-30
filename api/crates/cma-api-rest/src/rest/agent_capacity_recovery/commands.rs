@@ -25,8 +25,8 @@ use crate::{
     AuthenticatedCaller, AuthenticatedResourceCaller, RecoveryCredentialSource,
 };
 use crate::{
-    recovery_receipt_key, recovery_receipt_retry_at, recovery_unrecorded_commit,
-    RecoveryReceiptPhase, RecoveryUnrecordedCommit,
+    recovery_problem_metadata, recovery_receipt_key, recovery_receipt_retry_at,
+    recovery_unrecorded_commit, RecoveryReceiptPhase, RecoveryRefusal, RecoveryUnrecordedCommit,
 };
 
 pub fn router(service: Arc<dyn CapacityRecoveryCommands>) -> Router {
@@ -254,36 +254,19 @@ fn unrecorded_outcome(commit: RecoveryUnrecordedCommit) -> Response {
     (status, Json(json!({"outcome": outcome}))).into_response()
 }
 
+// formal: core — Classify the Layer 2 error and render only its public problem metadata. | request_rules::recovery_problem_metadata
 fn error(error: RecoveryError) -> Response {
-    let (status, code, detail) = match error {
-        RecoveryError::Unauthorized => (
-            StatusCode::NOT_FOUND,
-            "capacity_recovery_unavailable",
-            "Agent recovery is unavailable.",
-        ),
-        RecoveryError::Disabled => (
-            StatusCode::CONFLICT,
-            "capacity_recovery_disabled",
-            "New capacity recovery admission is disabled.",
-        ),
-        RecoveryError::Unavailable => (
-            StatusCode::SERVICE_UNAVAILABLE,
-            "capacity_recovery_unavailable",
-            "Retry the unchanged original request to reconcile its outcome.",
-        ),
-        RecoveryError::WorkspaceCapacityFull { .. } => (
-            StatusCode::CONFLICT,
-            "capacity_recovery_workspace_full",
-            "Workspace Agent capacity is full. Retry the unchanged original request when a slot is available.",
-        ),
-        RecoveryError::Conflict
-        | RecoveryError::InvalidEvidence
-        | RecoveryError::Disposition(_) => (
-            StatusCode::CONFLICT,
-            "capacity_recovery_conflict",
-            "Current recovery prerequisites do not permit this operation.",
-        ),
+    let refusal = match error {
+        RecoveryError::Unauthorized => RecoveryRefusal::Unauthorized,
+        RecoveryError::Disabled => RecoveryRefusal::Disabled,
+        RecoveryError::Unavailable => RecoveryRefusal::Unavailable,
+        RecoveryError::WorkspaceCapacityFull { .. } => RecoveryRefusal::WorkspaceCapacityFull,
+        RecoveryError::Conflict => RecoveryRefusal::Conflict,
+        RecoveryError::InvalidEvidence => RecoveryRefusal::InvalidEvidence,
+        RecoveryError::Disposition(_) => RecoveryRefusal::Disposition,
     };
+    let (status, code, detail) = recovery_problem_metadata(refusal);
+    let status = StatusCode::from_u16(status).expect("reviewed recovery refusal status");
     problem_response(
         status,
         problem_document(status, "capacity-recovery", detail, code),

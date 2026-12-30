@@ -443,6 +443,52 @@ pub fn recovery_unrecorded_commit(commit: RecoveryUnrecordedCommit) -> (u16, &'s
     }
 }
 
+/// Public recovery refusal categories, without private provider details.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum RecoveryRefusal {
+    Unauthorized,
+    Disabled,
+    Unavailable,
+    WorkspaceCapacityFull,
+    Conflict,
+    InvalidEvidence,
+    Disposition,
+}
+
+/// Select the exact status, problem code and public detail for each recovery refusal.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures recovery_problem_rule(refusal, result)))]
+pub fn recovery_problem_metadata(refusal: RecoveryRefusal) -> (u16, &'static str, &'static str) {
+    use RecoveryRefusal::*;
+
+    match refusal {
+        Unauthorized => (
+            404,
+            "capacity_recovery_unavailable",
+            "Agent recovery is unavailable.",
+        ),
+        Disabled => (
+            409,
+            "capacity_recovery_disabled",
+            "New capacity recovery admission is disabled.",
+        ),
+        Unavailable => (
+            503,
+            "capacity_recovery_unavailable",
+            "Retry the unchanged original request to reconcile its outcome.",
+        ),
+        WorkspaceCapacityFull => (
+            409,
+            "capacity_recovery_workspace_full",
+            "Workspace Agent capacity is full. Retry the unchanged original request when a slot is available.",
+        ),
+        Conflict | InvalidEvidence | Disposition => (
+            409,
+            "capacity_recovery_conflict",
+            "Current recovery prerequisites do not permit this operation.",
+        ),
+    }
+}
+
 /// Let the auth extractor handle an absent caller. A known caller needs personal authority.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures guild_share_person_rule(
     has_caller, other_auth, session_matches, signed_person_matches, result

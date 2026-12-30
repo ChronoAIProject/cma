@@ -118,8 +118,8 @@ use cma_api_rest::{
 };
 #[cfg(test)]
 use cma_api_rest::{
-    recovery_receipt_key, recovery_receipt_retry_at, recovery_unrecorded_commit,
-    RecoveryReceiptPhase, RecoveryUnrecordedCommit,
+    recovery_problem_metadata, recovery_receipt_key, recovery_receipt_retry_at,
+    recovery_unrecorded_commit, RecoveryReceiptPhase, RecoveryRefusal, RecoveryUnrecordedCommit,
 };
 
 #[cfg(test)]

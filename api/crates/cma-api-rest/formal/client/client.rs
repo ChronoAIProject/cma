@@ -473,6 +473,22 @@ pub fn check_recovery_unrecorded_commit(commit: cma_api_rest::RecoveryUnrecorded
     assert(unknown == (202, "unknown") && aborted == (409, "known_abort"));
 }
 
+pub fn check_recovery_problem(refusal: cma_api_rest::RecoveryRefusal) {
+    use cma_api_rest::{recovery_problem_metadata, RecoveryRefusal};
+
+    let ghost retry = refusal is Unavailable;
+    let result = recovery_problem_metadata(refusal);
+    assert(retry ==> result.0 == 503 && result.1 == "capacity_recovery_unavailable"
+        && result.2 == "Retry the unchanged original request to reconcile its outcome."); // checks recovery_problem_rule with check_recovery_problem in recovery_receipt_preserves_key_and_admitted_retry_time
+
+    let hidden = recovery_problem_metadata(RecoveryRefusal::Unauthorized);
+    let unavailable = recovery_problem_metadata(RecoveryRefusal::Unavailable);
+    let invalid = recovery_problem_metadata(RecoveryRefusal::InvalidEvidence);
+    assert(hidden == (404, "capacity_recovery_unavailable", "Agent recovery is unavailable."));
+    assert(unavailable.0 == 503 && unavailable.1 == hidden.1);
+    assert(invalid.0 == 409 && invalid.1 == "capacity_recovery_conflict");
+}
+
 pub fn check_owner_session() {
     let bearer = owner_session_authority(true, Some(17u32));
     let owner = owner_session_authority(false, Some(17u32));
