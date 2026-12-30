@@ -231,7 +231,7 @@ fn plan_from<'a>(
 }
 
 impl<'a> LineageCollections<'a> {
-    fn names(&self) -> SnapshotCollections<'_> {
+    pub(in crate::store) fn names(&self) -> SnapshotCollections<'_> {
         SnapshotCollections {
             agents: self.agents.name(),
             worktrees: self.worktrees.name(),

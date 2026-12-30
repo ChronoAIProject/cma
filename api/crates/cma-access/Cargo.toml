@@ -371,6 +371,21 @@ items = [
     "store_snapshot::snapshot_row_bounds",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Build batched personal inventory ancestry and share queries from supplied record keys."
+items = [
+    "store_inventory",
+    "store_inventory::AgentInventoryKey",
+    "store_inventory::AgentInventoryKey::id",
+    "store_inventory::AgentInventoryKey::sandbox_id",
+    "store_inventory::AgentInventoryKey::workspace_id",
+    "store_inventory::AgentInventoryKey::worktree_id",
+    "store_inventory::frame",
+    "store_inventory::plan",
+    "store_inventory::plan_parents",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Provision a resource, own account or binding persistence, or interpret a public interface."

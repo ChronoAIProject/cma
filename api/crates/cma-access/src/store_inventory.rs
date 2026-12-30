@@ -1,56 +1,60 @@
-//! Deduplicate identifiers before fetching complete parent records.
-use super::*;
-use crate::store::resource_access::snapshot_lineage::LineageCollections;
+//! Aggregation plans for fenced personal inventory reads.
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(in crate::store) fn plan(
-    store: &MongoSandboxStore,
-    agents: &[Agent],
-    captured: bool,
-) -> Vec<Document> {
-    plan_from(store.into(), store.resource_shares.name(), agents, captured)
+use bson::{doc, Document};
+use cma_types::resource_access::ResourceTarget;
+
+use crate::rules::{
+    inventory_agent_source, inventory_inline_row_limit, inventory_parent_count_allowed,
+    inventory_share_scan_limit, parent_share_route, InventoryAgentSource,
+};
+use crate::store_snapshot::{self, SnapshotCollections, SnapshotRoot};
+
+/// Keys projected from each selected Agent, in the caller's original order.
+pub struct AgentInventoryKey<'a> {
+    pub id: &'a str,
+    pub sandbox_id: &'a str,
+    pub workspace_id: &'a str,
+    pub worktree_id: &'a str,
 }
 
-pub(super) fn plan_from(
-    store: LineageCollections<'_>,
+/// Build the ancestry and share reads in the supplied snapshot.
+// formal: blocked — Build batched evidence queries from exact parent keys. | BSON | bson::doc!, BTreeMap and BTreeSet encode the sorted collections and filters. inventory_agent_source and inventory_share_scan_limit prove the source and bounded share scan. | store_inventory::inventory_plan_preserves_authority_query_shape
+pub fn plan(
+    store: &SnapshotCollections<'_>,
     shares_collection: &str,
-    agents: &[Agent],
+    agents: &[AgentInventoryKey<'_>],
     captured: bool,
 ) -> Vec<Document> {
-    if agents.is_empty() {
-        return vec![doc! {"$match":{"_id":{"$in":[]}}}];
-    }
+    let empty = || doc! {"$match":{"_id":{"$in":[]}}};
     let limit = agents.len();
-    let mut pipeline = if captured {
-        // These Agents were fully decoded from the preceding query in this
-        // very same snapshot session. Fetch complete ancestry/evidence only.
-        vec![doc! {"$match":{"_id":{"$in":[]}}}]
-    } else {
-        let filter = ids(agents.iter().map(|agent| agent.id.as_str()));
-        let mut rows = selection(filter, limit);
-        rows.extend(frame("agent"));
-        rows
+    let mut pipeline = match inventory_agent_source(limit, captured) {
+        InventoryAgentSource::Empty => return vec![empty()],
+        InventoryAgentSource::Captured => vec![empty()],
+        InventoryAgentSource::Read => {
+            let filter = ids(agents.iter().map(|agent| agent.id));
+            let mut rows = selection(filter, limit);
+            rows.extend(frame("agent"));
+            rows
+        }
     };
     // These identifiers are candidate hints only. Complete current records are
     // fetched on this snapshot; every Agent must still equal its selected row,
     // and every parent relationship is revalidated before anything is released.
     let mut parents: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     for agent in agents {
-        parents
-            .entry(agent.sandbox_id.as_str())
-            .or_default()
-            .push(agent.id.as_str());
+        parents.entry(agent.sandbox_id).or_default().push(agent.id);
     }
     let sandbox_ids = doc! {"_id":{"$in":parents.keys().copied().collect::<Vec<_>>()}};
     for (kind, filter, collection) in [
         (
             "worktree",
-            ids(agents.iter().map(|a| a.worktree_id.as_str())),
+            ids(agents.iter().map(|a| a.worktree_id)),
             store.worktrees,
         ),
         (
             "workspace",
-            ids(agents.iter().map(|a| a.workspace_id.as_str())),
+            ids(agents.iter().map(|a| a.workspace_id)),
             store.workspaces,
         ),
         ("sandbox", sandbox_ids.clone(), store.sandboxes),
@@ -58,17 +62,17 @@ pub(super) fn plan_from(
     ] {
         let mut branch = selection(filter, limit);
         branch.extend(frame(kind));
-        pipeline.push(doc! {"$unionWith":{"coll":collection.name(),"pipeline":branch}});
+        pipeline.push(doc! {"$unionWith":{"coll":collection,"pipeline":branch}});
     }
-    let mut shares = selection(
-        share_filter(parents),
-        limit * (MAX_ACTIVE_RESOURCE_SHARES + 1),
-    );
+    let share_limit =
+        inventory_share_scan_limit(limit).expect("Agent inventory uses bounded batches");
+    let mut shares = selection(share_filter(parents), share_limit);
     shares.extend(frame("share"));
     pipeline.push(doc! {"$unionWith":{"coll":shares_collection,"pipeline":shares}});
     pipeline
 }
 
+// formal: blocked — Pair candidate Agent IDs with their actual Sandbox. | BSON | BTreeMap supplies each unique sorted Sandbox with its original Agent IDs, and bson::doc! expresses that membership test inside MongoDB. The literal boundary case pins the full same-Sandbox filter. | store_inventory::inventory_plan_preserves_authority_query_shape
 fn share_filter(parents: BTreeMap<&str, Vec<&str>>) -> Document {
     let (sandboxes, agent_ids): (Vec<_>, Vec<_>) = parents.into_iter().unzip();
     let selectors: Vec<_> = sandboxes
@@ -114,6 +118,7 @@ fn share_filter(parents: BTreeMap<&str, Vec<&str>>) -> Document {
     }
 }
 
+// formal: no decision — Encode the supplied filter, stable sort, and limit.
 fn selection(filter: Document, limit: usize) -> Vec<Document> {
     vec![
         doc! {"$match":filter},
@@ -122,11 +127,13 @@ fn selection(filter: Document, limit: usize) -> Vec<Document> {
     ]
 }
 
+// formal: blocked — Deduplicate and sort the supplied keys. | BTreeSet | Collecting the BTreeSet supplies the distinct sorted keys for the BSON filter. The exact native set projection is boundary-tested. | store_inventory::inventory_plan_preserves_authority_query_shape
 fn ids<'a>(values: impl Iterator<Item = &'a str>) -> Document {
     doc! {"_id":{"$in":values.collect::<BTreeSet<_>>().into_iter().collect::<Vec<_>>()}}
 }
 
-pub(in crate::store) fn frame(kind: &str) -> [Document; 3] {
+// formal: core — Encode fixed aggregation stages and the exact inline-row limit. | rules::inventory_inline_row_limit
+pub fn frame(kind: &str) -> [Document; 3] {
     [
         doc! {"$project":{"_id":0,"frames":frames(kind,"$$ROOT")}},
         doc! {"$unwind":"$frames"},
@@ -134,12 +141,51 @@ pub(in crate::store) fn frame(kind: &str) -> [Document; 3] {
     ]
 }
 
+// formal: blocked — Emit a separate source tag only above the BSON inline limit. | BSON | bson::doc! encodes the conditional Mongo expression over the supplied row. inventory_inline_row_limit proves the threshold. | store_inventory::inventory_plan_preserves_authority_query_shape
 fn frames(kind: &str, source: &str) -> Document {
     // Most records use one tagged row. Near Mongo's BSON ceiling, put the tag
     // in a separate row so the original record still fits without truncation.
     doc! {"$cond":[
-        {"$gt":[{"$bsonSize":source},16*1024*1024-256]},
+        {"$gt":[{"$bsonSize":source},inventory_inline_row_limit()]},
         [{"personal_inventory_source":kind},source],
         [{"personal_inventory_source":kind,"value":source}]
     ]}
+}
+
+/// Build lineage and active Sandbox-share reads for explicit inventory parents.
+// formal: blocked — Encode parent lineage and share rows in request order. | BSON | bson::doc! and format! encode the per-parent union branches. inventory_parent_count_allowed and parent_share_route prove the bound, target, exact ID, and parent field. | store_inventory::inventory_parent_plan_keeps_order_and_selector_bounds
+pub fn plan_parents(
+    store: &SnapshotCollections<'_>,
+    shares_collection: &str,
+    parents: &[ResourceTarget],
+) -> Option<Vec<Document>> {
+    if !inventory_parent_count_allowed(parents.len()) {
+        return None;
+    }
+    let share_limit = inventory_share_scan_limit(1).expect("one bounded Sandbox share scan") as i64;
+    let mut result = Vec::new();
+    for (index, target) in parents.iter().enumerate() {
+        let (root, id, parent) = parent_share_route(target)?;
+        let collection = match root {
+            SnapshotRoot::Sandbox => store.sandboxes,
+            SnapshotRoot::Workspace => store.workspaces,
+            _ => unreachable!("only Sandbox and Workspace have parent-share routes"),
+        };
+        let (_, mut branch) = store_snapshot::plan(store, target);
+        branch.extend(frame(&format!("parent_{index}_lineage")));
+        result.push(doc! {"$unionWith":{"coll":collection,"pipeline":branch}});
+        let mut branch = vec![
+            doc! {"$match":{"_id":id}},
+            doc! {"$project":{"_id":0,"parent":parent}},
+            doc! {"$lookup":{
+                "from":shares_collection,"localField":"parent","foreignField":"sandbox_id","as":"shares","let":{"parent":"$parent"},
+                "pipeline":[{"$match":{"revoked":false,"selector_kind":"sandbox","$expr":{"$cond":[{"$isArray":"$selector_id"},{"$in":["$$parent","$selector_id"]},{"$eq":["$selector_id","$$parent"]}]}}},{"$sort":{"_id":1}},{"$limit":share_limit}]
+            }},
+            doc! {"$unwind":"$shares"},
+            doc! {"$replaceWith":"$shares"},
+        ];
+        branch.extend(frame(&format!("parent_{index}_shares")));
+        result.push(doc! {"$unionWith":{"coll":collection,"pipeline":branch}});
+    }
+    Some(result)
 }

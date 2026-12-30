@@ -10,6 +10,51 @@ use cma_types::{
 
 verus! {
 
+pub fn check_inventory_agent_source(count: usize, captured: bool) {
+    let source = inventory_agent_source(count, captured);
+    assert(source is Empty <==> count == 0);
+    let retained = inventory_agent_source(2, true);
+    assert(retained is Captured); // checks inventory_source_result with check_inventory_agent_source in store_inventory::inventory_plan_preserves_authority_query_shape
+    let requested = inventory_agent_source(2, false);
+    assert(requested is Read);
+    let empty = inventory_agent_source(0, true);
+    assert(empty is Empty);
+}
+
+pub fn check_inventory_share_scan_limit() {
+    let one = inventory_share_scan_limit(1);
+    assert(one == Some(129usize)); // checks inventory_share_scan_result with check_inventory_share_scan_limit in store_inventory::inventory_plan_preserves_authority_query_shape
+    let page = inventory_share_scan_limit(201);
+    assert(page == Some(25_929usize));
+    let overflow = inventory_share_scan_limit(usize::MAX);
+    assert(overflow is None);
+}
+
+pub fn check_inventory_inline_row_limit() {
+    let limit = inventory_inline_row_limit();
+    assert(limit == 16_776_960); // checks inventory_inline_limit_result with check_inventory_inline_row_limit in store_inventory::inventory_plan_preserves_authority_query_shape
+}
+
+pub fn check_inventory_parent_count(count: usize) {
+    let allowed = inventory_parent_count_allowed(count);
+    assert(count < 2 ==> allowed);
+    let last = inventory_parent_count_allowed(2);
+    assert(last); // checks inventory_parent_count_result with check_inventory_parent_count in store_inventory::inventory_parent_plan_keeps_order_and_selector_bounds
+    let excessive = inventory_parent_count_allowed(3);
+    assert(!excessive);
+}
+
+pub fn check_inventory_parent_route(agent_id: AgentId, target: &ResourceTarget) {
+    let route = parent_share_route(target);
+    assert(route is Some <==> target is Sandbox || target is Workspace);
+    let workspace = ResourceTarget::Workspace { workspace_id: cma_types::WorkspaceId("ws_1".to_string()) };
+    let workspace = parent_share_route(&workspace);
+    assert(workspace->Some_0.2@ == "$record.sandbox_id"@); // checks parent_share_route_result with check_inventory_parent_route in store_inventory::inventory_parent_plan_keeps_order_and_selector_bounds
+    let agent = ResourceTarget::Agent { agent_id };
+    let rejected = parent_share_route(&agent);
+    assert(rejected is None);
+}
+
 pub fn check_snapshot_route(target: &ResourceTarget) {
     let route = snapshot_route(target);
     assert(route.join_workspace <==> target is Worktree || target is Agent);

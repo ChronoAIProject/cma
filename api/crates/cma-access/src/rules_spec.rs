@@ -2,6 +2,47 @@ use cma_runtime_wire::resource_execution_protocol::{digest_text, number, opaque_
 
 verus! {
 
+pub open spec fn inventory_source_result(
+    count: usize, captured: bool, out: InventoryAgentSource,
+) -> bool {
+    &&& (out is Empty <==> count == 0)
+    &&& (out is Captured <==> count > 0 && captured)
+    &&& (out is Read <==> count > 0 && !captured)
+}
+
+pub open spec fn inventory_share_scan_result(count: usize, out: Option<usize>) -> bool {
+    let desired = count as int * 129;
+    &&& (out is None <==> desired > usize::MAX as int)
+    &&& (out is Some ==> out->Some_0 as int == desired)
+}
+
+pub open spec fn inventory_inline_limit_result(out: i32) -> bool {
+    out == 16_776_960
+}
+
+pub open spec fn inventory_parent_count_result(count: usize, out: bool) -> bool {
+    out <==> count <= 2
+}
+
+pub open spec fn parent_share_route_result(
+    target: &ResourceTarget, out: Option<(SnapshotRoot, &str, &'static str)>,
+) -> bool {
+    &&& (out is Some <==> target is Sandbox || target is Workspace)
+    &&& match target {
+        ResourceTarget::Sandbox { sandbox_id } => {
+            &&& out->Some_0.0 is Sandbox
+            &&& out->Some_0.1@ == sandbox_id.0@
+            &&& out->Some_0.2@ == "$_id"@
+        },
+        ResourceTarget::Workspace { workspace_id } => {
+            &&& out->Some_0.0 is Workspace
+            &&& out->Some_0.1@ == workspace_id.0@
+            &&& out->Some_0.2@ == "$record.sandbox_id"@
+        },
+        _ => true,
+    }
+}
+
 pub open spec fn snapshot_route_result(target: &ResourceTarget, out: SnapshotRoute<'_>) -> bool {
     &&& (out.root is Agent <==> target is Agent)
     &&& (out.root is Worktree <==> target is Worktree)
