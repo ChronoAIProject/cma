@@ -4,30 +4,22 @@ use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 
-pub fn check_creation_sandbox_id() {
-    proof! {
-        reveal_strlit("sbx_");
-        reveal_strlit("sbx_a");
-        assert("sbx_a".spec_bytes().len() == 5) by (compute);
-        assert("sbx_a".spec_bytes().take(4) =~= seq![115u8, 98u8, 120u8, 95u8]) by (compute);
-        assert("sbx_a".spec_bytes()[4] == 97u8) by (compute);
-        assert("sbx_".spec_bytes().len() == 4) by (compute);
-    }
-    let valid = valid_sandbox_id("sbx_a");
-    let empty = valid_sandbox_id("sbx_");
+pub fn check_creation_sandbox_id(accepted: &str, empty_suffix: &str)
+    requires
+        accepted.spec_bytes() == seq![115u8, 98u8, 120u8, 95u8, 97u8],
+        empty_suffix.spec_bytes() == seq![115u8, 98u8, 120u8, 95u8],
+{
+    let valid = valid_sandbox_id(accepted);
+    let empty = valid_sandbox_id(empty_suffix);
     assert(valid && !empty); // checks creation_sandbox_id with creation_evidence_client::check_creation_sandbox_id in strand_c::creation_evidence_requires_exact_id_and_linkage
 }
 
-pub fn check_creation_publishable() {
-    proof! {
-        reveal_strlit("sbx_a");
-        assert("sbx_a".spec_bytes().len() == 5) by (compute);
-        assert("sbx_a".spec_bytes().take(4) =~= seq![115u8, 98u8, 120u8, 95u8]) by (compute);
-        assert("sbx_a".spec_bytes()[4] == 97u8) by (compute);
-    }
-    let direct = permits_created("sbx_a", true, false);
-    let linked = permits_created("sbx_a", false, true);
-    let absent = permits_created("sbx_a", false, false);
+pub fn check_creation_publishable(accepted: &str)
+    requires accepted.spec_bytes() == seq![115u8, 98u8, 120u8, 95u8, 97u8],
+{
+    let direct = permits_created(accepted, true, false);
+    let linked = permits_created(accepted, false, true);
+    let absent = permits_created(accepted, false, false);
     assert(direct && linked && !absent); // checks creation_publishable with creation_evidence_client::check_creation_publishable in strand_c::creation_evidence_requires_exact_id_and_linkage
 }
 
