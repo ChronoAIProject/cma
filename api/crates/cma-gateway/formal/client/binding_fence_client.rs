@@ -23,4 +23,14 @@ pub fn check_binding_fence_match(matched: u64) {
     assert((actual == (matched == 1)) && !none && one && !two); // checks binding_fence_match_rule with binding_fence_cases::check_binding_fence_match in binding_documents::binding_fence_requires_one_matched_parent
 }
 
+pub fn check_recovery_observation(matches_prior: Option<bool>) {
+    let actual = recovery_observation(matches_prior);
+    let first = recovery_observation(None);
+    let equal = recovery_observation(Some(true));
+    let changed = recovery_observation(Some(false));
+    let ghost exact = (actual is Capture) == (matches_prior is None)
+        && (actual is Refuse) == (matches_prior == Some(false));
+    assert(exact && (first is Capture) && (equal is Keep) && (changed is Refuse)); // checks recovery_observation_rule with binding_fence_cases::check_recovery_observation in legacy_finalization::binding_recovery_keeps_the_first_sandbox_authority
+}
+
 }

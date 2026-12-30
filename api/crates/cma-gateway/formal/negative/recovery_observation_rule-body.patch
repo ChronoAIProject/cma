@@ -1,0 +1,7 @@
+--- a/src/rules/binding_fence_rules.rs
++++ b/src/rules/binding_fence_rules.rs
+@@ -35,3 +35,3 @@
+         Some(true) => RecoveryObservation::Keep,
+-        Some(false) => RecoveryObservation::Refuse,
++        Some(false) => RecoveryObservation::Keep,
+     }
