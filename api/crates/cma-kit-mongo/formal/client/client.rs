@@ -257,3 +257,5 @@ verus! {
         assert(!transaction_server_supported(true, None, None, Ok(())));
     }
 }
+
+mod private_artifact_client;

@@ -6,48 +6,58 @@ use std::{
     path::Path,
 };
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("private_artifact_spec.rs");
+
 #[derive(Debug, PartialEq, Eq)]
 pub struct PrivateArtifactError;
 
 type Result<T> = std::result::Result<T, PrivateArtifactError>;
 
+// formal: blocked — The Unix path and symlink metadata supply the arguments to path_admitted and parent_admitted before opening a file. | private_artifact::census_private_artifacts_never_overwrite_or_follow_file_aliases
 pub fn require_parent(path: &Path) -> Result<()> {
-    if !path.is_absolute() || path.file_name().is_none() {
+    if !path_admitted(path.is_absolute(), path.file_name().is_some()) {
         return Err(PrivateArtifactError);
     }
     let parent = path.parent().ok_or(PrivateArtifactError)?;
     let meta = fs::symlink_metadata(parent).map_err(|_| PrivateArtifactError)?;
-    if !meta.is_dir() || meta.mode() & 0o777 != 0o700 {
+    if !parent_admitted(meta.is_dir(), meta.mode()) {
         return Err(PrivateArtifactError);
     }
     Ok(())
 }
 
+// formal: blocked — Unix metadata and read operations use input_admitted, same_file, the read_ceiling probe and read_size_admitted in order. | private_artifact::census_private_artifacts_never_overwrite_or_follow_file_aliases
 pub fn read(path: &Path, max_bytes: u64) -> Result<Vec<u8>> {
     require_parent(path)?;
     let before = fs::symlink_metadata(path).map_err(|_| PrivateArtifactError)?;
-    if !before.is_file()
-        || before.mode() & 0o777 != 0o600
-        || before.nlink() != 1
-        || before.len() > max_bytes
-    {
+    if !input_admitted(
+        before.is_file(),
+        before.mode(),
+        before.nlink(),
+        before.len(),
+        max_bytes,
+    ) {
         return Err(PrivateArtifactError);
     }
     let file = fs::File::open(path).map_err(|_| PrivateArtifactError)?;
     let opened = file.metadata().map_err(|_| PrivateArtifactError)?;
-    if (before.dev(), before.ino()) != (opened.dev(), opened.ino()) {
+    if !same_file((before.dev(), before.ino()), (opened.dev(), opened.ino())) {
         return Err(PrivateArtifactError);
     }
     let mut bytes = Vec::new();
-    file.take(max_bytes.saturating_add(1))
+    file.take(read_ceiling(max_bytes))
         .read_to_end(&mut bytes)
         .map_err(|_| PrivateArtifactError)?;
-    if bytes.len() as u64 > max_bytes {
+    if !read_size_admitted(bytes.len() as u64, max_bytes) {
         return Err(PrivateArtifactError);
     }
     Ok(bytes)
 }
 
+// formal: blocked — After require_parent applies parent_admitted, use Unix create-only open, write, file sync and parent sync. Truncate and sync on publication I/O failure. | private_artifact::census_private_artifacts_never_overwrite_or_follow_file_aliases
 pub fn publish(path: &Path, bytes: &[u8]) -> Result<()> {
     require_parent(path)?;
     let mut file = OpenOptions::new()
@@ -66,4 +76,34 @@ pub fn publish(path: &Path, bytes: &[u8]) -> Result<()> {
         return Err(PrivateArtifactError);
     }
     Ok(())
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures path_admitted_rule(absolute, file_name, result)))]
+pub fn path_admitted(absolute: bool, file_name: bool) -> bool {
+    absolute && file_name
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures parent_admitted_rule(directory, mode, result)))]
+pub fn parent_admitted(directory: bool, mode: u32) -> bool {
+    directory && mode & 0o777 == 0o700
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures input_admitted_rule(regular, mode, links, size, maximum, result)))]
+pub fn input_admitted(regular: bool, mode: u32, links: u64, size: u64, maximum: u64) -> bool {
+    regular && mode & 0o777 == 0o600 && links == 1 && size <= maximum
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures same_file_rule(before, opened, result)))]
+pub fn same_file(before: (u64, u64), opened: (u64, u64)) -> bool {
+    before == opened
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures read_ceiling_rule(maximum, result)))]
+pub fn read_ceiling(maximum: u64) -> u64 {
+    maximum.saturating_add(1)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures read_size_admitted_rule(size, maximum, result)))]
+pub fn read_size_admitted(size: u64, maximum: u64) -> bool {
+    size <= maximum
 }

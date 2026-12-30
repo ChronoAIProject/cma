@@ -368,6 +368,12 @@ items = [
     "private_artifact::publish",
     "private_artifact::read",
     "private_artifact::require_parent",
+    "private_artifact::path_admitted",
+    "private_artifact::parent_admitted",
+    "private_artifact::input_admitted",
+    "private_artifact::same_file",
+    "private_artifact::read_ceiling",
+    "private_artifact::read_size_admitted",
 ]
 
 [[package.metadata.cma.does_not]]

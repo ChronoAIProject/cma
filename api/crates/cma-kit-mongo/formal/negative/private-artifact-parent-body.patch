@@ -1,0 +1,5 @@
+--- a/src/private_artifact.rs
++++ b/src/private_artifact.rs
+@@ -88,1 +88,1 @@
+-    directory && mode & 0o777 == 0o700
++    directory && mode & 0o777 == 0o755
