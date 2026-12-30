@@ -233,10 +233,10 @@ async fn restore_budget_and_cma_reachability_are_independent_of_readiness() {
     let ready = Readiness::initialized();
     ready.probe_once(&fixture.records).await;
     assert!(ready.report().ready && ready.report().cma_reachable);
-    fixture.server.stop().await;
+    fixture.server.state.fail.store(true, Ordering::SeqCst);
     ready.probe_once(&fixture.records).await;
     assert!(ready.report().ready && !ready.report().cma_reachable);
-    fixture.server.restart().await;
+    fixture.server.state.fail.store(false, Ordering::SeqCst);
     ready.probe_once(&fixture.records).await;
     assert!(ready.report().ready && ready.report().cma_reachable);
     fixture.server.stop().await;

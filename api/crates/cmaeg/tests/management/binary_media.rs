@@ -1,5 +1,5 @@
 //! Binary-level tests of inbound media modes; `binary.rs` keeps the original journeys.
-use super::binary_support::{assert_no_secrets, curl, free_address, spawn_ready, MountedSecrets};
+use super::binary_support::{assert_no_secrets, curl, EphemeralGateway, MountedSecrets};
 use super::*;
 use cmaeg_core::{profile::canonical_json, seal::seal_blob};
 
@@ -186,8 +186,8 @@ async fn audit_errors_print_only_their_classification() {
     nyxid.close().await;
 }
 
-/// `tools/list` of the gateway at `address`, through curl like an agent.
-async fn listed_tools(address: &str) -> Vec<String> {
+/// `tools/list` of the gateway at `base`, through curl like an agent.
+async fn listed_tools(base: &str) -> Vec<String> {
     let output = tokio::process::Command::new("curl")
         .args([
             "--silent",
@@ -203,7 +203,7 @@ async fn listed_tools(address: &str) -> Vec<String> {
             "Authorization: Bearer nyx_abcdefghijklmnop",
             "--data-binary",
             r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#,
-            &format!("http://{address}/mcp"),
+            &format!("{base}/mcp"),
         ])
         .output()
         .await
@@ -225,17 +225,17 @@ async fn compiled_binary_lists_the_attachment_tool_with_media_enabled() {
     let cma = FakeCma::start(false).await;
     let nyxid = FakeNyxid::start().await;
     let files = MountedSecrets::new();
-    let address = free_address();
-    let mut command = files.command(&address, &cma, &nyxid, &provider);
+    let mut command = files.command("127.0.0.1:0", &cma, &nyxid, &provider);
     command.env("CMAEG_MEDIA_ENABLED", "true");
     let database =
         database::DatabaseFixture::replicas(std::path::Path::new(command.as_std().get_program()))
             .await;
     database.configure_gateway(&mut command);
-    let mut child = spawn_ready(command, &address, &files.dir.join("trace.log")).await;
+    let gateway = EphemeralGateway::start(command, &files.dir.join("trace.log")).await;
+    let base = gateway.base.clone();
     // Graduated message-effect and history gates add their tools by default.
     assert_eq!(
-        listed_tools(&address).await,
+        listed_tools(&base).await,
         [
             "replyToEvent",
             "updateMessage",
@@ -249,13 +249,12 @@ async fn compiled_binary_lists_the_attachment_tool_with_media_enabled() {
             "readEventHistory"
         ]
     );
-    let document = curl("GET", &format!("http://{address}/openapi.json"), None, 200).await;
+    let document = curl("GET", &format!("{base}/openapi.json"), None, 200).await;
     assert_eq!(
         document["paths"]["/events/{event_ref}/attachments/{index}"]["get"]["operationId"],
         "readEventAttachment"
     );
-    child.kill().await.unwrap();
-    child.wait().await.unwrap();
+    gateway.shutdown().await;
     provider.close().await;
     cma.close().await;
     nyxid.close().await;
@@ -277,22 +276,21 @@ async fn the_running_gateway_is_not_dumpable() {
     let cma = FakeCma::start(false).await;
     let nyxid = FakeNyxid::start().await;
     let files = MountedSecrets::new();
-    let address = free_address();
     let log_path = files.dir.join("gateway.log");
-    let mut command = files.command(&address, &cma, &nyxid, &provider);
+    let mut command = files.command("127.0.0.1:0", &cma, &nyxid, &provider);
     let database =
         database::DatabaseFixture::replicas(std::path::Path::new(command.as_std().get_program()))
             .await;
     database.configure_gateway(&mut command);
-    let mut child = spawn_ready(command, &address, &log_path).await;
-    let pid = child.id().expect("the gateway is running");
+    let gateway = EphemeralGateway::start(command, &log_path).await;
+    let pid = gateway.child.id().expect("the gateway is running");
     // The kernel leaves the world-readable `/proc/<pid>` directory with the
     // task's own uid; the files in it are what non-dumpability hands to root.
     let owner = std::fs::metadata(format!("/proc/{pid}/environ"))
         .unwrap()
         .uid();
     let environ = std::fs::File::open(format!("/proc/{pid}/environ"));
-    child.kill().await.unwrap();
+    gateway.shutdown().await;
     assert_eq!(owner, 0, "/proc/{pid}/environ must be owned by root");
     assert_eq!(
         environ.map(drop).unwrap_err().kind(),

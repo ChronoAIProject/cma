@@ -52,7 +52,16 @@ impl FakeRecords {
     fn serve(&mut self, listener: tokio::net::TcpListener) {
         let (stop, signal) = oneshot::channel();
         let router = Router::new()
-            .route("/ready", get(|| async { StatusCode::OK }))
+            .route(
+                "/ready",
+                get(|State(state): State<StateData>| async move {
+                    if state.fail.load(Ordering::SeqCst) {
+                        StatusCode::SERVICE_UNAVAILABLE
+                    } else {
+                        StatusCode::OK
+                    }
+                }),
+            )
             .route("/api/v1/gateway/channel-records/{record_id}", get(record))
             .with_state(self.state.clone());
         self.stop = Some(stop);
@@ -72,12 +81,6 @@ impl FakeRecords {
         if let Some(task) = self.task.take() {
             task.await.unwrap();
         }
-    }
-    pub async fn restart(&mut self) {
-        let listener = tokio::net::TcpListener::bind(self.base.trim_start_matches("http://"))
-            .await
-            .unwrap();
-        self.serve(listener);
     }
     pub fn count(&self) -> usize {
         self.state.gets.load(Ordering::SeqCst)

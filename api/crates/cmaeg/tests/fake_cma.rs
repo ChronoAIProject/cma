@@ -29,6 +29,7 @@ struct Stored {
 #[derive(Clone)]
 struct StateData {
     records: Arc<Mutex<BTreeMap<String, Arc<Stored>>>>,
+    unavailable: Arc<AtomicBool>,
     pub fail_put: Arc<AtomicBool>,
     put_failures: Arc<AtomicU64>,
     pub get_delay_ms: Arc<AtomicU64>,
@@ -47,6 +48,7 @@ impl StateData {
     fn new(fail_put: bool) -> Self {
         Self {
             records: Arc::new(Mutex::new(BTreeMap::new())),
+            unavailable: Arc::default(),
             fail_put: Arc::new(AtomicBool::new(fail_put)),
             put_failures: Arc::default(),
             get_delay_ms: Arc::default(),
@@ -114,8 +116,14 @@ impl FakeCma {
                 put(put_record).get(get_record),
             )
             .with_state(state.clone())
-            .layer(axum::middleware::from_fn(
-                |request: axum::extract::Request, next: axum::middleware::Next| async move {
+            .layer(axum::middleware::from_fn_with_state(
+                state.unavailable.clone(),
+                |State(unavailable): State<Arc<AtomicBool>>,
+                 request: axum::extract::Request,
+                 next: axum::middleware::Next| async move {
+                    if unavailable.load(Ordering::SeqCst) {
+                        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+                    }
                     if request
                         .headers()
                         .get("authorization")
@@ -268,6 +276,10 @@ impl FakeCma {
         })
         .await
         .expect("all durable routed executions settle")
+    }
+
+    pub fn refuse_requests(&self) {
+        self.state.unavailable.store(true, Ordering::SeqCst);
     }
 
     pub async fn close(mut self) {

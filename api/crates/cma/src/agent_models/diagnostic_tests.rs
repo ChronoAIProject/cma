@@ -150,12 +150,9 @@ async fn catalogue_body_and_size_failures_are_attributed() {
 
 #[tokio::test]
 async fn catalogue_connection_and_configuration_failures_are_attributed() {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let origin = format!("http://{}", listener.local_addr().unwrap());
-    drop(listener);
     for (origin, dependency, reason) in [
         (
-            origin.as_str(),
+            "http://127.0.0.1:0",
             Dependency::ModelGateway,
             Reason::Connection,
         ),

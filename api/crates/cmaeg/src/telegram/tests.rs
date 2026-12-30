@@ -123,11 +123,15 @@ async fn raw_call_refuses_unsafe_tokens_and_oversized_or_unreachable_responses()
         Duration::from_secs(1),
     )
     .unwrap();
-    drop(closed);
-    assert_eq!(
-        unreachable.call_raw(&token(), "getMe", &body).await,
-        Err(Error::Unconfirmed)
-    );
+    let token = token();
+    let request = unreachable.call_raw(&token, "getMe", &body);
+    tokio::pin!(request);
+    let (connection, _) = tokio::select! {
+        accepted = closed.accept() => accepted.unwrap(),
+        _ = &mut request => panic!("Telegram request finished before opening its connection"),
+    };
+    drop(connection);
+    assert_eq!(request.await, Err(Error::Unconfirmed));
 }
 
 /// A request handed to the transport: URL, headers, body and timeout.
