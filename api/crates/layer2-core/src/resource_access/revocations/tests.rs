@@ -109,6 +109,27 @@ async fn pending_evidence_and_effective_are_distinct_and_read_only() {
     assert!(value.receipt.is_some());
     assert!(!value.deadline_exceeded);
 }
+#[test]
+fn frozen_revocation_projects_the_persisted_ancestry_for_status_comparison() {
+    use cma_access::revocation_status_rules::same_revocation_intent;
+
+    let original = operation(1);
+    let mut changed = original.clone();
+    changed.intent.ancestry = digest('c');
+
+    let before = original.frozen();
+    let after = changed.frozen();
+    assert_eq!(before.intent.ancestry, original.intent.ancestry.as_str());
+    assert_eq!(after.intent.ancestry, changed.intent.ancestry.as_str());
+    assert_eq!(before.key, after.key);
+    assert_eq!(original.erased_ordinals, changed.erased_ordinals);
+    assert!(same_revocation_intent(
+        &before.intent,
+        &original.frozen().intent
+    ));
+    assert!(!same_revocation_intent(&before.intent, &after.intent));
+}
+
 #[tokio::test]
 async fn status_denies_foreign_owner_expired_credential_and_changed_incarnation() {
     let (store, service) = setup(1).await;

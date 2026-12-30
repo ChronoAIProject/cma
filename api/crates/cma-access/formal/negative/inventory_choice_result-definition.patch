@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -31,9 +31,9 @@
+@@ -31,7 +31,7 @@
  pub open spec fn inventory_choice_result<T, E>(
      evidence: Result<T, E>, discovered: bool, not_member: bool, out: Result<Option<T>, E>,
  ) -> bool {
@@ -10,5 +10,3 @@
 -    &&& (evidence is Err && !(discovered && not_member) ==> out == Err(evidence->Err_0))
 +    &&& (evidence is Err && !not_member ==> out == Err(evidence->Err_0))
  }
-
- #[verifier::prophetic]

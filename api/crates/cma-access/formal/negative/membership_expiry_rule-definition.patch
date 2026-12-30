@@ -1,13 +1,11 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -696,8 +696,8 @@
-     observation_live: bool, credential_live: bool, credential_earlier: bool, out: Option<T>,
- ) -> bool {
-     &&& (out is Some <==> organization_named && observation_limit is Some && observation_live && credential_live)
--    &&& (out is Some && credential_earlier ==> out->Some_0 == credential_limit)
--    &&& (out is Some && !credential_earlier ==> out->Some_0 == observation_limit->Some_0)
-+    &&& (out is Some && !credential_earlier ==> out->Some_0 == credential_limit)
-+    &&& (out is Some && credential_earlier ==> out->Some_0 == observation_limit->Some_0)
- }
-
- pub open spec fn release_capability_match(
+@@ -1621,7 +1621,7 @@
+         && observation_limit is Some
+         && observation_limit->Some_0.0 as int == observed_at as int + 60_000_000_000
+         && observed_at < credential_limit.0;
+-    &&& (out is Some <==> live)
++    &&& (live ==> out is Some)
+     &&& (live && observation_limit->Some_0.0 <= credential_limit.0
+         ==> out == Some(observation_limit->Some_0.1))
+     &&& (live && credential_limit.0 < observation_limit->Some_0.0

@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1414,7 +1414,7 @@
+ ) -> bool {
+     let shared = share_recipient_organizations(shares, caller);
+     match owner {
+-        ResourceOwner::Organization { subject } => out == shared.push(&subject),
++        ResourceOwner::Organization { subject } => out == shared || out == shared.push(&subject),
+         ResourceOwner::Person { .. } => out == shared,
+     }
+ }

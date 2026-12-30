@@ -213,6 +213,21 @@ async fn membership_constructor_caps_lifetime_and_refuses_empty_windows() {
     }
     assert_eq!(create("org", 0), Err(MembershipError::InvalidEvidence));
     assert_eq!(create(" ", 30), Err(MembershipError::InvalidEvidence));
+    let before_epoch = SystemTime::UNIX_EPOCH - Duration::from_secs(90);
+    let earlier_credential = SystemTime::UNIX_EPOCH - Duration::from_secs(45);
+    let before_epoch_membership = OrganizationMembership::new(
+        credential,
+        SubjectId::new("org"),
+        OrganizationRole::Viewer,
+        before_epoch,
+        earlier_credential,
+    )
+    .unwrap();
+    assert_eq!(before_epoch_membership.expires_at, earlier_credential);
+    assert_eq!(
+        before_epoch_membership.monotonic_deadline(),
+        clock + Duration::from_secs(45)
+    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -523,6 +538,60 @@ async fn held_decisions_expire_without_removing_independent_operator_reads() {
         AccessDecision::evaluate(&caller, &resource, &[], AccessPurpose::Read, now()).unwrap();
     assert!(refreshed.allows(ViewHistory));
     assert!(!refreshed.allows(Interact));
+}
+
+#[test]
+fn ordered_share_grants_publish_exact_revisions_including_duplicates() {
+    let recipient = member("recipient", "org", OrganizationRole::Viewer);
+    let resource = scope(person("owner"));
+    let mut link = share(ShareMode::ViewWrite);
+    link.id = "direct".into();
+    link.revision = 7;
+    link.target_org_id = SubjectId::new("");
+    link.link = Some(AgentShareLink {
+        audience: AgentShareAudience::Public,
+        token_sha256: "a".repeat(64),
+        accepted_subjects: vec![recipient.caller.subject.clone()],
+    });
+    let mut organization = share(ShareMode::View);
+    organization.id = "organization".into();
+    organization.revision = 11;
+    let mut revoked = organization.clone();
+    revoked.id = "revoked".into();
+    revoked.revision = 13;
+    revoked.revoked_at = Some(revoked.created_at.clone());
+
+    let access = decision(
+        &recipient,
+        &resource,
+        &[link.clone(), revoked, organization, link],
+    );
+    assert_eq!(
+        access.share_revisions,
+        vec![
+            ("direct".into(), 7),
+            ("organization".into(), 11),
+            ("direct".into(), 7)
+        ]
+    );
+    assert_eq!(
+        access.capabilities().collect::<Vec<_>>(),
+        [
+            ViewDetails,
+            ViewHistory,
+            ViewArtifacts,
+            ViewFiles,
+            Interact,
+            ResolveApproval,
+            OperateAgent
+        ]
+    );
+    assert_eq!(access.audit_observations().len(), 3);
+    assert!(matches!(
+        &access.audit_observations()[1].basis,
+        ResourceAuthorizationBasis::Organization { share: Some(grant), .. }
+            if grant.id == "organization" && grant.revision == 11
+    ));
 }
 
 #[test]

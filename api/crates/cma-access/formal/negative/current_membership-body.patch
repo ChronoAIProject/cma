@@ -1,11 +1,11 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -328,7 +328,7 @@
-         && facts.organization_named
-         && facts.observed_by_now
-         && facts.before_expiry
--        && matches!(facts.age_nanos, Some(age) if age <= max_age_nanos)
-+        && matches!(facts.age_nanos, Some(age) if age < max_age_nanos)
- }
-
- // Rule — Select the earlier clock deadline and keep a new deadline when none is retained.
+@@ -2672,7 +2672,7 @@
+ // Rule — A matching, valid organization observation is current within its wall and monotonic bounds and maximum age.
+ #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures current_membership(facts, out)))]
+ pub fn membership_current(facts: MembershipFreshness<'_>) -> bool {
+-    facts.monotonic_remaining > 0
++    facts.monotonic_remaining >= 0
+         && same_membership_credential(facts.retained, facts.requested)
+         && facts.retained.validate().is_ok()
+         && facts.organization.as_str().chars().any(
