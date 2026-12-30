@@ -3,7 +3,7 @@ use std::sync::atomic::AtomicBool;
 use tokio::sync::Notify;
 
 use super::super::super::test_support::{fixture_parent, MemoryOwnershipStore};
-use super::super::super::{Membership, OwnershipFailure, ParentPlacement, PROTOCOL_VERSION};
+use super::super::super::{Membership, OwnershipFailure, ParentPlacement, MEMBER_LEASE_MS, PROTOCOL_VERSION};
 use super::*;
 use crate::agent_ownership::coordination::HeartbeatError;
 use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind, OpExecPhase};
@@ -90,6 +90,29 @@ async fn a_prepared_member_is_invisible_and_acquires_nothing_until_activated() {
         // Activation is idempotent once registered.
         starting.activate().await.unwrap();
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn readiness_ends_at_the_confirmed_membership_deadline() {
+    let store = Arc::new(MemoryOwnershipStore::default());
+    let serving = OwnershipCoordinator::prepare(store.clone(), member("serving"));
+    let draining = OwnershipCoordinator::prepare(store.clone(), member("draining"));
+    let dormant = OwnershipCoordinator::prepare(store, member("dormant"));
+    serving.activate().await.unwrap();
+    draining.activate().await.unwrap();
+    draining.stop_admission();
+
+    tokio::time::advance(Duration::from_millis(MEMBER_LEASE_MS) - Duration::from_nanos(1)).await;
+    assert!(serving.is_ready());
+    assert!(!serving.membership_expired());
+    assert!(draining.unexpired_planned_stop());
+    assert!(!dormant.membership_expired());
+
+    tokio::time::advance(Duration::from_nanos(1)).await;
+    assert!(!serving.is_ready());
+    assert!(serving.membership_expired());
+    assert!(!draining.unexpired_planned_stop());
+    assert!(!dormant.membership_expired());
 }
 
 #[tokio::test]

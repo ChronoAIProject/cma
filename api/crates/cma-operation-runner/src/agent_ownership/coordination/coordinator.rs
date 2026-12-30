@@ -130,24 +130,36 @@ impl OwnershipCoordinator {
         self.policy == MaintenancePolicy::ContainFailures
     }
 
+    // formal: blocked — Keep the atomic drain and watch samples before reading the clock and member deadline, then apply lease_span_is_live. | readiness_ends_at_the_confirmed_membership_deadline
     pub fn is_ready(&self) -> bool {
         !self.draining.load(Ordering::Acquire)
             && !*self.failed.borrow()
-            && Instant::now() < *self.member_deadline.lock().unwrap()
+            && {
+                let now = Instant::now();
+                let deadline = self.member_deadline.lock().unwrap();
+                lease_span_is_live(remaining_ns(*deadline, now))
+            }
     }
 
     fn planned_legacy_stop(&self) -> bool {
         self.is_draining() && !self.contains_failures() && !*self.failed.borrow()
     }
 
+    // formal: blocked — Take the clock sample under the member lock only for a planned legacy stop, then apply lease_span_is_live. | readiness_ends_at_the_confirmed_membership_deadline
     fn unexpired_planned_stop(&self) -> bool {
         let member = self.member_deadline.lock().unwrap();
-        self.planned_legacy_stop() && Instant::now() < *member
+        self.planned_legacy_stop() && lease_span_is_live(remaining_ns(*member, Instant::now()))
     }
 
     /// Expiry applies only to a previously confirmed membership.
+    // formal: blocked — A registered member samples the clock before locking its deadline and interpreting expiry through lease_span_is_live. | readiness_ends_at_the_confirmed_membership_deadline
     pub fn membership_expired(&self) -> bool {
-        self.is_registered() && Instant::now() >= *self.member_deadline.lock().unwrap()
+        self.is_registered()
+            && {
+                let now = Instant::now();
+                let deadline = self.member_deadline.lock().unwrap();
+                !lease_span_is_live(remaining_ns(*deadline, now))
+            }
     }
 
     pub fn hold_new_ownership(&self, hold: bool) {
