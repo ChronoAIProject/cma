@@ -1,5 +1,5 @@
 use cma_notifications::rules::*;
-use cma_notifications::service::{AdminAudience, SendError, StoreFailure};
+use cma_notifications::service::{send_error, AdminAudience, SendError, StoreFailure};
 use vstd::prelude::*;
 
 verus! {
@@ -25,8 +25,8 @@ pub fn check_admin_audience_decoding(recipient: String) {
 }
 
 pub fn check_store_failure(domain_error: SendError) {
-    let domain = StoreFailure::<()>::Domain(domain_error).into_send_error();
-    let driver = StoreFailure::Driver(7u64).into_send_error();
+    let domain = send_error(StoreFailure::<()>::Domain(domain_error));
+    let driver = send_error(StoreFailure::Driver(7u64));
     assert(domain == domain_error && driver == SendError::Unavailable); // checks store_failure_result with notifications::check_store_failure in store_failure_preserves_domain_errors_and_maps_driver_failure
 }
 

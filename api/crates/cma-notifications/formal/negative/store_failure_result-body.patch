@@ -1,7 +1,7 @@
 --- a/src/service.rs
 +++ b/src/service.rs
-@@ -139,3 +139,3 @@
-             Self::Domain(error) => error,
--            Self::Driver(_) => SendError::Unavailable,
-+            Self::Driver(_) => SendError::Corrupt,
-         }
+@@ -137,3 +137,3 @@
+         StoreFailure::Domain(error) => error,
+-        StoreFailure::Driver(_) => SendError::Unavailable,
++        StoreFailure::Driver(_) => SendError::Corrupt,
+     }

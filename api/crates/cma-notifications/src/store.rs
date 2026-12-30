@@ -166,7 +166,7 @@ impl MongoNotifications {
             Ok(recipients) => recipients,
             Err(error) => {
                 let _ = session.abort_transaction().await;
-                return Err(error.into_send_error());
+                return Err(service::send_error(error));
             }
         };
         match commit_with(&mut Commit(&mut session)).await {
@@ -229,7 +229,7 @@ impl MongoNotifications {
                             continue;
                         }
                     }
-                    return Err(error.into_send_error());
+                    return Err(service::send_error(error));
                 }
             }
         }

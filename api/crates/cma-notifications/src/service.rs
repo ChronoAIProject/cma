@@ -130,14 +130,11 @@ pub enum StoreFailure<DriverError> {
     Driver(DriverError),
 }
 
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-impl<DriverError> StoreFailure<DriverError> {
-    /// Preserve a domain refusal or report that the dependency is unavailable.
-    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures store_failure_result(self, result)))]
-    pub fn into_send_error(self) -> SendError {
-        match self {
-            Self::Domain(error) => error,
-            Self::Driver(_) => SendError::Unavailable,
-        }
+/// Preserve a domain refusal or report that the dependency is unavailable.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures store_failure_result(failure, result)))]
+pub fn send_error<DriverError>(failure: StoreFailure<DriverError>) -> SendError {
+    match failure {
+        StoreFailure::Domain(error) => error,
+        StoreFailure::Driver(_) => SendError::Unavailable,
     }
 }

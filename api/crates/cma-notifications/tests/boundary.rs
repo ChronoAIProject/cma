@@ -1,5 +1,5 @@
 use cma_notifications::rules::*;
-use cma_notifications::service::{AdminAudience, SendError, StoreFailure};
+use cma_notifications::service::{send_error, AdminAudience, SendError, StoreFailure};
 
 #[test]
 fn admin_audience_keeps_the_recipient_and_exact_cutoff() {
@@ -49,10 +49,10 @@ fn store_failure_preserves_domain_errors_and_maps_driver_failure() {
         SendError::Unavailable,
         SendError::Corrupt,
     ] {
-        assert_eq!(StoreFailure::<()>::Domain(error).into_send_error(), error);
+        assert_eq!(send_error(StoreFailure::<()>::Domain(error)), error);
     }
     assert_eq!(
-        StoreFailure::Driver("wire timeout").into_send_error(),
+        send_error(StoreFailure::Driver("wire timeout")),
         SendError::Unavailable
     );
 }
