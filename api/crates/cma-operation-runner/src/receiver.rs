@@ -97,7 +97,12 @@ pub fn advance_receiver_server_time(sampled_ms: i64, elapsed_ms: u128) -> i64 {
     } else {
         elapsed_ms as i64
     };
-    sampled_ms.saturating_add(elapsed)
+    let advanced = sampled_ms as i128 + elapsed as i128;
+    if advanced > i64::MAX as i128 {
+        i64::MAX
+    } else {
+        advanced as i64
+    }
 }
 
 /// Rule — A fresh Revive or image update uses the current server clock.
