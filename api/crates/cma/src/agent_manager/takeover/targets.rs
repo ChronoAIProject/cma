@@ -3,8 +3,9 @@ use crate::sandbox::worker::fenced_timeout::{
 };
 use cma_operation_runner::receiver::{
     allocated_receiver_home_matches, cold_receiver_parent_matches, image_update_home_eligible,
-    image_update_replacement_generation, matches_revive_replacement, receiver_runtime_binding,
-    ReceiverIdentity, ReviveFrom,
+    image_update_replacement_generation, matches_revive_replacement, receiver_native_claim_matches,
+    receiver_runtime_binding, ReceiverClaimIdentity, ReceiverIdentity, ReceiverNativeClaim,
+    ReviveFrom,
 };
 use layer2_core::{
     sandbox::{
@@ -284,15 +285,25 @@ impl ReceiverTarget {
             (None, None) if home.native_pool.is_none() => {}
             (Some(expected), Some(authority)) => {
                 let stored = home.retained_native_claim()?;
-                if stored.uid != expected.uid
-                    || stored.resource_version != expected.resource_version
-                    || stored.uid != authority.claim.uid
-                    || stored.name != authority.claim.name
-                    || stored.request != authority.claim.request
-                    || stored.sandbox_name != authority.claim.sandbox_name
-                    || (ctx.lease.op_kind == MajorOpKind::ClaimPreparedSandbox
-                        && stored.request.runtime_generation != ctx.runtime_generation)
-                {
+                if !receiver_native_claim_matches(ReceiverNativeClaim {
+                    stored: ReceiverClaimIdentity {
+                        uid: &stored.uid,
+                        name: &stored.name,
+                        sandbox_name: stored.sandbox_name.as_deref(),
+                    },
+                    receipt: ReceiverClaimIdentity {
+                        uid: &authority.claim.uid,
+                        name: &authority.claim.name,
+                        sandbox_name: authority.claim.sandbox_name.as_deref(),
+                    },
+                    expected_uid: &expected.uid,
+                    stored_version: &stored.resource_version,
+                    expected_version: &expected.resource_version,
+                    requests_match: stored.request == authority.claim.request,
+                    stored_generation: stored.request.runtime_generation,
+                    expected_generation: ctx.runtime_generation,
+                    operation: ctx.lease.op_kind,
+                }) {
                     return None;
                 }
             }

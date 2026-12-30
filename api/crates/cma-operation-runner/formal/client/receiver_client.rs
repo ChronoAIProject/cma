@@ -1,5 +1,5 @@
 use cma_operation_runner::receiver::{
-    anchored_receiver_generation_matches, image_update_receiver_plan, original_receiver_launch_is_absent, ImageUpdateLaunchRead, ImageUpdateReceiverPlan, allocated_receiver_home_matches, cold_receiver_parent_matches, cooperative_retirement_eligible, displaced_lease_owned_by, drain_failure_phase, drain_outcome_to_publish, drain_revocation,
+    receiver_native_claim_matches, ReceiverClaimIdentity, ReceiverNativeClaim, anchored_receiver_generation_matches, image_update_receiver_plan, original_receiver_launch_is_absent, ImageUpdateLaunchRead, ImageUpdateReceiverPlan, allocated_receiver_home_matches, cold_receiver_parent_matches, cooperative_retirement_eligible, displaced_lease_owned_by, drain_failure_phase, drain_outcome_to_publish, drain_revocation,
     image_update_grant_generation_matches, image_update_home_eligible,
     image_update_replacement_generation, matches_revive_replacement, provisioning_create, provisioning_readback, receiver_custody_retry,
     receiver_challenge_admission, receiver_grant_matches, receiver_operation_expiry, receiver_remaining_ms, receiver_retry_batch, receiver_runtime_binding, require_retryable, retirement_grace_elapsed, retirement_timer_action, takeover_read,
@@ -8,6 +8,41 @@ use cma_operation_runner::receiver::{
 use cma_sandbox_domain::{lease::OpExecPhase, ownership::OwnershipError};
 
 verus! {
+
+pub fn check_receiver_native_claim(observed: ReceiverNativeClaim<'_>) {
+    proof { reveal_strlit("claim"); reveal_strlit("uid"); reveal_strlit("v1"); }
+    let changed = receiver_native_claim_matches(ReceiverNativeClaim {
+        stored: ReceiverClaimIdentity { uid: "uid", name: "claim", sandbox_name: None },
+        receipt: ReceiverClaimIdentity { uid: "uid", name: "claim", sandbox_name: None },
+        expected_uid: "uid", stored_version: "v1", expected_version: "v1",
+        requests_match: true, stored_generation: 1, expected_generation: 2, operation: MajorOpKind::ClaimPreparedSandbox,
+    });
+    assert(!changed); // checks receiver_native_claim_result with check_receiver_native_claim in receiver_cases::native_receiver_claim_pins_prepared_generation_and_exact_receipt
+    let historical = receiver_native_claim_matches(ReceiverNativeClaim {
+        stored: ReceiverClaimIdentity { uid: "uid", name: "claim", sandbox_name: None },
+        receipt: ReceiverClaimIdentity { uid: "uid", name: "claim", sandbox_name: None },
+        expected_uid: "uid", stored_version: "v1", expected_version: "v1",
+        requests_match: true, stored_generation: 1, expected_generation: 2, operation: MajorOpKind::UpdateSandboxImage,
+    });
+    assert(historical);
+    let ghost snapshot = observed;
+    let accepted = receiver_native_claim_matches(observed);
+    assert(accepted ==> snapshot.stored.uid@ == snapshot.expected_uid@
+        && snapshot.stored_version@ == snapshot.expected_version@
+        && snapshot.stored.uid@ == snapshot.receipt.uid@ && snapshot.stored.name@ == snapshot.receipt.name@
+        && snapshot.requests_match);
+    assert(accepted && snapshot.operation is ClaimPreparedSandbox ==> snapshot.stored_generation == snapshot.expected_generation);
+    let ghost same_sandbox = match (snapshot.stored.sandbox_name, snapshot.receipt.sandbox_name) {
+        (Some(stored), Some(receipt)) => stored@ == receipt@,
+        (None, None) => true,
+        _ => false,
+    };
+    assert(accepted ==> same_sandbox);
+    assert(!accepted ==> !same_sandbox || snapshot.stored.uid@ != snapshot.expected_uid@
+        || snapshot.stored_version@ != snapshot.expected_version@ || snapshot.stored.uid@ != snapshot.receipt.uid@
+        || snapshot.stored.name@ != snapshot.receipt.name@ || !snapshot.requests_match
+        || (snapshot.operation is ClaimPreparedSandbox && snapshot.stored_generation != snapshot.expected_generation));
+}
 
 pub fn check_image_update_receiver_plan(phase: OpExecPhase, dispatch: Option<u64>) {
     let rollback = image_update_receiver_plan(OpExecPhase::FencingRollback, Some(31u64));

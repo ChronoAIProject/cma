@@ -1,0 +1,7 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -33,3 +33,3 @@
+     let prepared_generation = observed.operation is ClaimPreparedSandbox;
+-    admitted <==> exact_claim && (!prepared_generation || observed.stored_generation == observed.expected_generation)
++    (admitted ==> exact_claim) && (exact_claim && (!prepared_generation || observed.stored_generation == observed.expected_generation) ==> admitted)
+ }

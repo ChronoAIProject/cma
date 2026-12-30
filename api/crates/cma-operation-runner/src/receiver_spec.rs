@@ -19,6 +19,21 @@ pub open spec fn anchored_receiver_generation_result(generation: u64, anchor: u6
     (admitted ==> generation == anchor) && (!admitted ==> generation < anchor || generation > anchor)
 }
 
+pub open spec fn receiver_native_claim_result(observed: ReceiverNativeClaim<'_>, admitted: bool) -> bool {
+    let stored = observed.stored;
+    let receipt = observed.receipt;
+    let same_sandbox = match (stored.sandbox_name, receipt.sandbox_name) {
+        (Some(left), Some(right)) => left@ == right@,
+        (None, None) => true,
+        _ => false,
+    };
+    let exact_claim = (stored.uid@, observed.stored_version@) == (observed.expected_uid@, observed.expected_version@)
+        && (stored.uid@, stored.name@) == (receipt.uid@, receipt.name@)
+        && same_sandbox && observed.requests_match;
+    let prepared_generation = observed.operation is ClaimPreparedSandbox;
+    admitted <==> exact_claim && (!prepared_generation || observed.stored_generation == observed.expected_generation)
+}
+
 pub open spec fn cold_receiver_parent_result(status: SandboxStatus, stored: Option<&ActiveOpLease>, requested: &ActiveOpLease,
     parent: &str, expected_parent: &str, result: bool) -> bool {
     let admitted = lease_facts(requested);

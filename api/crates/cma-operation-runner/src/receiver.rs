@@ -62,6 +62,43 @@ pub fn anchored_receiver_generation_matches(generation: u64, anchor: u64) -> boo
     generation == anchor
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ReceiverClaimIdentity<'a> {
+    pub uid: &'a str,
+    pub name: &'a str,
+    pub sandbox_name: Option<&'a str>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ReceiverNativeClaim<'a> {
+    pub stored: ReceiverClaimIdentity<'a>,
+    pub receipt: ReceiverClaimIdentity<'a>,
+    pub expected_uid: &'a str,
+    pub stored_version: &'a str,
+    pub expected_version: &'a str,
+    pub requests_match: bool,
+    pub stored_generation: u64,
+    pub expected_generation: u64,
+    pub operation: MajorOpKind,
+}
+
+/// Rule — Pin the stored Claim to the operation and its native receipt. A prepared receiver also pins the Claim request generation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receiver_native_claim_result(observed, result)))]
+pub fn receiver_native_claim_matches(observed: ReceiverNativeClaim<'_>) -> bool {
+    observed.stored.uid == observed.expected_uid
+        && observed.stored_version == observed.expected_version
+        && observed.stored.uid == observed.receipt.uid
+        && observed.stored.name == observed.receipt.name
+        && observed.requests_match
+        && match (observed.stored.sandbox_name, observed.receipt.sandbox_name) {
+            (Some(stored), Some(receipt)) => stored == receipt,
+            (None, None) => true,
+            _ => false,
+        }
+        && (!matches!(observed.operation, MajorOpKind::ClaimPreparedSandbox)
+            || observed.stored_generation == observed.expected_generation)
+}
+
 /// Rule — The cold receiver belongs only to the Provisioning parent and its exact Create lease.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cold_receiver_parent_result(status, stored, requested, parent, expected_parent, result)))]
 pub fn cold_receiver_parent_matches(

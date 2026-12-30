@@ -6,12 +6,13 @@ use cma_operation_runner::receiver::{
     image_update_replacement_generation, matches_revive_replacement,
     original_receiver_launch_is_absent, provisioning_create, provisioning_readback,
     receiver_challenge_admission, receiver_custody_retry, receiver_grant_matches,
-    receiver_operation_expiry, receiver_remaining_ms, receiver_retry_batch,
-    receiver_runtime_binding, require_retryable, retirement_grace_elapsed, retirement_timer_action,
-    takeover_read, ChallengeAdmission, DrainCause, DrainRevocation, HandoffFailure,
-    ImageUpdateLaunchRead, ImageUpdateReceiverPlan, PresentReceiver, ReceiverChallenge,
-    ReceiverGrantCustody, ReceiverGrantObservation, ReceiverIdentity, ReceiverRetryBatch,
-    RetirementTimerAction, ReviveFrom, TakeoverRead, TakeoverTarget, RETRIES_PER_PASS,
+    receiver_native_claim_matches, receiver_operation_expiry, receiver_remaining_ms,
+    receiver_retry_batch, receiver_runtime_binding, require_retryable, retirement_grace_elapsed,
+    retirement_timer_action, takeover_read, ChallengeAdmission, DrainCause, DrainRevocation,
+    HandoffFailure, ImageUpdateLaunchRead, ImageUpdateReceiverPlan, PresentReceiver,
+    ReceiverChallenge, ReceiverClaimIdentity, ReceiverGrantCustody, ReceiverGrantObservation,
+    ReceiverIdentity, ReceiverNativeClaim, ReceiverRetryBatch, RetirementTimerAction, ReviveFrom,
+    TakeoverRead, TakeoverTarget, RETRIES_PER_PASS,
 };
 use cma_sandbox_domain::{
     lease::{ActiveOpLease, MajorOpKind, OpExecPhase},
@@ -717,4 +718,78 @@ fn anchored_receiver_requires_exact_generation() {
     assert!(anchored_receiver_generation_matches(9, 9));
     assert!(!anchored_receiver_generation_matches(10, 9));
     assert!(anchored_receiver_generation_matches(u64::MAX, u64::MAX));
+}
+
+#[test]
+fn native_receiver_claim_pins_prepared_generation_and_exact_receipt() {
+    let claim = || ReceiverClaimIdentity {
+        uid: "uid",
+        name: "claim",
+        sandbox_name: Some("sandbox"),
+    };
+    let observed = || ReceiverNativeClaim {
+        stored: claim(),
+        receipt: claim(),
+        expected_uid: "uid",
+        stored_version: "1",
+        expected_version: "1",
+        requests_match: true,
+        stored_generation: 1,
+        expected_generation: 1,
+        operation: MajorOpKind::ClaimPreparedSandbox,
+    };
+    assert!(receiver_native_claim_matches(observed()));
+    for changed in [
+        ReceiverNativeClaim {
+            expected_generation: 2,
+            ..observed()
+        },
+        ReceiverNativeClaim {
+            expected_uid: "other",
+            ..observed()
+        },
+        ReceiverNativeClaim {
+            expected_version: "2",
+            ..observed()
+        },
+        ReceiverNativeClaim {
+            requests_match: false,
+            ..observed()
+        },
+        ReceiverNativeClaim {
+            receipt: ReceiverClaimIdentity {
+                name: "other",
+                ..claim()
+            },
+            ..observed()
+        },
+        ReceiverNativeClaim {
+            receipt: ReceiverClaimIdentity {
+                uid: "other",
+                ..claim()
+            },
+            ..observed()
+        },
+        ReceiverNativeClaim {
+            receipt: ReceiverClaimIdentity {
+                sandbox_name: None,
+                ..claim()
+            },
+            ..observed()
+        },
+        ReceiverNativeClaim {
+            receipt: ReceiverClaimIdentity {
+                sandbox_name: Some("other"),
+                ..claim()
+            },
+            ..observed()
+        },
+    ] {
+        assert!(!receiver_native_claim_matches(changed));
+    }
+    assert!(receiver_native_claim_matches(ReceiverNativeClaim {
+        operation: MajorOpKind::UpdateSandboxImage,
+        expected_generation: 2,
+        ..observed()
+    }));
 }
