@@ -760,3 +760,6 @@ mod access_boundary;
 mod scalar_boundary;
 #[path = "cases/observation_boundary.rs"]
 mod observation_boundary;
+
+#[path = "cases/process_config_boundary.rs"]
+mod process_config_boundary;

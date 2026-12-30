@@ -1,0 +1,5 @@
+--- a/src/process_config_decision_spec.rs
++++ b/src/process_config_decision_spec.rs
+@@ -45 +45 @@
+-        Some(seconds) => admitted && seconds as int == value,
++        Some(_seconds) => admitted,

@@ -2,9 +2,11 @@
 
 use std::time::Duration;
 
+use crate::process_config_decision::{
+    http_connection_age, MAX_HTTP_CONNECTION_AGE, MIN_HTTP_CONNECTION_AGE,
+};
+
 const KEY: &str = "CHRONO_HTTP_CONNECTION_MAX_AGE_SECONDS";
-const MIN_SECONDS: u64 = 30;
-const MAX_SECONDS: u64 = 86_400;
 
 /// Unset keeps unbounded connections. A set value retires each connection for
 /// new requests after that age so long-lived clients rebalance across replicas.
@@ -14,12 +16,12 @@ pub fn max_age(
     let Some(raw) = lookup(KEY)? else {
         return Ok(None);
     };
-    let invalid = || format!("{KEY} must be an integer in {MIN_SECONDS}..={MAX_SECONDS}");
-    let seconds = raw.parse::<u64>().map_err(|_| invalid())?;
-    if !(MIN_SECONDS..=MAX_SECONDS).contains(&seconds) || seconds.to_string() != raw {
-        return Err(invalid());
-    }
-    Ok(Some(Duration::from_secs(seconds)))
+    let invalid = || {
+        format!("{KEY} must be an integer in {MIN_HTTP_CONNECTION_AGE}..={MAX_HTTP_CONNECTION_AGE}")
+    };
+    http_connection_age(raw.as_bytes())
+        .map(|seconds| Some(Duration::from_secs(seconds)))
+        .ok_or_else(invalid)
 }
 
 #[cfg(test)]

@@ -1,6 +1,7 @@
 use crate::access_config_decision::{
     canonical_https_origin_valid, http_origin_valid, mongodb_scheme_valid, OriginParts,
 };
+use crate::process_endpoint_decision::EndpointParts;
 use crate::scalar_config_decision::{
     required_value, service_id_count_valid, service_id_token_valid, unsigned_decimal,
     unsigned_in_range,
@@ -191,5 +192,17 @@ pub fn validate_mongodb_uri(value: &str) -> Result<(), String> {
         Ok(())
     } else {
         Err("CHRONO_MONGODB_URI must use mongodb:// or mongodb+srv://".into())
+    }
+}
+
+// formal: blocked — Project the URL library's parsed components. | process_config_boundary::endpoint_settings_require_their_existing_destinations
+pub(super) fn endpoint_parts(url: &url::Url) -> EndpointParts<'_> {
+    EndpointParts {
+        scheme: url.scheme(),
+        host: url.host_str(),
+        username: url.username(),
+        password_present: url.password().is_some(),
+        query_present: url.query().is_some(),
+        fragment_present: url.fragment().is_some(),
     }
 }

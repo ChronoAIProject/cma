@@ -1,0 +1,5 @@
+--- a/src/process_endpoint_decision.rs
++++ b/src/process_endpoint_decision.rs
+@@ -21 +21 @@
+-    parts.scheme == "https"
++    parts.scheme == "http"

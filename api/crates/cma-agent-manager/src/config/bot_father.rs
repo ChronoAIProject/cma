@@ -1,4 +1,7 @@
 //! Explicit opt-in for an actor-authorized provisioning integration.
+
+use crate::process_config_decision::{process_token_valid, TokenKind};
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BotFatherConfig {
     pub binding_id: String,
@@ -13,16 +16,8 @@ impl BotFatherConfig {
         match (binding, username) {
             (None, None) => Ok(None),
             (Some(binding_id), Some(username))
-                if binding_id.starts_with("bnd_")
-                    && binding_id.len() <= 128
-                    && binding_id
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || b == b'_')
-                    && username.len() >= 5
-                    && username.len() <= 32
-                    && username
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || b == b'_') =>
+                if process_token_valid(TokenKind::BotFatherBinding, binding_id.as_bytes())
+                    && process_token_valid(TokenKind::TelegramUsername, username.as_bytes()) =>
             {
                 Ok(Some(Self {
                     binding_id,

@@ -1,0 +1,5 @@
+--- a/src/process_config_decision.rs
++++ b/src/process_config_decision.rs
+@@ -40 +40 @@
+-        TokenKind::TelegramUsername => (5, 32, false),
++        TokenKind::TelegramUsername => (4, 32, false),

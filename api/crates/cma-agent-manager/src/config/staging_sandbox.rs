@@ -32,7 +32,9 @@ fn sandbox_from_lookup(
     let Some(sandbox_id) = lookup(setting)? else {
         return Ok(None);
     };
-    if lookup("CHRONO_ENVIRONMENT")?.as_deref() != Some("staging") {
+    if !crate::process_config_decision::staging_environment(
+        lookup("CHRONO_ENVIRONMENT")?.as_deref(),
+    ) {
         return Ok(None);
     }
     if !crate::startup_gate_decision::canonical_canary_id(sandbox_id.as_bytes()) {

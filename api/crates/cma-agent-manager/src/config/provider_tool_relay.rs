@@ -1,4 +1,8 @@
 //! Explicit provider bindings whose native tool transport may use the CMA relay.
+
+use super::config_validation::endpoint_parts;
+use crate::process_endpoint_decision::https_endpoint_valid;
+
 #[derive(Debug, Clone, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProviderToolRelay {
@@ -9,7 +13,12 @@ pub struct ProviderToolRelay {
 
 impl ProviderToolRelay {
     pub fn applies(&self, binding: &str, endpoint: &str) -> bool {
-        self.from_endpoint == endpoint && self.bindings.iter().any(|id| id == binding)
+        crate::process_config_decision::provider_relay_applies(
+            &self.from_endpoint,
+            endpoint,
+            &self.bindings,
+            binding,
+        )
     }
 }
 
@@ -30,12 +39,7 @@ pub fn parse(
         public_origin,
     )?;
     let from = url::Url::parse(&config.from_endpoint).map_err(|_| invalid())?;
-    if from.scheme() != "https"
-        || from.host_str().is_none()
-        || !from.username().is_empty()
-        || from.password().is_some()
-        || from.query().is_some()
-        || from.fragment().is_some()
+    if !https_endpoint_valid(&endpoint_parts(&from))
         || from.as_str() != config.from_endpoint
         || config.upstream != format!("{}/event-gateway/mcp", origin.trim_end_matches('/'))
         || config.from_endpoint == config.upstream

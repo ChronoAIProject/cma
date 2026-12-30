@@ -1,4 +1,10 @@
 //! Optional export to the billing provider already used by NyxID.
+
+use super::config_validation::endpoint_parts;
+use crate::process_endpoint_decision::https_endpoint_valid;
+
+use crate::process_config_decision::{process_token_valid, TokenKind};
+
 #[derive(Clone)]
 pub struct UsageBillingConfig {
     pub api_url: reqwest::Url,
@@ -24,13 +30,7 @@ impl UsageBillingConfig {
                 "CHRONO_USAGE_LAGO_API_URL must be the complete HTTPS API base ending /api/v1"
                     .to_string()
             })?;
-        if api_url.scheme() != "https"
-            || api_url.host_str().is_none()
-            || !api_url.username().is_empty()
-            || api_url.password().is_some()
-            || api_url.query().is_some()
-            || api_url.fragment().is_some()
-            || !api_url.path().ends_with("/api/v1/")
+        if !https_endpoint_valid(&endpoint_parts(&api_url)) || !api_url.path().ends_with("/api/v1/")
         {
             return Err(
                 "CHRONO_USAGE_LAGO_API_URL must be the complete HTTPS API base ending /api/v1"
@@ -38,11 +38,7 @@ impl UsageBillingConfig {
             );
         }
         let plan_code = super::config_validation::required(lookup, "CHRONO_USAGE_LAGO_PLAN_CODE")?;
-        if plan_code.len() > 128
-            || !plan_code
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
-        {
+        if !process_token_valid(TokenKind::UsagePlan, plan_code.as_bytes()) {
             return Err("CHRONO_USAGE_LAGO_PLAN_CODE must be a provider plan code".into());
         }
         Ok(Some(Self {

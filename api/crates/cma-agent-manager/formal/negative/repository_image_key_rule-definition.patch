@@ -1,0 +1,5 @@
+--- a/src/process_config_decision_spec.rs
++++ b/src/process_config_decision_spec.rs
+@@ -53 +53 @@
+-    (key@ == "CHRONO_PUBLIC_REPOSITORY_VERIFIED_RUNTIME_IMAGES"@ ==> value == public)
++    (key@ == "CHRONO_PUBLIC_REPOSITORY_VERIFIED_RUNTIME_IMAGES"@ ==> (value.is_some() ==> value == public))

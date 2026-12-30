@@ -1,0 +1,5 @@
+--- a/src/process_endpoint_decision_spec.rs
++++ b/src/process_endpoint_decision_spec.rs
+@@ -9 +9 @@
+-    valid == (clean_endpoint(parts) && parts.host.is_some() && parts.scheme@ == "https"@)
++    valid ==> (clean_endpoint(parts) && parts.host.is_some() && parts.scheme@ == "https"@)

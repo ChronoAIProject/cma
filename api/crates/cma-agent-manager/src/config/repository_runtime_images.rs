@@ -3,8 +3,6 @@
 use serde::Deserialize;
 
 const BUNDLE: &str = "CHRONO_REPOSITORY_RUNTIME_IMAGES";
-const PUBLIC: &str = "CHRONO_PUBLIC_REPOSITORY_VERIFIED_RUNTIME_IMAGES";
-const MANAGED: &str = "CHRONO_GITHUB_REPOSITORY_RUNTIME_IMAGES";
 
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -30,10 +28,13 @@ pub fn with_bundle(
     };
     // Use the existing validators and keep each standalone value authoritative.
     Ok(move |key: &str| {
-        Ok(lookup(key)?.or_else(|| match key {
-            PUBLIC => lists.public.clone(),
-            MANAGED => lists.managed.clone(),
-            _ => None,
+        Ok(lookup(key)?.or_else(|| {
+            crate::process_config_decision::repository_image_value(
+                key,
+                lists.public.as_deref(),
+                lists.managed.as_deref(),
+            )
+            .map(str::to_owned)
         }))
     })
 }

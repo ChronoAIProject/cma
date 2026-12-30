@@ -1,4 +1,9 @@
 //! Exact Agent cohort; an empty list keeps admission on full validation.
+
+use crate::process_config_decision::{
+    admission_cohort_count_valid, process_token_valid, TokenKind,
+};
+
 pub fn from_lookup(
     lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
 ) -> Result<Vec<layer2_core::AgentId>, String> {
@@ -8,14 +13,9 @@ pub fn from_lookup(
     }
     let mut ids = std::collections::BTreeSet::new();
     for id in value.split(',') {
-        if !id.starts_with("agt_")
-            || id.len() > 128
-            || id.len() <= 4
-            || !id
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+        if !process_token_valid(TokenKind::AdmissionAgent, id.as_bytes())
             || !ids.insert(layer2_core::AgentId(id.into()))
-            || ids.len() > 16
+            || !admission_cohort_count_valid(ids.len())
         {
             return Err(
                 "CHRONO_AGENT_LOG_ADMISSION_AGENTS must contain at most 16 unique Agent ids".into(),

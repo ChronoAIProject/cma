@@ -1,18 +1,15 @@
 //! Preserve the configured audience bytes for exact provider-evidence matching.
 
+use super::config_validation::endpoint_parts;
+use crate::process_endpoint_decision::oauth_resource_endpoint_valid;
+
+// formal: blocked — Parse and project the URL before applying the proved endpoint rule. | process_config_boundary::endpoint_settings_require_their_existing_destinations
 pub fn parse(value: Option<String>) -> Result<Option<String>, &'static str> {
     value
         .filter(|v| !v.is_empty())
         .map(|v| {
             let u = url::Url::parse(&v).map_err(|_| "Invalid OAuth API resource URL")?;
-            if !(u.scheme() == "https"
-                || u.scheme() == "http" && matches!(u.host_str(), Some("localhost" | "127.0.0.1")))
-                || u.host_str().is_none()
-                || !u.username().is_empty()
-                || u.password().is_some()
-                || u.query().is_some()
-                || u.fragment().is_some()
-            {
+            if !oauth_resource_endpoint_valid(&endpoint_parts(&u)) {
                 return Err("Invalid OAuth API resource URL");
             }
             Ok(v)

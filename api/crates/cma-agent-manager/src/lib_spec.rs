@@ -41,3 +41,10 @@ pub use build_stamp_decision::{
     build_git_version_valid, build_http_status, build_sha_valid, build_stamp_valid,
     release_core_byte, release_core_valid, release_dots, release_suffix_valid, release_version_valid,
 };
+
+pub use process_config_decision::{
+    admission_cohort_count_valid, gateway_alias_count_valid, http_connection_age, process_token_valid,
+    provider_relay_applies, repository_image_value, staging_environment, TokenKind,
+};
+
+pub use process_endpoint_decision::{https_endpoint_valid, oauth_resource_endpoint_valid, EndpointParts};

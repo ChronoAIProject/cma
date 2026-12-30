@@ -20,7 +20,9 @@ pub fn from_lookup(
     let Some(value) = lookup(SWITCH)? else {
         return Ok(None);
     };
-    if lookup("CHRONO_ENVIRONMENT")?.as_deref() != Some("staging") {
+    if !crate::process_config_decision::staging_environment(
+        lookup("CHRONO_ENVIRONMENT")?.as_deref(),
+    ) {
         return Ok(None);
     }
     let invalid = || format!("{SWITCH} requires exactly one Sandbox ID and one Agent ID");

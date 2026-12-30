@@ -1,0 +1,209 @@
+use cma_agent_manager::config::{
+    admission_log, bot_father::BotFatherConfig, gateway::GatewayConfig,
+};
+use cma_agent_manager::config::{staging_sandbox::StagingSandboxControls, suggestion_control};
+
+fn lookup<'a>(
+    settings: &'a [(&'a str, &'a str)],
+) -> impl FnMut(&str) -> Result<Option<String>, String> + 'a {
+    move |key| {
+        Ok(settings
+            .iter()
+            .find(|(setting, _)| *setting == key)
+            .map(|(_, value)| (*value).to_owned()))
+    }
+}
+
+#[test]
+fn process_tokens_keep_their_setting_specific_grammar() {
+    let ids = admission_log::from_lookup(&mut lookup(&[(
+        "CHRONO_AGENT_LOG_ADMISSION_AGENTS",
+        "agt_z,agt_A_1",
+    )]))
+    .unwrap();
+    assert_eq!(
+        ids.into_iter().map(|id| id.0).collect::<Vec<_>>(),
+        ["agt_A_1", "agt_z"],
+    );
+    let names = (0..17).map(|i| format!("agt_item{i}")).collect::<Vec<_>>();
+    for (count, expected) in [(16, true), (17, false)] {
+        let raw = names[..count].join(",");
+        assert_eq!(
+            admission_log::from_lookup(&mut lookup(&[("CHRONO_AGENT_LOG_ADMISSION_AGENTS", &raw)]))
+                .is_ok(),
+            expected,
+        );
+    }
+    for raw in ["agt_", "agt_a-1", "agt_a,agt_a"] {
+        assert!(admission_log::from_lookup(&mut lookup(&[(
+            "CHRONO_AGENT_LOG_ADMISSION_AGENTS",
+            raw,
+        )]))
+        .is_err());
+    }
+    let accepted = BotFatherConfig::from_lookup(&mut lookup(&[
+        ("CHRONO_BOT_FATHER_BINDING_ID", "bnd_"),
+        ("CHRONO_BOT_FATHER_TELEGRAM_USERNAME", "abc_1"),
+    ]))
+    .unwrap()
+    .unwrap();
+    assert_eq!(accepted.binding_id, "bnd_");
+    assert_eq!(accepted.username, "abc_1");
+    assert!(BotFatherConfig::from_lookup(&mut lookup(&[
+        ("CHRONO_BOT_FATHER_BINDING_ID", "bnd_"),
+        ("CHRONO_BOT_FATHER_TELEGRAM_USERNAME", "abc-1"),
+    ]))
+    .is_err());
+}
+
+#[test]
+fn gateway_and_relay_keep_exact_route_policies() {
+    let aliases = (0..9)
+        .map(|i| format!("https://alias{i}.example/api"))
+        .collect::<Vec<_>>();
+    let eight_aliases = aliases[..8].join(",");
+    let nine_aliases = aliases.join(",");
+    fn settings(value: &str) -> [(&str, &str); 3] {
+        [
+            ("CHRONO_CMAEG_BASE_URL", "http://localhost:8081"),
+            ("CHRONO_CMAEG_PUBLIC_URL", "https://gateway.example"),
+            ("CHRONO_CMAEG_PUBLIC_API_ALIASES", value),
+        ]
+    }
+    let config = GatewayConfig::from_lookup(&mut lookup(&settings(&eight_aliases)))
+        .unwrap()
+        .unwrap();
+    assert_eq!(config.public_api_aliases, aliases[..8]);
+    assert_eq!(
+        GatewayConfig::from_lookup(&mut lookup(&settings(&nine_aliases))).unwrap_err(),
+        "CHRONO_CMAEG_PUBLIC_API_ALIASES allows at most eight exact bases",
+    );
+
+    let relay = cma_agent_manager::config::provider_tool_relay::ProviderToolRelay {
+        bindings: vec!["bnd_one".into()],
+        from_endpoint: "https://old.example/mcp".into(),
+        upstream: "https://gateway.example/event-gateway/mcp".into(),
+    };
+    assert!(relay.applies("bnd_one", "https://old.example/mcp"));
+    assert!(!relay.applies("bnd_one", "https://old.example/mcp/"));
+    assert!(!relay.applies("bnd_other", "https://old.example/mcp"));
+}
+
+#[test]
+fn staging_settings_keep_the_exact_environment_and_id_order() {
+    let sandbox = "sbx_00000000000000000000000000000001";
+    let agent = "agt_00000000000000000000000000000002";
+    let pair = format!("{sandbox},{agent}");
+    fn settings<'a>(
+        environment: &'a str,
+        sandbox: &'a str,
+        pair: &'a str,
+    ) -> [(&'static str, &'a str); 3] {
+        [
+            ("CHRONO_ENVIRONMENT", environment),
+            ("CHRONO_STAGING_DROP_ACP_OPEN_REPLY_FOR_SANDBOX", sandbox),
+            ("CHRONO_STAGING_SUGGESTION_CONTROL", pair),
+        ]
+    }
+    let staged = settings("staging", sandbox, &pair);
+    let controls = StagingSandboxControls::from_lookup(&mut lookup(&staged)).unwrap();
+    assert_eq!(controls.open_reply_loss.as_deref(), Some(sandbox));
+    assert!(controls.park_runtime_update.is_none());
+    assert!(controls.log_recovery_refusal.is_none());
+    let target = suggestion_control::from_lookup(&mut lookup(&staged))
+        .unwrap()
+        .unwrap();
+    assert_eq!(target.sandbox_id, sandbox);
+    assert_eq!(target.agent_id, agent);
+    let other = settings("Staging", sandbox, &pair);
+    assert!(StagingSandboxControls::from_lookup(&mut lookup(&other))
+        .unwrap()
+        .open_reply_loss
+        .is_none(),);
+    assert!(suggestion_control::from_lookup(&mut lookup(&other))
+        .unwrap()
+        .is_none());
+    assert!(suggestion_control::from_lookup(&mut lookup(&[
+        ("CHRONO_ENVIRONMENT", "staging"),
+        (
+            "CHRONO_STAGING_SUGGESTION_CONTROL",
+            "agt_00000000000000000000000000000002,sbx_00000000000000000000000000000001"
+        ),
+    ]))
+    .is_err());
+}
+
+#[test]
+fn connection_age_uses_the_old_canonical_decimal_bounds() {
+    use cma_agent_manager::config::http_connections::max_age;
+    use std::time::Duration;
+
+    let key = "CHRONO_HTTP_CONNECTION_MAX_AGE_SECONDS";
+    assert_eq!(max_age(&mut lookup(&[])).unwrap(), None);
+    for (raw, expected) in [("30", 30), ("86400", 86_400)] {
+        assert_eq!(
+            max_age(&mut lookup(&[(key, raw)])).unwrap(),
+            Some(Duration::from_secs(expected))
+        );
+    }
+    for raw in ["29", "86401", "030", "+30", "30 "] {
+        assert!(max_age(&mut lookup(&[(key, raw)])).is_err());
+    }
+}
+
+#[test]
+fn repository_bundle_defers_to_the_exact_standalone_key() {
+    use cma_agent_manager::config::repository_runtime_images::with_bundle;
+
+    let settings = [
+        (
+            "CHRONO_REPOSITORY_RUNTIME_IMAGES",
+            r#"{"public":"from-bundle","managed":"managed-bundle"}"#,
+        ),
+        ("CHRONO_PUBLIC_REPOSITORY_VERIFIED_RUNTIME_IMAGES", ""),
+    ];
+    let mut load = with_bundle(lookup(&settings)).unwrap();
+    assert_eq!(
+        load("CHRONO_PUBLIC_REPOSITORY_VERIFIED_RUNTIME_IMAGES").unwrap(),
+        Some(String::new())
+    );
+    assert_eq!(
+        load("CHRONO_GITHUB_REPOSITORY_RUNTIME_IMAGES")
+            .unwrap()
+            .as_deref(),
+        Some("managed-bundle")
+    );
+    assert!(load("CHRONO_UNKNOWN").unwrap().is_none());
+    let positional = [(
+        "CHRONO_REPOSITORY_RUNTIME_IMAGES",
+        r#"["public","managed"]"#,
+    )];
+    assert!(with_bundle(lookup(&positional)).is_err());
+}
+
+#[test]
+fn endpoint_settings_require_their_existing_destinations() {
+    use cma_agent_manager::config::oauth_resource::parse;
+    for allowed in [
+        "https://gateway.example/scope",
+        "http://localhost:8000/scope",
+        "http://127.0.0.1/scope",
+    ] {
+        assert_eq!(
+            parse(Some(allowed.to_owned())),
+            Ok(Some(allowed.to_owned()))
+        );
+    }
+    for refused in [
+        "http://gateway.example/scope",
+        "http://[::1]/scope",
+        "https://user@gateway.example/scope",
+        "https://gateway.example/scope?x=y",
+        "https://gateway.example/scope#fragment",
+    ] {
+        assert_eq!(
+            parse(Some(refused.to_owned())),
+            Err("Invalid OAuth API resource URL")
+        );
+    }
+}

@@ -71,7 +71,7 @@ fn parse_public_api_aliases(value: &str) -> Result<Vec<String>, String> {
         return Ok(vec![]);
     }
     let values = value.split(',').collect::<Vec<_>>();
-    if values.len() > 8 {
+    if !crate::process_config_decision::gateway_alias_count_valid(values.len()) {
         return Err("CHRONO_CMAEG_PUBLIC_API_ALIASES allows at most eight exact bases".into());
     }
     values.into_iter().map(validate_public_api_url).collect()

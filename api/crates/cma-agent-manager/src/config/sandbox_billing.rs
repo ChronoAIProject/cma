@@ -1,5 +1,10 @@
 //! Optional NyxID prepaid Sandbox funding configuration.
 
+use super::config_validation::endpoint_parts;
+use crate::process_endpoint_decision::https_endpoint_valid;
+
+use crate::process_config_decision::{process_token_valid, TokenKind};
+
 #[derive(Clone, Debug)]
 pub struct SandboxBillingConfig {
     pub base_url: reqwest::Url,
@@ -34,13 +39,7 @@ impl SandboxBillingConfig {
             reqwest::Url::parse(&format!("{}/", base.trim_end_matches('/'))).map_err(|_| {
                 "CHRONO_NYXID_SANDBOX_BILLING_BASE_URL must be an HTTPS URL".to_string()
             })?;
-        if base_url.scheme() != "https"
-            || base_url.host_str().is_none()
-            || !base_url.username().is_empty()
-            || base_url.password().is_some()
-            || base_url.query().is_some()
-            || base_url.fragment().is_some()
-        {
+        if !https_endpoint_valid(&endpoint_parts(&base_url)) {
             return Err("CHRONO_NYXID_SANDBOX_BILLING_BASE_URL must be an HTTPS URL without credentials or query parameters".into());
         }
         let id_key = "CHRONO_NYXID_SANDBOX_BILLING_CLIENT_ID_REF";
@@ -90,12 +89,7 @@ impl SandboxBillingConfig {
 }
 
 fn validate_reference(key: &str, value: &str) -> Result<(), String> {
-    if value.is_empty()
-        || value.len() > 128
-        || !value
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
-    {
+    if !process_token_valid(TokenKind::CredentialReference, value.as_bytes()) {
         return Err(format!(
             "{key} must name an environment or secret reference"
         ));

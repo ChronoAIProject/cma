@@ -1,0 +1,5 @@
+--- a/src/process_config_decision_spec.rs
++++ b/src/process_config_decision_spec.rs
+@@ -23 +23 @@
+-    valid == (process_token_bounds(kind, token)
++    valid ==> (process_token_bounds(kind, token)
