@@ -1,7 +1,13 @@
 --- a/src/agent_log_reader_rules.rs
 +++ b/src/agent_log_reader_rules.rs
-@@ -382,3 +382,3 @@
-         .checked_add(pending.0)
--        .is_some_and(|count| count <= limits.0)
-+        .is_some_and(|count| count < limits.0)
-         && bounded_read_bytes(existing.1, pending.1, limits.1).is_some()
+@@ -379,9 +379,9 @@
+ ) -> bool {
+     let Some(count) = existing.0.checked_add(pending.0) else {
+         return false;
+     };
+-    count <= limits.0 && bounded_read_bytes(existing.1, pending.1, limits.1).is_some()
++    count < limits.0 && bounded_read_bytes(existing.1, pending.1, limits.1).is_some()
+ }
+
+ /// A revision-only mutation may carry proof only for the exact retained history and cursor.
+ #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures legacy_integrity_carry(proof, current, same_history, same_conversation, r)))]
