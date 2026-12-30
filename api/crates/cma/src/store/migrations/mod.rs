@@ -27,7 +27,6 @@ pub(in crate::store) mod guild_runs;
 pub(in crate::store) mod guild_shares;
 pub(in crate::store) mod home_backup_catalog;
 pub(in crate::store) mod index_inventory;
-mod index_plan;
 mod index_toolkit;
 pub(in crate::store) mod legacy_answer_proofs;
 mod lifecycle_history;

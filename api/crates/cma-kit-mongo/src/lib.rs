@@ -7,6 +7,7 @@ pub mod checkpoints;
 pub mod client_options;
 pub mod diagnostics;
 mod durability;
+pub mod explain_plan;
 pub mod index_inventory;
 pub mod integer;
 pub mod isolation;

@@ -26,6 +26,8 @@ use std::time::Duration;
 
 #[path = "boundary/backfill.rs"]
 mod backfill;
+#[path = "boundary/explain_plan.rs"]
+mod explain_plan;
 #[path = "boundary/migration_contract.rs"]
 mod migration_contract;
 #[path = "boundary/topology_query.rs"]

@@ -221,6 +221,11 @@ items = ["session", "session::bind", "session::open", "session::start_snapshot_t
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Project MongoDB explain topology under a caller-supplied field allowlist and verify the expected index in every branch."
+items = ["explain_plan", "explain_plan::sanitize", "explain_plan::verifies"]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Read bounded batches at one pinned snapshot timestamp and preserve opaque BSON resume keys."
 items = [
     "snapshot_read",
