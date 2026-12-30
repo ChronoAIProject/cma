@@ -1,0 +1,7 @@
+--- a/src/canonical_spec.rs
++++ b/src/canonical_spec.rs
+@@ -8,3 +8,3 @@
+         (domain == HashDomain::Effective && name@ == "cma-effective-config"@)
+-            || (domain == HashDomain::Inventory && name@ == "cma-config-inventory"@)
++            || domain == HashDomain::Inventory
+             || (domain == HashDomain::Registry && name@ == "cma-config-registry"@)

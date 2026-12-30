@@ -4,7 +4,7 @@
 //! one: a refusal has to be Guild's own error document, so that a wrong
 //! address or something in front of Guild is never taken for it.
 use crate::producer_token::ProducerTokenProvider;
-use layer2_core::guild_shares::{
+use cma_trigger::guild_shares::{
     work::{
         work_event_text, GuildDirectory, GuildListing, GuildListingAnswer, GuildListingRefusal,
         GuildRecognition, GuildStanding, GuildWithdrawalAnswer,
@@ -198,10 +198,9 @@ impl GuildAgentDirectory {
         within: Duration,
         https_only: bool,
     ) -> Result<Self, &'static str> {
-        let http = reqwest::Client::builder()
+        let http = cma_kit_http::outgoing::no_redirect_client()
             .timeout(within)
             .connect_timeout(CONNECT_WITHIN.min(within))
-            .redirect(reqwest::redirect::Policy::none())
             .retry(reqwest::retry::never())
             .https_only(https_only)
             .user_agent("CMA-Guild/1")

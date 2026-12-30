@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -399,3 +399,3 @@
+ pub fn valid_subject(bytes: usize, controls: bool) -> bool {
+-    bytes != 0 && bytes <= 255 && !controls
++    bytes != 0 && bytes < 255 && !controls
+ }

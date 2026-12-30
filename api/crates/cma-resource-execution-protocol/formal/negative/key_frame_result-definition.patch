@@ -1,0 +1,7 @@
+--- a/src/sender/original_key_spec.rs
++++ b/src/sender/original_key_spec.rs
+@@ -152,3 +152,3 @@
+                     &&& key_digest_prefix(key_digest_bytes(registration), frame.registration, 32)
+-                    &&& key_number_encoding(number(watermark), frame.watermark)
++                    &&& (key_number_encoding(number(watermark), frame.watermark) || frame.watermark == [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8])
+                     &&& match closing {

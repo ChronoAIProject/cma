@@ -1,0 +1,9 @@
+--- a/src/budget/period.rs
++++ b/src/budget/period.rs
+@@ -302,5 +302,5 @@
+             rules::bounded_add(self.spent, debit, SAFE_TOTAL).ok_or(BudgetError::Unavailable)?;
+         self.reserved = remaining;
+-        self.spent = spent;
++        self.spent = remaining;
+         Ok(())
+     }

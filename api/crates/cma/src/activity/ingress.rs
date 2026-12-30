@@ -6,7 +6,7 @@ use axum::{
     middleware::Next,
     response::{IntoResponse, Response},
 };
-use cma_am_auth::request_audit::{self, VerifiedActor};
+use cma_auth::request_audit::{self, VerifiedActor};
 use layer2_core::{
     ActivityChannel, ActivityOutcome, ActivityRecord, ActivityService, ActivityTarget, DetailKey,
     StoreError, ACTIVITY_OUTCOME_UNCONFIRMED,

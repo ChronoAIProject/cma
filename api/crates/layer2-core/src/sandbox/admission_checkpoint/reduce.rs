@@ -1,6 +1,14 @@
 //! Apply only this append batch to the persisted working state.
 use super::*;
 use crate::sandbox::queued_message::queued_message_origin_sequence;
+use cma_conversation_domain::checkpoint::{
+    finish_checkpoint_turn,
+    input::{
+        agent_message_count, is_adjacent_entry, owner_message_target, owner_steering,
+        queued_owner_index, steering_successor, take_queued_owner, InputError, OwnerMessageTarget,
+    },
+    CheckpointTurn, CheckpointTurnMismatch,
+};
 
 impl AgentLogCheckpoint {
     pub(super) fn apply_entry(&mut self, entry: &AgentLogEntry) -> Result<(), SandboxStoreError> {
@@ -10,10 +18,7 @@ impl AgentLogCheckpoint {
                 "agent log timestamp is invalid".into(),
             ));
         }
-        if self
-            .steering_expected_sequence
-            .is_some_and(|expected| expected != entry.seq)
-        {
+        if !is_adjacent_entry(self.steering_expected_sequence, entry.seq) {
             return Err(SandboxStoreError::Corrupt(
                 "steering fence has no adjacent owner message".into(),
             ));
@@ -97,11 +102,7 @@ impl AgentLogCheckpoint {
                     .as_deref()
                     .and_then(queued_message_origin_sequence)
                 {
-                    let queued = self
-                        .queued_owner_messages
-                        .iter()
-                        .find(|message| message.sequence == sequence)
-                        .cloned()
+                    let queued = take_queued_owner(&mut self.queued_owner_messages, sequence)
                         .ok_or_else(|| {
                             SandboxStoreError::Corrupt("queued turn has no owner message".into())
                         })?;
@@ -109,8 +110,6 @@ impl AgentLogCheckpoint {
                     self.latest_message_sequence = Some(queued.sequence);
                     self.latest_message_role = Some(MessageRole::Owner);
                     self.latest_message_nonempty = queued.nonempty;
-                    self.queued_owner_messages
-                        .retain(|message| message.sequence != sequence);
                 }
             }
             AgentLogKind::TurnMetadataSet { turn_sequence, .. } => {
@@ -133,63 +132,51 @@ impl AgentLogCheckpoint {
                 self.turn_metadata_set = true;
             }
             AgentLogKind::OwnerMessage { content } => {
-                let steering = self.steering_expected_sequence == Some(entry.seq);
-                if self.steering_expected_sequence.is_some() && !steering {
-                    return Err(SandboxStoreError::Corrupt(
-                        "steering fence has no owner message".into(),
-                    ));
-                }
-                if steering
-                    && self.steering_fence_appended_at.as_deref()
-                        != Some(entry.appended_at.as_str())
-                {
-                    return Err(SandboxStoreError::Corrupt(
-                        "steering owner message timestamp disagrees with its fence".into(),
-                    ));
-                }
+                let steering = owner_steering(
+                    self.steering_expected_sequence,
+                    self.steering_fence_appended_at.as_deref(),
+                    entry.seq,
+                    &entry.appended_at,
+                )
+                .map_err(input_error)?;
                 self.steering_expected_sequence = None;
                 self.steering_fence_appended_at = None;
-                if self.active_turn_sequence.is_none() {
-                    if self
-                        .queued_owner_messages
-                        .iter()
-                        .any(|message| message.sequence == entry.seq)
-                    {
-                        return Err(SandboxStoreError::Corrupt(
-                            "duplicate queued owner message".into(),
-                        ));
+                match owner_message_target(
+                    self.active_turn_sequence.is_some(),
+                    self.active_owner_message,
+                    self.active_agent_message_count,
+                    steering,
+                )
+                .map_err(input_error)?
+                {
+                    OwnerMessageTarget::Queue => {
+                        if queued_owner_index(&self.queued_owner_messages, entry.seq).is_some() {
+                            return Err(SandboxStoreError::Corrupt(
+                                "duplicate queued owner message".into(),
+                            ));
+                        }
+                        self.queued_owner_messages.push(QueuedOwnerMessage {
+                            sequence: entry.seq,
+                            content_sha256: format!("{:x}", Sha256::digest(content.as_bytes())),
+                            nonempty: !content.trim().is_empty(),
+                        });
                     }
-                    self.queued_owner_messages.push(QueuedOwnerMessage {
-                        sequence: entry.seq,
-                        content_sha256: format!("{:x}", Sha256::digest(content.as_bytes())),
-                        nonempty: !content.trim().is_empty(),
-                    });
-                } else {
-                    if !steering
-                        && (self.active_owner_message || self.active_agent_message_count > 0)
-                    {
-                        return Err(SandboxStoreError::Corrupt(
-                            "invalid owner message transition".into(),
-                        ));
+                    target @ (OwnerMessageTarget::Initial | OwnerMessageTarget::Steering) => {
+                        self.active_owner_message |= target == OwnerMessageTarget::Initial;
+                        self.latest_message_sequence = Some(entry.seq);
+                        self.latest_message_role = Some(MessageRole::Owner);
+                        self.latest_message_nonempty = !content.trim().is_empty();
                     }
-                    if !steering {
-                        self.active_owner_message = true;
-                    }
-                    self.latest_message_sequence = Some(entry.seq);
-                    self.latest_message_role = Some(MessageRole::Owner);
-                    self.latest_message_nonempty = !content.trim().is_empty();
                 }
             }
             AgentLogKind::AgentMessage { content } => {
-                if self.active_turn_sequence.is_none()
-                    || !self.active_owner_message
-                    || self.steering_expected_sequence.is_some()
-                {
-                    return Err(SandboxStoreError::Corrupt(
-                        "agent message has no owner turn".into(),
-                    ));
-                }
-                self.active_agent_message_count = self.active_agent_message_count.saturating_add(1);
+                self.active_agent_message_count = agent_message_count(
+                    self.active_turn_sequence.is_some(),
+                    self.active_owner_message,
+                    self.steering_expected_sequence,
+                    self.active_agent_message_count,
+                )
+                .map_err(input_error)?;
                 self.latest_message_sequence = Some(entry.seq);
                 self.latest_message_role = Some(MessageRole::Agent);
                 self.latest_message_nonempty = !content.trim().is_empty();
@@ -198,23 +185,12 @@ impl AgentLogCheckpoint {
                 operation_sequence,
                 operation: AgentOperationKind::Steer,
                 state: AgentOperationDelivery::DispatchFenced,
-            } if *operation_sequence == entry.seq && self.active_owner_message => {
+            } => {
                 self.steering_expected_sequence = Some(
-                    entry
-                        .seq
-                        .checked_add(1)
-                        .ok_or(SandboxStoreError::SequenceConflict)?,
+                    steering_successor(*operation_sequence, entry.seq, self.active_owner_message)
+                        .map_err(input_error)?,
                 );
                 self.steering_fence_appended_at = Some(entry.appended_at.clone());
-            }
-            AgentLogKind::OperationDeliveryChanged {
-                operation: AgentOperationKind::Steer,
-                state: AgentOperationDelivery::DispatchFenced,
-                ..
-            } => {
-                return Err(SandboxStoreError::Corrupt(
-                    "invalid steering dispatch fence".into(),
-                ));
             }
             AgentLogKind::OperationDeliveryChanged { .. } => {}
             AgentLogKind::TurnCompleted { turn_sequence } => {
@@ -277,39 +253,58 @@ impl AgentLogCheckpoint {
         Ok(())
     }
 
+    // formal: blocked — Project the persisted turn into its domain transition and return the exact store refusal. | cross-crate state update | The typed domain call and store error conversion span different compiled targets. | checkpoint_turn::checkpoint_turn_finish_preserves_semantics
     fn finish_turn(
         &mut self,
         sequence: u64,
         outcome: TurnOutcome,
     ) -> Result<(), SandboxStoreError> {
-        if self.active_turn_sequence != Some(sequence) || !self.active_owner_message {
-            return Err(SandboxStoreError::Corrupt(
-                "turn outcome does not match an owner turn".into(),
-            ));
-        }
-        let publish = matches!(outcome, TurnOutcome::Completed)
-            && self.active_gap_frames == 0
-            && self.latest_message_role == Some(MessageRole::Agent)
-            && self.latest_message_nonempty;
-        self.latest_outcome = Some(
-            if matches!(outcome, TurnOutcome::Completed) && self.active_gap_frames > 0 {
-                TurnOutcome::Failed
-            } else {
-                outcome
-            },
-        );
-        self.answer_turn_sequence = publish.then_some(sequence);
-        self.answer_sequence = publish.then_some(self.latest_message_sequence.unwrap_or_default());
-        self.active_turn_sequence = None;
-        self.latest_message_sequence = None;
-        self.latest_message_role = None;
-        self.latest_message_nonempty = false;
-        self.active_owner_message = false;
-        self.active_agent_message_count = 0;
-        self.active_gap_frames = 0;
-        self.steering_expected_sequence = None;
-        self.steering_fence_appended_at = None;
-        self.turn_metadata_set = false;
-        Ok(())
+        let mut turn = CheckpointTurn {
+            active_turn_sequence: self.active_turn_sequence,
+            latest_message_sequence: self.latest_message_sequence,
+            latest_message_role: self.latest_message_role,
+            latest_message_nonempty: self.latest_message_nonempty,
+            active_owner_message: self.active_owner_message,
+            active_agent_message_count: self.active_agent_message_count,
+            active_gap_frames: self.active_gap_frames,
+            latest_outcome: self.latest_outcome,
+            answer_turn_sequence: self.answer_turn_sequence,
+            answer_sequence: self.answer_sequence,
+            steering_expected_sequence: self.steering_expected_sequence,
+            turn_metadata_set: self.turn_metadata_set,
+            steering_fence_appended_at: self.steering_fence_appended_at.take(),
+        };
+        let result = finish_checkpoint_turn(&mut turn, sequence, outcome);
+        self.latest_outcome = turn.latest_outcome;
+        self.answer_turn_sequence = turn.answer_turn_sequence;
+        self.answer_sequence = turn.answer_sequence;
+        self.active_turn_sequence = turn.active_turn_sequence;
+        self.latest_message_sequence = turn.latest_message_sequence;
+        self.latest_message_role = turn.latest_message_role;
+        self.latest_message_nonempty = turn.latest_message_nonempty;
+        self.active_owner_message = turn.active_owner_message;
+        self.active_agent_message_count = turn.active_agent_message_count;
+        self.active_gap_frames = turn.active_gap_frames;
+        self.steering_expected_sequence = turn.steering_expected_sequence;
+        self.steering_fence_appended_at = turn.steering_fence_appended_at;
+        self.turn_metadata_set = turn.turn_metadata_set;
+        result.map_err(|CheckpointTurnMismatch| {
+            SandboxStoreError::Corrupt("turn outcome does not match an owner turn".into())
+        })
     }
+}
+
+// formal: blocked — Translate each input refusal to its existing store error. | cross-crate error conversion | The domain and store errors are compiled in separate targets. | semantic_checkpoint_rejects_a_steering_timestamp_mismatch
+fn input_error(error: InputError) -> SandboxStoreError {
+    let message = match error {
+        InputError::MissingSteeringOwner => "steering fence has no owner message",
+        InputError::SteeringTimestampMismatch => {
+            "steering owner message timestamp disagrees with its fence"
+        }
+        InputError::InvalidOwnerMessage => "invalid owner message transition",
+        InputError::MissingOwnerTurn => "agent message has no owner turn",
+        InputError::InvalidSteeringFence => "invalid steering dispatch fence",
+        InputError::SequenceConflict => return SandboxStoreError::SequenceConflict,
+    };
+    SandboxStoreError::Corrupt(message.into())
 }

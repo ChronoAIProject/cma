@@ -11,7 +11,7 @@ mod repository;
 use account::GitHubAccount;
 pub(crate) use repository::GitHubRepositoryCheck;
 
-pub(crate) const GITHUB_SERVICE: &str = "api-github";
+pub(crate) use cma_connections::github::GITHUB_SERVICE;
 const MAX_CHOICES: usize = 12;
 
 pub(crate) struct VerifiedGitHubConnection {

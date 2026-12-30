@@ -1,0 +1,8 @@
+--- a/src/resource_access/share_links/recipient_input_selection.rs
++++ b/src/resource_access/share_links/recipient_input_selection.rs
+@@ -34,4 +34,4 @@
+     let subjects: &[SubjectId] = &link.accepted_subjects;
+     // Keep the first excess entry so the validator sees an oversized list.
+-    let end = subjects.len().min(1001);
++    let end = subjects.len().min(1000);
+     &subjects[..end]

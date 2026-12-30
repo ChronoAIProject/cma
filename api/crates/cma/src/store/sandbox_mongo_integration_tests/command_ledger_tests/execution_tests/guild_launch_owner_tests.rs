@@ -5,10 +5,10 @@
 //! rounds already run, and these tests follow it to its end.
 use super::*;
 use crate::store::account_notices::COLLECTION as NOTICES;
-use layer2_core::account_presence::{AccountDisableNotice, AccountNoticeStore};
-use layer2_core::guild_shares::launch::{
+use cma_trigger::guild_shares::launch::{
     GuildLaunchNoticeRound, GuildLaunchOwnerPass, GuildLaunchOwners,
 };
+use layer2_core::account_presence::{AccountDisableNotice, AccountNoticeStore};
 use layer2_core::guild_shares::GuildShareId;
 
 /// A world whose runtime can be interrupted and tells what it was sent,

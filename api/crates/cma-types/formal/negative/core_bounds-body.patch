@@ -1,0 +1,9 @@
+--- a/src/activity/filters.rs
++++ b/src/activity/filters.rs
+@@ -98,5 +98,5 @@
+     if let (Bound::Parsed(x, a), Bound::Parsed(y, b)) = (from, before) {
+         if x > y || (x == y && !tail_lt(a, b)) {
+-            return Err(TimeError::Order);
++            return Err(TimeError::Format);
+         }
+     }

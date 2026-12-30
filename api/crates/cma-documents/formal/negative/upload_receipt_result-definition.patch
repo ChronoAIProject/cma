@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -447,3 +447,3 @@
+         Ok(flags) => !error && flags[0] == (actual.0@ != expected.0@) && flags[1] == (actual.1 != expected.1)
+-            && flags[2] == (actual.2 != expected.2) && flags[3] == (actual.3@ != expected.3@)
++            && flags[2] == (actual.2 != expected.2) && (flags[3] || actual.3@ != expected.3@)
+             && !flags[4] == (version == 2 || (!fenced && version == 1)),

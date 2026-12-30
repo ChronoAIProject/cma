@@ -1,0 +1,7 @@
+--- a/src/session_open_plan_spec.rs
++++ b/src/session_open_plan_spec.rs
+@@ -18,3 +18,3 @@
+         NativeOpenPlan::Invalidate => !expected,
+-        NativeOpenPlan::Count(None) => expected && !capture,
++        NativeOpenPlan::Count(None) => expected,
+         NativeOpenPlan::Count(Some((kind, binding, carried))) => capture

@@ -1,0 +1,10 @@
+--- a/src/claim_spec.rs
++++ b/src/claim_spec.rs
+@@ -7,5 +7,6 @@
+     let decode = presence.operation_present
+         && (presence.binding_matches is None || presence.binding_matches == Some(true));
+-    (result is Start <==> start)
++    (presence.operation_present && presence.binding_matches == Some(false) && result is Decode)
++        || (result is Start <==> start)
+         && (result is Decode <==> decode)
+         && (result is Decline <==> !start && !decode)

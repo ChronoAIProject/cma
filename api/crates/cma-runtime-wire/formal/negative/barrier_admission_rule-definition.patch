@@ -1,0 +1,5 @@
+--- a/src/resource_execution_protocol/receiver_receipts_spec.rs
++++ b/src/resource_execution_protocol/receiver_receipts_spec.rs
+@@ -3 +3 @@
+-    if request.protocol != 1 {
++    if request.protocol == 1 {

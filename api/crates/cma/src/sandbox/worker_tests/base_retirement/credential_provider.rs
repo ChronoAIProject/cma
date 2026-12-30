@@ -40,7 +40,7 @@ impl ExactKeyRetirement for Provider {
             .map_err(|error| {
                 assert!(matches!(
                     error,
-                    cma_am_auth::auth::keys::KeyIssuerError::Refused(503)
+                    cma_auth::auth::keys::KeyIssuerError::Refused(503)
                 ));
                 CredentialFailure::Retry(AttemptError::Unavailable)
             })?;

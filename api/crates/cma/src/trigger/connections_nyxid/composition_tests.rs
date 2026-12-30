@@ -20,7 +20,7 @@ use layer2_core::{Authorization, ServiceId, SubjectId};
 use serde_json::json;
 
 use super::*;
-use crate::auth::{
+use cma_auth::auth::{
     persistence::{DurableSubjectTokens, MemoryAuthStore, SecretValue, SubjectAuthState},
     profile::Profile,
 };
@@ -35,6 +35,7 @@ async fn trusted_mode_has_no_provider_and_fails_closed_for_service_work() {
         },
         Some("not a provider URL"),
         AuthState::in_memory(
+            crate::auth::http_projection::PROJECTION,
             AuthMode::Trusted {
                 subject: OWNER.into(),
             },
@@ -123,7 +124,7 @@ fn provider_mode_requires_the_separate_browser_origin() {
     let error = CmaServiceConnectionBroker::from_auth_config(
         &mode,
         None,
-        AuthState::in_memory(mode.clone(), None),
+        AuthState::in_memory(crate::auth::http_projection::PROJECTION, mode.clone(), None),
     )
     .err()
     .expect("missing browser origin is rejected");
@@ -159,6 +160,7 @@ async fn provider_auth(mode: AuthMode) -> Arc<AuthState> {
         .await
         .expect("subject credential is stored");
     AuthState::with_store_and_nyxid_public_url(
+        crate::auth::http_projection::PROJECTION,
         mode,
         None,
         store,

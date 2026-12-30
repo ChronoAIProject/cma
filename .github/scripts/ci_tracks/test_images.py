@@ -78,13 +78,13 @@ class ImageTests(unittest.TestCase):
 
     def test_manifest_relative_include_binds_one_cross_package_input(self):
         package = 'api/crates/cmaeg'
-        other = 'api/crates/layer4-runtime'
+        other = 'api/crates/cma-runtime'
         self.write(f'{other}/docs/recognized.txt', 'included bytes')
         self.write(f'{other}/docs/unrelated.txt', 'unrelated bytes')
         self.write(f'{package}/src/lib.rs', '''
             fn doc() -> Vec<&'static str> {
                 vec![include_str! /* keep the macro token boundary */
-                    (concat!(env!("CARGO_MANIFEST_DIR"), "/../layer4-runtime/docs/recognized.txt",))]
+                    (concat!(env!("CARGO_MANIFEST_DIR"), "/../cma-runtime/docs/recognized.txt",))]
             }
         ''')
         self.assertEqual(self.selected(f'{other}/docs/recognized.txt'), ['cma-event-gateway'])
@@ -151,7 +151,7 @@ class ImageTests(unittest.TestCase):
             self.write(f'{package}/{path}', text)
         self.write(f'{package}/{data}', 'input')
         model = metadata(self.root)
-        runtime = next(item for item in model['packages'] if item['name'] == 'layer4-runtime')
+        runtime = next(item for item in model['packages'] if item['name'] == 'cma-runtime')
         runtime['dependencies'].append({'path': str(self.root / package), 'kind': None})
         self.workspace = Workspace(model, self.root)
         reviewed = BuildReview('build.rs', {name: hashlib.sha256(text.encode()).hexdigest()
@@ -178,7 +178,7 @@ class ImageTests(unittest.TestCase):
         gateway = next(item for item in model['packages'] if item['name'] == 'cmaeg')
         gateway['targets'] = [{'kind': ['custom-build'], 'src_path': str(self.root / package / 'scripts/build.rs')}]
         self.workspace = Workspace(model, self.root)
-        self.assertEqual(self.selected('api/crates/layer4-runtime/src/lib.rs'),
+        self.assertEqual(self.selected('api/crates/cma-runtime/src/lib.rs'),
                          ['cma-event-gateway', 'cma-runtime', 'cma-runtime-omarchy'])
 
     def test_metadata_inputs_select_rust_only(self):

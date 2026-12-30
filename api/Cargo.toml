@@ -2,15 +2,33 @@
 resolver = "2"
 members = [
     "crates/layer1-public",
+    "crates/cma-api-rest",
+    "crates/cma-api-tools",
+    "crates/cma-api-conversation",
     "crates/layer2-core",
+    "crates/cma-conversation-domain",
+    "crates/cma-conversation-types",
+    "crates/cma-documents",
+    "crates/cma-operation",
+    "crates/cma-operation-runner",
+    "crates/cma-sandbox-domain",
+    "crates/cma-trigger",
+    "crates/cma-types",
     "crates/layer3-adapter",
-    "crates/layer4-runtime",
+    "crates/cma-runtime",
     "crates/cma-codex-acp",
     "crates/cma",
-    "crates/cma-am-auth",
+    "crates/cma-connections",
+    "crates/cma-auth",
     "crates/cma-runtime-policy",
+    "crates/cma-runtime-wire",
+    "crates/cma-kit-telemetry",
+    "crates/cma-kit-http",
+    "crates/cma-sandbox-adapter",
+    "crates/cma-sandbox-contract",
     "crates/cma-am-mongo-primitives",
-    "crates/cma-am-reporting",
+    "crates/cma-kit-mongo",
+    "crates/cma-usage",
     "crates/cma-effective-config",
     "crates/cma-qualification",
     "crates/cmaeg-console",
@@ -33,6 +51,18 @@ members = [
     "crates/cma-resource-execution-protocol",
     "crates/cma-allocator-qualification",
     "crates/cma-journey-probe",
+]
+
+[workspace.metadata.cma.charter]
+services = ["agent-manager", "event-gateway"]
+layers = [
+    "layer1", "api-protocol", "api-rest", "layer2", "layer3", "layer4", "helper", "wire", "types",
+    "conversation-types", "conversation-domain", "operation", "operation-runner", "sandbox-domain", "binary", "runtime-bridge", "probe", "leaf",
+    "core", "engine", "execution", "http", "integration", "trigger",
+]
+forbidden = [
+    "agent_manager", "cmaam", "am", "event_gateway", "gateway", "cmaeg", "eg",
+    "discord", "telegram", "whatsapp", "github", "lark", "codex", "opensandbox",
 ]
 
 [workspace.package]
@@ -169,10 +199,23 @@ uuid = { version = "1", features = ["v4", "v5", "serde"] }
 vt100 = "0.15"
 zeroize = "1.9.0"
 
+cma-kit-telemetry = { path = "crates/cma-kit-telemetry" }
 cma-runtime-policy = { path = "crates/cma-runtime-policy" }
+cma-conversation-domain = { path = "crates/cma-conversation-domain" }
+cma-conversation-types = { path = "crates/cma-conversation-types" }
+cma-operation = { path = "crates/cma-operation" }
+cma-operation-runner = { path = "crates/cma-operation-runner" }
+cma-sandbox-domain = { path = "crates/cma-sandbox-domain" }
+cma-trigger = { path = "crates/cma-trigger" }
+cma-types = { path = "crates/cma-types" }
+cma-documents = { path = "crates/cma-documents" }
+cma-usage = { path = "crates/cma-usage", default-features = false }
 layer2-core = { path = "crates/layer2-core" }
 layer3-adapter = { path = "crates/layer3-adapter" }
 layer1-public = { path = "crates/layer1-public" }
+cma-api-rest = { path = "crates/cma-api-rest" }
+cma-api-tools = { path = "crates/cma-api-tools" }
+cma-api-conversation = { path = "crates/cma-api-conversation" }
 cma-effective-config = { path = "crates/cma-effective-config" }
 
 # Debug codecs are 10-50x slower; the test-enforced decode wall time and
@@ -220,5 +263,5 @@ opt-level = 3
 # The ranked-report contract exercises complete cohort folds under the same
 # generation deadline as release builds. Optimize its reporting hot loops in
 # the test profile that inherits these development overrides.
-[profile.dev.package.cma-am-reporting]
+[profile.dev.package.cma-usage]
 opt-level = 2

@@ -1,0 +1,8 @@
+--- a/src/resource_access/share_spec.rs
++++ b/src/resource_access/share_spec.rs
+@@ -31,4 +31,3 @@
+         ResourceSelector::Agent { .. } => result.sandbox.is_none(),
+-        ResourceSelector::Sandbox { sandbox_id } => result.sandbox.is_some()
+-            && (result.sandbox->Some_0)@ == sandbox_id.0@,
++        ResourceSelector::Sandbox { .. } => result.sandbox.is_some(),
+     }

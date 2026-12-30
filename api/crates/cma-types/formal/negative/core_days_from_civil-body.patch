@@ -1,0 +1,8 @@
+--- a/src/clock/calendar.rs
++++ b/src/clock/calendar.rs
+@@ -65,4 +65,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(r => requires 0 <= y <= 9999, 1 <= m <= 12, 1 <= d <= 99, ensures day_number(y, m, d, r)))]
+ pub fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
+-    first_day(y) - 719_162 + offset(y, m) + i64::from(d) - 1
++    first_day(y) - 719_162 + offset(y, m) + i64::from(d)
+ }

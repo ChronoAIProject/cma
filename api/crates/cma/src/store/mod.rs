@@ -268,6 +268,8 @@ mod sandboxes;
 mod sandboxes_tests;
 pub(crate) mod schema;
 #[cfg(test)]
+mod stored_format_pins_tests;
+#[cfg(test)]
 pub(crate) async fn prepare_startup_floor_for_test(database: &mongodb::Database) {
     schema::floor_indexes::prepare_test_database(database).await;
 }
@@ -407,8 +409,8 @@ pub(crate) use sandbox_credentials::{
     custody::finalize_retired_credential_custody, MongoSandboxCredentialStore,
 };
 pub(crate) use sandbox_mongo::{
-    commit_transaction, is_confirmed_body_retry, is_duplicate_key, is_transient, start_transaction,
-    CommitOutcome, TRANSACTION_ATTEMPTS,
+    commit_transaction, is_confirmed_body_retry, is_transient, start_transaction, CommitOutcome,
+    TRANSACTION_ATTEMPTS,
 };
 pub use sandbox_mongo::{MongoProfileStore, MongoSandboxStore};
 pub use settings::MongoPlatformSettingsStore;

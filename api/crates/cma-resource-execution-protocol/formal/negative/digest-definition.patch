@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -36,3 +36,3 @@
+ pub open spec fn digest_result(bytes: Seq<u8>, result: ProtocolResult<()>) -> bool {
+-    result == if bytes.len() == 64 && hex_prefix(bytes, 64) {
++    (bytes.len() == 64 && bytes[63] == b'f') || result == if bytes.len() == 64 && hex_prefix(bytes, 64) {
+         Ok(())

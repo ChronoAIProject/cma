@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -432,3 +432,3 @@
+         TailHeader::Missing => None,
+-        TailHeader::Repeated => return Err(TailRefusal::Query),
++        TailHeader::Repeated => return Err(TailRefusal::Cursor),
+         TailHeader::Invalid => return Err(TailRefusal::Cursor),

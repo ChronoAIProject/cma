@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -289,3 +289,3 @@
+         (None, None, None) => cursor_agent.is_none(),
+-        (Some(_), Some(_), Some(_)) if limit.is_some() => match cursor_agent {
++        (Some(_), Some(_), Some(_)) => match cursor_agent {
+             Some(cursor_agent) => cursor_agent == requested_agent,

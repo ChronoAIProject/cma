@@ -1,0 +1,5 @@
+--- a/src/redirect_rules.rs
++++ b/src/redirect_rules.rs
+@@ -25,1 +25,1 @@
+-    interactive && !has_query
++    !has_query

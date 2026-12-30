@@ -74,10 +74,9 @@ impl ClientCredentialsProvider {
         let endpoint = base_url
             .join("/oauth/token")
             .map_err(|_| "invalid producer token origin")?;
-        let http = reqwest::Client::builder()
+        let http = cma_kit_http::outgoing::no_redirect_client()
             .timeout(Duration::from_secs(2))
             .connect_timeout(Duration::from_secs(2))
-            .redirect(reqwest::redirect::Policy::none())
             .retry(reqwest::retry::never())
             .user_agent(ask.user_agent)
             .build()

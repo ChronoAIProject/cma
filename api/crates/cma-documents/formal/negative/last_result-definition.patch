@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -185,3 +185,3 @@
+ pub open spec fn last_result(current: u64, last: u64, same_title: bool, same_digest: bool, same_size: bool, result: bool) -> bool {
+-    result == (current == last && same_title && same_digest && same_size)
++    result == (current >= last && same_title && same_digest && same_size)
+ }

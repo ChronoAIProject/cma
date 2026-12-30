@@ -1,18 +1,36 @@
 //! MongoDB driver conventions shared by Agent Manager persistence adapters.
 
-mod durability;
 pub mod guarded;
-pub mod topology;
-pub mod transactions;
 
-pub use durability::majority_collection;
+pub use cma_kit_mongo::{majority_collection, record_bson, signed, unsigned};
+
+/// MongoDB transaction topology checks used by existing Agent Manager persistence adapters.
+pub mod topology {
+    use mongodb::Database;
+
+    pub use cma_kit_mongo::topology::TopologyError;
+
+    // formal: no decision — Forward the database and the storage diagnostic.
+    pub fn require_transaction_topology(
+        database: &Database,
+    ) -> impl std::future::Future<Output = Result<(), TopologyError>> + Send + '_ {
+        cma_kit_mongo::topology::require_transaction_topology_with_standalone_message(
+            database,
+            "sandbox-model transactions require a replica set or mongos",
+        )
+    }
+}
+
+/// Transaction mechanics used by existing Agent Manager persistence adapters.
+pub mod transactions {
+    pub use cma_kit_mongo::transactions::{
+        commit_with, is_confirmed_body_retry, is_duplicate_key, is_transient, CommitFailure,
+        CommitOperation, CommitResolution,
+    };
+}
 
 use bson::{Bson, Document};
-use serde::{de::DeserializeOwned, Serialize};
-
-pub fn record_bson<T: Serialize>(record: &T) -> Result<Bson, String> {
-    bson::serialize_to_bson(record).map_err(|error| error.to_string())
-}
+use serde::de::DeserializeOwned;
 
 pub fn read_record<T: DeserializeOwned>(
     document: &Document,
@@ -33,12 +51,4 @@ pub fn require_version(document: &Document, expected_version: i64) -> Result<(),
         Some(version) => Err(format!("unsupported document schema version {version}")),
         None => Err("stored document has no schema version".into()),
     }
-}
-
-pub fn signed(value: u64, field: &str) -> Result<i64, String> {
-    i64::try_from(value).map_err(|_| format!("{field} exceeds the BSON integer range"))
-}
-
-pub fn unsigned(value: i64, field: &str) -> Result<u64, String> {
-    u64::try_from(value).map_err(|_| format!("{field} must not be negative"))
 }

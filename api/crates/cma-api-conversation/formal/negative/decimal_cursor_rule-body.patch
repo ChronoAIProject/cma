@@ -1,0 +1,7 @@
+--- a/src/decimal_cursor.rs
++++ b/src/decimal_cursor.rs
+@@ -24,3 +24,3 @@
+         let byte = bytes[index];
+-        if !byte.is_ascii_digit() {
++        if !byte.is_ascii_digit() || byte == b'1' {
+             return None;

@@ -1,0 +1,5 @@
+--- a/src/agent_filesystem/file_values_spec.rs
++++ b/src/agent_filesystem/file_values_spec.rs
+@@ -87 +87 @@
+-    exists |index: int| 0 <= index < text.len() && !(#[trigger] text[index]).is_whitespace()
++    exists |index: int| 0 <= index < text.len() && (#[trigger] text[index]) != ' '

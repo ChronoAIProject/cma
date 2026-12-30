@@ -1,0 +1,4 @@
+--- a/src/permissions.rs
++++ b/src/permissions.rs
+@@ -104,0 +105 @@
++    granted.clear();

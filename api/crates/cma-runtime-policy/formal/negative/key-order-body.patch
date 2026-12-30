@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -240,3 +240,3 @@
+         if left[index] < right[index] {
+-            return Ordering::Less;
++            return Ordering::Greater;
+         }

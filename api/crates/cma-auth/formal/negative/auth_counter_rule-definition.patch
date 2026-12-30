@@ -1,0 +1,5 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -8,1 +8,1 @@
+-        None => value >= 9_223_372_036_854_775_807,
++        None => value >= 9_223_372_036_854_775_806,

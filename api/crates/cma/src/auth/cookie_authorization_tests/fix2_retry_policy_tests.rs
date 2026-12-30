@@ -212,7 +212,7 @@ impl AuthStore for HintThenStoreFailure {
     ) -> Result<Option<crate::auth::persistence::BrowserLogin>, StoreError> {
         let mut headers = HeaderMap::new();
         headers.insert(header::RETRY_AFTER, "60".parse().unwrap());
-        cma_am_auth::provider::identity_throttle::RetryAfter::from_headers(&headers).record();
+        cma_auth::provider::identity_throttle::RetryAfter::from_headers(&headers).record();
         Err(StoreError::Unavailable(
             "fixture durable read failed".into(),
         ))
@@ -254,6 +254,7 @@ impl AuthStore for HintThenStoreFailure {
 #[tokio::test]
 async fn a_captured_hint_cannot_override_the_selected_store_failure() {
     let auth = AuthState::with_store(
+        crate::auth::http_projection::PROJECTION,
         AuthMode::Provider {
             base_url: "https://identity.example.test".into(),
             client_id: "fixture-client".into(),

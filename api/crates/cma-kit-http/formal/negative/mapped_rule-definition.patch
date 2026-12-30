@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -73,7 +73,7 @@
+ }
+
+ pub open spec fn mapped_rule(address: u128, result: bool) -> bool {
+-    result == (0xffff00000000 <= address <= 0xffffffffffff)
++    true
+ }
+
+ pub open spec fn network_prefix_rule(address: u128, result: u128) -> bool {

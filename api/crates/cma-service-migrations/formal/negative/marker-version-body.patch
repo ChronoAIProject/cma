@@ -1,0 +1,7 @@
+--- a/src/marker_version.rs
++++ b/src/marker_version.rs
+@@ -21,3 +21,3 @@
+         (None, Some(value))
+-            if !strict_int32 && i64::from(i32::MIN) <= value && value <= i64::from(i32::MAX) =>
++            if strict_int32 && i64::from(i32::MIN) <= value && value <= i64::from(i32::MAX) =>
+         {

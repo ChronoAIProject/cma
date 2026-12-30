@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -368,3 +368,3 @@
+ pub open spec fn guild_agent_owned_result(owner: &str, observed_owner: &str, present: bool, result: bool) -> bool {
+-    !result == (!present || owner@ != observed_owner@)
++    present ==> !result == (owner@ != observed_owner@)
+ }

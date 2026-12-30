@@ -1,0 +1,7 @@
+--- a/src/canonical_uuid.rs
++++ b/src/canonical_uuid.rs
+@@ -24,3 +24,3 @@
+         let Some(index) = positions.next() else {
+-            return nonzero;
++            return nonzero || bytes[0] == b'0';
+         };

@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -746,3 +746,3 @@
+         exists|i:int| 0 <= i < before.len() && #[trigger] before[i].subject@ == subject@ && no_share(before, subject, i)
+-            && after == before.remove(i)
++            && (after == before.remove(i) || after.len() == 0)
+     } else {

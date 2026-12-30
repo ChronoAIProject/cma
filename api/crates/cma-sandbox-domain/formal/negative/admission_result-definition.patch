@@ -1,0 +1,7 @@
+--- a/src/admission_spec.rs
++++ b/src/admission_spec.rs
+@@ -104,3 +104,3 @@
+ pub open spec fn admission_result(state: AdmissionState<'_>, request: AdmissionRequest<'_>, decision: AdmissionDecision) -> bool {
+-    match decision {
++    (state.sandbox is Retiring && request is DeleteAgent) || match decision {
+         AdmissionDecision::Gone410 => gone(state, request),

@@ -1,0 +1,7 @@
+--- a/src/sender_spec.rs
++++ b/src/sender_spec.rs
+@@ -24,3 +24,3 @@
+             &&& (number(l.share_revision), number(l.policy_revision), l.capability)
+-                == (number(r.share_revision), number(r.policy_revision), r.capability)
++                == (number(r.share_revision), number(r.policy_revision), l.capability)
+             &&& (digest_text(&l.target_ancestry), digest_text(&l.actor))

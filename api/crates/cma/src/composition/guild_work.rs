@@ -11,8 +11,8 @@ use crate::{
     producer_token::{oauth::ClientCredentialsProvider, TokenAsk},
     store::MongoStores,
 };
-use cma_am_auth::auth::AuthState;
-use layer2_core::guild_shares::launch::GuildLaunchService;
+use cma_auth::auth::AuthState;
+use cma_trigger::guild_shares::launch::GuildLaunchService;
 use std::sync::Arc;
 
 /// All there with the Guild runtime switched on, and none with it off:

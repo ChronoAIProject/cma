@@ -1,0 +1,7 @@
+--- a/src/activity_detail_spec.rs
++++ b/src/activity_detail_spec.rs
+@@ -36,3 +36,3 @@
+ pub open spec fn default_detail(m: Map<DetailKey, String>) -> bool {
+-    empty_detail(m)
++    true
+ }

@@ -8,6 +8,7 @@ async fn owner_api_consent_and_worker_restart_need_no_browser_login() {
     provider_expiry(&fixture, future_expiry()).await;
     let isolated = Arc::new(MemoryAuthStore::default());
     let auth = AuthState::with_store(
+        crate::auth::http_projection::PROJECTION,
         fixture.identity.auth.fixture_mode().clone(),
         None,
         isolated.clone(),
@@ -27,6 +28,7 @@ async fn owner_api_consent_and_worker_restart_need_no_browser_login() {
         .unwrap()
         .is_none());
     let restarted = AuthState::with_store(
+        crate::auth::http_projection::PROJECTION,
         fixture.identity.auth.fixture_mode().clone(),
         None,
         isolated.clone(),
@@ -196,6 +198,7 @@ async fn mongo_owner_api_scope_admission_and_credential_custody_survive_restart(
     let context = external_context(&fixture, &credential).await;
     let isolated = Arc::new(MemoryAuthStore::default());
     let auth = AuthState::with_store(
+        crate::auth::http_projection::PROJECTION,
         fixture.identity.auth.fixture_mode().clone(),
         None,
         isolated.clone(),
@@ -251,6 +254,7 @@ async fn mongo_owner_api_scope_admission_and_credential_custody_survive_restart(
         .await
         .unwrap();
     let restarted = AuthState::with_store(
+        crate::auth::http_projection::PROJECTION,
         fixture.identity.auth.fixture_mode().clone(),
         None,
         isolated.clone(),

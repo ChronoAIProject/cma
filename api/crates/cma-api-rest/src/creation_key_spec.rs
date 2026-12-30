@@ -1,0 +1,88 @@
+verus! {
+
+pub open spec fn decimal_day_value(day: Seq<u8>) -> int
+    decreases day.len(),
+{
+    if day.len() == 0 {
+        0
+    } else {
+        10 * decimal_day_value(day.drop_last()) + (day.last() as int - b'0')
+    }
+}
+
+pub open spec fn canonical_day_text(day: Seq<u8>) -> bool {
+    &&& 1 <= day.len() <= 10
+    &&& (day.len() > 1 ==> day[0] != b'0')
+    &&& (forall|i: int| 0 <= i < day.len() ==> b'0' <= #[trigger] day[i] <= b'9')
+    &&& decimal_day_value(day) <= u32::MAX
+}
+
+pub open spec fn canonical_day_rule(day: Seq<u8>, result: Option<u32>) -> bool {
+    &&& (result.is_some() <==> canonical_day_text(day))
+    &&& (result.is_some() ==> result.unwrap() as int == decimal_day_value(day))
+}
+
+spec fn day_places(places: nat) -> int
+    decreases places,
+{
+    if places == 0 {
+        1
+    } else {
+        10 * day_places((places - 1) as nat)
+    }
+}
+
+proof fn day_places_bound(places: nat)
+    requires places <= 10,
+    ensures day_places(places) <= 10_000_000_000,
+{
+    reveal_with_fuel(day_places, 12);
+}
+
+pub open spec fn creation_key_rule(
+    key: Seq<u8>, result: Option<CreationKeyFields>,
+) -> bool {
+    let day_end = key.len() as int - 98;
+    let epoch = key.subrange(5, 37);
+    let day = key.subrange(38, day_end);
+    let nonce = key.subrange(day_end + 1, day_end + 33);
+    let binding = key.subrange(day_end + 34, key.len() as int);
+    let well_formed = 137 <= key.len() <= 146
+        && key.take(5) == seq![b'c', b'm', b'a', b'1', b'.']
+        && key[37] == b'.' && key[day_end] == b'.' && key[day_end + 33] == b'.'
+        && crate::lower_hex_rule(epoch, 32, true)
+        && canonical_day_text(day)
+        && crate::lower_hex_rule(nonce, 32, true)
+        && crate::lower_hex_rule(binding, 64, true);
+    &&& (result.is_some() <==> well_formed)
+    &&& (result.is_some() ==> {
+        let fields = result.unwrap();
+        fields.epoch@ == epoch && fields.day@ == day && fields.nonce@ == nonce
+            && fields.binding@ == binding && fields.day_number as int == decimal_day_value(day)
+    })
+}
+
+
+pub open spec fn lookup_operation_rule<T>(
+    facts: LookupFacts, sandbox: T, bootstrap: T, result: Result<T, IdentityError>,
+) -> bool {
+    let sandbox_lookup = facts.path@ == "/api/v1/sandboxes"@ && facts.operation_id.is_none();
+    let bootstrap_lookup = facts.path@ == "/api/v1/agents"@ && facts.claim_id.is_none();
+    let valid =
+        (sandbox_lookup || bootstrap_lookup)
+        && facts.version == 1
+        && facts.method@ == "POST"@
+        && crate::lower_hex_rule(facts.deployment@, 64, true)
+        && crate::lower_hex_rule(facts.wire_digest@, 64, true)
+        && facts.valid_key
+        && (facts.claim_id.is_some() ==> crate::lower_hex_rule(facts.claim_id.unwrap()@, 32, true))
+        && (facts.operation_id.is_some() ==> crate::lower_hex_rule(facts.operation_id.unwrap()@, 32, true));
+    let same_deployment = facts.deployment@ == facts.expected_deployment@;
+    &&& ((result is Ok) <==> valid && same_deployment)
+    &&& ((result == Err(IdentityError::Invalid)) <==> !valid)
+    &&& ((result == Err(IdentityError::Mismatch)) <==> valid && !same_deployment)
+    &&& ((result is Ok) && sandbox_lookup ==> result->Ok_0 == sandbox)
+    &&& ((result is Ok) && bootstrap_lookup ==> result->Ok_0 == bootstrap)
+}
+
+}

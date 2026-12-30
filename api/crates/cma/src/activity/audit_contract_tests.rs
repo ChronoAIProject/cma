@@ -8,7 +8,7 @@ fn compact(source: &str) -> String {
 #[test]
 fn explicit_audit_sites_preserve_awaits_and_existing_failure_policies() {
     for (name, source, expected) in [
-        ("runtime update", include_str!("../../../layer1-public/src/rest/admin/runtime_update.rs"),
+        ("runtime update", include_str!("../../../cma-api-rest/src/rest/admin/runtime_update.rs"),
          "state.activity.record(&record).await.map_err(|_|HierarchyProblem::Unavailable)?"),
         ("platform reads and unchanged triggers", include_str!("../../../layer2-core/src/platform_service.rs"),
          "self.activity.record(audit).await.map_err(|error|CoreError::RuntimeUnavailable(error.to_string()))"),
@@ -24,7 +24,7 @@ fn explicit_audit_sites_preserve_awaits_and_existing_failure_policies() {
          "self.activity.record(&record).await.map_err(|error|OperatorError::Unavailable(error.to_string()))"),
         ("gateway records", include_str!("../../../layer2-core/src/gateway_records.rs"),
          "self.activity.record(&record).await.map_err(|error|CoreError::RuntimeUnavailable(error.to_string()))"),
-        ("sign-in", include_str!("../../../cma-am-auth/src/auth/records.rs"),
+        ("sign-in", include_str!("../../../cma-auth/src/auth/records.rs"),
          "ifletErr(error)=records.activity.record(&activity).await{tracing::warn!(error=%error,\"couldnotrecordsuccessfulsign-in\");}"),
         // This site already awaits the ActivityStore port directly before dispatch.
         ("delegation", include_str!("../bot_setups/delegation.rs"),

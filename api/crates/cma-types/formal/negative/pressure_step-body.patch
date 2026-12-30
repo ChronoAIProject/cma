@@ -1,0 +1,7 @@
+--- a/src/pressure/machine.rs
++++ b/src/pressure/machine.rs
+@@ -156,3 +156,3 @@
+                 } else if let Some(elapsed) = settling_since {
+-                    if elapsed >= u64::from(policy.settle_seconds) {
++                    if elapsed > u64::from(policy.settle_seconds) {
+                         let edge = EpisodeTransition::Closed {

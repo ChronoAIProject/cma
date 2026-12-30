@@ -75,6 +75,31 @@ Pull requests into `develop` are merged with a merge commit, so each commit of
 the branch stays in the history of `develop`. Do not squash a branch when
 merging it.
 
+### OpenChrono
+
+For every change under `api/`, start with
+[implement](.agents/skills/implement/SKILL.md). It covers setup, placement,
+planning, proof obligations, boundary tests and review. Use
+[verify](.agents/skills/verify/SKILL.md) to run local CI independently.
+Both skills ship in `.agents/`. Load them from the repository root.
+
+| Client | Load the plugin |
+|---|---|
+| Codex | Open the checkout directly. Codex discovers both skills under `.agents/skills/`. A second installation from the local marketplace can show duplicate entries. |
+| Claude Code | Start `claude --plugin-dir .agents`. Choose `/openchrono:implement` or `/openchrono:verify`. |
+| Antigravity CLI (agy) | Run `agy plugin validate .agents --strict`, then `agy plugin install ./.agents`. Confirm both skills with `agy plugin list --json`. |
+
+Run `.agents/skills/verify/verify setup` from the repository root.
+Use the actual pull request target commit as the comparison base.
+The final `implement` command runs `verify check` automatically.
+Both commands also work in a shell. Installed copies use the driver and
+tool pins in the current checkout. Run them in the checkout you are changing.
+When you switch worktrees, open the target worktree in your client.
+If you loaded the plugin by path, reload it from that worktree's `.agents/`
+directory. A client holding an older launcher can keep checking the previous
+worktree. Reinstall cached copies after an update to refresh the launchers,
+instructions and references.
+
 ## Data migrations
 
 For each selected release batch, inventory affected stores, formats and every

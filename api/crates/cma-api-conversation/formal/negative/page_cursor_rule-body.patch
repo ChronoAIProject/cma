@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -802,3 +802,3 @@
+     }
+-    if after >= through {
++    if after > through {
+         return Err(CursorRefusal::Malformed);

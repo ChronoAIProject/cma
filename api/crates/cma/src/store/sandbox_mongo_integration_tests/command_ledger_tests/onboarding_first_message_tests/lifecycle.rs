@@ -290,6 +290,7 @@ impl LifecycleHarness {
 fn authenticated(router: Router) -> Router {
     router.layer(middleware::from_fn_with_state(
         AuthState::in_memory(
+            crate::auth::http_projection::PROJECTION,
             AuthMode::Trusted {
                 subject: "owner".into(),
             },

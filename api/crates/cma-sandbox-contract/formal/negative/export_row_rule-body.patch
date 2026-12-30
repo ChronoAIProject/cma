@@ -1,0 +1,7 @@
+--- a/src/sandbox_metrics/export/admission.rs
++++ b/src/sandbox_metrics/export/admission.rs
+@@ -68,3 +68,3 @@
+         && row.value_count == row.timestamp_count
+-        && row.value_count <= MAX_ROW_SAMPLES
++        && row.value_count < MAX_ROW_SAMPLES
+     {

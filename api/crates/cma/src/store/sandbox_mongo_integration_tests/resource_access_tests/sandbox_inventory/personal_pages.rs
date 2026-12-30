@@ -61,6 +61,7 @@ async fn personal_sandbox_pages_use_authorized_counts_without_preliminary_child_
     let store = Arc::new(store);
     let profiles = Arc::new(InMemoryProfileStore::default());
     let auth = crate::auth::AuthState::in_memory(
+        crate::auth::http_projection::PROJECTION,
         crate::auth::AuthMode::Trusted {
             subject: "owner".into(),
         },

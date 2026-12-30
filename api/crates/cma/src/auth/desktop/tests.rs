@@ -34,7 +34,12 @@ async fn browser_stream_authority_revokes_across_instances_and_restart() {
         right.current(&f.caller).await,
         Err(DesktopError::Unavailable)
     ));
-    let restarted = AuthState::with_store(f.left.fixture_mode().clone(), None, f.stores[0].clone());
+    let restarted = AuthState::with_store(
+        crate::auth::http_projection::PROJECTION,
+        f.left.fixture_mode().clone(),
+        None,
+        f.stores[0].clone(),
+    );
     assert!(restarted
         .resolve_request(&f.headers)
         .await

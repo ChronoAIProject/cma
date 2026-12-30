@@ -1,0 +1,132 @@
+//! Validated resource-capacity requests and deployment bounds.
+
+#[cfg(not(verus_keep_ghost))]
+use serde::{Deserialize, Serialize};
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("capacity_bounds_spec.rs");
+
+/// CPU and memory requested from a runtime provider.
+pub use crate::capacity_request::RequestedCapacity;
+
+#[cfg(not(verus_keep_ghost))]
+impl RequestedCapacity {
+    pub fn new(cpu_millis: u32, memory_mib: u32) -> Result<Self, crate::CoreError> {
+        if cpu_millis == 0 || memory_mib == 0 {
+            return Err(crate::CoreError::InvalidRequest(
+                "resource capacity must have non-zero CPU and memory".into(),
+            ));
+        }
+        Ok(Self {
+            cpu_millis,
+            memory_mib,
+        })
+    }
+}
+
+/// Inclusive deployment bounds for one resource-capacity request.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
+pub struct CapacityBounds {
+    pub min_cpu_millis: u32,
+    pub max_cpu_millis: u32,
+    pub min_memory_mib: u32,
+    pub max_memory_mib: u32,
+}
+
+impl CapacityBounds {
+    #[cfg(not(verus_keep_ghost))]
+    pub fn new(
+        min_cpu_millis: u32,
+        max_cpu_millis: u32,
+        min_memory_mib: u32,
+        max_memory_mib: u32,
+    ) -> Result<Self, crate::CoreError> {
+        if min_cpu_millis == 0
+            || min_memory_mib == 0
+            || min_cpu_millis > max_cpu_millis
+            || min_memory_mib > max_memory_mib
+        {
+            return Err(crate::CoreError::InvalidRequest(
+                "capacity bounds require ordered, non-zero CPU and memory limits".into(),
+            ));
+        }
+        Ok(Self {
+            min_cpu_millis,
+            max_cpu_millis,
+            min_memory_mib,
+            max_memory_mib,
+        })
+    }
+
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures capacity_check_rule(self, request, result)))]
+    pub fn check(self, request: RequestedCapacity) -> Result<(), OutOfBounds> {
+        if request.cpu_millis < self.min_cpu_millis || request.cpu_millis > self.max_cpu_millis {
+            return Err(OutOfBounds {
+                dimension: CapacityDimension::CpuMillis,
+                requested: request.cpu_millis,
+                minimum: self.min_cpu_millis,
+                maximum: self.max_cpu_millis,
+            });
+        }
+        if request.memory_mib < self.min_memory_mib || request.memory_mib > self.max_memory_mib {
+            return Err(OutOfBounds {
+                dimension: CapacityDimension::MemoryMib,
+                requested: request.memory_mib,
+                minimum: self.min_memory_mib,
+                maximum: self.max_memory_mib,
+            });
+        }
+        Ok(())
+    }
+}
+
+/// Resource dimension that violated a deployment bound.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(rename_all = "snake_case"))]
+pub enum CapacityDimension {
+    CpuMillis,
+    MemoryMib,
+}
+
+/// A request lies outside one inclusive resource bound.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(thiserror::Error))]
+#[cfg_attr(
+    not(verus_keep_ghost),
+    error("{dimension:?} request {requested} is outside {minimum}..={maximum}")
+)]
+pub struct OutOfBounds {
+    pub dimension: CapacityDimension,
+    pub requested: u32,
+    pub minimum: u32,
+    pub maximum: u32,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn checks_each_capacity_dimension() {
+        let bounds = CapacityBounds::new(250, 4_000, 512, 8_192).unwrap();
+        assert!(bounds
+            .check(RequestedCapacity::new(1_000, 2_048).unwrap())
+            .is_ok());
+        assert_eq!(
+            bounds
+                .check(RequestedCapacity::new(125, 2_048).unwrap())
+                .unwrap_err()
+                .dimension,
+            CapacityDimension::CpuMillis
+        );
+        assert!(CapacityBounds::new(0, 4_000, 512, 8_192).is_err());
+        assert!(RequestedCapacity::new(1_000, 0).is_err());
+    }
+}

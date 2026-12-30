@@ -1,0 +1,7 @@
+--- a/src/error.rs
++++ b/src/error.rs
+@@ -76,3 +76,3 @@
+             Self::ModelBudgetWritesUnavailable => "model_budget_writes_unavailable",
+-            Self::Forbidden => "forbidden",
++            Self::Forbidden => "no",
+             Self::InvalidRequest(_) => "invalid_request",

@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1301,3 +1301,3 @@
+ pub fn evict_token(cached: Option<u64>, rejected: Option<u64>) -> bool {
+-    cached.is_some() && cached == rejected
++    cached.is_some()
+ }

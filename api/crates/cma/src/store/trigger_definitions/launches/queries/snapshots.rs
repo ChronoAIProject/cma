@@ -41,7 +41,12 @@ pub(in super::super) async fn snapshot_owned_launch(
     };
     let mut launch = read_launch(&document)?.launch;
     input_protocol::verify_snapshot(store, &mut launch, session).await?;
-    if &launch.id != id || &launch.owner != owner {
+    if !cma_trigger::rules::owned_launch_snapshot(
+        id.as_str(),
+        owner.as_str(),
+        launch.id.as_str(),
+        launch.owner.as_str(),
+    ) {
         return Err(corrupt("owned Launch snapshot crossed its boundary"));
     }
     Ok(Some(launch))

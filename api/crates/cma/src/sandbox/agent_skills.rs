@@ -109,9 +109,8 @@ impl OrnnAgentSkillResolver {
         credentials: Option<Arc<dyn SandboxCredentialController>>,
     ) -> Result<Self, String> {
         let origin = parse_platform_origin(platform_origin)?;
-        let http = reqwest::Client::builder()
+        let http = cma_kit_http::outgoing::no_redirect_client()
             .timeout(REQUEST_TIMEOUT)
-            .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(|_| "agent skill HTTP client is not usable".to_string())?;
         Ok(Self {

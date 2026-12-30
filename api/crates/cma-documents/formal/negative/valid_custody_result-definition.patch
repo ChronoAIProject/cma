@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -468,3 +468,3 @@
+     result == (fence > 0 && 1 <= generation <= 9007199254740991 && leased == (state is DeletePending)
+-        && deleted.is_some() == deleting && (deleting ==> deleted->Some_0 as int == generation as int + 1 && deleted->Some_0 <= 9007199254740991))
++        && deleted.is_some() == deleting && (deleting ==> deleted->Some_0 as int == generation as int && deleted->Some_0 <= 9007199254740991))
+ }

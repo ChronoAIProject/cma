@@ -1,0 +1,7 @@
+--- a/src/lease/rules.rs
++++ b/src/lease/rules.rs
+@@ -122,3 +122,3 @@
+ ) -> bool {
+-    previous_until_ms <= until_ms
++    previous_until_ms < until_ms
+         && earlier.0 == current.0
