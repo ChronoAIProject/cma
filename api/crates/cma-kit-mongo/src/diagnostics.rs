@@ -135,6 +135,8 @@ pub use rules::{
     next_wake_delay_ns, pool_latency_bucket, record_pool_latency, DURATION_BOUNDS_US,
 };
 mod periodic;
+#[cfg(verus_keep_ghost)]
+pub use periodic::periodic_flush_seconds;
 pub use periodic::start_periodic_diagnostics;
 pub use writer::DiagnosticWriter;
 

@@ -352,3 +352,47 @@ fn diagnostic_sampling_and_retention_preserve_wrap_and_thresholds() {
     assert_eq!(diagnostic_detail(false, 1, 100, true), (true, true));
     assert_eq!(diagnostic_detail(false, 0, 0, false), (true, true));
 }
+
+#[test]
+fn periodic_diagnostics_without_runtime_returns_no_task() {
+    use cma_kit_mongo::diagnostics::start_periodic_diagnostics;
+    let state = std::sync::Arc::new(());
+    assert!(start_periodic_diagnostics(&state, |_| panic!("there is no runtime")).is_none());
+}
+
+#[tokio::test(start_paused = true)]
+async fn periodic_diagnostics_skips_initial_and_missed_ticks() {
+    use cma_kit_mongo::diagnostics::start_periodic_diagnostics;
+    use std::sync::Arc;
+    use tokio::{
+        sync::mpsc::{self, error::TryRecvError},
+        time::{advance, Instant},
+    };
+
+    let state = Arc::new(17u32);
+    let started = Instant::now();
+    let (sent, mut received) = mpsc::unbounded_channel();
+    let task = start_periodic_diagnostics(&state, move |state| {
+        sent.send((*state, started.elapsed())).unwrap();
+    })
+    .unwrap();
+
+    tokio::task::yield_now().await;
+    assert_eq!(received.try_recv(), Err(TryRecvError::Empty));
+    advance(Duration::from_secs(9)).await;
+    assert_eq!(received.try_recv(), Err(TryRecvError::Empty));
+    advance(Duration::from_secs(1)).await;
+    assert_eq!(received.recv().await, Some((17, Duration::from_secs(10))));
+
+    advance(Duration::from_secs(35)).await;
+    assert_eq!(received.recv().await, Some((17, Duration::from_secs(45))));
+    tokio::task::yield_now().await;
+    assert_eq!(received.try_recv(), Err(TryRecvError::Empty));
+    advance(Duration::from_secs(5)).await;
+    assert_eq!(received.recv().await, Some((17, Duration::from_secs(50))));
+
+    drop(state);
+    advance(Duration::from_secs(10)).await;
+    task.await.unwrap();
+    assert_eq!(received.try_recv(), Err(TryRecvError::Disconnected));
+}

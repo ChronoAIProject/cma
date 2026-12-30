@@ -161,4 +161,10 @@ pub fn check_diagnostic_detail() {
     assert(fast == (false, false) && sampled == (true, false) && slow == (true, true) && failed == (true, true)); // checks diagnostic_detail_rule as diagnostic-detail with check_diagnostic_detail in diagnostic_totals::diagnostic_sampling_and_retention_preserve_wrap_and_thresholds
 }
 
+
+pub fn check_periodic_flush_interval() {
+    let seconds = cma_kit_mongo::diagnostics::periodic_flush_seconds();
+    assert(seconds == 10); // checks periodic_flush_interval_rule as diagnostics-periodic-interval with check_periodic_flush_interval in diagnostic_totals::periodic_diagnostics_skips_initial_and_missed_ticks
+}
+
 } // verus!
