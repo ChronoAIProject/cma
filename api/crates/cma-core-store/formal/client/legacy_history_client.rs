@@ -96,4 +96,36 @@ verus! {
             ==> digest.is_some() && computed.is_some() && digest.unwrap()@ == computed.unwrap()@);
         assert(actual == LegacyPolicyGate::Retain ==> disposition.is_some() && disposition.unwrap()@ == "retain"@);
     }
+
+    fn allocation_query(requested: &str) {
+        let query = legacy_history_query("sandbox");
+        assert(query.limit == 2); // checks legacy_history_query_rule with legacy_history_client::allocation_query in legacy_history::allocation_query_detects_ambiguity_in_the_requested_sandbox
+        assert(query.creates && query.creation_field@ == "creates_sandbox"@);
+        assert(query.sandbox@ == "sandbox"@ && query.sandbox_field@ == "record.placement.target.sandbox_id"@);
+        let actual = legacy_history_query(requested);
+        assert(actual.limit == 2 && actual.creates && actual.sandbox@ == requested@);
+    }
+
+    fn allocation_select<T>(first: Option<T>, next: T) {
+        let ambiguous = legacy_history_select(Some(1u64), 2u64);
+        assert(ambiguous.is_none()); // checks legacy_history_select_rule with legacy_history_client::allocation_select in legacy_history::a_second_allocation_refuses_before_record_decode
+        let unique = legacy_history_select(None, 2u64);
+        assert(unique == Some(2u64));
+        let actual = legacy_history_select(first, next);
+        assert(first.is_none() ==> actual == Some(next));
+        assert(first.is_some() ==> actual.is_none());
+    }
+
+    fn tombstone_material<T>(id: Option<T>, schema: Option<T>, object: Option<T>) {
+        let kept = legacy_tombstone_material(Some(7u64), Some(2u64), Some(99u64));
+        assert(kept.is_some() && kept.unwrap()@[2].value == 99); // checks legacy_tombstone_material_rule with legacy_history_client::tombstone_material in legacy_history::the_tombstone_digest_uses_the_exact_three_ordered_values
+        assert(kept.unwrap()@[0].key@ == "_id"@ && kept.unwrap()@[0].value == 7);
+        assert(kept.unwrap()@[1].key@ == "document_schema_version"@ && kept.unwrap()@[1].value == 2);
+        assert(kept.unwrap()@[2].key@ == "object_key"@);
+        let missing = legacy_tombstone_material(Some(7u64), Some(2u64), None);
+        assert(missing.is_none());
+        let actual = legacy_tombstone_material(id, schema, object);
+        assert(actual.is_some() == (id.is_some() && schema.is_some() && object.is_some()));
+        assert(actual.is_some() ==> actual.unwrap()@[2].value == object.unwrap());
+    }
 }

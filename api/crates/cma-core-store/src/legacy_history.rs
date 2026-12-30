@@ -14,8 +14,9 @@ pub mod rules;
 
 use rules::{
     legacy_history_allocation, legacy_history_count, legacy_history_increment,
-    legacy_history_match, legacy_history_replay, legacy_policy_gate, legacy_policy_layout,
-    LegacyHistoryCount, LegacyPolicyGate, LegacyReference,
+    legacy_history_match, legacy_history_query, legacy_history_replay, legacy_history_select,
+    legacy_policy_gate, legacy_policy_layout, legacy_tombstone_material, LegacyHistoryCount,
+    LegacyPolicyGate, LegacyReference,
 };
 
 #[derive(Serialize, Deserialize, PartialEq, Eq)]
@@ -42,7 +43,7 @@ impl Reference {
 }
 
 impl CoreStore {
-    // formal: open — The MongoDB cursor cardinality and tombstone target projection still need their exact admission plans. | legacy_history::rules::legacy_history_allocation | legacy_history::rules::legacy_policy_layout | legacy_history::rules::legacy_policy_gate | legacy_history::rules::legacy_history_count | legacy_history::rules::legacy_history_replay | legacy_history::rules::legacy_history_increment | legacy_history::rules::legacy_history_match
+    // formal: blocked — MongoDB ClientSession, BSON and content_digest apply the exact allocation, policy and retention plans in the caller's transaction. | legacy_history::rules::legacy_history_query | legacy_history::rules::legacy_history_select | legacy_history::rules::legacy_history_allocation | legacy_history::rules::legacy_policy_layout | legacy_history::rules::legacy_policy_gate | legacy_history::rules::legacy_history_count | legacy_history::rules::legacy_tombstone_material | legacy_history::rules::legacy_history_replay | legacy_history::rules::legacy_history_increment | legacy_history::rules::legacy_history_match
     pub async fn retain_late_upload_tombstone(
         &self,
         sandbox_id: &str,
@@ -50,9 +51,12 @@ impl CoreStore {
         session: &mut ClientSession,
     ) -> Result<(), String> {
         let rows = self.bridge_allocations();
+        let query = legacy_history_query(sandbox_id);
         let mut cursor = rows
-            .find(doc! {"creates_sandbox":true, "record.placement.target.sandbox_id":sandbox_id})
-            .limit(2)
+            .find(
+                doc! {(query.creation_field): query.creates, (query.sandbox_field): query.sandbox},
+            )
+            .limit(query.limit)
             .session(&mut *session)
             .await
             .map_err(unavailable)?;
@@ -63,10 +67,8 @@ impl CoreStore {
             .transpose()
             .map_err(unavailable)?
         {
-            if allocation.is_some() {
-                return Err("ambiguous legacy allocation".into());
-            }
-            allocation = Some(row);
+            allocation =
+                Some(legacy_history_select(allocation, row).ok_or("ambiguous legacy allocation")?);
         }
         let Some(row) = allocation else {
             return Ok(());
@@ -91,11 +93,14 @@ impl CoreStore {
         let count = legacy_history_count(raw_count, row.contains_key("channel_history_policy"))
             .ok_or("invalid legacy reference count")?;
         let mut projection = Document::new();
-        for field in ["_id", "document_schema_version", "object_key"] {
-            projection.insert(
-                field,
-                document.get(field).cloned().ok_or("incomplete tombstone")?,
-            );
+        let fields = legacy_tombstone_material(
+            document.get("_id"),
+            document.get("document_schema_version"),
+            document.get("object_key"),
+        )
+        .ok_or("incomplete tombstone")?;
+        for field in fields {
+            projection.insert(field.key, (*field.value).clone());
         }
         let reference = Reference {
             schema_version: 1,

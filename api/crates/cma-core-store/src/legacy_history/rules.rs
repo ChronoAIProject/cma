@@ -160,3 +160,65 @@ pub fn legacy_policy_gate(
         LegacyPolicyGate::Reject
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct LegacyHistoryQuery<'a> {
+    pub creation_field: &'static str,
+    pub creates: bool,
+    pub sandbox_field: &'static str,
+    pub sandbox: &'a str,
+    pub limit: i64,
+}
+
+// Rule — Select at most two legacy allocations that create the requested Sandbox.
+#[cfg_attr(verus_keep_ghost, verus_spec(query => ensures legacy_history_query_rule(sandbox, query)))]
+pub fn legacy_history_query(sandbox: &str) -> LegacyHistoryQuery<'_> {
+    LegacyHistoryQuery {
+        creation_field: "creates_sandbox",
+        creates: true,
+        sandbox_field: "record.placement.target.sandbox_id",
+        sandbox,
+        limit: 2,
+    }
+}
+
+// Rule — Keep the original row only if no other allocation was already selected.
+#[cfg_attr(verus_keep_ghost, verus_spec(selected => ensures legacy_history_select_rule(previous, row, selected)))]
+pub fn legacy_history_select<T>(previous: Option<T>, row: T) -> Option<T> {
+    match previous {
+        None => Some(row),
+        Some(_) => None,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct LegacyTombstoneField<T> {
+    pub key: &'static str,
+    pub value: T,
+}
+
+// Rule — Project the exact tombstone identity fields in order and reject a missing field.
+#[cfg_attr(verus_keep_ghost, verus_spec(material => ensures legacy_tombstone_material_rule(id, schema, object, material)))]
+pub fn legacy_tombstone_material<T>(
+    id: Option<T>,
+    schema: Option<T>,
+    object: Option<T>,
+) -> Option<[LegacyTombstoneField<T>; 3]> {
+    match (id, schema, object) {
+        (Some(id), Some(schema), Some(object)) => Some([
+            LegacyTombstoneField {
+                key: "_id",
+                value: id,
+            },
+            LegacyTombstoneField {
+                key: "document_schema_version",
+                value: schema,
+            },
+            LegacyTombstoneField {
+                key: "object_key",
+                value: object,
+            },
+        ]),
+        _ => None,
+    }
+}
