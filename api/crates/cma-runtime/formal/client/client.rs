@@ -6,6 +6,9 @@ use vstd::prelude::*;
 use vstd::string::StringSliceAdditionalSpecFns;
 
 mod home_binding_client;
+mod filesystem_rules_client;
+mod workspace_receipt_path_client;
+mod upstream_route_client;
 mod observed_owner_client;
 
 verus! {

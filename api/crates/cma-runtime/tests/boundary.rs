@@ -1,3 +1,5 @@
+#[path = "boundary/filesystem_rules.rs"]
+mod filesystem_rules;
 #[path = "boundary/observed_owner.rs"]
 mod observed_owner;
 
@@ -1567,4 +1569,154 @@ fn initial_binding_identity_contract() {
     ] {
         assert!(!initial_binding_matches(Some((wrong, false)), expected));
     }
+}
+
+#[test]
+fn workspace_receipt_path_contract() {
+    use cma_runtime::workspace_receipt_path::workspace_receipt_path;
+
+    let home: &[&[u8]] = &[b"/", b"home", b"cma"];
+    assert!(workspace_receipt_path(
+        home,
+        b"project",
+        &[b"/", b"home", b"cma", b"project"]
+    ));
+    for wrong in [
+        &[b"/".as_slice(), b"home", b"cma", b"other"][..],
+        &[b"/".as_slice(), b"home", b"else", b"project"][..],
+        &[b"home".as_slice(), b"cma", b"project"][..],
+        &[b"/".as_slice(), b"home", b"cma", b"project", b"nested"][..],
+    ] {
+        assert!(!workspace_receipt_path(home, b"project", wrong));
+    }
+}
+
+#[test]
+fn workspace_receipt_source_contract() {
+    use cma_runtime::admission::SourceCommit;
+    use cma_runtime::workspace_receipt_path::{
+        workspace_receipt_source, WorkspaceReceiptSource::*,
+    };
+    let public = workspace_receipt_source(PublicRepositorySnapshot(b"requested"));
+    assert!(matches!(public, SourceCommit::Public(commit) if commit == b"requested"));
+    assert!(matches!(
+        workspace_receipt_source(RepositorySnapshot),
+        SourceCommit::Snapshot
+    ));
+    assert!(matches!(
+        workspace_receipt_source(Init),
+        SourceCommit::Absent
+    ));
+    assert!(matches!(
+        workspace_receipt_source(Clone),
+        SourceCommit::Absent
+    ));
+}
+
+#[test]
+fn platform_route_path_contract() {
+    use cma_runtime::upstream_route::{platform_path, PlatformPath};
+    assert!(matches!(
+        platform_path("/api/v1/proxy/s/inventory/items/v3", Some("page=2")),
+        PlatformPath::Selected {
+            named: true,
+            selector: b"inventory",
+            suffix: b"items/v3",
+            query: Some("page=2")
+        }
+    ));
+    assert!(matches!(
+        platform_path("/proxy/catalog", None),
+        PlatformPath::Selected {
+            named: false,
+            selector: b"catalog",
+            suffix: b"",
+            query: None
+        }
+    ));
+    assert!(matches!(
+        platform_path("/models", None),
+        PlatformPath::Ordinary
+    ));
+    assert!(matches!(
+        platform_path("/%6dodels", None),
+        PlatformPath::Unproved
+    ));
+    assert!(matches!(
+        platform_path("/proxy/g/../hidden", None),
+        PlatformPath::Ordinary
+    ));
+}
+
+#[test]
+fn platform_route_selection_contract() {
+    use cma_runtime::upstream_route::{select_platform_service, PlatformService};
+
+    let github = ("gh-catalog", "gh-service");
+    let row = PlatformService {
+        slug: "inventory",
+        service_id: "inventory-service",
+        catalog: None,
+    };
+    let picked = select_platform_service(b"inventory", true, github, &[row]).unwrap();
+    assert_eq!(
+        (picked.path_prefix, picked.identity, picked.service_id),
+        (
+            b"/api/v1/proxy/s/".as_slice(),
+            "inventory",
+            "inventory-service"
+        )
+    );
+    assert!(select_platform_service(b"inventory", true, github, &[row, row]).is_none());
+    let with_catalog = PlatformService {
+        catalog: Some("inventory-catalog"),
+        ..row
+    };
+    let picked =
+        select_platform_service(b"inventory-service", false, github, &[with_catalog]).unwrap();
+    assert_eq!(
+        (picked.path_prefix, picked.identity, picked.service_id),
+        (
+            b"/api/v1/proxy/".as_slice(),
+            "inventory-catalog",
+            "inventory-service"
+        )
+    );
+    let picked = select_platform_service(b"api-github", true, github, &[]).unwrap();
+    assert_eq!((picked.identity, picked.service_id), github);
+}
+
+#[test]
+fn managed_query_pair_contract() {
+    use cma_runtime::upstream_route::managed_query_pair;
+    assert_eq!(
+        managed_query_pair(&[], "bound-service"),
+        Some(("_nyxid_via", "bound-service"))
+    );
+    assert_eq!(
+        managed_query_pair(&[b"q", b"_nyxid_via"], "bound-service"),
+        None
+    );
+    assert_eq!(
+        managed_query_pair(&[b"_nyxid_via", b"q"], "bound-service"),
+        None
+    );
+    assert_eq!(
+        managed_query_pair(&[b"_nyxid_via_more"], "bound-service"),
+        Some(("_nyxid_via", "bound-service"))
+    );
+}
+
+#[test]
+fn platform_endpoint_contract() {
+    use cma_runtime::upstream_route::{platform_endpoint, PlatformSelection};
+    let selected = PlatformSelection {
+        path_prefix: b"/api/v1/proxy/s/",
+        identity: "inventory",
+        service_id: "inventory-service",
+    };
+    let (base, endpoint) = platform_endpoint(b"/services", &selected, b"items/7", Some(b"q=a%20b"));
+    assert_eq!(base, b"/services/api/v1/proxy/s/inventory");
+    assert_eq!(endpoint, b"/items/7?q=a%20b");
+    assert_eq!(platform_endpoint(b"", &selected, b"", None).1, b"/");
 }
