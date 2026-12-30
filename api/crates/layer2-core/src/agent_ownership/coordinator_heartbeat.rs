@@ -1,8 +1,9 @@
+use super::super::remaining_ns;
 use super::super::{HeartbeatError, Membership};
 use super::*;
 use cma_operation_runner::ownership::{
-    legacy_local_membership, local_member_row, membership_watch_plan, LegacyMemberReceipt,
-    MembershipWatchPlan, MembershipWatchState,
+    lease_span_is_live, legacy_local_membership, local_member_row, membership_watch_plan,
+    LegacyMemberReceipt, MembershipWatchPlan, MembershipWatchState,
 };
 use std::sync::OnceLock;
 
@@ -367,7 +368,7 @@ impl OwnershipCoordinator {
     pub fn expire_membership_view(&self) {
         let _deadline = self.member_deadline.lock().unwrap();
         let expired = matches!(&*self.membership_updates.borrow(),
-            MembershipUpdate::Confirmed(view) if Instant::now() >= view.valid_until);
+            MembershipUpdate::Confirmed(view) if !lease_span_is_live(remaining_ns(view.valid_until, Instant::now())));
         if expired {
             self.withdraw_membership();
         }
@@ -378,17 +379,26 @@ impl OwnershipCoordinator {
         let started = Instant::now();
         let current = *self.member_deadline.lock().unwrap();
         let until = current.min(started + Duration::from_millis(STORE_DEADLINE_MS));
-        if started >= until || self.is_draining() || *self.failed.borrow() {
+        if !lease_span_is_live(remaining_ns(until, started))
+            || self.is_draining()
+            || *self.failed.borrow()
+        {
             return Err(OwnershipError::Stale);
         }
         let membership = tokio::time::timeout_at(until, self.store.membership())
             .await
             .map_err(|_| deadline_exceeded())??;
         let current = self.member_deadline.lock().unwrap();
-        if *current <= Instant::now() || self.is_draining() || *self.failed.borrow() {
+        if !lease_span_is_live(remaining_ns(*current, Instant::now()))
+            || self.is_draining()
+            || *self.failed.borrow()
+        {
             return Err(OwnershipError::Stale);
         }
-        if started < *self.membership_sample_started.lock().unwrap() {
+        if lease_span_is_live(remaining_ns(
+            *self.membership_sample_started.lock().unwrap(),
+            started,
+        )) {
             return Ok(());
         }
         self.live_member_expiry(&membership)?;
@@ -406,7 +416,9 @@ impl OwnershipCoordinator {
         member_deadline: Instant,
     ) -> Result<(), OwnershipError> {
         let mut previous_started = self.membership_sample_started.lock().unwrap();
-        if sample_started_at < *previous_started && !self.is_draining() {
+        if lease_span_is_live(remaining_ns(*previous_started, sample_started_at))
+            && !self.is_draining()
+        {
             return Ok(());
         }
         membership.require_compatible()?;
@@ -443,13 +455,15 @@ impl OwnershipCoordinator {
             let (sequence, routing_generation) = update.counters();
             let now = Instant::now();
             let previous = match update {
-                MembershipUpdate::Confirmed(view) if now >= view.valid_until => {
+                MembershipUpdate::Confirmed(view)
+                    if !lease_span_is_live(remaining_ns(view.valid_until, now)) =>
+                {
                     MembershipWatchState::Expired
                 }
                 MembershipUpdate::Confirmed(_) => MembershipWatchState::Live,
                 MembershipUpdate::Unavailable { .. } => MembershipWatchState::Unavailable,
             };
-            let candidate_live = now < valid_until;
+            let candidate_live = lease_span_is_live(remaining_ns(valid_until, now));
             let eligibility_changed = candidate_live
                 && match update {
                     MembershipUpdate::Confirmed(view) => eligible_ids(&view.membership) != eligible,
