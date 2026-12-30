@@ -359,3 +359,6 @@ mod access_client;
 mod scalar_client;
 mod observation_client;
 mod build_stamp_client;
+mod process_admission_client;
+mod process_config_client;
+mod startup_timing_client;
